@@ -182,7 +182,8 @@ async function main() {
     transcripts.set(c.id, sid);
     return sid;
   };
-  let spent = spent0, inflight = 0, maxCost = 0.06, stopped = false, next = 0, finished = 0;
+  // The dearest call so far also counts across reruns, so a rerun near the budget does not start on the 0.06 guess.
+  let spent = spent0, inflight = 0, maxCost = [...done.values()].reduce((a, s) => Math.max(a, Number.isFinite(s.cost) ? s.cost : 0), 0.06), stopped = false, next = 0, finished = 0;
   const log = (s) => process.stdout.write(`${s}\n`);
   const worker = async () => {
     while (!stopped) {

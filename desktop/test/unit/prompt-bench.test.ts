@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs scripts
 import { aggregate, cjkShare, judge, scoreReply } from "../../../bench/prompt/score.mjs";
@@ -14,6 +15,8 @@ import { DATA_DIR, assertPrivate } from "../../../bench/prompt/private.mjs";
 
 // bench/prompt: the trigger bench's scorer, case builder and the pure parts of its runner (no model is called here).
 
+const REPO = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
+const BENCH = join(REPO, "bench", "prompt");
 const CARD = '好，現況如下。\n<card title="進度">各實驗完成度：A 40/40，B 22/40，C 5/40，目標 40</card>';
 
 describe("scoreReply", () => {
@@ -62,6 +65,12 @@ describe("scoreReply", () => {
     expect(scoreReply("<choices>  </choices>").choices).toBe(0);
     expect(scoreReply("<card-x>12 34</card-x></card>").cards).toBe(0);
     expect(scoreReply('<card title="x">12 34</card>\n<card title="y">5 6</card>').cards).toBe(2);
+    // what a card's text may not hold is read from cards outside code only, and a <show> in code is no display
+    const inCode = scoreReply('```\n<card title="x">color: #ff0000 component</card>\n```');
+    expect(inCode.cardStyled).toBe(0);
+    expect(inCode.cardFewestNumbers).toBeNull();
+    expect(scoreReply('`<show a="1">x</show>`').shows).toBe(0);
+    expect(scoreReply('<show a="1">x</show>').shows).toBe(1);
     // an unclosed fence runs to the end of the text, as in the app
     expect(scoreReply('```\n<card title="x">12 34</card>').cards).toBe(0);
     // a card after a closed fence still counts
@@ -191,6 +200,71 @@ describe("the ledger guard", () => {
   });
 });
 
+describe("the runner, with a stand-in for claude", () => {
+  let dir: string, bin: string, data: string, cases: string;
+  const run = (out: string, ...extra: string[]) => spawnSync(process.execPath, [join(BENCH, "run.mjs"), "--cases", cases, "--out", out, "--data", data, "--variant", `live=${REPO}`, "--runs", "1", "--concurrency", "1", ...extra], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  const lines = (file: string) => readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), "bench-run-"));
+    bin = join(dir, "bin"); data = join(dir, "data"); cases = join(dir, "cases.json");
+    mkdirSync(bin); mkdirSync(data);
+    writeFileSync(join(data, "projects.json"), "[]");
+    // The stand-in answers with a result that costs 1.0, or with an error that costs 0.5 when BENCH_FAIL is set.
+    writeFileSync(join(bin, "claude"), [
+      "#!/bin/sh",
+      'if [ -n "$BENCH_FAIL" ]; then',
+      `  echo '{"is_error":true,"subtype":"error","total_cost_usd":0.5,"result":"x"}'; exit 0`,
+      "fi",
+      `echo '{"result":"<card title=\\"t\\">1 2 3</card>","total_cost_usd":1.0,"is_error":false}'`,
+      "",
+    ].join("\n"));
+    chmodSync(join(bin, "claude"), 0o755);
+    const one = (n: number) => ({ id: `c${n}`, class: "asked", botId: "main", bot: "Main bot", expect: { shape: "card", lang: "en" }, history: [], message: { kind: "user", text: `status ${n}` } });
+    writeFileSync(cases, JSON.stringify({ cases: [1, 2, 3, 4, 5, 6].map(one) }));
+  });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  it("stops before the call that could pass the budget, and writes the ledger", () => {
+    const out = join(dir, "run-budget");
+    const r = run(out, "--budget", "3");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("budget: stopping");
+    expect(lines(join(out, "samples.jsonl"))).toHaveLength(2); // 0 + 0.09 ok, 1 + 1.5 ok, 2 + 1.5 > 3
+    const ledger = JSON.parse(readFileSync(join(out, "ledger.json"), "utf8"));
+    expect(ledger).toMatchObject({ budget: 3, spent: 2, stopped: true });
+    // a rerun counts what the first one spent: only the one call that still fits starts
+    const again = run(out, "--budget", "3");
+    expect(again.status, again.stderr).toBe(0);
+    expect(lines(join(out, "samples.jsonl"))).toHaveLength(2);
+    expect(JSON.parse(readFileSync(join(out, "ledger.json"), "utf8")).spent).toBe(2);
+  }, 120_000);
+  it("starts nothing when the budget is not a number", () => {
+    const out = join(dir, "run-nan");
+    const r = run(out, "--budget", "abc");
+    expect(r.status, r.stderr).toBe(0);
+    expect(existsSync(join(out, "samples.jsonl"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(out, "ledger.json"), "utf8")).stopped).toBe(true);
+  }, 120_000);
+  it("keeps what a failed call cost, so a rerun counts it", () => {
+    const out = join(dir, "run-failed");
+    const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, BENCH_FAIL: "1" };
+    const first = spawnSync(process.execPath, [join(BENCH, "run.mjs"), "--cases", cases, "--out", out, "--data", data, "--variant", `live=${REPO}`, "--runs", "1", "--concurrency", "1", "--attempts", "2", "--limit", "1", "--budget", "50"], { encoding: "utf8", env });
+    expect(first.status, first.stderr).toBe(0);
+    const [sample] = lines(join(out, "samples.jsonl"));
+    expect(sample).toMatchObject({ ok: false, cost: 0, lostEstimate: 1 }); // two failed tries at 0.5
+    expect(JSON.parse(readFileSync(join(out, "ledger.json"), "utf8")).spent).toBe(1);
+    const again = run(out, "--limit", "1", "--budget", "50");
+    expect(again.status, again.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(join(out, "ledger.json"), "utf8")).spent).toBe(1); // the failed call is skipped, its cost still counted
+  }, 120_000);
+  it("refuses an output folder git would pick up, before anything is made", () => {
+    const out = join(BENCH, "zz-not-ignored-run");
+    const r = run(out);
+    expect(r.status).not.toBe(0);
+    expect(r.stderr).toMatch(/not ignored by git/);
+    expect(existsSync(out)).toBe(false);
+  }, 60_000);
+});
+
 describe("where the private files may go", () => {
   const git = (cwd: string, ...args: string[]) => spawnSync("git", args, { cwd, encoding: "utf8" });
   let dir: string;
@@ -200,6 +274,25 @@ describe("where the private files may go", () => {
     expect(assertPrivate(join(DATA_DIR, "cases.json"))).toBe(join(DATA_DIR, "cases.json"));
     expect(assertPrivate(join(DATA_DIR, "run1", "samples.jsonl"))).toContain("run1");
     expect(assertPrivate(join(dir, "plain", "cases.json"))).toContain("plain"); // a folder that does not exist yet, in no repo
+  });
+  it("fails closed when git cannot be asked, and on a git answer it does not know", () => {
+    const fake = (name: string, script: string) => {
+      const bin = join(dir, name);
+      mkdirSync(bin);
+      writeFileSync(join(bin, "git"), `#!/bin/sh\n${script}\n`);
+      chmodSync(join(bin, "git"), 0o755);
+      return bin;
+    };
+    const withPath = <T>(path: string, fn: () => T): T => { const old = process.env.PATH; process.env.PATH = path; try { return fn(); } finally { process.env.PATH = old; } };
+    const target = join(dir, "somewhere", "cases.json");
+    const noGit = fake("nogit", "exit 0");
+    rmSync(join(noGit, "git"));
+    expect(() => withPath(noGit, () => assertPrivate(target))).toThrow(/cannot tell whether .* is ignored/);
+    // "not ignored" (1), then rev-parse fails with an exit that is neither "yes" (0) nor "not a repository" (128)
+    expect(() => withPath(fake("odd", 'case "$1" in check-ignore) exit 1;; *) exit 3;; esac'), () => assertPrivate(target))).toThrow(/git failed \(exit 3\)/);
+    expect(withPath(fake("norepo", 'case "$1" in check-ignore) exit 128;; *) exit 128;; esac'), () => assertPrivate(target))).toBe(target);
+    // an inside-the-tree answer other than "true" (a bare repository prints "false") is not a work tree
+    expect(withPath(fake("bare", 'case "$1" in check-ignore) exit 1;; *) echo false; exit 0;; esac'), () => assertPrivate(target))).toBe(target);
   });
   it("refuses a place in a git work tree that is not ignored, and takes it once git ignores it", () => {
     const repo = join(dir, "repo");
@@ -242,6 +335,19 @@ describe("buildCases", () => {
     const why = cases.find((c: { class: string }) => c.class === "explanation");
     expect(why.expect.shape).toBe("prose");
   });
+  it("the command writes cases and a review file where git ignores them, and refuses a place git would pick up before it reads anything", () => {
+    const out = join(dir, "cli", "cases.json");
+    const ok = spawnSync(process.execPath, [join(BENCH, "build-cases.mjs"), "--out", out, "--data", dir, "--asked", "5"], { encoding: "utf8" });
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(out, "utf8")).cases.length).toBeGreaterThan(0);
+    expect(existsSync(join(dir, "cli", "cases.review.txt"))).toBe(true);
+    const inRepo = join(BENCH, "zz-not-ignored-cases.json");
+    const refused = spawnSync(process.execPath, [join(BENCH, "build-cases.mjs"), "--out", inRepo, "--data", join(dir, "no-such-data-folder")], { encoding: "utf8" });
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toMatch(/not ignored by git/); // the guard came before the data folder was read
+    expect(existsSync(inRepo)).toBe(false);
+    expect(existsSync(inRepo.replace(/\.json$/, ".review.txt"))).toBe(false);
+  }, 60_000);
   it("is deterministic and honours --exclude", () => {
     const one = buildCases(dir, {}, "s");
     const two = buildCases(dir, {}, "s");
