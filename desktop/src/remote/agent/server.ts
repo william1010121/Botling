@@ -456,6 +456,8 @@ export function machineConfig(spec: RunSpec, claude: { command?: string; args?: 
     cwd: spec.cwd,
     env: {},
     pluginDirs: [], addDirs: [], siteToolsGuard: null,
+    // This computer's own layer is its own: the app's user settings and plugin MCP servers do not apply there (the rest of the engine layer does).
+    userSettings: null, pluginMcp: null,
     autoMode: false, bypassPermissions: false, allowRules: [],
   };
 }

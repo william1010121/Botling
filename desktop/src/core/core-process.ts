@@ -13,6 +13,7 @@ import { Doctor } from "./doctor";
 import type { SessionStart, SessionStartCodex } from "./bot";
 import { Layout } from "./store/workspace";
 import { readSettings } from "./settings";
+import { ARTIFACT_TOOL, engineLayerCarry, engineLayerFor } from "./agent/engine-layer";
 import { claudeSessionPermissionConfig, type HeadConfig } from "./agent/head";
 import type { CodexHeadConfig, CodexThreads } from "./agent/codex";
 import type { BotProfile } from "./store/workspace";
@@ -49,10 +50,14 @@ function headConfigFor(env: Env, dataDir: string) {
     // Claude Code leaves the Artifact tool out of `-p` sessions unless asked (`launchEnvironment`); one the
     // app's own environment sets is left as it is. When results stay local it is not offered (`launchTools`).
     if (!env.CLAUDE_CODE_ARTIFACT) extra.CLAUDE_CODE_ARTIFACT = "1";
-    const localOnly = readSettings(Layout.settings(dataDir)).resultPublishingChoice === "localOnly";
+    const raw = readSettings(Layout.settings(dataDir));
+    const localOnly = raw.resultPublishingChoice === "localOnly";
+    // The engine layer (engine-layer.ts, M4a): a trial for the folders of settings `promptLayout.v2`. No Artifact tool in it (a head has none; only a designated haiku worker does).
+    const layer = engineLayerFor(raw, profile.folder);
     const common = {
       cwd: profile.folder, sessionId: session.sessionId, resume: session.resume,
-      allowedTools: allowedTools(localOnly ? profile.tools.filter((tool) => tool !== "Artifact") : profile.tools, session),
+      allowedTools: allowedTools(localOnly || layer ? profile.tools.filter((tool) => tool !== ARTIFACT_TOOL) : profile.tools, session),
+      ...(layer ? { engineLayer: true, userSettings: engineLayerCarry(undefined, env.CLAUDE_CONFIG_DIR?.trim() || undefined), pluginMcp: session.pluginMcp ?? {} } : {}),
       // Tools it does not get at all (`--disallowedTools`, as 1.x passes `profile.disallowedTools`).
       disallowedTools: profile.disallowedTools ?? [],
       // Plugins' Claude parts (Maintainer's component editor among them) and their MCP servers' secrets.

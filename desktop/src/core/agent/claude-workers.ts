@@ -25,6 +25,7 @@ import { isBotTool, type BotToolRunner } from "../bot-tools";
 import { ClaudeStreamEvents } from "./claude-worker-events";
 import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, clearApiRetry, clearHold, earlierReportText, monitorWakeGraceMs, nonEmpty, type Proc } from "./claude-worker-proc";
 import type { CodexItem } from "./codex";
+import { ARTIFACT_TOOL, isHaikuModel } from "./engine-layer";
 import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
 import type { WaitingOn } from "../worker-core/events";
@@ -246,7 +247,11 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const effort = claudeEffort(wanted) ?? (wanted ? null : definition?.effort ?? null);
     const ignored = [...(wanted && !claudeEffort(wanted) ? [wanted] : []), ...(!wanted && definition?.effortIgnored ? [definition.effortIgnored] : [])];
     const machine = this.machine(request.args.machine) ?? this.defaultMachine(request.args.machine);
-    return { engineData: { ...(request.args[PLUGIN_STARTED] === true ? { pluginStarted: true } : {}), ...((request.args as Record<symbol, unknown>)[CARD_WORKER] === true ? { card: true } : {}), sessionId: randomUUID(), sessionStarted: false, model: request.model ?? definition?.model ?? null, effort, ...(ignored.length ? { effortIgnored: ignored } : {}), ...(machine ? { machine: machine.id, machineName: machine.name } : {}) } };
+    // `artifact: true` designates a worker that keeps the Artifact tool when workers have none (engine layer). Only a haiku one: the model is
+    // the handoff's, else its definition's, else the bot's subagent model (what `model()` would pick), and nothing else is substituted.
+    const artifact = request.args.artifact === true;
+    if (artifact && !isHaikuModel(request.model ?? definition?.model ?? this.options.subagentModel())) throw new Error('artifact: true is only for a haiku worker: also give model: "haiku". Nothing was started.');
+    return { engineData: { ...(request.args[PLUGIN_STARTED] === true ? { pluginStarted: true } : {}), ...(artifact ? { artifact: true } : {}), ...((request.args as Record<symbol, unknown>)[CARD_WORKER] === true ? { card: true } : {}), sessionId: randomUUID(), sessionStarted: false, model: request.model ?? definition?.model ?? null, effort, ...(ignored.length ? { effortIgnored: ignored } : {}), ...(machine ? { machine: machine.id, machineName: machine.name } : {}) } };
   }
 
   /** app_handoff's `machine`: a trusted machine, or the refusal (nothing started). */
@@ -328,8 +333,12 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const card = r.engineData.card === true;
     const cardSystem = card ? this.options.cardSystem?.() ?? null : null;
     const extra = nonEmpty(r.engineData.machine) ? [] : this.existingDirs(this.options.extraDirs?.() ?? []);
+    // With the engine layer (head.ts `engineLayer`, inherited from the bot's head config) a worker has no Artifact tool, unless its handoff
+    // designated it (`artifact: true`, a haiku worker: `prepare`). The tool leaves `--allowedTools` and, in headArguments, is disallowed.
+    // Checked again here (the model may have changed since the handoff): only a haiku worker keeps it.
+    const artifact = base.engineLayer === true && r.engineData.artifact === true && isHaikuModel(this.model(r, base));
     const config: HeadConfig = {
-      ...base, cwd: this.options.cwd(), sessionId, resume: r.engineData.sessionStarted === true, forkSession: false, persistSession: true,
+      ...base, ...(base.engineLayer ? { keepArtifact: artifact, allowedTools: artifact ? base.allowedTools : base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL) } : {}), cwd: this.options.cwd(), sessionId, resume: r.engineData.sessionStarted === true, forkSession: false, persistSession: true,
       model: this.model(r, base), effort: this.effort(r, base), appMcp: { server: CLAUDE_APP_SERVER, tools: CLAUDE_WORKER_TOOLS }, agentGuard: CLAUDE_WORKER_GUARD,
       specGuard: { writers: r.engineData.pluginStarted === true ? [] : this.options.specWriters?.() ?? DEFAULT_SPEC_WRITERS },
       ...(siteToolsFolder ? { siteToolsGuard: { folder: siteToolsFolder } } : {}),

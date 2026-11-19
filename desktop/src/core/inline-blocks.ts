@@ -24,7 +24,7 @@ export function inlineBlocksFor(raw: Record<string, unknown> | undefined, folder
 }
 
 /** The real path (the nearest existing ancestor for a new one), so a typed path, a symlink and the case of a Mac volume compare equal. */
-function realFolder(path: string): string {
+export function realFolder(path: string): string {
   let at = resolve(path);
   const rest: string[] = [];
   for (let depth = 0; depth < 64; depth++) {

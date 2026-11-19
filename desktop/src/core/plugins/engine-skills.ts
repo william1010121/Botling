@@ -8,7 +8,7 @@
 //   Antigravity  `skills.json` in the app-owned profile's customization root (`<GEMINI_HOME>/config`, agy-acp.ts
 //                `writeAgySkills`), written at every head and worker start.
 // A plugin turned off is in none of them: its folders leave the list, and the stamp change restarts heads once free.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { appCommandFolder, guideLink } from "./app-command";
 
@@ -55,4 +55,18 @@ export function placedSkillRoot(root: string, command: { plugin: string; folder:
   const inside = relative(command.folder, root);
   if (!inside || inside.split(/[\\/]/)[0] === ".." || isAbsolute(inside)) return root;
   return join(guideLink(join(guides, command.plugin), appCommandFolder(command.folder, command.plugin, command.flag, overrides)), inside);
+}
+
+/** The plugin name the app-managed common skill folder is listed under (Claude: `botling-common:<skill>`). */
+export const COMMON_SKILLS_PLUGIN = "botling.common";
+
+/**
+ * `<data>/common-skills`, the one common skill set the app manages besides the plugins' own (M4a: with the engine layer a Claude
+ * bot no longer sees the user's `~/.claude/skills`, so what every bot should have is put here, as folders or symlinks to folders
+ * with a SKILL.md). Offered to all three engines like any skill root, only when it holds at least one skill; null: none.
+ */
+export function commonSkillsRoot(folder: string): string | null {
+  try {
+    return readdirSync(folder, { withFileTypes: true }).some((entry) => !entry.name.startsWith(".") && existsSync(join(folder, entry.name, "SKILL.md"))) ? folder : null;
+  } catch { return null; }
 }
