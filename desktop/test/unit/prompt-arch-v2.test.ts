@@ -175,6 +175,12 @@ describe("the structure of a v2 text", () => {
         if (name === "manager" && Object.keys(options).length === 0) report.push(JSON.stringify(sizes));
       }
     }
+    // With the report plugin's line told, <reply> is still within its budget (design §1 counts what the bot reads).
+    for (const name of HEADS) {
+      const composed = composeSystem(v2(name, { slots: withPluginSlots([REPORT]) }));
+      const sizes = sectionSizes({ ...composed, manifest: composed.manifest.filter((entry) => !userIds.has(entry.id)) });
+      expect(sizes.reply ?? 0, `${name}: reply with the report slot`).toBeLessThanOrEqual(V2_SECTION_BUDGETS.reply);
+    }
     // Reported, not asserted: the sizes of the project head, to read in the test output.
     console.info(`v2 project head, section sizes without slots and the user's words: ${report[0]}`);
   });
@@ -184,46 +190,53 @@ describe("the structure of a v2 text", () => {
     expect(now).toBeLessThan(legacy * 0.6);
   });
 
-  it("has the same sections 1–7 for every bot of a kind: only <bot> differs", () => {
-    const prefix = (text: string) => text.slice(0, text.indexOf("<bot>"));
-    const a = prefix(textOf("manager", { name: "eeg", folder: "/home/a/eeg", instructions: "Be brief." }));
-    const b = prefix(textOf("manager", { name: "strength_predict", folder: "/Volumes/x/strength", instructions: null }));
+  it("has the same sections 1–7 for every bot of a kind, with the report slot told: only <bot> differs", () => {
+    const prefix = (text: string) => text.slice(0, text.indexOf("\n<bot>\n"));
+    const slots = withPluginSlots([REPORT]);
+    const a = prefix(textOf("manager", { name: "eeg", folder: "/home/a/eeg", instructions: "Be brief.", slots }));
+    const b = prefix(textOf("manager", { name: "strength_predict", folder: "/Volumes/x/strength", instructions: null, slots }));
     expect(b).toBe(a);
-    const c = prefix(textOf("own", { job: "Read the news at 08:00." })), d = prefix(textOf("own", { job: "Coach the user." }));
+    // The report line is in the prefix, with the folder it names left to <bot> (the bot's own path is there: "Artifacts folder").
+    expect(a).toContain("<artifacts folder>/<english-name>.html");
+    expect(textOf("manager", { name: "eeg", folder: "/home/a/eeg", slots })).toContain("Artifacts folder: /home/a/eeg/.bot/artifacts");
+    const c = prefix(textOf("own", { job: "Read the news at 08:00.", slots })), d = prefix(textOf("own", { job: "Coach the user.", folder: "/Volumes/x/news", slots }));
     expect(d).toBe(c);
-    const e = prefix(textOf("sub")), f = prefix(textOf("sub-job"));
+    const e = prefix(textOf("sub", { slots })), f = prefix(textOf("sub-job", { slots }));
     expect(f).toBe(e);
     // Neither names a path or a bot outside <bot>.
-    for (const text of [a, c, e]) expect(text).not.toMatch(/\/home\/|\/Volumes\/|eeg|strength/);
+    for (const text of [a, c, e]) expect(text).not.toMatch(/\/home\/|\/Volumes\/x|eeg|strength/);
   });
 
   it("puts the facts that differ per bot in <bot>: name, kind, folder, files, the user's job and instructions verbatim, the app language", () => {
     const manager = textOf("manager", { name: "eeg", folder: "/home/a/eeg", instructions: "Prefer small diffs.\nKeep tests quick." });
-    const bot = manager.slice(manager.indexOf("<bot>"));
+    const bot = manager.slice(manager.indexOf("\n<bot>\n"));
     expect(bot).toContain("Name: eeg");
     expect(bot).toContain("Kind: project bot");
     expect(bot).toContain("Folder: /home/a/eeg");
     expect(bot).toContain("Memory: .bot/memory.md");
     expect(bot).toContain("Archive: /home/a/eeg/.bot/archive");
-    expect(bot).toContain("Artifacts: /home/a/eeg/.bot/artifacts");
+    expect(bot).toContain("Artifacts folder: /home/a/eeg/.bot/artifacts");
     expect(bot).toContain("Your files: .bot/memory.md, .bot/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/");
     expect(bot).toContain("Note: .bot/note.md");
     expect(bot).toContain("App language (fallback when the user has not written yet): English");
     expect(bot).toContain("Prefer small diffs.\nKeep tests quick.");
     const own = textOf("own");
-    expect(own.slice(own.indexOf("<bot>"))).toContain("Job: Read the news at 08:00.");
+    expect(own.slice(own.indexOf("\n<bot>\n"))).toContain("Job: Read the news at 08:00.");
     expect(own).toContain("You are one of the user's bots");
     const sub = textOf("sub", { name: "TLA" });
-    const subBot = sub.slice(sub.indexOf("<bot>"));
+    const subBot = sub.slice(sub.indexOf("\n<bot>\n"));
     expect(subBot).toContain('Kind: sub bot of the project bot "botling" (same folder)');
-    expect(subBot).toContain(".bot/sub-bots/sub-id/artifacts/");
+    // The inbox, artifacts and card scripts are the project's .bot/ ones (a sub bot shares the folder: cards.ts scriptsDir is <folder>/.bot/card-scripts for every bot); the archive is read only for every kind.
+    expect(subBot).toContain(".bot/sub-bots/sub-id/memory.md, .bot/sub-bots/sub-id/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/");
+    expect(subBot).not.toContain("sub-bots/sub-id/card-scripts");
+    expect(subBot).toMatch(/Archive: \S+ \(read only\)/);
     expect(sub).toContain("You are a sub bot in Botling");
     const tree = textOf("manager", { tree: "/w/tree" });
-    expect(tree.slice(tree.indexOf("<bot>"))).toContain("Worktree: Your working folder is /w/tree");
+    expect(tree.slice(tree.indexOf("\n<bot>\n"))).toContain("Worktree: Your working folder is /w/tree");
     const file = textOf("manager", { instructionsFile: "/x/instructions.md" });
-    expect(file.slice(file.indexOf("<bot>"))).toContain("Your full instructions are in /x/instructions.md");
+    expect(file.slice(file.indexOf("\n<bot>\n"))).toContain("Your full instructions are in /x/instructions.md");
     const plugin = textOf("plugin-sub");
-    expect(plugin.slice(plugin.indexOf("<bot>"))).toContain("You were made by a plugin");
+    expect(plugin.slice(plugin.indexOf("\n<bot>\n"))).toContain("You were made by a plugin");
   });
 });
 
@@ -239,7 +252,7 @@ describe("what the sections say", () => {
 
   it("<reply> has the shape table with the card, choices and missing-data shapes, and whole-reply examples (B10)", () => {
     const reply = section("reply");
-    for (const words of ["A decision the user must make", "Numbers that relate to each other", "An explanation, opinion", "Work you just started", "A long result", "Data you do not have yet", "no card or sentence with guessed numbers", "<card title=", "<choices>"]) expect(reply, words).toContain(words);
+    for (const words of ["A decision the user must make", "Numbers that relate to each other", "An explanation, opinion", "Work you just started", "A long result", "No numbers anywhere in this conversation", "no card, no guessed numbers", "<card title=", "<choices>"]) expect(reply, words).toContain(words);
     expect(reply.split("<example>").length - 1).toBeGreaterThanOrEqual(3);
     expect(reply).toContain("User: 現在進度怎麼樣？");
   });
@@ -249,8 +262,8 @@ describe("what the sections say", () => {
     // A value against its target is related numbers, even when single; a turn the app started is a status to tell; a number inside an explanation is no reason for a card;
     // a card is plain text and not a tool call.
     expect(reply).toContain("a value against its target or baseline even when single");
-    expect(reply).toContain("a turn the app started is a status to tell");
-    expect(reply).toContain("a card is for figures, not for every answer that contains a number");
+    expect(reply).toContain("(a turn the app started), is told this way however few the numbers");
+    expect(reply).toContain("a card is for figures, not every answer containing one");
     expect(reply).toContain("not a tool call");
     expect(reply).toContain("User: 準確率現在 91.2%，目標是 95%，還差多少？");
     // The negative control: an explanation with a number in it has no card.
@@ -273,17 +286,17 @@ describe("what the sections say", () => {
   });
 
   it("B8: the language of the user's latest message, the last message's for a turn the app started, the app language only as the fallback", () => {
-    expect(section("reply")).toContain("reply in the language of the user's latest message; for a turn the app started (a worker report, a routine), in the language of the user's last message");
+    expect(section("reply")).toContain("Reply in the language of the user's latest message (a turn the app started: of their last one), choice labels included");
     expect(text).toContain("App language (fallback when the user has not written yet): English");
     expect(text).not.toContain("Reply in English by default");
-    expect(textOf("manager").slice(textOf("manager").indexOf("<bot>"))).toMatch(/App language \(fallback[^)]*\): English/);
+    expect(textOf("manager").slice(textOf("manager").indexOf("\n<bot>\n"))).toMatch(/App language \(fallback[^)]*\): English/);
   });
 
   it("B9: a screenshot or a preview goes inline as an image, a page only when the user asks or agrees", () => {
     const reply = section("reply");
-    expect(reply).toContain("a screenshot or preview shows inline and a page is made only when the user asks or agrees");
-    expect(reply).toContain("![caption](file://path)");
-    expect(reply).toContain("then offer a page; make one only when the user asks or agrees");
+    expect(reply).toContain("![caption](file://path), so it shows inline");
+    expect(reply).toContain("then offer a page");
+    expect(section("invariants")).toContain("unless the user asked for it or agreed");
   });
 
   it("B20: <engine> says the reply rules win over Claude Code's own defaults, and what a page is for each results setting", () => {
@@ -337,7 +350,7 @@ describe("what the sections say", () => {
     const sub = textOf("sub");
     const subWork = section("work", sub);
     expect(subWork).not.toContain("(From the main bot)");
-    expect(subWork).toContain('Your first message, starting "(From your project bot)"');
+    expect(subWork).toContain('Your first message ("(From your project bot)")');
     expect(subWork).toContain('"Status: done"');
     expect(section("state", sub)).not.toContain("The main bot follows you");
     // A sub bot is not told about making sub bots.
@@ -360,10 +373,10 @@ describe("what the sections say", () => {
     expect(custom.flags.customRules).toBe(true);
     const work = composeSystem(custom).text;
     expect(work).toContain("Hand everything to a worker, always, with app_handoff, and wait for nothing.");
-    expect(work).not.toContain("A good handoff has a short name");
+    expect(work).not.toContain("A good handoff, and every follow-up, has a short name");
     expect(work.slice(work.indexOf("<work>\n"), work.indexOf("</work>"))).not.toMatch(/^- /m);
     expect(v2("manager").flags.customRules).toBe(false);
-    expect(textOf("manager")).toContain("A good handoff has a short name");
+    expect(textOf("manager")).toContain("A good handoff, and every follow-up, has a short name");
   });
 
   it("the plugins' slot lines are in their sections: reply.output at the end of <reply>, state.extra in <state>, actions.tags in <actions>", () => {
@@ -376,10 +389,62 @@ describe("what the sections say", () => {
     const reply = section("reply", full);
     expect(reply.trimEnd().endsWith("then fixes what the command reports.") || reply.includes("--render-report")).toBe(true);
     expect(reply.indexOf("When a message signals doubt")).toBeLessThan(reply.indexOf("--render-report"));
-    expect(section("state", full)).toContain("Acme state: the shelf is in '/home/a/eeg/.bot/artifacts/acme/shelf'.");
+    expect(section("state", full)).toContain("Acme state: the shelf is in '<artifacts folder>/acme/shelf'.");
     expect(section("actions", full)).toContain("- <acme>JSON</acme> shows an acme.");
     expect(section("actions", full)).toContain("- <whiteboard");
     // A plugin line is one line within its caps: the section never takes a second paragraph from one.
     expect(full.split("<acme>JSON</acme>").length - 1).toBe(1);
+  });
+});
+
+describe("the rules the v2 text keeps from the legacy one (the fix round after the M4 review)", () => {
+  const text = textOf("manager", { slots: withPluginSlots([REPORT]) });
+  const section = (name: SectionId, from = text) => from.slice(from.indexOf(`<${name}>\n`), from.indexOf(`</${name}>`));
+
+  it("a status with a pending decision: the card first, then <choices>; the card is not waited for or repeated in text", () => {
+    expect(section("reply")).toContain("With a decision pending, the card comes first, then <choices>");
+    expect(section("reply")).toContain("Do not wait for the card or repeat its numbers");
+  });
+
+  it("numbers already in the conversation are data you have: carded with how fresh they are; never \"no tools\"; the missing-data shape is for no numbers at all", () => {
+    const reply = section("reply");
+    expect(reply).toContain("Numbers already in this conversation (a worker's last report, earlier messages, a file you read), however few or old, are data you have");
+    expect(reply).toContain("mark what is unconfirmed and as of when");
+    expect(reply).toContain("Never answer that you have no tools or cannot check");
+    expect(reply).toContain("No numbers anywhere in this conversation: one sentence on what is missing");
+    expect(reply).toContain("never bullets, a table or a page");
+    // An asked status whose numbers come from an earlier worker report.
+    const example = reply.slice(reply.indexOf("<example>"), reply.indexOf("</example>"));
+    expect(example).toContain("(App: worker report, 14:20");
+    expect(example).toContain("User: 現在進度怎麼樣？");
+    expect(example).toContain("<card");
+  });
+
+  it("choice labels follow the reply's language; file links are never bare or relative; code explanations keep their references", () => {
+    const reply = section("reply");
+    expect(reply).toContain("choice labels included");
+    expect(reply).toContain("never a bare or relative path");
+    expect(reply).toContain("file_path:line references, commands and identifiers as they are");
+    expect(reply).toContain("a chart,");
+    expect(reply).toContain("several figures: say so");
+  });
+
+  it("<work>: a worker's report is news and never <no-reply/>; every follow-up quotes the user's words; a blocked call keeps its trigger and no <choices>", () => {
+    const work = section("work");
+    expect(work).toContain("a worker's report never does");
+    expect(work).toContain("and every follow-up, has a short name and a self-contained task that quotes the user's own words");
+    expect(work).toContain("denied by the Claude Code auto mode classifier");
+    expect(work).toContain("with no <choices> block");
+    expect(work).toContain("do not retry");
+  });
+
+  it("<state>: the archive's files start with \"[date time] Who:\"", () => {
+    expect(section("state")).toContain('each message starting "[date time] Who:"');
+  });
+
+  it("the report slot line names the artifacts folder neutrally, the same for every bot", () => {
+    const other = textOf("manager", { name: "other", folder: "/Volumes/o/other", slots: withPluginSlots([REPORT]) });
+    expect(section("reply", other)).toBe(section("reply"));
+    expect(section("reply")).not.toContain("/.bot/artifacts");
   });
 });

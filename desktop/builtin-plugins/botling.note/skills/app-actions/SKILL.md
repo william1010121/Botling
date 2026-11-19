@@ -55,5 +55,13 @@ When the user says `/design` or asks for a design, the result is a Claude Design
 ## Other lines
 
 - The whiteboard picture `<whiteboard …>` has its own skill (botling.whiteboard).
-- Routines (`app_routines`): the tool's description has the operations and limits.
+- Routines (`app_routines`): the tool's description has the operations and limits; the older file's details are in the next section.
 - The Note: the note skill (botling.note) has the format; the `app_note_*` tools read and change it.
+
+## Routines: the older cron file
+
+`.bot/routines.cron` (a sub bot's: `.bot/sub-bots/<id>/routines.cron`) is crontab format, one job per line: `minute hour day month weekday Name: what to do`, where what to do is a one-line prompt or `@file-path` (follow that file when the time comes). A leading `#` pauses a job; deleting the line removes it. The app still runs the file and `app_routines` lists, pauses, resumes and cancels its jobs too, so prefer the tool to editing the file. Never encode a one-time request as a yearly cron job.
+
+- A script or monitor you start can wake you by appending the line `@once Alert: what happened` to the file; the app runs it once at its next check and removes the line.
+- A watch (`kind=watch`) is the same as a line `*/10 * * * * Name: !shell command`: only a non-zero exit, a timeout or an output line starting with `ALERT` wakes you, with its output, to decide what to do (once per failing streak, again after 6 hours or after it passed).
+- Confirm a routine to the user only after the tool succeeded, say what changed, and show actionable errors.

@@ -674,6 +674,7 @@ export class Bot {
 
   get commandFolder(): string { return this.cards.commandFolder; }
   componentNote(): string { return this.cards.componentNote(); }
+  writesCardsOnly(): boolean { return this.cards.writesCardsOnly(); }
   static pluginCard(card: string): boolean { return BotCards.pluginCard(card); }
 
   // ------------------------------------------------------------------------------------------

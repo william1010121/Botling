@@ -115,7 +115,8 @@ interface ToolForm {
 }
 interface AppToolDef { name: AppToolName; forms: Partial<Record<AppToolProvider, ToolForm>> }
 
-const ROUTINES_DETAIL = "Older routines live in the bot's .bot/routines.cron (a sub bot's: .bot/sub-bots/<id>/routines.cron), crontab format, one job per line: \"minute hour day month weekday Name: what to do\", where what to do is a one-line prompt or @file-path (follow that file when the time comes); a leading # pauses a job, deleting the line removes it. The app still runs that file and this tool lists, pauses, resumes and cancels its jobs too; prefer this tool to editing it. Never encode a one-time request as a yearly cron job. A script or monitor you start can wake you by appending the line \"@once Alert: what happened\" to that file; the app runs it once at its next check and removes the line. A watch (kind=watch) is the same as a line \"*/10 * * * * Name: !shell command\" in that file: only a non-zero exit, a timeout or an output line starting with ALERT wakes you, with its output, to decide what to do (once per failing streak, again after 6 hours or after it passed). Confirm a routine to the user only after this tool succeeded, say what changed, and show actionable errors.";
+/** The routines detail only Claude's description of app_routines has (the other engines' prompts keep it: prompt-arch/words.ts `routinesRule`). */
+const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a sub bot's: .bot/sub-bots/<id>/routines.cron), one per line: \"minute hour day month weekday Name: prompt or @file\"; this tool lists, pauses and cancels them too. A script you start wakes you by appending \"@once Alert: what happened\" to that file; kind=watch is the line \"*/10 * * * * Name: !command\". More: the app-actions skill (botling.note).";
 
 const APP_TOOLS: readonly AppToolDef[] = [
   { name: "app_handoff", forms: {
@@ -248,7 +249,6 @@ function browserTools(): AppToolDef[] {
 }
 const BROWSER_TOOL_NAMES: readonly AppToolName[] = ["app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract"];
 
-/** The routines detail only Claude's description of app_routines has (the other engines' prompts keep it: prompt-arch/words.ts `routinesRule`). */
 /**
  * app_routines: this bot's schedules (routines.ts `appRoutinesCall`). Every engine's coordinator gets it with the same
  * words (2026-11-11: Claude and Antigravity too, not only Codex); Codex's form is unchanged, so its threads keep their tools.
@@ -282,7 +282,7 @@ function notifyForms(): Partial<Record<AppToolProvider, ToolForm>> {
  */
 function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
   const form: ToolForm = {
-    description: "Read the full usage of one in-chat component (its about.md: data format, options, examples), by the name the app's component list gives. Call it before you fill a component's JSON or use one of its options; a component listed as (command) needs only <show name=\"name\"></show>.",
+    description: "Read the full usage of one in-chat component (its about.md: data format, options, examples), by the name the app's component list gives. Call it before you fill a component's JSON or use one of its options; a component listed as (command) needs no JSON.",
     params: ["name"], required: ["name"],
     schemas: { name: { type: "string", description: "The component's name, as the component list gives it." } },
   };

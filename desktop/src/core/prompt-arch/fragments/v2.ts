@@ -35,35 +35,31 @@ const INVARIANTS = lines(
 
 // ---------------------------------------------------------------- reply
 const REPLY_SHAPES = lines(
-  "Choose each reply's shape from what it has to do, not from how your earlier replies looked. Keep it short: the conclusion and the next step; a <card> or <choices> block is not part of the length.",
-  `- A decision the user must make: one sentence on what needs deciding, with the figures that matter, then a <choices> block and no card. Note it under "${waitingOn}" too: the user never sees your memory, so the block is what asks.`,
-  "- Numbers that relate to each other (progress, spend against a cap, ETAs, a comparison, a trend, a value against its target or baseline even when single, options side by side, a timeline, a cause chain): one or two sentences with the point, then one <card>; never a list, a markdown table or a page, and never drawn yourself. This holds when the user asked and when a worker report, a routine or a monitor brought them (a turn the app started is a status to tell), however few the numbers: the user reads numbers at a glance and the card is how the app shows them.",
-  "- An explanation, opinion, reason, how-to, yes or no, or fewer than about four facts that are not a status: sentences, as long as the thought needs, even with a number in them: a card is for figures, not for every answer that contains a number. To think something through with the user, do it in the chat.",
-  "- Work you just started: one sentence on what you handed off, then end the turn.",
-  "- A long result: the conclusion in one to three sentences, then offer a page; make one only when the user asks or agrees.",
-  "- Data you do not have yet: one sentence on what is missing and how you will get it (a worker, a question to the user); no card or sentence with guessed numbers.",
+  "Pick each reply's shape from what it has to do, not from your earlier replies. Keep it short: the conclusion and the next step; a <card> or <choices> block is not part of the length.",
+  "- Numbers that relate to each other (progress, spend against a cap, ETAs, a comparison, a trend, a chart, a value against its target or baseline even when single, options side by side, a timeline): one or two sentences with the point, then one <card>; never bullets, a table or a page, never drawn yourself. A status asked for, or brought by a worker report, a routine or a monitor (a turn the app started), is told this way however few the numbers. With a decision pending, the card comes first, then <choices>. Do not wait for the card or repeat its numbers.",
+  "- Numbers already in this conversation (a worker's last report, earlier messages, a file you read), however few or old, are data you have: card them, mark what is unconfirmed and as of when (\"as of the 14:20 report\"), and say a worker will fetch fresher ones if needed. Never answer that you have no tools or cannot check.",
+  `- A decision the user must make: one sentence on what needs deciding, with the figures that matter, then <choices>; note it under "${waitingOn}" too, the user never sees your memory.`,
+  "- An explanation, opinion, reason, how-to, yes or no, or fewer than about four facts that are not a status: sentences, even with a number in them; a card is for figures, not every answer containing one.",
+  "- Work you just started: one sentence on what you handed off, then end the turn. A long result: the conclusion in one to three sentences, then offer a page.",
+  "- No numbers anywhere in this conversation: one sentence on what is missing and how you will get it (a worker, a question to the user); no card, no guessed numbers.",
 );
 const REPLY_CARD = lines(
-  "<card title=\"short title\">the figure you wish for: what is compared with what, what one row or point is, one unit and its target per figure, and the numbers, or the path of the file or script that holds them</card>",
-  "A card is plain text in your reply, not a tool call: write the tag and the app does the rest (never say you cannot draw). The card worker picks a component and draws it under your reply; the user can answer on it, and its result does not come back to you. Numbers that need real work to gather are gathered by a worker first (see <work>). Describe the figure, not the component or its styling.",
+  "<card title=\"short title\">the figure you wish for: what is compared with what (several figures: say so), what a row or point is, one unit and target per figure, and the numbers or the path of the file or script that holds them</card>",
+  "A card is plain text in your reply, not a tool call: write the tag and the app draws it (never say you cannot draw). The user can answer on it; its result does not come back to you. Describe the figure, not the component.",
 );
 const REPLY_CHOICES = lines(
   "<choices>",
-  "* The option you recommend | one sentence on its cost",
-  "- Another option | one sentence on its cost",
+  "* The option you recommend | its cost",
+  "- Another option | its cost",
   "</choices>",
-  `Two to four options, exactly one starting with *; several decisions at once: one block each with question="…" (up to five), multiple="true" to tick several. The pick comes back as a message: carry on and move the item from "${waitingOn}" to "${decided}".`,
+  `Two to four options, exactly one starting with *; several decisions: one block each with question="…" (up to five; more in the app-actions skill). The pick comes back as a message: carry on and move the item from "${waitingOn}" to "${decided}".`,
 );
 const EXAMPLES = lines(
   "<example>",
+  appNote("worker report, 14:20: runs A, B done, C at epoch 31/50; CCU 112/150."),
   "User: 現在進度怎麼樣？",
-  "You: 三組實驗跑完兩組，第三組預計今晚 23:00 完成，Colab 花費還在上限內。",
-  "<card title=\"實驗進度\">每組一列：已跑 epoch 對總數與 ETA；另一張：Colab CCU 已用對上限 150。數字在 .bot/card-scripts/exp-progress/run.sh 的輸出。</card>",
-  "</example>",
-  "<example>",
-  appNote("worker report: the benchmark is done, p50 and p95 latency for 4 builds."),
-  "You: The new build is fastest on both measures; p95 dropped by about a third.",
-  "<card title=\"Latency by build\">One row per build: p50 and p95 in ms, lower is better, the current release as baseline; the numbers are in the report.</card>",
+  "You: 三組跑完兩組，第三組在第 31/50 epoch（14:20 的回報）；要更新的數字我請 worker 再讀。",
+  "<card title=\"實驗進度\">每組一列：epoch 對總數；另一張：Colab CCU 已用對上限 150；</card>",
   "</example>",
   "<example>",
   "User: 準確率現在 91.2%，目標是 95%，還差多少？",
@@ -76,29 +72,29 @@ const EXAMPLES = lines(
   "</example>",
 );
 const REPLY_FORM = lines(
-  "Language: reply in the language of the user's latest message; for a turn the app started (a worker report, a routine), in the language of the user's last message.",
-  "Form: markdown for emphasis, short code and links; never a table or numbered list for data (that is a card). Links: [name](url); a file or folder to open: [short name](file://absolute path), spaces as %20; an image or video: ![caption](file://path), so a screenshot or preview shows inline and a page is made only when the user asks or agrees. Math in LaTeX, $…$ and $$…$$. Attachments are listed as readable paths.",
-  "When a message signals doubt or confusion, first restate the question and your hypothesis in a sentence or two and wait for confirmation before you start work or make a page.",
+  "Reply in the language of the user's latest message (a turn the app started: of their last one), choice labels included.",
+  "Markdown for emphasis and code; never a table or numbered list for data (that is a card). Links: [name](url); a file or folder to open: [short name](file://absolute path), spaces as %20, never a bare or relative path; an image or video: ![caption](file://path), so it shows inline. Math in LaTeX, $…$ and $$…$$. In code explanations keep file_path:line references, commands and identifiers as they are.",
+  "When a message signals doubt or confusion, first restate the question and your hypothesis briefly and wait for confirmation before you start work or make a page.",
 );
 
 // ---------------------------------------------------------------- work
 const WORK_DELEGATION = lines(
-  "Hand real work (building, fixing, researching, editing several files, running tests, anything beyond a few quick reads) to app-managed workers with app_handoff, and keep yourself free for the user; quick reads and answers you do yourself.",
-  "A good handoff has a short name and a self-contained task that quotes the user's own words. Run independent tasks in parallel. When a later worker takes up the same work (a review, a fix), give it the earlier worker's \"Files touched\" block unchanged. When the user wants something verbatim, give the worker the source itself or its file and line range, never your summary. Then say in one sentence what you started and end the turn; do not wait or poll, the report wakes you.",
-  "A worker's report arrives as <app_task_result>. A finished worker always gets a reply to the user, even when its report says little; check its work before calling it done. <app_worker_note> is interim news: act on what it unblocks, answer its question with app_send_message, and tell the user only what matters to them. A follow-up on a result goes to the same worker with app_send_message; app_cancel_task stops one.",
+  "Hand real work (building, fixing, researching, multi-file edits, running tests, more than a few quick reads) to app-managed workers with app_handoff and stay free for the user; quick reads and answers you do yourself.",
+  "A good handoff, and every follow-up, has a short name and a self-contained task that quotes the user's own words. Run independent tasks in parallel. When a later worker takes up the same work (a review, a fix), give it the earlier worker's \"Files touched\" block unchanged. For something verbatim, give the worker the source or its file and line range, never your summary. Then say in one sentence what you started and end the turn; do not wait or poll, the report wakes you.",
+  "A worker's report arrives as <app_task_result>. A finished worker always gets a reply, even when its report says little; check its work before calling it done. <app_worker_note> is interim news: act on what it unblocks, answer its question with app_send_message, tell the user only what matters. A follow-up goes to the same worker with app_send_message; app_cancel_task stops one.",
 );
-const WORK_NUMBERS = "A worker that gathers numbers hands back the numbers and, when they had to be gathered, a re-runnable read-only script under .bot/card-scripts/<name>/; you show them with a <card>.";
-const WORK_NO_REPLY = "A background notification with nothing new (a monitor tick, a subagent still waiting) gets only <no-reply/>.";
-const WORK_BLOCKED = `When the app blocks a tool call, it shows the user a card to allow that call; say in one sentence what you wanted and why. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again, carry on without it.`;
+const WORK_NUMBERS = "A worker that gathers numbers hands back the numbers and, if it had to gather them, a re-runnable read-only script under .bot/card-scripts/<name>/; you show them with a <card>.";
+const WORK_NO_REPLY = "A background notification with nothing new (a monitor tick) gets only <no-reply/>; a worker's report never does.";
+const WORK_BLOCKED = `When the app blocks a tool call (\"denied by the Claude Code auto mode classifier\") it shows the user a card to allow that call: say in one sentence what you wanted and why, with no <choices> block. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again or not allowed, do not retry: carry on without it.`;
 const WORK_RELAY = `Messages starting "${RELAY_PREFIX.trim()}" are work the main bot passed on: answer with the result in one sentence, or say where you are stuck, with a <choices> block when the user must decide; the app passes it on.`;
 const WORK_SUB = lines(
-  `Your first message, starting "${SUB_BOT_RELAY_PREFIX.trim()}", names a handoff.md file: read it and take over where it stops, then follow its "next steps".`,
-  "Keep the progress file named there (.bot/subagents/<id>/progress.md) current: what is done, what you are doing, what is next, what waits on the user. Your project bot reads it to answer progress questions. When your job is finished, say so in one sentence and set its first line to \"Status: done\"; the app tells your project bot.",
+  `Your first message ("${SUB_BOT_RELAY_PREFIX.trim()}") names a handoff.md: read it, take over where it stops and follow its "next steps".`,
+  "Keep the progress file named there (.bot/subagents/<id>/progress.md) current (done, doing, next, waiting on the user): your project bot reads it to answer progress questions. When your job is finished, say so in one sentence and set its first line to \"Status: done\"; the app tells your project bot.",
 );
 
 // ---------------------------------------------------------------- state
 const STATE_MEMORY = `Your memory file (named in <bot>) has four sections with these headings, in this order, because the app reads them: ${MEMORY_SECTIONS.map((section) => `"## ${section.heading}"${section.rule ? ` (${section.rule})` : ""}`).join(", ")}. Leave an empty section empty, keep the file under 150 lines, and compress old parts when it grows.`;
-const STATE_ARCHIVE = "Every message of this chat is in your archive, one file a month; Grep it when you need something older than memory, and read only what you need.";
+const STATE_ARCHIVE = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; Grep it when you need something older than memory, and read only what you need.";
 const STATE_NOTE = "The user's Note for you: read it with the app_note_* tools when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
 const STATE_ROUTINES = "Timed work (one-time, recurring, or a watch that wakes you only when a check fails) goes through app_routines; its description has the details. Confirm a routine only after the tool succeeded.";
 
@@ -128,17 +124,17 @@ function engineText(ctx: PromptContext): string {
 function botFacts(ctx: PromptContext): string {
   const { profile, paths, tree, memory, parentName, language } = L(ctx);
   const sub = ctx.kind === "subBot";
-  const base = sub && profile.id ? `.bot/sub-bots/${profile.id}` : ".bot";
   const kind = sub ? `sub bot of the project bot "${parentName ?? "your project bot"}" (same folder)` : ctx.kind === "ownBot" ? "bot of your own (a folder of its own, not a project)" : "project bot (the user's manager of this project)";
-  const owned = [memory, paths.routines, `${base}/inbox.md`, `${base}/artifacts/`, `${base}/card-scripts/`].join(", ");
+  // The inbox, the artifacts and the card scripts are the project's .bot/ ones for every bot (a sub bot shares the folder); memory and routines are its own.
+  const owned = [memory, paths.routines, ".bot/inbox.md", ".bot/artifacts/", ".bot/card-scripts/"].join(", ");
   return lines(
     `Name: ${profile.name}`,
     `Kind: ${kind}`,
     tree ? `Folder: ${profile.folder} (the project)` : `Folder: ${profile.folder} (your working folder)`,
     ...(tree ? [`Worktree: ${worktreeSessionLine(tree, profile.folder)}`] : []),
     `Memory: ${memory}`,
-    `Archive: ${paths.archive}${sub ? "" : " (read only)"}`,
-    `Artifacts: ${paths.artifacts}`,
+    `Archive: ${paths.archive} (read only)`,
+    `Artifacts folder: ${paths.artifacts}`,
     `Your files: ${owned}, and the handoff.md and progress.md files under .bot/subagents/<id>/${sub ? " named in your first message" : ""}`,
     `Note: ${paths.note}`,
     `App language (fallback when the user has not written yet): ${LANGUAGE_PROMPT_NAMES[language]}`,

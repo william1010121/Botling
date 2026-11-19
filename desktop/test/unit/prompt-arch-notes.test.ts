@@ -161,4 +161,19 @@ describe("B4: the component note lists components without re-explaining the tags
     expect(knowledgeChanges(now, knowledge)).toBe("(App: Components were updated; only what changed since you were last told, the rest is as before. You have 2 / 20.)\nChanged (this replaces what you had):\n- status (JSON): New.");
     expect(knowledgeChanges(knowledge, knowledge)).toBeNull();
   });
+  // B5 (M4 fix round): a head that writes only <card> is never taught <show>, in the list header or in the note for a component the user names with /.
+  it("a head that writes only <card> is not told about <show> (the list header, the / mention)", () => {
+    for (const k of [{ ...knowledge, cardsOnly: true }, { ...knowledge, viaCards: { hidden: 3 }, cardsOnly: true }, { ...knowledge, viaCards: { hidden: 3 }, examples: true, cardsOnly: true }]) {
+      const text = knowledgeFull(k);
+      expect(text).not.toContain("<show");
+      expect(text.slice(0, text.indexOf("\n"))).toContain("ccb.save");
+    }
+    expect(knowledgeFull(knowledge)).toContain("<show> also takes");
+    const mention = notes.componentMention(true, '"status"', "- status: A card.", true);
+    expect(mention).not.toContain("<show");
+    expect(mention).toContain("write <card title=");
+    expect(notes.componentMention(true, '"status"', "- status: A card.")).toContain('<show name="name">JSON</show> draws one');
+    // Told again when a bot's way of drawing changes.
+    expect(knowledgeChanges({ ...knowledge, cardsOnly: true }, knowledge)).toBe(knowledgeFull({ ...knowledge, cardsOnly: true }));
+  });
 });

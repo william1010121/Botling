@@ -49,8 +49,11 @@ export function slotLines(ctx: PromptContext, slot: PluginSlotId, worker = false
   return slotEntries(ctx, slot, worker).map((entry) => `- ${fillSection(entry.line, entry.tool, artifacts)}`);
 }
 
-/** The lines of `slot` as plain text, one entry each, filled in for this bot (the v2 layout writes its own markers). */
+/**
+ * The lines of `slot` as plain text, one entry each (the v2 layout writes its own markers). The folder a line names with `{{artifacts:…}}` is told as
+ * "<artifacts folder>": the bot's own path is in <bot>, so sections 1–7 stay the same for every bot of a kind (design §5).
+ */
+export const NEUTRAL_ARTIFACTS = "<artifacts folder>";
 export function slotTexts(ctx: PromptContext, slot: PluginSlotId): string[] {
-  const artifacts = ctx.desktop ? artifactsFolder(ctx) : "";
-  return slotEntries(ctx, slot).map((entry) => fillSection(entry.line, entry.tool, artifacts));
+  return slotEntries(ctx, slot).map((entry) => fillSection(entry.line, entry.tool, NEUTRAL_ARTIFACTS));
 }

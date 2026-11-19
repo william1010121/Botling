@@ -245,12 +245,12 @@ export class ComponentLibrary {
   }
 
   /** What goes to the bot, unseen, with a message that names components with / (`mentionNote(for:)`). */
-  mentionNote(text: string): string | null {
+  mentionNote(text: string, cardsOnly = false): string | null {
     const named = this.mentioned(text);
     if (!named.length) return null;
     const one = named.length === 1;
     const list = named.map((name) => `"${name}"`).join(", ");
-    return componentMention(one, list, this.catalog(named));
+    return componentMention(one, list, this.catalog(named), cardsOnly);
   }
 
   /** What the page needs to draw it (`ChatPayload.ComponentInfo`). */
@@ -439,6 +439,8 @@ export interface ComponentKnowledge {
    * is given the whole list with each usage (`cardBriefing`). `hidden`: how many components that leaves out of its note.
    */
   viaCards?: { hidden: number };
+  /** The head writes only `<card>` (`headWritesCards`): its notes never teach `<show>`. */
+  cardsOnly?: boolean;
 }
 
 /** "- name (command): first line" or "- name (JSON): first line" (`ownLine`): how to fill it, and what it is for. */
@@ -470,6 +472,7 @@ export function componentKnowledgeFor(library: Pick<ComponentLibrary, "names" | 
     return {
       own: kept.map((name) => ({ name, text: ownLine(library, name) })), others: [], limit: COMPONENT_LIMIT,
       ...(builtIn.length ? { builtIn } : {}), ...(examples && !cardsOnly ? { examples } : {}), ...notBuiltIn, viaCards: { hidden: everything.length - kept.length },
+      ...(cardsOnly ? { cardsOnly } : {}),
     };
   }
   return {
@@ -480,6 +483,7 @@ export function componentKnowledgeFor(library: Pick<ComponentLibrary, "names" | 
     ...(builtIn.length ? { builtIn } : {}),
     ...(examples && !cardsOnly ? { examples } : {}),
     ...notBuiltIn,
+    ...(cardsOnly ? { cardsOnly } : {}),
   };
 }
 
@@ -498,7 +502,7 @@ export const VIA_CARDS_NOTE = (hidden: number): string => viaCardsNote(hidden);
  */
 export function knowledgeFull(k: ComponentKnowledge): string {
   const count = countedComponents(k.own.map((e) => e.name), k.builtIn ?? []).length;
-  let text = `${k.viaCards ? componentsHeaderViaCards(!!k.examples) : componentsHeader(count, k.limit, !!k.examples)}\n` + k.own.map((e) => e.text).join("\n");
+  let text = `${k.viaCards ? componentsHeaderViaCards(!!k.examples, !!k.cardsOnly) : componentsHeader(count, k.limit, !!k.examples, !!k.cardsOnly)}\n` + k.own.map((e) => e.text).join("\n");
   if (k.notBuiltIn?.length) text += `\n${NOT_BUILT_IN_NOTE(k.notBuiltIn)}`;
   if (k.others.length) text += NOTE_COMPONENTS_SHELF + k.others.map((e) => e.text).join("\n");
   // A bot that reaches the other components through cards: the usual note over the built-ins alone, then one line on the rest.
@@ -511,7 +515,7 @@ export const NOT_BUILT_IN_NOTE = (names: readonly string[]): string => notBuiltI
 /** Only what changed since `told`; null when nothing did (`changes(since:)`). */
 export function knowledgeChanges(k: ComponentKnowledge, told: ComponentKnowledge): string | null {
   // The bot went from the whole list to the built-ins alone (or back): what it was told no longer fits, so it is told again.
-  if (!!k.viaCards !== !!told.viaCards) return knowledgeFull(k);
+  if (!!k.viaCards !== !!told.viaCards || !!k.cardsOnly !== !!told.cardsOnly) return knowledgeFull(k);
   const toldOwn = new Map(told.own.map((e) => [e.name, e.text]));
   const toldOthers = new Map(told.others.map((e) => [e.name, e.text]));
   const library = new Set([...k.own.map((e) => e.name), ...k.others.map((e) => e.name)]);
