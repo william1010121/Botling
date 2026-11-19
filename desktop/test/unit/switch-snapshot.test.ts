@@ -37,6 +37,8 @@ describe("encodeResFrames (F6)", () => {
     "a snapshot-sized answer (about 2.5 MB)": res({ bots: Array.from({ length: 900 }, (_, i) => ({ id: `b${i}`, prompt: "p".repeat(900) + i })), templates: { a: "<div>\"quoted\"\n</div>".repeat(60_000) } }),
     "CJK, emoji and escapes across part borders": res({ text: "網頁預覽卡片🙂\n\"\\\u0001".repeat(RES_PART_CHARS) }),
     "exactly one part over a frame": res({ text: "x".repeat(1_048_000) }),
+    "200,000 ASCII characters (one frame although it is over a third of the limit in characters)": res({ text: "x".repeat(200_000) }),
+    "100,000 CJK characters (under the limit in characters, over it in bytes)": res({ text: "網".repeat(100_000) }),
     "an error answer": { t: "res", req: "r1", ok: false, error: { code: "not_found", message: "no" } } as unknown as MessageOf<"res">,
   };
   for (const [name, message] of Object.entries(cases)) {
@@ -44,6 +46,22 @@ describe("encodeResFrames (F6)", () => {
       expect(encodeResFrames(message, "server", LOCAL)).toEqual(legacyEncodeResFrames(message, "server", LOCAL));
     });
   }
+
+  it("sends what fits a frame in bytes as the one frame, and what does not as parts, whatever its length in characters", () => {
+    const ascii = encodeResFrames(res({ text: "x".repeat(200_000) }), "server", LOCAL);
+    expect(ascii.ok && ascii.texts.length).toBe(1);
+    const cjk = encodeResFrames(res({ text: "網".repeat(100_000) }), "server", LOCAL);
+    expect(cjk.ok && cjk.texts.length).toBeGreaterThan(1);
+  });
+
+  it("refuses a binary frame's type and a value that cannot be written as JSON the way the two-pass encoding did", () => {
+    const chunk = { t: "content.chunk", req: "r1", offset: 0, bytes: new Uint8Array(4) } as unknown as MessageOf<"res">;
+    expect(encodeResFrames(chunk, "server", LOCAL)).toEqual(legacyEncodeResFrames(chunk, "server", LOCAL));
+    expect(encodeResFrames(chunk, "server", LOCAL)).toMatchObject({ ok: false, reason: "malformed" });
+    const big = res({ n: 1n });
+    expect(encodeResFrames(big, "server", LOCAL)).toEqual(legacyEncodeResFrames(big, "server", LOCAL));
+    expect(encodeResFrames(big, "server", LOCAL)).toMatchObject({ ok: false, reason: "malformed" });
+  });
 
   it("refuses what the two-pass encoding refused, with the same reason and words", () => {
     const tooBig = res({ text: "x".repeat(RES_PART_CHARS * RES_PARTS_MAX + 5) });
