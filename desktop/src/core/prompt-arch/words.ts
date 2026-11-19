@@ -225,7 +225,7 @@ export const WHITEBOARD_PICTURE_LINE = "  To give your card on the main bot's wh
 export const CARD_SCRIPTS_LINE = "  Preprocess scripts you write for your own cards go in .bot/card-scripts/<component-name>/ and your <show name=\"…\" command=\"…\"> uses that path; shared scripts stay in the component library's ccb-components/scripts/<name>/ (Maintainer's).";
 export const SHOW_LINE = "  To show data with a component: add <show name=\"component name\">JSON matching its format</show> to your reply.";
 /** A POSIX shell single-quoted word (paths with spaces or quotes stay one argument). */
-export const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
+export const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`; // prompt-lint-allow: escaping one word, not prompt text
 
 /**
  * What a section's text may name (`{{…}}`), as the plugin that gave it wrote it: `{{command}}` the command it runs and `{{docs}}` the
@@ -233,9 +233,9 @@ export const shellQuote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
  */
 export function fillSection(text: string, tool: ReportTool | undefined, artifacts: string): string {
   return text
-    .replace(/\{\{artifacts:([^}]*)\}\}/g, (_all, rest: string) => shellQuote(`${artifacts}/${rest}`))
-    .replace(/\{\{command\}\}/g, () => tool?.command ?? "{{command}}")
-    .replace(/\{\{docs\}\}/g, () => (tool ? shellQuote(tool.docs) : "{{docs}}"));
+    .replace(/\{\{artifacts:([^}]*)\}\}/g, (_all, rest: string) => shellQuote(`${artifacts}/${rest}`)) // prompt-lint-allow: a placeholder the plugin's text names (`{{…}}`), filled from typed values
+    .replace(/\{\{command\}\}/g, () => tool?.command ?? "{{command}}") // prompt-lint-allow: a placeholder the plugin's text names (`{{…}}`), filled from typed values
+    .replace(/\{\{docs\}\}/g, () => (tool ? shellQuote(tool.docs) : "{{docs}}")); // prompt-lint-allow: a placeholder the plugin's text names (`{{…}}`), filled from typed values
 }
 export const REPORT_SECTION_ID = "botling.report.page";
 export const HAND_WRITTEN_PAGE = `one HTML page: a single file with its styles inline, starting with <!doctype html><meta charset="utf-8">,`;

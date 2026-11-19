@@ -45,7 +45,7 @@ export const isResultPublishing = (value: unknown): value is ResultPublishing =>
 /** `AppLanguage.preferred`: the first of the system's preferred languages the app has, else English. */
 export function preferredLanguage(languages: string[]): AppLanguage {
   for (const code of languages) {
-    const parts = code.replaceAll("_", "-").toLowerCase().split("-");
+    const parts = code.replaceAll("_", "-").toLowerCase().split("-"); // prompt-lint-allow: parsing a locale code, not prompt text
     switch (parts[0]) {
       case "en": return "en";
       case "zh": {
@@ -143,7 +143,7 @@ export function desktopPrompts(prompts: BotPrompts, profile: DesktopProfile, eng
 
 /** `BotPrompts.isPlainOK`: the reply is only "OK" (or nothing), punctuation and spaces aside. */
 export function isPlainOK(reply: string): boolean {
-  const trimmed = reply.replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, "");
+  const trimmed = reply.replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, ""); // prompt-lint-allow: reading a reply, not writing a prompt
   return trimmed.toUpperCase() === "OK" || trimmed === "";
 }
 
@@ -154,7 +154,7 @@ export const RESUME_NOTE = "(App: Now carry on with what you were doing before t
 /** `Bot.partsNote`: the user added to a message before it was answered; both go as one. */
 export const PARTS_NOTE = "(I sent this in parts before you answered; here is all of it:)\n\n";
 /** `Bot.withoutPartsNote`: a third part joins the first two, not a message that already says "in parts". */
-export const withoutPartsNote = (text: string) => (text.startsWith(PARTS_NOTE) ? text.slice(PARTS_NOTE.length) : text);
+export const withoutPartsNote = (text: string) => (text.startsWith(PARTS_NOTE) ? text.slice(PARTS_NOTE.length) : text); // prompt-lint-allow: reading a user message back, not writing a prompt
 
 
 /**
