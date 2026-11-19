@@ -36,7 +36,7 @@ import { idleList } from "./rail-idle";
 import { markViewed, readViewedWorkers, seenInChat } from "./rail-workers";
 import { SubBotNav } from "./SubBotNav";
 import { flashMs, headerNav, leaveMark, movePinned, newSubBotAsk, NEW_SINCE_PREFIX, pinnedTarget, rememberRoom, roomStep, togglePinned, type LastRooms } from "./sub-bot-nav";
-import { useAppKeys, useBottomControls, useBuiltinRunner } from "./app-hooks";
+import { useAppKeys, useBottomControls, useBuiltinRunner, useTabPicks } from "./app-hooks";
 import { PINNED_KEYS, leaveMarks, useWhiteboardChoice, type WebChrome } from "./app-shared";
 export type { WebChrome } from "./app-shared";
 import { ChatFrame } from "./chat-frame/ChatFrame";
@@ -200,9 +200,12 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const tabs = useMemo(() => (bot && !web ? mainTabsFor(chatMainTabs(view.plugins), bot) : []), [bot, web, view.plugins, chatSlots]);
   // botling.whiteboard's tab; with that plugin off there is no whiteboard.
   const boardTab = bot?.role === "main" ? tabs.find((candidate) => candidate.plugin === WHITEBOARD_PLUGIN) ?? null : null;
-  const remembered = bot && !watching ? shownTab(tabs, view.settings?.mainTabs?.[bot.id]) : null;
+  // Each bot's tab: the pick at once, settings.json's when none of ours is on its way (useTabPicks).
+  const tabPicks = useTabPicks(client, store, useCallback((failure: unknown) => setError(failure instanceof RequestFailed ? failure.error.message : String((failure as Error)?.message ?? failure)), []));
+  const shownKey = bot ? tabPicks.shown(bot.id) : null;
+  const remembered = bot && !watching ? shownTab(tabs, shownKey ?? undefined) : null;
   // The app's own Storage tab (StorageTab.tsx), right of the plugins' tabs; not in Botling Web.
-  const storageOn = !!bot && !web && !watching && view.settings?.mainTabs?.[bot.id] === STORAGE_TAB;
+  const storageOn = !!bot && !web && !watching && shownKey === STORAGE_TAB;
   // The main bot opens on the whiteboard unless you last picked Chat (or Storage): the choice is kept for the next start.
   const tab = storageOn ? null : remembered ?? (boardTab && whiteboardOn && !watching ? boardTab : null);
   // Dynamic tabs: the header draws Note and the Whiteboard, the tabs this bot pinned, the one on screen and the ones a plugin marked it for;
@@ -364,12 +367,8 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
     void client.request({ type: "bots.remove", botId: target.id }).catch(fail);
   }, [client, fail]);
 
-  /** Shows a plugin tab for a bot, the Storage tab (`STORAGE_TAB`), or none (Chat), and keeps it for next time. */
-  const chooseTab = useCallback((botId: string, next: MainTab | typeof STORAGE_TAB | null) => {
-    const key = next === STORAGE_TAB ? STORAGE_TAB : next ? tabKey(next) : null;
-    if ((store.getView().settings?.mainTabs?.[botId] ?? null) === key) return;
-    void client.request({ type: "settings.set", change: { key: "mainTab", value: { botId, tab: key } } }).catch(fail);
-  }, [client, store, fail]);
+  /** Shows a plugin tab for a bot, the Storage tab (`STORAGE_TAB`), or none (Chat), at once, and keeps it for next time. */
+  const chooseTab = tabPicks.choose;
   /** Pins a plugin tab for a bot (it then always shows in that bot's header) or unpins it. */
   const pinTab = useCallback((botId: string, next: MainTab, pinned: boolean) => {
     void client.request({ type: "settings.set", change: { key: "pinTab", value: { botId, tab: tabKey(next), pinned } } }).catch(fail);
