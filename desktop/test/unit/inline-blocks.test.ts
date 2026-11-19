@@ -204,7 +204,7 @@ describe("a Claude head with app workers writes only <card> (the guidance moved 
       expect(text).not.toContain(INLINE_EXAMPLES.split("\n")[0]!);
       expect(text).not.toContain("Charts: first decide what the figure must show");
     }
-    for (const word of ["progress, numbers or results", "ETAs", "a comparison", "a trend", "a timeline", "ONE <card>"]) expect(REPLY_SHAPE_RULE).toContain(word);
+    for (const word of ["progress, numbers or results", "ETAs", "a comparison", "a trend", "results against a target", "ONE <card>"]) expect(REPLY_SHAPE_RULE).toContain(word);
     expect(REPLY_SHAPE_RULE).toMatch(/never a bulleted list, a markdown table or a report page/);
   });
   it("the head only wishes for a figure: the <card> rule asks for the kind of figure, its shape, one unit and target per figure and the numbers; it names no component; and it no longer says the result reaches the head", () => {
