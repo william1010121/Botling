@@ -4,7 +4,7 @@ Every night a worker looks back at the day's commits and reviews and writes down
 mistake is not made a fourth time. The procedure is in [`lessons-retro.md`](lessons-retro.md). Hard rules that came
 out of this file are in [`code-standards.md`](code-standards.md).
 
-Last run: 2026-11-19T03:00+08:00 (main at `16e9698e`; commits on main and all `bot/*` branches since 2026-11-18T12:07, no review files changed in the window; the chat archive was not read).
+Last run: 2026-11-20T03:00+08:00 (main at `ad48b7f5`; commits on main and all `bot/*` branches since 2026-11-19T03:00, no review files changed in the window; the chat archive was not read).
 
 ## What goes in
 
@@ -221,7 +221,7 @@ Three kinds of mistakes, one category per evidence line:
   Maintainer ids are made, tests on main failed; the first fix repaired two of them, five more with the same cause
   failed until a second fix, and a later merge (`be8be56b`) was blamed in the meantime.
 - Tags: merge, test
-- Status: promoted → CS-04 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19; seen on 2 more days after promotion, mechanical guard proposed in the 2026-11-19 report)
+- Status: promoted → CS-04 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19; seen on 3 more days after promotion, mechanical guard proposed in the 2026-11-19 report; days 6 with 2026-11-20)
 - Evidence:
   - 2026-11-15 | bad-merge | `fix-main-tests-review.md` (tests failing on main since M5-04g `ff352ce8` and M5-13a) | fix `8f296801`, merge `5159a781`
   - 2026-11-15 | bad-merge | (no review file; commit message) five more botlingd tests failing on main since `ff352ce8`, first blamed on M5-18a `be8be56b` | fix `fad57516`, merge `4dbe4909`
@@ -232,6 +232,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-17 | rework | `v3-pin-area-review.md` R1 (the re-recorded `plugins-list` golden broke `renderer-plugin-feed` and `m7-surfaces-2x`, which read the same fixture; the sweep was repeated three more times for the same fixture) | fixes `f1be2ca4`, `38372154`, `d26e08bc`, `677c979e`, `26fda633`
   - 2026-11-18 | bad-merge | (no review file; commit messages) after the 3.2.0 merges: a duplicate import, a test using a setter the merge removed, tests red on main fixed in the release commit | fix `cad544ddc`, `cf28c65db`, `7a735034f`
   - 2026-11-19 | bad-merge | (no review file; commit message) `main.ts` shrank in `12896c576`, but the check-lines test kept the old line count and failed on every checkout (ubuntu CI) | fix `e3d583647`
+  - 2026-11-20 | bad-merge | (no review file; commit messages) after the M3+M2 merges the `plugin-kernel-acceptance` test did not pin the three kernel goldens M2 re-recorded (found by the remote run's received values), and `card-recall-70` was merged with a re-recorded prompt matrix on the merged code | fix `ad48b7f54`, merge `d79040eb3`
 
 ## L-012 · A fix commit gets its own probe tests and a fresh mutation check
 - Rule: each fix in a review round comes with the probe that failed before it, and the fix round's single
@@ -259,13 +260,15 @@ Three kinds of mistakes, one category per evidence line:
   `process.execPath`), add a unit test that drives the packaged branch without starting Electron or opening windows
   Code that runs inside an Electron process (botlingd, the plugin host's utility process) and reads a `.asar` path uses
   `original-fs`: Electron's `node:fs` answers a folder of size 0 whose mtime is the clock, and plain-node tests never see it.
+  The packaged layout counts too: a file a bundle reads from its own folder is placed beside every such bundle, and a test derives the bundle folders from the build inputs.
 - Why: with the RunAsNode fuse off, `ELECTRON_RUN_AS_NODE=1` is ignored, so packaged `botlingd` would have started
   the app itself instead of its plugin host and PDF job; the branch's 39 tests passed.
 - Tags: build, test
-- Status: open · days 2 of 3 (2026-11-15, 2026-11-17)
+- Status: open · days 3 of 3 (2026-11-15, 2026-11-17, 2026-11-19)
 - Evidence:
   - 2026-11-15 | thin-check | `M6-07c-review.md` F1 F2 (branch `f460f996`: packaged children spawned as the app) | fix `e7580d9d`
   - 2026-11-17 | thin-check | `v3-m6/install-verify-review.md` (botling.dev hashed app.asar with `node:fs` inside Electron: no hash, a clock for builtAt, a good install reported as "neither"; every test ran in plain node) | fix `b3f96b07`, `9e4f5a4b`
+  - 2026-11-19 | thin-check | (no review file; commit messages) `build.mjs` placed the Antigravity helper only beside `out/server/`, but the packaged `out/main-v3` bundle reads it from its own folder: every Botling 3 build failed Antigravity validation ("Bundled Botling helper is missing"); the tests ran from the source tree | test `9919f49fd`, fix `c3f260099`, `d2edbb238`
 
 ## L-014 · A timing or two-process test passes many runs in a row before hand-off
 - Rule: a new test that starts servers, waits on timers or races processes is run at least 10 times in a row before
@@ -278,6 +281,7 @@ Three kinds of mistakes, one category per evidence line:
 - Evidence:
   - 2026-11-15 | thin-check | `M5-04c-review.md` re-review (two-server test flaky, 2 of 16 runs) | fix `43cbda13`
   - 2026-11-19 | thin-check | (no review file; commit messages) CI runs after the merge: `background-work-output` fake task ended after 0.6 s and a loaded runner overran it, `two-servers-peer` counted once instead of waiting for the log line, the perf gate took one slow run (263 ms against 113-167 ms) | fix `46f4bf8d6`, `826ee854c`
+  - 2026-11-19 | thin-check | (no review file; commit messages) four more timing flakes from the next CI run: the `site-tools` watcher rewrite, revoked-peer waiting for the log line, push F1 settling each batch, the gossip oversize set | fix `77a3e45f2`, `a52476fc0`
 
 ## L-015 · Secret bytes never reach error text, reports, logs or a durable queue
 - Rule: an error about a secrets file names the file, not its contents (no raw parser message); a secret typed in a
@@ -390,12 +394,14 @@ Three kinds of mistakes, one category per evidence line:
   that lacked a value the code writes (`TraceData.by`), a nullable id, a storage type that asked for more than it
   needs, an untyped test dependency fixed twice, an import name that clashed with an export of the same file.
 - Tags: build, test
-- Status: promoted → CS-06 (days 3 of 3: 2026-11-16, 2026-11-17, 2026-11-18)
+- Status: promoted → CS-06 (days 3 of 3: 2026-11-16, 2026-11-17, 2026-11-18; seen on 2 more days after promotion: 2026-11-19, 2026-11-20; mechanical guard proposed in the 2026-11-20 report)
 - Evidence:
   - 2026-11-16 | bad-merge | (no review file; commit messages) a line id can be null in `shell-fallback.test.ts`; the layout store's storage type asked for more than get and set | fix `c42bd5c5`, `81625739`
   - 2026-11-17 | bad-merge | `board-empty-plus-review.md` F1 (`subagent: true` is a type error, found by reading); `TraceData.by` lacked "app" ("typecheck failed after the merge"); `phase3a.spec` missed an import and the prompt helper's profile types | fix `860007e0`, `7ae93822`
   - 2026-11-18 | bad-merge | (no review file; commit messages) untyped `jsdom` declared as a module, then redone the repo's way; a missing `RemoteWorkerHost` import; type errors in two tests; an import that clashed with `message-body`'s own `chevron` export | fix `f3c5082a`, `af91bb3f`, `c32bb21d`, `e768eabe`, `3d3dfcc4`
   - 2026-11-18 | bad-merge | (no review file; commit messages) the pin-area model split forgot to import what its halves share (`SuggestView`, `suggestView`, `viewOf`); a test still called a setter that was gone | fix `517161238`, `7a735034f`
+  - 2026-11-19 | bad-merge | (no review file; commit message) the agy helper test imported `build.mjs` without types for its new exports (`AGY_HELPER_BUNDLE_DIRS`, `placeAgyHelper`) | fix `d2edbb238`
+  - 2026-11-20 | bad-merge | (no review file; commit messages) the merge confirmation of M3+M2 found type errors in source and four tests (`ownSkill` read `c.skills` through a Record, a `promptSection` kind, a spy callback type, `Stub.commandGuide`'s parameter, `slot.tool`); a symbol key against `Record<string, unknown>` in an engine-layer test | fix `4248d69e4`, `fd58c19f8`
 
 ## L-023 · A sentence in a prompt or brief that names an ability is true for every engine that receives it
 - Rule: a sentence in a bot prompt, worker brief or guide that names a tool, script, block kind or ability is checked
@@ -426,6 +432,7 @@ Three kinds of mistakes, one category per evidence line:
 - Status: open · days 1 of 3 (2026-11-19)
 - Evidence:
   - 2026-11-19 | rework | (no review file; commit messages, CI runs of the day) the macOS-runner differences fixed, then the fix lengthened the sockets, then undone; zsh fold limited to darwin; Windows-portable `cardScriptCommand` and `cardPictures` | fix `507174003`, `27c0aafc3`, `46f4bf8d6`, `826ee854c`
+  - 2026-11-19 | rework | (no review file; commit messages) the macOS runner again: the swap-outbox property ran 10,000 seeds on push and timed out (set to 2,000 on every event), the clone tests needed a temp folder that can clone | fix `315cbbf1b`, `909bfef78`
 
 ## L-025 · A workflow that repeats a step of `ci.yml` copies its environment, and a test compares the two
 - Rule: a new or changed workflow (release, nightly) that runs a step `ci.yml` already runs (typecheck, `npm ci` for the
@@ -444,6 +451,33 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-18 | rework | (no review file; commit message) the v3.2.3 tag build: the release typecheck ran out of memory (`release.yml` lacked the heap `ci.yml` had) | fix `2f776b9a5`
   - 2026-11-19 | rework | (no review file; commit messages) the same tag build: relay deps missing for `test:unit`, a 65-minute suite, plan job without the green-CI check and with `continue-on-error` | fix `630ad1ffa`, `697aca52b`, `27c0aafc3`
 
+## L-026 · A golden is read for its content before it is pinned, and a value used at module load is defined before its first use
+- Rule: after a golden is recorded (by the change that adds it or a re-record), the author reads the recorded text once
+  for `undefined`, `[object Object]`, empty sections and placeholders, and the test that pins it states what must
+  appear in it. A constant that another constant uses at module load is declared above the user (a `const` read before
+  its line is a temporal-dead-zone error or an "undefined" in a template string).
+- Why: the M4 Claude app-tools golden was recorded while `ROUTINES_DETAIL` was not yet initialised, so the golden held
+  the word "undefined" and the test happily matched it; only the remote run's received text showed the module-load error.
+- Tags: test
+- Status: open · days 1 of 3 (2026-11-20)
+- Evidence:
+  - 2026-11-20 | thin-check | (no review file; commit messages) `ROUTINES_DETAIL` was defined after `APP_TOOLS` (load-order error found by the remote run); the golden recorded earlier ended in "undefined" | fix `903b5e460`, `ce8f6b243`
+
+## L-027 · A speed shortcut (skip, delta, optimistic update) names the state it leaves out, and a test makes that state matter
+- Rule: a change that makes something faster by skipping work, sending only a difference or showing the result before
+  the answer comes back lists in its note what that shortcut does not carry (the component list, a worker's state, a
+  value the echo holds), and has a test in which exactly that state changes during the shortcut. A snapshot that omits
+  a field means "unchanged", never "empty".
+- Why: the start-up re-projection skipped unchanged workers and crash-cut workers stayed "running"; the bot switch
+  snapshot that sent the component list only when its version changed could empty the renderer's list; the optimistic
+  tab pick was undone by an unrelated `settings.updated` echo.
+- Tags: ui, wire, test
+- Status: open · days 2 of 3 (2026-11-18, 2026-11-19)
+- Evidence:
+  - 2026-11-18 | rework | (no review file; commit messages) the start-up re-projection skipped unchanged workers and the review found crash-cut workers stayed "running" | fix `97bdfe17`, from `1a7135ac`
+  - 2026-11-19 | rework | (no review file; commit messages) the switch snapshot that leaves the component list out emptied the renderer's list; probes for the epoch in the version and a library event during the snapshot | fix `5d0e2f5c9`, from `120488d0d`
+  - 2026-11-19 | rework | (no review file; commit messages) the optimistic main tab pick: an unrelated `settings.updated` holding the old value dropped the picks on their way; the newest echo must answer the older picks too | fix `679842187`, `c02706b41`, from `262331390`
+
 ## Watch list (seen once, not a lesson yet)
 
 - Plugin names matched by prefix: a `write` plugin `my` could run `my.plugin`'s commands
@@ -451,8 +485,7 @@ Three kinds of mistakes, one category per evidence line:
 - One helper copied into three files (`isPackagedElectron()`, `M6-07c-review.md` F3, fix `e7580d9d`).
 - Merging an old branch whose history held private host names, then resetting main (2026-11-15, chat of 17:35;
   `bot/v3-remote-test-clean` was merged instead). Becomes a lesson if a merge brings private strings in again.
-- A speed shortcut that skips state it must still report: the start-up re-projection skipped unchanged workers, and the
-  review found crash-cut workers stayed "running" (2026-11-18, fix `97bdfe17`, from `1a7135ac`). A second case makes it a lesson.
+- A speed shortcut that skips state it must still report: now L-027 (second case 2026-11-19).
 - A fix for a failing assertion that deletes it instead of finding the cause (`f984deeb`, 2026-11-17; the assertion
   guarded L-019). Recorded under L-019; a second deleted assertion makes it a lesson of its own.
 - Rebuilding a path from its nearest existing ancestor cut a character: `realFolder` dropped the first letter of a
