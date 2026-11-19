@@ -1,4 +1,4 @@
-import { packageAgyHelper } from './scripts/package-agy-helper.mjs';
+import { packageAgyHelper, placeAgyHelper } from './scripts/package-agy-helper.mjs';
 // Bundles Botling 2.0: main (CJS, Node), preload (CJS, sandboxed), core (CJS, utility process),
 // renderer (IIFE, browser: the React app page) and the chat frame (IIFE: Web/src's chat page,
 // unchanged, plus the desktop's additions). Output goes to out/, which is not committed.
@@ -98,7 +98,8 @@ packageAgyHelper(here);
 writeFileSync(join(out, "core", "characters.json"), JSON.stringify(readCharacters(here)));
 // botlingd runs the same core from out/server/: the files the core reads beside itself go there too.
 cpSync(join(out, "core", "characters.json"), join(out, "server", "characters.json"));
-if (existsSync(join(out, "core", "agy-file-helper.base64"))) cpSync(join(out, "core", "agy-file-helper.base64"), join(out, "server", "agy-file-helper.base64"));
+// The Antigravity file helper (data, see packageAgyHelper) goes beside every bundle that reads it: server and, for the packaged app's `--botlingd`, main-v3.
+placeAgyHelper(out);
 // The report command (reports/cli.ts), its guide and its licence notices are botling.report's (builtin-plugins/botling.report/build.json).
 console.log("built out/");
 }
