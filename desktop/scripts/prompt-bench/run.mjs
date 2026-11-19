@@ -101,7 +101,7 @@ async function main() {
   const casesFile = opt("cases"), outDir = opt("out");
   if (!casesFile || !outDir || !all("variant").length) { process.stderr.write("usage: run.mjs --cases cases.json --out dir --variant name=checkout[@salt] ... [--runs 3] [--model opus] [--effort medium] [--concurrency 4] [--budget 50] [--limit n] [--only ids] [--data dir] [--dry]\n"); process.exit(2); }
   const runs = Number(opt("runs", 3)), model = opt("model", "opus"), effort = opt("effort", "medium");
-  const concurrency = Number(opt("concurrency", 4)), budget = Number(opt("budget", 50)), timeoutMs = Number(opt("timeout", 100)) * 1000, attempts = Number(opt("attempts", 2)), retryFailed = args.includes("--retry-failed");
+  const concurrency = Number(opt("concurrency", 4)), budget = Number(opt("budget", 50)), timeoutMs = Number(opt("timeout", 60)) * 1000, attempts = Number(opt("attempts", 3)), retryFailed = args.includes("--retry-failed");
   const dry = args.includes("--dry");
   const only = opt("only") ? new Set(opt("only").split(",")) : null;
   const variants = parseVariants(all("variant"));
@@ -143,7 +143,8 @@ async function main() {
       if (!jobs.has(key)) jobs.set(key, { key, c, run, system: t.text, promptSha: t.sha, framing: t.framing });
     }
   }
-  const todo = [...jobs.values()].filter((j) => !done.has(j.key));
+  // Ordered by case and run, not by variant, so a run stopped at the budget has every variant for the cases it reached.
+  const todo = [...jobs.values()].filter((j) => !done.has(j.key)).sort((a, b) => (a.run - b.run) || (a.c.id < b.c.id ? -1 : 1));
   const spent0 = [...done.values()].reduce((a, s) => a + (s.cost ?? 0) + (s.lostEstimate ?? 0), 0);
   process.stdout.write(`variants ${variants.map((v) => v.name).join(", ")}; ${cases.length} cases x ${runs} runs; ${jobs.size} distinct calls (${plan.length} before sharing), ${done.size} done, ${todo.length} to do; spent so far $${spent0.toFixed(2)} of $${budget}\n`);
   for (const v of variants) process.stdout.write(`  ${v.name}: ${[...new Set(cases.map((c) => texts.get(`${v.name}|${c.botId}`).sha))].length} distinct prompts, e.g. ${texts.get(`${v.name}|${cases[0].botId}`).sha}\n`);
@@ -211,8 +212,17 @@ async function main() {
   for (const v of variants) {
     const records = plan.filter((p) => p.variant === v.name && done.get(p.key)?.ok).map((p) => ({ class: byCase.get(p.caseId).class, caseId: p.caseId, expect: byCase.get(p.caseId).expect, features: done.get(p.key).features }));
     const agg = aggregate(records);
-    results.variants[v.name] = { prompts: [...new Set(cases.map((c) => texts.get(`${v.name}|${c.botId}`).sha))].length, aggregate: agg };
+    const perCase = {};
+    for (const p of plan) if (p.variant === v.name && done.get(p.key)?.ok) (perCase[p.caseId] ??= []).push(done.get(p.key).features.shape);
+    results.variants[v.name] = { prompts: [...new Set(cases.map((c) => texts.get(`${v.name}|${c.botId}`).sha))].length, aggregate: agg, perCase };
     sections.push(table(agg, `${v.name} (${v.root})`), "");
+  }
+  // Cases whose most common shape differs between the first variant and each other one (with the same text the samples are shared, so none).
+  const names = Object.keys(results.variants);
+  const major = (shapes = []) => { const n = {}; for (const x of shapes) n[x] = (n[x] ?? 0) + 1; return Object.entries(n).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "–"; };
+  for (const other of names.slice(1)) {
+    const diff = cases.filter((c) => major(results.variants[names[0]].perCase[c.id]) !== major(results.variants[other].perCase[c.id]));
+    sections.push(`Cases whose majority shape differs, ${names[0]} vs ${other}: ${diff.length ? diff.map((c) => `${c.id} (${results.variants[names[0]].perCase[c.id]?.join("/")} vs ${results.variants[other].perCase[c.id]?.join("/")})`).join("; ") : "none"}`, "");
   }
   writeFileSync(join(out, "results.json"), JSON.stringify(results, null, 1));
   writeFileSync(join(out, "report.md"), `${sections.join("\n")}\n`);
