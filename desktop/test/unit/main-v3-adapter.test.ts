@@ -49,7 +49,7 @@ afterEach(async () => {
 });
 
 let epochs = 0;
-async function rig(setup: (server: FakeServer) => void = () => undefined, options: { snapPage?: number } = {}): Promise<Rig> {
+async function rig(setup: (server: FakeServer) => void = () => undefined, options: { snapPage?: number; /** A server that gives its component list a version (`componentsStamp`) and leaves it out when the caller holds it. */ components?: { stamp: string; list: Record<string, unknown> } } = {}): Promise<Rig> {
   const server = new FakeServer();
   const clock = new FakeClock();
   const reqs: Command[] = [];
@@ -74,7 +74,11 @@ async function rig(setup: (server: FakeServer) => void = () => undefined, option
       reqs.push(message.cmd);
       if (message.cmd.type === "chat.snapshot") {
         const result = {
-          epoch: "server", seq: 0, bots: [bot], imported: null, components: {}, plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
+          epoch: "server", seq: 0, bots: [bot], imported: null,
+          ...(options.components
+            ? (message.cmd.haveComponents === options.components.stamp ? { components: {}, componentsStamp: options.components.stamp, componentsUnchanged: true } : { components: options.components.list, componentsStamp: options.components.stamp })
+            : { components: {} }),
+          plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
           chat: { botId: "b1", messages: linesOf(server, BOT).slice(-page), running: null, live: [], runs: [], heads: null },
         };
         server.send({ t: "res", req: message.req, ok: true, result });
@@ -121,6 +125,33 @@ async function settle(r: Rig): Promise<void> {
 const types = (events: EventEnvelope[]) => events.map((e) => e.event.type);
 
 describe("snapshots", () => {
+  it("asks the server with the component list version it holds and leaves the templates out of the renderer's answer while both hold it; a library event drops that version", async () => {
+    const tpl = { template: "<div>a</div>", version: 0, updated: false, sizes: [], icon: null, title: null };
+    const r = await rig(undefined, { components: { stamp: "server:1", list: { a: tpl } } });
+    await r.store.resync();
+    expect(r.reqs.at(-1)).toEqual({ type: "chat.snapshot" });
+    expect(Object.keys(r.store.getView().components)).toEqual(["a"]);
+    const held = r.store.getView().components;
+    await r.store.resync();
+    // The renderer sent what it holds, the adapter sent what it holds: the server left the templates out, and so did the adapter.
+    expect(r.reqs.at(-1)).toEqual({ type: "chat.snapshot", haveComponents: "server:1" });
+    expect(r.store.getView().components).toBe(held);
+    const same = (await r.adapter.request({ type: "chat.snapshot", haveComponents: "server:1" }) as { result: ResultOf<"chat.snapshot"> }).result;
+    expect(same.components).toEqual({});
+    expect(same.componentsUnchanged).toBe(true);
+    // A renderer that holds another version, or none, gets the list.
+    for (const have of [{ haveComponents: "other:9" }, {}]) {
+      const full = (await r.adapter.request({ type: "chat.snapshot", ...have }) as { result: ResultOf<"chat.snapshot"> }).result;
+      expect(Object.keys(full.components)).toEqual(["a"]);
+      expect(full.componentsUnchanged).toBeUndefined();
+    }
+    // A library event: neither holds a version any more, so the next snapshot is asked and answered whole.
+    r.adapter.emitEvent({ type: "components.updated", components: { a: { ...tpl, template: "<div>b</div>" } } });
+    await r.store.resync();
+    expect(r.reqs.at(-1)).toEqual({ type: "chat.snapshot" });
+    expect(Object.keys(r.store.getView().components)).toEqual(["a"]);
+  });
+
   it("answers chat.snapshot with the server's workspace and the bot stream's lines; events after it keep the seq", async () => {
     const r = await rig((s) => { s.append(BOT, "message.added", { botId: "b1", message: line("m1") }); s.append(BOT, "message.added", { botId: "b1", message: line("m2") }); });
     await r.store.resync();
