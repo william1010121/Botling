@@ -2,6 +2,7 @@
 // tags, making and closing a sub bot, and its "done" notice to the project bot. Same bridge convention as `CoreWatch` (core/server/watch.ts, in its
 // header): a block of one-line forwarders to `host` first, then the members as they were in `Core`, byte for byte (a member that `Core` or another
 // collaborator calls lost its `private`; `removeSubBotRequested` reaches `closeSubBot` through `host`, so that a spy on `Core.closeSubBot` sees it).
+import { appNote, noBotRemoved, noSubBotMade, noSubBotRemoved, removeAlready, removeAsked, removeConfirmed, removeKept } from "../prompt-arch/notes";
 import type { Core } from "../server";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -54,7 +55,7 @@ export class CoreSubBots {
     const profile = bot.profile;
     const refuse = (why: string) => {
       bot.appNotice(`No sub bot was made: ${why}`);
-      bot.queueNote(`(App: No sub bot was made: ${why})`);
+      bot.queueNote(noSubBotMade(why));
     };
     if (profile.role === "main" || profile.id === this.maintainerId) return refuse("only a project's or a bot's own subagents can become sub bots.");
     if (profile.parent) return refuse("a sub bot cannot make another sub bot; it starts subagents of its own instead.");
@@ -118,7 +119,7 @@ export class CoreSubBots {
 
   /** A project bot's <remove-sub-bot name="…"/>: one of its own sub bots is closed exactly as the UI's "Close sub bot" does. */
   async removeSubBotRequested(bot: Bot, request: { name: string }): Promise<void> {
-    const refuse = (why: string) => { bot.appNotice(`No sub bot was removed: ${why}`); bot.queueNote(`(App: No sub bot was removed: ${why})`); };
+    const refuse = (why: string) => { bot.appNotice(`No sub bot was removed: ${why}`); bot.queueNote(noSubBotRemoved(why)); };
     const wanted = request.name.trim().toLowerCase();
     const sub = this.profiles.find((profile) => profile.parent === bot.id && !this.removed.has(profile.id) && profile.name.trim().toLowerCase() === wanted);
     if (!sub) return refuse(`you have no sub bot named "${request.name}".`);
@@ -132,7 +133,7 @@ export class CoreSubBots {
    * chat; only "Remove" runs `removeBot`, exactly what the left column's Remove does (nothing on disk is deleted).
    */
   removeBotRequested(bot: Bot, request: { name: string; path?: string }): void {
-    const refuse = (why: string) => { bot.appNotice(`No bot was removed: ${why}`); bot.queueNote(`(App: No bot was removed: ${why})`); };
+    const refuse = (why: string) => { bot.appNotice(`No bot was removed: ${why}`); bot.queueNote(noBotRemoved(why)); };
     const wanted = request.name.trim().toLowerCase();
     const named = this.profiles.filter((profile) => !this.removed.has(profile.id) && profile.name.trim().toLowerCase() === wanted);
     const protectedBot = named.find((profile) => profile.role === "main" || profile.id === this.maintainerId);
@@ -160,14 +161,14 @@ export class CoreSubBots {
       `Remove **${target.name}** from Botling?\n\n\`${target.folder}\`\n\nIt stops at once${this.profiles.some((profile) => profile.parent === target.id && !this.removed.has(profile.id)) ? ", with its sub bots" : ""}. Nothing on disk is deleted: its folder, notes in .bot/ and chat files stay.`,
       [{ label: project ? "Remove project" : "Remove bot" }, { label: "Keep" }],
       (index) => {
-        if (index !== 0) { bot.queueNote(`(App: The user chose to keep "${target.name}"; nothing was removed.)`); return; }
-        if (!this.profiles.some((profile) => profile.id === target.id) || this.removed.has(target.id)) { bot.queueNote(`(App: "${target.name}" was already removed.)`); return; }
+        if (index !== 0) { bot.queueNote(removeKept(target.name)); return; }
+        if (!this.profiles.some((profile) => profile.id === target.id) || this.removed.has(target.id)) { bot.queueNote(removeAlready(target.name)); return; }
         this.removeBot(target.id).then(
-          () => { bot.queueNote(`(App: The user confirmed; "${target.name}" was removed from Botling. Its folder stays at ${target.folder}.)`); this.log(`${target.name} removed by ${bot.profile.name}, confirmed by the user`); },
+          () => { bot.queueNote(removeConfirmed(target.name, target.folder)); this.log(`${target.name} removed by ${bot.profile.name}, confirmed by the user`); },
           (error: Error) => refuse(error.message));
       },
       { sourceID: target.id });
-    bot.queueNote(`(App: The user now sees a card asking to remove "${target.name}" (${target.folder}). Nothing is removed until they confirm.)`);
+    bot.queueNote(removeAsked(target.name, target.folder));
   }
 
   /** An agent a bot names in a tag (its agent id, its task id, or the id it reaches it by), if that bot owns it. */
@@ -180,7 +181,7 @@ export class CoreSubBots {
   private subBotMade(bot: Bot, name: string, request: { note: string; engine?: string }): void {
     const profile = bot.profile;
     const task = request.note.trim();
-    const refuse = (why: string) => { bot.appNotice(`No sub bot was made: ${why}`); bot.queueNote(`(App: No sub bot was made: ${why})`); };
+    const refuse = (why: string) => { bot.appNotice(`No sub bot was made: ${why}`); bot.queueNote(noSubBotMade(why)); };
     if (!task) return refuse("it needs a task (the words inside the tag) or a subagent to move.");
     try {
       const chosen = directSubBotEngine(request.engine, { engine: bot.engine, heads: bot.headEngines });
@@ -228,7 +229,7 @@ export class CoreSubBots {
     const parent = this.removed.has(parentId) ? undefined : this.bots.get(parentId);
     const words = subBotClosedNotice({ name: profile.name, returned, stopped });
     parent?.appNotice(words, undefined, undefined, { sourceID: id });
-    parent?.queueNote(`(App: ${words})`);
+    parent?.queueNote(appNote(words));
     parent?.refresh();
     return { closed: true, parentBotId: parentId, returned: returned.length, stopped: stopped.length };
   }
@@ -265,7 +266,7 @@ export class CoreSubBots {
     if (!parent) return;
     const words = `The sub bot "${sub.name}" finished its job. Progress file: ${progressFile(sub.folder, sub.handoff ?? sub.id)}`;
     parent.appNotice(words, undefined, undefined, { sourceID: sub.id });
-    parent.queueNote(`(App: ${words})`);
+    parent.queueNote(appNote(words));
     parent.refresh();
   }
 }

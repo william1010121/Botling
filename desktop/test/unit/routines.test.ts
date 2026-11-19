@@ -96,8 +96,9 @@ describe("CronSchedule and routines.cron lines (CronTests)", () => {
 
   it("tells the bot as 1.x does, and starts with a divider", () => {
     const job = parseRoutine("0 9 * * * Standup: @notes/standup.md")!;
-    expect(routinePrompt(job, "manager", () => "")).toBe("(App: Time for the routine \"Standup\": Open notes/standup.md (relative to your working folder) and do what it says.. When done, report the result in one sentence; if the user needs to decide something, attach a choices block.)");
-    expect(routinePrompt(parseRoutine(DAILY_SUMMARY)!, "main", () => "(App: Project list.)")).toBe(`(App: Time for the routine "Daily summary". ${routineInstruction(parseRoutine(DAILY_SUMMARY)!.task)})\n(App: Project list.)`);
+    expect(routinePrompt(job, "manager")).toBe("(App: Time for the routine \"Standup\": Open notes/standup.md (relative to your working folder) and do what it says.. When done, report the result in one sentence; if the user needs to decide something, attach a choices block.)");
+    // B3: the main bot's note carries no project list (its wake says it once).
+    expect(routinePrompt(parseRoutine(DAILY_SUMMARY)!, "main")).toBe(`(App: Time for the routine "Daily summary". ${routineInstruction(parseRoutine(DAILY_SUMMARY)!.task)})`);
     expect(routineDivider(job, day(9, 0))).toBe("Standup · 09:00");
   });
 });

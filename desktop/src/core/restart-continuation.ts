@@ -1,4 +1,5 @@
 // Explicit restart is a one-shot execution handover, not a process resurrection.
+import { NOTE_RESTART } from "./prompt-arch/notes";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -10,7 +11,7 @@ import type { WorkerRecord } from "./agent/codex";
 export const RESTART_FILE = "restart-continuation.json";
 /** A ready journal older than this is stale (an old quit the user may have meant to be final): not resumed. */
 export const RESTART_MAX_AGE_MS = 15 * 60_000;
-export const RESTART_NOTE = "(App: The user explicitly approved restarting Botling while work was in progress. Resume only the unfinished authorized work in this same conversation. Preserve the original task scope, research-only boundaries, permissions and cancellations. Do not repeat completed actions or retry any command whose outcome is uncertain. Reconcile existing results first; if evidence is insufficient, report the exact blocker.)";
+export const RESTART_NOTE = NOTE_RESTART;
 
 export interface RestartQueued extends SwapQueued {
   turnId: string;

@@ -6,6 +6,7 @@
 // tells it to carry on. What is handed over is written to `<core data>/swap-handover.json`: each
 // head's session (claude `--resume`, Codex `thread/resume` by the same session's thread file), whether
 // it was cut off, and the turns that waited. The new core reads it once at its start.
+import { NOTE_CONTINUE } from "./prompt-arch/notes";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./durable/atomic";
@@ -16,7 +17,7 @@ export const SWAP_FILE = "swap-handover.json";
 export const SWAP_MAX_AGE_MS = 15 * 60_000;
 
 /** What a cut-off head is told when the new core starts it again in the same conversation. */
-export const CONTINUE_NOTE = "(App: Botling replaced its core process while you were working, so your last turn was stopped between tool calls. This is the same conversation and your context is intact. Continue exactly where you stopped; do not repeat steps that already finished.)";
+export const CONTINUE_NOTE = NOTE_CONTINUE;
 
 /** `plugin`: the plugin (not shipped) the turn stems from (M7-O05, `Turn.plugin`): it goes with the turn, so a swap does not make it the user's. */
 export interface SwapQueued { words: string; userId: string | null; origin: string; plugin?: string }

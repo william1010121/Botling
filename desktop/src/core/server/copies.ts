@@ -3,6 +3,7 @@
 // that go back to a called-in bot. Same bridge convention as `CoreWatch` (core/server/watch.ts, in its header): a block of one-line
 // forwarders to `host` first, then the members as they were in `Core`, byte for byte (a member that `Core` or another collaborator calls
 // lost its `private`).
+import { noOpenCard, noSuchBotNoCard } from "../prompt-arch/notes";
 import { oneLine, type Core } from "../server";
 import { Bot, NO_LONGER_NEEDED } from "../bot";
 import { type ChatRecord, isOpenQuestion } from "../store/records";
@@ -104,11 +105,11 @@ export class CoreCopies {
     if (!main) return;
     const wanted = name.replace(/^[\t ]+|[\t ]+$/g, "").toLowerCase();
     const profile = this.profiles.find((candidate) => candidate.role !== "main" && !candidate.parent && candidate.name.toLowerCase() === wanted);
-    if (!profile) { main.queueNote(`(App: There is no project or bot called "${name}"; no card was shown.)`); return; }
+    if (!profile) { main.queueNote(noSuchBotNoCard(name)); return; }
     const question = this.bots.get(profile.id)?.guests.openQuestion();
     if (!question) {
       main.appNotice(`${profile.name} has no question waiting in its chat now.`, undefined, undefined, { sourceID: profile.id });
-      main.queueNote(`(App: ${profile.name} has no open card, so none was shown. Do not ask its question again yourself; if it still needs the user, it asks in its own chat.)`);
+      main.queueNote(noOpenCard(profile.name));
       return;
     }
     const copy: string = main.appNotice(`${profile.name}: ${question.text}`, question.choices, (index) => this.pickOnCopy(copy, index), {

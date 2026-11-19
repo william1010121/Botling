@@ -22,6 +22,7 @@
 //
 // Since Phase 5a: specs (the built-in plugin botling.component-studio), reports, revert and component shots (main/shot.ts). 2.0 gaps: design flows; installs take a folder or
 // a git URL (npm packages and archives: not yet).
+import { askAlreadyInLibrary, askChange, askListFull, askNew, askPinOnly, cardAsk, cardNotAdded, cardWorkerNotInLibrary, cardWorkerPinOnly, componentGiven, componentNotAdded, componentNotForCard, componentReady, componentTakenOff, folderAlreadyAllowed, hotUpdateBroken, listFull, listNotInLibrary, listPinOnly, noAskWaiting, noSuchBotNoListChange, pluginAllowed, pluginLive, refreshAsk } from "./prompt-arch/notes";
 import { mkdirSync, cpSync, renameSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -173,7 +174,7 @@ export class MaintainerDesk {
     if (!maintainer || !path.trim()) return;
     const folder = standardFolder(path.trim());
     if (this.allowed(folder)) {
-      try { maintainer.relay(`(App) ${folder} was already allowed before; you can read it directly.`); } catch (error) { this.deps.log(`folder: ${(error as Error).message}`); }
+      try { maintainer.relay(folderAlreadyAllowed(folder)); } catch (error) { this.deps.log(`folder: ${(error as Error).message}`); }
       return;
     }
     maintainer.appNotice(`Maintainer wants to read "${folder}". It will only read, never change files there. Allow it?`,
@@ -208,7 +209,7 @@ export class MaintainerDesk {
     const pictures = files.length ? ` (Attached: ${files.length === 1 ? "a picture" : `${files.length} pictures`} of how it looks now or should look.)` : "";
     // Which bot asked, and how full its own list is (the library has no cap).
     // Whoever asks (a bot, the user): a refresh / re-run button is never built into a component (the app re-runs commands).
-    const note = this.askNote(name, request, exists, bot) + (ASKS_REFRESH.test(request) ? ` (App: ${REFRESH_NOTE})` : "");
+    const note = this.askNote(name, request, exists, bot) + (ASKS_REFRESH.test(request) ? refreshAsk(REFRESH_NOTE) : "");
     this.handTo(exists ? `${asker}'s request for the component "${name}": ${said}${pictures}${note}` : `${asker} wants a new component "${name}": ${said}${pictures}${note}`, files);
   }
 
@@ -226,7 +227,7 @@ export class MaintainerDesk {
     this.asks.push(ask);
     this.saveCardAsks();
     // A chart the worker only described has no name yet: nothing in the library is "worked on" until Maintainer picks one.
-    const note = ` (App: A card worker of ${botName} describes the chart it wants; it named no component and chose nothing: what to build, whether an existing component (for example inline-chart) gets a new kind or option instead of a new component, its name and where it goes are yours to decide. Nothing is added to ${botName}'s list (no limit applies). ${REFRESH_NOTE} Check the library first: if a component there already does this, build nothing and end your reply with <give-component bot="${botName}" id="${ask.key}">its name</give-component>. Otherwise build or extend it; once it works and is in the library, end your reply with <give-component bot="${botName}" id="${ask.key}">its name</give-component>: the app then tells the worker, which fills the card (it does not go on ${botName}'s list). If you will not or cannot do it, say why and end your reply with <component-declined id="${ask.key}">why, in one sentence for the worker</component-declined>.)`;
+    const note = cardAsk(botName, REFRESH_NOTE, ask.key);
     this.handTo(`${botName} asks for a chart it describes without naming a component: ${request}${note}`);
   }
 
@@ -240,7 +241,7 @@ export class MaintainerDesk {
     const library = this.deps.library;
     if (name && library.names.includes(name)) {
       bot.workers.tellCardWorker(card, library.pinOnly(name)
-        ? `(App: "${name}" is not available for a card. Show the data another way: another component from your list that fits exactly as its usage defines it, or end with <component>the chart you want, described: what it must show, the shape of its data, a short example</component> and stop (no name; Maintainer decides). Do not draw it yourself.)`
+        ? componentNotForCard(name)
         : this.cardReadyText(name, name, false));
       return;
     }
@@ -296,9 +297,9 @@ export class MaintainerDesk {
       stamp: this.deps.library.stampOf(name), changing: exists && own.includes(name),
     };
     const answerBack = ` If you will not or cannot do it, say why and end your reply with <component-declined id="${ask.key}">why, in one sentence for ${botName}</component-declined>; the app passes it on to ${botName}.`;
-    const full = ` (App: ${botName} already has ${countedComponents(own, this.deps.library.builtInNames()).length} / ${limit} components. Add or build nothing for it: with a choices block of its components, ask the user which one to remove from ${botName}'s list first, then <take-component bot="${botName}">that name</take-component>.)`;
+    const full = askListFull(botName, countedComponents(own, this.deps.library.builtInNames()).length, limit);
     // A pin-only component is changed as asked, but it never goes on the bot's list (and the bot is not told about it).
-    if (exists && this.deps.library.pinOnly(name)) return ` (App: "${name}" is a pin-only component, a status card for the pin strip only: ${botName} is not told about it and it does not go on ${botName}'s list. Change it only as the request asks.${answerBack})`;
+    if (exists && this.deps.library.pinOnly(name)) return askPinOnly(name, botName, answerBack);
     if (exists && !own.includes(name)) {
       if (!this.giveComponent(name, bot)) {
         this.asks.push(ask);
@@ -306,19 +307,19 @@ export class MaintainerDesk {
       }
       ask.changing = false;
       this.arrived(name, ask, bot, null);
-      return ` (App: "${name}" is already in the library, so the app added it to ${botName}'s list and told ${botName}; nothing to build. Change it only if the request asks for a change.)`;
+      return askAlreadyInLibrary(name, botName);
     }
     this.asks = this.asks.filter((other) => !(other.botId === bot.id && other.name === name));
     this.asks.push(ask);
-    if (exists) return ` (App: ${botName} asked for this change.${answerBack})`;
+    if (exists) return askChange(botName, answerBack);
     if (countedComponents(own, this.deps.library.builtInNames()).length >= limit) return full;
-    return ` (App: ${botName} has ${countedComponents(own, this.deps.library.builtInNames()).length} / ${limit} components. Check the library first: if a component there already does this, build nothing and reply with <give-component bot="${botName}">its name</give-component>. Otherwise build it; once it is in the library the app adds it to ${botName}'s list.${answerBack})`;
+    return askNew(botName, countedComponents(own, this.deps.library.builtInNames()).length, limit, answerBack);
   }
 
   /** What a card worker is told when the component it asked for is in the library (`instead`: what it was named when it asked, if differently). */
   private cardReadyText(name: string, asked: string, changed: boolean): string {
     const instead = asked === name || isUnnamedCardAsk(asked) ? "" : ` in place of the "${asked}" you asked for`;
-    return `(App: The component "${name}" is ready${instead}${changed ? " (changed as you asked)" : ""}. Its usage:\n${this.deps.library.catalog([name])}\nFill the card now: end your report with exactly one <show name="${name}">…</show> as the usage says (a component with a Command: needs only <show name="${name}"></show>), and one sentence. Do not ask for it again.)`;
+    return componentReady(name, instead, !!changed, this.deps.library.catalog([name]));
   }
 
   private nameOf(bot: Bot) {
@@ -389,11 +390,11 @@ export class MaintainerDesk {
     const user = ask.userAsked ? ` The user had asked you: "${ask.userAsked}".` : "";
     if (ask.card) {
       // A card ask is always a described need (`requestCardNeed`): it is "the chart you described", never a placeholder name.
-      bot.workers.tellCardWorker(ask.card, `(App: Maintainer did not add a component for the chart you described.${said} Show the data another way with another component from your list that fits exactly as its usage defines it, or, if none does, say plainly in one or two sentences that no fitting component exists. Do not draw it yourself, do not force a component to fit, and do not ask again.)`);
+      bot.workers.tellCardWorker(ask.card, cardNotAdded(said));
       bot.appNotice(`Maintainer did not add a component for a card:` + (reason ? " " + shortened(firstLine(reason), 160) : ""));
       return;
     }
-    bot.appMessage(`(App: Maintainer did not add the component "${ask.name}" you asked for${ask.changing ? " (or change it)" : ""}.${said}${user} Tell the user in one or two sentences, in their language, that it is not available and why, then answer their request as well as you can without it. Do not ask Maintainer for it again.)`);
+    bot.appMessage(componentNotAdded(ask.name, !!ask.changing, said, user));
     bot.appNotice((ask.changing ? `Maintainer did not change ${ask.name}:` : `Maintainer did not add ${ask.name}:`) + (reason ? " " + shortened(firstLine(reason), 160) : ""));
   }
 
@@ -405,7 +406,7 @@ export class MaintainerDesk {
     const shownId = JSON.stringify(id.slice(0, 40));
     const ids = waiting.map((ask) => ask.key);
     this.deps.log(`${tag}: no waiting ask has the id ${shownId}; dropped${ids.length ? ` (waiting: ${ids.join(", ")})` : ""}`);
-    this.maintainer?.queueNote(`(App: No ask is waiting under the id ${shownId} (it was answered already, or the id is wrong), so nothing was sent to any card worker.${ids.length ? ` Card asks still waiting: ${ids.join(", ")}.` : ""} Answer with the id the app gave in the ask.)`);
+    this.maintainer?.queueNote(noAskWaiting(shownId, ids.length ? ` Card asks still waiting: ${ids.join(", ")}.` : ""));
   }
 
   // ------------------------------------------------------------------------------------------
@@ -455,7 +456,7 @@ export class MaintainerDesk {
   changeList(give: boolean, rawName: string, botName: string, askId?: string) {
     const maintainer = this.maintainer;
     const bot = this.holder(botName);
-    if (!bot) { maintainer?.queueNote(`(App: There is no bot called "${botName}"; no component list changed.)`); return; }
+    if (!bot) { maintainer?.queueNote(noSuchBotNoListChange(botName)); return; }
     const name = this.deps.library.names.find((candidate) => candidate.toLowerCase() === rawName.toLowerCase()) ?? rawName;
     const shown = this.nameOf(bot);
     if (give) {
@@ -466,8 +467,8 @@ export class MaintainerDesk {
         const id = askId.trim().toLowerCase();
         const forCard = waiting.find((ask) => ask.key === id);
         if (!forCard) { this.unmatchedAsk("<give-component>", id, waiting); return; }
-        if (!this.deps.library.names.includes(name)) { maintainer?.queueNote(`(App: "${name}" is not in the library, so nothing was sent to the card worker; its ask ${forCard.key} is still waiting.)`); return; }
-        if (this.deps.library.pinOnly(name)) { maintainer?.queueNote(`(App: "${name}" is a pin-only component (only the pin strip offers it), so nothing was sent to the card worker; its ask ${forCard.key} is still waiting.)`); return; }
+        if (!this.deps.library.names.includes(name)) { maintainer?.queueNote(cardWorkerNotInLibrary(name, forCard.key)); return; }
+        if (this.deps.library.pinOnly(name)) { maintainer?.queueNote(cardWorkerPinOnly(name, forCard.key)); return; }
         this.asks = this.asks.filter((other) => other !== forCard);
         this.saveCardAsks();
         this.arrived(name, forCard, bot, "Maintainer");
@@ -476,10 +477,10 @@ export class MaintainerDesk {
       // No id: this is the bot's own plain give, and it answers no card, whatever waits (the card asks that still wait are said, with their ids, in the one note Maintainer gets).
       const hint = waiting.length ? ` That <give-component> had no id, so it answered no card. Card asks of ${shown} still waiting: ${waiting.map((ask) => ask.key).join(", ")}. To answer one, repeat it with id="…".` : "";
       const note = (text: string) => maintainer?.queueNote(`${text}${hint}`);
-      if (!this.deps.library.names.includes(name)) { note(`(App: "${name}" is not in the library, so it was not added to ${shown}'s list.)`); return; }
-      if (this.deps.library.pinOnly(name)) { note(`(App: "${name}" is a pin-only component (only the pin strip offers it), so it was not added to ${shown}'s list. A bot is never told about it.)`); return; }
+      if (!this.deps.library.names.includes(name)) { note(listNotInLibrary(name, shown)); return; }
+      if (this.deps.library.pinOnly(name)) { note(listPinOnly(name, shown)); return; }
       if (!this.giveComponent(name, bot)) {
-        note(`(App: ${shown} already has ${countedComponents(bot.ownComponentNames, this.deps.library.builtInNames()).length} / ${COMPONENT_LIMIT} components, so "${name}" was not added. Ask the user which one to remove from ${shown}'s list first.)`);
+        note(listFull(shown, countedComponents(bot.ownComponentNames, this.deps.library.builtInNames()).length, COMPONENT_LIMIT, name));
         return;
       }
       // A card worker's ask is never this reply's (it is answered under its id above).
@@ -488,11 +489,11 @@ export class MaintainerDesk {
         this.asks = this.asks.filter((other) => other !== asked);
         this.arrived(name, asked, bot, "Maintainer");
       } else {
-        bot.queueNote(`(App: Maintainer gave you the component "${name}".)`);
+        bot.queueNote(componentGiven(name));
       }
       if (hint) maintainer?.queueNote(hint.trim());
     } else if (this.takeComponent(name, bot)) {
-      bot.queueNote(`(App: "${name}" was taken off your components; it stays in the shared library.)`);
+      bot.queueNote(componentTakenOff(name));
       this.deliverAsked();
     }
   }
@@ -677,16 +678,16 @@ export class MaintainerDesk {
 
   /** A plugin broke: Maintainer is asked to fix it (`onBroken`). */
   broken(plugin: string, problem: string) {
-    this.handTo(`(App: Hot-update check) The plugin "${plugin}" is broken; Botling fell back to the previous version or disabled it for now. Please fix it: ${problem}`);
+    this.handTo(hotUpdateBroken(plugin, problem));
   }
 
   /** A plugin update took effect (`onUpdated`): Maintainer is told whether the user has allowed it, so it does not ask for an Allow already given. */
   pluginLive(name: string, version: string, allowed: boolean) {
-    this.handTo(`(App: Plugin ${quoted(name)} ${quoted(version).slice(1, -1)} is live; state: ${allowed ? "allowed" : "not allowed yet (the user must press Allow in Settings › Plugins)"})`);
+    this.handTo(pluginLive(quoted(name), quoted(version).slice(1, -1), allowed));
   }
 
   /** The user pressed Allow for a plugin (`plugin.grant`). */
   pluginGranted(name: string) {
-    this.handTo(`(App: The user allowed plugin ${quoted(name)})`);
+    this.handTo(pluginAllowed(quoted(name)));
   }
 }

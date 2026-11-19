@@ -1,6 +1,7 @@
 // Maintainer's library functions (moved out of maintainer.ts, M7-S13): the library's own files, git for the
 // library, installing a plugin from outside, and the helpers for requests and problem reports. maintainer.ts
 // re-exports every public name from here, so no importer changes.
+import { arrivalLeadNote, folderAgreed, folderRefused } from "./prompt-arch/notes";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -331,14 +332,13 @@ export const shortened = (text: string, limit: number) => {
 export const firstLine = (text: string) => text.split(/\r?\n/)[0] ?? text;
 
 /** How the note to a bot whose component arrived (or changed) starts (`Workspace.arrivalLead`). */
-export const arrivalLead = (name: string, changed: boolean) =>
-  "(App: Maintainer " + (changed ? `changed the component "${name}" as you asked` : `added the component "${name}" to your list`);
+export const arrivalLead = (name: string, changed: boolean) => arrivalLeadNote(name, changed);
 
 /** What Maintainer is told of your answer to a folder question (`Workspace.folderAnswer`). */
 export function folderAnswer(folder: string, allowed: boolean): string {
   return allowed
-    ? `(App) The user agreed: you can now read ${folder} (read only, do not change files there). Carry on with what you were doing.`
-    : `(App) The user did not allow you to read ${folder}. Find another way, or explain that it can't be done.`;
+    ? folderAgreed(folder)
+    : folderRefused(folder);
 }
 
 /** What a card's owner (botling.board's pin) says of it for a problem report: how it refreshes, and when its data is from (Swift seconds). */

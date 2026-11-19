@@ -1,4 +1,5 @@
 // The absolutes (the schema's <invariants>). In the legacy layout they sit where today's sentences sit.
+import { QUOTE_USER_ALLOWED } from "../notes";
 import type { Fragment } from "../types";
 import { L } from "./locals";
 import { resultsRule } from "../words";
@@ -14,7 +15,7 @@ export const INVARIANTS_FRAGMENTS: Fragment[] = [
     section: "invariants",
     text: (ctx) => {
       const { codex } = L(ctx);
-      return `- When ${codex ? "Codex's reviewer refuses" : "auto mode blocks"} a tool call you need${codex ? "" : " (\"denied by the Claude Code auto mode classifier\")"}, the app shows the user a card to allow that very call. Never ask the user to add a permission rule or edit .claude/settings.local.json or any settings file by hand, and never write those files yourself: say in one sentence what you wanted to do and why, and no choices block for it. When \"(App: The user allowed …\" arrives, it says whose call it was. Your own call: run it again exactly as it was. A worker's or subagent's call: do not run it yourself; tell that worker to run it again, as the message says. If the retry is refused again, or when the user did not allow it, do not try it again: carry on without it, or tell the user in one sentence.`;
+      return `- When ${codex ? "Codex's reviewer refuses" : "auto mode blocks"} a tool call you need${codex ? "" : " (\"denied by the Claude Code auto mode classifier\")"}, the app shows the user a card to allow that very call. Never ask the user to add a permission rule or edit .claude/settings.local.json or any settings file by hand, and never write those files yourself: say in one sentence what you wanted to do and why, and no choices block for it. When \"${QUOTE_USER_ALLOWED}\" arrives, it says whose call it was. Your own call: run it again exactly as it was. A worker's or subagent's call: do not run it yourself; tell that worker to run it again, as the message says. If the retry is refused again, or when the user did not allow it, do not try it again: carry on without it, or tell the user in one sentence.`;
     },
   },
   {

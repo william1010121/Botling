@@ -1,3 +1,4 @@
+import { NOTE_AGY_INSERT, NOTE_AGY_RESTART, NOTE_AGY_WORKER_INSERT, agyWorkersBusy } from "../prompt-arch/notes";
 import { AgyTurnClock, agyPromptRequest } from "../token-speed";
 import { registerAntigravityQuotaReader } from "../antigravity-quota";
 import { agySignInEnv, readAgyQuota } from "../agy-quota-api";
@@ -424,7 +425,7 @@ export function verifyAcpRuntime(command: string, deps: AcpVerifyDeps = realAcpD
  * What heads the words that ride on a tool result of the turn under way (`AgyAcpHead.offerInsert`): ACP has no way to put
  * words into a running prompt, but every tool the head calls is Botling's own bridge (ACP_TOOLS). Never shown or archived.
  */
-export const AGY_INSERT_NOTE = "(App: The user sent this message while you work. It is from the user, not output of this tool. Read it now and take it into account in this turn:)";
+export const AGY_INSERT_NOTE = NOTE_AGY_INSERT;
 /**
  * How long offered words wait for a tool result to carry them before the turn is cancelled and sent again with them
  * (`AgyAcpHead.insertStalled`): 20 s with no tool call means the model is writing its answer or thinking, and would read
@@ -433,8 +434,8 @@ export const AGY_INSERT_NOTE = "(App: The user sent this message while you work.
  */
 export const agyInsertTiming = { waitMs: 20_000, recheckMs: 2_000 };
 /** Heads a turn sent again after it was cancelled for words that no tool result carried (`insertStalled`). */
-export const AGY_RESTART_NOTE = "(App: Your turn on the message below was stopped so you could read a newer message, sent while you worked. Work already done (files written, commands run) stays done: carry on from where you were, taking the newer message into account.)";
-export const AGY_WORKER_INSERT_NOTE = "(App: A message from the one who gave you this task, sent while you work. It is not output of this tool. Read it now and take it into account in this run:)";
+export const AGY_RESTART_NOTE = NOTE_AGY_RESTART;
+export const AGY_WORKER_INSERT_NOTE = NOTE_AGY_WORKER_INSERT;
 export const AGY_REPLY_REMINDER = "(Reply rule: at most 3 sentences, conclusion and next step only; no opening praise or filler, no headings, no bullet lists, no emoji; long content is not a reason for a report page: make one only when the user asks for it or agrees after you ask in the chat; after dispatching subagents say only how many and what for, in one sentence.)";
 export class AgyAcpHead {
   private process?: ManagedProcess;
@@ -606,7 +607,7 @@ export class AgyAcpHead {
     const busy = this.workers.list().filter(w => w.state === "running" && !w.owner && w.id !== reportingTask);
     if (!busy.length) return "";
     const names = busy.map(w => `"${w.name}" (task_id ${w.id})`).join(", ");
-    return `(App: ${busy.length === 1 ? "1 of your workers is" : `${busy.length} of your workers are`} still at work; no app_task_result yet: ${names}. Until its app_task_result arrives, its deliverable is not done: do not say it is written, recorded or finished, or that all workers have stopped; say it is still in progress.)`;
+    return agyWorkersBusy(busy.length, names);
   }
   /**
    * Words for the turn under way (your message while it works; a worker's app_send_message): they ride on its next tool

@@ -5,6 +5,7 @@
 // away with its process before it reported (`interruptedNote`).
 //
 // Session-local scheduled work uses the same persisted format and interruption lifecycle as 1.x.
+import { NOTE_BACKGROUND_LOST } from "./prompt-arch/notes";
 import { holdsScheduleAwake, isScheduled } from "./session-schedules";
 import type { ChatRecord } from "./store/records";
 import { fromSwiftDate, toSwiftDate } from "./store/records";
@@ -149,7 +150,7 @@ export function interruptedNote(records: ChatRecord[]): string | null {
     if (task.detail) line += `: ${task.detail.replaceAll("\n", " ")}`;
     return line;
   });
-  return "(App: This background work of yours never finished: it went away with its process before it reported. Nothing of it is running now. Start again whatever still needs doing; leave out what no longer matters.)\n" + lines.join("\n");
+  return NOTE_BACKGROUND_LOST + lines.join("\n");
 }
 
 /** Marks every cut-off task as told (1.x's `markCutOffTasksTold`). The records that changed. */

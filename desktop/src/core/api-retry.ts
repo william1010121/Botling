@@ -1,3 +1,4 @@
+import { NOTE_API_RETRY } from "./prompt-arch/notes";
 // A turn that claude ended on a passing API failure: Cloudflare's "Attention Required" page (a 403), a rate limit or
 // overload (429, 529) or a server error (5xx) (a connection with no answer at all is network-resume.ts's). claude reports it on stdout as an
 // assistant line with `is_api_error_message` and the HTTP status (`api_error_status`), then a result with `is_error`
@@ -55,4 +56,4 @@ export function apiGaveUpText(max: number, detail: string): string {
 }
 
 /** What claude is told when the turn is tried again: it goes on in the same session, nothing done is redone. */
-export const API_RETRY_NOTE = "(App: the Claude API turned the last request away for a moment (a temporary block or overload). Carry on with what you were doing, from where you left off; do not start over or redo steps that already finished.)";
+export const API_RETRY_NOTE = NOTE_API_RETRY;

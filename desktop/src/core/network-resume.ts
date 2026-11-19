@@ -5,6 +5,7 @@
 // exiting with it on stderr (`mentionsConnectionError`). Once Claude's API answers again
 // (`probeNetwork`), the bot carries on: within `WARM_WINDOW_MS` in the same session, continuing its
 // subagents; later, cut-off subagents start over as new ones. The texts are 1.x's, word for word.
+import { networkBack } from "./prompt-arch/notes";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -74,7 +75,7 @@ export function restartPrompt(original: string): string {
 /** What the bot is told when the network is back (1.x's `resumeNote`). */
 export function resumeNote(elapsedMs: number, carryOn: boolean, subagents: CutOff[]): string {
   const minutes = minutesOf(elapsedMs);
-  const parts = [`(App: ${NETWORK_LABEL}: the network connection was lost about ${minutes} minute${minutes === 1 ? "" : "s"} ago and is back now.)`];
+  const parts = [networkBack(NETWORK_LABEL, minutes)];
   if (carryOn || !subagents.length) parts.push("Carry on with what you were doing when it dropped, from where you left off; do not start over or redo finished steps.");
   if (!subagents.length) return parts.join("\n");
   if (resumeMode(elapsedMs, subagents.length) === "carryOn") {

@@ -334,7 +334,7 @@ export class BotRoutines {
   /** A divider with its time, then its prompt as a message nobody typed, to this bot's (first) head (`Bot.run`). */
   dispatchRoutine(job: Routine, now: number) {
     this.add({ id: newId(), role: "divider", text: routineDivider(job, now), date: toSwiftDate(now) });
-    const prompt = routinePrompt(job, this.profile.role, () => this.options.projectBriefing?.() ?? "");
+    const prompt = routinePrompt(job, this.profile.role);
     this.log(`routine "${routineTitle(job.task)}" runs`);
     this.deliverTo(this.engine, prompt, null, { origin: "app", routine: true });
   }

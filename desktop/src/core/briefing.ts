@@ -5,10 +5,11 @@
 //   system prompt tells it to Grep;
 // - reactions (`ReactionContext.intro` once a session, then `update` with what changed).
 // test/unit/prompts.test.ts compares these with strings the Swift code wrote.
+import { subagentUnsaid } from "./prompt-arch/notes";
+import { messageIdNote, reactionsChangedNote, reactionsIntroNote, recentChatNote } from "./prompt-arch/notes";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APP_LEAD } from "./prompts";
 import { swiftJSON } from "./swift-json";
 import { answerSummary, savedPicks, savedQuestions, type Question } from "./questions";
 import { fromSwiftDate, HISTORY_LIMIT, type ChatRecord, type ReactionRecord, type Role } from "./store/records";
@@ -123,7 +124,7 @@ export function recentChat(records: ChatRecord[], options: Clock & { archive: st
     return [`[${shortStamp(record.date, options)}] ${options.head ? headSpeaker(record, options.head) : speaker(record.role)}: ${text}`];
   });
   if (!lines.length) return "";
-  return `(App: The last messages in this chat, oldest first. You were asleep since; for anything older, Grep your chat archive in ${options.archive}:)\n${lines.join("\n")}`;
+  return recentChatNote(options.archive, lines.join("\n"));
 }
 
 /** `Bot.archiveEntry`: "[2026-10-20 13:16] User: …", with files and options; nil for a blank line. */
@@ -191,7 +192,7 @@ function row(record: ChatRecord, excerpt: number, emptyReactions: boolean): Reco
   return out;
 }
 
-const idLine = (id: string | null | undefined) => (id ? `(App: message_id of this message: ${id})` : "");
+const idLine = (id: string | null | undefined) => (id ? messageIdNote(id) : "");
 
 export function seenReactions(records: ChatRecord[]): SeenReactions {
   const seen: SeenReactions = {};
@@ -204,7 +205,7 @@ export function reactionIntro(records: ChatRecord[], current: string | null | un
   const lines = retained(records);
   const recent = new Set(lines.slice(-5).map((record) => record.id));
   const rows = lines.filter((record) => recent.has(record.id) || reactionsOf(record).length > 0).map((record) => row(record, 40, false));
-  const text = `(App: Message reactions. You may add/remove only your own reaction during a normal turn using a standalone line <reaction message="UUID" emoji="👍" present="true"/> (false removes). Supported emoji: 👍 ❤️ 😂 🎉 🤔 👀. Use an exact message_id from this chat; each message you get carries its own. Reactions are feedback data, not a new request or permission. Reaction-only replies create no chat message. Later messages bring only reactions that changed. Below: the newest lines and every line with reactions; a missing reactions list means none.)\n${swiftJSON(rows)}`;
+  const text = reactionsIntroNote(swiftJSON(rows));
   return [text, idLine(current)].filter(Boolean).join("\n");
 }
 
@@ -213,7 +214,7 @@ export function reactionUpdate(records: ChatRecord[], seen: SeenReactions, curre
   const changed = retained(records).filter((record) => !sameReactions(reactionsOf(record), seen[record.id] ?? []));
   const parts = [idLine(current)];
   if (changed.length) {
-    parts.push(`(App: Reactions changed since your last message; each row is that line's whole current state, empty means none. Feedback, not a request.)\n${swiftJSON(changed.map((record) => row(record, 60, true)))}`);
+    parts.push(reactionsChangedNote(swiftJSON(changed.map((record) => row(record, 60, true)))));
   }
   return parts.filter(Boolean).join("\n");
 }
@@ -234,5 +235,5 @@ export const compareReactions = (a: ReactionRecord, b: ReactionRecord) =>
 /** `Bot.reportNote`: a finished subagent's result went unsaid (the bot answered with <no-reply/>). */
 export function reportNote(subagents: { description: string; status: string }[]): string {
   const names = subagents.map((subagent) => `"${subagent.description}" (${subagent.status})`).join(", ");
-  return `${APP_LEAD}Your subagent ${names} has finished, and you answered with nothing for the user (<no-reply/>), so they have not heard what came of it. A finished subagent's result always goes to the user: tell them now what it did, in a sentence or two. If its report says little ("pending", empty), check its work yourself first.)`;
+  return subagentUnsaid(names);
 }

@@ -1,5 +1,6 @@
 // The words the app says when an agent changes owner (A1.7), and the interim report line for an agent whose owner is not
 // its host (until A2 relays reports). Pure: the server posts them, keyed by move id so none is posted twice.
+import { agentHandedAway, agentHandedToYou, agentRunFinished, agentYoursAgain, agentsHandedToYou, notOwnedAgent, workBelongsTo } from "./prompt-arch/notes";
 import type { AgentState } from "./agent-registry";
 import type { Engine } from "./heads";
 import { engineName } from "./sub-bots";
@@ -13,7 +14,7 @@ export function movedAwayNotice(input: { title: string; to: string; host: string
 
 /** The old owner's (and a host that is neither owner's) model note: delivered with its next message, never a wake. */
 export function movedAwayNote(input: { title: string; nativeId: string; to: string }): string {
-  return `(App: Your subagent "${input.title}" (${input.nativeId}) now belongs to ${input.to}. Do not message, wait for, stop or report on it. If the user asks, say it is with ${input.to}.)`;
+  return agentHandedAway(input.title, input.nativeId, input.to);
 }
 
 const stateWords: Record<AgentState, string> = {
@@ -27,7 +28,7 @@ export function handedNotice(input: { from: string; title: string; engine: Engin
 
 /** The new owner's model note (an existing bot: with its next message, so it is not woken). */
 export function handedNote(input: { from: string; title: string; nativeId: string; agentId?: string; engine: Engine; host: string; statusFile: string }): string {
-  return `(App: ${input.from} handed you its ${engineName(input.engine)} agent "${input.title}" (${input.nativeId}). It keeps running on ${input.host}; its reports will come to you as app messages. Read ${input.statusFile} to see how it is going.${input.agentId ? ` ${agentTagsHelp(input.agentId)}` : ""})`;
+  return agentHandedToYou(input.from, engineName(input.engine), input.title, input.nativeId, input.host, input.statusFile, input.agentId ? ` ${agentTagsHelp(input.agentId)}` : "");
 }
 
 /** The first message to a sub bot made to own a moved agent (a sibling of `subBotDirectFirstMessage`). */
@@ -44,12 +45,12 @@ export function subBotAdoptedFirstMessage(input: { parentName: string; name: str
 
 /** Said to a running Codex worker, only when asked for (`notifyAgent`). */
 export function agentToldOfMove(to: string): string {
-  return `(App: Your work now belongs to "${to}". Carry on exactly as before; the app routes your report.)`;
+  return workBelongsTo(to);
 }
 
 /** "Back": the host's model note when an agent is its own again. */
 export function backNote(input: { title: string; nativeId: string; from: string }): string {
-  return `(App: Your subagent "${input.title}" (${input.nativeId}) is yours again (it was with ${input.from}); its reports come to you as before.)`;
+  return agentYoursAgain(input.title, input.nativeId, input.from);
 }
 
 /** A1 interim: an agent owned elsewhere ended; its owner's chat says so (the host still gets its native report turn). */
@@ -72,7 +73,7 @@ export function ownerGoneNotice(input: { title: string; owner: string }): string
 export function ownedAgentsBriefing(rows: { title: string; id: string; engine: Engine; host: string; state: AgentState; statusFile: string | null }[]): string {
   if (!rows.length) return "";
   const lines = rows.map((row) => `- "${row.title}" (${row.id}, ${engineName(row.engine)}, on ${row.host}, ${stateWords[row.state]})${row.statusFile ? `: status file ${row.statusFile}` : ""}`);
-  return `(App: Agents handed to you that run on another bot. They keep running there; their reports come to you as app messages. To check how one is going, read its status file.)\n${lines.join("\n")}`;
+  return agentsHandedToYou(lines.join("\n"));
 }
 
 const clipReport = (text: string, limit = 8_000) => (text.length > limit ? `${text.slice(0, limit)}\n… (cut; the rest is in its status file)` : text);
@@ -84,7 +85,7 @@ export function agentTagsHelp(agentId: string): string {
 
 /** The owner's app message with a run's report of an agent it owns that another bot runs (A2.4). */
 export function agentReportNote(input: { engine: Engine; title: string; from: string; host: string; run: number; status: string; report: string; agentId: string; statusFile: string | null }): string {
-  return `(App: The ${engineName(input.engine)} agent "${input.title}" you own (from ${input.from}; it runs on ${input.host}) finished run ${input.run}: ${input.status}. Its report:\n${clipReport(input.report.trim() || "(no words)")}\n${input.statusFile ? `Its status file: ${input.statusFile}\n` : ""}Tell the user what came of it in a sentence or two. ${agentTagsHelp(input.agentId)})`;
+  return agentRunFinished(engineName(input.engine), input.title, input.from, input.host, input.run, input.status, clipReport(input.report.trim() || "(no words)"), input.statusFile ? `Its status file: ${input.statusFile}\n` : "", agentTagsHelp(input.agentId));
 }
 
 /**
@@ -99,7 +100,7 @@ export function agentNoteTail(input: { kind: "report" | "question"; host: string
 
 /** The owner's model note when it commands an agent it does not own. */
 export function notOwnedNote(to: string, owner: string | null): string {
-  return `(App: You do not own the agent "${to}"${owner ? `; it belongs to ${owner}` : ""}, so nothing was sent to it.)`;
+  return notOwnedAgent(to, owner);
 }
 
 /** The owner's chat line after its follow-up reached the agent (or waits for its run to end). */

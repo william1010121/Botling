@@ -6,6 +6,7 @@
 // What every part of a bot shares (`options`, `store`, `owner`, `peers`, `profile`, `sharesChat` ...) is forwarded to the
 // BotContext, `Bot`'s own state and methods to the `Bot`. `log` and `tellHead` go to the `Bot` on purpose: tests replace
 // both on an instance (`Object.assign(fake, { log, tellHead })`, `vi.spyOn(bot, "tellHead")`), and `tellHead` stays in `Bot`.
+import { allowedAutoMode, allowedCodex, allowedCodexWorker, allowedForSubagent, autoModeAgain, autoModeDenied, deniedCodex, deniedWithWords } from "../prompt-arch/notes";
 import { answerLabel } from "../attachments";
 import { type ApprovalAnswerer, type WorkerApproval } from "../agent-registry";
 import { ContractError, type ResultOf } from "../../contract";
@@ -177,9 +178,9 @@ export class BotQuestions {
     const on = worker ? ` for your worker "${worker}"` : "";
     this.tellHead(allowed
       ? worker
-        ? `(App: The user allowed ${what}, which Codex's reviewer refused${on}. It is allowed now. It was the worker's call, not yours: tell that worker (app_send_message) to run it again as it was and carry on. If it is refused again, do not retry: tell the user.)`
-        : `(App: The user allowed ${what}, which Codex's reviewer refused. It is allowed now: run it again as it was, then carry on. If it is refused again, do not retry: tell the user.)`
-      : `(App: The user did not allow ${what}, which Codex's reviewer refused${on}.${words ? ` They said: ${words}` : " Do not try it again; carry on without it, or ask the user what to do instead."})`);
+        ? allowedCodexWorker(what, on)
+        : allowedCodex(what)
+      : deniedCodex(what, on, words));
   }
 
   // ------------------------------------------------------------------------------------------
@@ -268,9 +269,9 @@ export class BotQuestions {
     const what = `\`${denial.summary}\` (${denial.tool})`;
     this.log(`${denial.tool} blocked by auto mode: ${allowed ? (choice.action === "alwaysAllow" ? "always allowed" : "allowed once") : "not allowed"}`);
     if (denial.allowedBefore && index === 0) {
-      this.tellHead(`(App: Auto mode blocked ${what} again${on}, although the user had allowed it: Claude Code does not apply that allow to this command, so allowing it cannot help. Do not try it again as it was. The user will run it themselves: tell them exactly what to run and what to send back, then wait.)`);
+      this.tellHead(autoModeAgain(what, on));
     } else if (!allowed) {
-      this.tellHead(`(App: The user did not allow ${what}, which auto mode blocked${on}. Do not try it again; carry on without it, or ask the user what to do instead.)`);
+      this.tellHead(autoModeDenied(what, on));
     } else {
       if (choice.action === "alwaysAllow") {
         if (!this.alwaysAllowed.includes(denial.rule)) {
@@ -281,8 +282,8 @@ export class BotQuestions {
       this.rulesGivenAfter.set(denial.rule, [...this.toolCalls.keys()].at(-1) ?? null);
       if (this.head?.running) this.head.allow(this.allowRules);
       this.tellHead(denial.subagent
-        ? `(App: The user allowed ${what}, which auto mode blocked for ${denial.subagent}. It is allowed now. It was the subagent's call, not yours: do not run it yourself; tell that subagent (SendMessage) to run it again as it was and carry on. If it is refused again, do not retry: tell the user.)`
-        : `(App: The user allowed ${what}, which auto mode blocked. It is allowed now: run it again as it was, then carry on.)`);
+        ? allowedForSubagent(what, denial.subagent)
+        : allowedAutoMode(what));
     }
     this.updated();
     return true;
@@ -433,7 +434,7 @@ export class BotQuestions {
       this.denialAsks.delete(messageId);
       record.answer = words;
       this.changed(record);
-      this.tellHead(`(App: The user did not allow \`${denial.summary}\` (${denial.tool}), which auto mode blocked${denial.subagent ? ` for ${denial.subagent}` : ""}, and said: ${shown})`);
+      this.tellHead(deniedWithWords(denial.summary, denial.tool, denial.subagent, shown));
       this.updated();
       return { accepted: true };
     }

@@ -2,6 +2,7 @@
 // (receive: responses, notifications, server requests, approvals and reviews). Moved out of codex.ts as it was (M7-S72).
 // `CodexSession` keeps the state both halves share and the turn and tool half; this class reaches them through the bridge
 // block below, one forwarder per name, over `CodexSessionHost` (the shape `CodexSession` has, so no import cycle).
+import { appNote } from "../prompt-arch/notes";
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { RESTART_NOTE } from '../restart-continuation';
 import { codexAutoRiskConfig } from "./auto-risk-policy";
@@ -219,7 +220,7 @@ export class CodexSessionRpc {
       : allow ? { permissions: approval.kind.permissions, scope: "turn" } : { permissions: {} };
     const out: CodexOutput[] = [{ kind: "write", value: { jsonrpc: "2.0", id: approval.rpcId, result } }];
     // A refusal carries no words in Codex's protocol: why goes to the turn as a message.
-    if (!allow && why && this.turn?.id) out.push(this.steerCall({ text: `(App: ${why})`, token: randomUUID() }, this.turn.id));
+    if (!allow && why && this.turn?.id) out.push(this.steerCall({ text: appNote(why), token: randomUUID() }, this.turn.id));
     return out;
   }
 
