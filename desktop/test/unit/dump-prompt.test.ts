@@ -51,7 +51,7 @@ describe("dumpPrompt", () => {
     // No "main" folder on purpose: loadProfiles would make it, and a read-only dump must not.
     data = mkdtempSync(join(tmpdir(), "dump-prompt-"));
     writeFileSync(join(data, "projects.json"), "[]");
-    writeFileSync(join(data, "settings.json"), JSON.stringify({ language: "en" }));
+    writeFileSync(join(data, "settings.json"), JSON.stringify({ languageChoice: "en" }));
   });
   afterAll(() => rmSync(data, { recursive: true, force: true }));
   it("assembles the main bot's system text through the real prompts() and writes nothing under the data folder", async () => {
