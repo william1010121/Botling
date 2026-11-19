@@ -13,6 +13,7 @@
 // `desktopPrompts` write one text in one go and never patch it afterwards. The words live in prompt-arch/words.ts (re-exported here, so every
 // import of this file works as before) and in prompt-arch/fragments/. test/unit/prompt-matrix.test.ts holds the bytes this file gave before.
 
+import { NOTE_AGY_RESUME, NOTE_AGY_WAKE, NOTE_CODEX_RESUME, NOTE_CODEX_WAKE, NOTE_PAUSE, NOTE_RESUME, agyHandoff, agyTidy, claudeHandoff, claudeResume, claudeTidy, claudeWake, codexHandoff, codexTidy } from "./prompt-arch/notes";
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "./orchestration/default-rules";
 export { VERBATIM_HANDOFF_RULE } from "./prompts/delegation";
 import type { Engine } from "./heads";
@@ -61,10 +62,8 @@ export function preferredLanguage(languages: string[]): AppLanguage {
 
 export const DEFAULT_HEADS: HeadsSettings = { handoffs: true, limits: { discussion: 3, review: 2, handoffs: 6 } };
 
-export const APP_LEAD = "(App: ";
-/** The start of the note that wakes a bot, and of the one before it falls asleep. */
-export const WAKE_LEAD = `${APP_LEAD}You were just woken up.`;
-export const TIDY_LEAD = `${APP_LEAD}You have been idle for a while`;
+/** The words of every app note are in prompt-arch/notes.ts (family N); the leads are re-exported for the code that tests for them. */
+export { APP_LEAD, TIDY_LEAD, WAKE_LEAD } from "./prompt-arch/notes";
 
 
 /** What `botPrompts` was given, by the prompts it made: `desktopPrompts` composes from the same input (a text is composed once, never patched). */
@@ -93,10 +92,10 @@ export function botPrompts(input: PromptInput): BotPrompts {
       system,
       codexWorkerSystem,
       headsRule: rule,
-      wake: `${WAKE_LEAD} Use the supplied saved memory and recent chat as context.)`,
-      tidy: `${TIDY_LEAD}. If allowed, update ${paths.memory} with useful facts, preserving its four headings. Report any refusal; otherwise reply OK.)`,
-      handoff: `(App: Before switching engines, if allowed, save outstanding work to ${paths.memory}. Report any refusal; otherwise reply OK.)`,
-      resume: "(App: Continue using the supplied saved memory and recent chat. If no work remains, reply OK.)",
+      wake: NOTE_AGY_WAKE,
+      tidy: agyTidy(paths.memory),
+      handoff: agyHandoff(paths.memory),
+      resume: NOTE_AGY_RESUME,
     };
   } else if (engine === "codex") {
     const inProgress = MEMORY_SECTIONS[1].heading;
@@ -104,20 +103,20 @@ export function botPrompts(input: PromptInput): BotPrompts {
       system,
       codexWorkerSystem,
       headsRule: rule,
-      wake: `${WAKE_LEAD} The app supplies your saved memory snapshot below as context. Use it and the recent chat to answer; if no memory exists, treat this as our first meeting. Do not start a worker just to read memory or greet the user.)`,
-      tidy: `${TIDY_LEAD} and are preparing to sleep. Use app_handoff to have a worker update ${memory} with what is worth remembering from this conversation; include the actual facts to save, all four section headings, and the limit of 150 lines. The worker must complete the file update before reporting. After an acceptance receipt, END YOUR CURRENT TURN; the app keeps this maintenance operation open until the worker report arrives. When app_task_result arrives, record app_task_checkpoint for its task_id (complete only if the report confirms the update, else blocked), then reply only OK if the memory was saved. If it failed, report the blocker and do not claim the memory was saved.)`,
-      handoff: `(App: The model is about to change. Use app_handoff to have a worker write your current work, pending worker task_ids, and next steps into the "${inProgress}" section of ${memory}; include those actual facts in its instructions and preserve the four-section format. After an acceptance receipt, END YOUR CURRENT TURN; the app keeps this maintenance operation open until the worker report arrives. When app_task_result arrives, record app_task_checkpoint for its task_id (complete only if the report confirms the update, else blocked), then reply only OK if the memory was saved. If it failed, report the blocker and do not claim the memory was saved.)`,
-      resume: "(App: You just took over with a new model. The app supplies your saved memory snapshot below as context. Use it and the handover briefing rather than launching a worker only to read memory. For unfinished work, follow the app-owned delegation policy and say in one sentence what continues; respect any existing worker's task ownership. If there is no unfinished work, reply only OK.)",
+      wake: NOTE_CODEX_WAKE,
+      tidy: codexTidy(memory),
+      handoff: codexHandoff(inProgress, memory),
+      resume: NOTE_CODEX_RESUME,
     };
   } else {
     prompts = {
       system,
       codexWorkerSystem,
       headsRule: rule,
-      wake: `${WAKE_LEAD} Read ${memory} before answering; if the file does not exist, treat this as our first meeting.)`,
-      tidy: `${TIDY_LEAD} and are about to fall asleep. Update ${memory} with whatever in this conversation is worth remembering, keeping the four-section format and under 150 lines. Reply only OK when done.)`,
-      handoff: `(App: The model is about to change. Write what you are working on and what comes next into the "${MEMORY_SECTIONS[1].heading}" section of ${memory}, keeping the four-section format. Reply only OK when done.)`,
-      resume: `(App: You just took over with a new model. Read ${memory} first; if "${MEMORY_SECTIONS[1].heading}" has work, carry on with it and say in one sentence what you are doing; otherwise reply only OK.)`,
+      wake: claudeWake(memory),
+      tidy: claudeTidy(memory),
+      handoff: claudeHandoff(MEMORY_SECTIONS[1].heading, memory),
+      resume: claudeResume(memory, MEMORY_SECTIONS[1].heading),
     };
   }
   inputs.set(prompts, normal);
@@ -148,9 +147,9 @@ export function isPlainOK(reply: string): boolean {
 }
 
 /** `Bot.pauseNote`: the user wrote while the bot worked on something they did not start. */
-export const PAUSE_NOTE = "(App: I stopped what you were doing to ask you this. Answer me first; you will be told to carry on with it after.)";
+export const PAUSE_NOTE = NOTE_PAUSE;
 /** `Bot.resumeNote`: the user has been answered; the paused work goes on. */
-export const RESUME_NOTE = "(App: Now carry on with what you were doing before the user's message, where you left off.)";
+export const RESUME_NOTE = NOTE_RESUME;
 /** `Bot.partsNote`: the user added to a message before it was answered; both go as one. */
 export const PARTS_NOTE = "(I sent this in parts before you answered; here is all of it:)\n\n";
 /** `Bot.withoutPartsNote`: a third part joins the first two, not a message that already says "in parts". */

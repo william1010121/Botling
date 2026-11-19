@@ -5,6 +5,7 @@
 // checkpoints) is the shared WorkerCore's. `AgyWorkers` keeps the constructor and methods agy-acp.ts uses, over the
 // member's core the bot injects (its worker ledger, importing <acpHome>/workers.json once); without one (tests), a core
 // over <acpHome>/workers.json (AgyLegacyStore).
+import { NOTE_AGY_CARRIED } from "../prompt-arch/notes";
 import {agyWorkerPolicy} from '../prompts-agy';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
@@ -39,7 +40,7 @@ interface AgyRun {handle:RunHandle;head?:AgyWorkerHead;approvals:Map<string,Reco
   /** The model and effort it started with (model null: Antigravity's default, until ACP names it). */
   model:string|null;effort:string|null}
 /** Heads the words a run ended before reading, at the start of the worker's next run. */
-const CARRIED_NOTE='(App: Messages sent to you while your last run was at work, which it ended before reading:)';
+const CARRIED_NOTE=NOTE_AGY_CARRIED;
 
 const AGY_WORKER_EFFORTS=['low','medium','high'];
 /**

@@ -1,5 +1,6 @@
 // An app-managed Codex worker: one thread of the coordinator's app-server, run through the shared worker core
 // (split out of codex.ts, M7-S10b; the coordinator `CodexSession` stays there).
+import { appNote } from "../prompt-arch/notes";
 import { CodexRequestTracker } from "../token-speed";
 import { MONITOR_HANDBACK } from "./monitor-policy";
 import { DEFAULT_SPEC_WRITERS, inSpec, maySpecWrite, shellWritesSpec, SPEC_DENIED } from "../spec-guard";
@@ -411,7 +412,7 @@ export class CodexThreadAdapter implements WorkerAdapter {
     this.o.wire.write({ jsonrpc: "2.0", id: approval.rpcId, result });
     // A refusal carries no words in Codex's protocol: why goes to the turn as a message.
     if (!allow && why && w.run) {
-      const text = `(App: ${why})`;
+      const text = appNote(why);
       if (w.turnId) this.steerCall(w, w.run, text, w.turnId);
       else w.messages.push(text);
     }

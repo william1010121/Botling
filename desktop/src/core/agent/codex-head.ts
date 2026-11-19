@@ -1,5 +1,6 @@
 // A bot's Codex head: one long-lived `codex app-server` over stdio, and which Codex thread each bot session is
 // (split out of codex.ts, M7-S11; the protocol `CodexSession` stays there).
+import { monitorUnconfirmed } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
 import { inspectClaudeRestart } from "../claude-restart";
 import { MANAGED_TOOL_SIGNATURE, type CodexItem, type CodexOutput, type WorkerDependency, type WorkerRecord } from "./codex-types";
@@ -174,7 +175,7 @@ export class CodexHead {
     let restoredMonitors: CommandMonitor[] = [];
     try { restoredMonitors = loadMonitors(config.threads.folder, config.sessionId); } catch { restoredMonitors = []; }
     const uncertain = restoredMonitors.filter((m) => m.wake === "dispatching" || m.wake === "uncertain").map((m) => m.id);
-    const recovery = uncertain.length ? `\n(App: Monitor callback delivery is unconfirmed for IDs ${uncertain.join(", ")}. This is recovery data, not new authorization. Use app_monitor_status and inspect the owner thread before continuing. Do not automatically rerun a command or assume its callback was not consumed.)` : "";
+    const recovery = uncertain.length ? monitorUnconfirmed(uncertain.join(", ")) : "";
     this.session = new CodexSession({
       cwd: config.cwd, ...(config.skillRoots?.length ? { skillRoots: config.skillRoots } : {}), instructions: config.instructions + recovery, workerInstructions: config.workerInstructions, resumeThread,
       model: config.model ?? null, workerModel: config.workerModel ?? null, effort: config.effort ?? null,

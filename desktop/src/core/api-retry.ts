@@ -8,6 +8,8 @@
 // further apart each time (heads: bot.ts; workers: claude-workers.ts), and shows a short line instead of claude's words;
 // it never retries a real sign-in problem (401: invalid API key, not logged in).
 
+import { NOTE_API_RETRY } from "./prompt-arch/notes";
+
 /** How long to wait before each retry (BOTLING_API_RETRY_MS: comma-separated, for tests). Its length is the most tried. */
 export function apiRetryDelays(env: NodeJS.ProcessEnv = process.env): number[] {
   const given = (env.BOTLING_API_RETRY_MS ?? "").split(",").filter((part) => part.trim()).map((part) => Number(part.trim())).filter((ms) => Number.isFinite(ms) && ms >= 0);
@@ -55,4 +57,4 @@ export function apiGaveUpText(max: number, detail: string): string {
 }
 
 /** What claude is told when the turn is tried again: it goes on in the same session, nothing done is redone. */
-export const API_RETRY_NOTE = "(App: the Claude API turned the last request away for a moment (a temporary block or overload). Carry on with what you were doing, from where you left off; do not start over or redo steps that already finished.)";
+export const API_RETRY_NOTE = NOTE_API_RETRY;

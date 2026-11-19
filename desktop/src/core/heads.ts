@@ -4,6 +4,7 @@
 //
 // Kept in bot.json's `heads` key in 1.x's format ({engines, answerWith, limits, handoffs,
 // codexModel}), so a bot set up in 1.x keeps its heads here.
+import { NOTE_WENT_WITH, handBackEmpty, handBackReply, handedToYou, handoffsUsedUp, otherHeadReplied, otherHeadWords, ruleAsNote, userWroteToOther } from "./prompt-arch/notes";
 import { randomUUID } from "node:crypto";
 import { characterCount, characterPrefix } from "./briefing";
 
@@ -135,18 +136,18 @@ export function parseHeadTags(text: string): { body: string; handoff: Handoff | 
 // ---------------------------------------------------------------------------------------------
 // What one head is told about the other (Bot.swift)
 
-export const wordsNote = (head: Engine, words: string) => `(App: ${displayName(head)}, working on this too, says: ${words})`;
+export const wordsNote = (head: Engine, words: string) => otherHeadWords(displayName(head), words);
 
 export function saidNote(head: Engine, text: string, steps: { kind: string; title: string }[] = []): string {
   const did = steps.filter((step) => step.kind === "tool").slice(0, 8).map((step) => step.title);
   const extra = did.length ? `\n(${displayName(head)} did: ${did.join("; ")})` : "";
-  return `(App: ${displayName(head)}, this bot's other head, replied in this chat:)\n${text}${extra}`;
+  return otherHeadReplied(displayName(head), text, extra);
 }
 
-export const forOtherNote = (named: Engine, said: string) => `(App: The user wrote this to ${displayName(named)} only; you need not answer it:)\n${said}`;
+export const forOtherNote = (named: Engine, said: string) => userWroteToOther(displayName(named), said);
 
 /** `Bot.asNote`: a rule of the system prompt ("- …") as a note from the app. */
-export const asNote = (rule: string) => `(App: ${rule.replace(/^[- ]+|[- ]+$/g, "")})`;
+export const asNote = (rule: string) => ruleAsNote(rule.replace(/^[- ]+|[- ]+$/g, ""));
 
 // ---------------------------------------------------------------------------------------------
 // The conductor
@@ -198,15 +199,15 @@ const firstLine = (text: string) => text.split(/[\n\r\u000B\u000C\u0085\u2028\u2
 
 export function handedNote(from: Engine, handoff: Pick<Handoff, "kind" | "task">, count: number, limit: number): string {
   const what = handoff.kind === "task" ? "hands you this" : handoff.kind === "review" ? "asks you to review this" : "wants your view on this";
-  return `(App: ${displayName(from)}, this bot's other head, ${what} (hand-off ${count} of ${limit} for the user's latest message):\n${handoff.task}\n\nDo it, then reply with the result; the app gives your reply back to ${displayName(from)}.)`;
+  return handedToYou(displayName(from), what, count, limit, handoff.task);
 }
 export function handBackNote(from: Engine, reply: string): string {
-  if (!reply) return `(App: ${displayName(from)} finished what you handed over without a user-facing reply. Continue if work remains; otherwise reply only <no-reply/>.)`;
-  return `(App: ${displayName(from)} finished what you handed over. Its reply:\n${reply}\n\nCarry on from there, and tell the user what came of it.)`;
+  if (!reply) return handBackEmpty(displayName(from));
+  return handBackReply(displayName(from), reply);
 }
 export const limitReachedNote = (other: Engine) =>
-  `(App: The hand-offs for the user's latest message are used up; ${displayName(other)} was not asked. Your latest version stands: tell the user in a sentence or two where things are and what is left.)`;
-export const WENT_WITH = "(App: The user went with your version. If something in it is still to be done, do it now and say what came of it; if not, reply only <no-reply/>.)";
+  handoffsUsedUp(displayName(other));
+export const WENT_WITH = NOTE_WENT_WITH;
 
 /**
  * `Conductor`: per user message at most `limits.handoffs` hand-offs, of them `limits.review`

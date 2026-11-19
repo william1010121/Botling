@@ -4,6 +4,7 @@
 // and ends (the project bot asked it with SendMessage), the core waits for that, and only when it does
 // not end in time stops the whole turn and writes the handoff file itself from what the subagent is
 // known to have done. This file holds the pure parts; the server wires them to the bots.
+import { handingOver, subBotsNote } from "./prompt-arch/notes";
 import type { StepRecord } from "./store/records";
 import type { Engine } from "./heads";
 
@@ -141,7 +142,7 @@ export function subBotBriefing(rows: SubBotRow[], parent = "your name"): string 
   if (!rows.length) return "";
   const lines = rows.map((row) => `- ${row.name}${row.status ? ` (${row.status})` : ""}${row.working ? " (working now)" : ""}: progress file ${row.progress}`);
   const example = rows[0].name;
-  return `(App: Your sub bots. To check how one is going, read its progress file and do not wake it; the user can also open it and talk to it directly. To give one a task or pass the user's request on, start a line of your reply with @ and its exact name, then the request: "@${example} ..."; when another bot has the same name, write its full name, @ your name / its name ("@${parent}/${example} ..."). The app delivers it and the answer shows in this chat. SendMessage and app_send_message do not reach a sub bot. If the user asks you to ask a sub bot, @ it; do not do its job yourself, and if you cannot @ it, say so instead of doing it yourself.)\n${lines.join("\n")}`;
+  return subBotsNote(example, parent, lines.join("\n"));
 }
 
 /** progress.md's first "Status:" line, lower-cased ("done", "working"…), or null. */
@@ -153,7 +154,7 @@ export function progressStatus(text: string): string | null {
 /** What the app says to a Codex worker at work when its work is moving to a sub bot (it joins the worker's turn like a follow-up). */
 export function wrapUpMessage(file: string): string {
   return [
-    `(App: Your work is being handed to a new owner now. Stop starting new work. Write ${file} (create its folder if needed): what is done, what is left, the next steps, the files you touched, and anything the next owner must know.`,
+    handingOver(file),
     "Then end your turn with a one-sentence report that says it was handed off. Do not finish the remaining work yourself.)",
   ].join(" ");
 }

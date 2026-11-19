@@ -1,5 +1,6 @@
 // M7-S62: `CoreProjects` cut out of `Core` (core/server.ts). The project list: add a project, the bot requests about projects and the 1.x import. Same bridge convention as `CoreWatch` (core/server/watch.ts, in its header): a
 // block of one-line forwarders to `host` first, then the members as they were in `Core`, byte for byte.
+import { appNote, projectsAdded, projectsDeclined } from "../prompt-arch/notes";
 import type { Core } from "../server";
 import { ProjectFiles } from "../project-files";
 import { existsSync, statSync } from "node:fs";
@@ -179,7 +180,7 @@ export class CoreProjects {
       this.projectQuestions.set(question, adding);
       notes.push(`The user now sees a card asking to add ${adding.length === 1 ? "this folder" : `these ${adding.length} folders`} as projects: ${adding.map((entry) => entry.folder).join(", ")}. Nothing is added until they pick.`);
     }
-    if (notes.length) main.queueNote(`(App: ${notes.join(" ")})`);
+    if (notes.length) main.queueNote(appNote(notes.join(" ")));
     return requests.filter((request) => request.kind !== "newProject");
   }
 
@@ -190,7 +191,7 @@ export class CoreProjects {
     const main = this.mainBot();
     if (!folders || !main) return;
     const paths = folders.map((entry) => entry.folder).join(", ");
-    if (!add) { main.queueNote(`(App: The user chose not to add ${paths} as projects.)`); return; }
+    if (!add) { main.queueNote(projectsDeclined(paths)); return; }
     const names: string[] = [];
     for (const { folder, task } of folders) {
       try {
@@ -207,7 +208,7 @@ export class CoreProjects {
     main.appNotice(names.length === 1
       ? (anyTask ? `Added ${list} as a project; the managers with a task are on it.` : `Added ${list} as a project.`)
       : (anyTask ? `Added ${list} as projects; the managers with a task are on it.` : `Added ${list} as projects.`));
-    main.queueNote(`(App: The user added ${list} as projects (${paths}); they are in the project list now.)`);
+    main.queueNote(projectsAdded(list, paths));
   }
 
   importOnce() {

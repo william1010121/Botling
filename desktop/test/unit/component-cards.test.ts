@@ -73,7 +73,9 @@ describe("componentKnowledgeFor with the cards", () => {
     const text = knowledgeFull(componentKnowledgeFor(fake(NAMES), ["status", "inline-chart", "inline-report-block", "網頁預覽卡片"], false, true));
     expect(text).toContain("(App: Components in the chat, one line each below.");
     expect(text).not.toContain("/ 20 yours");
-    expect(text).toContain("<show name=\"name\" command=\"git diff --stat\"></show>");
+    // B4: the example tag is gone (the instructions carry what <show> is); the attributes it takes are still told.
+    expect(text).toContain("<show> also takes command=\"…\" (run in your project folder once the user allows it; the card has a refresh button), refresh=\"2s\" and id=\"…\"");
+    expect(text).not.toContain("<show name=\"name\" command=\"git diff --stat\"></show>");
     expect(text).toContain("\n- inline-chart (JSON): Inline chart");
     expect(text).toContain("\n- 網頁預覽卡片 (JSON): Preview card");
     for (const hidden of ["- status", "- todo", "- gitlog", "- eeg-board", "Also in the shared library"]) expect(text, hidden).not.toContain(hidden);

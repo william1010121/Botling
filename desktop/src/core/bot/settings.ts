@@ -1,4 +1,5 @@
 // BotSettings (M7-S48): heads, engine switching/handoff, model & effort settings.
+import { collaborationChanged } from "../prompt-arch/notes";
 import { ContractError, type BotSettingsView, type ResultOf } from "../../contract";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
 import { verifyAcpRuntime } from "../agent/agy-acp";
@@ -95,7 +96,7 @@ export class BotSettings {
       this.host.group.dropPartner(partner.engine);
     }
     if (switching) this.switchEngine(switching);
-    for (const bot of this.members) if (bot.head?.running) bot.pendingNote = [bot.pendingNote, `(App: Collaboration settings changed. Available engines: ${settings.engines.join(", ")}. Each message has one primary recipient. Delegate only when useful, using a handoff tag with the intended engine in its to attribute and task, review or discuss in its kind attribute. Include the authorized phase, scope, constraints and acceptance criteria. Never delegate a refused action to bypass it.)`].filter(Boolean).join("\n\n");
+    for (const bot of this.members) if (bot.head?.running) bot.pendingNote = [bot.pendingNote, collaborationChanged(settings.engines.join(", "))].filter(Boolean).join("\n\n");
     this.updated();
     this.headsChanged();
     return { engines: settings.engines };

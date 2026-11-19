@@ -1,6 +1,7 @@
 // The main bot's world as 1.x builds it (Workspace.swift: addProject, proposeProjects, projectFolders,
 // projectBriefing, deliverInboxes, refreshWaiting; ProjectBotNaming.swift; MemoryFile.swift). Pure
 // helpers here; the core (server.ts) owns the bots they act on.
+import { NOTE_PROJECT_LIST_BOTS, NOTE_PROJECT_LIST_PEERS, NOTE_PROJECT_LIST_QUESTION, projectListNote } from "./prompt-arch/notes";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
@@ -246,14 +247,14 @@ export function projectBriefingText(input: { projects: BriefingRow[]; bots: Brie
   const note = (row: BriefingRow) => (row.question !== null ? `; open question in its chat: ${firstLine(row.question)}` : "");
   const line = (row: BriefingRow) => `- ${row.name} (${row.about}): memory file ${row.memory}; inbox file ${row.inbox}${note(row)}`;
   const projectLines = input.projects.length ? input.projects.map(line).join("\n") : "(No projects yet.)";
-  const botLines = input.bots.length ? "\n(App: Bots of their own, which you reach the same way.)\n" + input.bots.map(line).join("\n") : "";
+  const botLines = input.bots.length ? NOTE_PROJECT_LIST_BOTS + input.bots.map(line).join("\n") : "";
   // M5-04c: with no peers the text is byte for byte the 2.x one.
   const peerLine = (row: PeerBriefingRow) => `- ${row.name} on ${row.machine}${row.about ? ` (${row.about})` : ""}: ${row.chat ? `chat copy ${row.chat}; ` : ""}inbox file ${row.inbox}`;
   const peerLines = input.peers?.length
-    ? '\n(App: Bots on other machines. To hand off work, append a line to the end of its inbox file; the app sends it to that machine. To make a bot on another machine, write <new-bot name="…" machine="…">its job</new-bot>.)\n' + input.peers.map(peerLine).join("\n")
+    ? NOTE_PROJECT_LIST_PEERS + input.peers.map(peerLine).join("\n")
     : "";
   const maintainerLine = line(input.maintainer);
   const asking = [...input.projects, ...input.bots, input.maintainer].some((row) => row.question !== null);
-  const cardLine = asking ? '\n(App: A decision marked "open question in its chat" already has its card there. To bring it up, write <open-question from="its name"/> in your reply: the app shows that same card here. Never write a new choices block for it.)' : "";
-  return `(App: Project list. To check progress, read the memory file and do not wake the manager; to hand off work, append a line to the end of the inbox file. If you have no file or shell tools (Codex), have an app_handoff worker do either, and say it is done only after its report arrives.)\n${projectLines}${botLines}${peerLines}\n${maintainerLine}${cardLine}`;
+  const cardLine = asking ? NOTE_PROJECT_LIST_QUESTION : "";
+  return projectListNote(projectLines, botLines, peerLines, maintainerLine, cardLine);
 }

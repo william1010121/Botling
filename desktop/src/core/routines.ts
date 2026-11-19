@@ -17,6 +17,7 @@
 // The file format is 1.x's (Swift JSONEncoder: dates as seconds since 2001-01-01, nil keys left
 // out), so either app can read the other's file. 2.0 locks with its own lock file
 // (`scheduled-routines.json.botling2.lock`, not 1.x's flock).
+import { routineWake, routineWakeMain } from "./prompt-arch/notes";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -734,11 +735,14 @@ export function routineDivider(job: Routine, ms: number): string {
   return `${routineTitle(job.task)} · ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 }
 
-/** What the bot is told when a routine's time comes (`Workspace.prompt(for:of:)`). */
-export function routinePrompt(job: Routine, role: "main" | "manager" | "bot", briefing: () => string): string {
+/**
+ * What the bot is told when a routine's time comes (`Workspace.prompt(for:of:)`). The main bot's note no longer carries the project list (prompt
+ * architecture B3, 2026-11-20): a wake says it (`wakeNote`), and for a warm main bot `BotDelivery.compose` puts it ahead of a routine turn (once; a
+ * queued "list changed" note, which carries the list, stands in for it).
+ */
+export function routinePrompt(job: Routine, role: "main" | "manager" | "bot"): string {
   const file = routineFile(job.task);
   const ask = file ? `Open ${file} (relative to your working folder) and do what it says.` : routineInstruction(job.task);
   const title = routineTitle(job.task);
-  if (role === "main") return `(App: Time for the routine "${title}". ${ask})\n${briefing()}`;
-  return `(App: Time for the routine "${title}": ${ask}. When done, report the result in one sentence; if the user needs to decide something, attach a choices block.)`;
+  return role === "main" ? routineWakeMain(title, ask) : routineWake(title, ask);
 }

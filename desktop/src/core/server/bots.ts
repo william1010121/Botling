@@ -2,6 +2,7 @@
 // (a bot of its own, a plugin's bot), attaching and removing one, the machine a tag names, and the main bot's <new-bot>. Same bridge convention
 // as `CoreWatch` (core/server/watch.ts, in its header): a block of one-line forwarders to `host` first, then the members as they were in `Core`,
 // byte for byte (a member that `Core` or another collaborator calls lost its `private`).
+import { appNote, botCreated } from "../prompt-arch/notes";
 import { PEER_ID, type BotMaking, type Core } from "../server";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -101,7 +102,6 @@ export class CoreBots {
       approvalTimeoutMs: options.approvalTimeoutMs ?? 10 * 60_000,
       idleMs: options.idleMs ?? 50 * 60_000,
       interruptGraceMs: options.interruptGraceMs ?? 2_000,
-      projectBriefing: profile.role === "main" ? () => this.projectBriefing() : undefined,
       // The main bot wakes with the project list (`mainBot.wakeNote`) and may write every inbox (`--add-dir`).
       wakeNote: profile.role === "main" ? () => this.projectBriefing()
         // The developer project's manager hears what developer mode lets it do (`developerBriefing`).
@@ -190,7 +190,7 @@ export class CoreBots {
     this.briefAwakeMainBot();
     if (options.setUp) {
       try {
-        this.bots.get(id)?.relay(`(App) You were just created. Your job: ${job}\nIf it should happen at fixed times, add those jobs to your routines file now; if it is a report, also do the first one now. Then introduce yourself to the user in one sentence.`);
+        this.bots.get(id)?.relay(botCreated(job));
       } catch (error) { this.log(`new bot ${name}: ${(error as Error).message}`); }
     }
     this.log(`made the bot ${name} (${folder})`);
@@ -350,7 +350,7 @@ export class CoreBots {
     // The chat line is markdown: a peer's name or reason such as `[x](https://…)` must stay text, never a link (review
     // M5-04d); the note goes to the model as written.
     main?.appNotice(words(plainMarkdown));
-    main?.queueNote(`(App: ${words((text) => text)})`);
+    main?.queueNote(appNote(words((text) => text)));
   }
 
   /** The main bot's (or Maintainer's) <new-bot name="…">job</new-bot>: made and set up, or why not. */

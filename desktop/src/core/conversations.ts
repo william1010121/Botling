@@ -2,6 +2,7 @@
 // running half of GroupChat.swift): the turns, one at a time per chat, each from the guest's own
 // session; its line in the chat under its own name; your pick or words on its line go back to it.
 // The strings are groups.ts's (checked against the Swift app's).
+import { callInNameCorrected, callInNotAnswered, callInQueued, callInStillAnswering } from "./prompt-arch/notes";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Bot, GuestAnswer } from "./bot";
@@ -172,8 +173,8 @@ export class Conversations {
   /** For the chat's own bot, with its next turn: its @s still being answered or waiting (status only). */
   callInStatus(chatId: string): string | null {
     const lines = (this.pending.get(chatId) ?? []).filter((entry) => entry.body !== null).map((entry) => entry.state === "answering"
-      ? `(App: ${quoteName(entry.member.name)} is still answering your @ from ${clock(entry.since)}.)`
-      : `(App: ${quoteName(entry.member.name)} is queued to answer your @ from ${clock(entry.since)}, after another call-in.)`);
+      ? callInStillAnswering(quoteName(entry.member.name), clock(entry.since))
+      : callInQueued(quoteName(entry.member.name), clock(entry.since)));
     // The @s that failed since its last turn (or went to a bot under a close name): told once, so it can say so to the user.
     lines.push(...(this.failures.get(chatId) ?? []));
     this.failures.delete(chatId);
@@ -186,7 +187,7 @@ export class Conversations {
   /** An @ of `chat`'s own bot failed: the chat gets the notice (`words`), and the bot itself is told too, so it can tell the user. */
   private failed(chat: Bot, words: string) {
     chat.appNotice(words);
-    this.tell(chat.id, `(App: Your @ was not delivered or not answered. ${words} Tell the user so; do not ask the same bot again unless the user says so.)`);
+    this.tell(chat.id, callInNotAnswered(words));
   }
 
   /** A line for `chatId`'s own bot with its next turn (callInStatus), the latest 5 kept. */
@@ -468,7 +469,7 @@ export class Conversations {
     const written = addressed.find((entry) => entry.written)?.written;
     if (written) {
       chat.appNotice(`Sent to @${recipient.name} (written as @${written}).`);
-      this.tell(chat.id, `(App: No bot is named "${written}"; your @${written} was sent to @${recipient.name}, the one bot this chat can call in with a close name. Write its full name next time.)`);
+      this.tell(chat.id, callInNameCorrected(written, recipient.name));
     }
     this.startCallIn(chat, [recipient], record.id, null, { message: record.id, recipient: recipient.id, body, depth: depth + 1 });
     route(recipient.id, body, "queued");

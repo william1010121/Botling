@@ -5,6 +5,7 @@
 // `components/` folder — the first launch imports 1.x's (store/importer.ts, read-only). A change
 // on disk (a template edited by hand) is picked up by `rescan`, and the page draws it anew.
 //
+import { NOTE_COMPONENTS_SHELF, componentMention, componentsHeader, componentsHeaderViaCards, componentsUpdated, notBuiltInNote, viaCardsNote } from "../prompt-arch/notes";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -249,7 +250,7 @@ export class ComponentLibrary {
     if (!named.length) return null;
     const one = named.length === 1;
     const list = named.map((name) => `"${name}"`).join(", ");
-    return `(App: With / the user names the in-chat component${one ? "" : "s"} ${list}: they mean ${one ? "that component" : "those components"} of the app's chat. <show name="name">JSON</show> draws one; <component name="name">request</component> asks Maintainer to change one. How to use ${one ? "it" : "them"}:\n${this.catalog(named)})`;
+    return componentMention(one, list, this.catalog(named));
   }
 
   /** What the page needs to draw it (`ChatPayload.ComponentInfo`). */
@@ -489,25 +490,23 @@ export function componentKnowledgeFor(library: Pick<ComponentLibrary, "names" | 
 export const INLINE_BLOCK_COMPONENTS: readonly string[] = ["inline-report-block", "inline-chart"];
 
 /** What a card-capable bot is told instead of the rest of the list (one line; the worker of a `<card>` gets every component with its usage). */
-export const VIA_CARDS_NOTE = (hidden: number): string => `(App: ${hidden > 0 ? `${hidden} other components in the library are` : "Any other component is"} not listed here. To show data with one, write <card title="…">what to show and where its data is</card>: its worker sees every component with its usage, picks one and draws it. To change a component or get a new one, <component name="name">request</component> still works.)`;
+export const VIA_CARDS_NOTE = (hidden: number): string => viaCardsNote(hidden);
 
-/** The note of a bot that reaches the other components through cards: the usual note over the built-ins alone, then one line on the rest. */
-function knowledgeViaCards(k: ComponentKnowledge): string {
-  const { viaCards, ...rest } = k;
-  const text = knowledgeFull(rest).replace(/^\(App: Components in the chat: \d+ \/ \d+ yours, one line each below \(a bot has at most \d+\)\./, "(App: Components in the chat, one line each below.");
-  return `${text}\n${VIA_CARDS_NOTE(viaCards?.hidden ?? 0)}`;
-}
-
+/**
+ * The note a bot is told about its components (`wake.components`, prompt architecture B4): the list, one line each, and the few facts about `<show>`
+ * that no other text carries. What `<show>` and `<component>` are, and the lookup rule, are in the bot's instructions and in app_component_usage.
+ */
 export function knowledgeFull(k: ComponentKnowledge): string {
-  if (k.viaCards) return knowledgeViaCards(k);
-  let text = `(App: Components in the chat: ${countedComponents(k.own.map((e) => e.name), k.builtIn ?? []).length} / ${k.limit} yours, one line each below (a bot has at most ${k.limit}). A (command) one fills itself from its own Command: <show name="name"></show> is all it needs. A (JSON) one needs its JSON inside the tag, <show name="name">JSON</show> (an empty one draws nothing; a "Board command:" is never run by the chat): call app_component_usage with its name for its data format and options before you fill it or use one of them.${k.examples ? " Exception: a component your instructions already carry examples for (the inline blocks rule) needs no lookup for the kinds and types its examples show; for any other kind or type call app_component_usage first." : ""} <show name="name" command="git diff --stat"></show> fills a card with what that command prints instead (run in your project folder once the user allows it; JSON output is used as the data, other output as one string; the card has a refresh button). Add refresh="2s" to rerun a command card every 2 seconds while it is on screen (a component whose usage says "Refresh: every 2s" does so already). Give a card an id, <show name="name" id="tests">JSON</show>, and a later <show> with the same id updates that card in place instead of adding a new one when it is all your reply holds (for progress you keep up to date); with words it moves the card under them. Cards may keep state the user changes (ccb.save); you get it with the user's next message. <component name="name">request</component> asks Maintainer to change one, make a new one, or give you one from the shared library.)\n` + k.own.map((e) => e.text).join("\n");
+  const count = countedComponents(k.own.map((e) => e.name), k.builtIn ?? []).length;
+  let text = `${k.viaCards ? componentsHeaderViaCards(!!k.examples) : componentsHeader(count, k.limit, !!k.examples)}\n` + k.own.map((e) => e.text).join("\n");
   if (k.notBuiltIn?.length) text += `\n${NOT_BUILT_IN_NOTE(k.notBuiltIn)}`;
-  if (k.others.length) text += `\n(App: Also in the shared library, not yours yet, one line each. To use one, ask Maintainer for it with <component name="name">add it to my list</component>; it then shows up in your list.)\n` + k.others.map((e) => e.text).join("\n");
-  return text;
+  if (k.others.length) text += NOTE_COMPONENTS_SHELF + k.others.map((e) => e.text).join("\n");
+  // A bot that reaches the other components through cards: the usual note over the built-ins alone, then one line on the rest.
+  return k.viaCards ? `${text}\n${VIA_CARDS_NOTE(k.viaCards.hidden)}` : text;
 }
 
 /** The note for a component the guidance's examples teach that the tag does not make built in (`ComponentKnowledge.notBuiltIn`). */
-export const NOT_BUILT_IN_NOTE = (names: readonly string[]): string => `(App: The examples in your instructions for ${names.join(", ")} do not apply: ${names.length === 1 ? "it is" : "they are"} not a built-in component now. Ask Maintainer before you show ${names.length === 1 ? "it" : "one"}: <component name="name">add it to my list</component>.)`;
+export const NOT_BUILT_IN_NOTE = (names: readonly string[]): string => notBuiltInNote(names);
 
 /** Only what changed since `told`; null when nothing did (`changes(since:)`). */
 export function knowledgeChanges(k: ComponentKnowledge, told: ComponentKnowledge): string | null {
@@ -533,5 +532,5 @@ export function knowledgeChanges(k: ComponentKnowledge, told: ComponentKnowledge
   const again = toldNot.filter((name) => !nowNot.includes(name) && library.has(name));
   if (again.length) parts.push(`Built in again, the examples in your instructions apply: ${again.join(", ")}`);
   if (!parts.length) return null;
-  return `(App: Components were updated; only what changed since you were last told, the rest is as before. You have ${countedComponents(k.own.map((e) => e.name), k.builtIn ?? []).length} / ${k.limit}.)\n${parts.join("\n")}`;
+  return componentsUpdated(countedComponents(k.own.map((e) => e.name), k.builtIn ?? []).length, k.limit, parts.join("\n"));
 }

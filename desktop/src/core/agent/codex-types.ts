@@ -1,4 +1,5 @@
 // Codex head: the types, the tool tables and the small helpers `codex.ts` shares (moved out of codex.ts, M7-S10a).
+import { NOTE_ADOPTED_RUN } from "../prompt-arch/notes";
 import type { IsolatedGitOwnership } from "./isolated-git";
 import { activity, type StreamItem } from "./stream";
 import type { WorkerOwner } from "./workers";
@@ -192,7 +193,7 @@ export const json = (value: unknown): string => {
 };
 
 /** The words a restarted worker's run shows when it adopts the answer its original turn completed with before the restart. */
-export const ADOPTED_RUN = "(App: this worker's turn completed before the app restarted; its answer is reported as it was. Nothing was sent to it again.)";
+export const ADOPTED_RUN = NOTE_ADOPTED_RUN;
 
 /**
  * A worker core result its sync adapters already have (a promise would mean an adapter that is not: `pending` instead).

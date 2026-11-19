@@ -12,6 +12,7 @@
 //
 // The command runs as the bot or user wrote it, with the same trust as the routine lines it lives in (the bot writes
 // routines.cron itself); no card is asked for.
+import { watchAlert } from "./prompt-arch/notes";
 import { spawn } from "node:child_process";
 import { statSync } from "node:fs";
 import { killTree } from "./process/kill-tree";
@@ -80,7 +81,7 @@ export function watchPrompt(name: string, command: string, result: WatchResult, 
   let tail = result.output.trimEnd();
   if (tail.length > SHOWN_OUTPUT) tail = `…${tail.slice(-SHOWN_OUTPUT)}`;
   const since = failingSince && failingSince < result.ranAt ? ` It has been failing since ${new Date(failingSince).toISOString()}.` : "";
-  return `(App: Your watch "${name}" found a problem: ${watchFailure(result) ?? "failed"}. The app ran its command in your folder: ${command}${since}\n`
+  return watchAlert(name, watchFailure(result) ?? "failed", command, since)
     + `Output (tail):\n${tail || "(none)"}\n`
     + "Decide what to do: look into it, fix it, or tell the user. While it keeps failing you are woken again only every 6 hours; once it passes, the next failure wakes you at once.)";
 }

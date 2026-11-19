@@ -3,6 +3,7 @@
 // and stops, and the owner commands. Same bridge convention as `CoreWatch` (core/server/watch.ts, in its header): a block of one-line forwarders to
 // `host` first, then the fields this class owns, then the members as they were in `Core`, byte for byte (a member that `Core` or another collaborator
 // calls lost its `private`).
+import { agentNothingReached } from "../prompt-arch/notes";
 import type { Core } from "../server";
 import { Layout, type BotProfile } from "../store/workspace";
 import { readSettings } from "../settings";
@@ -557,7 +558,7 @@ export class CoreAgents {
     } catch (error) {
       const record = this.agents.get(request.to) ?? this.agents.all.find((candidate) => candidate.nativeId === request.to);
       if (error instanceof ContractError && error.code === "forbidden") owner.queueNote(notOwnedNote(request.to, record ? this.agentBotName(record.owner.botId) : null));
-      else owner.queueNote(`(App: Nothing reached the agent "${request.to}": ${(error as Error).message})`);
+      else owner.queueNote(agentNothingReached(request.to, (error as Error).message));
       owner.appNotice(`${request.kind === "agentStop" ? "Did not stop" : "Did not send to"} "${record?.summary.description || request.to}": ${(error as Error).message}`);
     }
   }

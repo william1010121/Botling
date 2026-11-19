@@ -1,5 +1,6 @@
 // M7-S62: `CorePeerInbox` cut out of `Core` (core/server.ts). The briefing the main bot wakes with, the other machines' bots as peers, and the inbox files delivered to them. Same bridge convention as `CoreWatch` (core/server/watch.ts, in its header): a
 // block of one-line forwarders to `host` first, then the members as they were in `Core`, byte for byte.
+import { NOTE_PROJECT_LIST_CHANGED } from "../prompt-arch/notes";
 import { PEER_ID, PEER_MESSAGE_BYTES, oneLine, type Core } from "../server";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -71,7 +72,7 @@ export class CorePeerInbox {
 
   /** An awake main bot hears about bots made or removed with its next message (`briefAwakeMainBot`). */
   briefAwakeMainBot() {
-    this.mainBot()?.queueNote("(App: The list of projects and bots changed.)\n" + this.projectBriefing());
+    this.mainBot()?.queueNote(NOTE_PROJECT_LIST_CHANGED + this.projectBriefing());
   }
 
   /** Hands what the main bot wrote into an inbox.md to that bot, emptying the file (`deliverInboxes`). */

@@ -5,7 +5,10 @@
 // `prompt-lint-allow: <reason>`.
 //
 // The code that still patches text and is not yet on the builder is listed in LEGACY below with what moves it (plugin promptSections M2, the
-// maintainer's route M5; the `(App:` notes M3 are not patches of this text). A new patch site there fails this test: the list may only shrink.
+// maintainer's route M5). A new patch site there fails this test: the list may only shrink.
+//
+// The app's notes (`(App: …)`, family N, M3) are written only in src/core/prompt-arch/notes.ts: an `(App:` literal anywhere else in core is a hard
+// error (the last describe below), so every note has one builder, one kind and one place to read it.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -130,4 +133,45 @@ describe("the legacy patch sites are the ones listed", () => {
       expect(sites.length, `${name} no longer patches text: take it off LEGACY`).toBeGreaterThan(0);
     });
   }
+});
+
+// A note the app writes into a user turn is made by a builder in prompt-arch/notes.ts (design.md §2.3). A literal that starts one anywhere else in
+// core is a hard error: add a builder to notes.ts (and its kind to NOTE_KINDS) and call it. Comments may quote a note. Plugins and src/remote are
+// outside this rule for now.
+const NOTES_FILE = "prompt-arch/notes.ts";
+/** Lines of a source text that carry an `(App:` / `(App)` literal or use a lead constant, outside comments: [line number, the line]. */
+export function noteLiterals(source: string): [number, string][] {
+  const out: [number, string][] = [];
+  source.split("\n").forEach((line, index) => {
+    if (/^\s*(\/\/|\*|\/\*)/.test(line) || line.includes("prompt-lint-allow:")) return;
+    if (/\(App[:)]/.test(line) || (LEAD_USE.test(line) && !LEAD_REEXPORT.test(line))) out.push([index + 1, line.trim().slice(0, 120)]);
+  });
+  return out;
+}
+// A note built from a lead constant (`${APP_LEAD}…`, `${WAKE_LEAD}…`, the call-in leads) is the same literal in disguise: it is a builder in notes.ts too.
+// The one use outside it is prompts.ts handing the wake and tidy leads on (the tests and a bot's instructions quote them).
+const LEAD_USE = /\b(APP_LEAD|WAKE_LEAD|TIDY_LEAD|\w*CALLED_IN_LEAD)\b/;
+const LEAD_REEXPORT = /^\s*export \{[^}]*\} from "\.\/prompt-arch\/notes";/;
+describe("an (App: note is written only in prompt-arch/notes.ts", () => {
+  const core = files(src);
+  it("no other file in core has an (App: literal or builds a note from a lead constant", () => {
+    expect(core.length).toBeGreaterThan(100);
+    const hits = Object.fromEntries(core.filter((file) => file.slice(src.length + 1) !== NOTES_FILE).map((file) => [file.slice(src.length + 1), noteLiterals(readFileSync(file, "utf8"))] as const).filter(([, sites]) => sites.length));
+    expect(hits).toEqual({});
+  });
+  it("notes.ts is where they are (the check would pass if every note were deleted)", () => {
+    expect(noteLiterals(readFileSync(join(src, NOTES_FILE), "utf8")).length).toBeGreaterThan(100);
+  });
+  it("the lint sees a literal when there is one, and not a comment", () => {
+    expect(noteLiterals('const a = "(App: hello)";')).toHaveLength(1);
+    expect(noteLiterals("const a = `(App) The user agreed`;")).toHaveLength(1);
+    expect(noteLiterals("  // (App: quoted in a comment)\n  * (App: so is this)\nconst a = 1;")).toEqual([]);
+    expect(noteLiterals('const a = "(Apple)";')).toEqual([]);
+    // A lead constant is the literal in disguise.
+    expect(noteLiterals("const a = `${APP_LEAD}Maintainer did it`;")).toHaveLength(1);
+    expect(noteLiterals("return `${WAKE_LEAD} Read it.)`;")).toHaveLength(1);
+    expect(noteLiterals("const a = TIDY_LEAD + x;")).toHaveLength(1);
+    expect(noteLiterals("return `${BOT_CALLED_IN_LEAD}${host}`;")).toHaveLength(1);
+    expect(noteLiterals('export { APP_LEAD, TIDY_LEAD, WAKE_LEAD } from "./prompt-arch/notes";')).toEqual([]);
+  });
 });

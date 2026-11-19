@@ -104,8 +104,6 @@ export interface BotOptions {
   quitTidyMs?: number;
   /** Candidate startup must not modify external project notes until its update commits. */
   deferStartup?: boolean;
-  /** The main bot's routines get the project list (`Workspace.projectBriefing`). */
-  projectBriefing?: () => string;
   /** The component library, command runs and pictures every bot shares (null: none). */
   components?: ComponentsContext | null;
   /** The requests in a reply (<component>, <plugin>, <install>, …) the app acts on; the rest come back (a notice says 2.0 cannot do them yet). */
