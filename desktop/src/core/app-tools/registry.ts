@@ -281,12 +281,15 @@ function notifyForms(): Partial<Record<AppToolProvider, ToolForm>> {
  * reads one component's whole usage (its about.md) only when it needs it. Every engine's coordinator, the same words.
  */
 function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
+  const usage = (command: string) => `Read the full usage of one in-chat component (its about.md: data format, options, examples), by the name the app's component list gives. Call it before you fill a component's JSON or use one of its options; a component listed as (command) needs ${command}.`;
   const form: ToolForm = {
-    description: "Read the full usage of one in-chat component (its about.md: data format, options, examples), by the name the app's component list gives. Call it before you fill a component's JSON or use one of its options; a component listed as (command) needs no JSON.",
+    description: usage('only <show name="name"></show>'),
     params: ["name"], required: ["name"],
     schemas: { name: { type: "string", description: "The component's name, as the component list gives it." } },
   };
-  return { claude: form, agy: form, codex: form };
+  // Claude's coordinators are told it without <show> (a card-writing head is never taught the tag); agy's and Codex's forms are unchanged, so their threads keep their tools
+  // (Codex's managed-tool signature is pinned: a change restarts every Codex thread).
+  return { claude: { ...form, description: usage("no JSON") }, agy: form, codex: form };
 }
 
 /**

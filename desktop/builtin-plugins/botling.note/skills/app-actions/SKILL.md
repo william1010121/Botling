@@ -52,6 +52,23 @@ When the user asks you to delete or remove a project or bot from Botling (not on
 
 When the user says `/design` or asks for a design, the result is a Claude Design on claude.ai, not a local HTML file: with the Artifact tool, run quickstart with intent "design" and publish from the Design type it names, and reply with the claude.ai link it returns as `[name](link)`. Do not open it yourself.
 
+## Several decisions at once: `<choices question="…">`
+
+A single decision is the plain `<choices>` block of your reply rules. When you need up to five answers at once (only as many as you really need), write one block per question, each naming it, all at the end of the reply:
+
+```
+<choices question="Which database?">
+* Postgres | one sentence on the cost
+- SQLite | one sentence on the cost
+</choices>
+<choices question="Which features?" multiple="true">
+- Login
+- Export
+</choices>
+```
+
+Each block has 2 to 12 options. `multiple="true"` lets the user tick several (a `*` is optional there; in a single-choice block exactly one option starts with `*`). The user answers them all with one Submit, and you receive one message listing each question and its answer, with "(Skipped)" for one they skipped. Label the options in the language of your reply.
+
 ## Other lines
 
 - The whiteboard picture `<whiteboard …>` has its own skill (botling.whiteboard).

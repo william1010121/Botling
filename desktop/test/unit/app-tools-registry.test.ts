@@ -33,18 +33,20 @@ describe("app tools, byte for byte", () => {
     const bridge = new AgyMcpBridge(cwd, join(cwd, "private-profile"), async () => ({}));
     expect(pretty(bridge.tools)).toBe(golden("agy-bridge"));
   });
-  it("Claude's app_routines description holds the short routines detail (within 1,500 characters); no engine's app_component_usage teaches <show>", () => {
+  it("Claude's app_routines description holds the short routines detail (within 1,500 characters); Claude's app_component_usage does not teach <show>", () => {
     const routines = CLAUDE_APP_TOOLS.find((tool) => tool.name === "app_routines")!;
     expect(routines.description.length).toBeLessThanOrEqual(1_500);
     expect(routines.description).toContain(".bot/routines.cron");
     expect(routines.description).toContain("@once Alert");
     const description = (tools: readonly { name?: unknown }[], name: string) => (tools.find((tool) => tool.name === name) as unknown as { description: string }).description;
     expect(description(MANAGED_TOOLS, "app_routines")).not.toContain(".bot/routines.cron");
-    for (const tools of [CLAUDE_APP_TOOLS, AGY_APP_TOOLS, MANAGED_TOOLS]) expect(description(tools, "app_component_usage")).not.toContain("<show");
+    expect(description(CLAUDE_APP_TOOLS, "app_component_usage")).not.toContain("<show");
+    // agy's and Codex's forms keep their words (Codex's managed-tool signature is pinned, and a change restarts every Codex thread).
+    for (const tools of [AGY_APP_TOOLS, MANAGED_TOOLS]) expect(description(tools, "app_component_usage")).toContain('needs only <show name="name"></show>');
   });
   it("Codex's dynamic tools, and their signature (a change restarts every Codex coordinator thread)", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("4ec18944db5962b58266a03aae461d6ea3de0e11c0979cafd59daa516174510b");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("7c4089e09c8e50db15bf30843e5c4fd046f752a0835715597190b7d90212fac0");
   });
 });

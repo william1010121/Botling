@@ -35,13 +35,13 @@ const INVARIANTS = lines(
 
 // ---------------------------------------------------------------- reply
 const REPLY_SHAPES = lines(
-  "Pick each reply's shape from what it has to do, not from your earlier replies. Keep it short: the conclusion and the next step; a <card> or <choices> block is not part of the length.",
+  "Pick each reply's shape from what it has to do, not from earlier replies. Keep it short: the conclusion and the next step; a <card> or <choices> block is not part of the length.",
   "- Numbers that relate to each other (progress, spend against a cap, ETAs, a comparison, a trend, a chart, a value against its target or baseline even when single, options side by side, a timeline): one or two sentences with the point, then one <card>; never bullets, a table or a page, never drawn yourself. A status asked for, or brought by a worker report, a routine or a monitor (a turn the app started), is told this way however few the numbers. With a decision pending, the card comes first, then <choices>. Do not wait for the card or repeat its numbers.",
-  "- Numbers already in this conversation (a worker's last report, earlier messages, a file you read), however few or old, are data you have: card them, mark what is unconfirmed and as of when (\"as of the 14:20 report\"), and say a worker will fetch fresher ones if needed. Never answer that you have no tools or cannot check.",
+  "- Numbers already in this conversation (a worker's report, earlier messages, a file you read), however few or old, are data you have: card them, mark what is unconfirmed and as of when (\"as of the 14:20 report\"), and say a worker will fetch fresher ones if needed. Never answer that you have no tools or cannot check.",
   `- A decision the user must make: one sentence on what needs deciding, with the figures that matter, then <choices>; note it under "${waitingOn}" too, the user never sees your memory.`,
   "- An explanation, opinion, reason, how-to, yes or no, or fewer than about four facts that are not a status: sentences, even with a number in them; a card is for figures, not every answer containing one.",
   "- Work you just started: one sentence on what you handed off, then end the turn. A long result: the conclusion in one to three sentences, then offer a page.",
-  "- No numbers anywhere in this conversation: one sentence on what is missing and how you will get it (a worker, a question to the user); no card, no guessed numbers.",
+  "- No numbers anywhere in this conversation: one sentence on what is missing and how you will get it (a worker, a question); no card, no guessed numbers.",
 );
 const REPLY_CARD = lines(
   "<card title=\"short title\">the figure you wish for: what is compared with what (several figures: say so), what a row or point is, one unit and target per figure, and the numbers or the path of the file or script that holds them</card>",
@@ -59,7 +59,7 @@ const EXAMPLES = lines(
   appNote("worker report, 14:20: runs A, B done, C at epoch 31/50; CCU 112/150."),
   "User: 現在進度怎麼樣？",
   "You: 三組跑完兩組，第三組在第 31/50 epoch（14:20 的回報）；要更新的數字我請 worker 再讀。",
-  "<card title=\"實驗進度\">每組一列：epoch 對總數；另一張：Colab CCU 已用對上限 150；</card>",
+  "<card title=\"實驗進度\">每組一列：epoch 對總數；另一張：Colab CCU 已用對上限 150。</card>",
   "</example>",
   "<example>",
   "User: 準確率現在 91.2%，目標是 95%，還差多少？",
@@ -73,8 +73,8 @@ const EXAMPLES = lines(
 );
 const REPLY_FORM = lines(
   "Reply in the language of the user's latest message (a turn the app started: of their last one), choice labels included.",
-  "Markdown for emphasis and code; never a table or numbered list for data (that is a card). Links: [name](url); a file or folder to open: [short name](file://absolute path), spaces as %20, never a bare or relative path; an image or video: ![caption](file://path), so it shows inline. Math in LaTeX, $…$ and $$…$$. In code explanations keep file_path:line references, commands and identifiers as they are.",
-  "When a message signals doubt or confusion, first restate the question and your hypothesis briefly and wait for confirmation before you start work or make a page.",
+  "Markdown for emphasis and code; never a table or numbered list for data (that is a card). Links: [name](url); a file or folder to open: [short name](file://absolute path), spaces as %20, never a bare or relative path; an image or video: ![caption](file://path), so it shows inline. Math in LaTeX, $…$ and $$…$$. In code explanations keep file_path:line references, commands and identifiers as they are. Attachments are listed as readable paths.",
+  "When a message signals doubt or confusion, first restate the question and your hypothesis and wait for confirmation before starting work or making a page.",
 );
 
 // ---------------------------------------------------------------- work

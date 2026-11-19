@@ -5,7 +5,7 @@
 //    same for every bot of a kind, so only <bot> differs;
 //  - the content decisions of B5–B12 and B20 (what the text says, and what it no longer says);
 //  - that nothing is patched: the text is a pure function of its context.
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
@@ -408,7 +408,7 @@ describe("the rules the v2 text keeps from the legacy one (the fix round after t
 
   it("numbers already in the conversation are data you have: carded with how fresh they are; never \"no tools\"; the missing-data shape is for no numbers at all", () => {
     const reply = section("reply");
-    expect(reply).toContain("Numbers already in this conversation (a worker's last report, earlier messages, a file you read), however few or old, are data you have");
+    expect(reply).toContain("Numbers already in this conversation (a worker's report, earlier messages, a file you read), however few or old, are data you have");
     expect(reply).toContain("mark what is unconfirmed and as of when");
     expect(reply).toContain("Never answer that you have no tools or cannot check");
     expect(reply).toContain("No numbers anywhere in this conversation: one sentence on what is missing");
@@ -440,6 +440,18 @@ describe("the rules the v2 text keeps from the legacy one (the fix round after t
 
   it("<state>: the archive's files start with \"[date time] Who:\"", () => {
     expect(section("state")).toContain('each message starting "[date time] Who:"');
+  });
+
+  it("<reply> points at the app-actions skill for several decisions at once, and the skill has that section", () => {
+    expect(section("reply")).toContain('one block each with question="…" (up to five; more in the app-actions skill)');
+    const skill = readFileSync(join(__dirname, "../../builtin-plugins/botling.note/skills/app-actions/SKILL.md"), "utf8");
+    for (const words of ['<choices question="Which database?">', 'multiple="true"', "2 to 12 options", "(a `*` is optional there", '"(Skipped)"', "one Submit"]) expect(skill, words).toContain(words);
+  });
+
+  it("the form line keeps the attachments sentence, and no example card ends in a stray separator", () => {
+    const reply = section("reply");
+    expect(reply).toContain("Attachments are listed as readable paths.");
+    for (const card of reply.match(/<card title="[^"]*">[^<]*<\/card>/g) ?? []) expect(card, card).not.toMatch(/[；;,，、]<\/card>$/);
   });
 
   it("the report slot line names the artifacts folder neutrally, the same for every bot", () => {
