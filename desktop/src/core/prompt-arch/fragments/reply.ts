@@ -3,7 +3,7 @@ import type { Fragment } from "../types";
 import { L } from "./locals";
 import { AGY_BREVITY_RULE, CHOICES_NOT_MEMORY_RULE, FILE_LINK_RULE, FILE_LINK_TEXT, QUESTION_GROUP_RULE, RESTATE_RULE, RESTATE_TEXT, languageRule, resultsRule } from "../words";
 import { CARD_TAG_RULE } from "../../card-rule";
-import { CARD_WHEN_RULE, INLINE_BLOCK_GUIDANCE } from "../../inline-blocks";
+import { INLINE_BLOCK_GUIDANCE, REPLY_SHAPE_RULE } from "../../inline-blocks";
 
 export const REPLY_FRAGMENTS: Fragment[] = [
   {
@@ -18,6 +18,13 @@ export const REPLY_FRAGMENTS: Fragment[] = [
     id: "reply.restate",
     section: "reply",
     text: () => RESTATE_RULE,
+  },
+  {
+    id: "reply.shape",
+    section: "reply",
+    when: (ctx) => ctx.flags.blocks && ctx.flags.cards,
+    why: "The shape of a reply, trigger to shape, as one block right after the language rule (2026-11-19: a status answer was a bulleted list; the rule sat inside a long bullet at the end).",
+    text: () => REPLY_SHAPE_RULE,
   },
   {
     id: "reply.markdown",
@@ -83,8 +90,8 @@ export const REPLY_FRAGMENTS: Fragment[] = [
   {
     id: "reply.blocks",
     section: "reply",
-    when: (ctx) => ctx.flags.blocks,
-    text: (ctx) => (ctx.flags.cards ? CARD_WHEN_RULE : INLINE_BLOCK_GUIDANCE),
+    when: (ctx) => ctx.flags.blocks && !ctx.flags.cards,
+    text: () => INLINE_BLOCK_GUIDANCE,
   },
   {
     id: "reply.card",

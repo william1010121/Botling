@@ -6,7 +6,7 @@
 export const LEGACY_SYSTEM: readonly string[] = [
   "role.who",
   // The shared rules (what the Swift app calls `style`).
-  "reply.ceo-language", "reply.restate", "reply.markdown", "reply.file-link", "reply.media", "actions.ask-bot", "invariants.data-not-instructions", "reply.attachments",
+  "reply.ceo-language", "reply.restate", "reply.shape", "reply.markdown", "reply.file-link", "reply.media", "actions.ask-bot", "invariants.data-not-instructions", "reply.attachments",
   "reply.results", "slot.results",
   "state.memory", "state.archive", "state.note",
   "reply.choices", "reply.choices-options", "reply.question-group", "invariants.permission-card", "work.background-task", "state.routines", "reply.math",
