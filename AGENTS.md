@@ -4,6 +4,8 @@
 
 - **Where is this symbol:** `node desktop/scripts/where.mjs <name>` (definitions with file:line, kind and signature, and up to 40 references; `--exports <file>` for one file's exports; `--json`). Read only, about half a second. Use it before grepping for a symbol.
 
+- **Benchmarks:** each benchmark has its own folder `bench/<name>/` (code and README in git; private cases and results in `bench/<name>/data/`, gitignored). The prompt trigger bench is `bench/prompt/`; its README says how to run it.
+
 ## 2.x desktop app (`desktop/`)
 
 - **Test budget (user decision 2026-11-16): run tests as little as possible; one full confirmation at the end.**
