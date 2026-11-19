@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { KINDS } from "../helpers/prompt-matrix";
 import { ALL_FRAGMENTS, composeSystem, composeWorker, makeContext, normalize, LEGACY_AGY_SYSTEM, LEGACY_SYSTEM, LEGACY_WORKER, fragmentById, type NormalInput } from "../../src/core/prompt-arch";
-import { CORE_PROMPT_SECTIONS } from "../../src/core/prompts";
+import { botPrompts, CORE_PROMPT_SECTIONS, desktopPrompts } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
 import type { Composed, SectionId } from "../../src/core/prompt-arch/types";
 import type { Engine } from "../../src/core/heads";
@@ -69,6 +69,20 @@ describe("the builder", () => {
       check(composeSystem(ctx), ctx.engine === "agy" ? LEGACY_AGY_SYSTEM : LEGACY_SYSTEM, `${name} system`);
       check(composeWorker(ctx), LEGACY_WORKER, `${name} worker`);
     }
+  });
+});
+
+describe("desktopPrompts composes again from what botPrompts was given", () => {
+  const profile = { name: "botling", role: "manager" as const, folder: "/p/repo", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "mgr-id" };
+  const base = botPrompts({ profile, inlineBlocks: true });
+  it("refuses prompts botPrompts did not make (a copy, a hand-made object): it never patches a text it cannot compose", () => {
+    expect(() => desktopPrompts({ ...base }, profile)).toThrow(/botPrompts/);
+    expect(() => desktopPrompts({ ...base, system: `${base.system}\nextra` }, profile)).toThrow(/botPrompts/);
+  });
+  it("takes its own result again and gives the same text (composed once, not layered twice)", () => {
+    const once = desktopPrompts(base, profile);
+    expect(once.system).not.toBe(base.system);
+    expect(desktopPrompts(once, profile)).toEqual(once);
   });
 });
 
