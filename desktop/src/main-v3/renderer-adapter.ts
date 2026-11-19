@@ -98,6 +98,10 @@ export class RendererAdapter {
   private get seq() { return this.entries.seq; }
   private get base() { return this.entries.base; }
   private set base(value: AdapterEntries["base"]) { this.entries.base = value; }
+  /** The component list version `base` holds, and how many library events changed it (see AdapterEntries). */
+  private get componentsStamp() { return this.entries.componentsStamp; }
+  private set componentsStamp(value: string | null) { this.entries.componentsStamp = value; }
+  private get componentEvents() { return this.entries.componentEvents; }
   private get waiting() { return this.entries.waiting; }
   private get early() { return this.entries.early; }
   private get notice() { return this.entries.notice; }
@@ -146,7 +150,7 @@ export class RendererAdapter {
         }
         return await this.command(cmd, validVia);
       }
-      if (cmd.type === "chat.snapshot") return { ok: true, result: await this.snapshot(cmd.botId) };
+      if (cmd.type === "chat.snapshot") return { ok: true, result: await this.snapshot(cmd.botId, cmd.haveComponents) };
       if (cmd.type === "chat.history") return { ok: true, result: await this.history(cmd) };
       if (cmd.type === "chat.shown" && cmd.botId) { this.show(cmd.botId); this.refreshLinkMenus(); }
       // A peer's bot: the window hints go nowhere (the attached server's core does not have the bot; M3 step 11).
@@ -345,16 +349,25 @@ export class RendererAdapter {
   // -------------------------------------------------------------------------------------------
   // Snapshots and history
 
-  async snapshot(botId?: string): Promise<Snapshot> {
+  /**
+   * `haveComponents`: the component list version the renderer holds. The server is asked with the version this adapter
+   * holds, and the renderer's copy is left out of the answer when both are the same version (the list is 750 KB of templates).
+   */
+  async snapshot(botId?: string, haveComponents?: string): Promise<Snapshot> {
     let fresh = false;
     if (this.attached() || !this.base) {
       if (!this.attached()) await this.whenAttached();
       try {
         // A peer's bot is not in the attached server's core: its chat comes from its bot stream only (M3 step 11).
         const peer = botId ? this.peerOf(botId) : null;
-        const answer = await this.options.link.request({ type: "chat.snapshot", ...(botId && !peer ? { botId } : {}) }) as Snapshot;
-        const { epoch: _epoch, seq: _seq, chat, ...rest } = answer;
-        this.base = { ...rest, bots: this.withPeerBots(rest.bots) };
+        const held = this.base && this.componentsStamp ? this.componentsStamp : null;
+        const eventsBefore = this.componentEvents;
+        const answer = await this.options.link.request({ type: "chat.snapshot", ...(botId && !peer ? { botId } : {}), ...(held ? { haveComponents: held } : {}) }) as Snapshot;
+        const { epoch: _epoch, seq: _seq, chat, componentsStamp, componentsUnchanged, ...rest } = answer;
+        // Left out because this adapter holds that version: the list it holds stays (it is what the events kept up to date).
+        const components = componentsUnchanged && this.base ? this.base.components : rest.components;
+        this.base = { ...rest, components, bots: this.withPeerBots(rest.bots) };
+        this.componentsStamp = componentsStamp && this.componentEvents === eventsBefore ? componentsStamp : null;
         if (chat && !peer) this.chatBase.set(chat.botId, chat);
         if (!peer) botId = chat?.botId ?? botId;
         fresh = true;
@@ -376,7 +389,11 @@ export class RendererAdapter {
     }
     const chat = chatId ? this.chatOf(chatId, fresh) : null;
     this.served = true;
-    const answer = { ...this.base!, epoch: this.epoch, seq: this.seq, chat };
+    const answer: Snapshot = { ...this.base!, epoch: this.epoch, seq: this.seq, chat };
+    if (this.componentsStamp) {
+      answer.componentsStamp = this.componentsStamp;
+      if (haveComponents === this.componentsStamp) { answer.components = {}; answer.componentsUnchanged = true; }
+    }
     if (answer.plugins) answer.plugins = this.shownPlugins(answer.plugins);
     return answer;
   }

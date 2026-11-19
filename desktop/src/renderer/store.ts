@@ -81,7 +81,14 @@ export class WorkspaceStore {
   private buffer: EventEnvelope[] = [];
   private listeners = new Set<() => void>();
 
-  constructor(private fetchSnapshot: (botId?: string) => Promise<Snapshot>, private fetchHistory?: (botId: string, before: string, until?: string) => Promise<ResultOf<"chat.history">>) {}
+  /**
+   * The version of `view.components` as the last snapshot gave it (`componentsStamp`); null once a `components.updated` event
+   * changed the list (it is then not any version) or when no snapshot gave one. It goes with each snapshot request, and an
+   * answer that says `componentsUnchanged` keeps the list held, so a bot switch does not bring 750 KB of templates again.
+   */
+  private componentsStamp: string | null = null;
+
+  constructor(private fetchSnapshot: (botId?: string, haveComponents?: string) => Promise<Snapshot>, private fetchHistory?: (botId: string, before: string, until?: string) => Promise<ResultOf<"chat.history">>) {}
 
   private loadingOlder = false;
 
@@ -190,13 +197,21 @@ export class WorkspaceStore {
     this.syncing = true;
     const generation = this.selectionGeneration;
     try {
-      const snapshot = await this.fetchSnapshot(this.wanted);
+      const held = this.componentsStamp;
+      const snapshot = await (held ? this.fetchSnapshot(this.wanted, held) : this.fetchSnapshot(this.wanted));
       if (generation !== this.selectionGeneration) return;
+      // Events wait in the buffer while a snapshot is asked, so the list is still the one `held` names.
+      // An answer that leaves the list out always keeps the one shown (never an empty list); when it is not the version asked
+      // about (it should not happen), that version is not trusted and the list is fetched whole right after.
+      const unchanged = snapshot.componentsUnchanged === true;
+      const trusted = unchanged && held !== null && snapshot.componentsStamp === held;
+      if (unchanged && !trusted) this.again = true;
+      this.componentsStamp = unchanged && !trusted ? null : snapshot.componentsStamp ?? null;
       this.epoch = snapshot.epoch;
       this.seq = snapshot.seq;
       const subagent = this.view.subagent && snapshot.chat?.botId === this.view.chat?.botId ? this.view.subagent : null;
       const chat = snapshot.chat ? { ...snapshot.chat, runs: (snapshot.chat.runs ?? []).map((run) => ({ ...run })) } : null;
-      this.set({ ready: true, bots: snapshot.bots, imported: snapshot.imported, chat, subagent, resyncs: this.view.resyncs + 1, components: snapshot.components ?? {}, plugins: snapshot.plugins ?? null, settings: snapshot.settings ?? this.view.settings, doctor: snapshot.doctor ?? this.view.doctor, waiting: snapshot.waiting ?? this.view.waiting, coreSwap: null });
+      this.set({ ready: true, bots: snapshot.bots, imported: snapshot.imported, chat, subagent, resyncs: this.view.resyncs + 1, components: unchanged ? this.view.components : snapshot.components ?? {}, plugins: snapshot.plugins ?? null, settings: snapshot.settings ?? this.view.settings, doctor: snapshot.doctor ?? this.view.doctor, waiting: snapshot.waiting ?? this.view.waiting, coreSwap: null });
     } catch (error) {
       // A failed obsolete request must not discard a later user's selection.
       if (generation !== this.selectionGeneration) return;
@@ -227,6 +242,7 @@ export class WorkspaceStore {
     this.seq = envelope.seq;
     // A plugin's push to its frames (the frames hear it through `Client.onEvent`): nothing in the view changes.
     if (envelope.event.type === "plugins.emit") return;
+    if (envelope.event.type === "components.updated") this.componentsStamp = null;
     // A bot it has not seen (a project just added): the snapshot has it in its place in the list.
     const event = envelope.event;
     if (event.type === "bot.updated" && !this.view.bots.some((bot) => bot.id === event.bot.id)) {

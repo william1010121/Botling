@@ -188,7 +188,11 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("project.preview"), botId, path: z.string().min(1).max(4096) }),
   z.strictObject({ type: z.literal("boot.commit") }),
   /** Every bot, and (with `botId`) that bot's chat. Main bot when `botId` is left out. */
-  z.strictObject({ type: z.literal("chat.snapshot"), botId: botId.optional() }),
+  z.strictObject({
+    type: z.literal("chat.snapshot"), botId: botId.optional(),
+    /** The component list version the caller holds (an earlier answer's `componentsStamp`): when it is still the library's, `components` comes back empty with `componentsUnchanged`. */
+    haveComponents: z.string().min(1).max(100).optional(),
+  }),
   /**
    * A page of older lines (the snapshot holds only the newest, `ChatSnapshot.history`): those before the line `before`,
    * about `bytes` of them (default 1 MiB). With `until`, the page reaches back far enough to hold that line.

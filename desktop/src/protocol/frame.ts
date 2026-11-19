@@ -156,12 +156,17 @@ export function encodeWireFrame(message: WireMessage, sender: Sender, session: S
  * the reason) only when it is not a `res` the sender may send, or even `RES_PARTS_MAX` parts cannot carry it.
  */
 export function encodeResFrames(message: MessageOf<"res">, sender: Sender, session: SessionKind): { ok: true; texts: string[] } | { ok: false; reason: FrameRefusal; detail: string } {
-  const whole = encodeFrame(message, sender, session);
-  if (whole.ok) return { ok: true, texts: [whole.text] };
-  if (whole.reason !== "too-large") return whole;
+  // The answer is checked and serialised once: it is the one frame when it fits, else the same text is cut into parts
+  // (a snapshot is 2 to 3 MB; this used to check and serialise it twice before cutting it).
+  const type = (message as { t?: unknown }).t;
+  if (type === "content.chunk" || type === "fetch.chunk") return { ok: false, reason: "malformed", detail: `a ${type} is a binary frame (encodeChunkFrame)` };
   const checked = checkMessage(message, sender, session);
   if (!checked.ok) return { ok: false, reason: checked.reason, detail: checked.detail };
-  const text = JSON.stringify(checked.message);
+  let text: string;
+  try { text = JSON.stringify(checked.message); } catch (error) { return { ok: false, reason: "malformed", detail: String(error) }; }
+  // A UTF-16 unit is at least 1 and at most 3 UTF-8 bytes: only measure when it could be either side of the limit.
+  const fits = text.length * 3 <= FRAME_LIMIT || (text.length <= FRAME_LIMIT && encoder.encode(text).length <= FRAME_LIMIT);
+  if (fits) return { ok: true, texts: [text] };
   const n = Math.ceil(text.length / RES_PART_CHARS);
   if (n > RES_PARTS_MAX) return { ok: false, reason: "too-large", detail: `a res is at most ${RES_PARTS_MAX} parts of ${RES_PART_CHARS} characters (this one is ${text.length})` };
   const texts: string[] = [];
