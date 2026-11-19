@@ -215,7 +215,9 @@ describe("a worker's arguments (claude-workers.ts)", () => {
   });
   it("a card worker stays lean (its own, stricter flags) with the layer on", async () => {
     const h = claudeHarness(undefined, { base: layered, cardSystem: () => "CARD" });
-    await h.workers.tool("app_handoff", { instructions: "Show", model: "haiku", effort: "low", [CARD_WORKER]: true });
+    // (A variable, as claude-workers.test.ts passes it: a fresh literal with a symbol key is checked against Record<string, unknown>.)
+    const handoff = { instructions: "Show", model: "haiku", effort: "low", [CARD_WORKER]: true };
+    await h.workers.tool("app_handoff", handoff);
     const args = argv(h.heads[0]!);
     expect(flag(args, "--setting-sources")).toBe("project");
     expect(args).toContain("--disable-slash-commands");
