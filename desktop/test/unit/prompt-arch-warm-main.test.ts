@@ -1,7 +1,7 @@
 // Prompt architecture B3 (M3): a main bot's routine note no longer carries the project list, so a WARM main bot (awake, no wake line this turn) is
 // given the list by `compose()` on a routine turn: exactly once. A bot that is not the main bot gets none; a queued "the list changed" note (which
 // carries the whole list) stands in for it. `briefAwakeMainBot` is what queues that note.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { Core } from "../../src/core/server";
@@ -35,6 +35,19 @@ function fixture() {
   return { core, main, project, routine };
 }
 
+/**
+ * What `briefAwakeMainBot` hands the main bot. `Bot.queueNote` keeps a note only while the head is running (an asleep bot reads it at its wake), and
+ * this fixture has no head: the note is caught, then put in the slot as a running bot's would be.
+ */
+function briefed(core: Core, main: any): string {
+  const notes: string[] = [];
+  vi.spyOn(main, "queueNote").mockImplementation((note: string) => { notes.push(note); });
+  core.briefAwakeMainBot();
+  expect(notes).toHaveLength(1);
+  main.delivery.queueNote(notes[0]);
+  return notes[0];
+}
+
 describe("a warm main bot's routine turn", () => {
   it("carries the project list once, ahead of the routine's own note", () => {
     const { main, routine } = fixture();
@@ -59,12 +72,15 @@ describe("a warm main bot's routine turn", () => {
 
   it("a queued 'the list changed' note is the list: told once, not twice", () => {
     const { core, main, routine } = fixture();
-    core.briefAwakeMainBot();
+    briefed(core, main);
     const text: string = main.compose(routine(main, "main"), false);
     expect(count(text, LIST)).toBe(1);
-    expect(text.startsWith(NOTE_PROJECT_LIST_CHANGED)).toBe(true);
-    // Said once: the next routine turn carries the list again, as a plain warm turn does.
-    expect(count(main.compose(routine(main, "main"), false), LIST)).toBe(1);
+    expect(text).toContain(NOTE_PROJECT_LIST_CHANGED);
+    expect(main.queuedNote).toBeNull();
+    // Said once: the next routine turn carries the list again, as a plain warm routine turn does.
+    const next: string = main.compose(routine(main, "main"), false);
+    expect(count(next, LIST)).toBe(1);
+    expect(next).not.toContain(NOTE_PROJECT_LIST_CHANGED);
   });
 });
 
@@ -72,9 +88,10 @@ describe("briefAwakeMainBot", () => {
   it("queues the 'changed' note with the whole current list for the main bot's next message", () => {
     const { core, main } = fixture();
     expect(main.queuedNote).toBeNull();
-    core.briefAwakeMainBot();
-    expect(main.queuedNote.startsWith(NOTE_PROJECT_LIST_CHANGED + LIST)).toBe(true);
-    expect(main.queuedNote).toContain("flux-k8s");
+    const note = briefed(core, main);
+    expect(note.startsWith(NOTE_PROJECT_LIST_CHANGED + LIST)).toBe(true);
+    expect(note).toContain("flux-k8s");
+    expect(main.queuedNote).toBe(note);
     const text: string = main.compose(main.newTurn("user", "hello", null), false);
     expect(text).toContain(NOTE_PROJECT_LIST_CHANGED);
     expect(count(text, LIST)).toBe(1);
