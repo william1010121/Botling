@@ -204,8 +204,9 @@ describe("a Claude head with app workers writes only <card> (the guidance moved 
       expect(text).not.toContain(INLINE_EXAMPLES.split("\n")[0]!);
       expect(text).not.toContain("Charts: first decide what the figure must show");
     }
-    for (const word of ["progress, numbers or results", "ETAs", "a comparison", "a trend", "results against a target", "ONE <card>"]) expect(REPLY_SHAPE_RULE).toContain(word);
+    for (const word of ["progress, numbers or results", "ETAs", "progress by group", "a comparison", "a trend", "results against a target", "ONE <card>"]) expect(REPLY_SHAPE_RULE).toContain(word);
     expect(REPLY_SHAPE_RULE).toMatch(/never a bulleted list, a markdown table or a report page/);
+    expect(REPLY_SHAPE_RULE).toMatch(/Never a markdown table, a long list or a report page for it/);
   });
   it("the head only wishes for a figure: the <card> rule asks for the kind of figure, its shape, one unit and target per figure and the numbers; it names no component; and it no longer says the result reaches the head", () => {
     expect(CARD_TAG_RULE).not.toContain("Its result also reaches you");
@@ -288,32 +289,81 @@ describe("the shape of a reply (2026-11-19, the user: the bot rarely drew a prog
     expect(s).toContain("mark what you could not confirm and say as of when");
     expect(s).toContain("Do not answer a status question by saying you cannot see it, and do not guess numbers.");
   });
+  it("something to see rather than read is ONE <card> too, asked for or not: each trigger (a baseline or a target, a comparison or options, a chart of any kind, a timeline, a cause chain) is named", () => {
+    const f = bullet("The main content of the reply is something to see rather than to read");
+    expect(f).not.toBe("");
+    expect(f).toContain("asked for or not");
+    for (const trigger of ["numbers against a baseline or a target", "a comparison or options", "a chart of any kind", "a timeline (a sequence in time)", "a cause chain"]) expect(f, trigger).toContain(trigger);
+    expect(f).toContain("one or two sentences with the point, then ONE <card>");
+    expect(f).toContain("wishes for the figure as the <card> rule says (several side by side when the data needs them: say so in the card)");
+    expect(f).toContain("Never a markdown table, a long list or a report page for it, and never draw it yourself with <show>.");
+    // the same bullet does not hand the figure to the head: no component, block type or chart kind
+    expect(f).not.toMatch(/inline-chart|inline-report-block|waterfall|dumbbell|kpi|<show name/);
+  });
+  it("each trigger of the old rule is still there, in the one block: status, progress by group, comparison, chart, timeline, cause chain, baseline and target; bullets in order", () => {
+    for (const trigger of ["where things stand", "progress by group", "a comparison", "a chart of any kind", "a timeline", "a cause chain", "against a baseline", "against a target"]) {
+      expect(REPLY_SHAPE_RULE, trigger).toContain(trigger);
+      expect(claudeHead, `${trigger} in the head prompt`).toContain(trigger);
+    }
+    const at = (start: string) => REPLY_SHAPE_RULE.indexOf(`  * ${start}`);
+    expect(at("A decision the user must make")).toBeGreaterThan(0);
+    expect(at("A decision the user must make")).toBeLessThan(at("The user asks where things stand"));
+    expect(at("The user asks where things stand")).toBeLessThan(at("The main content of the reply"));
+    expect(at("The main content of the reply")).toBeLessThan(at("An explanation"));
+    expect(at("An explanation")).toBeLessThan(at("A background notification"));
+  });
   it("a decision beats a card, a status question with a decision waiting gets the card first, and an explanation or a hand-off is plain sentences", () => {
     const d = bullet("A decision the user must make");
     expect(d).toMatch(/then a <choices> block/);
+    expect(d).toContain("one sentence on what needs deciding, with the figures that matter in it");
     expect(d).toContain("A decision beats a card: no card with it, even when a report with numbers led to it.");
-    expect(d).toContain("the card first, then the <choices> block");
+    expect(d).toContain("Only when the user asked for status and a decision is also waiting: the card first, then the <choices> block.");
     expect(REPLY_SHAPE_RULE.indexOf(d)).toBeLessThan(REPLY_SHAPE_RULE.indexOf(bullet("The user asks where things stand")));
     expect(bullet("An explanation")).toMatch(/plain sentences, no card/);
     expect(bullet("An explanation")).toContain('"I started a worker"');
+  });
+  it("the plain-text bullet keeps the 4-facts exception for what is not a status only", () => {
+    const e = bullet("An explanation");
+    expect(e).toContain("an opinion, a discussion");
+    expect(e).toContain("anything with fewer than about 4 facts that is not a status");
+    expect(bullet("The user asks where things stand")).not.toContain("fewer than about 4 facts");
   });
   it("<no-reply/> is only for a notification with nothing new; a worker's report with a result, numbers or a failure is news", () => {
     expect(bullet("A background notification")).toBe("  * A background notification with nothing new: only <no-reply/>. A worker's report that carries a result, numbers or a failure is news, not nothing.");
   });
   it("a card or a choices block is not one of the 3 sentences of the language rule", () => {
     expect(REPLY_SHAPE_RULE).toContain("A <card> or a <choices> block is not one of the 3 sentences.");
+    expect(REPLY_SHAPE_RULE.startsWith("- Choose the shape of each reply from what it has to do, not from how your earlier replies in this chat looked.")).toBe(true);
   });
-  it("the examples: a status in Chinese, a status without fresh numbers, a worker report in English, a decision and an explanation, in <example> elements", () => {
-    expect(REPLY_SHAPE_RULE.split("<example>").length - 1).toBe(5);
-    expect(REPLY_SHAPE_RULE.split("</example>").length - 1).toBe(5);
+  it("the block ends with the report-page line, after the examples", () => {
+    const last = REPLY_SHAPE_RULE.split("\n").pop();
+    expect(last).toBe("  A report page is made only when the user asks for one or agrees after you asked (the results rule).");
+    expect(REPLY_SHAPE_RULE.lastIndexOf("</example>")).toBeLessThan(REPLY_SHAPE_RULE.indexOf(last!));
+  });
+  it("the examples: a status, a status without fresh numbers, a worker report, a comparison, a decision and an explanation, in <example> elements, all in the language of the rule's other examples", () => {
+    expect(REPLY_SHAPE_RULE.split("<example>").length - 1).toBe(6);
+    expect(REPLY_SHAPE_RULE.split("</example>").length - 1).toBe(6);
     expect(REPLY_SHAPE_RULE).toContain("User: 現在進度怎麼樣？");
     expect(REPLY_SHAPE_RULE).toContain("最後確認的進度（22:40）");
-    expect(REPLY_SHAPE_RULE).toContain("(App: a worker's report arrives:");
+    expect(REPLY_SHAPE_RULE).toContain("(App: 工作報告：四個版本的 benchmark 跑完了，附 p50 和 p95 延遲。)");
+    expect(REPLY_SHAPE_RULE).toContain("User: 把這個月三個實驗的做法和結果比一比。");
+    expect(REPLY_SHAPE_RULE).toContain('<card title="三個實驗比較">');
     expect(REPLY_SHAPE_RULE).toContain("User: baseline 要跑 3 個 seed 還是 5 個？");
     expect(REPLY_SHAPE_RULE).toContain("User: 為什麼要先做 baseline？");
-    // every card in an example only wishes (the <card> rule): no component, colour or code
+    // no example is written in English: every User / You / App line and every card of the examples has CJK text
+    const lines = REPLY_SHAPE_RULE.split("\n").map((l) => l.trim()).filter((l) => /^(User|You|\(App):/.test(l) || l.startsWith("<card "));
+    expect(lines.length).toBe(16);
+    for (const line of lines) expect(line, line).toMatch(/[\u4e00-\u9fff]/);
+    expect(REPLY_SHAPE_RULE).not.toContain("The new build is fastest");
+    expect(REPLY_SHAPE_RULE).not.toContain("Latency by build");
+    // the choices example has exactly one recommended option and its cost; the card examples only wish (no component, colour or code)
+    expect(REPLY_SHAPE_RULE).toContain("  * 3 個 seed | 約 2 小時，誤差範圍較寬\n  - 5 個 seed | 約 3.5 小時，誤差範圍較窄\n  </choices>");
     for (const card of REPLY_SHAPE_RULE.match(/<card [^>]*>[^<]*<\/card>/g) ?? []) expect(card).not.toMatch(/```|#[0-9a-fA-F]{6}\b|\bcomponent\b|inline-|kpi/i);
-    expect(REPLY_SHAPE_RULE.match(/<card [^>]*>/g)?.length).toBe(3);
+    expect(REPLY_SHAPE_RULE.match(/<card [^>]*>/g)?.length).toBe(4);
+    // the decision and the explanation examples carry no card
+    const example = (start: string) => REPLY_SHAPE_RULE.slice(REPLY_SHAPE_RULE.indexOf(start), REPLY_SHAPE_RULE.indexOf("</example>", REPLY_SHAPE_RULE.indexOf(start)));
+    expect(example("User: baseline")).not.toContain("<card");
+    expect(example("User: 為什麼")).not.toMatch(/<card|<choices/);
   });
   it("no sentence tells a head that plain text is enough for few numbers (the exception that kept the status answers as text)", () => {
     expect(claudeHead).not.toContain("fewer than about 4 facts");
