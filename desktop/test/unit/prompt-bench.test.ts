@@ -346,6 +346,29 @@ describe("the runner, with a stand-in for claude", () => {
     const [ok] = lines(join(out, "samples.jsonl")).filter((x: { ok: boolean }) => x.ok);
     expect(ok).toMatchObject({ ok: true, cost: 0.004, features: { cards: 1 } });
   }, 120_000);
+  it("--control: no harness note, a made-up tool call is asked again (up to --attempts), the asks are counted, and the samples are kept apart", () => {
+    const out = join(dir, "run-control");
+    const bin2 = join(dir, "bin-control"); mkdirSync(bin2);
+    const count = join(dir, "control-count");
+    // The first reply of each call is a made-up tool call, the second a card; the system text (the model's argv) is written down so the note can be checked.
+    writeFileSync(join(bin2, "claude"), ["#!/bin/sh", `echo "$@" >> '${join(dir, "control-argv")}'`, `echo '{"type":"system","subtype":"init"}'`,
+      `n=$(cat '${count}' 2>/dev/null || echo 0); echo $((n + 1)) > '${count}'`,
+      `if [ "$n" = 0 ]; then echo '{"type":"result","result":"<invoke name=\\"Read\\"></invoke>","total_cost_usd":0.004,"is_error":false}'; exit 0; fi`,
+      `echo '{"type":"result","result":"<card title=\\"t\\">1 2 3</card>","total_cost_usd":0.004,"is_error":false}'`, ""].join("\n"));
+    chmodSync(join(bin2, "claude"), 0o755);
+    const go = (...extra: string[]) => spawnSync(process.execPath, [join(BENCH, "run.mjs"), "--cases", cases, "--out", out, "--data", data, "--variant", `live=${REPO}`, "--runs", "1", "--concurrency", "1", "--model", "claude-haiku-5-5", "--limit", "1", "--budget", "50", ...extra], { encoding: "utf8", env: { ...process.env, PATH: `${bin2}:${process.env.PATH}` } });
+    expect(go("--control", "--tools-note").status).toBe(2); // two settings, not both
+    const r = go("--control");
+    expect(r.status, r.stderr).toBe(0);
+    const [sample] = lines(join(out, "samples.jsonl"));
+    expect(sample).toMatchObject({ ok: true, toolRetries: 1, features: { cards: 1, toolAttempt: false } });
+    expect(sample.lostEstimate).toBeCloseTo(0.004, 10);
+    expect(readFileSync(join(dir, "control-argv"), "utf8")).not.toContain("Test harness");
+    const results = JSON.parse(readFileSync(join(out, "results.json"), "utf8"));
+    expect(results.control).toBe(true);
+    expect(results.variants.live.toolRetries).toBe(1);
+    expect(readFileSync(join(out, "report.md"), "utf8")).toContain("1 replies that were a made-up tool call were asked again");
+  }, 120_000);
   it("keeps the samples of a run with the tools note apart, and the note is the one line after the bot's text", () => {
     const out = join(dir, "run-note");
     expect(TOOLS_NOTE).toMatch(/^\n\n\[Test harness: this session has no tools/);

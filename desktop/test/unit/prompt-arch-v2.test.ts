@@ -400,7 +400,7 @@ describe("the rules the v2 text keeps from the legacy one (the fix round after t
   const section = (name: SectionId, from = text) => from.slice(from.indexOf(`<${name}>\n`), from.indexOf(`</${name}>`));
 
   it("a status with a pending decision: the card first, then <choices>; the card is not waited for or repeated in text", () => {
-    expect(section("reply")).toContain("and no card (unless they also asked for status: card first)");
+    expect(section("reply")).toContain("A decision beats a card: no card with it, even when a report with numbers led to it; only when they also asked for status is the card first");
     expect(section("reply")).toContain("do not wait for it or repeat its numbers");
   });
 

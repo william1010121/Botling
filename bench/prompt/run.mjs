@@ -2,11 +2,13 @@
 // Trigger bench runner (docs: README.md): the cases through `claude -p` with no tools, once per run and prompt variant, scored by score.mjs.
 //
 //   node bench/prompt/run.mjs [--cases cases.json] [--out <dir>] --variant live=<checkout> --variant main=<checkout>[@salt][+v2] [--runs 3] [--model opus]
-//        [--effort medium] [--concurrency 4] [--budget 50] [--idle 25] [--timeout 150] [--attempts 4] [--tools-note] [--limit n] [--only id,id] [--data <server dir>] [--dry]
+//        [--effort medium] [--concurrency 4] [--budget 50] [--idle 25] [--timeout 150] [--attempts 4] [--tools-note | --control] [--limit n] [--only id,id] [--data <server dir>] [--dry]
 //
 // A call is killed after --idle seconds without a streamed token (a stalled stream) or --timeout seconds in all, and tried again up to --attempts times.
 // --cwd runs claude in that folder (default <out>/cwd, inside the repo when --out is: claude then tells the model its working folder and git status, and haiku talks about them).
 // --tools-note adds one line after the bot's instructions (TOOLS_NOTE): the run has no tools, answer from the chat; its samples are kept apart.
+// --control is the other setting: no note at all, so the prompt alone decides what the model says. A reply that is a made-up tool call (the run has no tools) is asked again, up to --attempts (default 8 here), so every variant ends with about the same number of scored runs;
+//   the asks are counted per variant (`toolRetries` in results.json and the report), and a case still answering with a tool call after the last try keeps it as a `toolAttempt`.
 // A killed call's cost is not reported: the ledger counts it at the mean of the finished calls (lostCostOf). The model and effort are recorded in results.json and in each sample.
 //
 // --cases defaults to bench/prompt/data/cases.json and --out to bench/prompt/data/run1. The runs hold private chat text: an --out that git
@@ -161,8 +163,9 @@ async function main() {
   const casesFile = opt("cases", join(DATA_DIR, "cases.json")), outDir = opt("out", join(DATA_DIR, "run1"));
   if (!all("variant").length) { process.stderr.write("usage: run.mjs [--cases cases.json] [--out dir] --variant name=checkout[@salt] ... [--runs 3] [--model opus] [--effort medium] [--concurrency 4] [--budget 50] [--idle 25] [--timeout 150] [--attempts 4] [--tools-note] [--cwd dir] [--limit n] [--only ids] [--data dir] [--dry]\n"); process.exit(2); }
   const runs = Number(opt("runs", 3)), model = opt("model", "opus"), effort = opt("effort", "medium");
-  const concurrency = Number(opt("concurrency", 4)), budget = Number(opt("budget", 50)), idleMs = Number(opt("idle", 25)) * 1000, totalMs = Number(opt("timeout", 150)) * 1000, attempts = Number(opt("attempts", 4)), retryFailed = args.includes("--retry-failed");
-  const dry = args.includes("--dry"), toolsNote = args.includes("--tools-note");
+  const concurrency = Number(opt("concurrency", 4)), budget = Number(opt("budget", 50)), idleMs = Number(opt("idle", 25)) * 1000, totalMs = Number(opt("timeout", 150)) * 1000, attempts = Number(opt("attempts", args.includes("--control") ? 8 : 4)), retryFailed = args.includes("--retry-failed");
+  const dry = args.includes("--dry"), toolsNote = args.includes("--tools-note"), control = args.includes("--control");
+  if (toolsNote && control) { process.stderr.write("--tools-note and --control are two different settings: pick one\n"); process.exit(2); }
   const only = opt("only") ? new Set(opt("only").split(",")) : null;
   const variants = parseVariants(all("variant"));
   let cases = JSON.parse(readFileSync(resolve(casesFile), "utf8")).cases.filter((c) => !only || only.has(c.id));
@@ -199,7 +202,7 @@ async function main() {
   for (const v of variants) for (const c of cases) {
     const t = texts.get(`${v.name}|${c.botId}`);
     for (let run = 0; run < runs; run++) {
-      const key = sha(`${t.sha}|${c.id}|${run}|${v.salt}|${model}|${effort}${toolsNote ? "|note" : ""}${opt("cwd") ? "|cwd" : ""}`).slice(0, 20);
+      const key = sha(`${t.sha}|${c.id}|${run}|${v.salt}|${model}|${effort}${toolsNote ? "|note" : ""}${control ? "|ctl" : ""}${opt("cwd") ? "|cwd" : ""}`).slice(0, 20);
       plan.push({ variant: v.name, caseId: c.id, run, key });
       if (!jobs.has(key)) jobs.set(key, { key, c, run, system: toolsNote ? t.text + TOOLS_NOTE : t.text, promptSha: t.sha, framing: t.framing });
     }
@@ -237,7 +240,7 @@ async function main() {
       const base = ["-p", "--model", model, "--effort", effort, "--tools", "", "--append-system-prompt", job.system, "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands"];
       const argv = sid ? [...base, "--resume", sid, "--fork-session", prompt] : [...base, prompt];
       let sample = null;
-      let lost = 0;
+      let lost = 0, toolRetries = 0;
       for (let attempt = 0; attempt < attempts && !sample; attempt++) {
         const t0 = Date.now();
         const r = await claude(argv, cwd, { idleMs, totalMs });
@@ -245,6 +248,8 @@ async function main() {
         if (parsed && typeof parsed.result === "string" && !parsed.is_error) {
           const cost = costOf(parsed);
           spent += cost; maxCost = Math.max(maxCost, cost); finishedCosts.push(cost);
+          // The control: a made-up tool call is no answer to score; ask again (the cost stays in the sample's `lostEstimate`, so a rerun counts it).
+          if (control && attempt < attempts - 1 && scoreReply(parsed.result).toolAttempt) { toolRetries++; lost += cost; continue; }
           sample = { key: job.key, ok: true, model, caseId: c.id, run: job.run, promptSha: job.promptSha, text: parsed.result, cost, ms: Date.now() - t0, features: scoreReply(parsed.result), usage: parsed.usage ?? null };
         } else {
           // A killed call reports no cost: it is counted at the mean of the finished calls (lostCostOf) so the ledger errs on the high side.
@@ -254,7 +259,7 @@ async function main() {
       }
       inflight--;
       if (!sample) sample = { key: job.key, ok: false, model, caseId: c.id, run: job.run, promptSha: job.promptSha, cost: 0, lostEstimate: lost };
-      else if (lost) sample.lostEstimate = lost;
+      else { if (lost) sample.lostEstimate = lost; if (toolRetries) sample.toolRetries = toolRetries; }
       { appendFileSync(samplesFile, `${JSON.stringify(sample)}\n`); done.set(job.key, sample); }
       finished++;
       if (finished % 10 === 0 || !sample.ok) log(`  ${finished}/${todo.length} calls, spent $${spent.toFixed(2)}`);
@@ -266,18 +271,18 @@ async function main() {
 
   // 4. The report.
   const byCase = new Map(cases.map((c) => [c.id, c]));
-  const sections = [`# Trigger bench: ${new Date().toISOString().slice(0, 10)}`, "", `model ${model}, effort ${effort}, ${runs} runs a case, tools off. Spend $${spent.toFixed(2)} of $${budget}${stopped ? " (stopped at the budget: incomplete)" : ""}.`, ""];
+  const sections = [`# Trigger bench: ${new Date().toISOString().slice(0, 10)}`, "", `model ${model}, effort ${effort}, ${runs} runs a case, tools off${control ? ", control (no harness note)" : toolsNote ? ", with the no-tools note" : ""}. Spend $${spent.toFixed(2)} of $${budget}${stopped ? " (stopped at the budget: incomplete)" : ""}.`, ""];
   const failed = new Map();
   for (const p of plan) if (done.has(p.key) && !done.get(p.key).ok) failed.set(p.caseId, (failed.get(p.caseId) ?? 0) + 1);
   if (failed.size) sections.push(`Calls that stalled or timed out (${attempts} tries each, idle ${idleMs / 1000}s / ${totalMs / 1000}s in all, then skipped): ${[...failed].map(([id, n]) => `${id} x${n}`).join(", ")}`, "");
-  const results = { model, effort, runs, toolsNote, ledger: { budget, spent, stopped }, failed: Object.fromEntries(failed), variants: {} };
+  const results = { model, effort, runs, toolsNote, control, ledger: { budget, spent, stopped }, failed: Object.fromEntries(failed), variants: {} };
   for (const v of variants) {
     const records = plan.filter((p) => p.variant === v.name && done.get(p.key)?.ok).map((p) => ({ class: byCase.get(p.caseId).class, caseId: p.caseId, expect: byCase.get(p.caseId).expect, features: rescored(done.get(p.key)) }));
     const agg = aggregate(records);
     const perCase = {};
     for (const p of plan) if (p.variant === v.name && done.get(p.key)?.ok) (perCase[p.caseId] ??= []).push(rescored(done.get(p.key)).shape);
-    results.variants[v.name] = { prompts: [...new Set(cases.map((c) => texts.get(`${v.name}|${c.botId}`).sha))].length, aggregate: agg, perCase };
-    sections.push(table(agg, `${v.name} (${v.root})`), "");
+    results.variants[v.name] = { toolRetries: plan.filter((p) => p.variant === v.name).reduce((n, p) => n + (done.get(p.key)?.toolRetries ?? 0), 0), prompts: [...new Set(cases.map((c) => texts.get(`${v.name}|${c.botId}`).sha))].length, aggregate: agg, perCase };
+    sections.push(table(agg, `${v.name} (${v.root})`), ...(control ? [`${v.name}: ${results.variants[v.name].toolRetries} replies that were a made-up tool call were asked again.`, ""] : []));
   }
   // Cases whose most common shape differs between the first variant and each other one (with the same text the samples are shared, so none).
   const names = Object.keys(results.variants);

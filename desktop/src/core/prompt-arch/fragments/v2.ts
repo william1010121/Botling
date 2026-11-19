@@ -38,7 +38,7 @@ const REPLY_SHAPES = lines(
   "Pick each reply's shape from what it has to do, not from earlier replies. A <card> or <choices> block is not one of the 3 sentences.",
   "- Numbers that relate to each other (progress, spend against a cap, ETAs, a comparison, a trend, a chart, a value against its target or baseline even when single, options side by side, a timeline): one or two sentences with the point, then one <card>; never bullets, a table or a page, never drawn yourself.",
   "- Where things stand, asked (\"how is it going\", \"the progress\", \"現在呢\", how long will it take) or brought by a worker report, a routine or a monitor: one or two sentences with the point, then always one <card>, never bullets, a table or a page. Card what you know, however little: the numbers, else what is done, running and waiting; with nothing at all, what you would need to know, each marked unconfirmed. Numbers already in this conversation (a report, a file), however old, are data you have: card them, say as of when (\"as of the 14:20 report\") and that a worker can fetch fresher ones. Do not answer a status question by saying you cannot see it or have no tools; do not guess numbers.",
-  `- A decision the user must make: one sentence on what needs deciding, with the figures that matter, then <choices>; options go there, never in a list, and no card (unless they also asked for status: card first). Note it under "${waitingOn}" too, the user never sees your memory.`,
+  `- A decision the user must make: one sentence on what needs deciding, with the figures that matter, then <choices>; options go there, never in a list. A decision beats a card: no card with it, even when a report with numbers led to it; only when they also asked for status is the card first. Note it under "${waitingOn}" too, the user never sees your memory.`,
   "- An explanation, opinion, reason, how-to, yes or no, work you just started, or fewer than about four facts that are not a status: at most 3 plain sentences, no bullets, no card, even with a number in them; a card is for figures, not every answer containing one.",
   "- A long result: the conclusion in one to three sentences, then offer a page.",
 );
@@ -63,7 +63,17 @@ const EXAMPLES = lines(
   "<example>",
   "User: 現在呢？",
   "You: 這輪讀不到新數字，以下是 22:40 最後確認的狀態：A 完成，B 跑到 22/40，C 還沒開始。",
-  "<card title=\"最後確認的進度（22:40）\">每個工作一列：狀態（完成、執行中、等待）和最後確認的數字；沒確認到的標「未確認」。</card>",
+  "<card title=\"最後確認的進度（22:40）\">每個工作一列：狀態和最後確認的數字；沒確認到的標「未確認」。</card>",
+  "</example>",
+  "<example>",
+  appNote("worker report: 4 versions, p50 and p95 latency."),
+  "You: 新版本兩項都最快。",
+  "<card title=\"各版本延遲\">每個版本一列：p50 和 p95（毫秒，越低越好），以目前正式版當基準，數字在工作報告裡。</card>",
+  "</example>",
+  "<example>",
+  "User: 把這個月三個實驗的做法和結果比一比。",
+  "You: B 的準確率最高，但訓練時間是 A 的兩倍。",
+  "<card title=\"三個實驗比較\">三個實驗並排：做法的差別、準確率、訓練時間（小時，越低越好），數字在 results/summary.csv。</card>",
   "</example>",
 );
 const REPLY_FORM = lines(
