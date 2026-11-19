@@ -84,6 +84,13 @@ describe("desktopPrompts composes again from what botPrompts was given", () => {
     expect(once.system).not.toBe(base.system);
     expect(desktopPrompts(once, profile)).toEqual(once);
   });
+  it("a text without the results line takes the results sections at its end in reverse order, as the patch chain appended them (an Antigravity main bot)", () => {
+    const main = { name: "Main bot", role: "main" as const, folder: "/home/u", memoryPath: "memory.md", job: null, instructions: null, id: "main-id" };
+    const first = { id: "acme.first", after: "results" as const, roles: ["main" as const], text: "- FIRST results line." };
+    const second = { id: "acme.second", after: "results" as const, roles: ["main" as const], text: "- SECOND results line." };
+    const system = desktopPrompts(botPrompts({ profile: main, engine: "agy" }), main, "agy", true, [first, second]).system;
+    expect(system.endsWith("\n- SECOND results line.\n- FIRST results line.")).toBe(true);
+  });
 });
 
 describe("how the legacy layout follows the schema (report only)", () => {
