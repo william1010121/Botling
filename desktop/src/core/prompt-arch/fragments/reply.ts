@@ -4,16 +4,15 @@ import { L } from "./locals";
 import { AGY_BREVITY_RULE, CHOICES_NOT_MEMORY_RULE, FILE_LINK_RULE, QUESTION_GROUP_RULE, RESTATE_RULE, languageRule, resultsRule } from "../words";
 import { CARD_TAG_RULE } from "../../card-rule";
 import { CARD_WHEN_RULE, INLINE_BLOCK_GUIDANCE } from "../../inline-blocks";
-import { join } from "node:path";
 
 export const REPLY_FRAGMENTS: Fragment[] = [
   {
     id: "reply.ceo-language",
     section: "reply",
     text: (ctx) => {
-    const { language } = L(ctx);
-    return `- The user is like a CEO with very little attention. ${languageRule(language)} At most 3 sentences, only the conclusion and the next step; when the user asks to discuss or think something through together, discuss it in chat.`;
-  },
+      const { language } = L(ctx);
+      return `- The user is like a CEO with very little attention. ${languageRule(language)} At most 3 sentences, only the conclusion and the next step; when the user asks to discuss or think something through together, discuss it in chat.`;
+    },
   },
   {
     id: "reply.restate",
@@ -38,41 +37,38 @@ export const REPLY_FRAGMENTS: Fragment[] = [
   {
     id: "reply.attachments",
     section: "reply",
-    text: (ctx) => {
-    const { paths } = L(ctx);
-    return "- Files the user sends are listed under \"Attachments\" at the end of the message as full paths you can read directly; you also see images directly.";
-  },
+    text: () => "- Files the user sends are listed under \"Attachments\" at the end of the message as full paths you can read directly; you also see images directly.",
   },
   {
     id: "reply.results",
     section: "reply",
     text: (ctx) => {
-    const { isMain, paths, inlineBlocks } = L(ctx);
-    if (isMain) return "- You are the single point of contact. Your job is to hand work over: anything to be built (pages, reports, code, comparisons) goes to a project, or to a subagent you start yourself, and the result link comes back to you. Look things up yourself (files, the web) when that answers the user or tells you where the work belongs.";
-    return `- ${resultsRule(ctx.flags.publishing, paths.artifacts, inlineBlocks, ctx.flags.reportCommand)} Do not paste long text.`;
-  },
+      const { isMain, paths, inlineBlocks } = L(ctx);
+      if (isMain) return "- You are the single point of contact. Your job is to hand work over: anything to be built (pages, reports, code, comparisons) goes to a project, or to a subagent you start yourself, and the result link comes back to you. Look things up yourself (files, the web) when that answers the user or tells you where the work belongs.";
+      return `- ${resultsRule(ctx.flags.publishing, paths.artifacts, inlineBlocks, ctx.flags.reportCommand)} Do not paste long text.`;
+    },
   },
   {
     id: "reply.choices",
     section: "reply",
     text: () => [
-      "- When the user really has to decide something, first say in one sentence what needs deciding, then end with a choices block; the app draws it as buttons:",
-      "  <choices>",
-      "  * The option you recommend | one sentence on the cost",
-      "  - Another option | one sentence on the cost",
-      "  </choices>",
-    ].join("\n"),
+        "- When the user really has to decide something, first say in one sentence what needs deciding, then end with a choices block; the app draws it as buttons:",
+        "  <choices>",
+        "  * The option you recommend | one sentence on the cost",
+        "  - Another option | one sentence on the cost",
+        "  </choices>",
+      ].join("\n"),
   },
   {
     id: "reply.choices-options",
     section: "reply",
     text: (ctx) => {
-    const { memory, waiting, decided } = L(ctx);
-    return [
-      `  2 to 4 options; start the recommended one with * (exactly one), the others with -. Also write the decision into the "${waiting}" section of your memory file. ${CHOICES_NOT_MEMORY_RULE}`,
-      `  Once the user picks, you receive the text of the chosen option; carry on with it and move it from "${waiting}" to "${decided}".`,
-    ].join("\n");
-  },
+      const { waiting, decided } = L(ctx);
+      return [
+        `  2 to 4 options; start the recommended one with * (exactly one), the others with -. Also write the decision into the "${waiting}" section of your memory file. ${CHOICES_NOT_MEMORY_RULE}`,
+        `  Once the user picks, you receive the text of the chosen option; carry on with it and move it from "${waiting}" to "${decided}".`,
+      ].join("\n");
+    },
   },
   {
     id: "reply.question-group",
@@ -111,17 +107,17 @@ export const REPLY_FRAGMENTS: Fragment[] = [
     id: "reply.agy-language",
     section: "reply",
     text: (ctx) => {
-    const { language } = L(ctx);
-    return languageRule(language);
-  },
+      const { language } = L(ctx);
+      return languageRule(language);
+    },
   },
   {
     id: "reply.agy-results",
     section: "reply",
     text: (ctx) => {
-    const { paths } = L(ctx);
-    return resultsRule("localOnly", paths.artifacts, false, ctx.flags.reportCommand);
-  },
+      const { paths } = L(ctx);
+      return resultsRule("localOnly", paths.artifacts, false, ctx.flags.reportCommand);
+    },
   },
   {
     id: "reply.agy-links",

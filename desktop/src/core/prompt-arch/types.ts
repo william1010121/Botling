@@ -73,7 +73,7 @@ export interface DesktopLayer {
 
 export type SectionId = "role" | "invariants" | "reply" | "work" | "state" | "actions" | "engine" | "bot";
 /** What kind of text a context is (design.md §2.1). */
-export type ContextKind = "mainBot" | "projectHead" | "ownBot" | "subBot" | "maintainer" | "worker";
+export type ContextKind = "mainBot" | "projectHead" | "ownBot" | "subBot" | "maintainer";
 
 /**
  * The typed switches fragments read. All of them come from settings and the bot's identity, never from another text (the legacy

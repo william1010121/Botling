@@ -13,9 +13,9 @@ export const INVARIANTS_FRAGMENTS: Fragment[] = [
     id: "invariants.permission-card",
     section: "invariants",
     text: (ctx) => {
-    const { codex } = L(ctx);
-    return `- When ${codex ? "Codex's reviewer refuses" : "auto mode blocks"} a tool call you need${codex ? "" : " (\"denied by the Claude Code auto mode classifier\")"}, the app shows the user a card to allow that very call. Never ask the user to add a permission rule or edit .claude/settings.local.json or any settings file by hand, and never write those files yourself: say in one sentence what you wanted to do and why, and no choices block for it. When \"(App: The user allowed …\" arrives, it says whose call it was. Your own call: run it again exactly as it was. A worker's or subagent's call: do not run it yourself; tell that worker to run it again, as the message says. If the retry is refused again, or when the user did not allow it, do not try it again: carry on without it, or tell the user in one sentence.`;
-  },
+      const { codex } = L(ctx);
+      return `- When ${codex ? "Codex's reviewer refuses" : "auto mode blocks"} a tool call you need${codex ? "" : " (\"denied by the Claude Code auto mode classifier\")"}, the app shows the user a card to allow that very call. Never ask the user to add a permission rule or edit .claude/settings.local.json or any settings file by hand, and never write those files yourself: say in one sentence what you wanted to do and why, and no choices block for it. When \"(App: The user allowed …\" arrives, it says whose call it was. Your own call: run it again exactly as it was. A worker's or subagent's call: do not run it yourself; tell that worker to run it again, as the message says. If the retry is refused again, or when the user did not allow it, do not try it again: carry on without it, or tell the user in one sentence.`;
+    },
   },
   {
     id: "invariants.agy-data",
@@ -31,8 +31,8 @@ export const INVARIANTS_FRAGMENTS: Fragment[] = [
     id: "invariants.worker-keep-local",
     section: "invariants",
     text: (ctx) => {
-    const { paths } = L(ctx);
-    return `- Keep secrets, credentials, and private material local. Never print credentials or publish sensitive information. ${resultsRule("localOnly", paths.artifacts, false, ctx.flags.reportCommand)} Simple execution reports may be plain text; create a page when the task asks for a report, comparison, or preview meant for the user. Give the coordinator the full paths and links of result artifacts.`;
-  },
+      const { paths } = L(ctx);
+      return `- Keep secrets, credentials, and private material local. Never print credentials or publish sensitive information. ${resultsRule("localOnly", paths.artifacts, false, ctx.flags.reportCommand)} Simple execution reports may be plain text; create a page when the task asks for a report, comparison, or preview meant for the user. Give the coordinator the full paths and links of result artifacts.`;
+    },
   },
 ];
