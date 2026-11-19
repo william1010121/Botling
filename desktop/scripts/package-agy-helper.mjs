@@ -33,7 +33,6 @@ export function placeAgyHelper(out) {
   if (!existsSync(source)) return;
   for (const dir of AGY_HELPER_BUNDLE_DIRS) {
     if (dir === 'core') continue;
-    mkdirSync(join(out, dir), { recursive: true });
     cpSync(source, join(out, dir, 'agy-file-helper.base64'));
   }
 }
