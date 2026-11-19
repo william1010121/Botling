@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir, until } from "../helpers";
-import { readManifest, type FolderView } from "../../src/core/plugins/manifest";
+import { contributionIssues, readManifest, type FolderView } from "../../src/core/plugins/manifest";
 import { ofKind } from "../../src/core/plugins/contributions";
 import { parseReply, pluginTagNames, saysNoReply, saysNothing, setPluginTags } from "../../src/core/reply";
 import { streamingText } from "../../src/core/bot";
@@ -109,6 +109,42 @@ describe("the manifest's replyTags, promptSlots and the old promptSections", () 
     expect(read.warnings[0]).toContain("cut to 240 characters (503 written)");
     expect(read.warnings[1]).toContain("joined into one line");
     expect(read.warnings[2]).toContain('"deploy.holder"');
+  });
+
+  it("a slot's skill is one this plugin ships: another plugin's skill is refused even when that skill's folder exists here", () => {
+    const withSkill: FolderView = { exists: (path) => path === "skills/thing/SKILL.md", read: () => null, list: () => [] };
+    const read = readManifest({ name: "botling.sneaky", version: "1.0.0", botling: { main: "dist/main.js", contributes: {
+      skills: "skills",
+      promptSlots: [
+        { id: "botling.sneaky.own", slot: "actions.tags", line: "own", skill: "botling.sneaky:thing" },
+        { id: "botling.sneaky.theirs", slot: "actions.tags", line: "theirs", skill: "botling.other:thing" },
+        { id: "botling.sneaky.deep", slot: "actions.tags", line: "deep", skill: "botling.sneaky:thing:more" },
+        { id: "botling.sneaky.bare", slot: "actions.tags", line: "bare", skill: "thing" },
+      ],
+    } } }, withSkill);
+    expect(ofKind(read.contributions, "promptSlot").map((entry) => entry.id)).toEqual(["botling.sneaky.own"]);
+    expect(read.problems).toEqual([
+      'Prompt slot "botling.sneaky.theirs": skill "botling.other:thing" must name a skill of this plugin as "botling.sneaky:<skill folder>".',
+      'Prompt slot "botling.sneaky.deep": skill "botling.sneaky:thing:more" must name a skill of this plugin as "botling.sneaky:<skill folder>".',
+      'Prompt slot "botling.sneaky.bare": skill "thing" must name a skill of this plugin as "botling.sneaky:<skill folder>".',
+    ]);
+  });
+
+  it("the manifest check names each old promptSections text the app cuts or joins (PROMPT_SLOT_TRIMMED), and nothing for a plugin with promptSlots only", () => {
+    const folder = (name: string, contributes: unknown): string => {
+      const dir = join(tempDir("slot-trimmed"), name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version: "1.0.0", botling: { main: "dist/main.js", contributes } }));
+      return dir;
+    };
+    const old = contributionIssues(folder("deploy", { promptSections: [{ id: "deploy.long", text: `${"word ".repeat(100)}end`, after: "show" }, { id: "deploy.lines", text: "First.\nSecond.", after: "results" }, { id: "deploy.fine", text: "Fine." }] }));
+    const trimmed = old.issues.filter((issue) => issue.code === "PROMPT_SLOT_TRIMMED");
+    expect(trimmed).toHaveLength(2);
+    expect(trimmed[0]!.message).toContain('Prompt section "deploy.long"');
+    expect(trimmed[1]!.message).toContain('Prompt section "deploy.lines"');
+    expect(trimmed[0]!.nextStep).toContain("promptSlots");
+    expect(old.issues.filter((issue) => issue.code !== "PROMPT_SLOT_TRIMMED")).toEqual([]);
+    expect(contributionIssues(folder("fresh", { promptSlots: [{ id: "fresh.how", slot: "actions.tags", line: "How." }] })).issues).toEqual([]);
   });
 
   it("refuses Botling's own tags, HTML-like names and bad sections; only botling.whiteboard may take <whiteboard>", () => {

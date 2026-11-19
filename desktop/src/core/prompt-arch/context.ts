@@ -3,6 +3,7 @@ import type { Engine } from "../heads";
 import { DEFAULT_ORCHESTRATION_RULES } from "../orchestration/default-rules";
 import { headWritesCards } from "../inline-blocks";
 import { REPORT_SECTION_ID, MAINTAINER_PROMPT_ID } from "./words";
+import { slotEntries } from "./slot-lines";
 import type { ContextKind, DesktopLayer, PromptContext, PromptFlags, PromptInput } from "./types";
 
 /** The input with every default filled in (what `botPrompts` destructured). */
@@ -36,8 +37,6 @@ export function makeContext(input: NormalInput, desktop: DesktopLayer | null = n
   const workers = d !== null && d.engine === "claude" && d.claudeWorkers;
   const native = d !== null && d.engine === "claude" && !d.claudeWorkers;
   const dMaintainer = d !== null && d.profile.id === MAINTAINER_PROMPT_ID;
-  // botling.report's one line (slot reply.output, with its command resolved) is told to this bot: the results rule then names the hand-written page as "any other page".
-  const reportLine = d !== null && d.slots.some((entry) => entry.id === REPORT_SECTION_ID && entry.slot === "reply.output" && Boolean(entry.tool) && entry.roles.includes(d.profile.role));
   // The base text has the "In .bot/ only …" line a bot's own files are told (not the main bot, not a sub bot, not Antigravity's short prompt).
   const hasFilesLine = !main && !sub && !agy;
   const flags: PromptFlags = {
@@ -57,10 +56,14 @@ export function makeContext(input: NormalInput, desktop: DesktopLayer | null = n
     onRequest: d !== null && d.profile.delegation === "onRequest" && d.profile.role !== "main" && d.engine === "claude",
     // A Claude head whose workers are the app's (not Maintainer) writes only `<card>` for numbers, comparisons and charts (2026-11-18, the user).
     cards: d !== null && input.inlineBlocks && engine === "claude" && headWritesCards(d.engine, d.claudeWorkers, d.inlineBlocks, dMaintainer),
-    reportCommand: reportLine,
+    reportCommand: false,
     desktopMaintainer: dMaintainer,
     subBotRule: d !== null && hasFilesLine && d.profile.role !== "main" && !d.profile.parent && !dMaintainer ? (d.engine === "claude" && !workers ? "native" : "worker") : null,
   };
   const kind: ContextKind = main ? "mainBot" : flags.maintainer ? "maintainer" : sub ? "subBot" : profile.job != null ? "ownBot" : "projectHead";
-  return { kind, engine, input, flags, desktop: d };
+  const ctx: PromptContext = { kind, engine, input, flags, desktop: d };
+  // botling.report's one line (slot reply.output, with its command resolved) is TOLD to this bot (its role, engine, abilities and the slot's caps, as the builder
+  // renders it): the results rule then names the hand-written page as "any other page".
+  const told = d !== null && slotEntries(ctx, "reply.output").some((entry) => entry.id === REPORT_SECTION_ID && Boolean(entry.tool));
+  return told ? { ...ctx, flags: { ...flags, reportCommand: true } } : ctx;
 }

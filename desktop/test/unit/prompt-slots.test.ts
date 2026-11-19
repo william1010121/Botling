@@ -95,6 +95,48 @@ describe("which lines a text is told", () => {
     expect(text).not.toContain("- one");
     expect(text).not.toContain("one\ntwo");
   });
+  it("the caps are the design's (§3.2): reply.output 400/800, actions.tags 240/1200, state.extra 240/600", () => {
+    expect(SLOT_CAPS).toEqual({ "reply.output": { entry: 400, total: 800 }, "actions.tags": { entry: 240, total: 1_200 }, "state.extra": { entry: 240, total: 600 } });
+  });
+  it("each guard of a line alone: a line over the entry cap, a two-line text and a blank one are left out, a line exactly at the cap is told", () => {
+    for (const [slot, cap] of [["state.extra", 240], ["actions.tags", 240], ["reply.output", 400]] as const) {
+      const told = (line: string) => render("manager", "claude", withPluginSlots([entry("only", slot, { line })])).system;
+      const atCap = `AT${"x".repeat(cap - 2)}`;
+      expect(told(atCap), `${slot} at the cap`).toContain(`- ${atCap}`);
+      expect(told(`OVER${"x".repeat(cap - 3)}`), `${slot} over the cap`).not.toContain("OVERx");
+      expect(told("TWOA\nTWOB"), `${slot} two lines`).not.toContain("TWOA");
+      expect(told("TWOC\rTWOD"), `${slot} carriage return`).not.toContain("TWOC");
+      expect(told("   "), `${slot} blank`).not.toContain("- \n");
+      expect(lines(told("   ")).filter((line) => line.trim() === "-"), `${slot} blank`).toEqual([]);
+    }
+  });
+  it("the slot's total, per slot: the entries that fit the total are told in order, the first that does not fit ends the list", () => {
+    const fill = (slot: "reply.output" | "actions.tags", length: number, count: number) => Array.from({ length: count }, (_, index) => entry(`e${index}`, slot, { line: `E${index}${"x".repeat(length - 2)}` }));
+    const told = (slots: Entry[]) => lines(render("manager", "claude", withPluginSlots(slots)).system).filter((line) => /^- E\dx+$/.test(line)).map((line) => line[3]);
+    // reply.output: 2 x 400 = 800 fits, a third does not.
+    expect(told(fill("reply.output", 400, 3))).toEqual(["0", "1"]);
+    // actions.tags: the core's whiteboard line counts in the total; 240-character entries fill what is left of 1200.
+    const core = CORE_SLOT_ENTRIES.filter((line) => line.slot === "actions.tags" && line.roles.includes("manager")).reduce((sum, line) => sum + line.line.length, 0);
+    const room = Math.floor((1_200 - core) / 240);
+    expect(room).toBeGreaterThan(0);
+    expect(told(fill("actions.tags", 240, room + 2))).toEqual(Array.from({ length: room }, (_, index) => String(index)));
+  });
+  it("what a worker is told ignores the head's engine and abilities (a worker's engine is not the text's), and keeps the role", () => {
+    const slots = withPluginSlots([
+      entry("codexonly", "reply.output", { engines: ["codex"] }), entry("cards", "reply.output", { requires: ["components"] }),
+      entry("managers", "reply.output", { roles: ["manager"] }), entry("botonly", "reply.output", { roles: ["bot"] }),
+    ]);
+    for (const engine of ["claude", "agy"] as const) {
+      const text = render("manager", engine, slots);
+      expect(text.codexWorkerSystem, engine).toContain("- ACME-codexonly");
+      expect(text.codexWorkerSystem, engine).toContain("- ACME-cards");
+      expect(text.codexWorkerSystem, engine).toContain("- ACME-managers");
+      expect(text.codexWorkerSystem, engine).not.toContain("ACME-botonly");
+    }
+    // The head's own text does apply them.
+    expect(render("manager", "claude", slots).system).not.toContain("ACME-codexonly");
+    expect(render("manager", "agy", slots).system).not.toContain("ACME-cards");
+  });
   it("work.rules is the orchestration plugin's: a plugin's line naming it is not told", () => {
     const text = render("manager", "claude", [...CORE_SLOT_ENTRIES, { ...entry("rules", "reply.output"), slot: "work.rules" as never, line: "ACME-rules" }]).system;
     expect(text).not.toContain("ACME-rules");
@@ -118,6 +160,22 @@ describe("flags.reportCommand: the report line told is what turns the page rule 
       expect(results("manager", "claude", withPluginSlots(slots as Entry[]))).toContain(HAND_WRITTEN_PAGE);
       expect(results("manager", "claude", withPluginSlots(slots as Entry[]))).not.toContain(REPORT_FIRST_PAGE);
     }
+  });
+  it("the swap follows what the text is told: a report line that is left out (over its cap, past the slot's total, on another engine, needing components on Antigravity) does not turn it", () => {
+    const filler = (id: string, length: number) => entry(id, "reply.output", { plugin: "aaa", id: `aaa.${id}`, line: `F${"x".repeat(length - 1)}` });
+    const left: [string, Entry[], Engine][] = [
+      ["over the entry cap", [report({ line: `R${"x".repeat(REPORT_SLOT.line.length + 400)}` })], "claude"],
+      ["past the slot's total", [filler("one", 400), filler("two", 400), report()], "claude"],
+      ["another engine", [report({ engines: ["codex"] })], "claude"],
+      ["needs components on Antigravity", [report({ requires: ["components"] })], "agy"],
+    ];
+    for (const [name, slots, engine] of left) {
+      expect(results("manager", engine, withPluginSlots(slots)), name).toContain(HAND_WRITTEN_PAGE);
+      expect(results("manager", engine, withPluginSlots(slots)), name).not.toContain(REPORT_FIRST_PAGE);
+    }
+    // And the same line told (inside the total, on its engine) does turn it.
+    expect(results("manager", "claude", withPluginSlots([filler("one", 400), report({ plugin: "zzz" })]))).toContain(REPORT_FIRST_PAGE);
+    expect(results("manager", "codex", withPluginSlots([report({ engines: ["codex"] })]))).toContain(REPORT_FIRST_PAGE);
   });
   it("the page sentences are the core's in both cases: the plugin's line only says how a report is built", () => {
     for (const slots of [withPluginSlots([]), withPluginSlots([report()])]) {
@@ -146,6 +204,20 @@ describe("the third-party text the old promptSections carried, as one line (B2: 
     expect(straddle.line).not.toContain("{{");
     expect(straddle.line.length).toBeLessThanOrEqual(240);
     expect(oneLine(`${"y".repeat(300)}`, 240).line).toHaveLength(240);
+  });
+  it("a cut with no space to cut at goes to the cap, and drops only a placeholder that is left open", () => {
+    // An open placeholder at the end of the cut is dropped, and nothing else (no space to fall back to).
+    expect(oneLine(`${"y".repeat(235)}{{command}}`, 240)).toEqual({ line: `${"y".repeat(235)}…`, changed: true });
+    // A placeholder the cut holds whole stays.
+    const whole = oneLine(`${"y".repeat(200)}{{command}}${"z".repeat(100)}`, 240);
+    expect(whole.line).toContain("{{command}}");
+    expect(whole.line).toHaveLength(240);
+    // A space in the first half of the cap is no place to cut at: the cut goes on to the cap.
+    const early = oneLine(`a ${"y".repeat(300)}`, 240);
+    expect(early.line).toBe(`a ${"y".repeat(237)}…`);
+    // A space in the second half is.
+    const late = oneLine(`${"y".repeat(200)} ${"z".repeat(100)}`, 240);
+    expect(late.line).toBe(`${"y".repeat(200)}…`);
   });
 });
 

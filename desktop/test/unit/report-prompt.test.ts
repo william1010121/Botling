@@ -98,6 +98,8 @@ describe("the report page rule", () => {
     expect(skill).toContain("(at most twice)");
     expect(skill).toContain("add `--slides` for a 16:9 deck, `--force` to replace a page");
     expect(skill).toContain("The chat reply carries only a brief conclusion and the link");
+    expect(skill).toContain("Run the report command your instructions name, exactly as quoted (");
+    expect(skill).toContain("never paste the report body into chat");
   });
 
   it("adds nothing when the app has no report command", () => {
