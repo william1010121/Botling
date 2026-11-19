@@ -5,26 +5,26 @@
 // rule must send report pages its way, for the head and for the workers it briefs.
 import {expect,it} from 'vitest';
 import {botPrompts,desktopPrompts} from '../../src/core/prompts';
-import {reportSections} from '../report-section';
+import {reportSlots} from '../report-section';
 
 const docs='/Users/x/Library/Application Support/Botling 2/core/plugin-guides/botling.report/skills/report/report-blocks.md';
 const HAND_WRITTEN='go into one HTML page: a single file with its styles inline';
 
 for(const engine of ['agy','codex','claude'] as const) it(`${engine}: the results rule sends report pages to ReportSpec, for the head and its workers`,()=>{
  const profile={name:'Math',role:'bot' as const,folder:'/Users/x/docs/Math',memoryPath:'.bot/memory.md',job:null};
- const prompts=desktopPrompts(botPrompts({profile,engine}),profile,engine,true,reportSections({command:"'/Applications/Botling 2.app/Contents/MacOS/Botling 2' --render-report",docs}));
+ const prompts=desktopPrompts(botPrompts({profile,engine}),profile,engine,true,reportSlots({command:"'/Applications/Botling 2.app/Contents/MacOS/Botling 2' --render-report",docs}));
  for(const text of [prompts.system,prompts.codexWorkerSystem]){
   const results=text.split('\n').find(line=>line.includes('Results meant for the user'))!;
   expect(results).toBeTruthy();
   expect(results).not.toContain(HAND_WRITTEN);
   expect(results).toContain('a report page as the report page rule says, never written by hand');
-  expect(text).toContain(`read '${docs}'`);
+  expect(text).toContain(`it reads '${docs}'`);
  }
 });
 
 it('without the report plugin the results rule keeps the hand-written page wording (but still no .md results)',()=>{
  const profile={name:'Math',role:'bot' as const,folder:'/Users/x/docs/Math',memoryPath:'.bot/memory.md',job:null};
  const base=botPrompts({profile,engine:'agy'});
- expect(desktopPrompts(base,profile,'agy',true,reportSections(null)).system).toContain('Results meant for the user');
- expect(desktopPrompts(base,profile,'agy',true,reportSections(null)).system).not.toContain('a report page as the report page rule says');
+ expect(desktopPrompts(base,profile,'agy',true,reportSlots(null)).system).toContain('Results meant for the user');
+ expect(desktopPrompts(base,profile,'agy',true,reportSlots(null)).system).not.toContain('a report page as the report page rule says');
 });

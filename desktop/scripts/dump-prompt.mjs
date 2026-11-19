@@ -126,16 +126,17 @@ export async function run(o) {
   if (hits.length !== 1) return { error: hits.length ? "ambiguous" : "not found", candidates: hits.map((p) => p.name + " (" + p.id.slice(0, 8) + ")") };
   const profile = hits[0];
 
-  // The enabled built-in plugins' prompt sections and commands, read from the checkout's own manifests.
+  // The enabled built-in plugins' prompt slot lines (promptSlots; before prompt architecture M2 promptSections, which an older --root still reads) and commands, read from the checkout's own manifests.
   const builtIns = join(o.root, "desktop", "builtin-plugins");
   const disabled = new Set((readJson(join(o.data, "plugins.json")) || {}).disabled || []);
-  const entries = [], commands = [];
+  const entries = [], slotEntries = [], commands = [];
   if (o.plugins && existsSync(builtIns)) {
     for (const name of readdirSync(builtIns).sort()) {
       if (disabled.has(name)) continue;
       const manifest = readJson(join(builtIns, name, "package.json"));
       const folder = join(builtIns, name), contributes = manifest?.ccb?.contributes ?? {};
       for (const s of contributes.promptSections ?? []) entries.push({ kind: "promptSection", plugin: name, id: s.id, text: s.text, after: s.after ?? "end", roles: s.roles ?? ["main", "manager", "bot"], ...(typeof s.command === "string" ? { command: s.command } : {}) });
+      for (const s of contributes.promptSlots ?? []) slotEntries.push({ kind: "promptSlot", plugin: name, id: s.id, slot: s.slot, line: s.line, roles: s.roles ?? ["main", "manager", "bot"], ...(s.engines ? { engines: s.engines } : {}), ...(s.requires ? { requires: s.requires } : {}), ...(typeof s.skill === "string" ? { skill: s.skill } : {}), ...(typeof s.command === "string" ? { command: s.command } : {}) });
       for (const c of contributes.agentCommands ?? []) commands.push({ plugin: name, id: c.id, folder, script: join(folder, c.script), flag: c.flag, docs: c.docs == null ? null : join(folder, c.docs) });
     }
   }
@@ -146,7 +147,7 @@ export async function run(o) {
   const host = {
     options: { dataDir: o.data, languages, plugins: existsSync(builtIns) ? { builtIns } : null, runCommand, pluginOverrides: null },
     profiles: all,
-    plugins: { agentCommands: () => commands, promptSections: () => entries, registry: { plugin: () => undefined } },
+    plugins: { agentCommands: () => commands, promptSections: () => entries, promptSlots: () => slotEntries, registry: { plugin: () => undefined } },
   };
   class DumpSend extends CoreSend {
     // The live app re-points a link under <data>/plugin-guides here; this dump writes nothing and names the same path.
@@ -164,7 +165,10 @@ export async function run(o) {
     bot: { id: profile.id, name: profile.name, role: profile.role, parent: profile.parent ?? null, folder: profile.folder },
     prompts,
     rules: send.orchestrationRules() === DEFAULT_ORCHESTRATION_RULES ? "core defaults" : "botling.orchestration rules.json",
-    pluginSections: entries.filter((e) => e.roles.includes(profile.role)).map((e) => ({ plugin: e.plugin, id: e.id, after: e.after, chars: e.text.length })),
+    pluginSections: [
+      ...entries.filter((e) => e.roles.includes(profile.role)).map((e) => ({ plugin: e.plugin, id: e.id, after: e.after, chars: e.text.length })),
+      ...slotEntries.filter((e) => e.roles.includes(profile.role)).map((e) => ({ plugin: e.plugin, id: e.id, after: e.slot, chars: e.line.length })),
+    ],
     settings: send.settings(),
   };
 }

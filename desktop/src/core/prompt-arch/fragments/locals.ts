@@ -43,9 +43,3 @@ export function desktopRoutinesRule(ctx: PromptContext): string {
   const relative = profilePaths({ role: p.role, folder: p.folder ?? "", memoryPath: "", id: p.id, parent: p.parent }).routines;
   return routinesRule(p.folder ? join(p.folder, relative) : relative);
 }
-
-/** The sections the desktop layer tells this bot (the roles a section names include the bot's role). */
-export function toldSections(ctx: PromptContext) {
-  const d = ctx.desktop;
-  return d ? d.sections.filter((section) => section.roles.includes(d.profile.role)) : [];
-}

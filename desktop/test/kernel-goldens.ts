@@ -122,6 +122,7 @@ export function writeFixturePlugins(library: string): void {
         routines: [{ id: "zed.tools.daily", cron: "0 9 * * *", command: "zed.tools.run" }],
         replyTags: [{ tag: "zed-status" }],
         promptSections: [{ id: "zed.tools.rules", text: "Use Zed for searches.", after: "results", roles: ["main", "bot"] }],
+        promptSlots: [{ id: "zed.tools.shelf", slot: "state.extra", line: "Zed keeps its shelf in .bot/zed.", roles: ["manager", "bot"], engines: ["claude", "codex"] }],
       },
     },
   }, null, 2));

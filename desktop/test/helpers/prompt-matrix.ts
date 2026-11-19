@@ -3,20 +3,22 @@
 // Every combination of engine, bot kind, settings and plugin sections that `botPrompts` + `desktopPrompts` can be called with,
 // rendered and hashed. test/fixtures/prompt-matrix.json holds the SHA-256 of each combination as the code wrote it before M1
 // (the patch chain of `desktopPrompts`); the builder in src/core/prompt-arch/ must give the same bytes for every one of them.
+// M2 (plugin slots, 2026-11-20) re-recorded it on purpose: a plugin gives one-line slot entries (reply.output, actions.tags, state.extra) instead of
+// free sections, the report plugin's text moved into its skill, and the report page sentences are the core's.
 // A prompt change made on purpose re-records the fixture (see prompt-matrix.test.ts) and says so in the commit.
 //
 // The matrix is a seeded enumeration, not a recording of calls: the same code gives the same cases on any machine. A full
 // factorial of every setting is millions of cases, so it is the union of
 //   - `corner`: the full factorial of the settings that change the text most (engine pair × bot kind × inline guidance × app
-//     workers × delegation × plugin sections), the others at one default;
+//     workers × delegation × plugin slot entries), the others at one default;
 //   - `identity`: engine pair × bot kind × heads × worktree × instructions × results × language, the rest at one default;
 //   - `random`: 6,000 draws over every setting at once (seed below).
 import { createHash } from "node:crypto";
-import { botPrompts, CORE_PROMPT_SECTIONS, desktopPrompts, withPluginSections, type BotPrompts, type HeadsSettings, type PromptSection, type ResultPublishing } from "../../src/core/prompts";
+import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots, type BotPrompts, type HeadsSettings, type ResultPublishing, type SlotEntry } from "../../src/core/prompts";
 import { maintainerInstructions, maintainerVisualToolRules } from "../../src/core/maintainer-text";
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../../src/core/orchestration/default-rules";
 import type { Engine } from "../../src/core/heads";
-import { REPORT_SECTION } from "../report-section";
+import { REPORT_SLOT } from "../report-section";
 
 export const MAINTAINER_ID = "DEC0DE00-0000-4000-8000-00000000DEC0";
 const FOLDER = "/p/repo";
@@ -45,19 +47,28 @@ const HEADS: (HeadsSettings | null)[] = [
   { handoffs: true, engines: ["codex", "agy"], limits: { discussion: 2, review: 2, handoffs: 4 } },
 ];
 
-const REPORT = { plugin: "botling.report", ...REPORT_SECTION, tool: TOOL } as PromptSection & { plugin: string };
-const PIN = JSON.parse(`{"id":"botling.pin-area.cards","after":"end","roles":["main","manager","bot"],"text":"  Pin cards: <pin>JSON</pin> at the end of a reply.\\nSecond line of the pin rule."}`) as PromptSection;
-const SHOW_ALL: PromptSection = { id: "acme.show", after: "show", roles: ["main", "manager", "bot"], text: "  Acme: <acme>JSON</acme> after the show line." };
-const RESULTS_PLAIN: PromptSection = { id: "acme.results", after: "results", roles: ["main", "manager", "bot"], text: "- Acme results rule for {{artifacts:acme/out}} via {{command}}." };
-const RESULTS_TOOL: PromptSection = { id: "acme.results2", after: "results", roles: ["manager", "bot"], text: "- Second results line, docs {{docs}}.", tool: { command: "acme-cmd", docs: "/a b/guide.md" } };
-const SECTION_SETS: { name: string; sections: readonly PromptSection[] }[] = [
-  { name: "core", sections: CORE_PROMPT_SECTIONS },
+type PluginEntry = SlotEntry & { plugin: string };
+const ALL_ROLES = ["main", "manager", "bot"] as const;
+const REPORT_NO_TOOL: PluginEntry = { plugin: "botling.report", id: REPORT_SLOT.id, slot: REPORT_SLOT.slot, line: REPORT_SLOT.line, roles: REPORT_SLOT.roles };
+const REPORT: PluginEntry = { ...REPORT_NO_TOOL, tool: TOOL };
+const PIN: PluginEntry = { plugin: "botling.pin-area", id: "botling.pin-area.cards", slot: "actions.tags", line: "Pin cards: <pin>JSON</pin> at the end of a reply; load the pin-area skill (botling.pin-area) for the format.", roles: ALL_ROLES };
+const SHOW_ALL: PluginEntry = { plugin: "acme", id: "acme.show", slot: "actions.tags", line: "Acme: <acme>JSON</acme> after the show line.", roles: ALL_ROLES };
+const RESULTS_PLAIN: PluginEntry = { plugin: "acme", id: "acme.results", slot: "reply.output", line: "Acme results rule for {{artifacts:acme/out}} via {{command}}.", roles: ALL_ROLES };
+const RESULTS_TOOL: PluginEntry = { plugin: "acme", id: "acme.results2", slot: "reply.output", line: "Second results line, docs {{docs}}.", roles: ["manager", "bot"], tool: { command: "acme-cmd", docs: "/a b/guide.md" } };
+const STATE_EXTRA: PluginEntry = { plugin: "acme", id: "acme.state", slot: "state.extra", line: "Acme state: the shelf is in {{artifacts:acme/shelf}}.", roles: ALL_ROLES };
+const FILTERED: PluginEntry[] = [
+  { plugin: "acme", id: "acme.codex-only", slot: "actions.tags", line: "Codex-only tag line.", roles: ALL_ROLES, engines: ["codex"] },
+  { plugin: "acme", id: "acme.cards", slot: "actions.tags", line: "Needs components: <acme-card>JSON</acme-card>.", roles: ["manager", "bot"], requires: ["components"] },
+  { plugin: "acme", id: "acme.main-only", slot: "reply.output", line: "Main-bot-only output line.", roles: ["main"] },
+];
+const SECTION_SETS: { name: string; sections: readonly SlotEntry[] }[] = [
+  { name: "core", sections: CORE_SLOT_ENTRIES },
   { name: "none", sections: [] },
-  { name: "report", sections: withPluginSections([REPORT]) },
-  { name: "report+pin", sections: withPluginSections([REPORT, { plugin: "botling.pin-area", ...PIN }]) },
-  { name: "odd", sections: withPluginSections([{ plugin: "acme", ...SHOW_ALL }, { plugin: "acme", ...RESULTS_PLAIN }, { plugin: "acme", ...RESULTS_TOOL }, { plugin: "botling.pin-area", ...PIN }]) },
-  // The report section without a resolved command: the plugin's rule is not told (no `tool`), the results rule keeps its page sentences.
-  { name: "report-no-tool", sections: withPluginSections([{ plugin: "botling.report", ...REPORT_SECTION }]) },
+  { name: "report", sections: withPluginSlots([REPORT]) },
+  { name: "report+pin", sections: withPluginSlots([REPORT, PIN]) },
+  { name: "odd", sections: withPluginSlots([SHOW_ALL, RESULTS_PLAIN, RESULTS_TOOL, PIN, STATE_EXTRA, ...FILTERED]) },
+  // The report entry without a resolved command: its line is not told (no `tool`), the results rule keeps its page sentences.
+  { name: "report-no-tool", sections: withPluginSlots([REPORT_NO_TOOL]) },
 ];
 
 const OTHER_RULES: OrchestrationRules = {

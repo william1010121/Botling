@@ -278,6 +278,7 @@ export const CHECK_NEXT_STEPS = {
   CONTRIBUTION_SKIPPED: "Fix that entry of contributes as the message says (see the plugin guide for the slots and values this Botling knows); until then this Botling skips it.",
   NAME_DOTTED: "Rename the plugin in package.json to lowercase letters, digits, - _ with no dot (and rename its folder to match).",
   NAME_RESERVED: "Pick another name in package.json (and rename its folder to match); the name botling and names that start with botling. belong to the plugins that ship with Botling.",
+  PROMPT_SLOT_TRIMMED: "Declare the line in contributes.promptSlots, one line within the slot's cap, and move the detail into the plugin's skill; until then this Botling cuts an old promptSections text to fit and the next release refuses it.",
 } as const;
 
 export type CheckCode = keyof typeof CHECK_NEXT_STEPS;
@@ -412,7 +413,7 @@ export function checkPluginIssues(folder: string, origin: PluginOrigin = "incomi
 /**
  * What the check says about a plugin's contributions, beyond whether it may load (`--check-plugin`, the checkIssues query):
  * each contribution with the plugin API it needs (`contributionApi`), ENGINE_TOO_LOW when `engines` lets in an app older
- * than one needs (that app would skip it), and CONTRIBUTION_SKIPPED for each entry this app skips. None of it stops loading.
+ * than one needs (that app would skip it), CONTRIBUTION_SKIPPED for each entry this app skips and PROMPT_SLOT_TRIMMED for each old promptSections text it cuts. None of it stops loading.
  */
 export function contributionIssues(folder: string): { needs: { feature: string; api: string }[]; issues: PluginIssue[] } {
   const add = (code: CheckCode, message: string): PluginIssue => ({ code, message, nextStep: CHECK_NEXT_STEPS[code] });
@@ -421,6 +422,7 @@ export function contributionIssues(folder: string): { needs: { feature: string; 
   const read = readManifest(value, diskFolder(folder));
   if (!read.format) return { needs: [], issues: [] };
   const issues = read.problems.filter((problem) => !/^(name|version) is missing\.$/.test(problem)).map((problem) => add("CONTRIBUTION_SKIPPED", problem));
+  for (const warning of read.warnings) issues.push(add("PROMPT_SLOT_TRIMMED", warning));
   const needs = read.contributions.map((contribution) => {
     const { minor, feature } = contributionApi(contribution);
     return { feature, api: `${API_VERSION.major}.${minor}`, minor };
@@ -467,11 +469,13 @@ export interface ManifestRead {
   capabilities: string[];
   contributions: Contribution[];
   problems: string[];
+  /** Entries this Botling still reads that the next release refuses (an old `promptSections` text cut to its slot's cap); they load. */
+  warnings: string[];
 }
 
 /** Reads a package.json (`botling` wins over `ccb` when it has both); never throws, says what is wrong instead. */
 export function readManifest(value: unknown, folder: FolderView): ManifestRead {
-  const read: ManifestRead = { format: null, name: "", version: "", styles: [], activation: "lazy", capabilities: [], contributions: [], problems: [] };
+  const read: ManifestRead = { format: null, name: "", version: "", styles: [], activation: "lazy", capabilities: [], contributions: [], problems: [], warnings: [] };
   if (!isObject(value)) return { ...read, problems: ["package.json is not a JSON object."] };
   const problems = read.problems;
   const text = (object: Record<string, unknown>, key: string, label = key) => {
@@ -517,6 +521,7 @@ export function readManifest(value: unknown, folder: FolderView): ManifestRead {
   const contributes = readContributions(read.name, field.contributes, claude, !old, folder);
   read.contributions = contributes.contributions;
   problems.push(...contributes.problems);
+  read.warnings.push(...contributes.warnings);
   return read;
 }
 
