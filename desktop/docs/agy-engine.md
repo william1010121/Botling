@@ -400,7 +400,10 @@ The existing server/harness pins and Apple signature checks still apply.
 compiles the helper from source, verifies its signature (`codesign --verify`),
 and writes `out/core/agy-file-helper.base64`. There is no pinned digest: whatever
 this Xcode compiles is the helper of this build. The normal `out/**/*` packaging
-rule includes this data file in app.asar. Encoding it as text prevents release
+rule includes this data file in app.asar. `placeAgyHelper` then copies it beside every
+bundle that contains `agy-helper-trust.ts` (it reads it from its own `__dirname`):
+`out/server/` and `out/main-v3/` (the packaged Botling 3 runs botlingd as
+`<app> --botlingd`, i.e. `out/main-v3/main.cjs`). Encoding it as text prevents release
 signing from rewriting its Mach-O bytes. The runtime accepts an installed helper
 only when it is byte for byte this shipped copy (`agy-helper-trust.ts`; a build
 without it, or with an empty one, refuses every helper), and the installer copies
