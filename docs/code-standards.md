@@ -35,10 +35,6 @@ Check: The reviewer runs `grep` for the moved path, the fixture name or the chan
 Why: `tsc` runs only in the final confirmation, so these errors surfaced after merges, one fix commit each: a nullable line id and a storage type (2026-11-16), a missing union value (`TraceData.by`) and missing imports (2026-11-17), an untyped `jsdom` fixed twice, a missing type import and an import name clash (2026-11-18).
 Check: The implementer's "Standards check" lists the added imports looked up with `node desktop/scripts/where.mjs --exports <file>` and the typed fields written; the reviewer re-reads the added imports and those writes.
 
-## CS-07 · Code whose behaviour depends on the packaged layout (which folder a bundle runs from, which file must sit beside it) has a test that derives the bundle folders from the real build inputs and checks the file in each   (from L-013, proposed 2026-11-20)
-Why: with the RunAsNode fuse off packaged children would have started the app (2026-11-15); `node:fs` inside Electron answered wrongly for `app.asar` and every test ran in plain node (2026-11-17); the Antigravity helper was copied only beside `out/server/` while the packaged `out/main-v3` bundle reads it from its own folder, so every Botling 3 build failed validation (2026-11-19).
-Check: The reviewer asks for the test that lists the bundle folders from `build.mjs` (as `package-agy-helper` does) or that drives the packaged branch, and runs `npm run build` and looks at `out/` for the new file in each folder.
-
 Format of a rule:
 
 ```markdown
