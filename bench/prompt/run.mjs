@@ -5,6 +5,7 @@
 //        [--effort medium] [--concurrency 4] [--budget 50] [--idle 25] [--timeout 150] [--attempts 4] [--tools-note] [--limit n] [--only id,id] [--data <server dir>] [--dry]
 //
 // A call is killed after --idle seconds without a streamed token (a stalled stream) or --timeout seconds in all, and tried again up to --attempts times.
+// --cwd runs claude in that folder (default <out>/cwd, inside the repo when --out is: claude then tells the model its working folder and git status, and haiku talks about them).
 // --tools-note adds one line after the bot's instructions (TOOLS_NOTE): the run has no tools, answer from the chat; its samples are kept apart.
 // A killed call's cost is not reported: the ledger counts it at the mean of the finished calls (lostCostOf). The model and effort are recorded in results.json and in each sample.
 //
@@ -154,7 +155,7 @@ async function main() {
   const all = (name) => args.flatMap((a, i) => (a === `--${name}` ? [args[i + 1]] : []));
   const opt = (name, def) => all(name)[0] ?? def;
   const casesFile = opt("cases", join(DATA_DIR, "cases.json")), outDir = opt("out", join(DATA_DIR, "run1"));
-  if (!all("variant").length) { process.stderr.write("usage: run.mjs [--cases cases.json] [--out dir] --variant name=checkout[@salt] ... [--runs 3] [--model opus] [--effort medium] [--concurrency 4] [--budget 50] [--idle 25] [--timeout 150] [--attempts 4] [--tools-note] [--limit n] [--only ids] [--data dir] [--dry]\n"); process.exit(2); }
+  if (!all("variant").length) { process.stderr.write("usage: run.mjs [--cases cases.json] [--out dir] --variant name=checkout[@salt] ... [--runs 3] [--model opus] [--effort medium] [--concurrency 4] [--budget 50] [--idle 25] [--timeout 150] [--attempts 4] [--tools-note] [--cwd dir] [--limit n] [--only ids] [--data dir] [--dry]\n"); process.exit(2); }
   const runs = Number(opt("runs", 3)), model = opt("model", "opus"), effort = opt("effort", "medium");
   const concurrency = Number(opt("concurrency", 4)), budget = Number(opt("budget", 50)), idleMs = Number(opt("idle", 25)) * 1000, totalMs = Number(opt("timeout", 150)) * 1000, attempts = Number(opt("attempts", 4)), retryFailed = args.includes("--retry-failed");
   const dry = args.includes("--dry"), toolsNote = args.includes("--tools-note");
@@ -165,7 +166,7 @@ async function main() {
   const out = resolve(outDir);
   assertPrivate(join(out, "samples.jsonl"));
   mkdirSync(out, { recursive: true });
-  const cwd = join(out, "cwd");
+  const cwd = opt("cwd") ? resolve(opt("cwd")) : join(out, "cwd"); // --cwd: a folder outside any repo, so the model is not told it sits in the bench's own checkout (its working folder and git status are part of what claude puts in its system text)
   mkdirSync(cwd, { recursive: true });
   const realCwd = realpathSync(cwd);
   const samplesFile = join(out, "samples.jsonl");
@@ -194,7 +195,7 @@ async function main() {
   for (const v of variants) for (const c of cases) {
     const t = texts.get(`${v.name}|${c.botId}`);
     for (let run = 0; run < runs; run++) {
-      const key = sha(`${t.sha}|${c.id}|${run}|${v.salt}|${model}|${effort}${toolsNote ? "|note" : ""}`).slice(0, 20);
+      const key = sha(`${t.sha}|${c.id}|${run}|${v.salt}|${model}|${effort}${toolsNote ? "|note" : ""}${opt("cwd") ? "|cwd" : ""}`).slice(0, 20);
       plan.push({ variant: v.name, caseId: c.id, run, key });
       if (!jobs.has(key)) jobs.set(key, { key, c, run, system: toolsNote ? t.text + TOOLS_NOTE : t.text, promptSha: t.sha, framing: t.framing });
     }
