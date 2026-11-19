@@ -4,7 +4,7 @@ import type { Client } from "./client";
 import type { WorkspaceStore } from "./store";
 import { pinnedNumber } from "./app-shared";
 import { setShortcutLabels } from "./shortcut-labels";
-import { namedBot, mainTabsFor, STORAGE_TAB, type MainTab } from "./main-tabs";
+import { namedBot, mainTabsFor, STORAGE_TAB, tabKey, type MainTab } from "./main-tabs";
 import { chatMainTabs } from "./chat-slot";
 import { openReport } from "./report-opener";
 import { postToChat } from "./editor-surface";
@@ -103,6 +103,52 @@ export function useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBro
     return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("botling:chat-command", onCommand); };
   }, [openSettings, toggleRight, toggleWorkers, toggleBrowser, toggleRail, startSearch, toggleSubBots, stepRoom, openPinned, shortcutBindings, pluginKeys, runCommand]);
   return forwardKey;
+}
+
+/**
+ * The tab each bot's main area shows (Chat is null, Storage is `STORAGE_TAB`, a plugin tab its `tabKey`), answering a pick at
+ * once (switch-jank, 2026-11-19): the pick shows in the click's own render and `settings.set` only remembers it, so a tab
+ * switch no longer waits for main's durable outbox, botlingd's writer and the `settings.updated` echo. While picks of ours
+ * are on their way the newest one shows; each echo drops the pick it answers and those before it, so an older echo never
+ * flips the tab back; a refused pick is dropped (and said), and with none left main's remembered tab shows again. With none
+ * on its way, settings.json is the truth (another window, a plugin). A pick whose echo never comes keeps showing: main has
+ * applied it, so the two agree.
+ */
+export function useTabPicks(client: Client, store: WorkspaceStore, fail: (failure: unknown) => void) {
+  const picks = useRef(new Map<string, { tab: string | null }[]>());
+  const [, redraw] = useState(0);
+  const mainTabs = store.getView().settings?.mainTabs;
+  useEffect(() => {
+    for (const [botId, list] of picks.current) {
+      const at = list.findIndex((pick) => pick.tab === (mainTabs?.[botId] ?? null));
+      if (at >= 0) list.splice(0, at + 1);
+      if (!list.length) picks.current.delete(botId);
+    }
+  }, [mainTabs]);
+  const shown = useCallback((botId: string): string | null => {
+    const list = picks.current.get(botId);
+    return list?.length ? list[list.length - 1]!.tab : store.getView().settings?.mainTabs?.[botId] ?? null;
+  }, [store]);
+  const choose = useCallback((botId: string, next: MainTab | typeof STORAGE_TAB | null) => {
+    const tab = next === STORAGE_TAB ? STORAGE_TAB : next ? tabKey(next) : null;
+    if (shown(botId) === tab) return;
+    const pick = { tab };
+    const list = picks.current.get(botId) ?? [];
+    list.push(pick);
+    picks.current.set(botId, list);
+    redraw((n) => n + 1);
+    void client.request({ type: "settings.set", change: { key: "mainTab", value: { botId, tab } } }).catch((failure: unknown) => {
+      const now = picks.current.get(botId);
+      const at = now?.indexOf(pick) ?? -1;
+      if (now && at >= 0) {
+        now.splice(at, 1);
+        if (!now.length) picks.current.delete(botId);
+      }
+      redraw((n) => n + 1);
+      fail(failure);
+    });
+  }, [client, shown, fail]);
+  return { shown, choose };
 }
 
 export interface BuiltinRunnerInput {
