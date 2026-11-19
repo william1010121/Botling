@@ -63,6 +63,7 @@ describe("scoreReply", () => {
     expect(scoreReply('~~~\n<card title="x">12 34</card>\n~~~').cards).toBe(0);
     expect(scoreReply('<CARD title="x">12 34</CARD>').cards).toBe(0);
     expect(scoreReply("<choices>  </choices>").choices).toBe(0);
+    expect(scoreReply("<choices-x><choice>a</choice></choices-x></choices>").choices).toBe(0);
     expect(scoreReply("<card-x>12 34</card-x></card>").cards).toBe(0);
     expect(scoreReply('<card title="x">12 34</card>\n<card title="y">5 6</card>').cards).toBe(2);
     // what a card's text may not hold is read from cards outside code only, and a <show> in code is no display
@@ -316,7 +317,7 @@ describe("buildCases", () => {
     writeFileSync(join(dir, "projects.json"), JSON.stringify([{ id: "p1", name: "Demo Bot" }]));
     const status = "目前進度：實驗 A 40/40 完成，實驗 B 22/40，預計 3 小時跑完，C 5/40，CCU 剩 120";
     const chat = [
-      msg("m1", "user", "跑 A B C 三個實驗"),
+      msg("m1", "user", "跑 A B C 三個實驗 password: hunter2xyz"),
       msg("m2", "bot", status, { engine: "claude" }),
       msg("m3", "user", "現在進度怎麼樣"),
       msg("m4", "bot", `- A：40/40\n- B：22/40\n- C：5/40\n- ETA 3 小時\n${status}`, { engine: "claude" }),
@@ -328,6 +329,8 @@ describe("buildCases", () => {
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
   it("labels by the trigger's kind, never by the real reply", () => {
     const { cases } = buildCases(dir, { asked: 5, volunteered: 5, decision: 5, explanation: 5, language: 0 });
+    expect(JSON.stringify(cases)).not.toContain("hunter2xyz"); // private text is redacted before it is stored
+    expect(JSON.stringify(cases)).toContain("[redacted]");
     const asked = cases.find((c: { class: string }) => c.class === "asked");
     expect(asked.expect).toEqual({ shape: "card", lang: "zh" });
     expect(asked.message.text).toBe("現在進度怎麼樣");
