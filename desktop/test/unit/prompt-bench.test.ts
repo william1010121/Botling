@@ -171,7 +171,9 @@ describe("runner helpers", () => {
     expect(turnsOf([], note)).toEqual([]);
   });
   it("parseVariants reads name=checkout@salt", () => {
-    expect(parseVariants(["a=/x/y", "b=/x/z@r2"])).toEqual([{ name: "a", root: "/x/y", salt: "" }, { name: "b", root: "/x/z", salt: "r2" }]);
+    expect(parseVariants(["a=/x/y", "b=/x/z@r2"])).toEqual([{ name: "a", root: "/x/y", salt: "", layout: null }, { name: "b", root: "/x/z", salt: "r2", layout: null }]);
+    // The prompt layout of a variant (prompt architecture M4): the same checkout can be asked for v2.
+    expect(parseVariants(["v2=/x/y+v2", "v2s=/x/y+v2@r2", "old=/x/y+legacy"])).toEqual([{ name: "v2", root: "/x/y", salt: "", layout: "v2" }, { name: "v2s", root: "/x/y", salt: "r2", layout: "v2" }, { name: "old", root: "/x/y", salt: "", layout: "legacy" }]);
     expect(() => parseVariants(["nope"])).toThrow();
   });
   it("slugOf names claude's project folder like claude does", () => {

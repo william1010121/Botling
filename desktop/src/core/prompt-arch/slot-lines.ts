@@ -48,3 +48,9 @@ export function slotLines(ctx: PromptContext, slot: PluginSlotId, worker = false
   const artifacts = ctx.desktop ? artifactsFolder(ctx) : "";
   return slotEntries(ctx, slot, worker).map((entry) => `- ${fillSection(entry.line, entry.tool, artifacts)}`);
 }
+
+/** The lines of `slot` as plain text, one entry each, filled in for this bot (the v2 layout writes its own markers). */
+export function slotTexts(ctx: PromptContext, slot: PluginSlotId): string[] {
+  const artifacts = ctx.desktop ? artifactsFolder(ctx) : "";
+  return slotEntries(ctx, slot).map((entry) => fillSection(entry.line, entry.tool, artifacts));
+}

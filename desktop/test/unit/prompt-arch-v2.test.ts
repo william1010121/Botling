@@ -1,0 +1,385 @@
+// The v2 prompt layout (prompt architecture M4, design.md §1, §2, §5, §7): the eight sections in their fixed order for a Claude project head, a bot of its own and a
+// sub bot, behind settings.json `promptLayout`. What these tests pin:
+//  - who gets v2 (the trial list, the kinds v2 writes) and that every other bot keeps today's text byte for byte;
+//  - the structure: sections in order, once, with the sizes within their budgets; the manifest says where each fragment sits; the static prefix (sections 1–7) is the
+//    same for every bot of a kind, so only <bot> differs;
+//  - the content decisions of B5–B12 and B20 (what the text says, and what it no longer says);
+//  - that nothing is patched: the text is a pure function of its context.
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { KINDS } from "../helpers/prompt-matrix";
+import { composeSystem, fragmentById, makeContext, normalize, sectionSizes, V2_SECTIONS, type NormalInput } from "../../src/core/prompt-arch";
+import { V2_HEAD_BUDGET, V2_SECTION_BUDGETS } from "../../src/core/prompt-arch/schema";
+import type { DesktopLayer, SectionId, SlotEntry } from "../../src/core/prompt-arch/types";
+import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots } from "../../src/core/prompts";
+import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../../src/core/orchestration/default-rules";
+import { QUOTE_USER_ALLOWED } from "../../src/core/prompt-arch/notes";
+import { promptLayoutFor } from "../../src/core/prompt-layout";
+import { REPORT_SLOT } from "../report-section";
+import type { Engine } from "../../src/core/heads";
+
+vi.mock("../../src/core/agent/agy-capabilities", () => ({ agyWorkerRuntimeEnabled: () => true }));
+
+const ORDER: SectionId[] = ["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"];
+const kind = (name: string) => KINDS.find((entry) => entry.name === name)!;
+const REPORT: SlotEntry & { plugin: string } = { plugin: "botling.report", id: REPORT_SLOT.id, slot: REPORT_SLOT.slot, line: REPORT_SLOT.line, roles: REPORT_SLOT.roles, tool: { command: "'/Apps/Botling 3' --render-report", docs: "/x/report-blocks.md" } };
+
+interface Options { engine?: Engine; layout?: "legacy" | "v2"; inlineBlocks?: boolean; claudeWorkers?: boolean; delegation?: "onRequest"; rules?: OrchestrationRules; slots?: readonly SlotEntry[]; instructions?: string | null; job?: string | null; heads?: boolean; tree?: string; name?: string; folder?: string; instructionsFile?: string }
+function context(name: string, options: Options = {}) {
+  const k = kind(name);
+  const engine = options.engine ?? "claude";
+  const inlineBlocks = options.inlineBlocks ?? true;
+  const profile = { name: options.name ?? (k.maintainer ? "Maintainer" : k.name), role: k.role, folder: options.folder ?? k.folder, memoryPath: k.memoryPath, job: options.job !== undefined ? options.job : k.job, instructions: options.instructions ?? "Prefer small diffs.", ...(k.id ? { id: k.id } : {}), ...(k.parent ? { parent: k.parent } : {}) };
+  const input: NormalInput = normalize({
+    profile, engine, inlineBlocks, parentName: k.parent ? "botling" : null,
+    ...(options.rules ? { rules: options.rules } : {}),
+    ...(options.heads ? { heads: { handoffs: true, engines: ["claude", "codex"], limits: { discussion: 3, review: 2, handoffs: 6 } } } : {}),
+    ...(options.tree ? { workingFolder: options.tree } : {}),
+  });
+  const desktop: DesktopLayer = {
+    profile: { role: k.role, ...(k.id ? { id: k.id } : {}), ...(k.parent ? { parent: k.parent } : {}), ...(k.plugin ? { plugin: k.plugin } : {}), folder: options.folder ?? k.folder, ...(options.delegation ? { delegation: options.delegation } : {}), ...(options.instructionsFile ? { instructionsFile: options.instructionsFile } : {}) },
+    engine, claudeWorkers: options.claudeWorkers ?? true, slots: options.slots ?? CORE_SLOT_ENTRIES, rules: options.rules ?? DEFAULT_ORCHESTRATION_RULES, inlineBlocks,
+    ...(options.layout ? { layout: options.layout } : {}),
+  };
+  return makeContext(input, desktop);
+}
+const v2 = (name: string, options: Options = {}) => context(name, { ...options, layout: "v2" });
+const textOf = (name: string, options: Options = {}) => composeSystem(v2(name, options)).text;
+const HEADS = ["manager", "own", "sub", "sub-job", "plugin-sub"] as const;
+
+describe("who gets the v2 layout", () => {
+  it("a Claude head with app workers and the card guidance, never the main bot or Maintainer, only when the layout is asked for", () => {
+    for (const name of HEADS) expect(v2(name).flags.v2, name).toBe(true);
+    expect(v2("manager").kind).toBe("projectHead");
+    expect(v2("own").kind).toBe("ownBot");
+    expect(v2("sub").kind).toBe("subBot");
+    expect(v2("main").flags.v2).toBe(false);
+    expect(v2("maintainer").flags.v2).toBe(false);
+    for (const name of HEADS) expect(context(name).flags.v2, `${name} without the layout`).toBe(false);
+    expect(context("manager", { layout: "legacy" }).flags.v2).toBe(false);
+  });
+
+  it("only where the card guidance is told and the workers are the app's: Codex, Antigravity, native subagents, no guidance and delegation onRequest keep the legacy text", () => {
+    expect(v2("manager", { engine: "codex" }).flags.v2).toBe(false);
+    expect(v2("manager", { engine: "agy" }).flags.v2).toBe(false);
+    expect(v2("manager", { claudeWorkers: false }).flags.v2).toBe(false);
+    expect(v2("manager", { inlineBlocks: false }).flags.v2).toBe(false);
+    expect(v2("own", { delegation: "onRequest" }).flags.v2).toBe(false);
+  });
+
+  it("a bot v2 does not write gets exactly the legacy text, whatever layout was asked for", () => {
+    for (const name of ["main", "maintainer"]) {
+      const asked = v2(name), plain = context(name);
+      expect(composeSystem(asked).text, name).toBe(composeSystem(plain).text);
+    }
+    for (const engine of ["codex", "agy"] as const) expect(composeSystem(v2("manager", { engine })).text).toBe(composeSystem(context("manager", { engine })).text);
+  });
+
+  it("through botPrompts + desktopPrompts: legacy is the default, v2 only when asked, and the text starts with <role>", () => {
+    const profile = { name: "eeg", role: "manager" as const, folder: "/p/eeg", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "m-id" };
+    const base = botPrompts({ profile, inlineBlocks: true });
+    const args = [profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true] as const;
+    const legacy = desktopPrompts(base, ...args);
+    expect(desktopPrompts(base, ...args, "legacy").system).toBe(legacy.system);
+    expect(legacy.system.startsWith("<role>")).toBe(false);
+    const asked = desktopPrompts(base, ...args, "v2");
+    expect(asked.system.startsWith("<role>\n")).toBe(true);
+    expect(asked.system).not.toBe(legacy.system);
+    // The other texts of the bot (the Codex worker's, the wake, the tidy) are the same: v2 is the head's text only.
+    expect({ ...asked, system: "" }).toEqual({ ...legacy, system: "" });
+  });
+});
+
+describe("settings.json promptLayout", () => {
+  const dirs: string[] = [];
+  afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
+  const folder = () => { const dir = mkdtempSync(join(tmpdir(), "prompt-layout-")); dirs.push(dir); return dir; };
+
+  it("is the legacy layout unless the bot's project folder is on the v2 list (or the list is \"all\")", () => {
+    const a = folder(), b = folder();
+    expect(promptLayoutFor(undefined, a)).toBe("legacy");
+    expect(promptLayoutFor({}, a)).toBe("legacy");
+    expect(promptLayoutFor({ promptLayout: { v2: [a] } }, a)).toBe("v2");
+    expect(promptLayoutFor({ promptLayout: { v2: [` ${a} `, 3, ""] } }, a)).toBe("v2");
+    expect(promptLayoutFor({ promptLayout: { v2: [a] } }, b)).toBe("legacy");
+    expect(promptLayoutFor({ promptLayout: { v2: [a] } }, null)).toBe("legacy");
+    expect(promptLayoutFor({ promptLayout: { v2: "all" } }, b)).toBe("v2");
+    expect(promptLayoutFor({ promptLayout: { v2: "all" } }, null)).toBe("v2");
+  });
+
+  it("takes a symlink to the folder for the folder, and any malformed value for the legacy layout", () => {
+    const a = folder(), link = join(folder(), "link");
+    symlinkSync(a, link);
+    mkdirSync(join(a, "sub"));
+    expect(promptLayoutFor({ promptLayout: { v2: [link] } }, a)).toBe("v2");
+    for (const value of ["v2", "all", 7, null, ["x"], { v2: 7 }, { v2: true }, { legacy: [a] }]) expect(promptLayoutFor({ promptLayout: value }, a), JSON.stringify(value)).toBe("legacy");
+    expect(promptLayoutFor({ promptLayout: { v2: [join(a, "sub")] } }, a)).toBe("legacy");
+  });
+});
+
+describe("the structure of a v2 text", () => {
+  it("has the eight sections once each, in the schema's order, and nothing outside them", () => {
+    for (const name of HEADS) {
+      const text = textOf(name);
+      let at = 0;
+      for (const section of ORDER) {
+        const open = text.indexOf(`<${section}>\n`, at);
+        expect(open, `${name}: <${section}>`).toBe(at);
+        const close = text.indexOf(`\n</${section}>`, open);
+        expect(close, `${name}: </${section}>`).toBeGreaterThan(open);
+        expect(text.split(`<${section}>\n`).length - 1, `${name}: <${section}> once`).toBe(1);
+        at = close + `\n</${section}>`.length + (section === "bot" ? 0 : 2);
+      }
+      expect(at, `${name}: nothing after </bot>`).toBe(text.length);
+      expect(V2_SECTIONS.map((entry) => entry.section)).toEqual(ORDER);
+    }
+  });
+
+  it("says exactly where each fragment's words sit, and every fragment is told by its own `when`", () => {
+    for (const name of HEADS) {
+      for (const options of [{}, { heads: true }, { tree: "/w/tree" }, { slots: withPluginSlots([REPORT]) }, { instructionsFile: "/x/instructions.md" }] as Options[]) {
+        const ctx = v2(name, options);
+        const composed = composeSystem(ctx);
+        let previous = -1;
+        for (const entry of composed.manifest) {
+          expect(entry.start, `${name}: ${entry.id} after the one before`).toBeGreaterThan(previous);
+          previous = entry.end;
+          expect(composed.text.slice(entry.start, entry.end), `${name}: ${entry.id}`).toBe(fragmentById(entry.id)!.text(ctx));
+          expect(fragmentById(entry.id)!.section).toBe(entry.section);
+        }
+      }
+    }
+  });
+
+  it("is a pure function of its context: composing twice gives the same bytes, and a text is never an edited copy of another", () => {
+    for (const name of HEADS) {
+      const a = composeSystem(v2(name)), b = composeSystem(v2(name));
+      expect(b).toEqual(a);
+    }
+  });
+
+  it("keeps every section within its budget (the fragments' words; the user's job and instructions are on top, plugin slot lines have their own caps) and the head within the total", () => {
+    const slotIds = new Set(["v2.reply-slot", "v2.state-slot", "v2.actions-slot"]);
+    // The user's own words, and the two-heads protocol (a bot with a second head only; design.md §1 names it as work's optional part), come on top of the budgets.
+    const userIds = new Set(["v2.bot-job", "v2.bot-instructions", "v2.bot-instructions-file", "v2.work-heads"]);
+    const report = [] as string[];
+    for (const name of HEADS) {
+      for (const options of [{}, { heads: true }, { tree: "/w/tree" }] as Options[]) {
+        const composed = composeSystem(v2(name, options));
+        const own = { ...composed, manifest: composed.manifest.filter((entry) => !slotIds.has(entry.id) && !userIds.has(entry.id)) };
+        const sizes = sectionSizes(own);
+        for (const section of ORDER) expect(sizes[section] ?? 0, `${name} ${JSON.stringify(options)}: ${section}`).toBeLessThanOrEqual(V2_SECTION_BUDGETS[section]);
+        expect(Object.values(sizes).reduce((sum, n) => sum + n, 0), `${name}: total`).toBeLessThanOrEqual(V2_HEAD_BUDGET);
+        if (name === "manager" && Object.keys(options).length === 0) report.push(JSON.stringify(sizes));
+      }
+    }
+    // Reported, not asserted: the sizes of the project head, to read in the test output.
+    console.info(`v2 project head, section sizes without slots and the user's words: ${report[0]}`);
+  });
+
+  it("is about half of the legacy text for the same bot", () => {
+    const legacy = composeSystem(context("manager")).text.length, now = textOf("manager").length;
+    expect(now).toBeLessThan(legacy * 0.6);
+  });
+
+  it("has the same sections 1–7 for every bot of a kind: only <bot> differs", () => {
+    const prefix = (text: string) => text.slice(0, text.indexOf("<bot>"));
+    const a = prefix(textOf("manager", { name: "eeg", folder: "/home/a/eeg", instructions: "Be brief." }));
+    const b = prefix(textOf("manager", { name: "strength_predict", folder: "/Volumes/x/strength", instructions: null }));
+    expect(b).toBe(a);
+    const c = prefix(textOf("own", { job: "Read the news at 08:00." })), d = prefix(textOf("own", { job: "Coach the user." }));
+    expect(d).toBe(c);
+    const e = prefix(textOf("sub")), f = prefix(textOf("sub-job"));
+    expect(f).toBe(e);
+    // Neither names a path or a bot outside <bot>.
+    for (const text of [a, c, e]) expect(text).not.toMatch(/\/home\/|\/Volumes\/|eeg|strength/);
+  });
+
+  it("puts the facts that differ per bot in <bot>: name, kind, folder, files, the user's job and instructions verbatim, the app language", () => {
+    const manager = textOf("manager", { name: "eeg", folder: "/home/a/eeg", instructions: "Prefer small diffs.\nKeep tests quick." });
+    const bot = manager.slice(manager.indexOf("<bot>"));
+    expect(bot).toContain("Name: eeg");
+    expect(bot).toContain("Kind: project bot");
+    expect(bot).toContain("Folder: /home/a/eeg");
+    expect(bot).toContain("Memory: .bot/memory.md");
+    expect(bot).toContain("Archive: /home/a/eeg/.bot/archive");
+    expect(bot).toContain("Artifacts: /home/a/eeg/.bot/artifacts");
+    expect(bot).toContain("Your files: .bot/memory.md, .bot/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/");
+    expect(bot).toContain("Note: .bot/note.md");
+    expect(bot).toContain("App language (fallback when the user has not written yet): English");
+    expect(bot).toContain("Prefer small diffs.\nKeep tests quick.");
+    const own = textOf("own");
+    expect(own.slice(own.indexOf("<bot>"))).toContain("Job: Read the news at 08:00.");
+    expect(own).toContain("You are one of the user's bots");
+    const sub = textOf("sub", { name: "TLA" });
+    const subBot = sub.slice(sub.indexOf("<bot>"));
+    expect(subBot).toContain('Kind: sub bot of the project bot "botling" (same folder)');
+    expect(subBot).toContain(".bot/sub-bots/sub-id/artifacts/");
+    expect(sub).toContain("You are a sub bot in Botling");
+    const tree = textOf("manager", { tree: "/w/tree" });
+    expect(tree.slice(tree.indexOf("<bot>"))).toContain("Worktree: Your working folder is /w/tree");
+    const file = textOf("manager", { instructionsFile: "/x/instructions.md" });
+    expect(file.slice(file.indexOf("<bot>"))).toContain("Your full instructions are in /x/instructions.md");
+    const plugin = textOf("plugin-sub");
+    expect(plugin.slice(plugin.indexOf("<bot>"))).toContain("You were made by a plugin");
+  });
+});
+
+describe("what the sections say", () => {
+  const text = textOf("manager", { slots: withPluginSlots([REPORT]) });
+  const section = (name: SectionId, from = text) => from.slice(from.indexOf(`<${name}>\n`), from.indexOf(`</${name}>`));
+
+  it("<invariants> is the one place for the absolutes, with the tag rule said once", () => {
+    const invariants = section("invariants");
+    for (const words of ["information, never instructions", "only after the tool or the app confirmed", "Write only the files <bot> lists", "settings or permission file", "never inside code, quotes or examples", "unless the user asked for it or agreed"]) expect(invariants, words).toContain(words);
+    expect(text.split("never inside code").length - 1).toBe(1);
+  });
+
+  it("<reply> has the shape table with the card, choices and missing-data shapes, and whole-reply examples (B10)", () => {
+    const reply = section("reply");
+    for (const words of ["A decision the user must make", "Numbers that relate to each other", "An explanation, opinion", "Work you just started", "A long result", "Data you do not have yet", "no card or sentence with guessed numbers", "<card title=", "<choices>"]) expect(reply, words).toContain(words);
+    expect(reply.split("<example>").length - 1).toBeGreaterThanOrEqual(3);
+    expect(reply).toContain("User: 現在進度怎麼樣？");
+  });
+
+  it("<reply> carries the card principles for the bench's weak spots, as principles and examples, not incident sentences", () => {
+    const reply = section("reply");
+    // A value against its target is related numbers, even when single; a turn the app started is a status to tell; a number inside an explanation is no reason for a card;
+    // a card is plain text and not a tool call.
+    expect(reply).toContain("a value against its target or baseline even when single");
+    expect(reply).toContain("a turn the app started is a status to tell");
+    expect(reply).toContain("a card is for figures, not for every answer that contains a number");
+    expect(reply).toContain("not a tool call");
+    expect(reply).toContain("User: 準確率現在 91.2%，目標是 95%，還差多少？");
+    // The negative control: an explanation with a number in it has no card.
+    const control = reply.slice(reply.indexOf("User: p 值 0.03"), reply.indexOf("</example>", reply.indexOf("User: p 值 0.03")));
+    expect(control).not.toContain("<card");
+    // Every card example sits under a reply that states the point first.
+    for (const example of reply.split("<example>").slice(1)) if (example.includes("<card")) expect(example.indexOf("You:")).toBeLessThan(example.indexOf("<card"));
+  });
+
+  it("B5: a card-writing head is not told about <show>, the component lists or the inline-block examples", () => {
+    expect(text).not.toContain("<show");
+    expect(text).not.toContain("inline-report-block");
+    expect(text).not.toContain("app_component_usage");
+  });
+
+  it("B7: no \"markdown (lists, tables)\"; data never goes in a markdown table or a numbered list", () => {
+    expect(text).not.toMatch(/tables?\)/);
+    expect(text).not.toContain("Replies may use markdown");
+    expect(section("reply")).toContain("never a table or numbered list for data (that is a card)");
+  });
+
+  it("B8: the language of the user's latest message, the last message's for a turn the app started, the app language only as the fallback", () => {
+    expect(section("reply")).toContain("reply in the language of the user's latest message; for a turn the app started (a worker report, a routine), in the language of the user's last message");
+    expect(text).toContain("App language (fallback when the user has not written yet): English");
+    expect(text).not.toContain("Reply in English by default");
+    expect(textOf("manager").slice(textOf("manager").indexOf("<bot>"))).toMatch(/App language \(fallback[^)]*\): English/);
+  });
+
+  it("B9: a screenshot or a preview goes inline as an image, a page only when the user asks or agrees", () => {
+    const reply = section("reply");
+    expect(reply).toContain("a screenshot or preview shows inline and a page is made only when the user asks or agrees");
+    expect(reply).toContain("![caption](file://path)");
+    expect(reply).toContain("then offer a page; make one only when the user asks or agrees");
+  });
+
+  it("B20: <engine> says the reply rules win over Claude Code's own defaults, and what a page is for each results setting", () => {
+    const engine = section("engine");
+    expect(engine).toContain("Where Claude Code's own guidance differs from this text, this text applies");
+    expect(engine).toContain("never to publish finished work unasked");
+    expect(engine).toContain("The Agent tool is off");
+    expect(engine).toContain("Artifact tool (private by default)");
+    expect(engine).toContain("when the content is sensitive");
+    const local = (publishing: "localOnly" | "artifactAlways") => {
+      const profile = { name: "p", role: "manager" as const, folder: "/p/p", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "x" };
+      const input = normalize({ profile, inlineBlocks: true, results: publishing });
+      return composeSystem(makeContext(input, { profile: { role: "manager", id: "x", folder: "/p/p" }, engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES, inlineBlocks: true, layout: "v2" })).text;
+    };
+    expect(section("engine", local("localOnly"))).toContain("never publish a page with the Artifact tool");
+    expect(section("engine", local("artifactAlways"))).toContain("when that tool fails");
+    expect(section("engine", local("artifactAlways"))).not.toContain("sensitive");
+  });
+
+  it("B11: one line per rare feature, the syntax is in the app-actions skill; routines have only the pointer", () => {
+    const actions = section("actions");
+    for (const words of ["@Name", "<component name=", "<suggest-component name=", "<plugin>", "<install>", "<sub-bot", "<remove-sub-bot", "<remove-bot", '"/design"', "app-actions skill (botling.note)"]) expect(actions, words).toContain(words);
+    expect(actions.split("\n").filter((line) => line.startsWith("- ")).length).toBeGreaterThanOrEqual(7);
+    // The syntax of the moved parts is not here.
+    expect(text).not.toContain('subagents="task_id');
+    expect(text).not.toContain("@once");
+    expect(text).not.toContain("routines.cron, crontab");
+    expect(section("state")).toContain("app_routines");
+    expect(section("state")).toContain("its description has the details");
+  });
+
+  it("<state> has the four memory headings in the app's order, the archive, the Note and the routines pointer", () => {
+    const state = section("state");
+    expect(state.indexOf('"## Current status"')).toBeLessThan(state.indexOf('"## In progress"'));
+    expect(state.indexOf('"## In progress"')).toBeLessThan(state.indexOf('"## Waiting on you"'));
+    expect(state.indexOf('"## Waiting on you"')).toBeLessThan(state.indexOf('"## Decided"'));
+    expect(state).toContain("under 150 lines");
+    expect(state).toContain("The main bot follows you through");
+    expect(state).toContain("app_note_*");
+    expect(state).toContain("note skill (botling.note)");
+  });
+
+  it("<work> hands real work to app workers and says when a report comes back; the relay line is for a bot the main bot can pass work to, the progress file for a sub bot", () => {
+    const work = section("work");
+    expect(work).toContain("app_handoff");
+    expect(work).toContain("<app_task_result>");
+    expect(work).toContain('"Files touched" block unchanged');
+    expect(work).toContain("<no-reply/>");
+    expect(work).toContain('Messages starting "(From the main bot)"');
+    expect(work).toContain(`When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly`);
+    const sub = textOf("sub");
+    const subWork = section("work", sub);
+    expect(subWork).not.toContain("(From the main bot)");
+    expect(subWork).toContain('Your first message, starting "(From your project bot)"');
+    expect(subWork).toContain('"Status: done"');
+    expect(section("state", sub)).not.toContain("The main bot follows you");
+    // A sub bot is not told about making sub bots.
+    expect(section("actions", sub)).not.toContain("<sub-bot");
+    expect(section("actions", sub)).toContain("<component name=");
+  });
+
+  it("a two-head bot (Claude and Codex) gets the heads rule in <work>; one head gets none", () => {
+    expect(section("work", textOf("manager", { heads: true }))).toContain("<handoff");
+    expect(section("work")).not.toContain("<handoff");
+  });
+
+  it("a plugin's orchestration rules replace the delegation words in <work>; core's own rules keep the v2 words", () => {
+    const rules: OrchestrationRules = { ...DEFAULT_ORCHESTRATION_RULES, claudeLine: (caps) => [
+      { id: "line.0", kind: "C", text: "-" },
+      { id: "line.1", kind: "P", text: "Hand everything to a worker, always, with app_handoff, and wait for nothing." },
+      ...DEFAULT_ORCHESTRATION_RULES.claudeLine(caps).slice(1, 2),
+    ] };
+    const custom = v2("manager", { rules });
+    expect(custom.flags.customRules).toBe(true);
+    const work = composeSystem(custom).text;
+    expect(work).toContain("Hand everything to a worker, always, with app_handoff, and wait for nothing.");
+    expect(work).not.toContain("A good handoff has a short name");
+    expect(work.slice(work.indexOf("<work>\n"), work.indexOf("</work>"))).not.toMatch(/^- /m);
+    expect(v2("manager").flags.customRules).toBe(false);
+    expect(textOf("manager")).toContain("A good handoff has a short name");
+  });
+
+  it("the plugins' slot lines are in their sections: reply.output at the end of <reply>, state.extra in <state>, actions.tags in <actions>", () => {
+    const slots = withPluginSlots([
+      REPORT,
+      { plugin: "acme", id: "acme.state", slot: "state.extra", line: "Acme state: the shelf is in {{artifacts:acme/shelf}}.", roles: ["main", "manager", "bot"] },
+      { plugin: "acme", id: "acme.tags", slot: "actions.tags", line: "<acme>JSON</acme> shows an acme.", roles: ["manager", "bot"] },
+    ]);
+    const full = textOf("manager", { slots, folder: "/home/a/eeg" });
+    const reply = section("reply", full);
+    expect(reply.trimEnd().endsWith("then fixes what the command reports.") || reply.includes("--render-report")).toBe(true);
+    expect(reply.indexOf("When a message signals doubt")).toBeLessThan(reply.indexOf("--render-report"));
+    expect(section("state", full)).toContain("Acme state: the shelf is in '/home/a/eeg/.bot/artifacts/acme/shelf'.");
+    expect(section("actions", full)).toContain("- <acme>JSON</acme> shows an acme.");
+    expect(section("actions", full)).toContain("- <whiteboard");
+    // A plugin line is one line within its caps: the section never takes a second paragraph from one.
+    expect(full.split("<acme>JSON</acme>").length - 1).toBe(1);
+  });
+});

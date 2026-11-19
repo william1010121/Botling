@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Trigger bench runner (docs: README.md): the cases through `claude -p` with no tools, once per run and prompt variant, scored by score.mjs.
 //
-//   node bench/prompt/run.mjs [--cases cases.json] [--out <dir>] --variant live=<checkout> --variant main=<checkout>[@salt] [--runs 3] [--model opus]
+//   node bench/prompt/run.mjs [--cases cases.json] [--out <dir>] --variant live=<checkout> --variant main=<checkout>[@salt][+v2] [--runs 3] [--model opus]
 //        [--effort medium] [--concurrency 4] [--budget 50] [--idle 25] [--timeout 150] [--attempts 4] [--tools-note] [--limit n] [--only id,id] [--data <server dir>] [--dry]
 //
 // A call is killed after --idle seconds without a streamed token (a stalled stream) or --timeout seconds in all, and tried again up to --attempts times.
@@ -16,6 +16,8 @@
 // (the real `CoreSend.prompts()`), appended to the model's system prompt. A case's chat history goes in as a synthetic transcript
 // that is resumed (and forked, so it is never changed): the model sees the earlier turns as its own. The message that began the turn is
 // the prompt (a worker's note is framed as the app frames it, `<app_worker_note>`).
+//
+// `name=<checkout>+v2` asks the checkout for the v2 prompt layout (the same code as `+legacy`, the default); `live=<checkout> v2=<checkout>+v2` compares them.
 //
 // Samples are keyed by (prompt text, case, run, salt): two variants whose prompt for a bot is the same text share the samples, so the
 // same text is never paid for twice; `@salt` on a variant makes independent samples of the same text (an A/A replicate, the noise floor).
@@ -136,7 +138,9 @@ export function parseVariants(list) {
   return list.map((v) => {
     const m = /^([^=]+)=([^@]+)(?:@(.+))?$/.exec(v);
     if (!m) throw new Error(`--variant wants name=checkout[@salt], not "${v}"`);
-    return { name: m[1], root: resolve(m[2]), salt: m[3] ?? "" };
+    // `checkout+v2` (or `+legacy`) asks that checkout for the v2 prompt layout (dump-prompt.mjs --layout): the same code, two prompts, so legacy and v2 compare in one run.
+    const layout = /\+(legacy|v2)$/.exec(m[2]);
+    return { name: m[1], root: resolve(layout ? m[2].slice(0, -layout[0].length) : m[2]), salt: m[3] ?? "", layout: layout ? layout[1] : null };
   });
 }
 
@@ -181,7 +185,7 @@ async function main() {
     try {
       const framing = built.module.framing();
       for (const botId of [...new Set(cases.map((c) => c.botId))]) {
-        const o = { ...dumpArgs([botId, "--engine", "claude", ...(data ? ["--data", data] : []), "--root", v.root]), mode: "json" };
+        const o = { ...dumpArgs([botId, "--engine", "claude", ...(data ? ["--data", data] : []), "--root", v.root, ...(v.layout ? ["--layout", v.layout] : [])]), mode: "json" };
         const r = await built.module.run(o);
         if (r.error) throw new Error(`${v.name}: bot ${botId}: ${r.error}`);
         texts.set(`${v.name}|${botId}`, { text: r.prompts.system, sha: sha(r.prompts.system).slice(0, 16), framing });

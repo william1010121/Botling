@@ -19,6 +19,9 @@
 //   --worktree <dir>  the app worktree the session starts in (adds the worktree line)
 //   --app <path>      the app binary named in the report command (default: ~/Applications/Botling 3.app, when it is there)
 //   --no-plugins      leave plugin prompt sections out
+//   --layout <legacy|v2>   the prompt layout (default: settings.json `promptLayout`, else the BOTLING_PROMPT_LAYOUT environment variable, else legacy). `v2` asks for the v2 layout
+//                     for this bot whatever the settings say, and turns the inline block guidance on (v2 is a card-writing head's text); a bot v2 does not write
+//                     (the main bot, Maintainer, a bot whose engine is not Claude) still gets its legacy text. A v2 text is reported with the size of each section.
 //
 // Read only. The text is made by bundling the checkout's own TypeScript with esbuild into a temp folder (removed at the
 // end) and calling `CoreSend.prompts()` on a stub host that has only what `prompts()` reads: the options, the profiles
@@ -41,7 +44,7 @@ const DEFAULT_APP = join(homedir(), "Applications", "Botling 3.app", "Contents",
 class Usage extends Error {}
 
 export function parseArgs(argv) {
-  const opts = { bot: null, engine: "claude", data: DEFAULT_DATA, root: resolve(DESKTOP, ".."), language: null, worktree: null, app: null, plugins: true, mode: "both", list: false };
+  const opts = { bot: null, engine: "claude", data: DEFAULT_DATA, root: resolve(DESKTOP, ".."), language: null, worktree: null, app: null, plugins: true, mode: "both", list: false, layout: process.env.BOTLING_PROMPT_LAYOUT || null };
   const value = (i, flag) => { if (i + 1 >= argv.length) throw new Usage(`${flag} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -52,6 +55,7 @@ export function parseArgs(argv) {
     else if (a === "--worktree") opts.worktree = resolve(value(i++, a));
     else if (a === "--app") opts.app = resolve(value(i++, a));
     else if (a === "--no-plugins") opts.plugins = false;
+    else if (a === "--layout") { opts.layout = value(i++, a); }
     else if (a === "--text") opts.mode = "text";
     else if (a === "--manifest") opts.mode = "manifest";
     else if (a === "--json") opts.mode = "json";
@@ -60,8 +64,26 @@ export function parseArgs(argv) {
     else if (opts.bot === null) opts.bot = a;
     else throw new Usage(`unexpected argument ${a}`);
   }
+  if (opts.layout !== null && !["legacy", "v2"].includes(opts.layout)) throw new Usage(`--layout (or BOTLING_PROMPT_LAYOUT) must be legacy or v2, not "${opts.layout}"`);
   if (!opts.list && opts.bot === null) throw new Usage("which bot? (a name, an id, \"main\" or \"maintainer\"; --list shows them)");
   return opts;
+}
+
+const V2_SECTION_NAMES = ["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"];
+/** The sections of a v2 text (`<role>…</role>` …) with the characters inside each, or null for a text without them (the legacy layout). Pure. */
+export function sectionsOf(text) {
+  const sections = [];
+  let at = 0;
+  for (const name of V2_SECTION_NAMES) {
+    const open = `<${name}>\n`, close = `\n</${name}>`;
+    if (!text.startsWith(open, at)) { if (sections.length === 0) return null; continue; }
+    const end = text.indexOf(close, at + open.length);
+    if (end < 0) return null;
+    sections.push({ name, chars: end - at - open.length });
+    at = end + close.length;
+    if (text.startsWith("\n\n", at)) at += 2;
+  }
+  return sections.length ? sections : null;
 }
 
 /**
@@ -156,6 +178,13 @@ export async function run(o) {
       const s = super.settings();
       return o.language ? { ...s, language: o.language } : s;
     }
+    // --layout v2 asks for the v2 layout for every bot (and the card guidance it is written for); legacy asks for none; otherwise settings.json's own.
+    settingsFile() {
+      const raw = super.settingsFile();
+      if (o.layout === "v2") return { ...raw, promptLayout: { v2: "all" }, inlineBlockGuidance: raw?.inlineBlockGuidance === "off" ? "off" : "all" };
+      if (o.layout === "legacy") { const { promptLayout, ...rest } = raw ?? {}; return rest; }
+      return raw;
+    }
   }
   const send = new DumpSend(host);
   // The rules plugin is asked off the turn in the app; here its answer is waited for, so the text is the one a later turn gets.
@@ -201,7 +230,7 @@ export async function dumpPrompt(options) {
   try {
     const out = await built.module.run(opts);
     if (out.error || out.bots) return out;
-    return { ...out, manifest: { system: manifestOf(out.prompts.system), extra: Object.fromEntries(["codexWorkerSystem", "headsRule", "wake", "tidy", "handoff", "resume"].map((k) => [k, out.prompts[k].length])) } };
+    return { ...out, sections: sectionsOf(out.prompts.system), manifest: { system: manifestOf(out.prompts.system), extra: Object.fromEntries(["codexWorkerSystem", "headsRule", "wake", "tidy", "handoff", "resume"].map((k) => [k, out.prompts[k].length])) } };
   } finally { built.cleanup(); }
 }
 
@@ -211,6 +240,8 @@ function report(out, opts) {
   lines.push(`bot: ${out.bot.name} (${out.bot.id}) role=${out.bot.role}${out.bot.parent ? " sub bot of " + out.bot.parent : ""}`);
   lines.push(`engine: ${opts.engine}   checkout: ${opts.root}   rules: ${out.rules}   language: ${out.settings.language ?? "(system)"}`);
   lines.push(`system text: ${m.chars} chars, ${m.bytes} bytes, ${m.lines} lines, ~${m.approxTokens} tokens, sha256 ${m.sha256}, ${m.blocks.length} blocks`);
+  if (out.sections) lines.push(`layout: v2, sections (chars): ${out.sections.map((s) => `${s.name} ${s.chars}`).join(", ")}`);
+  else lines.push("layout: legacy");
   lines.push(`other texts (chars): ${Object.entries(out.manifest.extra).map(([k, v]) => `${k}=${v}`).join(" ")}`);
   lines.push(`plugin sections in it: ${out.pluginSections.length ? out.pluginSections.map((s) => `${s.id}(${s.after}, ${s.chars})`).join(", ") : "none"}`);
   lines.push("blocks (index  start  chars  head):");
@@ -237,7 +268,7 @@ async function main() {
   }
   if (opts.mode === "text") process.stdout.write(out.prompts.system);
   else if (opts.mode === "manifest") process.stdout.write(report(out, opts) + "\n");
-  else if (opts.mode === "json") process.stdout.write(JSON.stringify({ bot: out.bot, engine: opts.engine, rules: out.rules, pluginSections: out.pluginSections, prompts: out.prompts, manifest: out.manifest }, null, 1) + "\n");
+  else if (opts.mode === "json") process.stdout.write(JSON.stringify({ bot: out.bot, engine: opts.engine, rules: out.rules, layout: out.sections ? "v2" : "legacy", sections: out.sections, pluginSections: out.pluginSections, prompts: out.prompts, manifest: out.manifest }, null, 1) + "\n");
   else process.stdout.write(report(out, opts) + "\n" + "-".repeat(72) + "\n" + out.prompts.system + (out.prompts.system.endsWith("\n") ? "" : "\n"));
 }
 

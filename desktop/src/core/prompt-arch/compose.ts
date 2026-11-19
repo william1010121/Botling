@@ -8,12 +8,13 @@ import { REPLY_FRAGMENTS } from "./fragments/reply";
 import { ROLE_FRAGMENTS } from "./fragments/role";
 import { SLOT_FRAGMENTS } from "./fragments/slots";
 import { STATE_FRAGMENTS } from "./fragments/state";
+import { V2_FRAGMENTS } from "./fragments/v2";
 import { WORK_FRAGMENTS } from "./fragments/work";
-import { LEGACY_AGY_SYSTEM, LEGACY_SYSTEM, LEGACY_WORKER } from "./layouts";
-import type { Composed, Fragment, ManifestEntry, PromptContext } from "./types";
+import { LEGACY_AGY_SYSTEM, LEGACY_SYSTEM, LEGACY_WORKER, V2_SECTIONS } from "./layouts";
+import type { Composed, Fragment, ManifestEntry, PromptContext, SectionId } from "./types";
 
 export const ALL_FRAGMENTS: readonly Fragment[] = [
-  ...ROLE_FRAGMENTS, ...INVARIANTS_FRAGMENTS, ...REPLY_FRAGMENTS, ...WORK_FRAGMENTS, ...STATE_FRAGMENTS, ...ACTIONS_FRAGMENTS, ...ENGINE_FRAGMENTS, ...BOT_FRAGMENTS, ...SLOT_FRAGMENTS,
+  ...ROLE_FRAGMENTS, ...INVARIANTS_FRAGMENTS, ...REPLY_FRAGMENTS, ...WORK_FRAGMENTS, ...STATE_FRAGMENTS, ...ACTIONS_FRAGMENTS, ...ENGINE_FRAGMENTS, ...BOT_FRAGMENTS, ...SLOT_FRAGMENTS, ...V2_FRAGMENTS,
 ];
 const REGISTRY = new Map<string, Fragment>();
 for (const fragment of ALL_FRAGMENTS) {
@@ -39,7 +40,46 @@ export function compose(layout: readonly string[], ctx: PromptContext): Composed
   return { text: parts.join("\n"), manifest };
 }
 
+/**
+ * The v2 layout (design.md §1): each section is `<name>` + its fragments, one per line, + `</name>`, the sections one blank line apart; a section with no fragment is left out.
+ * The manifest's offsets are into the whole text; the tags themselves belong to no fragment.
+ */
+export function composeV2(ctx: PromptContext): Composed {
+  const manifest: ManifestEntry[] = [];
+  const blocks: string[] = [];
+  let length = 0;
+  for (const { section, fragments } of V2_SECTIONS) {
+    const parts: { id: string; text: string }[] = [];
+    for (const id of fragments) {
+      const fragment = REGISTRY.get(id);
+      if (!fragment) throw new Error(`prompt-arch: the v2 layout names ${id}, which no fragment has`);
+      if (fragment.when && !fragment.when(ctx)) continue;
+      parts.push({ id, text: fragment.text(ctx) });
+    }
+    if (parts.length === 0) continue;
+    const open = `<${section}>\n`;
+    const start = length + (blocks.length ? 2 : 0) + open.length;
+    let at = start;
+    for (const part of parts) {
+      const end = at + part.text.length;
+      manifest.push({ id: part.id, section, start: at, end });
+      at = end + 1;
+    }
+    const block = `${open}${parts.map((part) => part.text).join("\n")}\n</${section}>`;
+    blocks.push(block);
+    length = start - open.length + block.length;
+  }
+  return { text: blocks.join("\n\n"), manifest };
+}
+
+/** The characters each section of a composed text takes: the fragments' words, not the tags or the line breaks between them. */
+export function sectionSizes(composed: Composed): Partial<Record<SectionId, number>> {
+  const sizes: Partial<Record<SectionId, number>> = {};
+  for (const entry of composed.manifest) sizes[entry.section] = (sizes[entry.section] ?? 0) + (entry.end - entry.start);
+  return sizes;
+}
+
 /** The instructions of the bot the context describes. */
-export const composeSystem = (ctx: PromptContext): Composed => compose(ctx.engine === "agy" ? LEGACY_AGY_SYSTEM : LEGACY_SYSTEM, ctx);
+export const composeSystem = (ctx: PromptContext): Composed => (ctx.flags.v2 ? composeV2(ctx) : compose(ctx.engine === "agy" ? LEGACY_AGY_SYSTEM : LEGACY_SYSTEM, ctx));
 /** What the bot's app-managed workers are told. */
 export const composeWorker = (ctx: PromptContext): Composed => compose(LEGACY_WORKER, ctx);

@@ -26,3 +26,11 @@ export type SlotRole = (typeof SLOT_ROLES)[number];
 
 /** A legacy `promptSections` anchor and the slot it maps to for one release (a warning says so, the next release refuses it). */
 export const LEGACY_ANCHOR_SLOT: Readonly<Record<"show" | "results" | "end", PluginSlotId>> = { results: "reply.output", show: "actions.tags", end: "actions.tags" };
+
+/**
+ * The size of each section of the v2 layout, in characters (design.md §1: head budgets). `bot` is the fixed facts only: the user's job and instructions come on top.
+ * A test reports the sizes and fails when a section is over (prompt-arch-v2.test.ts).
+ */
+export const V2_SECTION_BUDGETS = { role: 700, invariants: 1_000, reply: 4_300, work: 2_200, state: 1_400, actions: 1_600, engine: 900, bot: 1_500 } as const;
+/** The whole v2 head text without the user's job and instructions (design.md §1 totals). */
+export const V2_HEAD_BUDGET = 11_500;

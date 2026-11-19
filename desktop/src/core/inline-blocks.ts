@@ -9,6 +9,7 @@
 //   ["/path", …]  the bots whose project folder is one of these paths
 import { existsSync, realpathSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { appNote } from "./prompt-arch/notes";
 
 /** Whether the bot in `folder` gets the inline block guidance (see the header). A malformed value is the default. */
 export function inlineBlocksFor(raw: Record<string, unknown> | undefined, folder: string | null | undefined): boolean {
@@ -24,7 +25,7 @@ export function inlineBlocksFor(raw: Record<string, unknown> | undefined, folder
 }
 
 /** The real path (the nearest existing ancestor for a new one), so a typed path, a symlink and the case of a Mac volume compare equal. */
-function realFolder(path: string): string {
+export function realFolder(path: string): string {
   let at = resolve(path);
   const rest: string[] = [];
   for (let depth = 0; depth < 64; depth++) {
@@ -90,7 +91,7 @@ export const REPLY_SHAPE_RULE = [
   "  <card title=\"最後確認的進度（22:40）\">每個工作一列：狀態（完成、執行中、等待）和最後確認的數字：A 完成，B 跑到 22/40，C 還沒開始；沒有確認到的欄位標「未確認」。</card>",
   "  </example>",
   "  <example>",
-  "  (App: 工作報告：四個版本的 benchmark 跑完了，附 p50 和 p95 延遲。)",
+  `  ${appNote("工作報告：四個版本的 benchmark 跑完了，附 p50 和 p95 延遲。")}`,
   "  You: 新版本兩項都最快，p95 少了約三分之一。",
   "  <card title=\"各版本延遲\">每個版本一列：p50 和 p95（毫秒，越低越好），以目前正式版當基準。數字在工作報告裡：4 個版本 × 2 個值。</card>",
   "  </example>",

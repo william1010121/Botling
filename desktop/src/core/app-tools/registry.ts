@@ -246,6 +246,8 @@ function browserTools(): AppToolDef[] {
 }
 const BROWSER_TOOL_NAMES: readonly AppToolName[] = ["app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract"];
 
+/** The routines detail only Claude's description of app_routines has (the other engines' prompts keep it: prompt-arch/words.ts `routinesRule`). */
+const ROUTINES_DETAIL = "Older routines live in the bot's .bot/routines.cron (a sub bot's: .bot/sub-bots/<id>/routines.cron), crontab format, one job per line: \"minute hour day month weekday Name: what to do\", where what to do is a one-line prompt or @file-path (follow that file when the time comes); a leading # pauses a job, deleting the line removes it. The app still runs that file and this tool lists, pauses, resumes and cancels its jobs too; prefer this tool to editing it. Never encode a one-time request as a yearly cron job. A script or monitor you start can wake you by appending the line \"@once Alert: what happened\" to that file; the app runs it once at its next check and removes the line. A watch (kind=watch) is the same as a line \"*/10 * * * * Name: !shell command\" in that file: only a non-zero exit, a timeout or an output line starting with ALERT wakes you, with its output, to decide what to do (once per failing streak, again after 6 hours or after it passed). Confirm a routine to the user only after this tool succeeded, say what changed, and show actionable errors.";
 /**
  * app_routines: this bot's schedules (routines.ts `appRoutinesCall`). Every engine's coordinator gets it with the same
  * words (2026-11-11: Claude and Antigravity too, not only Codex); Codex's form is unchanged, so its threads keep their tools.
@@ -255,7 +257,9 @@ function routinesForms(): Partial<Record<AppToolProvider, ToolForm>> {
     description: "Manage this bot's persistent routines directly. Operations: list; create kind=once with at (ISO-8601 seconds and explicit offset/Z), or kind=recurring with cron (5 fields), or kind=watch with cron and command (the app runs that shell command in this bot's folder on the schedule without waking you, and wakes you only when it exits non-zero, times out or prints a line starting with ALERT; task is its name). create requires task and unique request_id (reuse on retries), optional timezone (IANA, defaults to local at creation). Returns saved id/status; use id for pause/resume/cancel. List includes legacy cron IDs. Reschedule by cancel then create with a new request_id. Once jobs overdue while closed run on next app check; recurring catches up only today in its saved timezone. fired means the trigger reached the app router, not proof of agent startup or task completion. delivery_uncertain means a crash may have interrupted dispatch: never auto retry. Cancel stops future dispatch, not active work. App must be running; no OS wakeup. Do not edit app-owned schedule JSON or use shell/cron for this tool.",
     params: ["operation", "kind", "task", "request_id", "at", "cron", "timezone", "id", "command"], required: ["operation"],
   };
-  return { claude: form, agy: form, codex: form };
+  // Claude's description carries the routines detail the v2 prompt layout leaves out of the prompt (design.md §6, B11): the older cron file, a script waking the bot, a watch.
+  const claude: ToolForm = { ...form, description: `${form.description} ${ROUTINES_DETAIL}` };
+  return { claude, agy: form, codex: form };
 }
 
 /**

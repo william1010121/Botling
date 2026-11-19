@@ -294,16 +294,21 @@ describe("botling.note (built in since 2.7.0: the Note tab every download has)",
     expect(checkReport(join(built, "botling.note"), "builtIn")).toEqual({ code: 0, stdout: `✓ ${join(built, "botling.note")} passes the checks.\nPlugin API each contribution needs (this Botling: 2.8):\n  · view botling.note.tab (mainTab): API 2.0\n  · agent part: API 2.0\n`, stderr: "" });
     // Only what runs ships: the bundles, the manifest and the skill (src/, test/, build.json stay behind; no copy of note-cells.ts or a sync script).
     const files = (folder: string, base = folder): string[] => readdirSync(folder, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? files(join(folder, entry.name), base) : [join(folder, entry.name).slice(base.length + 1)]));
-    expect(files(join(built, "botling.note")).sort()).toEqual(["dist/host.js", "dist/web.js", "package.json", "skills/note/SKILL.md"]);
+    expect(files(join(built, "botling.note")).sort()).toEqual(["dist/host.js", "dist/web.js", "package.json", "skills/app-actions/SKILL.md", "skills/note/SKILL.md"]);
   });
 
   it("brings the note skill to every engine (botling-note:note for Claude), as the prompt's \"note skill (botling.note)\" says", () => {
     const plugins = registry(join(tempDir("builtin-note-skill"), "plugins"));
     const contributions = agentContributions(plugins);
-    expect(contributions.skills.filter((skill) => skill.plugin === "botling.note")).toEqual([{ plugin: "botling.note", name: "note", dir: join(built, "botling.note", "skills", "note") }]);
+    expect(contributions.skills.filter((skill) => skill.plugin === "botling.note")).toEqual([
+      { plugin: "botling.note", name: "app-actions", dir: join(built, "botling.note", "skills", "app-actions") },
+      { plugin: "botling.note", name: "note", dir: join(built, "botling.note", "skills", "note") },
+    ]);
     expect(plugins.skillRoots().filter((root) => root.plugin === "botling.note")).toEqual([{ plugin: "botling.note", root: join(built, "botling.note", "skills"), claude: false }]);
     expect(claudePluginName("botling.note")).toBe("botling-note");
     expect(readFileSync(join(built, "botling.note", "skills", "note", "SKILL.md"), "utf8")).toMatch(/^---\nname: note\n/);
+    // The v2 prompt layout's <actions> section points to this one (prompt architecture M4, B11): "the app-actions skill (botling.note)".
+    expect(readFileSync(join(built, "botling.note", "skills", "app-actions", "SKILL.md"), "utf8")).toMatch(/^---\nname: app-actions\n/);
   });
 
   it("its editor follows the app's own cell rules: the bundle carries desktop/src/core/note-cells.ts, never a copy of it", () => {
