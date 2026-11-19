@@ -6,7 +6,7 @@
 import type { Core } from "../server";
 import { Layout, type BotProfile } from "../store/workspace";
 import { readSettings } from "../settings";
-import { ContractError, type ResultOf, type SubagentRowView, type AgentTargetView } from "../../contract";
+import { ContractError, rowPromptPreview, type ResultOf, type SubagentRowView, type AgentTargetView } from "../../contract";
 import { AgentRegistry, isDetached, newMoveId, rowStatus, TERMINAL_STATES, type AgentPort, type AgentRecord, type ApprovalAnswerer, type HostFacts, type MoveIntent, type ReconcileReport, type WorkerApproval } from "../agent-registry";
 import { planMove, unmovable, type BotFacts, type MoveFacts, type MoveTarget } from "../agent-moves";
 import { agentMessageNotice, agentNoteTail, agentReportNote, agentToldOfMove, backNote, handedNote, handedNotice, hostLostNotice, movedAwayNote, movedAwayNotice, notOwnedNote, ownedAgentsBriefing, ownerGoneNotice, queuedSentNotice, subBotAdoptedFirstMessage, subBotGroupFirstMessage } from "../agent-relay";
@@ -117,7 +117,7 @@ export class CoreAgents {
         endedAt: record.state === "running" ? null : row?.endedAt ?? record.endedAt,
         unsettledAt: record.ownerView.unsettledAt,
         settled: record.ownerView.settledAt !== null,
-        prompt: (row?.prompt ?? record.summary.prompt).slice(0, 1_000),
+        prompt: rowPromptPreview(row?.prompt ?? record.summary.prompt),
         agentId: record.id,
         host: { botId: record.host.botId, name: this.agentBotName(record.host.botId).slice(0, 400) },
         ...(moves ? { movable: this.movability(record) } : {}),

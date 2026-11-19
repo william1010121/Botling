@@ -89,7 +89,12 @@ export interface ChatSnapshot {
 }
 
 export interface Results {
-  "chat.snapshot": { epoch: string; seq: number; bots: BotView[]; imported: ImportView | null; chat: ChatSnapshot | null; components: Record<string, ComponentInfoView>; plugins: PluginsView; settings?: SettingsView; doctor?: DoctorView; waiting?: WaitingView };
+  "chat.snapshot": { epoch: string; seq: number; bots: BotView[]; imported: ImportView | null; chat: ChatSnapshot | null; components: Record<string, ComponentInfoView>;
+    /** The version of the component list (the core's epoch and the library's stamp); a caller that sends it back as `haveComponents` is spared the templates while it holds. Absent from an older core. */
+    componentsStamp?: string;
+    /** `components` is left out (empty) because the caller's `haveComponents` is still the version: keep the list it holds. */
+    componentsUnchanged?: true;
+    plugins: PluginsView; settings?: SettingsView; doctor?: DoctorView; waiting?: WaitingView };
   "chat.history": { messages: MessageView[]; hasMore: boolean; older: number; /** With `until`: the line is in `messages`. */ found: boolean };
   "subagent.settle": { changed: boolean };
   "agent.targets": { engine: z.infer<typeof Engine>; targets: AgentTargetView[] };

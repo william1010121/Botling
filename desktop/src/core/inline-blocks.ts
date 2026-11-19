@@ -50,7 +50,8 @@ export const REPORT_RULE_BY_CARD = REPORT_RULE_BY_SIZE.replace(
   "or a chart goes into ONE <card> in the chat reply (the <card> rule);",
 );
 /** The page rule's text for a bot with the inline guidance (the sentence swapped; any other wording of a plugin's own stays as it is). */
-export const inlineReportRule = (text: string): string => text.replace(REPORT_RULE_ALL_TO_PAGE, () => REPORT_RULE_BY_SIZE);
+/** `byCard`: a head that writes only `<card>` (`headWritesCards`) is told the by-size sentence in terms of the card. */
+export const inlineReportRule = (text: string, byCard = false): string => text.replace(REPORT_RULE_ALL_TO_PAGE, () => (byCard ? REPORT_RULE_BY_CARD : REPORT_RULE_BY_SIZE));
 
 /** The results rule's list of what goes to a page (prompts.ts), and the same list without comparisons for a bot with the inline guidance. */
 export const RESULTS_LIST = "Results meant for the user (a report or comparison only when the user asks or agrees after you ask in the chat; screenshots, previews)";

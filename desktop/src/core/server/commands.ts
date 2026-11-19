@@ -108,7 +108,7 @@ export class CoreCommands {
           this.snapshotHeld = true;
           await new Promise((resolve) => setTimeout(resolve, delay));
         }
-        return this.snapshot(cmd.botId);
+        return this.snapshot(cmd.botId, cmd.haveComponents);
       }
       case "chat.send":
         // Files named by their hash are uploads to a Botling 3 server (M2 step 12); the 2.x app has none.
@@ -373,8 +373,15 @@ export class CoreCommands {
     }
   }
 
-  snapshot(botId?: string): ResultOf<"chat.snapshot"> {
+  /**
+   * Every bot and one chat. The component templates (24 of them, 750 KB) go only when the caller does not hold this version
+   * of the list: `haveComponents` is the `componentsStamp` of an earlier answer, and it is trusted only for the same core run
+   * (the stamp starts with the epoch) and the same library stamp, the one that makes `components.updated` fire.
+   */
+  snapshot(botId?: string, haveComponents?: string): ResultOf<"chat.snapshot"> {
     const bot = botId === undefined ? this.mainBot() : this.bot(botId);
+    const componentsStamp = `${this.epoch}:${this.components.library.stamp}`;
+    const unchanged = haveComponents === componentsStamp;
     const views = this.order.map((id) => this.botView(this.bots.get(id)!));
     return {
       epoch: this.epoch,
@@ -382,7 +389,9 @@ export class CoreCommands {
       bots: views,
       imported: this.imported,
       chat: bot ? { ...bot.snapshot(), decorations: this.plugins.decorations(bot.id), pluginData: this.plugins.chatData(bot.id), pendingFiles: this.pending.views(bot.id) } : null,
-      components: this.componentInfos(),
+      components: unchanged ? {} : this.componentInfos(),
+      componentsStamp,
+      ...(unchanged ? { componentsUnchanged: true as const } : {}),
       plugins: this.plugins.view(),
       settings: this.settingsNow(),
       doctor: this.doctor.view(),
