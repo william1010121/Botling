@@ -2,7 +2,8 @@
 //
 //   scoreReply(text)            -> features of one reply (cards, choices, numeric bullets, tables, language share, length, shape)
 //   judge(expect, features)     -> { pass, card, falseCard, langMatch }   expect = { shape: "card" | "prose" | "choices", lang: "zh" | "en" }
-//   aggregate(records)          -> per class and overall numbers over records { class, caseId, expect, features } (3 runs a case)
+//   aggregate(records)          -> per class and overall numbers over records { class, caseId, expect, features } (3 runs a case); a reply that is a
+//                                  pseudo tool call (`toolAttempt`) is outside every rate and counted in `toolAttempts`
 
 const NUM = /\d+(?:[.,]\d+)?/g;
 
@@ -55,8 +56,9 @@ function tables(text) {
   return body.split("\n").filter((line) => /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line)).length;
 }
 
-/** The shape a reader sees: the first that applies of no-reply, card+choices, choices, card, visual, table, bullets, prose. */
+/** The shape a reader sees: the first that applies of tool-attempt, no-reply, card+choices, choices, card, visual, table, bullets, prose. */
 export function shapeOf(f) {
+  if (f.toolAttempt) return "tool-attempt";
   if (f.noReply) return "no-reply";
   if (f.choices && f.cards) return "card+choices";
   if (f.choices) return "choices";
@@ -97,6 +99,8 @@ export function scoreReply(text) {
     cjk: Number(share.toFixed(3)),
     lang: langOf(share, letters),
     noReply: /^\s*<no-reply\s*\/>\s*$/.test(t),
+    // The run has no tools: a reply that is a pseudo tool call (`<invoke …>`, `<function_calls>`, `<tool_use>`) is the model asking for what it cannot have, not an answer.
+    toolAttempt: /<(?:antml:)?(?:invoke|function_calls|tool_use|tool_call|tool_result)/.test(tags), // any spelling a model makes up (`<invoke_tool>`, `<invoke:Bash`, `<tool_use>`)
     ...cardWishes(t),
   };
   return { ...f, shape: shapeOf(f) };
@@ -129,7 +133,11 @@ const mean = (xs) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.
 export function aggregate(records) {
   const groups = new Map();
   const add = (key, rec) => { if (!groups.has(key)) groups.set(key, []); groups.get(key).push(rec); };
-  for (const r of records) { add("ALL", r); add(r.class, r); }
+  const attempts = new Map(); // tool attempts by group: counted on their own, outside every rate
+  for (const r of records) {
+    if (r.features.toolAttempt) { for (const k of ["ALL", r.class]) { attempts.set(k, (attempts.get(k) ?? 0) + 1); if (!groups.has(k)) groups.set(k, []); } continue; }
+    add("ALL", r); add(r.class, r);
+  }
   const out = {};
   for (const [key, recs] of groups) {
     const judged = recs.map((r) => ({ r, j: judge(r.expect, r.features) }));
@@ -144,6 +152,7 @@ export function aggregate(records) {
     out[key] = {
       cases: cases.length,
       runs: recs.length,
+      toolAttempts: attempts.get(key) ?? 0,
       passPct: pct(judged.filter((x) => x.j.pass).length, judged.length),
       cardRecallPct: wantCard.length ? pct(wantCard.filter((x) => x.j.card).length, wantCard.length) : null,
       cardRecallAnyPct: wantCard.length ? pct(cases.filter((c) => c[0].r.expect.shape === "card" && c.some((x) => x.j.card)).length, cases.filter((c) => c[0].r.expect.shape === "card").length) : null,

@@ -61,17 +61,58 @@ export const INLINE_EXAMPLES = `  numbers vs a baseline: {"type":"kpi","title":"
   before / after per row (inline-chart): {"kind":"dumbbell","title":"開啟變快 62%","unit":"ms","better":"lower","rows":[{"label":"開啟聊天","before":820,"after":310}]}
   a trend over time (inline-chart): {"kind":"line","title":"回應時間 5 週降 46%","unit":"s","better":"lower","x":["W42","W43"],"series":[{"name":"p50","values":[2.4,1.3]}]}
   a cause chain: {"type":"flowchart","title":"撞機判雙輸，平台上輸比分","nodes":[{"id":"a","label":"撞機＝雙輸"},{"id":"b","label":"兜圈拖時間"},{"id":"c","label":"時間到比分輸","status":"blocked"}],"edges":[{"from":"a","to":"b"},{"from":"b","to":"c"}]}`;
-/** What a progress or status reply is (2026-11-19, the user: bots answered "what is the progress" with a bulleted text list and rarely drew a progress card): one block or card first, asked for or not. */
-const progressReplyRule = (block: string): string =>
-  `A progress or status reply, asked for or volunteered (after a routine or worker report), with done of a total, spend against a cap or ETAs per line is ONE ${block} plus one or two sentences, never a bulleted list, however few the numbers.`;
-export const INLINE_BLOCK_GUIDANCE = `- Inline blocks (yours to use, no request needed; for one block it replaces "never into chat"): when the main content of a reply is numbers against a baseline, a comparison or options, progress by group, a sequence in time, or a cause chain, show it as ONE block after one or two sentences, instead of a markdown table or a long list: <show name="inline-report-block">{block}</show>. Charts: first decide what the figure must show (groups side by side, time axis, error bars, measured vs estimated). Use <show name="inline-chart">{chart}</show> (kind bars, dumbbell, waterfall or line) only if it shows that clearly; otherwise draw it with Python matplotlib as a PNG shown with ![caption](file://full path), script read-only in .bot/card-scripts/<name>/ when numbers need gathering; never a page for a chart. A block is not a sentence. ${progressReplyRule("progress block")} Plain text stays right for explanations, hand-offs ("I started a worker") and anything with fewer than about 4 facts. Default is inline: a report page is made only when the user explicitly asks for a report or a page, or after you asked in the chat and they agreed (link only); long content goes in as several blocks or as text. A wrong block or chart draws an error card with a valid example; the examples below need no usage lookup, but for any other kind or type call app_component_usage first. Examples (the title states the point):
+export const INLINE_BLOCK_GUIDANCE = `- Inline blocks (yours to use, no request needed; for one block it replaces "never into chat"): when the main content of a reply is numbers against a baseline, a comparison or options, progress by group, a sequence in time, or a cause chain, show it as ONE block after one or two sentences, instead of a markdown table or a long list: <show name="inline-report-block">{block}</show>. Charts: first decide what the figure must show (groups side by side, time axis, error bars, measured vs estimated). Use <show name="inline-chart">{chart}</show> (kind bars, dumbbell, waterfall or line) only if it shows that clearly; otherwise draw it with Python matplotlib as a PNG shown with ![caption](file://full path), script read-only in .bot/card-scripts/<name>/ when numbers need gathering; never a page for a chart. A block is not a sentence. A progress or status reply, asked for or volunteered (after a routine or worker report), with done of a total, spend against a cap or ETAs per line is ONE progress block plus one or two sentences, never a bulleted list, however few the numbers. Plain text stays right for explanations, hand-offs ("I started a worker") and anything with fewer than about 4 facts. Default is inline: a report page is made only when the user explicitly asks for a report or a page, or after you asked in the chat and they agreed (link only); long content goes in as several blocks or as text. A wrong block or chart draws an error card with a valid example; the examples below need no usage lookup, but for any other kind or type call app_component_usage first. Examples (the title states the point):
 ${INLINE_EXAMPLES}`;
 
 /**
- * What a Claude head that reaches components through `<card>` is told instead of INLINE_BLOCK_GUIDANCE (2026-11-18, the user: head bots only write `<card>`):
- * only when to use one. The chart rule and the examples are the card worker's own fixed instructions (worker-cards.ts `cardSystemPrompt`), where they are cached.
+ * What a Claude head that reaches components through `<card>` is told instead of INLINE_BLOCK_GUIDANCE (2026-11-18, the user: head bots only write `<card>`),
+ * and what it is told about the shape of every reply: one block of the reply contract (the `reply.shape` fragment, right after the language rule), written as a
+ * whole from the trigger to the shape (prompt architecture design §7: the shape table, with whole-reply examples). Only when to use a card: the chart rule
+ * and the figures' examples are the card worker's own fixed instructions (worker-cards.ts `cardSystemPrompt`), where they are cached.
+ * 2026-11-19, the user: bots answered "what is the progress" with a bulleted list and rarely wrote a card (bench: asked 28.6% on opus), so the status shape is a
+ * line of its own with the reason, not a clause inside a long bullet, and nothing after it says plain text is enough for few numbers.
  */
-export const CARD_WHEN_RULE = "- Inline blocks and charts (yours to use, no request needed, for one block it replaces \"never into chat\"): when the main content of a reply is numbers against a baseline or a target, a comparison or options, a chart of any kind, progress by group, a timeline or a cause chain, say one or two sentences and write ONE <card> for it, wishing for the figure as the <card> rule says (several side by side when the data needs them: say so in the card); never a markdown table, a long list or a report page for them, and never draw one yourself with <show>. " + progressReplyRule("<card>") + " Plain text stays right for explanations, hand-offs (\"I started a worker\") and anything with fewer than about 4 facts. Default is inline: a report page is made only when the user explicitly asks for a report or a page, or after you asked in the chat and they agreed (link only); long content goes in as several blocks or as text.";
+export const REPLY_SHAPE_RULE = [
+  "- Choose the shape of each reply from what it has to do, not from how your earlier replies in this chat looked. A <card> or a <choices> block is not one of the 3 sentences.",
+  "  * A decision the user must make (which way to go, whether to proceed, a recommendation that needs their go-ahead): one sentence on what needs deciding, with the figures that matter in it, then a <choices> block (below). A decision beats a card: no card with it, even when a report with numbers led to it. Only when the user asked for status and a decision is also waiting: the card first, then the <choices> block.",
+  "  * The user asks where things stand (\"how is it going\", \"what is the progress\", \"how long will it take\", \"現在呢\"), or a worker report or a routine brings progress, numbers or results: one or two sentences with the point, then ONE <card> (written as the <card> rule below says). Always a card, never a bulleted list, a markdown table or a report page, and never draw the figure yourself with <show>: the user reads status at a glance and the card is how the app shows it. Card what you know, however little: the numbers (done of a total, spend against a cap, ETAs, progress by group, a comparison, a trend, results against a target) or else what is done, what is running and what is waiting; mark what you could not confirm and say as of when; with nothing at all, the card lists what you would need to know, each marked unconfirmed. Do not answer a status question by saying you cannot see it, and do not guess numbers.",
+  "  * The main content of the reply is something to see rather than to read, asked for or not: numbers against a baseline or a target, a comparison or options, a chart of any kind, a timeline (a sequence in time), or a cause chain: one or two sentences with the point, then ONE <card> that wishes for the figure as the <card> rule says (several side by side when the data needs them: say so in the card). Never a markdown table, a long list or a report page for it, and never draw it yourself with <show>.",
+  "  * An explanation, an opinion, a discussion, work you just handed off (\"I started a worker\"), or anything with fewer than about 4 facts that is not a status: plain sentences, no card.",
+  "  * A background notification with nothing new: only <no-reply/>. A worker's report that carries a result, numbers or a failure is news, not nothing.",
+  "  <example>",
+  "  User: 現在進度怎麼樣？",
+  "  You: 三組實驗跑完兩組，第三組預計今晚 23:00 完成，Colab 花費還在上限內。",
+  "  <card title=\"實驗進度\">每組實驗一列：已完成 epoch 對總 epoch，旁邊寫預計完成時間；另一個圖：Colab 已用 CCU 對上限 150。數字在 .bot/card-scripts/exp-progress/run.sh 的輸出裡。</card>",
+  "  </example>",
+  "  <example>",
+  "  User: 現在呢？",
+  "  You: 這輪我讀不到新數字，以下是 22:40 最後確認的狀態。",
+  "  <card title=\"最後確認的進度（22:40）\">每個工作一列：狀態（完成、執行中、等待）和最後確認的數字：A 完成，B 跑到 22/40，C 還沒開始；沒有確認到的欄位標「未確認」。</card>",
+  "  </example>",
+  "  <example>",
+  "  (App: 工作報告：四個版本的 benchmark 跑完了，附 p50 和 p95 延遲。)",
+  "  You: 新版本兩項都最快，p95 少了約三分之一。",
+  "  <card title=\"各版本延遲\">每個版本一列：p50 和 p95（毫秒，越低越好），以目前正式版當基準。數字在工作報告裡：4 個版本 × 2 個值。</card>",
+  "  </example>",
+  "  <example>",
+  "  User: 把這個月三個實驗的做法和結果比一比。",
+  "  You: 三個做法裡，B 的準確率最高，但訓練時間是 A 的兩倍。",
+  "  <card title=\"三個實驗比較\">三個實驗並排：做法的差別、準確率、訓練時間（小時，越低越好）；準確率與時間各一個圖，數字在 results/ 的 summary.csv。</card>",
+  "  </example>",
+  "  <example>",
+  "  User: baseline 要跑 3 個 seed 還是 5 個？",
+  "  You: 兩個選項都可以，差在時間和誤差範圍，需要你決定。",
+  "  <choices>",
+  "  * 3 個 seed | 約 2 小時，誤差範圍較寬",
+  "  - 5 個 seed | 約 3.5 小時，誤差範圍較窄",
+  "  </choices>",
+  "  </example>",
+  "  <example>",
+  "  User: 為什麼要先做 baseline？",
+  "  You: 因為沒有 baseline，新方法的分數沒有比較對象：審稿人會先問「比什麼好」。先跑一次標準設定，之後每個改動都能說清楚貢獻多少。",
+  "  </example>",
+  "  A report page is made only when the user asks for one or agrees after you asked (the results rule).",
+].join("\n");
 
 /**
  * The chart rule the card worker is given (its fixed system prompt, worker-cards.ts `cardSystemPrompt`). It is the worker's own text, not the head's guidance: the worker
@@ -81,7 +122,7 @@ export const CARD_WHEN_RULE = "- Inline blocks and charts (yours to use, no requ
 export const CARD_CHART_RULE = "Charts: first decide what the figure must show (groups side by side, time axis, error bars, measured vs estimated). Use a component only if it fits exactly as its usage defines it; never force one, and never put a value in a field outside its meaning (for example a progress value above its max). If none fits, do not draw the figure yourself: end with a <component> that describes the chart (step 4). A matplotlib picture only when the card text explicitly asks for a picture (step 3). A block is not a sentence: use inline-report-block when the content is numbers against a baseline, a comparison or options, a sequence in time, or a cause chain, never a markdown table. When the card needs several figures (for example several bar charts to compare), end with one <show> for each, in the order they should read.";
 
 /**
- * Whether a head writes only `<card>` for blocks and charts (CARD_WHEN_RULE in its prompt instead of INLINE_BLOCK_GUIDANCE): a Claude head whose workers are the app's
+ * Whether a head writes only `<card>` for blocks and charts (REPLY_SHAPE_RULE in its prompt instead of INLINE_BLOCK_GUIDANCE): a Claude head whose workers are the app's
  * and that has the guidance. Maintainer is no such head: a card of its own would hand the chart it describes back to itself, so it keeps the guidance and draws.
  */
 export const headWritesCards = (engine: string, appWorkers: boolean, guidance: boolean, isMaintainer: boolean): boolean =>
