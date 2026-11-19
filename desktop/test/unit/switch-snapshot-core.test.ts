@@ -32,6 +32,7 @@ describe("chat.snapshot and the component list", () => {
     const other = await c.call({ type: "chat.snapshot", botId: MAIN, haveComponents: "0123456789abcdef01:0" });
     expect(Object.keys(other.components)).toEqual(Object.keys(first.components));
     // The version names the core run too: the library's own stamp alone (what a restarted core could give again), or another run's epoch with it, is not this version.
+    expect(first.componentsStamp).toMatch(/^[^:]+:\d+$/);
     const [epoch, library] = first.componentsStamp!.split(":");
     for (const have of [library!, `0123456789abcdef01:${library}`, `${epoch}:${Number(library) + 1}`]) {
       const answer = await c.call({ type: "chat.snapshot", botId: MAIN, haveComponents: have });
