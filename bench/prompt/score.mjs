@@ -33,9 +33,13 @@ export function langOf(share, letters = true) {
   return share >= 0.25 ? "zh" : share <= 0.08 ? "en" : "mixed";
 }
 
-const CARD = /<card\b[^>]*>([\s\S]*?)<\/card>/gi;
-const CHOICES = /<choices\b[^>]*>[\s\S]*?<\/choices>/gi;
-const SHOW = /<show\b[^>]*>[\s\S]*?<\/show>/gi;
+// The app's parser (desktop/src/core/reply.ts) is case-sensitive and reads tags outside code only: these do the same.
+const CARD = /<card(?=[\s>])[^>]*>([\s\S]*?)<\/card>/g;
+const CHOICES = /<choices(?=[\s>])[^>]*>([\s\S]*?)<\/choices>/g;
+const SHOW = /<show(?=[\s>])[^>]*>[\s\S]*?<\/show>/g;
+
+/** The text with fenced and inline code taken out (reply.ts's `codeRegion`): a tag shown as an example in code starts nothing. */
+const outsideCode = (text) => String(text ?? "").replace(/(`{3,}|~{3,})[\s\S]*?(?:\1|$(?![\s\S]))|`[^`\n]+`/g, " ");
 
 /** A list line (a dash, star, bullet or "1.") with at least two numbers in it, outside code fences. */
 function numericBullets(text) {
@@ -68,7 +72,7 @@ export function shapeOf(f) {
  * the number of cards with a code fence, a hex colour or a named component, and the fewest numbers in a card's text.
  */
 function cardWishes(text) {
-  const bodies = [...String(text ?? "").matchAll(CARD)].map((m) => m[1]).filter((b) => b.trim());
+  const bodies = [...outsideCode(text).matchAll(CARD)].map((m) => m[1]).filter((b) => b.trim());
   const styled = bodies.filter((b) => /```|#[0-9a-fA-F]{6}\b|\bcomponent\b|\bcolou?r\s*[:=]|\bfontSize\b|\bprops?\b\s*[:=]/i.test(b)).length;
   const fewest = bodies.length ? Math.min(...bodies.map((b) => (b.match(NUM) ?? []).length)) : null;
   return { cardStyled: styled, cardFewestNumbers: fewest };
@@ -76,15 +80,16 @@ function cardWishes(text) {
 
 export function scoreReply(text) {
   const t = String(text ?? "");
+  const tags = outsideCode(t);
   const words = wordsOf(t);
   const share = cjkShare(t);
   const letters = /\p{L}/u.test(words);
   const f = {
     chars: t.length,
     sentences: (words.match(/[.!?。！？](?:\s|$)|\n/g) ?? []).length || (words.trim() ? 1 : 0),
-    cards: [...t.matchAll(CARD)].filter((m) => m[1].trim().length > 0).length,
-    choices: (t.match(CHOICES) ?? []).length,
-    shows: (t.match(SHOW) ?? []).length,
+    cards: [...tags.matchAll(CARD)].filter((m) => m[1].trim().length > 0).length,
+    choices: [...tags.matchAll(CHOICES)].filter((m) => m[1].trim().length > 0).length, // an empty block leaves no buttons
+    shows: (tags.match(SHOW) ?? []).length,
     images: (t.match(/!\[[^\]]*\]\([^)]+\)/g) ?? []).length,
     tables: tables(t),
     numericBullets: numericBullets(t),

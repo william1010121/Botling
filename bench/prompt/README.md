@@ -6,18 +6,20 @@ Measures whether a bot's system prompt makes a bot answer the way the product wa
 
 | file | what |
 |---|---|
-| `../dump-prompt.mjs` | the exact system text of a bot through the real `CoreSend.prompts()`, plus a manifest. Read only. |
+| `../../desktop/scripts/dump-prompt.mjs` | the exact system text of a bot through the real `CoreSend.prompts()`, plus a manifest. Read only. |
 | `build-cases.mjs` | builds the case set from the chat files of the data folder (`projects.json`, `projects/<id>/chat.json`) |
 | `score.mjs` | the scorer: a reply's text in, features out (cards, numeric bullets, tables, `<choices>`, language share, length, shape); `judge`, `aggregate` |
-| `run.mjs` | the runner: cases through `claude -p` with no tools, a budget ledger, resumable |
+| `run.mjs` | the runner: cases through `claude -p` with no tools, a budget ledger (`mayStart`, fails closed), resumable |
+| `private.mjs` | `DATA_DIR` and `assertPrivate`: refuses to write cases or results anywhere git would pick them up |
+| `data/` | **not in git** (`.gitignore`: `bench/*/data/`): `cases.json`, `cases.review.txt`, runs (`run1/`: `samples.jsonl`, `ledger.json`, `report.md`) |
 
-Tests: `desktop/test/unit/prompt-bench.test.ts`, `desktop/test/unit/dump-prompt.test.ts`.
+Tests (they stay where vitest looks): `desktop/test/unit/prompt-bench.test.ts`, `desktop/test/unit/dump-prompt.test.ts`.
 
 ## Where the files live, and why
 
 The scorer, the case builder, the runner and this README are in the repo: they are deterministic and have unit tests, and the next
 prompt change (M1 on) is measured with the same code. The case set (`cases.json`) and the run results (`samples.jsonl`, `report.md`)
-hold excerpts of private chats, so they are **not** in git: they live in `.bot/card-scripts/prompt-bench/` (ignored by git).
+hold excerpts of private chats, so they are **not** in git: they live in `bench/prompt/data/` (ignored by git; `build-cases.mjs` and `run.mjs` refuse an `--out` that git does not ignore).
 `build-cases.mjs` rebuilds the set from the chat archive (same seed, same archive, same cases; `--exclude id,id` drops a weak case).
 
 ## Cases
@@ -39,8 +41,8 @@ At most N cases of a class per bot. Token-looking strings are redacted.
 ## Running
 
 ```
-node desktop/scripts/prompt-bench/build-cases.mjs --out <dir>/cases.json
-node desktop/scripts/prompt-bench/run.mjs --cases <dir>/cases.json --out <dir>/run1 \
+node bench/prompt/build-cases.mjs                 # -> bench/prompt/data/cases.json
+node bench/prompt/run.mjs --out bench/prompt/data/run1 \
   --variant live=<checkout at the live app's commit> --variant main=<this checkout> [--runs 3] [--budget 50] [--dry]
 ```
 
@@ -58,6 +60,7 @@ replicate: the noise floor between two runs of one prompt).
   and can make an English control look wrong). The language class is therefore a floor check, not an absolute.
 - The card checks are about stage 1 only: the bot writes a `<card>` and its text is a wish (`cardStyled`: no code, colours or component
   names, per `CARD_TAG_RULE`; `cardFewestNumbers`). Whether the card worker then draws a card is **not** measured here (see the report's gap list).
-- The scorer is a set of regexes. Language share uses CJK letters among the letters outside code, links and paths; "mixed" is 8% to 25%.
+- A `falseCard` is a `<card>` on any case that does not expect one (explanation, decision and language cases alike); a decision case still passes with a card next to its `<choices>`.
+- The scorer is a set of regexes, and reads tags like the app's parser (`reply.ts`): outside code, case-sensitive, a `<choices>` block with no options counts for nothing. Language share uses CJK letters among the letters outside code, links and paths; "mixed" is 8% to 25%.
 - Only the Claude engine is measured. Codex has no equivalent headless no-tools mode here, and Antigravity cannot be driven headlessly.
 - One model and one effort (`--model`, `--effort`), a few cases per class: differences of a few points are inside the noise. Read the A/A replicate first.

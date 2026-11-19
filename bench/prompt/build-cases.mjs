@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Builds the trigger bench's case set from the real chat files (docs: README.md).
 //
-//   node desktop/scripts/prompt-bench/build-cases.mjs --out <cases.json> [--data <server dir>] [--seed s] [--asked 20 --volunteered 20 --decision 10 --explanation 10 --language 9]
+//   node bench/prompt/build-cases.mjs [--out <cases.json>] [--data <server dir>] [--seed s] [--asked 20 --volunteered 20 --decision 10 --explanation 10 --language 9] [--exclude id,id]
+//
+// --out defaults to bench/prompt/data/cases.json. A place git does not ignore is refused (private.mjs).
 //
 // Reads <data>/projects.json and <data>/projects/<id>/chat.json (the last 500 messages of each bot; nothing is written there).
 // A case is one turn: the message that began it (the user's, or a worker's note to a head), the 6 chat messages before it, the
@@ -23,7 +25,8 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { pathToFileURL } from "node:url";
+import { DATA_DIR, privateFile } from "./private.mjs";
 import { cjkShare } from "./score.mjs";
 
 const DEFAULT_DATA = join(homedir(), "Library", "Application Support", "Botling 3", "server");
@@ -33,8 +36,14 @@ const ASK_STATUS = /進度|跑到哪|速度如何|時間表|status|progress|how.
 const ASK_EXPLAIN = /為什麼|為何|什麼是|是什麼|怎麼運作|原理|解釋|why|explain|what is|差別|區別|意思/i;
 
 export const redact = (text) => String(text)
-  .replace(/\b(?:sk|ghp|gho|ghs|xox[bpa])[-_][A-Za-z0-9_-]{16,}/g, "[redacted]")
-  .replace(/\b(password|passwd|token|secret|api[_-]?key)\b(\s*[:=]\s*|\s+is\s+)\S+/gi, "$1$2[redacted]")
+  .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$(?![\s\S]))/g, "[redacted]")
+  .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/g, "[redacted]")
+  .replace(/\b(?:sk|ghp|gho|ghs|ghu|ghr|xox[bpars])[-_][A-Za-z0-9_-]{16,}/g, "[redacted]")
+  .replace(/\bgithub_pat_[A-Za-z0-9_]{20,}/g, "[redacted]")
+  .replace(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "[redacted]")
+  .replace(/\bAIza[0-9A-Za-z_-]{30,}/g, "[redacted]")
+  .replace(/\bBearer\s+[A-Za-z0-9._~+\/=-]{12,}/gi, "Bearer [redacted]")
+  .replace(/\b(password|passwd|pwd|token|secret|api[_-]?key|access[_-]?key|private[_-]?key)\b(["']?\s*[:=]\s*|\s+is\s+)["']?[^\s"',;]+/gi, "$1$2[redacted]")
   .replace(/\b[A-Fa-f0-9]{40,}\b/g, "[redacted]");
 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}…` : text);
@@ -135,17 +144,17 @@ export function buildCases(dataDir, quotas = {}, seed = "m0", exclude = []) {
 function main() {
   const args = process.argv.slice(2);
   const opt = (name, def) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : def; };
-  const out = opt("out");
-  if (!out) { process.stderr.write("usage: build-cases.mjs --out <cases.json> [--data dir] [--seed s] [--asked n --volunteered n --decision n --explanation n --language n] [--exclude id,id]\n"); process.exit(2); }
+  const out = opt("out", join(DATA_DIR, "cases.json"));
+  if (!out) { process.stderr.write("usage: build-cases.mjs [--out <cases.json>] [--data dir] [--seed s] [--asked n --volunteered n --decision n --explanation n --language n] [--exclude id,id]\n"); process.exit(2); }
   const quotas = {};
   for (const k of ["asked", "volunteered", "decision", "explanation", "language"]) if (opt(k)) quotas[k] = Number(opt(k));
+  const file = privateFile(resolve(out)), reviewFile = privateFile(`${file.replace(/\.json$/, "")}.review.txt`); // before anything is read
   const exclude = (opt("exclude", "") || "").split(",").filter(Boolean);
   const { cases, got, available } = buildCases(resolve(opt("data", DEFAULT_DATA)), quotas, opt("seed", "m0"), exclude);
-  writeFileSync(resolve(out), JSON.stringify({ version: 1, seed: opt("seed", "m0"), excluded: exclude, cases }, null, 1));
+  writeFileSync(file, JSON.stringify({ version: 1, seed: opt("seed", "m0"), excluded: exclude, cases }, null, 1));
   const review = cases.map((c) => `${c.id}  [${c.class}→${c.expect.shape}/${c.expect.lang}] ${c.bot}  ${c.date}\n    > ${c.message.text.replace(/\s+/g, " ").slice(0, 110)}\n    real reply: ${c.real.chars} chars${c.real.card ? ", card" : ""}${c.real.choices ? ", choices" : ""}`).join("\n");
-  writeFileSync(resolve(out).replace(/\.json$/, "") + ".review.txt", review + "\n");
-  process.stdout.write(`${cases.length} cases written to ${resolve(out)}\nchosen: ${JSON.stringify(got)}\navailable: ${JSON.stringify(available)}\n`);
+  writeFileSync(reviewFile, review + "\n");
+  process.stdout.write(`${cases.length} cases written to ${file}\nchosen: ${JSON.stringify(got)}\navailable: ${JSON.stringify(available)}\n`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) main();
-void fileURLToPath;

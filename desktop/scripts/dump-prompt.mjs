@@ -94,7 +94,7 @@ function entrySource(root) {
   const core = (p) => JSON.stringify(join(root, "desktop", "src", "core", p));
   return `
 import { CoreSend } from ${core("server/send")};
-import { loadProfiles, mainProfile } from ${core("store/workspace")};
+import { loadProjects, mainProfile, projectProfile } from ${core("store/workspace")};
 import { maintainerProfile } from ${core("maintainer")};
 import { maintainerInstructions, maintainerVisualToolRules } from ${core("maintainer-text")};
 import { siteToolsFolder } from ${core("site-tools-guard")};
@@ -107,7 +107,8 @@ import { join, relative } from "node:path";
 export function framing() { return { noteTail: NOTE_TAIL, reportTail: REPORT_TAIL.none, note: (n) => workerNoteText(n), report: (w) => workerReportText(w, REPORT_TAIL.none) }; }
 
 export function profilesOf(dataDir) {
-  const loaded = loadProfiles(dataDir);
+  // Not loadProfiles: it makes the main bot folder (mkdirSync), and this tool only reads. The same list, without that call.
+  const loaded = { profiles: [mainProfile(dataDir), ...loadProjects(dataDir).projects.map((project) => projectProfile(dataDir, project))] };
   const checkCommand = null, shotCommand = null;
   const maintainer = maintainerProfile(dataDir, maintainerInstructions(join(dataDir, "plugins"), checkCommand, shotCommand) + "\\n" + maintainerVisualToolRules(siteToolsFolder(dataDir, undefined)));
   return { all: [...loaded.profiles, maintainer], mainId: MAIN_BOT_ID, maintainerId: MAINTAINER_ID };

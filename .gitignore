@@ -12,3 +12,6 @@ relay/node_modules
 
 # Local test hosts for desktop/scripts/remote-test.sh (the .example file is tracked)
 desktop/scripts/remote-test.local.env
+
+# Benchmarks: each has its own folder bench/<name>/; its private cases and results (chat excerpts) live in bench/<name>/data/
+bench/*/data/

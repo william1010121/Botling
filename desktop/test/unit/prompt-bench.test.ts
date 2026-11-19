@@ -1,15 +1,18 @@
+import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs scripts
-import { aggregate, cjkShare, judge, scoreReply } from "../../scripts/prompt-bench/score.mjs";
+import { aggregate, cjkShare, judge, scoreReply } from "../../../bench/prompt/score.mjs";
 // @ts-expect-error plain .mjs scripts
-import { buildCases, redact } from "../../scripts/prompt-bench/build-cases.mjs";
+import { buildCases, redact } from "../../../bench/prompt/build-cases.mjs";
 // @ts-expect-error plain .mjs scripts
-import { parseVariants, slugOf, turnsOf } from "../../scripts/prompt-bench/run.mjs";
+import { costOf, mayStart, parseVariants, slugOf, turnsOf } from "../../../bench/prompt/run.mjs";
+// @ts-expect-error plain .mjs scripts
+import { DATA_DIR, assertPrivate } from "../../../bench/prompt/private.mjs";
 
-// desktop/scripts/prompt-bench: the trigger bench's scorer, case builder and the pure parts of its runner (no model is called here).
+// bench/prompt: the trigger bench's scorer, case builder and the pure parts of its runner (no model is called here).
 
 const CARD = '好，現況如下。\n<card title="進度">各實驗完成度：A 40/40，B 22/40，C 5/40，目標 40</card>';
 
@@ -48,6 +51,21 @@ describe("scoreReply", () => {
   it("flags a card that names a component, a colour or code", () => {
     expect(scoreReply('<card title="t">use the Gantt component, color: #ff0000</card>').cardStyled).toBe(1);
     expect(scoreReply('<card title="t">a bar chart of 3 values: 1, 2, 3</card>').cardStyled).toBe(0);
+  });
+  it("reads tags the way the app does: outside code, case-sensitive, an empty choices block leaves no buttons", () => {
+    // reply.ts takes <card> and <choices> from the text outside code only, and is case-sensitive.
+    expect(scoreReply('see `<card title="x">12 34</card>` for the syntax').cards).toBe(0);
+    expect(scoreReply('```\n<card title="x">12 34</card>\n<choices><choice>a</choice></choices>\n```').cards).toBe(0);
+    expect(scoreReply('```\n<choices><choice>a</choice></choices>\n```').choices).toBe(0);
+    expect(scoreReply('~~~\n<card title="x">12 34</card>\n~~~').cards).toBe(0);
+    expect(scoreReply('<CARD title="x">12 34</CARD>').cards).toBe(0);
+    expect(scoreReply("<choices>  </choices>").choices).toBe(0);
+    expect(scoreReply("<card-x>12 34</card-x></card>").cards).toBe(0);
+    expect(scoreReply('<card title="x">12 34</card>\n<card title="y">5 6</card>').cards).toBe(2);
+    // an unclosed fence runs to the end of the text, as in the app
+    expect(scoreReply('```\n<card title="x">12 34</card>').cards).toBe(0);
+    // a card after a closed fence still counts
+    expect(scoreReply('```\ncode\n```\n<card title="x">12 34</card>').cards).toBe(1);
   });
   it("measures the language share without code, links and paths", () => {
     expect(cjkShare("這是一段中文 `const x = 1` https://example.com/a /Users/x/y")).toBeGreaterThan(0.9);
@@ -95,6 +113,22 @@ describe("aggregate", () => {
 });
 
 describe("redact", () => {
+  it("takes out the secret forms a chat holds: keys, bearer headers, JWTs, key=value in JSON, private keys, cloud ids", () => {
+    const secrets = [
+      "sk-ant-api03-abcdefghijklmnopqrstuvwx", "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "github_pat_11ABCDEFG0abcdefghijkl_mnopqrstuvwx",
+      "xoxb-1234567890-abcdefghijklmnop", "AKIAIOSFODNN7EXAMPLE", "AIzaSyA-abcdefghijklmnopqrstuvwxyz0123456",
+      "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnop",
+      "0123456789abcdef0123456789abcdef01234567",
+    ];
+    for (const secret of secrets) expect(redact(`here ${secret} there`), secret).not.toContain(secret.slice(4, 20));
+    expect(redact("Authorization: Bearer abcdefghijklmnop1234")).not.toContain("abcdefghijklmnop1234");
+    expect(redact('{"token": "abc123def456", "api_key":"zzz999"}')).not.toMatch(/abc123def456|zzz999/);
+    expect(redact("password = hunter2")).not.toContain("hunter2");
+    expect(redact("the token is s3cr3tvalue now")).not.toContain("s3cr3tvalue");
+    expect(redact("-----BEGIN RSA PRIVATE KEY-----\nMIIEabc\nxyz\n-----END RSA PRIVATE KEY-----\nafter")).toBe("[redacted]\nafter");
+    expect(redact("-----BEGIN PRIVATE KEY-----\nMIIEabc cut off")).toBe("[redacted]");
+    expect(redact("the tokenizer split 12 tokens")).toBe("the tokenizer split 12 tokens");
+  });
   it("takes out token-looking strings", () => {
     expect(redact("key sk-abcdefghijklmnopqrstuvwxyz0123 ok")).not.toContain("sk-abc");
     expect(redact("password: hunter2 done")).toContain("[redacted]");
@@ -121,6 +155,61 @@ describe("runner helpers", () => {
   });
   it("slugOf names claude's project folder like claude does", () => {
     expect(slugOf("/private/tmp/a.b/c")).toBe("-private-tmp-a-b-c");
+  });
+});
+
+describe("the ledger guard", () => {
+  const ok = { spent: 10, inflight: 2, maxCost: 0.1, budget: 50 };
+  it("lets a call start while spend, the calls in flight and this one (each at 1.5 times the dearest) fit the budget", () => {
+    expect(mayStart(ok)).toBe(true);
+    expect(mayStart({ spent: 0.5, inflight: 1, maxCost: 0.5, budget: 2 })).toBe(true); // 0.5 + 2 * 0.75 is exactly the budget
+    expect(mayStart({ spent: 0.5, inflight: 1, maxCost: 0.5, budget: 1.99 })).toBe(false);
+  });
+  it("refuses when they would pass it, counting every call in flight", () => {
+    expect(mayStart({ ...ok, spent: 49.6 })).toBe(false); // 49.6 + 3 * 0.15 > 50
+    expect(mayStart({ ...ok, spent: 49.5 })).toBe(true); // 49.5 + 3 * 0.15 <= 50
+    expect(mayStart({ ...ok, spent: 49.5, inflight: 0 })).toBe(true);
+    expect(mayStart({ ...ok, spent: 49.5, inflight: 3 })).toBe(false); // 49.5 + 4 * 0.15 > 50: the calls in flight count
+    expect(mayStart({ ...ok, maxCost: 20 })).toBe(false); // the dearest call so far sets the reserve
+    expect(mayStart({ ...ok, budget: 0 })).toBe(false);
+  });
+  it("fails closed on a number that is not a finite, non-negative number", () => {
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, undefined, "5"]) {
+      expect(mayStart({ ...ok, spent: bad }), `spent ${bad}`).toBe(false);
+      expect(mayStart({ ...ok, inflight: bad }), `inflight ${bad}`).toBe(false);
+      expect(mayStart({ ...ok, maxCost: bad }), `maxCost ${bad}`).toBe(false);
+    }
+    expect(mayStart({ ...ok, budget: Number("abc") })).toBe(false); // --budget abc
+    expect(mayStart({ ...ok, budget: Number.POSITIVE_INFINITY })).toBe(false);
+    expect(mayStart({ ...ok, budget: undefined })).toBe(false);
+  });
+  it("counts a call as the cost it reported, and as a lost call when the cost is missing or not a number", () => {
+    expect(costOf({ total_cost_usd: 0.042 })).toBe(0.042);
+    expect(costOf({ total_cost_usd: 0 })).toBe(0);
+    for (const bad of [undefined, null, "0.04", Number.NaN, -3, {}]) expect(costOf({ total_cost_usd: bad }), String(bad)).toBe(0.08);
+    expect(costOf(null)).toBe(0.08);
+  });
+});
+
+describe("where the private files may go", () => {
+  const git = (cwd: string, ...args: string[]) => spawnSync("git", args, { cwd, encoding: "utf8" });
+  let dir: string;
+  beforeAll(() => { dir = mkdtempSync(join(tmpdir(), "bench-private-")); });
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+  it("takes bench/prompt/data/, which git ignores, and a folder outside any repo", () => {
+    expect(assertPrivate(join(DATA_DIR, "cases.json"))).toBe(join(DATA_DIR, "cases.json"));
+    expect(assertPrivate(join(DATA_DIR, "run1", "samples.jsonl"))).toContain("run1");
+    expect(assertPrivate(join(dir, "plain", "cases.json"))).toContain("plain"); // a folder that does not exist yet, in no repo
+  });
+  it("refuses a place in a git work tree that is not ignored, and takes it once git ignores it", () => {
+    const repo = join(dir, "repo");
+    mkdirSync(repo);
+    expect(git(repo, "init", "-q").status).toBe(0);
+    expect(() => assertPrivate(join(repo, "out", "cases.json"))).toThrow(/not ignored/);
+    expect(() => assertPrivate(join(repo, "cases.json"))).toThrow(/not ignored/);
+    writeFileSync(join(repo, ".gitignore"), "out/\n");
+    expect(assertPrivate(join(repo, "out", "cases.json"))).toContain("out");
+    expect(() => assertPrivate(join(repo, "cases.json"))).toThrow(/not ignored/);
   });
 });
 

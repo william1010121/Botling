@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 // Trigger bench runner (docs: README.md): the cases through `claude -p` with no tools, once per run and prompt variant, scored by score.mjs.
 //
-//   node desktop/scripts/prompt-bench/run.mjs --cases cases.json --out <dir> --variant live=<checkout> --variant main=<checkout>[@salt] [--runs 3] [--model opus]
+//   node bench/prompt/run.mjs [--cases cases.json] [--out <dir>] --variant live=<checkout> --variant main=<checkout>[@salt] [--runs 3] [--model opus]
 //        [--effort medium] [--concurrency 4] [--budget 50] [--limit n] [--only id,id] [--data <server dir>] [--dry]
+//
+// --cases defaults to bench/prompt/data/cases.json and --out to bench/prompt/data/run1. The runs hold private chat text: an --out that git
+// does not ignore is refused (private.mjs).
 //
 // Each variant is a checkout (a git worktree) whose own prompt code makes the system text of each case's bot through dump-prompt.mjs
 // (the real `CoreSend.prompts()`), appended to the model's system prompt. A case's chat history goes in as a synthetic transcript
@@ -21,11 +24,29 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { aggregate, scoreReply } from "./score.mjs";
-import { bundle, parseArgs as dumpArgs } from "../dump-prompt.mjs";
+import { bundle, parseArgs as dumpArgs } from "../../desktop/scripts/dump-prompt.mjs";
+import { DATA_DIR, assertPrivate } from "./private.mjs";
 
 /** What a call that was killed at the timeout is counted as in the ledger (its real cost is not reported). */
 const LOST_CALL = 0.08;
 const sha = (s) => createHash("sha256").update(s).digest("hex");
+
+/**
+ * The ledger's guard: may one more call start? Only when the spend so far plus every call in flight and this one, each at 1.5 times the
+ * dearest call yet, stays within the budget. Fails closed: a number that is not a finite, non-negative number (a `--budget abc`, a spend
+ * that went NaN from an unreadable cost) refuses.
+ */
+export function mayStart({ spent, inflight, maxCost, budget }) {
+  const ok = (n) => Number.isFinite(n) && n >= 0;
+  if (![spent, inflight, maxCost, budget].every(ok)) return false;
+  return spent + (inflight + 1) * maxCost * 1.5 <= budget;
+}
+
+/** What a finished call cost: the cost `claude` reported when it is a finite, non-negative number, else LOST_CALL (never a free call). */
+export function costOf(parsed) {
+  const c = parsed?.total_cost_usd;
+  return typeof c === "number" && Number.isFinite(c) && c >= 0 ? c : LOST_CALL;
+}
 
 /** Chat messages as alternating user and assistant turns: neighbours of one role are joined, and the turns start with the user's. */
 export function turnsOf(history, note) {
@@ -98,8 +119,8 @@ async function main() {
   const args = process.argv.slice(2);
   const all = (name) => args.flatMap((a, i) => (a === `--${name}` ? [args[i + 1]] : []));
   const opt = (name, def) => all(name)[0] ?? def;
-  const casesFile = opt("cases"), outDir = opt("out");
-  if (!casesFile || !outDir || !all("variant").length) { process.stderr.write("usage: run.mjs --cases cases.json --out dir --variant name=checkout[@salt] ... [--runs 3] [--model opus] [--effort medium] [--concurrency 4] [--budget 50] [--limit n] [--only ids] [--data dir] [--dry]\n"); process.exit(2); }
+  const casesFile = opt("cases", join(DATA_DIR, "cases.json")), outDir = opt("out", join(DATA_DIR, "run1"));
+  if (!all("variant").length) { process.stderr.write("usage: run.mjs [--cases cases.json] [--out dir] --variant name=checkout[@salt] ... [--runs 3] [--model opus] [--effort medium] [--concurrency 4] [--budget 50] [--limit n] [--only ids] [--data dir] [--dry]\n"); process.exit(2); }
   const runs = Number(opt("runs", 3)), model = opt("model", "opus"), effort = opt("effort", "medium");
   const concurrency = Number(opt("concurrency", 4)), budget = Number(opt("budget", 50)), timeoutMs = Number(opt("timeout", 60)) * 1000, attempts = Number(opt("attempts", 3)), retryFailed = args.includes("--retry-failed");
   const dry = args.includes("--dry");
@@ -108,6 +129,7 @@ async function main() {
   let cases = JSON.parse(readFileSync(resolve(casesFile), "utf8")).cases.filter((c) => !only || only.has(c.id));
   if (opt("limit")) cases = cases.slice(0, Number(opt("limit")));
   const out = resolve(outDir);
+  assertPrivate(join(out, "samples.jsonl"));
   mkdirSync(out, { recursive: true });
   const cwd = join(out, "cwd");
   mkdirSync(cwd, { recursive: true });
@@ -166,7 +188,7 @@ async function main() {
     while (!stopped) {
       const job = todo[next++];
       if (!job) return;
-      if (spent + (inflight + 1) * maxCost * 1.5 > budget) { stopped = true; log(`budget: stopping before $${budget} (spent $${spent.toFixed(2)}, ${inflight} in flight)`); return; }
+      if (!mayStart({ spent, inflight, maxCost, budget })) { stopped = true; log(`budget: stopping before $${budget} (spent $${spent.toFixed(2)}, ${inflight} in flight)`); return; }
       inflight++;
       const { c, framing } = job;
       const sid = sessionOf(c, framing);
@@ -180,12 +202,12 @@ async function main() {
         const r = await claude(argv, cwd, timeoutMs);
         const parsed = r.ok ? parseResult(r.out) : null;
         if (parsed && typeof parsed.result === "string" && !parsed.is_error) {
-          const cost = Number(parsed.total_cost_usd ?? 0);
+          const cost = costOf(parsed);
           spent += cost; maxCost = Math.max(maxCost, cost);
           sample = { key: job.key, ok: true, caseId: c.id, run: job.run, promptSha: job.promptSha, text: parsed.result, cost, ms: Date.now() - t0, features: scoreReply(parsed.result), usage: parsed.usage ?? null };
         } else {
           // A killed call reports no cost: it is counted at LOST_CALL so the ledger errs on the high side.
-          const cost = Number(parsed?.total_cost_usd ?? 0) || LOST_CALL; spent += cost; lost += parsed?.total_cost_usd ? 0 : LOST_CALL;
+          const cost = costOf(parsed); spent += cost; lost += cost; // kept in the sample's lostEstimate, so a rerun counts it too
           log(`  retry ${c.id}#${job.run} attempt ${attempt + 1}: ${r.error ?? parsed?.subtype ?? "no result"} ${r.err.slice(0, 120).replace(/\s+/g, " ")}`);
         }
       }
@@ -197,10 +219,9 @@ async function main() {
       if (finished % 10 === 0 || !sample.ok) log(`  ${finished}/${todo.length} calls, spent $${spent.toFixed(2)}`);
     }
   };
-  await Promise.all(Array.from({ length: concurrency }, worker));
+  // The transcripts made here hold chat text: they are deleted at the end, and when a worker fails too.
+  try { await Promise.all(Array.from({ length: concurrency }, worker)); } finally { rmSync(join(homedir(), ".claude", "projects", slugOf(realCwd)), { recursive: true, force: true }); }
   writeFileSync(join(out, "ledger.json"), JSON.stringify({ budget, spent: Number(spent.toFixed(4)), calls: done.size, stopped, maxCallCost: maxCost, model, effort }, null, 1));
-  // The transcripts made here are deleted: they hold chat text.
-  rmSync(join(homedir(), ".claude", "projects", slugOf(realCwd)), { recursive: true, force: true });
 
   // 4. The report.
   const byCase = new Map(cases.map((c) => [c.id, c]));

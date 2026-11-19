@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,23 +42,33 @@ describe("manifestOf", () => {
 
 describe("dumpPrompt", () => {
   let data: string;
-  const list = (dir: string): string[] => readdirSync(dir, { recursive: true }).map(String).sort();
+  // Every item's kind, size, content hash and link target (L-016): a write, a new folder or a touched file all show.
+  const snapshot = (dir: string): Record<string, string> => Object.fromEntries(readdirSync(dir, { recursive: true }).map(String).sort().map((name) => {
+    const path = join(dir, name), st = lstatSync(path);
+    return [name, st.isSymbolicLink() ? `link ${readlinkSync(path)}` : st.isDirectory() ? "dir" : `file ${st.size} ${createHash("sha256").update(readFileSync(path)).digest("hex")}`];
+  }));
   beforeAll(() => {
+    // No "main" folder on purpose: loadProfiles would make it, and a read-only dump must not.
     data = mkdtempSync(join(tmpdir(), "dump-prompt-"));
-    mkdirSync(join(data, "main"), { recursive: true });
     writeFileSync(join(data, "projects.json"), "[]");
+    writeFileSync(join(data, "settings.json"), JSON.stringify({ language: "en" }));
   });
   afterAll(() => rmSync(data, { recursive: true, force: true }));
-  it("assembles the main bot's system text and writes nothing under the data folder", async () => {
-    const before = list(data);
+  it("assembles the main bot's system text through the real prompts() and writes nothing under the data folder", async () => {
+    const before = snapshot(data);
     const out = await dumpPrompt({ bot: "main", engine: "claude", data, root: REPO });
     expect(out.prompts.system.length).toBeGreaterThan(1000);
+    expect(out.prompts.system).toContain('<card title="'); // CARD_TAG_RULE, put in by CoreSend.prompts()
     expect(out.manifest.system.chars).toBe(out.prompts.system.length);
     expect(out.manifest.system.blocks.length).toBeGreaterThan(5);
-    expect(list(data)).toEqual(before);
+    expect(out.settings.language).toBe("en");
+    expect(snapshot(data)).toEqual(before);
+    expect(Object.keys(before).sort()).toEqual(["projects.json", "settings.json"]);
   }, 60_000);
-  it("answers an unknown bot with an error and the list of bots", async () => {
+  it("answers an unknown bot with an error, still writing nothing", async () => {
+    const before = snapshot(data);
     const out = await dumpPrompt({ bot: "no-such-bot", engine: "claude", data, root: REPO });
     expect(out.error).toBe("not found");
+    expect(snapshot(data)).toEqual(before);
   }, 60_000);
 });
