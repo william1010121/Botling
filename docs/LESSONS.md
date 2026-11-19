@@ -264,7 +264,7 @@ Three kinds of mistakes, one category per evidence line:
 - Why: with the RunAsNode fuse off, `ELECTRON_RUN_AS_NODE=1` is ignored, so packaged `botlingd` would have started
   the app itself instead of its plugin host and PDF job; the branch's 39 tests passed.
 - Tags: build, test
-- Status: open · days 3 of 3 (2026-11-15, 2026-11-17, 2026-11-19)
+- Status: open · days 3 of 3 (2026-11-15, 2026-11-17, 2026-11-19); CS-07 proposal failed second review 2026-11-20: days 1-2 are Electron-runtime differences (execPath, original-fs), day 3 is a build layout, so the narrowed layout rule has one day of evidence; split the lesson or propose a rule that covers all three
 - Evidence:
   - 2026-11-15 | thin-check | `M6-07c-review.md` F1 F2 (branch `f460f996`: packaged children spawned as the app) | fix `e7580d9d`
   - 2026-11-17 | thin-check | `v3-m6/install-verify-review.md` (botling.dev hashed app.asar with `node:fs` inside Electron: no hash, a clock for builtAt, a good install reported as "neither"; every test ran in plain node) | fix `b3f96b07`, `9e4f5a4b`
