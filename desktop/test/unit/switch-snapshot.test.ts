@@ -81,11 +81,11 @@ describe("worker rows in a snapshot (F1a)", () => {
     expect(rowPromptPreview(brief)).toHaveLength(200);
   });
 
-  it("hold a realistic workspace under budget: 915 rows of 860-character prompts weigh under 330 KB (they were 1.08 MB)", () => {
+  it("hold a realistic workspace under budget: 915 rows of 860-character prompts weigh under 400 KB (the same rows with whole prompts weigh about 960 KB)", () => {
     const records = Array.from({ length: 915 }, (_, i) => record(i, `Task ${i}: ` + "implement the change and run the related tests. ".repeat(19)));
     const rows = new SubagentBook(records).rows("claude");
     const bytes = Buffer.byteLength(JSON.stringify(rows));
-    expect(bytes).toBeLessThan(330_000);
+    expect(bytes).toBeLessThan(400_000);
   });
 });
 

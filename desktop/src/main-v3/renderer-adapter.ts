@@ -98,6 +98,10 @@ export class RendererAdapter {
   private get seq() { return this.entries.seq; }
   private get base() { return this.entries.base; }
   private set base(value: AdapterEntries["base"]) { this.entries.base = value; }
+  /** The component list version `base` holds, and how many library events changed it (see AdapterEntries). */
+  private get componentsStamp() { return this.entries.componentsStamp; }
+  private set componentsStamp(value: string | null) { this.entries.componentsStamp = value; }
+  private get componentEvents() { return this.entries.componentEvents; }
   private get waiting() { return this.entries.waiting; }
   private get early() { return this.entries.early; }
   private get notice() { return this.entries.notice; }

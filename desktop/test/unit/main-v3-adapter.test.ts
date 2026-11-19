@@ -146,7 +146,7 @@ describe("snapshots", () => {
       expect(full.componentsUnchanged).toBeUndefined();
     }
     // A library event: neither holds a version any more, so the next snapshot is asked and answered whole.
-    r.adapter.emitEvent({ type: "components.updated", components: { a: { ...tpl, template: "<div>b</div>" } } });
+    (r.adapter as unknown as { emitEvent(event: unknown): void }).emitEvent({ type: "components.updated", components: { a: { ...tpl, template: "<div>b</div>" } } });
     await r.store.resync();
     expect(r.reqs.at(-1)).toEqual({ type: "chat.snapshot" });
     expect(Object.keys(r.store.getView().components)).toEqual(["a"]);
