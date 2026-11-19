@@ -252,8 +252,8 @@ describe("what the sections say", () => {
 
   it("<reply> has the shape table with the card, choices and missing-data shapes, and whole-reply examples (B10)", () => {
     const reply = section("reply");
-    for (const words of ["A decision the user must make", "Numbers that relate to each other", "An explanation, opinion", "Work you just started", "A long result", "No numbers anywhere in this conversation", "no card, no guessed numbers", "<card title=", "<choices>"]) expect(reply, words).toContain(words);
-    expect(reply.split("<example>").length - 1).toBeGreaterThanOrEqual(3);
+    for (const words of ["A decision the user must make", "Numbers that relate to each other", "An explanation, opinion", "work you just started", "A long result", "with nothing at all, what you would need to know, each marked unconfirmed", "do not guess numbers", "<card title=", "<choices>"]) expect(reply, words).toContain(words);
+    expect(reply.split("<example>").length - 1).toBeGreaterThanOrEqual(2);
     expect(reply).toContain("User: 現在進度怎麼樣？");
   });
 
@@ -262,13 +262,11 @@ describe("what the sections say", () => {
     // A value against its target is related numbers, even when single; a turn the app started is a status to tell; a number inside an explanation is no reason for a card;
     // a card is plain text and not a tool call.
     expect(reply).toContain("a value against its target or baseline even when single");
-    expect(reply).toContain("(a turn the app started), is told this way however few the numbers");
+    expect(reply).toContain("or brought by a worker report, a routine or a monitor: one or two sentences with the point, then always one <card>");
     expect(reply).toContain("a card is for figures, not every answer containing one");
     expect(reply).toContain("not a tool call");
-    expect(reply).toContain("User: 準確率現在 91.2%，目標是 95%，還差多少？");
-    // The negative control: an explanation with a number in it has no card.
-    const control = reply.slice(reply.indexOf("User: p 值 0.03"), reply.indexOf("</example>", reply.indexOf("User: p 值 0.03")));
-    expect(control).not.toContain("<card");
+    // The negative control: an explanation with a number in it has no card (said in the shape row; no example is spent on it).
+    expect(reply).toContain("at most 3 plain sentences, no bullets, no card, even with a number in them");
     // Every card example sits under a reply that states the point first.
     for (const example of reply.split("<example>").slice(1)) if (example.includes("<card")) expect(example.indexOf("You:")).toBeLessThan(example.indexOf("<card"));
   });
@@ -282,7 +280,7 @@ describe("what the sections say", () => {
   it("B7: no \"markdown (lists, tables)\"; data never goes in a markdown table or a numbered list", () => {
     expect(text).not.toMatch(/tables?\)/);
     expect(text).not.toContain("Replies may use markdown");
-    expect(section("reply")).toContain("never a table or numbered list for data (that is a card)");
+    expect(section("reply")).toContain("no bullet list or table for status, options or data");
   });
 
   it("B8: the language of the user's latest message, the last message's for a turn the app started, the app language only as the fallback", () => {
@@ -294,7 +292,7 @@ describe("what the sections say", () => {
 
   it("B9: a screenshot or a preview goes inline as an image, a page only when the user asks or agrees", () => {
     const reply = section("reply");
-    expect(reply).toContain("![caption](file://path), so it shows inline");
+    expect(reply).toContain("![caption](file://path)");
     expect(reply).toContain("then offer a page");
     expect(section("invariants")).toContain("unless the user asked for it or agreed");
   });
@@ -402,17 +400,18 @@ describe("the rules the v2 text keeps from the legacy one (the fix round after t
   const section = (name: SectionId, from = text) => from.slice(from.indexOf(`<${name}>\n`), from.indexOf(`</${name}>`));
 
   it("a status with a pending decision: the card first, then <choices>; the card is not waited for or repeated in text", () => {
-    expect(section("reply")).toContain("With a decision pending, the card comes first, then <choices>");
-    expect(section("reply")).toContain("Do not wait for the card or repeat its numbers");
+    expect(section("reply")).toContain("and no card (unless they also asked for status: card first)");
+    expect(section("reply")).toContain("do not wait for it or repeat its numbers");
   });
 
-  it("numbers already in the conversation are data you have: carded with how fresh they are; never \"no tools\"; the missing-data shape is for no numbers at all", () => {
+  it("a status is always carded, however little is known: numbers in the conversation are data you have (with how fresh), never \"no tools\", and with nothing at all the card lists what is missing", () => {
     const reply = section("reply");
-    expect(reply).toContain("Numbers already in this conversation (a worker's report, earlier messages, a file you read), however few or old, are data you have");
-    expect(reply).toContain("mark what is unconfirmed and as of when");
-    expect(reply).toContain("Never answer that you have no tools or cannot check");
-    expect(reply).toContain("No numbers anywhere in this conversation: one sentence on what is missing");
-    expect(reply).toContain("never bullets, a table or a page");
+    expect(reply).toContain("Card what you know, however little: the numbers, else what is done, running and waiting");
+    expect(reply).toContain("Numbers already in this conversation (a report, a file), however old, are data you have: card them, say as of when");
+    expect(reply).toContain("Do not answer a status question by saying you cannot see it or have no tools");
+    expect(reply).toContain("with nothing at all, what you would need to know, each marked unconfirmed");
+    expect(reply).toContain("so you can card a status you cannot read yourself");
+    expect(reply).toContain("then always one <card>, never bullets, a table or a page");
     // An asked status whose numbers come from an earlier worker report.
     const example = reply.slice(reply.indexOf("<example>"), reply.indexOf("</example>"));
     expect(example).toContain("(App: worker report, 14:20");
@@ -443,7 +442,7 @@ describe("the rules the v2 text keeps from the legacy one (the fix round after t
   });
 
   it("<reply> points at the app-actions skill for several decisions at once, and the skill has that section", () => {
-    expect(section("reply")).toContain('one block each with question="…" (up to five; more in the app-actions skill)');
+    expect(section("reply")).toContain('one block each with question="…" (details in the app-actions skill)');
     const skill = readFileSync(join(__dirname, "../../builtin-plugins/botling.note/skills/app-actions/SKILL.md"), "utf8");
     for (const words of ['<choices question="Which database?">', 'multiple="true"', "2 to 12 options", "(a `*` is optional there", '"(Skipped)"', "one Submit"]) expect(skill, words).toContain(words);
   });
