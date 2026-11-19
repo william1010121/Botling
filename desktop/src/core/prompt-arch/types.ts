@@ -1,0 +1,136 @@
+// Types of the prompt builder (design.md §4.1). The public input and output shapes of `botPrompts` / `desktopPrompts` live here so
+// the fragments can name them without importing prompts.ts (which imports the builder).
+import type { Engine } from "../heads";
+import type { BotProfile } from "../store/workspace";
+import type { OrchestrationRules } from "../orchestration/default-rules";
+
+/** `AppLanguage` raw values (Settings → General → Language). */
+export type AppLanguage = "en" | "zh-Hant";
+/** `ResultPublishing` raw values (Settings → General → Results). */
+export type ResultPublishing = "artifactUnlessSensitive" | "localOnly" | "artifactAlways";
+
+/** `HeadsSettings` as far as the prompt needs it (a bot with a Codex head too). */
+export interface HeadsSettings {
+  engines?: Engine[];
+  /** The heads may hand work to each other (`<handoff>`). Default true. */
+  handoffs: boolean;
+  limits: { discussion: number; review: number; handoffs: number };
+}
+
+/** A command a plugin gives the bots and its guide (botling.report: `Botling --render-report`, its report-blocks.md). */
+export interface ReportTool { command: string; docs: string }
+
+/**
+ * Words a feature adds to bots' instructions (plugin-platform `promptSections`): a plugin's, or one the core
+ * still gives for a feature on its way to a plugin. `after: "show"` puts it right after the <show> line (at the
+ * end when a prompt has none); `roles` are the bots told it.
+ */
+export interface PromptSection { id: string; text: string; after: "show" | "results" | "end"; roles: readonly ("main" | "manager" | "bot")[]; /** The command and guide `{{command}}` and `{{docs}}` name (see `fillSection`). */ tool?: ReportTool }
+
+export interface PromptInput {
+  profile: Pick<BotProfile, "name" | "role" | "folder" | "memoryPath" | "job"> & { instructions?: string | null; id?: string; parent?: string | null };
+  /** A sub bot: its project bot's name, for what its prompt says about who it reports to. */
+  parentName?: string | null;
+  results?: ResultPublishing;
+  language?: AppLanguage;
+  /** Set for a bot with two heads (Claude and Codex). */
+  heads?: HeadsSettings | null;
+  /** Which head these instructions are for (default Claude). */
+  engine?: Engine;
+  /** The folder the session actually starts in when the app attached a git worktree (never the project folder itself). */
+  workingFolder?: string | null;
+  /** The orchestration rules the delegation text comes from (default: core's own, M7-O02). */
+  rules?: OrchestrationRules;
+  /** The inline block guidance is told (inline-blocks.ts `inlineBlocksFor`; Claude and Codex only, Antigravity draws no components). */
+  inlineBlocks?: boolean;
+}
+
+export interface BotPrompts {
+  system: string;
+  /** What app-managed Codex workers are told. */
+  codexWorkerSystem: string;
+  headsRule: string;
+  wake: string;
+  tidy: string;
+  handoff: string;
+  resume: string;
+}
+
+/** What `desktopPrompts` is given about the bot (the app's own layer on top of `botPrompts`). */
+export type DesktopProfile = Pick<BotProfile, "role"> & Partial<Pick<BotProfile, "folder" | "id" | "parent" | "instructionsFile" | "plugin">> & { delegation?: string | null };
+
+/** The app's layer over the Swift-compatible text (`desktopPrompts`' arguments). */
+export interface DesktopLayer {
+  profile: DesktopProfile;
+  /** The engine `desktopPrompts` was told (the app passes the one `botPrompts` had). */
+  engine: Engine;
+  /** Claude's subagents are app-managed workers (settings.json `claudeWorkers`, default on). */
+  claudeWorkers: boolean;
+  sections: readonly PromptSection[];
+  rules: OrchestrationRules;
+  inlineBlocks: boolean;
+}
+
+export type SectionId = "role" | "invariants" | "reply" | "work" | "state" | "actions" | "engine" | "bot";
+/** What kind of text a context is (design.md §2.1). */
+export type ContextKind = "mainBot" | "projectHead" | "ownBot" | "subBot" | "maintainer";
+
+/**
+ * The typed switches fragments read. All of them come from settings and the bot's identity, never from another text (the legacy
+ * `replace` calls tested for a sentence being in the prompt; the presence they tested is the same fact, derived here from its cause).
+ */
+export interface PromptFlags {
+  /** Which engine `botPrompts` wrote the text for. */
+  codex: boolean;
+  agy: boolean;
+  claude: boolean;
+  /** The bot is the main bot / a sub bot (`botPrompts`' own profile). */
+  main: boolean;
+  sub: boolean;
+  /** The app worktree the session stands in (never the main bot's, never the project folder itself). */
+  tree: string | null;
+  /** Results the engine may publish (Codex has no Artifact tool). */
+  publishing: ResultPublishing;
+  /** `botPrompts`' inline block guidance. */
+  blocks: boolean;
+  /** `botPrompts`' profile is the Maintainer. */
+  maintainer: boolean;
+  /** Everything below is what `desktopPrompts` adds; all false without a desktop layer. */
+  desktop: boolean;
+  /** Claude's subagents are the app's workers (desktop engine Claude, `claudeWorkers`). */
+  appWorkers: boolean;
+  /** Claude keeps the Agent tool (desktop engine Claude, `claudeWorkers` off): a card would only fail there. */
+  nativeSubagents: boolean;
+  /** A bot made with delegation "onRequest" (never the main bot, Claude only). */
+  onRequest: boolean;
+  /** The head writes only `<card>` for blocks and charts (inline-blocks.ts `headWritesCards`), and the text has both the guidance and the card rule to swap. */
+  cards: boolean;
+  /** botling.report's page rule is told: the results rule leaves its page sentences to it. */
+  reportCommand: boolean;
+  /** The desktop layer's bot is the Maintainer. */
+  desktopMaintainer: boolean;
+  /** Which of the two sub-bot rules the bot's files line carries on the desktop (null: that line is not extended). */
+  subBotRule: "native" | "worker" | null;
+}
+
+export interface PromptContext {
+  kind: ContextKind;
+  engine: Engine;
+  input: PromptInput & Required<Pick<PromptInput, "profile" | "results" | "language" | "heads" | "workingFolder" | "parentName" | "rules" | "inlineBlocks">>;
+  flags: PromptFlags;
+  desktop: DesktopLayer | null;
+}
+
+/** One typed piece of session text (design.md §4.1). Its words are its own; a fragment never reads another fragment's text. */
+export interface Fragment {
+  id: string;
+  /** The schema section this fragment belongs to in the v2 layout (the legacy layout does not render sections). */
+  section: SectionId;
+  when?: (ctx: PromptContext) => boolean;
+  text: (ctx: PromptContext) => string;
+  /** Provenance: dates, incidents, approvals. Never rendered. */
+  why?: string;
+}
+
+export interface ManifestEntry { id: string; section: SectionId; start: number; end: number }
+export interface Composed { text: string; manifest: ManifestEntry[] }
