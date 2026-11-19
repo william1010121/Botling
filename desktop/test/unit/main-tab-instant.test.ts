@@ -83,6 +83,18 @@ describe("main tab switch", () => {
     expect(pressed(page)).toBe(STORAGE_TAB);
   });
 
+  it("the echo of the newest pick also answers the older picks before it, when their own echoes never come", async () => {
+    const page = await open({ mainTabs: { [SITE]: STORAGE_TAB } });
+    await click(page, NOTE_TAB);
+    await click(page, null);
+    expect(pressed(page)).toBe("chat");
+    // Only Chat's settings.updated arrives (the earlier one was folded into it): the Note pick must not stay behind and show.
+    await page.update({ mainTabs: {} });
+    expect(pressed(page)).toBe("chat");
+    await page.update({ mainTabs: { [SITE]: STORAGE_TAB } });
+    expect(pressed(page)).toBe(STORAGE_TAB);
+  });
+
   it("asks once per pick: the tab already shown asks nothing, and going back to what main remembers while a pick is on its way asks again", async () => {
     const page = await open({ mainTabs: { [SITE]: NOTE_TAB } });
     await click(page, NOTE_TAB);
