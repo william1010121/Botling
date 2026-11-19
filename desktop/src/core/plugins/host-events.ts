@@ -11,7 +11,7 @@ import { ContractError, type ApprovalAskView } from "../../contract";
 import { bindingsFor, pluginBindings } from "../../contract/shortcuts";
 import type { PluginTag } from "../reply";
 import { commandSurfaces } from "./commands";
-import { CORE_PROMPT_SECTIONS } from "../prompts";
+import { CORE_SLOT_ENTRIES } from "../prompts";
 import { HANDED_TAGS, ofKind, type Contribution } from "./contributions";
 import type { PluginHostClient } from "./host-client";
 import { title } from "./manifest";
@@ -155,11 +155,14 @@ export function replayHeld(this: HostEventsHost) {
   }
 }
 
-/** What enabled plugins add to bots' instructions (`promptSections`), in the plugins' order; a core section's id only from a built-in plugin. */
-export function promptSections(this: HostEventsHost) {
-  return ofKind(this.registry.contributions(), "promptSection")
-    .filter((entry) => !CORE_PROMPT_SECTIONS.some((section) => section.id === entry.id) || this.shipped(entry.plugin))
-    // A section that names a command goes with a plugin shipped with the app only (it tells bots to run that command).
+/**
+ * The lines enabled plugins put in the prompt architecture's slots (`promptSlots`, and the old `promptSections` read as slot lines), in the plugins' order; the id of a
+ * core line only from a built-in plugin.
+ */
+export function promptSlots(this: HostEventsHost) {
+  return ofKind(this.registry.contributions(), "promptSlot")
+    .filter((entry) => !CORE_SLOT_ENTRIES.some((core) => core.id === entry.id) || this.shipped(entry.plugin))
+    // A line that names a command goes with a plugin shipped with the app only (it tells bots to run that command).
     .filter((entry) => entry.command === undefined || this.shipped(entry.plugin));
 }
 

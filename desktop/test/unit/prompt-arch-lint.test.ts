@@ -4,7 +4,7 @@
 // test it for a sentence to find a place (`.includes(SHOW_LINE)`). A line that must (escaping one word, filling a `{{placeholder}}`) says why with
 // `prompt-lint-allow: <reason>`.
 //
-// The code that still patches text and is not yet on the builder is listed in LEGACY below with what moves it (plugin promptSections M2, the
+// The code that still patches text and is not yet on the builder is listed in LEGACY below with what moves it (the
 // maintainer's route M5; the `(App:` notes M3 are not patches of this text). A new patch site there fails this test: the list may only shrink.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -41,8 +41,8 @@ export function patchSites(source: string): [number, string, string][] {
 
 const src = join(desktop, "src", "core");
 const sendSource = readFileSync(join(src, "server", "send.ts"), "utf8");
-/** send.ts: only `prompts(` (it ends where `promptSections(` begins). */
-const promptsMethod = sendSource.slice(sendSource.indexOf("  prompts(profile: BotProfile"), sendSource.indexOf("  promptSections()"));
+/** send.ts: only `prompts(` (it ends where `promptSlots(` begins). */
+const promptsMethod = sendSource.slice(sendSource.indexOf("  prompts(profile: BotProfile"), sendSource.indexOf("  promptSlots()"));
 
 describe("prompt text is composed, never patched", () => {
   const linted = [join(src, "prompts.ts"), ...files(join(src, "prompt-arch"))];
@@ -80,7 +80,6 @@ describe("prompt text is composed, never patched", () => {
 // a site (take it off), so the list shrinks as the milestones land. The broad rules above see a `.replace` anywhere, so outside the builder they
 // would flag every string edit in core; a new patch site outside the builder is caught by the narrow forms (by the text's own name), NARROW above.
 const LEGACY: Record<string, string> = {
-  "inline-blocks.ts": "M2: inlineReportRule swaps the page rule's sentence in a plugin's text; the plugin's section carries both wordings instead",
   "maintainer-text.ts": "M5: maintainerEditorRoute rewrites Maintainer's instructions; the instructions file says it once",
 };
 // Across all of core and the built-in plugins, the narrow forms of patching a system text (by its own name, an anchor line, a launch-time

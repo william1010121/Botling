@@ -23,7 +23,7 @@ export const CORE_PLUGIN = ":core";
  */
 export const CONTRIBUTION_KINDS = {
   command: true, keybinding: true, slash: true, view: true, tile: true, card: true, statusItem: true, setting: true, menu: true,
-  hook: true, routine: true, replyTag: true, promptSection: true, agentCommand: true, agent: true,
+  hook: true, routine: true, replyTag: true, promptSlot: true, agentCommand: true, agent: true,
 } as const satisfies Record<ContributionKind, true>;
 
 const KINDS = Object.keys(CONTRIBUTION_KINDS) as ContributionKind[];

@@ -3,6 +3,10 @@
 import type { Engine } from "../heads";
 import type { BotProfile } from "../store/workspace";
 import type { OrchestrationRules } from "../orchestration/default-rules";
+import type { PluginSlotId, SlotCapability, SlotRole } from "./schema";
+
+/** An engine a slot line may be limited to. */
+export type SlotEngine = Engine;
 
 /** `AppLanguage` raw values (Settings → General → Language). */
 export type AppLanguage = "en" | "zh-Hant";
@@ -21,11 +25,24 @@ export interface HeadsSettings {
 export interface ReportTool { command: string; docs: string }
 
 /**
- * Words a feature adds to bots' instructions (plugin-platform `promptSections`): a plugin's, or one the core
- * still gives for a feature on its way to a plugin. `after: "show"` puts it right after the <show> line (at the
- * end when a prompt has none); `roles` are the bots told it.
+ * One line a plugin (or the core, for a feature on its way to a plugin) puts in a slot of the schema (design.md §3.2): a single line without a list marker, at most
+ * the slot's cap (schema.ts), told to the bots of `roles` on the engines that can do what it names. The builder renders the marker and the place; a plugin never says where.
  */
-export interface PromptSection { id: string; text: string; after: "show" | "results" | "end"; roles: readonly ("main" | "manager" | "bot")[]; /** The command and guide `{{command}}` and `{{docs}}` name (see `fillSection`). */ tool?: ReportTool }
+export interface SlotEntry {
+  id: string;
+  /** The plugin that gave it (the order of a slot's lines is plugin, then id); none for the core's own. */
+  plugin?: string;
+  slot: PluginSlotId;
+  /** The words, one line. `{{command}}`, `{{docs}}` and `{{artifacts:REST}}` are filled in per bot (`fillSection`). */
+  line: string;
+  roles: readonly SlotRole[];
+  /** Told only to these engines (default: all). */
+  engines?: readonly SlotEngine[];
+  /** Told only when the text's engine has these abilities (L-023). */
+  requires?: readonly SlotCapability[];
+  /** The command and guide `{{command}}` and `{{docs}}` name (see `fillSection`). */
+  tool?: ReportTool;
+}
 
 export interface PromptInput {
   profile: Pick<BotProfile, "name" | "role" | "folder" | "memoryPath" | "job"> & { instructions?: string | null; id?: string; parent?: string | null };
@@ -66,7 +83,8 @@ export interface DesktopLayer {
   engine: Engine;
   /** Claude's subagents are app-managed workers (settings.json `claudeWorkers`, default on). */
   claudeWorkers: boolean;
-  sections: readonly PromptSection[];
+  /** The slot lines the plugins gave (plugin-platform `promptSlots`), already told apart by nothing: the builder filters them by role, engine and ability. */
+  slots: readonly SlotEntry[];
   rules: OrchestrationRules;
   inlineBlocks: boolean;
 }

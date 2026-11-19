@@ -1,0 +1,28 @@
+// The schema constants of the prompt architecture that plugins also read (design.md §3.2): which slots a plugin may fill, how long its line may be,
+// and the abilities a line may require. Pure values: the plugin manifest check (plugins/contributions.ts) imports this file, so it imports nothing.
+
+/** The slots of the schema. `work.rules` is the orchestration plugin's typed rules (orchestration/default-rules.ts), never free text from a plugin. */
+export const SLOT_IDS = ["reply.output", "actions.tags", "state.extra", "work.rules"] as const;
+export type SlotId = (typeof SLOT_IDS)[number];
+/** The slots a plugin's `promptSlots` may name. */
+export const PLUGIN_SLOT_IDS = ["reply.output", "actions.tags", "state.extra"] as const;
+export type PluginSlotId = (typeof PLUGIN_SLOT_IDS)[number];
+
+/** What a slot takes: `entry` characters of one line per plugin entry, `total` for everything in the slot (design.md §3.2). */
+export const SLOT_CAPS: Readonly<Record<PluginSlotId, { entry: number; total: number }>> = {
+  "reply.output": { entry: 400, total: 800 },
+  "actions.tags": { entry: 240, total: 1_200 },
+  "state.extra": { entry: 240, total: 600 },
+};
+
+/** The abilities a slot line may require (`requires`): a line about components never reaches Antigravity, which draws none (L-023). */
+export const SLOT_CAPABILITIES = ["components"] as const;
+export type SlotCapability = (typeof SLOT_CAPABILITIES)[number];
+/** The engines a slot line may be limited to (`engines`). */
+export const SLOT_ENGINES = ["claude", "codex", "agy"] as const;
+/** The bots a slot line may be for (`roles`): the main bot, a project's manager, a bot of its own. */
+export const SLOT_ROLES = ["main", "manager", "bot"] as const;
+export type SlotRole = (typeof SLOT_ROLES)[number];
+
+/** A legacy `promptSections` anchor and the slot it maps to for one release (a warning says so, the next release refuses it). */
+export const LEGACY_ANCHOR_SLOT: Readonly<Record<"show" | "results" | "end", PluginSlotId>> = { results: "reply.output", show: "actions.tags", end: "actions.tags" };

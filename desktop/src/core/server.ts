@@ -693,7 +693,7 @@ export class Core {
 
   orchestrationRules(...a: Parameters<CoreSend["orchestrationRules"]>) { return this.coreSend.orchestrationRules(...a); }
 
-  promptSections(...a: Parameters<CoreSend["promptSections"]>) { return this.coreSend.promptSections(...a); }
+  promptSlots(...a: Parameters<CoreSend["promptSlots"]>) { return this.coreSend.promptSlots(...a); }
 
   agentWiring(...a: Parameters<CoreSend["agentWiring"]>) { return this.coreSend.agentWiring(...a); }
 

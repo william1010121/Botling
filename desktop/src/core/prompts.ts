@@ -19,8 +19,8 @@ import type { Engine } from "./heads";
 import { composeSystem, composeWorker } from "./prompt-arch/compose";
 import { makeContext, normalize, type NormalInput } from "./prompt-arch/context";
 import { LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, headsRule, profilePaths, WHITEBOARD_PICTURE_LINE } from "./prompt-arch/words";
-import type { AppLanguage, BotPrompts, DesktopProfile, HeadsSettings, PromptInput, PromptSection, ResultPublishing } from "./prompt-arch/types";
-export type { AppLanguage, BotPrompts, HeadsSettings, PromptInput, PromptSection, ReportTool, ResultPublishing } from "./prompt-arch/types";
+import type { AppLanguage, BotPrompts, DesktopProfile, HeadsSettings, PromptInput, ResultPublishing, SlotEntry } from "./prompt-arch/types";
+export type { AppLanguage, BotPrompts, HeadsSettings, PromptInput, ReportTool, ResultPublishing, SlotEntry } from "./prompt-arch/types";
 export {
   AGY_BREVITY_RULE, ARTIFACT_PAGE, CHOICES_NOT_MEMORY_RULE, CLAUDE_WORKERS_RULE, CODEX_MAIN_NO_FILES_LINE, FILE_LINK_RULE,
   HAND_WRITTEN_PAGE, LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, NATIVE_SUBAGENT_LINE, ON_REQUEST_SUBAGENT_LINE, ON_REQUEST_WORKERS_RULE,
@@ -126,13 +126,13 @@ export function botPrompts(input: PromptInput): BotPrompts {
 
 /**
  * The instructions as 2.0 gives them: `botPrompts`, plus the app's own layer composed in (`desktopPrompts`' arguments say which engine's workers the bot
- * uses, the plugins' prompt sections and the orchestration rules). By default the sections are the whiteboard picture line, after the <show> line,
- * for every bot but the main bot; botling.report's report page line follows the results rule, for every bot and Codex worker.
+ * uses, the plugins' slot lines and the orchestration rules). By default the slots hold the whiteboard picture line (slot actions.tags) for every bot but the main bot;
+ * botling.report's one line is in reply.output, after the results rule, for every bot and Codex worker.
  */
-export function desktopPrompts(prompts: BotPrompts, profile: DesktopProfile, engine: Engine = "claude", claudeWorkers = true, sections: readonly PromptSection[] = CORE_PROMPT_SECTIONS, rules: OrchestrationRules = DEFAULT_ORCHESTRATION_RULES, inlineBlocks = false): BotPrompts {
+export function desktopPrompts(prompts: BotPrompts, profile: DesktopProfile, engine: Engine = "claude", claudeWorkers = true, slots: readonly SlotEntry[] = CORE_SLOT_ENTRIES, rules: OrchestrationRules = DEFAULT_ORCHESTRATION_RULES, inlineBlocks = false): BotPrompts {
   const input = inputs.get(prompts);
   if (!input) throw new Error("desktopPrompts needs the prompts botPrompts made: it composes the text again with the app's layer, it does not patch the old one");
-  const ctx = makeContext(input, { profile, engine, claudeWorkers, sections, rules, inlineBlocks });
+  const ctx = makeContext(input, { profile, engine, claudeWorkers, slots, rules, inlineBlocks });
   const system = composeSystem(ctx).text;
   const codexWorkerSystem = composeWorker(ctx).text;
   if (system === prompts.system && codexWorkerSystem === prompts.codexWorkerSystem) return prompts;
@@ -158,22 +158,16 @@ export const withoutPartsNote = (text: string) => (text.startsWith(PARTS_NOTE) ?
 
 
 /**
- * The sections the core gives today. The whiteboard picture line is the first version of botling.whiteboard's
- * section (plugin-extraction.md W3): the same id and bytes, so moving it to the plugin changes no prompt.
+ * The slot lines the core gives for a feature on its way to a plugin. The whiteboard picture line is botling.whiteboard's own line without the pointer to its
+ * skill (the plugin's line of the same id replaces it; a core without the plugin has no skill to point to).
  */
-export const CORE_PROMPT_SECTIONS: readonly PromptSection[] = [
-  { id: "botling.whiteboard.picture", text: WHITEBOARD_PICTURE_LINE, after: "show", roles: ["manager", "bot"] },
+export const CORE_SLOT_ENTRIES: readonly SlotEntry[] = [
+  { id: "botling.whiteboard.picture", slot: "actions.tags", line: WHITEBOARD_PICTURE_LINE, roles: ["manager", "bot"], engines: ["claude", "codex"], requires: ["components"] },
 ];
-/** The core's sections with plugins' after them; a plugin's section with the id of a core one takes its place (only its own: the id starts with its name). */
-export function withPluginSections(sections: readonly (PromptSection & { plugin: string })[], core: readonly PromptSection[] = CORE_PROMPT_SECTIONS): PromptSection[] {
-  const own = (section: PromptSection & { plugin: string }) => section.id.startsWith(`${section.plugin}.`);
-  const out: PromptSection[] = core.map((section) => {
-    const plugin = sections.find((candidate) => candidate.id === section.id && own(candidate));
-    return plugin ? { id: plugin.id, text: plugin.text, after: plugin.after, roles: plugin.roles, ...(plugin.tool ? { tool: plugin.tool } : {}) } : section;
-  });
-  for (const section of sections) {
-    if (out.some((candidate) => candidate.id === section.id)) continue;
-    out.push({ id: section.id, text: section.text, after: section.after, roles: section.roles, ...(section.tool ? { tool: section.tool } : {}) });
-  }
+/** The core's lines with plugins' after them; a plugin's line with the id of a core one takes its place (only its own: the id starts with its name). */
+export function withPluginSlots(entries: readonly (SlotEntry & { plugin: string })[], core: readonly SlotEntry[] = CORE_SLOT_ENTRIES): SlotEntry[] {
+  const own = (entry: SlotEntry & { plugin: string }) => entry.id.startsWith(`${entry.plugin}.`);
+  const out: SlotEntry[] = core.map((line) => entries.find((candidate) => candidate.id === line.id && own(candidate)) ?? line);
+  for (const entry of entries) if (!out.some((candidate) => candidate.id === entry.id)) out.push(entry);
   return out;
 }

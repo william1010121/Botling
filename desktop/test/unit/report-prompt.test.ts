@@ -1,5 +1,5 @@
-// The report page rule (2.0 only): every bot, the main bot and Codex workers are told to build
-// report pages as ReportSpec v2 with the app's report command, right after the results rule, whose hand-written
+// The report page line (2.0 only; prompt architecture M2: one line of the slot reply.output, the rest in botling.report's skill): every bot, the main
+// bot and Codex workers are told to build report pages as ReportSpec v2 with the app's report command, right after the results rule, whose hand-written
 // page is then for other pages only (reports go the ReportSpec way: Math, 2026-11-06); nothing else changes.
 // Without the command (headless tests) nothing is added.
 import { describe, expect, it } from "vitest";
@@ -7,35 +7,39 @@ import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { promptDoc } from "../../reports/v2/promptdoc";
 import { AGY_DELEGATION_POLICY } from "../../src/core/prompts-agy";
-import { botPrompts, desktopPrompts, HAND_WRITTEN_PAGE, REPORT_FIRST_PAGE, reportOnlyRule, codexLocalReportRule, codexWorkerInstructions, shellQuote, type ReportTool } from "../../src/core/prompts";
-import { legacyReportPageLine, REPORT_SECTION, reportPageLine, reportSections } from "../report-section";
+import { botPrompts, desktopPrompts, HAND_WRITTEN_PAGE, REPORT_FIRST_PAGE, REPORT_PAGE_SENTENCES, codexLocalReportRule, codexWorkerInstructions, shellQuote, type ReportTool } from "../../src/core/prompts";
+import { DISCUSS_IN_CHAT } from "../../src/core/prompt-arch/words";
+import { REPORT_SLOT, reportPageLine, reportSlots } from "../report-section";
 
 const tool: ReportTool = { command: "env -u ELECTRON_RUN_AS_NODE '/Applications/Botling 2.app/Contents/MacOS/Botling 2' --render-report", docs: "/Applications/Botling 2.app/Contents/Resources/report/report-blocks.md" };
-/** The prompts without the report rule, their results rule pointing report pages at it and leaving what the page rule says to it (what the rule changes besides its line). */
-const reportFirst = (text: string) => text.replaceAll(HAND_WRITTEN_PAGE, REPORT_FIRST_PAGE).replaceAll(` ${reportOnlyRule("")}`, "");
+/** The prompts without the report line, their results rule pointing report pages at it (what the line changes besides itself). */
+const reportFirst = (text: string) => text.replaceAll(HAND_WRITTEN_PAGE, REPORT_FIRST_PAGE);
 const profile = (role: "main" | "manager" | "bot") => ({ name: "P", role, folder: "/tmp/p", memoryPath: role === "main" ? "memory.md" : ".bot/memory.md", job: role === "bot" ? "News" : null });
 
 describe("the report page rule as botling.report gives it", () => {
   const paths = ["/tmp/p/artifacts", "/tmp/p/.bot/artifacts", "/x/My Project's/.bot/artifacts", "<your artifacts folder>"];
   const tools: ReportTool[] = [tool, { command: "ELECTRON_RUN_AS_NODE=1 '/usr/bin/node' '/a b/report.cjs'", docs: "/a b/it's/report-blocks.md" }];
-  it("is the line the core wrote before, byte for byte, for any command, guide and artifacts folder", () => {
-    for (const t of tools) for (const artifacts of paths) expect(reportPageLine(t, artifacts)).toBe(legacyReportPageLine(t, artifacts));
+  it("is the manifest's one line, with the command, the guide and the artifacts folder filled in, for any of them", () => {
+    for (const t of tools) for (const artifacts of paths) {
+      expect(reportPageLine(t, artifacts)).toBe(`- A report page is built from a ReportSpec v2 JSON, not written as HTML by hand: before writing one, load the report skill (botling.report); it reads ${shellQuote(t.docs)} for the format and runs ${t.command} spec.json ${shellQuote(`${artifacts}/<english-name>.html`)} (--slides for a 16:9 deck), then fixes what the command reports.`);
+    }
   });
   for (const role of ["main", "manager", "bot"] as const) {
-    it(`puts the whole prompt where the core did, for a ${role}`, () => {
+    it(`puts the line after the results rule and changes nothing else but the page wording, for a ${role}`, () => {
       const plain = botPrompts({ profile: profile(role), engine: "claude" });
       const artifacts = role === "main" ? "/tmp/p/artifacts" : "/tmp/p/.bot/artifacts";
-      const got = desktopPrompts(plain, profile(role), "claude", true, reportSections(tool));
+      const got = desktopPrompts(plain, profile(role), "claude", true, reportSlots(tool));
       const bare = desktopPrompts(plain, profile(role));
       const anchor = role === "main" ? "- You are the single point of contact." : "Results meant for the user";
-      const insert = (text: string, anchorText: string) => { const lines = text.split("\n"); lines.splice(lines.findIndex((l) => l.includes(anchorText)) + 1, 0, legacyReportPageLine(tool, artifacts)); return lines.join("\n"); };
+      const insert = (text: string, anchorText: string) => { const lines = text.split("\n"); lines.splice(lines.findIndex((l) => l.includes(anchorText)) + 1, 0, reportPageLine(tool, artifacts)); return lines.join("\n"); };
       expect(got.system).toBe(insert(reportFirst(bare.system), anchor));
       expect(got.codexWorkerSystem).toBe(insert(reportFirst(bare.codexWorkerSystem), "Results meant for the user"));
     });
   }
-  it("the manifest's command and the section agree, and shell-quotes the guide as the core did", () => {
-    expect(REPORT_SECTION.after).toBe("results");
-    expect(reportPageLine(tool, "/x")).toContain(`before you write a spec, read ${shellQuote(tool.docs)}:`);
+  it("the manifest's slot, command and skill agree, and the guide is shell-quoted", () => {
+    expect(REPORT_SLOT).toMatchObject({ slot: "reply.output", command: "botling.report.render", skill: "botling.report:report" });
+    expect(REPORT_SLOT.line.length).toBeLessThanOrEqual(400);
+    expect(reportPageLine(tool, "/x")).toContain(`it reads ${shellQuote(tool.docs)} for the format`);
   });
 });
 
@@ -44,7 +48,7 @@ describe("the report page rule", () => {
     for (const engine of ["claude", "codex"] as const) {
       it(`follows the results rule for a ${role} (${engine}) and keeps the rest unchanged`, () => {
         const plain = botPrompts({ profile: profile(role), engine });
-        const ours = desktopPrompts(plain, profile(role), "claude", true, reportSections(tool));
+        const ours = desktopPrompts(plain, profile(role), "claude", true, reportSlots(tool));
         const artifacts = role === "main" ? "/tmp/p/artifacts" : "/tmp/p/.bot/artifacts";
         const line = reportPageLine(tool, artifacts);
         const lines = ours.system.split("\n");
@@ -54,40 +58,51 @@ describe("the report page rule", () => {
         // Nothing else moves: removing the line gives the prompts without it.
         expect(lines.filter((l) => l !== line).join("\n")).toBe(reportFirst(desktopPrompts(plain, profile(role)).system));
         expect(ours.codexWorkerSystem.split("\n")).toContain(line);
-        expect(line).toContain(`${tool.command} spec.json '${artifacts}/<english-name>.html' exactly as quoted`);
-        expect(line).toContain(`read '${tool.docs}'`);
+        expect(line).toContain(`${tool.command} spec.json '${artifacts}/<english-name>.html' (--slides`);
+        expect(line).toContain(`it reads '${tool.docs}'`);
       });
     }
   }
 
-  it("names the result contract and leaves publishing to the results rule", () => {
+  it("names the skill to load and leaves publishing to the results rule", () => {
     const line = reportPageLine(tool, "/x/artifacts");
-    expect(line).toContain("{ok, errors, warnings, htmlPath, link}");
-    expect(line).toContain("as the results rule says");
-    expect(line).not.toMatch(/Artifact tool|claude\.ai/);
+    expect(line).toContain("load the report skill (botling.report)");
+    expect(line).not.toMatch(/Artifact tool|claude\.ai|results rule/);
+    expect(line.split("\n")).toHaveLength(1);
   });
 
   for (const engine of ["claude", "codex", "agy"] as const) {
-    it(`makes a ReportSpec v2 page only on the user's ask or agreement, and keeps chat to a brief conclusion plus link (${engine})`, () => {
+    it(`keeps the ask-only page rule and the chat sentences in the results rule, not in the plugin's line (${engine})`, () => {
       for (const role of ["main", "manager", "bot"] as const) {
-        const ours = desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), "claude", true, reportSections(tool));
-        const text = ours.system.split("\n").find((l) => l.includes("ReportSpec v2 JSON, never hand-written HTML")) ?? "";
-        expect(text).toContain("--render-report");
-        expect(text).toMatch(/A report page is made ONLY when the user explicitly asks for a report or a page, or after you asked in the chat/);
-        expect(text).toMatch(/never on your own, however long or visual the result is/);
-        expect(text).not.toMatch(/really long|more than 3 blocks|settled result that needs visuals/);
-        expect(text).toContain("still being discussed or explained (explanations, how to read a figure, research reasoning, drafts, translations) stays short in chat");
-        expect(text).not.toContain("a .md file");
-        expect(text).toContain("opens with one sentence that answers the user's question");
-        expect(text).toMatch(/chat reply (carries|has) only a brief conclusion and the link/);
-        expect(text).toMatch(/never paste the report body/);
+        // The main bot of Claude or Codex makes no pages: its prompt has no results rule with the page sentences.
+        if (role === "main" && engine !== "agy") continue;
+        const ours = desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), engine, true, reportSlots(tool));
+        const results = ours.system.split("\n").find((l) => l.includes("Results meant for the user")) ?? "";
+        expect(results).toContain(DISCUSS_IN_CHAT);
+        expect(results).toContain(REPORT_PAGE_SENTENCES);
+        expect(results).toMatch(/only when the user asks or agrees|pages the user asks for \(or agrees/);
+        expect(results).toContain("a report page as the report page rule says, never written by hand");
+        expect(ours.system).not.toMatch(/never on your own|never paste the report body|Do you want this as a report page/);
       }
     });
   }
 
+  it("keeps the rest of the plugin's former text in its skill, which the line sends the bot to", () => {
+    const skill = readFileSync(new URL("../../builtin-plugins/botling.report/skills/report/SKILL.md", import.meta.url), "utf8");
+    expect(skill).toMatch(/A report page is made ONLY when the user explicitly asks for a report or a page, or after you asked in the chat/);
+    expect(skill).toContain("never on your own, however long or visual the result is");
+    expect(skill).toContain("The page opens with one sentence that answers the user's question");
+    expect(skill).toContain("never by writing HTML");
+    expect(skill).toMatch(/read `report-blocks.md` in this folder/);
+    expect(skill).toContain("`{ok, errors, warnings, htmlPath, link}`");
+    expect(skill).toContain("(at most twice)");
+    expect(skill).toContain("add `--slides` for a 16:9 deck, `--force` to replace a page");
+    expect(skill).toContain("The chat reply carries only a brief conclusion and the link");
+  });
+
   it("adds nothing when the app has no report command", () => {
     const plain = botPrompts({ profile: profile("bot") });
-    expect(desktopPrompts(plain, profile("bot"), "claude", true, reportSections(null)).system).toBe(desktopPrompts(plain, profile("bot")).system);
+    expect(desktopPrompts(plain, profile("bot"), "claude", true, reportSlots(null)).system).toBe(desktopPrompts(plain, profile("bot")).system);
   });
 });
 
@@ -106,22 +121,23 @@ describe("the report page line as a shell command", () => {
     const quoted = `'${binary.replaceAll("'", "'\\''")}'`;
     const artifacts = join(base, "My Project's", ".bot", "artifacts");
     const line = reportPageLine({ command: `${quoted} --render-report`, docs: join(base, "Botling 2.app", "Contents", "Resources", "report", "report-blocks.md") }, artifacts);
-    const command = /; run (.*) exactly as quoted/.exec(line)![1].replace("<english-name>", "a b");
+    const found = / and runs (.*) spec\.json (.*) \(--slides/.exec(line)!;
+    const command = `${found[1]} spec.json ${found[2]}`.replace("<english-name>", "a b");
     const argv = JSON.parse(execFileSync("zsh", ["-f", "-c", command], { encoding: "utf8" }));
     expect(argv).toEqual(["--render-report", "spec.json", join(artifacts, "a b.html")]);
-    expect(line).toContain(`read '${join(base, "Botling 2.app", "Contents", "Resources", "report", "report-blocks.md")}'`);
+    expect(line).toContain(`it reads '${join(base, "Botling 2.app", "Contents", "Resources", "report", "report-blocks.md")}'`);
   });
 });
 
 
 describe("report writing guidance", () => {
-  // The prompt line is the contract only; the writing rules it used to carry live in the guide it says to read before every spec.
+  // The prompt line only says how a report is built and which skill to load; the writing rules it used to carry live in the guide the skill reads before every spec.
   const guide = readFileSync(new URL("../../docs/report-blocks.md", import.meta.url), "utf8");
-  it("keeps the prompt line to the contract and sends the bot to the guide for every rule", () => {
+  it("keeps the prompt line to one short line and sends the bot to the skill and the guide for every rule", () => {
     const line = reportPageLine(tool, "/x/artifacts");
-    expect(line).toContain("status, decision, investigation, comparison, plan, results, explainer");
-    expect(line).toContain(`Each time, before you write a spec, read ${shellQuote(tool.docs)}`);
-    expect(line).toContain("all writing and chart rules");
+    expect(line.length).toBeLessThan(600);
+    expect(line).toContain(`it reads ${shellQuote(tool.docs)} for the format`);
+    expect(line).toContain("load the report skill (botling.report)");
     for (const moved of ["ASD-STE100", "mechanical confidence", "first page carries", "flow plus a table"]) expect(line).not.toContain(moved);
   });
 
@@ -188,7 +204,7 @@ describe("the reply length rule reaches every engine", () => {
   for (const engine of ["claude", "codex", "agy"] as const) {
     it(`caps chat replies at 3 sentences and forbids pasting long text (${engine})`, () => {
       for (const role of ["bot", "manager"] as const) {
-        const ours = desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), "claude", true, reportSections(tool)).system;
+        const ours = desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), "claude", true, reportSlots(tool)).system;
         expect(ours).toContain("At most 3 sentences, only the conclusion and the next step");
         expect(ours).toMatch(/never paste long text|Do not paste long text/i);
       }
@@ -196,7 +212,7 @@ describe("the reply length rule reaches every engine", () => {
   }
 
   it("puts the specific brevity rule near the top of the Antigravity system text, before the delegation policy", () => {
-    const system = desktopPrompts(botPrompts({ profile: profile("bot"), engine: "agy" }), profile("bot"), "claude", true, reportSections(tool)).system;
+    const system = desktopPrompts(botPrompts({ profile: profile("bot"), engine: "agy" }), profile("bot"), "claude", true, reportSlots(tool)).system;
     for (const phrase of ["no praise, greeting or filler opener", "No headings, no bullet lists, no emoji", "how many and what for", "translations and rewrites of a report"]) expect(system).toContain(phrase);
     expect(system.split("\n").findIndex((l) => l.includes("no praise, greeting"))).toBeLessThanOrEqual(2);
     expect(system.indexOf("no praise, greeting")).toBeLessThan(system.indexOf(AGY_DELEGATION_POLICY.slice(0, 60)));

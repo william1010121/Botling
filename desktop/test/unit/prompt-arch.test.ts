@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { KINDS } from "../helpers/prompt-matrix";
 import { ALL_FRAGMENTS, composeSystem, composeWorker, makeContext, normalize, LEGACY_AGY_SYSTEM, LEGACY_SYSTEM, LEGACY_WORKER, fragmentById, type NormalInput } from "../../src/core/prompt-arch";
-import { botPrompts, CORE_PROMPT_SECTIONS, desktopPrompts } from "../../src/core/prompts";
+import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
 import type { Composed, SectionId } from "../../src/core/prompt-arch/types";
 import type { Engine } from "../../src/core/heads";
@@ -31,7 +31,7 @@ function contexts() {
     for (const engine of ENGINES) {
       const base = input(kind, engine);
       out.push({ name: `${kind.name}/${engine}`, ctx: makeContext(base) });
-      out.push({ name: `${kind.name}/${engine}+desktop`, ctx: makeContext(base, { profile: { role: kind.role, ...(kind.id ? { id: kind.id } : {}), ...(kind.parent ? { parent: kind.parent } : {}), folder: kind.folder }, engine, claudeWorkers: true, sections: CORE_PROMPT_SECTIONS, rules: DEFAULT_ORCHESTRATION_RULES, inlineBlocks: false }) });
+      out.push({ name: `${kind.name}/${engine}+desktop`, ctx: makeContext(base, { profile: { role: kind.role, ...(kind.id ? { id: kind.id } : {}), ...(kind.parent ? { parent: kind.parent } : {}), folder: kind.folder }, engine, claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES, inlineBlocks: false }) });
     }
   }
   return out;
@@ -84,12 +84,14 @@ describe("desktopPrompts composes again from what botPrompts was given", () => {
     expect(once.system).not.toBe(base.system);
     expect(desktopPrompts(once, profile)).toEqual(once);
   });
-  it("a text without the results line takes the results sections at its end in reverse order, as the patch chain appended them (an Antigravity main bot)", () => {
+  it("a text without the results line takes the reply.output lines at its end, in the order plugin then id, however they arrive (an Antigravity main bot)", () => {
     const main = { name: "Main bot", role: "main" as const, folder: "/home/u", memoryPath: "memory.md", job: null, instructions: null, id: "main-id" };
-    const first = { id: "acme.first", after: "results" as const, roles: ["main" as const], text: "- FIRST results line." };
-    const second = { id: "acme.second", after: "results" as const, roles: ["main" as const], text: "- SECOND results line." };
-    const system = desktopPrompts(botPrompts({ profile: main, engine: "agy" }), main, "agy", true, [first, second]).system;
-    expect(system.endsWith("\n- SECOND results line.\n- FIRST results line.")).toBe(true);
+    const first = { plugin: "acme", id: "acme.first", slot: "reply.output" as const, roles: ["main" as const], line: "FIRST results line." };
+    const second = { plugin: "acme", id: "acme.second", slot: "reply.output" as const, roles: ["main" as const], line: "SECOND results line." };
+    for (const slots of [[first, second], [second, first]]) {
+      const system = desktopPrompts(botPrompts({ profile: main, engine: "agy" }), main, "agy", true, slots).system;
+      expect(system.endsWith("\n- FIRST results line.\n- SECOND results line.")).toBe(true);
+    }
   });
 });
 

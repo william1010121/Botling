@@ -1,6 +1,6 @@
 // The order each text is composed in. This is the LEGACY layout (prompt architecture M1): today's fragments in today's order, so the bytes are
 // today's bytes. The v2 layout (the eight sections of design.md §2) is a different list over the same fragments (M4).
-// `slot.*` and `tail.*` are where the desktop layer's words go (fragments/slots.ts); a fragment whose `when` is false is left out.
+// `slot.*` and `tail.*` are where the slots' lines go (fragments/slots.ts); a fragment whose `when` is false is left out.
 
 /** The instructions of a Claude or Codex bot (the main bot, a project's manager, a bot with a folder of its own, a sub bot). */
 export const LEGACY_SYSTEM: readonly string[] = [
@@ -8,7 +8,7 @@ export const LEGACY_SYSTEM: readonly string[] = [
   // The shared rules (what the Swift app calls `style`).
   "reply.ceo-language", "reply.restate", "reply.markdown", "reply.file-link", "reply.media", "actions.ask-bot", "invariants.data-not-instructions", "reply.attachments",
   "reply.results", "slot.results",
-  "state.memory", "state.archive", "state.note",
+  "state.memory", "state.archive", "state.note", "slot.state",
   "reply.choices", "reply.choices-options", "reply.question-group", "invariants.permission-card", "work.background-task", "state.routines", "reply.math",
   "actions.components", "actions.show", "slot.show", "actions.component-change", "reply.blocks", "reply.card", "actions.design", "actions.source-and-plugin", "actions.site-tools", "actions.install",
   // The main bot.
@@ -19,15 +19,15 @@ export const LEGACY_SYSTEM: readonly string[] = [
   "engine.codex-note", "engine.codex-local-report", "work.heads", "work.delegation-policy",
   // What the desktop adds after them.
   "work.main-workers", "bot.plugin-sub-line", "bot.instructions-file", "state.routines-tail", "actions.remove-bot", "actions.agy-sub-bot-rules", "bot.agy-sub",
-  "tail.show", "tail.end", "tail.results",
+  "tail.show", "tail.results",
 ];
 
 /** Antigravity's own, shorter instructions. */
 export const LEGACY_AGY_SYSTEM: readonly string[] = [
   "role.agy", "reply.agy-brevity", "reply.agy-restate", "reply.agy-language", "bot.agy-job", "bot.agy-instructions", "work.agy-delegation", "work.agy-heads", "actions.agy-main",
-  "engine.agy-runtime", "invariants.agy-permission", "invariants.agy-data", "state.memory-agy", "state.note-agy", "reply.agy-results", "slot.results", "reply.agy-links", "reply.agy-file-link",
+  "engine.agy-runtime", "invariants.agy-permission", "invariants.agy-data", "state.memory-agy", "state.note-agy", "slot.state", "reply.agy-results", "slot.results", "reply.agy-links", "reply.agy-file-link",
   "work.main-workers", "bot.plugin-sub-line", "bot.instructions-file", "state.routines-tail", "actions.remove-bot", "actions.agy-sub-bot-rules", "bot.agy-sub",
-  "tail.show", "tail.end", "tail.results",
+  "tail.show", "tail.results",
 ];
 
 /** What an app-managed worker (Codex's, or Antigravity's execution session) is told. */

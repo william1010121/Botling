@@ -28,20 +28,21 @@
           "forRole": "main"
         }
       ],
+      "skills": "skills",
       "replyTags": [
         {
           "tag": "whiteboard"
         }
       ],
-      "promptSections": [
+      "promptSlots": [
         {
           "id": "botling.whiteboard.picture",
-          "text": "  To give your card on the main bot's whiteboard a small picture: add <whiteboard name=\"component name\" size=\"1x1\">JSON</whiteboard> to a reply (or command=\"…\" instead of JSON; size 1x1 or 2x1). The app draws it on your card and shows nothing in the chat; a later one replaces it and <whiteboard clear/> removes it. Pick a component that reads well tiny (a key number, a trend) and send a new one when it changes.",
-          "after": "show",
-          "roles": [
-            "manager",
-            "bot"
-          ]
+          "slot": "actions.tags",
+          "roles": ["manager", "bot"],
+          "engines": ["claude", "codex"],
+          "requires": ["components"],
+          "skill": "botling.whiteboard:whiteboard",
+          "line": "<whiteboard name=\"component\" size=\"1x1\">JSON</whiteboard> puts a small live picture on your card on the main bot's whiteboard; load the whiteboard skill (botling.whiteboard) before the first one."
         }
       ]
     }

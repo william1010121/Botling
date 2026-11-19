@@ -706,7 +706,7 @@ export class Plugins {
   replyTagOwners(): Map<string, string> { return hostEvents.replyTagOwners.call(this); }
   replyTags(bot: BotInfo, tags: PluginTag[]) { return hostEvents.replyTags.call(this, bot, tags); }
   replayHeld() { return hostEvents.replayHeld.call(this); }
-  promptSections() { return hostEvents.promptSections.call(this); }
+  promptSlots() { return hostEvents.promptSlots.call(this); }
   agentCommands(): { plugin: string; id: string; folder: string; script: string; flag: string; docs: string | null }[] { return hostEvents.agentCommands.call(this); }
   appPlugin(plugin: InstalledPlugin): AppWorld { return hostEvents.appPlugin.call(this, plugin); }
   devBriefing(botId: string, worktree: boolean): string { return hostEvents.devBriefing.call(this, botId, worktree); }

@@ -14,7 +14,7 @@ import type { Engine, Heads } from "../heads";
 import type { OrchestrationRules } from "../orchestration/default-rules";
 import { builtinSource, chosenSource, OrchestrationRulesBook } from "../orchestration/plugin-rules";
 import { inlineBlocksFor } from "../inline-blocks";
-import { botPrompts, desktopPrompts, isResultPublishing, preferredLanguage, savedLanguage, withPluginSections, type BotPrompts } from "../prompts";
+import { botPrompts, desktopPrompts, isResultPublishing, preferredLanguage, savedLanguage, withPluginSlots, type BotPrompts } from "../prompts";
 import { readJSON } from "../store/bot-store";
 import { Layout, type BotProfile } from "../store/workspace";
 import { agentContributions, claudeWiring, skillRootsWiring } from "../plugins/agent-contributions";
@@ -188,17 +188,18 @@ export class CoreSend {
       heads: heads && heads.engines.length > 1 ? { handoffs: heads.handoffs, limits: heads.limits } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
       parentName: profile.parent ? this.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
-    }), profile, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSections(this.promptSections()), rules, inlineBlocks);
+    }), profile, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, inlineBlocks);
   }
 
-  /** The prompt sections plugins give, each that names a command with that command's line and guide (none without one). */
-  promptSections() {
+  /** The slot lines plugins give, each that names a command with that command's line and guide (none without one). */
+  promptSlots() {
     const commands = this.plugins.agentCommands();
-    return this.plugins.promptSections().flatMap((section) => {
-      if (section.command === undefined) return [section];
-      const command = commands.find((candidate) => candidate.plugin === section.plugin && candidate.id === section.command);
+    return this.plugins.promptSlots().flatMap((entry) => {
+      const slot = { id: entry.id, plugin: entry.plugin, slot: entry.slot, line: entry.line, roles: entry.roles, ...(entry.engines ? { engines: entry.engines } : {}), ...(entry.requires ? { requires: entry.requires } : {}) };
+      if (entry.command === undefined) return [slot];
+      const command = commands.find((candidate) => candidate.plugin === entry.plugin && candidate.id === entry.command);
       const line = command ? this.options.runCommand?.(command) : null;
-      return command && line ? [{ ...section, tool: { command: line, docs: command.docs ? this.commandGuide(command) : "" } }] : [];
+      return command && line ? [{ ...slot, tool: { command: line, docs: command.docs ? this.commandGuide(command) : "" } }] : [];
     });
   }
 

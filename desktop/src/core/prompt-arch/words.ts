@@ -137,7 +137,7 @@ export function localPage(folder: string, reportCommand = false): string {
 
 export const ARTIFACT_PAGE = "one page published as a claude.ai Artifact with the Artifact tool (private by default; follow the tool's own instructions, which load its design skill first); link it in your reply as [name](the https://claude.ai/… link it returns).";
 
-/** `reportCommand`: botling.report's page rule is told, and says what stays in chat and how a page opens, so this rule leaves those sentences out (audit 2026-11-11). */
+/** `reportCommand`: botling.report's one line (slot reply.output) is told, so a page that is not a report names the hand-written one as "any other page" (REPORT_FIRST_PAGE); the chat-or-page sentences stay here, the line carries only how a report is built. */
 export function resultsRule(choice: ResultPublishing, folder: string, inlineBlocks = false, reportCommand = false): string {
   const local = localPage(folder, reportCommand);
   const artifact = ARTIFACT_PAGE;
@@ -146,7 +146,7 @@ export function resultsRule(choice: ResultPublishing, folder: string, inlineBloc
     : choice === "localOnly"
       ? `go into ${local} The user chose to keep results local: do not publish them with the Artifact tool.`
       : `go into ${artifact} The user chose this for every result, sensitive or not. Only when the Artifact tool is unavailable or fails (offline, not signed in), make it ${local}`;
-  return `${inlineBlocks ? RESULTS_LIST_INLINE : RESULTS_LIST} ${rule} Pictures and videos shown inline stay file:// links.${reportCommand ? "" : ` ${reportOnlyRule(folder)}`}`;
+  return `${inlineBlocks ? RESULTS_LIST_INLINE : RESULTS_LIST} ${rule} Pictures and videos shown inline stay file:// links. ${reportOnlyRule(folder)}`;
 }
 
 /**
@@ -158,7 +158,7 @@ export function reportOnlyRule(_folder: string): string {
 }
 /** What stays in chat (results rule). */
 export const DISCUSS_IN_CHAT = "Text still being discussed or explained (explanations, how to read a figure, research reasoning, drafts, translations) stays short in chat.";
-/** What the results rule says of a result page; botling.report's page rule says it (and DISCUSS_IN_CHAT) too, so with that rule told both are left out here (audit 2026-11-11). */
+/** What the results rule says of a result page (botling.report's line only says how a report is built; its skill holds the rest). */
 export const REPORT_PAGE_SENTENCES = `Every result page, the local fallback included, is one report built from a ReportSpec v2 JSON with the report command. A page opens with one sentence that answers the user's question ("You asked X; the answer is Y"); if it cannot, do not publish it: answer in chat.`;
 
 /** What a bot does first when the user's message signals confusion or doubt (approved 2026-11-04). */
@@ -217,10 +217,11 @@ export const AGY_MAIN_APP_ACTIONS = "As the main bot you may ask the app itself 
 /** Codex's coordinator thread has no file or shell tools (environments: []), so the main bot's file steps go through an app_handoff worker. */
 export const CODEX_MAIN_NO_FILES_LINE = "- You have no file or shell tools. Wherever this prompt or the project list says to read a memory file, append a line to an inbox file or use a subagent, have an app_handoff worker do it for you (name the file and give the exact line to append), and say it is done only after its report arrives.";
 /**
- * 2.0 only (kept out of `botPrompts`, whose strings match the Swift app's): how a bot gives its card
- * on the main bot's whiteboard a small picture of its own. Told to every bot but the main bot.
+ * 2.0 only (kept out of `botPrompts`, whose strings match the Swift app's): how a bot gives its card on the main bot's whiteboard a small picture of its own,
+ * as one line of the slot actions.tags (told to every bot but the main bot, on the engines that draw components). The detail (sizes, a command, clearing) is in
+ * botling.whiteboard's skill, which the plugin's own line of this id points to.
  */
-export const WHITEBOARD_PICTURE_LINE = "  To give your card on the main bot's whiteboard a small picture: add <whiteboard name=\"component name\" size=\"1x1\">JSON</whiteboard> to a reply (or command=\"…\" instead of JSON; size 1x1 or 2x1). The app draws it on your card and shows nothing in the chat; a later one replaces it and <whiteboard clear/> removes it. Pick a component that reads well tiny (a key number, a trend) and send a new one when it changes.";
+export const WHITEBOARD_PICTURE_LINE = "<whiteboard name=\"component\" size=\"1x1\">JSON</whiteboard> puts a small live picture on your card on the main bot's whiteboard; send a new one when it changes.";
 /** Where a bot's own preprocess scripts for its cards live (told to every bot but the main bot, after the <show> line). */
 export const CARD_SCRIPTS_LINE = "  Preprocess scripts you write for your own cards go in .bot/card-scripts/<component-name>/ and your <show name=\"…\" command=\"…\"> uses that path; shared scripts stay in the component library's ccb-components/scripts/<name>/ (Maintainer's).";
 export const SHOW_LINE = "  To show data with a component: add <show name=\"component name\">JSON matching its format</show> to your reply.";

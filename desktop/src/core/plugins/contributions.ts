@@ -9,6 +9,7 @@ import { posix } from "node:path";
 import { aboutSizes, spelledSize } from "../components/library";
 import type { JSONValue, PluginSetting } from "./manifest";
 import { parseTabWhen, type TabWhen } from "../../browser-tab-menu";
+import { LEGACY_ANCHOR_SLOT, PLUGIN_SLOT_IDS, SLOT_CAPABILITIES, SLOT_CAPS, SLOT_ENGINES, type PluginSlotId, type SlotCapability } from "../prompt-arch/schema";
 
 /** A plugin folder as `readManifest` sees it; paths are relative to it and "/"-separated. */
 export interface FolderView {
@@ -47,14 +48,14 @@ export const MENU_SLOTS = ["message/context", "bot/context", "composer/plus", "c
 export const WHEN_MENUS: readonly string[] = ["browser/tab", "chat/link"];
 export const HOOKS = ["beforeSend", "afterReply", "toolCall"] as const;
 /**
- * Where a prompt section goes: right after the line about <show> (at the end when a prompt has none), right after the
- * results rule (the main bot's and Codex workers' too; at the end when a prompt has none), or at the end.
+ * Where an old `promptSections` entry went (`after`): right after the line about <show>, right after the results rule, or at the end. For one release
+ * (prompt architecture M2) an entry is read as a line of the slot `LEGACY_ANCHOR_SLOT` maps it to, cut to that slot's cap, with a warning; the next release refuses it.
  */
 export const PROMPT_ANCHORS = ["show", "results", "end"] as const;
 export const PROMPT_ROLES = ["main", "manager", "bot"] as const;
 export type PromptAnchor = (typeof PROMPT_ANCHORS)[number];
 export type PromptRole = (typeof PROMPT_ROLES)[number];
-/** The longest prompt section a plugin may give (bots read it in every session). */
+/** The longest old `promptSections` text a plugin may give (it is cut to its slot's cap, see `PROMPT_ANCHORS`). */
 export const PROMPT_SECTION_MAX = 4_000;
 /**
  * Tags the core reads itself (reply.ts, heads.ts) or that are HTML: no plugin may take one. A plugin's own
@@ -105,11 +106,14 @@ export type Contribution = { plugin: string } & (
   | { kind: "routine"; id: string; cron: string; command: string }
   /** A tag bots may write in a reply (`<tag …>body</tag>`): taken out of the text and handed to the plugin's program part. */
   | { kind: "replyTag"; tag: string }
-  /** Words every bot of `roles` is told in its instructions, at `after`. */
-  | { kind: "promptSection"; id: string; text: string; after: PromptAnchor; roles: PromptRole[]; command?: string }
+  /**
+   * One line of the prompt architecture's slot `slot`, told to the bots of `roles` (on `engines`, when they have `requires`). `skill` names the plugin's
+   * skill the line points to. `legacy` is the `after` of an old `promptSections` entry this was read from (its text cut to the slot's cap).
+   */
+  | { kind: "promptSlot"; id: string; slot: PluginSlotId; line: string; roles: PromptRole[]; engines?: (typeof SLOT_ENGINES)[number][]; requires?: SlotCapability[]; skill?: string; command?: string; legacy?: PromptAnchor }
   /**
    * A command the bots run: a script of the plugin that Botling runs with Node (or, in the app, as its own `flag` argument), and the
-   * guide to it. A prompt section names one with `command`; `{{command}}` and `{{docs}}` in its text are what the bots are given.
+   * guide to it. A prompt slot line names one with `command`; `{{command}}` and `{{docs}}` in it are what the bots are given.
    * Shipped plugins only.
    */
   | { kind: "agentCommand"; id: string; script: string; flag: string; docs: string | null }
@@ -146,11 +150,13 @@ const visible = (folder: FolderView, path: string) => folder.list(path).filter((
  * that is wrong is left out. `owned`: ids must start with "<plugin>." (botling manifests; old ones are
  * read as they are, since some settings never had the prefix).
  */
-export function readContributions(plugin: string, contributes: unknown, claude: string | undefined, owned: boolean, folder: FolderView): { contributions: Contribution[]; problems: string[] } {
+export function readContributions(plugin: string, contributes: unknown, claude: string | undefined, owned: boolean, folder: FolderView): { contributions: Contribution[]; problems: string[]; warnings: string[] } {
   const out: Contribution[] = [];
   const problems: string[] = [];
+  /** What is read but will not be next release (an old `promptSections` entry cut to a slot's cap): the entry still loads. */
+  const warnings: string[] = [];
   const c = contributes ?? {};
-  if (!isObject(c)) return { contributions: claude === undefined ? [] : [agentPart(plugin, claude, {}, folder)], problems: ["contributes has the wrong type."] };
+  if (!isObject(c)) return { contributions: claude === undefined ? [] : [agentPart(plugin, claude, {}, folder)], problems: ["contributes has the wrong type."], warnings };
 
   const list = (key: string): Record<string, unknown>[] => {
     if (c[key] == null) return [];
@@ -185,7 +191,7 @@ export function readContributions(plugin: string, contributes: unknown, claude: 
   };
   const oneOf = <T extends string>(allowed: readonly T[], value: string | undefined, fallback: T): T | null =>
     value === undefined ? fallback : (allowed as readonly string[]).includes(value) ? value as T : null;
-  const named = (values: readonly string[]) => values.slice(0, -1).join(", ") + " or " + values.at(-1);
+  const named = (values: readonly string[]) => (values.length === 1 ? values[0]! : values.slice(0, -1).join(", ") + " or " + values.at(-1));
 
   const commands = list("commands");
   commands.forEach((entry, index) => {
@@ -329,6 +335,38 @@ export function readContributions(plugin: string, contributes: unknown, claude: 
     if (out.some((other) => other.kind === "replyTag" && other.tag === f.tag)) { problems.push(`Reply tag "${f.tag}" is declared twice.`); return; }
     out.push({ kind: "replyTag", plugin, tag: f.tag });
   });
+  list("promptSlots").forEach((entry, index) => {
+    const label = `contributes.promptSlots.${index}`;
+    const f = fields(entry, label, ["id", "slot", "line", "skill?", "command?"]);
+    if (!f) return;
+    if (!(PLUGIN_SLOT_IDS as readonly string[]).includes(f.slot)) {
+      problems.push(f.slot === "work.rules"
+        ? `Prompt slot "${f.id}": work.rules is filled by the orchestration rules, a plugin may use ${named(PLUGIN_SLOT_IDS)}.`
+        : `Prompt slot "${f.id}": slot "${f.slot}" must be ${named(PLUGIN_SLOT_IDS)}.`);
+      return;
+    }
+    const slot = f.slot as PluginSlotId;
+    const cap = SLOT_CAPS[slot].entry;
+    if (!f.line.trim() || /[\r\n]/.test(f.line)) { problems.push(`Prompt slot "${f.id}": its line must be one non-empty line (no line breaks).`); return; }
+    if (f.line.length > cap) { problems.push(`Prompt slot "${f.id}": its line is ${f.line.length} characters; slot ${slot} takes at most ${cap}. Keep the line short and put the detail in the plugin's skill.`); return; }
+    if (/^\s*[-*•]/.test(f.line)) { problems.push(`Prompt slot "${f.id}": write the line without a leading list marker (the app adds it).`); return; }
+    const roles = entry.roles ?? [...PROMPT_ROLES];
+    if (!Array.isArray(roles) || !roles.length || roles.some((role) => !(PROMPT_ROLES as readonly unknown[]).includes(role))) { problems.push(`Prompt slot "${f.id}": roles must be a list of ${named(PROMPT_ROLES)}.`); return; }
+    const engines = entry.engines;
+    if (engines != null && (!Array.isArray(engines) || !engines.length || engines.some((engine) => !(SLOT_ENGINES as readonly unknown[]).includes(engine)))) { problems.push(`Prompt slot "${f.id}": engines must be a list of ${named(SLOT_ENGINES)}.`); return; }
+    const requires = entry.requires;
+    if (requires != null && (!Array.isArray(requires) || requires.some((need) => !(SLOT_CAPABILITIES as readonly unknown[]).includes(need)))) { problems.push(`Prompt slot "${f.id}": requires must be a list of ${named(SLOT_CAPABILITIES)}.`); return; }
+    if (f.skill !== undefined && !ownSkill(f.skill)) { problems.push(`Prompt slot "${f.id}": skill "${f.skill}" must name a skill of this plugin as "${plugin}:<skill folder>".`); return; }
+    if (ownId("Prompt slot", f.id)) {
+      out.push({
+        kind: "promptSlot", plugin, id: f.id, slot, line: f.line, roles: PROMPT_ROLES.filter((role) => roles.includes(role)),
+        ...(Array.isArray(engines) ? { engines: SLOT_ENGINES.filter((engine) => engines.includes(engine)) } : {}),
+        ...(Array.isArray(requires) && requires.length ? { requires: SLOT_CAPABILITIES.filter((need) => requires.includes(need)) } : {}),
+        ...(f.skill !== undefined ? { skill: f.skill } : {}), ...(f.command !== undefined ? { command: f.command } : {}),
+      });
+    }
+  });
+  // The old `promptSections`, for one release: each entry is a line of the slot its `after` maps to, cut to that slot's cap (the warning names it).
   list("promptSections").forEach((entry, index) => {
     const f = fields(entry, `contributes.promptSections.${index}`, ["id", "text", "after?"]);
     if (!f) return;
@@ -341,7 +379,13 @@ export function readContributions(plugin: string, contributes: unknown, claude: 
       return;
     }
     if (entry.command != null && typeof entry.command !== "string") { problems.push(`Prompt section "${f.id}": command has the wrong type.`); return; }
-    if (ownId("Prompt section", f.id)) out.push({ kind: "promptSection", plugin, id: f.id, text: f.text, after, roles: PROMPT_ROLES.filter((role) => roles.includes(role)), ...(typeof entry.command === "string" ? { command: entry.command } : {}) });
+    const slot = LEGACY_ANCHOR_SLOT[after];
+    const cut = oneLine(f.text, SLOT_CAPS[slot].entry);
+    if (cut.changed) {
+      const what = cut.line.endsWith("…") ? `cut to ${SLOT_CAPS[slot].entry} characters (${f.text.length} written)` : "joined into one line";
+      warnings.push(`Prompt section "${f.id}" of ${plugin} (promptSections) is read as one line of the slot ${slot}, ${what}. Move the detail into the plugin's skill and declare the line in contributes.promptSlots; the next release refuses a promptSections text that is longer than one line.`);
+    }
+    if (ownId("Prompt section", f.id)) out.push({ kind: "promptSlot", plugin, id: f.id, slot, line: cut.line, roles: PROMPT_ROLES.filter((role) => roles.includes(role)), legacy: after, ...(typeof entry.command === "string" ? { command: entry.command } : {}) });
   });
   list("agentCommands").forEach((entry, index) => {
     const f = fields(entry, `contributes.agentCommands.${index}`, ["id", "script", "flag", "docs?"]);
@@ -353,7 +397,15 @@ export function readContributions(plugin: string, contributes: unknown, claude: 
   // Skills and agents as provider-layer.md §8.4 names them (`contributes.skills`, `contributes.agents`).
   const agent = { skills: path(c, "skills"), agents: path(c, "agents"), mcp: path(c, "mcp") };
   if (claude !== undefined || agent.skills || agent.agents || agent.mcp) out.push(agentPart(plugin, claude ?? null, agent, folder));
-  return { contributions: out, problems };
+  return { contributions: out, problems, warnings };
+
+  /** Whether `name` ("<plugin>:<skill folder>") names a skill this plugin ships (a folder with a SKILL.md in its `skills` folder or its Claude part's). */
+  function ownSkill(name: string): boolean {
+    const [owner, skill, ...rest] = name.split(":");
+    if (owner !== plugin || !skill || rest.length || !/^[A-Za-z0-9_-]{1,64}$/.test(skill)) return false;
+    const own = typeof c.skills === "string" && insidePlugin(c.skills) ? posix.normalize(c.skills).replace(/\/+$/, "") : null;
+    return [claude && posix.join(claude, "skills"), own].some((dir) => !!dir && folder.exists(`${dir}/${skill}/SKILL.md`));
+  }
 
   /** A folder or file the manifest names, when it is a relative path inside the plugin. */
   function path(object: Record<string, unknown>, key: string): string | null {
@@ -363,6 +415,23 @@ export function readContributions(plugin: string, contributes: unknown, claude: 
     if (!insidePlugin(value)) { problems.push(`contributes.${key} "${value}" must be a relative path inside the plugin folder.`); return null; }
     return posix.normalize(value).replace(/\/+$/, "");
   }
+}
+
+/**
+ * `text` as one line of at most `cap` characters: runs of white space (line breaks too) become one space, a leading list marker goes, and a longer text is cut at
+ * a word and ends in "…" (never inside a `{{placeholder}}`). `changed`: the text was not already such a line.
+ */
+export function oneLine(text: string, cap: number): { line: string; changed: boolean } {
+  const trimmed = text.trim();
+  const joined = trimmed.replace(/\s+/g, " ");
+  const flat = joined.replace(/^[-*•]\s+/, "");
+  if (flat.length <= cap) return { line: flat, changed: joined !== trimmed };
+  let cut = flat.slice(0, cap - 1);
+  const open = cut.lastIndexOf("{{");
+  if (open !== -1 && cut.indexOf("}}", open) === -1) cut = cut.slice(0, open);
+  const space = cut.lastIndexOf(" ");
+  if (space > cap / 2) cut = cut.slice(0, space);
+  return { line: `${cut.replace(/[\s,;:.]+$/, "")}…`, changed: true };
 }
 
 /** The agent part: a Claude Code plugin folder's skills/, agents/ and .mcp.json, and the folders the manifest names. */

@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node
 import { join } from "node:path";
 import { parseReply, saysNothing } from "../../src/core/reply";
 import { CARD_TAG_RULE } from "../../src/core/card-rule";
-import { botPrompts, CORE_PROMPT_SECTIONS, desktopPrompts, REMOVE_BOT_RULE, routinesRule, WHITEBOARD_PICTURE_LINE } from "../../src/core/prompts";
+import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, REMOVE_BOT_RULE, routinesRule, WHITEBOARD_PICTURE_LINE } from "../../src/core/prompts";
 import { tempDir, until } from "../helpers";
 import { CoreHarness } from "../core-harness";
 import { writeLibrary } from "../fixtures/components";
@@ -34,13 +34,13 @@ describe("<whiteboard> in a reply", () => {
 
 describe("the line bots are told", () => {
   const profile = (role: "main" | "manager" | "bot") => ({ name: "P", role, folder: "/tmp/p", memoryPath: role === "main" ? "memory.md" : ".bot/memory.md", job: role === "bot" ? "News" : null });
-  it("is added after the <show> line for every bot but the main bot; the Swift-matched prompts stay as they are", () => {
+  it("is added after the <show> lines for every bot but the main bot; the Swift-matched prompts stay as they are", () => {
     for (const role of ["manager", "bot"] as const) {
       const plain = botPrompts({ profile: profile(role) });
       const system = desktopPrompts(plain, profile(role)).system;
       expect(plain.system).not.toContain("<whiteboard");
       // Right after the <show> line come the card-scripts line (0589b74b: every bot but the main bot has it) and then the picture line.
-      const at = system.indexOf(`\n${WHITEBOARD_PICTURE_LINE}\n`);
+      const at = system.indexOf(`\n- ${WHITEBOARD_PICTURE_LINE}\n`);
       expect(at).toBeGreaterThan(0);
       expect(system.slice(0, at)).toMatch(/<\/show> to your reply\.\n  Preprocess scripts you write for your own cards go in \.bot\/card-scripts\/[^\n]*$/);
     }
@@ -51,9 +51,10 @@ describe("the line bots are told", () => {
       .replace(`\n${CARD_TAG_RULE}`, "")
       .replace(/^- Routines support [^\n]*\n(?:  [^\n]*\n)*?  Claude may edit this legacy file[^\n]*$/m, () => routinesRule("/tmp/p/routines.cron"))
       .replace("To remove or rename a bot, tell the user to right-click it in the left column.", "To rename a bot, tell the user to right-click it in the left column; to remove one, use <remove-bot> (below).")}\n${REMOVE_BOT_RULE}`);
-    expect(WHITEBOARD_PICTURE_LINE).toContain('<whiteboard name="component name" size="1x1">JSON</whiteboard>');
-    // It is the core's prompt section that botling.whiteboard's first version repeats byte for byte.
-    expect(CORE_PROMPT_SECTIONS).toContainEqual({ id: "botling.whiteboard.picture", text: WHITEBOARD_PICTURE_LINE, after: "show", roles: ["manager", "bot"] });
+    expect(WHITEBOARD_PICTURE_LINE).toContain('<whiteboard name="component" size="1x1">JSON</whiteboard>');
+    expect(WHITEBOARD_PICTURE_LINE).not.toContain("\n");
+    // It is the core's one-line slot entry (actions.tags, no components on Antigravity); botling.whiteboard's own line of the same id adds the skill to load.
+    expect(CORE_SLOT_ENTRIES).toContainEqual({ id: "botling.whiteboard.picture", slot: "actions.tags", line: WHITEBOARD_PICTURE_LINE, roles: ["manager", "bot"], engines: ["claude", "codex"], requires: ["components"] });
   });
 });
 

@@ -11,14 +11,14 @@ import { runCli } from "../../reports/cli";
 import { BotCards } from "../../src/core/bot/cards";
 import { COMPONENT_LIMIT, ComponentLibrary, builtInTag, componentKnowledgeFor, countedComponents, knowledgeChanges, knowledgeFull } from "../../src/core/components/library";
 import { AGY_REPLY_REMINDER } from "../../src/core/agent/agy-acp";
-import { CARD_CHART_RULE, CARD_WHEN_RULE, INLINE_BLOCK_GUIDANCE, INLINE_EXAMPLES, INLINE_HANDOFF_SENTENCE, headWritesCards, RESULTS_LIST, RESULTS_LIST_INLINE, REPORT_RULE_ALL_TO_PAGE, REPORT_RULE_BY_CARD, REPORT_RULE_BY_SIZE, inlineBlocksFor } from "../../src/core/inline-blocks";
+import { CARD_CHART_RULE, CARD_WHEN_RULE, INLINE_BLOCK_GUIDANCE, INLINE_EXAMPLES, INLINE_HANDOFF_SENTENCE, headWritesCards, RESULTS_LIST, RESULTS_LIST_INLINE, inlineBlocksFor } from "../../src/core/inline-blocks";
 import { MaintainerDesk } from "../../src/core/maintainer";
 import { pluginGuideFiles } from "../../src/core/plugin-guide-text";
 import { launchSettings } from "../../src/core/settings";
 import { botPrompts, desktopPrompts, type ReportTool } from "../../src/core/prompts";
 import { CARD_TAG_RULE } from "../../src/core/card-rule";
 import { cardSystemPrompt } from "../../src/core/worker-cards";
-import { REPORT_SECTION, reportSections } from "../report-section";
+import { REPORT_SLOT, reportPageLine, reportSlots } from "../report-section";
 import { tempDir } from "../helpers";
 
 const cardsFolder = new URL("../../builtin-plugins/botling.cards/components", import.meta.url).pathname;
@@ -185,14 +185,12 @@ describe("the guidance in the prompt", () => {
     expect(INLINE_BLOCK_GUIDANCE).not.toContain("a few numbers never need a page");
     // It no longer sends a data chart to a page.
     expect(INLINE_BLOCK_GUIDANCE).not.toMatch(/a data chart \(matplotlib figure\)/);
-    expect(REPORT_RULE_BY_SIZE).not.toMatch(/a data figure/);
-    expect(REPORT_RULE_BY_SIZE).toContain("a chart into ONE inline chart (inline-chart) or a matplotlib PNG shown inline (the chart rule)");
   });
 });
 
 describe("a Claude head with app workers writes only <card> (the guidance moved to the card worker)", () => {
   const head = (engine: "claude" | "codex" | "agy", workers: boolean, inlineBlocks = true, role: "main" | "manager" | "bot" = "manager") =>
-    desktopPrompts(botPrompts({ profile: profile(role), engine, inlineBlocks }), profile(role), engine, workers, reportSections(tool), undefined, inlineBlocks).system;
+    desktopPrompts(botPrompts({ profile: profile(role), engine, inlineBlocks }), profile(role), engine, workers, reportSlots(tool), undefined, inlineBlocks).system;
 
   it("has the <card> rule and the rule for when to use it, and neither the chart rule nor the examples", () => {
     for (const role of ["main", "manager", "bot"] as const) {
@@ -235,7 +233,7 @@ describe("a Claude head with app workers writes only <card> (the guidance moved 
   });
   it("Maintainer keeps the guidance: a card of its own would hand the chart it describes back to itself", () => {
     const maintainer = { ...profile("bot"), id: "DEC0DE00-0000-4000-8000-00000000DEC0" };
-    const text = desktopPrompts(botPrompts({ profile: maintainer, engine: "claude", inlineBlocks: true }), maintainer, "claude", true, reportSections(tool), undefined, true).system;
+    const text = desktopPrompts(botPrompts({ profile: maintainer, engine: "claude", inlineBlocks: true }), maintainer, "claude", true, reportSlots(tool), undefined, true).system;
     expect(text).toContain(INLINE_BLOCK_GUIDANCE);
     expect(text).not.toContain(CARD_WHEN_RULE);
     expect(headWritesCards("claude", true, true, true)).toBe(false);
@@ -257,8 +255,8 @@ describe("a Claude head with app workers writes only <card> (the guidance moved 
 });
 
 describe("a progress or status reply leads with a progress block (2026-11-19, the user: the bot rarely drew a progress card, even asked \"what is the progress\")", () => {
-  const claudeHead = desktopPrompts(botPrompts({ profile: profile("bot"), engine: "claude", inlineBlocks: true }), profile("bot"), "claude", true, reportSections(tool), undefined, true).system;
-  const codexHead = desktopPrompts(botPrompts({ profile: profile("bot"), engine: "codex", inlineBlocks: true }), profile("bot"), "codex", false, reportSections(tool), undefined, true).system;
+  const claudeHead = desktopPrompts(botPrompts({ profile: profile("bot"), engine: "claude", inlineBlocks: true }), profile("bot"), "claude", true, reportSlots(tool), undefined, true).system;
+  const codexHead = desktopPrompts(botPrompts({ profile: profile("bot"), engine: "codex", inlineBlocks: true }), profile("bot"), "codex", false, reportSlots(tool), undefined, true).system;
   /** The sentence about progress and status in a rule text. */
   const sentence = (rule: string): string => {
     const found = /[^.]*\bstatus\b[^.]*\./i.exec(rule.replace(/\(e\.g\./g, "(eg"));
@@ -298,61 +296,41 @@ describe("a progress or status reply leads with a progress block (2026-11-19, th
   });
 });
 
-describe("the report rule by size", () => {
-  const manifestText = REPORT_SECTION.text;
-  // `workers` false: a head without app workers writes no <card>, so it keeps the by-size rule (its inline blocks are its own); with workers it writes only <card>.
+describe("the report page line and the inline guidance (M2: the plugin's line is one line for every head; the by-size sentence swap is gone)", () => {
+  // `workers` false: a head without app workers writes no <card>; with workers it writes only <card>.
   const page = (inlineBlocks: boolean, engine: "claude" | "codex" | "agy" = "claude", role: "main" | "manager" | "bot" = "manager", workers = true) =>
-    desktopPrompts(botPrompts({ profile: profile(role), engine, inlineBlocks }), profile(role), engine, workers, reportSections(tool), undefined, inlineBlocks);
+    desktopPrompts(botPrompts({ profile: profile(role), engine, inlineBlocks }), profile(role), engine, workers, reportSlots(tool), undefined, inlineBlocks);
+  /** The page line as the text carries it (the artifacts folder in it is the head's own). */
+  const LINE_MARK = "load the report skill (botling.report)";
+  const lines = (text: string) => text.split("\n").filter((l) => l.includes(LINE_MARK));
+  const line = reportPageLine(tool, "<your artifacts folder>");
 
-  it("the manifest still says the sentence the swap replaces (change the swap with the manifest, never one of them)", () => {
-    expect(manifestText).toContain(`- ${REPORT_RULE_ALL_TO_PAGE}`);
-    expect(REPORT_RULE_BY_SIZE).toMatch(/ONE inline report block/);
+  it("the ask-only rule for a page is said by the guidance and by the results rule, in the core's words (no length trigger anywhere)", () => {
     // A page only on the user's ask, or after the bot asked in chat and they agreed (the user, 2026-11-18: "我覺得只有我強制要求要報告。或著是你需要強制的在對話裡面問我要報告並且經過我同意之後才可用"); no length trigger.
-    expect(REPORT_RULE_BY_SIZE).toMatch(/^Default is inline; a report page is made only when asked\./);
-    expect(REPORT_RULE_BY_SIZE).toMatch(/Make a report page ONLY when the user explicitly asks for a report or a page, or after you asked in the chat \("Do you want this as a report page\?"\) and the user agreed; never on your own, however long the content is/);
-    expect(REPORT_RULE_BY_SIZE).toMatch(/long content goes in as several blocks or as text/);
-    expect(REPORT_RULE_ALL_TO_PAGE).toMatch(/^A report page is made ONLY when the user explicitly asks for a report or a page, or after you asked in the chat/);
-    for (const rule of [REPORT_RULE_BY_SIZE, REPORT_RULE_ALL_TO_PAGE, INLINE_BLOCK_GUIDANCE, INLINE_HANDOFF_SENTENCE, RESULTS_LIST, RESULTS_LIST_INLINE]) {
+    for (const rule of [INLINE_BLOCK_GUIDANCE, INLINE_HANDOFF_SENTENCE, RESULTS_LIST, RESULTS_LIST_INLINE, line]) {
       expect(rule).not.toMatch(/really long|more than 3 blocks|long read|page is the exception/);
     }
     expect(INLINE_BLOCK_GUIDANCE).toMatch(/Default is inline: a report page is made only when the user explicitly asks for a report or a page, or after you asked in the chat and they agreed \(link only\); long content goes in as several blocks or as text/);
+    expect(RESULTS_LIST).toContain("a report or comparison only when the user asks or agrees after you ask in the chat");
+    expect(RESULTS_LIST_INLINE).toContain("pages the user asks for (or agrees to after you ask in the chat)");
   });
-  it("a bot with the guidance is told by size; the rest of the page rule is untouched", () => {
+  it("every head gets the same one line, whatever the guidance, the engine or the workers (no swap of a sentence inside the plugin's text)", () => {
+    for (const [inlineBlocks, engine, role, workers] of [[true, "claude", "manager", false], [true, "claude", "manager", true], [false, "claude", "manager", true], [true, "claude", "main", true], [true, "claude", "bot", false], [true, "codex", "manager", false], [true, "agy", "manager", true]] as const) {
+      const text = page(inlineBlocks, engine, role, workers).system;
+      expect(lines(text), `${inlineBlocks} ${engine} ${role} ${workers}`).toHaveLength(1);
+      expect(lines(text)[0].replace(/ '[^']*<english-name>\.html'/, "").replace(/ \S*<english-name>\.html/, "")).toBe(line.replace(/ '[^']*<english-name>\.html'/, "").replace(/ \S*<english-name>\.html/, ""));
+      expect(text).not.toContain("Default is inline; a report page is made only when asked.");
+    }
+    for (const role of ["main", "manager", "bot"] as const) expect(page(true, "claude", role).codexWorkerSystem).toContain(LINE_MARK);
+  });
+  it("a bot with the guidance keeps the page line next to the results rule, and the rest of the guidance untouched", () => {
     const text = page(true, "claude", "manager", false).system;
-    expect(text).toContain(REPORT_RULE_BY_SIZE);
-    expect(text).not.toContain(REPORT_RULE_ALL_TO_PAGE);
-    expect(text).toContain("Build every report page (status, decision, investigation, comparison, plan, results, explainer) from a ReportSpec v2 JSON");
-    expect(text).toContain("opens with one sentence that answers the user's question");
+    expect(text).toContain(INLINE_BLOCK_GUIDANCE);
+    expect(text).toContain(RESULTS_LIST_INLINE);
+    expect(lines(text)).toHaveLength(1);
   });
-  it("any other bot keeps the whole rule, and Codex workers (who only build pages) keep it too", () => {
-    expect(page(false).system).toContain(REPORT_RULE_ALL_TO_PAGE);
-    expect(page(false).system).not.toContain(REPORT_RULE_BY_SIZE);
-    for (const role of ["main", "manager", "bot"] as const) {
-      expect(page(true, "claude", role).codexWorkerSystem).toContain(REPORT_RULE_ALL_TO_PAGE);
-      expect(page(true, "claude", role).codexWorkerSystem).not.toContain(REPORT_RULE_BY_SIZE);
-      expect(page(true, "claude", role, false).system).toContain(REPORT_RULE_BY_SIZE);
-    }
-  });
-  it("a head that writes only <card> is told the same rule in terms of the card: no inline block, inline-chart or matplotlib named to it; Maintainer keeps the by-size rule (it draws)", () => {
-    expect(REPORT_RULE_BY_CARD).not.toBe(REPORT_RULE_BY_SIZE);
-    expect(REPORT_RULE_BY_CARD).toContain("or a chart goes into ONE <card> in the chat reply (the <card> rule);");
-    for (const gone of ["inline report block", "inline-chart", "matplotlib", "the chart rule", "the inline blocks rule"]) expect(REPORT_RULE_BY_CARD).not.toContain(gone);
-    // Only that sentence differs: the ask-only rule for a page is word for word the same.
-    expect(REPORT_RULE_BY_CARD.slice(REPORT_RULE_BY_CARD.indexOf("long content goes in")).length).toBeGreaterThan(200);
-    expect(REPORT_RULE_BY_SIZE.endsWith(REPORT_RULE_BY_CARD.slice(REPORT_RULE_BY_CARD.indexOf("long content goes in")))).toBe(true);
-    for (const role of ["main", "manager", "bot"] as const) {
-      const text = page(true, "claude", role).system;
-      expect(text, role).toContain(REPORT_RULE_BY_CARD);
-      expect(text, role).not.toContain(REPORT_RULE_BY_SIZE);
-    }
-    const maintainer = { ...profile("bot"), id: "DEC0DE00-0000-4000-8000-00000000DEC0" };
-    const text = desktopPrompts(botPrompts({ profile: maintainer, engine: "claude", inlineBlocks: true }), maintainer, "claude", true, reportSections(tool), undefined, true).system;
-    expect(text).toContain(REPORT_RULE_BY_SIZE);
-    expect(text).not.toContain(REPORT_RULE_BY_CARD);
-  });
-  it("the whole rule names no inline blocks (Antigravity, Codex workers and a bot without the guidance have none), and the component docs send nothing to a page on their own", () => {
-    expect(REPORT_RULE_ALL_TO_PAGE).not.toMatch(/block|component|<card>/);
-    expect(REPORT_RULE_ALL_TO_PAGE).toContain("Without that, the result stays in chat as text.");
+  it("the line names no inline blocks (Antigravity, Codex workers and a bot without the guidance have none), and the component docs and the skill send nothing to a page on their own", () => {
+    expect(REPORT_SLOT.line).not.toMatch(/block|component|<card>/);
     for (const text of [page(false).system, page(true, "agy").system, page(true, "claude", "manager").codexWorkerSystem]) expect(text).not.toContain("several blocks");
     const about = readFileSync(join(cardsFolder, "inline-report-block", "about.md"), "utf8");
     expect(about).not.toMatch(/publish a report page instead|use a full report page/);
@@ -365,21 +343,15 @@ describe("the report rule by size", () => {
     expect(AGY_REPLY_REMINDER).toContain("long content is not a reason for a report page: make one only when the user asks for it or agrees after you ask in the chat");
     expect(AGY_REPLY_REMINDER).not.toMatch(/goes into a report page|really long|more than 3 blocks/);
   });
-  it("Antigravity keeps the whole rule (no inline blocks there), whatever it is asked for", () => {
-    expect(page(true, "agy").system).toContain(REPORT_RULE_ALL_TO_PAGE);
-    expect(page(true, "agy").system).not.toContain(REPORT_RULE_BY_SIZE);
-  });
-  it("a plugin that rewrote the sentence is not half-edited: no match, no change", () => {
-    const rewritten = [{ plugin: "botling.report", ...REPORT_SECTION, text: manifestText.replace("A report page is made ONLY", "A report page gets made ONLY"), tool }];
-    const text = desktopPrompts(botPrompts({ profile: profile(), inlineBlocks: true }), profile(), "claude", true, rewritten as never, undefined, true).system;
-    expect(text).toContain("A report page gets made ONLY when the user explicitly asks");
-    expect(text).not.toContain(REPORT_RULE_BY_SIZE);
+  it("Antigravity gets the line and no inline blocks, whatever it is asked for", () => {
+    expect(lines(page(true, "agy").system)).toHaveLength(1);
+    expect(page(true, "agy").system).not.toContain("several blocks");
   });
 });
 
 describe("what a worker hands back (inline first)", () => {
   const told = (inlineBlocks: boolean, role: "main" | "manager" | "bot" = "manager", engine: "claude" | "codex" | "agy" = "claude", delegation: string | null = null) =>
-    desktopPrompts(botPrompts({ profile: profile(role), engine, inlineBlocks }), { ...profile(role), delegation }, engine, true, reportSections(tool), undefined, inlineBlocks).system;
+    desktopPrompts(botPrompts({ profile: profile(role), engine, inlineBlocks }), { ...profile(role), delegation }, engine, true, reportSlots(tool), undefined, inlineBlocks).system;
   it("a bot with the guidance tells its workers to hand back the data and a re-runnable script path (never component JSON; the head shows it with a <card>), a page only on request or after the bot asked and the user agreed", () => {
     for (const role of ["manager", "bot"] as const) {
       const text = told(true, role);
