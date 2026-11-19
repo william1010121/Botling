@@ -22,7 +22,6 @@ export function assertPrivate(file) {
   if (ignored.error) throw new Error(`cannot tell whether ${target} is ignored by git (${ignored.error.message}): refusing to write private chat text there`);
   if (ignored.status === 0) return target;
   const inside = git("rev-parse", "--is-inside-work-tree");
-  if (inside.error) throw new Error(`cannot tell whether ${target} is in a git work tree (${inside.error.message}): refusing to write private chat text there`);
   if (inside.status !== 0 && inside.status !== 128) throw new Error(`git failed (exit ${inside.status}) for ${target}: refusing to write private chat text there`);
   if (inside.status === 0 && inside.stdout.trim() === "true") throw new Error(`${target} is not ignored by git: the bench's cases and results hold private chat text; use bench/prompt/data/ (ignored) or a folder outside the repo`);
   return target;
