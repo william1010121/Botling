@@ -1,0 +1,213 @@
+#!/usr/bin/env node
+// Trigger bench runner (docs: README.md): the cases through `claude -p` with no tools, once per run and prompt variant, scored by score.mjs.
+//
+//   node desktop/scripts/prompt-bench/run.mjs --cases cases.json --out <dir> --variant live=<checkout> --variant main=<checkout>[@salt] [--runs 3] [--model opus]
+//        [--effort medium] [--concurrency 4] [--budget 50] [--limit n] [--only id,id] [--data <server dir>] [--dry]
+//
+// Each variant is a checkout (a git worktree) whose own prompt code makes the system text of each case's bot through dump-prompt.mjs
+// (the real `CoreSend.prompts()`), appended to the model's system prompt. A case's chat history goes in as a synthetic transcript
+// that is resumed (and forked, so it is never changed): the model sees the earlier turns as its own. The message that began the turn is
+// the prompt (a worker's note is framed as the app frames it, `<app_worker_note>`).
+//
+// Samples are keyed by (prompt text, case, run, salt): two variants whose prompt for a bot is the same text share the samples, so the
+// same text is never paid for twice; `@salt` on a variant makes independent samples of the same text (an A/A replicate, the noise floor).
+// The runner writes <out>/samples.jsonl (one line per call, appended, so a rerun resumes) and <out>/ledger.json; it stops before a call
+// that could take the spend over --budget. Cost is what `claude -p` reports (`total_cost_usd`).
+
+import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { aggregate, scoreReply } from "./score.mjs";
+import { bundle, parseArgs as dumpArgs } from "../dump-prompt.mjs";
+
+const sha = (s) => createHash("sha256").update(s).digest("hex");
+
+/** Chat messages as alternating user and assistant turns: neighbours of one role are joined, and the turns start with the user's. */
+export function turnsOf(history, note) {
+  const turns = [];
+  for (const h of history) {
+    const role = h.role === "assistant" ? "assistant" : "user";
+    const text = h.kind === "note" ? note(h) : h.text;
+    if (turns.length && turns[turns.length - 1].role === role) turns[turns.length - 1].text += `\n\n${text}`;
+    else turns.push({ role, text });
+  }
+  while (turns.length && turns[0].role !== "user") turns.shift();
+  while (turns.length && turns[turns.length - 1].role !== "assistant") turns.pop();
+  return turns;
+}
+
+/** The claude project folder name of a working directory. */
+export const slugOf = (cwd) => cwd.replace(/[/.]/g, "-");
+
+/** Writes the transcript `claude --resume` reads; returns its session id. */
+export function writeTranscript(cwd, turns, sid) {
+  const dir = join(homedir(), ".claude", "projects", slugOf(cwd));
+  mkdirSync(dir, { recursive: true });
+  const now = new Date().toISOString();
+  let parent = null;
+  const lines = turns.map((t, i) => {
+    const uuid = `${sid.slice(0, 24)}${String(i).padStart(12, "0")}`;
+    const base = { parentUuid: parent, isSidechain: false, userType: "external", cwd, sessionId: sid, version: "2.1.328", gitBranch: "", type: t.role, uuid, timestamp: now };
+    parent = uuid;
+    if (t.role === "user") return JSON.stringify({ ...base, message: { role: "user", content: t.text } });
+    return JSON.stringify({ ...base, message: { id: `msg_${uuid.slice(0, 20)}`, type: "message", role: "assistant", model: "claude-opus-5-5", content: [{ type: "text", text: t.text }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } });
+  });
+  writeFileSync(join(dir, `${sid}.jsonl`), `${lines.join("\n")}\n`);
+  return dir;
+}
+
+function claude(args, cwd, timeoutMs) {
+  return new Promise((done) => {
+    const child = spawn("claude", args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
+    let out = "", err = "";
+    const timer = setTimeout(() => { child.kill("SIGKILL"); done({ ok: false, error: `timeout after ${timeoutMs / 1000}s`, out, err }); }, timeoutMs);
+    child.stdout.on("data", (d) => { out += d; });
+    child.stderr.on("data", (d) => { err += d; });
+    child.on("close", (code) => { clearTimeout(timer); done({ ok: code === 0, error: code === 0 ? null : `exit ${code}`, out, err }); });
+    child.on("error", (e) => { clearTimeout(timer); done({ ok: false, error: String(e), out, err }); });
+  });
+}
+
+function parseResult(out) {
+  const i = out.indexOf("{"), j = out.lastIndexOf("}");
+  if (i < 0 || j < i) return null;
+  try { return JSON.parse(out.slice(i, j + 1)); } catch { return null; }
+}
+
+export function parseVariants(list) {
+  return list.map((v) => {
+    const m = /^([^=]+)=([^@]+)(?:@(.+))?$/.exec(v);
+    if (!m) throw new Error(`--variant wants name=checkout[@salt], not "${v}"`);
+    return { name: m[1], root: resolve(m[2]), salt: m[3] ?? "" };
+  });
+}
+
+function table(agg, title) {
+  const cols = ["cases", "runs", "passPct", "cardRecallPct", "falseCardPct", "choicesPct", "tablePct", "bulletsPct", "same3Pct", "langMatchPct", "meanChars"];
+  const rows = [`### ${title}`, "", `| class | ${cols.join(" | ")} |`, `|---|${cols.map(() => "---").join("|")}|`];
+  for (const [k, v] of Object.entries(agg)) rows.push(`| ${k} | ${cols.map((c) => v[c] ?? "–").join(" | ")} |`);
+  return rows.join("\n");
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const all = (name) => args.flatMap((a, i) => (a === `--${name}` ? [args[i + 1]] : []));
+  const opt = (name, def) => all(name)[0] ?? def;
+  const casesFile = opt("cases"), outDir = opt("out");
+  if (!casesFile || !outDir || !all("variant").length) { process.stderr.write("usage: run.mjs --cases cases.json --out dir --variant name=checkout[@salt] ... [--runs 3] [--model opus] [--effort medium] [--concurrency 4] [--budget 50] [--limit n] [--only ids] [--data dir] [--dry]\n"); process.exit(2); }
+  const runs = Number(opt("runs", 3)), model = opt("model", "opus"), effort = opt("effort", "medium");
+  const concurrency = Number(opt("concurrency", 4)), budget = Number(opt("budget", 50)), timeoutMs = Number(opt("timeout", 150)) * 1000;
+  const dry = args.includes("--dry");
+  const only = opt("only") ? new Set(opt("only").split(",")) : null;
+  const variants = parseVariants(all("variant"));
+  let cases = JSON.parse(readFileSync(resolve(casesFile), "utf8")).cases.filter((c) => !only || only.has(c.id));
+  if (opt("limit")) cases = cases.slice(0, Number(opt("limit")));
+  const out = resolve(outDir);
+  mkdirSync(out, { recursive: true });
+  const cwd = join(out, "cwd");
+  mkdirSync(cwd, { recursive: true });
+  const realCwd = realpathSync(cwd);
+  const samplesFile = join(out, "samples.jsonl");
+  const done = new Map();
+  if (existsSync(samplesFile)) for (const line of readFileSync(samplesFile, "utf8").split("\n")) if (line.trim()) { const s = JSON.parse(line); if (s.ok) done.set(s.key, s); }
+
+  // 1. The system text of every (variant, bot), from the variant's own prompt code.
+  const data = opt("data");
+  const texts = new Map(); // `${variant}|${botId}` -> { text, sha, framing }
+  for (const v of variants) {
+    const built = await bundle(v.root);
+    try {
+      const framing = built.module.framing();
+      for (const botId of [...new Set(cases.map((c) => c.botId))]) {
+        const o = { ...dumpArgs([botId, "--engine", "claude", ...(data ? ["--data", data] : []), "--root", v.root]), mode: "json" };
+        const r = await built.module.run(o);
+        if (r.error) throw new Error(`${v.name}: bot ${botId}: ${r.error}`);
+        texts.set(`${v.name}|${botId}`, { text: r.prompts.system, sha: sha(r.prompts.system).slice(0, 16), framing });
+      }
+    } finally { built.cleanup(); }
+  }
+
+  // 2. The jobs: one per (prompt text, case, run, salt); variants with the same text share them.
+  const jobs = new Map();
+  const plan = [];
+  for (const v of variants) for (const c of cases) {
+    const t = texts.get(`${v.name}|${c.botId}`);
+    for (let run = 0; run < runs; run++) {
+      const key = sha(`${t.sha}|${c.id}|${run}|${v.salt}|${model}|${effort}`).slice(0, 20);
+      plan.push({ variant: v.name, caseId: c.id, run, key });
+      if (!jobs.has(key)) jobs.set(key, { key, c, run, system: t.text, promptSha: t.sha, framing: t.framing });
+    }
+  }
+  const todo = [...jobs.values()].filter((j) => !done.has(j.key));
+  const spent0 = [...done.values()].reduce((a, s) => a + (s.cost ?? 0), 0);
+  process.stdout.write(`variants ${variants.map((v) => v.name).join(", ")}; ${cases.length} cases x ${runs} runs; ${jobs.size} distinct calls (${plan.length} before sharing), ${done.size} done, ${todo.length} to do; spent so far $${spent0.toFixed(2)} of $${budget}\n`);
+  for (const v of variants) process.stdout.write(`  ${v.name}: ${[...new Set(cases.map((c) => texts.get(`${v.name}|${c.botId}`).sha))].length} distinct prompts, e.g. ${texts.get(`${v.name}|${cases[0].botId}`).sha}\n`);
+  if (dry) { process.stdout.write(`dry run: estimated $${(todo.length * 0.04).toFixed(2)} more\n`); return; }
+
+  // 3. The calls, with a ledger: no call starts when the spend so far plus every call in flight (at the dearest call yet) could pass the budget.
+  const transcripts = new Map();
+  const sessionOf = (c, framing) => {
+    if (transcripts.has(c.id)) return transcripts.get(c.id);
+    const turns = turnsOf(c.history, (h) => framing.note({ id: "00000000-0000-4000-8000-000000000000", run: 1, kind: "report", name: h.name ?? "worker", message: h.text, files: [] }));
+    let sid = null;
+    if (turns.length) { sid = createHash("sha1").update(`m0:${c.id}`).digest("hex"); sid = `${sid.slice(0, 8)}-${sid.slice(8, 12)}-4${sid.slice(13, 16)}-8${sid.slice(17, 20)}-${sid.slice(20, 32)}`; writeTranscript(realCwd, turns, sid); }
+    transcripts.set(c.id, sid);
+    return sid;
+  };
+  let spent = spent0, inflight = 0, maxCost = 0.06, stopped = false, next = 0, finished = 0;
+  const log = (s) => process.stdout.write(`${s}\n`);
+  const worker = async () => {
+    while (!stopped) {
+      const job = todo[next++];
+      if (!job) return;
+      if (spent + (inflight + 1) * maxCost * 1.5 > budget) { stopped = true; log(`budget: stopping before $${budget} (spent $${spent.toFixed(2)}, ${inflight} in flight)`); return; }
+      inflight++;
+      const { c, framing } = job;
+      const sid = sessionOf(c, framing);
+      const prompt = c.message.kind === "note" ? framing.note({ id: "00000000-0000-4000-8000-000000000000", run: 1, kind: "report", name: c.message.name ?? "worker", message: c.message.text, files: [] }) : c.message.text;
+      const base = ["-p", "--model", model, "--effort", effort, "--tools", "", "--append-system-prompt", job.system, "--output-format", "json", "--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands"];
+      const argv = sid ? [...base, "--resume", sid, "--fork-session", prompt] : [...base, prompt];
+      let sample = null;
+      for (let attempt = 0; attempt < 3 && !sample; attempt++) {
+        const t0 = Date.now();
+        const r = await claude(argv, cwd, timeoutMs);
+        const parsed = r.ok ? parseResult(r.out) : null;
+        if (parsed && typeof parsed.result === "string" && !parsed.is_error) {
+          const cost = Number(parsed.total_cost_usd ?? 0);
+          spent += cost; maxCost = Math.max(maxCost, cost);
+          sample = { key: job.key, ok: true, caseId: c.id, run: job.run, promptSha: job.promptSha, text: parsed.result, cost, ms: Date.now() - t0, features: scoreReply(parsed.result), usage: parsed.usage ?? null };
+        } else {
+          const cost = Number(parsed?.total_cost_usd ?? 0); spent += cost;
+          log(`  retry ${c.id}#${job.run} attempt ${attempt + 1}: ${r.error ?? parsed?.subtype ?? "no result"} ${r.err.slice(0, 120).replace(/\s+/g, " ")}`);
+        }
+      }
+      inflight--;
+      if (sample) { appendFileSync(samplesFile, `${JSON.stringify(sample)}\n`); done.set(job.key, sample); }
+      finished++;
+      if (finished % 10 === 0 || !sample) log(`  ${finished}/${todo.length} calls, spent $${spent.toFixed(2)}`);
+    }
+  };
+  await Promise.all(Array.from({ length: concurrency }, worker));
+  writeFileSync(join(out, "ledger.json"), JSON.stringify({ budget, spent: Number(spent.toFixed(4)), calls: done.size, stopped, maxCallCost: maxCost, model, effort }, null, 1));
+  // The transcripts made here are deleted: they hold chat text.
+  rmSync(join(homedir(), ".claude", "projects", slugOf(realCwd)), { recursive: true, force: true });
+
+  // 4. The report.
+  const byCase = new Map(cases.map((c) => [c.id, c]));
+  const sections = [`# Trigger bench: ${new Date().toISOString().slice(0, 10)}`, "", `model ${model}, effort ${effort}, ${runs} runs a case, tools off. Spend $${spent.toFixed(2)} of $${budget}${stopped ? " (stopped at the budget: incomplete)" : ""}.`, ""];
+  const results = { ledger: { budget, spent, stopped }, variants: {} };
+  for (const v of variants) {
+    const records = plan.filter((p) => p.variant === v.name && done.has(p.key)).map((p) => ({ class: byCase.get(p.caseId).class, caseId: p.caseId, expect: byCase.get(p.caseId).expect, features: done.get(p.key).features }));
+    const agg = aggregate(records);
+    results.variants[v.name] = { prompts: [...new Set(cases.map((c) => texts.get(`${v.name}|${c.botId}`).sha))].length, aggregate: agg };
+    sections.push(table(agg, `${v.name} (${v.root})`), "");
+  }
+  writeFileSync(join(out, "results.json"), JSON.stringify(results, null, 1));
+  writeFileSync(join(out, "report.md"), `${sections.join("\n")}\n`);
+  log(sections.join("\n"));
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) await main();
