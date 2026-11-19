@@ -737,7 +737,8 @@ export function routineDivider(job: Routine, ms: number): string {
 
 /**
  * What the bot is told when a routine's time comes (`Workspace.prompt(for:of:)`). The main bot's note no longer carries the project list (prompt
- * architecture B3, 2026-11-20): a wake already says it (`wakeNote`), and a warm session was told it and every change since (`peer-inbox.ts`).
+ * architecture B3, 2026-11-20): a wake says it (`wakeNote`), and for a warm main bot `BotDelivery.compose` puts it ahead of a routine turn (once; a
+ * queued "list changed" note, which carries the list, stands in for it).
  */
 export function routinePrompt(job: Routine, role: "main" | "manager" | "bot"): string {
   const file = routineFile(job.task);

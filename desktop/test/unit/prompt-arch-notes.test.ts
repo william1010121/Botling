@@ -2,7 +2,10 @@
 // src/core/prompt-arch/notes.ts. These tests keep the registry whole (every builder has a kind and starts the way a note starts), pin the bytes of
 // a sample of builders against the texts the code wrote before M3 moved them, and hold the two deliberate changes: B3 (a main bot's routine note
 // carries no project list) and B4 (the component note lists components without re-explaining the tags).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { desktop } from "../helpers";
 import * as notes from "../../src/core/prompt-arch/notes";
 import { NOTE_KINDS } from "../../src/core/prompt-arch/notes";
 import { knowledgeChanges, knowledgeFull, type ComponentKnowledge } from "../../src/core/components/library";
@@ -39,6 +42,29 @@ describe("the note registry is whole", () => {
     expect(notes.WAKE_LEAD).toBe("(App: You were just woken up.");
     expect(notes.TIDY_LEAD).toBe("(App: You have been idle for a while");
   });
+});
+
+// Every builder and constant, called with fixed sentinel arguments (a string is «its parameter's name», so a parameter placed in the wrong spot or
+// dropped shows; booleans, numbers, nulls and lists are tried both ways), compared with the text recorded in test/fixtures/prompt-arch-notes.golden.json.
+// The record was made from the moved builders and checked against the literals main had (every static piece of text of a builder appears verbatim in
+// main's src/core). A one-byte change to any note fails here; a note changed on purpose is changed in the record too (the diff of that file is the review).
+type Recorded = { text?: string; cases?: { args: unknown[]; text: string }[] };
+const golden = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "prompt-arch-notes.golden.json"), "utf8")) as Record<string, Recorded>;
+describe("every note is the text recorded for it", () => {
+  const exportsOf = notes as unknown as Record<string, unknown>;
+  it("the record covers every export, and only exports", () => {
+    expect(Object.keys(golden).sort()).toEqual(Object.keys(exportsOf).filter((name) => name !== "NOTE_KINDS").sort());
+  });
+  for (const [name, recorded] of Object.entries(golden)) {
+    it(name, () => {
+      const value = exportsOf[name];
+      if (recorded.cases) {
+        expect(typeof value, name).toBe("function");
+        expect(recorded.cases.length).toBeGreaterThan(0);
+        for (const { args, text } of recorded.cases) expect((value as (...a: unknown[]) => string)(...args), JSON.stringify(args)).toBe(text);
+      } else expect(value).toBe(recorded.text);
+    });
+  }
 });
 
 describe("builders keep the bytes the code wrote before they were moved", () => {

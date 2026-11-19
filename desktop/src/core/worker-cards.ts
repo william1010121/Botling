@@ -9,8 +9,7 @@
 // given every component with its usage and picks one; its report is untrusted (it may carry web text): only its words and components
 // with their own JSON are drawn, a `command` only when it runs a script under .bot/card-scripts (and the user allows it as for any
 // card), and the one request it may make is a component for Maintainer (`wants`, passed on once by bot/workers.ts).
-import { cardRedo } from "./prompt-arch/notes";
-import { appNote, cardCatalog, cardFinalFrame, cardNotDrawn, cardWorkerRules } from "./prompt-arch/notes";
+import { appNote, cardCatalog, cardFinalFrame, cardNotDrawn, cardRedo, cardWorkerRules } from "./prompt-arch/notes";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";

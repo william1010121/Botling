@@ -1,7 +1,7 @@
 // BotDelivery (M7-S50): turn delivery to the head, message composition, wake briefings/notes,
 // prompts selection, and attachment / line media resolution.
 // Follows the M7-S41 bridge convention.
-import { historicalChatNote, restartedNote, savedMemoryNote } from "../prompt-arch/notes";
+import { historicalChatNote, NOTE_PROJECT_LIST_CHANGED, restartedNote, savedMemoryNote } from "../prompt-arch/notes";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Event } from "../../contract";
@@ -247,7 +247,10 @@ export class BotDelivery {
     // Its @s still being answered or waiting their turn: status only, so a slow answer is not taken for a lost one.
     const callIns = this.options.callInNote?.();
     if (callIns) words = `${callIns}\n\n${words}`;
+    // A queued "the list of projects and bots changed" note carries the whole current list (peer-inbox `briefAwakeMainBot`).
+    let listTold = false;
     if (this.queuedNote && !brief) {
+      listTold = this.queuedNote.startsWith(NOTE_PROJECT_LIST_CHANGED);
       words = `${this.queuedNote}\n\n${words}`;
       this.queuedNote = null;
     }
@@ -263,7 +266,9 @@ export class BotDelivery {
       // Woken by the app (work the other head handed over): its wake briefing, then the note.
       parts.push(this.wakeLine(turn, recent), this.wakeNote(), this.componentNote(), this.takeInterruptedNote(), words);
     } else if (turn.origin === "app") {
-      return words;
+      // B3: a routine's note no longer carries the project list. A warm main bot is told it here, once, unless a queued note already did.
+      const list = turn.routine && !listTold && this.owner.profile.role === "main" ? this.wakeNote() : "";
+      return list ? `${list}\n\n${words}` : words;
     } else if (brief) {
       // 1.x's order: wake line, note, components, the background work cut off, the recent chat.
       parts.push(this.wakeLine(turn, recent), this.wakeNote(), this.componentNote(), this.takeInterruptedNote());

@@ -139,18 +139,22 @@ describe("the legacy patch sites are the ones listed", () => {
 // core is a hard error: add a builder to notes.ts (and its kind to NOTE_KINDS) and call it. Comments may quote a note. Plugins and src/remote are
 // outside this rule for now.
 const NOTES_FILE = "prompt-arch/notes.ts";
-/** Lines of a source text that carry an `(App:` / `(App)` literal, outside comments: [line number, the line]. */
+/** Lines of a source text that carry an `(App:` / `(App)` literal or use a lead constant, outside comments: [line number, the line]. */
 export function noteLiterals(source: string): [number, string][] {
   const out: [number, string][] = [];
   source.split("\n").forEach((line, index) => {
     if (/^\s*(\/\/|\*|\/\*)/.test(line) || line.includes("prompt-lint-allow:")) return;
-    if (/\(App[:)]/.test(line)) out.push([index + 1, line.trim().slice(0, 120)]);
+    if (/\(App[:)]/.test(line) || (LEAD_USE.test(line) && !LEAD_REEXPORT.test(line))) out.push([index + 1, line.trim().slice(0, 120)]);
   });
   return out;
 }
+// A note built from a lead constant (`${APP_LEAD}…`, `${WAKE_LEAD}…`, the call-in leads) is the same literal in disguise: it is a builder in notes.ts too.
+// The one use outside it is prompts.ts handing the wake and tidy leads on (the tests and a bot's instructions quote them).
+const LEAD_USE = /\b(APP_LEAD|WAKE_LEAD|TIDY_LEAD|\w*CALLED_IN_LEAD)\b/;
+const LEAD_REEXPORT = /^\s*export \{[^}]*\} from "\.\/prompt-arch\/notes";/;
 describe("an (App: note is written only in prompt-arch/notes.ts", () => {
   const core = files(src);
-  it("no other file in core has an (App: literal", () => {
+  it("no other file in core has an (App: literal or builds a note from a lead constant", () => {
     expect(core.length).toBeGreaterThan(100);
     const hits = Object.fromEntries(core.filter((file) => file.slice(src.length + 1) !== NOTES_FILE).map((file) => [file.slice(src.length + 1), noteLiterals(readFileSync(file, "utf8"))] as const).filter(([, sites]) => sites.length));
     expect(hits).toEqual({});
@@ -163,5 +167,11 @@ describe("an (App: note is written only in prompt-arch/notes.ts", () => {
     expect(noteLiterals("const a = `(App) The user agreed`;")).toHaveLength(1);
     expect(noteLiterals("  // (App: quoted in a comment)\n  * (App: so is this)\nconst a = 1;")).toEqual([]);
     expect(noteLiterals('const a = "(Apple)";')).toEqual([]);
+    // A lead constant is the literal in disguise.
+    expect(noteLiterals("const a = `${APP_LEAD}Maintainer did it`;")).toHaveLength(1);
+    expect(noteLiterals("return `${WAKE_LEAD} Read it.)`;")).toHaveLength(1);
+    expect(noteLiterals("const a = TIDY_LEAD + x;")).toHaveLength(1);
+    expect(noteLiterals("return `${BOT_CALLED_IN_LEAD}${host}`;")).toHaveLength(1);
+    expect(noteLiterals('export { APP_LEAD, TIDY_LEAD, WAKE_LEAD } from "./prompt-arch/notes";')).toEqual([]);
   });
 });

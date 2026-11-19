@@ -1,4 +1,3 @@
-import { NOTE_API_RETRY } from "./prompt-arch/notes";
 // A turn that claude ended on a passing API failure: Cloudflare's "Attention Required" page (a 403), a rate limit or
 // overload (429, 529) or a server error (5xx) (a connection with no answer at all is network-resume.ts's). claude reports it on stdout as an
 // assistant line with `is_api_error_message` and the HTTP status (`api_error_status`), then a result with `is_error`
@@ -8,6 +7,8 @@ import { NOTE_API_RETRY } from "./prompt-arch/notes";
 // claude has already retried the request itself by then. The app tries the turn again in the same session a few times,
 // further apart each time (heads: bot.ts; workers: claude-workers.ts), and shows a short line instead of claude's words;
 // it never retries a real sign-in problem (401: invalid API key, not logged in).
+
+import { NOTE_API_RETRY } from "./prompt-arch/notes";
 
 /** How long to wait before each retry (BOTLING_API_RETRY_MS: comma-separated, for tests). Its length is the most tried. */
 export function apiRetryDelays(env: NodeJS.ProcessEnv = process.env): number[] {

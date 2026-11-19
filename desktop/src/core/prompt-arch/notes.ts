@@ -227,6 +227,16 @@ export const NOTE_BOT_CALLED_IN_LEAD = "(App: A bot called you in with @. ";
 /** kind: call-in.lead */
 export const NOTE_CALLED_IN_LEAD = "(App: The user called you into ";
 
+/** kind: call-in.lead — the first note of a prompt for a bot the user called into another chat with @ (`host` and `you` are shown names). */
+export function calledInIntro(host: string, you: string): string {
+  return `${NOTE_CALLED_IN_LEAD}${host}'s chat with @. In it are the user and ${host}; you are ${you}. Your reply is shown in that chat under your name; your own chat keeps a copy.)`;
+}
+
+/** kind: call-in.lead — the same for a bot another bot called in with @. */
+export function botCalledInIntro(host: string, you: string): string {
+  return `${NOTE_BOT_CALLED_IN_LEAD}${host} called you into its own chat with @. In it are the user and ${host}; you are ${you}. Your reply is shown in that chat under your name; your own chat keeps a copy.)`;
+}
+
 // ---- wake ------------------------------------------------------------------
 /** kind: wake.projects */
 export function projectListNote(projectLines: string, botLines: string, peerLines: string, maintainerLine: string, cardLine: string): string {
@@ -804,6 +814,8 @@ export const NOTE_KINDS = {
   callInNotAnswered: "call-in.failed",
   NOTE_BOT_CALLED_IN_LEAD: "call-in.lead",
   NOTE_CALLED_IN_LEAD: "call-in.lead",
+  calledInIntro: "call-in.lead",
+  botCalledInIntro: "call-in.lead",
   reactionsSnapshotNote: "call-in.reactions",
   calleeAnswered: "call-in.result",
   calleeNews: "call-in.result",

@@ -5,8 +5,7 @@
 //   system prompt tells it to Grep;
 // - reactions (`ReactionContext.intro` once a session, then `update` with what changed).
 // test/unit/prompts.test.ts compares these with strings the Swift code wrote.
-import { subagentUnsaid } from "./prompt-arch/notes";
-import { messageIdNote, reactionsChangedNote, reactionsIntroNote, recentChatNote } from "./prompt-arch/notes";
+import { messageIdNote, reactionsChangedNote, reactionsIntroNote, recentChatNote, subagentUnsaid } from "./prompt-arch/notes";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";

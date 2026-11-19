@@ -13,8 +13,7 @@
 // `desktopPrompts` write one text in one go and never patch it afterwards. The words live in prompt-arch/words.ts (re-exported here, so every
 // import of this file works as before) and in prompt-arch/fragments/. test/unit/prompt-matrix.test.ts holds the bytes this file gave before.
 
-import { NOTE_AGY_WAKE, NOTE_CODEX_WAKE, agyTidy, claudeTidy, claudeWake, codexTidy } from "./prompt-arch/notes";
-import { NOTE_AGY_RESUME, NOTE_CODEX_RESUME, NOTE_PAUSE, NOTE_RESUME, agyHandoff, claudeHandoff, claudeResume, codexHandoff } from "./prompt-arch/notes";
+import { NOTE_AGY_RESUME, NOTE_AGY_WAKE, NOTE_CODEX_RESUME, NOTE_CODEX_WAKE, NOTE_PAUSE, NOTE_RESUME, agyHandoff, agyTidy, claudeHandoff, claudeResume, claudeTidy, claudeWake, codexHandoff, codexTidy } from "./prompt-arch/notes";
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "./orchestration/default-rules";
 export { VERBATIM_HANDOFF_RULE } from "./prompts/delegation";
 import type { Engine } from "./heads";
