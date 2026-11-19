@@ -152,6 +152,27 @@ describe("snapshots", () => {
     expect(Object.keys(r.store.getView().components)).toEqual(["a"]);
   });
 
+  it("does not take the server's component version when a library event came while the snapshot was asked", async () => {
+    const tpl = { template: "<div>a</div>", version: 0, updated: false, sizes: [], icon: null, title: null };
+    let during: (() => void) | null = null;
+    const r = await rig((server) => {
+      const answer = server.onMessage;
+      server.onMessage = (message: Message) => { if (message.t === "req" && message.cmd.type === "chat.snapshot") during?.(); answer?.(message); };
+    }, { components: { stamp: "server:1", list: { a: tpl } } });
+    await r.store.resync();
+    // The event reaches the adapter after the request left and before the answer: the answer may be older than the event.
+    during = () => (r.adapter as unknown as { emitEvent(event: unknown): void }).emitEvent({ type: "components.updated", components: { a: { ...tpl, template: "<div>b</div>" } } });
+    const racing = (await r.adapter.request({ type: "chat.snapshot" }) as { result: ResultOf<"chat.snapshot"> }).result;
+    during = null;
+    expect(r.reqs.at(-1)).toEqual({ type: "chat.snapshot", haveComponents: "server:1" });
+    expect(racing.componentsStamp).toBeUndefined();
+    expect(racing.components.a!.template).toBe("<div>b</div>");
+    // Nothing holds a version now: the next request to the server brings the whole list, and its version again.
+    const next = (await r.adapter.request({ type: "chat.snapshot" }) as { result: ResultOf<"chat.snapshot"> }).result;
+    expect(r.reqs.at(-1)).toEqual({ type: "chat.snapshot" });
+    expect(next.componentsStamp).toBe("server:1");
+  });
+
   it("answers chat.snapshot with the server's workspace and the bot stream's lines; events after it keep the seq", async () => {
     const r = await rig((s) => { s.append(BOT, "message.added", { botId: "b1", message: line("m1") }); s.append(BOT, "message.added", { botId: "b1", message: line("m2") }); });
     await r.store.resync();

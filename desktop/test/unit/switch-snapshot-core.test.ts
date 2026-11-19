@@ -31,6 +31,13 @@ describe("chat.snapshot and the component list", () => {
     // Another version (a stamp of a former core, or a wrong one): the whole list.
     const other = await c.call({ type: "chat.snapshot", botId: MAIN, haveComponents: "0123456789abcdef01:0" });
     expect(Object.keys(other.components)).toEqual(Object.keys(first.components));
+    // The version names the core run too: the library's own stamp alone (what a restarted core could give again), or another run's epoch with it, is not this version.
+    const [epoch, library] = first.componentsStamp!.split(":");
+    for (const have of [library!, `0123456789abcdef01:${library}`, `${epoch}:${Number(library) + 1}`]) {
+      const answer = await c.call({ type: "chat.snapshot", botId: MAIN, haveComponents: have });
+      expect(answer.componentsUnchanged, have).toBeUndefined();
+      expect(Object.keys(answer.components)).toEqual(Object.keys(first.components));
+    }
     // A real change: the version moves and the list comes whole again, the new component in it.
     mkdirSync(join(dir, "plugins", "other", "components", "weather"), { recursive: true });
     writeFileSync(join(dir, "plugins", "other", "components", "weather", "template.html"), "<div>Sunny</div>");

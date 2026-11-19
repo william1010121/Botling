@@ -201,13 +201,17 @@ export class WorkspaceStore {
       const snapshot = await (held ? this.fetchSnapshot(this.wanted, held) : this.fetchSnapshot(this.wanted));
       if (generation !== this.selectionGeneration) return;
       // Events wait in the buffer while a snapshot is asked, so the list is still the one `held` names.
-      const keep = snapshot.componentsUnchanged === true && held !== null && snapshot.componentsStamp === held;
-      this.componentsStamp = snapshot.componentsStamp ?? null;
+      // An answer that leaves the list out always keeps the one shown (never an empty list); when it is not the version asked
+      // about (it should not happen), that version is not trusted and the list is fetched whole right after.
+      const unchanged = snapshot.componentsUnchanged === true;
+      const trusted = unchanged && held !== null && snapshot.componentsStamp === held;
+      if (unchanged && !trusted) this.again = true;
+      this.componentsStamp = unchanged && !trusted ? null : snapshot.componentsStamp ?? null;
       this.epoch = snapshot.epoch;
       this.seq = snapshot.seq;
       const subagent = this.view.subagent && snapshot.chat?.botId === this.view.chat?.botId ? this.view.subagent : null;
       const chat = snapshot.chat ? { ...snapshot.chat, runs: (snapshot.chat.runs ?? []).map((run) => ({ ...run })) } : null;
-      this.set({ ready: true, bots: snapshot.bots, imported: snapshot.imported, chat, subagent, resyncs: this.view.resyncs + 1, components: keep ? this.view.components : snapshot.components ?? {}, plugins: snapshot.plugins ?? null, settings: snapshot.settings ?? this.view.settings, doctor: snapshot.doctor ?? this.view.doctor, waiting: snapshot.waiting ?? this.view.waiting, coreSwap: null });
+      this.set({ ready: true, bots: snapshot.bots, imported: snapshot.imported, chat, subagent, resyncs: this.view.resyncs + 1, components: unchanged ? this.view.components : snapshot.components ?? {}, plugins: snapshot.plugins ?? null, settings: snapshot.settings ?? this.view.settings, doctor: snapshot.doctor ?? this.view.doctor, waiting: snapshot.waiting ?? this.view.waiting, coreSwap: null });
     } catch (error) {
       // A failed obsolete request must not discard a later user's selection.
       if (generation !== this.selectionGeneration) return;

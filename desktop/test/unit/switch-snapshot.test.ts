@@ -116,4 +116,24 @@ describe("the renderer store and the component list (F1a)", () => {
     expect(asked[2]).toBeUndefined();
     expect(Object.keys(store.getView().components).sort()).toEqual(["a", "b"]);
   });
+
+  it("never shows an empty list for an answer that leaves it out: it keeps the list shown, distrusts the version and asks again without it", async () => {
+    const asked: (string | undefined)[] = [];
+    const answers = [
+      snap({ a: tpl("a") }, { componentsStamp: "e:1" }),
+      // Left out although the version asked about is another one (it should not happen).
+      snap({}, { componentsStamp: "e:7", componentsUnchanged: true }),
+      snap({ a: tpl("a"), b: tpl("b") }, { componentsStamp: "e:7" }),
+    ];
+    const store = new WorkspaceStore((async (_bot?: string, have?: string) => { asked.push(have); return answers.shift()!; }) as never);
+    await store.resync();
+    await store.resync();
+    expect(asked).toEqual([undefined, "e:1", undefined]);
+    expect(Object.keys(store.getView().components).sort()).toEqual(["a", "b"]);
+    // And a first snapshot that says "unchanged" has no list to keep: it is asked again whole.
+    const first = [snap({}, { componentsStamp: "e:7", componentsUnchanged: true }), snap({ a: tpl("a") }, { componentsStamp: "e:7" })];
+    const fresh = new WorkspaceStore((async () => first.shift()!) as never);
+    await fresh.resync();
+    expect(Object.keys(fresh.getView().components)).toEqual(["a"]);
+  });
 });
