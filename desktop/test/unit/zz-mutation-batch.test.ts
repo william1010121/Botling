@@ -45,6 +45,17 @@ describe("mutation batch", () => {
     const base = run();
     console.log(`MUTATION baseline: ${base.code === 0 ? "PASS" : "FAIL"}\n${base.tail}`);
     expect(base.code, "baseline fails: the batch is void").toBe(0);
+    // The new tests against the old product code (7423a2db1): they must fail there.
+    try {
+      execFileSync("git", ["checkout", "7423a2db1", "--", "desktop/src"], { cwd: "..", stdio: "pipe" });
+      build();
+      const old = spawnSync("npx", ["vitest", "run", "test/unit/switch-snapshot.test.ts", "test/unit/switch-snapshot-core.test.ts", "test/unit/switch-snapshot-rows.test.ts", "test/unit/main-v3-adapter.test.ts", "--reporter=dot"], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+      const lines = `${old.stdout}\n${old.stderr}`.split("\n").filter((line) => /^ *(Test Files|Tests) /.test(line) || /FAIL /.test(line));
+      console.log(`MUTATION old-code run (exit ${old.status}):\n${[...new Set(lines)].slice(0, 30).join("\n")}`);
+    } finally {
+      execFileSync("git", ["checkout", "HEAD", "--", "desktop/src"], { cwd: "..", stdio: "pipe" });
+    }
+    build();
     const survived: string[] = [];
     const notApplied: string[] = [];
     for (const [name, file, from, to] of MUTANTS) {
