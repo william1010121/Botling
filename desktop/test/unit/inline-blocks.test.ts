@@ -365,9 +365,10 @@ describe("the shape of a reply (2026-11-19, the user: the bot rarely drew a prog
     expect(example("User: baseline")).not.toContain("<card");
     expect(example("User: 為什麼")).not.toMatch(/<card|<choices/);
   });
-  it("no sentence tells a head that plain text is enough for few numbers (the exception that kept the status answers as text)", () => {
-    expect(claudeHead).not.toContain("fewer than about 4 facts");
+  it("no sentence tells a head that plain text is enough for few numbers of a status (the exception that kept the status answers as text): the 4-facts exception is only for what is not a status", () => {
     expect(claudeHead).not.toContain("Plain text stays right");
+    expect(claudeHead).not.toMatch(/fewer than about 4 facts(?! that is not a status)/);
+    expect(claudeHead).toContain("anything with fewer than about 4 facts that is not a status: plain sentences, no card.");
   });
   it("a head that cannot write <card> (Codex, native subagents) keeps the guidance with its own progress sentence and the text exception after it", () => {
     expect(codexHead).toContain(INLINE_BLOCK_GUIDANCE);
