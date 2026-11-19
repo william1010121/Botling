@@ -397,6 +397,13 @@ export const MessageView = z.strictObject({
 export type MessageView = z.infer<typeof MessageView>;
 
 
+/**
+ * How much of what a worker was asked a row carries (its tooltip and one-line note). The rows of every bot travel in
+ * each `chat.snapshot`, so this is short; the whole brief is in the worker's own view (`subagent.view`).
+ */
+export const SUBAGENT_ROW_PROMPT_CHARS = 200;
+export const rowPromptPreview = (prompt: string): string => prompt.slice(0, SUBAGENT_ROW_PROMPT_CHARS);
+
 /** A subagent's row under its bot in the left column, or in the right panel's "Settled" (1.x's `Subagent`). Times are ms since 1970. */
 export const SubagentRowView = z.strictObject({
   /** Reported worker output only; never a share of parent usage. */
@@ -416,7 +423,7 @@ export const SubagentRowView = z.strictObject({
   waitingForNetwork: z.boolean().optional(),
   /** Running, its words not delivered yet: what it waits for (SubagentView's). */
   waitingOn: WaitingOnView.optional(),
-  /** What it was asked (the row's tooltip). */
+  /** The start of what it was asked (the row's tooltip): at most `SUBAGENT_ROW_PROMPT_CHARS` from this build, up to 1,000 from an older core. */
   prompt: z.string().max(1_000),
   /** A sub bot (a hidden bot of its own under this one): the row opens its chat, with an input box, and this is its bot id. */
   subBot: BotId.optional(),

@@ -33,7 +33,14 @@ export class AdapterEntries {
   seq = 0;
   private readonly newEpoch: () => string;
   /** The global parts of the last server snapshot, kept up to date by the events emitted since (the offline answer). */
-  base: Omit<Snapshot, "epoch" | "seq" | "chat"> | null = null;
+  base: Omit<Snapshot, "epoch" | "seq" | "chat" | "componentsStamp" | "componentsUnchanged"> | null = null;
+  /**
+   * The version of `base.components` (a snapshot's `componentsStamp`), null when it is not known to be the server's: a
+   * `components.updated` event changes the list, so it clears this, and `componentEvents` counts them so a snapshot that was
+   * asked before one cannot set it again.
+   */
+  componentsStamp: string | null = null;
+  componentEvents = 0;
   /** Renderer requests waiting for a slot's outcome, by slot key. */
   readonly waiting = new Map<string, (answer: AdapterAnswer) => void>();
   /** Outcomes no request waited for (yet), by slot key; bounded. */
@@ -398,6 +405,7 @@ export class AdapterEntries {
     if (!checked.success) { this.audit(`dropped an event the renderer would refuse: ${event.type}`); return; }
     this.seq += 1;
     if (event.type === "plugins.updated") this.pluginsWeb = null;
+    if (event.type === "components.updated") { this.componentsStamp = null; this.componentEvents += 1; }
     this.mirror(event, model);
     // The window's copy of the plugin view hides link buttons the shown peer's machine cannot run (the mirror keeps the whole view).
     if (event.type === "plugins.updated") {

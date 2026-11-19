@@ -9,7 +9,7 @@ import { randomUUID } from "node:crypto";
 import { writeFileAtomic } from "../durable/atomic";
 import { launchSettings, readSettings, seedEngineDefaults } from "../settings";
 import { HANDED_OUT, botName, firstLine, folderURLText, nextAvatar, prepareNotesFolder, removeProjectRow, saveProjectRow, updateProjectRow } from "../projects";
-import { ContractError, PROTOCOL_VERSION, type SubagentRowView } from "../../contract";
+import { ContractError, PROTOCOL_VERSION, rowPromptPreview, type SubagentRowView } from "../../contract";
 import { Bot } from "../bot";
 import { headsJSON, singleHead, type Engine } from "../heads";
 import { BotStore } from "../store/bot-store";
@@ -274,7 +274,7 @@ export class CoreBots {
   subBotRows(parentId: string): SubagentRowView[] {
     return this.profiles.filter((profile) => profile.parent === parentId && !this.removed.has(profile.id)).map((profile) => ({
       id: profile.id, title: profile.name.slice(0, 400), status: "running" as const, head: "claude" as const, outputTokens: null,
-      startedAt: profile.createdAt ?? 0, endedAt: null, unsettledAt: null, settled: false, prompt: (profile.job ?? "").slice(0, 1_000), subBot: profile.id,
+      startedAt: profile.createdAt ?? 0, endedAt: null, unsettledAt: null, settled: false, prompt: rowPromptPreview(profile.job ?? ""), subBot: profile.id,
     }));
   }
 

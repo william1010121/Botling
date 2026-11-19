@@ -363,7 +363,7 @@ seenBy / decisionId`; the snapshot's `runs` (every turn under way, with its head
 - `epoch` is new each time the core starts; `seq` is gapless within an epoch. The renderer applies
   events after its snapshot, buffers those that arrive while a snapshot is in flight, and takes a
   new snapshot on a gap or a new epoch.
-- Commands: `chat.snapshot {botId?}` (every bot + that bot's chat), `chat.send`, `chat.choose`
+- Commands: `chat.snapshot {botId?, haveComponents?}` (every bot + that bot's chat; the component templates are left out, `componentsUnchanged`, when `haveComponents` is still the `componentsStamp` of the list), `chat.send`, `chat.choose`
   (a button on a question: what it does comes from its `action`, never its words), `chat.read`,
   `turn.stop`, `turn.await`, `card.save`, `card.action`, `card.html` (main only). All chat commands name their `botId`.
 - Events: `bot.updated` (phase asleep/awake, working, approvals, unread, problem), `message.added`,

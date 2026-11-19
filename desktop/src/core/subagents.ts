@@ -9,7 +9,7 @@
 // Every step and run boundary goes to `sink`, which the store appends.
 
 // Dates are Swift dates (seconds since 2001); keys 2.0 does not know are kept on each record.
-import type { WaitingOnView } from "../contract";
+import { rowPromptPreview, type WaitingOnView } from "../contract";
 import { addSample, readTotals, type RequestEvent, type SpeedTotals } from "./token-speed";
 import type { Launch } from "./agent/stream";
 import { characterPrefix } from "./briefing";
@@ -467,7 +467,7 @@ export class SubagentBook {
       endedAt: typeof subagent.endedAt === "number" ? fromSwiftDate(subagent.endedAt) : null,
       unsettledAt: typeof subagent.unsettledAt === "number" ? fromSwiftDate(subagent.unsettledAt) : null,
       settled: isSettled(subagent),
-      prompt: subagent.prompt.slice(0, 1_000),
+      prompt: rowPromptPreview(subagent.prompt),
       ...jobOf(subagent),
       ...(this.waitOf(subagent) ? { waitingOn: this.waitOf(subagent)! } : {}),
     }));
