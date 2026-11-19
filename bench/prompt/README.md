@@ -46,7 +46,9 @@ node bench/prompt/run.mjs --out bench/prompt/data/run1 \
   --variant live=<checkout at the live app's commit> --variant main=<this checkout> [--runs 3] [--budget 50] [--dry]
 ```
 
-`--dry` prints how many calls there are and an estimate. The ledger adds up `total_cost_usd` from each call and starts no call that could
+`--model` (default `opus`; `haiku` is about a tenth of the cost) and `--effort` are recorded in `results.json` and in each sample. A call runs as stream-json:
+it is killed after `--idle` seconds (default 25) without a streamed token (a stalled stream) or `--timeout` seconds (150) in all, and tried again up to
+`--attempts` times (4). `--tools-note` adds one line after the bot's instructions saying the session has no tools (haiku otherwise answers most status cases with a made-up tool call); its samples are kept apart and every variant gets the same line. `--dry` prints how many calls there are and an estimate. The ledger adds up `total_cost_usd` from each call (a killed call reports none: it counts at the mean of the finished calls, `lostCostOf`) and starts no call that could
 take the spend over `--budget`; a rerun with the same `--out` continues (finished calls are kept in `samples.jsonl`). Two variants
 whose prompt for a bot is the same text share the samples; `name=checkout@salt` makes independent samples of the same text (an A/A
 replicate: the noise floor between two runs of one prompt).
@@ -60,6 +62,7 @@ replicate: the noise floor between two runs of one prompt).
   and can make an English control look wrong). The language class is therefore a floor check, not an absolute.
 - The card checks are about stage 1 only: the bot writes a `<card>` and its text is a wish (`cardStyled`: no code, colours or component
   names, per `CARD_TAG_RULE`; `cardFewestNumbers`). Whether the card worker then draws a card is **not** measured here (see the report's gap list).
+- A reply that is a pseudo tool call (`<invoke …>`: the run has no tools) is a `toolAttempt`: outside every rate, counted in the `toolAttempts` column.
 - A `falseCard` is a `<card>` on any case that does not expect one (explanation, decision and language cases alike); a decision case still passes with a card next to its `<choices>`.
 - The scorer is a set of regexes, and reads tags like the app's parser (`reply.ts`): outside code, case-sensitive, a `<choices>` block with no options counts for nothing. Language share uses CJK letters among the letters outside code, links and paths; "mixed" is 8% to 25%.
 - Only the Claude engine is measured. Codex has no equivalent headless no-tools mode here, and Antigravity cannot be driven headlessly.
