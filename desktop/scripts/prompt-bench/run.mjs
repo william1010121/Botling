@@ -23,6 +23,8 @@ import { pathToFileURL } from "node:url";
 import { aggregate, scoreReply } from "./score.mjs";
 import { bundle, parseArgs as dumpArgs } from "../dump-prompt.mjs";
 
+/** What a call that was killed at the timeout is counted as in the ledger (its real cost is not reported). */
+const LOST_CALL = 0.08;
 const sha = (s) => createHash("sha256").update(s).digest("hex");
 
 /** Chat messages as alternating user and assistant turns: neighbours of one role are joined, and the turns start with the user's. */
@@ -99,7 +101,7 @@ async function main() {
   const casesFile = opt("cases"), outDir = opt("out");
   if (!casesFile || !outDir || !all("variant").length) { process.stderr.write("usage: run.mjs --cases cases.json --out dir --variant name=checkout[@salt] ... [--runs 3] [--model opus] [--effort medium] [--concurrency 4] [--budget 50] [--limit n] [--only ids] [--data dir] [--dry]\n"); process.exit(2); }
   const runs = Number(opt("runs", 3)), model = opt("model", "opus"), effort = opt("effort", "medium");
-  const concurrency = Number(opt("concurrency", 4)), budget = Number(opt("budget", 50)), timeoutMs = Number(opt("timeout", 150)) * 1000;
+  const concurrency = Number(opt("concurrency", 4)), budget = Number(opt("budget", 50)), timeoutMs = Number(opt("timeout", 100)) * 1000, attempts = Number(opt("attempts", 2)), retryFailed = args.includes("--retry-failed");
   const dry = args.includes("--dry");
   const only = opt("only") ? new Set(opt("only").split(",")) : null;
   const variants = parseVariants(all("variant"));
@@ -111,8 +113,8 @@ async function main() {
   mkdirSync(cwd, { recursive: true });
   const realCwd = realpathSync(cwd);
   const samplesFile = join(out, "samples.jsonl");
-  const done = new Map();
-  if (existsSync(samplesFile)) for (const line of readFileSync(samplesFile, "utf8").split("\n")) if (line.trim()) { const s = JSON.parse(line); if (s.ok) done.set(s.key, s); }
+  const done = new Map(); // finished calls, and failed ones too (skipped on a rerun unless --retry-failed)
+  if (existsSync(samplesFile)) for (const line of readFileSync(samplesFile, "utf8").split("\n")) if (line.trim()) { const s = JSON.parse(line); if (s.ok || !retryFailed) done.set(s.key, s); }
 
   // 1. The system text of every (variant, bot), from the variant's own prompt code.
   const data = opt("data");
@@ -142,7 +144,7 @@ async function main() {
     }
   }
   const todo = [...jobs.values()].filter((j) => !done.has(j.key));
-  const spent0 = [...done.values()].reduce((a, s) => a + (s.cost ?? 0), 0);
+  const spent0 = [...done.values()].reduce((a, s) => a + (s.cost ?? 0) + (s.lostEstimate ?? 0), 0);
   process.stdout.write(`variants ${variants.map((v) => v.name).join(", ")}; ${cases.length} cases x ${runs} runs; ${jobs.size} distinct calls (${plan.length} before sharing), ${done.size} done, ${todo.length} to do; spent so far $${spent0.toFixed(2)} of $${budget}\n`);
   for (const v of variants) process.stdout.write(`  ${v.name}: ${[...new Set(cases.map((c) => texts.get(`${v.name}|${c.botId}`).sha))].length} distinct prompts, e.g. ${texts.get(`${v.name}|${cases[0].botId}`).sha}\n`);
   if (dry) { process.stdout.write(`dry run: estimated $${(todo.length * 0.04).toFixed(2)} more\n`); return; }
@@ -171,7 +173,8 @@ async function main() {
       const base = ["-p", "--model", model, "--effort", effort, "--tools", "", "--append-system-prompt", job.system, "--output-format", "json", "--setting-sources", "user", "--strict-mcp-config", "--disable-slash-commands"];
       const argv = sid ? [...base, "--resume", sid, "--fork-session", prompt] : [...base, prompt];
       let sample = null;
-      for (let attempt = 0; attempt < 3 && !sample; attempt++) {
+      let lost = 0;
+      for (let attempt = 0; attempt < attempts && !sample; attempt++) {
         const t0 = Date.now();
         const r = await claude(argv, cwd, timeoutMs);
         const parsed = r.ok ? parseResult(r.out) : null;
@@ -180,14 +183,17 @@ async function main() {
           spent += cost; maxCost = Math.max(maxCost, cost);
           sample = { key: job.key, ok: true, caseId: c.id, run: job.run, promptSha: job.promptSha, text: parsed.result, cost, ms: Date.now() - t0, features: scoreReply(parsed.result), usage: parsed.usage ?? null };
         } else {
-          const cost = Number(parsed?.total_cost_usd ?? 0); spent += cost;
+          // A killed call reports no cost: it is counted at LOST_CALL so the ledger errs on the high side.
+          const cost = Number(parsed?.total_cost_usd ?? 0) || LOST_CALL; spent += cost; lost += parsed?.total_cost_usd ? 0 : LOST_CALL;
           log(`  retry ${c.id}#${job.run} attempt ${attempt + 1}: ${r.error ?? parsed?.subtype ?? "no result"} ${r.err.slice(0, 120).replace(/\s+/g, " ")}`);
         }
       }
       inflight--;
-      if (sample) { appendFileSync(samplesFile, `${JSON.stringify(sample)}\n`); done.set(job.key, sample); }
+      if (!sample) sample = { key: job.key, ok: false, caseId: c.id, run: job.run, promptSha: job.promptSha, cost: 0, lostEstimate: lost };
+      else if (lost) sample.lostEstimate = lost;
+      { appendFileSync(samplesFile, `${JSON.stringify(sample)}\n`); done.set(job.key, sample); }
       finished++;
-      if (finished % 10 === 0 || !sample) log(`  ${finished}/${todo.length} calls, spent $${spent.toFixed(2)}`);
+      if (finished % 10 === 0 || !sample.ok) log(`  ${finished}/${todo.length} calls, spent $${spent.toFixed(2)}`);
     }
   };
   await Promise.all(Array.from({ length: concurrency }, worker));
@@ -198,9 +204,12 @@ async function main() {
   // 4. The report.
   const byCase = new Map(cases.map((c) => [c.id, c]));
   const sections = [`# Trigger bench: ${new Date().toISOString().slice(0, 10)}`, "", `model ${model}, effort ${effort}, ${runs} runs a case, tools off. Spend $${spent.toFixed(2)} of $${budget}${stopped ? " (stopped at the budget: incomplete)" : ""}.`, ""];
-  const results = { ledger: { budget, spent, stopped }, variants: {} };
+  const failed = new Map();
+  for (const p of plan) if (done.has(p.key) && !done.get(p.key).ok) failed.set(p.caseId, (failed.get(p.caseId) ?? 0) + 1);
+  if (failed.size) sections.push(`Calls that timed out (${attempts} tries each, then skipped): ${[...failed].map(([id, n]) => `${id} x${n}`).join(", ")}`, "");
+  const results = { ledger: { budget, spent, stopped }, failed: Object.fromEntries(failed), variants: {} };
   for (const v of variants) {
-    const records = plan.filter((p) => p.variant === v.name && done.has(p.key)).map((p) => ({ class: byCase.get(p.caseId).class, caseId: p.caseId, expect: byCase.get(p.caseId).expect, features: done.get(p.key).features }));
+    const records = plan.filter((p) => p.variant === v.name && done.get(p.key)?.ok).map((p) => ({ class: byCase.get(p.caseId).class, caseId: p.caseId, expect: byCase.get(p.caseId).expect, features: done.get(p.key).features }));
     const agg = aggregate(records);
     results.variants[v.name] = { prompts: [...new Set(cases.map((c) => texts.get(`${v.name}|${c.botId}`).sha))].length, aggregate: agg };
     sections.push(table(agg, `${v.name} (${v.root})`), "");

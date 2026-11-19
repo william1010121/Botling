@@ -139,7 +139,7 @@ describe("buildCases", () => {
       msg("m3", "user", "現在進度怎麼樣"),
       msg("m4", "bot", `- A：40/40\n- B：22/40\n- C：5/40\n- ETA 3 小時\n${status}`, { engine: "claude" }),
       msg("m5", "user", "為什麼 B 比較慢呢，是什麼原因讓它這樣"),
-      msg("m6", "bot", "因為 B 的資料量比較大，每一步都要多讀一次檔案，所以整體會慢一些；另外它的批次也比較小，這兩件事加起來就拖慢了。".repeat(2), { engine: "claude" }),
+      msg("m6", "bot", "因為 B 的資料量比較大，每一步都要多讀一次檔案，所以整體會慢一些；另外它的批次也比較小，這兩件事加起來就拖慢了。".repeat(4), { engine: "claude" }),
     ];
     writeFileSync(join(dir, "projects", "p1", "chat.json"), JSON.stringify(chat));
   });
