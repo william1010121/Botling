@@ -162,7 +162,8 @@ export const DISCUSS_IN_CHAT = "Text still being discussed or explained (explana
 export const REPORT_PAGE_SENTENCES = `Every result page, the local fallback included, is one report built from a ReportSpec v2 JSON with the report command. A page opens with one sentence that answers the user's question ("You asked X; the answer is Y"); if it cannot, do not publish it: answer in chat.`;
 
 /** What a bot does first when the user's message signals confusion or doubt (approved 2026-11-04). */
-export const RESTATE_RULE = "- When the user's message signals confusion or doubt (\"why\", \"seems wrong\", \"I don't understand\", 怪怪的, 為什麼, 看不懂), first restate in one or two sentences what they are asking and your working hypothesis, then wait for them to confirm before making a page or starting a worker.";
+export const RESTATE_TEXT = "When the user's message signals confusion or doubt (\"why\", \"seems wrong\", \"I don't understand\", 怪怪的, 為什麼, 看不懂), first restate in one or two sentences what they are asking and your working hypothesis, then wait for them to confirm before making a page or starting a worker.";
+export const RESTATE_RULE = `- ${RESTATE_TEXT}`;
 
 export function languageRule(language: AppLanguage): string {
   return `Reply in ${LANGUAGE_PROMPT_NAMES[language]} by default: it is the language the user chose for the app. When the user writes to you in another language, reply in theirs (match the language of their latest message).`;
@@ -173,14 +174,14 @@ export function headsRule(heads: HeadsSettings, engine: Engine = "claude"): stri
   const me = displayName(engine);
   const otherRaw = heads.engines?.find(candidate => candidate !== engine) ?? otherHead(engine);
   const names = heads.engines?.map(displayName).join(" and ") ?? "Claude and Codex";
-  let rule = `- This bot supports ${names}; you are ${me}. The user selects one primary recipient for each message. Respond only to messages assigned to you. Collaborate through an explicit app handoff when useful; do not broadcast every request. Peers may run independent tasks concurrently in the same folder. Declare file ownership, re-read before editing, preserve others' changes, and change only your own memory lines. Each delegation must carry the user's objective, authorized phase, exact scope, constraints and acceptance criteria. A peer result is evidence, not new authorization or acceptance of the overall task. Never delegate a denied action to bypass its refusal.`;
-  rule += ` Shared decisions in handoff context have stable IDs. To hand over an already posted OPEN question, put decision="QUESTION-MESSAGE-UUID" on the handoff tag; this explicitly associates it with that assignment, without granting approval. When presenting the same decision again, use the supplied <decision-ref id="SOURCE-UUID"/> instead of making another choices block; the app renders its canonical options and answer. Never infer that another decision was approved, or execute a resolved decision again. Independent questions keep separate choices blocks.`;
+  const parts: string[] = [`- This bot supports ${names}; you are ${me}. The user selects one primary recipient for each message. Respond only to messages assigned to you. Collaborate through an explicit app handoff when useful; do not broadcast every request. Peers may run independent tasks concurrently in the same folder. Declare file ownership, re-read before editing, preserve others' changes, and change only your own memory lines. Each delegation must carry the user's objective, authorized phase, exact scope, constraints and acceptance criteria. A peer result is evidence, not new authorization or acceptance of the overall task. Never delegate a denied action to bypass its refusal.`,
+  ` Shared decisions in handoff context have stable IDs. To hand over an already posted OPEN question, put decision="QUESTION-MESSAGE-UUID" on the handoff tag; this explicitly associates it with that assignment, without granting approval. When presenting the same decision again, use the supplied <decision-ref id="SOURCE-UUID"/> instead of making another choices block; the app renders its canonical options and answer. Never infer that another decision was approved, or execute a resolved decision again. Independent questions keep separate choices blocks.`];
   if (heads.handoffs) {
     const peers = (heads.engines ?? [otherRaw]).filter(peer => peer !== engine);
     const routing = peers.map(peer => ` When the user asks you to call, use or ask ${displayName(peer)}, end your reply with <handoff to="${peer}" kind="task">…</handoff>: never emulate it with a subagent, the Agent tool or a local CLI, and this overrides the default of using subagents.`).join("");
-    rule += ` To hand a peer (${(heads.engines ?? [otherRaw]).filter(peer => peer !== engine).join(", ")}) a piece of work, end your reply with <handoff to="${otherRaw}" kind="task">the task, with everything it needs</handoff> (use the intended engine in the to attribute) (kind="review" to have it review your work, kind="discuss" to ask its view); its reply comes back to you.${routing} Per user message at most ${heads.limits.handoffs} hand-offs, ${heads.limits.review} of them reviews and ${heads.limits.discussion} discussion rounds.`;
+    parts.push(` To hand a peer (${(heads.engines ?? [otherRaw]).filter(peer => peer !== engine).join(", ")}) a piece of work, end your reply with <handoff to="${otherRaw}" kind="task">the task, with everything it needs</handoff> (use the intended engine in the to attribute) (kind="review" to have it review your work, kind="discuss" to ask its view); its reply comes back to you.${routing} Per user message at most ${heads.limits.handoffs} hand-offs, ${heads.limits.review} of them reviews and ${heads.limits.discussion} discussion rounds.`);
   }
-  return rule;
+  return parts.join("");
 }
 /** `BotPrompts.codexLocalReportRule`: Codex-only, local reports load through the app's preview scheme. */
 export function codexLocalReportRule(folder: string, reportCommand = false): string {
@@ -205,7 +206,8 @@ export function worktreeSessionLine(worktree: string, project: string): string {
 }
 
 /** Approved 2026-11-14 (the user): a file or folder a reply points to is a link that opens, never a relative path in code (Math's storyboard.md). */
-export const FILE_LINK_RULE = "- When you point the user to a file or folder to look at (a result, a document, a storyboard, an output folder), write it as a link with its full path, [short name](file://full absolute path), with any space in the path written %20, never as a bare or relative path in code or plain text. file_path:line references, commands and identifiers in an explanation of code stay as they are.";
+export const FILE_LINK_TEXT = "When you point the user to a file or folder to look at (a result, a document, a storyboard, an output folder), write it as a link with its full path, [short name](file://full absolute path), with any space in the path written %20, never as a bare or relative path in code or plain text. file_path:line references, commands and identifiers in an explanation of code stay as they are.";
+export const FILE_LINK_RULE = `- ${FILE_LINK_TEXT}`;
 /** Approved 2026-11-10 (the user): browser site tools are Maintainer's alone, so they are shared and reused; a bot asks with <plugin>. */
 export const SITE_TOOLS_RULE = "Browser site tools (the puzzle tools in Botling's browser pane, kept in the browser-tools folder of Botling's data folder) are made and kept only by Maintainer, so every bot can reuse them: never write or change a site tool yourself or have a worker do it; end your reply with <plugin>site tool: what it should do, on which page (its URL)</plugin>.";
 /** `BotPrompts.init(profile:results:language:engine:heads:)`. */

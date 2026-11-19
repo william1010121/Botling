@@ -1,7 +1,7 @@
 // The output contract (the schema's <reply>): length, language, links, media, math, results, choices, blocks and cards.
 import type { Fragment } from "../types";
 import { L } from "./locals";
-import { AGY_BREVITY_RULE, CHOICES_NOT_MEMORY_RULE, FILE_LINK_RULE, QUESTION_GROUP_RULE, RESTATE_RULE, languageRule, resultsRule } from "../words";
+import { AGY_BREVITY_RULE, CHOICES_NOT_MEMORY_RULE, FILE_LINK_RULE, FILE_LINK_TEXT, QUESTION_GROUP_RULE, RESTATE_RULE, RESTATE_TEXT, languageRule, resultsRule } from "../words";
 import { CARD_TAG_RULE } from "../../card-rule";
 import { CARD_WHEN_RULE, INLINE_BLOCK_GUIDANCE } from "../../inline-blocks";
 
@@ -101,7 +101,7 @@ export const REPLY_FRAGMENTS: Fragment[] = [
   {
     id: "reply.agy-restate",
     section: "reply",
-    text: () => RESTATE_RULE.slice(2),
+    text: () => RESTATE_TEXT,
   },
   {
     id: "reply.agy-language",
@@ -127,6 +127,6 @@ export const REPLY_FRAGMENTS: Fragment[] = [
   {
     id: "reply.agy-file-link",
     section: "reply",
-    text: () => FILE_LINK_RULE.slice(2),
+    text: () => FILE_LINK_TEXT,
   },
 ];

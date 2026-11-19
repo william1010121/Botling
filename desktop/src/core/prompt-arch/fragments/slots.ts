@@ -2,7 +2,7 @@
 // A slot is where the section goes when the layout has the place; where a prompt has no such place (Antigravity's short prompt has no <show> line, a
 // main bot's results rule is not the one the sections follow) the words go at the end, as the patch chain did.
 import { join } from "node:path";
-import { REPORT_RULE_BY_CARD, REPORT_RULE_BY_SIZE, inlineReportRule } from "../../inline-blocks";
+import { inlineReportRule } from "../../inline-blocks";
 import type { Fragment, PromptContext } from "../types";
 import { CARD_SCRIPTS_LINE, REPORT_SECTION_ID, fillSection } from "../words";
 import { toldSections } from "./locals";
@@ -34,9 +34,8 @@ function resultsLines(ctx: PromptContext, worker: boolean): string[] {
   return toldSections(ctx).filter((section) => section.after === "results").map((section) => {
     const line = fillSection(section.text, section.tool, artifacts);
     if (worker || !(d.inlineBlocks && d.engine !== "agy" && section.id === REPORT_SECTION_ID)) return line;
-    const chat = fillSection(inlineReportRule(section.text), section.tool, artifacts);
     // A head that writes only `<card>` is told the page rule's by-size sentence in terms of the card.
-    return ctx.flags.cards ? chat.replace(REPORT_RULE_BY_SIZE, () => REPORT_RULE_BY_CARD) : chat;
+    return fillSection(inlineReportRule(section.text, ctx.flags.cards), section.tool, artifacts);
   });
 }
 
