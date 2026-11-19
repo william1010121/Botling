@@ -260,15 +260,13 @@ Three kinds of mistakes, one category per evidence line:
   `process.execPath`), add a unit test that drives the packaged branch without starting Electron or opening windows
   Code that runs inside an Electron process (botlingd, the plugin host's utility process) and reads a `.asar` path uses
   `original-fs`: Electron's `node:fs` answers a folder of size 0 whose mtime is the clock, and plain-node tests never see it.
-  The packaged layout counts too: a file a bundle reads from its own folder is placed beside every such bundle, and a test derives the bundle folders from the build inputs.
 - Why: with the RunAsNode fuse off, `ELECTRON_RUN_AS_NODE=1` is ignored, so packaged `botlingd` would have started
   the app itself instead of its plugin host and PDF job; the branch's 39 tests passed.
 - Tags: build, test
-- Status: open · days 3 of 3 (2026-11-15, 2026-11-17, 2026-11-19); CS-07 proposal failed second review 2026-11-20: days 1-2 are Electron-runtime differences (execPath, original-fs), day 3 is a build layout, so the narrowed layout rule has one day of evidence; split the lesson or propose a rule that covers all three
+- Status: open · days 2 of 3 (2026-11-15, 2026-11-17); the packaged-layout case (day 3) was split off to L-028 on 2026-11-20 after the CS-07 proposal failed review
 - Evidence:
   - 2026-11-15 | thin-check | `M6-07c-review.md` F1 F2 (branch `f460f996`: packaged children spawned as the app) | fix `e7580d9d`
   - 2026-11-17 | thin-check | `v3-m6/install-verify-review.md` (botling.dev hashed app.asar with `node:fs` inside Electron: no hash, a clock for builtAt, a good install reported as "neither"; every test ran in plain node) | fix `b3f96b07`, `9e4f5a4b`
-  - 2026-11-19 | thin-check | (no review file; commit messages) `build.mjs` placed the Antigravity helper only beside `out/server/`, but the packaged `out/main-v3` bundle reads it from its own folder: every Botling 3 build failed Antigravity validation ("Bundled Botling helper is missing"); the tests ran from the source tree | test `9919f49fd`, fix `c3f260099`, `d2edbb238`
 
 ## L-014 · A timing or two-process test passes many runs in a row before hand-off
 - Rule: a new test that starts servers, waits on timers or races processes is run at least 10 times in a row before
@@ -477,6 +475,18 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-18 | rework | (no review file; commit messages) the start-up re-projection skipped unchanged workers and the review found crash-cut workers stayed "running" | fix `97bdfe17`, from `1a7135ac`
   - 2026-11-19 | rework | (no review file; commit messages) the switch snapshot that leaves the component list out emptied the renderer's list; probes for the epoch in the version and a library event during the snapshot | fix `5d0e2f5c9`, from `120488d0d`
   - 2026-11-19 | rework | (no review file; commit messages) the optimistic main tab pick: an unrelated `settings.updated` holding the old value dropped the picks on their way; the newest echo must answer the older picks too | fix `679842187`, `c02706b41`, from `262331390`
+
+## L-028 · Code that depends on which files sit beside which bundle folder gets a test that derives the folders from the build inputs
+- Rule: when a bundle reads a file from its own folder (a helper, a data file), a test derives the list of bundle folders
+  from the build inputs (the entry points in `build.mjs`) and checks that every folder holds every file it needs in
+  the build output; a test that runs from the source tree does not count.
+- Why: `build.mjs` placed the Antigravity helper only beside `out/server/`, but the packaged `out/main-v3` bundle
+  reads it from its own folder, so every Botling 3 build failed Antigravity validation ("Bundled Botling helper is
+  missing"); the tests ran from the source tree and passed.
+- Tags: build, test
+- Status: open · days 1 of 3 (2026-11-19)
+- Evidence:
+  - 2026-11-19 | thin-check | (no review file; commit messages) `build.mjs` placed the Antigravity helper only beside `out/server/`, but the packaged `out/main-v3` bundle reads it from its own folder: every Botling 3 build failed Antigravity validation ("Bundled Botling helper is missing"); the tests ran from the source tree | test `9919f49fd`, fix `c3f260099`, `d2edbb238`
 
 ## Watch list (seen once, not a lesson yet)
 
