@@ -14,6 +14,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeF
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import type { HeadConfig, HeadHandlers } from "../../core/agent/head";
+import { engineLayerCarry, splitCarry } from "../../core/agent/engine-layer";
 import type { StreamItem } from "../../core/agent/stream";
 import { validSession, type DownFrame, type LogEntry, type RemoteExit, type RunSpec, type UpFrame, type BlobFrame, BLOB_CHUNK } from "../protocol";
 
@@ -448,16 +449,20 @@ export class AgentLink {
 export function machineConfig(spec: RunSpec, claude: { command?: string; args?: string[] } = {}): HeadConfig {
   const c = spec.config;
   const command = process.env.BOTLING_AGENT_CLAUDE?.trim() || claude.command || "claude";
+  // With the engine layer this machine's own settings file is read here: its `env` is the process's environment, the rest `--settings`.
+  const carried = splitCarry(c.engineLayer ? engineLayerCarry() : {});
   const prefix = process.env.BOTLING_AGENT_CLAUDE_ARGS ? JSON.parse(process.env.BOTLING_AGENT_CLAUDE_ARGS) as string[] : claude.args;
   return {
     ...c,
     command,
     prefixArgs: prefix,
     cwd: spec.cwd,
-    env: {},
+    env: carried.env,
     pluginDirs: [], addDirs: [], siteToolsGuard: null,
-    // This computer's own layer is its own: the app's user settings and plugin MCP servers do not apply there (the rest of the engine layer does).
-    userSettings: null, pluginMcp: null,
+    // This computer's own layer is its own: the app computer's settings and plugin MCP servers never come here (the app strips them before it
+    // sends), and with the layer on this machine's own ~/.claude/settings.json is read here (its deny rules, env, credential helpers), as the
+    // layer's --setting-sources no longer reads it.
+    userSettings: c.engineLayer ? carried.settings : null, pluginMcp: null,
     autoMode: false, bypassPermissions: false, allowRules: [],
   };
 }

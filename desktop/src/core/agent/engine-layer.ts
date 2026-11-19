@@ -8,7 +8,7 @@
 //                                      skills, plugins, hooks, agents) is not read
 //   `--strict-mcp-config`               only the MCP servers named by `--mcp-config`: Botling's own (`botling`, an sdk
 //                                      server) and the ones Claude plugins of enabled Botling plugins declare
-//   `--disallowedTools <15 + Artifact>` the engine's tools Botling's bots never use, and the Artifact tool
+//   `--disallowedTools <13 + Artifact>` the engine's tools Botling's bots never use, and the Artifact tool
 //   `--plugin-dir …` (as before)        the one common, app-managed skill set: the enabled plugins' skills
 // What the user's file said and Botling still wants goes into `--settings` (`userSettings`, read below).
 //
@@ -42,14 +42,22 @@ export function engineLayerFor(raw: Record<string, unknown> | undefined, folder:
 }
 
 /**
- * The engine's own tools a Botling bot never uses (engine-skills.md §4.1 h2: −5.4k tokens). Subagents are the app's workers
- * (SendMessage and TaskStop belong to native ones), scheduling is the app's routines, notifications and worktrees are the
- * app's and git's, and the rest are cloud, notebook and design-sync features the engine adds to every session.
+ * The engine's own tools a Botling bot never uses (engine-skills.md §4.1 h2: −5.4k tokens): scheduling is the app's routines,
+ * notifications and worktrees are the app's and git's, and the rest are cloud, notebook and design-sync features the engine adds
+ * to every session. TaskStop stays on (2026-11-20, the user: a head may stop a background task of its own).
  */
 export const ENGINE_OFF_TOOLS = [
   "Workflow", "ScheduleWakeup", "ReportFindings", "ListAgents", "CronCreate", "CronDelete", "CronList", "EnterWorktree", "ExitWorktree",
-  "RemoteTrigger", "PushNotification", "DesignSync", "NotebookEdit", "TaskStop", "SendMessage",
+  "RemoteTrigger", "PushNotification", "DesignSync", "NotebookEdit",
 ] as const;
+/**
+ * Off too wherever the app runs the subagents (head.ts `agentGuard`: every app-managed head and worker): SendMessage talks to native
+ * subagents, which are off. In the hidden `claudeWorkers: "native"` mode (no guard) it stays.
+ */
+export const APP_WORKERS_OFF_TOOLS = ["SendMessage"] as const;
+
+/** Settings keys that decide how the engine signs in or reaches its API (Claude Code's settings schema): carried as they are when they are text. */
+const AUTH_STRING_KEYS = ["apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "gcpAuthRefresh", "otelHeadersHelper", "forceLoginMethod", "forceLoginOrgUUID"] as const;
 
 /** The Artifact tool: off for every bot and worker with the layer, except a haiku worker a handoff designates (`app_handoff`'s `artifact`). */
 export const ARTIFACT_TOOL = "Artifact";
@@ -64,8 +72,10 @@ export function isHaikuModel(model: string | null | undefined): boolean {
  *   autoCompactWindow, alwaysThinkingEnabled   how the engine runs (Settings › Models shows the first)
  *   model, effortLevel                         only used when the app names none (`--model`/`--effort` win)
  *   permissions.allow / deny / ask             the user's own rules; the deny list above all stays a deny list
- * Not carried: hooks, skills, plugins, MCP servers, agents, env, language (the prompt's reply rule), `autoMode` (its
- * classifier text is about the user's own projects; Botling passes its own risk policy). Empty when the file is missing.
+ *   AUTH_STRING_KEYS, env                      how the engine signs in and reaches its API (2026-11-20, the user): `env` (proxy,
+ *                                              Bedrock/Vertex switches, tokens), the credential helpers, the forced login method
+ * Not carried: hooks, skills, plugins, MCP servers, agents, language (the prompt's reply rule), `autoMode` (its classifier text
+ * is about the user's own projects; Botling passes its own risk policy). Empty when the file is missing.
  */
 export function engineLayerCarry(home: string = homedir(), configDir: string = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude")): Record<string, unknown> {
   let value: unknown;
@@ -77,6 +87,12 @@ export function engineLayerCarry(home: string = homedir(), configDir: string = p
   if (typeof file.alwaysThinkingEnabled === "boolean") out.alwaysThinkingEnabled = file.alwaysThinkingEnabled;
   if (typeof file.model === "string" && file.model.trim()) out.model = file.model.trim();
   if (typeof file.effortLevel === "string" && file.effortLevel.trim()) out.effortLevel = file.effortLevel.trim();
+  for (const key of AUTH_STRING_KEYS) { const text = file[key]; if (typeof text === "string" && text.trim()) out[key] = text; }
+  // `env`: the string values only (a value that is not text would be dropped by the engine anyway).
+  if (file.env && typeof file.env === "object" && !Array.isArray(file.env)) {
+    const env = Object.fromEntries(Object.entries(file.env as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    if (Object.keys(env).length) out.env = env;
+  }
   const permissions = file.permissions;
   if (permissions && typeof permissions === "object" && !Array.isArray(permissions)) {
     const carried: Record<string, string[]> = {};
@@ -113,4 +129,10 @@ export function pluginMcpServers(parts: readonly { plugin: string; dir: string }
     }
   }
   return out;
+}
+
+/** The carried settings split for a launch: `env` goes into the process's own environment (never an argument: `ps` shows arguments), the rest into `--settings`. */
+export function splitCarry(carry: Record<string, unknown>): { env: Record<string, string>; settings: Record<string, unknown> } {
+  const { env, ...settings } = carry;
+  return { env: env && typeof env === "object" ? { ...(env as Record<string, string>) } : {}, settings };
 }

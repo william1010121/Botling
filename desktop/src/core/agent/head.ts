@@ -3,7 +3,7 @@ import { BACKGROUND_CAP_HOOK, backgroundCapDecision } from "./background-cap";
 import { claudeAutoRiskSettings } from "./auto-risk-policy";
 import { specGuardDecision } from "../spec-guard";
 import { siteToolsGuardDecision } from "../site-tools-guard";
-import { ARTIFACT_TOOL, ENGINE_OFF_TOOLS } from "./engine-layer";
+import { APP_WORKERS_OFF_TOOLS, ARTIFACT_TOOL, ENGINE_OFF_TOOLS } from "./engine-layer";
 import { claudeHotEffortEnabled, settingsChange, type HotSettings } from "./hot-settings";
 // A bot's head: one long-lived `claude -p --input-format stream-json` process (as the Swift app's
 // `ClaudeAgentProcess`). Messages go in as JSON lines on stdin; replies, tool calls and permission
@@ -50,7 +50,7 @@ export interface HeadConfig {
   /**
    * The engine layer (engine-layer.ts, M4a; a trial for the folders of settings `promptLayout.v2`): the user's own Claude layer
    * is not read (`--setting-sources project,local`), only the MCP servers this config names are (`--strict-mcp-config`: the app's
-   * and `pluginMcp`), the 15 engine tools Botling's bots never use and the Artifact tool are off (`--disallowedTools`), and the
+   * and `pluginMcp`), the 13 engine tools Botling's bots never use and the Artifact tool are off (`--disallowedTools`), and the
    * common skill set is the `pluginDirs`. None in harmless mode (`--safe-mode`) and in lean mode (which is stricter).
    */
   engineLayer?: boolean;
@@ -144,9 +144,9 @@ export function headArguments(config: HeadConfig): string[] {
   if (config.askPermission !== false) args.push("--permission-prompt-tool", "stdio");
   // Bots ask in the chat; AskUserQuestion would arrive as a permission request with no way to answer it.
   const guard = !!config.agentGuard && !config.harmless;
-  const layer = !!config.engineLayer && !config.harmless && !config.lean;
+  const layer = engineLayerOn(config);
   const disallowed = [...new Set([...(config.askPermission !== false ? ["AskUserQuestion"] : []), ...(guard ? NATIVE_AGENT_TOOLS : []), ...(config.disallowedTools ?? []),
-    ...(layer ? [...ENGINE_OFF_TOOLS, ...(config.keepArtifact ? [] : [ARTIFACT_TOOL])] : [])])];
+    ...(layer ? [...ENGINE_OFF_TOOLS, ...(guard ? APP_WORKERS_OFF_TOOLS : []), ...(config.keepArtifact ? [] : [ARTIFACT_TOOL])] : [])])];
   if (disallowed.length) args.push("--disallowedTools", disallowed.join(","));
   const app = config.appMcp && !config.harmless ? config.appMcp : null;
   const allowed = config.harmless ? [] : [...new Set([...config.allowedTools, ...(app?.tools.map((tool) => `mcp__${app.server}__${tool.name}`) ?? [])])];
@@ -156,13 +156,10 @@ export function headArguments(config: HeadConfig): string[] {
   if (config.effort) args.push("--effort", config.effort);
   // In `--settings`, as a command may hold commas (AgentProcess.swift's `settingsJSON`).
   if (!config.harmless) {
-    const carried = layer ? layerSettings(config) : {};
+    const carried: Record<string, unknown> = layer ? layerSettings(config) : {};
     const settings: Record<string, unknown> = { ...carried, ...JSON.parse(allowSettings(config.allowRules ?? [])), ...claudeAutoRiskSettings(config.autoMode, config.bypassPermissions) };
     // The user's own permission rules and the app's allow rules are one list (the flag layer has one `permissions`).
-    if (layer && config.allowRules?.length) {
-      const own = (carried.permissions ?? {}) as { allow?: string[] };
-      settings.permissions = { ...own, allow: [...new Set([...(own.allow ?? []), ...config.allowRules])] };
-    }
+    if (layer && config.allowRules?.length) settings.permissions = layerPermissions(config, config.allowRules);
     if (Object.keys(settings).length) args.push("--settings", JSON.stringify(settings));
   }
   // The app's own instructions (Prompts.swift's). Not in harmless mode: they rely on Read/Write/Edit
@@ -183,13 +180,23 @@ export function headArguments(config: HeadConfig): string[] {
   return args;
 }
 
+/** Whether the engine layer applies to this process (not in harmless mode, and a lean card process has its own, stricter flags). */
+function engineLayerOn(config: HeadConfig): boolean { return !!config.engineLayer && !config.harmless && !config.lean; }
+
+/** The `permissions` the engine layer sends: the user's own rules (allow, deny, ask) with `rules`, the app's allow rules, joined into its allow list. */
+function layerPermissions(config: HeadConfig, rules: readonly string[]): Record<string, unknown> {
+  const own = (layerSettings(config).permissions ?? {}) as { allow?: string[] };
+  return { ...own, allow: [...new Set([...(own.allow ?? []), ...rules])] };
+}
+
 /**
  * `--settings` content the engine layer adds: the user's own file as far as it is still wanted (`engineLayerCarry`). Its `model` and
  * `effortLevel` apply only when the app names none, so `--model` and `--effort` are the only word when they are given.
  */
 function layerSettings(config: HeadConfig): Record<string, unknown> {
   const user: Record<string, unknown> = config.userSettings ?? {};
-  const { model, effortLevel, ...rest } = user;
+  // `env` is never put in an argument list (a token in it would show in `ps`): the launcher gives it to the process itself (engine-layer.ts `splitCarry`).
+  const { model, effortLevel, env: _env, ...rest } = user;
   return { ...rest, ...(!config.model && model ? { model } : {}), ...(!config.effort && effortLevel ? { effortLevel } : {}) };
 }
 
@@ -452,7 +459,7 @@ export class ClaudeHead {
 
   /** Lets these permission rules through from now on in the running session (`apply_flag_settings`, 1.x's `allow(rules:)`). */
   allow(rules: string[]) {
-    this.write({ type: "control_request", request_id: `allow-${randomUUID()}`, request: { subtype: "apply_flag_settings", settings: { permissions: { allow: rules }, ...(!this.config.harmless ? claudeAutoRiskSettings(this.config.autoMode, this.config.bypassPermissions) : {}) } } });
+    this.write({ type: "control_request", request_id: `allow-${randomUUID()}`, request: { subtype: "apply_flag_settings", settings: { permissions: engineLayerOn(this.config) ? layerPermissions(this.config, rules) : { allow: rules }, ...(!this.config.harmless ? claudeAutoRiskSettings(this.config.autoMode, this.config.bypassPermissions) : {}) } } });
   }
 
   /** A control request whose answer the app waits for: true when claude answers success (false: error, no answer in time, or it exited). */

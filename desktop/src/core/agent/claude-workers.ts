@@ -338,7 +338,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     // Checked again here (the model may have changed since the handoff): only a haiku worker keeps it.
     const artifact = base.engineLayer === true && r.engineData.artifact === true && isHaikuModel(this.model(r, base));
     const config: HeadConfig = {
-      ...base, ...(base.engineLayer ? { keepArtifact: artifact, allowedTools: artifact ? base.allowedTools : base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL) } : {}), cwd: this.options.cwd(), sessionId, resume: r.engineData.sessionStarted === true, forkSession: false, persistSession: true,
+      ...base, ...(base.engineLayer ? { keepArtifact: artifact, allowedTools: artifact ? [...base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL), ARTIFACT_TOOL] : base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL) } : {}), cwd: this.options.cwd(), sessionId, resume: r.engineData.sessionStarted === true, forkSession: false, persistSession: true,
       model: this.model(r, base), effort: this.effort(r, base), appMcp: { server: CLAUDE_APP_SERVER, tools: CLAUDE_WORKER_TOOLS }, agentGuard: CLAUDE_WORKER_GUARD,
       specGuard: { writers: r.engineData.pluginStarted === true ? [] : this.options.specWriters?.() ?? DEFAULT_SPEC_WRITERS },
       ...(siteToolsFolder ? { siteToolsGuard: { folder: siteToolsFolder } } : {}),
