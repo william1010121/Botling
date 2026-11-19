@@ -403,7 +403,9 @@ export function readContributions(plugin: string, contributes: unknown, claude: 
   function ownSkill(name: string): boolean {
     const [owner, skill, ...rest] = name.split(":");
     if (owner !== plugin || !skill || rest.length || !/^[A-Za-z0-9_-]{1,64}$/.test(skill)) return false;
-    const own = typeof c.skills === "string" && insidePlugin(c.skills) ? posix.normalize(c.skills).replace(/\/+$/, "") : null;
+    // `c` is narrowed to an object only in the body above, not in this hoisted function: read the one key through a Record.
+    const skills = (c as Record<string, unknown>).skills;
+    const own = typeof skills === "string" && insidePlugin(skills) ? posix.normalize(skills).replace(/\/+$/, "") : null;
     return [claude && posix.join(claude, "skills"), own].some((dir) => !!dir && folder.exists(`${dir}/${skill}/SKILL.md`));
   }
 

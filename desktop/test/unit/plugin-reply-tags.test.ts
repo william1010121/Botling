@@ -37,7 +37,8 @@ describe("the manifest's replyTags, promptSlots and the old promptSections", () 
     expect(read.problems).toEqual([]);
     expect(read.warnings).toEqual([]);
     expect(ofKind(read.contributions, "replyTag")).toEqual([{ kind: "replyTag", plugin: "deploy", tag: "deploy-status" }]);
-    expect(ofKind(read.contributions, "promptSection")).toEqual([]);
+    // "promptSection" is no longer a contribution kind (the entries load as promptSlot), so the check is on the plain kind string.
+    expect(read.contributions.filter((entry) => (entry.kind as string) === "promptSection")).toEqual([]);
     expect(ofKind(read.contributions, "promptSlot")).toEqual([
       { kind: "promptSlot", plugin: "deploy", id: "deploy.how", slot: "actions.tags", line: "To report a deploy: add <deploy-status env=\"prod\">JSON</deploy-status>.", roles: ["manager", "bot"], engines: ["claude", "codex"], requires: ["components"] },
       { kind: "promptSlot", plugin: "deploy", id: "deploy.main", slot: "reply.output", line: "Deploys are reported by project bots.", roles: ["main", "manager", "bot"] },

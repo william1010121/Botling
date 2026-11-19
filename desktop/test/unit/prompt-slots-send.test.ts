@@ -34,7 +34,7 @@ function send(run: (command: unknown) => string | null, known: unknown[] = comma
     plugins: { agentCommands: () => known, promptSlots: () => slotEntries, registry: { plugin: () => undefined } },
   };
   class Stub extends CoreSend {
-    commandGuide(command: { plugin: string; id: string }) { return join("/data/plugin-guides", command.plugin, "report-blocks.md"); }
+    commandGuide(command: { plugin: string }) { return join("/data/plugin-guides", command.plugin, "report-blocks.md"); }
   }
   return new Stub(host as never);
 }
@@ -53,7 +53,7 @@ describe("CoreSend.promptSlots(): what an entry's engines and abilities do on th
     const given = send(() => "report-cmd").promptSlots().find((entry: { id: string }) => entry.id === REPORT_ENTRY.id)!;
     expect(given).not.toHaveProperty("engines");
     expect(given).not.toHaveProperty("requires");
-    expect(given.tool).toEqual({ command: "report-cmd", docs: "/data/plugin-guides/botling.report/report-blocks.md" });
+    expect((given as { tool?: unknown }).tool).toEqual({ command: "report-cmd", docs: "/data/plugin-guides/botling.report/report-blocks.md" });
     for (const engine of ["claude", "codex", "agy"] as const) expect(send(() => "report-cmd").prompts(profile as never, engine).system, engine).toContain("runs report-cmd spec.json");
     expect(resultsRule(send(() => "report-cmd").prompts(profile as never, "claude").system)).toContain(REPORT_FIRST_PAGE);
   });

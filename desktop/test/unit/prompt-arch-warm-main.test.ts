@@ -41,7 +41,7 @@ function fixture() {
  */
 function briefed(core: Core, main: any): string {
   const notes: string[] = [];
-  vi.spyOn(main, "queueNote").mockImplementation((note: string) => { notes.push(note); });
+  vi.spyOn(main, "queueNote").mockImplementation((note: unknown) => { notes.push(String(note)); });
   core.briefAwakeMainBot();
   expect(notes).toHaveLength(1);
   main.delivery.queueNote(notes[0]);
