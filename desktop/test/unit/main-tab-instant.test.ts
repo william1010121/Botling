@@ -66,6 +66,23 @@ describe("main tab switch", () => {
     expect(pressed(page)).toBe(STORAGE_TAB);
   });
 
+  it("an unrelated settings.updated that still holds the old tab is not the echo of a pick that goes back to it", async () => {
+    const page = await open({});
+    await click(page, NOTE_TAB);
+    await click(page, null);
+    expect(pressed(page)).toBe("chat");
+    // Another setting changed (a new mainTabs object, Chat still remembered): it must not drop the two picks on its way.
+    await page.update({ mainTabs: {} });
+    expect(pressed(page)).toBe("chat");
+    // Then the echoes: Note's must not flip the tab, Chat's leaves it.
+    await page.update({ mainTabs: { [SITE]: NOTE_TAB } });
+    expect(pressed(page)).toBe("chat");
+    await page.update({ mainTabs: {} });
+    expect(pressed(page)).toBe("chat");
+    await page.update({ mainTabs: { [SITE]: STORAGE_TAB } });
+    expect(pressed(page)).toBe(STORAGE_TAB);
+  });
+
   it("asks once per pick: the tab already shown asks nothing, and going back to what main remembers while a pick is on its way asks again", async () => {
     const page = await open({ mainTabs: { [SITE]: NOTE_TAB } });
     await click(page, NOTE_TAB);

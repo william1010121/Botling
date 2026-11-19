@@ -118,8 +118,15 @@ export function useTabPicks(client: Client, store: WorkspaceStore, fail: (failur
   const picks = useRef(new Map<string, { tab: string | null }[]>());
   const [, redraw] = useState(0);
   const mainTabs = store.getView().settings?.mainTabs;
+  const before = useRef(mainTabs);
   useEffect(() => {
+    const last = before.current;
+    before.current = mainTabs;
     for (const [botId, list] of picks.current) {
+      // Only a bot whose remembered tab just changed has an echo here: every settings.updated (any key, any bot) brings a new
+      // `mainTabs` object, and an unrelated one that still holds the old value must not look like the echo of a pick that
+      // returns to it (Note, then Chat, with Chat remembered: it would drop both and the two echoes would then flip the tab).
+      if ((last?.[botId] ?? null) === (mainTabs?.[botId] ?? null)) continue;
       const at = list.findIndex((pick) => pick.tab === (mainTabs?.[botId] ?? null));
       if (at >= 0) list.splice(0, at + 1);
       if (!list.length) picks.current.delete(botId);
