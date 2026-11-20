@@ -129,8 +129,9 @@ export const SETTLED_KEEP_MS = 7 * 24 * 3_600_000;
 /**
  * Finished agents that stay with their own host (owner = host; state idle, completed, failed or stopped) are only a copy
  * of a row of the host book, which keeps its own rows: the registry keeps at most this many of them (newest first), and
- * none that ended longer ago than FINISHED_KEEP_MS. One with a move under way, one running and one owned elsewhere are
- * not this rule's. A row that was left out has no agent id until its host reports it again (it is then made anew).
+ * no completed, failed or stopped one that ended longer ago than FINISHED_KEEP_MS (an idle worker can still be followed
+ * up, so age does not retire it). One with a move under way, one running and one owned elsewhere are not this rule's.
+ * A row that was left out has no agent id (so no move menu) until its host reports it again (it is then made anew).
  */
 export const FINISHED_KEEP = 500;
 export const FINISHED_KEEP_MS = 14 * 24 * 3_600_000;
@@ -562,8 +563,8 @@ export class AgentRegistry {
     for (const host of f.hosts) {
       for (const rec of host.list) {
         if (rec.parentID || this.byNative(host.botId, host.engine, rec.id)) continue;
-        if (rec.status !== "running" && now - endedAtOf(rec, now) > FINISHED_KEEP_MS) continue;   // long finished: the host book has it, the registry does not need it
         const made = this.make(host, rec, now, host.workers?.get(rec.id));
+        if (TERMINAL_STATES.has(made.state) && now - (made.endedAt ?? now) > FINISHED_KEEP_MS) continue;   // long finished: the host book has it, the registry does not need it
         this.put(made);
         report.added.push(made.id);
       }
@@ -630,7 +631,7 @@ export class AgentRegistry {
     // Ties (the same millisecond) keep the one added later: it is the newer.
     const own = this.all.reverse().filter((record) => !isDetached(record) && finishedState(record.state) && !pending.has(record.id)).sort((a, b) => ended(b) - ended(a));
     for (const [at, record] of own.entries()) {
-      if (at >= FINISHED_KEEP || now - ended(record) > FINISHED_KEEP_MS) this.remove(record.id);
+      if (at >= FINISHED_KEEP || (TERMINAL_STATES.has(record.state) && now - ended(record) > FINISHED_KEEP_MS)) this.remove(record.id);
     }
     if (this.records.size <= AGENTS_CAP) return;
     const terminal = this.all.filter((record) => (TERMINAL_STATES.has(record.state) || record.state === "lost") && !pending.has(record.id))

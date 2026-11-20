@@ -155,13 +155,13 @@ describe("retention of finished agents that stay with their own host", () => {
   it("keeps at most FINISHED_KEEP of them, newest first; running ones, ones owned elsewhere and ones with a move under way stay", () => {
     const NOW = 10_000_000_000;
     const r = memory(() => NOW);
+    const away = r.observe(codexHost, sub("task-away", { type: "codex-worker", status: "completed" }));
+    moveTo(r, away, B);               // owned elsewhere from the start: not this rule's
     const moving = r.observe(claudeHost, done("toolu_moving", NOW - 2_000_000));   // the oldest finished one, but a move of it is under way
     r.beginMove({ id: newMoveId(), agentId: moving.id, kind: "owner", from: { owner: { botId: A, engine: "claude" } }, to: { owner: { botId: B, engine: "claude" } }, phase: "intent", at: 1 });
     const records: AgentRecord[] = [];
     for (let i = 0; i < FINISHED_KEEP + 120; i++) records.push(r.observe(claudeHost, done(`toolu_${i}`, NOW - 1_000_000 + i * 10)));
     const running = r.observe(claudeHost, sub("toolu_running"));
-    const away = r.observe(codexHost, sub("task-away", { type: "codex-worker", status: "completed" }));
-    moveTo(r, away, B);
     r.save(true);
     const finished = r.all.filter((record) => record.state !== "running" && !isDetached(record));
     expect(finished.length).toBeLessThanOrEqual(FINISHED_KEEP + 1);   // +1: the one with the move under way
@@ -186,6 +186,18 @@ describe("retention of finished agents that stay with their own host", () => {
     expect(r.get(old.id)).toBeUndefined();
     expect(r.byNative(A, "claude", "toolu_old")).toBeUndefined();
     expect(r.get(recent.id)).toBeDefined();
+  });
+
+  it("an idle worker is not retired by age, however long ago its run ended (it can still be followed up)", () => {
+    const now = 10_000_000_000;
+    const r = memory(() => now);
+    const ancient = now - 3 * FINISHED_KEEP_MS;
+    const out = r.reconcile(startup([host(codexHost, [sub("task-idle", { type: "codex-worker", status: "completed", endedAt: toSwiftDate(ancient) })])], [A], now));
+    const record = r.byNative(A, "codex", "task-idle");
+    expect(record?.state).toBe("idle");
+    expect(out.added).toEqual([record!.id]);
+    r.reconcile(startup([host(codexHost, [sub("task-idle", { type: "codex-worker", status: "completed", endedAt: toSwiftDate(ancient) })])], [A], now));
+    expect(r.byNative(A, "codex", "task-idle")).toBeDefined();
   });
 
   it("does not take a finished row of the host book that ended long ago into the registry at start, and says nothing about it", () => {

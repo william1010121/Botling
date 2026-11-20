@@ -35,7 +35,7 @@ describe("botlingd's memory limit", () => {
 
   it("under the limit it only logs, and `memory: false` and BOTLING_MEMORY_LIMIT_MB=0 start nothing that acts", async () => {
     let asked = 0;
-    const a = await started({ limitBytes: 1 << 40, intervalMs: 20 }, () => { asked++; });
+    const a = await started({ limitBytes: 2 ** 40, intervalMs: 20 }, () => { asked++; });
     await until(() => a.lines.some((line) => line.startsWith("memory: rss=")), { what: "the memory line" });
     const b = await started(false, () => { asked++; });
     const c = await started({ intervalMs: 20 }, () => { asked++; }, { BOTLING_MEMORY_LIMIT_MB: "0" });
