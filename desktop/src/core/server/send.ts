@@ -18,7 +18,8 @@ import { botPrompts, desktopPrompts, isResultPublishing, preferredLanguage, save
 import { readJSON } from "../store/bot-store";
 import { Layout, type BotProfile } from "../store/workspace";
 import { agentContributions, claudeWiring, skillRootsWiring } from "../plugins/agent-contributions";
-import { claudeSkillFolders, placedSkillRoot } from "../plugins/engine-skills";
+import { claudeSkillFolders, COMMON_SKILLS_PLUGIN, commonSkillsRoot, placedSkillRoot } from "../plugins/engine-skills";
+import { pluginMcpServers } from "../agent/engine-layer";
 
 export class CoreSend {
   constructor(private readonly host: Core) {}
@@ -213,11 +214,14 @@ export class CoreSend {
    * and one made for each skill folder outside them, under `<data>/plugin-skills/claude`), the secrets' environment, the MCP
    * tools, and the skill folders Codex and Antigravity are pointed at. Skill folders go through `skillPlace`.
    */
-  agentWiring(): { dirs: string[]; env: Record<string, string>; tools: string[]; skillRoots: string[] } {
+  agentWiring(): { dirs: string[]; env: Record<string, string>; tools: string[]; skillRoots: string[]; mcpServers: Record<string, unknown> } {
     const contributions = agentContributions(this.plugins.registry);
     const place = (plugin: string, root: string) => this.skillPlace(plugin, root);
-    const own = contributions.skillRoots.filter((entry) => !entry.claude).map((entry) => ({ plugin: entry.plugin, root: place(entry.plugin, entry.root) }));
-    return { ...claudeWiring(contributions, claudeSkillFolders(own, join(this.options.dataDir, "plugin-skills", "claude"))), skillRoots: skillRootsWiring(contributions, place) };
+    // The common skill folder (`<data>/common-skills`, engine-skills.ts) is one more root for every engine, when it holds a skill.
+    const common = commonSkillsRoot(join(this.options.dataDir, "common-skills"));
+    const own = [...contributions.skillRoots.filter((entry) => !entry.claude).map((entry) => ({ plugin: entry.plugin, root: place(entry.plugin, entry.root) })), ...(common ? [{ plugin: COMMON_SKILLS_PLUGIN, root: common }] : [])];
+    // `mcpServers`: the plugins' own MCP servers, for a head with the engine layer (`--strict-mcp-config` drops them; engine-layer.ts).
+    return { ...claudeWiring(contributions, claudeSkillFolders(own, join(this.options.dataDir, "plugin-skills", "claude"))), skillRoots: [...new Set([...skillRootsWiring(contributions, place), ...(common ? [common] : [])])], mcpServers: pluginMcpServers(contributions.claude) };
   }
 
   /** The path engines are told for a plugin's skill folder (engine-skills.ts `placedSkillRoot`). */

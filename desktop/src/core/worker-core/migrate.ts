@@ -80,8 +80,8 @@ export function fromLegacyClaude(value: unknown): WorkerLedgerRecord | null {
     type: str(r.type) ? r.type : null, ownerSessionId: "", run: r.run, conversationId: sessionStarted ? r.sessionId : null,
     processes: readProcesses(r.processes), ...ownerOf(r.owner), createdAt: Number.isFinite(r.createdAt) ? r.createdAt : Date.now(),
     runStartedAt: null, endedAt: null,
-    // `pluginStarted` (fewer rights) and `startedBy` (who) outlive a restart: a follow-up run after it has the same limits.
-    engineData: { sessionId: r.sessionId, sessionStarted, model: str(r.model) ? r.model : null, ...(r.pluginStarted === true ? { pluginStarted: true } : {}) },
+    // `pluginStarted` (fewer rights), `startedBy` (who) and `artifact` (the designated haiku worker that keeps the Artifact tool, M4a) outlive a restart: a follow-up run after it has the same limits.
+    engineData: { sessionId: r.sessionId, sessionStarted, model: str(r.model) ? r.model : null, ...(r.pluginStarted === true ? { pluginStarted: true } : {}), ...(r.artifact === true ? { artifact: true } : {}) },
     ...(readStartedBy(r.startedBy) ? { startedBy: readStartedBy(r.startedBy)! } : {}),
   };
   const text = str(r.report) ? r.report : null;
@@ -108,7 +108,7 @@ export function toLegacyClaude(r: WorkerLedgerRecord): Record<string, unknown> {
     ...(r.report.text !== null ? { report: r.report.text } : {}),
     model: str(r.engineData.model) ? r.engineData.model : null, processes: r.processes.map((p) => ({ ...p })),
     interrupted: r.status === "interrupted", createdAt: r.createdAt, ...(r.owner ? { owner: { ...r.owner } } : {}),
-    ...(r.engineData.pluginStarted === true ? { pluginStarted: true } : {}), ...(r.startedBy ? { startedBy: { ...r.startedBy } } : {}),
+    ...(r.engineData.pluginStarted === true ? { pluginStarted: true } : {}), ...(r.engineData.artifact === true ? { artifact: true } : {}), ...(r.startedBy ? { startedBy: { ...r.startedBy } } : {}),
   };
 }
 
