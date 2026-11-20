@@ -60,6 +60,9 @@ export function placedSkillRoot(root: string, command: { plugin: string; folder:
 /** The plugin name the app-managed common skill folder is listed under (Claude: `botling-common:<skill>`). */
 export const COMMON_SKILLS_PLUGIN = "botling.common";
 
+/** What `<data>/common-skills` holds by default, and nothing else (2026-11-20, the user): the folder names; `scripts/seed-common-skills.sh` puts them there. Another skill one bot needs is a special skill (special-skills.ts). */
+export const COMMON_SKILLS_DEFAULT = ["ego-browser", "clean-flowchart"] as const;
+
 /**
  * `<data>/common-skills`, the one common skill set the app manages besides the plugins' own (M4a: with the engine layer a Claude
  * bot no longer sees the user's `~/.claude/skills`, so what every bot should have is put here, as folders or symlinks to folders

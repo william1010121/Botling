@@ -21,6 +21,7 @@ import { Layout, type BotProfile } from "../store/workspace";
 import { agentContributions, claudeWiring, skillRootsWiring } from "../plugins/agent-contributions";
 import { claudeSkillFolders, COMMON_SKILLS_PLUGIN, commonSkillsRoot, placedSkillRoot } from "../plugins/engine-skills";
 import { pluginMcpServers } from "../agent/engine-layer";
+import { specialSkillDirs, specialSkillsOf, type SpecialSkillsBot } from "../special-skills";
 
 export class CoreSend {
   constructor(private readonly host: Core) {}
@@ -190,7 +191,12 @@ export class CoreSend {
       heads: heads && heads.engines.length > 1 ? { handoffs: heads.handoffs, limits: heads.limits } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
       parentName: profile.parent ? this.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
-    }), profile, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, inlineBlocks, promptLayoutFor(this.settingsFile(), profile.folder));
+    }), { ...profile, specialSkills: engine === "claude" ? this.specialSkills(profile).map((skill) => skill.name) : [] }, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, inlineBlocks, promptLayoutFor(this.settingsFile(), profile.folder));
+  }
+
+  /** The skills only this bot has (special-skills.ts; settings.json `botSkills`): the ones some source has. Reads only. */
+  specialSkills(bot: SpecialSkillsBot) {
+    return specialSkillsOf(this.settingsFile(), bot, this.options.dataDir);
   }
 
   /** The slot lines plugins give, each that names a command with that command's line and guide (none without one). */
@@ -215,14 +221,17 @@ export class CoreSend {
    * and one made for each skill folder outside them, under `<data>/plugin-skills/claude`), the secrets' environment, the MCP
    * tools, and the skill folders Codex and Antigravity are pointed at. Skill folders go through `skillPlace`.
    */
-  agentWiring(): { dirs: string[]; env: Record<string, string>; tools: string[]; skillRoots: string[]; mcpServers: Record<string, unknown> } {
+  agentWiring(bot?: SpecialSkillsBot): { dirs: string[]; env: Record<string, string>; tools: string[]; skillRoots: string[]; mcpServers: Record<string, unknown> } {
     const contributions = agentContributions(this.plugins.registry);
     const place = (plugin: string, root: string) => this.skillPlace(plugin, root);
     // The common skill folder (`<data>/common-skills`, engine-skills.ts) is one more root for every engine, when it holds a skill.
     const common = commonSkillsRoot(join(this.options.dataDir, "common-skills"));
     const own = [...contributions.skillRoots.filter((entry) => !entry.claude).map((entry) => ({ plugin: entry.plugin, root: place(entry.plugin, entry.root) })), ...(common ? [{ plugin: COMMON_SKILLS_PLUGIN, root: common }] : [])];
     // `mcpServers`: the plugins' own MCP servers, for a head with the engine layer (`--strict-mcp-config` drops them; engine-layer.ts).
-    return { ...claudeWiring(contributions, claudeSkillFolders(own, join(this.options.dataDir, "plugin-skills", "claude"))), skillRoots: [...new Set([...skillRootsWiring(contributions, place), ...(common ? [common] : [])])], mcpServers: pluginMcpServers(contributions.claude) };
+    const wiring = claudeWiring(contributions, claudeSkillFolders(own, join(this.options.dataDir, "plugin-skills", "claude")));
+    // The bot's special skills (special-skills.ts) are the last --plugin-dir, so the dirs before them are the same as for a bot without any. Claude only: the other engines' roots are shared by every bot.
+    const special = bot ? specialSkillDirs(this.options.dataDir, bot.id, this.specialSkills(bot)) : [];
+    return { ...wiring, dirs: [...wiring.dirs, ...special], skillRoots: [...new Set([...skillRootsWiring(contributions, place), ...(common ? [common] : [])])], mcpServers: pluginMcpServers(contributions.claude) };
   }
 
   /** The path engines are told for a plugin's skill folder (engine-skills.ts `placedSkillRoot`). */

@@ -26,6 +26,10 @@ Botling's system texts are composed here, in one go, from typed fragments. Desig
   `<work>` with the rules' typed `claudeLine`. Budgets: `V2_SECTION_BUDGETS` in `schema.ts`, checked by `test/unit/prompt-arch-v2.test.ts` (slot lines, the user's words and
   the two-heads protocol are on top). The syntax of the rare actions is in the `app-actions` skill of botling.note, the routines detail in the `app_routines` tool description.
   `node desktop/scripts/dump-prompt.mjs <bot> --layout v2` prints it with the size of each section.
+- **Special skills (M8b)** – skills one bot is given by name besides the common set (`<data>/common-skills`: by default `ego-browser` and `clean-flowchart`, `scripts/seed-common-skills.sh`).
+  settings.json `"botSkills": {"<project folder or bot id>": ["colab-ops"]}` (`../special-skills.ts`: where a skill is looked for, who a key names, the Claude plugin folder `botling-special`,
+  the restart stamp). The v2 text tells them in `v2.bot-skills`, the very last lines (inside `<bot>`, after the user's words): everything before it is byte for byte the text without
+  them (prompt cache). Claude and v2 only; a bot written in the legacy layout still has the skills in its engine list, with no line about them. Tests: `test/unit/special-skills.test.ts`.
 - `compose.ts` – `compose(layout, ctx)`: fragments in order, a `when` that is false leaves one out, joined by a line break, plus a manifest
   (`id`, `section`, `start`, `end`). `composeSystem` / `composeWorker` pick the layout.
 - `words.ts` – the constants and sentence builders the fragments use (re-exported by `../prompts.ts`).

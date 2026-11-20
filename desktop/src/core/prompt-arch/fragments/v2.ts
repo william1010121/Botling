@@ -6,7 +6,7 @@ import { appNote, QUOTE_USER_ALLOWED } from "../notes";
 import { renderFragments } from "../../orchestration/default-rules";
 import type { Fragment, PromptContext } from "../types";
 import { slotTexts } from "../slot-lines";
-import { DELEGATION_CAPS, LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, RELAY_PREFIX, SUB_BOT_RELAY_PREFIX, headsRule, instructionsFileLine, pluginSubBotLine, worktreeSessionLine } from "../words";
+import { DELEGATION_CAPS, LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, RELAY_PREFIX, SUB_BOT_RELAY_PREFIX, headsRule, instructionsFileLine, pluginSubBotLine, specialSkillsText, worktreeSessionLine } from "../words";
 import { progressFile } from "../../sub-bots";
 import { L, bodyInstructions } from "./locals";
 
@@ -194,4 +194,6 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.bot-job", section: "bot", when: (ctx) => isV2(ctx) && (ctx.input.profile.job ?? "") !== "", text: (ctx) => `Job: ${ctx.input.profile.job}` },
   { id: "v2.bot-instructions-file", section: "bot", when: (ctx) => isV2(ctx) && !!ctx.desktop?.profile.instructionsFile, text: (ctx) => instructionsFileLine(ctx.desktop!.profile.instructionsFile!) },
   { id: "v2.bot-instructions", section: "bot", when: (ctx) => isV2(ctx) && bodyInstructions(ctx) !== "", text: (ctx) => `The user's instructions for this bot:\n${bodyInstructions(ctx)}` },
+  // M8b: the very last line of the text, after every shared and cacheable part and the user's own words: only a bot given extra skills by name has it (special-skills.ts).
+  { id: "v2.bot-skills", section: "bot", when: (ctx) => isV2(ctx) && (ctx.desktop?.profile.specialSkills?.length ?? 0) > 0, text: (ctx) => specialSkillsText(ctx.desktop!.profile.specialSkills!) },
 ];

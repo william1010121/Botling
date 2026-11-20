@@ -103,6 +103,18 @@ export function pluginSubBotLine(progress: string): string {
 export function instructionsFileLine(file: string): string {
   return `- Your full instructions are in ${file}, kept by the plugin that made you: read that file before your first reply in each conversation (and again when you are told it changed) and follow it; where it and your job above differ, the file wins.`;
 }
+/**
+ * The skills a bot is given by name besides the common set (M8b, special-skills.ts): a skill's folder name. One clean line wherever it is written (L-004): no path part, no space,
+ * and "." or ".." fail on the first character.
+ */
+export const SPECIAL_SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+/** The Claude plugin name those skills are listed under (`claudePluginName("botling.special")`): the Skill tool lists them as `botling-special:<name>`. */
+export const SPECIAL_SKILLS_CLAUDE_PLUGIN = "botling-special";
+/** The last thing in a v2 text (after `<bot>`'s user words, so the cacheable part before it never changes): the skills only this bot has. Names the caller checked are listed, any other is left out. */
+export function specialSkillsText(names: readonly string[]): string {
+  const clean = names.filter((name) => SPECIAL_SKILL_NAME.test(name));
+  return ["## Your special skills", `Only you have these (the other bots do not); the Skill tool lists them as ${SPECIAL_SKILLS_CLAUDE_PLUGIN}:<name>. Load one when the work fits its description.`, ...clean.map((name) => `- ${name}`)].join("\n");
+}
 /** `ResultPublishing.tool`. */
 export const ARTIFACT_TOOL = "Artifact";
 /** `DesignFlow.steps`. */

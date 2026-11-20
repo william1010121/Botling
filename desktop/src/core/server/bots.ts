@@ -19,6 +19,7 @@ import { Layout, projectProfile, type BotProfile } from "../store/workspace";
 import { progressFile, progressStatus, subBotBriefing } from "../sub-bots";
 import { type BotInfo } from "../plugins";
 import { agentStamp } from "../plugins/agent-contributions";
+import { specialSkillsStamp } from "../special-skills";
 import { siteToolsFolder } from "../site-tools-guard";
 import type { CodexThreads } from "../agent/codex";
 import type { maintainerEditorBinding } from "../agent/component-editor";
@@ -132,8 +133,9 @@ export class CoreBots {
       replyFilter: (): ((text: string) => Promise<string>) | null => this.plugins.afterReplyFilter(() => this.botInfo(bot)),
       replied: (bot, record) => this.replied(bot, record),
       pluginTags: (bot, tags) => this.plugins.replyTags(this.botInfo(bot), tags),
-      plugins: () => this.agentWiring(),
-      pluginStamp: () => agentStamp(this.plugins.registry),
+      plugins: () => this.agentWiring(profile),
+      // The special skills (special-skills.ts) are in the stamp: a change restarts this bot's head once it is free.
+      pluginStamp: () => [...agentStamp(this.plugins.registry), ...specialSkillsStamp(this.specialSkills(profile))],
       launch: () => launchSettings(readSettings(Layout.settings(this.options.dataDir))),
       // (Asked while the bots are made, before the conversations exist.)
       guest: () => this.conversations?.speakers.get(profile.id) ?? null,
