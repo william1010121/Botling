@@ -44,11 +44,13 @@ const DEFAULT_APP = join(homedir(), "Applications", "Botling 3.app", "Contents",
 class Usage extends Error {}
 
 export function parseArgs(argv) {
-  const opts = { bot: null, engine: "claude", data: DEFAULT_DATA, root: resolve(DESKTOP, ".."), language: null, worktree: null, app: null, plugins: true, mode: "both", list: false, layout: process.env.BOTLING_PROMPT_LAYOUT || null };
+  const opts = { bot: null, role: "head", engine: "claude", specLocked: false, data: DEFAULT_DATA, root: resolve(DESKTOP, ".."), language: null, worktree: null, app: null, plugins: true, mode: "both", list: false, layout: process.env.BOTLING_PROMPT_LAYOUT || null };
   const value = (i, flag) => { if (i + 1 >= argv.length) throw new Usage(`${flag} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--engine") { opts.engine = value(i++, a); if (!["claude", "codex", "agy"].includes(opts.engine)) throw new Usage(`--engine must be claude, codex or agy, not "${opts.engine}"`); }
+    if (a === "--role") { opts.role = value(i++, a); if (!["head", "worker", "card-worker", "editor", "summarizer"].includes(opts.role)) throw new Usage(`--role must be head, worker, card-worker, editor or summarizer, not "${opts.role}"`); }
+    else if (a === "--spec-locked") opts.specLocked = true;
+    else if (a === "--engine") { opts.engine = value(i++, a); if (!["claude", "codex", "agy"].includes(opts.engine)) throw new Usage(`--engine must be claude, codex or agy, not "${opts.engine}"`); }
     else if (a === "--data") opts.data = resolve(value(i++, a));
     else if (a === "--root") opts.root = resolve(value(i++, a));
     else if (a === "--language") { opts.language = value(i++, a); if (!["en", "zh-Hant"].includes(opts.language)) throw new Usage('--language must be en or zh-Hant'); }
@@ -65,23 +67,25 @@ export function parseArgs(argv) {
     else throw new Usage(`unexpected argument ${a}`);
   }
   if (opts.layout !== null && !["legacy", "v2"].includes(opts.layout)) throw new Usage(`--layout (or BOTLING_PROMPT_LAYOUT) must be legacy or v2, not "${opts.layout}"`);
-  if (!opts.list && opts.bot === null) throw new Usage("which bot? (a name, an id, \"main\" or \"maintainer\"; --list shows them)");
+  if (!opts.list && opts.bot === null && opts.role !== "editor" && opts.role !== "summarizer") throw new Usage("which bot? (a name, an id, \"main\" or \"maintainer\"; --list shows them)");
   return opts;
 }
 
 const V2_SECTION_NAMES = ["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"];
 /** The sections of a v2 text (`<role>…</role>` …) with the characters inside each, or null for a text without them (the legacy layout). Pure. */
 export function sectionsOf(text) {
+  const fm = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(text);
+  const body = fm ? text.slice(fm[0].length) : text;
   const sections = [];
   let at = 0;
   for (const name of V2_SECTION_NAMES) {
     const open = `<${name}>\n`, close = `\n</${name}>`;
-    if (!text.startsWith(open, at)) { if (sections.length === 0) return null; continue; }
-    const end = text.indexOf(close, at + open.length);
+    if (!body.startsWith(open, at)) { if (sections.length === 0) return null; continue; }
+    const end = body.indexOf(close, at + open.length);
     if (end < 0) return null;
     sections.push({ name, chars: end - at - open.length });
     at = end + close.length;
-    if (text.startsWith("\n\n", at)) at += 2;
+    if (body.startsWith("\n\n", at)) at += 2;
   }
   return sections.length ? sections : null;
 }
@@ -118,7 +122,10 @@ function entrySource(root) {
 import { CoreSend } from ${core("server/send")};
 import { loadProjects, mainProfile, projectProfile } from ${core("store/workspace")};
 import { maintainerProfile } from ${core("maintainer")};
-import { maintainerInstructions, maintainerVisualToolRules } from ${core("maintainer-text")};
+import { componentEditorAgent, maintainerInstructions, maintainerVisualToolRules } from ${core("maintainer-text")};
+import { composeClaudeWorker, composeSummarizer } from ${core("prompt-arch")};
+import { promptLayoutFor } from ${core("prompt-layout")};
+import { cardSystemRules } from ${core("worker-cards")};
 import { siteToolsFolder } from ${core("site-tools-guard")};
 import { DEFAULT_ORCHESTRATION_RULES } from ${core("orchestration/default-rules")};
 import { MAIN_BOT_ID, MAINTAINER_ID } from ${core("store/records")};
@@ -141,12 +148,15 @@ function readJson(file) { try { return JSON.parse(readFileSync(file, "utf8")); }
 export async function run(o) {
   const { all } = profilesOf(o.data);
   if (o.list) return { bots: all.map((p) => ({ id: p.id, name: p.name, role: p.role, parent: p.parent ?? null, engineless: true })) };
-  const key = o.bot.toLowerCase();
-  let hits = key === "main" ? all.filter((p) => p.role === "main") : key === "maintainer" ? all.filter((p) => p.id === MAINTAINER_ID) : all.filter((p) => p.name.toLowerCase() === key);
-  if (!hits.length) hits = all.filter((p) => p.id.toLowerCase() === key);
-  if (!hits.length) hits = all.filter((p) => p.id.toLowerCase().startsWith(key));
-  if (hits.length !== 1) return { error: hits.length ? "ambiguous" : "not found", candidates: hits.map((p) => p.name + " (" + p.id.slice(0, 8) + ")") };
-  const profile = hits[0];
+  let profile = null;
+  if (o.bot !== null) {
+    const key = o.bot.toLowerCase();
+    let hits = key === "main" ? all.filter((p) => p.role === "main") : key === "maintainer" ? all.filter((p) => p.id === MAINTAINER_ID) : all.filter((p) => p.name.toLowerCase() === key);
+    if (!hits.length) hits = all.filter((p) => p.id.toLowerCase() === key);
+    if (!hits.length) hits = all.filter((p) => p.id.toLowerCase().startsWith(key));
+    if (hits.length !== 1) return { error: hits.length ? "ambiguous" : "not found", candidates: hits.map((p) => p.name + " (" + p.id.slice(0, 8) + ")") };
+    profile = hits[0];
+  }
 
   // The enabled built-in plugins' prompt slot lines (promptSlots; before prompt architecture M2 promptSections, which an older --root still reads) and commands, read from the checkout's own manifests.
   const builtIns = join(o.root, "desktop", "builtin-plugins");
@@ -190,15 +200,45 @@ export async function run(o) {
   const send = new DumpSend(host);
   // The rules plugin is asked off the turn in the app; here its answer is waited for, so the text is the one a later turn gets.
   await send.rulesBook.refresh();
-  const prompts = send.prompts(profile, o.engine, null, o.worktree);
+  const role = o.role || "head";
+  const emptyExtras = { codexWorkerSystem: "", headsRule: "", wake: "", tidy: "", handoff: "", resume: "" };
+  let prompts;
+  let botInfo;
+  if (role === "head") {
+    prompts = send.prompts(profile, o.engine, null, o.worktree);
+    botInfo = { id: profile.id, name: profile.name, role: profile.role, parent: profile.parent ?? null, folder: profile.folder };
+  } else if (role === "worker") {
+    const layout = send.promptLayout(profile);
+    const system = o.engine === "claude"
+      ? composeClaudeWorker({ rules: send.orchestrationRules(), shotCommand: null, layout, coordinatorName: profile.name, workingFolder: o.worktree ?? profile.folder }).text
+      : o.engine === "codex"
+        ? send.codexWorkerPrompt(profile, o.worktree, o.specLocked === true)
+        : send.agyWorkerPrompt(profile, o.worktree);
+    prompts = { ...emptyExtras, system };
+    botInfo = { id: profile.id, name: profile.name, role: "worker", parent: profile.parent ?? null, folder: profile.folder };
+  } else if (role === "card-worker") {
+    const layout = send.promptLayout(profile);
+    prompts = { ...emptyExtras, system: cardSystemRules(join(profile.folder, ".bot", "card-scripts"), layout) };
+    botInfo = { id: profile.id, name: profile.name, role: "card-worker", parent: profile.parent ?? null, folder: profile.folder };
+  } else if (role === "editor") {
+    const layout = promptLayoutFor(send.settingsFile(), join(o.data, "plugins"));
+    prompts = { ...emptyExtras, system: componentEditorAgent("sonnet", layout) };
+    botInfo = { id: "component-editor", name: "component-editor", role: "editor", parent: null, folder: join(o.data, "plugins") };
+  } else {
+    const layout = promptLayoutFor(send.settingsFile(), null);
+    prompts = { ...emptyExtras, system: composeSummarizer({ language: send.language(), layout }).text };
+    botInfo = { id: "catchup-summarizer", name: "catchup-summarizer", role: "summarizer", parent: null, folder: o.data };
+  }
+  const matchRole = profile ? profile.role : null;
   return {
-    bot: { id: profile.id, name: profile.name, role: profile.role, parent: profile.parent ?? null, folder: profile.folder },
+    bot: botInfo,
+    role,
     prompts,
     rules: send.orchestrationRules() === DEFAULT_ORCHESTRATION_RULES ? "core defaults" : "botling.orchestration rules.json",
-    pluginSections: [
-      ...entries.filter((e) => e.roles.includes(profile.role)).map((e) => ({ plugin: e.plugin, id: e.id, after: e.after, chars: e.text.length })),
-      ...slotEntries.filter((e) => e.roles.includes(profile.role)).map((e) => ({ plugin: e.plugin, id: e.id, after: e.slot, chars: e.line.length })),
-    ],
+    pluginSections: matchRole && role === "head" ? [
+      ...entries.filter((e) => e.roles.includes(matchRole)).map((e) => ({ plugin: e.plugin, id: e.id, after: e.after, chars: e.text.length })),
+      ...slotEntries.filter((e) => e.roles.includes(matchRole)).map((e) => ({ plugin: e.plugin, id: e.id, after: e.slot, chars: e.line.length })),
+    ] : [],
     settings: send.settings(),
   };
 }
@@ -226,7 +266,8 @@ export async function bundle(root) {
 
 /** Programmatic use (tests, the bench): `dumpPrompt({ bot, engine, data, root, ... })` gives `{ bot, prompts, manifest, ... }`. */
 export async function dumpPrompt(options) {
-  const opts = { ...parseArgs([options.bot ?? "x", "--engine", options.engine ?? "claude"]), ...options, mode: "json" };
+  const baseArgs = options.role === "editor" || options.role === "summarizer" ? ["--role", options.role] : [options.bot ?? "x", "--role", options.role ?? "head"];
+  const opts = { ...parseArgs([...baseArgs, "--engine", options.engine ?? "claude"]), ...options, mode: "json" };
   const built = await bundle(opts.root);
   try {
     const out = await built.module.run(opts);

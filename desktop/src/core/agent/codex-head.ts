@@ -114,6 +114,7 @@ export interface CodexHeadConfig {
   threads: CodexThreads;
   instructions: string;
   workerInstructions: string | null;
+  workerInstructionsFor?: (options: { specLocked: boolean }) => string;
   model?: string | null;
   workerModel?: string | null;
   effort?: string | null;
@@ -177,7 +178,7 @@ export class CodexHead {
     const uncertain = restoredMonitors.filter((m) => m.wake === "dispatching" || m.wake === "uncertain").map((m) => m.id);
     const recovery = uncertain.length ? monitorUnconfirmed(uncertain.join(", ")) : "";
     this.session = new CodexSession({
-      cwd: config.cwd, ...(config.skillRoots?.length ? { skillRoots: config.skillRoots } : {}), instructions: config.instructions + recovery, workerInstructions: config.workerInstructions, resumeThread,
+      cwd: config.cwd, ...(config.skillRoots?.length ? { skillRoots: config.skillRoots } : {}), instructions: config.instructions + recovery, workerInstructions: config.workerInstructions, ...(config.workerInstructionsFor ? { workerInstructionsFor: config.workerInstructionsFor } : {}), resumeThread,
       model: config.model ?? null, workerModel: config.workerModel ?? null, effort: config.effort ?? null,
       workerEffort: config.workerEffort ?? null, workerFast: config.workerFast ?? null,
       restartWorkers: config.restartWorkers, restartRecovery: config.restartRecovery, strictResume:config.strictResume, restartTurn:config.restartTurn,

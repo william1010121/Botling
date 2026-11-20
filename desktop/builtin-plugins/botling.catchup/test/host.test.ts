@@ -131,4 +131,26 @@ describe("botling.catchup's program part", () => {
     expect(summary!.fold).toEqual([id(2), id(3), id(5), id(6)]);
     expect(fake.exposed.has("expand")).toBe(false);
   });
+
+  it("M25: summaryLayout resolves promptLayout.v2=all to v2 and falls back fail-closed to legacy for project arrays, corrupt JSON, or missing appDataDir", async () => {
+    const cases: { label: string; settingsRaw?: string; noAppDataDir?: boolean; expectV2: boolean }[] = [
+      { label: "v2-all", settingsRaw: JSON.stringify({ promptLayout: { v2: "all" } }), expectV2: true },
+      { label: "project-array", settingsRaw: JSON.stringify({ promptLayout: { v2: ["/some/project"] } }), expectV2: false },
+      { label: "corrupt-json", settingsRaw: "{not-json", expectV2: false },
+      { label: "missing-appDataDir", settingsRaw: JSON.stringify({ promptLayout: { v2: "all" } }), noAppDataDir: true, expectV2: false },
+    ];
+    for (const c of cases) {
+      const dir = tempDir(`catchup-layout-${c.label}`);
+      if (c.settingsRaw !== undefined) writeFileSync(join(dir, "settings.json"), c.settingsRaw);
+      const messages = [line(1, "user"), line(2, "bot"), line(3, "bot"), line(4, "bot"), line(5, "bot")];
+      const fake = fakeApi(dir, { messages, unread: 4 });
+      if (c.noAppDataDir) (fake.api.plugin as { appDataDir?: string }).appDataDir = undefined;
+      await activate(fake.api);
+      fake.emit("chatRead", { botId: "main", unread: 4, through: id(5) });
+      await until(() => (fake.last()[0]?.data as { state?: string } | undefined)?.state === "ready");
+      const logged = JSON.parse(readFileSync(join(dir, "exec.log"), "utf8").trim().split("\n")[0]!) as { args: string[] };
+      const devArg = logged.args.find((a) => a.startsWith("developer_instructions=")) ?? "";
+      expect(devArg.includes("<role>\\n"), c.label).toBe(c.expectV2);
+    }
+  });
 });

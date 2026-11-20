@@ -278,6 +278,8 @@ export class BotWorkers {
       rules: () => this.options.orchestrationRules?.(),
       shotCommand: () => this.options.shotCommand?.() ?? null,
       cardSystem: () => this.cardSystemNow(),
+      layout: () => this.options.promptLayout?.() ?? "legacy",
+      coordinatorName: () => this.profile.name,
       subagentModel: () => this.owner.choices().subagentModel,
       subagentEffort: () => this.owner.choices().subagentEffort,
       defaultMachine: () => this.owner.choices().workerMachine,

@@ -6,7 +6,7 @@
 // member's core the bot injects (its worker ledger, importing <acpHome>/workers.json once); without one (tests), a core
 // over <acpHome>/workers.json (AgyLegacyStore).
 import { NOTE_AGY_CARRIED } from "../prompt-arch/notes";
-import {agyWorkerPolicy} from '../prompts-agy';
+import {composeAgyWorkerFallback} from '../prompt-arch/compose';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import type {HeadHandlers} from './head';
@@ -112,7 +112,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
       if(!current())throw Error('Stale worker process registration.');
       const started=this.startTime(pid);if(!started)throw Error('Cannot record worker process identity.');
       this.config.processStarted?.(pid);handle.emit({type:'process',pid,started});
-    },acpHome:join(this.config.acpHome!,'workers',record.id),sessionId:record.conversationId||randomUUID(),resume:!!record.conversationId,systemPrompt:`${this.config.workerInstructions??''}\n${agyWorkerPolicy(this.config.rules?.())}`};
+    },acpHome:join(this.config.acpHome!,'workers',record.id),sessionId:record.conversationId||randomUUID(),resume:!!record.conversationId,systemPrompt:this.workerPolicy()};
     try{
       live.head=this.factory(config,{onItem:item=>{if(current())this.item(record,live,item,end);},
         onExit:e=>end({how:e.expected?'cancelled':'exited',finalText:null,error:e.stderr||'ACP worker exited before a result.',detail:'exit'})});
@@ -121,6 +121,12 @@ export class AgyAcpAdapter implements WorkerAdapter {
       live.ended=true;void live.head?.terminate().catch(()=>undefined);
       throw error;
     }
+  }
+  private workerPolicy(): string {
+    const rules = this.config.rules?.();
+    return this.config.workerInstructionsFor
+      ? this.config.workerInstructionsFor({ rules })
+      : composeAgyWorkerFallback(this.config.workerInstructions, rules);
   }
   /** Words into the run under way, read at its next tool result; false: it cannot take them now (the core answers busy). */
   steer(record:Readonly<WorkerLedgerRecord>,words:string):boolean{

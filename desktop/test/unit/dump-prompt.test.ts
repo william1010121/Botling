@@ -152,4 +152,29 @@ describe("dumpPrompt with the v2 layout", () => {
     // Dumping main and maintainer wrote nothing under data (no maintainer-skills materialized on dump).
     expect(snapshot(data)).toEqual(before);
   }, 120_000);
+
+  it("M6 roles (--role worker|card-worker|editor|summarizer, --spec-locked) render v2 sections and write nothing", async () => {
+    expect(parseArgs(["--role", "editor"]).role).toBe("editor");
+    expect(parseArgs(["--role", "summarizer"]).role).toBe("summarizer");
+    expect(parseArgs(["Demo", "--role", "worker", "--engine", "codex", "--spec-locked"]).specLocked).toBe(true);
+    expect(() => parseArgs(["Demo", "--role", "unknown"])).toThrow(/role/);
+
+    const claudeWorker = await dumpPrompt({ bot: "Demo", role: "worker", engine: "claude", data, root: REPO, plugins: false, layout: "v2" });
+    expect(claudeWorker.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply", "work", "actions", "engine", "bot"]);
+    expect(claudeWorker.prompts.system).toContain(`Working folder: ${project}`);
+
+    const codexLocked = await dumpPrompt({ bot: "Demo", role: "worker", engine: "codex", specLocked: true, data, root: REPO, plugins: false, layout: "v2" });
+    expect(codexLocked.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply", "work", "actions", "engine", "bot"]);
+    expect(codexLocked.prompts.system).toContain("spec/ is changed only by the strong model");
+
+    const cardWorker = await dumpPrompt({ bot: "Demo", role: "card-worker", data, root: REPO, plugins: false, layout: "v2" });
+    expect(cardWorker.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply", "work", "engine", "bot"]);
+    expect(cardWorker.prompts.system).not.toContain("Files touched");
+
+    const editor = await dumpPrompt({ role: "editor", data, root: REPO, plugins: false, layout: "v2" });
+    expect(editor.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply", "work", "engine", "bot"]);
+
+    const summarizer = await dumpPrompt({ role: "summarizer", data, root: REPO, plugins: false, layout: "v2", language: "en" });
+    expect(summarizer.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply"]);
+  }, 120_000);
 });

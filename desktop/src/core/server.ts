@@ -19,6 +19,7 @@ import { pathToFileURL } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { PendingFiles, writeIncoming } from "./attachments";
+import { promptLayoutFor } from "./prompt-layout";
 import { DEFAULT_COMPONENT_EDITOR_MODEL, moveSettingsToPlugins, moveShortcutsToPlugins, readSettings, seedEngineDefaults, settingsView, writeSettings } from "./settings";
 import { claudeModelOrNull } from "../contract/claude-model";
 import { botName, MemoryFiles } from "./projects";
@@ -226,7 +227,8 @@ export class Core {
     // After the import (1.x's settings and library), before the component library first looks: a preview card
     // an app wrote there and nobody edited goes, so botling.cards' shows.
     const editorModel = this.settingsFile()?.componentEditorModel ?? this.settingsFile()?.componentEditor;
-    const { editedEditor } = prepareLibrary(options.dataDir, claudeModelOrNull(editorModel) ?? DEFAULT_COMPONENT_EDITOR_MODEL, options.plugins?.builtIns ?? null);
+    const editorLayout = promptLayoutFor(this.settingsFile(), join(options.dataDir, "plugins"));
+    const { editedEditor } = prepareLibrary(options.dataDir, claudeModelOrNull(editorModel) ?? DEFAULT_COMPONENT_EDITOR_MODEL, options.plugins?.builtIns ?? null, editorLayout);
     if (editedEditor) this.log("ccb-core/claude/agents/component-editor.md was edited by hand; it is left as it is");
     marks.lap("prepare library");
     // The component library: <data>/plugins/ccb-components/components first, then other plugins' components/,
@@ -690,6 +692,12 @@ export class Core {
   language(...a: Parameters<CoreSend["language"]>) { return this.coreSend.language(...a); }
 
   prompts(...a: Parameters<CoreSend["prompts"]>) { return this.coreSend.prompts(...a); }
+
+  promptLayout(...a: Parameters<CoreSend["promptLayout"]>) { return this.coreSend.promptLayout(...a); }
+
+  codexWorkerPrompt(...a: Parameters<CoreSend["codexWorkerPrompt"]>) { return this.coreSend.codexWorkerPrompt(...a); }
+
+  agyWorkerPrompt(...a: Parameters<CoreSend["agyWorkerPrompt"]>) { return this.coreSend.agyWorkerPrompt(...a); }
 
   orchestrationRules(...a: Parameters<CoreSend["orchestrationRules"]>) { return this.coreSend.orchestrationRules(...a); }
 

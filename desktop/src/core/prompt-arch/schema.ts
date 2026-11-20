@@ -42,3 +42,16 @@ export const V2_MAIN_BUDGET = 12_000;
 /** Maintainer v2 budgets (design.md §1 & B14): direct editor route & library pointers add to <work>; build-first/shelf/visual-tool steps live in botling-maintainer skill. */
 export const V2_MAINTAINER_SECTION_BUDGETS = { ...V2_SECTION_BUDGETS, work: 3_500 } as const;
 export const V2_MAINTAINER_BUDGET = 13_000;
+
+/**
+ * The size of each section of a v2 worker text, in characters (design.md §1: worker budgets).
+ * `bot` is the fixed facts only (user's job, project instructions, or agent definition come on top). `state` is 0 (omitted).
+ */
+export const V2_WORKER_SECTION_BUDGETS = { role: 400, invariants: 600, reply: 900, work: 900, state: 0, actions: 300, engine: 600, bot: 800 } as const;
+/** Total v2 character budgets for M6 worker and specialized contexts (design.md §1 totals). */
+export const V2_CLAUDE_WORKER_BUDGET = 2_200;
+export const V2_CODEX_WORKER_BUDGET = 4_000;
+export const V2_AGY_WORKER_BUDGET = 4_000;
+export const V2_CARD_WORKER_BUDGET = 5_000;
+export const V2_EDITOR_BUDGET = 6_000;
+export const V2_SUMMARIZER_BUDGET = 1_500;

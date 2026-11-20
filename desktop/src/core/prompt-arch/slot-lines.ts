@@ -17,14 +17,16 @@ export function hasCapability(ctx: PromptContext, need: SlotCapability): boolean
 export const fitsSlot = (entry: SlotEntry): boolean => entry.line.trim() !== "" && !/[\r\n]/.test(entry.line) && entry.line.length <= SLOT_CAPS[entry.slot].entry;
 
 /**
- * The entries of `slot` this context is told. `worker`: what an app-managed worker is told (the engine of the worker is not the text's, so only the role counts).
+ * The entries of `slot` this context is told. `worker`: kept for legacy callers (`slot.worker-results`); `engines` and `requires`
+ * are always enforced (L-023: never leak Claude-only or components-only slots to Antigravity workers).
  * Sorted by plugin, then id; the entries that fit the slot's total are kept in that order, the first one that does not fit ends the list.
  */
-export function slotEntries(ctx: PromptContext, slot: PluginSlotId, worker = false): SlotEntry[] {
+export function slotEntries(ctx: PromptContext, slot: PluginSlotId, _worker = false): SlotEntry[] {
   const d = ctx.desktop;
   if (!d) return [];
   const told = d.slots.filter((entry) => entry.slot === slot && entry.roles.includes(d.profile.role) && fitsSlot(entry)
-    && (worker || ((!entry.engines || entry.engines.includes(ctx.engine)) && (entry.requires ?? []).every((need) => hasCapability(ctx, need)))));
+    && (!entry.engines || entry.engines.includes(ctx.engine))
+    && (entry.requires ?? []).every((need) => hasCapability(ctx, need)));
   told.sort((a, b) => compare(a.plugin ?? "", b.plugin ?? "") || compare(a.id, b.id));
   const kept: SlotEntry[] = [];
   let total = 0;
@@ -54,6 +56,6 @@ export function slotLines(ctx: PromptContext, slot: PluginSlotId, worker = false
  * "<artifacts folder>": the bot's own path is in <bot>, so sections 1–7 stay the same for every bot of a kind (design §5).
  */
 export const NEUTRAL_ARTIFACTS = "<artifacts folder>";
-export function slotTexts(ctx: PromptContext, slot: PluginSlotId): string[] {
-  return slotEntries(ctx, slot).map((entry) => fillSection(entry.line, entry.tool, NEUTRAL_ARTIFACTS));
+export function slotTexts(ctx: PromptContext, slot: PluginSlotId, worker = false): string[] {
+  return slotEntries(ctx, slot, worker).map((entry) => fillSection(entry.line, entry.tool, NEUTRAL_ARTIFACTS));
 }

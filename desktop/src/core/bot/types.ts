@@ -21,6 +21,8 @@ import type { BotProfile } from "../store/workspace";
 import type { RemoteWorkerHost } from "../agent/claude-workers";
 import type { Bot, Status } from "../bot";
 import type { WorkerCoreOptions } from "../worker-core/core";
+import type { PromptLayout } from "../prompt-layout";
+import type { OrchestrationRules } from "../orchestration/default-rules";
 
 export interface SessionStart {
   sessionId: string;
@@ -57,6 +59,8 @@ export interface SessionStart {
 export interface SessionStartCodex extends SessionStart {
   /** What app-managed workers are told. */
   workerInstructions: string;
+  /** Typed builder callback for Codex worker developerInstructions (M6: composed, never glued at launch). */
+  workerInstructionsFor?: (options: { specLocked: boolean }) => string;
   codexModel: string | null;
   /** The bot's scheduled-routines.json, for `app_routines`. */
   routinesFile: string | null;
@@ -76,6 +80,12 @@ export interface BotOptions {
   codexConfig?: ((profile: BotProfile, session: SessionStartCodex) => CodexHeadConfig) | null;
   /** The instructions for this bot's head (settings may change between wakes). */
   prompts: (engine: Engine, heads: Heads | null) => BotPrompts;
+  /** The prompt layout (`"legacy"` or `"v2"`) for this bot right now (settings.json `promptLayout`). */
+  promptLayout?: () => PromptLayout;
+  /** Typed builder callback for Codex worker developerInstructions (M6). */
+  codexWorkerInstructions?: (specLocked: boolean) => string;
+  /** Typed builder callback for Antigravity worker systemPrompt (M6). */
+  agyWorkerInstructions?: (rules?: OrchestrationRules) => string;
   orchestrationRules?: () => import("../orchestration/default-rules").OrchestrationRules;
   /** The app's component-shot command (null: none): plugin-started workers are told it in one line (claude-workers.ts). */
   shotCommand?: () => string | null;

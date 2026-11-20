@@ -113,8 +113,9 @@ describe("who gets the v2 layout", () => {
     const asked = desktopPrompts(base, ...args, "v2");
     expect(asked.system.startsWith("<role>\n")).toBe(true);
     expect(asked.system).not.toBe(legacy.system);
-    // The other texts of the bot (the Codex worker's, the wake, the tidy) are the same: v2 is the head's text only.
-    expect({ ...asked, system: "" }).toEqual({ ...legacy, system: "" });
+    // M6: codexWorkerSystem also moves onto the v2 schema when layout === "v2"; wake, tidy, handoff, resume and headsRule stay unchanged.
+    expect(asked.codexWorkerSystem.startsWith("<role>\n")).toBe(true);
+    expect({ ...asked, system: "", codexWorkerSystem: "" }).toEqual({ ...legacy, system: "", codexWorkerSystem: "" });
   });
 });
 

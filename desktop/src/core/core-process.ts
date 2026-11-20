@@ -105,7 +105,7 @@ function codexConfigFor(env: Env) {
     const kind = env.BOTLING_AGENT ?? "fake";
     const common = {
       cwd: profile.folder, sessionId: session.sessionId, resume: session.resume, threads,
-      instructions: session.systemPrompt, workerInstructions: session.workerInstructions,
+      instructions: session.systemPrompt, workerInstructions: session.workerInstructions, ...(session.workerInstructionsFor ? { workerInstructionsFor: session.workerInstructionsFor } : {}),
       model: env.BOTLING_CODEX_MODEL || session.codexModel,
       // Codex's efforts go up to xhigh: Max is its highest (`CodexSession.effort`).
       effort: env.BOTLING_CODEX_EFFORT || (session.effort === "max" ? "xhigh" : session.effort) || null,

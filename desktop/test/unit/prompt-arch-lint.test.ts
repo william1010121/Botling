@@ -96,8 +96,6 @@ const NARROW: RegExp[] = [
 ];
 const NARROW_LEGACY: Record<string, string> = {
   "src/core/maintainer-text.ts": "M8 (legacy only): maintainerEditorRoute rewrites legacy Maintainer's instructions",
-  "src/core/agent/agy-workers.ts": "M6: the Antigravity worker's policy is glued onto its instructions at launch",
-  "src/core/agent/codex-thread.ts": "M6: the Codex worker's monitor hand-back and spec note are glued onto its instructions at launch",
 };
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
