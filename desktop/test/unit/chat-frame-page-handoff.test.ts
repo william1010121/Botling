@@ -161,6 +161,47 @@ describe("a component frame's page hand-over", () => {
     expect(pages()).toHaveLength(8);
   });
 
+  it("does not serve an older page that is answered after a newer one was given", async () => {
+    const element = frame();
+    element.srcdoc = "<p>old</p>";
+    await flush();
+    element.srcdoc = "<p>new</p>";
+    await flush();
+    const [old, fresh] = pages();
+    await answer(old.id, "botling-card://page/old");
+    expect(element.getAttribute("src")).toBeNull();
+    await answer(fresh.id, "botling-card://page/new");
+    expect(element.getAttribute("src")).toBe("botling-card://page/new");
+  });
+
+  it("shows the note when a new page given to a frame that had loaded another one cannot be handed over (not the old card's page)", async () => {
+    const element = frame();
+    element.srcdoc = "<p>one</p>";
+    await flush();
+    await answer(pages()[0].id, "botling-card://page/aaa");
+    element.dispatchEvent(new Event("load"));
+    element.srcdoc = "<p>two</p>";
+    for (let i = 0; i < 6; i++) {
+      await flush();
+      await answer(pages().at(-1)!.id, null);
+      await vi.advanceTimersByTimeAsync(31_000);
+    }
+    expect(element.getAttribute("srcdoc")).toContain("卡片載入失敗");
+  });
+
+  it("listens for the frame's loads once, however many pages the frame is given (a second listener would take the first load for a reload)", async () => {
+    const element = frame();
+    element.srcdoc = "<p>one</p>";
+    await flush();
+    await answer(pages()[0].id, "botling-card://page/aaa");
+    element.srcdoc = "<p>two</p>";
+    await flush();
+    await answer(pages()[1].id, "botling-card://page/bbb");
+    element.dispatchEvent(new Event("load"));
+    await flush();
+    expect(pages()).toHaveLength(2);
+  });
+
   it("does not set the same src again when a reload is answered with the url the frame has (that would load it again, for ever)", async () => {
     const element = frame();
     element.srcdoc = "<p>one</p>";

@@ -26,7 +26,7 @@ export class CardPages {
   add(html: string, panel = false, markdown = false, stored: (html: string) => string = (text) => text): string {
     const key = createHash("sha256").update(`${panel ? "p" : "-"}${markdown ? "m" : "-"}\0`).update(html).digest("hex");
     const known = this.tokens.get(key);
-    if (known !== undefined && this.pages.has(known)) {
+    if (known !== undefined) {
       this.touch(known);
       return known;
     }

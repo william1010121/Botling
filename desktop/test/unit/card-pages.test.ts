@@ -44,6 +44,16 @@ describe("CardPages", () => {
     expect(pages.get(shown)?.html).toBe("shown");
   });
 
+  it("keeps a page that is only ever handed over again (never read), however many pages came after it", () => {
+    const pages = new CardPages(3);
+    const shown = pages.add("shown");
+    for (let i = 0; i < 20; i++) {
+      pages.add(`other ${i}`);
+      expect(pages.add("shown")).toBe(shown);
+    }
+    expect(pages.get(shown)?.html).toBe("shown");
+  });
+
   it("hands a dropped page over again under a new token, and the old token stays gone", () => {
     const pages = new CardPages(2);
     const first = pages.add("a");
