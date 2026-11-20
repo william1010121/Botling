@@ -348,26 +348,53 @@ describe("the runner, with a stand-in for claude", () => {
   }, 120_000);
   it("--control: no harness note, a made-up tool call is asked again (up to --attempts), the asks are counted, and the samples are kept apart", () => {
     const out = join(dir, "run-control");
+    const outExhausted = join(dir, "run-control-exhausted");
     const bin2 = join(dir, "bin-control"); mkdirSync(bin2);
     const count = join(dir, "control-count");
-    // The first reply of each call is a made-up tool call, the second a card; the system text (the model's argv) is written down so the note can be checked.
+    // The first 4 replies (n = 0..3) are made-up tool calls, the 5th (n = 4) is a card; the system text (the model's argv) is written down so the note can be checked.
     writeFileSync(join(bin2, "claude"), ["#!/bin/sh", `echo "$@" >> '${join(dir, "control-argv")}'`, `echo '{"type":"system","subtype":"init"}'`,
       `n=$(cat '${count}' 2>/dev/null || echo 0); echo $((n + 1)) > '${count}'`,
-      `if [ "$n" = 0 ]; then echo '{"type":"result","result":"<invoke name=\\"Read\\"></invoke>","total_cost_usd":0.004,"is_error":false}'; exit 0; fi`,
+      `if [ "$n" -lt 4 ]; then echo '{"type":"result","result":"<invoke name=\\"Read\\"></invoke>","total_cost_usd":0.004,"is_error":false}'; exit 0; fi`,
       `echo '{"type":"result","result":"<card title=\\"t\\">1 2 3</card>","total_cost_usd":0.004,"is_error":false}'`, ""].join("\n"));
     chmodSync(join(bin2, "claude"), 0o755);
-    const go = (...extra: string[]) => spawnSync(process.execPath, [join(BENCH, "run.mjs"), "--cases", cases, "--out", out, "--data", data, "--variant", `live=${REPO}`, "--runs", "1", "--concurrency", "1", "--model", "claude-haiku-5-5", "--limit", "1", "--budget", "50", ...extra], { encoding: "utf8", env: { ...process.env, PATH: `${bin2}:${process.env.PATH}` } });
-    expect(go("--control", "--tools-note").status).toBe(2); // two settings, not both
-    const r = go("--control");
+    const go = (outDir: string, ...extra: string[]) => spawnSync(process.execPath, [join(BENCH, "run.mjs"), "--cases", cases, "--out", outDir, "--data", data, "--variant", `live=${REPO}`, "--runs", "1", "--concurrency", "1", "--model", "claude-haiku-5-5", "--limit", "1", "--budget", "50", ...extra], { encoding: "utf8", env: { ...process.env, PATH: `${bin2}:${process.env.PATH}` } });
+    expect(go(out, "--control", "--tools-note").status).toBe(2); // two settings, not both
+
+    // Default --control tolerates >4 consecutive toolAttempt replies (default 8 attempts): 4 retries, clean on the 5th.
+    rmSync(count, { force: true });
+    const r = go(out, "--control");
     expect(r.status, r.stderr).toBe(0);
+    expect(Number(readFileSync(count, "utf8").trim())).toBe(5);
     const [sample] = lines(join(out, "samples.jsonl"));
-    expect(sample).toMatchObject({ ok: true, toolRetries: 1, features: { cards: 1, toolAttempt: false } });
-    expect(sample.lostEstimate).toBeCloseTo(0.004, 10);
+    expect(sample).toMatchObject({ ok: true, toolRetries: 4, features: { cards: 1, toolAttempt: false } });
+    expect(sample.lostEstimate).toBeCloseTo(0.016, 10);
     expect(readFileSync(join(dir, "control-argv"), "utf8")).not.toContain("Test harness");
     const results = JSON.parse(readFileSync(join(out, "results.json"), "utf8"));
     expect(results.control).toBe(true);
-    expect(results.variants.live.toolRetries).toBe(1);
-    expect(readFileSync(join(out, "report.md"), "utf8")).toContain("1 replies that were a made-up tool call were asked again");
+    expect(results.variants.live.toolRetries).toBe(4);
+    expect(readFileSync(join(out, "report.md"), "utf8")).toContain("4 replies that were a made-up tool call were asked again");
+
+    // Non-control into the same --out folder writes a separate sample (|ctl key kept apart) and never retries a toolAttempt.
+    rmSync(count, { force: true });
+    const plain = go(out);
+    expect(plain.status, plain.stderr).toBe(0);
+    const both = lines(join(out, "samples.jsonl"));
+    expect(both).toHaveLength(2);
+    expect(both[1].key).not.toBe(both[0].key);
+    expect(Number(readFileSync(count, "utf8").trim())).toBe(1);
+    expect(both[1]).toMatchObject({ ok: true, features: { toolAttempt: true, cards: 0 } });
+    expect(both[1].toolRetries).toBeUndefined();
+    expect(both[1].lostEstimate).toBeUndefined();
+    expect(JSON.parse(readFileSync(join(out, "results.json"), "utf8"))).toMatchObject({ control: false, variants: { live: { toolRetries: 0 } } });
+
+    // --control --attempts 2 where every attempt is a toolAttempt keeps the final sample as ok: true (not ok: false).
+    rmSync(count, { force: true });
+    const exhausted = go(outExhausted, "--control", "--attempts", "2");
+    expect(exhausted.status, exhausted.stderr).toBe(0);
+    expect(Number(readFileSync(count, "utf8").trim())).toBe(2);
+    const [last] = lines(join(outExhausted, "samples.jsonl"));
+    expect(last).toMatchObject({ ok: true, toolRetries: 1, features: { toolAttempt: true, cards: 0 } });
+    expect(last.lostEstimate).toBeCloseTo(0.004, 10);
   }, 120_000);
   it("keeps the samples of a run with the tools note apart, and the note is the one line after the bot's text", () => {
     const out = join(dir, "run-note");
