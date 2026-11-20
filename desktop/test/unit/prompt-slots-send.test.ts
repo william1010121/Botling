@@ -1,12 +1,14 @@
 // The slot lines plugins give, end to end through the real CoreSend (prompt architecture M2 fix round): `promptSlots()` hands each entry's engines and abilities on to the
 // builder (so the whiteboard line a plugin gives still stays out of Antigravity's text), and an entry whose command cannot be resolved is dropped whole (no literal
 // "{{command}}" reaches a bot). The stub host has only what `prompts()` reads, the way scripts/dump-prompt.mjs builds one; the entries come from the shipped manifests.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../helpers";
 import { CoreSend } from "../../src/core/server/send";
 import { HAND_WRITTEN_PAGE, REPORT_FIRST_PAGE } from "../../src/core/prompts";
+import { makeHeads } from "../../src/core/heads";
+import { Layout } from "../../src/core/store/workspace";
 
 const manifest = (name: string) => JSON.parse(readFileSync(new URL(`../../builtin-plugins/${name}/package.json`, import.meta.url), "utf8")).ccb.contributes;
 type Slot = { id: string; slot: string; line: string; roles: string[]; engines?: string[]; requires?: string[]; command?: string; skill?: string };
@@ -27,9 +29,11 @@ const commands = [{ plugin: "botling.report", id: REPORT_COMMAND.id, folder: "/p
 const profile = { id: "mgr", name: "P", role: "manager" as const, avatar: "", folder: "/tmp/p", memoryPath: ".bot/memory.md", storeDir: "/tmp/p/.bot", tools: [], job: null, problem: null, instructions: null };
 
 /** A CoreSend on a stub host: `run` answers the command's line (null: it cannot be resolved), `known` the commands the plugins list. */
-function send(run: (command: unknown) => string | null, known: unknown[] = commands) {
+function send(run: (command: unknown) => string | null, known: unknown[] = commands, settings?: Record<string, unknown>) {
+  const dataDir = tempDir("prompt-slots-send");
+  if (settings) writeFileSync(Layout.settings(dataDir), JSON.stringify(settings));
   const host = {
-    options: { dataDir: tempDir("prompt-slots-send"), languages: ["en"], plugins: null, runCommand: run, pluginOverrides: null },
+    options: { dataDir, languages: ["en"], plugins: null, runCommand: run, pluginOverrides: null },
     profiles: [],
     plugins: { agentCommands: () => known, promptSlots: () => slotEntries, registry: { plugin: () => undefined } },
   };
@@ -71,5 +75,19 @@ describe("CoreSend.promptSlots(): what an entry's engines and abilities do on th
   });
   it("an entry without a command is kept as it is, whatever the commands answer", () => {
     expect(send(() => null).promptSlots().map((entry: { id: string }) => entry.id)).toContain(WHITEBOARD_ENTRY.id);
+  });
+
+  it("forwards heads.engines to v2 Codex prompts so Codex+Claude emits <handoff to=\"claude\"> and Codex+Agy omits it", () => {
+    const core = send(() => "report-cmd", commands, { promptLayout: { v2: "all" } });
+    const section = (name: string, text: string) => text.slice(text.indexOf(`<${name}>\n`), text.indexOf(`</${name}>`));
+    const withClaude = core.prompts(profile as never, "codex", makeHeads(["claude", "codex"])).system;
+    expect(withClaude.startsWith("<role>\n")).toBe(true);
+    expect(section("engine", withClaude)).toContain(`<handoff to="claude">`);
+    expect(section("work", withClaude)).toContain("This bot supports Claude and Codex");
+    const withAgy = core.prompts(profile as never, "codex", makeHeads(["codex", "agy"])).system;
+    expect(withAgy.startsWith("<role>\n")).toBe(true);
+    expect(section("engine", withAgy)).not.toContain(`<handoff to="claude">`);
+    expect(section("work", withAgy)).toContain("This bot supports Codex and Antigravity");
+    expect(section("work", withAgy)).toContain(`<handoff to="agy"`);
   });
 });

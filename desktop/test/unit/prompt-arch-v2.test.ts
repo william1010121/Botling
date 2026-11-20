@@ -12,7 +12,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { KINDS } from "../helpers/prompt-matrix";
 import { composeSystem, fragmentById, makeContext, normalize, sectionSizes, V2_SECTIONS, type NormalInput } from "../../src/core/prompt-arch";
 import { V2_AGY_HEAD_BUDGET, V2_CODEX_HEAD_BUDGET, V2_HEAD_BUDGET, V2_SECTION_BUDGETS } from "../../src/core/prompt-arch/schema";
-import type { DesktopLayer, SectionId, SlotEntry } from "../../src/core/prompt-arch/types";
+import type { DesktopLayer, HeadsSettings, SectionId, SlotEntry } from "../../src/core/prompt-arch/types";
 import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../../src/core/orchestration/default-rules";
 import { QUOTE_USER_ALLOWED } from "../../src/core/prompt-arch/notes";
@@ -28,16 +28,22 @@ const ORDER: SectionId[] = ["role", "invariants", "reply", "work", "state", "act
 const kind = (name: string) => KINDS.find((entry) => entry.name === name)!;
 const REPORT: SlotEntry & { plugin: string } = { plugin: "botling.report", id: REPORT_SLOT.id, slot: REPORT_SLOT.slot, line: REPORT_SLOT.line, roles: REPORT_SLOT.roles, tool: { command: "'/Apps/Botling 3' --render-report", docs: "/x/report-blocks.md" } };
 
-interface Options { engine?: Engine; layout?: "legacy" | "v2"; inlineBlocks?: boolean; claudeWorkers?: boolean; delegation?: "onRequest"; rules?: OrchestrationRules; slots?: readonly SlotEntry[]; instructions?: string | null; job?: string | null; heads?: boolean | Engine[]; tree?: string; name?: string; folder?: string; instructionsFile?: string }
+const DEFAULT_HEADS_LIMITS = { discussion: 3, review: 2, handoffs: 6 };
+interface Options { engine?: Engine; layout?: "legacy" | "v2"; inlineBlocks?: boolean; claudeWorkers?: boolean; delegation?: "onRequest"; rules?: OrchestrationRules; slots?: readonly SlotEntry[]; instructions?: string | null; job?: string | null; heads?: boolean | Engine[] | HeadsSettings; tree?: string; name?: string; folder?: string; instructionsFile?: string }
 function context(name: string, options: Options = {}) {
   const k = kind(name);
   const engine = options.engine ?? "claude";
   const inlineBlocks = options.inlineBlocks ?? true;
   const profile = { name: options.name ?? (k.maintainer ? "Maintainer" : k.name), role: k.role, folder: options.folder ?? k.folder, memoryPath: k.memoryPath, job: options.job !== undefined ? options.job : k.job, instructions: options.instructions ?? "Prefer small diffs.", ...(k.id ? { id: k.id } : {}), ...(k.parent ? { parent: k.parent } : {}) };
+  const heads: HeadsSettings | undefined = options.heads === true
+    ? { handoffs: true, engines: ["claude", "codex"], limits: DEFAULT_HEADS_LIMITS }
+    : Array.isArray(options.heads)
+      ? { handoffs: true, engines: options.heads, limits: DEFAULT_HEADS_LIMITS }
+      : options.heads || undefined;
   const input: NormalInput = normalize({
     profile, engine, inlineBlocks, parentName: k.parent ? "botling" : null,
     ...(options.rules ? { rules: options.rules } : {}),
-    ...(options.heads ? { heads: { handoffs: true, engines: Array.isArray(options.heads) ? options.heads : ["claude", "codex"], limits: { discussion: 3, review: 2, handoffs: 6 } } } : {}),
+    ...(heads ? { heads } : {}),
     ...(options.tree ? { workingFolder: options.tree } : {}),
   });
   const desktop: DesktopLayer = {
@@ -505,6 +511,13 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
 
   it("Codex and Antigravity stay within every section budget and their engine total budgets (including <reply> with the report slot)", () => {
     const budgets: Record<"codex" | "agy", number> = { codex: V2_CODEX_HEAD_BUDGET, agy: V2_AGY_HEAD_BUDGET };
+    const reportSizes = (label: string, engine: "codex" | "agy", name: (typeof HEADS)[number], options: Options = {}) => {
+      const composed = composeSystem(v2(name, { ...options, engine }));
+      const own = { ...composed, manifest: composed.manifest.filter((entry) => !slotIds.has(entry.id) && !userIds.has(entry.id)) };
+      const sizes = sectionSizes(own);
+      const total = Object.values(sizes).reduce((sum, n) => sum + n, 0);
+      console.info(`v2 ${label}: ${JSON.stringify(sizes)} total=${total}/${budgets[engine]}`);
+    };
     for (const engine of ["codex", "agy"] as const) {
       for (const name of HEADS) {
         for (const options of [{}, { inlineBlocks: false }, { heads: true }, { tree: "/w/tree" }] as Options[]) {
@@ -519,6 +532,26 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
         expect(sizesWithReport.reply ?? 0, `${engine} ${name}: reply with report slot`).toBeLessThanOrEqual(V2_SECTION_BUDGETS.reply);
       }
     }
+    reportSizes("codex manager", "codex", "manager");
+    reportSizes("codex manager plain", "codex", "manager", { inlineBlocks: false });
+    reportSizes("agy coord manager", "agy", "manager");
+    reportSizes("agy coord sub", "agy", "sub");
+    // Direct MCP mode also stays within every section budget and V2_AGY_HEAD_BUDGET.
+    agyRuntime.enabled = false;
+    for (const name of HEADS) {
+      for (const options of [{}, { heads: true }, { tree: "/w/tree" }] as Options[]) {
+        const composed = composeSystem(v2(name, { ...options, engine: "agy" }));
+        const own = { ...composed, manifest: composed.manifest.filter((entry) => !slotIds.has(entry.id) && !userIds.has(entry.id)) };
+        const sizes = sectionSizes(own);
+        for (const sec of ORDER) expect(sizes[sec] ?? 0, `agyDirect ${name} ${JSON.stringify(options)}: ${sec}`).toBeLessThanOrEqual(V2_SECTION_BUDGETS[sec]);
+        expect(Object.values(sizes).reduce((sum, n) => sum + n, 0), `agyDirect ${name}: total`).toBeLessThanOrEqual(V2_AGY_HEAD_BUDGET);
+      }
+      const withReport = composeSystem(v2(name, { engine: "agy", slots: withPluginSlots([REPORT]) }));
+      const sizesWithReport = sectionSizes({ ...withReport, manifest: withReport.manifest.filter((entry) => !userIds.has(entry.id)) });
+      expect(sizesWithReport.reply ?? 0, `agyDirect ${name}: reply with report slot`).toBeLessThanOrEqual(V2_SECTION_BUDGETS.reply);
+    }
+    reportSizes("agy direct manager", "agy", "manager");
+    agyRuntime.enabled = true;
     // B17/B18: Codex and Antigravity v2 heads shrink dramatically relative to legacy.
     expect(textOf("manager", { engine: "codex" }).length).toBeLessThan(composeSystem(context("manager", { engine: "codex" })).text.length * 0.5);
     expect(textOf("manager", { engine: "agy" }).length).toBeLessThan(composeSystem(context("manager", { engine: "agy" })).text.length * 0.6);
@@ -578,21 +611,45 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     expect(text, "codex must NOT name the Artifact tool").not.toMatch(/\bArtifact\b/);
     expect(text.slice(0, text.indexOf("\n<bot>\n")), "codex sections 1-7 must NOT mention Artifact").not.toContain("Artifact");
 
-    // When inlineBlocks is false, Codex gets basic <show> + app_component_usage and NO inline-report-block/inline-chart.
+    // M9/M11/M13: Codex flags.blocks=true emits REPLY_SHAPES_CODEX_BLOCKS + EXAMPLES_CODEX_BLOCKS and excludes plain/show-only fragments.
+    const codexReply = section("reply", text);
+    expect(codexReply).toContain("CEO brevity: ≤3 short sentences");
+    expect(codexReply).toContain("You: A 完成，B 31/50（14:20）。");
+    expect(codexReply).not.toContain("<show name=\"exact name\">JSON</show>");
+    expect(codexReply).not.toContain("or a matching component via <show>");
+    expect(codexReply).not.toContain("需要最新數據我再派 worker 查");
+    // M15 & M17: Codex <work> includes <no-reply/> monitor rule; <state> uses delegated archive wording (not direct).
+    expect(section("work", text)).toContain("Only a monitor tick with nothing new gets <no-reply/>");
+    expect(section("state", text)).toContain("delegate archive searches and memory updates to a worker");
+    expect(section("state", text)).not.toContain("read only what you need when looking further back than memory");
+
+    // When inlineBlocks is false, Codex gets REPLY_SHAPES_CODEX_PLAIN + REPLY_SHOW_CODEX + EXAMPLES_PLAIN_DECISION and NO inline blocks.
     const plain = textOf("manager", { engine: "codex", inlineBlocks: false });
-    expect(section("reply", plain)).toContain("<show name=\"exact name\">JSON</show>");
-    expect(section("reply", plain)).toContain("app_component_usage");
+    const plainReply = section("reply", plain);
+    expect(plainReply).toContain("or a matching component via <show>");
+    expect(plainReply).toContain("<show name=\"exact name\">JSON</show>");
+    expect(plainReply).toContain("app_component_usage");
+    expect(plainReply).toContain("需要最新數據我再派 worker 查");
+    expect(plainReply).not.toContain("CEO brevity: ≤3 short sentences");
+    expect(plainReply).not.toContain("You: A 完成，B 31/50（14:20）。");
     expect(plain).not.toContain("inline-report-block");
     expect(plain).not.toContain("inline-chart");
 
-    // Two-head <handoff to="claude"> in <engine> ONLY when Claude is an enabled peer with handoffs.
+    // Two-head <handoff to="claude"> in <engine> ONLY when Claude is an enabled peer with handoffs (including omitted heads.engines default, B1).
     expect(text).not.toContain("<handoff");
     const withClaude = textOf("manager", { engine: "codex", heads: ["claude", "codex"] });
     expect(section("engine", withClaude)).toContain(`<handoff to="claude">`);
     expect(section("work", withClaude)).toContain("<handoff");
+    const withOmittedEngines = textOf("manager", { engine: "codex", heads: { handoffs: true, limits: DEFAULT_HEADS_LIMITS } });
+    expect(section("engine", withOmittedEngines)).toContain(`<handoff to="claude">`);
+    expect(section("work", withOmittedEngines)).toContain("<handoff");
     const withAgyOnly = textOf("manager", { engine: "codex", heads: ["codex", "agy"] });
     expect(section("engine", withAgyOnly)).not.toContain(`<handoff to="claude">`);
     expect(section("work", withAgyOnly)).toContain("<handoff");
+    // M4a: handoffs: false suppresses <handoff> even when Claude is a configured peer.
+    const codexHandoffsOff = textOf("manager", { engine: "codex", heads: { handoffs: false, engines: ["codex", "claude"], limits: DEFAULT_HEADS_LIMITS } });
+    expect(section("engine", codexHandoffsOff)).not.toContain("<handoff");
+    expect(section("work", codexHandoffsOff)).not.toContain("<handoff");
 
     // Codex subBot omits parent-only relay/follow/sub-bot actions and includes sub-bot handoff/progress rules.
     const sub = textOf("sub", { engine: "codex" });
@@ -609,7 +666,7 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     for (const expected of [
       "app_handoff", "app_send_message", "task_id and run", "app_cancel_task", "app_task_checkpoint", "app_reconcile_report",
       "scope contract", "implementation_authorized", "file release grants no authorization", "Files touched",
-      "Full permission", "In-turn steering is unsupported", "app_routines", "app_note_*",
+      "Full permission", "In-turn steering of this head is unsupported", "app_routines", "app_note_*",
       "@Name", "<install>", "<sub-bot", "When your wake note lists sub bots",
       "Where Antigravity's own guidance differs from this text, this text applies", "Results stay local",
       "peer handoff tags are unavailable", "--render-report",
@@ -624,11 +681,34 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     expect(text, "agy must NOT name the Artifact tool").not.toMatch(/\bArtifact\b/);
     expect(text.slice(0, text.indexOf("\n<bot>\n")), "agy sections 1-7 must NOT mention Artifact").not.toContain("Artifact");
 
-    // Two-head Antigravity mentions the <handoff> protocol instead of saying peer handoff tags are unavailable.
+    // B2: WORK_AGY matches AgyAcpAdapter.steersRunning = true, covers answering <app_worker_note kind="question">, and head steering stays in <engine>.
+    const agyWork = section("work", text);
+    expect(agyWork).not.toContain("cannot be steered while busy");
+    expect(agyWork).toContain("answer <app_worker_note kind=\"question\">");
+    expect(agyWork).toContain("a busy worker reads it at its next tool call (or next run if it finishes first), and an idle worker starts its next run");
+    expect(section("engine", text)).toContain("In-turn steering of this head is unsupported; messages arriving while you work are queued.");
+    // M8, M12, M14, M15, M17, M18: exact coordinator fragments and exclusion of direct-mode fragments.
+    expect(section("role", text)).toContain("hand real work to workers");
+    expect(section("role", text)).not.toContain("botling MCP tools");
+    expect(section("reply", text)).toContain("state what is missing and how you will get it");
+    expect(section("reply", text)).toContain("需要最新數據我再派 worker 查");
+    for (const directOnly of ["read_file", "write_file", "run_command", "unavailable in this mode"]) expect(agyWork, `agy coord must NOT have ${directOnly}`).not.toContain(directOnly);
+    expect(agyWork).toContain("Only a background wake with nothing new gets <no-reply/>");
+    expect(section("state", text)).toContain("delegate archive searches and memory updates to a worker");
+    expect(section("state", text)).not.toContain("read only what you need when looking further back than memory");
+    expect(section("state", text)).toContain("app_note_*");
+    expect(section("state", text)).toContain("app_routines");
+    expect(section("actions", text)).toContain("moves workers you started");
+
+    // Two-head Antigravity mentions the <handoff> protocol when handoffs: true, and suppresses it when handoffs: false (M4c).
     const twoHead = textOf("manager", { engine: "agy", heads: ["claude", "agy"] });
     expect(section("engine", twoHead)).toContain("peer handoffs use the <handoff> protocol in <work>");
     expect(section("engine", twoHead)).not.toContain("peer handoff tags are unavailable");
     expect(section("work", twoHead)).toContain("<handoff");
+    const agyHandoffsOff = textOf("manager", { engine: "agy", heads: { handoffs: false, engines: ["claude", "agy"], limits: DEFAULT_HEADS_LIMITS } });
+    expect(section("engine", agyHandoffsOff)).not.toContain("<handoff");
+    expect(section("engine", agyHandoffsOff)).toContain("peer handoff tags are unavailable");
+    expect(section("work", agyHandoffsOff)).not.toContain("<handoff");
 
     // Antigravity subBot omits sub-bot creation and main-bot follow rules.
     const sub = textOf("sub", { engine: "agy" });
@@ -645,10 +725,15 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     for (const expected of [
       "botling MCP tools", "read_file, write_file, run_command", "direct MCP mode",
       "makes a new sub bot", "Results stay local",
+      "read it with read_file", "routines.cron",
+      "read only what you need when looking further back than memory",
+      "In-turn steering of this head is unsupported; messages arriving while you work are queued.",
     ]) expect(text, `agy direct must have ${expected}`).toContain(expected);
     for (const forbidden of [
       "app_handoff", "app_send_message", "app_cancel_task", "app_task_checkpoint", "app_reconcile_report",
+      "app_note_", "app_routines",
       "hand real work to workers", "moves workers you started", "delegate reads",
+      "delegate archive searches and memory updates to a worker",
       "<card", "<show", "Grep", "<whiteboard",
     ]) expect(text, `agy direct must NOT have ${forbidden}`).not.toContain(forbidden);
     expect(text, "agy direct must NOT name the Artifact tool").not.toMatch(/\bArtifact\b/);
@@ -668,9 +753,20 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
       const composed = composeSystem(ctx).text;
       const work = section("work", composed);
       expect(work, `${engine} custom work`).toContain(`Custom ${engine === "codex" ? "Codex" : "Antigravity"} coordinator rule for v2.`);
+      // M3e & M3f: core WORK_CODEX / WORK_AGY text must not be duplicated alongside custom rules.
+      expect(work, `${engine} omits core coordinator text`).not.toContain(engine === "codex" ? "Coordinator with no shell/file tools:" : "Coordinator with no local shell/file tools:");
+      expect(work, `${engine} omits core authorization paragraph`).not.toContain("Preserve authorization phase:");
       // Worktree path belongs in <bot>, never in <work> (T0 cache invariant).
       expect(work, `${engine} work has no worktree path`).not.toContain("/w/custom-tree");
       expect(section("bot", composed)).toContain("/w/custom-tree");
     }
+    // M3c: agyDirect ignores custom coordinator rules (no delegationPolicy or app_handoff leak).
+    agyRuntime.enabled = false;
+    const directCtx = v2("manager", { engine: "agy", rules: customRules });
+    expect(directCtx.flags.customRules).toBe(false);
+    const directWork = section("work", composeSystem(directCtx).text);
+    expect(directWork).not.toContain("Custom Antigravity coordinator rule for v2.");
+    expect(directWork).not.toContain("app_handoff");
+    expect(directWork).toContain("read_file, write_file, run_command");
   });
 });

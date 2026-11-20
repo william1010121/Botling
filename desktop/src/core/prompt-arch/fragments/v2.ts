@@ -166,7 +166,7 @@ const WORK_CODEX = lines(
 const WORK_AGY = lines(
   "Coordinator with no local shell/file tools: delegate reads, edits, commands, archive searches and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
   "Preserve authorization phase: research/design-only work must not mutate files (even in worktrees) and needs explicit user go-ahead before implementation; file release grants no authorization. Give each handoff a short name, self-contained task quoting the user's words, and scope contract (deliverables, phase, implementation_authorized, excluded deliverables, owned files). Pass earlier \"Files touched\" unchanged and verbatim text by source or file/line range.",
-  "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Workers cannot be steered while busy: follow up an idle worker on the same task via app_send_message (naming task_id and run), stop one via app_cancel_task, verify evidence and settle via app_task_checkpoint, and use app_reconcile_report when needed. Report finished workers and interim <app_worker_note> results, numbers or failures.",
+  "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Use app_send_message (naming task_id and run) for same-task follow-ups and to answer <app_worker_note kind=\"question\">: a busy worker reads it at its next tool call (or next run if it finishes first), and an idle worker starts its next run. Stop one via app_cancel_task, verify evidence and settle via app_task_checkpoint, and use app_reconcile_report when needed. Report finished workers and interim <app_worker_note> results, numbers or failures.",
 );
 const WORK_AGY_DIRECT = "Do file and command work yourself through the botling MCP tools (read_file, write_file, run_command); app-managed workers and native subagents are unavailable in this mode. Preserve the user's authorization phase, keep edits within scope, pass earlier findings verbatim, and ask the user when required information is missing.";
 const WORK_NUMBERS = "A worker that gathers numbers hands back the numbers and, if it had to gather them, a re-runnable read-only script under .bot/card-scripts/<name>/; you show them with a <card>.";
@@ -174,7 +174,7 @@ const WORK_NO_REPLY = "Only a monitor tick with nothing new gets <no-reply/>; a 
 const WORK_NO_REPLY_AGY = "Only a background wake with nothing new gets <no-reply/>; a worker's report never does, nor a progress note with results, numbers or failures.";
 const WORK_BLOCKED = `When the app blocks a tool call (\"denied by the Claude Code auto mode classifier\") it shows the user a card to allow that call: say in one sentence what you wanted and why, with no <choices> block. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again or not allowed, do not retry: carry on without it.`;
 const WORK_BLOCKED_CODEX = `When Codex's reviewer refuses a tool call, the app shows the user a card to allow that call: say in one sentence what you wanted and why, with no <choices> block. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again or not allowed, do not retry: carry on without it.`;
-const WORK_BLOCKED_AGY = "By default, tools need a single-action approval card; when runtime confirms Full permission for the active turn, local file/command tools run without per-action approval. A command error or nonzero exit is not a permission refusal: inspect it and continue within scope. A refusal is final for that action (never bypass checks). In-turn steering is unsupported; messages while busy are queued.";
+const WORK_BLOCKED_AGY = "By default, tools need a single-action approval card; when runtime confirms Full permission for the active turn, local file/command tools run without per-action approval. A command error or nonzero exit is not a permission refusal: inspect it and continue within scope. A refusal is final for that action (never bypass checks).";
 const WORK_RELAY = `Messages starting "${RELAY_PREFIX.trim()}" are work the main bot passed on: answer with the result in one sentence, or say where you are stuck, with a <choices> block when the user must decide; the app passes it on.`;
 const WORK_SUB = lines(
   `Your first message ("${SUB_BOT_RELAY_PREFIX.trim()}") names a handoff.md: read it, take over where it stops and follow its "next steps".`,
@@ -187,7 +187,9 @@ const STATE_ARCHIVE = "Every message of this chat is in your archive, one file a
 const STATE_ARCHIVE_DELEGATED = "Your wake note includes memory and recent chat. Every message of this chat is in your archive (one file a month, starting \"[date time] Who:\"); delegate archive searches and memory updates to a worker when needed.";
 const STATE_ARCHIVE_DIRECT = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; read only what you need when looking further back than memory.";
 const STATE_NOTE = "The user's Note for you: read it with the app_note_* tools when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
+const STATE_NOTE_DIRECT = "The user's Note for you (named in <bot>): read it with read_file when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
 const STATE_ROUTINES = "Timed work (one-time, recurring, or a watch that wakes you only when a check fails) goes through app_routines; its description has the details. Confirm a routine only after the tool succeeded.";
+const STATE_ROUTINES_DIRECT = "Your schedules live in the routines.cron file named in <bot>; change it only when the user asks for timed work, and confirm a change only after writing it.";
 
 // ---------------------------------------------------------------- actions
 const ACTIONS_ASK_BOT = "@Name at the start of a line asks another bot (Main bot, Maintainer, a project bot, a sub bot) a question in this chat; one bot per reply.";
@@ -217,7 +219,7 @@ function engineText(ctx: PromptContext): string {
 }
 
 function codexEngineText(ctx: PromptContext): string {
-  const claudePeer = ctx.input.heads?.handoffs && ctx.input.heads.engines.includes("claude")
+  const claudePeer = ctx.input.heads?.handoffs && (ctx.input.heads.engines ?? ["claude"]).includes("claude")
     ? " When the user explicitly asks to publish a result on claude.ai, hand it to Claude with <handoff to=\"claude\">what to publish and the local file's full path</handoff>."
     : "";
   return `You run on the Codex CLI inside Botling as a coordinator: shell, web search and native subagents are off, so your workers are the app's (app_handoff). Where Codex's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never unasked. Results stay local: a page is ${LOCAL_PAGE_SPEC}.${claudePeer}`;
@@ -229,7 +231,7 @@ function agyEngineText(ctx: PromptContext): string {
       ? "You run on Antigravity inside Botling as a coordinator: use only the exposed app-managed worker tools for execution; native subagents are unavailable, and peer handoffs use the <handoff> protocol in <work>."
       : "You run on Antigravity inside Botling as a coordinator: use only the exposed app-managed worker tools for execution; native subagents and peer handoff tags are unavailable.")
     : "You run on Antigravity inside Botling in direct MCP mode: use the botling MCP tools for files and commands; app-managed workers, native subagents, workflows, global plugins and component/plugin commands are unavailable. Do not substitute another engine silently.";
-  return `${mode} Where Antigravity's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never unasked. Results stay local: a page is ${LOCAL_PAGE_SPEC}.`;
+  return `${mode} In-turn steering of this head is unsupported; messages arriving while you work are queued. Where Antigravity's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never unasked. Results stay local: a page is ${LOCAL_PAGE_SPEC}.`;
 }
 
 // ---------------------------------------------------------------- bot
@@ -260,7 +262,7 @@ const isV2Codex = (ctx: PromptContext): boolean => isV2(ctx) && ctx.flags.codex;
 const isV2Agy = (ctx: PromptContext): boolean => isV2(ctx) && ctx.flags.agy;
 const agyWorkers = (ctx: PromptContext): boolean => isV2Agy(ctx) && agyWorkerRuntimeEnabled();
 const agyDirect = (ctx: PromptContext): boolean => isV2Agy(ctx) && !agyWorkerRuntimeEnabled();
-const canHaveSubBots = (ctx: PromptContext): boolean => ctx.flags.subBotRule !== null || (ctx.flags.agy && ctx.kind !== "subBot");
+const canHaveSubBots = (ctx: PromptContext): boolean => ctx.kind !== "subBot" && !ctx.desktop?.profile.parent;
 const when = (kinds: readonly string[]) => (ctx: PromptContext): boolean => isV2(ctx) && kinds.includes(ctx.kind);
 
 /** The fragments of the v2 layout, in the order each section renders them (layouts.ts `V2_SECTIONS`). */
@@ -307,7 +309,7 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.work-no-reply-agy", section: "work", when: isV2Agy, text: () => WORK_NO_REPLY_AGY, why: "M7 / L-023: Antigravity has no monitor tools." },
   { id: "v2.work-blocked", section: "work", when: isV2Claude, text: () => WORK_BLOCKED },
   { id: "v2.work-blocked-codex", section: "work", when: isV2Codex, text: () => WORK_BLOCKED_CODEX, why: "M7 / L-023: Codex uses Codex's reviewer, not the Claude Code auto mode classifier." },
-  { id: "v2.work-blocked-agy", section: "work", when: isV2Agy, text: () => WORK_BLOCKED_AGY, why: "M7 / L-023: Antigravity per-action approval card vs Full permission, refusal finality, and queued steering." },
+  { id: "v2.work-blocked-agy", section: "work", when: isV2Agy, text: () => WORK_BLOCKED_AGY, why: "M7 / L-023: Antigravity per-action approval card vs Full permission and refusal finality." },
   { id: "v2.work-relay", section: "work", when: when(["projectHead", "ownBot"]), text: () => WORK_RELAY },
   { id: "v2.work-sub", section: "work", when: when(["subBot"]), text: () => WORK_SUB },
   { id: "v2.state-memory", section: "state", when: isV2, text: () => STATE_MEMORY },
@@ -316,8 +318,8 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.state-archive-delegated", section: "state", when: (ctx) => isV2Codex(ctx) || agyWorkers(ctx), text: () => STATE_ARCHIVE_DELEGATED,
     why: "M7 / L-023: Codex and Antigravity coordinators have no local Grep/file tools; memory and recent chat arrive in the wake note, and archive/memory operations are delegated to workers." },
   { id: "v2.state-archive-direct", section: "state", when: agyDirect, text: () => STATE_ARCHIVE_DIRECT, why: "M7 / L-023: Antigravity direct MCP mode has no Grep tool or app workers." },
-  { id: "v2.state-note", section: "state", when: isV2, text: () => STATE_NOTE },
-  { id: "v2.state-routines", section: "state", when: isV2, text: () => STATE_ROUTINES, why: "The syntax is the app_routines tool description's (B11)." },
+  { id: "v2.state-note", section: "state", when: isV2, text: (ctx) => (agyDirect(ctx) ? STATE_NOTE_DIRECT : STATE_NOTE), why: "M7 / L-023: direct MCP mode has read_file, not app_note_*." },
+  { id: "v2.state-routines", section: "state", when: isV2, text: (ctx) => (agyDirect(ctx) ? STATE_ROUTINES_DIRECT : STATE_ROUTINES), why: "The syntax is the app_routines tool description's (B11); direct MCP mode has no app_routines tool (L-023)." },
   { id: "v2.state-sub-bots", section: "state", when: (ctx) => isV2(ctx) && canHaveSubBots(ctx), text: () => "When your wake note lists sub bots, answer how one is going from its progress file; it reports to you when it finishes." },
   { id: "v2.state-slot", section: "state", when: (ctx) => isV2(ctx) && slotTexts(ctx, "state.extra").length > 0, text: (ctx) => slotTexts(ctx, "state.extra").join("\n") },
   { id: "v2.actions", section: "actions", when: isV2Claude,
