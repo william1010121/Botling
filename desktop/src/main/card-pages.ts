@@ -11,8 +11,14 @@ export class CardPages {
   private readonly tokens = new Map<string, string>();
   private readonly keys = new Map<string, string>();
 
-  /** `limit`: the most pages kept; the least recently served or handed over go first. */
-  constructor(private readonly limit = 400) {}
+  /** The characters of all pages kept (what `maxChars` limits). */
+  private chars = 0;
+
+  /**
+   * `limit`: the most pages kept; `maxChars`: the most characters of all pages together (a frame may hand over a page of up to a
+   * million, so 400 of them would be 400 MB in main); the least recently served or handed over go first, the newest always stays.
+   */
+  constructor(private readonly limit = 400, private readonly maxChars = 120_000_000) {}
 
   get size(): number { return this.pages.size; }
 
@@ -25,10 +31,12 @@ export class CardPages {
       return known;
     }
     const token = randomBytes(18).toString("hex");
-    this.pages.set(token, { html: stored(html), panel, ...(markdown ? { markdown } : {}) });
+    const kept = stored(html);
+    this.pages.set(token, { html: kept, panel, ...(markdown ? { markdown } : {}) });
+    this.chars += kept.length;
     this.tokens.set(key, token);
     this.keys.set(token, key);
-    while (this.pages.size > this.limit) this.drop(this.pages.keys().next().value!);
+    while (this.pages.size > this.limit || (this.chars > this.maxChars && this.pages.size > 1)) this.drop(this.pages.keys().next().value!);
     return token;
   }
 
@@ -46,6 +54,7 @@ export class CardPages {
   }
 
   private drop(token: string): void {
+    this.chars -= this.pages.get(token)?.html.length ?? 0;
     this.pages.delete(token);
     const key = this.keys.get(token);
     this.keys.delete(token);

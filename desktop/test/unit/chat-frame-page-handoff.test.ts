@@ -89,6 +89,101 @@ describe("a component frame's page hand-over", () => {
     expect(element.getAttribute("src")).toBeNull();
   });
 
+  // Every try is answered `null` at once, so the whole schedule (0.5 + 1.5 + 4 + 10 + 30 s) runs without a gap.
+  const giveUp = async (element: HTMLIFrameElement, html: string, answerWith: string | null = null) => {
+    element.srcdoc = html;
+    for (let i = 0; i < 6; i++) {
+      await flush();
+      const last = pages().at(-1);
+      if (last) await answer(last.id, answerWith);
+      await vi.advanceTimersByTimeAsync(31_000);
+    }
+  };
+
+  it("tries exactly five more times (6 asks in all) and no more", async () => {
+    const element = frame();
+    await giveUp(element, "<p>one</p>");
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(pages()).toHaveLength(6);
+  });
+
+  it("shows a short visible note with the reason in the frame once the tries are used up, not a blank box", async () => {
+    const element = frame();
+    await giveUp(element, "<p>one</p>");
+    expect(element.getAttribute("src")).toBeNull();
+    const note = element.getAttribute("srcdoc")!;
+    expect(note).toContain("卡片載入失敗");
+    expect(note).toContain("主程式沒有提供頁面");
+    expect(note).not.toContain("<p>one</p>");
+    // Not before the last try.
+    const early = frame();
+    early.srcdoc = "<p>two</p>";
+    await flush();
+    await answer(pages().at(-1)!.id, null);
+    expect(early.getAttribute("srcdoc")).toBeNull();
+  });
+
+  it("names why: the shell refused the page (with its size), or the chat was unbound", async () => {
+    const refused = frame();
+    wire.accept = false;
+    refused.srcdoc = "x".repeat(2_500);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(refused.getAttribute("srcdoc")).toContain("卡片載入失敗");
+    expect(refused.getAttribute("srcdoc")).toContain("連線未就緒，或頁面太大：3 KB");
+    wire.accept = true;
+    const cut = frame();
+    cut.srcdoc = "<p>y</p>";
+    for (let i = 0; i < 6; i++) {
+      await flush();
+      wire.unbound.forEach((receive) => receive({ unbound: true }));
+      await vi.advanceTimersByTimeAsync(31_000);
+    }
+    expect(cut.getAttribute("srcdoc")).toContain("連線中斷");
+  });
+
+  it("also shows the note when a reload's hand-over fails after the frame had loaded its page, and the note's load stays quiet", async () => {
+    const element = frame();
+    element.srcdoc = "<p>one</p>";
+    await flush();
+    await answer(pages()[0].id, "botling-card://page/aaa");
+    element.dispatchEvent(new Event("load"));
+    element.dispatchEvent(new Event("load"));
+    for (let i = 0; i < 6; i++) {
+      await flush();
+      await answer(pages().at(-1)!.id, null);
+      await vi.advanceTimersByTimeAsync(31_000);
+    }
+    expect(element.getAttribute("srcdoc")).toContain("卡片載入失敗");
+    const asked = pages().length;
+    element.dispatchEvent(new Event("load"));
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(pages()).toHaveLength(asked);
+  });
+
+  it("takes the note away when the frame is given a page again that does get served", async () => {
+    const element = frame();
+    await giveUp(element, "<p>one</p>");
+    expect(element.getAttribute("srcdoc")).toContain("卡片載入失敗");
+    element.srcdoc = "<p>two</p>";
+    expect(element.hasAttribute("srcdoc")).toBe(false);
+    await flush();
+    await answer(pages().at(-1)!.id, "botling-card://page/ok");
+    expect(element.getAttribute("src")).toBe("botling-card://page/ok");
+    expect(element.hasAttribute("srcdoc")).toBe(false);
+  });
+
+  it("does not run two tries at once when the same page is given again, or when A, B, A are given in turn", async () => {
+    const element = frame();
+    wire.accept = false;
+    element.srcdoc = "<p>a</p>";
+    element.srcdoc = "<p>b</p>";
+    element.srcdoc = "<p>a</p>";
+    await flush();
+    wire.accept = true;
+    await vi.advanceTimersByTimeAsync(600);
+    expect(pages()).toHaveLength(1);
+  });
+
   it("does not ask again for a page the frame was given a newer one for", async () => {
     const element = frame();
     wire.accept = false;
@@ -134,6 +229,9 @@ describe("the editor wire carries the pages real components have", () => {
   it("lets a page of more than 200 000 characters through (the library's inline-chart alone is about 214 000, a token board with its data 300 000) and still stops one over the wire's size", () => {
     expect(editorMessageAllowed("up", { botling: "page", id: 1, html: "x".repeat(214_038) })).toBe(true);
     expect(editorMessageAllowed("up", { botling: "page", id: 1, html: "x".repeat(303_603) })).toBe(true);
+    // The page's own cap is 1 000 000 characters (less than the wire's 1 MiB of bytes, so only it can refuse these two).
+    expect(editorMessageAllowed("up", { botling: "page", id: 1, html: "x".repeat(1_000_000) })).toBe(true);
+    expect(editorMessageAllowed("up", { botling: "page", id: 1, html: "x".repeat(1_000_001) })).toBe(false);
     expect(editorMessageAllowed("up", { botling: "page", id: 1, html: "x".repeat(1024 * 1024 + 1) })).toBe(false);
     // Bytes count, not characters: a page of 400 000 three-byte characters is over the wire's size.
     expect(editorMessageAllowed("up", { botling: "page", id: 1, html: "字".repeat(400_000) })).toBe(false);
