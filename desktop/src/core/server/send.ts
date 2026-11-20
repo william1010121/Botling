@@ -17,7 +17,10 @@ import { inlineBlocksFor } from "../inline-blocks";
 import { promptLayoutFor } from "../prompt-layout";
 import { botPrompts, desktopPrompts, isResultPublishing, preferredLanguage, savedLanguage, withPluginSlots, type BotPrompts } from "../prompts";
 import { readJSON } from "../store/bot-store";
+import { MAINTAINER_ID } from "../store/records";
 import { Layout, type BotProfile } from "../store/workspace";
+import { siteToolsFolder } from "../site-tools-guard";
+import { ensureMaintainerSkill, MAINTAINER_SKILLS_PLUGIN } from "../maintainer-skill";
 import { agentContributions, claudeWiring, skillRootsWiring } from "../plugins/agent-contributions";
 import { claudeSkillFolders, COMMON_SKILLS_PLUGIN, commonSkillsRoot, placedSkillRoot } from "../plugins/engine-skills";
 import { pluginMcpServers } from "../agent/engine-layer";
@@ -36,6 +39,7 @@ export class CoreSend {
   private changeSetting(...a: Parameters<Core["changeSetting"]>) { return this.host.changeSetting(...a); }
   private get conversations() { return this.host.conversations; }
   private ignoreQuestion(...a: Parameters<Core["ignoreQuestion"]>) { return this.host.ignoreQuestion(...a); }
+  private get maintainerId() { return this.host.maintainerId; }
   private makeBot(...a: Parameters<Core["makeBot"]>) { return this.host.makeBot(...a); }
   private get options() { return this.host.options; }
   private get pending() { return this.host.pending; }
@@ -181,6 +185,9 @@ export class CoreSend {
     const rules = this.orchestrationRules();
     // The inline block guidance (settings.json `inlineBlockGuidance`, inline-blocks.ts): a trial first; Antigravity draws no components, so it never gets it.
     const inlineBlocks = engine !== "agy" && inlineBlocksFor(this.settingsFile(), profile.folder);
+    const maintainer = profile.id === (this.maintainerId ?? MAINTAINER_ID)
+      ? { checkCommand: this.options.checkCommand ?? null, shotCommand: this.options.shotCommand ?? null, siteToolsFolder: siteToolsFolder(this.options.dataDir, this.options.app?.dataDir) }
+      : null;
     return desktopPrompts(botPrompts({
       rules, inlineBlocks,
       profile: { ...profile, instructions: profile.instructions ?? null },
@@ -190,7 +197,7 @@ export class CoreSend {
       heads: heads && heads.engines.length > 1 ? { handoffs: heads.handoffs, limits: heads.limits } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
       parentName: profile.parent ? this.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
-    }), profile, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, inlineBlocks, promptLayoutFor(this.settingsFile(), profile.folder));
+    }), profile, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, inlineBlocks, promptLayoutFor(this.settingsFile(), profile.folder), maintainer);
   }
 
   /** The slot lines plugins give, each that names a command with that command's line and guide (none without one). */
@@ -214,15 +221,26 @@ export class CoreSend {
    * What enabled plugins give a new head (agent-contributions.ts, engine-skills.ts): Claude's --plugin-dir folders (its parts,
    * and one made for each skill folder outside them, under `<data>/plugin-skills/claude`), the secrets' environment, the MCP
    * tools, and the skill folders Codex and Antigravity are pointed at. Skill folders go through `skillPlace`.
+   * Maintainer's `botling-maintainer` skill is wired ONLY when `profile` is Maintainer, so regular bots never receive it (M5 / B14).
    */
-  agentWiring(): { dirs: string[]; env: Record<string, string>; tools: string[]; skillRoots: string[]; mcpServers: Record<string, unknown> } {
+  agentWiring(profile?: Pick<BotProfile, "id"> | null): { dirs: string[]; env: Record<string, string>; tools: string[]; skillRoots: string[]; mcpServers: Record<string, unknown> } {
     const contributions = agentContributions(this.plugins.registry);
     const place = (plugin: string, root: string) => this.skillPlace(plugin, root);
     // The common skill folder (`<data>/common-skills`, engine-skills.ts) is one more root for every engine, when it holds a skill.
     const common = commonSkillsRoot(join(this.options.dataDir, "common-skills"));
-    const own = [...contributions.skillRoots.filter((entry) => !entry.claude).map((entry) => ({ plugin: entry.plugin, root: place(entry.plugin, entry.root) })), ...(common ? [{ plugin: COMMON_SKILLS_PLUGIN, root: common }] : [])];
+    // Maintainer's on-demand procedure skill (`botling-maintainer`, M5 / B14) is scoped solely to Maintainer.
+    const maintainer = profile?.id !== undefined && profile.id === (this.maintainerId ?? MAINTAINER_ID) ? ensureMaintainerSkill(this.options.dataDir) : null;
+    const own = [
+      ...contributions.skillRoots.filter((entry) => !entry.claude).map((entry) => ({ plugin: entry.plugin, root: place(entry.plugin, entry.root) })),
+      ...(common ? [{ plugin: COMMON_SKILLS_PLUGIN, root: common }] : []),
+      ...(maintainer ? [{ plugin: MAINTAINER_SKILLS_PLUGIN, root: maintainer }] : []),
+    ];
     // `mcpServers`: the plugins' own MCP servers, for a head with the engine layer (`--strict-mcp-config` drops them; engine-layer.ts).
-    return { ...claudeWiring(contributions, claudeSkillFolders(own, join(this.options.dataDir, "plugin-skills", "claude"))), skillRoots: [...new Set([...skillRootsWiring(contributions, place), ...(common ? [common] : [])])], mcpServers: pluginMcpServers(contributions.claude) };
+    return {
+      ...claudeWiring(contributions, claudeSkillFolders(own, join(this.options.dataDir, "plugin-skills", "claude"))),
+      skillRoots: [...new Set([...skillRootsWiring(contributions, place), ...(common ? [common] : []), ...(maintainer ? [maintainer] : [])])],
+      mcpServers: pluginMcpServers(contributions.claude),
+    };
   }
 
   /** The path engines are told for a plugin's skill folder (engine-skills.ts `placedSkillRoot`). */

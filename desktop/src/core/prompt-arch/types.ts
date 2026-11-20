@@ -24,6 +24,13 @@ export interface HeadsSettings {
 /** A command a plugin gives the bots and its guide (botling.report: `Botling --render-report`, its report-blocks.md). */
 export interface ReportTool { command: string; docs: string }
 
+/** Maintainer's dynamic per-install facts rendered inside v2 <bot> (keeping sections 1–7 static-prefix neutral, B14). */
+export interface MaintainerFacts {
+  checkCommand: string | null;
+  shotCommand: string | null;
+  siteToolsFolder: string;
+}
+
 /**
  * One line a plugin (or the core, for a feature on its way to a plugin) puts in a slot of the schema (design.md §3.2): a single line without a list marker, at most
  * the slot's cap (schema.ts), told to the bots of `roles` on the engines that can do what it names. The builder renders the marker and the place; a plugin never says where.
@@ -89,6 +96,8 @@ export interface DesktopLayer {
   inlineBlocks: boolean;
   /** The layout asked for (settings.json `promptLayout`, prompt-layout.ts); only a context `flags.v2` is true for composes in v2. Default legacy. */
   layout?: "legacy" | "v2";
+  /** Maintainer's dynamic per-install facts (check/shot commands, site-tools folder), placed in <bot> on v2. */
+  maintainer?: MaintainerFacts | null;
 }
 
 export type SectionId = "role" | "invariants" | "reply" | "work" | "state" | "actions" | "engine" | "bot";
@@ -125,7 +134,7 @@ export interface PromptFlags {
   onRequest: boolean;
   /** The head writes only `<card>` for blocks and charts (inline-blocks.ts `headWritesCards`), and the text has both the guidance and the card rule to swap. */
   cards: boolean;
-  /** The text is composed in the v2 layout (design.md §2): the layout was asked for and the bot is a kind v2 writes (a Claude project head, own bot or sub bot whose workers are the app's and that writes cards). */
+  /** The text is composed in the v2 layout (design.md §2): the layout was asked for and the bot is a kind v2 writes (a Claude head with app workers and inline/card guidance: project head, own bot, sub bot, main bot, or Maintainer). */
   v2: boolean;
   /** A plugin's orchestration rules replace core's own: v2's work section then carries the rules' line instead of its own delegation words. */
   customRules: boolean;

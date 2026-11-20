@@ -150,7 +150,7 @@ export function parseVariants(list) {
 const rescored = (s) => (typeof s.text === "string" ? scoreReply(s.text) : s.features);
 
 function table(agg, title) {
-  const cols = ["cases", "runs", "toolAttempts", "passPct", "cardRecallPct", "falseCardPct", "choicesPct", "tablePct", "bulletsPct", "same3Pct", "langMatchPct", "meanChars"];
+  const cols = ["cases", "runs", "toolAttempts", "passPct", "cardRecallPct", "falseCardPct", "showPct", "choicesPct", "tablePct", "bulletsPct", "same3Pct", "langMatchPct", "meanChars", "medianChars"];
   const rows = [`### ${title}`, "", `| class | ${cols.join(" | ")} |`, `|---|${cols.map(() => "---").join("|")}|`];
   for (const [k, v] of Object.entries(agg)) rows.push(`| ${k} | ${cols.map((c) => v[c] ?? "–").join(" | ")} |`);
   return rows.join("\n");
@@ -271,18 +271,29 @@ async function main() {
 
   // 4. The report.
   const byCase = new Map(cases.map((c) => [c.id, c]));
+  const botIds = [...new Set(cases.map((c) => c.botId))];
   const sections = [`# Trigger bench: ${new Date().toISOString().slice(0, 10)}`, "", `model ${model}, effort ${effort}, ${runs} runs a case, tools off${control ? ", control (no harness note)" : toolsNote ? ", with the no-tools note" : ""}. Spend $${spent.toFixed(2)} of $${budget}${stopped ? " (stopped at the budget: incomplete)" : ""}.`, ""];
   const failed = new Map();
   for (const p of plan) if (done.has(p.key) && !done.get(p.key).ok) failed.set(p.caseId, (failed.get(p.caseId) ?? 0) + 1);
   if (failed.size) sections.push(`Calls that stalled or timed out (${attempts} tries each, idle ${idleMs / 1000}s / ${totalMs / 1000}s in all, then skipped): ${[...failed].map(([id, n]) => `${id} x${n}`).join(", ")}`, "");
   const results = { model, effort, runs, toolsNote, control, ledger: { budget, spent, stopped }, failed: Object.fromEntries(failed), variants: {} };
   for (const v of variants) {
-    const records = plan.filter((p) => p.variant === v.name && done.get(p.key)?.ok).map((p) => ({ class: byCase.get(p.caseId).class, caseId: p.caseId, expect: byCase.get(p.caseId).expect, features: rescored(done.get(p.key)) }));
+    const records = plan.filter((p) => p.variant === v.name && done.get(p.key)?.ok).map((p) => ({ class: byCase.get(p.caseId).class, caseId: p.caseId, botId: byCase.get(p.caseId).botId, expect: byCase.get(p.caseId).expect, features: rescored(done.get(p.key)) }));
     const agg = aggregate(records);
+    const byBot = {};
+    if (botIds.length > 1 && botIds.length <= 4) {
+      for (const bid of botIds) {
+        const botRecs = records.filter((r) => r.botId === bid);
+        byBot[bid] = {
+          ...(aggregate(botRecs).ALL ?? {}),
+          toolRetries: plan.filter((p) => p.variant === v.name && byCase.get(p.caseId).botId === bid).reduce((n, p) => n + (done.get(p.key)?.toolRetries ?? 0), 0),
+        };
+      }
+    }
     const perCase = {};
     for (const p of plan) if (p.variant === v.name && done.get(p.key)?.ok) (perCase[p.caseId] ??= []).push(rescored(done.get(p.key)).shape);
-    results.variants[v.name] = { toolRetries: plan.filter((p) => p.variant === v.name).reduce((n, p) => n + (done.get(p.key)?.toolRetries ?? 0), 0), prompts: [...new Set(cases.map((c) => texts.get(`${v.name}|${c.botId}`).sha))].length, aggregate: agg, perCase };
-    sections.push(table(agg, `${v.name} (${v.root})`), ...(control ? [`${v.name}: ${results.variants[v.name].toolRetries} replies that were a made-up tool call were asked again.`, ""] : []));
+    results.variants[v.name] = { toolRetries: plan.filter((p) => p.variant === v.name).reduce((n, p) => n + (done.get(p.key)?.toolRetries ?? 0), 0), prompts: [...new Set(cases.map((c) => texts.get(`${v.name}|${c.botId}`).sha))].length, aggregate: agg, ...(Object.keys(byBot).length ? { byBot } : {}), perCase };
+    sections.push(table(agg, `${v.name} (${v.root})`), ...(Object.keys(byBot).length ? ["", table(byBot, `${v.name} by bot`)] : []), ...(control ? [`${v.name}: ${results.variants[v.name].toolRetries} replies that were a made-up tool call were asked again.`, ""] : []));
   }
   // Cases whose most common shape differs between the first variant and each other one (with the same text the samples are shared, so none).
   const names = Object.keys(results.variants);
