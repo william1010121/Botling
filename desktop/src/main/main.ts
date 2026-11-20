@@ -50,7 +50,6 @@ import { COMPONENT_CSP, PANEL_CSP, PREVIEW_CSP, PREVIEW_TYPES, tileNavigation, c
 import { PAGE_COMPONENT, previewFile } from "../core/preview-url";
 import { linkDragTarget } from "./link-drag";
 import { attachmentFile, attachmentLine, attachmentTarget, cardImageToken } from "../contract/attachment-url";
-import { randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 import { openWorkerFile } from "./worker-file";
 import { createRequire } from "node:module";
