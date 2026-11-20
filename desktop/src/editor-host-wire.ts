@@ -24,6 +24,8 @@ function fileData(value:Record<string,any>):Record<string,any>|null {
  if(typeof base64!=='string'||base64.length<1||base64.length>FILE_DATA_LIMIT||!/^[A-Za-z0-9+/=]+$/.test(base64))return null;
  return {...value,action:{...action,base64:''}};
 }
+/** The most characters of a component frame's page the chat may hand to the shell: the library's inline-chart page alone is about 214 000, a token board with its data 300 000 (the whole message still has to fit the wire's 1 MiB of bytes below). */
+const PAGE_HTML_LIMIT=1_000_000;
 export function editorMessageAllowed(direction:'up'|'down',value:unknown):boolean {
  if(!object(value))return false;
  const file=direction==='up'?fileData(value):null;
@@ -86,7 +88,7 @@ export function editorMessageAllowed(direction:'up'|'down',value:unknown):boolea
  switch(value.botling){
   case 'action':return object(value.action)&&typeof value.action.type==='string'&&value.action.type.length<=80&&!['keydown','keyup','keypress','insertText','editReplay'].includes(value.action.type);
   case 'stop':return true;
-  case 'page':return Number.isSafeInteger(value.id)&&value.id>=0&&typeof value.html==='string'&&value.html.length<=200_000;
+  case 'page':return Number.isSafeInteger(value.id)&&value.id>=0&&typeof value.html==='string'&&value.html.length<=PAGE_HTML_LIMIT;
   case 'hostObservation':return (value.chatId===null||typeof value.chatId==='string'&&value.chatId.length<=160)&&Number.isSafeInteger(value.intentEpoch)&&value.intentEpoch>=0&&Number.isSafeInteger(value.revision)&&value.revision>=0;
   default:return false;
  }

@@ -24,7 +24,11 @@ html[data-surface="chat"]{--ccb-edge-x:0px}
   --t-chart-6:var(--faint,#8E8E96);
   --t-popover:var(--popover,#26262C);
   --t-shadow:0 6px 20px rgba(0,0,0,.45);
+  /* categorical hues for `columns` (one colour per item label; the host has no tokens for these) */
+  --t-cat-4:#BF7AF0;--t-cat-5:#3FC1D6;--t-cat-6:#F27BA6;--t-cat-7:#D9BE48;
 }
+:root[data-theme="light"]{--t-cat-4:#8A45C8;--t-cat-5:#0B8AA3;--t-cat-6:#C43A6E;--t-cat-7:#8C7300}
+@media (prefers-color-scheme:light){:root:not([data-theme]){--t-cat-4:#8A45C8;--t-cat-5:#0B8AA3;--t-cat-6:#C43A6E;--t-cat-7:#8C7300}}
 :root[data-theme="light"]{
   --t-background:var(--bubble,#FFFFFF);
   --t-foreground:var(--text,#1C1C1F);
@@ -218,12 +222,129 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
 .lg .lu{margin-left:auto}
 .sax .bl{display:block;text-align:right;font:var(--ccb-font-2xs)/calc(var(--ccb-space) * 5) var(--t-font-mono);color:var(--t-muted-foreground)}
 
+/* columns: one vertical stacked column per day (x = dates, oldest left); segments coloured per item label (same colour every day,
+   biggest overall at the bottom); y gutter with ticks | plot (gridlines, a cell per day: total above, stack at the bottom) / date row.
+   The script thins totals and dates when the columns get narrow (.hd) and keeps the edge labels inside the frame (--dx). */
+.ch{--k0:var(--t-chart-1);--k1:var(--t-chart-2);--k2:var(--t-chart-3);--k3:var(--t-cat-4);--k4:var(--t-cat-5);--k5:var(--t-cat-6);--k6:var(--t-cat-7);--k7:color-mix(in srgb,var(--t-foreground) 30%,transparent)}
+.ch-sub + .lg.cl{margin-top:calc(var(--ccb-space) * 3)}
+.lg.cl{gap:calc(var(--ccb-space) * 1.5) calc(var(--ccb-space) * 3.5)}
+.lg i.sw.ck{background:var(--c)}
+.cw{display:grid;grid-template-columns:var(--yw,calc(var(--ccb-space) * 9)) minmax(0,1fr);column-gap:calc(var(--ccb-space) * 2)}
+.cpa,.cy{position:relative;height:var(--ccb-plot-h)}
+.cin{position:absolute;left:0;right:0;bottom:0;top:calc(var(--ccb-space) * 5.5)}
+.cgl{position:absolute;left:0;right:0;height:var(--ccb-gridline);background:var(--grid);bottom:calc(var(--g) * 100%)}
+.cgl.zero{background:var(--axis)}
+.cy .cin .gt{position:absolute;right:0;bottom:calc(var(--g) * 100%);transform:translateY(50%);white-space:nowrap;font:var(--ccb-font-2xs)/1 var(--t-font-mono);color:var(--t-muted-foreground)}
+.cgrid,.cx{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr))}
+.cgrid{position:absolute;inset:0}
+.cc{position:relative;height:100%;min-width:0;border-radius:calc(var(--t-radius) * 0.4)}
+.cc:hover{background:var(--t-muted)}
+.cst{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:clamp(calc(var(--ccb-space) * 0.75),70%,calc(var(--ccb-space) * 12));height:calc(var(--h) * 100%);display:flex;flex-direction:column-reverse;gap:var(--ccb-gridline);border-radius:calc(var(--t-radius) * 0.4) calc(var(--t-radius) * 0.4) 0 0;overflow:hidden}
+.cs{flex:var(--v) 1 0;min-height:var(--ccb-gridline);background:var(--c);transition:opacity .15s,filter .15s}
+.cc:hover .cs{filter:brightness(1.1)}
+.ctot{position:absolute;left:50%;bottom:calc(var(--h) * 100% + var(--ccb-space));transform:translateX(calc(-50% + var(--dx, 0px)));white-space:nowrap;font-size:var(--ccb-font-xs);font-weight:600;line-height:1.2;pointer-events:none}
+.ctot.hd{display:none}
+/* columns by category (models …): wider columns, the per-column top label (e.g. a hit rate) in place of the total */
+.ch.cols.cat .cst{width:clamp(calc(var(--ccb-space) * 0.75),60%,calc(var(--ccb-space) * 16))}
+.ctot.ctop{color:var(--t-foreground)}
+.lg .ltop{color:var(--t-muted-foreground)}
+.cx span.hd{visibility:hidden}
+.cx{margin-top:calc(var(--ccb-space) * 1.5)}
+.cx span{display:flex;justify-content:center;white-space:nowrap;font:var(--ccb-font-2xs)/calc(var(--ccb-space) * 4) var(--t-font-mono);color:var(--t-muted-foreground);transform:translateX(var(--dx, 0px))}
+.cx span.last{color:var(--t-foreground)}
+.ch.act .cc.it:not(.on){opacity:.42}
+.cc.on{background:var(--t-muted)}
+.ch.act[data-k] .cc.it:not(.on){opacity:1}
+.ch[data-k] .cs{opacity:.28}
+.ch[data-k="0"] .cs.k0,.ch[data-k="1"] .cs.k1,.ch[data-k="2"] .cs.k2,.ch[data-k="3"] .cs.k3,.ch[data-k="4"] .cs.k4,.ch[data-k="5"] .cs.k5,.ch[data-k="6"] .cs.k6,.ch[data-k="7"] .cs.k7{opacity:1}
+.ch[data-k] .cs.on{box-shadow:inset 0 0 0 calc(var(--ccb-stroke) * 1.5) var(--t-foreground)}
+.cs.it:focus-visible{outline-offset:0}
+html[data-surface="board"] .ch.cols,html[data-surface="board"] .ch.grp{display:flex;flex-direction:column;height:100%}
+html[data-surface="board"] .ch.cols .cw,html[data-surface="board"] .ch.grp .cw{flex:1 1 auto;min-height:calc(var(--ccb-space) * 20);grid-template-rows:minmax(0,1fr) auto}
+html[data-surface="board"] .ch.cols .cpa,html[data-surface="board"] .ch.cols .cy,html[data-surface="board"] .ch.grp .cpa,html[data-surface="board"] .ch.grp .cy{height:auto}
+html[data-surface="board"] .ch.cols .ch-note,html[data-surface="board"] .ch.grp .ch-note{display:none}
+
+/* grouped: one group of vertical bars per category (one bar per series), SIGNED values growing up or down from a solid zero line,
+   a ±error whisker per bar, an optional dashed threshold line; reuses the columns plot frame (.cw y gutter | .cpa plot / label row) */
+.lg i.thk{width:calc(var(--ccb-space) * 4);height:0;border-radius:0;border-top:calc(var(--ccb-stroke) * 1.5) dashed var(--tline);vertical-align:calc(var(--ccb-space) * 0.75)}
+.lg i.rkv{position:relative;width:calc(var(--ccb-space) * 2.5);height:calc(var(--ccb-space) * 3.5);border-radius:0;vertical-align:calc(var(--ccb-space) * -0.75);border-top:calc(var(--ccb-stroke) * 1.5) solid var(--wk);border-bottom:calc(var(--ccb-stroke) * 1.5) solid var(--wk)}
+.lg i.rkv::before{content:"";position:absolute;top:0;bottom:0;left:50%;width:calc(var(--ccb-stroke) * 1.5);margin-left:calc(var(--ccb-stroke) * -0.75);background:var(--wk)}
+.ch.grp .cin{bottom:calc(var(--ccb-space) * 5)}
+.gz{position:absolute;left:0;right:0;height:calc(var(--ccb-stroke) * 1.5);margin-bottom:calc(var(--ccb-stroke) * -0.75);bottom:calc(var(--g) * 100%);background:color-mix(in srgb,var(--t-foreground) 55%,transparent);z-index:1;pointer-events:none}
+.gth{position:absolute;left:0;right:0;height:0;bottom:calc(var(--g) * 100%);border-top:calc(var(--ccb-stroke) * 1.5) dashed var(--tline);z-index:2;pointer-events:none}
+.gthl{position:absolute;right:0;bottom:calc(var(--g) * 100% + var(--ccb-space) * 0.5);font-size:var(--ccb-font-xs);font-weight:600;line-height:1.2;white-space:nowrap;color:var(--t-foreground);z-index:2;pointer-events:none;text-shadow:0 0 3px var(--t-background),0 0 2px var(--t-background)}
+.gc{position:relative;height:100%;min-width:0;display:flex;justify-content:center;gap:var(--ccb-space);padding:0 calc(var(--ccb-space) * 3)}
+.gs{position:relative;flex:1 1 0;min-width:0;max-width:calc(var(--ccb-space) * 12);height:100%;border-radius:calc(var(--t-radius) * 0.4)}
+.gs:hover,.gs.on{background:var(--t-muted)}
+.gb{position:absolute;left:0;right:0;bottom:calc(var(--b) * 100%);height:max(var(--ccb-gridline),calc(var(--h) * 100%));background:var(--c);border-radius:calc(var(--t-radius) * 0.4) calc(var(--t-radius) * 0.4) 0 0;transition:filter .15s}
+.gb.neg{border-radius:0 0 calc(var(--t-radius) * 0.4) calc(var(--t-radius) * 0.4)}
+.gb.bad{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--s-bad) 62%,transparent) 0 1.5px,transparent 1.5px 5px),color-mix(in srgb,var(--s-bad) 12%,transparent);box-shadow:inset 0 0 0 var(--ccb-stroke) color-mix(in srgb,var(--s-bad) 55%,transparent)}
+.gb.reach{box-shadow:0 0 0 calc(var(--ccb-stroke) * 1.5) var(--t-foreground)}
+.gs:hover .gb{filter:brightness(1.12)}
+.gw{position:absolute;left:50%;width:min(60%,calc(var(--ccb-space) * 3));transform:translateX(-50%);bottom:calc(var(--lo) * 100%);height:calc((var(--hi) - var(--lo)) * 100%);border-top:calc(var(--ccb-stroke) * 1.5) solid var(--wk);border-bottom:calc(var(--ccb-stroke) * 1.5) solid var(--wk);z-index:1;pointer-events:none}
+.gw::before{content:"";position:absolute;top:0;bottom:0;left:50%;width:calc(var(--ccb-stroke) * 1.5);margin-left:calc(var(--ccb-stroke) * -0.75);background:var(--wk)}
+.gv{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--t) * 100% + var(--ccb-space) * 0.75);font-size:var(--ccb-font-2xs);font-weight:600;line-height:1.2;white-space:nowrap;color:var(--t-muted-foreground);z-index:2;pointer-events:none;text-shadow:0 0 3px var(--t-background),0 0 2px var(--t-background)}
+.gv.neg{bottom:auto;top:calc((1 - var(--t)) * 100% + var(--ccb-space) * 0.75)}
+.gv.reach{color:var(--t-foreground)}
+.ch.nov .gv{display:none}
+.ch.act .gs.it:not(.on){opacity:.42}
+.gx{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));margin-top:calc(var(--ccb-space) * 1.5)}
+.gx span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;text-align:center;font-size:var(--ccb-font-xs);line-height:calc(var(--ccb-line) * 0.9);color:var(--t-muted-foreground);padding:0 var(--ccb-space);min-width:0}
+.ch-sub + .lg.gl{margin-top:calc(var(--ccb-space) * 3)}
+.lg.gl{gap:calc(var(--ccb-space) * 1.5) calc(var(--ccb-space) * 3.5)}
+
 /* line: a fixed pixel height (--ccb-plot-h), read by the script */
 .ln{display:block;width:100%;overflow:visible}
 .ln text{font:var(--ccb-font-2xs) var(--t-font-mono);fill:var(--t-muted-foreground)}
 .ln text.v{font:600 var(--ccb-font-sm) var(--t-font-sans);fill:var(--t-foreground)}
 .ln text.r{font:var(--ccb-font-xs) var(--t-font-sans)}
 .ln .nm{fill:var(--t-muted-foreground);font-weight:400}
+.ln text.mk{font:600 var(--ccb-font-2xs) var(--t-font-sans);fill:var(--t-muted-foreground)}
+.ln text.mk.mx{fill:var(--bad)}
+.ln text.zl{font:600 var(--ccb-font-xs) var(--t-font-sans);fill:var(--bad)}
+.ln text.zl,.ln text.mk{paint-order:stroke;stroke:var(--t-background);stroke-width:3px;stroke-linejoin:round}
+.ln .hp{visibility:hidden;pointer-events:none;stroke:var(--t-background);stroke-width:1.5}
+.ln.act .hp.on{visibility:visible}
+.lg i.ls{width:calc(var(--ccb-space) * 4.5);height:0;border-radius:0;border-top:calc(var(--ccb-stroke) * 2) solid var(--c);vertical-align:calc(var(--ccb-space) * 0.75)}
+.lg i.ls.d{border-top-style:dashed}
+.tip .ts i.d{height:0;border-radius:0;width:calc(var(--ccb-space) * 2.5);border-top:calc(var(--ccb-stroke) * 2) dashed var(--c);background:none}
+
+/* meter: ONE horizontal bar 0..max (a quota / cap meter): used (solid blue, its value inside when it fits), the forecast from used to
+   its high end (soft orange up to low, solid orange low..high = the estimate's range), the rest up to the cap (light track, 剩餘 inside),
+   a dashed watch line and a solid cap mark at the cap. Labels sit in a row above (forecast, watch) and below (ticks, cap); the script
+   places them and moves a colliding label to a second line (ticks that collide are dropped). */
+.mt{position:relative;margin-top:calc(var(--ccb-space) * 3)}
+.mlab{position:relative;height:calc(var(--ccb-space) * 5)}
+.ml{position:absolute;left:0;white-space:nowrap;font-size:var(--ccb-font-xs);line-height:calc(var(--ccb-space) * 5);color:var(--t-muted-foreground)}
+.mlab.top .ml{bottom:0}.mlab.bot .ml{top:0}
+.ml b{font-weight:600;color:var(--t-foreground)}
+.ml b.w{color:var(--s-warn)}
+.ml.wl2.x,.ml.wl2.x b{color:var(--s-warn)}
+.ml.cl b{font-weight:650}
+.ml.gt{font:var(--ccb-font-2xs)/calc(var(--ccb-space) * 5) var(--t-font-mono)}
+.ml.off,.msn.off{display:none}
+.mbw{position:relative;margin-block:calc(var(--ccb-space) * 1)}
+.mbar{position:relative;height:calc(var(--ccb-space) * 7);border-radius:calc(var(--t-radius) * 0.4);background:color-mix(in srgb,var(--t-foreground) 9%,transparent);box-shadow:inset 0 0 0 var(--ccb-stroke) color-mix(in srgb,var(--t-foreground) 6%,transparent);overflow:hidden}
+.mseg{font-style:normal;position:absolute;top:0;bottom:0;left:calc(var(--a) * 100%);width:calc((var(--b) - var(--a)) * 100%);display:flex;align-items:center;overflow:hidden;transition:opacity .15s,filter .15s}
+.mseg.mu{background:var(--s-accent);min-width:calc(var(--ccb-stroke) * 2)}
+.mseg.mf{min-width:calc(var(--ccb-space) * 1);box-shadow:inset var(--ccb-stroke) 0 0 var(--t-background)}
+.mgap{flex:var(--v) 1 0;height:100%;background:color-mix(in srgb,var(--s-warn) 36%,transparent)}
+.mrg{flex:var(--v) 1 0;min-width:calc(var(--ccb-space) * 1);height:100%;background:var(--s-warn)}
+.mseg.mr{justify-content:center}
+.mseg.mo{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--s-bad) 55%,transparent) 0 1.5px,transparent 1.5px 5px)}
+.msn{padding:0 calc(var(--ccb-space) * 2);font-size:var(--ccb-font-xs);font-weight:600;white-space:nowrap;line-height:1}
+.mu .msn{color:var(--t-background)}
+.mr .msn{color:var(--t-muted-foreground);font-weight:500}
+.mseg.it:hover,.mseg.it.on{filter:brightness(1.12)}
+.mseg.mr.it:hover,.mseg.mr.it.on{background:var(--t-muted)}
+.mseg.it:focus-visible{outline-offset:calc(var(--ccb-stroke) * -2)}
+.mwl{position:absolute;top:calc(var(--ccb-space) * -1.5);bottom:calc(var(--ccb-space) * -1.5);left:calc(var(--a) * 100%);width:calc(var(--ccb-space) * 3);margin-left:calc(var(--ccb-space) * -1.5);z-index:2}
+.mwl::before{content:"";position:absolute;top:0;bottom:0;left:50%;margin-left:calc(var(--ccb-stroke) * -0.75);border-left:calc(var(--ccb-stroke) * 1.5) dashed var(--tline)}
+.mwl.x::before{border-left-color:var(--s-warn)}
+.mcap{position:absolute;top:calc(var(--ccb-space) * -1.5);bottom:calc(var(--ccb-space) * -1.5);left:calc(var(--a) * (100% - var(--ccb-stroke) * 2));width:calc(var(--ccb-stroke) * 2);background:color-mix(in srgb,var(--t-foreground) 75%,transparent);border-radius:var(--ccb-stroke);z-index:2;pointer-events:none}
+.ch.act .mseg.it:not(.on),.ch.act .mwl.it:not(.on){opacity:.42}
+html[data-surface="board"] .ch.meter{display:flex;flex-direction:column;height:100%}
+html[data-surface="board"] .ch.meter .mt{margin-block:auto}
 
 /* error card: the one box with its own background (T3: 16px padding, --radius corners) */
 .err{border:var(--ccb-stroke) dashed var(--t-destructive);border-radius:var(--t-radius);padding:calc(var(--ccb-space) * 4);background:color-mix(in srgb,var(--t-destructive) 7%,transparent);font-size:var(--ccb-font-md);line-height:calc(var(--ccb-line) + 0.15)}
@@ -237,17 +358,20 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
   .dtrack{left:calc(var(--ccb-space) * 6.5);right:calc(var(--ccb-space) * 6.5)}.dgrid .inner{inset:0 calc(var(--ccb-space) * 6.5) 0 calc(var(--ccb-space) * 6.5)}
   .tr{grid-template-columns:1fr var(--vw,calc(var(--ccb-space) * 18));grid-template-areas:"l l" "m v";column-gap:calc(var(--ccb-space) * 2);min-height:0}
   .tr > .tl{grid-area:l;padding-top:calc(var(--ccb-space) * 1.5)}.tr > .tm{grid-area:m;height:var(--ccb-row-h)}.tr > .tn{grid-area:v}
+  .gc{padding:0 var(--ccb-space);gap:calc(var(--ccb-space) * 0.5)}
   .tr.tx{grid-template-areas:"m v"}.tr.tx > .tl{display:none}.tr.tx > .tm{height:calc(var(--ccb-space) * 5)}
 }
 /* short (a wide, one-row-high Board tile): the first three rows only */
 @container (max-height:210px){
-  .more,.ch-note,.ch-sub,.lg,.ch-more,.tax,.bax{display:none}
+  .more,.ch-note,.ch-sub,.lg,.ch-more,.tax,.bax,.ml.gt{display:none}
+  .mt{margin-top:0}
   .ch-title{font-size:var(--ccb-font-base);margin-bottom:calc(var(--ccb-space) * 1.5)}
   .ch-title + .br,.ch-title + .wr,.ch-title + .ln-wrap{margin-top:0}
+  .gx span{-webkit-line-clamp:1}
 }
 /* tiny (about one Board cell): title and the key number */
 @container (max-width:219px){
-  .ch{display:none}
+  .ch,html[data-surface="board"] .ch.cols,html[data-surface="board"] .ch.grp,html[data-surface="board"] .ch.meter{display:none}
   .card{display:flex}
   .mini{display:flex;flex-direction:column;justify-content:center;gap:calc(var(--ccb-space) * 0.5);min-width:0;width:100%;height:100%}
   .mini .t{font-size:var(--ccb-font-sm);color:var(--t-muted-foreground);line-height:calc(var(--ccb-line) - 0.05);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -259,12 +383,12 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
   .mini{--good:var(--t-chart-1);--bad:var(--t-chart-2)}
   .err{padding:calc(var(--ccb-space) * 2) calc(var(--ccb-space) * 2.5);font-size:var(--ccb-font-sm)}.err p,.err code{display:none}
 }
-@media (prefers-reduced-motion:reduce){.bf,.wb,.sg,.it,.tip,.ln .p{transition:none}}
+@media (prefers-reduced-motion:reduce){.bf,.wb,.sg,.gb,.mseg,.it,.tip,.ln .p{transition:none}}
 </style>
 <script>
 (function () {
   var root = document.getElementById('root');
-  var MAX = 12, KINDS = ['bars', 'waterfall', 'dumbbell', 'line', 'targets', 'stacked'];
+  var MAX = 12, KINDS = ['bars', 'waterfall', 'dumbbell', 'line', 'targets', 'stacked', 'columns', 'grouped', 'meter'];
   var EX = {
     bars: '{"kind":"bars","title":"Haiku 比 Opus 快 3.1 倍","unit":"tokens/s","better":"higher","base":"Opus","items":[{"label":"Haiku","value":182},{"label":"Opus","value":58}]}',
     waterfall: '{"kind":"waterfall","title":"62% 卡在載入 plugin","unit":"ms","steps":[{"label":"啟動","value":180},{"label":"載入 plugin","value":1480,"hot":true}]}',
@@ -272,12 +396,15 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
     line: '{"kind":"line","title":"回應時間 5 週降 46%","unit":"s","better":"lower","x":["W42","W43"],"series":[{"name":"p50","values":[2.4,1.3]}]}',
     'bars-log': '{"kind":"bars","log":true,"title":"每列中位數花費","unit":"USD","better":"lower","items":[{"label":"haiku","value":0.0025,"n":60},{"label":"opus","value":0.1372,"n":30}]}',
     targets: '{"kind":"targets","title":"冷啟超過 10 s 目標","unit":"s","target":10,"items":[{"label":"冷啟到 core.ready","median":13.1,"p90":26.8}]}',
-    stacked: '{"kind":"stacked","title":"已完成 120 / 300 runs","unit":"runs","items":[{"label":"A","done":100,"remaining":50},{"label":"B","done":20,"remaining":100,"cancelled":30}]}'
+    stacked: '{"kind":"stacked","title":"已完成 120 / 300 runs","unit":"runs","items":[{"label":"A","done":100,"remaining":50},{"label":"B","done":20,"remaining":100,"cancelled":30}]}',
+    columns: '{"kind":"columns","title":"每天額度","unit":"USD","items":[{"date":"2026-11-13","items":[{"label":"botling","value":8},{"label":"Math","value":0.6}]},{"date":"2026-11-14","items":[{"label":"botling","value":9.1}]}]}',
+    meter: '{"kind":"meter","title":"已用 164.3，上限 450","unit":"CCU","max":450,"used":164.3,"forecast":{"low":180,"high":185},"watch":420}',
+    grouped: '{"title":"配對增益","unit":"分數差","threshold":0.01,"series":["a","b"],"categories":[{"label":"PLDA","values":[{"mean":0.0011,"se2":0.0036},{"mean":-0.0017,"se2":0.0038}]}]}'
   };
   function Bad(path, msg) { this.path = path; this.msg = msg; }
   function fail(path, msg) { throw new Bad(path, msg); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
-  function fmt(n) { return Number.isInteger(n) ? n.toLocaleString('en') : String(+n.toFixed(2)); }
+  function fmt(n) { return Number.isInteger(n) ? n.toLocaleString('en') : (+n.toFixed(2)).toLocaleString('en', { maximumFractionDigits: 2 }); }
   function signed(n) { return (n > 0 ? '+' : n < 0 ? '−' : '±') + fmt(Math.abs(n)); }
   function isObj(o) { return o && typeof o === 'object' && !Array.isArray(o); }
   function cut(s, n) { s = String(s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
@@ -297,11 +424,24 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
     }
     if (isObj(d) && typeof d.output === 'string' && !d.kind) { try { d = JSON.parse(d.output); } catch (e) { /* keep d */ } }
     if (d == null) fail('', '沒有收到資料（ccb.data 是空的）');
+    // a bare array of days ({date, items:[{label, value}]}) is a columns chart
+    if (Array.isArray(d) && d.length && d.every(function (x) { return isObj(x) && Array.isArray(x.items); })) d = { kind: 'columns', items: d };
     if (!isObj(d)) fail('', '資料必須是一個物件，收到 ' + (Array.isArray(d) ? '陣列' : typeof d));
+    // grouped is recognised without a kind: categories[] (or items[]) whose entries all have values[]
+    // line is recognised without a kind: x[] plus series[] whose entries all have values[]
+    if (!d.kind && Array.isArray(d.x) && Array.isArray(d.series) && d.series.length && d.series.every(function (s) { return isObj(s) && Array.isArray(s.values); })) d = Object.assign({}, d, { kind: 'line' });
+    var hasVals = function (a) { return Array.isArray(a) && a.length && a.every(function (x) { return isObj(x) && Array.isArray(x.values); }); };
+    if (!d.kind && (hasVals(d.categories) || (d.categories == null && hasVals(d.items)))) d = Object.assign({}, d, { kind: 'grouped' });
+    // meter is recognised without a kind: `used` plus `max` or `cap`
+    if (!d.kind && d.used != null && (d.max != null || d.cap != null)) d = Object.assign({}, d, { kind: 'meter' });
+    if (d.kind === 'gauge-bar' || d.kind === 'cap') d = Object.assign({}, d, { kind: 'meter' });
+    if (d.kind === 'grouped-columns') d = Object.assign({}, d, { kind: 'grouped' });
+    if (d.note == null && d.footnote != null) d = Object.assign({}, d, { note: d.footnote }); // footnote = note (every kind)
     if (!d.kind) fail('kind', '缺少 kind（' + KINDS.join(' / ') + '）');
     if (d.kind === 'bars-log') d = Object.assign({}, d, { kind: 'bars', log: true }); // alias: bars on a log scale
-    if (KINDS.indexOf(d.kind) < 0) fail('kind', '不認得的 kind "' + d.kind + '"。支援：' + KINDS.join(' / ') + ' / bars-log');
-    var better = d.better == null ? (d.kind === 'bars' || d.kind === 'line' ? 'higher' : 'lower') : d.better;
+    if (d.kind === 'stacked-columns') d = Object.assign({}, d, { kind: 'columns' });
+    if (KINDS.indexOf(d.kind) < 0) fail('kind', '不認得的 kind "' + d.kind + '"。支援：' + KINDS.join(' / ') + ' / bars-log / stacked-columns / grouped-columns / gauge-bar / cap');
+    var better = d.better == null ? (d.kind === 'bars' || d.kind === 'line' || d.kind === 'grouped' ? 'higher' : 'lower') : d.better;
     if (better !== 'higher' && better !== 'lower') fail('better', '只能是 "higher" 或 "lower"（收到 ' + JSON.stringify(d.better) + '）');
     return { c: d, better: better, unit: d.unit == null ? '' : String(d.unit), tips: [] };
   }
@@ -535,39 +675,143 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
     };
   };
 
+  /* line: x labels and 1–4 lines. A value may be null (no point there: the line breaks). A line may be dashed (`dash: true`,
+     `style: "dashed"`, a name such as 預估 / forecast, or one that starts on the point where an earlier line ends: then it takes
+     that line's colour, so actual → forecast reads as one line). Optional refs (y lines, 0 allowed), `now` and `mark` (x lines). */
+  var LINE_MAX = 400, FORECAST_RE = /預估|預測|推估|預計|forecast|projection|projected|predict/i;
+  var LINE_COL = ['var(--good)', 'var(--bad)', 'var(--same)', 'var(--t-chart-4)'];
+  // the index of an x label: an exact match, else the first label that starts with it ("11-26" finds "11-26 03:00"); -1 = none
+  function xIndex(xs, v) {
+    if (v == null || String(v) === '') return -1;
+    var s = String(v), i = xs.indexOf(s);
+    if (i < 0) for (var k = 0; k < xs.length; k++) if (xs[k].indexOf(s) === 0) { i = k; break; }
+    return i;
+  }
+  // `updated`: an ISO time or epoch → "11-20 15:04" (local); any other string as given
+  function when(v) {
+    if (v == null || v === '') return '';
+    var d = null;
+    if (typeof v === 'number' && isFinite(v)) d = new Date(v < 1e12 ? v * 1000 : v);
+    else if (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(String(v))) d = new Date(String(v));
+    if (!d || isNaN(d.getTime())) return cut(String(v), 24);
+    var p = function (x) { return (x < 10 ? '0' : '') + x; };
+    return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
   BUILD.line = function (ctx) {
     var c = ctx.c, xs = arr(c.x, 'x', 1), LF = field(c, 'series', function (s) { return isObj(s) && Array.isArray(s.values); }), F = LF[1], ss = arr(LF[0], F, 1);
-    if (ss.length > 3) fail(F, '最多 3 條線（收到 ' + ss.length + '）');
-    ss.forEach(function (s, k) {
-      if (!isObj(s)) fail(F + '[' + k + ']', '必須是物件 {name, values}');
-      arr(s.values, F + '[' + k + '].values', 1);
-      if (s.values.length !== xs.length) fail(F + '[' + k + '].values', '長度 ' + s.values.length + ' 要和 x 的長度 ' + xs.length + ' 一樣');
-      s.values.forEach(function (v, i) { num(v, F + '[' + k + '].values[' + i + ']'); });
+    if (ss.length > 4) fail(F, '最多 4 條線（收到 ' + ss.length + '）');
+    var raw = ss.map(function (s, k) {
+      var P = F + '[' + k + ']';
+      if (!isObj(s)) fail(P, '必須是物件 {name, values}');
+      arr(s.values, P + '.values', 1);
+      if (s.values.length !== xs.length) fail(P + '.values', '長度 ' + s.values.length + ' 要和 x 的長度 ' + xs.length + ' 一樣（沒有數字的位置填 null）');
+      var vals = s.values.map(function (v, i) { return v == null ? null : snum(v, P + '.values[' + i + ']'); });
+      if (vals.every(function (v) { return v == null; })) fail(P + '.values', '至少要有一個數字（全是 null）');
+      if (s.dash != null && typeof s.dash !== 'boolean') fail(P + '.dash', '只能是 true 或 false（收到 ' + JSON.stringify(s.dash) + '）');
+      if (s.style != null && s.style !== 'dashed' && s.style !== 'solid') fail(P + '.style', '只能是 "dashed" 或 "solid"（收到 ' + JSON.stringify(s.style) + '）');
+      return { name: String(s.name == null ? '' : s.name), values: vals, dashSet: s.dash != null ? s.dash : s.style != null ? s.style === 'dashed' : null };
     });
-    var ref = null;
-    if (c.ref != null) { if (!isObj(c.ref)) fail('ref', '必須是物件 {value, label}'); ref = { value: num(c.ref.value, 'ref.value'), label: c.ref.label == null ? '' : String(c.ref.label) }; }
-    var skip = Math.max(0, xs.length - MAX);
-    var X = xs.slice(skip).map(String), S = ss.map(function (s) { return { name: String(s.name == null ? '' : s.name), values: s.values.slice(skip) }; });
-    var first = S[0].values[0], last = S[0].values[S[0].values.length - 1];
-    var improved = last === first ? null : (ctx.better === 'lower' ? last < first : last > first);
-    var lower = ctx.better === 'lower', UT = uTxt(ctx), U = u(ctx), COL = ['var(--good)', 'var(--bad)', 'var(--same)'];
-    // one tooltip per x position: every line's value there, then the change against the reference line or the point before
+    var skip = Math.max(0, xs.length - LINE_MAX), X = xs.slice(skip).map(String), n = X.length;
+    var S = raw.map(function (s) {
+      var v = s.values.slice(skip), f = -1, l = -1;
+      v.forEach(function (y, i) { if (y != null) { if (f < 0) f = i; l = i; } });
+      return { name: s.name, values: v, dashSet: s.dashSet, first: f, last: l, parent: -1, shared: false };
+    });
+    // continuation: a later line that starts on the point where an earlier one ends (same x, same value), or a forecast-named
+    // line that starts right after it, continues that line: dashed and in its colour
+    var ci = 0;
+    S.forEach(function (s, k) {
+      var named = FORECAST_RE.test(s.name);
+      for (var j = k - 1; j >= 0 && s.first >= 0; j--) {
+        var p = S[j]; if (p.first < 0) continue;
+        var shared = s.first === p.last && Math.abs(s.values[s.first] - p.values[p.last]) <= 1e-6 * Math.max(1, Math.abs(p.values[p.last]));
+        if (shared || (named && s.first === p.last + 1)) { s.parent = j; s.shared = shared; break; }
+      }
+      s.dash = s.dashSet != null ? s.dashSet : (s.parent >= 0 || named);
+      s.ci = s.parent >= 0 ? S[s.parent].ci : Math.min(ci++, LINE_COL.length - 1);
+      s.col = LINE_COL[s.ci];
+    });
+    // reference lines (y): ref (object or number) and refs[]; 0 is allowed
+    var refs = [];
+    var addRef = function (r, P) {
+      if (typeof r === 'number') r = { value: r };
+      if (!isObj(r)) fail(P, '必須是物件 {value, label} 或數字');
+      refs.push({ value: snum(r.value, P + '.value'), label: r.label == null ? '' : String(r.label) });
+    };
+    if (c.ref != null) addRef(c.ref, 'ref');
+    if (c.refs != null) arr(c.refs, 'refs', 0).forEach(function (r, i) { addRef(r, 'refs[' + i + ']'); });
+    // now (x): a given label, else the point where a continuing line joins the line before it; false = none
+    var nowI = -1;
+    if (c.now != null && c.now !== false) {
+      if (typeof c.now !== 'string' && typeof c.now !== 'number') fail('now', '必須是 x 裡的一個標籤（字串），或 false');
+      nowI = xIndex(X, c.now);
+    }
+    if (nowI < 0 && c.now !== false) S.some(function (s) { if (s.parent >= 0 && s.shared) { nowI = s.first; return true; } return false; });
+    // marks (x): mark {x, label} (or an array), marks[]; a mark outside the drawn x range is named in the sub line instead
+    var marks = [], mlist = [];
+    if (c.mark != null) (Array.isArray(c.mark) ? c.mark : [c.mark]).forEach(function (m, i) { mlist.push([m, Array.isArray(c.mark) ? 'mark[' + i + ']' : 'mark']); });
+    if (c.marks != null) arr(c.marks, 'marks', 0).forEach(function (m, i) { mlist.push([m, 'marks[' + i + ']']); });
+    mlist.forEach(function (e) {
+      var m = e[0], P = e[1];
+      if (!isObj(m)) fail(P, '必須是物件 {x, label}');
+      if (m.x == null || String(m.x) === '') fail(P + '.x', '缺少 x（x 軸上的一個標籤，例如 "11-26"）');
+      marks.push({ i: xIndex(X, m.x), x: String(m.x), label: m.label == null ? '' : String(m.label) });
+    });
+    // where a dashed line first reaches 0 (with a 0 reference line, or when it ends at / under 0): a fractional x index
+    var zeroRef = refs.filter(function (r) { return r.value === 0; })[0], zero = null;
+    S.some(function (s, k) {
+      if (!s.dash || s.first < 0 || !(zeroRef || s.values[s.last] <= 0)) return false;
+      var pi = -1;
+      for (var i = s.first; i <= s.last; i++) {
+        var v = s.values[i]; if (v == null) continue;
+        if (v <= 0) {
+          if (pi < 0) return false; // starts at / under 0: nothing to mark
+          var pv = s.values[pi];
+          zero = { s: k, f: pi + (i - pi) * (pv / (pv - v)), i: i, x: X[i] };
+          return true;
+        }
+        pi = i;
+      }
+      return false;
+    });
+    var zeroWord = zeroRef && zeroRef.label ? zeroRef.label : '歸零';
+    var prim = function (i) { for (var k = 0; k < S.length; k++) if (S[k].values[i] != null) return S[k].values[i]; return null; };
+    var lower = ctx.better === 'lower', UT = uTxt(ctx), U = u(ctx), multi = S.length > 1;
+    // one tooltip per x position: every line's value there (the join point once), the change against the first ref and the point before
     X.forEach(function (x, i) {
-      var tip = '<div class="tt">' + esc(x) + '</div>';
-      if (S.length === 1) tip += '<div class="tv"><b>' + fmt(S[0].values[i]) + '</b>' + U + '</div>';
-      else tip += S.map(function (s, k) { return '<div class="ts" style="--c:' + COL[k] + '"><i></i><span>' + esc(s.name || '線 ' + (k + 1)) + '</span><b>' + fmt(s.values[i]) + UT + '</b></div>'; }).join('');
-      var v = S[0].values[i];
-      if (ref) { var dr = v - ref.value, gr = lower ? dr <= 0 : dr >= 0; tip += '<div class="td ' + (gr ? 'up' : 'dn') + '">' + (S.length > 1 ? esc(S[0].name) + ' ' : '') + '距' + esc(ref.label || '參考線') + ' ' + signed(dr) + UT + '</div>'; }
-      if (i > 0) { var pv = S[0].values[i - 1], d = v - pv, g = lower ? d < 0 : d > 0; tip += '<div class="td' + (d === 0 ? '' : g ? ' up' : ' dn') + '">' + (S.length > 1 ? esc(S[0].name) + ' ' : '') + '較前一點 ' + signed(d) + UT + '（' + pctText(pv, v) + '）</div>'; }
+      var tip = '<div class="tt">' + esc(x) + (i === nowI ? ' <small class="u">· 現在</small>' : '') + '</div>';
+      var rows = S.filter(function (s) { return s.values[i] != null && !(s.shared && i === s.first); });
+      if (!rows.length) tip += '<div class="td">這裡沒有數字</div>';
+      else if (!multi) tip += '<div class="tv"><b>' + fmt(rows[0].values[i]) + '</b>' + U + '</div>';
+      else tip += rows.map(function (s) { return '<div class="ts" style="--c:' + s.col + '"><i' + (s.dash ? ' class="d"' : '') + '></i><span>' + esc(s.name || '線 ' + (S.indexOf(s) + 1)) + '</span><b>' + fmt(s.values[i]) + UT + '</b></div>'; }).join('');
+      var v = prim(i), pv = i > 0 ? prim(i - 1) : null;
+      if (v != null && refs.length) { var r0 = refs[0], dr = v - r0.value, gr = lower ? dr <= 0 : dr >= 0; tip += '<div class="td ' + (gr ? 'up' : 'dn') + '">距' + esc(r0.label || '參考線') + ' ' + signed(dr) + UT + '</div>'; }
+      if (v != null && pv != null) { var d = v - pv, g = lower ? d < 0 : d > 0; tip += '<div class="td' + (d === 0 ? '' : g ? ' up' : ' dn') + '">較前一點 ' + signed(d) + UT + '（' + pctText(pv, v) + '）</div>'; }
+      if (zero && i === zero.i) tip += '<div class="td dn">預估在這裡' + esc(zeroWord) + '</div>';
       ctx.tips.push(tip);
     });
-    ctx.line = { x: X, series: S, ref: ref };
+    // a legend when some line is dashed (the end labels then carry only the value)
+    var legend = multi && S.some(function (s) { return s.dash; });
+    ctx.line = { x: X, series: S, refs: refs, nowI: nowI, marks: marks, zero: zero, zeroWord: zeroWord, legend: legend };
+    var lg = legend ? '<div class="lg ll">' + S.map(function (s, k) { return '<span><i class="ls' + (s.dash ? ' d' : '') + '" style="--c:' + s.col + '"></i>' + esc(s.name || '線 ' + (k + 1)) + '</span>'; }).join('') + '</div>' : '';
+    var outside = marks.filter(function (m) { return m.i < 0; }).map(function (m) { return esc((m.label ? m.label + ' ' : '') + m.x) + '（圖外）'; });
+    var upd = when(c.updated);
+    var subTxt = (ctx.unit ? '單位 ' + esc(ctx.unit) + ' · ' : '') + (lower ? '越低越好' : '越高越好') + (skip ? ' · 前 ' + skip + ' 筆省略' : '') + (outside.length ? ' · ' + outside.join(' · ') : '') + (upd ? ' · 更新於 ' + esc(upd) : '');
+    // key number: the latest value of the (first) solid line; under it the forecast's end, the 用完 date or the change from the first value
+    var main = S.filter(function (s) { return !s.dash && s.first >= 0; })[0] || S.filter(function (s) { return s.first >= 0; })[0];
+    var first = main.values[main.first], last = main.values[main.last], mi = S.indexOf(main);
+    var fc = S.filter(function (s) { return s.dash && s.first >= 0 && s.parent === mi; })[0] || S.filter(function (s) { return s.dash && s.first >= 0 && s !== main; })[0];
+    var m0 = marks[0], subK = '';
+    if (m0) subK = (m0.label ? m0.label + ' ' : '') + m0.x;
+    else if (zero) subK = zero.x + ' ' + zeroWord;
+    else if (fc) subK = '預估 ' + fmt(fc.values[fc.last]) + (ctx.unit ? ' ' + ctx.unit : '');
+    else if (main.first < main.last) subK = '較第一筆 ' + pctText(first, last);
+    var improved = last === first ? null : (lower ? last < first : last > first), warn = improved === false || !!zero;
     return {
-      html: wrap(ctx, '<div class="ch-sub">' + sub(ctx) + (skip ? ' · 前 ' + skip + ' 筆省略' : '') + '</div><div class="ln-wrap" id="lnwrap"></div>'),
-      sum: { num: fmt(last), unit: ctx.unit, big: fmt(last) + (ctx.unit ? ' ' + ctx.unit : ''), sub: S[0].values.length > 1 ? '較第一筆 ' + pctText(first, last) : '', tone: improved === false ? 'warn' : improved ? 'good' : 'neutral', warn: improved === false, chip: fmt(last) + (ctx.unit ? ' ' + ctx.unit : '') }
+      html: wrap(ctx, '<div class="ch-sub">' + subTxt + '</div>' + lg + '<div class="ln-wrap" id="lnwrap"></div>'),
+      sum: { num: fmt(last), unit: ctx.unit, big: fmt(last) + (ctx.unit ? ' ' + ctx.unit : ''), sub: subK, tone: warn ? 'warn' : improved ? 'good' : 'neutral', warn: warn, chip: fmt(last) + (ctx.unit ? ' ' + ctx.unit : '') }
     };
   };
-
   /* targets: one row per label, median (filled dot) and p90 (hollow diamond) against one shared target; one unit per chart.
      median over target = over (red), only p90 over = warn (orange), both within = ok (blue). Log scale when asked or when the
      values span more than 20× (all > 0). */
@@ -649,6 +893,143 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
     };
   };
 
+  /* meter: one bar 0..max — used, a forecast (range low..high, or one number), the rest to the cap, a watch line, the cap mark */
+  BUILD.meter = function (ctx) {
+    var c = ctx.c, U = u(ctx), UT = uTxt(ctx);
+    var used = num(c.used, 'used');
+    if (c.max == null && c.cap == null) fail('max', '缺少 max 或 cap（橫條右端的上限，例如 "max": 450）');
+    var mx = c.max != null ? num(c.max, 'max') : null, cap = c.cap != null ? num(c.cap, 'cap') : null;
+    var D = mx != null ? mx : cap, DF = mx != null ? 'max' : 'cap';
+    if (!(D > 0)) fail(DF, '必須大於 0（收到 ' + D + '）');
+    if (cap == null) cap = D;
+    if (!(cap > 0)) fail('cap', '必須大於 0（收到 ' + cap + '）');
+    if (cap > D) fail('cap', 'cap（' + fmt(cap) + '）不能大於 max（' + fmt(D) + '）');
+    var over = function (path, what, v) { if (v > D) fail(path, what + '（' + fmt(v) + '）超過 ' + DF + '（' + fmt(D) + '）；把 ' + DF + ' 調大，或修正這個值'); };
+    over('used', 'used', used);
+    var fc = null;
+    if (c.forecast != null) {
+      var f = c.forecast;
+      if (typeof f === 'number') fc = { lo: num(f, 'forecast'), hi: f, lp: 'forecast', hp: 'forecast', label: null };
+      else if (isObj(f)) {
+        if (f.low == null && f.high == null) {
+          if (f.value == null) fail('forecast', '需要 low / high（或 value），例如 {"low": 180, "high": 185}');
+          var fv0 = num(f.value, 'forecast.value'); fc = { lo: fv0, hi: fv0, lp: 'forecast.value', hp: 'forecast.value' };
+        } else {
+          var flo = f.low == null ? null : num(f.low, 'forecast.low'), fhi = f.high == null ? null : num(f.high, 'forecast.high');
+          fc = { lo: flo == null ? fhi : flo, hi: fhi == null ? flo : fhi, lp: f.low == null ? 'forecast.high' : 'forecast.low', hp: f.high == null ? 'forecast.low' : 'forecast.high' };
+          if (fc.lo > fc.hi) fail('forecast.low', 'low（' + fmt(fc.lo) + '）不能大於 high（' + fmt(fc.hi) + '）');
+        }
+        fc.label = f.label != null && String(f.label) !== '' ? String(f.label) : null;
+      } else fail('forecast', '必須是數字或 {low, high}（收到 ' + JSON.stringify(f) + '）');
+      if (fc.lo < used) fail(fc.lp, 'forecast 是之後的總量，不能小於 used（' + fmt(fc.lo) + ' < ' + fmt(used) + '）');
+      over(fc.hp, 'forecast', fc.hi);
+    }
+    var w = null;
+    if (c.watch != null) {
+      if (typeof c.watch === 'number') w = { v: num(c.watch, 'watch'), label: null };
+      else if (isObj(c.watch)) w = { v: num(c.watch.value, 'watch.value'), label: c.watch.label != null && String(c.watch.label) !== '' ? String(c.watch.label) : null };
+      else fail('watch', '必須是數字或 {value, label}（收到 ' + JSON.stringify(c.watch) + '）');
+      over(typeof c.watch === 'number' ? 'watch' : 'watch.value', 'watch', w.v);
+    }
+    var uW = c.usedLabel != null && String(c.usedLabel) !== '' ? String(c.usedLabel) : '已用';
+    var cW = c.capLabel != null && String(c.capLabel) !== '' ? String(c.capLabel) : '上限';
+    var fW = fc && fc.label ? fc.label : '預估';
+    var wT = w ? (w.label || 'watch ' + fmt(w.v)) : '';
+    var rng = function (a, b) { return a === b ? fmt(a) : fmt(a) + '–' + fmt(b); };
+    var pc = function (v) { var p = v / cap * 100; return (v > 0 && p < 1 ? '<1' : Math.round(p)) + '%'; };
+    var pcR = function (a, b) { var x = pc(a), y = pc(b); return x === y ? x : x.replace('%', '') + '–' + y; };
+    var end = fc ? fc.hi : used, endLo = fc ? fc.lo : used;
+    var bad = end >= cap, warn = !bad && w && end >= w.v;
+    var P = function (v) { return +(v / D).toFixed(5); };
+    // a..b (a <= b) against a target: 還差 / 剛好到 / 超過 / 可能超過
+    var gap = function (target, a, b) {
+      if (b < target) return '還差 ' + rng(target - b, target - a) + UT;
+      if (a >= target) return a === target && b === target ? '剛好到' : '超過 ' + rng(a - target, b - target) + UT;
+      return '可能超過（最多 +' + fmt(b - target) + UT + '）';
+    };
+    var dist = function (target, a, b, name) { var g = gap(target, a, b); return g.slice(0, 2) === '還差' ? '離 ' + name + ' ' + g : g.slice(0, 3) === '剛好到' ? '剛好到 ' + name : g.replace(/^(可能)?超過/, '$1超過 ' + name); };
+    var remA = cap - end, remB = cap - endLo; // remaining to the cap after the forecast (range)
+    // tooltips
+    var tUsed = '<div class="tt">' + esc(uW) + '</div><div class="tv"><b>' + fmt(used) + '</b>' + U + ' <small>· ' + esc(cW) + '的 ' + pc(used) + '</small></div>' +
+      (w ? '<div class="td' + (used >= w.v ? ' dn' : '') + '">' + dist(w.v, used, used, esc(wT)) + '</div>' : '') +
+      '<div class="td' + (used >= cap ? ' over' : '') + '">' + dist(cap, used, used, esc(cW) + ' ' + fmt(cap)) + '</div>';
+    var segs = '<i class="mseg mu' + item(ctx, tUsed) + ' style="--a:0;--b:' + P(used) + '"><span class="msn">' + esc(uW) + ' ' + fmt(used) + '</span></i>';
+    if (fc) {
+      var tF = '<div class="tt">' + esc(fW) + '</div><div class="tv"><b>' + rng(fc.lo, fc.hi) + '</b>' + U + ' <small>· ' + esc(cW) + '的 ' + pcR(fc.lo, fc.hi) + '</small></div>' +
+        '<div class="td">比' + esc(uW) + ' +' + rng(fc.lo - used, fc.hi - used) + UT + '</div>' +
+        (w ? '<div class="td' + (fc.hi >= w.v ? ' dn' : '') + '">' + dist(w.v, fc.lo, fc.hi, esc(wT)) + '</div>' : '') +
+        '<div class="td' + (bad ? ' over' : '') + '">' + (remA > 0 ? '之後剩 ' + rng(remA, remB) + UT + '（到' + esc(cW) + ' ' + fmt(cap) + '）' : dist(cap, fc.lo, fc.hi, esc(cW) + ' ' + fmt(cap))) + '</div>';
+      segs += '<i class="mseg mf' + item(ctx, tF) + ' style="--a:' + P(used) + ';--b:' + P(fc.hi) + '"><i class="mgap" style="--v:' + (fc.lo - used) + '"></i><i class="mrg" style="--v:' + (fc.hi - fc.lo) + '"></i></i>';
+    }
+    if (remA > 0) {
+      var tR = '<div class="tt">剩餘到' + esc(cW) + '</div><div class="tv"><b>' + rng(remA, remB) + '</b>' + U + (fc ? ' <small>· ' + esc(fW) + '之後</small>' : '') + '</div>' +
+        (fc ? '<div class="td">現在剩 ' + fmt(cap - used) + UT + '</div>' : '') + '<div class="td">' + esc(cW) + ' ' + fmt(cap) + UT + '</div>';
+      segs += '<i class="mseg mr' + item(ctx, tR) + ' style="--a:' + P(end) + ';--b:' + P(cap) + '"><span class="msn">剩餘 ' + rng(remA, remB) + '</span></i>';
+    }
+    if (cap < D) {
+      var tO = '<div class="tt">' + esc(cW) + '以上</div><div class="tv"><b>' + fmt(cap) + '–' + fmt(D) + '</b>' + U + '</div><div class="td">超過' + esc(cW) + ' ' + fmt(cap) + UT + '</div>';
+      segs += '<i class="mseg mo' + item(ctx, tO) + ' style="--a:' + P(Math.max(cap, end)) + ';--b:1"></i>';
+    }
+    var lines = '';
+    if (w) {
+      var tW = '<div class="tt">' + esc(wT) + '</div><div class="tv"><b>' + fmt(w.v) + '</b>' + U + ' <small>· ' + esc(cW) + '的 ' + pc(w.v) + '</small></div>' +
+        '<div class="td' + (used >= w.v ? ' dn' : '') + '">' + esc(uW) + ' ' + fmt(used) + '：' + gap(w.v, used, used) + '</div>' +
+        (fc ? '<div class="td' + (fc.hi >= w.v ? ' dn' : '') + '">' + esc(fW) + ' ' + rng(fc.lo, fc.hi) + '：' + gap(w.v, fc.lo, fc.hi) + '</div>' : '');
+      lines += '<span class="mwl' + (end >= w.v ? ' x' : '') + item(ctx, tW) + ' style="--a:' + P(w.v) + '"></span>';
+    }
+    lines += '<i class="mcap" style="--a:' + P(cap) + '"></i>';
+    // labels: data-x (0..1), data-a (start | mid | end), data-p (placement order: lower first)
+    var ml = function (cls, x, a, p, html) { return '<span class="ml ' + cls + '" data-x="' + x + '" data-a="' + a + '" data-p="' + p + '">' + html + '</span>'; };
+    var top = ml('uo off', P(used), 'end', 0, esc(uW) + ' <b>' + fmt(used) + '</b>');
+    if (fc) top += ml('fl', P((fc.lo + fc.hi) / 2), 'mid', 1, esc(fW) + ' <b class="w">' + rng(fc.lo, fc.hi) + '</b>');
+    if (w) top += ml('wl2' + (end >= w.v ? ' x' : ''), P(w.v), 'mid', 2, w.label ? esc(w.label) : 'watch <b>' + fmt(w.v) + '</b>');
+    var bot = ml('cl', P(cap), cap < D ? 'mid' : 'end', 0, esc(cW) + ' <b>' + fmt(cap) + '</b>');
+    var step = (function () { var raw = D / 5, mag = Math.pow(10, Math.floor(Math.log10(raw))); return [1, 2, 2.5, 5, 10].map(function (m) { return m * mag; }).find(function (s) { return s >= raw; }); })();
+    for (var t = 0, k = 0; t < D - 1e-9; t = +((++k) * step).toFixed(6)) if (Math.abs(t - cap) > 1e-9) bot += ml('gt', P(t), t === 0 ? 'start' : 'mid', 1 + k, tick(t));
+    var subTxt = (ctx.unit ? '單位 ' + esc(ctx.unit) + ' · ' : '') + esc(uW) + ' ' + pc(used) + (fc ? ' · ' + esc(fW) + ' ' + pcR(fc.lo, fc.hi) : '') + ' · ' +
+      (remA > 0 ? '剩 ' + rng(remA, remB) + '（到' + esc(cW) + ' ' + fmt(cap) + '）' : '<b>到' + esc(cW) + '</b>') + (w && end >= w.v ? ' · 已到 ' + esc(wT) : '');
+    var aria = esc(uW) + ' ' + fmt(used) + (fc ? '，' + esc(fW) + ' ' + rng(fc.lo, fc.hi) : '') + '，' + esc(cW) + ' ' + fmt(cap) + UT;
+    var plot = '<div class="mt" role="group" aria-label="' + aria + '"><div class="mlab top">' + top + '</div><div class="mbw"><div class="mbar">' + segs + '</div>' + lines + '</div><div class="mlab bot">' + bot + '</div></div>';
+    var chip = (used >= 100 ? Math.round(used) : fmt(used)) + ' / ' + fmt(cap) + (ctx.unit ? ' ' + ctx.unit : '');
+    return {
+      html: wrap(ctx, '<div class="ch-sub">' + subTxt + '</div>' + plot).replace('<div class="ch"', '<div class="ch meter"'),
+      sum: { num: fmt(used), unit: '/ ' + fmt(cap), sub: fc ? fW + ' ' + rng(fc.lo, fc.hi) : '剩 ' + fmt(cap - used) + (ctx.unit ? ' ' + ctx.unit : ''), sub2: (ctx.unit ? ctx.unit + ' · ' : '') + cW + '的 ' + pc(used) + (w ? ' · ' + wT : ''), bad: bad, warn: warn, tone: bad ? 'bad' : warn ? 'warn' : 'neutral', chip: chip }
+    };
+  };
+  /* meter labels: place each at its x (clamped inside), in data-p order; one that collides goes to the next line (up for the top row,
+     down for the bottom row, at most 3 lines); a tick that collides is dropped. The used value / 剩餘 sit inside their segment when they fit. */
+  function fitMeter() {
+    [].forEach.call(root.querySelectorAll('.mt'), function (mt) {
+      var W = mt.clientWidth; if (!(W > 0)) return;
+      var uo = mt.querySelector('.ml.uo');
+      [].forEach.call(mt.querySelectorAll('.msn'), function (sn) {
+        sn.classList.remove('off');
+        var fits = textW(sn, sn.textContent) + 16 <= sn.parentNode.getBoundingClientRect().width;
+        sn.classList.toggle('off', !fits);
+        if (uo && sn.parentNode.classList.contains('mu')) uo.classList.toggle('off', fits);
+      });
+      [].forEach.call(mt.querySelectorAll('.mlab'), function (row) {
+        var isTop = row.classList.contains('top'), lh = 20, rows = [];
+        var labs = [].filter.call(row.children, function (l) { return l.getClientRects().length > 0; });
+        labs.sort(function (a, b) { return +a.getAttribute('data-p') - +b.getAttribute('data-p'); });
+        labs.forEach(function (l) {
+          var lw = l.offsetWidth, x = +l.getAttribute('data-x') * W, a = l.getAttribute('data-a');
+          lh = l.offsetHeight || lh;
+          var left = a === 'end' ? x - lw : a === 'mid' ? x - lw / 2 : x;
+          left = Math.max(0, Math.min(W - lw, left));
+          var lo = left - 8, hi = left + lw + 8, k = 0;
+          while (k < rows.length && rows[k].some(function (o) { return o[0] < hi && lo < o[1]; })) k++;
+          if (l.classList.contains('gt') && k > 0) { l.style.visibility = 'hidden'; return; }
+          k = Math.min(k, 2);
+          (rows[k] = rows[k] || []).push([lo, hi]);
+          l.style.visibility = ''; l.style.left = Math.round(left) + 'px';
+          l.style[isTop ? 'bottom' : 'top'] = k * lh + 'px';
+        });
+        row.style.height = Math.max(1, rows.length) * lh + 'px';
+      });
+    });
+  }
+
   /* stacked: one row per item, segments left to right in `segments` order (default done / remaining / cancelled), one shared
      linear axis. Each row and each segment has a tooltip; the key number is the first segment's share of everything drawn. */
   var SEG_DEFAULT = [{ key: 'done', label: '完成', tone: 'good' }, { key: 'remaining', label: '剩餘', tone: 'neutral' }, { key: 'cancelled', label: '取消', tone: 'bad' }];
@@ -716,6 +1097,358 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
     };
   };
 
+  /* columns: one vertical stacked column per day, oldest → newest; every item label keeps one colour on every day, ordered by its
+     total over the shown days (biggest at the bottom of each column); more than 8 labels → the top 7 + 其他 (merged). */
+  var MAXD = 62, WD = ['日', '一', '二', '三', '四', '五', '六'];
+  function isoDay(s) { var m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s); return m ? { y: +m[1], m: +m[2], d: +m[3] } : null; }
+  BUILD.columns = function (ctx) {
+    var c = ctx.c, F = c.items != null || c.rows == null ? 'items' : 'rows', list = arr(c[F], F, 1);
+    // segments[]: fixed parts read from each column's own fields, bottom → top in this order (e.g. input / cacheRead / output)
+    var segs = null;
+    if (c.segments != null) {
+      var seen = {};
+      segs = arr(c.segments, 'segments', 1).map(function (s, k) {
+        var p = 'segments[' + k + ']';
+        if (!isObj(s)) fail(p, '必須是物件 {key, label, tone}');
+        if (s.key == null || String(s.key) === '') fail(p + '.key', '缺少 key（每根直條用這個欄位名放數字，例如 "input"）');
+        var key = String(s.key);
+        if (['label', 'model', 'date', 'x', 'items', 'top'].indexOf(key) >= 0) fail(p + '.key', 'key 不能是 "' + key + '"');
+        if (seen[key]) fail(p + '.key', '"' + key + '" 重複了');
+        seen[key] = 1;
+        if (s.tone != null && TONES.indexOf(s.tone) < 0) fail(p + '.tone', '只能是 ' + TONES.join(' / ') + '（收到 ' + JSON.stringify(s.tone) + '）');
+        return { k: k, key: key, label: s.label == null || String(s.label) === '' ? key : String(s.label), tone: s.tone };
+      });
+      if (segs.length > 7) fail('segments', '最多 7 段（收到 ' + segs.length + '）');
+    }
+    if (c.topKey != null && (typeof c.topKey !== 'string' || !c.topKey)) fail('topKey', '必須是欄位名稱字串，例如 "hitRate"');
+    var extra = c.extra == null ? [] : arr(c.extra, 'extra', 0).map(function (e, k) {
+      var p = 'extra[' + k + ']';
+      if (!isObj(e) || e.key == null || String(e.key) === '') fail(p + '.key', '缺少 key（例如 {"key":"calls","label":"呼叫次數"}）');
+      return { key: String(e.key), label: e.label == null || String(e.label) === '' ? String(e.key) : String(e.label), unit: e.unit == null ? '' : String(e.unit) };
+    });
+    var topUnit = c.topUnit == null ? '' : String(c.topUnit), topName = c.topLabel != null ? String(c.topLabel) : '';
+    var topText = function (v, p) {
+      if (v == null || v === '') return null;
+      if (typeof v === 'number' && isFinite(v)) return fmt(v) + (topUnit ? (/^[%‰]/.test(topUnit) ? '' : ' ') + topUnit : '');
+      if (typeof v === 'string') return v;
+      fail(p, '必須是數字或文字（收到 ' + JSON.stringify(v) + '）');
+    };
+    var days = list.map(function (d, i) {
+      var P = F + '[' + i + ']';
+      if (!isObj(d)) fail(P, segs ? '必須是物件 {label, ' + segs.map(function (s) { return s.key; }).join(', ') + '}' : '必須是物件 {date, items:[{label, value}]}');
+      var named = d.date == null && (d.label != null || d.model != null);
+      var dl = d.date != null ? d.date : d.label != null ? d.label : d.model != null ? d.model : d.x;
+      if (dl == null || String(dl) === '') fail(P + (segs ? '.label' : '.date'), segs ? '缺少 label（例如 "Gemini 4 Hydrogen"；也收 model / date）' : '缺少 date（例如 "2026-11-13"）');
+      var by = Object.create(null), v = null;
+      if (segs) v = segs.map(function (s) { return d[s.key] == null ? 0 : num(d[s.key], P + '.' + s.key); });
+      else {
+        if (!Array.isArray(d.items)) fail(P + '.items', '必須是陣列 [{label, value}]；要用每根直條自己的欄位（例如 input / output）就在最上層給 segments:[{key, label}]');
+        d.items.forEach(function (it, k) {
+          var Q = P + '.items[' + k + ']';
+          if (!isObj(it)) fail(Q, '必須是物件 {label, value}');
+          var L = lbl(it.label, Q + '.label'), x = num(it.value, Q + '.value');
+          by[L] = (by[L] || 0) + x; // the same label twice in one day adds up
+        });
+      }
+      var top = d.top != null ? topText(d.top, P + '.top') : c.topKey ? topText(d[c.topKey], P + '.' + c.topKey) : null;
+      var ex = extra.map(function (e) {
+        var x = d[e.key];
+        if (x == null || x === '') return '';
+        return esc(e.label) + ' ' + (typeof x === 'number' ? fmt(x) : esc(x)) + (e.unit ? ' ' + esc(e.unit) : '');
+      }).filter(Boolean);
+      var s = String(dl), iso = isoDay(s), short = s, full = s;
+      if (iso) {
+        short = iso.m + '/' + iso.d;
+        var wd = new Date(Date.UTC(iso.y, iso.m - 1, iso.d)).getUTCDay();
+        if (isFinite(wd)) full = s + '（' + WD[wd] + '）';
+      }
+      return { date: s, short: short, full: full, iso: iso, by: by, v: v, top: top, ex: ex, named: named, i: i };
+    });
+    // categories (models, folders …): labels that are not all ISO dates, given as label / model or with segments → given order,
+    // full labels under the columns (two lines, then …), at most 12 columns. Otherwise days: oldest → newest, up to 62.
+    var allIso = days.every(function (d) { return d.iso; });
+    var cat = !allIso && (!!segs || days.some(function (d) { return d.named; }));
+    if (allIso) days.sort(function (a, b) { return (a.iso.y - b.iso.y) || (a.iso.m - b.iso.m) || (a.iso.d - b.iso.d) || (a.i - b.i); });
+    else if (!cat && days.every(function (d) { return isFinite(Date.parse(d.date)); })) days.sort(function (a, b) { return (Date.parse(a.date) - Date.parse(b.date)) || (a.i - b.i); });
+    if (!allIso && !cat) days.forEach(function (d) { d.short = cut(d.date, 8); });
+    var skip = cat ? 0 : Math.max(0, days.length - MAXD), shown = cat ? days.slice(0, MAX) : days.slice(skip), hidden = cat ? days.length - shown.length : 0;
+    var keys;
+    if (segs) {
+      keys = segs.map(function (s) { return { k: s.k, label: s.label, c: s.tone ? GS_COL[s.tone] : 'var(--k' + s.k + ')' }; });
+      shown.forEach(function (d) { d.mem = []; d.total = d.v.reduce(function (a, b) { return a + b; }, 0); });
+    } else {
+      // labels by their total over the shown days (ties: first seen); all-zero labels are never drawn
+      var tot = Object.create(null), seenL = [];
+      shown.forEach(function (d) { Object.keys(d.by).forEach(function (L) { if (!(L in tot)) { tot[L] = 0; seenL.push(L); } tot[L] += d.by[L]; }); });
+      var labels = seenL.filter(function (L) { return tot[L] > 0; }).sort(function (a, b) { return (tot[b] - tot[a]) || (seenL.indexOf(a) - seenL.indexOf(b)); });
+      var merged = labels.length > 8 ? labels.slice(7) : [], topL = merged.length ? labels.slice(0, 7) : labels, kOf = Object.create(null);
+      topL.forEach(function (L, k) { kOf[L] = k; });
+      merged.forEach(function (L) { kOf[L] = 7; });
+      keys = topL.map(function (L, k) { return { k: k, label: L, c: 'var(--k' + k + ')' }; });
+      if (merged.length) keys.push({ k: 7, label: '其他', n: merged.length, c: 'var(--k7)' });
+      shown.forEach(function (d) {
+        var v = keys.map(function () { return 0; }), mem = [];
+        Object.keys(d.by).forEach(function (L) {
+          if (!(d.by[L] > 0)) return;
+          var k = kOf[L], j = k === 7 ? keys.length - 1 : k;
+          v[j] += d.by[L];
+          if (k === 7) mem.push({ label: L, v: d.by[L] });
+        });
+        mem.sort(function (a, b) { return b.v - a.v; });
+        d.v = v; d.mem = mem; d.total = v.reduce(function (a, b) { return a + b; }, 0);
+      });
+    }
+    var used = keys.map(function (key, j) { return shown.some(function (d) { return d.v[j] > 0; }); });
+    var totals = shown.map(function (d) { return d.total; }), maxT = Math.max.apply(null, totals);
+    var segVals = [].concat.apply([], shown.map(function (d) { return d.v.filter(function (x) { return x > 0; }); }));
+    var VF = barFmt(c, ctx.unit, segVals.length ? segVals : [1]), TF = barFmt(c, ctx.unit, totals.filter(function (x) { return x > 0; }).concat(maxT > 0 ? [] : [1]));
+    var money = VF.money, fv = VF.fv;
+    // the totals above the columns: short (k above 10,000; whole numbers when the largest day is ≥ 100)
+    var cf = function (v) {
+      if (c.decimals != null) return TF.fv(v);
+      if (v >= 1e4) return (money ? '$' : '') + +(v / 1000).toFixed(v >= 1e5 ? 0 : 1) + 'k';
+      if (maxT >= 100) return (money ? '$' : '') + Math.round(v).toLocaleString('en');
+      return TF.fv(v);
+    };
+    var U = money ? '' : u(ctx), UT = money ? '' : uTxt(ctx);
+    var nt = niceTicks(maxT), sumAll = totals.reduce(function (a, b) { return a + b; }, 0);
+    var hasTop = shown.some(function (d) { return d.top != null; }); // the top label replaces the total above every column
+    var W = cat ? { share: '佔本條', total: '合計', none: '這根沒有數字' } : { share: '佔當天', total: '當天合計', none: '這天沒有數字' };
+    var cells = shown.map(function (d, i) {
+      var segH = '', lines = '';
+      var info = (d.top != null ? '<div class="td">' + (topName ? esc(topName) + ' ' : '') + '<b>' + esc(d.top) + '</b></div>' : '') + d.ex.map(function (x) { return '<div class="td">' + x + '</div>'; }).join('');
+      keys.forEach(function (key, j) {
+        var v = d.v[j]; if (!(v > 0)) return;
+        var sh = share(v, d.total), sw = '<div class="ts" style="--c:' + key.c + '"><i></i><span>' + esc(key.label) + (key.k === 7 && !segs ? '（' + d.mem.length + ' 項）' : '') + '</span>';
+        var tip = '<div class="tt">' + esc(d.full) + '</div>' + sw + '</div><div class="tv"><b>' + fv(v) + '</b>' + U + ' <small>· ' + W.share + ' ' + sh + '</small></div>' +
+          (key.k === 7 && !segs ? d.mem.slice(0, 5).map(function (m) { return '<div class="td">' + esc(m.label) + ' ' + fv(m.v) + UT + '</div>'; }).join('') + (d.mem.length > 5 ? '<div class="td">… 還有 ' + (d.mem.length - 5) + ' 項</div>' : '') : '') +
+          '<div class="td">' + W.total + ' ' + fv(d.total) + UT + '</div>' + info;
+        segH += '<span class="cs k' + key.k + item(ctx, tip, -1) + ' data-k="' + key.k + '" style="--v:' + v + ';--c:' + key.c + '"></span>';
+        lines += sw + '<b>' + fv(v) + ' · ' + sh + '</b></div>';
+      });
+      var prev = !cat && i > 0 ? shown[i - 1] : null;
+      var ctip = '<div class="tt">' + esc(d.full) + '</div><div class="tv"><small>' + W.total + '</small> <b>' + fv(d.total) + '</b>' + U + '</div>' + (lines || '<div class="td">' + W.none + '</div>') + info +
+        (prev ? '<div class="td">較前一天（' + esc(prev.short) + '）' + VF.signed(d.total - prev.total) + UT + '（' + pctText(prev.total, d.total) + '）</div>' : '');
+      var lab = hasTop ? d.top : cf(d.total);
+      return '<div class="cc' + item(ctx, ctip) + ' style="--h:' + (d.total / nt.top) + '">' + (lab != null ? '<span class="ctot' + (hasTop ? ' ctop' : '') + '">' + esc(lab) + '</span>' : '') + '<span class="cst">' + segH + '</span></div>';
+    }).join('');
+    var gl = nt.ticks.map(function (t) { return '<i class="cgl' + (t === 0 ? ' zero' : '') + '" style="--g:' + (t / nt.top) + '"></i>'; }).join('');
+    var yl = nt.ticks.map(function (t) { return '<span class="gt" style="--g:' + (t / nt.top) + '">' + (money ? '$' : '') + tick(t) + '</span>'; }).join('');
+    var xl = cat ? '<div class="gx">' + shown.map(function (d) { return '<span title="' + esc(d.full) + '">' + esc(d.full) + '</span>'; }).join('') + '</div>'
+      : '<div class="cx" aria-hidden="true">' + shown.map(function (d, i) { return '<span' + (i === shown.length - 1 ? ' class="last"' : '') + '>' + esc(d.short) + '</span>'; }).join('') + '</div>';
+    var plot = '<div class="cw" style="--n:' + shown.length + '"><div class="cy" aria-hidden="true"><div class="cin">' + yl + '</div></div>' +
+      '<div class="cpa"><div class="cin">' + gl + '<div class="cgrid">' + cells + '</div></div></div><span></span>' + xl + '</div>';
+    var lg = '<div class="lg cl">' + keys.map(function (key, j) { return used[j] || segs ? '<span><i class="sw ck" style="--c:' + key.c + '"></i>' + esc(key.label) + (key.k === 7 && !segs ? '（' + key.n + ' 項合併）' : '') + '</span>' : ''; }).join('') +
+      (hasTop && topName ? '<span class="ltop">欄頂：' + esc(topName) + '</span>' : '') + (ctx.unit ? '<span class="lu">單位 ' + esc(ctx.unit) + '</span>' : '') + '</div>';
+    var pre = [c.since != null && String(c.since) !== '' ? '資料起始日 ' + esc(c.since) : '', c.sub != null && String(c.sub) !== '' ? esc(c.sub) : ''].filter(Boolean);
+    var subTxt = pre.concat([cat ? shown.length + ' 項合計 ' + esc(cf(sumAll)) + UT + (hidden ? '（不含未畫出的 ' + hidden + ' 項）' : '')
+      : shown.length + ' 天合計 ' + esc(cf(sumAll)) + UT + (shown.length > 1 ? ' · 平均每天 ' + esc(cf(sumAll / shown.length)) + UT : '') + (skip ? ' · 前 ' + skip + ' 天省略' : '')]).join(' · ');
+    var sum;
+    if (cat) {
+      var mx = shown.reduce(function (a, d) { return d.total > a.total ? d : a; }), bigC = cf(mx.total);
+      sum = { num: bigC, unit: money ? '' : ctx.unit, big: bigC + (ctx.unit && !money ? ' ' + ctx.unit : ''), sub: '最高 ' + mx.full + (mx.top != null ? ' · ' + (topName ? topName + ' ' : '') + mx.top : ''), tone: 'neutral', chip: bigC + (ctx.unit && !money ? ' ' + ctx.unit : '') };
+    } else {
+      var first = shown[0], last = shown[shown.length - 1], big = cf(last.total);
+      sum = { num: big, unit: money ? '' : ctx.unit, big: big + (ctx.unit && !money ? ' ' + ctx.unit : ''), sub: last.short + (shown.length > 1 ? ' · 較首日 ' + pctText(first.total, last.total) : ''), tone: 'neutral', chip: last.short + ' ' + big };
+    }
+    return {
+      html: wrap(ctx, '<div class="ch-sub">' + subTxt + '</div>' + lg + plot + more(hidden)).replace('<div class="ch"', '<div class="ch cols' + (cat ? ' cat' : '') + '"'),
+      sum: sum
+    };
+  };
+  /* grouped: categories side by side, one vertical bar per series in each, SIGNED values from a solid zero line, a ±error whisker
+     per bar ({mean, se2}: mean ± se2; {value, low, high}; a plain number: no whisker) and an optional dashed threshold line. */
+  var GS_TONES = ['accent', 'warn', 'good']; // then neutral (grey) for every further series
+  var GS_COL = { accent: 'var(--s-accent)', warn: 'var(--s-warn)', good: 'var(--s-good)', neutral: 'color-mix(in srgb,var(--t-foreground) 34%,transparent)', bad: 'var(--s-bad)' };
+  function snum(v, path) { if (typeof v !== 'number' || !isFinite(v)) fail(path, '必須是數字（收到 ' + (v === undefined ? '沒有這個欄位' : JSON.stringify(v)) + '）'); return v; }
+  function natural(v) { return String(+Math.abs(v).toPrecision(6)); }
+  function sgnNat(v) { return (v > 0 ? '+' : v < 0 ? '−' : '') + natural(v); }
+  // a nice linear axis over [lo, hi] (lo ≤ 0 ≤ hi): a little air past the data on a side that has data, ticks on whole steps inside
+  function niceSpan(lo, hi) {
+    if (!(hi > lo)) { hi = lo + 1; }
+    var span = hi - lo, a = lo < 0 ? lo - span * 0.06 : lo, b = hi > 0 ? hi + span * 0.06 : hi;
+    var raw = (b - a) / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    var step = [1, 2, 2.5, 5, 10].map(function (m) { return m * mag; }).find(function (s) { return s >= raw * (1 - 1e-9); });
+    var t = [], k0 = Math.ceil(a / step - 1e-9), k1 = Math.floor(b / step + 1e-9);
+    for (var k = k0; k <= k1; k++) t.push(+(k * step).toPrecision(12));
+    if (t.length && t[t.length - 1] > b) b = t[t.length - 1];
+    if (t.length && t[0] < a) a = t[0];
+    var dec = 0; while (dec < 10 && Math.abs(step * Math.pow(10, dec) - Math.round(step * Math.pow(10, dec))) > 1e-6) dec++;
+    return { lo: a, hi: b, ticks: t, dec: dec };
+  }
+  BUILD.grouped = function (ctx) {
+    var c = ctx.c, CF = field(c, 'categories', function (x) { return isObj(x) && Array.isArray(x.values); }), F = CF[1], cats = arr(CF[0], F, 1);
+    var lower = ctx.better === 'lower';
+    // series: names (strings) or {label, tone}; without series, one unnamed series per value
+    var nV = null, ser = null;
+    if (c.series != null) {
+      ser = arr(c.series, 'series', 1).map(function (s, k) {
+        var P = 'series[' + k + ']', o = { label: '', tone: GS_TONES[k] || 'neutral' };
+        if (isObj(s)) {
+          var nm = s.label != null ? s.label : s.name;
+          o.label = nm == null ? '' : String(nm);
+          if (s.tone != null) { if (TONES.indexOf(s.tone) < 0) fail(P + '.tone', '只能是 ' + TONES.join(' / ') + '（收到 ' + JSON.stringify(s.tone) + '）'); o.tone = s.tone; }
+        } else if (typeof s === 'string' || typeof s === 'number') o.label = String(s);
+        else fail(P, '必須是字串或物件 {label, tone}');
+        if (!o.label) o.label = '組 ' + (k + 1);
+        return o;
+      });
+      if (ser.length > 8) fail('series', '最多 8 組（收到 ' + ser.length + '）');
+      nV = ser.length;
+    }
+    var all = cats.map(function (ct, i) {
+      var P = F + '[' + i + ']';
+      if (!isObj(ct)) fail(P, '必須是物件 {label, values:[{mean, se2}, …]}');
+      var o = { label: lbl(ct.label, P + '.label') };
+      var vs = arr(ct.values, P + '.values', 1);
+      if (nV == null) nV = vs.length;
+      if (vs.length !== nV) fail(P + '.values', '長度 ' + vs.length + ' 要和 ' + (ser ? 'series 的長度 ' : F + '[0].values 的長度 ') + nV + ' 一樣');
+      o.v = vs.map(function (v, k) {
+        var Q = P + '.values[' + k + ']', r = { lo: null, hi: null, kind: '' };
+        if (typeof v === 'number' || !isObj(v)) { r.m = snum(v, Q); return r; }
+        if (v.mean !== undefined || v.value === undefined) {
+          r.m = snum(v.mean, Q + '.mean');
+          if (v.se2 != null) { var e = snum(v.se2, Q + '.se2'); if (e < 0) fail(Q + '.se2', '不能是負數（' + e + '）'); r.e = e; r.lo = r.m - e; r.hi = r.m + e; r.kind = 'se'; }
+        } else {
+          r.m = snum(v.value, Q + '.value');
+          if (v.low != null || v.high != null) {
+            r.lo = v.low == null ? r.m : snum(v.low, Q + '.low'); r.hi = v.high == null ? r.m : snum(v.high, Q + '.high');
+            if (r.lo > r.hi) fail(Q + '.low', 'low（' + r.lo + '）不能大於 high（' + r.hi + '）');
+            r.kind = 'lh'; r.rl = v.low != null; r.rh = v.high != null;
+          }
+        }
+        return r;
+      });
+      return o;
+    });
+    if (!ser) ser = []; for (var k = ser.length; k < nV; k++) ser.push({ label: '組 ' + (k + 1), tone: GS_TONES[k] || 'neutral' });
+    var thr = null, TF = c.threshold != null ? 'threshold' : c.ref != null ? 'ref' : null;
+    if (TF) {
+      var tv = c[TF];
+      if (isObj(tv)) thr = { value: snum(tv.value, TF + '.value'), label: tv.label == null ? '' : String(tv.label) };
+      else thr = { value: snum(tv, TF), label: '' };
+      thr.text = thr.label || '門檻 ' + sgnNat(thr.value);
+    }
+    var shown = all.slice(0, MAX);
+    // number format: `decimals`, else two significant digits of the largest |mean| (0.0046 → 4 decimals: +0.0027 / −0.0017)
+    var dec;
+    if (c.decimals != null) {
+      if (typeof c.decimals !== 'number' || !isFinite(c.decimals) || c.decimals < 0 || c.decimals > 8 || Math.floor(c.decimals) !== c.decimals) fail('decimals', '必須是 0–8 的整數（收到 ' + JSON.stringify(c.decimals) + '）');
+      dec = c.decimals;
+    } else {
+      var mAbs = 0; all.forEach(function (ct) { ct.v.forEach(function (r) { mAbs = Math.max(mAbs, Math.abs(r.m)); }); });
+      dec = mAbs > 0 ? Math.min(8, Math.max(0, 1 - Math.floor(Math.log10(mAbs)))) : 2;
+    }
+    var fv = function (v) { return Math.abs(v).toLocaleString('en', { minimumFractionDigits: dec, maximumFractionDigits: dec }); };
+    var sv = function (v) { var t = fv(v); return (/[1-9]/.test(t) ? (v > 0 ? '+' : '−') : '') + t; };
+    // the axis: 0, every mean and whisker end, the threshold
+    var lo = 0, hi = 0;
+    shown.forEach(function (ct) { ct.v.forEach(function (r) { lo = Math.min(lo, r.m, r.lo == null ? 0 : r.lo); hi = Math.max(hi, r.m, r.hi == null ? 0 : r.hi); }); });
+    if (thr) { lo = Math.min(lo, thr.value); hi = Math.max(hi, thr.value); }
+    var ax = niceSpan(lo, hi), Y = function (v) { return (v - ax.lo) / (ax.hi - ax.lo); }, z = Y(0);
+    var tf = function (t) { if (Math.abs(t) < 1e-12) return '0'; var s = Math.abs(t).toFixed(ax.dec); return (t > 0 ? '+' : '−') + s; };
+    var U = u(ctx), UT = uTxt(ctx);
+    var reaches = function (r) { return thr && (lower ? r.m <= thr.value : r.m >= thr.value); };
+    var nReach = 0, nBars = 0, nClear = 0, nWk = 0, best = null;
+    all.forEach(function (ct) { ct.v.forEach(function (r, k) {
+      nBars++; if (reaches(r)) nReach++;
+      if (r.lo != null) { nWk++; if (r.lo > 0 || r.hi < 0) nClear++; }
+      if (!best || (lower ? r.m < best.r.m : r.m > best.r.m)) best = { r: r, cat: ct, k: k };
+    }); });
+    var cells = shown.map(function (ct) {
+      return '<div class="gc">' + ct.v.map(function (r, k) {
+        var s = ser[k], col = GS_COL[s.tone], top = Math.max(Y(r.m), z), bot = Math.min(Y(r.m), z), neg = r.m < 0, ok = reaches(r);
+        var tip = '<div class="tt">' + esc(ct.label) + '</div><div class="ts" style="--c:' + col + '"><i></i><span>' + esc(s.label) + '</span></div>' +
+          '<div class="tv"><b>' + sv(r.m) + '</b>' + U + '</div>';
+        if (r.kind === 'se') tip += '<div class="td">誤差 ±' + fv(r.e) + '（' + sv(r.lo) + ' ～ ' + sv(r.hi) + '）</div>';
+        else if (r.kind === 'lh') tip += '<div class="td">範圍 ' + (r.rl ? sv(r.lo) : '—') + ' ～ ' + (r.rh ? sv(r.hi) : '—') + UT + '</div>';
+        if (thr) {
+          var d = r.m - thr.value;
+          tip += ok ? '<div class="td up">達' + esc(thr.text) + '（' + sv(d) + '）</div>' : '<div class="td">未達' + esc(thr.text) + '（差 ' + sv(d) + '）</div>';
+          if (!ok && r.lo != null && (lower ? r.lo <= thr.value : r.hi >= thr.value)) tip += '<div class="td">誤差線碰到門檻</div>';
+        }
+        if (r.lo != null) tip += r.lo > 0 ? '<div class="td up">誤差線全在 0 以上</div>' : r.hi < 0 ? '<div class="td dn">誤差線全在 0 以下</div>' : '<div class="td">誤差線跨過 0（和 0 沒有明顯差別）</div>';
+        var tEnd = neg ? (r.lo != null ? Math.min(r.lo, r.m) : r.m) : (r.hi != null ? Math.max(r.hi, r.m) : r.m);
+        return '<div class="gs' + item(ctx, tip) + '>' +
+          '<i class="gb' + (neg ? ' neg' : '') + (s.tone === 'bad' ? ' bad' : '') + (ok ? ' reach' : '') + '" style="--b:' + bot + ';--h:' + (top - bot) + ';--c:' + col + '"></i>' +
+          (r.lo != null ? '<i class="gw" style="--lo:' + Y(r.lo) + ';--hi:' + Y(r.hi) + '"></i>' : '') +
+          '<span class="gv' + (neg ? ' neg' : '') + (ok ? ' reach' : '') + '" style="--t:' + Y(tEnd) + '">' + sv(r.m) + '</span></div>';
+      }).join('') + '</div>';
+    }).join('');
+    var gl = ax.ticks.map(function (t) { return Math.abs(t) < 1e-12 ? '' : '<i class="cgl" style="--g:' + Y(t) + '"></i>'; }).join('') + '<i class="gz" style="--g:' + z + '"></i>';
+    if (thr) gl += '<i class="gth" style="--g:' + Y(thr.value) + '"></i><span class="gthl" style="--g:' + Y(thr.value) + '">' + esc(thr.text) + '</span>';
+    var yl = ax.ticks.map(function (t) { return '<span class="gt" style="--g:' + Y(t) + '">' + tf(t) + '</span>'; }).join('');
+    var xl = shown.map(function (ct) { return '<span title="' + esc(ct.label) + '">' + esc(ct.label) + '</span>'; }).join('');
+    var plot = '<div class="cw" style="--n:' + shown.length + '"><div class="cy" aria-hidden="true"><div class="cin">' + yl + '</div></div>' +
+      '<div class="cpa"><div class="cin">' + gl + '<div class="cgrid">' + cells + '</div></div></div><span></span><div class="gx">' + xl + '</div></div>';
+    var lg = '<div class="lg gl">' + ser.map(function (s) { return '<span><i class="sw ' + (s.tone === 'bad' ? 'bad' : 'ck') + '" style="--c:' + GS_COL[s.tone] + '"></i>' + esc(s.label) + '</span>'; }).join('') +
+      (nWk ? '<span><i class="rkv"></i>誤差線</span>' : '') + (thr ? '<span><i class="thk"></i>' + esc(thr.text) + '</span>' : '') + '</div>';
+    var subTxt = [ctx.unit ? '單位 ' + esc(ctx.unit) : '', thr ? nReach + '/' + nBars + ' 達門檻' : '', nWk ? nClear + '/' + nWk + ' 誤差線不含 0' : ''].filter(Boolean).join(' · ');
+    var bestTxt = (lower ? '最小 ' : '最大 ') + sv(best.r.m) + '（' + best.cat.label + ' · ' + ser[best.k].label + '）';
+    var big = thr ? nReach + '/' + nBars + ' 達門檻' : sv(best.r.m);
+    return {
+      html: wrap(ctx, (subTxt ? '<div class="ch-sub">' + subTxt + '</div>' : '') + lg + plot + more(all.length - MAX)).replace('<div class="ch"', '<div class="ch grp"'),
+      sum: { num: thr ? nReach + '/' + nBars : sv(best.r.m), unit: thr ? '達門檻' : ctx.unit, big: big, sub: thr ? bestTxt : best.cat.label + ' · ' + ser[best.k].label, tone: thr && nReach === nBars ? 'good' : 'neutral', chip: big }
+    };
+  };
+
+  /* grouped: the y gutter as wide as its widest tick; the value labels show only when every one fits its bar's slot */
+  function fitGrouped() {
+    [].forEach.call(root.querySelectorAll('.ch.grp'), function (ch) {
+      var ys = ch.querySelectorAll('.cy .gt'), yw = 0, i;
+      for (i = 0; i < ys.length; i++) yw = Math.max(yw, ys[i].getBoundingClientRect().width);
+      ch.style.setProperty('--yw', Math.ceil(yw) + 2 + 'px');
+      ch.classList.remove('nov');
+      var slots = ch.querySelectorAll('.gs'), fits = slots.length > 0;
+      for (i = 0; i < slots.length && fits; i++) {
+        var v = slots[i].querySelector('.gv'), sw = slots[i].getBoundingClientRect().width;
+        if (!(sw > 0) || (v && v.getBoundingClientRect().width > sw + 4)) fits = false;
+      }
+      ch.classList.toggle('nov', !fits);
+    });
+  }
+
+  /* columns: the y gutter as wide as its widest tick; totals and dates thinned to every N-th column (always the newest) when the
+     columns get narrower than the labels; the first / last label nudged back inside the frame */
+  function fitCols() {
+    [].forEach.call(root.querySelectorAll('.ch.cols'), function (ch) {
+      var ys = ch.querySelectorAll('.cy .gt'), yw = 0, i;
+      for (i = 0; i < ys.length; i++) yw = Math.max(yw, ys[i].getBoundingClientRect().width);
+      ch.style.setProperty('--yw', Math.ceil(yw) + 2 + 'px');
+      var grid = ch.querySelector('.cgrid'), W = grid ? grid.getBoundingClientRect().width : 0;
+      if (!(W > 0)) return;
+      var hs = [].map.call(ch.querySelectorAll('.cc'), function (c) { return +c.style.getPropertyValue('--h') || 0; });
+      var n = hs.length, pitch = W / Math.max(1, n), gr = grid.getBoundingClientRect(), cr = ch.getBoundingClientRect(), H = gr.height;
+      var lo = cr.left - gr.left, hi = cr.right - gr.left; // the frame's edges in grid coordinates
+      var fit = function (c, w) { var a = c - w / 2; return a < lo ? lo - a : a + w > hi ? hi - (a + w) : 0; };
+      // totals: newest first, then the tallest; a total is kept when it overlaps no kept total and no neighbour column is taller
+      // than its own (the label sits just above its column, so a taller neighbour would run through it)
+      var tots = ch.querySelectorAll('.ctot'), tw2 = [], order = [], kept = [], k;
+      for (k = 0; k < tots.length; k++) { tots[k].classList.remove('hd'); tots[k].style.removeProperty('--dx'); tw2.push(tots[k].getBoundingClientRect().width); order.push(k); }
+      order.sort(function (a, b) { return a === n - 1 ? -1 : b === n - 1 ? 1 : (hs[b] - hs[a]) || (b - a); });
+      var on = {};
+      order.forEach(function (i) {
+        var c = (i + 0.5) * pitch, dx = fit(c, tw2[i]), a = c + dx - tw2[i] / 2 - 3, b = c + dx + tw2[i] / 2 + 3;
+        if (!kept.every(function (s2) { return b <= s2[0] || a >= s2[1]; })) return;
+        for (var j = Math.max(0, Math.floor(a / pitch)); j <= Math.min(n - 1, Math.floor(b / pitch)); j++) if (j !== i && (hs[j] - hs[i]) * H > 3) return;
+        kept.push([a, b]); on[i] = 1;
+        if (dx) tots[i].style.setProperty('--dx', Math.round(dx) + 'px');
+      });
+      for (k = 0; k < tots.length; k++) tots[k].classList.toggle('hd', !on[k]);
+      // dates: every N-th (always the newest), evenly spaced; the edge ones kept inside the frame
+      // (a date span is as wide as its cell: its text width comes from a Range)
+      var xs = ch.querySelectorAll('.cx span'), xw = [], xc = [], mw = 0, rg = document.createRange(), rr;
+      for (k = 0; k < xs.length; k++) { xs[k].style.removeProperty('--dx'); rg.selectNodeContents(xs[k]); rr = rg.getBoundingClientRect(); xw.push(rr.width); xc.push((rr.left + rr.right) / 2 - gr.left); mw = Math.max(mw, xw[k]); }
+      var step = Math.max(1, Math.ceil((mw + 10) / pitch)), left = Infinity;
+      for (k = xs.length - 1; k >= 0; k--) {
+        var c2 = xc[k], d2 = fit(c2, xw[k]), hid = (xs.length - 1 - k) % step !== 0 || c2 + d2 + xw[k] / 2 + 6 > left;
+        xs[k].classList.toggle('hd', hid);
+        if (hid) continue;
+        left = c2 + d2 - xw[k] / 2;
+        if (d2) xs[k].style.setProperty('--dx', Math.round(d2) + 'px');
+      }
+    });
+  }
   function plotH() {
     var v = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ccb-plot-h'));
     return v > 0 ? v : 200;
@@ -723,49 +1456,132 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
   // rough SVG text width (10px mono ticks, CJK twice as wide) so nothing is drawn past the left or right edge
   function tw(s, w) { s = String(s); var n = 0; for (var i = 0; i < s.length; i++) n += s.charCodeAt(i) > 0x2e7f ? 1.7 : 1; return n * (w || 6.1); }
   function lineSvg(ctx, W) {
-    var L = ctx.line, H = plotH();
+    var L = ctx.line, H = plotH(), S = L.series, n = L.x.length;
     try { if (ccb.surface === 'board' && ccb.size && ccb.size.px.height <= 210) H = Math.max(80, ccb.size.px.height - 70); } catch (e) { /* keep H */ }
-    var all = [].concat.apply([], L.series.map(function (s) { return s.values; })).concat(L.ref ? [L.ref.value] : []);
-    var nt = niceTicks(Math.max.apply(null, all)), n = L.x.length;
-    var tickW = Math.max.apply(null, nt.ticks.map(function (t) { return tw(fmt(t)); }));
-    var compact = H < 110, padL = Math.max(30, Math.ceil(tickW) + 12), padR = L.series.length > 1 ? 84 : 44, T = compact ? 12 : 22, B = 24;
-    var X = function (i) { return padL + (W - padL - padR) * (n === 1 ? 0.5 : i / (n - 1)); }, Y = function (v) { return T + (H - T - B) * (1 - v / nt.top); };
+    var vals = [];
+    S.forEach(function (s) { s.values.forEach(function (v) { if (v != null) vals.push(v); }); });
+    L.refs.forEach(function (r) { vals.push(r.value); });
+    var mx = vals.reduce(function (a, b) { return Math.max(a, b); }, -Infinity), mn = vals.reduce(function (a, b) { return Math.min(a, b); }, Infinity);
+    var lo = 0, hi, ticks;
+    if (mn >= 0) { var nt = niceTicks(mx); hi = nt.top; ticks = nt.ticks; }
+    else { var sp = niceSpan(Math.min(0, mn), Math.max(0, mx)); lo = sp.lo; hi = sp.hi; ticks = sp.ticks; }
+    var compact = H < 110, T = compact ? 12 : 24, B = 24;
+    if (ticks.length > 3 && (H - T - B) / (ticks.length - 1) < 16) ticks = ticks.filter(function (v, i) { return i % 2 === 0 || v === 0; });
+    var tickW = Math.max.apply(null, ticks.map(function (t) { return tw(fmt(t)); }));
+    var padL = Math.max(30, Math.ceil(tickW) + 12);
+    // end labels (lines that reach the last x): value, plus the name when there is no legend; the right gutter fits the widest
+    var ends = [];
+    S.forEach(function (s) {
+      if (s.first < 0 || s.last !== n - 1) return;
+      ends.push({ s: s, t: fmt(s.values[s.last]), name: S.length > 1 && !L.legend ? cut(s.name, 6) : '' });
+    });
+    var padR = 44;
+    ends.forEach(function (e) { padR = Math.max(padR, Math.ceil(10 + tw(e.t, 7) + (e.name ? 4 + tw(e.name, 6.5) : 0) + 4)); });
+    padR = Math.min(padR, Math.round(W * 0.3));
+    var X = function (i) { return padL + (W - padL - padR) * (n === 1 ? 0.5 : i / (n - 1)); };
+    var Y = function (v) { return T + (H - T - B) * (hi - v) / (hi - lo); };
+    var dense = n > 60 || (n > 1 && (W - padL - padR) / (n - 1) < 9);
     // In the chat the card has no side inset (--ccb-edge-x is 0): the plot box (gridlines, axis) starts at x=0 and the y labels
     // sit inside it, left-aligned just above their line; the data keep the label gutter, so nothing overlaps.
     var inChat = document.documentElement.getAttribute('data-surface') === 'chat', gx0 = inChat ? 0 : padL;
     var svg = '<defs><linearGradient id="lnfill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--good);stop-opacity:.22"/><stop offset="1" style="stop-color:var(--good);stop-opacity:0"/></linearGradient></defs>';
-    svg += nt.ticks.map(function (t) { return '<line x1="' + gx0 + '" x2="' + (W - padR) + '" y1="' + Y(t) + '" y2="' + Y(t) + '" style="stroke:' + (t === 0 ? 'var(--axis)' : 'var(--grid)') + '"' + (t === 0 ? '' : ' stroke-dasharray="3 3"') + '/>' + (inChat ? '<text x="0" y="' + (Y(t) - 4) + '" text-anchor="start">' : '<text x="' + (padL - 8) + '" y="' + (Y(t) + 3.5) + '" text-anchor="end">') + fmt(t) + '</text>'; }).join('');
-    var step = Math.ceil(n / Math.max(1, Math.floor((W - padL - padR) / 48)));
-    svg += L.x.map(function (x, i) {
-      if ((n - 1 - i) % step !== 0) return '';
-      var t = cut(x, 8), h = tw(t) / 2 + 1, cx = Math.min(W - h, Math.max(h, X(i)));
-      return '<text x="' + cx + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(t) + '</text>';
-    }).join('');
-    if (L.ref) svg += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + Y(L.ref.value) + '" y2="' + Y(L.ref.value) + '" style="stroke:var(--t-muted-foreground)" stroke-width="1.2" stroke-dasharray="5 4"/>' + (L.ref.label && !compact ? '<text class="r" x="' + (padL + 6) + '" y="' + (Y(L.ref.value) - 6) + '">' + esc(L.ref.label) + '</text>' : '');
-    var s0 = L.series[0].values;
-    if (s0.length > 1) svg += '<path d="M' + X(0) + ',' + Y(0) + ' ' + s0.map(function (v, i) { return 'L' + X(i) + ',' + Y(v); }).join(' ') + ' L' + X(s0.length - 1) + ',' + Y(0) + 'Z" fill="url(#lnfill)"/>';
-    svg += '<line class="gd" x1="0" x2="0" y1="' + T + '" y2="' + (H - B) + '"/>';
-    var ends = [];
-    L.series.forEach(function (s, k) {
-      var col = k === 0 ? 'var(--good)' : k === 1 ? 'var(--bad)' : 'var(--same)', m = s.values.length - 1;
-      svg += '<polyline points="' + s.values.map(function (v, i) { return X(i) + ',' + Y(v); }).join(' ') + '" fill="none" style="stroke:' + col + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
-      svg += s.values.map(function (v, i) { return '<circle class="p" data-x="' + i + '" cx="' + X(i) + '" cy="' + Y(v) + '" r="' + (i === m ? 4 : 2.5) + '" style="fill:' + col + '"/>'; }).join('');
-      if (m > 0 && !compact) svg += '<text class="v" x="' + X(0) + '" y="' + (Y(s.values[0]) - 10) + '" text-anchor="start">' + fmt(s.values[0]) + '</text>';
-      ends.push({ y: Y(s.values[m]) + 4, x: X(m) + 10, t: fmt(s.values[m]), name: L.series.length > 1 ? cut(s.name, 6) : '' });
+    svg += ticks.map(function (t) { return '<line x1="' + gx0 + '" x2="' + (W - padR) + '" y1="' + Y(t) + '" y2="' + Y(t) + '" style="stroke:' + (t === 0 ? 'var(--axis)' : 'var(--grid)') + '"' + (t === 0 ? '' : ' stroke-dasharray="3 3"') + '/>' + (inChat ? '<text x="0" y="' + (Y(t) - 4) + '" text-anchor="start">' : '<text x="' + (padL - 8) + '" y="' + (Y(t) + 3.5) + '" text-anchor="end">') + fmt(t) + '</text>'; }).join('');
+    // x labels: never overlapping; the now label, the last and the first go first, then every step-th one (aligned to now / the last)
+    var lab = L.x.map(function (x) { return cut(x, 12); }), lw = lab.map(function (t) { return tw(t); }), placed = [], xl = '';
+    var put = function (i) {
+      if (i < 0 || i >= n || placed.some(function (p) { return p.i === i; })) return;
+      var h = lw[i] / 2 + 1, cx = Math.min(W - h, Math.max(h, X(i))), a = cx - h - 6, b = cx + h + 6;
+      if (placed.some(function (p) { return b > p.a && a < p.b; })) return;
+      placed.push({ i: i, a: a, b: b });
+      xl += '<text x="' + cx + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(lab[i]) + '</text>';
+    };
+    put(L.nowI); put(n - 1); put(0);
+    var per = n > 1 ? (W - padL - padR) / (n - 1) : W, step = Math.max(1, Math.ceil((Math.max.apply(null, lw) + 16) / per)), anchor = L.nowI >= 0 ? L.nowI : n - 1;
+    for (var i0 = anchor % step; i0 < n; i0 += step) put(i0);
+    svg += xl;
+    // reference lines (y), each labelled at its left end
+    L.refs.forEach(function (r) {
+      svg += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + Y(r.value) + '" y2="' + Y(r.value) + '" style="stroke:var(--t-muted-foreground)" stroke-width="1.2" stroke-dasharray="5 4"/>' + (r.label && !compact ? '<text class="r" x="' + (padL + 6) + '" y="' + (Y(r.value) - 6) + '">' + esc(r.label) + '</text>' : '');
     });
+    // soft fill under the first line when it is solid (each unbroken run)
+    var s0 = S[0], base = Y(lo < 0 ? 0 : lo);
+    if (!s0.dash) {
+      var run = [];
+      var flush = function () { if (run.length > 1) svg += '<path d="M' + X(run[0]) + ',' + base + ' ' + run.map(function (i) { return 'L' + X(i) + ',' + Y(s0.values[i]); }).join(' ') + ' L' + X(run[run.length - 1]) + ',' + base + 'Z" fill="url(#lnfill)"/>'; run = []; };
+      s0.values.forEach(function (v, i) { if (v == null) flush(); else run.push(i); });
+      flush();
+    }
+    // value labels (drawn later, placed now so the marker labels can avoid them): each line's first value (not for a line that
+    // continues another) and, for a line that stops before the last x, its last value above the point
+    var vl = [], boxes = [];
+    S.forEach(function (s) {
+      if (s.first < 0 || compact) return;
+      if (s.first < s.last && !(s.parent >= 0)) { var t0 = fmt(s.values[s.first]), x0 = X(s.first), y0 = Y(s.values[s.first]) - 10; vl.push('<text class="v" x="' + x0 + '" y="' + y0 + '" text-anchor="start">' + t0 + '</text>'); boxes.push([x0, x0 + tw(t0, 7), y0 - 11, y0 + 2]); }
+      if (s.last < n - 1) { var t1 = fmt(s.values[s.last]), h1 = tw(t1, 7) / 2 + 2, x1 = Math.min(W - h1, Math.max(h1, X(s.last))), y1 = Y(s.values[s.last]) - 10; vl.push('<text class="v" x="' + x1 + '" y="' + y1 + '" text-anchor="middle">' + t1 + '</text>'); boxes.push([x1 - h1, x1 + h1, y1 - 11, y1 + 2]); }
+    });
+    var free = function (b) { return !boxes.some(function (o) { return b[1] > o[0] - 3 && b[0] < o[1] + 3 && b[3] > o[2] && b[2] < o[3]; }); };
+    // x markers: now (thin solid) and marks (dashed, orange); the label goes on top, else just above the x axis, else beside the top
+    var xMark = function (i, text, cls, style) {
+      var x = X(i), w = tw(text, 6.6), h = w / 2 + 2, cx = Math.min(W - h, Math.max(h, x)), right = x + 4 + w <= W;
+      var spots = [[cx, T - 8, 'middle', [cx - h, cx + h, T - 17, T - 6]]];
+      if (!compact) {
+        spots.push([right ? x + 4 : x - 4, H - B - 5, right ? 'start' : 'end', right ? [x + 2, x + 6 + w, H - B - 14, H - B - 3] : [x - 6 - w, x - 2, H - B - 14, H - B - 3]]);
+        spots.push([right ? x + 4 : x - 4, T + 12, right ? 'start' : 'end', right ? [x + 2, x + 6 + w, T + 3, T + 14] : [x - 6 - w, x - 2, T + 3, T + 14]]);
+      }
+      var sp = spots.filter(function (s) { return free(s[3]); })[0];
+      svg += '<line x1="' + x + '" x2="' + x + '" y1="' + (T - 2) + '" y2="' + (H - B) + '" style="' + style + '"/>';
+      if (sp) { boxes.push(sp[3]); svg += '<text class="mk ' + cls + '" x="' + sp[0] + '" y="' + sp[1] + '" text-anchor="' + sp[2] + '">' + esc(text) + '</text>'; }
+    };
+    if (L.nowI >= 0) xMark(L.nowI, '現在', 'nw', 'stroke:var(--t-muted-foreground);stroke-width:1;opacity:.7');
+    L.marks.forEach(function (m) { if (m.i >= 0) xMark(m.i, cut(m.label ? m.label + ' ' + m.x : m.x, 16), 'mx', 'stroke:var(--bad);stroke-width:1.2;stroke-dasharray:4 3'); });
+    svg += '<line class="gd" x1="0" x2="0" y1="' + T + '" y2="' + (H - B) + '"/>';
+    // the lines: a path that breaks at every null; dashed lines use 6-4 dashes
+    S.forEach(function (s) {
+      if (s.first < 0) return;
+      var d = '', pen = false;
+      s.values.forEach(function (v, i) { if (v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ',' + Y(v).toFixed(1) + ' '; pen = true; });
+      svg += '<path d="' + d + '" fill="none" style="stroke:' + s.col + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"' + (s.dash ? ' stroke-dasharray="6 4"' : '') + '/>';
+    });
+    // dots: every point when sparse; when dense only each line's last point and the now point (hover dots follow the pointer)
+    S.forEach(function (s, k) {
+      if (s.first < 0) return;
+      s.values.forEach(function (v, i) {
+        if (v == null || (s.shared && i === s.first)) return;
+        var key = i === s.last || i === L.nowI;
+        if (dense && !key) return;
+        svg += '<circle class="p" data-x="' + i + '" cx="' + X(i) + '" cy="' + Y(v) + '" r="' + (i === s.last ? (dense ? 3.5 : 4) : 2.5) + '" style="fill:' + s.col + '"/>';
+      });
+      if (dense) svg += '<circle class="hp" data-s="' + k + '" cx="0" cy="0" r="4.5" style="fill:' + s.col + '"/>';
+    });
+    // where the forecast reaches 0: a ring on the 0 line, labelled (unless a mark already names the date)
+    if (L.zero) {
+      var zs = S[L.zero.s], zx = padL + (W - padL - padR) * (n === 1 ? 0.5 : L.zero.f / (n - 1)), zy = Y(0);
+      svg += '<circle cx="' + zx + '" cy="' + zy + '" r="4" style="fill:var(--t-background);stroke:' + zs.col + '" stroke-width="2"/>';
+      if (!compact && !L.marks.some(function (m) { return m.i >= 0; })) {
+        // right of the ring when it fits (the line is flat at 0 there); else left of where the falling line passes at text height
+        var zt = L.zeroWord + ' ' + cut(L.zero.x, 12), zw = tw(zt, 6.8), rt = zx + 6 + zw <= W, zx0 = X(zs.first), zy0 = Y(zs.values[zs.first]);
+        var slope = zx - zx0 > 1 ? (zy - zy0) / (zx - zx0) : 99, ty = zy - 9, endX = Math.min(zx - 10, zx - (zy - ty + 11) / Math.max(slope, 0.01) - 6);
+        if (!rt && endX - zw < padL) { ty = zy - 24; endX = zx - 10; }
+        svg += '<text class="zl" x="' + (rt ? zx + 6 : Math.max(padL + zw, endX)) + '" y="' + ty + '" text-anchor="' + (rt ? 'start' : 'end') + '">' + esc(zt) + '</text>';
+      }
+    }
+    // value labels: the ones placed above, then each line that reaches the last x gets its value at the right edge
+    svg += vl.join('');
+    ends.forEach(function (e) { e.y = Y(e.s.values[n - 1]) + 4; });
     ends.sort(function (a, b) { return a.y - b.y; });
     for (var q = 1; q < ends.length; q++) if (ends[q].y - ends[q - 1].y < 14) ends[q].y = ends[q - 1].y + 14;
-    svg += ends.map(function (e) { return '<text class="v" x="' + e.x + '" y="' + e.y + '">' + e.t + (e.name ? '<tspan class="nm"> ' + esc(e.name) + '</tspan>' : '') + '</text>'; }).join('');
-    // hit columns: one focusable band per x position (hover, tab, tap), anchored at the highest point there
+    svg += ends.map(function (e) { return '<text class="v" x="' + (X(n - 1) + 10) + '" y="' + e.y + '">' + e.t + (e.name ? '<tspan class="nm"> ' + esc(e.name) + '</tspan>' : '') + '</text>'; }).join('');
+    // hit columns: one band per x position (hover, tap; keyboard: Tab to one, then the arrow keys), anchored at the highest point there
+    var focusI = dense ? (L.nowI >= 0 ? L.nowI : n - 1) : -1;
     svg += L.x.map(function (x, i) {
       var x0 = i === 0 ? padL - 12 : (X(i - 1) + X(i)) / 2, x1 = i === n - 1 ? W - padR + 12 : (X(i) + X(i + 1)) / 2;
       if (n === 1) { x0 = padL; x1 = W - padR; }
-      var topY = Math.min.apply(null, L.series.map(function (s) { return Y(s.values[i]); }));
-      return '<rect class="hit it" tabindex="0" role="img" data-i="' + i + '" data-ax="' + X(i) + '" data-ay="' + topY + '" aria-label="' + esc(plain(ctx.tips[i])) + '" x="' + x0 + '" y="' + T + '" width="' + Math.max(1, x1 - x0) + '" height="' + (H - T - B) + '"/>';
+      var ys = S.map(function (s) { return s.values[i] == null ? '' : Y(s.values[i]).toFixed(1); });
+      var has = ys.filter(function (y) { return y !== ''; }).map(Number), topY = has.length ? Math.min.apply(null, has) : (T + H - B) / 2;
+      return '<rect class="hit it" tabindex="' + (focusI < 0 || i === focusI ? 0 : -1) + '" role="img" data-i="' + i + '" data-ax="' + X(i) + '" data-ay="' + topY + '" data-ys="' + ys.join(',') + '" aria-label="' + esc(plain(ctx.tips[i])) + '" x="' + x0 + '" y="' + T + '" width="' + Math.max(1, x1 - x0) + '" height="' + (H - T - B) + '"/>';
     }).join('');
     return '<svg class="ln" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' + svg + '</svg>';
   }
-
   /* ---- label column: as wide as the longest label, at most ~40% of the chart; longer labels wrap to 2 lines, then … ---- */
   var meas = null;
   function textW(el, s) {
@@ -804,7 +1620,7 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
     if (!active) return;
     var ch = active.closest('.ch');
     if (ch) {
-      ch.classList.remove('act');
+      ch.classList.remove('act'); ch.removeAttribute('data-k');
       var tip = ch.querySelector('.tip'); if (tip) tip.classList.remove('on');
       var svg = ch.querySelector('.ln'); if (svg) { svg.classList.remove('act', 'kb'); [].forEach.call(svg.querySelectorAll('.p.on'), function (p) { p.classList.remove('on'); }); }
     }
@@ -825,13 +1641,21 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
       svg.classList.add('act'); svg.classList.toggle('kb', !!kb);
       var gd = svg.querySelector('.gd'); if (gd) { gd.setAttribute('x1', x); gd.setAttribute('x2', x); }
       [].forEach.call(svg.querySelectorAll('.p'), function (p) { p.classList.toggle('on', +p.getAttribute('data-x') === i); });
+      var ys = (el.getAttribute('data-ys') || '').split(',');
+      [].forEach.call(svg.querySelectorAll('.hp'), function (p) { var yv = ys[+p.getAttribute('data-s')]; if (yv) { p.setAttribute('cx', x); p.setAttribute('cy', yv); } p.classList.toggle('on', !!yv); });
       ax = sr.left + x; top = sr.top + y - 8; bot = sr.top + y + 8;
     } else {
-      var rr = el.getBoundingClientRect(), a = el.querySelector('.dot.f') || el.querySelector('.bf') || el.querySelector('.wb') || el.querySelector('.sb');
+      var rr = el.getBoundingClientRect(), a = el.querySelector('.dot.f') || el.querySelector('.bf') || el.querySelector('.wb') || el.querySelector('.sb') || el.querySelector('.cst');
       var ar = a ? a.getBoundingClientRect() : rr;
       ax = el.querySelector('.bf') || el.querySelector('.sb') ? ar.right : ar.left + ar.width / 2;
       top = rr.top; bot = rr.bottom;
+      if (el.classList.contains('cc')) { var ct = el.querySelector('.ctot'); top = ct ? ct.getBoundingClientRect().top : ar.top; }
+      if (el.classList.contains('gs')) { // grouped: anchored at the bar + whisker, not the full-height slot
+        var gb = el.querySelector('.gb').getBoundingClientRect(), gw = el.querySelector('.gw'), wr2 = gw ? gw.getBoundingClientRect() : gb;
+        ax = rr.left + rr.width / 2; top = Math.min(gb.top, wr2.top); bot = Math.max(gb.bottom, wr2.bottom);
+      }
     }
+    if (el.hasAttribute('data-k')) ch.setAttribute('data-k', el.getAttribute('data-k')); else ch.removeAttribute('data-k');
     var w = tip.offsetWidth, h = tip.offsetHeight, H = ch.clientHeight, gap = 6;
     var left = Math.max(0, Math.min(cr.width - w, ax - cr.left - w / 2));
     var y = top - cr.top - h - gap;
@@ -839,7 +1663,8 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
     tip.style.left = Math.round(left) + 'px'; tip.style.top = Math.round(y) + 'px';
     tip.classList.add('on');
   }
-  function visibleItems(ch) { return [].filter.call(ch.querySelectorAll('.it'), function (e) { return e.getAttribute('tabindex') !== '-1' && e.getClientRects().length > 0; }); }
+  // arrow keys walk the items; a dense line's x bands are reachable this way although only one of them is a Tab stop
+  function visibleItems(ch) { return [].filter.call(ch.querySelectorAll('.it'), function (e) { return (e.getAttribute('tabindex') !== '-1' || e.classList.contains('hit')) && e.getClientRects().length > 0; }); }
   root.addEventListener('pointerover', function (e) { if (e.pointerType === 'touch') return; var it = itemOf(e.target); if (it) show(it, false); });
   root.addEventListener('pointerout', function (e) {
     if (e.pointerType === 'touch' || !itemOf(e.target) || itemOf(e.relatedTarget)) return;
@@ -866,7 +1691,7 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
       (ex ? '<p>' + esc(kind) + ' 的最小範例：<code>' + esc(ex) + '</code></p>' : '<p>kind 可用：' + KINDS.join(' / ') + '</p>') + '</div>';
   }
   function mini(ctx, sum) {
-    return '<div class="mini"><span class="t">' + esc(ctx.c.title || ctx.c.kind) + '</span><span class="k' + (sum.bad ? ' x' : sum.warn ? ' w' : '') + '">' + (sum.num != null ? esc(sum.num) + (sum.unit ? '<small>' + esc(cut(sum.unit, 12)) + '</small>' : '') : esc(sum.big)) + '</span>' + (sum.sub ? '<span class="s">' + esc(sum.sub) + '</span>' : '') + '</div>';
+    return '<div class="mini"><span class="t">' + esc(ctx.c.title || ctx.c.kind) + '</span><span class="k' + (sum.bad ? ' x' : sum.warn ? ' w' : '') + '">' + (sum.num != null ? esc(sum.num) + (sum.unit ? '<small>' + esc(cut(sum.unit, 12)) + '</small>' : '') : esc(sum.big)) + '</span>' + (sum.sub ? '<span class="s">' + esc(sum.sub) + '</span>' : '') + (sum.sub2 ? '<span class="s">' + esc(sum.sub2) + '</span>' : '') + '</div>';
   }
   function setStatus(s) { try { if (typeof ccb.setStatus === 'function') ccb.setStatus(s); } catch (e) { /* chip is optional */ } }
   function drawLine() {
@@ -877,7 +1702,7 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
     if (active && el.contains(active)) hide();
     cur.w = w; el.innerHTML = lineSvg(cur, Math.min(w, 900));
   }
-  function layout() { fitLabels(); drawLine(); if (active) { var a = active; hide(); if (root.contains(a)) show(a, a.matches(':focus-visible')); } }
+  function layout() { fitLabels(); fitCols(); fitGrouped(); fitMeter(); drawLine(); if (active) { var a = active; hide(); if (root.contains(a)) show(a, a.matches(':focus-visible')); } }
   function draw() {
     var kind = '';
     active = null;
@@ -885,7 +1710,7 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
       var ctx = parse(ccb.data); kind = ctx.c.kind === 'bars' && ctx.c.log === true ? 'bars-log' : ctx.c.kind;
       var r = BUILD[ctx.c.kind](ctx);
       root.innerHTML = r.html + mini(ctx, r.sum);
-      cur = ctx; fitLabels(); drawLine();
+      cur = ctx; fitLabels(); fitCols(); fitGrouped(); fitMeter(); drawLine();
       setStatus({ text: cut(r.sum.chip, 14), tone: r.sum.bad ? 'bad' : r.sum.warn ? 'warning' : r.sum.tone === 'good' ? 'good' : 'neutral' });
     } catch (e) {
       cur = null;
@@ -895,7 +1720,7 @@ html[data-surface="board"] .card{height:100%;overflow:hidden}
     }
   }
   draw();
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { fitLabels(); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { fitLabels(); fitCols(); fitGrouped(); fitMeter(); });
   /* ccb-keepview: new data (ccb.onData) redraws inside the kept frame; this keeps the view across that redraw:
      scroll positions and the focused control (matched by their place in the tree) and loaded pictures (same src). */
   function kvKey(root, el) { var p = [], n, s, c, i; for (n = el; n && n !== root; n = n.parentElement) { c = (n.getAttribute('class') || '').split(' ')[0]; i = 0; s = n; while ((s = s.previousElementSibling)) if (s.tagName === n.tagName && (s.getAttribute('class') || '').split(' ')[0] === c) i++; p.push(n.tagName + '.' + c + ':' + i); } return p.join('/'); }

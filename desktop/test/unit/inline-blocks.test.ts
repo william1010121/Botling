@@ -472,7 +472,7 @@ describe("the built-in components every bot has", () => {
       expect(readFileSync(join(cardsFolder, name, "template.html"), "utf8")).toContain("ccb-kit");
       expect(lib.pinOnly(name)).toBe(false);
       expect(lib.summaries([name])).toContain(`<show name="${name}">`);
-      expect(lib.summaries([name]).length).toBeLessThan(name === "inline-chart" ? 650 : 400); // the chart's catalog line names its six kinds (Maintainer's wording, 551 chars on 2026-11-19)
+      expect(lib.summaries([name]).length).toBeLessThan(name === "inline-chart" ? 650 : 400); // the chart's catalog line names its nine kinds in under 650 characters (620 on 2026-11-20; Maintainer's fuller wording sits below the first line)
     }
     expect(readFileSync(join(cardsFolder, "inline-chart", "about.md"), "utf8")).toContain("## Data format (window.ccb.data)");
   });

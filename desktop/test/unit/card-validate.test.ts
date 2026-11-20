@@ -55,6 +55,21 @@ describe("validateCardShow: the lists are the templates' own", () => {
   });
 });
 
+describe("validateCardShow: inline-chart lines, as the library's drawer takes them", () => {
+  const lines: Array<[string, unknown]> = [
+    ["four series", { kind: "line", x: ["a", "b"], series: [1, 2, 3, 4].map((n) => ({ name: String(n), values: [n, n + 1] })) }],
+    ["a place with no number (null)", { kind: "line", x: ["a", "b", "c"], series: [{ name: "p", values: [1, null, 3] }] }],
+    ["values below zero", { kind: "line", x: ["a", "b"], series: [{ name: "p", values: [-2, 1] }], ref: { value: -1, label: "floor" } }],
+    ["a ref that is a number, and refs", { kind: "line", x: ["a", "b"], series: [{ name: "p", values: [1, 2] }], ref: 0, refs: [3, { value: 4, label: "cap" }] }],
+  ];
+  for (const [what, data] of lines) {
+    it(`passes ${what}, and the drawer draws it without its error card`, () => {
+      expect(validateCardShow("inline-chart", JSON.stringify(data))).toBeNull();
+      expect(drawn("inline-chart", data).error).toBe(false);
+    });
+  }
+});
+
 describe("validateCardShow: inline-chart", () => {
   const wrong: Array<[string, unknown, RegExp]> = [
     ["a waterfall with neither steps nor items", { kind: "waterfall", title: "x" }, /steps must be an array/],
@@ -67,8 +82,10 @@ describe("validateCardShow: inline-chart", () => {
     ["a missing label", { kind: "bars", items: [{ value: 1 }] }, /items\[0\]\.label is missing/],
     ["a dumbbell row without after", { kind: "dumbbell", rows: [{ label: "a", before: 1 }] }, /rows\[0\]\.after must be a number/],
     ["a line whose values are shorter than x", { kind: "line", x: ["a", "b"], series: [{ name: "p", values: [1] }] }, /has 1 values but x has 2/],
-    ["a line with four series", { kind: "line", x: ["a"], series: [1, 2, 3, 4].map((n) => ({ name: String(n), values: [n] })) }, /at most 3 lines/],
-    ["a ref that is no object", { ...BARS, kind: "line", x: ["a"], series: [{ name: "p", values: [1] }], ref: 5 }, /ref must be an object/],
+    ["a line with five series", { kind: "line", x: ["a"], series: [1, 2, 3, 4, 5].map((n) => ({ name: String(n), values: [n] })) }, /at most 4 lines/],
+    ["a ref that is no object or number", { ...BARS, kind: "line", x: ["a"], series: [{ name: "p", values: [1] }], ref: "high" }, /ref must be an object/],
+    ["a line whose values are all null", { kind: "line", x: ["a", "b"], series: [{ name: "p", values: [null, null] }] }, /at least one number/],
+    ["a ref line with no number", { kind: "line", x: ["a"], series: [{ name: "p", values: [1] }], refs: [{ label: "cap" }] }, /refs\[0\]\.value must be a number/],
   ];
   for (const [what, data, message] of wrong) {
     it(`rejects ${what}, as the real drawer does`, () => {
@@ -103,7 +120,7 @@ describe("validateCardShow: the live inline-chart (the library's copy: `items` o
     // A line takes `items` only when every element has the series shape: {label, value} items do not fit, so the message is about `series`.
     expect(check({ kind: "line", x: ["a"], items: [{ label: "a", value: 1 }] })).toMatch(/series must be an array/);
     expect(check({ kind: "line", x: ["a", "b"], items: [{ name: "p", values: [1] }] })).toMatch(/items\[0\]\.values has 1 values but x has 2/);
-    expect(check({ kind: "line", x: ["a"], items: [1, 2, 3, 4].map((n) => ({ name: String(n), values: [n] })) })).toMatch(/items holds at most 3 lines/);
+    expect(check({ kind: "line", x: ["a"], items: [1, 2, 3, 4, 5].map((n) => ({ name: String(n), values: [n] })) })).toMatch(/items holds at most 4 lines/);
   });
 
   it("targets: median and p90 per row against one target; the example of its usage passes, with `rows` as the alias", () => {
@@ -146,7 +163,7 @@ describe("validateCardShow: the live inline-chart (the library's copy: `items` o
     expect(check({ title: "x" }, template)).toMatch(/kind is missing \(bars \/ heatmap\)/);
     expect(check({ kind: "bars", items: [{ label: "a", value: "x" }] }, template)).toMatch(/items\[0\]\.value must be a number/);
     expect(check({ kind: "targets", target: "x", items: ROWS })).toMatch(/^target must be a number/);
-    expect(check({ kind: "heatmap" })).toMatch(/kind "heatmap" is unknown \(bars \/ waterfall \/ dumbbell \/ line \/ targets \/ stacked\)/);
+    expect(check({ kind: "heatmap" })).toMatch(/kind "heatmap" is unknown \(bars \/ waterfall \/ dumbbell \/ line \/ targets \/ stacked \/ columns \/ grouped \/ meter\)/);
     expect(check({ kind: "heatmap" }, "no list in this one")).toMatch(/kind "heatmap" is unknown/);
   });
 
