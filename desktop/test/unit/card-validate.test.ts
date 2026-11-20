@@ -120,7 +120,7 @@ describe("validateCardShow: the live inline-chart (the library's copy: `items` o
     // A line takes `items` only when every element has the series shape: {label, value} items do not fit, so the message is about `series`.
     expect(check({ kind: "line", x: ["a"], items: [{ label: "a", value: 1 }] })).toMatch(/series must be an array/);
     expect(check({ kind: "line", x: ["a", "b"], items: [{ name: "p", values: [1] }] })).toMatch(/items\[0\]\.values has 1 values but x has 2/);
-    expect(check({ kind: "line", x: ["a"], items: [1, 2, 3, 4].map((n) => ({ name: String(n), values: [n] })) })).toMatch(/items holds at most 3 lines/);
+    expect(check({ kind: "line", x: ["a"], items: [1, 2, 3, 4, 5].map((n) => ({ name: String(n), values: [n] })) })).toMatch(/items holds at most 4 lines/);
   });
 
   it("targets: median and p90 per row against one target; the example of its usage passes, with `rows` as the alias", () => {
