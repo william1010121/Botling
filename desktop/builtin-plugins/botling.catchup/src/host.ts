@@ -2,10 +2,7 @@
 // (`messagePosted`), reads the chat (`chat.messages`), has the summaries written by the claude or codex
 // CLI as Botling starts it (`engines.cli`, the isolated one-shot call catchup.ts builds), and puts them
 // in the chat as message decorations (`chat.decorate`) for its web part to draw.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { BotlingApi, ChatData } from "../../../../Web/host/src/api";
-import { promptLayoutFor, type PromptLayout } from "../../../src/core/prompt-layout";
 import {
   CatchUpCache, CatchUps, catchUpSettings, claudeSummarizer, codexSummarizer, engineSummarizer, SUMMARY_ENGINE_NAMES, SummaryFailure,
   type CatchUpChat, type ChatRecord, type Summarizer,
@@ -27,18 +24,10 @@ export async function activate(api: BotlingApi) {
   const setting = settingsReader(api, await migrate(api));
   const settings = () => catchUpSettings(setting);
   /** A summarizer that asks Botling for the engine's CLI each time (it can change while Botling runs). */
-  const summaryLayout = (): PromptLayout => {
-    const dir = api.plugin.appDataDir;
-    if (!dir) return "legacy";
-    try {
-      const value = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
-      return value && typeof value === "object" && !Array.isArray(value) ? promptLayoutFor(value as Record<string, unknown>, null) : "legacy";
-    } catch { return "legacy"; }
-  };
   const viaCli = (engine: "claude" | "codex", make: typeof codexSummarizer): Summarizer => async (prompt, model, language, which) => {
     const cli = await api.engines.cli(engine);
     if (!cli) throw new SummaryFailure(`${SUMMARY_ENGINE_NAMES[engine]} is not available for summaries.`);
-    return make({ file: cli.file, prefixArgs: cli.args, env: cli.env }, undefined, summaryLayout)(prompt, model, language, which);
+    return make({ file: cli.file, prefixArgs: cli.args, env: cli.env })(prompt, model, language, which);
   };
   const read = (botId: string) => api.chat.messages(botId, { limit: LINES });
 

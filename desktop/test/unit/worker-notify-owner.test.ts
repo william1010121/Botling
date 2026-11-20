@@ -133,7 +133,10 @@ describe("app_notify_owner is a worker's tool only", () => {
     }
     expect(CLAUDE_APP_TOOLS.map((tool) => tool.name)).not.toContain("app_notify_owner");
     expect(CLAUDE_WORKER_TOOLS.map((tool) => tool.name)).toEqual(["app_notify_owner", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search"]);
-    expect(CLAUDE_WORKER_POLICY).toContain(WORKER_NOTIFY_RULE);
+    expect(CLAUDE_WORKER_POLICY).toContain("app_notify_owner");
+    expect(CLAUDE_WORKER_POLICY).toContain('kind "report"');
+    expect(CLAUDE_WORKER_POLICY).toContain('kind "question"');
+    expect(WORKER_NOTIFY_RULE).toContain("app_notify_owner");
   });
 
   it("an Antigravity worker's bridge lists it and calls it without a card; a coordinator's or a plain bridge has none", async () => {

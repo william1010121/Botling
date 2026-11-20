@@ -127,7 +127,7 @@ export class BotCardWorkers {
    * components are the first message of a card (`cardInstructions` with the catalog, `startCard`). Null without a component context.
    */
   cardSystemNow(): string | null {
-    return this.context ? cardSystemRules(this.host.cards.cardRules().scriptsDir, this.options.promptLayout?.() ?? "legacy") : null;
+    return this.context ? cardSystemRules(this.host.cards.cardRules().scriptsDir) : null;
   }
 
   /** What a card's worker is given besides its prompt: the catalog with usage files (`CARD_USAGE_FILES`), or, when that cannot be written, every usage up front. */
@@ -154,7 +154,7 @@ export class BotCardWorkers {
     if (this.engine !== "claude" || !this.claudeWorkersOn()) throw new ContractError("conflict", CARD_NEEDS_CLAUDE);
     this.redoingCards.add(card.id);
     try {
-      const started = await this.ensureClaudeWorkers().tool("app_handoff", { name: `${card.title} (Opus)`, instructions: cardRedoInstructions(card, this.cardBriefNow() ?? undefined, note, this.options.promptLayout?.() ?? "legacy"), group: card.title, model: CARD_REDO_MODEL, effort: CARD_REDO_EFFORT, [CARD_REDO_WORKER]: true }) as { task_id: string; run: number };
+      const started = await this.ensureClaudeWorkers().tool("app_handoff", { name: `${card.title} (Opus)`, instructions: cardRedoInstructions(card, this.cardBriefNow() ?? undefined, note), group: card.title, model: CARD_REDO_MODEL, effort: CARD_REDO_EFFORT, [CARD_REDO_WORKER]: true }) as { task_id: string; run: number };
       // The state is checked again after the await: the card may have been bound elsewhere meanwhile.
       if (card.taskId !== taskId || this.shuttingDown) {
         void this.ensureClaudeWorkers().tool("app_cancel_task", { task_id: started.task_id }).catch((error: Error) => this.log(`card redo ${started.task_id}: ${error.message}`));

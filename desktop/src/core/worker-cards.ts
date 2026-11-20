@@ -11,7 +11,6 @@
 // card), and the one request it may make is a component for Maintainer (`wants`, passed on once by bot/workers.ts).
 import { appNote, cardCatalog, cardFinalFrame, cardNotDrawn, cardRedo } from "./prompt-arch/notes";
 import { composeCardWorker } from "./prompt-arch";
-import type { PromptLayout } from "./prompt-layout";
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -197,8 +196,8 @@ export function cardInstructions(card: Pick<WorkerCardRecord, "title" | "prompt"
  * project (the model's prompt cache serves them from the second card on). Nothing here reads the component library: a component change must never rewrite the front of
  * a conversation's cache (invariant 5, 2026-11-18). The components it may pick from are in the message that holds its card (`cardCatalogSection`, `cardInstructions`).
  */
-export function cardSystemRules(scriptsDir: string, layout: PromptLayout = "legacy"): string {
-  return composeCardWorker({ scriptsDir, layout }).text;
+export function cardSystemRules(scriptsDir: string): string {
+  return composeCardWorker({ scriptsDir }).text;
 }
 
 /**
@@ -215,8 +214,8 @@ export function cardCatalogSection(brief: CardBrief): string {
 }
 
 /** Rules and catalog as one text: what a redo worker (no card system prompt of its own) is given in its message. */
-export function cardSystemPrompt(brief: CardBrief, layout: PromptLayout = "legacy"): string {
-  return `${cardSystemRules(brief.scriptsDir, layout)}\n${cardCatalogSection(brief)}`;
+export function cardSystemPrompt(brief: CardBrief): string {
+  return `${cardSystemRules(brief.scriptsDir)}\n${cardCatalogSection(brief)}`;
 }
 
 /**
@@ -487,7 +486,7 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
  * it fits exactly as its usage says, else a <component> that describes the chart; matplotlib only when asked). `note` is the user's own wish for the redo, if they
  * typed one; without one, or one that does not say what picture they want, the redo picks from the library.
  */
-export function cardRedoInstructions(card: Pick<WorkerCardRecord, "title" | "prompt" | "text" | "shows" | "rejected" | "invalid" | "error">, brief?: CardBrief, note?: string, layout: PromptLayout = "legacy"): string {
+export function cardRedoInstructions(card: Pick<WorkerCardRecord, "title" | "prompt" | "text" | "shows" | "rejected" | "invalid" | "error">, brief?: CardBrief, note?: string): string {
   const shows = (card.shows ?? []).map((show, index) => `${index + 1}. component ${JSON.stringify(show.name)}${show.command ? `, command ${JSON.stringify(show.command)}` : ""}, JSON ${JSON.stringify(clip(show.data, REDO_TEXT_MAX))}`);
   const scripts = brief ? ` (scripts only under ${brief.scriptsDir}/<short-name>/, as above)` : "";
   const wish = note?.trim()
@@ -501,10 +500,8 @@ export function cardRedoInstructions(card: Pick<WorkerCardRecord, "title" | "pro
     ? `Before you draw, read the usage files of the components the first worker used and of inline-chart (${used.map((name) => `${usageDir}/${name}.md`).join(", ")}), all in the same turn: draw from the usage, not from memory.`
     : `Before you draw, read the usage (above) of the components the first worker used and of inline-chart (${used.join(", ")}): draw from the usage, not from memory.`;
   const redoTail = cardRedo(JSON.stringify(clip(card.text ?? "", REDO_TEXT_MAX)), shows.length ? `\n${shows.join("\n")}` : " none", problem, wish, reading, scripts);
-  // In v2, redoCard receives the clean v2 card worker system prompt (CARD_REDO_WORKER, B2) without Files-touched, so its message carries the catalog and redo frame like startCard.
-  if (layout === "v2") return `${cardInstructions(card, brief)}\n\n${redoTail}`;
-  // Legacy: the redo worker gets claudeWorkerPolicy as its system prompt, so the rules and components live in its message.
-  return `${cardInstructions(card)}${brief ? `\n\n${cardSystemPrompt(brief, layout)}` : ""}\n\n${redoTail}`;
+  // redoCard receives the clean v2 card worker system prompt (CARD_REDO_WORKER, B15) without Files-touched, so its message carries the catalog and redo frame like startCard.
+  return `${cardInstructions(card, brief)}\n\n${redoTail}`;
 }
 
 /** The card is bound to a new worker (the redo): the old task id is kept as an earlier one, and what the old worker asked for no longer waits. */

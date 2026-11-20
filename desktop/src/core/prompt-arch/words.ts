@@ -202,7 +202,7 @@ export function worktreeWorkerLine(project: string): string {
 
 /** The same fact for a coordinator or manager: its working folder is the attached worktree. */
 export function worktreeSessionLine(worktree: string, project: string): string {
-  return `Your working folder is ${worktree}, a git worktree the app attached to this chat; you are already inside it, so use relative paths and do not cd to the project folder or edit its files. Your memory, inbox and artifacts stay under ${project}/.bot.`;
+  return `Your working folder is ${worktree}, a git worktree the app attached to this chat; you are already inside it, so use relative paths and do not cd to the project folder or edit its files. Do not tell workers to create their own git worktrees. Your memory, inbox and artifacts stay under ${project}/.bot.`;
 }
 
 /** Approved 2026-11-14 (the user): a file or folder a reply points to is a link that opens, never a relative path in code (Math's storyboard.md). */

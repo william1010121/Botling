@@ -15,7 +15,10 @@ import { shotWorkerRule } from "../../src/core/prompts/delegation";
 import { claudeWorkerPolicy } from "../../src/core/agent/claude-workers";
 import { claudeHarness } from "../claude-workers-fake";
 import { SHOT_JS } from "../../src/main/shot";
-import { maintainerInstructions, componentEditorAgent } from "../../src/core/maintainer-text";
+import { componentEditorAgent } from "../../src/core/maintainer-text";
+import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts } from "../../src/core/prompts";
+import { MAINTAINER_ID } from "../../src/core/store/records";
+import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
 import { tempDir } from "../helpers";
 
 process.env.BOTLING_PLAIN_SHELL = "1";
@@ -136,11 +139,14 @@ describe("component shots (ComponentShot.swift)", () => {
     expect(withProbe("<html><head></head><body>panel</body></html>")).toBe("<html><head></head><body>panel</body></html>");
   });
 
-  it("gives Maintainer 1.x's shot line when there is a command, and the editor always its shot check", () => {
-    const instructions = maintainerInstructions("/lib", "check", "'/Apps/Botling 2' --component-shot");
-    expect(instructions).toContain("  Component shot: '/Apps/Botling 2' --component-shot <component folder> --out <new folder> draws a component");
-    expect(maintainerInstructions("/lib", "check", null)).toContain("(No component-shot command this time: review the template by reading it.)");
-    expect(componentEditorAgent()).toContain("- Check it as the app draws it: when your job gives a component-shot command, run it with Bash");
+  it("gives Maintainer the component-shot command in v2 <bot> when present, and the editor always checks with component-shot", () => {
+    const prof = { id: MAINTAINER_ID, name: "Maintainer", role: "manager" as const, folder: "/lib", memoryPath: ".bot/memory.md", job: null, instructions: null };
+    const base = botPrompts({ profile: prof, engine: "claude", inlineBlocks: true });
+    const withShot = desktopPrompts(base, prof, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, { checkCommand: "check", shotCommand: "'/Apps/Botling 2' --component-shot", siteToolsFolder: null }).system;
+    const noShot = desktopPrompts(base, prof, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, { checkCommand: "check", shotCommand: null, siteToolsFolder: null }).system;
+    expect(withShot).toContain("'/Apps/Botling 2' --component-shot");
+    expect(noShot).not.toContain("--component-shot");
+    expect(componentEditorAgent()).toContain("component-shot");
   });
 
   it("takes --theme dark|light, and says what else is not one", () => {
@@ -293,7 +299,8 @@ describe("component shots (ComponentShot.swift)", () => {
     expect(rule).toContain("never hunt for or launch your own Chrome");
     expect(rule.split("\n")).toHaveLength(1);
     expect(claudeWorkerPolicy()).not.toContain("Screenshots:");
-    expect(claudeWorkerPolicy(undefined, command).split("\n").at(-1)).toBe(rule);
+    const withShot = claudeWorkerPolicy(undefined, command);
+    expect(withShot).toContain(`${rule}\n</work>`);
     const h = claudeHarness();
     (h.workers as unknown as { adapter: { options: { shotCommand?: () => string | null } } }).adapter.options.shotCommand = () => command;
     await h.workers.startFor({ instructions: "designer" });

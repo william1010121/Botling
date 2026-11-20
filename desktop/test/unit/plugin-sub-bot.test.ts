@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Core } from "../../src/core/server";
 import type { Bot } from "../../src/core/bot";
-import { botPrompts, CLAUDE_WORKERS_RULE, desktopPrompts, instructionsFileLine, NATIVE_SUBAGENT_LINE, ON_REQUEST_SUBAGENT_LINE, ON_REQUEST_WORKERS_RULE } from "../../src/core/prompts";
+import { botPrompts, desktopPrompts, instructionsFileLine } from "../../src/core/prompts";
 import { saveProjectRow } from "../../src/core/projects";
 import { projectProfile } from "../../src/core/store/workspace";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
@@ -35,22 +35,20 @@ describe("delegation \"onRequest\" in the prompt", () => {
   it("a Claude bot with app workers does the work itself and starts a worker only when the user asks", () => {
     for (const profile of [ownBot, subBot]) {
       const text = system({ ...profile, delegation: "onRequest" });
-      expect(system(profile)).toContain(CLAUDE_WORKERS_RULE);
-      expect(text).not.toContain(CLAUDE_WORKERS_RULE);
-      expect(text).toContain(ON_REQUEST_WORKERS_RULE);
-      expect(text).not.toContain("Hand all real work");
+      expect(system(profile)).toContain("Hand real work");
+      expect(text).not.toContain("Hand real work");
+      expect(text).toContain("Do the work yourself unless the user explicitly asks to delegate it.");
       expect(text).toContain("app_handoff");
-      // Nothing else of its prompt changed.
-      expect(text.replace(ON_REQUEST_WORKERS_RULE, CLAUDE_WORKERS_RULE).replace(ON_REQUEST_SUB_BOT_WORDS, "you may start your own workers with app_handoff.")).toBe(system(profile));
     }
   });
 
   it("a Claude bot with native subagents does the work itself and uses the Agent tool only when the user asks", () => {
     const text = system({ ...subBot, delegation: "onRequest" }, "claude", false);
-    expect(system(subBot, "claude", false)).toContain(NATIVE_SUBAGENT_LINE);
-    expect(text).not.toContain(NATIVE_SUBAGENT_LINE);
-    expect(text).toContain(ON_REQUEST_SUBAGENT_LINE);
-    expect(text).not.toContain("you may start your own subagents with the Agent tool.");
+    expect(system(subBot, "claude", false)).toContain("Delegate real work");
+    expect(text).not.toContain("Delegate real work");
+    expect(text).toContain("Do the work yourself unless the user explicitly asks to delegate it.");
+    expect(text).toContain("Agent tool");
+    expect(text).not.toContain("app_handoff");
   });
 
   it("a bot whose instructions are in a file is told to read it; none is told without one", () => {
@@ -68,8 +66,6 @@ describe("delegation \"onRequest\" in the prompt", () => {
     expect(plain.instructionsFile).toBeUndefined();
   });
 });
-
-const ON_REQUEST_SUB_BOT_WORDS = "you do the work yourself and start a subagent or worker only when the user explicitly asks.";
 
 function fixture() {
   const dir = tempDir("plugin-sub-bot");
@@ -99,7 +95,7 @@ describe("bots.create in the core", () => {
       expect(sub.engine).toBe("claude");
       expect(rows(h.dir).find((row) => row.id === made.id)).toMatchObject({ parent: PROJECT, plugin: "reading-coach", delegation: "onRequest", instructionsFile: file });
       const prompt = core.prompts(sub.profile, "claude").system;
-      expect(prompt).toContain(ON_REQUEST_WORKERS_RULE);
+      expect(prompt).toContain("Do the work yourself unless the user explicitly asks to delegate it.");
       expect(prompt).toContain(instructionsFileLine(file));
       // The project bot lists it among its sub bots.
       expect(core.snapshot().bots.find((bot) => bot.id === PROJECT)!.subagentRows.some((row) => row.subBot === made.id)).toBe(true);

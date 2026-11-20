@@ -15,7 +15,6 @@
 //   - `random`: 6,000 draws over every setting at once (seed below).
 import { createHash } from "node:crypto";
 import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots, type BotPrompts, type HeadsSettings, type ResultPublishing, type SlotEntry } from "../../src/core/prompts";
-import { maintainerInstructions, maintainerVisualToolRules } from "../../src/core/maintainer-text";
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../../src/core/orchestration/default-rules";
 import type { Engine } from "../../src/core/heads";
 import { REPORT_SLOT } from "../report-section";
@@ -162,7 +161,7 @@ export function describeCase(c: MatrixCase): string {
 export function renderCase(c: MatrixCase): { base: BotPrompts; desktop: BotPrompts } {
   const kind = KINDS[c.kind]!;
   const rules = c.otherRules ? OTHER_RULES : DEFAULT_ORCHESTRATION_RULES;
-  const instructions = kind.maintainer ? `${maintainerInstructions("/lib", "check-cmd", "shot-cmd")}\n${maintainerVisualToolRules("/data/browser-tools")}` : c.instructions;
+  const instructions = kind.maintainer ? null : c.instructions;
   const profile = {
     name: kind.maintainer ? "Maintainer" : kind.name, role: kind.role, folder: kind.folder, memoryPath: kind.memoryPath, job: kind.job, instructions,
     ...(kind.id ? { id: kind.id } : {}), ...(kind.parent ? { parent: kind.parent } : {}),
@@ -176,7 +175,8 @@ export function renderCase(c: MatrixCase): { base: BotPrompts; desktop: BotPromp
     profile, engine: c.engine, heads: HEADS[c.heads], language: c.language, results: c.results, workingFolder: attached, rules, inlineBlocks: c.inlineBlocks,
     parentName: kind.parent ? c.parentName : null,
   });
-  const desktop = desktopPrompts(base, desktopProfile as never, c.desktopEngine, c.claudeWorkers, SECTION_SETS[c.sections]!.sections, rules, c.desktopInlineBlocks);
+  const maintainer = kind.maintainer ? { checkCommand: "check-cmd", shotCommand: "shot-cmd", siteToolsFolder: "/data/browser-tools" } : null;
+  const desktop = desktopPrompts(base, desktopProfile as never, c.desktopEngine, c.claudeWorkers, SECTION_SETS[c.sections]!.sections, rules, c.desktopInlineBlocks, maintainer);
   return { base, desktop };
 }
 

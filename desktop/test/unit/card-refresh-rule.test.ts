@@ -34,12 +34,10 @@ function rig() {
 describe("re-running a command belongs to the app, not to a component", () => {
   it("the card worker is told the app re-runs a command card, and that it never asks for a refresh / re-run button", () => {
     const rules = cardSystemRules("/p/.bot/card-scripts");
-    const step2 = rules.split("\n").find((line) => line.startsWith("2. "))!;
-    const step4 = rules.split("\n").find((line) => line.startsWith("4. "))!;
-    // Step 2 is where the worker writes command="…": it says there, in its own words, that the app refreshes and no button is built.
-    expect(step2).toMatch(APP_RERUNS);
-    expect(step2).toContain("its own refresh button");
-    expect(step4).toContain("never ask for a refresh, reload or re-run button");
+    // In v2, the command-card refresh behavior sits in <reply> and the no-refresh-button prohibition sits in <invariants>.
+    expect(rules).toMatch(/the app re-runs the command/i);
+    expect(rules).toContain("its own refresh button");
+    expect(rules).toContain("refresh, reload or re-run button");
   });
 
   it("the request Maintainer gets for a described chart says: build no refresh button, there is no re-run API, the app re-runs and the component redraws in onData", () => {

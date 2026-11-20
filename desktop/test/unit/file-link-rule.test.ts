@@ -7,9 +7,9 @@ import { describe, expect, it } from "vitest";
 import { botPrompts, desktopPrompts } from "../../src/core/prompts";
 import { CLAUDE_WORKER_POLICY } from "../../src/core/agent/claude-workers";
 
-const CHIP = "the app draws it as a clickable chip";
-const FILE_LINK = /\[short name\]\(file:\/\/full absolute path\), with any space in the path written %20, never as a bare or relative path/;
-const WORKER_PATHS = /full absolute paths/;
+const LINK_RULE = "Links: [name](url)";
+const FILE_LINK = /\[short name\]\(file:\/\/absolute path\) \(%20 for spaces, never a bare or relative path\)/;
+const WORKER_PATHS = /full absolute paths|full paths/;
 
 const ENGINES = ["claude", "codex", "agy"] as const;
 const KINDS = ["main", "manager", "bot", "sub"] as const;
@@ -30,7 +30,7 @@ describe("file and folder mentions are links with a full path", () => {
     it(`${engine}/${kind}/${tree ? "worktree" : "folder"}/${h ? "heads" : "solo"}`, () => {
       const { prompts, desktop, native } = render(engine, kind, tree, h);
       // Claude and Codex heads have the chip rule; Antigravity's own short prompt has none, and gets the file rule all the same.
-      if (engine !== "agy") expect(prompts.system).toContain(CHIP);
+      expect(prompts.system).toContain(LINK_RULE);
       for (const system of [prompts.system, desktop.system, native.system]) expect(system).toMatch(FILE_LINK);
       // Codex and Antigravity workers both get codexWorkerSystem.
       expect(desktop.codexWorkerSystem).toMatch(WORKER_PATHS);

@@ -14,7 +14,6 @@ import type { Engine, Heads } from "../heads";
 import type { OrchestrationRules } from "../orchestration/default-rules";
 import { builtinSource, chosenSource, OrchestrationRulesBook } from "../orchestration/plugin-rules";
 import { inlineBlocksFor } from "../inline-blocks";
-import { promptLayoutFor, type PromptLayout } from "../prompt-layout";
 import { composeAgyWorker, composeCodexWorker, makeContext, normalize } from "../prompt-arch";
 import { botPrompts, desktopPrompts, isResultPublishing, preferredLanguage, savedLanguage, withPluginSlots, type BotPrompts } from "../prompts";
 import { readJSON } from "../store/bot-store";
@@ -198,7 +197,7 @@ export class CoreSend {
       heads: heads && heads.engines.length > 1 ? { engines: heads.engines, handoffs: heads.handoffs, limits: heads.limits } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
       parentName: profile.parent ? this.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
-    }), profile, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, inlineBlocks, promptLayoutFor(this.settingsFile(), profile.folder), maintainer);
+    }), profile, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, inlineBlocks, maintainer);
   }
 
   /** The slot lines plugins give, each that names a command with that command's line and guide (none without one). */
@@ -213,10 +212,6 @@ export class CoreSend {
     });
   }
 
-  /** The prompt layout ("legacy" or "v2") for this bot right now (settings.json `promptLayout`). */
-  promptLayout(profile: BotProfile): PromptLayout {
-    return promptLayoutFor(this.settingsFile(), profile.folder);
-  }
 
   private workerContext(profile: BotProfile, engine: Engine, workingFolder: string | null = null, rules?: OrchestrationRules) {
     const settings = this.settings();
@@ -238,7 +233,6 @@ export class CoreSend {
       claudeWorkers: claudeWorkersMode(this.settingsFile() ?? {}) === "app",
       slots: withPluginSlots(this.promptSlots()),
       rules: activeRules, inlineBlocks,
-      layout: promptLayoutFor(this.settingsFile(), profile.folder),
     });
   }
 

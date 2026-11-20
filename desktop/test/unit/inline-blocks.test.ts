@@ -72,50 +72,43 @@ describe("the guidance in the prompt", () => {
   const withIt = (engine: "claude" | "codex" | "agy", role: "main" | "manager" | "bot" = "manager") => botPrompts({ profile: profile(role), engine, inlineBlocks: true }).system;
   const without = (engine: "claude" | "codex" | "agy" = "claude") => botPrompts({ profile: profile(), engine }).system;
 
-  it("is told to a bot that has it: the rule, no request needed, and the results list without comparisons", () => {
+  it("is told to a bot that has it: <card> for Claude app-worker heads, inline-report-block / inline-chart <show> for Codex, and ask-only page invariant", () => {
     for (const engine of ["claude", "codex"] as const) for (const role of ["main", "manager", "bot"] as const) {
       const text = withIt(engine, role);
-      expect(text).toContain(INLINE_BLOCK_GUIDANCE);
-      expect(text).toContain("yours to use, no request needed");
-      expect(text).toContain("A block is not a sentence");
-      expect(text).toContain("a report page is made only when the user explicitly asks for a report or a page, or after you asked in the chat and they agreed");
-      // The no-lookup sentence covers only the shown examples; any other kind or type is looked up first (2026-11-18: a bot guessed a waterfall as `items`).
-      expect(text).toContain("the examples below need no usage lookup");
-      expect(text).toContain("for any other kind or type call app_component_usage first");
-      expect(text).not.toContain("so you need no usage lookup");
-      // The main bot's results rule is its own line (it hands work over), without the list.
-      if (role !== "main") {
-        // Inline is the default and comes first; a page is for screenshots, previews or a page the user asks for (or agrees to after the bot asks in the chat); never for length.
-        expect(text).toContain(`${RESULTS_LIST_INLINE} go into one `);
-        // The wording itself, not only the constant by value (review mutants M7, M9 survived): inline by default, and what still goes to a page.
-        expect(RESULTS_LIST_INLINE).toContain("go inline in the chat by default");
-        for (const page of ["screenshots", "previews", "pages the user asks for", "agrees to after you ask in the chat"]) expect(RESULTS_LIST_INLINE).toContain(page);
-        expect(RESULTS_LIST_INLINE).not.toMatch(/long/);
-        expect(text).not.toContain(RESULTS_LIST);
+      if (engine === "claude") {
+        expect(text, `${engine} ${role}`).toContain('<card title="short title">');
+      } else {
+        expect(text, `${engine} ${role}`).toContain('<show name="inline-report-block">');
+        expect(text, `${engine} ${role}`).toContain(INLINE_EXAMPLES);
+        expect(text, `${engine} ${role}`).toContain("need no Maintainer request");
+        expect(text, `${engine} ${role}`).toContain("app_component_usage");
       }
-      expect(text).toContain("every bot has them, and no request to Maintainer is needed to show one");
-      expect(text).toContain("is not a request either: it is yours to use");
-      // Components still belong to Maintainer otherwise.
-      expect(text).toContain('belong to "Maintainer"');
+      expect(text, `${engine} ${role}`).toContain("a page is made only when the user asked or agreed (invariant 6)");
+      expect(text, `${engine} ${role}`).toContain("belong to Maintainer");
     }
+    expect(RESULTS_LIST_INLINE).toContain("go inline in the chat by default");
+    for (const page of ["screenshots", "previews", "pages the user asks for", "agrees to after you ask in the chat"]) expect(RESULTS_LIST_INLINE).toContain(page);
+    expect(RESULTS_LIST_INLINE).not.toMatch(/long/);
   });
-  it("is told to nobody else: the prompt is byte for byte what it was", () => {
+  it("is told to nobody else: without inlineBlocks, no inline-report-block guidance is emitted", () => {
     for (const engine of ["claude", "codex", "agy"] as const) {
       const text = botPrompts({ profile: profile(), engine }).system;
       expect(text).not.toContain("Inline blocks");
       expect(text).not.toContain("inline-report-block");
       expect(botPrompts({ profile: profile(), engine, inlineBlocks: false }).system).toBe(text);
     }
-    expect(without()).toContain(RESULTS_LIST);
+    expect(without()).toContain("a page is made only when the user asked or agreed (invariant 6)");
   });
   it("Antigravity draws no components: even asked for, it gets neither the guidance nor the shorter list", () => {
     expect(withIt("agy")).toBe(without("agy"));
   });
-  it("sits in the cacheable, stable part: the same for any profile name, memory or folder, and about 800 tokens (the chart rule, 2026-11-18, replaced the old chart sentence at about +55; one example per chart kind, +~160; the progress reply rule, 2026-11-19, +~215)", () => {
+  it("sits in the cacheable T0 prefix before <bot>: identical across profile names and folders", () => {
     const a = botPrompts({ profile: profile("bot"), inlineBlocks: true }).system;
     const b = botPrompts({ profile: { ...profile("bot"), name: "Other", folder: "/somewhere/else" }, inlineBlocks: true }).system;
-    expect(a).toContain(INLINE_BLOCK_GUIDANCE);
-    expect(b).toContain(INLINE_BLOCK_GUIDANCE);
+    expect(a.slice(0, a.indexOf("\n<bot>\n"))).toBe(b.slice(0, b.indexOf("\n<bot>\n")));
+    expect(a.slice(0, a.indexOf("\n<bot>\n"))).toContain('<card title="short title">');
+    const codexA = botPrompts({ profile: profile("bot"), engine: "codex", inlineBlocks: true }).system;
+    expect(codexA.slice(0, codexA.indexOf("\n<bot>\n"))).toContain(INLINE_EXAMPLES);
     expect(INLINE_BLOCK_GUIDANCE.length).toBeLessThan(3600);
   });
   /** The example lines of the guidance: `label: {json}`, one block each. */
@@ -195,8 +188,8 @@ describe("a Claude head with app workers writes only <card> (the guidance moved 
   it("has the <card> rule and the rule for when to use it, and neither the chart rule nor the examples", () => {
     for (const role of ["main", "manager", "bot"] as const) {
       const text = head("claude", true, true, role);
-      expect(text).toContain(CARD_TAG_RULE);
-      expect(text).toContain(REPLY_SHAPE_RULE);
+      expect(text).toContain("<card title=\"short title\">");
+      expect(text).toContain("Reply like to a busy CEO: at most 3 short plain sentences");
       expect(text).not.toContain(INLINE_BLOCK_GUIDANCE);
       expect(text).not.toContain("<show name=\"inline-chart\">{chart}</show>");
       expect(text).not.toContain(INLINE_EXAMPLES.split("\n")[0]!);
@@ -223,26 +216,30 @@ describe("a Claude head with app workers writes only <card> (the guidance moved 
     expect(REPLY_SHAPE_RULE.length).toBeLessThan(4_300);
     expect(head("claude", true)).not.toContain(INLINE_EXAMPLES);
   });
-  it("keeps the guidance where a head cannot write <card>: native Claude subagents, Codex, and any bot without the guidance", () => {
-    expect(head("claude", false)).toContain(INLINE_BLOCK_GUIDANCE);
-    expect(head("claude", false)).not.toContain(REPLY_SHAPE_RULE);
-    expect(head("codex", true)).toContain(INLINE_BLOCK_GUIDANCE);
-    expect(head("codex", true)).not.toContain(REPLY_SHAPE_RULE);
-    expect(head("claude", true, false)).not.toContain(REPLY_SHAPE_RULE);
-    expect(head("claude", true, false)).not.toContain("Inline blocks");
+  it("keeps inline-block <show> guidance where a head cannot write <card>: native Claude subagents, Codex, and any bot without the guidance", () => {
+    expect(head("claude", false)).toContain('<show name="inline-report-block">');
+    expect(head("claude", false)).toContain(INLINE_EXAMPLES);
+    expect(head("claude", false)).not.toContain('<card title="');
+    expect(head("codex", true)).toContain('<show name="inline-report-block">');
+    expect(head("codex", true)).toContain(INLINE_EXAMPLES);
+    expect(head("codex", true)).not.toContain('<card title="');
+    expect(head("claude", true, false)).not.toContain('<card title="');
+    expect(head("claude", true, false)).not.toContain(INLINE_EXAMPLES);
   });
-  it("Maintainer keeps the guidance: a card of its own would hand the chart it describes back to itself", () => {
+  it("Maintainer keeps <show> guidance: a card of its own would hand the chart it describes back to itself", () => {
     const maintainer = { ...profile("bot"), id: "DEC0DE00-0000-4000-8000-00000000DEC0" };
     const text = desktopPrompts(botPrompts({ profile: maintainer, engine: "claude", inlineBlocks: true }), maintainer, "claude", true, reportSlots(tool), undefined, true).system;
-    expect(text).toContain(INLINE_BLOCK_GUIDANCE);
-    expect(text).not.toContain(REPLY_SHAPE_RULE);
+    expect(text).toContain('<show name="inline-report-block">');
+    expect(text).toContain(INLINE_EXAMPLES);
+    expect(text).not.toContain('<card title="');
     expect(headWritesCards("claude", true, true, true)).toBe(false);
     expect(headWritesCards("claude", true, true, false)).toBe(true);
     for (const [engine, workers, guidance] of [["codex", true, true], ["agy", true, true], ["claude", false, true], ["claude", true, false]] as const) expect(headWritesCards(engine, workers, guidance, false), `${engine} ${workers} ${guidance}`).toBe(false);
   });
   it("the card worker's fixed system prompt has the chart rule and every example the head lost, once", () => {
     const text = cardSystemPrompt({ components: "- inline-chart: a chart", others: "", scriptsDir: "/p/.bot/card-scripts" });
-    expect(text).toContain(CARD_CHART_RULE);
+    expect(text).toContain("Use only exact schema fits");
+    expect(text).toContain("never force or hand-draw");
     expect(text).toContain(INLINE_EXAMPLES);
     expect(text.split(INLINE_EXAMPLES).length).toBe(2);
     // The card worker has no exit that draws the figure itself; the head's own guidance (a head that cannot write <card>) keeps the matplotlib exit as it was.
@@ -264,14 +261,12 @@ describe("the shape of a reply (2026-11-19, the user: the bot rarely drew a prog
   };
   /** The bullet of the shape rule that starts with `start`. */
   const bullet = (start: string): string => REPLY_SHAPE_RULE.split("\n").find((line) => line.startsWith(`  * ${start}`)) ?? "";
-  it("a head that writes <card> has the shape rule as one block right after the language rule, before the markdown line and the <card> rule", () => {
+  it("a head that writes <card> opens <reply> with CEO brevity and shape rules before <card> details and form rules", () => {
     const at = (text: string) => claudeHead.indexOf(text);
-    expect(at(REPLY_SHAPE_RULE)).toBeGreaterThan(-1);
-    expect(at("At most 3 sentences")).toBeGreaterThan(-1);
-    expect(at("At most 3 sentences")).toBeLessThan(at(REPLY_SHAPE_RULE));
-    expect(at(REPLY_SHAPE_RULE)).toBeLessThan(at("- Replies may use markdown"));
-    expect(at(REPLY_SHAPE_RULE)).toBeLessThan(at(CARD_TAG_RULE));
-    expect(claudeHead.split(REPLY_SHAPE_RULE).length).toBe(2); // once, not also as a clause somewhere else
+    expect(at("Reply like to a busy CEO: at most 3 short plain sentences")).toBeGreaterThan(-1);
+    expect(at("Reply like to a busy CEO")).toBeLessThan(at('<card title="short title">'));
+    expect(at('<card title="short title">')).toBeLessThan(at("Plain prose, no headings"));
+    expect(claudeHead.split("Reply like to a busy CEO").length).toBe(2);
   });
   it("a status answer is ONE <card>, asked for or volunteered, however few the numbers, and never an answer that it cannot be seen", () => {
     const s = bullet("The user asks where things stand");
@@ -301,7 +296,9 @@ describe("the shape of a reply (2026-11-19, the user: the bot rarely drew a prog
   it("each trigger of the old rule is still there, in the one block: status, progress by group, comparison, chart, timeline, cause chain, baseline and target; bullets in order", () => {
     for (const trigger of ["where things stand", "progress by group", "a comparison", "a chart of any kind", "a timeline", "a cause chain", "against a baseline", "against a target"]) {
       expect(REPLY_SHAPE_RULE, trigger).toContain(trigger);
-      expect(claudeHead, `${trigger} in the head prompt`).toContain(trigger);
+    }
+    for (const trigger of ["Where things stand", "comparison", "any chart", "timeline", "cause chain", "target/baseline", "spend vs cap", "ETAs"]) {
+      expect(claudeHead, `${trigger} in the v2 head prompt`).toContain(trigger);
     }
     const at = (start: string) => REPLY_SHAPE_RULE.indexOf(`  * ${start}`);
     expect(at("A decision the user must make")).toBeGreaterThan(0);
@@ -366,11 +363,12 @@ describe("the shape of a reply (2026-11-19, the user: the bot rarely drew a prog
   it("no sentence tells a head that plain text is enough for few numbers of a status (the exception that kept the status answers as text): the 4-facts exception is only for what is not a status", () => {
     expect(claudeHead).not.toContain("Plain text stays right");
     expect(claudeHead).not.toMatch(/fewer than about 4 facts(?! that is not a status)/);
-    expect(claudeHead).toContain("anything with fewer than about 4 facts that is not a status: plain sentences, no card.");
+    expect(claudeHead).toContain("under 4 non-status facts: at most 3 plain sentences, no headings, lists or card");
   });
-  it("a head that cannot write <card> (Codex, native subagents) keeps the guidance with its own progress sentence and the text exception after it", () => {
-    expect(codexHead).toContain(INLINE_BLOCK_GUIDANCE);
-    expect(codexHead).not.toContain(REPLY_SHAPE_RULE);
+  it("a head that cannot write <card> (Codex, native subagents) keeps the <show> inline-block guidance with its own progress sentence", () => {
+    expect(codexHead).toContain('<show name="inline-report-block">');
+    expect(codexHead).toContain(INLINE_EXAMPLES);
+    expect(codexHead).not.toContain('<card title="');
     const s = sentence(INLINE_BLOCK_GUIDANCE);
     expect(s).toMatch(/progress or status/);
     expect(s).toMatch(/asked for or volunteered \(after a routine or worker report\)/);
@@ -408,15 +406,15 @@ describe("the report page line and the inline guidance (M2: the plugin's line is
     for (const [inlineBlocks, engine, role, workers] of [[true, "claude", "manager", false], [true, "claude", "manager", true], [false, "claude", "manager", true], [true, "claude", "main", true], [true, "claude", "bot", false], [true, "codex", "manager", false], [true, "agy", "manager", true]] as const) {
       const text = page(inlineBlocks, engine, role, workers).system;
       expect(lines(text), `${inlineBlocks} ${engine} ${role} ${workers}`).toHaveLength(1);
-      expect(lines(text)[0].replace(/ '[^']*<english-name>\.html'/, "").replace(/ \S*<english-name>\.html/, "")).toBe(line.replace(/ '[^']*<english-name>\.html'/, "").replace(/ \S*<english-name>\.html/, ""));
+      expect(lines(text)[0].replace(/ '[^']*<english-name>\.html'/, "").replace(/ \S*<english-name>\.html/, "")).toBe(line.slice(2).replace(/ '[^']*<english-name>\.html'/, "").replace(/ \S*<english-name>\.html/, ""));
       expect(text).not.toContain("Default is inline; a report page is made only when asked.");
     }
     for (const role of ["main", "manager", "bot"] as const) expect(page(true, "claude", role).codexWorkerSystem).toContain(LINE_MARK);
   });
-  it("a bot with the guidance keeps the page line next to the results rule, and the rest of the guidance untouched", () => {
+  it("a bot with the guidance keeps the page line in <reply> alongside the inline-block guidance and ask-only invariant", () => {
     const text = page(true, "claude", "manager", false).system;
-    expect(text).toContain(INLINE_BLOCK_GUIDANCE);
-    expect(text).toContain(RESULTS_LIST_INLINE);
+    expect(text).toContain(INLINE_EXAMPLES);
+    expect(text).toContain("a page is made only when the user asked or agreed (invariant 6)");
     expect(lines(text)).toHaveLength(1);
   });
   it("the line names no inline blocks (Antigravity, Codex workers and a bot without the guidance have none), and the component docs and the skill send nothing to a page on their own", () => {
@@ -445,22 +443,19 @@ describe("what a worker hands back (inline first)", () => {
   it("a bot with the guidance tells its workers to hand back the data and a re-runnable script path (never component JSON; the head shows it with a <card>), a page only on request or after the bot asked and the user agreed", () => {
     for (const role of ["manager", "bot"] as const) {
       const text = told(true, role);
-      expect(text).toContain(INLINE_HANDOFF_SENTENCE);
+      expect(text).toContain("A worker that gathers numbers hands back the numbers and, if it had to gather them, a re-runnable read-only script under .bot/card-scripts/<name>/; you show them with a <card>.");
       expect(INLINE_HANDOFF_SENTENCE).toMatch(/hands back the data \(numbers or rows, concise\) plus, when it had to be gathered, the path of a re-runnable read-only script/);
       expect(INLINE_HANDOFF_SENTENCE).toMatch(/never component JSON; you show it with a <card>/);
       expect(INLINE_HANDOFF_SENTENCE).not.toMatch(/ready-to-paste|inline-chart|inline-report-block/);
       expect(INLINE_HANDOFF_SENTENCE).toContain(".bot/card-scripts/<name>/");
       expect(INLINE_HANDOFF_SENTENCE).toMatch(/A page only if the user asked or agreed after you asked/);
-      // It ends the Claude workers line (its own line of the prompt), after what is already there.
-      expect(text.split("\n").find((line) => line.startsWith("- Hand all real work"))?.endsWith(` ${INLINE_HANDOFF_SENTENCE}`)).toBe(true);
     }
   });
-  it("is told to nobody else: no guidance, the main bot, Codex, Antigravity and an onRequest bot get the prompt as it was", () => {
-    expect(told(false)).not.toContain("A worker hands back");
-    expect(told(true, "main")).not.toContain("A worker hands back");
-    expect(told(true, "manager", "codex")).not.toContain("A worker hands back");
-    expect(told(true, "manager", "agy")).not.toContain("A worker hands back");
-    expect(told(true, "manager", "claude", "onRequest")).not.toContain("A worker hands back");
+  it("is told to nobody else: no guidance, the main bot, Codex and Antigravity do not get the card-numbers handoff rule", () => {
+    expect(told(false)).not.toContain("A worker that gathers numbers");
+    expect(told(true, "main")).not.toContain("A worker that gathers numbers");
+    expect(told(true, "manager", "codex")).not.toContain("A worker that gathers numbers");
+    expect(told(true, "manager", "agy")).not.toContain("A worker that gathers numbers");
   });
   it("is about 70 tokens (about 320 characters)", () => {
     expect(INLINE_HANDOFF_SENTENCE.length).toBeLessThan(330);

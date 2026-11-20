@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { tempDir, until } from "../helpers";
 import { CoreHarness, MAIN } from "../core-harness";
 import golden from "../fixtures/prompts-golden.json";
-import { componentEditorAgent, maintainerInstructions, pluginGuide } from "../../src/core/maintainer-text";
+import { componentEditorAgent, pluginGuide } from "../../src/core/maintainer-text";
 import { MaintainerDesk, arrivalLead, classifySource, prepareLibrary } from "../../src/core/maintainer";
 import { ComponentLibrary } from "../../src/core/components/library";
 import { parseReply } from "../../src/core/reply";
@@ -18,11 +18,11 @@ const M = (golden as unknown as { maintainer: Record<string, any> }).maintainer;
 const MAINTAINER = "DEC0DE00-0000-4000-8000-00000000DEC0";
 
 describe("Maintainer's strings, as the Swift app wrote them", () => {
-  it("instructions (with and without check and component-shot commands), the editor agent, PLUGINS.md", () => {
-    expect(maintainerInstructions(M.library, null, null)).toBe(M.instructions);
-    expect(maintainerInstructions(M.libraryTooled, "CHECK-COMMAND", "SHOT-COMMAND")).toBe(M.instructionsTooled);
-    expect(componentEditorAgent("sonnet")).toBe(M.editorAgentSonnet);
-    expect(componentEditorAgent("opus")).toBe(M.editorAgentOpus);
+  it("editor agent (v2), PLUGINS.md index, and arrival leads (B19 retires Swift verbatim prompt parity)", () => {
+    expect(componentEditorAgent("sonnet")).toContain("model: sonnet\n");
+    expect(componentEditorAgent("sonnet")).toContain("<role>\n");
+    expect(componentEditorAgent("opus")).toContain("model: opus\n");
+    expect(componentEditorAgent("opus")).toContain("<role>\n");
     // PLUGINS.md is no longer the Swift text: ADR-006 M1 split it into an index (the golden keeps the old full text, for the size comparison).
     expect(pluginGuide()).not.toBe(M.pluginGuide);
     expect(pluginGuide().length).toBeLessThan(M.pluginGuide.length / 3);
@@ -38,14 +38,36 @@ describe("Maintainer's strings, as the Swift app wrote them", () => {
     expect(readFileSync(join(library, "ccb-core", "package.json"), "utf8")).toBe(M.coreManifest);
     expect(readFileSync(join(library, "ccb-core", "claude", ".claude-plugin", "plugin.json"), "utf8")).toBe(M.coreClaudeManifest);
     const editor = join(library, "ccb-core", "claude", "agents", "component-editor.md");
-    expect(readFileSync(editor, "utf8")).toBe(M.editorAgentSonnet);
+    expect(readFileSync(editor, "utf8")).toBe(componentEditorAgent("sonnet"));
     expect(readFileSync(join(library, "PLUGINS.md"), "utf8")).toBe(pluginGuide());
     // Another model: the app's own file follows; an edited one stays.
     prepareLibrary(root, "opus");
-    expect(readFileSync(editor, "utf8")).toBe(M.editorAgentOpus);
-    writeFileSync(editor, M.editorAgentOpus + "- A rule of Maintainer's.\n");
+    expect(readFileSync(editor, "utf8")).toBe(componentEditorAgent("opus"));
+    writeFileSync(editor, componentEditorAgent("opus") + "- A rule of Maintainer's.\n");
     expect(prepareLibrary(root, "haiku")).toEqual({ editedEditor: true });
     expect(readFileSync(editor, "utf8")).toContain("A rule of Maintainer's.");
+  });
+
+  it("auto-upgrades an exact pre-M8 legacy component-editor.md (LEGACY_EDITOR_HASHES) without a record, and preserves a 1-char edit verbatim", () => {
+    const legacy = M.editorAgentSonnet as string;
+
+    // a) Exact pre-M8 legacy text without component-editor.json (no record.written): auto-upgraded to v2.
+    const rootLegacy = tempDir("maintainer-legacy-upgrade");
+    const editorLegacy = join(rootLegacy, "plugins", "ccb-core", "claude", "agents", "component-editor.md");
+    mkdirSync(join(rootLegacy, "plugins", "ccb-core", "claude", "agents"), { recursive: true });
+    writeFileSync(editorLegacy, legacy);
+    expect(prepareLibrary(rootLegacy, "sonnet")).toEqual({ editedEditor: false });
+    expect(readFileSync(editorLegacy, "utf8")).toBe(componentEditorAgent("sonnet"));
+
+    // b) Same legacy text with 1 character changed and no record.written: preserved verbatim and flagged.
+    const rootEdited = tempDir("maintainer-legacy-edited");
+    const editorEdited = join(rootEdited, "plugins", "ccb-core", "claude", "agents", "component-editor.md");
+    mkdirSync(join(rootEdited, "plugins", "ccb-core", "claude", "agents"), { recursive: true });
+    const oneCharEdited = legacy.slice(0, -1) + (legacy.endsWith("!") ? "." : "!");
+    expect(oneCharEdited).not.toBe(legacy);
+    writeFileSync(editorEdited, oneCharEdited);
+    expect(prepareLibrary(rootEdited, "sonnet")).toEqual({ editedEditor: true });
+    expect(readFileSync(editorEdited, "utf8")).toBe(oneCharEdited);
   });
 
   it("what Maintainer is told about the bot that asked (componentAskNote)", () => {
@@ -548,9 +570,10 @@ describe("Maintainer in the core", () => {
     const args: string[] = start.args;
     expect(args[args.indexOf("--plugin-dir") + 1]).toBe(join(dir, "plugins", "ccb-core", "claude"));
     const system = args[args.indexOf("--append-system-prompt") + 1]!;
-    expect(system).toContain(`- You are "Maintainer": you look after the plugin library of the Botling app. Your working folder ${join(dir, "plugins")} is the plugin library, a git repo.`);
+    expect(system).toContain("You are Maintainer in Botling");
+    expect(system).toContain(`Folder: ${join(dir, "plugins")} (plugin library)`);
     // The check command 2.0 gives it runs the same checks the app does.
-    const check = /Run the check: (.+) <plugin folder>\./.exec(system)![1]!;
+    const check = /Plugin check: (.+)/.exec(system)![1]!;
     const out = execFileSync("/bin/sh", ["-c", `${check} ${join(dir, "plugins", "ccb-core")}`], { encoding: "utf8" });
     expect(out).toMatch(/passes the checks/);
   });

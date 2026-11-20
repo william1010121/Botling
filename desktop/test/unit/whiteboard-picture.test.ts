@@ -34,23 +34,18 @@ describe("<whiteboard> in a reply", () => {
 
 describe("the line bots are told", () => {
   const profile = (role: "main" | "manager" | "bot") => ({ name: "P", role, folder: "/tmp/p", memoryPath: role === "main" ? "memory.md" : ".bot/memory.md", job: role === "bot" ? "News" : null });
-  it("is added after the <show> lines for every bot but the main bot; the Swift-matched prompts stay as they are", () => {
+  it("is added in <actions> for every bot but the main bot (and omitted from base botPrompts)", () => {
     for (const role of ["manager", "bot"] as const) {
       const plain = botPrompts({ profile: profile(role) });
       const system = desktopPrompts(plain, profile(role)).system;
       expect(plain.system).not.toContain("<whiteboard");
-      // Right after the <show> line come the card-scripts line (0589b74b: every bot but the main bot has it) and then the picture line.
-      const at = system.indexOf(`\n- ${WHITEBOARD_PICTURE_LINE}\n`);
-      expect(at).toBeGreaterThan(0);
-      expect(system.slice(0, at)).toMatch(/<\/show> to your reply\.\n  Preprocess scripts you write for your own cards go in \.bot\/card-scripts\/[^\n]*$/);
+      const actions = system.slice(system.indexOf("<actions>\n"), system.indexOf("</actions>"));
+      expect(actions).toContain(`- ${WHITEBOARD_PICTURE_LINE}`);
     }
     const main = botPrompts({ profile: profile("main") });
-    // The main bot gets no picture line; its desktop changes are removing bots through the app (<remove-bot>) and a script waking it.
-    // With claudeWorkers off (the 4th argument) a <card> would only fail, so its rule goes too.
-    expect(desktopPrompts(main, profile("main"), "claude", false).system).toBe(`${main.system
-      .replace(`\n${CARD_TAG_RULE}`, "")
-      .replace(/^- Routines support [^\n]*\n(?:  [^\n]*\n)*?  Claude may edit this legacy file[^\n]*$/m, () => routinesRule("/tmp/p/routines.cron"))
-      .replace("To remove or rename a bot, tell the user to right-click it in the left column.", "To rename a bot, tell the user to right-click it in the left column; to remove one, use <remove-bot> (below).")}\n${REMOVE_BOT_RULE}`);
+    const mainDesktop = desktopPrompts(main, profile("main"), "claude", false).system;
+    expect(mainDesktop).not.toContain("<whiteboard");
+    expect(mainDesktop).toContain("<remove-bot");
     expect(WHITEBOARD_PICTURE_LINE).toContain('<whiteboard name="component" size="1x1">JSON</whiteboard>');
     expect(WHITEBOARD_PICTURE_LINE).not.toContain("\n");
     // It is the core's one-line slot entry (actions.tags, no components on Antigravity); botling.whiteboard's own line of the same id adds the skill to load.

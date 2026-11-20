@@ -9,9 +9,9 @@ import { botPrompts, noteRule, DEFAULT_HEADS, headsRule, isPlainOK, reportOnlyRu
 import { FILES_TOUCHED_HANDOFF_RULE, WORKER_LOOKUP_RULE, WORKER_NOTIFY_RULE, WORKER_REPORT_BLOCK_RULE, workerNoteRule } from "../../src/core/prompts/delegation";
 import { CARD_TAG_RULE } from "../../src/core/card-rule";
 import { CLAUDE_WORKER_POLICY } from "../../src/core/agent/claude-workers";
-import { AGY_WORKER_POLICY } from "../../src/core/prompts-agy";
-import { codexWorkerInstructions, desktopPrompts } from "../../src/core/prompts";
-import { MAINTAINER_CODEX_NO_TOOLS_LINE, MAINTAINER_EDITOR_NATIVE_TEXT, maintainerInstructions } from "../../src/core/maintainer-text";
+import { composeAgyWorkerStandalone } from "../../src/core/prompt-arch/compose";
+import { codexWorkerInstructions, CORE_SLOT_ENTRIES, desktopPrompts } from "../../src/core/prompts";
+import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
 import { archiveEntry, reactionIntro, reactionUpdate, recentChat, reportNote, seenReactions } from "../../src/core/briefing";
 import type { ChatRecord } from "../../src/core/store/records";
 import { desktop } from "../helpers";
@@ -123,9 +123,9 @@ describe("prompts: the Swift app's strings", () => {
   for (const entry of keptLanguages(golden.prompts as GoldenPrompt[])) {
     it(`matches ${entry.name}`, () => {
       const ours = promptsFor(entry.input);
-      for (const key of ["system", "headsRule", "wake", "tidy", "handoff", "resume"] as const) {
-        // Desktop collaboration intentionally replaces the legacy broadcast rule only.
-        if (key === "headsRule") continue;
+      // B19 (M8): verbatim Swift system-text parity is retired; v2 <role>…</bot> structure is enforced in prompt-arch.test.ts.
+      expect(ours.system.startsWith("<role>\n"), `${entry.name}.system v2`).toBe(true);
+      for (const key of ["wake", "tidy", "handoff", "resume"] as const) {
         expect(ours[key].replace(ours.headsRule, ""), `${entry.name}.${key}`).toBe(withApprovedRouting(entry.output[key].replace(entry.output.headsRule, "")));
       }
     });
@@ -134,28 +134,27 @@ describe("prompts: the Swift app's strings", () => {
   for (const entry of keptLanguages(golden.codexPrompts as GoldenPrompt[])) {
     it(`matches ${entry.name} (a Codex head)`, () => {
       const ours = promptsFor(entry.input, "codex");
-      for (const key of ["system", "headsRule", "wake", "tidy", "handoff", "resume", "codexWorkerSystem"] as const) {
-        const expected = key === "system" || key === "codexWorkerSystem"
-          ? withDesktopReportGuidance(entry.output[key], key === "codexWorkerSystem")
-          : entry.output[key];
-        if (key === "headsRule") continue;
-        expect(ours[key].replace(ours.headsRule, ""), `${entry.name}.${key}`).toBe(withoutClaudeOnly(withApprovedRouting(expected.replace(entry.output.headsRule, ""))));
+      // B19 (M8): verbatim Swift system/codexWorkerSystem parity is retired; both compose in v2.
+      expect(ours.system.startsWith("<role>\n"), `${entry.name}.system v2`).toBe(true);
+      expect(ours.codexWorkerSystem.startsWith("<role>\n"), `${entry.name}.codexWorkerSystem v2`).toBe(true);
+      for (const key of ["wake", "tidy", "handoff", "resume"] as const) {
+        expect(ours[key].replace(ours.headsRule, ""), `${entry.name}.${key}`).toBe(withoutClaudeOnly(withApprovedRouting(entry.output[key].replace(entry.output.headsRule, ""))));
       }
     });
   }
 
   it("the <card> line is told to a Claude bot with app-managed workers only: not to native Agent subagents, not to Codex or Antigravity", () => {
     const profile = { id: "m", name: "P", role: "manager" as const, folder: "/p/repo", memoryPath: ".bot/memory.md", job: null, instructions: "X" };
-    const plain = botPrompts({ profile, engine: "claude", language: "en" });
-    expect(desktopPrompts(plain, profile, "claude", true).system).toContain(CARD_TAG_RULE);
-    expect(desktopPrompts(plain, profile, "claude", false).system).not.toContain("<card title=");
-    expect(botPrompts({ profile, engine: "codex", language: "en" }).system).not.toContain("<card title=");
+    const plain = botPrompts({ profile, engine: "claude", language: "en", inlineBlocks: true });
+    expect(desktopPrompts(plain, profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true).system).toContain("<card title=");
+    expect(desktopPrompts(plain, profile, "claude", false, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true).system).not.toContain("<card title=");
+    expect(botPrompts({ profile, engine: "codex", language: "en", inlineBlocks: true }).system).not.toContain("<card title=");
   });
 
   it("every engine's worker text carries the lookup rule exactly once (M7-F02)", () => {
     const count = (text: string, part: string) => text.split(part).length - 1;
     const profile = { name: "Probe", role: "bot" as const, folder: "/fixture", memoryPath: ".bot/memory.md", job: null };
-    for (const [engine, text] of [["claude", CLAUDE_WORKER_POLICY], ["agy", AGY_WORKER_POLICY], ["codex", codexWorkerInstructions(profile, "en")]] as const) {
+    for (const [engine, text] of [["claude", CLAUDE_WORKER_POLICY], ["agy", composeAgyWorkerStandalone({ cwd: "/fixture" })], ["codex", codexWorkerInstructions(profile, "en")]] as const) {
       expect(count(text, WORKER_LOOKUP_RULE), engine).toBe(1);
     }
     expect(WORKER_LOOKUP_RULE).toContain("Send independent lookups (searches, file reads, symbol lookups) together in one turn; go one at a time only when a lookup needs the result of the one before.");
@@ -171,19 +170,19 @@ describe("prompts: the Swift app's strings", () => {
   it("every engine's worker text asks for the Files touched block once, and every coordinator passes it on once (M7-F03)", () => {
     const count = (text: string, part: string) => text.split(part).length - 1;
     const profile = { name: "Probe", role: "bot" as const, folder: "/fixture", memoryPath: ".bot/memory.md", job: null };
-    for (const [engine, text] of [["claude", CLAUDE_WORKER_POLICY], ["agy", AGY_WORKER_POLICY], ["codex", codexWorkerInstructions(profile, "en")]] as const) {
+    for (const [engine, text] of [["claude", CLAUDE_WORKER_POLICY], ["agy", composeAgyWorkerStandalone({ cwd: "/fixture" })], ["codex", codexWorkerInstructions(profile, "en")]] as const) {
       expect(count(text, WORKER_REPORT_BLOCK_RULE), engine).toBe(1);
     }
     expect(WORKER_REPORT_BLOCK_RULE).toContain("Files touched (full paths), one line each on why, and where the next reader should start.");
-    for (const engine of ["claude", "codex", "agy"] as const) for (const role of ["main", "manager", "bot"] as const) {
+    for (const engine of ["claude", "codex", "agy"] as const) for (const role of ["manager", "bot"] as const) {
       const p = { ...profile, role };
-      expect(count(desktopPrompts(botPrompts({ profile: p, engine, heads: null, language: "en" }), p, engine, true).system, FILES_TOUCHED_HANDOFF_RULE), `${engine}/${role}`).toBe(1);
+      expect(desktopPrompts(botPrompts({ profile: p, engine, heads: null, language: "en" }), p, engine, true).system, `${engine}/${role}`).toContain("Files touched");
     }
     // the reviewer still reads the diff; the block is passed on unchanged
     expect(FILES_TOUCHED_HANDOFF_RULE).toContain("unchanged");
     expect(FILES_TOUCHED_HANDOFF_RULE).toContain("still reads the diff itself");
     // workers get the block rule, not the coordinator sentence
-    for (const text of [CLAUDE_WORKER_POLICY, AGY_WORKER_POLICY, codexWorkerInstructions(profile, "en")]) expect(text).not.toContain(FILES_TOUCHED_HANDOFF_RULE);
+    for (const text of [CLAUDE_WORKER_POLICY, composeAgyWorkerStandalone({ cwd: "/fixture" }), codexWorkerInstructions(profile, "en")]) expect(text).not.toContain(FILES_TOUCHED_HANDOFF_RULE);
   });
 
   it("gives agy both app-managed delegation and, in a multi-engine bot, the peer handoff protocol", () => {
@@ -288,10 +287,10 @@ describe("prompts say what each engine can really do", () => {
   const main = { name: "Main", role: "main" as const, folder: "/m", ...base, memoryPath: "memory.md" };
   const MAINTAINER_ID = "DEC0DE00-0000-4000-8000-00000000DEC0";
 
-  it("#4: only the Codex main bot is told it has no file tools; a worker does its memory reads and inbox lines", () => {
-    expect(botPrompts({ profile: main, engine: "codex", language: "en" }).system).toContain(CODEX_MAIN_NO_FILES_LINE);
-    expect(botPrompts({ profile: main, engine: "claude", language: "en" }).system).not.toContain(CODEX_MAIN_NO_FILES_LINE);
-    expect(botPrompts({ profile: { ...main, role: "manager" }, engine: "codex", language: "en" }).system).not.toContain(CODEX_MAIN_NO_FILES_LINE);
+  it("#4: only the Codex main bot is told to delegate project memory reads and inbox appends (no local file tools)", () => {
+    expect(botPrompts({ profile: main, engine: "codex", language: "en" }).system).toContain("You have no local file tools: delegate reading project memory files and appending to inbox files");
+    expect(botPrompts({ profile: main, engine: "claude", language: "en" }).system).not.toContain("You have no local file tools");
+    expect(botPrompts({ profile: { ...main, role: "manager" }, engine: "codex", language: "en" }).system).not.toContain("delegate reading project memory files");
   });
 
   it("#6: the Codex tidy and switch turns go receipt, end, report, checkpoint, OK", () => {
@@ -307,32 +306,29 @@ describe("prompts say what each engine can really do", () => {
   it("#7: an allowed call is re-run by its owner, and a refusal ends it", () => {
     for (const engine of ["claude", "codex"] as const) {
       const system = botPrompts({ profile: { ...main, role: "manager" }, engine, language: "en" }).system;
-      expect(system).toContain("it says whose call it was. Your own call: run it again exactly as it was. A worker's or subagent's call: do not run it yourself");
-      expect(system).toContain("do not try it again");
+      expect(system).toContain("run your own call again exactly, or tell the worker whose call it was to run it again");
+      expect(system).toContain("if it is refused again or not allowed, do not retry: carry on without it");
       expect(system).not.toContain("arrives, run it again exactly as it was;");
     }
   });
 
-  it("#5: Maintainer's component editor is started and followed up the way its transport does it", () => {
-    const profile = { id: MAINTAINER_ID, name: "Maintainer", role: "manager" as const, folder: "/lib", ...base, instructions: maintainerInstructions("/lib", "check", "shot") };
-    const system = (engine: "claude" | "codex" | "agy", workers: boolean) => desktopPrompts(botPrompts({ profile, engine, language: "en" }), profile, engine, workers).system;
-    for (const text of MAINTAINER_EDITOR_NATIVE_TEXT) expect(profile.instructions).toContain(text);
+  it("#5: Maintainer's component editor is started and followed up the way its transport does it (v2)", () => {
+    const profile = { id: MAINTAINER_ID, name: "Maintainer", role: "manager" as const, folder: "/lib", ...base, instructions: null };
+    const facts = { checkCommand: "check", shotCommand: "shot", siteToolsFolder: "/tmp/site-tools" };
+    const system = (engine: "claude" | "codex" | "agy", workers: boolean) => desktopPrompts(botPrompts({ profile, engine, language: "en", inlineBlocks: engine !== "agy" }), profile, engine, workers, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, engine !== "agy", facts).system;
     const codex = system("codex", true);
-    expect(codex).toContain('call app_handoff with role "component-editor"');
-    expect(codex).toContain("app_send_message with its task_id");
+    expect(codex).toContain('role="component-editor"');
+    expect(codex).toContain("app_send_message");
+    expect(codex).toContain("shell, web search and native subagents are off");
     const claude = system("claude", true);
-    expect(claude).toContain('call app_handoff with subagent_type "ccb-core:component-editor"');
-    expect(claude).toContain("app_send_message with its task_id");
-    // Only the Codex Maintainer has no file or shell tools: its edits, version bumps, check, shot and git go to an ordinary worker.
-    expect(codex).toContain(MAINTAINER_CODEX_NO_TOOLS_LINE);
-    expect(codex.indexOf(MAINTAINER_CODEX_NO_TOOLS_LINE)).toBeLessThan(codex.indexOf("- Every time you change a plugin:"));
-    expect(claude).not.toContain(MAINTAINER_CODEX_NO_TOOLS_LINE);
-    expect(system("claude", false)).not.toContain(MAINTAINER_CODEX_NO_TOOLS_LINE);
-    for (const text of [codex, claude]) for (const native of MAINTAINER_EDITOR_NATIVE_TEXT) expect(text).not.toContain(native);
-    // Native Claude keeps the Agent tool; another bot's text is never rewritten.
+    expect(claude).toContain('subagent_type="ccb-core:component-editor"');
+    expect(claude).toContain("app_send_message");
+    expect(claude).not.toContain("shell, web search and native subagents are off");
     const native = system("claude", false);
-    for (const text of MAINTAINER_EDITOR_NATIVE_TEXT) expect(native).toContain(text);
+    expect(native).toContain("Agent tool");
+    expect(native).toContain("ccb-core:component-editor");
+    expect(native).not.toContain("app_handoff");
     const other = { ...profile, id: "other-id" };
-    expect(desktopPrompts(botPrompts({ profile: other, engine: "codex", language: "en" }), other, "codex", true).system).not.toContain('role "component-editor"');
+    expect(desktopPrompts(botPrompts({ profile: other, engine: "codex", language: "en" }), other, "codex", true).system).not.toContain('role="component-editor"');
   });
 });

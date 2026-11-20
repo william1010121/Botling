@@ -1,58 +1,22 @@
-// Composes a text from a layout: the fragments in order, each left out when its `when` says so, joined by a line break. No fragment reads another's text,
-// and nothing is added to the result afterwards (the invariant of design.md §1: one text written in one go, no sentence appended after the fact).
-import { MONITOR_HANDBACK } from "../agent/monitor-policy";
-import { CARD_CHART_RULE, INLINE_EXAMPLES } from "../inline-blocks";
+// Composes every Botling system text in the v2 layout (prompt architecture M8, design.md §1):
+// one text written in one go from typed fragments, with zero post-hoc patching or legacy layouts.
 import type { OrchestrationRules } from "../orchestration/default-rules";
-import { agyWorkerPolicy } from "../prompts-agy";
-import { SPEC_DENIED } from "../spec-guard";
-import { ACTIONS_FRAGMENTS } from "./fragments/actions";
-import { BOT_FRAGMENTS } from "./fragments/bot";
-import { ENGINE_FRAGMENTS } from "./fragments/engine";
-import { INVARIANTS_FRAGMENTS } from "./fragments/invariants";
-import { REPLY_FRAGMENTS } from "./fragments/reply";
-import { ROLE_FRAGMENTS } from "./fragments/role";
-import { SLOT_FRAGMENTS } from "./fragments/slots";
-import { STATE_FRAGMENTS } from "./fragments/state";
+import { makeContext, normalize } from "./context";
 import { V2_FRAGMENTS } from "./fragments/v2";
 import {
   V2_WORKER_FRAGMENTS, cardWorkerV2Sections, claudeWorkerV2Sections, componentEditorV2Sections,
-  editorFrontmatter, legacyCardProjectDir, legacyClaudeWorkerPolicy, legacySummarizerInstructions,
-  summarizerV2Sections, type V2SectionParts,
+  editorFrontmatter, summarizerV2Sections, type V2SectionParts,
 } from "./fragments/v2-workers";
-import { WORK_FRAGMENTS } from "./fragments/work";
-import { LEGACY_AGY_SYSTEM, LEGACY_SYSTEM, LEGACY_WORKER, V2_AGY_WORKER_SECTIONS, V2_CODEX_WORKER_SECTIONS, V2_SECTIONS, type V2SectionLayout } from "./layouts";
-import { cardWorkerRules } from "./notes";
+import { V2_AGY_WORKER_SECTIONS, V2_CODEX_WORKER_SECTIONS, V2_SECTIONS, type V2SectionLayout } from "./layouts";
 import type { CardWorkerInput, ClaudeWorkerInput, ComponentEditorInput, Composed, Fragment, ManifestEntry, PromptContext, SectionId, SummarizerInput } from "./types";
 
-const CARD_SHOWS_MAX = 10;
-const DEFAULT_CODEX_WORKER_FALLBACK = "Execute the assigned task yourself and return concrete evidence. Do not delegate.";
-
-export const ALL_FRAGMENTS: readonly Fragment[] = [
-  ...ROLE_FRAGMENTS, ...INVARIANTS_FRAGMENTS, ...REPLY_FRAGMENTS, ...WORK_FRAGMENTS, ...STATE_FRAGMENTS, ...ACTIONS_FRAGMENTS, ...ENGINE_FRAGMENTS, ...BOT_FRAGMENTS, ...SLOT_FRAGMENTS, ...V2_FRAGMENTS, ...V2_WORKER_FRAGMENTS,
-];
+export const ALL_FRAGMENTS: readonly Fragment[] = [...V2_FRAGMENTS, ...V2_WORKER_FRAGMENTS];
 const REGISTRY = new Map<string, Fragment>();
 for (const fragment of ALL_FRAGMENTS) {
   if (REGISTRY.has(fragment.id)) throw new Error(`prompt-arch: two fragments have the id ${fragment.id}`);
   REGISTRY.set(fragment.id, fragment);
 }
 export const fragmentById = (id: string): Fragment | undefined => REGISTRY.get(id);
-
-export function compose(layout: readonly string[], ctx: PromptContext): Composed {
-  const manifest: ManifestEntry[] = [];
-  const parts: string[] = [];
-  let length = 0;
-  for (const id of layout) {
-    const fragment = REGISTRY.get(id);
-    if (!fragment) throw new Error(`prompt-arch: the layout names ${id}, which no fragment has`);
-    if (fragment.when && !fragment.when(ctx)) continue;
-    const text = fragment.text(ctx);
-    const start = length + (parts.length ? 1 : 0);
-    manifest.push({ id, section: fragment.section, start, end: start + text.length });
-    parts.push(text);
-    length = start + text.length;
-  }
-  return { text: parts.join("\n"), manifest };
-}
 
 /**
  * Renders an ordered list of v2 sections (`<name>\n...\n</name>`, one blank line apart; empty sections omitted).
@@ -109,63 +73,66 @@ export function sectionSizes(composed: Composed): Partial<Record<SectionId, numb
   return sizes;
 }
 
-/** The instructions of the bot the context describes. */
-export const composeSystem = (ctx: PromptContext): Composed => (ctx.flags.v2 ? composeV2(ctx) : compose(ctx.engine === "agy" ? LEGACY_AGY_SYSTEM : LEGACY_SYSTEM, ctx));
+/** The system instructions of the head context (v2 only). */
+export const composeSystem = (ctx: PromptContext): Composed => composeV2(ctx);
 
-/** What the bot's app-managed workers are told (v2 when `ctx.desktop?.layout === "v2"`, else legacy byte-identical). */
+/** What the bot's app-managed Codex or Antigravity workers are told (v2 only). */
 export const composeWorker = (ctx: PromptContext): Composed => {
-  if (ctx.desktop?.layout !== "v2") return compose(LEGACY_WORKER, ctx);
   const engine: "agy" | "codex" = ctx.engine === "agy" ? "agy" : "codex";
   const workerCtx = ctx.engine === engine
     ? ctx
-    : { ...ctx, engine, flags: { ...ctx.flags, codex: engine === "codex", agy: engine === "agy" } };
+    : { ...ctx, engine, flags: { ...ctx.flags, claude: false, codex: engine === "codex", agy: engine === "agy" } };
   return composeV2Sections(engine === "agy" ? V2_AGY_WORKER_SECTIONS : V2_CODEX_WORKER_SECTIONS, workerCtx);
 };
 
-/** Composes an app-managed Claude execution worker's system text (v2 or byte-identical legacy). */
+/** Composes an app-managed Claude execution worker's system text (v2 only). */
 export function composeClaudeWorker(input: ClaudeWorkerInput = {}): Composed {
-  if (input.layout === "v2") return renderV2Sections(claudeWorkerV2Sections(input));
-  const text = [legacyClaudeWorkerPolicy(input.rules, input.shotCommand ?? null), input.agentDefinition ?? ""].filter(Boolean).join("\n\n");
-  return { text, manifest: [{ id: "legacy.worker.claude", section: "role", start: 0, end: text.length }] };
+  return renderV2Sections(claudeWorkerV2Sections(input));
 }
 
-/** Composes an app-managed Codex worker's developerInstructions (v2 or byte-identical legacy with MONITOR_HANDBACK and optional SPEC_DENIED). */
+/** Composes an app-managed Codex worker's developerInstructions (v2 only, including MONITOR_HANDBACK and optional SPEC_DENIED). */
 export function composeCodexWorker(ctx: PromptContext, options: { specLocked?: boolean } = {}): Composed {
   const specLocked = options.specLocked === true;
-  if (ctx.desktop?.layout === "v2") {
-    return composeV2Sections(V2_CODEX_WORKER_SECTIONS, { ...ctx, flags: { ...ctx.flags, workerSpecLocked: specLocked } });
-  }
-  const base = compose(LEGACY_WORKER, ctx).text;
-  const text = composeCodexWorkerFallback(base, specLocked);
-  return { text, manifest: [{ id: "legacy.worker.codex", section: "role", start: 0, end: text.length }] };
+  const workerCtx: PromptContext = { ...ctx, engine: "codex", flags: { ...ctx.flags, claude: false, codex: true, agy: false, workerSpecLocked: specLocked } };
+  return composeV2Sections(V2_CODEX_WORKER_SECTIONS, workerCtx);
 }
 
-/** Composes Codex worker developerInstructions from a raw fallback base string (used when no typed context callback is wired). */
-export function composeCodexWorkerFallback(baseInstructions: string | null | undefined, specLocked: boolean): string {
-  return [baseInstructions ?? DEFAULT_CODEX_WORKER_FALLBACK, MONITOR_HANDBACK, ...(specLocked ? [SPEC_DENIED] : [])].join("\n\n");
+/** Composes Codex worker developerInstructions in v2 when CodexThreadAdapter is instantiated standalone without workerInstructionsFor. */
+export function composeCodexWorkerStandalone(options: { cwd?: string; baseInstructions?: string | null; specLocked?: boolean } = {}): string {
+  const folder = options.cwd || ".";
+  const ctx = makeContext(normalize({
+    profile: { name: "Coordinator", role: "manager", folder, memoryPath: ".bot/memory.md", job: null, instructions: options.baseInstructions ?? null },
+    engine: "codex",
+  }));
+  return composeCodexWorker(ctx, { specLocked: options.specLocked === true }).text;
 }
 
-/** Composes an app-managed Antigravity worker's systemPrompt (v2 or byte-identical legacy with agyWorkerPolicy). */
+/** Composes an app-managed Antigravity worker's systemPrompt (v2 only). */
 export function composeAgyWorker(ctx: PromptContext, options: { rules?: OrchestrationRules } = {}): Composed {
-  const workerCtx = options.rules
-    ? { ...ctx, input: { ...ctx.input, rules: options.rules }, ...(ctx.desktop ? { desktop: { ...ctx.desktop, rules: options.rules } } : {}) }
-    : ctx;
-  if (workerCtx.desktop?.layout === "v2") return composeV2Sections(V2_AGY_WORKER_SECTIONS, workerCtx);
-  const base = compose(LEGACY_WORKER, workerCtx).text;
-  const text = composeAgyWorkerFallback(base, workerCtx.input.rules);
-  return { text, manifest: [{ id: "legacy.worker.agy", section: "role", start: 0, end: text.length }] };
+  const workerCtx: PromptContext = {
+    ...ctx,
+    engine: "agy",
+    flags: { ...ctx.flags, claude: false, codex: false, agy: true },
+    input: options.rules ? { ...ctx.input, rules: options.rules } : ctx.input,
+    ...(ctx.desktop ? { desktop: options.rules ? { ...ctx.desktop, rules: options.rules } : ctx.desktop } : {}),
+  };
+  return composeV2Sections(V2_AGY_WORKER_SECTIONS, workerCtx);
 }
 
-/** Composes Antigravity worker systemPrompt from a raw fallback base string (used when no typed context callback is wired). */
-export function composeAgyWorkerFallback(baseInstructions: string | null | undefined, rules?: OrchestrationRules): string {
-  return [baseInstructions ?? "", agyWorkerPolicy(rules)].join("\n");
+/** Composes Antigravity worker systemPrompt in v2 when AgyAcpAdapter is instantiated standalone without workerInstructionsFor. */
+export function composeAgyWorkerStandalone(options: { cwd?: string; baseInstructions?: string | null; rules?: OrchestrationRules } = {}): string {
+  const folder = options.cwd || ".";
+  const ctx = makeContext(normalize({
+    profile: { name: "Coordinator", role: "manager", folder, memoryPath: ".bot/memory.md", job: null, instructions: options.baseInstructions ?? null },
+    engine: "agy",
+    ...(options.rules ? { rules: options.rules } : {}),
+  }));
+  return composeAgyWorker(ctx, { ...(options.rules ? { rules: options.rules } : {}) }).text;
 }
 
-/** Composes a card worker's system text (M6, B15: v2 has no "Files touched" rule; legacy is byte-identical). */
+/** Composes a card worker's system text (v2 only, B15: no "Files touched" rule). */
 export function composeCardWorker(input: CardWorkerInput): Composed {
-  if (input.layout === "v2") return renderV2Sections(cardWorkerV2Sections(input));
-  const text = cardWorkerRules(input.scriptsDir, legacyCardProjectDir(input.scriptsDir), CARD_SHOWS_MAX, CARD_CHART_RULE, INLINE_EXAMPLES);
-  return { text, manifest: [{ id: "legacy.card.rules", section: "work", start: 0, end: text.length }] };
+  return renderV2Sections(cardWorkerV2Sections(input));
 }
 
 /** Composes the v2 component-editor agent body (without YAML frontmatter), for budget inspection and wrapping. */
@@ -184,9 +151,7 @@ export function composeComponentEditorV2(input: ComponentEditorInput = {}): Comp
   };
 }
 
-/** Composes the catch-up summary instruction text (M6, B16: v2 uses <role>, <invariants>, <reply>; legacy is exact Swift golden). */
+/** Composes the catch-up summary instruction text (v2 only, B16: <role>, <invariants>, <reply>). */
 export function composeSummarizer(input: SummarizerInput): Composed {
-  if (input.layout === "v2") return renderV2Sections(summarizerV2Sections(input));
-  const text = legacySummarizerInstructions(input.language);
-  return { text, manifest: [{ id: "legacy.summarizer", section: "role", start: 0, end: text.length }] };
+  return renderV2Sections(summarizerV2Sections(input));
 }

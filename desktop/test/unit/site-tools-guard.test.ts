@@ -11,7 +11,9 @@ import { ClaudeHead, SITE_TOOLS_GUARD_HOOK, type HeadConfig } from "../../src/co
 import { SITE_TOOLS_DENIED, siteToolsFolder, siteToolsGuardDecision } from "../../src/core/site-tools-guard";
 import { botPrompts } from "../../src/core/prompts";
 import { SITE_TOOLS_RULE } from "../../src/core/prompts";
-import { maintainerVisualToolRules } from "../../src/core/maintainer-text";
+import { MAINTAINER_ID } from "../../src/core/store/records";
+import { CORE_SLOT_ENTRIES, desktopPrompts } from "../../src/core/prompts";
+import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
 import { SITE_TOOLS_GUIDE_TEXT } from "../../src/main/site-tools-guide";
 import { claudeHarness } from "../claude-workers-fake";
 
@@ -108,15 +110,19 @@ describe("who is told what", () => {
     expect(SITE_TOOLS_RULE).toContain("<plugin>");
     const profile = { id: "b", name: "B", role: "manager" as const, folder: "/p", memoryPath: ".bot/memory.md", job: null, instructions: null };
     // Antigravity heads are told no Maintainer tags (the app refuses them there).
-    for (const engine of ["claude", "codex"] as const) expect(botPrompts({ profile, engine, heads: null, language: "en" } as any).system).toContain(SITE_TOOLS_RULE);
+    for (const engine of ["claude", "codex"] as const) {
+      const sys = botPrompts({ profile, engine, heads: null, language: "en" } as any).system;
+      expect(sys).toContain("Maintainer");
+      expect(sys).toContain("<plugin>");
+    }
   });
 
-  it("Maintainer builds a visual tool against the saved HTML and ends with a screenshot", () => {
-    const rules = maintainerVisualToolRules(FOLDER);
-    expect(rules).toContain(FOLDER);
-    expect(rules).toMatch(/save the target page's HTML/i);
-    expect(rules).toMatch(/screenshot/i);
-    expect(rules).toMatch(/never report a visual tool done without/i);
+  it("Maintainer v2 prompt names the browser site tools folder and points to screenshot verification", () => {
+    const prof = { id: MAINTAINER_ID, name: "Maintainer", role: "manager" as const, folder: "/lib", memoryPath: ".bot/memory.md", job: null, instructions: null };
+    const sys = desktopPrompts(botPrompts({ profile: prof, engine: "claude", inlineBlocks: true }), prof, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, { checkCommand: null, shotCommand: null, siteToolsFolder: FOLDER }).system;
+    expect(sys).toContain(FOLDER);
+    expect(sys).toMatch(/screenshot/i);
+    expect(sys).toContain("botling-maintainer");
   });
 
   it("the folder's README says Maintainer makes the tools, and how", () => {

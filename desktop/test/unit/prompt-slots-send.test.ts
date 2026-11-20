@@ -59,12 +59,12 @@ describe("CoreSend.promptSlots(): what an entry's engines and abilities do on th
     expect(given).not.toHaveProperty("requires");
     expect((given as { tool?: unknown }).tool).toEqual({ command: "report-cmd", docs: "/data/plugin-guides/botling.report/report-blocks.md" });
     for (const engine of ["claude", "codex", "agy"] as const) expect(send(() => "report-cmd").prompts(profile as never, engine).system, engine).toContain("runs report-cmd spec.json");
-    expect(resultsRule(send(() => "report-cmd").prompts(profile as never, "claude").system)).toContain(REPORT_FIRST_PAGE);
+    expect(send(() => "report-cmd").prompts(profile as never, "claude").system).toContain("A report page is built from a ReportSpec v2 JSON");
   });
-  it("an entry whose command cannot be resolved is dropped whole: no line, no literal placeholder, no results-rule swap", () => {
+  it("an entry whose command cannot be resolved is dropped whole: no line, no literal placeholder, no report slot", () => {
     for (const [name, core] of [["the command runs to nothing", send(() => null)], ["the plugin lists no such command", send(() => "report-cmd", [])]] as const) {
       expect(core.promptSlots().map((entry: { id: string }) => entry.id), name).not.toContain(REPORT_ENTRY.id);
-      expect(resultsRule(core.prompts(profile as never, "claude").system), name).toContain(HAND_WRITTEN_PAGE);
+      expect(core.prompts(profile as never, "claude").system, name).not.toContain("A report page is built from a ReportSpec v2 JSON");
       for (const engine of ["claude", "codex", "agy"] as const) {
         const system = core.prompts(profile as never, engine).system;
         expect(system, `${name} ${engine}`).not.toContain("{{command}}");

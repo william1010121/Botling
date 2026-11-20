@@ -6,7 +6,7 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { AGENT_GUARD_HOOK, ClaudeHead, agentGuardDecision, headArguments, type HeadConfig } from "../../src/core/agent/head";
 import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS } from "../../src/core/agent/claude-workers";
-import { desktopPrompts, botPrompts, CLAUDE_WORKERS_RULE, NATIVE_SUBAGENT_LINE } from "../../src/core/prompts";
+import { desktopPrompts, botPrompts, CLAUDE_WORKERS_RULE } from "../../src/core/prompts";
 import { claudeWorkersMode, launchSettings } from "../../src/core/settings";
 
 const base: HeadConfig = { command: "claude", cwd: "/tmp", sessionId: "s", resume: false, allowedTools: ["Read", "Bash"] };
@@ -137,27 +137,28 @@ describe("the in-process app server", () => {
 
 describe("the prompt and the hidden setting", () => {
   const manager = { name: "p", role: "manager" as const, folder: "/p", memoryPath: ".bot/memory.md", job: null, id: "x" };
-  it("tells a Claude bot about app workers by default and keeps the native line for the hidden fallback", () => {
+  it("tells a Claude bot about app workers by default and keeps native subagents for the hidden fallback", () => {
     const plain = botPrompts({ profile: manager });
-    expect(plain.system).toContain(NATIVE_SUBAGENT_LINE);
     const workers = desktopPrompts(plain, manager).system;
-    expect(workers).toContain(CLAUDE_WORKERS_RULE);
-    expect(workers).not.toContain(NATIVE_SUBAGENT_LINE);
+    expect(workers).toContain("Hand real work");
+    expect(workers).toContain("app_handoff");
+    expect(workers).not.toContain("Delegate real work");
     const native = desktopPrompts(plain, manager, "claude", false).system;
-    expect(native).toContain(NATIVE_SUBAGENT_LINE);
-    expect(native).not.toContain("app_handoff tool");
+    expect(native).toContain("Delegate real work");
+    expect(native).toContain("Agent tool");
+    expect(native).not.toContain("app_handoff");
   });
   it("tells a Claude bot with workers to hand real work off, and never tells a worker or the native fallback so", () => {
-    // Merged into the workers line (audit 2026-11-11: it was said twice).
     const CLAUDE_DELEGATE_RULE = "Hand all real work (building, fixing, researching, editing several files, running tests, anything beyond a few quick reads) to app-managed workers with the app_handoff tool and keep yourself free for the user; do only quick answers yourself.";
     expect(CLAUDE_WORKERS_RULE).toContain(CLAUDE_DELEGATE_RULE);
     const plain = botPrompts({ profile: manager });
-    expect(desktopPrompts(plain, manager).system).toContain(CLAUDE_DELEGATE_RULE);
-    expect(desktopPrompts(plain, { ...manager, role: "main" as const }).system).toContain(CLAUDE_DELEGATE_RULE);
-    expect(desktopPrompts(plain, manager, "claude", false).system).not.toContain(CLAUDE_DELEGATE_RULE);
+    expect(desktopPrompts(plain, manager).system).toContain("Hand real work");
+    const mainProfile = { ...manager, role: "main" as const };
+    expect(desktopPrompts(botPrompts({ profile: mainProfile }), mainProfile).system).toContain("hand it to an app worker (app_handoff)");
+    expect(desktopPrompts(plain, manager, "claude", false).system).not.toContain("Hand real work");
     const codex = desktopPrompts(botPrompts({ profile: manager, engine: "codex" }), manager, "codex");
-    expect(codex.system).not.toContain(CLAUDE_DELEGATE_RULE);
-    expect(codex.codexWorkerSystem ?? "").not.toContain(CLAUDE_DELEGATE_RULE);
+    expect(codex.system).not.toContain("Hand real work");
+    expect(codex.codexWorkerSystem ?? "").not.toContain("Hand real work");
   });
   it("is on unless settings.json says claudeWorkers: native", () => {
     expect(claudeWorkersMode({})).toBe("app");

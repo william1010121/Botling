@@ -3,7 +3,6 @@
 import type { Engine } from "../heads";
 import type { BotProfile } from "../store/workspace";
 import type { OrchestrationRules } from "../orchestration/default-rules";
-import type { PromptLayout } from "../prompt-layout";
 import type { PluginSlotId, SlotCapability, SlotRole } from "./schema";
 
 /** An engine a slot line may be limited to. */
@@ -84,20 +83,18 @@ export interface BotPrompts {
 /** What `desktopPrompts` is given about the bot (the app's own layer on top of `botPrompts`). */
 export type DesktopProfile = Pick<BotProfile, "role"> & Partial<Pick<BotProfile, "folder" | "id" | "parent" | "instructionsFile" | "plugin">> & { delegation?: string | null };
 
-/** The app's layer over the Swift-compatible text (`desktopPrompts`' arguments). */
+/** The app's layer over `botPrompts` (`desktopPrompts`' arguments). */
 export interface DesktopLayer {
   profile: DesktopProfile;
   /** The engine `desktopPrompts` was told (the app passes the one `botPrompts` had). */
   engine: Engine;
   /** Claude's subagents are app-managed workers (settings.json `claudeWorkers`, default on). */
   claudeWorkers: boolean;
-  /** The slot lines the plugins gave (plugin-platform `promptSlots`), already told apart by nothing: the builder filters them by role, engine and ability. */
+  /** The slot lines the plugins gave (plugin-platform `promptSlots`); the builder filters them by role, engine and ability. */
   slots: readonly SlotEntry[];
   rules: OrchestrationRules;
   inlineBlocks: boolean;
-  /** The layout asked for (settings.json `promptLayout`, prompt-layout.ts); only a context `flags.v2` is true for composes in v2. Default legacy. */
-  layout?: PromptLayout;
-  /** Maintainer's dynamic per-install facts (check/shot commands, site-tools folder), placed in <bot> on v2. */
+  /** Maintainer's dynamic per-install facts (check/shot commands, site-tools folder), placed in <bot>. */
   maintainer?: MaintainerFacts | null;
 }
 
@@ -106,45 +103,40 @@ export type SectionId = "role" | "invariants" | "reply" | "work" | "state" | "ac
 export type ContextKind = "mainBot" | "projectHead" | "ownBot" | "subBot" | "maintainer" | "worker" | "cardWorker" | "editor" | "summarizer";
 
 /**
- * The typed switches fragments read. All of them come from settings and the bot's identity, never from another text (the legacy
- * `replace` calls tested for a sentence being in the prompt; the presence they tested is the same fact, derived here from its cause).
+ * The typed switches fragments read. All of them come from settings and the bot's identity, never from another text.
  */
 export interface PromptFlags {
-  /** Which engine `botPrompts` wrote the text for. */
+  /** Which engine the text is written for. */
   codex: boolean;
   agy: boolean;
   claude: boolean;
-  /** The bot is the main bot / a sub bot (`botPrompts`' own profile). */
+  /** The bot is the main bot / a sub bot. */
   main: boolean;
   sub: boolean;
   /** The app worktree the session stands in (never the main bot's, never the project folder itself). */
   tree: string | null;
-  /** Results the engine may publish (Codex has no Artifact tool). */
+  /** Results the engine may publish (Codex and Antigravity have no Artifact tool). */
   publishing: ResultPublishing;
-  /** `botPrompts`' inline block guidance. */
+  /** Inline block guidance is active (Claude and Codex only; never Antigravity). */
   blocks: boolean;
-  /** `botPrompts`' profile is the Maintainer. */
+  /** The profile is Maintainer. */
   maintainer: boolean;
-  /** Everything below is what `desktopPrompts` adds; all false without a desktop layer. */
+  /** A desktop layer is present (`desktopPrompts`). */
   desktop: boolean;
-  /** Claude's subagents are the app's workers (desktop engine Claude, `claudeWorkers`). */
+  /** Claude's subagents are app-managed workers (`claudeWorkers` on, or default when no desktop layer is passed). */
   appWorkers: boolean;
-  /** Claude keeps the Agent tool (desktop engine Claude, `claudeWorkers` off): a card would only fail there. */
+  /** Claude keeps the native Agent tool (`claudeWorkers` off): no app_handoff, no app_note_*, no <card>. */
   nativeSubagents: boolean;
   /** A bot made with delegation "onRequest" (never the main bot, Claude only). */
   onRequest: boolean;
-  /** The head writes only `<card>` for blocks and charts (inline-blocks.ts `headWritesCards`), and the text has both the guidance and the card rule to swap. */
+  /** The head writes only `<card>` for blocks and charts (`headWritesCards`: Claude + appWorkers + inlineBlocks + not Maintainer). */
   cards: boolean;
-  /** The text is composed in the v2 layout (design.md §2): the layout was asked for and the bot is a kind v2 writes (a Claude head with app workers and inline/card guidance: project head, own bot, sub bot, main bot, or Maintainer). */
-  v2: boolean;
-  /** A plugin's orchestration rules replace core's own: v2's work section then carries the rules' line instead of its own delegation words. */
+  /** A plugin's orchestration rules replace core's own: `<work>` carries the rules' line instead of its own delegation words. */
   customRules: boolean;
-  /** botling.report's page rule is told: the results rule leaves its page sentences to it. */
+  /** botling.report's page rule is told (resolved command). */
   reportCommand: boolean;
-  /** The desktop layer's bot is the Maintainer. */
+  /** The desktop layer's bot is Maintainer. */
   desktopMaintainer: boolean;
-  /** Which of the two sub-bot rules the bot's files line carries on the desktop (null: that line is not extended). */
-  subBotRule: "native" | "worker" | null;
   /** Codex worker only: its model is not in `specWriters`, so SPEC_DENIED is included in `<engine>`. */
   workerSpecLocked?: boolean;
 }
@@ -160,7 +152,7 @@ export interface PromptContext {
 /** One typed piece of session text (design.md §4.1). Its words are its own; a fragment never reads another fragment's text. */
 export interface Fragment {
   id: string;
-  /** The schema section this fragment belongs to in the v2 layout (the legacy layout does not render sections). */
+  /** The schema section this fragment belongs to. */
   section: SectionId;
   when?: (ctx: PromptContext) => boolean;
   text: (ctx: PromptContext) => string;
@@ -171,36 +163,32 @@ export interface Fragment {
 export interface ManifestEntry { id: string; section: SectionId; start: number; end: number }
 export interface Composed { text: string; manifest: ManifestEntry[] }
 
-/** Input for composing an app-managed Claude worker's system text (M6). */
+/** Input for composing an app-managed Claude worker's system text (M6/M8). */
 export interface ClaudeWorkerInput {
-  layout?: PromptLayout;
   rules?: OrchestrationRules;
   /** Component-shot command given to a plugin-started worker that has Bash (null/absent: omitted). */
   shotCommand?: string | null;
-  /** Coordinator bot's name (rendered in `<bot>` for v2). */
+  /** Coordinator bot's name (rendered in `<bot>`). */
   coordinatorName?: string | null;
-  /** Working folder or worktree (rendered in `<bot>` for v2). */
+  /** Working folder or worktree (rendered in `<bot>`). */
   workingFolder?: string | null;
-  /** Optional `.claude/agents/<type>.md` body (rendered in `<bot>` for v2; joined after policy in legacy). */
+  /** Optional `.claude/agents/<type>.md` body (rendered in `<bot>`). */
   agentDefinition?: string | null;
 }
 
-/** Input for composing a card worker's system text (M6, B15). */
+/** Input for composing a card worker's system text (M6/M8, B15). */
 export interface CardWorkerInput {
   scriptsDir: string;
   /** Artifacts folder for explicit picture requests (default: `<project>/artifacts` derived from `scriptsDir`). */
   artifactsDir?: string;
-  layout?: PromptLayout;
 }
 
-/** Input for composing the component-editor agent's file (M6). */
+/** Input for composing the component-editor agent's file (M6/M8). */
 export interface ComponentEditorInput {
   model?: string;
-  layout?: PromptLayout;
 }
 
-/** Input for composing the catch-up summary instruction text (M6, B16). */
+/** Input for composing the catch-up summary instruction text (M6/M8, B16). */
 export interface SummarizerInput {
   language: AppLanguage;
-  layout?: PromptLayout;
 }

@@ -17,9 +17,10 @@ import { BUILTIN_RULES_SHA256 } from "../../src/core/orchestration/pinned-hash";
 import { builtinSource, chosenSource, OrchestrationRulesBook, parseSlots, RULES_NOTICE, RULES_TIME_LIMIT_MS, withSlots, type Slots } from "../../src/core/orchestration/plugin-rules";
 import { DELEGATION_CAPS, delegationPolicy, type DelegationCaps } from "../../src/core/prompts/delegation";
 import { claudeWorkerPolicy } from "../../src/core/agent/claude-workers";
+import { composeClaudeWorker } from "../../src/core/prompt-arch/compose";
 import { AgyWorkers, type AgyWorkerHead } from "../../src/core/agent/agy-workers";
 import type { AgyConfig } from "../../src/core/agent/agy";
-import { agyWorkerPolicy } from "../../src/core/prompts-agy";
+import { composeAgyWorkerStandalone } from "../../src/core/prompt-arch/compose";
 import { Core as RealCore } from "../../src/core/server";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { claudeHarness } from "../claude-workers-fake";
@@ -308,8 +309,8 @@ describe("a rules set that is not core's reaches every seam (M7-O02 review MF-MJ
     const got = prompts({}, "codex");
     expect(got.system).toContain("<<section.header>>");
     expect(got.system).not.toContain("App-owned");
-    expect(got.codexWorkerSystem).toContain("- <<lookup>>");
-    expect(got.codexWorkerSystem).toContain("- <<reportBlock>>");
+    expect(got.codexWorkerSystem).toContain("<<lookup>>");
+    expect(got.codexWorkerSystem).toContain("<<reportBlock>>");
     expect(got.codexWorkerSystem).not.toContain("Files touched");
   });
 
@@ -357,13 +358,13 @@ describe("a rules set reaches the workers' own instructions", () => {
     expect(claudeWorkerPolicy(MARKED)).not.toContain("Files touched");
     const h = claudeHarness();
     await h.workers.tool("app_handoff", { instructions: "first" });
-    expect(h.heads[0]!.config.systemPrompt).toBe(claudeWorkerPolicy());
+    expect(h.heads[0]!.config.systemPrompt).toBe(composeClaudeWorker({ workingFolder: h.cwd }).text);
     (h.workers as unknown as { adapter: { options: { rules?: () => OrchestrationRules | undefined } } }).adapter.options.rules = () => MARKED;
     await h.workers.tool("app_handoff", { instructions: "second" });
-    expect(h.heads[1]!.config.systemPrompt).toBe(claudeWorkerPolicy(MARKED));
+    expect(h.heads[1]!.config.systemPrompt).toBe(composeClaudeWorker({ rules: MARKED, workingFolder: h.cwd }).text);
     (h.workers as unknown as { adapter: { options: { rules?: () => OrchestrationRules | undefined } } }).adapter.options.rules = () => undefined;
     await h.workers.tool("app_handoff", { instructions: "third" });
-    expect(h.heads[2]!.config.systemPrompt).toBe(claudeWorkerPolicy());
+    expect(h.heads[2]!.config.systemPrompt).toBe(composeClaudeWorker({ workingFolder: h.cwd }).text);
     await h.workers.close();
   });
 
@@ -372,11 +373,12 @@ describe("a rules set reaches the workers' own instructions", () => {
     const config: AgyConfig = { command: "not-executed", cwd: home, acpHome: home, sessionId: "owner", resume: false, systemPrompt: "c", workerInstructions: "w" };
     const m = new AgyWorkers(config, () => {}, () => {}, (made) => { starts.push(made); return { start() {}, send() {}, answer() {}, async terminate() { return { killed: [], forced: false }; } } as AgyWorkerHead; });
     await m.tool("app_handoff", { instructions: "first" });
-    expect(starts[0]!.systemPrompt).toContain(agyWorkerPolicy());
+    expect(starts[0]!.systemPrompt).toBe(composeAgyWorkerStandalone({ cwd: home, baseInstructions: "w" }));
     config.rules = () => MARKED;
     await m.tool("app_handoff", { instructions: "second" });
-    expect(starts[1]!.systemPrompt).toContain(agyWorkerPolicy(MARKED));
-    expect(starts[1]!.systemPrompt).toContain("<<lookup>> <<reportBlock>>");
+    expect(starts[1]!.systemPrompt).toBe(composeAgyWorkerStandalone({ cwd: home, baseInstructions: "w", rules: MARKED }));
+    expect(starts[1]!.systemPrompt).toContain("<<lookup>>");
+    expect(starts[1]!.systemPrompt).toContain("<<reportBlock>>");
     expect(starts[1]!.systemPrompt).not.toContain("Files touched");
     await m.close();
   });
@@ -411,7 +413,7 @@ describe("the coordinator's and the worker's Files touched sentences are one pai
     expect(renderFragments(both.claudeLine(DELEGATION_CAPS.claude))).toContain("PAIR-A");
     expect(renderFragments(both.section("followUp", DELEGATION_CAPS.codex, { engine: "codex", worktree: null }))).toContain("PAIR-A");
     expect(claudeWorkerPolicy(both)).toContain("PAIR-B");
-    expect(agyWorkerPolicy(both)).toContain("PAIR-B");
+    expect(composeAgyWorkerStandalone({ cwd: "/tmp", rules: both })).toContain("PAIR-B");
   });
 });
 

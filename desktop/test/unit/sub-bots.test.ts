@@ -564,40 +564,35 @@ describe("making a sub bot from a subagent", () => {
 describe("prompts", () => {
   const manager = { name: "botling", role: "manager" as "main" | "manager" | "bot", folder: "/p", memoryPath: ".bot/memory.md", job: null, id: PROJECT };
   const desktop = (profile: Parameters<typeof botPrompts>[0]["profile"] & Parameters<typeof desktopPrompts>[1], engine: "claude" | "codex" | "agy" = "claude") => desktopPrompts(botPrompts({ profile, engine }), profile, engine).system;
-  it("leaves the Swift prompts alone: only the desktop layer adds the sub-bot text", () => {
-    expect(botPrompts({ profile: manager }).system).not.toContain("<sub-bot");
-    expect(botPrompts({ profile: manager }).system).toContain("In .bot/ only .bot/memory.md, .bot/routines.cron, inbox.md and artifacts/ are yours");
+  it("lists the bot's own .bot/ files in <bot>", () => {
+    expect(botPrompts({ profile: manager }).system).toContain("Your files: .bot/memory.md, .bot/routines.cron, .bot/inbox.md, .bot/artifacts/, .bot/card-scripts/");
   });
-  it("every bot but the main bot owns .bot/card-scripts/ and is told where its card scripts go (one line after the <show> line)", () => {
+  it("Claude and Codex bots (except main) own .bot/card-scripts/; Antigravity and main do not (L-023)", () => {
     const sub = { ...manager, name: "Settings page", role: "bot" as "main" | "manager" | "bot", job: "Continue it", id: SUB, parent: PROJECT, memoryPath: `.bot/sub-bots/${SUB}/memory.md` };
     const mainBot = { ...manager, name: "main", role: "main" as "main" | "manager" | "bot", memoryPath: "memory.md" };
     const own = { ...manager, role: "bot" as "main" | "manager" | "bot", job: "Do it", id: "11111111-1111-4111-8111-111111111111" };
-    for (const engine of ["claude", "codex", "agy"] as const) {
-      for (const profile of [manager, own]) {
-        const system = desktop(profile, engine);
-        expect(system, `${engine}/${profile.role}`).toContain(engine === "agy" ? "and the card-scripts/ folder are also yours to write" : "inbox.md, artifacts/, card-scripts/, and the handoff.md");
+    for (const engine of ["claude", "codex"] as const) {
+      for (const profile of [manager, own, sub]) {
+        expect(desktop(profile, engine), `${engine}/${profile.role}`).toContain(".bot/card-scripts/");
       }
     }
-    for (const profile of [manager, own, sub]) {
-      const system = desktop(profile);
-      expect(system.split(".bot/card-scripts/<component-name>/ and your <show name=\"…\" command=\"…\"> uses that path; shared scripts stay in the component library's ccb-components/scripts/<name>/ (Maintainer's).")).toHaveLength(2);
+    for (const profile of [manager, own]) {
+      expect(desktop(profile, "agy"), `agy/${profile.role}`).not.toContain("card-scripts");
     }
-    expect(desktop(sub)).toContain("card-scripts/, the .bot/subagents/<id>/handoff.md");
     expect(desktop(mainBot)).not.toContain("card-scripts");
   });
-  it("a Claude project bot (native subagents, the hidden fallback) is told how to move a subagent out, and may write handoff.md and progress.md", () => {
+  it("a Claude project bot (native subagents, the hidden fallback) is offered <sub-bot> with SendMessage and owns handoff.md and progress.md", () => {
     const system = desktopPrompts(botPrompts({ profile: manager }), manager, "claude", false).system;
-    expect(system).toContain("<sub-bot name=");
+    expect(system).toContain("<sub-bot …>");
     expect(system).toContain("SendMessage");
-    expect(system).toContain("handoff.md and progress.md files under .bot/subagents/<id>/ are yours");
-    expect(system).toContain("inbox.md, artifacts/");
+    expect(system).toContain("handoff.md and progress.md files under .bot/subagents/<id>/");
+    expect(system).toContain(".bot/inbox.md, .bot/artifacts/");
   });
-  it("Claude (app workers, the default), Codex and Antigravity project bots are offered the tag for their app-managed workers, and may write handoff.md and progress.md", () => {
+  it("Claude (app workers, the default), Codex and Antigravity project bots are offered <sub-bot> for their app-managed workers and own handoff.md and progress.md", () => {
     for (const engine of ["claude", "codex", "agy"] as const) {
       const system = desktop(manager, engine);
-      expect(system, engine).toContain("<sub-bot name=");
-      expect(system, engine).toContain("task_id");
-      expect(system, engine).toContain("Do not message or cancel them yourself");
+      expect(system, engine).toContain("<sub-bot …>");
+      expect(system, engine).toContain("moves workers you started into a sub bot");
       expect(system, engine).toContain("handoff.md and progress.md files under .bot/subagents/<id>/");
       expect(system, engine).not.toContain("SendMessage");
     }
@@ -608,8 +603,8 @@ describe("prompts", () => {
       const system = desktopPrompts(botPrompts({ profile, parentName: "botling", engine }), profile, engine).system;
       expect(system, engine).toContain("sub bot");
       expect(system, engine).toContain("progress.md");
-      expect(system, engine).toContain(SUB_BOT_RELAY_PREFIX);
-      expect(system, engine).not.toContain("<sub-bot name=");
+      expect(system, engine).toContain(SUB_BOT_RELAY_PREFIX.trim());
+      expect(system, engine).not.toContain("<sub-bot");
     }
   });
   it("the main bot and Maintainer are not offered it", () => {
@@ -622,9 +617,9 @@ describe("prompts", () => {
     expect(system).toContain("a sub bot");
     expect(system).toContain('"botling"');
     expect(system).toContain("progress.md");
-    expect(system).toContain(SUB_BOT_RELAY_PREFIX);
-    expect(system).not.toContain(RELAY_PREFIX);
-    expect(system).not.toContain("<sub-bot name=");
+    expect(system).toContain(SUB_BOT_RELAY_PREFIX.trim());
+    expect(system).not.toContain(RELAY_PREFIX.trim());
+    expect(system).not.toContain("<sub-bot");
     expect(system).toContain(`.bot/sub-bots/${SUB}/routines.cron`);
   });
 });

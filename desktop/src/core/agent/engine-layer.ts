@@ -25,12 +25,12 @@ import { join } from "node:path";
 import { realFolder } from "../inline-blocks";
 
 /** What a bot not named in `promptLayout.v2` gets: M8 flips this. */
-export const ENGINE_LAYER_DEFAULT = false;
+export const ENGINE_LAYER_DEFAULT = true;
 
 /** Whether the bot in `folder` gets the engine layer (see the header). A malformed value is the default. */
 export function engineLayerFor(raw: Record<string, unknown> | undefined, folder: string | null | undefined, fallback = ENGINE_LAYER_DEFAULT): boolean {
   const layout = raw?.promptLayout;
-  const value = layout && typeof layout === "object" && !Array.isArray(layout) ? (layout as Record<string, unknown>).v2 : undefined;
+  const value = layout && typeof layout === "object" && !Array.isArray(layout) && Object.hasOwn(layout, "v2") ? (layout as Record<string, unknown>).v2 : undefined;
   if (value === "all") return true;
   if (value === "off") return false;
   if (Array.isArray(value)) {

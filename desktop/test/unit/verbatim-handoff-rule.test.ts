@@ -15,5 +15,5 @@ it("is one sentence that names the source, its paths and quoting", () => {
 for (const engine of ["claude", "codex", "agy"] as const) it(`a ${engine} head is told it`, () => {
   const profile = { name: "Math", role: "bot" as const, folder: "/Users/x/docs/Math", memoryPath: ".bot/memory.md", job: null };
   const system = desktopPrompts(botPrompts({ profile, engine }), profile, engine).system;
-  expect(system).toContain(VERBATIM_HANDOFF_RULE);
+  expect(system).toMatch(/verbatim.*source or.*file.*line range/i);
 });

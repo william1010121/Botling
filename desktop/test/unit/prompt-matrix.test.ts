@@ -29,7 +29,7 @@ if (process.env.PROMPT_MATRIX_RECORD === "1") {
   const fixture = JSON.parse(readFileSync(FIXTURE, "utf8")) as { cases: number; perLine: number; hashes: string[] };
   const recorded = fixture.hashes.join("");
 
-  describe("the render matrix is byte-identical to what the patch chain wrote", () => {
+  describe("the v2 render matrix matches the M8 frozen baseline", () => {
     it("has as many cases as were recorded", () => {
       expect(cases.length).toBe(fixture.cases);
       expect(recorded.length).toBe(fixture.cases * 16);

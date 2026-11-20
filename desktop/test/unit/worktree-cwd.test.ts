@@ -35,8 +35,8 @@ describe("prompts with an app worktree name it", () => {
   });
   it("Antigravity says its working folder is the worktree", () => {
     const text = withTree("agy").system;
-    expect(text).toContain(`Working folder: ${TREE}`);
-    expect(text).not.toContain(`Working folder: ${FOLDER}`);
+    expect(text).toContain(`Your working folder is ${TREE}`);
+    expect(text).not.toContain(`Folder: ${FOLDER} (your working folder)`);
     expect(withTree("agy").codexWorkerSystem).toContain(`Working folder: ${TREE}`);
   });
   it("the manager is not told its working folder is the project", () => {
