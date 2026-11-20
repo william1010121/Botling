@@ -115,7 +115,7 @@ export const composeSystem = (ctx: PromptContext): Composed => (ctx.flags.v2 ? c
 /** What the bot's app-managed workers are told (v2 when `ctx.desktop?.layout === "v2"`, else legacy byte-identical). */
 export const composeWorker = (ctx: PromptContext): Composed => {
   if (ctx.desktop?.layout !== "v2") return compose(LEGACY_WORKER, ctx);
-  const engine = ctx.engine === "agy" ? "agy" : "codex";
+  const engine: "agy" | "codex" = ctx.engine === "agy" ? "agy" : "codex";
   const workerCtx = ctx.engine === engine
     ? ctx
     : { ...ctx, engine, flags: { ...ctx.flags, codex: engine === "codex", agy: engine === "agy" } };

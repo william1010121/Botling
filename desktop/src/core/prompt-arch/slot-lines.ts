@@ -17,16 +17,17 @@ export function hasCapability(ctx: PromptContext, need: SlotCapability): boolean
 export const fitsSlot = (entry: SlotEntry): boolean => entry.line.trim() !== "" && !/[\r\n]/.test(entry.line) && entry.line.length <= SLOT_CAPS[entry.slot].entry;
 
 /**
- * The entries of `slot` this context is told. `worker`: kept for legacy callers (`slot.worker-results`); `engines` and `requires`
- * are always enforced (L-023: never leak Claude-only or components-only slots to Antigravity workers).
+ * The entries of `slot` this context is told. `worker`: in legacy (`layout !== "v2"`), `slot.worker-results` receives the head's ctx
+ * rather than the worker's, so only the role counts; in v2, workers receive their own engine/flags in ctx and `engines`/`requires` are
+ * always enforced (L-023: never leak Claude-only or components-only slots to Antigravity workers).
  * Sorted by plugin, then id; the entries that fit the slot's total are kept in that order, the first one that does not fit ends the list.
  */
-export function slotEntries(ctx: PromptContext, slot: PluginSlotId, _worker = false): SlotEntry[] {
+export function slotEntries(ctx: PromptContext, slot: PluginSlotId, worker = false): SlotEntry[] {
   const d = ctx.desktop;
   if (!d) return [];
+  const ignoreEngine = worker && d.layout !== "v2";
   const told = d.slots.filter((entry) => entry.slot === slot && entry.roles.includes(d.profile.role) && fitsSlot(entry)
-    && (!entry.engines || entry.engines.includes(ctx.engine))
-    && (entry.requires ?? []).every((need) => hasCapability(ctx, need)));
+    && (ignoreEngine || ((!entry.engines || entry.engines.includes(ctx.engine)) && (entry.requires ?? []).every((need) => hasCapability(ctx, need)))));
   told.sort((a, b) => compare(a.plugin ?? "", b.plugin ?? "") || compare(a.id, b.id));
   const kept: SlotEntry[] = [];
   let total = 0;

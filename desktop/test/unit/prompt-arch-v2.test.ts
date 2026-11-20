@@ -603,7 +603,8 @@ describe("M5 / B13: Main bot on v2", () => {
     expect(legacy.system.startsWith("<role>")).toBe(false);
     const upgraded = desktopPrompts(base, ...args, "v2");
     expect(upgraded.system.startsWith("<role>\n")).toBe(true);
-    expect({ ...upgraded, system: "" }).toEqual({ ...legacy, system: "" });
+    expect(upgraded.codexWorkerSystem.startsWith("<role>\n")).toBe(true);
+    expect({ ...upgraded, system: "", codexWorkerSystem: "" }).toEqual({ ...legacy, system: "", codexWorkerSystem: "" });
   });
 });
 
@@ -690,7 +691,8 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
     expect(upgraded.system.startsWith("<role>\n")).toBe(true);
     expect(upgraded.system).not.toContain("action: build-first");
     expect(upgraded.system).not.toContain("<card");
-    expect({ ...upgraded, system: "" }).toEqual({ ...legacy, system: "" });
+    expect(upgraded.codexWorkerSystem.startsWith("<role>\n")).toBe(true);
+    expect({ ...upgraded, system: "", codexWorkerSystem: "" }).toEqual({ ...legacy, system: "", codexWorkerSystem: "" });
   });
 
   it("identifies Maintainer via non-null MaintainerFacts even with a custom non-default profile.id (context.ts & desktopPrompts)", () => {
@@ -833,7 +835,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
       } as never);
 
       // Mutant #22: custom host.maintainerId produces v2 Maintainer prompt (not project head).
-      const customProfile = { id: "CUSTOM-MAINTAINER-ID", name: "Maintainer", role: "manager" as const, folder: pluginsDir, memoryPath: ".bot/memory.md", job: null, instructions: null };
+      const customProfile = { id: "CUSTOM-MAINTAINER-ID", name: "Maintainer", role: "manager" as const, avatar: "", folder: pluginsDir, storeDir: "", memoryPath: ".bot/memory.md", tools: [], job: null, problem: null, instructions: null };
       const customSys = makeSend("CUSTOM-MAINTAINER-ID").prompts(customProfile, "claude").system;
       expect(customSys.startsWith("<role>\n")).toBe(true);
       expect(customSys).toContain("You are Maintainer in Botling");
@@ -843,7 +845,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
       expect(customSys).not.toContain("<card");
 
       // Mutant #23: undefined host.maintainerId falls back to MAINTAINER_ID in both prompts() and agentWiring().
-      const defaultProfile = { id: MAINTAINER_ID, name: "Maintainer", role: "manager" as const, folder: pluginsDir, memoryPath: ".bot/memory.md", job: null, instructions: null };
+      const defaultProfile = { id: MAINTAINER_ID, name: "Maintainer", role: "manager" as const, avatar: "", folder: pluginsDir, storeDir: "", memoryPath: ".bot/memory.md", tools: [], job: null, problem: null, instructions: null };
       const fallbackSend = makeSend(undefined);
       const fallbackSys = fallbackSend.prompts(defaultProfile, "claude").system;
       expect(fallbackSys.startsWith("<role>\n")).toBe(true);
@@ -885,7 +887,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
         checkCommand: "'/Apps/Botling 3' --check-plugin",
         shotCommand: "'/Apps/Botling 3' --component-shot",
         headConfig() { throw new Error("No live agent in unit smoke"); },
-        emit(event) { emitted.push(event as { type: string }); },
+        emit(event) { emitted.push(event as unknown as { type: string }); },
         deferTurn(turn) { deferred.push({ botId: turn.botId }); return true; },
         deferStartup: true,
         routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0,
@@ -1045,7 +1047,7 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     }
   });
 
-  it("through botPrompts + desktopPrompts: non-opted-in Codex/agy keep byte-identical legacy; v2 changes only system", () => {
+  it("through botPrompts + desktopPrompts: non-opted-in Codex/agy keep byte-identical legacy; v2 changes system and codexWorkerSystem", () => {
     const profile = { name: "Demo", role: "manager" as const, folder: "/p/demo", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "m-id" };
     for (const engine of ["codex", "agy"] as const) {
       const base = botPrompts({ profile, engine, inlineBlocks: true });
@@ -1053,10 +1055,12 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
       const legacy = desktopPrompts(base, ...args);
       expect(desktopPrompts(base, ...args, "legacy").system).toBe(legacy.system);
       expect(legacy.system.startsWith("<role>")).toBe(false);
+      expect(legacy.codexWorkerSystem.startsWith("<role>")).toBe(false);
       const asked = desktopPrompts(base, ...args, "v2");
       expect(asked.system.startsWith("<role>\n")).toBe(true);
       expect(asked.system).not.toBe(legacy.system);
-      expect({ ...asked, system: "" }).toEqual({ ...legacy, system: "" });
+      expect(asked.codexWorkerSystem.startsWith("<role>\n")).toBe(true);
+      expect({ ...asked, system: "", codexWorkerSystem: "" }).toEqual({ ...legacy, system: "", codexWorkerSystem: "" });
     }
   });
 

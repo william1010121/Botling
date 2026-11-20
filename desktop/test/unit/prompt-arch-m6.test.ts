@@ -218,7 +218,7 @@ describe("M6 Claude execution worker", () => {
     expect(legacyNormal.config.systemPrompt).toBe(claudeWorkerPolicy());
 
     const v2Normal = await runSpawn("v2", "normal");
-    expect(v2Normal.config.systemPrompt.startsWith("<role>\n")).toBe(true);
+    expect(v2Normal.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
     expect(v2Normal.config.systemPrompt).toContain("Coordinator: DemoBot");
 
     const legacyCard = await runSpawn("legacy", "card");
@@ -229,7 +229,7 @@ describe("M6 Claude execution worker", () => {
     const v2Card = await runSpawn("v2", "card");
     // B15: v2 card worker receives ONLY cardSystem (no claudeWorkerPolicy, no Files touched, no app_notify_owner).
     expect(v2Card.config.systemPrompt).toBe(v2Card.cardSys);
-    expect(v2Card.config.systemPrompt.startsWith("<role>\n")).toBe(true);
+    expect(v2Card.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
     expect(v2Card.config.systemPrompt).not.toContain("Files touched");
     expect(v2Card.config.systemPrompt).not.toContain("app_notify_owner");
     expect(v2Card.config.lean).toBe(true);
@@ -238,7 +238,7 @@ describe("M6 Claude execution worker", () => {
     // B2: Opus redoCard in v2 gets clean v2 card system prompt (no Files touched, no app_notify_owner) while keeping Opus model and full tools (not lean).
     const v2Redo = await runSpawn("v2", "card-redo");
     expect(v2Redo.config.systemPrompt).toBe(v2Redo.cardSys);
-    expect(v2Redo.config.systemPrompt.startsWith("<role>\n")).toBe(true);
+    expect(v2Redo.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
     expect(v2Redo.config.systemPrompt).not.toContain("Files touched");
     expect(v2Redo.config.systemPrompt).not.toContain("app_notify_owner");
     expect(v2Redo.config.model).toBe(CARD_REDO_MODEL);
@@ -255,8 +255,8 @@ describe("M6 Claude execution worker", () => {
     // B4 (M3): fail-closed if cardSystem is null in v2 (both card and card-redo never get silent empty string "").
     for (const kind of ["card", "card-redo"] as const) {
       const nullCard = await runSpawn("v2", kind, null);
-      expect(nullCard.config.systemPrompt.length, `null cardSystem for ${kind}`).toBeGreaterThan(500);
-      expect(nullCard.config.systemPrompt.startsWith("<role>\n")).toBe(true);
+      expect(nullCard.config.systemPrompt!.length, `null cardSystem for ${kind}`).toBeGreaterThan(500);
+      expect(nullCard.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
       expect(nullCard.config.systemPrompt).toContain(join(nullCard.dir, "project", ".bot", "card-scripts"));
       expect(nullCard.config.systemPrompt).not.toContain("Files touched");
       expect(nullCard.config.systemPrompt).not.toContain("app_notify_owner");
@@ -322,7 +322,7 @@ describe("M6 Codex execution worker", () => {
   });
 
   it("B4 (L-023 & M19): v2.worker.exec.slot filters reply.output by engines and requires and uses neutral <artifacts folder>", () => {
-    const universalReport: SlotEntry = {
+    const universalReport: SlotEntry & { plugin: string } = {
       plugin: "botling.report",
       id: "botling.report.page",
       slot: "reply.output",
@@ -330,7 +330,7 @@ describe("M6 Codex execution worker", () => {
       line: "Build reports with {{command}} spec.json {{artifacts:out.html}} via {{docs}}.",
       tool: { command: "render-report", docs: "/guides/report.md" },
     };
-    const claudeOnlySlot: SlotEntry = {
+    const claudeOnlySlot: SlotEntry & { plugin: string } = {
       plugin: "test.claude",
       id: "claude.only",
       slot: "reply.output",
@@ -338,7 +338,7 @@ describe("M6 Codex execution worker", () => {
       engines: ["claude"],
       line: "CLAUDE_ONLY_REPLY_SLOT",
     };
-    const componentsOnlySlot: SlotEntry = {
+    const componentsOnlySlot: SlotEntry & { plugin: string } = {
       plugin: "test.comp",
       id: "comp.only",
       slot: "reply.output",
@@ -525,17 +525,17 @@ describe("M6 Antigravity execution worker", () => {
         },
       },
       (cfg) => {
-        received.push(cfg.systemPrompt);
+        received.push(cfg.systemPrompt ?? "");
         return {
           start() {},
           send() {},
           answer() {},
-          terminate: async () => ({ outcome: "exited" as const }),
+          terminate: async () => ({ outcome: "exited" as const, killed: [], forced: false }),
         };
       },
     );
     const record = { id: "w-1", engine: "agy", conversationId: null } as unknown as WorkerLedgerRecord;
-    adapter.start(record, "Check files.", { emit() {} });
+    adapter.start(record, "Check files.", { workerId: "w-1", run: 1, emit() {}, setEngineData() {} });
     expect(receivedRules).toBe(customRules);
     expect(received[0]).toBe("<role>\nM14_LOOKUP\n</role>");
   });
@@ -629,7 +629,7 @@ describe("M6 Card worker (B15 & B2)", () => {
       const ledger = new ProcessLedger(join(dir, "children.json"));
       const bot = new Bot({
         profile,
-        headConfig: (_p, s) => ({ command: "claude", cwd: folder, sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt }),
+        headConfig: (_p, s) => ({ command: "claude", cwd: folder, sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt, allowedTools: [] }),
         codexConfig: null,
         prompts: () => botPrompts({ profile, engine: "claude", inlineBlocks: true }),
         promptLayout: () => layout,
@@ -637,6 +637,9 @@ describe("M6 Card worker (B15 & B2)", () => {
         ledger,
         emit() {},
         log() {},
+        approvalTimeoutMs: 0,
+        idleMs: 0,
+        interruptGraceMs: 0,
       });
 
       const sys = bot.workers.cardWorkers.cardSystemNow();
@@ -768,14 +771,14 @@ describe("M6 Component editor (B3 & M22/M24)", () => {
       instructions: null,
     };
     const bind = maintainerEditorBinding(owner, root, (_p, s) => ({
-      command: "claude", cwd: join(root, "plugins"), sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt, env: {},
+      command: "claude", cwd: join(root, "plugins"), sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt, env: {}, allowedTools: [],
     }));
     const route = bind(owner, { sessionId: "s-1", resume: false, systemPrompt: "" });
     expect(route && "launch" in route).toBe(true);
-    if (route && "launch" in route) {
+    if (route && "launch" in route && route.launch) {
       expect(route.launch.model).toBe("sonnet");
       expect(route.launch.tools).toEqual(["Read", "Write", "Edit", "Bash"]);
-      expect(route.launch.systemPrompt.startsWith("<role>\n")).toBe(true);
+      expect(route.launch.systemPrompt!.startsWith("<role>\n")).toBe(true);
     }
 
     // Hand-edited editor file is preserved and flagged.
@@ -883,13 +886,16 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
     const ledger = new ProcessLedger(join(dir, "children.json"));
     const bot = new Bot({
       profile,
-      headConfig: (_p, s) => ({ command: "claude", cwd: folder, sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt }),
+      headConfig: (_p, s) => ({ command: "claude", cwd: folder, sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt, allowedTools: [] }),
       codexConfig: null,
       prompts: () => botPrompts({ profile, engine: "claude", inlineBlocks: true }),
       promptLayout: () => "v2",
       ledger,
       emit() {},
       log() {},
+      approvalTimeoutMs: 0,
+      idleMs: 0,
+      interruptGraceMs: 0,
     });
     const workers = bot.workers.ensureClaudeWorkers() as unknown as { adapter: { options: { layout?: () => string; coordinatorName?: () => string } } };
     expect(workers.adapter.options.layout?.()).toBe("v2");
@@ -959,7 +965,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
     let seenAgyCb: ((o: { rules?: typeof DEFAULT_ORCHESTRATION_RULES }) => string) | undefined;
     const core = new Core({
       dataDir: dir,
-      headConfig: (_p, s) => ({ command: "claude", cwd: folder, sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt }),
+      headConfig: (_p, s) => ({ command: "claude", cwd: folder, sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt, allowedTools: [] }),
       codexConfig: (p, s, t) => {
         seenCodexCb = s.workerInstructionsFor;
         return opts.codexConfig!(p, s, t);
@@ -987,7 +993,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
     const CAPTURED = new Error("STOP_AFTER_CAPTURE");
     const codexBot = new Bot({
       profile: { ...profile, id: "codex-head-bot", storeDir: join(dir, "codex-store") },
-      headConfig: (_p, s) => ({ command: "claude", cwd: folder, sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt }),
+      headConfig: (_p, s) => ({ command: "claude", cwd: folder, sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt, allowedTools: [] }),
       codexConfig: (_p, s) => {
         seenCodexCb = s.workerInstructionsFor;
         throw CAPTURED;
@@ -1002,6 +1008,9 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
       ledger: new ProcessLedger(join(dir, "ledger-2.json")),
       emit() {},
       log() {},
+      approvalTimeoutMs: 0,
+      idleMs: 0,
+      interruptGraceMs: 0,
     });
     (codexBot as unknown as { engine: "codex" | "agy" }).engine = "codex";
     expect(() => (codexBot.headRun as unknown as { ensureHead: () => unknown }).ensureHead()).toThrow(CAPTURED);

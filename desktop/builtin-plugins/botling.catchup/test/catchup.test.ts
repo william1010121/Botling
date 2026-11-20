@@ -61,7 +61,7 @@ describe("Catch-up text, as Swift writes it", () => {
     const dir = tempDir("catchup-summarizer-layout");
     const codexLog = join(dir, "codex.log");
     const codexRun = codexSummarizer({ file: process.execPath, prefixArgs: [fakeCodex], env: { FAKE_CODEX_EXEC_LOG: codexLog } }, 10_000, () => "v2");
-    await codexRun("[source:11111111-0000-4000-8000-000000000001] Bot: done", "gpt-test", "en", "unread");
+    await codexRun("[source:11111111-0000-4000-8000-000000000001] Bot: done", "gpt-test", "en");
     const codexArgs = (JSON.parse(readFileSync(codexLog, "utf8").trim()) as { args: string[] }).args;
     expect(codexArgs).toContain(`developer_instructions=${JSON.stringify(instructions("en", "v2"))}`);
 
@@ -72,7 +72,7 @@ describe("Catch-up text, as Swift writes it", () => {
       `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(claudeLog)}, JSON.stringify(process.argv.slice(2)));\nprocess.stdout.write(JSON.stringify({ structured_output: { bullets: ["Done [[source:11111111-0000-4000-8000-000000000001]]"] } }));\n`,
     );
     const claudeRun = claudeSummarizer({ file: process.execPath, prefixArgs: [fakeClaudeScript] }, 10_000, () => "v2");
-    const bullets = await claudeRun("[source:11111111-0000-4000-8000-000000000001] Bot: done", "sonnet", "zh-Hant", "unread");
+    const bullets = await claudeRun("[source:11111111-0000-4000-8000-000000000001] Bot: done", "sonnet", "zh-Hant");
     expect(bullets).toEqual(["Done [[source:11111111-0000-4000-8000-000000000001]]"]);
     const claudeArgs = JSON.parse(readFileSync(claudeLog, "utf8")) as string[];
     expect(claudeArgs[claudeArgs.indexOf("--system-prompt") + 1]).toBe(instructions("zh-Hant", "v2"));
