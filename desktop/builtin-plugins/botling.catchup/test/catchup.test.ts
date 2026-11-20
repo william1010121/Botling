@@ -47,4 +47,13 @@ describe("Catch-up text, as Swift writes it", () => {
     expect(() => validateCodexEvents(JSON.stringify({ type: "turn.failed" }))).toThrow();
     expect(() => validateCodexEvents(JSON.stringify({ type: "turn.started" }))).toThrow(/did not complete/);
   });
+
+  it("supports v2 3-section summary instructions (B16) while keeping legacy default byte-identical", () => {
+    const v2 = instructions("en", "v2");
+    expect(v2.startsWith("<role>\n")).toBe(true);
+    expect(v2).toContain("<invariants>\n");
+    expect(v2).toContain("<reply>\n");
+    expect(v2.length).toBeLessThanOrEqual(1_500);
+    expect(summaryArguments("hello", "/tmp/catchup", "gpt-test", "en", "v2")).toContain(`developer_instructions=${JSON.stringify(v2)}`);
+  });
 });

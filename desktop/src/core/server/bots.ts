@@ -75,6 +75,7 @@ export class CoreBots {
   build(profile: BotProfile, threads: CodexThreads, editorBinding: ReturnType<typeof maintainerEditorBinding>): Bot {
     const options = this.options;
     const codexConfig = options.codexConfig;
+    const sessionFolder = () => (profile.role === "main" || profile.id === this.maintainerId ? null : this.plugins.sessionFolder(profile.id)?.cwd ?? profile.folder);
     const bot: Bot = new Bot({
       profile,
       ...(options.fetch ? { fetch: options.fetch } : {}),
@@ -92,7 +93,10 @@ export class CoreBots {
         editorStarted: (pid) => { if (pid > 0) this.ledger.record(pid); },
       }) : null,
       claimWaitMs: options.claimWaitMs,
-      prompts: (engine, heads) => this.prompts(profile, engine, heads, profile.role === "main" || profile.id === this.maintainerId ? null : this.plugins.sessionFolder(profile.id)?.cwd ?? profile.folder),
+      prompts: (engine, heads) => this.prompts(profile, engine, heads, sessionFolder()),
+      promptLayout: () => this.host.promptLayout(profile),
+      codexWorkerInstructions: (specLocked) => this.host.codexWorkerPrompt(profile, sessionFolder(), specLocked),
+      agyWorkerInstructions: (rules) => this.host.agyWorkerPrompt(profile, sessionFolder(), rules),
       // A project's manager works in the user's own folder, shared with 1.x: one Botling at a time.
       tidyTimeoutMs: options.tidyTimeoutMs,
       quitTidyMs: options.quitTidyMs,

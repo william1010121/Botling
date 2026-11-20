@@ -3,6 +3,7 @@
 import type { Engine } from "../heads";
 import type { BotProfile } from "../store/workspace";
 import type { OrchestrationRules } from "../orchestration/default-rules";
+import type { PromptLayout } from "../prompt-layout";
 import type { PluginSlotId, SlotCapability, SlotRole } from "./schema";
 
 /** An engine a slot line may be limited to. */
@@ -88,12 +89,12 @@ export interface DesktopLayer {
   rules: OrchestrationRules;
   inlineBlocks: boolean;
   /** The layout asked for (settings.json `promptLayout`, prompt-layout.ts); only a context `flags.v2` is true for composes in v2. Default legacy. */
-  layout?: "legacy" | "v2";
+  layout?: PromptLayout;
 }
 
 export type SectionId = "role" | "invariants" | "reply" | "work" | "state" | "actions" | "engine" | "bot";
 /** What kind of text a context is (design.md §2.1). */
-export type ContextKind = "mainBot" | "projectHead" | "ownBot" | "subBot" | "maintainer";
+export type ContextKind = "mainBot" | "projectHead" | "ownBot" | "subBot" | "maintainer" | "worker" | "cardWorker" | "editor" | "summarizer";
 
 /**
  * The typed switches fragments read. All of them come from settings and the bot's identity, never from another text (the legacy
@@ -135,6 +136,8 @@ export interface PromptFlags {
   desktopMaintainer: boolean;
   /** Which of the two sub-bot rules the bot's files line carries on the desktop (null: that line is not extended). */
   subBotRule: "native" | "worker" | null;
+  /** Codex worker only: its model is not in `specWriters`, so SPEC_DENIED is included in `<engine>`. */
+  workerSpecLocked?: boolean;
 }
 
 export interface PromptContext {
@@ -158,3 +161,37 @@ export interface Fragment {
 
 export interface ManifestEntry { id: string; section: SectionId; start: number; end: number }
 export interface Composed { text: string; manifest: ManifestEntry[] }
+
+/** Input for composing an app-managed Claude worker's system text (M6). */
+export interface ClaudeWorkerInput {
+  layout?: PromptLayout;
+  rules?: OrchestrationRules;
+  /** Component-shot command given to a plugin-started worker that has Bash (null/absent: omitted). */
+  shotCommand?: string | null;
+  /** Coordinator bot's name (rendered in `<bot>` for v2). */
+  coordinatorName?: string | null;
+  /** Working folder or worktree (rendered in `<bot>` for v2). */
+  workingFolder?: string | null;
+  /** Optional `.claude/agents/<type>.md` body (rendered in `<bot>` for v2; joined after policy in legacy). */
+  agentDefinition?: string | null;
+}
+
+/** Input for composing a card worker's system text (M6, B15). */
+export interface CardWorkerInput {
+  scriptsDir: string;
+  /** Artifacts folder for explicit picture requests (default: `<project>/artifacts` derived from `scriptsDir`). */
+  artifactsDir?: string;
+  layout?: PromptLayout;
+}
+
+/** Input for composing the component-editor agent's file (M6). */
+export interface ComponentEditorInput {
+  model?: string;
+  layout?: PromptLayout;
+}
+
+/** Input for composing the catch-up summary instruction text (M6, B16). */
+export interface SummarizerInput {
+  language: AppLanguage;
+  layout?: PromptLayout;
+}

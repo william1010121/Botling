@@ -14,7 +14,8 @@ import type { Engine, Heads } from "../heads";
 import type { OrchestrationRules } from "../orchestration/default-rules";
 import { builtinSource, chosenSource, OrchestrationRulesBook } from "../orchestration/plugin-rules";
 import { inlineBlocksFor } from "../inline-blocks";
-import { promptLayoutFor } from "../prompt-layout";
+import { promptLayoutFor, type PromptLayout } from "../prompt-layout";
+import { composeAgyWorker, composeCodexWorker, makeContext, normalize } from "../prompt-arch";
 import { botPrompts, desktopPrompts, isResultPublishing, preferredLanguage, savedLanguage, withPluginSlots, type BotPrompts } from "../prompts";
 import { readJSON } from "../store/bot-store";
 import { Layout, type BotProfile } from "../store/workspace";
@@ -203,6 +204,45 @@ export class CoreSend {
       const line = command ? this.options.runCommand?.(command) : null;
       return command && line ? [{ ...slot, tool: { command: line, docs: command.docs ? this.commandGuide(command) : "" } }] : [];
     });
+  }
+
+  /** The prompt layout ("legacy" or "v2") for this bot right now (settings.json `promptLayout`). */
+  promptLayout(profile: BotProfile): PromptLayout {
+    return promptLayoutFor(this.settingsFile(), profile.folder);
+  }
+
+  private workerContext(profile: BotProfile, engine: Engine, workingFolder: string | null = null, rules?: OrchestrationRules) {
+    const settings = this.settings();
+    const languages = this.options.languages ?? [Intl.DateTimeFormat().resolvedOptions().locale];
+    const activeRules = rules ?? this.orchestrationRules();
+    const inlineBlocks = engine !== "agy" && inlineBlocksFor(this.settingsFile(), profile.folder);
+    const input = normalize({
+      rules: activeRules, inlineBlocks,
+      profile: { ...profile, instructions: profile.instructions ?? null },
+      language: savedLanguage(settings.language) ?? preferredLanguage(languages),
+      results: isResultPublishing(settings.results) ? settings.results : "artifactUnlessSensitive",
+      engine,
+      heads: null,
+      workingFolder: workingFolder !== profile.folder ? workingFolder : null,
+      parentName: profile.parent ? this.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
+    });
+    return makeContext(input, {
+      profile, engine,
+      claudeWorkers: claudeWorkersMode(this.settingsFile() ?? {}) === "app",
+      slots: withPluginSlots(this.promptSlots()),
+      rules: activeRules, inlineBlocks,
+      layout: promptLayoutFor(this.settingsFile(), profile.folder),
+    });
+  }
+
+  /** The developerInstructions for an app-managed Codex worker of this bot (M6: composed, never glued at launch). */
+  codexWorkerPrompt(profile: BotProfile, workingFolder: string | null = null, specLocked = false): string {
+    return composeCodexWorker(this.workerContext(profile, "codex", workingFolder), { specLocked }).text;
+  }
+
+  /** The systemPrompt for an app-managed Antigravity worker of this bot (M6: composed, never glued at launch). */
+  agyWorkerPrompt(profile: BotProfile, workingFolder: string | null = null, rules?: OrchestrationRules): string {
+    return composeAgyWorker(this.workerContext(profile, "agy", workingFolder, rules), { rules }).text;
   }
 
   /**

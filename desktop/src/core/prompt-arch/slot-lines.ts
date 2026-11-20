@@ -54,6 +54,6 @@ export function slotLines(ctx: PromptContext, slot: PluginSlotId, worker = false
  * "<artifacts folder>": the bot's own path is in <bot>, so sections 1–7 stay the same for every bot of a kind (design §5).
  */
 export const NEUTRAL_ARTIFACTS = "<artifacts folder>";
-export function slotTexts(ctx: PromptContext, slot: PluginSlotId): string[] {
-  return slotEntries(ctx, slot).map((entry) => fillSection(entry.line, entry.tool, NEUTRAL_ARTIFACTS));
+export function slotTexts(ctx: PromptContext, slot: PluginSlotId, worker = false): string[] {
+  return slotEntries(ctx, slot, worker).map((entry) => fillSection(entry.line, entry.tool, NEUTRAL_ARTIFACTS));
 }

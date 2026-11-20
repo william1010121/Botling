@@ -91,6 +91,8 @@ export interface CodexConfig {
   instructions: string;
   /** What app-managed workers are told; null: not a coordinator (no app tools). */
   workerInstructions: string | null;
+  /** Typed worker prompt builder (M6): composes developerInstructions per run (including specLocked) without launch-time patching. */
+  workerInstructionsFor?: (options: { specLocked: boolean }) => string;
   /** Go on in this thread (`thread/resume`) instead of starting one. */
   resumeThread: string | null;
   model: string | null;

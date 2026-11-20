@@ -34,3 +34,16 @@ export const LEGACY_ANCHOR_SLOT: Readonly<Record<"show" | "results" | "end", Plu
 export const V2_SECTION_BUDGETS = { role: 700, invariants: 1_000, reply: 4_700, work: 2_200, state: 1_400, actions: 1_600, engine: 900, bot: 1_500 } as const;
 /** The whole v2 head text without the user's job and instructions (design.md §1 totals). */
 export const V2_HEAD_BUDGET = 11_500;
+
+/**
+ * The size of each section of a v2 worker text, in characters (design.md §1: worker budgets).
+ * `bot` is the fixed facts only (user's job, project instructions, or agent definition come on top). `state` is 0 (omitted).
+ */
+export const V2_WORKER_SECTION_BUDGETS = { role: 400, invariants: 600, reply: 900, work: 900, state: 0, actions: 300, engine: 600, bot: 800 } as const;
+/** Total v2 character budgets for M6 worker and specialized contexts (design.md §1 totals). */
+export const V2_CLAUDE_WORKER_BUDGET = 2_200;
+export const V2_CODEX_WORKER_BUDGET = 4_000;
+export const V2_AGY_WORKER_BUDGET = 4_000;
+export const V2_CARD_WORKER_BUDGET = 5_000;
+export const V2_EDITOR_BUDGET = 6_000;
+export const V2_SUMMARIZER_BUDGET = 1_500;

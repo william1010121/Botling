@@ -31,7 +31,8 @@ import { commandEnded, type StreamItem } from "./stream";
 import type { WaitingOn } from "../worker-core/events";
 import { DEFAULT_SPEC_WRITERS } from "../spec-guard";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
-import { WORKER_NOTIFY_RULE, shotWorkerRule } from "../prompts/delegation";
+import { composeClaudeWorker, legacyClaudeWorkerPolicy } from "../prompt-arch";
+import type { PromptLayout } from "../prompt-layout";
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../orchestration/default-rules";
 import { ADMITTED, PLUGIN_STARTED } from "../orchestration/plugin-workers";
 import { API_RETRY_NOTE, apiGaveUpText, apiRetryDelays, apiRetryText } from "../api-retry";
@@ -75,16 +76,7 @@ export const CLAUDE_AGENT_GUARD = "Native subagents are off in Botling: the app 
 export const CLAUDE_WORKER_GUARD = "You are an app-managed worker: you cannot start subagents or workers. Do this part yourself, or say in your report what should be handed to someone else.";
 
 /** What a worker is told about itself, before any agent definition's own prompt. */
-export const claudeWorkerPolicy = (rules: OrchestrationRules = DEFAULT_ORCHESTRATION_RULES, shotCommand: string | null = null): string => [
-  "You are an app-managed worker in Botling, started by a coordinator bot. Do the task in your instructions yourself: read, research, edit, build and run meaningful tests as needed, within the user's existing permissions.",
-  "You cannot start subagents or workers, and you do not talk to the user: the app hands your final message of each run to the coordinator as your report.",
-  "End every run with a concise report: what you did, the evidence (commands and their results, files changed), and anything left, blocked or needing a decision. Name files and folders by their full absolute paths, so the coordinator can link them.",
-  rules.workerRules().reportBlock.text,
-  "Messages that arrive later come from the coordinator and continue the same task.",
-  WORKER_NOTIFY_RULE,
-  rules.workerRules().lookup.text,
-  ...(shotCommand ? [shotWorkerRule(shotCommand)] : []),
-].join("\n");
+export const claudeWorkerPolicy = legacyClaudeWorkerPolicy;
 export const CLAUDE_WORKER_POLICY = claudeWorkerPolicy();
 
 /** Set (a symbol, so no JSON from a model can carry it) on the handoff of a `<card>` worker (bot/workers.ts `startCard`): it runs lean (`HeadConfig.lean`) with the card rules as system prompt. */
@@ -159,6 +151,10 @@ export interface ClaudeWorkersOptions {
   shotCommand?(): string | null;
   /** What every card worker is told besides its own card (`cardSystemPrompt`), read as each of its processes starts; null: nothing more. */
   cardSystem?(): string | null;
+  /** The prompt layout (settings.json `promptLayout`); default legacy. */
+  layout?(): PromptLayout;
+  /** Coordinator bot's name (rendered in `<bot>` for v2 Claude workers). */
+  coordinatorName?(): string;
   /** The bot's subagent model (null: the coordinator's model). */
   subagentModel(): string | null;
   /** The bot's subagent effort (null: the coordinator's effort). */
@@ -315,6 +311,23 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     this.spawn(proc, r, words, run, sessionId);
   }
 
+  /** Composes the worker's system prompt (M6: in v2, a card worker gets only its card prompt without claudeWorkerPolicy or Files-touched [B15]; legacy stays byte-identical). */
+  private workerSystemPrompt(card: boolean, cardSystem: string | null, agentDefinition: string | null, shotCommand: string | null): string {
+    const layout = this.options.layout?.() ?? "legacy";
+    if (layout === "v2") {
+      if (card) return cardSystem ?? "";
+      return composeClaudeWorker({
+        layout: "v2",
+        rules: this.options.rules?.(),
+        shotCommand,
+        coordinatorName: this.options.coordinatorName?.() ?? null,
+        workingFolder: this.options.cwd(),
+        agentDefinition,
+      }).text;
+    }
+    return [claudeWorkerPolicy(this.options.rules?.(), shotCommand), agentDefinition ?? "", cardSystem ?? ""].filter(Boolean).join("\n\n");
+  }
+
   /** The folders that are there now (an unmounted drive's folder is skipped, so claude never gets a --add-dir that is missing). */
   private existingDirs(dirs: readonly string[]): string[] {
     return dirs.filter((dir) => { try { return statSync(dir).isDirectory(); } catch { return false; } });
@@ -342,7 +355,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       model: this.model(r, base), effort: this.effort(r, base), appMcp: { server: CLAUDE_APP_SERVER, tools: CLAUDE_WORKER_TOOLS }, agentGuard: CLAUDE_WORKER_GUARD,
       specGuard: { writers: r.engineData.pluginStarted === true ? [] : this.options.specWriters?.() ?? DEFAULT_SPEC_WRITERS },
       ...(siteToolsFolder ? { siteToolsGuard: { folder: siteToolsFolder } } : {}),
-      systemPrompt: [claudeWorkerPolicy(this.options.rules?.(), r.engineData.pluginStarted === true && (!def?.tools || def.tools.includes("Bash")) ? this.options.shotCommand?.() ?? null : null), def?.prompt ?? "", cardSystem ?? ""].filter(Boolean).join("\n\n"),
+      systemPrompt: this.workerSystemPrompt(card, cardSystem, def?.prompt ?? null, r.engineData.pluginStarted === true && (!def?.tools || def.tools.includes("Bash")) ? this.options.shotCommand?.() ?? null : null),
       // Monitor is off for workers (2026-11-18, the user): a `tail -f` Monitor never exits, so the run sat at "Monitor running". Also under a definition's own tools list.
       disallowedTools: [...new Set([...(base.disallowedTools ?? []), "SendMessage", "TaskStop", "Monitor"])],
       ...(def?.tools ? { tools: def.tools } : card ? { tools: CARD_WORKER_TOOLS } : {}),

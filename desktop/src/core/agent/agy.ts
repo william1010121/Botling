@@ -44,4 +44,6 @@ export interface AgyConfig {
   skillRoots?: string[];
   /** Separate execution instructions; never inherit the coordinator policy. */
   workerInstructions?: string;
+  /** Typed worker prompt builder (M6): composes worker systemPrompt per run without launch-time patching. */
+  workerInstructionsFor?: (options: { rules?: OrchestrationRules }) => string;
 }

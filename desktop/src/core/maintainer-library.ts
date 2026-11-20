@@ -13,6 +13,7 @@ import { OLDER_PREVIEW_ABOUTS, OLDER_PREVIEW_TEMPLATES, PREVIEW_ABOUT, PREVIEW_T
 import { PAGE_COMPONENT } from "./preview-url";
 import { writeFileAtomic } from "./durable/atomic";
 import { componentEditorAgent, pluginGuide } from "./maintainer-text";
+import type { PromptLayout } from "./prompt-layout";
 import { GUIDE_FOLDER, pluginGuideFiles } from "./plugin-guide-text";
 import { checkPlugin, ENGINE_RANGE, PERMISSIONS, title, type PluginManifest } from "./plugins/manifest";
 import type { Plugins } from "./plugins";
@@ -53,7 +54,7 @@ const LEGACY_EDITOR_HASHES = new Set([
  * editor's file follows the app, but only over a file the app wrote itself (or an older app's text): an edited
  * one stays (true is returned; 1.x then asks whether to keep it, 2.0 keeps it and says so in the log).
  */
-export function prepareLibrary(root: string, model = "sonnet", builtIns: string | null = null): { editedEditor: boolean } {
+export function prepareLibrary(root: string, model = "sonnet", builtIns: string | null = null, layout: PromptLayout = "legacy"): { editedEditor: boolean } {
   const library = join(root, "plugins");
   mkdirSync(join(library, "ccb-components", "components"), { recursive: true });
   const components = join(library, "ccb-components", "package.json");
@@ -73,7 +74,7 @@ export function prepareLibrary(root: string, model = "sonnet", builtIns: string 
   const isNew = !existsSync(core);
   let edited = false;
   if (isNew || existsSync(join(core, "claude", "agents"))) {
-    const desired = componentEditorAgent(model);
+    const desired = componentEditorAgent(model, layout);
     let record: { written?: string; kept?: string } = {};
     try { record = JSON.parse(readFileSync(recordFile, "utf8")); } catch { /* none yet */ }
     const before = JSON.stringify(record);

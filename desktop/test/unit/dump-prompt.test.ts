@@ -121,7 +121,31 @@ describe("dumpPrompt with the v2 layout", () => {
     expect((await dumpPrompt({ bot: "Demo", engine: "claude", data, root: REPO, plugins: false, layout: "legacy" })).sections).toBeNull();
   }, 120_000);
 
-  it("the main bot and the other engines keep their legacy text whatever layout is asked for", async () => {
+  it("M6 roles (--role worker|card-worker|editor|summarizer, --spec-locked) render v2 sections and write nothing", async () => {
+    expect(parseArgs(["--role", "editor"]).role).toBe("editor");
+    expect(parseArgs(["--role", "summarizer"]).role).toBe("summarizer");
+    expect(parseArgs(["Demo", "--role", "worker", "--engine", "codex", "--spec-locked"]).specLocked).toBe(true);
+    expect(() => parseArgs(["Demo", "--role", "unknown"])).toThrow(/role/);
+
+    const claudeWorker = await dumpPrompt({ bot: "Demo", role: "worker", engine: "claude", data, root: REPO, plugins: false, layout: "v2" });
+    expect(claudeWorker.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply", "work", "actions", "engine", "bot"]);
+
+    const codexLocked = await dumpPrompt({ bot: "Demo", role: "worker", engine: "codex", specLocked: true, data, root: REPO, plugins: false, layout: "v2" });
+    expect(codexLocked.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply", "work", "actions", "engine", "bot"]);
+    expect(codexLocked.prompts.system).toContain("spec/ is changed only by the strong model");
+
+    const cardWorker = await dumpPrompt({ bot: "Demo", role: "card-worker", data, root: REPO, plugins: false, layout: "v2" });
+    expect(cardWorker.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply", "work", "engine", "bot"]);
+    expect(cardWorker.prompts.system).not.toContain("Files touched");
+
+    const editor = await dumpPrompt({ role: "editor", data, root: REPO, plugins: false, layout: "v2" });
+    expect(editor.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply", "work", "engine", "bot"]);
+
+    const summarizer = await dumpPrompt({ role: "summarizer", data, root: REPO, plugins: false, layout: "v2", language: "en" });
+    expect(summarizer.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply"]);
+  }, 120_000);
+
+    it("the main bot and the other engines keep their legacy text whatever layout is asked for", async () => {
     expect((await dumpPrompt({ bot: "main", engine: "claude", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
     expect((await dumpPrompt({ bot: "Demo", engine: "codex", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
   }, 120_000);

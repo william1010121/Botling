@@ -2,8 +2,8 @@
 // (split out of codex.ts, M7-S10b; the coordinator `CodexSession` stays there).
 import { appNote } from "../prompt-arch/notes";
 import { CodexRequestTracker } from "../token-speed";
-import { MONITOR_HANDBACK } from "./monitor-policy";
-import { DEFAULT_SPEC_WRITERS, inSpec, maySpecWrite, shellWritesSpec, SPEC_DENIED } from "../spec-guard";
+import { composeCodexWorkerFallback } from "../prompt-arch/compose";
+import { DEFAULT_SPEC_WRITERS, inSpec, maySpecWrite, shellWritesSpec } from "../spec-guard";
 import { approveIsolatedGit, type IsolatedGitOwnership } from "./isolated-git";
 import { codexAutoRiskConfig } from "./auto-risk-policy";
 import { codexEffort, writableRootsConfig, type CodexItem, type CodexConfig, type Approval, WORKER_TOOLS, isolatedGitOwners, message, json, codexToolStarted } from "./codex-types";
@@ -270,7 +270,7 @@ export class CodexThreadAdapter implements WorkerAdapter {
     const c = this.o.config;
     const params: Record<string, unknown> = {
       cwd: c.cwd, approvalPolicy: c.bypassPermissions ? "never" : "on-request", approvalsReviewer: reviewerOf(c), sandbox: c.bypassPermissions ? "danger-full-access" : "workspace-write",
-      developerInstructions: `${c.workerInstructions ?? "Execute the assigned task yourself and return concrete evidence. Do not delegate."}\n\n${MONITOR_HANDBACK}${this.specNote(w)}`,
+      developerInstructions: this.workerPolicy(w),
       // The workers write where the coordinator may, as in 1.x (`writable_roots`).
       config: { "features.multi_agent": false, "agents.enabled": false, ...codexAutoRiskConfig(c.autoMode, c.bypassPermissions), ...writableRootsConfig(c.writableRoots) },
     };
@@ -302,7 +302,7 @@ export class CodexThreadAdapter implements WorkerAdapter {
     this.o.wire.item({ kind: "subagentExecution", id: w.id, execution: this.execution(w, run) });
     if (!resumed) return this.startTurn(w, run, w.text);
     // Resume alone can leave the rollout's old developer policy in force: the current one is appended.
-    const policy = `${this.o.config.workerInstructions ?? "Execute the assigned task yourself and do not delegate."}\n\n${MONITOR_HANDBACK}${this.specNote(w)}`;
+    const policy = this.workerPolicy(w);
     this.call(w, run, "thread/inject_items", { threadId: thread, items: [{ type: "message", role: "developer", content: [{ type: "input_text", text: policy }] }] }, (_result, refused) => {
       if (refused) return this.fail(w, run, `Could not refresh worker instructions: ${message(refused)}`);
       w.loaded = true;
@@ -499,8 +499,11 @@ export class CodexThreadAdapter implements WorkerAdapter {
     return !maySpecWrite(w.model ?? w.chosenModel ?? c.workerModel ?? c.model, c.specWriters ?? DEFAULT_SPEC_WRITERS);
   }
 
-  private specNote(w: ThreadWorker): string {
-    return this.specLocked(w) ? `\n\n${SPEC_DENIED}` : "";
+  private workerPolicy(w: ThreadWorker): string {
+    const specLocked = this.specLocked(w);
+    return this.o.config.workerInstructionsFor
+      ? this.o.config.workerInstructionsFor({ specLocked })
+      : composeCodexWorkerFallback(this.o.config.workerInstructions, specLocked);
   }
 
   /** An approval request that writes into spec/: a command that clearly does, or a patch with a path there. */
