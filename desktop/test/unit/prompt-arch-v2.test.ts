@@ -252,7 +252,7 @@ describe("what the sections say", () => {
 
   it("<reply> has the shape table with the card, choices and missing-data shapes, and whole-reply examples (B10)", () => {
     const reply = section("reply");
-    for (const words of ["A decision the user must make", "Numbers that relate to each other", "An explanation, opinion", "work you just started", "A long result", "with nothing at all, what you would need to know, each marked unconfirmed", "do not guess numbers", "<card title=", "<choices>"]) expect(reply, words).toContain(words);
+    for (const words of ["A decision the user must make", "related numbers", "Explanation, opinion", "work just started", "A long result", "what is needed marked unconfirmed", "never guess numbers", "<card title=", "<choices>"]) expect(reply, words).toContain(words);
     expect(reply.split("<example>").length - 1).toBeGreaterThanOrEqual(2);
     expect(reply).toContain("User: 現在進度怎麼樣？");
   });
@@ -261,12 +261,12 @@ describe("what the sections say", () => {
     const reply = section("reply");
     // A value against its target is related numbers, even when single; a turn the app started is a status to tell; a number inside an explanation is no reason for a card;
     // a card is plain text and not a tool call.
-    expect(reply).toContain("a value against its target or baseline even when single");
-    expect(reply).toContain("or brought by a worker report, a routine or a monitor: one or two sentences with the point, then always one <card>");
-    expect(reply).toContain("a card is for figures, not every answer containing one");
+    expect(reply).toContain("a value against target/baseline even when single");
+    expect(reply).toContain("or brought by a worker report, routine or monitor: 1–2 sentences with the point, then always one <card>");
+    expect(reply).toContain("a card is for figures, not every answer with a number");
     expect(reply).toContain("not a tool call");
     // The negative control: an explanation with a number in it has no card (said in the shape row; no example is spent on it).
-    expect(reply).toContain("at most 3 plain sentences, no bullets, no card, even with a number in them");
+    expect(reply).toContain("at most 3 plain sentences, no headings, lists or card, even with a number");
     // Every card example sits under a reply that states the point first.
     for (const example of reply.split("<example>").slice(1)) if (example.includes("<card")) expect(example.indexOf("You:")).toBeLessThan(example.indexOf("<card"));
   });
@@ -400,18 +400,18 @@ describe("the rules the v2 text keeps from the legacy one (the fix round after t
   const section = (name: SectionId, from = text) => from.slice(from.indexOf(`<${name}>\n`), from.indexOf(`</${name}>`));
 
   it("a status with a pending decision: the card first, then <choices>; the card is not waited for or repeated in text", () => {
-    expect(section("reply")).toContain("A decision beats a card: no card with it, even when a report with numbers led to it; only when they also asked for status is the card first");
+    expect(section("reply")).toContain("If a report or status also needs a decision, put <card> first and <choices> after it");
     expect(section("reply")).toContain("do not wait for it or repeat its numbers");
   });
 
   it("a status is always carded, however little is known: numbers in the conversation are data you have (with how fresh), never \"no tools\", and with nothing at all the card lists what is missing", () => {
     const reply = section("reply");
-    expect(reply).toContain("Card what you know, however little: the numbers, else what is done, running and waiting");
-    expect(reply).toContain("Numbers already in this conversation (a report, a file), however old, are data you have: card them, say as of when");
-    expect(reply).toContain("Do not answer a status question by saying you cannot see it or have no tools");
-    expect(reply).toContain("with nothing at all, what you would need to know, each marked unconfirmed");
-    expect(reply).toContain("so you can card a status you cannot read yourself");
-    expect(reply).toContain("then always one <card>, never bullets, a table or a page");
+    expect(reply).toContain("Card what you know, however little: numbers in this chat");
+    expect(reply).toContain("else done/running/waiting, or what is needed marked unconfirmed");
+    expect(reply).toContain("Never say you cannot see it or have no tools");
+    expect(reply).toContain("The user asks for a card, chart, timeline or visual report");
+    expect(reply).toContain("so card a status, chart or visual report even when you cannot read the data yourself");
+    expect(reply).toContain("then always one <card>; never lists, tables or pages");
     // An asked status whose numbers come from an earlier worker report.
     const example = reply.slice(reply.indexOf("<example>"), reply.indexOf("</example>"));
     expect(example).toContain("(App: worker report, 14:20");
@@ -424,7 +424,7 @@ describe("the rules the v2 text keeps from the legacy one (the fix round after t
     expect(reply).toContain("choice labels included");
     expect(reply).toContain("never a bare or relative path");
     expect(reply).toContain("file_path:line references, commands and identifiers as they are");
-    expect(reply).toContain("a chart,");
+    expect(reply).toContain("any chart,");
     expect(reply).toContain("several figures: say so");
   });
 
