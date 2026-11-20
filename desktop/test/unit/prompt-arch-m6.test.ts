@@ -178,7 +178,7 @@ describe("M6 Claude execution worker", () => {
     const runSpawn = async (layout: "legacy" | "v2", kind: "normal" | "card") => {
       const dir = tempDir("cw-m6-");
       const cardSys = cardSystemRules(join(dir, ".bot", "card-scripts"), layout);
-      const h = claudeHarness({ cardSystem: () => cardSys, layout: () => layout, coordinatorName: () => "DemoBot" });
+      const h = claudeHarness(dir, { cardSystem: () => cardSys, layout: () => layout, coordinatorName: () => "DemoBot" });
       try {
         await h.workers.tool("app_handoff", {
           name: kind === "card" ? "Draw card" : "Run task",
@@ -407,8 +407,11 @@ describe("M6 Component editor", () => {
     expectValidManifest(full, expectedOrder);
     expect(body.text.length).toBeLessThanOrEqual(V2_EDITOR_BUDGET);
 
-    // Body is byte-identical across models (T0 static prefix).
-    expect(composeComponentEditorBody({ model: "opus", layout: "v2" }).text).toBe(body.text);
+    // T0 static prefix: sections 1-5 (before <bot>) are byte-identical across models; model lives only in <bot> and frontmatter.
+    const opusBody = composeComponentEditorBody({ model: "opus", layout: "v2" });
+    expect(beforeBotSection(opusBody.text)).toBe(beforeBotSection(body.text));
+    expect(opusBody.text).toContain("Model: opus");
+    expect(body.text).toContain("Model: sonnet");
     expect(componentEditorAgent("opus", "v2")).toContain("model: opus\n");
     expect(componentEditorAgent("sonnet", "v2")).toContain("model: sonnet\n");
 
@@ -488,7 +491,7 @@ describe("M6 Catch-up summary (B16)", () => {
       expect(composed.text).toContain("[[source:MESSAGE_UUID|verbatim quote]]");
       expect(composed.text).toContain("[[source:MESSAGE_UUID/answer|verbatim quote]]");
       expect(composed.text).toContain("!! ");
-      expect(composed.text).toContain("never use tools");
+      expect(composed.text).toContain("never use any tools");
     }
 
     expect(en.text).toContain("English");
