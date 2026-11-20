@@ -113,10 +113,14 @@ export function sectionSizes(composed: Composed): Partial<Record<SectionId, numb
 export const composeSystem = (ctx: PromptContext): Composed => (ctx.flags.v2 ? composeV2(ctx) : compose(ctx.engine === "agy" ? LEGACY_AGY_SYSTEM : LEGACY_SYSTEM, ctx));
 
 /** What the bot's app-managed workers are told (v2 when `ctx.desktop?.layout === "v2"`, else legacy byte-identical). */
-export const composeWorker = (ctx: PromptContext): Composed =>
-  ctx.desktop?.layout === "v2"
-    ? composeV2Sections(ctx.engine === "agy" ? V2_AGY_WORKER_SECTIONS : V2_CODEX_WORKER_SECTIONS, ctx)
-    : compose(LEGACY_WORKER, ctx);
+export const composeWorker = (ctx: PromptContext): Composed => {
+  if (ctx.desktop?.layout !== "v2") return compose(LEGACY_WORKER, ctx);
+  const engine = ctx.engine === "agy" ? "agy" : "codex";
+  const workerCtx = ctx.engine === engine
+    ? ctx
+    : { ...ctx, engine, flags: { ...ctx.flags, codex: engine === "codex", agy: engine === "agy" } };
+  return composeV2Sections(engine === "agy" ? V2_AGY_WORKER_SECTIONS : V2_CODEX_WORKER_SECTIONS, workerCtx);
+};
 
 /** Composes an app-managed Claude execution worker's system text (v2 or byte-identical legacy). */
 export function composeClaudeWorker(input: ClaudeWorkerInput = {}): Composed {
@@ -143,7 +147,9 @@ export function composeCodexWorkerFallback(baseInstructions: string | null | und
 
 /** Composes an app-managed Antigravity worker's systemPrompt (v2 or byte-identical legacy with agyWorkerPolicy). */
 export function composeAgyWorker(ctx: PromptContext, options: { rules?: OrchestrationRules } = {}): Composed {
-  const workerCtx = options.rules ? { ...ctx, input: { ...ctx.input, rules: options.rules } } : ctx;
+  const workerCtx = options.rules
+    ? { ...ctx, input: { ...ctx.input, rules: options.rules }, ...(ctx.desktop ? { desktop: { ...ctx.desktop, rules: options.rules } } : {}) }
+    : ctx;
   if (workerCtx.desktop?.layout === "v2") return composeV2Sections(V2_AGY_WORKER_SECTIONS, workerCtx);
   const base = compose(LEGACY_WORKER, workerCtx).text;
   const text = composeAgyWorkerFallback(base, workerCtx.input.rules);

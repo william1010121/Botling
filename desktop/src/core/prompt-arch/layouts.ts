@@ -59,7 +59,7 @@ export const V2_SECTIONS: V2SectionLayout = [
 /** The v2 layout for app-managed Codex execution workers (M6, design.md §2.1): `<state>` is omitted. */
 export const V2_CODEX_WORKER_SECTIONS: V2SectionLayout = [
   { section: "role", fragments: ["v2.worker.codex.role"] },
-  { section: "invariants", fragments: ["v2.worker.invariants"] },
+  { section: "invariants", fragments: ["v2.worker.invariants", "v2.worker.exec.invariants"] },
   { section: "reply", fragments: ["v2.worker.exec.reply", "v2.worker.exec.slot"] },
   { section: "work", fragments: ["v2.worker.exec.work"] },
   { section: "actions", fragments: ["v2.worker.notify"] },
@@ -70,7 +70,7 @@ export const V2_CODEX_WORKER_SECTIONS: V2SectionLayout = [
 /** The v2 layout for app-managed Antigravity execution workers (M6, design.md §2.1): `<state>` is omitted. */
 export const V2_AGY_WORKER_SECTIONS: V2SectionLayout = [
   { section: "role", fragments: ["v2.worker.agy.role"] },
-  { section: "invariants", fragments: ["v2.worker.invariants"] },
+  { section: "invariants", fragments: ["v2.worker.invariants", "v2.worker.exec.invariants"] },
   { section: "reply", fragments: ["v2.worker.exec.reply", "v2.worker.exec.slot"] },
   { section: "work", fragments: ["v2.worker.exec.work"] },
   { section: "actions", fragments: ["v2.worker.notify"] },

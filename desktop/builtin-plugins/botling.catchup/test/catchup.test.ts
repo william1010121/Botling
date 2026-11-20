@@ -1,10 +1,10 @@
 // Catch-up's text (src/catchup.ts) against what the Swift app's CatchUp.swift wrote for the same
 // lines (test/fixtures/prompts-golden.json `catchUp`, from DesktopPromptGoldenExport.swift).
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { intervalAfter, intervalMessages, instructions, parseBullets, rangeKey, summaryArguments, summaryPrompt, SUMMARY_SCHEMA, unreadMessages, validateCodexEvents, type ChatRecord } from "../src/catchup";
-import { desktop } from "../../../test/helpers";
+import { claudeSummarizer, codexSummarizer, intervalAfter, intervalMessages, instructions, parseBullets, rangeKey, summaryArguments, summaryPrompt, SUMMARY_SCHEMA, unreadMessages, validateCodexEvents, type ChatRecord } from "../src/catchup";
+import { desktop, fakeCodex, tempDir } from "../../../test/helpers";
 
 const golden = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "prompts-golden.json"), "utf8")).catchUp;
 const records: ChatRecord[] = golden.messages;
@@ -55,5 +55,26 @@ describe("Catch-up text, as Swift writes it", () => {
     expect(v2).toContain("<reply>\n");
     expect(v2.length).toBeLessThanOrEqual(1_500);
     expect(summaryArguments("hello", "/tmp/catchup", "gpt-test", "en", "v2")).toContain(`developer_instructions=${JSON.stringify(v2)}`);
+  });
+
+  it("M26: codexSummarizer and claudeSummarizer forward the layout callback into spawned CLI arguments", async () => {
+    const dir = tempDir("catchup-summarizer-layout");
+    const codexLog = join(dir, "codex.log");
+    const codexRun = codexSummarizer({ file: process.execPath, prefixArgs: [fakeCodex], env: { FAKE_CODEX_EXEC_LOG: codexLog } }, 10_000, () => "v2");
+    await codexRun("[source:11111111-0000-4000-8000-000000000001] Bot: done", "gpt-test", "en", "unread");
+    const codexArgs = (JSON.parse(readFileSync(codexLog, "utf8").trim()) as { args: string[] }).args;
+    expect(codexArgs).toContain(`developer_instructions=${JSON.stringify(instructions("en", "v2"))}`);
+
+    const fakeClaudeScript = join(dir, "fake-claude-summary.mjs");
+    const claudeLog = join(dir, "claude.log");
+    writeFileSync(
+      fakeClaudeScript,
+      `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(claudeLog)}, JSON.stringify(process.argv.slice(2)));\nprocess.stdout.write(JSON.stringify({ structured_output: { bullets: ["Done [[source:11111111-0000-4000-8000-000000000001]]"] } }));\n`,
+    );
+    const claudeRun = claudeSummarizer({ file: process.execPath, prefixArgs: [fakeClaudeScript] }, 10_000, () => "v2");
+    const bullets = await claudeRun("[source:11111111-0000-4000-8000-000000000001] Bot: done", "sonnet", "zh-Hant", "unread");
+    expect(bullets).toEqual(["Done [[source:11111111-0000-4000-8000-000000000001]]"]);
+    const claudeArgs = JSON.parse(readFileSync(claudeLog, "utf8")) as string[];
+    expect(claudeArgs[claudeArgs.indexOf("--system-prompt") + 1]).toBe(instructions("zh-Hant", "v2"));
   });
 });

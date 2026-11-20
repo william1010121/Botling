@@ -129,6 +129,7 @@ describe("dumpPrompt with the v2 layout", () => {
 
     const claudeWorker = await dumpPrompt({ bot: "Demo", role: "worker", engine: "claude", data, root: REPO, plugins: false, layout: "v2" });
     expect(claudeWorker.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply", "work", "actions", "engine", "bot"]);
+    expect(claudeWorker.prompts.system).toContain(`Working folder: ${project}`);
 
     const codexLocked = await dumpPrompt({ bot: "Demo", role: "worker", engine: "codex", specLocked: true, data, root: REPO, plugins: false, layout: "v2" });
     expect(codexLocked.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply", "work", "actions", "engine", "bot"]);

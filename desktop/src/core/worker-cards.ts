@@ -500,10 +500,11 @@ export function cardRedoInstructions(card: Pick<WorkerCardRecord, "title" | "pro
   const reading = usageDir !== undefined
     ? `Before you draw, read the usage files of the components the first worker used and of inline-chart (${used.map((name) => `${usageDir}/${name}.md`).join(", ")}), all in the same turn: draw from the usage, not from memory.`
     : `Before you draw, read the usage (above) of the components the first worker used and of inline-chart (${used.join(", ")}): draw from the usage, not from memory.`;
-  // The redo worker is no card worker (not lean, no card system prompt of its own): the rules and components that the first worker had in its system prompt are in its message.
-  return `${cardInstructions(card)}${brief ? `\n\n${cardSystemPrompt(brief, layout)}` : ""}
-
-${cardRedo(JSON.stringify(clip(card.text ?? "", REDO_TEXT_MAX)), shows.length ? `\n${shows.join("\n")}` : " none", problem, wish, reading, scripts)}`;
+  const redoTail = cardRedo(JSON.stringify(clip(card.text ?? "", REDO_TEXT_MAX)), shows.length ? `\n${shows.join("\n")}` : " none", problem, wish, reading, scripts);
+  // In v2, redoCard receives the clean v2 card worker system prompt (CARD_REDO_WORKER, B2) without Files-touched, so its message carries the catalog and redo frame like startCard.
+  if (layout === "v2") return `${cardInstructions(card, brief)}\n\n${redoTail}`;
+  // Legacy: the redo worker gets claudeWorkerPolicy as its system prompt, so the rules and components live in its message.
+  return `${cardInstructions(card)}${brief ? `\n\n${cardSystemPrompt(brief, layout)}` : ""}\n\n${redoTail}`;
 }
 
 /** The card is bound to a new worker (the redo): the old task id is kept as an earlier one, and what the old worker asked for no longer waits. */

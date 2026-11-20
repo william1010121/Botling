@@ -209,7 +209,7 @@ export async function run(o) {
   } else if (role === "worker") {
     const layout = send.promptLayout(profile);
     const system = o.engine === "claude"
-      ? composeClaudeWorker({ rules: send.orchestrationRules(), shotCommand: null, layout, coordinatorName: profile.name }).text
+      ? composeClaudeWorker({ rules: send.orchestrationRules(), shotCommand: null, layout, coordinatorName: profile.name, workingFolder: o.worktree ?? profile.folder }).text
       : o.engine === "codex"
         ? send.codexWorkerPrompt(profile, o.worktree, o.specLocked === true)
         : send.agyWorkerPrompt(profile, o.worktree);
