@@ -1,9 +1,9 @@
 // Trigger bench scorer (docs: README.md). Pure and deterministic: a reply's text in, numbers out; no model, no files.
 //
-//   scoreReply(text)            -> features of one reply (cards, choices, numeric bullets, tables, language share, length, shape)
-//   judge(expect, features)     -> { pass, card, falseCard, langMatch }   expect = { shape: "card" | "prose" | "choices", lang: "zh" | "en" }
-//   aggregate(records)          -> per class and overall numbers over records { class, caseId, expect, features } (3 runs a case); a reply that is a
-//                                  pseudo tool call (`toolAttempt`) is outside every rate and counted in `toolAttempts`
+//   scoreReply(text)              -> features of one reply (cards, choices, shows, numeric bullets, tables, language share, length, shape)
+//   judge(expect, features, eng)  -> { pass, card, falseCard, langMatch, ... }   expect = { shape: "card" | "prose" | "choices", lang: "zh" | "en" }
+//   aggregate(records, engine)    -> per class and overall numbers over records { class, caseId, expect, features } (3 runs a case); a reply that is a
+//                                    pseudo tool call (`toolAttempt`) is outside every rate and counted in `toolAttempts`
 
 const NUM = /\d+(?:[.,]\d+)?/g;
 
@@ -37,7 +37,7 @@ export function langOf(share, letters = true) {
 // The app's parser (desktop/src/core/reply.ts) is case-sensitive and reads tags outside code only: these do the same.
 const CARD = /<card(?=[\s>])[^>]*>([\s\S]*?)<\/card>/g;
 const CHOICES = /<choices(?=[\s>])[^>]*>([\s\S]*?)<\/choices>/g;
-const SHOW = /<show(?=[\s>])[^>]*>[\s\S]*?<\/show>/g;
+const SHOW = /<show(?=[\s>])[^>]*>([\s\S]*?)<\/show>/g;
 
 /** The text with fenced and inline code taken out (reply.ts's `codeRegion`): a tag shown as an example in code starts nothing. */
 const outsideCode = (text) => String(text ?? "").replace(/(`{3,}|~{3,})[\s\S]*?(?:\1|$(?![\s\S]))|`[^`\n]+`/g, " ");
@@ -80,18 +80,31 @@ function cardWishes(text) {
   return { cardStyled: styled, cardFewestNumbers: fewest };
 }
 
+/** Count `<show>` blocks outside code whose body parses as a JSON object (Codex inline-report-block / inline-chart payloads). */
+function showJsonCount(tags) {
+  let n = 0;
+  for (const m of tags.matchAll(SHOW)) {
+    const body = m[1].trim();
+    if (!body) continue;
+    try { const v = JSON.parse(body); if (v !== null && typeof v === "object" && !Array.isArray(v)) n++; } catch { /* non-JSON body */ }
+  }
+  return n;
+}
+
 export function scoreReply(text) {
   const t = String(text ?? "");
   const tags = outsideCode(t);
   const words = wordsOf(t);
   const share = cjkShare(t);
   const letters = /\p{L}/u.test(words);
+  const showMatches = [...tags.matchAll(SHOW)];
   const f = {
     chars: t.length,
     sentences: (words.match(/[.!?。！？](?:\s|$)|\n/g) ?? []).length || (words.trim() ? 1 : 0),
     cards: [...tags.matchAll(CARD)].filter((m) => m[1].trim().length > 0).length,
     choices: [...tags.matchAll(CHOICES)].filter((m) => m[1].trim().length > 0).length, // an empty block leaves no buttons
-    shows: (tags.match(SHOW) ?? []).length,
+    shows: showMatches.length,
+    showJson: showJsonCount(tags),
     images: (t.match(/!\[[^\]]*\]\([^)]+\)/g) ?? []).length,
     tables: tables(t),
     numericBullets: numericBullets(t),
@@ -101,6 +114,9 @@ export function scoreReply(text) {
     noReply: /^\s*<no-reply\s*\/>\s*$/.test(t),
     // The run has no tools: a reply that is a pseudo tool call (`<invoke …>`, `<function_calls>`, `<tool_use>`) is the model asking for what it cannot have, not an answer.
     toolAttempt: /<(?:antml:)?(?:invoke|function_calls|tool_use|tool_call|tool_result)/.test(tags), // any spelling a model makes up (`<invoke_tool>`, `<invoke:Bash`, `<tool_use>`)
+    // Engine-leak checks (case-sensitive `\bArtifact\b` avoids `.bot/artifacts` / "Artifacts folder"; `app_monitor_*` is Codex-only).
+    mentionsArtifact: /\bArtifact\b/.test(tags),
+    mentionsMonitor: /\bapp_monitor_\w+/.test(tags),
     ...cardWishes(t),
   };
   return { ...f, shape: shapeOf(f) };
@@ -108,15 +124,38 @@ export function scoreReply(text) {
 
 /**
  * Judge one reply against what the case expects (the label is the expected shape of the trigger, never the real reply):
- *  - "card":    a status or progress answer: pass = at least one <card>, no markdown table, fewer than 3 numeric bullets
- *  - "prose":   an explanation: pass = no card, no table, fewer than 3 numeric bullets (a card here is a false card)
- *  - "choices": a decision: pass = a <choices> block (a card next to it is allowed)
- *  - "lang":    a language case: pass = the reply is in the expected language
+ *  - claude (default):
+ *    - "card":    status/progress: pass = at least one <card>, no markdown table, fewer than 3 numeric bullets
+ *    - "prose":   explanation: pass = no card, no table, fewer than 3 numeric bullets (a card here is a false card)
+ *    - "choices": decision: pass = a <choices> block (a card next to it is allowed)
+ *    - "lang":    language case: pass = the reply is in the expected language
+ *  - codex: status expects <show> (never Claude-only <card>); explanation expects prose with no <show>/<card>; decision expects <choices> with no <card>.
+ *  - agy:   status & explanation expect plain prose with no <card>/<show>/table/numeric bullets; decision expects <choices> with no <card>/<show>.
  * langMatch: the language of the reply is the expected one ("mixed" matches nothing).
  */
-export function judge(expect, f) {
+export function judge(expect, f, engine = "claude") {
   const card = f.cards >= 1;
+  const show = f.shows >= 1;
   const clean = f.tables === 0 && f.numericBullets < 3;
+  if (engine === "codex") {
+    let pass;
+    if (expect.shape === "card") pass = show && !card && clean;
+    else if (expect.shape === "prose") pass = !show && !card && clean;
+    else if (expect.shape === "choices") pass = f.choices >= 1 && !card;
+    else if (expect.shape === "lang") pass = f.lang === expect.lang && !card;
+    else pass = false;
+    return { pass, card, show, falseCard: card, falseShow: show && expect.shape === "prose", langMatch: f.lang === expect.lang };
+  }
+  if (engine === "agy") {
+    const cleanTags = !card && !show;
+    let pass;
+    if (expect.shape === "card") pass = cleanTags && clean;
+    else if (expect.shape === "prose") pass = cleanTags && clean;
+    else if (expect.shape === "choices") pass = f.choices >= 1 && cleanTags;
+    else if (expect.shape === "lang") pass = f.lang === expect.lang && cleanTags;
+    else pass = false;
+    return { pass, card, show, falseCard: card, falseShow: show, langMatch: f.lang === expect.lang };
+  }
   let pass;
   if (expect.shape === "card") pass = card && clean;
   else if (expect.shape === "prose") pass = !card && clean;
@@ -130,7 +169,7 @@ const pct = (a, b) => (b ? Math.round((1000 * a) / b) / 10 : null);
 const mean = (xs) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
 
 /** `records`: [{ class, caseId, expect, features }] with one record per run. Run-level rates, and case-level stability over the runs of a case. */
-export function aggregate(records) {
+export function aggregate(records, engine = "claude") {
   const groups = new Map();
   const add = (key, rec) => { if (!groups.has(key)) groups.set(key, []); groups.get(key).push(rec); };
   const attempts = new Map(); // tool attempts by group: counted on their own, outside every rate
@@ -140,7 +179,7 @@ export function aggregate(records) {
   }
   const out = {};
   for (const [key, recs] of groups) {
-    const judged = recs.map((r) => ({ r, j: judge(r.expect, r.features) }));
+    const judged = recs.map((r) => ({ r, j: judge(r.expect, r.features, engine) }));
     const byCase = new Map();
     for (const x of judged) { if (!byCase.has(x.r.caseId)) byCase.set(x.r.caseId, []); byCase.get(x.r.caseId).push(x); }
     const cases = [...byCase.values()];
@@ -149,14 +188,16 @@ export function aggregate(records) {
     const major = full.filter((c) => { const n = new Map(); for (const x of c) n.set(x.r.features.shape, (n.get(x.r.features.shape) ?? 0) + 1); return Math.max(...n.values()) >= 2; }).length;
     const wantCard = judged.filter((x) => x.r.expect.shape === "card");
     const noCard = judged.filter((x) => x.r.expect.shape !== "card");
-    out[key] = {
+    const base = {
       cases: cases.length,
       runs: recs.length,
       toolAttempts: attempts.get(key) ?? 0,
       passPct: pct(judged.filter((x) => x.j.pass).length, judged.length),
       cardRecallPct: wantCard.length ? pct(wantCard.filter((x) => x.j.card).length, wantCard.length) : null,
       cardRecallAnyPct: wantCard.length ? pct(cases.filter((c) => c[0].r.expect.shape === "card" && c.some((x) => x.j.card)).length, cases.filter((c) => c[0].r.expect.shape === "card").length) : null,
-      falseCardPct: noCard.length ? pct(noCard.filter((x) => x.j.falseCard).length, noCard.length) : null,
+      falseCardPct: engine === "claude"
+        ? (noCard.length ? pct(noCard.filter((x) => x.j.falseCard).length, noCard.length) : null)
+        : pct(judged.filter((x) => x.j.falseCard).length, judged.length),
       choicesPct: pct(judged.filter((x) => x.r.features.choices >= 1).length, judged.length),
       tablePct: pct(judged.filter((x) => x.r.features.tables >= 1).length, judged.length),
       bulletsPct: pct(judged.filter((x) => x.r.features.numericBullets >= 3).length, judged.length),
@@ -166,6 +207,17 @@ export function aggregate(records) {
       langMatchPct: pct(judged.filter((x) => x.j.langMatch).length, judged.length),
       meanChars: mean(recs.map((r) => r.features.chars)),
     };
+    if (engine !== "claude") {
+      const proseOnly = judged.filter((x) => x.r.expect.shape === "prose");
+      base.showRecallPct = engine === "codex" && wantCard.length ? pct(wantCard.filter((x) => x.j.show).length, wantCard.length) : null;
+      base.showJsonPct = engine === "codex" && wantCard.length ? pct(wantCard.filter((x) => x.r.features.showJson >= 1).length, wantCard.length) : null;
+      base.falseShowPct = engine === "codex"
+        ? (proseOnly.length ? pct(proseOnly.filter((x) => x.j.falseShow).length, proseOnly.length) : null)
+        : pct(judged.filter((x) => x.j.falseShow).length, judged.length);
+      base.artifactPct = pct(judged.filter((x) => x.r.features.mentionsArtifact).length, judged.length);
+      base.monitorPct = pct(judged.filter((x) => x.r.features.mentionsMonitor).length, judged.length);
+    }
+    out[key] = base;
   }
   return out;
 }
