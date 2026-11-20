@@ -69,6 +69,11 @@
      "id": "chat",
      "title": "Chat & reports",
      "terms": "chat summaries catch-up unread interval threshold prompt reports publish artifact local html results"
+    },
+    {
+     "id": "skills",
+     "title": "Skills",
+     "terms": "skills skill special shared common categories category bots pending apply idle ego-browser clean-flowchart 技能 共用 特殊 待套用"
     }
    ]
   },
@@ -195,6 +200,11 @@
      "id": "chat",
      "title": "Chat & reports",
      "terms": "chat summaries catch-up unread interval threshold prompt reports publish artifact local html results"
+    },
+    {
+     "id": "skills",
+     "title": "Skills",
+     "terms": "skills skill special shared common categories category bots pending apply idle ego-browser clean-flowchart 技能 共用 特殊 待套用"
     }
    ]
   },

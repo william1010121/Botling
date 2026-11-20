@@ -85,9 +85,9 @@ describe("the settings plugin as the FE build ships it", () => {
   it("registers the core pages in the slot, one registration each, in today's order", async () => {
     await host().start();
     expect(pageIds()).toEqual(allPageIds);
-    expect(allPageIds).toHaveLength(12);
+    expect(allPageIds).toHaveLength(13);
     expect(coreEntries().every(({ entry }) => entry.kind === "settings-page")).toBe(true);
-    expect(rendererKernel.allContributions().filter(({ plugin, slot }) => plugin === SETTINGS_PLUGIN && slot === SECTION)).toHaveLength(12);
+    expect(rendererKernel.allContributions().filter(({ plugin, slot }) => plugin === SETTINGS_PLUGIN && slot === SECTION)).toHaveLength(13);
     // Nothing core in quick settings.
     expect(rendererKernel.entries(QUICK)).toEqual([]);
     expect(registeredCoreGroups().map((group) => group.title)).toEqual(SETTINGS_GROUPS.map((group) => group.title));
@@ -154,9 +154,9 @@ describe("plugins' pages in the same slot", () => {
     expect(pluginFeed.rows(QUICK)).toEqual(view.quickSettings);
     // Core pages first, then each plugin's own registration: the order of the slot is registration order.
     const owners = rendererKernel.entries(SECTION).map(({ plugin }) => plugin);
-    expect(owners.slice(0, 12)).toEqual(Array(12).fill(SETTINGS_PLUGIN));
-    expect(new Set(owners.slice(12))).toEqual(new Set(view.settingsSections!.map((row) => row.plugin)));
-    expect(rendererKernel.entries(SECTION)).toHaveLength(12 + view.settingsSections!.length);
+    expect(owners.slice(0, 13)).toEqual(Array(13).fill(SETTINGS_PLUGIN));
+    expect(new Set(owners.slice(13))).toEqual(new Set(view.settingsSections!.map((row) => row.plugin)));
+    expect(rendererKernel.entries(SECTION)).toHaveLength(13 + view.settingsSections!.length);
   });
 
   it("are there when the plugin list comes after the settings plugin loaded", async () => {
@@ -191,8 +191,8 @@ describe("plugins' pages in the same slot", () => {
     expect(coreSettings(rendererKernel).unavailable).toBe(false);
     expect(pageIds()).toEqual(allPageIds);
     expect(rows()).toEqual(view.settingsSections);
-    expect(rendererKernel.entries(SECTION).map(({ plugin }) => plugin).slice(0, 12)).toEqual(Array(12).fill(SETTINGS_PLUGIN));
-    expect(rendererKernel.entries(SECTION)).toHaveLength(12 + view.settingsSections!.length);
+    expect(rendererKernel.entries(SECTION).map(({ plugin }) => plugin).slice(0, 13)).toEqual(Array(13).fill(SETTINGS_PLUGIN));
+    expect(rendererKernel.entries(SECTION)).toHaveLength(13 + view.settingsSections!.length);
   });
 
   it("a name from the card: the same list through the new slot name", async () => {

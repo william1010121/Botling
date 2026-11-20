@@ -58,6 +58,7 @@ import { CoreSubBots } from "./server/sub-bots";
 import { CoreAgents } from "./server/agents";
 import { CoreCopies } from "./server/copies";
 import { CoreWaiting } from "./server/waiting";
+import { CoreSkills } from "./server/skills";
 import { CoreCommands } from "./server/commands";
 import { CorePluginSide } from "./server/plugin-side";
 import { CoreSend } from "./server/send";
@@ -107,6 +108,9 @@ export class Core {
   get reportStarts() { return this.coreAgents.reportStarts; }
   private madeCopies?: CoreCopies;
   private get coreCopies(): CoreCopies { return (this.madeCopies ??= new CoreCopies(this)); }
+  private madeSkills?: CoreSkills;
+  /** Settings → Skills (skills-service.ts): made when first asked for. */
+  get skills() { return (this.madeSkills ??= new CoreSkills(this)).service; }
   private madeWaiting?: CoreWaiting;
   private get coreWaiting(): CoreWaiting { return (this.madeWaiting ??= new CoreWaiting(this)); }
   get copies() { return this.coreCopies.copies; }
@@ -464,6 +468,8 @@ export class Core {
       this.watchClock = setInterval(() => this.watchRuns(), watch);
       this.watchClock.unref?.();
     }
+    // Shared-skill edits left from an earlier run wait for a moment no bot is at work (Settings → Skills). Tests with no clocks skip it.
+    if (watch > 0) this.skills.resume();
     // Memory files change under the bots' hands (a manager's "Waiting on you", "In progress"): watched, and looked at
     // every so often in case a change was missed (a project on an external disk that went away and came back).
     marks.lap("routine and watch clocks");
@@ -762,6 +768,7 @@ export class Core {
     this.libraryWatch?.stop(); this.libraryWatch = null;
     this.memoryWatch?.stop(); this.memoryWatch = null;
     if (this.waitingTimer) { clearTimeout(this.waitingTimer); this.waitingTimer = null; }
+    this.madeSkills?.service.stop();
     this.watchWorkspace(false);
     // (Optional: a core made without its constructor, as tests make one, has neither.)
     this.agentStatus?.close();
