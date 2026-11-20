@@ -87,6 +87,8 @@ describe("who gets the v2 layout", () => {
       expect(v2(name, { inlineBlocks: false }).flags.v2, `${name} no guidance`).toBe(false);
     }
     expect(v2("maintainer", { inlineBlocks: true, desktopInlineBlocks: false }).flags.v2).toBe(false);
+    expect(v2("maintainer", { inlineBlocks: false, desktopInlineBlocks: true }).flags.v2).toBe(false);
+    expect(composeSystem(v2("maintainer", { inlineBlocks: false, desktopInlineBlocks: true })).text.startsWith("<role>")).toBe(false);
     expect(v2("own", { delegation: "onRequest" }).flags.v2).toBe(false);
   });
 
@@ -527,6 +529,12 @@ describe("M5 / B13: Main bot on v2", () => {
     expect(reply).toContain("--render-report");
     expect(full).not.toContain("<show");
     expect(full).not.toContain("inline-report-block");
+    // v2.reply-main must never leak into project heads or Maintainer.
+    for (const other of ["manager", "maintainer"] as const) {
+      const otherReply = section("reply", textOf(other));
+      expect(otherReply, other).not.toContain("Routing/setup: 1 sentence");
+      expect(otherReply, other).not.toContain("\"Handed to X\"");
+    }
   });
 
   it("keeps the numbered routing rules (1–6), project-list memory read, <open-question>, and inbox ownership in <work>", () => {
@@ -620,6 +628,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
     expect(full).not.toContain("first save the target page's HTML");
     expect(full).not.toContain("20 components");
     expect(full).not.toContain("The user's instructions for this bot:");
+    expect(full).not.toContain(".bot/card-scripts/");
   });
 
   it("gives Maintainer its own library/component resolution tags in <actions> and never tells it to send <component>/<plugin> to itself", () => {
@@ -640,11 +649,20 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
     expect(bot).toContain("Plugin check: '/Apps/Botling 3' --check-plugin");
     expect(bot).toContain("Component shot: '/Apps/Botling 3' --component-shot");
     expect(bot).toContain("Browser site tools: /data/browser-tools");
+    expect(bot).toContain(", and the browser site tools folder");
     const noTools = textOf("maintainer", { maintainer: { checkCommand: null, shotCommand: null, siteToolsFolder: "/x/browser-tools" } });
     const noToolsBot = section("bot", noTools);
     expect(noToolsBot).toContain("Plugin check: (unavailable)");
     expect(noToolsBot).toContain("Component shot: (unavailable)");
     expect(noToolsBot).toContain("Browser site tools: /x/browser-tools");
+    expect(noToolsBot).toContain(", and the browser site tools folder");
+    // When MaintainerFacts is null (default MAINTAINER_PROMPT_ID), commands fall back to (unavailable) and site tools omit the folder wording.
+    const noFacts = textOf("maintainer", { maintainer: null });
+    const noFactsBot = section("bot", noFacts);
+    expect(noFactsBot).toContain("Plugin check: (unavailable)");
+    expect(noFactsBot).toContain("Component shot: (unavailable)");
+    expect(noFactsBot).toContain("Browser site tools: (not configured)");
+    expect(noFactsBot).not.toContain(", and the browser site tools folder");
   });
 
   it("keeps Maintainer's legacy layout byte-identical (with legacy maintainerInstructions) when v2 is not enabled", () => {
@@ -659,6 +677,29 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
     expect(upgraded.system).not.toContain("action: build-first");
     expect(upgraded.system).not.toContain("<card");
     expect({ ...upgraded, system: "" }).toEqual({ ...legacy, system: "" });
+  });
+
+  it("identifies Maintainer via non-null MaintainerFacts even with a custom non-default profile.id (context.ts & desktopPrompts)", () => {
+    const customId = "CUSTOM-MAINTAINER-ID";
+    const profile = { name: "Maintainer", role: "manager" as const, folder: "/data/plugins", memoryPath: ".bot/memory.md", job: null, instructions: null, id: customId };
+    const input = normalize({ profile, engine: "claude", inlineBlocks: true });
+    const desktop: DesktopLayer = {
+      profile: { role: "manager", id: customId, folder: "/data/plugins" },
+      engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES, inlineBlocks: true,
+      layout: "v2", maintainer: DEFAULT_MAINTAINER_FACTS,
+    };
+    const ctx = makeContext(input, desktop);
+    expect(ctx.kind).toBe("maintainer");
+    expect(ctx.flags.maintainer).toBe(true);
+    expect(ctx.flags.desktopMaintainer).toBe(true);
+    expect(ctx.flags.cards).toBe(false);
+    expect(ctx.flags.v2).toBe(true);
+    const base = botPrompts({ profile, inlineBlocks: true });
+    const prompt = desktopPrompts(base, profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, "v2", DEFAULT_MAINTAINER_FACTS).system;
+    expect(prompt.startsWith("<role>\n")).toBe(true);
+    expect(prompt).toContain("You are Maintainer in Botling");
+    expect(prompt).toContain('<show name="inline-report-block">');
+    expect(prompt).not.toContain("<card");
   });
 
   it("ensureMaintainerSkill writes botling-maintainer/SKILL.md atomically, holds all moved B14 procedures, is idempotent, and repairs drift", () => {
@@ -677,15 +718,46 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
         "action: build-first", "action: live-on-board", "action: change", "action: shape", "action: build", "<component-spec id=",
         "app_browser_extract", "3-step visual-tool procedure", "Never report a visual tool done without that screenshot",
         "<need-folder>", QUOTE_USER_AGREED, "<new-bot name=", "ccb.bots.create",
+        // B-1 component-shot rules: pass shot command to component-editor, read/embed contact-sheet.png, CLI flags/exit 1/verbatim Command, real outputs.
+        "give every component editor that exact command in its handoff job so it checks its own work",
+        "contact-sheet.png",
+        "![name](contact sheet path)",
+        "accompanying a `<component-spec>` answer",
+        "--data <file.json>",
+        "--folder <project folder>",
+        "exits `1` when there are problems",
+        "always run once verbatim as written",
+        "<surface>.png",
+        "tile-<size>.png",
+        "report.json",
       ]) expect(body, words).toContain(words);
-      // Idempotent when already current (mtime/inode unchanged).
-      const mtime1 = statSync(file).mtimeMs;
+      expect(body).not.toContain("empty.png");
+      // Idempotent when already current (inode unchanged — atomic rewrite would allocate a new inode).
+      const ino1 = statSync(file).ino;
       expect(ensureMaintainerSkill(dir)).toBe(root);
-      expect(statSync(file).mtimeMs).toBe(mtime1);
+      expect(statSync(file).ino).toBe(ino1);
       // Repairs stale or modified content.
       writeFileSync(file, "stale content");
       expect(ensureMaintainerSkill(dir)).toBe(root);
       expect(readFileSync(file, "utf8")).toBe(MAINTAINER_SKILL_TEXT);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("ensureMaintainerSkill returns null without throwing when maintainer-skills is blocked, and agentWiring handles null cleanly", () => {
+    const dir = mkdtempSync(join(tmpdir(), "maintainer-skill-blocked-"));
+    try {
+      // Block <dataDir>/maintainer-skills with a regular file so mkdirSync fails.
+      writeFileSync(join(dir, "maintainer-skills"), "not a directory");
+      expect(ensureMaintainerSkill(dir)).toBeNull();
+      const fake = {
+        maintainerId: MAINTAINER_ID,
+        options: { dataDir: dir, pluginOverrides: null },
+        plugins: { registry: { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] }, agentCommands: () => [] },
+        skillPlace: CoreSend.prototype.skillPlace,
+      };
+      const wiring = CoreSend.prototype.agentWiring.call(fake as never, { id: MAINTAINER_ID });
+      expect(wiring.skillRoots.some((root) => root.includes("maintainer-skills"))).toBe(false);
+      expect(wiring.dirs.some((d) => d.includes(MAINTAINER_SKILLS_PLUGIN))).toBe(false);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -715,6 +787,69 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
       expect(CoreSend.prototype.agentWiring.call(custom as never, { id: MAINTAINER_ID }).skillRoots.some((r) => r.includes("maintainer-skills"))).toBe(false);
       expect(CoreSend.prototype.agentWiring.call(custom as never, { id: "CUSTOM-MAINTAINER-ID" }).skillRoots).toContain(join(dir, "maintainer-skills"));
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it("CoreSend.prompts and agentWiring respect custom maintainerId, MAINTAINER_ID fallback when undefined, and options.app.dataDir for siteToolsFolder", () => {
+    const coreDir = mkdtempSync(join(tmpdir(), "m5-send-core-"));
+    const appDir = mkdtempSync(join(tmpdir(), "m5-send-app-"));
+    const pluginsDir = join(coreDir, "plugins");
+    try {
+      mkdirSync(pluginsDir, { recursive: true });
+      writeFileSync(join(coreDir, "settings.json"), JSON.stringify({
+        languageChoice: "en",
+        inlineBlockGuidance: "all",
+        promptLayout: { v2: [pluginsDir] },
+      }));
+      const makeSend = (maintainerId: string | undefined, appDataDir?: string) => new CoreSend({
+        maintainerId,
+        options: {
+          dataDir: coreDir,
+          checkCommand: "'/Apps/Botling 3' --check-plugin",
+          shotCommand: "'/Apps/Botling 3' --component-shot",
+          languages: ["en"],
+          pluginOverrides: null,
+          ...(appDataDir ? { app: { pid: null, dataDir: appDataDir, bundle: null, request: async () => ({ ok: true }) } } : {}),
+        },
+        profiles: [],
+        plugins: {
+          agentCommands: () => [],
+          promptSlots: () => [],
+          registry: { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] },
+        },
+      } as never);
+
+      // Mutant #22: custom host.maintainerId produces v2 Maintainer prompt (not project head).
+      const customProfile = { id: "CUSTOM-MAINTAINER-ID", name: "Maintainer", role: "manager" as const, folder: pluginsDir, memoryPath: ".bot/memory.md", job: null, instructions: null };
+      const customSys = makeSend("CUSTOM-MAINTAINER-ID").prompts(customProfile, "claude").system;
+      expect(customSys.startsWith("<role>\n")).toBe(true);
+      expect(customSys).toContain("You are Maintainer in Botling");
+      expect(customSys).toContain('<show name="inline-report-block">');
+      expect(customSys).toContain("Plugin check: '/Apps/Botling 3' --check-plugin");
+      expect(customSys).toContain("Component shot: '/Apps/Botling 3' --component-shot");
+      expect(customSys).not.toContain("<card");
+
+      // Mutant #23: undefined host.maintainerId falls back to MAINTAINER_ID in both prompts() and agentWiring().
+      const defaultProfile = { id: MAINTAINER_ID, name: "Maintainer", role: "manager" as const, folder: pluginsDir, memoryPath: ".bot/memory.md", job: null, instructions: null };
+      const fallbackSend = makeSend(undefined);
+      const fallbackSys = fallbackSend.prompts(defaultProfile, "claude").system;
+      expect(fallbackSys.startsWith("<role>\n")).toBe(true);
+      expect(fallbackSys).toContain("Plugin check: '/Apps/Botling 3' --check-plugin");
+      expect(fallbackSys).toContain("Component shot: '/Apps/Botling 3' --component-shot");
+      expect(fallbackSys).toContain(`Browser site tools: ${join(coreDir, "browser-tools")}`);
+      expect(fallbackSys).not.toContain("(unavailable)");
+      expect(fallbackSys).not.toContain("(not configured)");
+      const fallbackWiring = fallbackSend.agentWiring({ id: MAINTAINER_ID });
+      expect(fallbackWiring.skillRoots).toContain(join(coreDir, "maintainer-skills"));
+      expect(fallbackWiring.dirs.some((d) => existsSync(join(d, "skills", MAINTAINER_SKILL_NAME, "SKILL.md")))).toBe(true);
+
+      // Mutant #24: distinct options.app.dataDir overrides options.dataDir for Browser site tools folder.
+      const withAppSys = makeSend(MAINTAINER_ID, appDir).prompts(defaultProfile, "claude").system;
+      expect(withAppSys).toContain(`Browser site tools: ${join(appDir, "browser-tools")}`);
+      expect(withAppSys).not.toContain(join(coreDir, "browser-tools"));
+    } finally {
+      rmSync(coreDir, { recursive: true, force: true });
+      rmSync(appDir, { recursive: true, force: true });
+    }
   });
 
   it("Core end-to-end smoke: opt-in v2 for Main bot and Maintainer leaves other bots legacy, wires Maintainer's real commands & skill, and relays <component> without focus-stealing", async () => {
