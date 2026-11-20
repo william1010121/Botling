@@ -255,6 +255,10 @@ export class CoreCommands {
         try { await this.machinesOr().check(cmd.id); } catch (error) { if (!this.machinesOr().machines.get(cmd.id)?.info?.error) throw error; }
         return this.machinesView();
       }
+      case "skills.view": return this.host.skills.view();
+      case "skills.setBot": this.checkBot(cmd.botId); return this.host.skills.setBot(cmd.botId, cmd.skill, cmd.on);
+      case "skills.common": return this.host.skills.common(cmd.skill, cmd.op);
+      case "skills.apply": return this.host.skills.apply(cmd.mode, cmd.seen);
       case "bot.configure": {
         const { type: _type, botId, ...change } = cmd;
         return this.bot(botId).configure(change);

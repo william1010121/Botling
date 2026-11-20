@@ -1,0 +1,346 @@
+// Settings → Skills (M8b follow-up). What the page reads and writes, over the two lists M8b already has:
+//   - a bot's special skills: settings.json `botSkills` (special-skills.ts), written here by `setBotSkill`;
+//   - the shared set every bot has: the folder `<data>/common-skills` (engine-skills.ts), changed here by `markCommon` + `applyCommon`.
+// The shared set is in every bot's skill list, so a change of it costs every running bot its prompt cache: an edit is only marked
+// pending (settings.json `skillsPending`) until the user says when it may be applied (now, with the bots that run named; or when no bot
+// runs; or by itself at once when none does). The special skills never touch the cached prefix (they are the last section).
+// `SkillsService` has no `Core` in it: what it needs from the core (the bots, the plugins' skill folders) is handed in, so a test runs it on a temp dir.
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync } from "node:fs";
+import { homedir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { ContractError, type SkillCategory, type SkillView, type SkillsView, SKILL_CATEGORIES } from "../contract";
+import { realFolder } from "./inline-blocks";
+import { SPECIAL_SKILL_NAME } from "./prompt-arch/words";
+import { readSettings, writeSettings, type RawSettings } from "./settings";
+import { SPECIAL_SKILLS_MAX, SPECIAL_SKILLS_SETTING, specialSkillNames, specialSkillSources, type SpecialSkillsBot } from "./special-skills";
+
+/** The settings.json key of the shared list's edits not applied yet. */
+export const SKILLS_PENDING_SETTING = "skillsPending";
+const PENDING_MAX = 200;
+const BOT_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const DESCRIPTION_MAX = 400;
+
+export interface Pending { add: string[]; remove: string[]; whenIdle: boolean }
+export type CommonOp = "add" | "remove" | "undo";
+const NO_PENDING = (): Pending => ({ add: [], remove: [], whenIdle: false });
+
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const names = (value: unknown): string[] => (Array.isArray(value) ? [...new Set(value.filter((name): name is string => typeof name === "string" && SPECIAL_SKILL_NAME.test(name)))] : []);
+const badName = (name: string) => new ContractError("bad_request", `“${name.replace(/[^\x20-\x7e]/g, "?").slice(0, 80)}” is not a skill name.`);
+
+/** The pending edits as settings.json has them: safe, distinct names; a skill is never both added and removed. */
+export function readPending(raw: RawSettings): Pending {
+  const value = raw[SKILLS_PENDING_SETTING];
+  if (!isRecord(value)) return NO_PENDING();
+  const added = names(value.add), removed = names(value.remove);
+  // A skill named in both lists is no edit at all.
+  const out = { add: added.filter((name) => !removed.includes(name)).slice(0, PENDING_MAX), remove: removed.filter((name) => !added.includes(name)).slice(0, PENDING_MAX), whenIdle: value.whenIdle === true };
+  return out.add.length || out.remove.length ? out : NO_PENDING();
+}
+
+/** settings.json with these edits (the key leaves when none): the other keys as they were. */
+export function writePending(raw: RawSettings, pending: Pending): RawSettings {
+  const { [SKILLS_PENDING_SETTING]: _old, ...rest } = raw;
+  return pending.add.length || pending.remove.length ? { ...rest, [SKILLS_PENDING_SETTING]: { add: [...pending.add], remove: [...pending.remove], whenIdle: pending.whenIdle } } : rest;
+}
+
+/**
+ * settings.json with this skill given to this bot (`on`) or taken from it: by its id, and, when it was also given through the bot's folder, from
+ * there too (`specialSkillNames` reads both). The other keys and bots are kept; an emptied list leaves. A skill the bot has already is no change; a
+ * 13th is refused. The id is a key of data (`Object.hasOwn`, never `table[id]`).
+ */
+export function setBotSkill(raw: RawSettings, bot: SpecialSkillsBot, skill: string, on: boolean, max = SPECIAL_SKILLS_MAX): RawSettings {
+  if (!SPECIAL_SKILL_NAME.test(skill)) throw badName(skill);
+  if (!bot.id || !BOT_ID.test(bot.id)) throw new ContractError("bad_request", "Not a bot id.");
+  const table = isRecord(raw[SPECIAL_SKILLS_SETTING]) ? raw[SPECIAL_SKILLS_SETTING] as Record<string, unknown> : {};
+  const current = specialSkillNames(raw, bot);
+  const here = !bot.parent && bot.folder ? realFolder(bot.folder) : null;
+  const ours = (key: string) => key === bot.id || (here !== null && isAbsolute(key) && realFolder(key) === here);
+  let entries = Object.entries(table);
+  if (on) {
+    if (current.includes(skill)) return raw;
+    if (current.length >= max) throw new ContractError("conflict", `A bot has at most ${max} special skills.`);
+    const own = Object.hasOwn(table, bot.id) ? names(table[bot.id]) : [];
+    entries = entries.filter(([key]) => key !== bot.id);
+    entries.push([bot.id, [...own, skill]]);
+  } else {
+    entries = entries.map(([key, value]): [string, unknown] => (ours(key) && Array.isArray(value) ? [key, names(value).filter((name) => name !== skill)] : [key, value]))
+      .filter(([key, value]) => !(ours(key) && Array.isArray(value) && value.length === 0));
+  }
+  const { [SPECIAL_SKILLS_SETTING]: _old, ...rest } = raw;
+  return entries.length ? { ...rest, [SPECIAL_SKILLS_SETTING]: Object.fromEntries(entries) } : rest;
+}
+
+/**
+ * The pending edits after one click on the shared list. `common` is the set in force, `addable` the skills some source has to link (not the plugins').
+ * Adding what is shared already, or removing what is not, is no edit (and cancels the opposite mark); `undo` drops the mark.
+ */
+export function markCommon(pending: Pending, skill: string, op: CommonOp, state: { common: readonly string[]; addable: readonly string[] }): Pending {
+  if (!SPECIAL_SKILL_NAME.test(skill)) throw badName(skill);
+  let add = pending.add.filter((name) => name !== skill);
+  let remove = pending.remove.filter((name) => name !== skill);
+  if (op === "add") {
+    if (!state.common.includes(skill)) {
+      if (!state.addable.includes(skill)) throw new ContractError("not_found", `No skill named “${skill}” can be shared: it is in none of the skill folders.`);
+      add = [...add, skill];
+    }
+  } else if (op === "remove") {
+    if (state.common.includes(skill)) remove = [...remove, skill];
+  }
+  if (add.length > PENDING_MAX || remove.length > PENDING_MAX) throw new ContractError("conflict", "Too many edits are waiting. Apply them first.");
+  return { add, remove, whenIdle: add.length || remove.length ? pending.whenIdle : false };
+}
+
+/** What a skill's SKILL.md says about itself: its one-line description (clean, at most 400 characters) and a category it declares, if it is one of ours. */
+export function parseSkillFile(text: string): { description: string; category: SkillCategory | null } {
+  const lines = text.split(/\r?\n/);
+  const out = { description: "", category: null as SkillCategory | null };
+  if (lines[0]?.trim() !== "---") return out;
+  const end = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  const head = lines.slice(1, end < 0 ? Math.min(lines.length, 60) : end);
+  for (let i = 0; i < head.length; i++) {
+    const found = /^(description|category)\s*:\s*(.*)$/.exec(head[i]!);
+    if (!found) continue;
+    let value = found[2]!.trim();
+    if (/^[>|][+-]?$/.test(value)) {
+      const folded: string[] = [];
+      while (i + 1 < head.length && /^\s+\S/.test(head[i + 1]!)) folded.push(head[++i]!.trim());
+      value = folded.join(" ");
+    }
+    value = value.replace(/^(["'])(.*)\1$/, "$2");
+    if (found[1] === "description") out.description = clean(value);
+    else { const wanted = value.trim().toLowerCase(); out.category = (SKILL_CATEGORIES as readonly string[]).includes(wanted) ? wanted as SkillCategory : null; }
+  }
+  return out;
+}
+
+/** One clean line (L-004): control characters and runs of blanks become one space. */
+const clean = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX);
+
+/** The skills the app ships or knows by name; any other skill goes by its words. A category a skill declares in its own front matter wins over both. */
+const KNOWN = new Map<string, SkillCategory>([
+  ["ego-browser", "browser"], ["clean-flowchart", "charts"], ["colab-ops", "cloud"],
+]);
+const WORDS: [SkillCategory, RegExp][] = [
+  ["browser", /browser|chrome|playwright|puppeteer|web ?(page|site|automation)|scrap/],
+  ["charts", /chart|graph|diagram|flowchart|plot|dataviz|visuali[sz]/],
+  ["cloud", /colab|cloud|\baws\b|\bgcp\b|azure|kubernetes|docker|deploy|\bssh\b|server/],
+  ["research", /research|paper|arxiv|citation|literature|survey/],
+  ["media", /image|video|audio|music|photo|\bpdf\b|podcast|speech|voice|screenshot/],
+  ["writing", /\bwrit(e|ing)\b|prose|blog|e-?mail|summar|translat|slides|presentation|\bdocs?\b|document/],
+  ["dev", /\bcode\b|\bgit\b|\btests?\b|debug|refactor|\blint|\bapi\b|\bsdk\b|commit|review|compile|build/],
+];
+export function skillCategory(name: string, description: string, declared: SkillCategory | null): SkillCategory {
+  if (declared) return declared;
+  const known = KNOWN.get(name);
+  if (known) return known;
+  const text = `${name} ${description}`.toLowerCase();
+  return WORDS.find(([, words]) => words.test(text))?.[0] ?? "other";
+}
+
+interface Found { name: string; source: SkillView["source"]; where: string; folder: string }
+
+/** Each skill folder (with a SKILL.md, links followed) directly inside `root`, by name. */
+function skillsIn(root: string): { name: string; folder: string }[] {
+  try {
+    return readdirSync(root, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".") && SPECIAL_SKILL_NAME.test(entry.name))
+      .map((entry) => ({ name: entry.name, folder: join(root, entry.name) }))
+      .filter(({ folder }) => { try { return statSync(folder).isDirectory() && existsSync(join(folder, "SKILL.md")); } catch { return false; } })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  } catch { return []; }
+}
+
+export interface ListInput { dataDir: string; env?: NodeJS.ProcessEnv; home?: string; pluginRoots: readonly { plugin: string; root: string }[]; pending: Pending }
+
+/** Every skill by name, once: the shared ones first, then the plugins', the app's own folder, then the user's (`~/.claude/skills`, `~/.agents/skills`). */
+export function listSkills(input: ListInput): SkillView[] {
+  const env = input.env ?? process.env, home = input.home ?? homedir();
+  const [special, claude, agents] = specialSkillSources(input.dataDir, env, home);
+  const found: Found[] = [
+    ...skillsIn(join(input.dataDir, "common-skills")).map((skill) => ({ ...skill, source: "common" as const, where: "common-skills" })),
+    ...input.pluginRoots.flatMap(({ plugin, root }) => skillsIn(root).map((skill) => ({ ...skill, source: "plugin" as const, where: plugin }))),
+    ...skillsIn(special!).map((skill) => ({ ...skill, source: "folder" as const, where: "special-skills" })),
+    ...skillsIn(claude!).map((skill) => ({ ...skill, source: "user" as const, where: "~/.claude/skills" })),
+    ...skillsIn(agents!).map((skill) => ({ ...skill, source: "user" as const, where: "~/.agents/skills" })),
+  ];
+  const seen = new Set<string>();
+  const out: SkillView[] = [];
+  for (const skill of found) {
+    if (seen.has(skill.name)) continue;
+    seen.add(skill.name);
+    let text = "";
+    try { text = readFileSync(join(skill.folder, "SKILL.md"), "utf8").slice(0, 8_000); } catch { /* listed without words */ }
+    const about = parseSkillFile(text);
+    out.push({
+      name: skill.name, source: skill.source, where: clean(skill.where).slice(0, 300), description: about.description, category: skillCategory(skill.name, about.description, about.category),
+      ...(input.pending.add.includes(skill.name) ? { pending: "add" as const } : input.pending.remove.includes(skill.name) ? { pending: "remove" as const } : {}),
+    });
+  }
+  return out;
+}
+
+export interface Applied { add: string[]; remove: string[]; failed: string[] }
+
+/**
+ * Makes the shared folder what the pending edits say. Nothing is deleted that is not a link: an added skill is a link to the folder it was found in
+ * (the user's own link, so its updates flow through), a removed link goes, and a removed copy moves to `<data>/special-skills` (where it is still a
+ * skill one bot can be given), never over what is there. A skill already as wanted is done; one that cannot be is `failed`.
+ */
+export function applyCommon(input: { dataDir: string; env?: NodeJS.ProcessEnv; home?: string; pending: Pending }): Applied {
+  const env = input.env ?? process.env, home = input.home ?? homedir();
+  const sources = specialSkillSources(input.dataDir, env, home);
+  const common = join(input.dataDir, "common-skills");
+  const done: Applied = { add: [], remove: [], failed: [] };
+  const fail = (name: string) => { if (!done.failed.includes(name)) done.failed.push(name); };
+  for (const name of input.pending.remove) {
+    if (!SPECIAL_SKILL_NAME.test(name)) { fail(name); continue; }
+    const entry = join(common, name);
+    try {
+      const stat = lstatSync(entry, { throwIfNoEntry: false });
+      if (!stat) { done.remove.push(name); continue; }
+      if (stat.isSymbolicLink()) { unlinkSync(entry); done.remove.push(name); continue; }
+      if (!stat.isDirectory()) { fail(name); continue; }
+      const keep = join(input.dataDir, "special-skills", name);
+      if (lstatSync(keep, { throwIfNoEntry: false })) { fail(name); continue; }
+      mkdirSync(join(input.dataDir, "special-skills"), { recursive: true });
+      renameSync(entry, keep);
+      done.remove.push(name);
+    } catch { fail(name); }
+  }
+  for (const name of input.pending.add) {
+    if (!SPECIAL_SKILL_NAME.test(name)) { fail(name); continue; }
+    try {
+      const where = sources.map((source) => join(source, name)).find((folder) => { try { return statSync(folder).isDirectory() && existsSync(join(folder, "SKILL.md")); } catch { return false; } });
+      const entry = join(common, name);
+      if (lstatSync(entry, { throwIfNoEntry: false })) { done.add.push(name); continue; }
+      if (!where) { fail(name); continue; }
+      mkdirSync(common, { recursive: true });
+      try { symlinkSync(where, entry, "dir"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
+      done.add.push(name);
+    } catch { fail(name); }
+  }
+  return done;
+}
+
+/** What the service knows of a bot (the core's rows; `working`: a turn or a subagent is at work). */
+export interface SkillsBotRow { id: string; name: string; folder: string; parent: string | null; role: "main" | "manager" | "bot"; working: boolean }
+
+export interface SkillsServiceOptions {
+  dataDir: string; settingsFile: string;
+  bots: () => readonly SkillsBotRow[];
+  pluginRoots: () => readonly { plugin: string; root: string }[];
+  env?: NodeJS.ProcessEnv; home?: string; now?: () => number; log?: (line: string) => void;
+  /** Look again every few seconds while edits wait for idle (default); a test calls `tick` itself. */
+  timers?: boolean;
+  /** Told after a change a bot's head must follow (its special skills, or the shared set): the core asks every bot to look at its stamp. */
+  changed?: () => void;
+}
+
+export class SkillsService {
+  private lastApplied: SkillsView["lastApplied"] = null;
+  private timer: NodeJS.Timeout | null = null;
+  constructor(private readonly options: SkillsServiceOptions) {}
+
+  private raw() { return readSettings(this.options.settingsFile); }
+  private sources() { return { dataDir: this.options.dataDir, ...(this.options.env ? { env: this.options.env } : {}), ...(this.options.home ? { home: this.options.home } : {}) }; }
+  private list(pending: Pending) { return listSkills({ ...this.sources(), pluginRoots: this.options.pluginRoots(), pending }); }
+  private running() { return this.options.bots().filter((bot) => bot.working); }
+
+  view(): SkillsView {
+    const raw = this.raw();
+    const pending = readPending(raw);
+    const skills = this.list(pending);
+    const running = this.running();
+    return {
+      skills,
+      bots: this.options.bots().filter((bot) => !bot.parent).map((bot) => ({ id: bot.id, name: bot.name.slice(0, 200), folder: bot.folder.slice(0, 4_000), role: bot.role, running: running.some((one) => one.id === bot.id || one.parent === bot.id), special: specialSkillNames(raw, bot) })),
+      common: skills.filter((skill) => skill.source === "common").map((skill) => skill.name),
+      pending,
+      running: running.map((bot) => ({ id: bot.id, name: bot.name.slice(0, 200) })),
+      max: SPECIAL_SKILLS_MAX,
+      lastApplied: this.lastApplied,
+    };
+  }
+
+  /** Gives a bot a special skill or takes it away (read by the bot's head at its next start). */
+  setBot(botId: string, skill: string, on: boolean): SkillsView {
+    const bot = this.options.bots().find((one) => one.id === botId);
+    if (!bot) throw new ContractError("not_found", "No such bot.");
+    const raw = this.raw();
+    if (on) {
+      const entry = this.list(readPending(raw)).find((one) => one.name === skill);
+      if (!entry) throw new ContractError("not_found", `No skill named “${skill.slice(0, 80)}” is in the skill folders.`);
+      if (entry.source === "common" || entry.source === "plugin") throw new ContractError("conflict", entry.source === "common" ? "Every bot has this skill already." : "A plugin's skill follows the plugin's switch.");
+    }
+    const next = setBotSkill(raw, bot, skill, on);
+    if (next !== raw) { writeSettings(this.options.settingsFile, next); this.options.changed?.(); }
+    return this.view();
+  }
+
+  /** One edit of the shared list: marked pending; with no bot at work the pending edits apply at once (`auto`). */
+  common(skill: string, op: CommonOp): SkillsView {
+    const raw = this.raw();
+    const pending = readPending(raw);
+    const skills = this.list(pending);
+    const next = markCommon(pending, skill, op, { common: skills.filter((one) => one.source === "common").map((one) => one.name), addable: skills.filter((one) => one.source === "folder" || one.source === "user").map((one) => one.name) });
+    writeSettings(this.options.settingsFile, writePending(raw, next));
+    if ((next.add.length || next.remove.length) && !this.running().length) this.applyNow(true);
+    return this.view();
+  }
+
+  /**
+   * `now`: apply every pending edit; refused unless every bot at work now is one the page showed (`seen`: the page asks again with the new list).
+   * `whenIdle`: apply by itself once no bot is at work. `cancel`: drop every pending edit.
+   */
+  apply(mode: "now" | "whenIdle" | "cancel", seen?: readonly string[]): SkillsView {
+    const raw = this.raw();
+    const pending = readPending(raw);
+    if (mode === "cancel") { writeSettings(this.options.settingsFile, writePending(raw, NO_PENDING())); return this.view(); }
+    if (!pending.add.length && !pending.remove.length) return this.view();
+    if (mode === "whenIdle") {
+      writeSettings(this.options.settingsFile, writePending(raw, { ...pending, whenIdle: true }));
+      this.ensureTimer();
+      return this.view();
+    }
+    const unseen = this.running().filter((bot) => !seen?.includes(bot.id) && !(bot.parent && seen?.includes(bot.parent)));
+    if (unseen.length) throw new ContractError("conflict", `${unseen.length === 1 ? "A bot has" : "Some bots have"} started working since you looked: ${unseen.slice(0, 5).map((bot) => bot.name.slice(0, 60)).join(", ")}. Look again.`);
+    this.applyNow(false);
+    return this.view();
+  }
+
+  /** Pending edits left by an earlier run (or never confirmed) wait for idle: nobody is asked after a restart. */
+  resume() {
+    const raw = this.raw();
+    const pending = readPending(raw);
+    if (!pending.add.length && !pending.remove.length) return;
+    if (!pending.whenIdle) writeSettings(this.options.settingsFile, writePending(raw, { ...pending, whenIdle: true }));
+    this.ensureTimer();
+  }
+
+  /** One look: pending edits the user asked to wait with apply when no bot is at work (the state is read again here: CS-02). */
+  tick() {
+    const pending = readPending(this.raw());
+    if (!pending.add.length && !pending.remove.length) { this.stop(); return; }
+    if (!pending.whenIdle || this.running().length) return;
+    this.applyNow(true);
+    this.stop();
+  }
+
+  stop() { if (this.timer) { clearInterval(this.timer); this.timer = null; } }
+
+  private ensureTimer() {
+    if (this.timer || this.options.timers === false) return;
+    this.timer = setInterval(() => { try { this.tick(); } catch (error) { this.options.log?.(`skills: ${(error as Error).message}`); } }, 3_000);
+    this.timer.unref?.();
+  }
+
+  private applyNow(auto: boolean) {
+    const raw = this.raw();
+    const pending = readPending(raw);
+    const done = applyCommon({ ...this.sources(), pending });
+    writeSettings(this.options.settingsFile, writePending(raw, NO_PENDING()));
+    this.lastApplied = { at: (this.options.now ?? Date.now)(), add: done.add, remove: done.remove, failed: done.failed, bots: this.options.bots().length, auto };
+    this.options.changed?.();
+    this.options.log?.(`skills: shared list applied (+${done.add.length} −${done.remove.length}, ${done.failed.length} failed${auto ? ", by itself" : ""})`);
+  }
+}

@@ -9,6 +9,7 @@ import { BotId } from "./views";
 export const SkillName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/);
 export const SKILL_CATEGORIES = ["browser", "charts", "cloud", "research", "writing", "media", "dev", "other"] as const;
 export const SkillCategory = z.enum(SKILL_CATEGORIES);
+export type SkillCategory = z.infer<typeof SkillCategory>;
 export const SkillSource = z.enum(["common", "plugin", "user", "folder"]);
 
 export const SkillView = z.strictObject({

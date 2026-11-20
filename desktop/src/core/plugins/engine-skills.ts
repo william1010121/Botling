@@ -8,7 +8,7 @@
 //   Antigravity  `skills.json` in the app-owned profile's customization root (`<GEMINI_HOME>/config`, agy-acp.ts
 //                `writeAgySkills`), written at every head and worker start.
 // A plugin turned off is in none of them: its folders leave the list, and the stamp change restarts heads once free.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { appCommandFolder, guideLink } from "./app-command";
 
@@ -72,4 +72,18 @@ export function commonSkillsRoot(folder: string): string | null {
   try {
     return readdirSync(folder, { withFileTypes: true }).some((entry) => !entry.name.startsWith(".") && existsSync(join(folder, entry.name, "SKILL.md"))) ? folder : null;
   } catch { return null; }
+}
+
+/**
+ * What a head's launch compares to know the shared set changed (the same stamp as the plugins' and the special skills'; Settings → Skills applies an
+ * edit and every bot restarts once it is free): `common:<name>=<real folder>` for each skill of `<data>/common-skills`, empty without any. Names only
+ * and the real folder, never the files' contents: a skill edited in place is read by the engine itself.
+ */
+export function commonSkillsStamp(folder: string): string[] {
+  try {
+    return readdirSync(folder, { withFileTypes: true })
+      .filter((entry) => !entry.name.startsWith(".") && existsSync(join(folder, entry.name, "SKILL.md")))
+      .map((entry) => { let real = join(folder, entry.name); try { real = realpathSync.native(real); } catch { /* the plain path */ } return `common:${entry.name}=${real}`; })
+      .sort();
+  } catch { return []; }
 }

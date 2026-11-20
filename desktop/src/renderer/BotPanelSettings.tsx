@@ -5,20 +5,21 @@ import React, { useEffect, useState } from "react";
 import type { BotSettingsView, BotView, MachinesView, SettingsView } from "../contract";
 import type { Client } from "./client";
 import { ModelPicker, useModelDiscovery } from "./ModelPicker";
+import { BotSkills } from "./BotSkills";
 import { Group, Row, SelectSetting, Toggle, claudeCustom, effortOptions, why } from "./settings-controls";
 import { choiceLabel, defaultsChange, sameAsHead, engineChoices, ENGINE_NAMES, FIELD_LABELS, type ChoiceRow, type ConfigureChange, type EngineId } from "./bot-defaults";
 
-export function BotSettings({ client, bot, settings = null, onOpenAppSettings }: { client: Client; bot: BotView; settings?: SettingsView | null; onOpenAppSettings?: () => void }) {
+export function BotSettings({ client, bot, settings = null, onOpenAppSettings, onOpenSkills }: { client: Client; bot: BotView; settings?: SettingsView | null; onOpenAppSettings?: () => void; onOpenSkills?: () => void }) {
   const [problem, setProblem] = useState<string | null>(null);
   return (
     <>
       {problem && <p className="settings-problem" role="alert">{problem}</p>}
-      <ThisBot key={bot.id} client={client} bot={bot} appSettings={settings} onProblem={setProblem} onOpenAppSettings={onOpenAppSettings} />
+      <ThisBot key={bot.id} client={client} bot={bot} appSettings={settings} onProblem={setProblem} onOpenAppSettings={onOpenAppSettings} onOpenSkills={onOpenSkills} />
     </>
   );
 }
 
-function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings }: { client: Client; bot: BotView; appSettings: SettingsView | null; onProblem: (problem: string | null) => void; onOpenAppSettings?: () => void }) {
+function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpenSkills }: { client: Client; bot: BotView; appSettings: SettingsView | null; onProblem: (problem: string | null) => void; onOpenAppSettings?: () => void; onOpenSkills?: () => void }) {
   const [view, setView] = useState<BotSettingsView | null>(null);
   const [fetched, setFetched] = useState<SettingsView | null>(null);
   const [machines, setMachines] = useState<MachinesView | null>(null);
@@ -111,6 +112,7 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings }: { c
         );
       })}
       {view.engines.includes("claude") && <WorkerMachine view={view} machines={machines} onChange={(workerMachine) => configure({ workerMachine })} />}
+      {view.engines.includes("claude") && <BotSkills client={client} botId={bot.id} lang={(settings ?? appSettings)?.effectiveLanguage ?? null} onProblem={onProblem} onOpenSkills={onOpenSkills} />}
       {onOpenAppSettings && <p className="settings-note"><button type="button" className="settings-link" onClick={onOpenAppSettings}>Change app defaults in Settings → Models &amp; workers</button></p>}
     </>
   );

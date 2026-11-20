@@ -504,7 +504,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
         onAgentMenu={(row, at) => openAgentMenu(bot.id, row, at)}
         onSettings={openBotSettings}
         showingSettings={botSettings}
-        settingsPage={botSettings ? <BotSettings client={client} bot={bot} settings={view.settings} onOpenAppSettings={() => openSettings("models")} /> : undefined}
+        settingsPage={botSettings ? <BotSettings client={client} bot={bot} settings={view.settings} onOpenAppSettings={() => openSettings("models")} onOpenSkills={() => openSettings("skills")} /> : undefined}
         pluginSections={rightPanelSectionsFor(view.plugins, bot).map((block) => <SlotFrame key={`${bot.id}/${block.plugin}/${block.id}`} client={client} plugin={block.plugin} view={block.id} title={block.title} fontSize={13} botId={bot.id} onBuiltin={runBuiltin} />)}
         onCloseSettings={() => setBotSettings(false)}
         onExpand={toggleRightHere}
