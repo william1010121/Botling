@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 import type { ChatState, MessageView } from "../../../../Web/src/types";
 import { sent } from "../../../../Web/src/bridge";
 import { bulletHTML } from "../src/group";
+import { CatchUpShelf } from "../src/shelf-view";
 import { page } from "../src/page";
 import type { CatchUpView } from "../src/types";
 import { catchupCSS, chatCSS, line, openPage, withSummaries } from "./page";
@@ -356,5 +357,17 @@ describe("card shelf in the summary card", () => {
     window.ccb.setState(make(false));
     expect(document.querySelectorAll(".shelf-tile")).toHaveLength(0);
     expect(document.querySelector<HTMLElement>(".catchup-shelf")?.hidden).toBe(true);
+  });
+
+  it("lets the shelf go (its drawn tiles and size watchers) when the summary card goes away", () => {
+    const clear = vi.spyOn(CatchUpShelf.prototype, "clear");
+    try {
+      const withCard: MessageView = { ...line("c", "bot"), displays: [{ name: "usage", data: "{\"pct\":91}" }] };
+      window.ccb.setState(state(view(), { messages: [line("a", "user"), line("b"), withCard, line("d"), line("e")] }));
+      expect(document.querySelectorAll(".shelf-tile")).toHaveLength(1);
+      clear.mockClear();
+      window.ccb.setState(state(null));
+      expect(clear).toHaveBeenCalled();
+    } finally { clear.mockRestore(); }
   });
 });

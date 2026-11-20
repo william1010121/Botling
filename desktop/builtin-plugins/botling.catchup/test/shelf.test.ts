@@ -46,6 +46,11 @@ describe("collecting the cards of the covered messages", () => {
     expect(collectShelfCards(view(["a"]), messages, undefined)[0]!.postedAt).toBeNull();
   });
 
+  it("a time that is not a number (a string, NaN) is no time", () => {
+    const messages = [message("a", { displays: [card("x")] }), message("b", { displays: [card("y")] })];
+    expect(collectShelfCards(view(["a", "b"]), messages, { a: "12" as unknown as number, b: Number.NaN }).map((c) => c.postedAt)).toEqual([null, null]);
+  });
+
   it("a card that needs your decision: a command card waiting for Allow, or a card under a message still waiting for your pick", () => {
     const messages = [
       message("a", { displays: [card("plain"), card("cmd", { status: "approve", command: "x" })] }),

@@ -73,6 +73,33 @@ describe("the shelf", () => {
     expect(tiles()).toHaveLength(4);
   });
 
+  it("\"Show fewer\" is only offered while there is something to fold", () => {
+    const messages = Array.from({ length: 7 }, (_, i) => message(`m${i}`, { displays: [card(`c${i}`)] }));
+    draw(messages);
+    shelf.element.querySelector<HTMLButtonElement>('[data-shelf="more"]')!.click();
+    expect(shelf.element.querySelector('[data-shelf="more"]')?.textContent).toContain("Show fewer");
+    draw(messages.slice(0, 3));
+    expect(shelf.element.querySelector('[data-shelf="more"]')).toBeNull();
+  });
+
+  it("a card that left the shelf is drawn afresh when it comes back, and its size watcher is let go (also when the shelf is cleared)", () => {
+    const disconnected: string[] = [];
+    let made = 0;
+    vi.stubGlobal("ResizeObserver", class { id = `o${++made}`; observe() {} disconnect() { disconnected.push(this.id); } });
+    try {
+      const a = message("a", { displays: [card("one")] }), b = message("b", { displays: [card("two")] });
+      draw([a, b]);
+      expect(made).toBe(2);
+      draw([a]);
+      expect(disconnected).toEqual(["o2"]);
+      asked.length = 0;
+      draw([a, b]);
+      expect(asked.map((x) => x.name)).toEqual(["two"]);
+      shelf.clear();
+      expect(disconnected).toHaveLength(3);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("a card that needs your decision comes first with the orange mark", () => {
     draw([message("a", { displays: [card("plain")] }), message("b", { displays: [card("cmd", { status: "approve", command: "x" })] })]);
     expect(tiles().map((t) => t.dataset.name)).toEqual(["cmd", "plain"]);
@@ -85,6 +112,15 @@ describe("the shelf", () => {
     draw([message("a", { displays: [card("meter"), card("report")] })], {}, { meter: info(["2x2", "1x1"]), report: info(["2x2"]) });
     expect(asked).toEqual([{ name: "meter", size: "1x1", command: null }, { name: "report", command: null }]);
     expect(tiles().map((t) => t.querySelector(".shelf-preview")?.getAttribute("data-mode"))).toEqual(["small", "scaled"]);
+  });
+
+  it("a page that throws drawing a card still leaves the tile with its saved data; a long saved text is cut", () => {
+    setPage({ component: () => { throw new Error("boom"); } });
+    draw([message("a", { displays: [card("gone", { data: "{\"rows\":3}" })] }), message("b", { displays: [card("long", { data: "x".repeat(1000) })] })]);
+    expect(tiles().find((t) => t.dataset.name === "gone")!.querySelector(".shelf-preview")?.textContent).toContain("rows");
+    const long = tiles().find((t) => t.dataset.name === "long")!.querySelector(".shelf-saved")!.textContent!;
+    expect(long.length).toBe(401);
+    expect(long.endsWith("…")).toBe(true);
   });
 
   it("a card the page cannot draw shows its saved data instead of an empty tile", () => {
@@ -143,12 +179,16 @@ describe("clicking", () => {
     const current = () => tiles().find((t) => t.dataset.name === "cmdcard")!;
     current().querySelector<HTMLButtonElement>('[data-shelf="current"]')!.click();
     expect(current().classList.contains("live")).toBe(true);
+    // Drawn live it is no snapshot any more: no orange mark, no second "See current".
+    expect(current().classList.contains("stale")).toBe(false);
+    expect(current().querySelector('[data-shelf="current"]')).toBeNull();
     expect(current().querySelector(".shelf-preview")?.getAttribute("data-mode")).toBe("full");
     expect(asked.at(-1)).toEqual({ name: "cmdcard", live: { messageId: "a", index: 1 }, command: "date" });
     current().querySelector<HTMLButtonElement>('[data-shelf="fold"]')!.click();
     expect(current().classList.contains("live")).toBe(false);
     expect(current().querySelector(".shelf-preview")?.getAttribute("data-mode")).toBe("small");
     expect(current().querySelector('[data-shelf="fold"]')).toBeNull();
+    expect(current().querySelector('[data-shelf="current"]')).not.toBeNull();
   });
 
   it("a press on the card's own button (↻, Allow) is the card's: it does not fold or open the tile; the tile's name and the Fold button do", () => {
@@ -189,7 +229,7 @@ describe("clicking", () => {
 describe("its look", () => {
   const rule = (selector: string) => catchupCSS.match(new RegExp(`${selector.replace(/[.\[\]="]/g, "\\$&")}\\s*\\{[^}]*\\}`))?.[0] ?? "";
   it("uses the app's own tokens (no invented colours) and puts a decision's border in orange", () => {
-    expect(rule(".shelf-tile.decision")).toMatch(/var\(--orange/);
+    expect(rule(".shelf-tile.decision")).toMatch(/border-color:\s*var\(--orange-line\)/);
     expect(rule(".shelf-time.stale")).toMatch(/var\(--orange-text\)/);
     expect(catchupCSS.match(/\.shelf-[\w-]*[^{]*\{[^}]*\}/g)!.join("")).not.toMatch(/#[0-9a-f]{3,8}\b/i);
   });
