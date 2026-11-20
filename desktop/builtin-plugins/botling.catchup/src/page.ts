@@ -8,9 +8,10 @@ export interface Page {
   /**
    * A component drawn from its stored data (never its command), built at once; null when the page cannot draw it.
    * `size`: a size it has a layout for (the card shelf's small tiles). `live`: keep its command, so a command card
-   * runs again in its own card (the shelf's "See current"); only the user's press asks for it.
+   * runs again in its own card (the shelf's "See current"; only the user's press asks for it); it names the message
+   * and the place among the message's cards that the app looks the card up by.
    */
-  component(name: string, info: ComponentInfo | undefined, display: DisplayView, key: string, options?: { size?: PinSize; live?: boolean }): HTMLElement | null;
+  component(name: string, info: ComponentInfo | undefined, display: DisplayView, key: string, options?: { size?: PinSize; live?: { messageId: string; index: number } }): HTMLElement | null;
   call(method: string, params?: unknown): Promise<unknown>;
 }
 

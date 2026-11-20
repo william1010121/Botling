@@ -3,7 +3,7 @@ import * as state from "@codemirror/state";
 import * as view from "@codemirror/view";
 import type MarkdownIt from "markdown-it";
 import { post } from "./bridge";
-import { commandCard, componentElement, type CommandSend, componentSizes, detailTarget, hasFrame, keepFrames, markStatusFrames, maxColumns, maxRows, pinSize, pinSizes, reportComponent, resizeFrame, sizeInfo } from "./components";
+import { commandCard, componentElement, type CommandSend, componentSizes, detailTarget, hasFrame, keepFrames, markStatusFrames, maxColumns, maxRows, parseSize, pinSize, pinSizes, reportComponent, resizeFrame, sizeInfo } from "./components";
 import type { ChipHandle, ComposerChip } from "./composer";
 import { DecorationLayer, type DecorationRenderer } from "./decorations";
 import { ownsCommand } from "./frame-protocol";
@@ -161,9 +161,10 @@ export interface CcbWeb {
      * `name`'s component (`info`: the library's, from `state.components`) with `display`'s data, as under a reply. With a command
      * (`display.command`) it is wrapped in the command card: `cardKey` names its runs, `send` gets the run it asks for (command, folder,
      * detail, force), and `lazy` draws it only when scrolled to. `size`: the size to draw it at (a whiteboard size it has a layout for,
-     * such as "1x1"), where the chat's own is the widest it has. Null: it cannot be drawn.
+     * such as "1x1"; anything that is not a Board size is ignored), where the chat's own is the widest it has. `index`: which of the message's
+     * cards it is (`cardKey` is then the message's id), for the command card's runs; a whole number, else 0. Null: it cannot be drawn.
      */
-    component(spec: { name: string; info: ComponentInfo | undefined; display: DisplayView; key: string; cardKey: string; send?: CommandSend; lazy?: boolean; size?: PinSize }): HTMLElement | null;
+    component(spec: { name: string; info: ComponentInfo | undefined; display: DisplayView; key: string; cardKey: string; send?: CommandSend; lazy?: boolean; size?: PinSize; index?: number }): HTMLElement | null;
     /** The button the Board plugin adds to a built component's head (its pin dialog, or its Pinned badge), if it is on. */
     pinButton(chip: SpecChipView): HTMLElement | null;
     /**
@@ -584,10 +585,13 @@ export class PluginHost {
       },
       notify: (text) => post({ type: "pluginNotice", name, text }),
       draw: {
-        component: ({ name: component, info, display, key, cardKey, send, lazy, size }) => {
+        component: ({ name: component, info, display, key, cardKey, send, lazy, size, index }) => {
           ownParts("ccb.draw.component");
-          const draw = () => componentElement(component, info, display.data, null, key, display.images, detailTarget(display), size, "chat", false, null, lazy !== false);
-          return display.command ? commandCard(display, cardKey, 0, draw, { ...(send ? { send } : {}), lazy: lazy !== false }) : draw();
+          // The size and the index come from a plugin: the size goes into the frame's page as text, so only a Board size ("2x1") passes.
+          const drawnSize = typeof size === "string" ? parseSize(size) ?? undefined : undefined;
+          const cardIndex = typeof index === "number" && Number.isInteger(index) && index >= 0 ? index : 0;
+          const draw = () => componentElement(component, info, display.data, null, key, display.images, detailTarget(display), drawnSize, "chat", false, null, lazy !== false);
+          return display.command ? commandCard(display, cardKey, cardIndex, draw, { ...(send ? { send } : {}), lazy: lazy !== false }) : draw();
         },
         // The buttons plugins add to a built component's head through the studio seam (the Board's pin: `studio.specButton`), the first one that makes one.
         pinButton: (chip) => ownParts("ccb.draw.pinButton") ?? studioSeam.specButtons.flatMap(({ plugin, make }) => extensions.guard(plugin, () => make(chip)) ?? [])[0] ?? null,

@@ -151,10 +151,12 @@
   position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px;
   border: 1px solid var(--border); border-radius: 14px; background: var(--catchup-stack-1);
 }
-.shelf-tile.open { grid-column: 1 / -1; }
+.shelf-tile.open, .shelf-tile.live { grid-column: 1 / -1; }
 .shelf-tile.decision { border-color: var(--orange-line); background: var(--catchup-answer-bg); box-shadow: inset 3px 0 0 var(--orange); }
 .shelf-preview { position: relative; height: 150px; overflow: hidden; border-radius: 10px; background: var(--ground); cursor: pointer; }
-.shelf-preview[data-mode="small"] { height: auto; min-height: 96px; }
+/* A small tile is one picture: its frame does not take the press (the tile opens on it), and a core that cannot draw the small size (it ignores the size and draws the chat's) is cut short, not as tall as a chat card. */
+.shelf-preview[data-mode="small"] { height: auto; min-height: 96px; max-height: 220px; }
+.shelf-preview[data-mode="small"] .shelf-stage { pointer-events: none; }
 .shelf-preview[data-mode="full"] { height: auto; overflow: visible; cursor: pointer; }
 .shelf-preview[data-mode="scaled"] .shelf-stage { width: 640px; transform: scale(var(--shelf-scale, 0.25)); transform-origin: top left; pointer-events: none; }
 .shelf-stage .component { margin-top: 0; }
@@ -174,12 +176,12 @@
 .shelf-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .shelf-decision { font-size: 12px; font-weight: 600; color: var(--orange-text); }
 .shelf-live { font-size: 12px; color: var(--muted); }
-.shelf-current, .shelf-more {
+.shelf-current, .shelf-fold, .shelf-more {
   height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--muted);
   font: inherit; font-size: 12px; cursor: pointer;
 }
 .shelf-current { border-color: var(--orange-line); color: var(--orange-text); }
 .shelf-more { height: 30px; width: 100%; border-style: dashed; }
-.shelf-current:hover, .shelf-more:hover { background: var(--hover-strong); }
+.shelf-current:hover, .shelf-fold:hover, .shelf-more:hover { background: var(--hover-strong); }
 .shelf-tile button:focus-visible, .shelf-preview:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 @media (max-width: 480px) { .shelf-grid { grid-template-columns: minmax(0, 1fr); } }

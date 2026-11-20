@@ -34,11 +34,15 @@ describe("web part: page.component", () => {
     const stop = activate(ccb);
     try {
       page.component("inline-chart", info, display, "m1/shelf-0", { size: "1x1" });
-      page.component("inline-chart", info, display, "m1/shelf-0", { live: true });
+      page.component("inline-chart", info, display, "m1/shelf-1", { live: { messageId: "m1", index: 1 } });
       page.component("inline-chart", info, display, "m1/shelf-0", {});
       const [small, live, plain] = drawn.mock.calls.map((call) => (call as unknown as [Record<string, any>])[0]);
       expect(small).toMatchObject({ size: "1x1", display: { command: null, folder: null, card: null } });
       expect(live).toMatchObject({ display: { command: "touch /tmp/never-run", folder: "/tmp", card: "c1" } });
+      // The app looks a command card up by its real message and place: the made-up shelf key would find nothing.
+      expect(live).toMatchObject({ cardKey: "m1", index: 1 });
+      expect(small).toMatchObject({ cardKey: "m1/shelf-0" });
+      expect(small).not.toHaveProperty("index");
       expect(live).not.toHaveProperty("size");
       expect(plain).not.toHaveProperty("size");
       expect(plain.display.command).toBeNull();

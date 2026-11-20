@@ -99,30 +99,34 @@ export class CatchUpShelf {
 
     const element = existing?.element ?? document.createElement("div");
     element.className = ["shelf-tile", card.needsDecision ? "decision" : "", stale ? "stale" : "", opened ? "open" : "", live ? "live" : ""].filter(Boolean).join(" ");
+    // Opened and live tiles show the whole card at the chat's size, and its own buttons must be pressable.
+    const whole = opened || live;
     element.dataset.card = card.id;
     element.dataset.name = card.display.name;
-    const view = opened ? "full" : mode.kind;
+    const view = whole ? "full" : mode.kind;
     const time = label ? `<time class="shelf-time${stale ? " stale" : ""}" title="${escapeHTML(t("shelf.snapshot", { time: label }))}">${escapeHTML(label)}</time>` : "";
     element.innerHTML =
       `<div class="shelf-preview" data-mode="${view}"><div class="shelf-stage"></div>`
       + `<button type="button" class="shelf-jump" data-shelf="jump" aria-label="${escapeHTML(t("shelf.jump"))}" title="${escapeHTML(t("shelf.jump"))}">${jumpIcon}</button></div>`
       + `<div class="shelf-title">${escapeHTML(card.display.name)}</div>`
       + `<div class="shelf-meta">${message ? `<span class="source-head-dot ${escapeHTML(sourceHead(message))}" aria-hidden="true"></span><span class="shelf-who">${escapeHTML(who)}</span>` : ""}${time}</div>`
-      + (card.needsDecision || stale || live
+      + (card.needsDecision || stale || whole
         ? `<div class="shelf-actions">${card.needsDecision ? `<span class="shelf-decision">${escapeHTML(t("shelf.decision"))}</span>` : ""}`
           + `${live ? `<span class="shelf-live">${escapeHTML(t("shelf.live"))}</span>` : ""}`
-          + `${stale ? `<button type="button" class="shelf-current" data-shelf="current">${escapeHTML(t("shelf.current"))}</button>` : ""}</div>` : "");
+          + `${stale ? `<button type="button" class="shelf-current" data-shelf="current">${escapeHTML(t("shelf.current"))}</button>` : ""}`
+          // A frame swallows the press, so a tile opened in place needs its own way back.
+          + `${whole ? `<button type="button" class="shelf-fold" data-shelf="fold">${escapeHTML(t("shelf.fold"))}</button>` : ""}</div>` : "");
     const preview = element.querySelector<HTMLElement>(".shelf-preview")!;
     const stage = element.querySelector<HTMLElement>(".shelf-stage")!;
     stage.append(this.component(card, info, mode, opened, live));
-    const observer = !opened && mode.kind === "scaled" ? this.fit(preview, stage) : null;
+    const observer = !whole && mode.kind === "scaled" ? this.fit(preview, stage) : null;
     this.tiles.set(card.id, { element, drawn, observer });
     return element;
   }
 
   /** The component as the page draws it (small size, the chat's size, or live), else the saved data. */
   private component(card: ShelfCard, info: ComponentInfo | undefined, mode: TileMode, opened: boolean, live: boolean): HTMLElement {
-    const options = live ? { live: true } : !opened && mode.kind === "small" ? { size: mode.size } : undefined;
+    const options = live ? { live: { messageId: card.messageId, index: card.index } } : !opened && mode.kind === "small" ? { size: mode.size } : undefined;
     let drawn: HTMLElement | null = null;
     try { drawn = page.component(card.display.name, info, card.display, `${card.messageId}/shelf-${card.index}${opened ? "-open" : ""}`, options); } catch { drawn = null; }
     if (drawn) return drawn;
@@ -155,8 +159,10 @@ export class CatchUpShelf {
       if (currentAction(card) === "refresh") { this.live.add(card.id); this.redraw(); } else context.reveal(jumpTarget(card));
       return;
     }
-    // Anywhere else on the picture: the tile opens in place, and folds back on a second press.
-    if (target.closest(".shelf-preview")) {
+    if (button?.dataset.shelf === "fold") { this.open.delete(card.id); this.live.delete(card.id); this.redraw(); return; }
+    // The card's own buttons (↻, Allow) are theirs. Anywhere else on the picture, or on its name: the tile opens in place, and folds back on a second press.
+    if (target.closest(".command-card button, .command-card a")) return;
+    if (target.closest(".shelf-preview, .shelf-title")) {
       if (!this.open.delete(card.id)) this.open.add(card.id);
       this.redraw();
     }

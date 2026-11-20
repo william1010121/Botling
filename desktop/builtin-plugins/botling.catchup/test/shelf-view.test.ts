@@ -19,7 +19,7 @@ const message = (id: string, extra: Partial<MessageView> = {}): MessageView => (
 });
 const card = (name: string, extra: Partial<DisplayView> = {}): DisplayView => ({ name, data: `{"n":"${name}"}`, ...extra });
 const info = (sizes?: string[]): ComponentInfo => ({ template: "<p></p>", version: 1, working: false, updated: false, hasPrevious: false, ...(sizes ? { sizes: sizes as ComponentInfo["sizes"] } : {}) });
-const asked: { name: string; size?: string; live?: boolean; command: string | null | undefined }[] = [];
+const asked: { name: string; size?: string; live?: { messageId: string; index: number }; command: string | null | undefined }[] = [];
 const reveal = vi.fn();
 let shelf: CatchUpShelf;
 
@@ -37,7 +37,7 @@ beforeEach(() => {
   asked.length = 0; reveal.mockClear();
   setPage({
     component: (name, _info, display, _key, options) => {
-      asked.push({ name, ...(options?.size ? { size: options.size } : {}), ...(options?.live ? { live: true } : {}), command: display.command ?? null });
+      asked.push({ name, ...(options?.size ? { size: options.size } : {}), ...(options?.live ? { live: options.live } : {}), command: display.command ?? null });
       const el = document.createElement("div"); el.className = `drawn-${name}`; return el;
     },
   });
@@ -114,7 +114,7 @@ describe("old snapshots", () => {
     expect(asked).toEqual([]);
     current("cmdcard").click();
     expect(reveal).toHaveBeenCalledTimes(1);
-    expect(asked).toEqual([{ name: "cmdcard", live: true, command: "date" }]);
+    expect(asked).toEqual([{ name: "cmdcard", live: { messageId: "a", index: 0 }, command: "date" }]);
   });
 
   it("a snapshot is drawn from its stored data, not live", () => {
@@ -137,6 +137,37 @@ describe("clicking", () => {
     expect(reveal).not.toHaveBeenCalled();
   });
 
+  it("a live card is the whole card at the chat's size (its own buttons can be pressed), spans the row and has a Fold button that goes back to the snapshot", () => {
+    const stale = NOW - SHELF_STALE_AFTER_MS - 1;
+    draw([message("a", { displays: [card("other"), card("cmdcard", { command: "date", folder: "/p" })] })], { postedAt: { a: stale } }, { cmdcard: info(["1x1"]) });
+    const current = () => tiles().find((t) => t.dataset.name === "cmdcard")!;
+    current().querySelector<HTMLButtonElement>('[data-shelf="current"]')!.click();
+    expect(current().classList.contains("live")).toBe(true);
+    expect(current().querySelector(".shelf-preview")?.getAttribute("data-mode")).toBe("full");
+    expect(asked.at(-1)).toEqual({ name: "cmdcard", live: { messageId: "a", index: 1 }, command: "date" });
+    current().querySelector<HTMLButtonElement>('[data-shelf="fold"]')!.click();
+    expect(current().classList.contains("live")).toBe(false);
+    expect(current().querySelector(".shelf-preview")?.getAttribute("data-mode")).toBe("small");
+    expect(current().querySelector('[data-shelf="fold"]')).toBeNull();
+  });
+
+  it("a press on the card's own button (↻, Allow) is the card's: it does not fold or open the tile; the tile's name and the Fold button do", () => {
+    draw([message("a", { displays: [card("meter")] })]);
+    const preview = () => tiles()[0]!.querySelector<HTMLElement>(".shelf-preview")!;
+    preview().click();
+    expect(tiles()[0]!.classList.contains("open")).toBe(true);
+    const bar = document.createElement("div"); bar.className = "command-card";
+    const refresh = document.createElement("button"); bar.append(refresh); preview().append(bar);
+    refresh.click();
+    expect(tiles()[0]!.classList.contains("open")).toBe(true);
+    tiles()[0]!.querySelector<HTMLButtonElement>('[data-shelf="fold"]')!.click();
+    expect(tiles()[0]!.classList.contains("open")).toBe(false);
+    tiles()[0]!.querySelector<HTMLElement>(".shelf-title")!.click();
+    expect(tiles()[0]!.classList.contains("open")).toBe(true);
+    tiles()[0]!.querySelector<HTMLElement>(".shelf-title")!.click();
+    expect(tiles()[0]!.classList.contains("open")).toBe(false);
+  });
+
   it("↗ jumps to the original message and does not expand the tile", () => {
     draw([message("a", { displays: [card("meter")] })]);
     tiles()[0]!.querySelector<HTMLButtonElement>('[data-shelf="jump"]')!.click();
@@ -156,10 +187,16 @@ describe("clicking", () => {
 });
 
 describe("its look", () => {
+  const rule = (selector: string) => catchupCSS.match(new RegExp(`${selector.replace(/[.\[\]="]/g, "\\$&")}\\s*\\{[^}]*\\}`))?.[0] ?? "";
   it("uses the app's own tokens (no invented colours) and puts a decision's border in orange", () => {
-    const rule = (selector: string) => catchupCSS.match(new RegExp(`${selector.replace(/[.\[\]="]/g, "\\$&")}\\s*\\{[^}]*\\}`))?.[0] ?? "";
     expect(rule(".shelf-tile.decision")).toMatch(/var\(--orange/);
     expect(rule(".shelf-time.stale")).toMatch(/var\(--orange-text\)/);
     expect(catchupCSS.match(/\.shelf-[\w-]*[^{]*\{[^}]*\}/g)!.join("")).not.toMatch(/#[0-9a-f]{3,8}\b/i);
+  });
+
+  it("a small tile's frame does not take the press and is cut short (a core that ignores the size draws the chat's); a live or opened tile spans the row", () => {
+    expect(rule('.shelf-preview[data-mode="small"] .shelf-stage')).toMatch(/pointer-events:\s*none/);
+    expect(rule('.shelf-preview[data-mode="small"]')).toMatch(/max-height:\s*\d+px/);
+    expect(catchupCSS).toMatch(/\.shelf-tile\.open,\s*\.shelf-tile\.live\s*\{[^}]*grid-column:\s*1 \/ -1/);
   });
 });
