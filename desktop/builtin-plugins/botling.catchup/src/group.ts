@@ -8,6 +8,7 @@ import type { ChatState, MessageView } from "../../../../Web/src/types";
 import { escapeHTML } from "../../../../Web/src/util";
 import { sourceLinks, clickableSourceURL, type SourceLink } from "./links";
 import { page } from "./page";
+import { CatchUpShelf } from "./shelf-view";
 import { summaryMessages, summaryReferences } from "./sources";
 import { viewOf, type CatchUpView } from "./types";
 import { summaryViewer, sourceAuthor, sourceHead, summaryBy } from "./viewer";
@@ -28,6 +29,8 @@ export class CatchUpGroup {
   private drawnKey = "";
   private view: CatchUpView | null = null;
   private botID = "";
+  /** The card shelf under the bullets: kept across redraws of the head, so its drawn components are not rebuilt with every one. */
+  private readonly shelf = new CatchUpShelf();
 
   constructor(readonly head: HTMLElement, private readonly interval = false) {
     head.classList.add("catchup-head");
@@ -64,8 +67,10 @@ export class CatchUpGroup {
       const focused = this.head.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.action : undefined;
       this.drawnKey = drawKey;
       this.head.innerHTML = headHTML(view, open, avatars, links, source, this.interval);
+      this.head.querySelector(".catchup-shelf-slot")?.replaceWith(this.shelf.element);
       if (focused) this.head.querySelector<HTMLElement>(`[data-action="${focused}"]`)?.focus({ preventScroll: true });
     }
+    this.shelf.update(view, context);
     this.head.classList.toggle("open", open);
     this.head.classList.toggle("interval-summary-head", this.interval);
   }
@@ -75,6 +80,7 @@ export class CatchUpGroup {
     if(this.owner) summaryViewer.close(this.owner);
     this.owner="";
     this.tooltip?.remove();
+    this.shelf.clear();
     this.view = null;
     this.drawnKey = "";
   }
@@ -230,6 +236,7 @@ function headHTML(view: CatchUpView, open: boolean, avatars: string[], links: So
     + `<div class="catchup-card-body">`
     + `<div class="catchup-top">${view.state === "failed" ? alert : sparkle}<span class="catchup-title">${escapeHTML(t(interval || !view.manual ? "catchup.title" : "catchup.manualTitle"))}</span><span class="catchup-meta">${escapeHTML(meta)}</span><span class="catchup-space"></span><span class="catchup-range">${escapeHTML(range)}</span></div>`
     + body
+    + `<div class="catchup-shelf-slot"></div>`
     + linksHTML(links)
     + `<div class="catchup-foot"><div class="catchup-faces" aria-hidden="true">${faces}</div><div class="catchup-latest">${escapeHTML(footer)}</div>`
     + (view.state === "failed" ? `<button type="button" class="catchup-button outline" data-action="retry">${retry}${escapeHTML(t("catchup.retry"))}</button>` : "")

@@ -13,7 +13,7 @@ import { language, pieces, t } from "./i18n";
 import { intervalRow, LiveSchedule, liveTick, parseInterval, presetMinutes, presetSeconds, refreshWords } from "./refresh";
 import { mediaHTML, md, renderMarkdown, resetMarkdown } from "./markdown";
 import { extensions } from "./messages";
-import type { Action, ChatState, ComponentInfo, DisplayView, SpecChipView } from "./types";
+import type { Action, ChatState, ComponentInfo, DisplayView, PinSize, SpecChipView } from "./types";
 import { onScreen, setWindowListener, whenShownAgain, windowVisible } from "./visible";
 
 /** A plugin's web part, as the Swift side sends it. */
@@ -160,9 +160,10 @@ export interface CcbWeb {
     /**
      * `name`'s component (`info`: the library's, from `state.components`) with `display`'s data, as under a reply. With a command
      * (`display.command`) it is wrapped in the command card: `cardKey` names its runs, `send` gets the run it asks for (command, folder,
-     * detail, force), and `lazy` draws it only when scrolled to. Null: it cannot be drawn.
+     * detail, force), and `lazy` draws it only when scrolled to. `size`: the size to draw it at (a whiteboard size it has a layout for,
+     * such as "1x1"), where the chat's own is the widest it has. Null: it cannot be drawn.
      */
-    component(spec: { name: string; info: ComponentInfo | undefined; display: DisplayView; key: string; cardKey: string; send?: CommandSend; lazy?: boolean }): HTMLElement | null;
+    component(spec: { name: string; info: ComponentInfo | undefined; display: DisplayView; key: string; cardKey: string; send?: CommandSend; lazy?: boolean; size?: PinSize }): HTMLElement | null;
     /** The button the Board plugin adds to a built component's head (its pin dialog, or its Pinned badge), if it is on. */
     pinButton(chip: SpecChipView): HTMLElement | null;
     /**
@@ -583,9 +584,9 @@ export class PluginHost {
       },
       notify: (text) => post({ type: "pluginNotice", name, text }),
       draw: {
-        component: ({ name: component, info, display, key, cardKey, send, lazy }) => {
+        component: ({ name: component, info, display, key, cardKey, send, lazy, size }) => {
           ownParts("ccb.draw.component");
-          const draw = () => componentElement(component, info, display.data, null, key, display.images, detailTarget(display), undefined, "chat", false, null, lazy !== false);
+          const draw = () => componentElement(component, info, display.data, null, key, display.images, detailTarget(display), size, "chat", false, null, lazy !== false);
           return display.command ? commandCard(display, cardKey, 0, draw, { ...(send ? { send } : {}), lazy: lazy !== false }) : draw();
         },
         // The buttons plugins add to a built component's head through the studio seam (the Board's pin: `studio.specButton`), the first one that makes one.

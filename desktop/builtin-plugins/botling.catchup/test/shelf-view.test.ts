@@ -37,7 +37,7 @@ beforeEach(() => {
   asked.length = 0; reveal.mockClear();
   setPage({
     component: (name, _info, display, _key, options) => {
-      asked.push({ name, ...(options?.size ? { size: options.size } : {}), ...(options?.live ? { live: true } : {}), command: display.command });
+      asked.push({ name, ...(options?.size ? { size: options.size } : {}), ...(options?.live ? { live: true } : {}), command: display.command ?? null });
       const el = document.createElement("div"); el.className = `drawn-${name}`; return el;
     },
   });
@@ -117,7 +117,7 @@ describe("old snapshots", () => {
     expect(asked).toEqual([{ name: "cmdcard", live: true, command: "date" }]);
   });
 
-  it("a snapshot's own draw never carries a command (it stays stored data)", () => {
+  it("a snapshot is drawn from its stored data, not live", () => {
     draw([message("a", { displays: [card("cmdcard", { command: "date" })] })]);
     expect(asked).toEqual([{ name: "cmdcard", command: "date" }]);
     expect(asked[0]!.live).toBeUndefined();

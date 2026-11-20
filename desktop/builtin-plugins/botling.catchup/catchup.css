@@ -140,3 +140,46 @@
 .source-live .component { margin-top: 0; }
 .source-live .component-frame { min-width: 0; width: 100%; border-radius: 10px; }
 .source-live .component-side { display: none; }
+
+/* The card shelf under a summary's bullets (shelf-view.ts): small tiles of the cards the summary covers, app tokens only. */
+.catchup-shelf { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--line); min-width: 0; }
+.catchup-shelf[hidden] { display: none; }
+.shelf-head { display: flex; align-items: baseline; gap: 8px; font-size: 12px; color: var(--muted); }
+.shelf-count { font-weight: 600; color: var(--text); }
+.shelf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.shelf-tile {
+  position: relative; display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--catchup-stack-1);
+}
+.shelf-tile.open { grid-column: 1 / -1; }
+.shelf-tile.decision { border-color: var(--orange-line); background: var(--catchup-answer-bg); box-shadow: inset 3px 0 0 var(--orange); }
+.shelf-preview { position: relative; height: 150px; overflow: hidden; border-radius: 10px; background: var(--ground); cursor: pointer; }
+.shelf-preview[data-mode="small"] { height: auto; min-height: 96px; }
+.shelf-preview[data-mode="full"] { height: auto; overflow: visible; cursor: pointer; }
+.shelf-preview[data-mode="scaled"] .shelf-stage { width: 640px; transform: scale(var(--shelf-scale, 0.25)); transform-origin: top left; pointer-events: none; }
+.shelf-stage .component { margin-top: 0; }
+.shelf-stage .component-frame { min-width: 0; width: 100%; border-radius: 10px; }
+.shelf-stage .component-side { display: none; }
+.shelf-saved { margin: 0; padding: 8px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
+.shelf-jump {
+  position: absolute; top: 6px; right: 6px; z-index: 1; width: 24px; height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  border: none; border-radius: 7px; background: var(--chip); color: var(--muted); cursor: pointer;
+}
+.shelf-jump:hover { background: var(--hover-strong); color: var(--text); }
+.shelf-title { font-size: 13px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shelf-meta { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--faint); }
+.shelf-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--muted); }
+.shelf-time { flex: none; }
+.shelf-time.stale { color: var(--orange-text); }
+.shelf-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.shelf-decision { font-size: 12px; font-weight: 600; color: var(--orange-text); }
+.shelf-live { font-size: 12px; color: var(--muted); }
+.shelf-current, .shelf-more {
+  height: 24px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; background: transparent; color: var(--muted);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.shelf-current { border-color: var(--orange-line); color: var(--orange-text); }
+.shelf-more { height: 30px; width: 100%; border-style: dashed; }
+.shelf-current:hover, .shelf-more:hover { background: var(--hover-strong); }
+.shelf-tile button:focus-visible, .shelf-preview:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+@media (max-width: 480px) { .shelf-grid { grid-template-columns: minmax(0, 1fr); } }

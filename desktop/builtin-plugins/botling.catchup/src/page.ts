@@ -1,12 +1,16 @@
 // What the web part borrows from the chat page it runs in (`ccb` at activate; tests set their own): the
 // chat's own Markdown, media and component drawing, and its call to this plugin's program part.
-import type { ComponentInfo, DisplayView } from "../../../../Web/src/types";
+import type { ComponentInfo, DisplayView, PinSize } from "../../../../Web/src/types";
 
 export interface Page {
   render(text: string): string;
   media(url: string, label: string): string;
-  /** A component drawn live from its data (never its command), built at once; null when the page cannot draw it. */
-  component(name: string, info: ComponentInfo | undefined, display: DisplayView, key: string): HTMLElement | null;
+  /**
+   * A component drawn from its stored data (never its command), built at once; null when the page cannot draw it.
+   * `size`: a size it has a layout for (the card shelf's small tiles). `live`: keep its command, so a command card
+   * runs again in its own card (the shelf's "See current"); only the user's press asks for it.
+   */
+  component(name: string, info: ComponentInfo | undefined, display: DisplayView, key: string, options?: { size?: PinSize; live?: boolean }): HTMLElement | null;
   call(method: string, params?: unknown): Promise<unknown>;
 }
 

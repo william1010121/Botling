@@ -412,6 +412,13 @@ export interface CatchUpViewData {
   automatic: boolean;
   speakerCounts: Record<string, number> | null;
   requestedBy: string | null;
+  /** When each covered message that holds cards was posted (epoch ms by message id): the card shelf's timestamps and stale marks. */
+  postedAt: Record<string, number>;
+}
+
+/** The post time of every line that holds cards (`displays`), epoch ms by id. The ids are data: own keys only (`Object.fromEntries`). */
+export function cardPostedAt(records: ChatRecord[]): Record<string, number> {
+  return Object.fromEntries(records.filter((m) => Array.isArray(m.displays) && m.displays.length > 0).map((m) => [m.id, fromSwiftDate(m.date)]));
 }
 
 const headName = (engine: unknown) => (engine === "codex" ? "Codex" : engine === "claude" ? "Claude" : null);
@@ -573,7 +580,7 @@ export class CatchUps {
           key: group.key, ids, count: counted.length, heads: heads > 1 ? heads : null, state: group.phase, bullets: group.bullets, error: group.error, model: group.model,
           since: counted[0] ? shortTime(fromSwiftDate(counted[0].date), language) : null, until: last ? shortTime(fromSwiftDate(last.date), language) : null,
           latest: last ? `${who}: ${[...(last.text.split(/\r?\n/)[0] ?? "")].slice(0, 160).join("")}` : null,
-          manual: group.manual, automatic: false, speakerCounts: null, requestedBy: group.requestedBy,
+          manual: group.manual, automatic: false, speakerCounts: null, requestedBy: group.requestedBy, postedAt: cardPostedAt(lines),
         };
       }
     }
@@ -587,7 +594,7 @@ export class CatchUps {
       for (const reply of replies) { const key = reply.engine === "claude" || reply.engine === "codex" ? reply.engine : "unknown"; speakerCounts[key] = (speakerCounts[key] ?? 0) + 1; }
       intervalSummaries.push({
         key: state.key, ids: source.map((m) => m.id), count: replyCount(source), heads: null, state: state.phase, bullets: state.bullets, error: state.error, model: state.model,
-        since: null, until: null, latest: null, manual: true, automatic: state.automatic, speakerCounts, requestedBy: state.requestedBy,
+        since: null, until: null, latest: null, manual: true, automatic: state.automatic, speakerCounts, requestedBy: state.requestedBy, postedAt: cardPostedAt(source),
       });
     }
     intervalSummaries.sort((a, b) => (position.get(a.ids[0] ?? "") ?? 0) - (position.get(b.ids[0] ?? "") ?? 0));
