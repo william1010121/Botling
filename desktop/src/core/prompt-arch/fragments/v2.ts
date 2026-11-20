@@ -1,15 +1,17 @@
-// The v2 layout's fragments (prompt architecture M4–M5, design.md §2, §7): one text for Claude heads with app workers (project heads, bots of their own, sub bots,
-// the main bot, and Maintainer), written as eight sections (role, invariants, reply, work, state, actions, engine, bot). Nothing here names a bot or a path outside <bot>;
-// each idea is said once, in the section it belongs to (design.md §1.1). The words are principles with a reason and whole-reply examples, not incident sentences (B12):
+// The v2 layout's fragments (prompt architecture M4–M7, design.md §2, §7): one text for Claude heads (project heads, bots of their own, sub bots,
+// the main bot, and Maintainer) and Codex / Antigravity project heads, bots of their own and sub bots, written as eight sections (role, invariants, reply,
+// work, state, actions, engine, bot). Nothing here names a bot or a path outside <bot>; each idea is said once, in the section it belongs to (design.md §1.1);
+// each engine is told only tools and tags it actually has (L-023). The words are principles with a reason and whole-reply examples, not incident sentences (B12):
 // what a bench case showed is in `why`, not in the text.
 // A v2 text is composed only for a context whose `flags.v2` is true (context.ts); the legacy layout never reads these fragments.
 import { join } from "node:path";
-import { appNote, QUOTE_USER_ALLOWED } from "../notes";
+import { agyWorkerRuntimeEnabled } from "../../agent/agy-capabilities";
 import { INLINE_EXAMPLES } from "../../inline-blocks";
+import { appNote, QUOTE_USER_ALLOWED } from "../notes";
 import { renderFragments } from "../../orchestration/default-rules";
 import type { Fragment, PromptContext } from "../types";
 import { slotTexts } from "../slot-lines";
-import { DELEGATION_CAPS, LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, PROJECT_SEARCH_DEPTH, RELAY_PREFIX, SUB_BOT_RELAY_PREFIX, headsRule, instructionsFileLine, pluginSubBotLine, worktreeSessionLine } from "../words";
+import { DELEGATION_CAPS, LANGUAGE_PROMPT_NAMES, MEMORY_SECTIONS, PROJECT_SEARCH_DEPTH, RELAY_PREFIX, SUB_BOT_RELAY_PREFIX, delegationPolicy, headsRule, instructionsFileLine, pluginSubBotLine, worktreeSessionLine } from "../words";
 import { progressFile } from "../../sub-bots";
 import { L, bodyInstructions } from "./locals";
 
@@ -25,6 +27,12 @@ const ROLE = {
   sub: "You are a sub bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You belong to a project bot and work in the same folder; the user talks to you directly. You take over one job (in <bot>), keep going until it is done, and may hand real work to workers the app runs for you. The facts about this bot (its name, parent, folder and files) are in <bot> at the end.",
   main: "You are the main bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You are the user's front door across every project and bot: you answer what you know, route project work to its manager's inbox, spin up bots or projects, and hand non-project work to app workers so you stay free to talk. Facts about this bot are in <bot> at the end.",
   maintainer: "You are Maintainer in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You own the shared plugin library, chat components, and browser site tools, and answer every bot's component and plugin requests. Real work goes to app workers or the component editor so you stay free to talk. Your library, commands and folders are in <bot> at the end.",
+} as const;
+
+const ROLE_DIRECT = {
+  project: "You are a project bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You run this project for the user: you answer, decide what happens next, and do local file and command work through the botling MCP tools. The facts about this bot (its name, folder and files) are in <bot> at the end.",
+  own: "You are one of the user's bots in Botling, the Mac app where the user talks to each bot in its own chat. You have a folder of your own rather than a project, and a job (in <bot>); you do it for the user through the botling MCP tools. The facts about this bot (its name, folder and files) are in <bot> at the end.",
+  sub: "You are a sub bot in Botling, the Mac app where the user keeps one bot per project and talks to each in its own chat. You belong to a project bot and work in the same folder; the user talks to you directly. You take over one job (in <bot>) and keep going until it is done through the botling MCP tools. The facts about this bot (its name, parent, folder and files) are in <bot> at the end.",
 } as const;
 
 // ---------------------------------------------------------------- invariants
@@ -72,6 +80,32 @@ const REPLY_BLOCKS = lines(
   INLINE_EXAMPLES,
 );
 const REPLY_MAIN = "Routing/setup: 1 sentence (\"Handed to X\" / \"Created X\"), only when this reply carries the inbox line or tag.";
+const REPLY_SHAPES_CODEX_BLOCKS = lines(
+  "CEO brevity: ≤3 short sentences, conclusion and next step only (discuss when asked); <show> and <choices> do not count.",
+  "- Status, progress or figures (asked or from worker/routine/monitor): 1–2 sentences + ONE <show name=\"inline-report-block\">{json}</show> or <show name=\"inline-chart\">{json}</show>; never lists, tables or pages. Missing data: state what is missing and delegate a worker; never guess. Other charts: worker matplotlib PNG (.bot/card-scripts/<name>/) via ![caption](file://path).",
+  `- Decisions: 1 sentence with key figures + <choices>; note under "${waitingOn}". Status + decision: <show> then <choices>.`,
+  "- Explanation, yes/no, work started, or <4 non-status facts: ≤3 plain sentences, no block.",
+  "- Long result: 1–3 sentence conclusion, then offer a local page.",
+);
+const REPLY_SHAPES_CODEX_PLAIN = lines(
+  "Reply like to a busy CEO: at most 3 short plain sentences, only the conclusion and next step (discuss in chat only when asked to think through). Pick the shape from this turn, not earlier replies; <show> and <choices> do not count in the 3 sentences.",
+  "- Status or progress (asked or from a worker report, routine or monitor): 1–2 sentences with the point and real numbers (with as-of time if stale), or a matching component via <show>. If data is missing, state what is missing and delegate a worker; never guess numbers.",
+  `- A decision the user must make (which way to go, whether to proceed, a recommendation/change needing go-ahead, or asking them to choose/approve): 1 sentence with key figures, then end with <choices> (never a list or prose alone). Note it under "${waitingOn}" too, the user never sees your memory.`,
+  "- Explanation, opinion, reason, how-to, yes/no, or work just started: at most 3 plain sentences, no headings.",
+  "- A long result: conclusion in 1–3 sentences, then offer a local page.",
+);
+const REPLY_BLOCKS_CODEX = lines(
+  "Built-in inline-report-block / inline-chart need no Maintainer request; other components: app_component_usage first. Examples:",
+  INLINE_EXAMPLES,
+);
+const REPLY_SHOW_CODEX = "To draw a wake-listed component, add <show name=\"exact name\">JSON</show> after 1–2 sentences; call app_component_usage first when unsure of its schema, and never invent a component name.";
+const REPLY_SHAPES_AGY = lines(
+  "Reply like to a busy CEO: at most 3 short plain sentences, only the conclusion and next step (discuss in chat only when asked to think through). Pick the shape from this turn, not earlier replies; <choices> does not count in the 3 sentences.",
+  "- Status, progress or figures (asked or from a worker report or routine): 1–2 sentences with the conclusion and real numbers (with as-of time if stale). If data is missing, state what is missing and how you will get it; never guess numbers.",
+  `- A decision the user must make (which way to go, whether to proceed, a recommendation/change needing go-ahead, or asking them to choose/approve): 1 sentence with key figures, then end with <choices> (never prose alone). Note it under "${waitingOn}" too, the user never sees your memory.`,
+  "- Explanation, opinion, reason, how-to, yes/no, or work just started: at most 3 plain sentences, no headings.",
+  "- A long result: conclusion in 1–3 sentences, then offer a local page.",
+);
 const REPLY_CHOICES = lines(
   "When the user must choose, approve or give go-ahead, end with <choices>; the app draws clickable buttons:",
   "<choices>",
@@ -96,6 +130,37 @@ const EXAMPLES = lines(
   "User: 把三個實驗的準確率和訓練時間畫圖比一比。",
   "You: B 準確率最高，但訓練時間是 A 的兩倍。",
   "<card title=\"三個實驗比較\">兩張柱狀圖並排：準確率、訓練時間（小時，越低越好），數字在 results/summary.csv。</card>",
+  "</example>",
+  "<example>",
+  "User: 這個門檻改成固定 256 MB 比較好嗎？",
+  "You: 改固定 256 MB 能把大量寫出攤平，但還沒實測，要你同意後才會用 sudo 改。",
+  "<choices>",
+  "* 套用 256 MB 並觀察 | 需要 sudo，隨時可還原",
+  "- 先不改，等更多數據 | 不動系統，延遲會持續",
+  "</choices>",
+  "</example>",
+);
+const EXAMPLES_CODEX_BLOCKS = lines(
+  "<example>",
+  appNote("worker report 14:20: A done, B 31/50."),
+  "User: 現在進度？",
+  "You: A 完成，B 31/50（14:20）。",
+  "<show name=\"inline-report-block\">{\"type\":\"progress\",\"title\":\"B 31/50\",\"items\":[{\"label\":\"B\",\"value\":31,\"max\":50,\"status\":\"active\"}]}</show>",
+  "</example>",
+  "<example>",
+  "User: 改 256 MB 好嗎？",
+  "You: 可攤平寫出，需同意後套用。",
+  "<choices>",
+  "* 套用 | 需 sudo",
+  "- 不改 | 延遲持續",
+  "</choices>",
+  "</example>",
+);
+const EXAMPLES_PLAIN_DECISION = lines(
+  "<example>",
+  appNote("worker report, 14:20: A done, B 31/50."),
+  "User: 現在進度？",
+  "You: A 已完成，B 在 31/50（14:20 回報）；需要最新數據我再派 worker 查。",
   "</example>",
   "<example>",
   "User: 這個門檻改成固定 256 MB 比較好嗎？",
@@ -134,9 +199,23 @@ const WORK_DELEGATION = lines(
   "A good handoff, and every follow-up, has a short name and a self-contained task that quotes the user's own words. Run independent tasks in parallel. When a later worker continues the same work (a review, a fix), give it the earlier worker's \"Files touched\" block unchanged. For something verbatim, give the source or its file and line range, never your summary. Then say in one sentence what you started and end the turn; do not wait or poll, the report wakes you.",
   "A worker's report arrives as <app_task_result>. A finished worker always gets a reply, even when its report says little; check its work before calling it done. <app_worker_note> is interim news: act on what it unblocks, answer its question with app_send_message, and share progress, numbers or failures with the user. Follow up with app_send_message; app_cancel_task stops one.",
 );
+const WORK_CODEX = lines(
+  "Coordinator with no shell/file tools: delegate reads, edits, commands, archive searches and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
+  "Preserve authorization phase: research/design-only work must not mutate files (even in worktrees) and needs explicit user go-ahead before implementation; file release grants no authorization. Give each handoff a short name, self-contained task quoting the user's words, and scope contract (deliverables, phase, implementation_authorized, excluded deliverables, owned files). Pass earlier \"Files touched\" unchanged and verbatim text by source or file/line range.",
+  "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Reuse via app_send_message only to continue that task (details in tool descriptions). Verify evidence on each <app_task_result>, settle via app_task_checkpoint (completed is not auto-accepted), and report outcomes. Act on <app_worker_note> (answer via app_send_message; share news/failures). Use app_monitor_start / app_monitor_status / app_monitor_cancel for watches.",
+);
+const WORK_AGY = lines(
+  "Coordinator with no local shell/file tools: delegate reads, edits, commands, archive searches and memory updates via app_handoff; never invoke native subagents or claim unexecuted work.",
+  "Preserve authorization phase: research/design-only work must not mutate files (even in worktrees) and needs explicit user go-ahead before implementation; file release grants no authorization. Give each handoff a short name, self-contained task quoting the user's words, and scope contract (deliverables, phase, implementation_authorized, excluded deliverables, owned files). Pass earlier \"Files touched\" unchanged and verbatim text by source or file/line range.",
+  "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Use app_send_message (naming task_id and run) for same-task follow-ups and to answer <app_worker_note kind=\"question\">: a busy worker reads it at its next tool call (or next run if it finishes first), and an idle worker starts its next run. Stop one via app_cancel_task, verify evidence and settle via app_task_checkpoint, and use app_reconcile_report when needed. Report finished workers and interim <app_worker_note> results, numbers or failures.",
+);
+const WORK_AGY_DIRECT = "Do file and command work yourself through the botling MCP tools (read_file, write_file, run_command); app-managed workers and native subagents are unavailable in this mode. Preserve the user's authorization phase, keep edits within scope, pass earlier findings verbatim, and ask the user when required information is missing.";
 const WORK_NUMBERS = "A worker that gathers numbers hands back the numbers and, if it had to gather them, a re-runnable read-only script under .bot/card-scripts/<name>/; you show them with a <card>.";
 const WORK_NO_REPLY = "Only a monitor tick with nothing new gets <no-reply/>; a worker's report never does, nor a progress note with results, numbers or failures.";
+const WORK_NO_REPLY_AGY = "Only a background wake with nothing new gets <no-reply/>; a worker's report never does, nor a progress note with results, numbers or failures.";
 const WORK_BLOCKED = `When the app blocks a tool call (\"denied by the Claude Code auto mode classifier\") it shows the user a card to allow that call: say in one sentence what you wanted and why, with no <choices> block. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again or not allowed, do not retry: carry on without it.`;
+const WORK_BLOCKED_CODEX = `When Codex's reviewer refuses a tool call, the app shows the user a card to allow that call: say in one sentence what you wanted and why, with no <choices> block. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again or not allowed, do not retry: carry on without it.`;
+const WORK_BLOCKED_AGY = "By default, tools need a single-action approval card; when runtime confirms Full permission for the active turn, local file/command tools run without per-action approval. A command error or nonzero exit is not a permission refusal: inspect it and continue within scope. A refusal is final for that action (never bypass checks).";
 const WORK_RELAY = `Messages starting "${RELAY_PREFIX.trim()}" are work the main bot passed on: answer with the result in one sentence, or say where you are stuck, with a <choices> block when the user must decide; the app passes it on.`;
 const WORK_SUB = lines(
   `Your first message ("${SUB_BOT_RELAY_PREFIX.trim()}") names a handoff.md: read it, take over where it stops and follow its "next steps".`,
@@ -146,16 +225,22 @@ const WORK_SUB = lines(
 // ---------------------------------------------------------------- state
 const STATE_MEMORY = `Your memory file (named in <bot>) has four sections with these headings, in this order, because the app reads them: ${MEMORY_SECTIONS.map((section) => `"## ${section.heading}"${section.rule ? ` (${section.rule})` : ""}`).join(", ")}. Leave an empty section empty, keep the file under 150 lines, and compress old parts when it grows.`;
 const STATE_ARCHIVE = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; Grep it when you need something older than memory, and read only what you need.";
+const STATE_ARCHIVE_DELEGATED = "Your wake note includes memory and recent chat. Every message of this chat is in your archive (one file a month, starting \"[date time] Who:\"); delegate archive searches and memory updates to a worker when needed.";
+const STATE_ARCHIVE_DIRECT = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; read only what you need when looking further back than memory.";
 const STATE_NOTE = "The user's Note for you: read it with the app_note_* tools when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
+const STATE_NOTE_DIRECT = "The user's Note for you (named in <bot>): read it with read_file when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
 const STATE_ROUTINES = "Timed work (one-time, recurring, or a watch that wakes you only when a check fails) goes through app_routines; its description has the details. Confirm a routine only after the tool succeeded.";
+const STATE_ROUTINES_DIRECT = "Your schedules live in the routines.cron file named in <bot>; change it only when the user asks for timed work, and confirm a change only after writing it.";
 
 // ---------------------------------------------------------------- actions
+const ACTIONS_ASK_BOT = "@Name at the start of a line asks another bot (Main bot, Maintainer, a project bot, a sub bot) a question in this chat; one bot per reply.";
+const ACTIONS_INSTALL = "<install>source</install>: the user wants an outside plugin; the app checks it and asks them.";
 const ACTIONS: readonly string[] = [
-  "@Name at the start of a line asks another bot (Main bot, Maintainer, a project bot, a sub bot) a question in this chat; one bot per reply.",
+  ACTIONS_ASK_BOT,
   "<component name=\"…\">what you need</component> asks Maintainer to change, make or share a chat component, and carries every request to design one (one tag per design, with the user's words).",
   "<suggest-component name=\"…\">what it would show, and the command for its data</suggest-component> offers the user a chip that turns a repeatable answer into a component.",
   "<plugin>what is wanted</plugin> asks Maintainer for a plugin-library extension or a browser site tool.",
-  "<install>source</install>: the user wants an outside plugin; the app checks it and asks them.",
+  ACTIONS_INSTALL,
 ];
 const ACTIONS_MAIN: readonly string[] = [
   "@Name at line start asks another bot (Maintainer, project/sub bot) a question here; one bot per reply.",
@@ -179,17 +264,36 @@ const ACTIONS_MAINTAINER: readonly string[] = [
   "<install>source</install>: the user wants an outside plugin; the app checks it and asks them.",
 ];
 const ACTIONS_SUB_BOT = "<sub-bot …> moves workers you started into a sub bot, or makes a new one, when the user asks or the work clearly deserves its own conversation; <remove-sub-bot …/> closes one of yours and <remove-bot …/> asks the app to remove another bot, both only on the user's request.";
+const ACTIONS_SUB_BOT_DIRECT = "<sub-bot …> makes a new sub bot when the user asks or the work clearly deserves its own conversation; <remove-sub-bot …/> closes one of yours and <remove-bot …/> asks the app to remove another bot, both only on the user's request.";
 const ACTIONS_DESIGN = "\"/design\" or a design request: make a Claude Design on claude.ai with the Artifact tool's design type and reply with its link.";
+const ACTIONS_INTRO = "The app does these when a reply asks for them. The exact form and limits of each are in the app-actions skill (botling.note): load it before your first one in a session.";
 
 // ---------------------------------------------------------------- engine
+const LOCAL_PAGE_SPEC = "a single HTML file with its styles inline (starting <!doctype html><meta charset=\"utf-8\">) in your artifacts folder (<bot>), linked as [name](file://full path); the app opens it in a window of its own";
+
 function engineText(ctx: PromptContext): string {
-  const local = "a single HTML file with its styles inline (starting <!doctype html><meta charset=\"utf-8\">) in your artifacts folder (<bot>), linked as [name](file://full path); the app opens it in a window of its own";
   const page = ctx.flags.publishing === "localOnly"
-    ? `The user chose to keep results local: never publish a page with the Artifact tool; a page is ${local}.`
+    ? `The user chose to keep results local: never publish a page with the Artifact tool; a page is ${LOCAL_PAGE_SPEC}.`
     : ctx.flags.publishing === "artifactAlways"
-      ? `A page you make is published with the Artifact tool (private by default); when that tool fails (offline, not signed in), it is ${local}.`
-      : `A page you make is published with the Artifact tool (private by default); when the content is sensitive (secrets, credentials, personal data, anything the user said to keep local) or the tool fails, it is ${local}.`;
+      ? `A page you make is published with the Artifact tool (private by default); when that tool fails (offline, not signed in), it is ${LOCAL_PAGE_SPEC}.`
+      : `A page you make is published with the Artifact tool (private by default); when the content is sensitive (secrets, credentials, personal data, anything the user said to keep local) or the tool fails, it is ${LOCAL_PAGE_SPEC}.`;
   return `You run in Claude Code inside Botling. The Agent tool is off: your workers are the app's (app_handoff). Where Claude Code's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never to publish finished work unasked. ${page}`;
+}
+
+function codexEngineText(ctx: PromptContext): string {
+  const claudePeer = ctx.input.heads?.handoffs && (ctx.input.heads.engines ?? ["claude"]).includes("claude")
+    ? " When the user explicitly asks to publish a result on claude.ai, hand it to Claude with <handoff to=\"claude\">what to publish and the local file's full path</handoff>."
+    : "";
+  return `You run on the Codex CLI inside Botling as a coordinator: shell, web search and native subagents are off, so your workers are the app's (app_handoff). Where Codex's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never unasked. Results stay local: a page is ${LOCAL_PAGE_SPEC}.${claudePeer}`;
+}
+
+function agyEngineText(ctx: PromptContext): string {
+  const mode = agyWorkerRuntimeEnabled()
+    ? (ctx.input.heads?.handoffs
+      ? "You run on Antigravity inside Botling as a coordinator: use only the exposed app-managed worker tools for execution; native subagents are unavailable, and peer handoffs use the <handoff> protocol in <work>."
+      : "You run on Antigravity inside Botling as a coordinator: use only the exposed app-managed worker tools for execution; native subagents and peer handoff tags are unavailable.")
+    : "You run on Antigravity inside Botling in direct MCP mode: use the botling MCP tools for files and commands; app-managed workers, native subagents, workflows, global plugins and component/plugin commands are unavailable. Do not substitute another engine silently.";
+  return `${mode} In-turn steering of this head is unsupported; messages arriving while you work are queued. Where Antigravity's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never unasked. Results stay local: a page is ${LOCAL_PAGE_SPEC}.`;
 }
 
 // ---------------------------------------------------------------- bot
@@ -230,7 +334,8 @@ function botFacts(ctx: PromptContext): string {
   const sub = ctx.kind === "subBot";
   const kind = sub ? `sub bot of the project bot "${parentName ?? "your project bot"}" (same folder)` : ctx.kind === "ownBot" ? "bot of your own (a folder of its own, not a project)" : "project bot (the user's manager of this project)";
   // The inbox, the artifacts and the card scripts are the project's .bot/ ones for every bot (a sub bot shares the folder); memory and routines are its own.
-  const owned = [memory, paths.routines, ".bot/inbox.md", ".bot/artifacts/", ".bot/card-scripts/"].join(", ");
+  // Antigravity draws no cards or charts (L-023), so it does not claim .bot/card-scripts/.
+  const owned = [memory, paths.routines, ".bot/inbox.md", ".bot/artifacts/", ...(ctx.flags.agy ? [] : [".bot/card-scripts/"])].join(", ");
   return lines(
     `Name: ${profile.name}`,
     `Kind: ${kind}`,
@@ -246,55 +351,92 @@ function botFacts(ctx: PromptContext): string {
 }
 
 const isV2 = (ctx: PromptContext): boolean => ctx.flags.v2;
+const isV2Claude = (ctx: PromptContext): boolean => isV2(ctx) && ctx.flags.claude;
+const isV2Codex = (ctx: PromptContext): boolean => isV2(ctx) && ctx.flags.codex;
+const isV2Agy = (ctx: PromptContext): boolean => isV2(ctx) && ctx.flags.agy;
+const agyWorkers = (ctx: PromptContext): boolean => isV2Agy(ctx) && agyWorkerRuntimeEnabled();
+const agyDirect = (ctx: PromptContext): boolean => isV2Agy(ctx) && !agyWorkerRuntimeEnabled();
+const canHaveSubBots = (ctx: PromptContext): boolean => ctx.kind !== "mainBot" && ctx.kind !== "maintainer" && ctx.kind !== "subBot" && !ctx.desktop?.profile.parent;
 const when = (kinds: readonly string[]) => (ctx: PromptContext): boolean => isV2(ctx) && kinds.includes(ctx.kind);
 
 /** The fragments of the v2 layout, in the order each section renders them (layouts.ts `V2_SECTIONS`). */
 export const V2_FRAGMENTS: Fragment[] = [
-  { id: "v2.role", section: "role", when: isV2, text: (ctx) => (ctx.kind === "mainBot" ? ROLE.main : ctx.kind === "maintainer" ? ROLE.maintainer : ctx.kind === "subBot" ? ROLE.sub : ctx.kind === "ownBot" ? ROLE.own : ROLE.project) },
+  { id: "v2.role", section: "role", when: isV2, text: (ctx) => {
+    if (ctx.kind === "mainBot") return ROLE.main;
+    if (ctx.kind === "maintainer") return ROLE.maintainer;
+    const table = agyDirect(ctx) ? ROLE_DIRECT : ROLE;
+    return ctx.kind === "subBot" ? table.sub : ctx.kind === "ownBot" ? table.own : table.project;
+  } },
   { id: "v2.invariants", section: "invariants", when: isV2, text: (ctx) => (ctx.kind === "maintainer" ? INVARIANTS_MAINTAINER : INVARIANTS), why: "Design §1: the only section where never/only/must is normal; changes need the user's approval. Opening line keeps invariants strict without weakening <reply>." },
-  { id: "v2.reply-shapes", section: "reply", when: (ctx) => isV2(ctx) && ctx.flags.cards, text: () => REPLY_SHAPES,
+  { id: "v2.reply-shapes", section: "reply", when: (ctx) => isV2Claude(ctx) && ctx.flags.cards, text: () => REPLY_SHAPES,
     why: "The shape table (design §7). Brevity opens <reply>; status & explicit card/chart/visual requests always <card> (forbidding lists/tables/pages); decisions always end with <choices> (buttons, not prose) and may follow <card> when a report also needs a decision; principles, no incident sentences (B12)." },
   { id: "v2.reply-shapes-blocks", section: "reply", when: when(["maintainer"]), text: () => REPLY_SHAPES_BLOCKS,
     why: "B14: Maintainer never writes <card>; it previews and renders inline blocks and components directly with <show>." },
-  { id: "v2.reply-card", section: "reply", when: (ctx) => isV2(ctx) && ctx.flags.cards, text: () => REPLY_CARD, why: "B5: a card-writing head is not told about <show>; B10 sits in the missing-data row. Names chart kinds (bar, line, Gantt, heatmap) and stresses plain text, not a tool call." },
+  { id: "v2.reply-card", section: "reply", when: (ctx) => isV2Claude(ctx) && ctx.flags.cards, text: () => REPLY_CARD, why: "B5: a card-writing head is not told about <show>; B10 sits in the missing-data row. Names chart kinds (bar, line, Gantt, heatmap) and stresses plain text, not a tool call." },
   { id: "v2.reply-blocks", section: "reply", when: when(["maintainer"]), text: () => REPLY_BLOCKS,
     why: "B14: Maintainer keeps <show> and reuses INLINE_EXAMPLES from inline-blocks.ts (single source of truth)." },
   { id: "v2.reply-main", section: "reply", when: when(["mainBot"]), text: () => REPLY_MAIN,
     why: "B13: Main bot's one-sentence routing/setup confirmations and the rule against claiming a hand-off without the tag or inbox line." },
+  { id: "v2.reply-shapes-codex", section: "reply", when: isV2Codex, text: (ctx) => (ctx.flags.blocks ? REPLY_SHAPES_CODEX_BLOCKS : REPLY_SHAPES_CODEX_PLAIN),
+    why: "M7 / L-023: Codex has <show> and inline blocks (when flags.blocks), never <card>; draws complex charts via worker matplotlib PNG." },
+  { id: "v2.reply-blocks-codex", section: "reply", when: (ctx) => isV2Codex(ctx) && ctx.flags.blocks, text: () => REPLY_BLOCKS_CODEX,
+    why: "M7 / L-023: inline-report-block and inline-chart examples for Codex heads with inline blocks enabled." },
+  { id: "v2.reply-show-codex", section: "reply", when: (ctx) => isV2Codex(ctx) && !ctx.flags.blocks, text: () => REPLY_SHOW_CODEX,
+    why: "M7 / L-023: basic <show> and app_component_usage guidance for Codex heads when inline block guidance is off." },
+  { id: "v2.reply-shapes-agy", section: "reply", when: isV2Agy, text: () => REPLY_SHAPES_AGY,
+    why: "M7 / L-023: Antigravity draws no <card> or <show> components; plain prose, <choices>, links and local pages only." },
   { id: "v2.reply-choices", section: "reply", when: isV2, text: () => REPLY_CHOICES, why: "States that the app draws <choices> as clickable buttons whenever the user must choose, approve or give go-ahead." },
-  { id: "v2.reply-examples", section: "reply", when: (ctx) => isV2(ctx) && ctx.flags.cards, text: () => EXAMPLES, why: "Whole-reply examples: asked status, stale/unreadable status, asked chart+comparison, and go-ahead recommendation <choices>." },
+  { id: "v2.reply-examples", section: "reply", when: (ctx) => isV2Claude(ctx) && ctx.flags.cards, text: () => EXAMPLES, why: "Whole-reply examples: asked status, stale/unreadable status, asked chart+comparison, and go-ahead recommendation <choices>." },
+  { id: "v2.reply-examples-codex", section: "reply", when: isV2Codex, text: (ctx) => (ctx.flags.blocks ? EXAMPLES_CODEX_BLOCKS : EXAMPLES_PLAIN_DECISION),
+    why: "M7: whole-reply examples matching Codex's actual <show>/<choices> capabilities (L-023)." },
+  { id: "v2.reply-examples-agy", section: "reply", when: isV2Agy, text: () => EXAMPLES_PLAIN_DECISION,
+    why: "M7: whole-reply examples for Antigravity with plain status and <choices>, never <card> or <show> (L-023)." },
   { id: "v2.reply-form", section: "reply", when: isV2, text: () => REPLY_FORM, why: "B7 (no headings, bullet lists or tables for status/options/data), B8 (the language of the user's latest message), B9 (inline images, a page only on ask)." },
   { id: "v2.reply-slot", section: "reply", when: (ctx) => isV2(ctx) && slotTexts(ctx, "reply.output").length > 0, text: (ctx) => slotTexts(ctx, "reply.output").join("\n") },
   { id: "v2.work-main-routing", section: "work", when: when(["mainBot"]), text: () => WORK_MAIN_ROUTING, why: "B13: Main bot's numbered routing rules (1–6), project-list memory reads, <open-question>, and inbox/own-file ownership." },
   { id: "v2.work-maintainer", section: "work", when: when(["maintainer"]), text: () => WORK_MAINTAINER, why: "B14: Direct component-editor app_handoff route (no legacy maintainerEditorRoute patch) + pointer to botling-maintainer skill & PLUGINS.md." },
-  { id: "v2.work-delegation", section: "work", when: (ctx) => isV2(ctx) && !ctx.flags.customRules, text: () => WORK_DELEGATION },
+  { id: "v2.work-delegation", section: "work", when: (ctx) => isV2Claude(ctx) && !ctx.flags.customRules, text: () => WORK_DELEGATION },
+  { id: "v2.work-codex", section: "work", when: (ctx) => isV2Codex(ctx) && !ctx.flags.customRules, text: () => WORK_CODEX,
+    why: "M7 (B17, B18): shrinks Codex's 10.6k delegation policy to coordinator rules + scope contract; receipt/reuse/isolated_git details live in Codex tool descriptions and worker rules live in the worker prompt." },
+  { id: "v2.work-agy", section: "work", when: (ctx) => agyWorkers(ctx) && !ctx.flags.customRules, text: () => WORK_AGY,
+    why: "M7 / L-023: Antigravity coordinator mode with its exact tool set (app_handoff, app_send_message with task_id+run, app_cancel_task, app_task_checkpoint, app_reconcile_report; no monitors)." },
+  { id: "v2.work-agy-direct", section: "work", when: agyDirect, text: () => WORK_AGY_DIRECT,
+    why: "M7 / L-023: Antigravity direct MCP mode when worker runtime is disabled (no app_handoff or worker tools)." },
   { id: "v2.work-rules", section: "work", when: (ctx) => isV2(ctx) && ctx.flags.customRules, text: (ctx) => {
+    if (ctx.flags.claude) {
       const line = ctx.kind === "mainBot" ? ctx.input.rules.claudeMainLine() : ctx.input.rules.claudeLine(DELEGATION_CAPS.claude);
       return renderFragments(line[0]?.text === "-" ? line.slice(1) : line);
-    },
-    why: "A plugin's orchestration rules replace core's own delegation words (the typed claudeLine or claudeMainLine, with its leading list marker left off)." },
+    }
+    return delegationPolicy(DELEGATION_CAPS[ctx.engine], { engine: ctx.engine, worktree: null }, ctx.input.rules);
+  }, why: "A plugin's orchestration rules replace core's own delegation words (the typed claudeLine/claudeMainLine for Claude, or delegationPolicy for Codex/Antigravity with worktree kept in <bot>)." },
   { id: "v2.work-heads", section: "work", when: (ctx) => isV2(ctx) && ctx.input.heads !== null, text: (ctx) => headsRule(ctx.input.heads!, ctx.engine) },
-  { id: "v2.work-numbers", section: "work", when: when(["projectHead", "ownBot", "subBot"]), text: () => WORK_NUMBERS },
-  { id: "v2.work-no-reply", section: "work", when: isV2, text: () => WORK_NO_REPLY },
-  { id: "v2.work-blocked", section: "work", when: isV2, text: () => WORK_BLOCKED },
+  { id: "v2.work-numbers", section: "work", when: (ctx) => isV2Claude(ctx) && ["projectHead", "ownBot", "subBot"].includes(ctx.kind), text: () => WORK_NUMBERS },
+  { id: "v2.work-no-reply", section: "work", when: (ctx) => isV2(ctx) && !ctx.flags.agy, text: () => WORK_NO_REPLY },
+  { id: "v2.work-no-reply-agy", section: "work", when: isV2Agy, text: () => WORK_NO_REPLY_AGY, why: "M7 / L-023: Antigravity has no monitor tools." },
+  { id: "v2.work-blocked", section: "work", when: isV2Claude, text: () => WORK_BLOCKED },
+  { id: "v2.work-blocked-codex", section: "work", when: isV2Codex, text: () => WORK_BLOCKED_CODEX, why: "M7 / L-023: Codex uses Codex's reviewer, not the Claude Code auto mode classifier." },
+  { id: "v2.work-blocked-agy", section: "work", when: isV2Agy, text: () => WORK_BLOCKED_AGY, why: "M7 / L-023: Antigravity per-action approval card vs Full permission and refusal finality." },
   { id: "v2.work-relay", section: "work", when: when(["projectHead", "ownBot"]), text: () => WORK_RELAY },
   { id: "v2.work-sub", section: "work", when: when(["subBot"]), text: () => WORK_SUB },
   { id: "v2.state-memory", section: "state", when: isV2, text: () => STATE_MEMORY },
   { id: "v2.state-follow", section: "state", when: when(["projectHead", "ownBot"]), text: () => `The main bot follows you through "${MEMORY_SECTIONS[0].heading}" and "${waitingOn}", so keep those two current.` },
-  { id: "v2.state-archive", section: "state", when: isV2, text: () => STATE_ARCHIVE },
-  { id: "v2.state-note", section: "state", when: isV2, text: () => STATE_NOTE },
-  { id: "v2.state-routines", section: "state", when: isV2, text: () => STATE_ROUTINES, why: "The syntax is the app_routines tool description's (B11)." },
-  { id: "v2.state-sub-bots", section: "state", when: (ctx) => isV2(ctx) && ctx.flags.subBotRule !== null, text: () => "When your wake note lists sub bots, answer how one is going from its progress file; it reports to you when it finishes." },
+  { id: "v2.state-archive", section: "state", when: isV2Claude, text: () => STATE_ARCHIVE },
+  { id: "v2.state-archive-delegated", section: "state", when: (ctx) => isV2Codex(ctx) || agyWorkers(ctx), text: () => STATE_ARCHIVE_DELEGATED,
+    why: "M7 / L-023: Codex and Antigravity coordinators have no local Grep/file tools; memory and recent chat arrive in the wake note, and archive/memory operations are delegated to workers." },
+  { id: "v2.state-archive-direct", section: "state", when: agyDirect, text: () => STATE_ARCHIVE_DIRECT, why: "M7 / L-023: Antigravity direct MCP mode has no Grep tool or app workers." },
+  { id: "v2.state-note", section: "state", when: isV2, text: (ctx) => (agyDirect(ctx) ? STATE_NOTE_DIRECT : STATE_NOTE), why: "M7 / L-023: direct MCP mode has read_file, not app_note_*." },
+  { id: "v2.state-routines", section: "state", when: isV2, text: (ctx) => (agyDirect(ctx) ? STATE_ROUTINES_DIRECT : STATE_ROUTINES), why: "The syntax is the app_routines tool description's (B11); direct MCP mode has no app_routines tool (L-023)." },
+  { id: "v2.state-sub-bots", section: "state", when: (ctx) => isV2(ctx) && canHaveSubBots(ctx), text: () => "When your wake note lists sub bots, answer how one is going from its progress file; it reports to you when it finishes." },
   { id: "v2.state-slot", section: "state", when: (ctx) => isV2(ctx) && slotTexts(ctx, "state.extra").length > 0, text: (ctx) => slotTexts(ctx, "state.extra").join("\n") },
-  { id: "v2.actions", section: "actions", when: when(["projectHead", "ownBot", "subBot"]),
+  { id: "v2.actions", section: "actions", when: (ctx) => isV2Claude(ctx) && ["projectHead", "ownBot", "subBot"].includes(ctx.kind),
     text: (ctx) => lines(
-      "The app does these when a reply asks for them. The exact form and limits of each are in the app-actions skill (botling.note): load it before your first one in a session.",
+      ACTIONS_INTRO,
       ...[...ACTIONS, ...(ctx.flags.subBotRule !== null ? [ACTIONS_SUB_BOT] : []), ACTIONS_DESIGN].map((line) => `- ${line}`),
     ),
     why: "B11: one line per action; the syntax, limits and examples are in the botling.note app-actions skill." },
   { id: "v2.actions-main", section: "actions", when: when(["mainBot"]),
     text: () => lines(
-      "The app does these when a reply asks for them. The exact form and limits of each are in the app-actions skill (botling.note): load it before your first one in a session.",
+      ACTIONS_INTRO,
       ...[...ACTIONS_MAIN, ACTIONS_DESIGN].map((line) => `- ${line}`),
     ),
     why: "B13: Main bot's actions (<new-bot>, <new-project>, <open-question>, <remove-bot>, components/plugins/install/design), no <sub-bot>." },
@@ -304,8 +446,26 @@ export const V2_FRAGMENTS: Fragment[] = [
       ...[...ACTIONS_MAINTAINER, ACTIONS_DESIGN].map((line) => `- ${line}`),
     ),
     why: "B14: Maintainer's library/component resolution tags; never tells Maintainer to send <component>, <suggest-component>, or <plugin> to itself." },
+  { id: "v2.actions-codex", section: "actions", when: isV2Codex,
+    text: (ctx) => lines(
+      ACTIONS_INTRO,
+      ...[...ACTIONS, ...(canHaveSubBots(ctx) ? [ACTIONS_SUB_BOT] : [])].map((line) => `- ${line}`),
+    ),
+    why: "M7 / L-023: Codex has all component/plugin/install/sub-bot actions, but no /design (Claude Design / Artifact)." },
+  { id: "v2.actions-agy", section: "actions", when: isV2Agy,
+    text: (ctx) => lines(
+      ACTIONS_INTRO,
+      ...[
+        ACTIONS_ASK_BOT,
+        ACTIONS_INSTALL,
+        ...(canHaveSubBots(ctx) ? [agyWorkerRuntimeEnabled() ? ACTIONS_SUB_BOT : ACTIONS_SUB_BOT_DIRECT] : []),
+      ].map((line) => `- ${line}`),
+    ),
+    why: "M7 / L-023: Antigravity blocks <component> and <plugin> (bot/decisions.ts) and has no <suggest-component> or /design; @Name, <install> and sub-bot tags stay." },
   { id: "v2.actions-slot", section: "actions", when: (ctx) => isV2(ctx) && slotTexts(ctx, "actions.tags").length > 0, text: (ctx) => slotTexts(ctx, "actions.tags").map((line) => `- ${line}`).join("\n") },
-  { id: "v2.engine", section: "engine", when: isV2, text: engineText, why: "B20: inside Botling the reply rules win over Claude Code's own defaults (publishing finished work as an Artifact unasked)." },
+  { id: "v2.engine", section: "engine", when: isV2Claude, text: engineText, why: "B20: inside Botling the reply rules win over Claude Code's own defaults (publishing finished work as an Artifact unasked)." },
+  { id: "v2.engine-codex", section: "engine", when: isV2Codex, text: codexEngineText, why: "M7 (B20 / L-023): Codex CLI coordinator rules win over Codex defaults; results stay local; optional <handoff to=\"claude\"> only when Claude is an enabled peer head." },
+  { id: "v2.engine-agy", section: "engine", when: isV2Agy, text: agyEngineText, why: "M7 (B20 / L-023): Antigravity coordinator or direct MCP rules win over engine defaults; results stay local." },
   { id: "v2.bot", section: "bot", when: isV2, text: botFacts },
   { id: "v2.bot-plugin-sub", section: "bot", when: (ctx) => isV2(ctx) && !!(ctx.desktop?.profile.parent && ctx.desktop.profile.plugin && ctx.desktop.profile.folder && ctx.desktop.profile.id),
     text: (ctx) => pluginSubBotLine(progressFile(ctx.desktop!.profile.folder!, ctx.desktop!.profile.id!)) },

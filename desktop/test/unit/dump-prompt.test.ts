@@ -125,7 +125,7 @@ describe("dumpPrompt with the v2 layout", () => {
     expect((await dumpPrompt({ bot: "Demo", engine: "claude", data, root: REPO, plugins: false, layout: "legacy" })).sections).toBeNull();
   }, 120_000);
 
-  it("M5: main and maintainer dump cleanly in both legacy and v2 (eight sections, read-only), while Codex and Antigravity keep legacy", async () => {
+  it("M5: main and maintainer dump cleanly in both legacy and v2 (eight sections, read-only), while non-Claude main/maintainer keep legacy", async () => {
     writeFileSync(join(data, "settings.json"), JSON.stringify({ languageChoice: "en" }));
     const before = snapshot(data);
     const mainLegacy = await dumpPrompt({ bot: "main", engine: "claude", data, root: REPO, plugins: false, layout: "legacy" });
@@ -145,9 +145,10 @@ describe("dumpPrompt with the v2 layout", () => {
     expect(maintV2.prompts.system).toContain("botling-maintainer");
     expect(maintV2.prompts.system.length).toBeLessThan(maintLegacy.prompts.system.length * 0.5);
 
-    // Other engines keep their legacy text whatever layout is asked for.
-    expect((await dumpPrompt({ bot: "Demo", engine: "codex", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
+    // Non-Claude main and Maintainer keep their legacy text whatever layout is asked for.
     expect((await dumpPrompt({ bot: "main", engine: "codex", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
+    expect((await dumpPrompt({ bot: "main", engine: "agy", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
+    expect((await dumpPrompt({ bot: "maintainer", engine: "codex", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
     expect((await dumpPrompt({ bot: "maintainer", engine: "agy", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
     // Dumping main and maintainer wrote nothing under data (no maintainer-skills materialized on dump).
     expect(snapshot(data)).toEqual(before);
@@ -176,5 +177,21 @@ describe("dumpPrompt with the v2 layout", () => {
 
     const summarizer = await dumpPrompt({ role: "summarizer", data, root: REPO, plugins: false, layout: "v2", language: "en" });
     expect(summarizer.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply"]);
+  }, 120_000);
+
+  it("M7: Codex and Antigravity heads dump all eight v2 sections under --layout v2 and stay legacy under --layout legacy", async () => {
+    writeFileSync(join(data, "settings.json"), JSON.stringify({ languageChoice: "en" }));
+    const before = snapshot(data);
+    for (const engine of ["codex", "agy"] as const) {
+      const legacy = await dumpPrompt({ bot: "Demo", engine, data, root: REPO, plugins: false, layout: "legacy" });
+      expect(legacy.sections, `${engine} legacy`).toBeNull();
+      expect(legacy.prompts.system.startsWith("<role>"), `${engine} legacy prefix`).toBe(false);
+      const v2 = await dumpPrompt({ bot: "Demo", engine, data, root: REPO, plugins: false, layout: "v2" });
+      expect(v2.sections.map((section: { name: string }) => section.name), `${engine} v2 sections`).toEqual(["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"]);
+      expect(v2.prompts.system.startsWith("<role>\n"), `${engine} v2 prefix`).toBe(true);
+      expect(v2.prompts.system, `${engine} v2 name`).toContain("Name: Demo");
+      expect(v2.prompts.system.length, `${engine} v2 shorter`).toBeLessThan(legacy.prompts.system.length);
+    }
+    expect(snapshot(data)).toEqual(before);
   }, 120_000);
 });

@@ -1,8 +1,9 @@
 // The typed context a text is composed from (design.md §4.1): the bot's input, the desktop layer when there is one, and the switches derived from both.
 import type { Engine } from "../heads";
+import { agyWorkerRuntimeEnabled } from "../agent/agy-capabilities";
 import { DEFAULT_ORCHESTRATION_RULES, renderFragments } from "../orchestration/default-rules";
 import { headWritesCards } from "../inline-blocks";
-import { DELEGATION_CAPS, REPORT_SECTION_ID, MAINTAINER_PROMPT_ID } from "./words";
+import { DELEGATION_CAPS, delegationPolicy, REPORT_SECTION_ID, MAINTAINER_PROMPT_ID } from "./words";
 import { slotEntries } from "./slot-lines";
 import type { ContextKind, DesktopLayer, PromptContext, PromptFlags, PromptInput } from "./types";
 
@@ -46,8 +47,8 @@ export function makeContext(input: NormalInput, desktop: DesktopLayer | null = n
     main,
     sub,
     tree,
-    // Codex has no Artifact tool: its results stay local.
-    publishing: codex ? "localOnly" : input.results,
+    // Codex and Antigravity have no Artifact tool: their results stay local (L-023).
+    publishing: codex || agy ? "localOnly" : input.results,
     blocks: input.inlineBlocks,
     maintainer: profile.id === MAINTAINER_PROMPT_ID || dMaintainer,
     desktop: d !== null,
@@ -63,13 +64,21 @@ export function makeContext(input: NormalInput, desktop: DesktopLayer | null = n
     subBotRule: d !== null && hasFilesLine && d.profile.role !== "main" && !d.profile.parent && !dMaintainer ? (d.engine === "claude" && !workers ? "native" : "worker") : null,
   };
   const kind: ContextKind = main ? "mainBot" : flags.maintainer ? "maintainer" : sub ? "subBot" : profile.job != null ? "ownBot" : "projectHead";
-  // v2 is written for Claude heads with app workers and inline/card guidance (project head, own bot, sub bot, main bot, and Maintainer; M4–M5).
-  // Maintainer keeps `<show>` (no `<card>`), while every other v2 head uses `<card>`. Codex, Antigravity, native subagents, no guidance, and `onRequest` keep legacy until M6–M7.
-  const v2 = d !== null && d.layout === "v2" && flags.claude && flags.appWorkers && !flags.onRequest
-    && (kind === "maintainer" ? flags.desktopMaintainer && flags.blocks && d.inlineBlocks : flags.cards && !flags.desktopMaintainer);
-  const customRules = v2 && (kind === "mainBot"
-    ? renderFragments(input.rules.claudeMainLine()) !== renderFragments(DEFAULT_ORCHESTRATION_RULES.claudeMainLine())
-    : renderFragments(input.rules.claudeLine(DELEGATION_CAPS.claude)) !== renderFragments(DEFAULT_ORCHESTRATION_RULES.claudeLine(DELEGATION_CAPS.claude)));
+  // v2 is written for:
+  // - Claude heads with app workers and inline/card guidance (projectHead, ownBot, subBot, mainBot, and Maintainer; M4–M5; not delegation "onRequest");
+  //   Maintainer keeps `<show>` (no `<card>`), while every other Claude v2 head uses `<card>`.
+  // - Codex and Antigravity project/own/sub heads (M7). Non-Claude mainBot/maintainer, native subagents, and `onRequest` keep legacy until M8.
+  const v2 = d !== null && d.layout === "v2" && (
+    (flags.claude && flags.appWorkers && !flags.onRequest
+      && (kind === "maintainer" ? flags.desktopMaintainer && flags.blocks && d.inlineBlocks : flags.cards && !flags.desktopMaintainer))
+    || (!flags.desktopMaintainer && kind !== "mainBot" && kind !== "maintainer" && (flags.codex || flags.agy))
+  );
+  const customRules = v2 && (flags.claude
+    ? (kind === "mainBot"
+      ? renderFragments(input.rules.claudeMainLine()) !== renderFragments(DEFAULT_ORCHESTRATION_RULES.claudeMainLine())
+      : renderFragments(input.rules.claudeLine(DELEGATION_CAPS.claude)) !== renderFragments(DEFAULT_ORCHESTRATION_RULES.claudeLine(DELEGATION_CAPS.claude)))
+    : (flags.codex || (flags.agy && agyWorkerRuntimeEnabled()))
+      && delegationPolicy(DELEGATION_CAPS[engine], { engine, worktree: null }, input.rules) !== delegationPolicy(DELEGATION_CAPS[engine], { engine, worktree: null }, DEFAULT_ORCHESTRATION_RULES));
   const ctx: PromptContext = { kind, engine, input, flags: { ...flags, v2, customRules }, desktop: d };
   // botling.report's one line (slot reply.output, with its command resolved) is TOLD to this bot (its role, engine, abilities and the slot's caps, as the builder
   // renders it): the results rule then names the hand-written page as "any other page".
