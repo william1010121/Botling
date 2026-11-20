@@ -41,6 +41,45 @@ nativeChat?.subscribe(packet => {
   if ("unbound" in packet) { for (const resolve of waiting.values()) resolve(null); waiting.clear(); }
 });
 
+/** When a refused or lost hand-over is tried again, in ms (the shell may be rebinding, or main busy); after the last the frame stays as it is. */
+const retryAfter = [500, 1_500, 4_000, 10_000, 30_000];
+/** What a frame was served: the url it was given and whether that url has loaded once (a later load is a reload). */
+const served = new WeakMap<HTMLIFrameElement, { url: string; loaded: boolean }>();
+const watched = new WeakSet<HTMLIFrameElement>();
+
+/**
+ * Hands `html` to the shell and gives the frame the url main serves it at. A hand-over the wire refused (a page too big for it, the
+ * chat not bound just then) or main did not answer leaves the frame with no src, a blank box the chat page believes is built, so it is
+ * asked again a few times. `main` serves one page per html, so asking again for a page it still has gives the url the frame has.
+ */
+function hand(frame: HTMLIFrameElement, html: string, attempt = 0): void {
+  void page(html).then((url) => {
+    // Only the latest page this frame was given.
+    if (pageOf.get(frame) !== html) return;
+    if (!url) {
+      const delay = retryAfter[attempt];
+      if (delay !== undefined) setTimeout(() => { if (pageOf.get(frame) === html) hand(frame, html, attempt + 1); }, delay);
+      return;
+    }
+    if (served.get(frame)?.url === url) return;
+    served.set(frame, { url, loaded: false });
+    frame.setAttribute("src", url);
+  });
+}
+
+/** A load after the first of its url is a reload (the frame was moved in the page, or loaded a page main had dropped): its page is handed over again. */
+function watchReloads(frame: HTMLIFrameElement): void {
+  if (watched.has(frame)) return;
+  watched.add(frame);
+  frame.addEventListener("load", () => {
+    const own = served.get(frame);
+    const html = pageOf.get(frame);
+    if (!own || html === undefined) return;
+    if (!own.loaded) { own.loaded = true; return; }
+    hand(frame, html);
+  });
+}
+
 Object.defineProperty(HTMLIFrameElement.prototype, "srcdoc", {
   configurable: true,
   enumerable: native.enumerable,
@@ -58,11 +97,9 @@ Object.defineProperty(HTMLIFrameElement.prototype, "srcdoc", {
     handed.count++;
     // Botling Web: the bridge's sandboxed frame host draws it (no server page, no command).
     if (WEB) { showInHost(this, componentHostPage(value)); return; }
-    void page(value).then((url) => {
-      // Only the latest page this frame was given.
-      if (!url || pageOf.get(this) !== value) return;
-      this.setAttribute("src", url);
-    });
+    served.delete(this);
+    watchReloads(this);
+    hand(this, value);
   },
 });
 

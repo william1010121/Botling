@@ -45,6 +45,7 @@ import { appCommandScript } from "../core/plugins/app-command";
 import { CoreClient } from "./core-client";
 import { readLockHolder } from "../core/store/data-dir-lock";
 import { copyDoctorFix } from "./doctor-copy";
+import { CardPages } from "./card-pages";
 import { COMPONENT_CSP, PANEL_CSP, PREVIEW_CSP, PREVIEW_TYPES, tileNavigation, cardPreviewNavigation } from "./card-page";
 import { PAGE_COMPONENT, previewFile } from "../core/preview-url";
 import { linkDragTarget } from "./link-drag";
@@ -525,15 +526,11 @@ ipcMain.on("botling:post", (event, raw: unknown, rawVia?: unknown) => {
  * data, the `ccb` runtime), served once from botling-card://page/<token> under COMPONENT_CSP. The
  * frame is still sandboxed (opaque origin) and reaches nothing; only the app page can add one.
  */
-const pages = new Map<string, { html: string; panel: boolean; markdown?: boolean }>();
-const PAGE_LIMIT = 400;
+const pages = new CardPages(400);
 /** `markdown`: a Markdown file drawn as a report page (markdown-page.ts), served under MARKDOWN_CSP (no scripts at all). */
 function addPage(html: string, panel = false, markdown = false): string {
-  const token = randomBytes(18).toString("hex");
   // A component shot measures every component page: the probe goes first in its head.
-  pages.set(token, { html: shotMode && !panel && !markdown ? withProbe(html) : html, panel, ...(markdown ? { markdown } : {}) });
-  while (pages.size > PAGE_LIMIT) pages.delete(pages.keys().next().value!);
-  return `${PAGE_PREFIX}${token}`;
+  return `${PAGE_PREFIX}${pages.add(html, panel, markdown, (text) => (shotMode && !panel && !markdown ? withProbe(text) : text))}`;
 }
 
 /**
