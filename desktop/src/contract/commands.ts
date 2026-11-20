@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ContractId, CARD_SAVE_LIMIT, FILE_DATA_LIMIT } from "./editor-card";
 import { BotId, Engine, AnswerTarget, MESSAGE_TEXT_LIMIT, UploadedFile, QUESTION_OPTIONS_MAX, QUESTION_OPTION_INDEX } from "./views";
 import { MachineView, SettingsChange, PluginName, Effort, ModelId } from "./views-settings";
+import { SkillName } from "./skills";
 
 const id = ContractId;
 const AgentMoveTo = z.discriminatedUnion("kind", [
@@ -466,6 +467,17 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("machines.revoke"), id: z.string().min(1).max(64) }),
   z.strictObject({ type: z.literal("machines.remove"), id: z.string().min(1).max(64) }),
   z.strictObject({ type: z.literal("machines.check"), id: z.string().min(1).max(64) }),
+  /**
+   * Settings → Skills. `skills.view`: every skill, each bot's special ones, the shared set and its pending edits. `skills.setBot`: give a bot a
+   * special skill or take it away (settings.json `botSkills`, at most 12 each; read by its head's next start). `skills.common`: edit the shared
+   * set: `add` / `remove` only mark the skill pending (the shared set changes every bot's prompt cache), `undo` drops the mark; with no bot running
+   * the pending edits apply at once. `skills.apply`: `now` (refused when a bot runs that `seen` did not list: the page asks again), `whenIdle`
+   * (applies by itself once no bot is running) or `cancel` (drops every pending edit).
+   */
+  z.strictObject({ type: z.literal("skills.view") }),
+  z.strictObject({ type: z.literal("skills.setBot"), botId, skill: SkillName, on: z.boolean() }),
+  z.strictObject({ type: z.literal("skills.common"), skill: SkillName, op: z.enum(["add", "remove", "undo"]) }),
+  z.strictObject({ type: z.literal("skills.apply"), mode: z.enum(["now", "whenIdle", "cancel"]), seen: z.array(botId).max(500).optional() }),
   /** "Restart bot": each head starts again in the same session before the bot's next message, told the app's current instructions (asleep: the next wake). */
   z.strictObject({ type: z.literal("bot.restart"), botId }),
   /** Changes a bot's model, effort, subagents' model or Codex model (null: the default); a running head keeps its own until it next wakes. */
