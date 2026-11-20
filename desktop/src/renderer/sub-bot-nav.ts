@@ -62,6 +62,7 @@ function soonest(routines: readonly RoutineView[]): { at: number; schedule: stri
 
 /** What its routines say about themselves: the first that needs a look (a failing watch, a send nobody confirmed), else Scheduled while one will run. */
 function routineStanding(routines: readonly RoutineView[], coming: boolean): { word: string; tone: Tone; title: string | null } | null {
+  // groupOf puts a cancelled or fired routine in "done", so its word, name and a failed watch never speak for the row.
   const attention = routines.find((routine) => groupOf(routine) === "attention");
   if (attention) return { ...standing(attention), title: attention.title || null };
   return coming ? { word: "Scheduled", tone: "ok", title: null } : null;

@@ -177,6 +177,21 @@ describe("scheduled sub bots", () => {
     expect(unsure).toMatchObject({ next: null, routine: { word: "Not confirmed", tone: "warn" }, status: "Not confirmed · Call" });
     expect(subBotSections([unsure])[0]!.title).toBe("Idle");
   });
+  it("a cancelled or fired routine never speaks for the row: not its word, name or status, and it does not make the bot Scheduled", () => {
+    const now = at(8, 12);
+    const watch = { command: "./c.sh", state: "failing" as const, lastRun: null, exit: 3, timedOut: false };
+    const old = routine({ id: "old", title: "Unreviewed B3 cards", kind: "recurring", status: "cancelled", next: null, watch });
+    const fresh = routine({ id: "new", title: "New B3 cards", kind: "recurring", status: "pending", cron: "*/5 * * * *", schedule: "*/5 * * * *", next: new Date(at(8, 12, 2)).toISOString() });
+    // The cancelled one is first in the list and its watch failed: the row still reads from the pending one only.
+    const mixed = subBotRow(sub("a", "B3 Review"), none, now, [old, fresh]);
+    expect(mixed).toMatchObject({ dot: "idle", next: at(8, 12, 2), schedule: "Every 5 min", routine: { word: "Scheduled", tone: "ok" }, status: "Scheduled · Next Today 12:02 · in 2 min" });
+    expect(mixed.status).not.toMatch(/Cancelled|Unreviewed/);
+    // Only cancelled / fired ones: nothing to show, no Scheduled section.
+    const over = subBotRow(sub("b", "B3 Accept"), none, now, [old, routine({ id: "ran", kind: "once", status: "fired", next: null, watch })]);
+    expect(over).toMatchObject({ dot: "idle", next: null, schedule: null, routine: null });
+    expect(over.status).toBeNull();
+    expect(subBotSections([over, mixed]).map((section) => [section.title, section.rows.map((row) => row.id)])).toEqual([["Scheduled", ["a"]], ["Idle", ["b"]]]);
+  });
   it("a working one stays Active even with a routine", () => {
     const row = subBotRow(sub("a", "A", { working: true }), none, 0, [routine({ next: new Date(5_000).toISOString() })]);
     expect(row.dot).toBe("working");

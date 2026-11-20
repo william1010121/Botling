@@ -43,6 +43,12 @@ it("groups a routine by where it stands, and names its standing", () => {
   expect(groupOf({ ...base, status: "cancelled" })).toBe("done");
   expect(groupOf({ ...base, status: "delivery_uncertain" })).toBe("attention");
   expect(groupOf({ ...base, watch: { command: "c", state: "failing", lastRun: null, exit: 1, timedOut: false } })).toBe("attention");
+  // A cancelled or fired routine is over even when its watch last failed (or its send was never confirmed): it sits in "done", not "attention".
+  const failedWatch = { command: "c", state: "failing" as const, lastRun: null, exit: 1, timedOut: false };
+  expect(groupOf({ ...base, status: "cancelled", watch: failedWatch })).toBe("done");
+  expect(groupOf({ ...base, status: "fired", watch: failedWatch })).toBe("done");
+  expect(groupOf({ ...base, status: "paused", watch: failedWatch })).toBe("attention");
+  expect(summary([{ ...base, status: "cancelled", watch: failedWatch }, { ...base, status: "fired", watch: failedWatch }, base])).toBe("1 running · 2 finished");
   expect(standing({ ...base, status: "delivery_uncertain" }).word).toBe("Not confirmed");
   expect(standing(base)).toEqual({ word: "Scheduled", tone: "ok" });
 });

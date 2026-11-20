@@ -26,9 +26,10 @@ export type Tone = "ok" | "due" | "off" | "done" | "warn" | "bad";
 export interface Standing { word: string; tone: Tone }
 
 export function groupOf(routine: RoutineLike): Group {
+  // Over is over: a cancelled or fired routine is never "attention", whatever its watch last did (that stays in its last-result line).
+  if (routine.status === "fired" || routine.status === "cancelled") return "done";
   if (routine.status === "delivery_uncertain" || routine.watch?.state === "failing") return "attention";
   if (routine.status === "paused") return "paused";
-  if (routine.status === "fired" || routine.status === "cancelled") return "done";
   return "active";
 }
 
