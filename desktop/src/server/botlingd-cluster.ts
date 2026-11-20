@@ -341,8 +341,8 @@ export interface BotlingdOptions {
   session?: SessionOptions;
   /** How long to wait for another holder of the data folder to let go (ms). */
   lockWaitMs?: number;
-  /** The one-time prune + VACUUM of an oversized old server.db (store/compaction.ts): `false` is off; tests lower the sizes and `delayMs`. */
-  compaction?: (CompactionOptions & { delayMs?: number; batchEntries?: number; scanSpan?: number }) | false;
+  /** The prune of an oversized server.db (store/compaction.ts: the first one, then every `everyMs`) and its one-time VACUUM: `false` is off; tests lower the sizes and `delayMs`. */
+  compaction?: (CompactionOptions & { delayMs?: number; everyMs?: number; batchEntries?: number; scanSpan?: number; reclaimPages?: number; maxReclaimPages?: number }) | false;
   /** Packaged Electron run: launch child Node work (plugin host, pdf-text) via utilityProcess.fork. */
   packaged?: boolean;
   electronUtility?: ElectronUtilityContext;

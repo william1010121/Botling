@@ -72,7 +72,7 @@ export class Botlingd {
   static networkStopBudgetMs = NETWORK_STOP_BUDGET_MS;
   private stopping: Promise<void> | null = null;
   private lockTimer: NodeJS.Timeout | null = null;
-  /** The one-time background prune of an oversized server.db (store/compaction.ts), started after the listeners are up. */
+  /** The background prune of an oversized server.db, first and then every hour (store/compaction.ts), started after the listeners are up. */
   private prune: BackgroundPrune | null = null;
   /** Logs the process's memory and asks for a restart when it crosses the limit (memory-sentinel.ts). */
   private sentinel: MemorySentinel | null = null;

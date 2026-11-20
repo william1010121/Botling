@@ -30,7 +30,16 @@
 //      sample it took ~23 s for a 0.44 GB result (the file's live pages after the prune are ~0.9 GB for the user's
 //      8.5 GB: ~30-40 s), well inside the install script's 120 s. VACUUM is atomic (it replaces the file when done).
 //
-// Run once: `meta` keys `compaction.pruned` and `compaction.vacuumed` (JSON: when and what). A VACUUM skipped for lack
+// PERIODIC (2026-11-21, after botlingd grew to ~12 GB in 100 s with a 3.7 GB server.db whose `srv:` stream held 22 280
+// `bot.updated` rows, 895 MB, again after the one-time prune): `startBackgroundPrune` repeats the prune every
+// `everyMs` (1 h). A run plans each stream afresh and evicts what lies below the cut, so it is cheap when there is
+// nothing to do (one short command per stream, no log line); one that evicted something logs one line. The VACUUM is not
+// repeated (it blocks every write for tens of seconds): once the file is `auto_vacuum = INCREMENTAL` (the one-time
+// VACUUM sets it) a run that freed pages gives them back in small `incremental_vacuum` steps, each its own short
+// command, up to `maxReclaimPages` per run. A file that is still `auto_vacuum = NONE` keeps its free pages, which new
+// rows reuse (the file stops growing).
+//
+// Run once (the first prune, and the one-time VACUUM): `meta` keys `compaction.pruned` and `compaction.vacuumed` (JSON: when and what). A VACUUM skipped for lack
 // of disk is tried again at the next start; one that fails is logged, not tried again, and never stops the start. A file under `minDbBytes` (1 GiB) is left alone and gets no marker: this
 // is for the one old oversized file, not for the normal history of a young one.
 //
@@ -265,6 +274,15 @@ export interface PruneDeps extends CompactionOptions {
   batchEntries?: number;
   /** Seqs scanned per command when looking for the latest state of the `srv:` stream (default 200). */
   scanSpan?: number;
+  /**
+   * A periodic run (startBackgroundPrune): the one-time marker does not stop it (it is written by the first run only), a run
+   * that evicted nothing logs nothing, and the pages it freed are given back by small `incremental_vacuum` steps.
+   */
+  recurring?: boolean;
+  /** Pages one `incremental_vacuum` command gives back (default 1 000). */
+  reclaimPages?: number;
+  /** Pages a run gives back at most (default 50 000). */
+  maxReclaimPages?: number;
   /** Called after a stream's entries changed: readers behind the new tail get a snap (hub.committed). */
   changed?: (stream: string) => void;
   /** Between two commands, so the writer's other work goes first (default 25 ms). */
@@ -287,21 +305,24 @@ export async function pruneInBackground(deps: PruneDeps): Promise<PruneReport> {
     const gate = await run((db) => {
       const version = schemaVersion(db);
       if (!knownSchema(version)) return { skip: "schema", streams: [] as string[] };
-      if (marker(db, PRUNED_KEY) !== null) return { skip: "done", streams: [] as string[] };
-      if (!bigEnough(db, deps)) return { skip: "small", streams: [] as string[] };
+      const first = marker(db, PRUNED_KEY) === null;
+      if (!first && !deps.recurring) return { skip: "done", streams: [] as string[], first };
+      if (!bigEnough(db, deps)) return { skip: "small", streams: [] as string[], first };
       const streams = db.prepare("SELECT stream FROM streams WHERE state IN ('active', 'archived') ORDER BY stream").all().map((row) => String(row.stream));
-      return { skip: null, streams };
+      return { skip: null, streams, first };
     });
     if (gate.skip) return { ...report, skipped: gate.skip };
     report.ran = true;
     const started = performance.now();
-    log(`compaction: pruning old log entries of ${gate.streams.length} streams in the background`);
+    // A periodic run after the first says something only when it did something.
+    const quiet = deps.recurring === true && !gate.first;
+    if (!quiet) log(`compaction: pruning old log entries of ${gate.streams.length} streams in the background`);
     for (const stream of gate.streams) {
       if (stopped()) { report.stopped = true; break; }
       try {
         const done = await pruneStream(deps, run, stream);
         report.streams.push(done.result);
-        if (done.result.evicted || done.result.carried) log(`compaction: ${stream}: evicted ${done.result.evicted} old entries, kept ${done.result.kept}${done.result.carried ? ` (${done.result.carried} latest state entries written again)` : ""}`);
+        if (!quiet && (done.result.evicted || done.result.carried)) log(`compaction: ${stream}: evicted ${done.result.evicted} old entries, kept ${done.result.kept}${done.result.carried ? ` (${done.result.carried} latest state entries written again)` : ""}`);
         if (done.stopped) { report.stopped = true; break; }
       } catch (error) {
         if (error instanceof WriterClosedError) { report.stopped = true; break; }
@@ -310,8 +331,16 @@ export async function pruneInBackground(deps: PruneDeps): Promise<PruneReport> {
       }
     }
     const evicted = report.streams.reduce((sum, item) => sum + item.evicted, 0);
-    if (!report.stopped && !report.failed.length) {
+    if (!report.stopped && !report.failed.length && gate.first) {
       await run((db) => setMarker(db, PRUNED_KEY, { at: (deps.now ?? Date.now)(), streams: report.streams.length, evicted }));
+    }
+    let reclaimed = 0;
+    if (deps.recurring && evicted > 0 && !stopped()) reclaimed = await reclaimFreePages(deps, run, stopped);
+    if (quiet) {
+      if (evicted > 0 || report.failed.length) {
+        log(`compaction: periodic prune: ${evicted} old entries evicted from ${report.streams.filter((item) => item.evicted).length} streams in ${report.commands} short commands, ${((performance.now() - started) / 1000).toFixed(1)} s${reclaimed ? `, ${reclaimed} free pages given back` : ""}${report.failed.length ? `; ${report.failed.length} streams failed` : ""}`);
+      }
+      return report;
     }
     const how = report.stopped ? " (stopped; it continues at the next start)" : report.failed.length ? " (some streams failed; tried again at the next start)" : "; the VACUUM follows at the next start";
     log(`compaction: pruned ${report.streams.length} streams, ${evicted} entries evicted in ${report.commands} short commands, ${((performance.now() - started) / 1000).toFixed(1)} s${how}`);
@@ -320,6 +349,37 @@ export async function pruneInBackground(deps: PruneDeps): Promise<PruneReport> {
     throw error;
   }
   return report;
+}
+
+/**
+ * Gives free pages back to the file in small steps (`PRAGMA incremental_vacuum(n)`, each its own short writer command,
+ * so nothing else waits for long) when the file is `auto_vacuum = INCREMENTAL`; a file that is not keeps them for reuse.
+ * Stops at `maxReclaimPages`, at the end of the free pages, or when asked. Returns the pages given back.
+ */
+async function reclaimFreePages(deps: PruneDeps, run: <T>(command: (db: Db) => T) => Promise<T>, stopped: () => boolean): Promise<number> {
+  const step = Math.max(1, deps.reclaimPages ?? 1_000);
+  const budget = Math.max(0, deps.maxReclaimPages ?? 50_000);
+  const pause = deps.pause ?? pausing;
+  let given = 0;
+  try {
+    while (given < budget && !stopped()) {
+      const pages = await run((db) => {
+        if (Number(db.pragma("auto_vacuum")) !== 2) return 0;
+        const free = Number(db.pragma("freelist_count"));
+        if (free <= 0) return 0;
+        const n = Math.min(step, free, budget - given);
+        // `.all()` runs it to the end: `pragma()` would take one step only.
+        db.prepare(`PRAGMA incremental_vacuum(${n})`).all();
+        return n;
+      });
+      if (pages <= 0) break;
+      given += pages;
+      await pause();
+    }
+  } catch (error) {
+    if (!(error instanceof WriterClosedError)) deps.log?.(`compaction: giving free pages back stopped: ${String((error as Error)?.message ?? error)}`);
+  }
+  return given;
 }
 
 async function pruneStream(deps: PruneDeps, run: <T>(command: (db: Db) => T) => Promise<T>, stream: string): Promise<{ result: StreamPrune; stopped: boolean }> {
@@ -370,20 +430,31 @@ async function pruneStream(deps: PruneDeps, run: <T>(command: (db: Db) => T) => 
 
 export interface BackgroundPrune { stop(): Promise<void> }
 
+/** Between two periodic runs (default 1 h). */
+export const PRUNE_EVERY_MS = 60 * 60_000;
+
 /**
- * Starts the prune `delayMs` from now (default PRUNE_DELAY_MS). `stop()` ends it: the step under way finishes, nothing
- * new starts, and the returned promise settles when it is over (call it before the writer closes).
+ * Starts the prune `delayMs` from now (default PRUNE_DELAY_MS), then again `everyMs` after each run ended (default
+ * PRUNE_EVERY_MS; 0 = no repeat). The first run is the one-time prune when the file has not had it yet. `stop()` ends it:
+ * the step under way finishes, nothing new starts, and the returned promise settles when it is over (call it before the
+ * writer closes).
  */
-export function startBackgroundPrune(deps: PruneDeps & { delayMs?: number }): BackgroundPrune {
+export function startBackgroundPrune(deps: PruneDeps & { delayMs?: number; everyMs?: number }): BackgroundPrune {
   let stopping = false;
   let running: Promise<unknown> = Promise.resolve();
-  let timer: NodeJS.Timeout | null = setTimeout(() => {
-    timer = null;
-    if (stopping) return;
-    running = pruneInBackground({ ...deps, stopped: () => stopping || deps.stopped?.() === true })
-      .catch((error) => deps.log?.(`compaction: prune failed: ${String((error as Error)?.message ?? error)}`));
-  }, deps.delayMs ?? PRUNE_DELAY_MS);
-  timer.unref();
+  let timer: NodeJS.Timeout | null = null;
+  const every = deps.everyMs ?? PRUNE_EVERY_MS;
+  const schedule = (ms: number) => {
+    timer = setTimeout(() => {
+      timer = null;
+      if (stopping) return;
+      running = pruneInBackground({ ...deps, recurring: true, stopped: () => stopping || deps.stopped?.() === true })
+        .catch((error) => deps.log?.(`compaction: prune failed: ${String((error as Error)?.message ?? error)}`))
+        .then(() => { if (!stopping && every > 0) schedule(every); });
+    }, ms);
+    timer.unref();
+  };
+  schedule(deps.delayMs ?? PRUNE_DELAY_MS);
   return {
     async stop() {
       stopping = true;
