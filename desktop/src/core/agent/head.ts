@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { imageMediaType } from "../attachments";
 import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type TerminateResult } from "../process/tree";
+import { registerMemoryProbe } from "../memory-probes";
 import { CLI_LINE_TOO_LONG, claudeEnvironment, splitLines } from "./runner";
 import { cliStartError, resolveExecutable } from "../process/executable";
 import { parseLine, type StreamItem } from "./stream";
@@ -262,6 +263,8 @@ export class ClaudeHead {
     const child = managed.child;
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
+    // The unfinished stdout line, for the memory sentinel's report (server/memory-sentinel.ts).
+    const forgetBuffer = registerMemoryProbe("claude.stdoutPendingChars", () => this.buffer.length);
     child.stdout.on("data", (chunk: string) => this.read(chunk));
     child.stderr.on("data", (chunk: string) => { this.stderrTail = (this.stderrTail + chunk).slice(-4_000); });
     child.stdin.on("error", () => { /* EPIPE once it exited */ });
@@ -269,6 +272,7 @@ export class ClaudeHead {
     const report = (code: number | null, signal: NodeJS.Signals | null, extra = "") => {
       if (reported) return;
       reported = true;
+      forgetBuffer();
       if (this.monitorInitTimer) clearTimeout(this.monitorInitTimer);
       this.queuedMessages = [];
       this.running = false;

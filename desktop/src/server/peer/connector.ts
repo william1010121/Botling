@@ -1,6 +1,7 @@
 // How botlingd dials a peer server (M3 step 3): a WebSocket to the peer's loopback listener `/v3/ws` (Node's built-in
 // WebSocket client, no dependency), one binary message per session frame, as the acceptor side (server/net/ws.ts).
 import type { SessionTransport } from "../../session";
+import { registerMemoryProbe } from "../../core/memory-probes";
 
 /** Socket bytes not yet flushed past which SessionLink pauses sealing and wakes on drain. */
 export const WS_HIGH_WATER = 1024 * 1024;
@@ -48,6 +49,10 @@ export const webSocketConnector: PeerConnector = {
         }, WS_DRAIN_POLL_MS);
         drainTimer.unref?.();
       };
+      // What this link holds (memory sentinel's report): the socket's unsent bytes and frames that arrived before a session bound.
+      const forgetBytes = registerMemoryProbe("peer.bufferedBytes", () => ws.bufferedAmount);
+      const forgetWaiting = registerMemoryProbe("peer.waitingFrameBytes", () => waiting.reduce((sum, frame) => sum + frame.byteLength, 0));
+      ws.addEventListener("close", () => { forgetBytes(); forgetWaiting(); });
       const timer = setTimeout(() => { if (!opened) { try { ws.close(); } catch { /* gone */ } reject(new Error("the connection did not open in time")); } }, CONNECT_TIMEOUT_MS);
       timer.unref?.();
       const connection: PeerConnection = {

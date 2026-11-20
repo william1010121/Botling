@@ -86,6 +86,7 @@ import { openReaderDb } from "./store/connection";
 import type { ElectronUtilityContext } from "./packaged-electron";
 import { stopOnSystemQuit, type SystemQuitListener } from "./shell-bridge";
 import { machineLabel } from "./designated";
+import { MEMORY_LIMIT_EXIT_CODE, MEMORY_STOP_DEADLINE_MS } from "./memory-sentinel";
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
 const fail = (line: string, code = 1): never => { process.stderr.write(`botlingd: ${line}\n`); process.exit(code); };
@@ -115,9 +116,16 @@ async function start(options: ServerCliOptions = {}): Promise<void> {
   const ignored = dropInheritedImport(process.env);
   if (ignored.length) process.stderr.write(`botlingd: ignoring ${ignored.join(" and ")} from the environment (Botling 3 does not import 1.x/2.x data yet)\n`);
   let daemon: Botlingd;
+  // Set below, once `stop` exists: the memory sentinel asks for it (memory-sentinel.ts), long after start.
+  let stopFor: ((code: number) => void) | null = null;
   try {
     daemon = await Botlingd.start({
       env: process.env,
+      onMemoryLimit: () => {
+        // The graceful stop first; a stop that hangs (a swapping machine is slow) is cut off, as the kernel would.
+        setTimeout(() => process.exit(MEMORY_LIMIT_EXIT_CODE), MEMORY_STOP_DEADLINE_MS).unref();
+        (stopFor ?? ((code: number) => process.exit(code)))(MEMORY_LIMIT_EXIT_CODE);
+      },
       outDir: options.outDir ?? join(__dirname, ".."),
       ...(options.packaged ? { packaged: true } : {}),
       ...(options.electronUtility ? { electronUtility: options.electronUtility } : {}),
@@ -138,6 +146,7 @@ async function start(options: ServerCliOptions = {}): Promise<void> {
       process.exit(1);
     });
   };
+  stopFor = stop;
   process.on("SIGTERM", () => stop(0));
   process.on("SIGINT", () => stop(0));
   process.on("SIGHUP", () => stop(0));

@@ -45,6 +45,7 @@ import { PassThrough, PassThroughOwner, PeerLogCache, PeerTables, SummaryRows, T
 import { ServerOrigin } from "./forward";
 import { BOTLINGD_VERSION, clusterOrigins, DataDirInUseError, peerChatList, PEERS_FILE, relayAllowList, type BotlingdOptions } from "./botlingd-cluster";
 import { originTestHookEnabled, startOriginTestHook } from "./botlingd-setup";
+import { MemorySentinel, memoryLimitBytes } from "./memory-sentinel";
 import { NETWORK_STOP_BUDGET_MS, PhaseClock, START_PHASE_LOG_MS, withinBudget } from "./phase-clock";
 import { openIdentity, startCore, startRuntime, startPush, startContent, startPairing, startForwarding, startSessions, startPeers } from "./botlingd-start";
 import type { Later, StartContext } from "./botlingd-start-context";
@@ -73,6 +74,8 @@ export class Botlingd {
   private lockTimer: NodeJS.Timeout | null = null;
   /** The one-time background prune of an oversized server.db (store/compaction.ts), started after the listeners are up. */
   private prune: BackgroundPrune | null = null;
+  /** Logs the process's memory and asks for a restart when it crosses the limit (memory-sentinel.ts). */
+  private sentinel: MemorySentinel | null = null;
   private pluginTimer: NodeJS.Timeout | null = null;
   private tokenValue = "";
   private backups: DailyBackups | null = null;
@@ -333,6 +336,15 @@ export class Botlingd {
     for (const note of serverNotes(paths.dataDir, hub.reader(), Date.now(), process.platform, schedule !== null)) log(`note (${note.id}): ${note.text}`);
     // After the start, so it never holds up the window's attach (and with it `healthy`): it is many short writer commands.
     if (options.compaction !== false) daemon.prune = startBackgroundPrune({ log, ...options.compaction, submit: (command) => store.submit(command), changed: (stream) => hub.committed([stream]) });
+    if (options.memory !== false) {
+      const sentinel = new MemorySentinel({
+        limitBytes: memoryLimitBytes(env), snapshotDir: join(paths.dataDir, "diagnostics"), log,
+        onLimit: options.onMemoryLimit ?? (() => process.kill(process.pid, "SIGTERM")),
+        ...options.memory,
+      });
+      sentinel.start();
+      daemon.sentinel = sentinel;
+    }
     log(`started: server ${serverId}, data ${paths.dataDir}, ${core.botIds().length} bots, pid ${process.pid}, ${Date.now() - began} ms`);
   }
 
@@ -395,6 +407,7 @@ export class Botlingd {
 
   private async doStop(): Promise<void> {
     if (this.lockTimer) clearInterval(this.lockTimer);
+    this.sentinel?.stop();
     await this.prune?.stop().catch(() => undefined);
     if (this.pluginTimer) clearInterval(this.pluginTimer);
     const failures: unknown[] = [];
