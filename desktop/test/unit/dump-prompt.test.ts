@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { lstatSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
-import { dumpPrompt, manifestOf, parseArgs } from "../../scripts/dump-prompt.mjs";
+import { dumpPrompt, manifestOf, parseArgs, sectionsOf } from "../../scripts/dump-prompt.mjs";
 
 // desktop/scripts/dump-prompt.mjs: the exact system text of a bot, through the real CoreSend.prompts(), without writing under the data folder.
 const REPO = resolve(fileURLToPath(new URL("../../..", import.meta.url)));
@@ -22,6 +22,27 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["x", "--engine", "gpt"])).toThrow(/engine/);
     expect(() => parseArgs(["x", "--nope"])).toThrow(/unknown option/);
     expect(parseArgs(["--list"]).list).toBe(true);
+  });
+});
+
+describe("--layout", () => {
+  it("takes legacy or v2 (also from BOTLING_PROMPT_LAYOUT), and refuses anything else", () => {
+    expect(parseArgs(["x"]).layout ?? null).toBe(process.env.BOTLING_PROMPT_LAYOUT || null);
+    expect(parseArgs(["x", "--layout", "v2"]).layout).toBe("v2");
+    expect(parseArgs(["x", "--layout", "legacy"]).layout).toBe("legacy");
+    expect(() => parseArgs(["x", "--layout", "v3"])).toThrow(/legacy or v2/);
+    expect(() => parseArgs(["x", "--layout"])).toThrow(/needs a value/);
+  });
+});
+
+describe("sectionsOf", () => {
+  const v2 = (sizes: number[]) => ["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"].map((name, i) => `<${name}>\n${"x".repeat(sizes[i])}\n</${name}>`).join("\n\n");
+  it("gives the characters inside each section of a v2 text", () => {
+    expect(sectionsOf(v2([1, 2, 3, 4, 5, 6, 7, 8]))).toEqual([["role", 1], ["invariants", 2], ["reply", 3], ["work", 4], ["state", 5], ["actions", 6], ["engine", 7], ["bot", 8]].map(([name, chars]) => ({ name, chars })));
+  });
+  it("is null for a legacy text, and for a text that does not close its section", () => {
+    expect(sectionsOf("You are \"main\".\n- a rule\n- <role> in a line")).toBeNull();
+    expect(sectionsOf("<role>\nno end")).toBeNull();
   });
 });
 
@@ -71,4 +92,37 @@ describe("dumpPrompt", () => {
     expect(out.error).toBe("not found");
     expect(snapshot(data)).toEqual(before);
   }, 60_000);
+});
+
+describe("dumpPrompt with the v2 layout", () => {
+  let data: string, project: string;
+  beforeAll(() => {
+    data = mkdtempSync(join(tmpdir(), "dump-prompt-v2-"));
+    project = join(data, "demo-project");
+    mkdirSync(project, { recursive: true });
+    writeFileSync(join(data, "projects.json"), JSON.stringify([{ avatar: "square", id: "11111111-1111-4111-8111-111111111111", folder: `file://${project}/`, name: "Demo" }]));
+    writeFileSync(join(data, "settings.json"), JSON.stringify({ languageChoice: "en" }));
+  });
+  afterAll(() => rmSync(data, { recursive: true, force: true }));
+
+  it("--layout v2 writes the project head in eight sections (and turns the card guidance on); legacy is the default", async () => {
+    const legacy = await dumpPrompt({ bot: "Demo", engine: "claude", data, root: REPO, plugins: false });
+    expect(legacy.sections).toBeNull();
+    expect(legacy.prompts.system.startsWith("<role>")).toBe(false);
+    const v2 = await dumpPrompt({ bot: "Demo", engine: "claude", data, root: REPO, plugins: false, layout: "v2" });
+    expect(v2.sections.map((section: { name: string }) => section.name)).toEqual(["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"]);
+    expect(v2.prompts.system.startsWith("<role>\n")).toBe(true);
+    expect(v2.prompts.system).toContain("Name: Demo");
+    expect(v2.prompts.system.length).toBeLessThan(legacy.prompts.system.length);
+    // --layout legacy wins over settings.json.
+    writeFileSync(join(data, "settings.json"), JSON.stringify({ languageChoice: "en", inlineBlockGuidance: "all", promptLayout: { v2: [project] } }));
+    const fromSettings = await dumpPrompt({ bot: "Demo", engine: "claude", data, root: REPO, plugins: false });
+    expect(fromSettings.sections).not.toBeNull();
+    expect((await dumpPrompt({ bot: "Demo", engine: "claude", data, root: REPO, plugins: false, layout: "legacy" })).sections).toBeNull();
+  }, 120_000);
+
+  it("the main bot and the other engines keep their legacy text whatever layout is asked for", async () => {
+    expect((await dumpPrompt({ bot: "main", engine: "claude", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
+    expect((await dumpPrompt({ bot: "Demo", engine: "codex", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
+  }, 120_000);
 });

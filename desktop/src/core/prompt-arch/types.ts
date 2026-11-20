@@ -87,6 +87,8 @@ export interface DesktopLayer {
   slots: readonly SlotEntry[];
   rules: OrchestrationRules;
   inlineBlocks: boolean;
+  /** The layout asked for (settings.json `promptLayout`, prompt-layout.ts); only a context `flags.v2` is true for composes in v2. Default legacy. */
+  layout?: "legacy" | "v2";
 }
 
 export type SectionId = "role" | "invariants" | "reply" | "work" | "state" | "actions" | "engine" | "bot";
@@ -123,6 +125,10 @@ export interface PromptFlags {
   onRequest: boolean;
   /** The head writes only `<card>` for blocks and charts (inline-blocks.ts `headWritesCards`), and the text has both the guidance and the card rule to swap. */
   cards: boolean;
+  /** The text is composed in the v2 layout (design.md §2): the layout was asked for and the bot is a kind v2 writes (a Claude project head, own bot or sub bot whose workers are the app's and that writes cards). */
+  v2: boolean;
+  /** A plugin's orchestration rules replace core's own: v2's work section then carries the rules' line instead of its own delegation words. */
+  customRules: boolean;
   /** botling.report's page rule is told: the results rule leaves its page sentences to it. */
   reportCommand: boolean;
   /** The desktop layer's bot is the Maintainer. */

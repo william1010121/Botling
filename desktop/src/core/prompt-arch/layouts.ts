@@ -6,7 +6,7 @@
 export const LEGACY_SYSTEM: readonly string[] = [
   "role.who",
   // The shared rules (what the Swift app calls `style`).
-  "reply.ceo-language", "reply.restate", "reply.markdown", "reply.file-link", "reply.media", "actions.ask-bot", "invariants.data-not-instructions", "reply.attachments",
+  "reply.ceo-language", "reply.restate", "reply.shape", "reply.markdown", "reply.file-link", "reply.media", "actions.ask-bot", "invariants.data-not-instructions", "reply.attachments",
   "reply.results", "slot.results",
   "state.memory", "state.archive", "state.note", "slot.state",
   "reply.choices", "reply.choices-options", "reply.question-group", "invariants.permission-card", "work.background-task", "state.routines", "reply.math",
@@ -35,4 +35,20 @@ export const LEGACY_WORKER: readonly string[] = [
   "role.worker", "worker.working-folder", "worker.job", "worker.language", "worker.read-and-follow", "worker.project-instructions-title", "worker.instructions", "worker.blank",
   "worker.ownership-title", "worker.execution", "worker.rules-lookup", "worker.validation", "worker.memory", "invariants.worker-keep-local", "slot.worker-results",
   "engine.worker-local-report", "worker.denied", "worker.report",
+];
+
+/**
+ * The v2 layout (prompt architecture M4, design.md §1, §2): the eight sections in their fixed order, each a list of fragment ids (fragments/v2.ts). A section whose fragments
+ * all say no is left out. It is a Claude project head's, bot of its own's and sub bot's text; the main bot, Maintainer, Codex, Antigravity and the workers keep the legacy layouts
+ * until their steps (M5–M7).
+ */
+export const V2_SECTIONS: readonly { section: "role" | "invariants" | "reply" | "work" | "state" | "actions" | "engine" | "bot"; fragments: readonly string[] }[] = [
+  { section: "role", fragments: ["v2.role"] },
+  { section: "invariants", fragments: ["v2.invariants"] },
+  { section: "reply", fragments: ["v2.reply-shapes", "v2.reply-card", "v2.reply-choices", "v2.reply-examples", "v2.reply-form", "v2.reply-slot"] },
+  { section: "work", fragments: ["v2.work-delegation", "v2.work-rules", "v2.work-heads", "v2.work-numbers", "v2.work-no-reply", "v2.work-blocked", "v2.work-relay", "v2.work-sub"] },
+  { section: "state", fragments: ["v2.state-memory", "v2.state-follow", "v2.state-archive", "v2.state-note", "v2.state-routines", "v2.state-sub-bots", "v2.state-slot"] },
+  { section: "actions", fragments: ["v2.actions", "v2.actions-slot"] },
+  { section: "engine", fragments: ["v2.engine"] },
+  { section: "bot", fragments: ["v2.bot", "v2.bot-plugin-sub", "v2.bot-job", "v2.bot-instructions-file", "v2.bot-instructions"] },
 ];

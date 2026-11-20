@@ -294,8 +294,13 @@ export function viaCardsNote(hidden: number): string {
 }
 
 /** kind: wake.components */
-export function componentMention(one: boolean, list: string, usage: string): string {
-  return `(App: With / the user names the in-chat component${one ? "" : "s"} ${list}: they mean ${one ? "that component" : "those components"} of the app's chat. <show name="name">JSON</show> draws one; <component name="name">request</component> asks Maintainer to change one. How to use ${one ? "it" : "them"}:\n${usage})`;
+export function componentMention(one: boolean, list: string, usage: string, cardsOnly = false): string {
+  const those = one ? "that component" : "those components";
+  // A head that writes only <card> is never told about <show>: its card's worker draws the component.
+  const how = cardsOnly
+    ? `To show ${one ? "it" : "one"}, write <card title="…">what to show and where its data is</card>: its worker draws it; <component name="name">request</component> asks Maintainer to change one.`
+    : `<show name="name">JSON</show> draws one; <component name="name">request</component> asks Maintainer to change one.`;
+  return `(App: With / the user names the in-chat component${one ? "" : "s"} ${list}: they mean ${those} of the app's chat. ${how} How to use ${one ? "it" : "them"}:\n${usage})`;
 }
 
 /** kind: wake.subbots */
@@ -766,14 +771,16 @@ export function nativeChildRecovery(json: string): string {
 const COMPONENTS_EXCEPTION = " Exception: a component your instructions already carry examples for (the inline blocks rule) needs no lookup for the kinds and types its examples show; for any other kind or type call app_component_usage first.";
 const COMPONENTS_ATTRIBUTES = " <show> also takes command=\"…\" (run in your project folder once the user allows it; the card has a refresh button), refresh=\"2s\" and id=\"…\" (a later <show> with the same id updates that card in place); cards may keep state the user changes (ccb.save), which you get with the user's next message.";
 
+const COMPONENTS_CARDS_ATTRIBUTES = " A card may keep state the user changes (ccb.save), which you get with the user's next message.";
+
 /** kind: wake.components — the list header of a bot that draws every component it has. */
-export function componentsHeader(count: number, limit: number, examples: boolean): string {
-  return `(App: Components in the chat: ${count} / ${limit} yours, one line each below (a bot has at most ${limit}).${examples ? COMPONENTS_EXCEPTION : ""}${COMPONENTS_ATTRIBUTES})`;
+export function componentsHeader(count: number, limit: number, examples: boolean, cardsOnly = false): string {
+  return `(App: Components in the chat: ${count} / ${limit} yours, one line each below (a bot has at most ${limit}).${examples ? COMPONENTS_EXCEPTION : ""}${cardsOnly ? COMPONENTS_CARDS_ATTRIBUTES : COMPONENTS_ATTRIBUTES})`;
 }
 
 /** kind: wake.components — the list header of a bot that reaches the other components through cards. */
-export function componentsHeaderViaCards(examples: boolean): string {
-  return `(App: Components in the chat, one line each below.${examples ? COMPONENTS_EXCEPTION : ""}${COMPONENTS_ATTRIBUTES})`;
+export function componentsHeaderViaCards(examples: boolean, cardsOnly = false): string {
+  return `(App: Components in the chat, one line each below.${examples ? COMPONENTS_EXCEPTION : ""}${cardsOnly ? COMPONENTS_CARDS_ATTRIBUTES : COMPONENTS_ATTRIBUTES})`;
 }
 
 /** Every builder in this file and the kind of note it makes. */

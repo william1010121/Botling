@@ -286,6 +286,10 @@
     "mcp": null,
     "skills": [
       {
+        "name": "app-actions",
+        "dir": "skills/app-actions"
+      },
+      {
         "name": "note",
         "dir": "skills/note"
       }

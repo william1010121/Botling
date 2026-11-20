@@ -337,7 +337,7 @@ export class Core {
       subBots: () => this.profiles.flatMap((profile) => (profile.parent && !this.removed.has(profile.id) ? [{ id: profile.id, name: profile.name, parent: profile.parent }] : [])),
       bot: (id) => (this.removed.has(id) ? null : this.bots.get(id) ?? null),
       mainBotId: this.mainBotId,
-      mentionNote: (text) => this.components.library.mentionNote(text),
+      mentionNote: (text, cardsOnly) => this.components.library.mentionNote(text, cardsOnly),
       replied: (bot, line) => this.replied(bot, line),
       replyFilter: (bot) => this.plugins.afterReplyFilter(() => this.botInfo(bot)),
       handle: (bot, requests) => {

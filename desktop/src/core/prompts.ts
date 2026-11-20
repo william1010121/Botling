@@ -128,10 +128,10 @@ export function botPrompts(input: PromptInput): BotPrompts {
  * uses, the plugins' slot lines and the orchestration rules). By default the slots hold the whiteboard picture line (slot actions.tags) for every bot but the main bot;
  * botling.report's one line is in reply.output, after the results rule, for every bot and Codex worker.
  */
-export function desktopPrompts(prompts: BotPrompts, profile: DesktopProfile, engine: Engine = "claude", claudeWorkers = true, slots: readonly SlotEntry[] = CORE_SLOT_ENTRIES, rules: OrchestrationRules = DEFAULT_ORCHESTRATION_RULES, inlineBlocks = false): BotPrompts {
+export function desktopPrompts(prompts: BotPrompts, profile: DesktopProfile, engine: Engine = "claude", claudeWorkers = true, slots: readonly SlotEntry[] = CORE_SLOT_ENTRIES, rules: OrchestrationRules = DEFAULT_ORCHESTRATION_RULES, inlineBlocks = false, layout: "legacy" | "v2" = "legacy"): BotPrompts {
   const input = inputs.get(prompts);
   if (!input) throw new Error("desktopPrompts needs the prompts botPrompts made: it composes the text again with the app's layer, it does not patch the old one");
-  const ctx = makeContext(input, { profile, engine, claudeWorkers, slots, rules, inlineBlocks });
+  const ctx = makeContext(input, { profile, engine, claudeWorkers, slots, rules, inlineBlocks, layout });
   const system = composeSystem(ctx).text;
   const codexWorkerSystem = composeWorker(ctx).text;
   if (system === prompts.system && codexWorkerSystem === prompts.codexWorkerSystem) return prompts;

@@ -102,7 +102,7 @@ export interface ConversationsDeps {
   speaking: (botId: string) => void;
   refreshWaiting: () => void;
   /** What a bot is told of components your words name with / (`components.mentionNote(for:)`). */
-  mentionNote?: (text: string) => string | null;
+  mentionNote?: (text: string, cardsOnly: boolean) => string | null;
   log: (line: string) => void;
   timing?: typeof GROUP_TIMING;
 }
@@ -154,7 +154,7 @@ export class Conversations {
   }
 
   /** Components `text` names with / (`components.mentionNote(for:)`). */
-  mentionNote = (text: string): string | null => this.deps.mentionNote?.(text) ?? null;
+  mentionNote = (text: string, cardsOnly = false): string | null => this.deps.mentionNote?.(text, cardsOnly) ?? null;
 
   /** Who a member id is (`speakerName(for:)`). */
   speakerName = (id: string): string | null => [...this.deps.members(), ...(this.deps.subBots?.() ?? []), ...this.remoteMembers()].find((member) => member.id === id)?.name ?? null;
@@ -347,7 +347,7 @@ export class Conversations {
 
   /** What goes to the chat's own bot, unseen, with your line: what guests said since, who else answers. */
   notes(chat: Bot, called: Member[], words = ""): string | null {
-    const notes = [heardSinceLastTurn(chat.lines(), this.speakerName), callInNote(called), this.mentionNote(words)].filter((note): note is string => !!note);
+    const notes = [heardSinceLastTurn(chat.lines(), this.speakerName), callInNote(called), this.mentionNote(words, chat.writesCardsOnly())].filter((note): note is string => !!note);
     return notes.length ? notes.join("\n") : null;
   }
 
@@ -537,7 +537,7 @@ export class Conversations {
         } else {
           const prompt = caller
             ? botCallInPrompt({ member, host, chat: chat.lines(), transcript: before, body: caller.body, speakerName: this.speakerName }) + "\n" + botCallInWorkNote()
-            : callInPrompt({ member, host, chat: chat.lines(), transcript: before, newest, ask, speakerName: this.speakerName, mentionNote: this.mentionNote }) + "\n" + callInWorkNote();
+            : callInPrompt({ member, host, chat: chat.lines(), transcript: before, newest, ask, speakerName: this.speakerName, mentionNote: (text) => this.mentionNote(text, bot!.writesCardsOnly()) }) + "\n" + callInWorkNote();
           // A card's answer does not wait for a busy bot: it goes into the bot's own chat instead (`delivery.busy`).
           answer = await bot!.groupTurn(prompt, delivery ? 0 : this.timing.busyNamed, this.timing.answerNamed, {
             callIn: chat.id, ...(caller ? { asked: caller.body } : { asked: asked || `@${member.name}`, by: "user" as const }), onBegin: () => { began = true; delivery?.began(); },

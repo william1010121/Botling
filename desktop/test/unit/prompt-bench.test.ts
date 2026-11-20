@@ -9,7 +9,7 @@ import { aggregate, cjkShare, judge, scoreReply } from "../../../bench/prompt/sc
 // @ts-expect-error plain .mjs scripts
 import { buildCases, redact } from "../../../bench/prompt/build-cases.mjs";
 // @ts-expect-error plain .mjs scripts
-import { costOf, mayStart, parseVariants, slugOf, turnsOf } from "../../../bench/prompt/run.mjs";
+import { TOOLS_NOTE, claude, costOf, lostCostOf, mayStart, parseResult, parseVariants, slugOf, turnsOf } from "../../../bench/prompt/run.mjs";
 // @ts-expect-error plain .mjs scripts
 import { DATA_DIR, assertPrivate } from "../../../bench/prompt/private.mjs";
 
@@ -120,6 +120,17 @@ describe("aggregate", () => {
     expect(agg.ALL.runs).toBe(6);
     expect(agg.ALL.cases).toBe(2);
   });
+  it("leaves a pseudo tool call outside every rate and counts it on its own", () => {
+    const call = '\n<invoke name="Read">\n<parameter name="file_path">/x/.bot/memory.md</parameter>\n</invoke>';
+    expect(scoreReply(call)).toMatchObject({ toolAttempt: true, shape: "tool-attempt" });
+    expect(scoreReply("`<invoke>` is how a call is written").toolAttempt).toBe(false); // in code it is only text
+    expect(scoreReply("<function_calls>\n<invoke name=\"Bash\">").toolAttempt).toBe(true);
+    for (const made of ["<invoke_tool>\n<invoke name=\"Read\">", "<invoke:Bash\nls</invoke>", "<tool_use>\n<parameter name=\"name\">Read</parameter>", "我先看一下。\n<invoke/>"]) expect(scoreReply(made).toolAttempt, made).toBe(true); // haiku spells it many ways
+    const agg = aggregate([rec("a", "asked", "card", CARD), rec("a", "asked", "card", call), rec("a", "asked", "card", "只有文字。"), rec("c", "volunteered", "card", call)]);
+    expect(agg.asked).toMatchObject({ runs: 2, toolAttempts: 1, cardRecallPct: 50 }); // 1 of the 2 answers, not 1 of 3
+    expect(agg.ALL).toMatchObject({ runs: 2, toolAttempts: 2 });
+    expect(agg.volunteered).toMatchObject({ runs: 0, toolAttempts: 1 });
+  });
 });
 
 describe("redact", () => {
@@ -160,11 +171,68 @@ describe("runner helpers", () => {
     expect(turnsOf([], note)).toEqual([]);
   });
   it("parseVariants reads name=checkout@salt", () => {
-    expect(parseVariants(["a=/x/y", "b=/x/z@r2"])).toEqual([{ name: "a", root: "/x/y", salt: "" }, { name: "b", root: "/x/z", salt: "r2" }]);
+    expect(parseVariants(["a=/x/y", "b=/x/z@r2"])).toEqual([{ name: "a", root: "/x/y", salt: "", layout: null }, { name: "b", root: "/x/z", salt: "r2", layout: null }]);
+    // The prompt layout of a variant (prompt architecture M4): the same checkout can be asked for v2.
+    expect(parseVariants(["v2=/x/y+v2", "v2s=/x/y+v2@r2", "old=/x/y+legacy"])).toEqual([{ name: "v2", root: "/x/y", salt: "", layout: "v2" }, { name: "v2s", root: "/x/y", salt: "r2", layout: "v2" }, { name: "old", root: "/x/y", salt: "", layout: "legacy" }]);
     expect(() => parseVariants(["nope"])).toThrow();
   });
   it("slugOf names claude's project folder like claude does", () => {
     expect(slugOf("/private/tmp/a.b/c")).toBe("-private-tmp-a-b-c");
+  });
+});
+
+describe("a call of claude: stream, stall, cost", () => {
+  const event = (o: object) => JSON.stringify(o);
+  const stream = [event({ type: "system", subtype: "init" }), event({ type: "stream_event", event: { type: "message_start" } }), event({ type: "result", result: "<card title=\"t\">1 2 3</card>", total_cost_usd: 0.02, is_error: false })].join("\n");
+  it("reads the last result event of a stream, or the one object of a plain reply, and nothing from a stream that never finished", () => {
+    expect(parseResult(stream)).toMatchObject({ result: expect.stringContaining("<card"), total_cost_usd: 0.02 });
+    expect(parseResult(`${stream}\n${event({ type: "result", result: "later", total_cost_usd: 0.03 })}\n{"type":"stream_ev`)).toMatchObject({ result: "later" }); // the last one wins, a cut line is skipped
+    expect(parseResult('{"result":"plain","total_cost_usd":1}')).toMatchObject({ result: "plain" });
+    expect(parseResult([event({ type: "system", subtype: "init" }), event({ type: "stream_event" })].join("\n"))).toBeNull(); // a stalled stream has no result
+    expect(parseResult("")).toBeNull();
+  });
+  it("counts a killed call at the mean of the finished ones, and at a guess by model before three have finished", () => {
+    expect(lostCostOf([0.01, 0.02, 0.03], "opus")).toBeCloseTo(0.02, 10);
+    expect(lostCostOf([0.01, 0.02], "opus")).toBe(0.08);
+    expect(lostCostOf([], "claude-haiku-5-5")).toBe(0.01);
+    expect(lostCostOf([Number.NaN, -1, 0.02, 0.04, 0.06], "haiku")).toBeCloseTo(0.04, 10); // a number that is not a cost is not in the mean
+    expect(costOf(null, 0.013)).toBe(0.013);
+    expect(costOf({ total_cost_usd: 0.002 }, 0.5)).toBe(0.002);
+  });
+  describe("with a stand-in", () => {
+    let dir: string, bin: string, path: string | undefined;
+    beforeAll(() => {
+      dir = mkdtempSync(join(tmpdir(), "bench-claude-"));
+      bin = join(dir, "bin"); mkdirSync(bin);
+      // a stand-in that says its first line and then, per BENCH_MODE: finishes, goes quiet for good, or keeps streaming for longer than the total limit
+      writeFileSync(join(bin, "claude"), ["#!/bin/sh", `echo '${event({ type: "system", subtype: "init" })}'`,
+        'case "$BENCH_MODE" in',
+        `  quiet) exec sleep 30 ;;`,
+        `  chatty) i=0; while [ $i -lt 30 ]; do echo '{"type":"stream_event"}'; sleep 0.2; i=$((i+1)); done ;;`,
+        `  slow) sleep 1.2; echo '${event({ type: "result", result: "late", total_cost_usd: 0.02 })}' ;;`,
+        `  *) echo '${event({ type: "result", result: "done", total_cost_usd: 0.02 })}' ;;`,
+        "esac", ""].join("\n"));
+      chmodSync(join(bin, "claude"), 0o755);
+      path = process.env.PATH; process.env.PATH = `${bin}:${path}`;
+    });
+    afterAll(() => { process.env.PATH = path; rmSync(dir, { recursive: true, force: true }); });
+    const call = (mode: string, idleMs: number, totalMs: number) => { process.env.BENCH_MODE = mode; return claude([], dir, { idleMs, totalMs }); };
+    it("lets a call that finishes through", async () => {
+      const r = await call("done", 5000, 20000);
+      expect(r.ok).toBe(true);
+      expect(parseResult(r.out)).toMatchObject({ result: "done" });
+    });
+    it("kills a stream that goes quiet, at the idle limit and not at the total one", async () => {
+      const t0 = Date.now();
+      const r = await call("quiet", 700, 20000);
+      expect(r).toMatchObject({ ok: false, error: "idle for 0.7s" });
+      expect(Date.now() - t0).toBeLessThan(5000);
+      expect(parseResult(r.out)).toBeNull();
+    });
+    it("does not kill a call that is slow but streaming (every token resets the idle clock), and stops one that never ends at the total limit", async () => {
+      expect((await call("slow", 3000, 20000)).ok).toBe(true); // 1.2 s of nothing is inside a 3 s idle limit
+      expect(await call("chatty", 1000, 1500)).toMatchObject({ ok: false, error: "timeout after 1.5s" }); // chatty streams 6 s: idle never fires, the total does
+    });
   });
 });
 
@@ -256,6 +324,88 @@ describe("the runner, with a stand-in for claude", () => {
     const again = run(out, "--limit", "1", "--budget", "50");
     expect(again.status, again.stderr).toBe(0);
     expect(JSON.parse(readFileSync(join(out, "ledger.json"), "utf8")).spent).toBe(1); // the failed call is skipped, its cost still counted
+  }, 120_000);
+  it("kills a stalled stream at the idle limit, counts it at the model's guess, and records the model", () => {
+    const out = join(dir, "run-stall");
+    const stall = join(dir, "bin-stall"); mkdirSync(stall);
+    writeFileSync(join(stall, "claude"), ["#!/bin/sh", `echo '{"type":"system","subtype":"init"}'`, 'if [ -n "$BENCH_STALL" ]; then exec sleep 20; fi',
+      `echo '{"type":"result","result":"<card title=\\"t\\">1 2 3</card>","total_cost_usd":0.004,"is_error":false}'`, ""].join("\n"));
+    chmodSync(join(stall, "claude"), 0o755);
+    const go = (extraEnv: Record<string, string>, ...extra: string[]) => spawnSync(process.execPath, [join(BENCH, "run.mjs"), "--cases", cases, "--out", out, "--data", data, "--variant", `live=${REPO}`, "--runs", "1", "--concurrency", "1", "--model", "claude-haiku-5-5", "--limit", "1", "--budget", "50", ...extra], { encoding: "utf8", env: { ...process.env, PATH: `${stall}:${process.env.PATH}`, ...extraEnv } });
+    const first = go({ BENCH_STALL: "1" }, "--idle", "1", "--attempts", "2");
+    expect(first.status, first.stderr).toBe(0);
+    expect(first.stdout).toContain("retry c1#0 attempt 1: idle for 1s");
+    const [sample] = lines(join(out, "samples.jsonl"));
+    expect(sample).toMatchObject({ ok: false, model: "claude-haiku-5-5", cost: 0 });
+    expect(sample.lostEstimate).toBeCloseTo(0.02, 10); // two killed tries at the haiku guess (0.01), not at 0.08
+    const results = JSON.parse(readFileSync(join(out, "results.json"), "utf8"));
+    expect(results).toMatchObject({ model: "claude-haiku-5-5", effort: "medium", failed: { c1: 1 } });
+    // the next run (the same folder, no stall) retries it only with --retry-failed, and then the answer is scored from the stream's result event
+    const again = go({}, "--retry-failed");
+    expect(again.status, again.stderr).toBe(0);
+    const [ok] = lines(join(out, "samples.jsonl")).filter((x: { ok: boolean }) => x.ok);
+    expect(ok).toMatchObject({ ok: true, cost: 0.004, features: { cards: 1 } });
+  }, 120_000);
+  it("--control: no harness note, a made-up tool call is asked again (up to --attempts), the asks are counted, and the samples are kept apart", () => {
+    const out = join(dir, "run-control");
+    const outExhausted = join(dir, "run-control-exhausted");
+    const bin2 = join(dir, "bin-control"); mkdirSync(bin2);
+    const count = join(dir, "control-count");
+    // The first 4 replies (n = 0..3) are made-up tool calls, the 5th (n = 4) is a card; the system text (the model's argv) is written down so the note can be checked.
+    writeFileSync(join(bin2, "claude"), ["#!/bin/sh", `echo "$@" >> '${join(dir, "control-argv")}'`, `echo '{"type":"system","subtype":"init"}'`,
+      `n=$(cat '${count}' 2>/dev/null || echo 0); echo $((n + 1)) > '${count}'`,
+      `if [ "$n" -lt 4 ]; then echo '{"type":"result","result":"<invoke name=\\"Read\\"></invoke>","total_cost_usd":0.004,"is_error":false}'; exit 0; fi`,
+      `echo '{"type":"result","result":"<card title=\\"t\\">1 2 3</card>","total_cost_usd":0.004,"is_error":false}'`, ""].join("\n"));
+    chmodSync(join(bin2, "claude"), 0o755);
+    const go = (outDir: string, ...extra: string[]) => spawnSync(process.execPath, [join(BENCH, "run.mjs"), "--cases", cases, "--out", outDir, "--data", data, "--variant", `live=${REPO}`, "--runs", "1", "--concurrency", "1", "--model", "claude-haiku-5-5", "--limit", "1", "--budget", "50", ...extra], { encoding: "utf8", env: { ...process.env, PATH: `${bin2}:${process.env.PATH}` } });
+    expect(go(out, "--control", "--tools-note").status).toBe(2); // two settings, not both
+
+    // Default --control tolerates >4 consecutive toolAttempt replies (default 8 attempts): 4 retries, clean on the 5th.
+    rmSync(count, { force: true });
+    const r = go(out, "--control");
+    expect(r.status, r.stderr).toBe(0);
+    expect(Number(readFileSync(count, "utf8").trim())).toBe(5);
+    const [sample] = lines(join(out, "samples.jsonl"));
+    expect(sample).toMatchObject({ ok: true, toolRetries: 4, features: { cards: 1, toolAttempt: false } });
+    expect(sample.lostEstimate).toBeCloseTo(0.016, 10);
+    expect(readFileSync(join(dir, "control-argv"), "utf8")).not.toContain("Test harness");
+    const results = JSON.parse(readFileSync(join(out, "results.json"), "utf8"));
+    expect(results.control).toBe(true);
+    expect(results.variants.live.toolRetries).toBe(4);
+    expect(readFileSync(join(out, "report.md"), "utf8")).toContain("4 replies that were a made-up tool call were asked again");
+
+    // Non-control into the same --out folder writes a separate sample (|ctl key kept apart) and never retries a toolAttempt.
+    rmSync(count, { force: true });
+    const plain = go(out);
+    expect(plain.status, plain.stderr).toBe(0);
+    const both = lines(join(out, "samples.jsonl"));
+    expect(both).toHaveLength(2);
+    expect(both[1].key).not.toBe(both[0].key);
+    expect(Number(readFileSync(count, "utf8").trim())).toBe(1);
+    expect(both[1]).toMatchObject({ ok: true, features: { toolAttempt: true, cards: 0 } });
+    expect(both[1].toolRetries).toBeUndefined();
+    expect(both[1].lostEstimate).toBeUndefined();
+    expect(JSON.parse(readFileSync(join(out, "results.json"), "utf8"))).toMatchObject({ control: false, variants: { live: { toolRetries: 0 } } });
+
+    // --control --attempts 2 where every attempt is a toolAttempt keeps the final sample as ok: true (not ok: false).
+    rmSync(count, { force: true });
+    const exhausted = go(outExhausted, "--control", "--attempts", "2");
+    expect(exhausted.status, exhausted.stderr).toBe(0);
+    expect(Number(readFileSync(count, "utf8").trim())).toBe(2);
+    const [last] = lines(join(outExhausted, "samples.jsonl"));
+    expect(last).toMatchObject({ ok: true, toolRetries: 1, features: { toolAttempt: true, cards: 0 } });
+    expect(last.lostEstimate).toBeCloseTo(0.004, 10);
+  }, 120_000);
+  it("keeps the samples of a run with the tools note apart, and the note is the one line after the bot's text", () => {
+    const out = join(dir, "run-note");
+    expect(TOOLS_NOTE).toMatch(/^\n\n\[Test harness: this session has no tools/);
+    expect(run(out, "--limit", "1").status).toBe(0);
+    expect(lines(join(out, "samples.jsonl"))).toHaveLength(1);
+    expect(run(out, "--limit", "1").status).toBe(0);
+    expect(lines(join(out, "samples.jsonl"))).toHaveLength(1); // the same call is not paid for twice
+    expect(run(out, "--limit", "1", "--tools-note").status).toBe(0);
+    expect(lines(join(out, "samples.jsonl"))).toHaveLength(2); // with the note it is another call
+    expect(JSON.parse(readFileSync(join(out, "results.json"), "utf8")).toolsNote).toBe(true);
   }, 120_000);
   it("refuses an output folder git would pick up, before anything is made", () => {
     const out = join(BENCH, "zz-not-ignored-run");

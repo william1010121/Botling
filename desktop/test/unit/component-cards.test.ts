@@ -62,6 +62,18 @@ describe("componentKnowledgeFor with the cards", () => {
     expect(knowledgeFull(k)).not.toContain("- inline-report-block");
   });
 
+  it("says it is for a head that writes only <card> in both branches (the cards, the whole list), and its note never teaches <show>", () => {
+    const mine = ["status", "inline-chart"];
+    for (const viaCards of [true, false]) {
+      const cardsOnly = componentKnowledgeFor(fake(NAMES), mine, true, viaCards, true);
+      expect(cardsOnly.cardsOnly, `viaCards ${viaCards}`).toBe(true);
+      expect(knowledgeFull(cardsOnly), `viaCards ${viaCards}`).not.toContain("<show");
+      const drawing = componentKnowledgeFor(fake(NAMES), mine, true, viaCards, false);
+      expect(drawing.cardsOnly, `viaCards ${viaCards}`).toBe(undefined);
+      expect(knowledgeFull(drawing), `viaCards ${viaCards}`).toContain("<show> also takes");
+    }
+  });
+
   it("without the cards it is the whole list, as before", () => {
     const k = componentKnowledgeFor(fake(NAMES), ["status", "網頁預覽卡片", "inline-chart", "inline-report-block"]);
     expect(k.viaCards).toBeUndefined();

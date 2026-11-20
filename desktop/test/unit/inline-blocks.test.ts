@@ -11,7 +11,7 @@ import { runCli } from "../../reports/cli";
 import { BotCards } from "../../src/core/bot/cards";
 import { COMPONENT_LIMIT, ComponentLibrary, builtInTag, componentKnowledgeFor, countedComponents, knowledgeChanges, knowledgeFull } from "../../src/core/components/library";
 import { AGY_REPLY_REMINDER } from "../../src/core/agent/agy-acp";
-import { CARD_CHART_RULE, CARD_WHEN_RULE, INLINE_BLOCK_GUIDANCE, INLINE_EXAMPLES, INLINE_HANDOFF_SENTENCE, headWritesCards, RESULTS_LIST, RESULTS_LIST_INLINE, inlineBlocksFor } from "../../src/core/inline-blocks";
+import { CARD_CHART_RULE, REPLY_SHAPE_RULE, INLINE_BLOCK_GUIDANCE, INLINE_EXAMPLES, INLINE_HANDOFF_SENTENCE, headWritesCards, RESULTS_LIST, RESULTS_LIST_INLINE, inlineBlocksFor } from "../../src/core/inline-blocks";
 import { MaintainerDesk } from "../../src/core/maintainer";
 import { pluginGuideFiles } from "../../src/core/plugin-guide-text";
 import { launchSettings } from "../../src/core/settings";
@@ -196,14 +196,15 @@ describe("a Claude head with app workers writes only <card> (the guidance moved 
     for (const role of ["main", "manager", "bot"] as const) {
       const text = head("claude", true, true, role);
       expect(text).toContain(CARD_TAG_RULE);
-      expect(text).toContain(CARD_WHEN_RULE);
+      expect(text).toContain(REPLY_SHAPE_RULE);
       expect(text).not.toContain(INLINE_BLOCK_GUIDANCE);
       expect(text).not.toContain("<show name=\"inline-chart\">{chart}</show>");
       expect(text).not.toContain(INLINE_EXAMPLES.split("\n")[0]!);
       expect(text).not.toContain("Charts: first decide what the figure must show");
     }
-    for (const word of ["numbers against a baseline", "a comparison or options", "a chart", "progress by group", "a timeline", "ONE <card>", "several side by side"]) expect(CARD_WHEN_RULE).toContain(word);
-    expect(CARD_WHEN_RULE).toMatch(/never a markdown table, a long list or a report page/);
+    for (const word of ["progress, numbers or results", "ETAs", "progress by group", "a comparison", "a trend", "results against a target", "ONE <card>"]) expect(REPLY_SHAPE_RULE).toContain(word);
+    expect(REPLY_SHAPE_RULE).toMatch(/never a bulleted list, a markdown table or a report page/);
+    expect(REPLY_SHAPE_RULE).toMatch(/Never a markdown table, a long list or a report page for it/);
   });
   it("the head only wishes for a figure: the <card> rule asks for the kind of figure, its shape, one unit and target per figure and the numbers; it names no component; and it no longer says the result reaches the head", () => {
     expect(CARD_TAG_RULE).not.toContain("Its result also reaches you");
@@ -214,28 +215,27 @@ describe("a Claude head with app workers writes only <card> (the guidance moved 
     expect(CARD_TAG_RULE).toContain("one unit and its target per figure (numbers in different units are separate figures)");
     expect(CARD_TAG_RULE).toContain("and the numbers themselves when you have them");
     expect(CARD_TAG_RULE).toContain("Name no component or field of one, and give no colours or styling.");
-    expect(CARD_WHEN_RULE).toContain("wishing for the figure as the <card> rule says");
+    expect(REPLY_SHAPE_RULE).toContain("(written as the <card> rule below says)");
     // No component, block type or chart kind of the library is named to the head: it wishes, the card worker maps the wish.
-    for (const text of [CARD_TAG_RULE, CARD_WHEN_RULE]) expect(text).not.toMatch(/inline-chart|inline-report-block|waterfall|dumbbell|kpi|<show name/);
+    for (const text of [CARD_TAG_RULE, REPLY_SHAPE_RULE]) expect(text).not.toMatch(/inline-chart|inline-report-block|waterfall|dumbbell|kpi|<show name/);
   });
-  it("is much shorter than the guidance it replaced (head prompt tokens down by about 700)", () => {
-    const after = head("claude", true);
-    expect(after.replace(CARD_WHEN_RULE, () => INLINE_BLOCK_GUIDANCE).length - after.length).toBeGreaterThan(1_500);
-    expect(CARD_WHEN_RULE.length).toBeLessThan(INLINE_BLOCK_GUIDANCE.length / 2);
+  it("stays inside the reply section's budget (design §1: about 4,300 characters for the whole reply contract) and leaves out the chart rule and the figures' examples", () => {
+    expect(REPLY_SHAPE_RULE.length).toBeLessThan(4_300);
+    expect(head("claude", true)).not.toContain(INLINE_EXAMPLES);
   });
   it("keeps the guidance where a head cannot write <card>: native Claude subagents, Codex, and any bot without the guidance", () => {
     expect(head("claude", false)).toContain(INLINE_BLOCK_GUIDANCE);
-    expect(head("claude", false)).not.toContain(CARD_WHEN_RULE);
+    expect(head("claude", false)).not.toContain(REPLY_SHAPE_RULE);
     expect(head("codex", true)).toContain(INLINE_BLOCK_GUIDANCE);
-    expect(head("codex", true)).not.toContain(CARD_WHEN_RULE);
-    expect(head("claude", true, false)).not.toContain(CARD_WHEN_RULE);
+    expect(head("codex", true)).not.toContain(REPLY_SHAPE_RULE);
+    expect(head("claude", true, false)).not.toContain(REPLY_SHAPE_RULE);
     expect(head("claude", true, false)).not.toContain("Inline blocks");
   });
   it("Maintainer keeps the guidance: a card of its own would hand the chart it describes back to itself", () => {
     const maintainer = { ...profile("bot"), id: "DEC0DE00-0000-4000-8000-00000000DEC0" };
     const text = desktopPrompts(botPrompts({ profile: maintainer, engine: "claude", inlineBlocks: true }), maintainer, "claude", true, reportSlots(tool), undefined, true).system;
     expect(text).toContain(INLINE_BLOCK_GUIDANCE);
-    expect(text).not.toContain(CARD_WHEN_RULE);
+    expect(text).not.toContain(REPLY_SHAPE_RULE);
     expect(headWritesCards("claude", true, true, true)).toBe(false);
     expect(headWritesCards("claude", true, true, false)).toBe(true);
     for (const [engine, workers, guidance] of [["codex", true, true], ["agy", true, true], ["claude", false, true], ["claude", true, false]] as const) expect(headWritesCards(engine, workers, guidance, false), `${engine} ${workers} ${guidance}`).toBe(false);
@@ -254,7 +254,7 @@ describe("a Claude head with app workers writes only <card> (the guidance moved 
   });
 });
 
-describe("a progress or status reply leads with a progress block (2026-11-19, the user: the bot rarely drew a progress card, even asked \"what is the progress\")", () => {
+describe("the shape of a reply (2026-11-19, the user: the bot rarely drew a progress card, even asked \"what is the progress\"; bench, haiku medium: asked 6.7% → 95.6%)", () => {
   const claudeHead = desktopPrompts(botPrompts({ profile: profile("bot"), engine: "claude", inlineBlocks: true }), profile("bot"), "claude", true, reportSlots(tool), undefined, true).system;
   const codexHead = desktopPrompts(botPrompts({ profile: profile("bot"), engine: "codex", inlineBlocks: true }), profile("bot"), "codex", false, reportSlots(tool), undefined, true).system;
   /** The sentence about progress and status in a rule text. */
@@ -262,37 +262,127 @@ describe("a progress or status reply leads with a progress block (2026-11-19, th
     const found = /[^.]*\bstatus\b[^.]*\./i.exec(rule.replace(/\(e\.g\./g, "(eg"));
     return found ? found[0] : "";
   };
-  for (const [name, rule, block, text] of [
-    ["a head that writes <card>", CARD_WHEN_RULE, "<card>", claudeHead],
-    ["a head with the inline guidance", INLINE_BLOCK_GUIDANCE, "progress block", codexHead],
-  ] as const) {
-    it(`${name}: a progress or status answer (asked for, or one you volunteer such as after a routine or worker report) with done/total counts, spend against a cap or ETAs per line is ONE ${block} with one or two sentences, not a bulleted list`, () => {
-      expect(text).toContain(rule);
-      const s = sentence(rule);
-      expect(s).toMatch(/progress or status/);
-      expect(s).toMatch(/asked for/);
-      expect(s).toMatch(/volunteer|unprompted/);
-      expect(s).toMatch(/routine|worker report/);
-      expect(s).toMatch(/done of a total|counts against a total/);
-      expect(s).toMatch(/spend against a cap|money against a cap/);
-      expect(s).toMatch(/ETA/);
-      expect(s).toContain(`ONE ${block}`);
-      expect(s).toMatch(/one or two sentences/);
-      expect(s).toMatch(/never a (bulleted|bullet) list/);
-      expect(s).toMatch(/however few/); // it overrides the "fewer than about 4 facts" text exception for this reply
-    });
-    it(`${name}: the "fewer than about 4 facts" text exception comes after it and does not cover a progress or status reply`, () => {
-      expect(rule.indexOf("progress or status")).toBeGreaterThan(-1);
-      expect(rule.indexOf("progress or status")).toBeLessThan(rule.indexOf("Plain text stays right"));
-      expect(rule).toMatch(/Plain text stays right for explanations, hand-offs \("I started a worker"\) and anything with fewer than about 4 facts/);
-    });
-  }
-  it("stays short: the rule is one sentence of under 260 characters, and the card rule is still under half of the guidance", () => {
-    expect(sentence(INLINE_BLOCK_GUIDANCE).length).toBeLessThan(260);
-    expect(CARD_WHEN_RULE.length).toBeLessThan(INLINE_BLOCK_GUIDANCE.length / 2);
+  /** The bullet of the shape rule that starts with `start`. */
+  const bullet = (start: string): string => REPLY_SHAPE_RULE.split("\n").find((line) => line.startsWith(`  * ${start}`)) ?? "";
+  it("a head that writes <card> has the shape rule as one block right after the language rule, before the markdown line and the <card> rule", () => {
+    const at = (text: string) => claudeHead.indexOf(text);
+    expect(at(REPLY_SHAPE_RULE)).toBeGreaterThan(-1);
+    expect(at("At most 3 sentences")).toBeGreaterThan(-1);
+    expect(at("At most 3 sentences")).toBeLessThan(at(REPLY_SHAPE_RULE));
+    expect(at(REPLY_SHAPE_RULE)).toBeLessThan(at("- Replies may use markdown"));
+    expect(at(REPLY_SHAPE_RULE)).toBeLessThan(at(CARD_TAG_RULE));
+    expect(claudeHead.split(REPLY_SHAPE_RULE).length).toBe(2); // once, not also as a clause somewhere else
   });
-  it("names no component, block type or chart kind in the card rule (the head only wishes for a figure)", () => {
-    expect(sentence(CARD_WHEN_RULE)).not.toMatch(/inline-chart|inline-report-block|waterfall|dumbbell|kpi|<show name|progress block/);
+  it("a status answer is ONE <card>, asked for or volunteered, however few the numbers, and never an answer that it cannot be seen", () => {
+    const s = bullet("The user asks where things stand");
+    expect(s).toMatch(/how is it going/);
+    expect(s).toMatch(/what is the progress/);
+    expect(s).toMatch(/a worker report or a routine brings progress, numbers or results/);
+    expect(s).toMatch(/done of a total, spend against a cap, ETAs/);
+    expect(s).toContain("ONE <card>");
+    expect(s).toMatch(/one or two sentences/);
+    expect(s).toMatch(/This holds|Always a card/);
+    expect(s).toMatch(/never a bulleted list, a markdown table or a report page/);
+    expect(s).toContain("Card what you know, however little");
+    expect(s).toContain("mark what you could not confirm and say as of when");
+    expect(s).toContain("Do not answer a status question by saying you cannot see it, and do not guess numbers.");
+  });
+  it("something to see rather than read is ONE <card> too, asked for or not: each trigger (a baseline or a target, a comparison or options, a chart of any kind, a timeline, a cause chain) is named", () => {
+    const f = bullet("The main content of the reply is something to see rather than to read");
+    expect(f).not.toBe("");
+    expect(f).toContain("asked for or not");
+    for (const trigger of ["numbers against a baseline or a target", "a comparison or options", "a chart of any kind", "a timeline (a sequence in time)", "a cause chain"]) expect(f, trigger).toContain(trigger);
+    expect(f).toContain("one or two sentences with the point, then ONE <card>");
+    expect(f).toContain("wishes for the figure as the <card> rule says (several side by side when the data needs them: say so in the card)");
+    expect(f).toContain("Never a markdown table, a long list or a report page for it, and never draw it yourself with <show>.");
+    // the same bullet does not hand the figure to the head: no component, block type or chart kind
+    expect(f).not.toMatch(/inline-chart|inline-report-block|waterfall|dumbbell|kpi|<show name/);
+  });
+  it("each trigger of the old rule is still there, in the one block: status, progress by group, comparison, chart, timeline, cause chain, baseline and target; bullets in order", () => {
+    for (const trigger of ["where things stand", "progress by group", "a comparison", "a chart of any kind", "a timeline", "a cause chain", "against a baseline", "against a target"]) {
+      expect(REPLY_SHAPE_RULE, trigger).toContain(trigger);
+      expect(claudeHead, `${trigger} in the head prompt`).toContain(trigger);
+    }
+    const at = (start: string) => REPLY_SHAPE_RULE.indexOf(`  * ${start}`);
+    expect(at("A decision the user must make")).toBeGreaterThan(0);
+    expect(at("A decision the user must make")).toBeLessThan(at("The user asks where things stand"));
+    expect(at("The user asks where things stand")).toBeLessThan(at("The main content of the reply"));
+    expect(at("The main content of the reply")).toBeLessThan(at("An explanation"));
+    expect(at("An explanation")).toBeLessThan(at("A background notification"));
+  });
+  it("a decision beats a card, a status question with a decision waiting gets the card first, and an explanation or a hand-off is plain sentences", () => {
+    const d = bullet("A decision the user must make");
+    expect(d).toMatch(/then a <choices> block/);
+    expect(d).toContain("one sentence on what needs deciding, with the figures that matter in it");
+    expect(d).toContain("A decision beats a card: no card with it, even when a report with numbers led to it.");
+    expect(d).toContain("Only when the user asked for status and a decision is also waiting: the card first, then the <choices> block.");
+    expect(REPLY_SHAPE_RULE.indexOf(d)).toBeLessThan(REPLY_SHAPE_RULE.indexOf(bullet("The user asks where things stand")));
+    expect(bullet("An explanation")).toMatch(/plain sentences, no card/);
+    expect(bullet("An explanation")).toContain('"I started a worker"');
+  });
+  it("the plain-text bullet keeps the 4-facts exception for what is not a status only", () => {
+    const e = bullet("An explanation");
+    expect(e).toContain("an opinion, a discussion");
+    expect(e).toContain("anything with fewer than about 4 facts that is not a status");
+    expect(bullet("The user asks where things stand")).not.toContain("fewer than about 4 facts");
+  });
+  it("<no-reply/> is only for a notification with nothing new; a worker's report with a result, numbers or a failure is news", () => {
+    expect(bullet("A background notification")).toBe("  * A background notification with nothing new: only <no-reply/>. A worker's report that carries a result, numbers or a failure is news, not nothing.");
+  });
+  it("a card or a choices block is not one of the 3 sentences of the language rule", () => {
+    expect(REPLY_SHAPE_RULE).toContain("A <card> or a <choices> block is not one of the 3 sentences.");
+    expect(REPLY_SHAPE_RULE.startsWith("- Choose the shape of each reply from what it has to do, not from how your earlier replies in this chat looked.")).toBe(true);
+  });
+  it("the block ends with the report-page line, after the examples", () => {
+    const last = REPLY_SHAPE_RULE.split("\n").pop();
+    expect(last).toBe("  A report page is made only when the user asks for one or agrees after you asked (the results rule).");
+    expect(REPLY_SHAPE_RULE.lastIndexOf("</example>")).toBeLessThan(REPLY_SHAPE_RULE.indexOf(last!));
+  });
+  it("the examples: a status, a status without fresh numbers, a worker report, a comparison, a decision and an explanation, in <example> elements, all in the language of the rule's other examples", () => {
+    expect(REPLY_SHAPE_RULE.split("<example>").length - 1).toBe(6);
+    expect(REPLY_SHAPE_RULE.split("</example>").length - 1).toBe(6);
+    expect(REPLY_SHAPE_RULE).toContain("User: 現在進度怎麼樣？");
+    expect(REPLY_SHAPE_RULE).toContain("最後確認的進度（22:40）");
+    expect(REPLY_SHAPE_RULE).toContain("(App: 工作報告：四個版本的 benchmark 跑完了，附 p50 和 p95 延遲。)");
+    expect(REPLY_SHAPE_RULE).toContain("User: 把這個月三個實驗的做法和結果比一比。");
+    expect(REPLY_SHAPE_RULE).toContain('<card title="三個實驗比較">');
+    expect(REPLY_SHAPE_RULE).toContain("User: baseline 要跑 3 個 seed 還是 5 個？");
+    expect(REPLY_SHAPE_RULE).toContain("User: 為什麼要先做 baseline？");
+    // no example is written in English: every User / You / App line and every card of the examples has CJK text
+    const lines = REPLY_SHAPE_RULE.split("\n").map((l) => l.trim()).filter((l) => /^(User|You|\(App):/.test(l) || l.startsWith("<card "));
+    expect(lines.length).toBe(16);
+    for (const line of lines) expect(line, line).toMatch(/[\u4e00-\u9fff]/);
+    expect(REPLY_SHAPE_RULE).not.toContain("The new build is fastest");
+    expect(REPLY_SHAPE_RULE).not.toContain("Latency by build");
+    // the choices example has exactly one recommended option and its cost; the card examples only wish (no component, colour or code)
+    expect(REPLY_SHAPE_RULE).toContain("  * 3 個 seed | 約 2 小時，誤差範圍較寬\n  - 5 個 seed | 約 3.5 小時，誤差範圍較窄\n  </choices>");
+    for (const card of REPLY_SHAPE_RULE.match(/<card [^>]*>[^<]*<\/card>/g) ?? []) expect(card).not.toMatch(/```|#[0-9a-fA-F]{6}\b|\bcomponent\b|inline-|kpi/i);
+    expect(REPLY_SHAPE_RULE.match(/<card [^>]*>/g)?.length).toBe(4);
+    // the decision and the explanation examples carry no card
+    const example = (start: string) => REPLY_SHAPE_RULE.slice(REPLY_SHAPE_RULE.indexOf(start), REPLY_SHAPE_RULE.indexOf("</example>", REPLY_SHAPE_RULE.indexOf(start)));
+    expect(example("User: baseline")).not.toContain("<card");
+    expect(example("User: 為什麼")).not.toMatch(/<card|<choices/);
+  });
+  it("no sentence tells a head that plain text is enough for few numbers of a status (the exception that kept the status answers as text): the 4-facts exception is only for what is not a status", () => {
+    expect(claudeHead).not.toContain("Plain text stays right");
+    expect(claudeHead).not.toMatch(/fewer than about 4 facts(?! that is not a status)/);
+    expect(claudeHead).toContain("anything with fewer than about 4 facts that is not a status: plain sentences, no card.");
+  });
+  it("a head that cannot write <card> (Codex, native subagents) keeps the guidance with its own progress sentence and the text exception after it", () => {
+    expect(codexHead).toContain(INLINE_BLOCK_GUIDANCE);
+    expect(codexHead).not.toContain(REPLY_SHAPE_RULE);
+    const s = sentence(INLINE_BLOCK_GUIDANCE);
+    expect(s).toMatch(/progress or status/);
+    expect(s).toMatch(/asked for or volunteered \(after a routine or worker report\)/);
+    expect(s).toContain("ONE progress block");
+    expect(s).toMatch(/never a bulleted list, however few the numbers/);
+    expect(s.length).toBeLessThan(260);
+    expect(INLINE_BLOCK_GUIDANCE.indexOf("progress or status")).toBeLessThan(INLINE_BLOCK_GUIDANCE.indexOf("Plain text stays right"));
+  });
+  it("is told only to a head with the guidance on (flags.blocks) that writes <card> (flags.cards)", () => {
+    const off = desktopPrompts(botPrompts({ profile: profile("bot"), engine: "claude", inlineBlocks: false }), profile("bot"), "claude", true, reportSlots(tool), undefined, false).system;
+    expect(off).not.toContain(REPLY_SHAPE_RULE);
+    expect(off).not.toContain(INLINE_BLOCK_GUIDANCE);
   });
 });
 

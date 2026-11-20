@@ -1,8 +1,8 @@
 // The typed context a text is composed from (design.md §4.1): the bot's input, the desktop layer when there is one, and the switches derived from both.
 import type { Engine } from "../heads";
-import { DEFAULT_ORCHESTRATION_RULES } from "../orchestration/default-rules";
+import { DEFAULT_ORCHESTRATION_RULES, renderFragments } from "../orchestration/default-rules";
 import { headWritesCards } from "../inline-blocks";
-import { REPORT_SECTION_ID, MAINTAINER_PROMPT_ID } from "./words";
+import { DELEGATION_CAPS, REPORT_SECTION_ID, MAINTAINER_PROMPT_ID } from "./words";
 import { slotEntries } from "./slot-lines";
 import type { ContextKind, DesktopLayer, PromptContext, PromptFlags, PromptInput } from "./types";
 
@@ -57,13 +57,18 @@ export function makeContext(input: NormalInput, desktop: DesktopLayer | null = n
     // A Claude head whose workers are the app's (not Maintainer) writes only `<card>` for numbers, comparisons and charts (2026-11-18, the user).
     cards: d !== null && input.inlineBlocks && engine === "claude" && headWritesCards(d.engine, d.claudeWorkers, d.inlineBlocks, dMaintainer),
     reportCommand: false,
+    v2: false,
+    customRules: false,
     desktopMaintainer: dMaintainer,
     subBotRule: d !== null && hasFilesLine && d.profile.role !== "main" && !d.profile.parent && !dMaintainer ? (d.engine === "claude" && !workers ? "native" : "worker") : null,
   };
   const kind: ContextKind = main ? "mainBot" : flags.maintainer ? "maintainer" : sub ? "subBot" : profile.job != null ? "ownBot" : "projectHead";
-  const ctx: PromptContext = { kind, engine, input, flags, desktop: d };
+  // v2 is written for a Claude head that writes cards (so with app workers, not Maintainer, not a bot made with delegation "onRequest"); every other bot keeps the legacy text until its step (M5–M7).
+  const v2 = d !== null && d.layout === "v2" && flags.cards && !flags.desktopMaintainer && !flags.onRequest && flags.claude && kind !== "mainBot" && kind !== "maintainer";
+  const customRules = v2 && renderFragments(input.rules.claudeLine(DELEGATION_CAPS.claude)) !== renderFragments(DEFAULT_ORCHESTRATION_RULES.claudeLine(DELEGATION_CAPS.claude));
+  const ctx: PromptContext = { kind, engine, input, flags: { ...flags, v2, customRules }, desktop: d };
   // botling.report's one line (slot reply.output, with its command resolved) is TOLD to this bot (its role, engine, abilities and the slot's caps, as the builder
   // renders it): the results rule then names the hand-written page as "any other page".
   const told = d !== null && slotEntries(ctx, "reply.output").some((entry) => entry.id === REPORT_SECTION_ID && Boolean(entry.tool));
-  return told ? { ...ctx, flags: { ...flags, reportCommand: true } } : ctx;
+  return told ? { ...ctx, flags: { ...ctx.flags, reportCommand: true } } : ctx;
 }

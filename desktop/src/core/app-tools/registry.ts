@@ -116,6 +116,9 @@ interface ToolForm {
 }
 interface AppToolDef { name: AppToolName; forms: Partial<Record<AppToolProvider, ToolForm>> }
 
+/** The routines detail only Claude's description of app_routines has (the other engines' prompts keep it: prompt-arch/words.ts `routinesRule`). */
+const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a sub bot's: .bot/sub-bots/<id>/routines.cron), one per line: \"minute hour day month weekday Name: prompt or @file\"; this tool lists, pauses and cancels them too. A script you start wakes you by appending \"@once Alert: what happened\" to that file; kind=watch is the line \"*/10 * * * * Name: !command\". More: the app-actions skill (botling.note).";
+
 const APP_TOOLS: readonly AppToolDef[] = [
   { name: "app_handoff", forms: {
     claude: { description: "Start an app-managed worker: a Claude subagent that runs as its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; subagent_type picks a .claude/agents definition, model overrides the worker's model (haiku, sonnet, opus), effort its thinking effort (low, medium, high, xhigh, max; default: the bot's subagent effort, else yours). Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
@@ -256,7 +259,9 @@ function routinesForms(): Partial<Record<AppToolProvider, ToolForm>> {
     description: "Manage this bot's persistent routines directly. Operations: list; create kind=once with at (ISO-8601 seconds and explicit offset/Z), or kind=recurring with cron (5 fields), or kind=watch with cron and command (the app runs that shell command in this bot's folder on the schedule without waking you, and wakes you only when it exits non-zero, times out or prints a line starting with ALERT; task is its name). create requires task and unique request_id (reuse on retries), optional timezone (IANA, defaults to local at creation). Returns saved id/status; use id for pause/resume/cancel. List includes legacy cron IDs. Reschedule by cancel then create with a new request_id. Once jobs overdue while closed run on next app check; recurring catches up only today in its saved timezone. fired means the trigger reached the app router, not proof of agent startup or task completion. delivery_uncertain means a crash may have interrupted dispatch: never auto retry. Cancel stops future dispatch, not active work. App must be running; no OS wakeup. Do not edit app-owned schedule JSON or use shell/cron for this tool.",
     params: ["operation", "kind", "task", "request_id", "at", "cron", "timezone", "id", "command"], required: ["operation"],
   };
-  return { claude: form, agy: form, codex: form };
+  // Claude's description carries the routines detail the v2 prompt layout leaves out of the prompt (design.md §6, B11): the older cron file, a script waking the bot, a watch.
+  const claude: ToolForm = { ...form, description: `${form.description} ${ROUTINES_DETAIL}` };
+  return { claude, agy: form, codex: form };
 }
 
 /**
@@ -277,12 +282,15 @@ function notifyForms(): Partial<Record<AppToolProvider, ToolForm>> {
  * reads one component's whole usage (its about.md) only when it needs it. Every engine's coordinator, the same words.
  */
 function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
+  const usage = (command: string) => `Read the full usage of one in-chat component (its about.md: data format, options, examples), by the name the app's component list gives. Call it before you fill a component's JSON or use one of its options; a component listed as (command) needs ${command}.`;
   const form: ToolForm = {
-    description: "Read the full usage of one in-chat component (its about.md: data format, options, examples), by the name the app's component list gives. Call it before you fill a component's JSON or use one of its options; a component listed as (command) needs only <show name=\"name\"></show>.",
+    description: usage('only <show name="name"></show>'),
     params: ["name"], required: ["name"],
     schemas: { name: { type: "string", description: "The component's name, as the component list gives it." } },
   };
-  return { claude: form, agy: form, codex: form };
+  // Claude's coordinators are told it without <show> (a card-writing head is never taught the tag); agy's and Codex's forms are unchanged, so their threads keep their tools
+  // (Codex's managed-tool signature is pinned: a change restarts every Codex thread).
+  return { claude: { ...form, description: usage("no JSON") }, agy: form, codex: form };
 }
 
 /**

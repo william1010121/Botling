@@ -125,6 +125,15 @@ export class BotCards {
     return this.owner.engine === "claude" && this.owner.workers.claudeWorkersOn() && this.options.launch?.().componentsViaCards === true;
   }
 
+  /** Whether the head writes only `<card>` for blocks and charts (`headWritesCards`): the notes it is given never teach `<show>`. */
+  writesCardsOnly(): boolean {
+    const examples = inlineBlocksFor({ inlineBlockGuidance: this.options.launch?.().inlineBlockGuidance }, this.owner.profile.folder);
+    // The same test as the prompt's (prompts.ts). The head's OWN engine decides (as `desktopPrompts` does for its system prompt): an Antigravity or Codex head of a Claude bot is offered `<card>` (`reachesByCards`),
+    // but its prompt keeps the inline block guidance (it has no `REPLY_SHAPE_RULE`), so its note keeps the blocks and the examples that guidance names.
+    const appWorkers = this.owner.engine === "claude" && this.owner.workers.claudeWorkersOn();
+    return headWritesCards(this.ctx.engine, appWorkers, examples, this.owner.profile.id === MAINTAINER_ID);
+  }
+
   /** What it has and what else the library holds (`componentKnowledge`). */
   private componentKnowledge(): ComponentKnowledge | null {
     const context = this.context;
@@ -132,12 +141,8 @@ export class BotCards {
     // A bot with the inline block guidance has its examples in its instructions: its note says no usage lookup is needed for them.
     const examples = inlineBlocksFor({ inlineBlockGuidance: this.options.launch?.().inlineBlockGuidance }, this.owner.profile.folder);
     // A Claude bot that can start `<card>` workers is told the built-in components only; a card's worker picks from the rest (`cardBriefing`).
-    // The same test as the prompt's (prompts.ts): a head that writes only `<card>` has neither the examples nor the inline blocks in its note.
-    const appWorkers = this.owner.engine === "claude" && this.owner.workers.claudeWorkersOn();
-    // The head's OWN engine decides (as `desktopPrompts` does for its system prompt): an Antigravity or Codex head of a Claude bot is offered `<card>` (`reachesByCards`),
-    // but its prompt keeps the inline block guidance (it has no `CARD_WHEN_RULE`), so its note keeps the blocks and the examples that guidance names.
-    const cardsOnly = headWritesCards(this.ctx.engine, appWorkers, examples, this.owner.profile.id === MAINTAINER_ID);
-    return componentKnowledgeFor(context.library, this.ownComponents(), examples, this.reachesByCards(), cardsOnly);
+    // A head that writes only `<card>` has neither the examples nor the inline blocks in its note.
+    return componentKnowledgeFor(context.library, this.ownComponents(), examples, this.reachesByCards(), this.writesCardsOnly());
   }
 
   /** The components part of a message (`componentNote`): the whole briefing the first time in a session, then only what changed. */
