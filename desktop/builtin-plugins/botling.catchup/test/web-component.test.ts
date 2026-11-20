@@ -27,4 +27,21 @@ describe("web part: page.component", () => {
       expect(display.command).toBe("touch /tmp/never-run");
     } finally { stop(); }
   });
+
+  it("the card shelf's size reaches the page's draw; its live draw (the user pressed \"See current\") keeps the command, and nothing else does", () => {
+    const drawn = vi.fn(() => document.createElement("div"));
+    const ccb = { messages: { render: (s: string) => s, media: () => "" }, decorations: { register: () => () => {} }, draw: { component: drawn }, call: async () => null } as unknown as CcbWeb;
+    const stop = activate(ccb);
+    try {
+      page.component("inline-chart", info, display, "m1/shelf-0", { size: "1x1" });
+      page.component("inline-chart", info, display, "m1/shelf-0", { live: true });
+      page.component("inline-chart", info, display, "m1/shelf-0", {});
+      const [small, live, plain] = drawn.mock.calls.map((call) => (call as unknown as [Record<string, any>])[0]);
+      expect(small).toMatchObject({ size: "1x1", display: { command: null, folder: null, card: null } });
+      expect(live).toMatchObject({ display: { command: "touch /tmp/never-run", folder: "/tmp", card: "c1" } });
+      expect(live).not.toHaveProperty("size");
+      expect(plain).not.toHaveProperty("size");
+      expect(plain.display.command).toBeNull();
+    } finally { stop(); }
+  });
 });

@@ -340,3 +340,21 @@ it("derives interval header/footer from real source metadata absent in the inter
   expect(document.querySelector(".catchup-latest")?.textContent).toBe("Latest · Garden · Codex: Latest real reply");
   expect(document.querySelector(".catchup-meta")?.textContent).toBe("2 replies · 1 head");
 });
+
+describe("card shelf in the summary card", () => {
+  it("shows the covered messages' cards under the bullets, kept across an update, and none when no covered message holds a card", () => {
+    const withCard = (id: string): MessageView => ({ ...line(id), displays: [{ name: "usage", data: "{\"pct\":91}" }] });
+    const make = (cards: boolean) => state(view({ postedAt: { c: Date.now() } }), { messages: ["a", "b", "c", "d", "e"].map((id) => (cards && id === "c" ? withCard(id) : line(id, id === "a" ? "user" : "bot"))) });
+    window.ccb.setState(make(true));
+    const body = document.querySelector(".catchup-card-body")!;
+    expect([...body.children].map((el) => el.className.split(" ")[0])).toContain("catchup-shelf");
+    expect(body.querySelector(".catchup-bullets")!.compareDocumentPosition(body.querySelector(".catchup-shelf")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(body.querySelectorAll(".shelf-tile")).toHaveLength(1);
+    const tile = body.querySelector(".shelf-tile");
+    window.ccb.setState(make(true));
+    expect(document.querySelector(".shelf-tile")).toBe(tile);
+    window.ccb.setState(make(false));
+    expect(document.querySelectorAll(".shelf-tile")).toHaveLength(0);
+    expect(document.querySelector<HTMLElement>(".catchup-shelf")?.hidden).toBe(true);
+  });
+});
