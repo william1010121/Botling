@@ -4,7 +4,7 @@ Every night a worker looks back at the day's commits and reviews and writes down
 mistake is not made a fourth time. The procedure is in [`lessons-retro.md`](lessons-retro.md). Hard rules that came
 out of this file are in [`code-standards.md`](code-standards.md).
 
-Last run: 2026-11-20T03:00+08:00 (main at `ad48b7f5`; commits on main and all `bot/*` branches since 2026-11-19T03:00, no review files changed in the window; the chat archive was not read).
+Last run: 2026-11-21T03:00+08:00 (main at `45a6bd66a`; commits on main and all `bot/*` branches since 2026-11-20T03:00, no review files changed in the window; the chat archive was not read).
 
 ## What goes in
 
@@ -211,6 +211,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-17 | thin-check | `claude-models-open-review.md` S4 (blur, Esc and head custom guards survived), and later review batches (blank list entry, Maintainer's count, `launchSettings`; `lastModelAt` reset) | fixes `9ece868f`, `4608e116`, `5f942d0b`, `a9389904`
   - 2026-11-18 | thin-check | (no review files; commit messages) review batches left mutants alive on `pickUp` (M5), the results-list wording (M7 M9), the make-pinnable JSON (M8), the notice's own `try` (M12), the head-turn guard, the report box's pictures, `sameLine` and the seventh summary row, the isFile check of the shot folder, a Monitor past the cap held for an instant (M6), the all-twelve-options ticks; one probe was written but not run (`c5a72320`, budget spent) | fixes `a25910f0`, `8026faae`, `ae878513`, `333e6a10`, `4a8d31fc`, `db83159e`, `87d26953`, `fed92518`, `4b772b0c`, `a9e76a6e`, `c5a72320`
   - 2026-11-18 | thin-check | (no review file; commit messages) the release gate's command line, its workflow steps, the publish asset check and `package.mjs`'s version guard had no test until the review's mutation check found them unprotected; the platform guard and the repaired helper's mode of the agy helper likewise | fix `bc52f156e`, `095f033fb`
+  - 2026-11-20 | thin-check | (no review file; commit messages) review rounds again found guards no test protected: M4 cards-only wiring and prompt bench (CS-03/L-010 gaps), M5 B-2 surviving mutants, M6 "L-010 test gaps", M7 "13 surviving mutants", and the lazy card frames review (older answer after a newer page, note after a new page on a loaded frame, one load listener, add-only touch) | fixes `4548867b4`, `02b35ea1f`, `069224cb4`, `7c736c7a6`, `19989e316`, merge `aa603388a`
 
 ## L-011 · Run both sides' related tests on the merged tree before merging, and sweep a cause across all tests
 - Rule: before review, merge the base (main or the open batch) into the branch; the related tests of both sides
@@ -221,7 +222,7 @@ Three kinds of mistakes, one category per evidence line:
   Maintainer ids are made, tests on main failed; the first fix repaired two of them, five more with the same cause
   failed until a second fix, and a later merge (`be8be56b`) was blamed in the meantime.
 - Tags: merge, test
-- Status: promoted → CS-04 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19; seen on 3 more days after promotion, mechanical guard proposed in the 2026-11-19 report; days 6 with 2026-11-20)
+- Status: promoted → CS-04 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19; seen on 3 more days after promotion, mechanical guard proposed in the 2026-11-19 report; days 7 with 2026-11-20 and 2026-11-21; seen again on both days after the mechanical guard was proposed, the coordinator has not decided yet)
 - Evidence:
   - 2026-11-15 | bad-merge | `fix-main-tests-review.md` (tests failing on main since M5-04g `ff352ce8` and M5-13a) | fix `8f296801`, merge `5159a781`
   - 2026-11-15 | bad-merge | (no review file; commit message) five more botlingd tests failing on main since `ff352ce8`, first blamed on M5-18a `be8be56b` | fix `fad57516`, merge `4dbe4909`
@@ -233,6 +234,8 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-18 | bad-merge | (no review file; commit messages) after the 3.2.0 merges: a duplicate import, a test using a setter the merge removed, tests red on main fixed in the release commit | fix `cad544ddc`, `cf28c65db`, `7a735034f`
   - 2026-11-19 | bad-merge | (no review file; commit message) `main.ts` shrank in `12896c576`, but the check-lines test kept the old line count and failed on every checkout (ubuntu CI) | fix `e3d583647`
   - 2026-11-20 | bad-merge | (no review file; commit messages) after the M3+M2 merges the `plugin-kernel-acceptance` test did not pin the three kernel goldens M2 re-recorded (found by the remote run's received values), and `card-recall-70` was merged with a re-recorded prompt matrix on the merged code | fix `ad48b7f54`, merge `d79040eb3`
+  - 2026-11-20 | bad-merge | (no review file; commit messages) after the M5+M6+M7 merges typecheck errors and worker slot parity needed a fix commit; after the M8 merge strict TS errors in its unit tests and an agy runtime-gates test still on the old coordinator wording | fix `3d9c3b7dd`, `3eebc6447`, `797d463af`, merge `84787fd84`
+  - 2026-11-21 | bad-merge | (no review file; commit messages) after the M8b merge the prompt matrix and the agentWiring fakes missed `v2.bot-skills` / `specialSkillsReady`; the mem-guard review fixed tests broken by main's drift (ScriptClient joins `res.part`, `head.test` follows M8's engine layer) | fix `45a6bd66a`, `aa2b06e5e`, merge `6edecd927`
 
 ## L-012 · A fix commit gets its own probe tests and a fresh mutation check
 - Rule: each fix in a review round comes with the probe that failed before it, and the fix round's single
@@ -240,7 +243,7 @@ Three kinds of mistakes, one category per evidence line:
   result and the diff; the mutation batch (L-010) is not repeated unless the coordinator asks for one more run.
 - Why: fixes brought new findings or were only half done, so cards needed a second or third review.
 - Tags: test
-- Status: open · days 4 (2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18); CS-05 proposal dropped at the second review
+- Status: open · days 6 (2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20, 2026-11-21); CS-05 proposal dropped at the second review
   (2026-11-18): 8 of the 9 reworked fixes already carried tests, so "a probe per fix" would not have prevented them.
   The repeated mistake is a fix that is wrong or half done although tested; it needs a narrower rule before it is
   proposed again.
@@ -254,6 +257,8 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-17 | rework | `pin-routing-review.md` R1 (the fix round set a 3.5 s model limit; the real call took 3.5 to 5.5 s, so every line waited about 4 s and was sorted never) | fix `3520c12d`
   - 2026-11-18 | rework | (no review file; commit messages) the Monitor report fix: a timer cut off a wake turn that was still working, then a held report was lost to a failed turn or an API retry, then the spec needed a second fix | fixes `0ea2a290`, `2e1bba6b`, `128a112a`, merge `99d59ba5`
   - 2026-11-18 | rework | (no review file; commit messages) Note/Whiteboard card page hand-off: first the ready word, then a queue variant that failed its own tests and was taken back, then a page given up once asked again, then the review's S1 F1 (pages after a given-up page); the agy helper went from a pin, to no pin, to "an empty shipped helper is no helper" | fix `e1aa12012`, `1697538d6`, `0110916f3`, `095f033fb`
+  - 2026-11-20 | rework | (no review file; commit messages) lazy card frames: the first fix (`fcf9b4fd9`) raised the page cap and retried, but a frame whose hand-over failed still showed a blank box, then a reload that failed dropped the page; the review's surviving mutants needed a third commit | fixes `56d33d2ba`, `277eaa11d`, `19989e316`, merge `aa603388a`
+  - 2026-11-21 | rework | (no review file; commit messages) mem-guard: the agents retention retired idle workers that could still be followed up, and the heap snapshot was written once per restart of a restart loop; both found by the review after the first commits | fix `cb38ad176`, `aa2b06e5e`, from `e767211cf`, `483da94c3`
 
 ## L-013 · A branch that runs only in the packaged app gets a test that simulates packaged mode
 - Rule: when code behaves differently when packaged (`app.isPackaged`, Electron fuses, `ELECTRON_RUN_AS_NODE`,
@@ -400,6 +405,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-18 | bad-merge | (no review file; commit messages) the pin-area model split forgot to import what its halves share (`SuggestView`, `suggestView`, `viewOf`); a test still called a setter that was gone | fix `517161238`, `7a735034f`
   - 2026-11-19 | bad-merge | (no review file; commit message) the agy helper test imported `build.mjs` without types for its new exports (`AGY_HELPER_BUNDLE_DIRS`, `placeAgyHelper`) | fix `d2edbb238`
   - 2026-11-20 | bad-merge | (no review file; commit messages) the merge confirmation of M3+M2 found type errors in source and four tests (`ownSkill` read `c.skills` through a Record, a `promptSection` kind, a spy callback type, `Stub.commandGuide`'s parameter, `slot.tool`); a symbol key against `Record<string, unknown>` in an engine-layer test | fix `4248d69e4`, `fd58c19f8`
+  - 2026-11-20 | bad-merge | (no review file; commit messages) post-merge strict TS errors in the M8 unit tests, and a post-merge typecheck fix for M5+M6+M7 | fix `3eebc6447`, `3d9c3b7dd`, merge `84787fd84`
 
 ## L-023 · A sentence in a prompt or brief that names an ability is true for every engine that receives it
 - Rule: a sentence in a bot prompt, worker brief or guide that names a tool, script, block kind or ability is checked
@@ -488,6 +494,18 @@ Three kinds of mistakes, one category per evidence line:
 - Evidence:
   - 2026-11-19 | thin-check | (no review file; commit messages) `build.mjs` placed the Antigravity helper only beside `out/server/`, but the packaged `out/main-v3` bundle reads it from its own folder: every Botling 3 build failed Antigravity validation ("Bundled Botling helper is missing"); the tests ran from the source tree | test `9919f49fd`, fix `c3f260099`, `d2edbb238`
 
+## L-029 · A size cap on a hand-over is checked against the largest real input, and a refused hand-over is retried or shown, never left blank
+- Rule: when a wire or store caps what it takes (page size, message size), a test feeds it the largest real input (the
+  library's biggest component page, not a toy string) and checks it passes; when a hand-over is refused or lost, the
+  receiver retries or shows the reason, and a test makes the hand-over fail once and checks the visible result.
+- Why: the editor wire refused any component page over 200 000 characters, but the library's inline-chart page alone is
+  about 214 000; `nativeChat.post` returned false, the frame never got a page and stayed a blank box that the chat page
+  counted as built. Failure paths then needed two more fixes (a failed reload dropped the page, two hand-overs at once).
+- Tags: wire, ui, components, test
+- Status: open · days 1 of 3 (2026-11-20)
+- Evidence:
+  - 2026-11-20 | thin-check | (no review file; commit messages) component pages over 200 000 chars refused and never loaded, no retry, blank frame; then a frame that could not be handed over showed nothing, and a failed reload dropped the old page | tests `39fd24870`, fixes `fcf9b4fd9`, `56d33d2ba`, `277eaa11d`, merge `aa603388a`
+
 ## Watch list (seen once, not a lesson yet)
 
 - Plugin names matched by prefix: a `write` plugin `my` could run `my.plugin`'s commands
@@ -504,3 +522,9 @@ Three kinds of mistakes, one category per evidence line:
 - A test that expects a number the repo's own files produce (a line count, a file count) goes stale when the file changes:
   the check-lines test expected `main.ts` at 1169 lines after the split made it 1159 (2026-11-19, fix `e3d583647`).
   A second hard-coded size of the repo's own files makes it a lesson.
+- A cleanup or retention rule that removes more states than it should: the finished-agent age limit retired idle
+  workers that could still be followed up (2026-11-21, fix `cb38ad176`). A second retention or prune rule that names too
+  many states makes it a lesson; the rule would say which states a cleanup may remove and a test keeps one of each other.
+- A status check written twice in two places that disagree on order: `groupOf` checked attention before done, and
+  `sub-bot-nav` had its own filter (2026-11-20, fixes `d4b50abf5`, `817406d76`, merge `dd175d398`). Becomes a lesson if a
+  second duplicated status check drifts.
