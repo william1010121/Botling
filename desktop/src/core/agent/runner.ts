@@ -19,6 +19,34 @@ export interface AgentConfig {
   model?: string;
 }
 
+/**
+ * The most characters of one unfinished stdout line of the claude CLI that are kept (8 MB, as agy's ACP reader). A CLI
+ * that never ends a line must not grow the reader's buffer without bound: past it the run fails and the CLI is ended.
+ */
+export const MAX_CLI_LINE_CHARS = 8 * 1024 * 1024;
+export const CLI_LINE_TOO_LONG = "The agent's output line exceeds the 8 MB limit; the run was stopped.";
+
+/**
+ * Splits `pending + chunk` into lines (each trimmed, empty ones dropped) for `onLine`, and returns what is left of an
+ * unfinished line. A line (finished or not) longer than MAX_CLI_LINE_CHARS is `overflow`: nothing is kept.
+ * Looks for a newline in the new chunk only, so a long line made of many chunks is not copied again for each one.
+ */
+export function splitLines(pending: string, chunk: string, onLine: (line: string) => void): { rest: string; overflow: boolean } {
+  let head = pending;
+  let rest = chunk;
+  for (;;) {
+    const newline = rest.indexOf("\n");
+    if (newline < 0) break;
+    if (head.length + newline > MAX_CLI_LINE_CHARS) return { rest: "", overflow: true };
+    const line = (head + rest.slice(0, newline)).trim();
+    head = "";
+    rest = rest.slice(newline + 1);
+    if (line) onLine(line);
+  }
+  const next = head + rest;
+  return next.length > MAX_CLI_LINE_CHARS ? { rest: "", overflow: true } : { rest: next, overflow: false };
+}
+
 export type TurnOutcome = { status: "done"; text: string } | { status: "failed"; text: string; error: string };
 
 export interface TurnHandlers {
@@ -59,6 +87,7 @@ export function claudeEnvironment(extra: Record<string, string | undefined> = {}
  */
 export class StreamJsonReader {
   private buffer = "";
+  private overflowed = false;
   private text = "";
   private sawDelta = false;
   private pendingBreak = false;
@@ -67,13 +96,14 @@ export class StreamJsonReader {
   constructor(private handlers: TurnHandlers) {}
 
   push(chunk: string) {
-    this.buffer += chunk;
-    let newline: number;
-    while ((newline = this.buffer.indexOf("\n")) >= 0) {
-      const line = this.buffer.slice(0, newline).trim();
-      this.buffer = this.buffer.slice(newline + 1);
-      if (line) this.line(line);
-    }
+    if (this.overflowed) return;
+    const { rest, overflow } = splitLines(this.buffer, chunk, (line) => this.line(line));
+    this.buffer = rest;
+    if (!overflow) return;
+    this.overflowed = true;
+    if (this.finished) return;
+    this.finished = { status: "failed", text: this.text, error: CLI_LINE_TOO_LONG };
+    this.handlers.onFinish(this.finished);
   }
 
   get soFar() {

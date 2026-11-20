@@ -3,6 +3,7 @@
 // so both the plugin host (`host-utility.mjs`) and one-shot Node scripts (`pdf-text.cjs`) run as utility processes.
 import { basename, dirname, join } from "node:path";
 import type { HostLauncher, HostProcess } from "../core/plugins/host-client";
+import { registerMemoryProbe } from "../core/memory-probes";
 import { PluginChildren } from "../main/plugin-children";
 import type { ToolRun, RunOptions } from "./media/run";
 import { ToolError } from "./media/run";
@@ -66,6 +67,8 @@ export function createUtilityHostLauncher(options: UtilityHostLauncherOptions): 
     }
 
     hosts.set(id, child);
+    // Lines waiting for the host's port to open (memory sentinel's report).
+    const forgetQueued = registerMemoryProbe("pluginHost.queuedChars", () => queued.reduce((sum, line) => sum + line.length, 0));
     child.on("message", (message) => {
       const value = message as { botling?: unknown; pid?: unknown } | null;
       if (value && typeof value === "object" && value.botling === "child") {
@@ -96,6 +99,7 @@ export function createUtilityHostLauncher(options: UtilityHostLauncherOptions): 
     child.once("exit", (code) => {
       if (exited) return;
       exited = true;
+      forgetQueued();
       if (hosts.get(id) === child) hosts.delete(id);
       try { port?.close(); } catch { /* already closed */ }
       void pluginChildren.end(id);

@@ -11,6 +11,7 @@
 import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
+import { registerMemoryProbe } from "../../core/memory-probes";
 import { SESSION_FRAME_LIMIT, type SessionTransport } from "../../session";
 
 /** Header (kind, epoch, counter) + the largest plaintext + the GCM tag: the largest frame a session ever sends. */
@@ -100,6 +101,9 @@ export class DeviceSockets {
         return false;
       },
     };
+    // The bytes this socket holds that the peer has not taken yet (memory sentinel's report).
+    const forget = registerMemoryProbe("ws.bufferedBytes", () => ws.bufferedAmount);
+    ws.once("close", forget);
     this.handshaking++;
     let counted = true;
     const settle = () => { if (counted) { counted = false; this.handshaking--; } };

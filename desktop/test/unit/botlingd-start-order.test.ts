@@ -49,11 +49,14 @@ const EXPECTED_START: string[] = [
   "log note ",
   // store/compaction.ts: the one-time background prune of an oversized server.db starts PRUNE_DELAY_MS after listening.
   "timeout 60000",
+  // memory-sentinel.ts: the memory look every 10 s, started last so nothing before it is moved.
+  "interval 10000",
   "log started",
 ];
 /** What stop did, in order. */
 const EXPECTED_STOP: string[] = [
   "clear interval 3000",
+  "clear interval 10000",
   "clear interval 60000",
   "files -botlingd.sock",
   "clear interval 5000",

@@ -20,6 +20,7 @@
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { WebSocket } from "ws";
 import { frameFromText, frameToText, newRelayRoomKey, relayRoomOf, RELAY_CLOSE, RELAY_WIRE_VERSION, type Lane, type SessionTransport } from "../../session";
+import { registerMemoryProbe } from "../../core/memory-probes";
 import { RelayPacer, type PaceStats, type RelayPacerOptions } from "./pacing";
 
 /** The setting that turns the relay path on (a `ws:` or `wss:` URL of the relay's `/ws`). */
@@ -143,6 +144,10 @@ export class RelayConnector {
     this.ws = ws;
     const pacer = new RelayPacer({ ...this.options.pace, write: (text) => { if (ws.readyState === WebSocket.OPEN) ws.send(text, {}, () => pacer.kick()); }, buffered: () => ws.bufferedAmount });
     this.pacer = pacer;
+    // What this connection holds (memory sentinel's report): the socket's unsent bytes and the messages the pacer queued.
+    const forgetBytes = registerMemoryProbe("relay.bufferedBytes", () => ws.bufferedAmount);
+    const forgetQueue = registerMemoryProbe("relay.pacerQueuedMessages", () => pacer.stats.waiting);
+    ws.once("close", () => { forgetBytes(); forgetQueue(); });
     ws.on("open", () => {
       if (this.ws !== ws) return;
       pacer.push(null, "control", JSON.stringify({ t: "desk", v: RELAY_WIRE_VERSION, key: this.options.roomKey }));
