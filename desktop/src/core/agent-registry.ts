@@ -13,6 +13,7 @@ import { isWorkerType, workerHostKindFor } from "./agent/workers";
 import { agentState, subagentStatus } from "./worker-core/status";
 import type { WorkerLedgerRecord } from "./worker-core/ledger";
 import type { AgentStore } from "./store/agent-store";
+import { fromSwiftDate } from "./store/records";
 
 export type AgentEngine = Engine; // "claude" | "codex" | "agy"
 
@@ -125,6 +126,15 @@ const TEXT_LIMIT = 4_000;
 const HISTORY_LIMIT = 10;
 export const AGENTS_CAP = 2_000;
 export const SETTLED_KEEP_MS = 7 * 24 * 3_600_000;
+/**
+ * Finished agents that stay with their own host (owner = host; state idle, completed, failed or stopped) are only a copy
+ * of a row of the host book, which keeps its own rows: the registry keeps at most this many of them (newest first), and
+ * none that ended longer ago than FINISHED_KEEP_MS. One with a move under way, one running and one owned elsewhere are
+ * not this rule's. A row that was left out has no agent id until its host reports it again (it is then made anew).
+ */
+export const FINISHED_KEEP = 500;
+export const FINISHED_KEEP_MS = 14 * 24 * 3_600_000;
+const finishedState = (state: AgentState) => state === "idle" || TERMINAL_STATES.has(state);
 const ID_PATTERN = /^[A-Za-z0-9_.:-]+$/;
 
 const clip = (text: string | null | undefined, limit: number) => typeof text === "string" ? (text.length > limit ? text.slice(0, limit) : text) : "";
@@ -220,6 +230,9 @@ function summaryFor(record: SubagentRecord, previous: AgentSummary | null, now: 
     handoffFile: previous?.handoffFile ?? null,
   };
 }
+
+/** When a host book's row ended (it is a Swift date), never later than `now`; `now` when it does not say. */
+const endedAtOf = (rec: SubagentRecord, now: number): number => (typeof rec.endedAt === "number" ? Math.min(fromSwiftDate(rec.endedAt), now) : now);
 
 const keyOf = (botId: string, engine: AgentEngine, nativeId: string) => `${botId}|${engine}|${nativeId}`;
 
@@ -322,7 +335,7 @@ export class AgentRegistry {
       summary: summaryFor(rec, null, now),
       relay: { muted: false, pendingMessages: [], report: null },
       ownerView: { settledAt: null, unsettledAt: null },
-      createdAt: now, updatedAt: now, endedAt: rec.status === "running" ? null : now,
+      createdAt: now, updatedAt: now, endedAt: rec.status === "running" ? null : endedAtOf(rec, now),
       rev: 1,
     };
   }
@@ -549,6 +562,7 @@ export class AgentRegistry {
     for (const host of f.hosts) {
       for (const rec of host.list) {
         if (rec.parentID || this.byNative(host.botId, host.engine, rec.id)) continue;
+        if (rec.status !== "running" && now - endedAtOf(rec, now) > FINISHED_KEEP_MS) continue;   // long finished: the host book has it, the registry does not need it
         const made = this.make(host, rec, now, host.workers?.get(rec.id));
         this.put(made);
         report.added.push(made.id);
@@ -599,6 +613,7 @@ export class AgentRegistry {
       if (JSON.stringify(before) !== JSON.stringify(record)) this.changed(record, before);
     }
     this.prune(now);
+    report.added = report.added.filter((id) => this.records.has(id));
     this.save(true);
     return report;
   }
@@ -610,8 +625,14 @@ export class AgentRegistry {
       const settled = record.ownerView.settledAt ?? record.endedAt;
       if (settled !== null && now - settled > SETTLED_KEEP_MS) this.remove(record.id);
     }
-    if (this.records.size <= AGENTS_CAP) return;
     const pending = new Set(this.moves.map((move) => move.agentId));
+    const ended = (record: AgentRecord) => record.endedAt ?? record.updatedAt;
+    // Ties (the same millisecond) keep the one added later: it is the newer.
+    const own = this.all.reverse().filter((record) => !isDetached(record) && finishedState(record.state) && !pending.has(record.id)).sort((a, b) => ended(b) - ended(a));
+    for (const [at, record] of own.entries()) {
+      if (at >= FINISHED_KEEP || now - ended(record) > FINISHED_KEEP_MS) this.remove(record.id);
+    }
+    if (this.records.size <= AGENTS_CAP) return;
     const terminal = this.all.filter((record) => (TERMINAL_STATES.has(record.state) || record.state === "lost") && !pending.has(record.id))
       .sort((a, b) => (a.endedAt ?? a.updatedAt) - (b.endedAt ?? b.updatedAt));
     for (const record of terminal) {
@@ -642,7 +663,8 @@ export class AgentRegistry {
 
   /** Writes now (`sync`) or within 250 ms. */
   save(sync: boolean): void {
-    if (this.records.size > AGENTS_CAP) this.prune(this.clock());
+    // A state change (`sync`) may have finished an agent: the finished ones are counted then; progress only when far over.
+    if (this.records.size > (sync ? FINISHED_KEEP : AGENTS_CAP)) this.prune(this.clock());
     if (!this.store) return;
     const file = (): AgentsFile => ({ format: AGENTS_FORMAT, agents: this.all, moves: this.moves });
     if (sync) this.store.save(file());
