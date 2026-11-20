@@ -32,5 +32,7 @@ export const LEGACY_ANCHOR_SLOT: Readonly<Record<"show" | "results" | "end", Plu
  * A test reports the sizes and fails when a section is over (prompt-arch-v2.test.ts).
  */
 export const V2_SECTION_BUDGETS = { role: 700, invariants: 1_000, reply: 4_700, work: 2_200, state: 1_400, actions: 1_600, engine: 900, bot: 1_500 } as const;
-/** The whole v2 head text without the user's job and instructions (design.md §1 totals). */
+/** The whole v2 head text without the user's job and instructions (design.md §1 totals, per engine). */
 export const V2_HEAD_BUDGET = 11_500;
+export const V2_CODEX_HEAD_BUDGET = 12_000;
+export const V2_AGY_HEAD_BUDGET = 10_000;

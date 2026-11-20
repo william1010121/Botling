@@ -61,13 +61,14 @@ describe("manifestOf", () => {
   });
 });
 
+// Every item's kind, size, content hash and link target (L-016): a write, a new folder or a touched file all show.
+const snapshot = (dir: string): Record<string, string> => Object.fromEntries(readdirSync(dir, { recursive: true }).map(String).sort().map((name) => {
+  const path = join(dir, name), st = lstatSync(path);
+  return [name, st.isSymbolicLink() ? `link ${readlinkSync(path)}` : st.isDirectory() ? "dir" : `file ${st.size} ${createHash("sha256").update(readFileSync(path)).digest("hex")}`];
+}));
+
 describe("dumpPrompt", () => {
   let data: string;
-  // Every item's kind, size, content hash and link target (L-016): a write, a new folder or a touched file all show.
-  const snapshot = (dir: string): Record<string, string> => Object.fromEntries(readdirSync(dir, { recursive: true }).map(String).sort().map((name) => {
-    const path = join(dir, name), st = lstatSync(path);
-    return [name, st.isSymbolicLink() ? `link ${readlinkSync(path)}` : st.isDirectory() ? "dir" : `file ${st.size} ${createHash("sha256").update(readFileSync(path)).digest("hex")}`];
-  }));
   beforeAll(() => {
     // No "main" folder on purpose: loadProfiles would make it, and a read-only dump must not.
     data = mkdtempSync(join(tmpdir(), "dump-prompt-"));
@@ -121,8 +122,21 @@ describe("dumpPrompt with the v2 layout", () => {
     expect((await dumpPrompt({ bot: "Demo", engine: "claude", data, root: REPO, plugins: false, layout: "legacy" })).sections).toBeNull();
   }, 120_000);
 
-  it("the main bot and the other engines keep their legacy text whatever layout is asked for", async () => {
-    expect((await dumpPrompt({ bot: "main", engine: "claude", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
-    expect((await dumpPrompt({ bot: "Demo", engine: "codex", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
+  it("Codex and Antigravity heads dump all eight v2 sections under --layout v2 and stay legacy under --layout legacy, while main stays legacy on all engines", async () => {
+    const before = snapshot(data);
+    for (const engine of ["codex", "agy"] as const) {
+      const legacy = await dumpPrompt({ bot: "Demo", engine, data, root: REPO, plugins: false, layout: "legacy" });
+      expect(legacy.sections, `${engine} legacy`).toBeNull();
+      expect(legacy.prompts.system.startsWith("<role>"), `${engine} legacy prefix`).toBe(false);
+      const v2 = await dumpPrompt({ bot: "Demo", engine, data, root: REPO, plugins: false, layout: "v2" });
+      expect(v2.sections.map((section: { name: string }) => section.name), `${engine} v2 sections`).toEqual(["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"]);
+      expect(v2.prompts.system.startsWith("<role>\n"), `${engine} v2 prefix`).toBe(true);
+      expect(v2.prompts.system, `${engine} v2 name`).toContain("Name: Demo");
+      expect(v2.prompts.system.length, `${engine} v2 shorter`).toBeLessThan(legacy.prompts.system.length);
+    }
+    for (const engine of ["claude", "codex", "agy"] as const) {
+      expect((await dumpPrompt({ bot: "main", engine, data, root: REPO, plugins: false, layout: "v2" })).sections, `main ${engine}`).toBeNull();
+    }
+    expect(snapshot(data)).toEqual(before);
   }, 120_000);
 });

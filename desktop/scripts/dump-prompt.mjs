@@ -21,7 +21,7 @@
 //   --no-plugins      leave plugin prompt sections out
 //   --layout <legacy|v2>   the prompt layout (default: settings.json `promptLayout`, else the BOTLING_PROMPT_LAYOUT environment variable, else legacy). `v2` asks for the v2 layout
 //                     for this bot whatever the settings say, and turns the inline block guidance on (v2 is a card-writing head's text); a bot v2 does not write
-//                     (the main bot, Maintainer, a bot whose engine is not Claude) still gets its legacy text. A v2 text is reported with the size of each section.
+//                     (the main bot, Maintainer, or a Claude bot without app workers / card guidance) still gets its legacy text. A v2 text is reported with the size of each section.
 //
 // Read only. The text is made by bundling the checkout's own TypeScript with esbuild into a temp folder (removed at the
 // end) and calling `CoreSend.prompts()` on a stub host that has only what `prompts()` reads: the options, the profiles

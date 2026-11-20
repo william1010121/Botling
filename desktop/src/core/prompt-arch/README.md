@@ -1,4 +1,4 @@
-# prompt-arch (prompt architecture, steps M1 to M4)
+# prompt-arch (prompt architecture, steps M1–M4, M7)
 
 Botling's system texts are composed here, in one go, from typed fragments. Design: `.bot/artifacts/prompt-architecture/design.md`.
 
@@ -15,17 +15,18 @@ Botling's system texts are composed here, in one go, from typed fragments. Desig
   release as one line of the slot its `after` maps to (cut to the cap, warning `PROMPT_SLOT_TRIMMED`); the next release refuses it.
   `flags.reportCommand` is derived from a told `botling.report.page` line that has its command, nothing else.
 - `layouts.ts` – the order. This is the LEGACY layout: today's fragments in today's order (bytes identical to the old patch chain until M2, which re-recorded
-  the render matrix on purpose: slot lines instead of free sections; `test/unit/prompt-matrix.test.ts` holds them). The v2 layout (the eight sections in schema order) is another list over the same fragments (M4).
-- **The v2 layout (M4)** – `V2_SECTIONS` in `layouts.ts` lists, for each of the eight sections in schema order, the `v2.*` fragments of `fragments/v2.ts`;
+  the render matrix on purpose: slot lines instead of free sections; `test/unit/prompt-matrix.test.ts` holds them). The v2 layout (the eight sections in schema order) is another list over the same fragments (M4, M7).
+- **The v2 layout (M4, M7)** – `V2_SECTIONS` in `layouts.ts` lists, for each of the eight sections in schema order, the `v2.*` fragments of `fragments/v2.ts`;
   `composeV2` renders `<role>…</role>\n\n<invariants>…` with one fragment per line inside a section and a manifest whose offsets are into the whole text.
-  It is the text of a Claude project head, a bot of its own and a sub bot (`flags.v2`: the desktop layer asked for it — `DesktopLayer.layout`, from
-  settings.json `promptLayout: {"v2": ["/project/folder", …]}` or `{"v2": "all"}`, `../prompt-layout.ts` — and the bot is a Claude head with app workers and the card
-  guidance, not the main bot, not Maintainer, not a bot made with delegation "onRequest"); every other bot keeps the legacy text until M5–M7. Sections 1–7 are the same
-  bytes for every bot of a kind (nothing names a bot or a path outside `<bot>`; prompt-cache friendly); `<bot>` is the facts, the user's job and instructions. Plugin
-  slot lines (`slotTexts`) go at the end of `<reply>`, `<state>` and `<actions>`. A plugin's own orchestration rules (`flags.customRules`) replace the delegation words of
-  `<work>` with the rules' typed `claudeLine`. Budgets: `V2_SECTION_BUDGETS` in `schema.ts`, checked by `test/unit/prompt-arch-v2.test.ts` (slot lines, the user's words and
-  the two-heads protocol are on top). The syntax of the rare actions is in the `app-actions` skill of botling.note, the routines detail in the `app_routines` tool description.
-  `node desktop/scripts/dump-prompt.mjs <bot> --layout v2` prints it with the size of each section.
+  It writes project heads, bots of their own and sub bots on Claude (with app workers, card guidance, and not delegation "onRequest", M4), Codex (M7), and
+  Antigravity (M7) behind `DesktopLayer.layout === "v2"` (settings.json `promptLayout: {"v2": ["/project/folder", …]}` or `{"v2": "all"}`, `../prompt-layout.ts`);
+  the main bot, Maintainer, workers and non-opted-in bots keep their legacy text until M5/M6/M8. Each engine is told only the capabilities it has (L-023:
+  Claude `<card>`, Codex `<show>`/monitors/checkpoint without `<card>` or `app_cancel_task`, Antigravity coordinator or direct MCP without `<card>`/`<show>`/`<component>`/`<plugin>`/monitors).
+  Sections 1–7 are the same bytes for every bot of a kind and engine (nothing names a bot or a path outside `<bot>`; prompt-cache friendly); `<bot>` holds
+  the facts, the user's job and instructions. Plugin slot lines (`slotTexts`) go at the end of `<reply>`, `<state>` and `<actions>`. A plugin's own orchestration
+  rules (`flags.customRules`) replace the delegation words of `<work>`. Budgets: `V2_SECTION_BUDGETS`, `V2_HEAD_BUDGET`, `V2_CODEX_HEAD_BUDGET`, `V2_AGY_HEAD_BUDGET`
+  in `schema.ts`, checked by `test/unit/prompt-arch-v2.test.ts`. The syntax of rare actions is in the `app-actions` skill of botling.note, routines detail in `app_routines`,
+  and Codex delegation detail in Codex's tool descriptions (B17). `node desktop/scripts/dump-prompt.mjs <bot> --engine claude|codex|agy --layout v2` prints it with section sizes.
 - `compose.ts` – `compose(layout, ctx)`: fragments in order, a `when` that is false leaves one out, joined by a line break, plus a manifest
   (`id`, `section`, `start`, `end`). `composeSystem` / `composeWorker` pick the layout.
 - `words.ts` – the constants and sentence builders the fragments use (re-exported by `../prompts.ts`).

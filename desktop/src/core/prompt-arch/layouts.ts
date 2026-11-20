@@ -1,5 +1,5 @@
 // The order each text is composed in. This is the LEGACY layout (prompt architecture M1): today's fragments in today's order, so the bytes are
-// today's bytes. The v2 layout (the eight sections of design.md §2) is a different list over the same fragments (M4).
+// today's bytes. The v2 layout (the eight sections of design.md §2) is a different list over the same fragments (M4, M7).
 // `slot.*` and `tail.*` are where the slots' lines go (fragments/slots.ts); a fragment whose `when` is false is left out.
 
 /** The instructions of a Claude or Codex bot (the main bot, a project's manager, a bot with a folder of its own, a sub bot). */
@@ -38,17 +38,34 @@ export const LEGACY_WORKER: readonly string[] = [
 ];
 
 /**
- * The v2 layout (prompt architecture M4, design.md §1, §2): the eight sections in their fixed order, each a list of fragment ids (fragments/v2.ts). A section whose fragments
- * all say no is left out. It is a Claude project head's, bot of its own's and sub bot's text; the main bot, Maintainer, Codex, Antigravity and the workers keep the legacy layouts
- * until their steps (M5–M7).
+ * The v2 layout (prompt architecture M4, M7, design.md §1, §2): the eight sections in their fixed order, each a list of fragment ids (fragments/v2.ts). A section whose
+ * fragments all say no is left out. It writes Claude, Codex and Antigravity project heads, bots of their own and sub bots; the main bot, Maintainer and the workers keep
+ * the legacy layouts until M5/M6.
  */
 export const V2_SECTIONS: readonly { section: "role" | "invariants" | "reply" | "work" | "state" | "actions" | "engine" | "bot"; fragments: readonly string[] }[] = [
   { section: "role", fragments: ["v2.role"] },
   { section: "invariants", fragments: ["v2.invariants"] },
-  { section: "reply", fragments: ["v2.reply-shapes", "v2.reply-card", "v2.reply-choices", "v2.reply-examples", "v2.reply-form", "v2.reply-slot"] },
-  { section: "work", fragments: ["v2.work-delegation", "v2.work-rules", "v2.work-heads", "v2.work-numbers", "v2.work-no-reply", "v2.work-blocked", "v2.work-relay", "v2.work-sub"] },
-  { section: "state", fragments: ["v2.state-memory", "v2.state-follow", "v2.state-archive", "v2.state-note", "v2.state-routines", "v2.state-sub-bots", "v2.state-slot"] },
-  { section: "actions", fragments: ["v2.actions", "v2.actions-slot"] },
-  { section: "engine", fragments: ["v2.engine"] },
+  { section: "reply", fragments: [
+    "v2.reply-shapes", "v2.reply-card",
+    "v2.reply-shapes-codex", "v2.reply-blocks-codex", "v2.reply-show-codex",
+    "v2.reply-shapes-agy",
+    "v2.reply-choices",
+    "v2.reply-examples", "v2.reply-examples-codex", "v2.reply-examples-agy",
+    "v2.reply-form", "v2.reply-slot",
+  ] },
+  { section: "work", fragments: [
+    "v2.work-delegation", "v2.work-codex", "v2.work-agy", "v2.work-agy-direct", "v2.work-rules",
+    "v2.work-heads", "v2.work-numbers",
+    "v2.work-no-reply", "v2.work-no-reply-agy",
+    "v2.work-blocked", "v2.work-blocked-codex", "v2.work-blocked-agy",
+    "v2.work-relay", "v2.work-sub",
+  ] },
+  { section: "state", fragments: [
+    "v2.state-memory", "v2.state-follow",
+    "v2.state-archive", "v2.state-archive-delegated", "v2.state-archive-direct",
+    "v2.state-note", "v2.state-routines", "v2.state-sub-bots", "v2.state-slot",
+  ] },
+  { section: "actions", fragments: ["v2.actions", "v2.actions-codex", "v2.actions-agy", "v2.actions-slot"] },
+  { section: "engine", fragments: ["v2.engine", "v2.engine-codex", "v2.engine-agy"] },
   { section: "bot", fragments: ["v2.bot", "v2.bot-plugin-sub", "v2.bot-job", "v2.bot-instructions-file", "v2.bot-instructions"] },
 ];
