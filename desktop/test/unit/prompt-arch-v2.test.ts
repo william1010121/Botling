@@ -641,6 +641,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
         options: { dataDir: dir, pluginOverrides: null },
         plugins: { registry: { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] }, agentCommands: () => [] },
         skillPlace: CoreSend.prototype.skillPlace,
+        specialSkillsReady: () => ({ dirs: [], linked: [] }),
       };
       const wiring = CoreSend.prototype.agentWiring.call(fake as never, { id: MAINTAINER_ID });
       expect(wiring.skillRoots.some((root) => root.includes("maintainer-skills"))).toBe(false);
@@ -656,6 +657,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
         options: { dataDir: dir, pluginOverrides: null },
         plugins: { registry: { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] }, agentCommands: () => [] },
         skillPlace: CoreSend.prototype.skillPlace,
+        specialSkillsReady: () => ({ dirs: [], linked: [] }),
       };
       const none = CoreSend.prototype.agentWiring.call(fake as never);
       const main = CoreSend.prototype.agentWiring.call(fake as never, { id: MAIN_BOT_ID });

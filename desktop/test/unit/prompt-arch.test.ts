@@ -82,6 +82,7 @@ function makeMatrixCtx(opts: {
   instructionsFile?: string | null;
   plugin?: string;
   customRules?: boolean;
+  specialSkills?: readonly string[];
   slots?: DesktopLayer["slots"];
 }): PromptContext {
   const prof = makeProfile(opts.kind, opts.suffix ?? "1");
@@ -105,6 +106,7 @@ function makeMatrixCtx(opts: {
       delegation: opts.delegation,
       ...(opts.instructionsFile ? { instructionsFile: opts.instructionsFile } : {}),
       ...(opts.plugin ? { plugin: opts.plugin } : {}),
+      ...(opts.specialSkills ? { specialSkills: opts.specialSkills } : {}),
     },
     engine: opts.engine,
     claudeWorkers: opts.claudeWorkers,
@@ -360,6 +362,8 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
         }
       }
     }
+    // M8b: a Claude bot given special skills by name has the last line of <bot> (special-skills.ts)
+    collect(composeSystem(makeMatrixCtx({ kind: "projectHead", engine: "claude", inlineBlocks: true, claudeWorkers: true, delegation: "always", withHeads: false, specialSkills: ["colab-ops"] })).manifest);
     mockAgyWorkers = true;
     // Custom orchestration rules
     collect(composeSystem(makeMatrixCtx({ kind: "projectHead", engine: "claude", inlineBlocks: true, claudeWorkers: true, delegation: "always", withHeads: false, customRules: true })).manifest);
