@@ -32,7 +32,7 @@ export const V2_SECTIONS: V2SectionLayout = [
   ] },
   { section: "actions", fragments: ["v2.actions", "v2.actions-main", "v2.actions-maintainer", "v2.actions-codex", "v2.actions-agy", "v2.actions-slot"] },
   { section: "engine", fragments: ["v2.engine", "v2.engine-codex", "v2.engine-agy"] },
-  { section: "bot", fragments: ["v2.bot", "v2.bot-plugin-sub", "v2.bot-job", "v2.bot-instructions-file", "v2.bot-instructions"] },
+  { section: "bot", fragments: ["v2.bot", "v2.bot-plugin-sub", "v2.bot-job", "v2.bot-instructions-file", "v2.bot-instructions", "v2.bot-skills"] },
 ];
 
 /** The v2 layout for app-managed Codex execution workers (M6/M8, design.md §2.1): `<state>` is omitted. */

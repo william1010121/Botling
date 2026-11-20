@@ -24,6 +24,7 @@ import { ensureMaintainerSkill, MAINTAINER_SKILLS_PLUGIN } from "../maintainer-s
 import { agentContributions, claudeWiring, skillRootsWiring } from "../plugins/agent-contributions";
 import { claudeSkillFolders, COMMON_SKILLS_PLUGIN, commonSkillsRoot, placedSkillRoot } from "../plugins/engine-skills";
 import { pluginMcpServers } from "../agent/engine-layer";
+import { specialSkillDirs, specialSkillsOf, type SpecialSkillsBot } from "../special-skills";
 
 export class CoreSend {
   constructor(private readonly host: Core) {}
@@ -197,7 +198,17 @@ export class CoreSend {
       heads: heads && heads.engines.length > 1 ? { engines: heads.engines, handoffs: heads.handoffs, limits: heads.limits } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
       parentName: profile.parent ? this.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
-    }), profile, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, inlineBlocks, maintainer);
+    }), { ...profile, specialSkills: engine === "claude" ? this.specialSkillsReady(profile).linked : [] }, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, inlineBlocks, maintainer);
+  }
+
+  /** The skills only this bot has (special-skills.ts; settings.json `botSkills`): the ones some source has. Reads only. */
+  specialSkills(bot: SpecialSkillsBot) {
+    return specialSkillsOf(this.settingsFile(), bot, this.options.dataDir);
+  }
+
+  /** The same, made ready for Claude (links and plugin folder kept, as the head's launch wants them): the `--plugin-dir` folders, and the names that linked, which the prompt tells. */
+  specialSkillsReady(bot: SpecialSkillsBot) {
+    return specialSkillDirs(this.options.dataDir, bot.id, this.specialSkills(bot));
   }
 
   /** The slot lines plugins give, each that names a command with that command's line and guide (none without one). */
@@ -257,7 +268,7 @@ export class CoreSend {
    * tools, and the skill folders Codex and Antigravity are pointed at. Skill folders go through `skillPlace`.
    * Maintainer's `botling-maintainer` skill is wired ONLY when `profile` is Maintainer, so regular bots never receive it (M5 / B14).
    */
-  agentWiring(profile?: Pick<BotProfile, "id"> | null): { dirs: string[]; env: Record<string, string>; tools: string[]; skillRoots: string[]; mcpServers: Record<string, unknown> } {
+  agentWiring(profile?: SpecialSkillsBot | null): { dirs: string[]; env: Record<string, string>; tools: string[]; skillRoots: string[]; mcpServers: Record<string, unknown> } {
     const contributions = agentContributions(this.plugins.registry);
     const place = (plugin: string, root: string) => this.skillPlace(plugin, root);
     // The common skill folder (`<data>/common-skills`, engine-skills.ts) is one more root for every engine, when it holds a skill.
@@ -270,8 +281,12 @@ export class CoreSend {
       ...(maintainer ? [{ plugin: MAINTAINER_SKILLS_PLUGIN, root: maintainer }] : []),
     ];
     // `mcpServers`: the plugins' own MCP servers, for a head with the engine layer (`--strict-mcp-config` drops them; engine-layer.ts).
+    const wiring = claudeWiring(contributions, claudeSkillFolders(own, join(this.options.dataDir, "plugin-skills", "claude")));
+    // The bot's special skills (special-skills.ts) are the last --plugin-dir, so the dirs before them are the same as for a bot without any. Claude only: the other engines' roots are shared by every bot.
+    const special = profile ? this.specialSkillsReady(profile).dirs : [];
     return {
-      ...claudeWiring(contributions, claudeSkillFolders(own, join(this.options.dataDir, "plugin-skills", "claude"))),
+      ...wiring,
+      dirs: [...wiring.dirs, ...special],
       skillRoots: [...new Set([...skillRootsWiring(contributions, place), ...(common ? [common] : []), ...(maintainer ? [maintainer] : [])])],
       mcpServers: pluginMcpServers(contributions.claude),
     };
