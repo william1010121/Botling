@@ -726,7 +726,10 @@ describe("botlingd: the prune runs after the start, then the next start VACUUMs"
       // The start returned with nothing pruned yet; the prune follows by itself.
       expect(daemon.store.meta(PRUNED_KEY)).toBeUndefined();
       expect(logs.some((text) => text.includes("started:"))).toBe(true);
-      await until(() => daemon.store.meta(PRUNED_KEY) !== undefined, { timeout: 30_000, what: "the background prune" });
+      // The run's last act is its "pruned" line, after the marker and after the free pages went back (small steps with a
+      // pause each): the marker alone is not the end of the run.
+      await until(() => logs.some((text) => /compaction: pruned \d+ streams/.test(text)), { timeout: 30_000, what: "the background prune to finish" });
+      expect(daemon.store.meta(PRUNED_KEY)).toBeDefined();
       const reader = daemon.store.openReader();
       try {
         const row = readStream(reader, stream)!;
