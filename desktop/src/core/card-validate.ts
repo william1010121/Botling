@@ -45,6 +45,10 @@ function plainNumber(value: unknown, path: string): string | null {
   if (value < 0) return `${path} must not be negative (${value})`;
   return null;
 }
+/** A number that may be below zero (a line's value, a reference line). */
+function signedNumber(value: unknown, path: string): string | null {
+  return typeof value !== "number" || !Number.isFinite(value) ? `${path} must be a number (got ${value === undefined ? "no such field" : JSON.stringify(value)})` : null;
+}
 const label = (value: unknown, path: string): string | null => (value == null || String(value) === "" ? `${path} is missing` : null);
 const list = (value: unknown, path: string, min: number): string | null => (!Array.isArray(value) ? `${path} must be an array` : value.length < min ? `${path} needs at least ${min} entr${min === 1 ? "y" : "ies"}` : null);
 
@@ -93,17 +97,31 @@ function checkChart(chart: Record<string, unknown>, kinds: readonly string[]): s
     const found = list(lines, at, 1);
     if (found) return found;
     const series = lines as unknown[];
-    if (series.length > 3) return `${at} holds at most 3 lines (got ${series.length})`;
+    if (series.length > 4) return `${at} holds at most 4 lines (got ${series.length})`;
     const bad = each(series, at, (one, path) => {
       const empty = list(one.values, `${path}.values`, 1);
       if (empty) return empty;
       const values = one.values as unknown[];
       if (values.length !== xs.length) return `${path}.values has ${values.length} values but x has ${xs.length}`;
-      for (let i = 0; i < values.length; i++) { const wrong = plainNumber(values[i], `${path}.values[${i}]`); if (wrong) return wrong; }
+      // A place with no number is null; a value may be below zero (the drawer's `snum`).
+      for (let i = 0; i < values.length; i++) { if (values[i] != null) { const wrong = signedNumber(values[i], `${path}.values[${i}]`); if (wrong) return wrong; } }
+      if (values.every((value) => value == null)) return `${path}.values needs at least one number (all null)`;
       return null;
     });
     if (bad) return bad;
-    if (chart.ref != null) { if (!isObject(chart.ref)) return "ref must be an object {value, label}"; return plainNumber(chart.ref.value, "ref.value"); }
+    const refs: Array<[unknown, string]> = [];
+    if (chart.ref != null) refs.push([chart.ref, "ref"]);
+    if (chart.refs != null) {
+      const many = list(chart.refs, "refs", 0);
+      if (many) return many;
+      (chart.refs as unknown[]).forEach((one, i) => refs.push([one, `refs[${i}]`]));
+    }
+    for (const [one, path] of refs) {
+      if (typeof one === "number") { const wrong = signedNumber(one, path); if (wrong) return wrong; continue; }
+      if (!isObject(one)) return `${path} must be an object {value, label} or a number`;
+      const wrong = signedNumber(one.value, `${path}.value`);
+      if (wrong) return wrong;
+    }
     return null;
   }
   if (kind === "targets") return checkTargets(chart, each);
