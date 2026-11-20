@@ -855,9 +855,11 @@ describe("periodic prune: the same eviction, repeated, after the one-time run", 
     await prune(db, { keepEntries: 10 });
     runStartupVacuum(db, SMALL);
     grow(db, A, 300);
-    await prune(db, { recurring: true, reclaimPages: 5, maxReclaimPages: 12 });
-    // The prune freed far more than 12 pages; only 12 went back.
+    const lines: string[] = [];
+    await prune(db, { recurring: true, reclaimPages: 5, maxReclaimPages: 12, log: (text) => lines.push(text) });
+    // The prune freed far more than 12 pages; only 12 went back (steps of 5, 5, then 2: never past the budget).
     expect(Number(db.pragma("freelist_count"))).toBeGreaterThan(12);
+    expect(lines.join("\n")).toMatch(/, 12 free pages given back/);
   });
 
   it("startBackgroundPrune repeats every everyMs, and stop() ends it", async () => {

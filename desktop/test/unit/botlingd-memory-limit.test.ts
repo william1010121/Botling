@@ -43,6 +43,9 @@ describe("botlingd's memory limit", () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(asked).toBe(0);
     expect(b.lines.some((line) => line.startsWith("memory:"))).toBe(false);
+    // `memory: false` starts no sentinel at all (not just none that has ticked yet).
+    expect((b.daemon as unknown as { sentinel: unknown }).sentinel).toBeNull();
+    expect((a.daemon as unknown as { sentinel: unknown }).sentinel).not.toBeNull();
   }, 60_000);
 
   it("the exit code is 76, not 0 (a service manager restarts only a failed exit)", () => {

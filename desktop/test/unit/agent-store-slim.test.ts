@@ -56,6 +56,19 @@ describe("what agents.json holds", () => {
     expect(again.get(made.id)!.summary.lastReport!.length).toBe(4_000);
   });
 
+  it("the short form is 300 characters, and a progress save that is flushed (at quit) is written short too", () => {
+    expect(PERSISTED_TEXT_LIMIT).toBe(300);
+    const dir = tempDir("agents-slim-flush");
+    const r = new AgentRegistry(null);
+    r.observe(codexHost, sub("task-idle", { type: "codex-worker", status: "completed", result: "r".repeat(4_000) }));
+    const store = new AgentStore(dir);
+    store.saveSoon(() => ({ format: "botling-agents-v1" as const, agents: r.all, moves: [] }));
+    store.flush();
+    const row = read(dir)[0]!;
+    expect(row.summary.prompt.length).toBe(300);
+    expect(row.summary.lastReport!.length).toBe(300);
+  });
+
   it("a short text is written as it is", () => {
     const dir = tempDir("agents-slim-short");
     const r = new AgentRegistry(new AgentStore(dir));

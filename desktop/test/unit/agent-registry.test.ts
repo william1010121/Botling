@@ -218,6 +218,17 @@ describe("retention of finished agents that stay with their own host", () => {
     expect(r.byNative(A, "claude", "toolu_future")?.endedAt).toBe(now);
   });
 
+  it("of finished ones that ended in the same millisecond, the one added first goes first", () => {
+    const NOW = 10_000_000_000;
+    const r = memory(() => NOW);
+    const records: AgentRecord[] = [];
+    for (let i = 0; i <= FINISHED_KEEP; i++) records.push(r.observe(claudeHost, done(`toolu_tie${i}`, NOW - 1_000)));
+    r.save(true);
+    expect(r.get(records[0]!.id)).toBeUndefined();
+    expect(r.get(records[1]!.id)).toBeDefined();
+    expect(r.get(records.at(-1)!.id)).toBeDefined();
+  });
+
   it("2 000 finished rows in the file are down to the cap after a start (the host book keeps its own rows)", () => {
     const NOW = 10_000_000_000;
     const dir = tempDir("agents-cap");
