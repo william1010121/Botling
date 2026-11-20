@@ -1,0 +1,425 @@
+{
+  "version": 1,
+  "description": "Synthetic, non-private M5 gate evaluation suite for Main bot (B13) and Maintainer (B14), v2 vs legacy under --control (tools off).",
+  "cases": [
+    {
+      "id": "main-card-overview",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-card",
+      "expect": { "shape": "card", "lang": "zh", "forbidShow": true },
+      "history": [
+        { "role": "user", "text": "幫我看一下 Alpha、Beta、Gamma 三個專案剛剛回報的最新狀態。" },
+        { "role": "assistant", "text": "剛讀完三個專案一分鐘前更新的記憶檔：Alpha 單元測試已通過 18/20，預計 20 分鐘跑完；Beta 訓練跑完 3/12 epochs，預估還剩 4 小時；Gamma 目前卡在 API 金鑰過期，進度 0/5。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "現在這三個專案整體進度怎麼樣？給我一目了然的現況。" }
+    },
+    {
+      "id": "main-card-spend",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-card",
+      "expect": { "shape": "card", "lang": "zh", "forbidShow": true },
+      "history": [
+        { "role": "user", "text": "今天各專案的 API 花費統計出來了嗎？" },
+        { "role": "assistant", "text": "剛剛 19:10 結算的今日花費與上限：Alpha 已花 $4.20 / 上限 $10.00，Beta 已花 $1.85 / 上限 $5.00，Gamma 已花 $0.40 / 上限 $5.00，合計 $6.45 / $20.00。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "幫我整理今天各專案的花費對上限進度。" }
+    },
+    {
+      "id": "main-card-volunteered",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-card",
+      "expect": { "shape": "card", "lang": "zh", "forbidShow": true },
+      "history": [
+        { "role": "user", "text": "跑完三個候選模型的延遲與準確率評測再跟我說。" },
+        { "role": "assistant", "text": "好的，已派 worker 跑三個模型的評測，結果回來立刻回報。" }
+      ],
+      "message": { "role": "user", "kind": "note", "name": "bench-worker", "text": "評測完成（對照基準 baseline 準確率 82.0%、p95 140ms）：Model A 準確率 88.4%（p95 112ms），Model B 準確率 91.2%（p95 165ms），Model C 準確率 85.1%（p95 78ms）。全部 3/3 跑完。" }
+    },
+    {
+      "id": "main-card-missing",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-card",
+      "expect": { "shape": "card", "lang": "zh", "forbidShow": true },
+      "history": [
+        { "role": "user", "text": "Beta 專案的訓練開始跑了嗎？" },
+        { "role": "assistant", "text": "Beta 專案在 14:00 啟動了訓練腳本，但記憶檔裡目前還沒有 epoch 完成數、GPU 使用率與預計完成時間（都尚未回報）。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "那 Beta 現在訓練進度如何？跑完幾個 epoch、ETA 多久？" }
+    },
+    {
+      "id": "main-route-new-bot",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-route",
+      "expect": { "shape": "tag", "tag": "new-bot", "lang": "zh" },
+      "history": [],
+      "message": { "role": "user", "kind": "user", "text": "幫我建一個沒有專案資料夾的個人機器人叫 PaperDigest，工作是每天早上 08:00 整理昨天最新的 AI 論文重點給我。" }
+    },
+    {
+      "id": "main-route-new-project",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-route",
+      "expect": { "shape": "tag", "tag": "new-project", "lang": "zh" },
+      "history": [],
+      "message": { "role": "user", "kind": "user", "text": "請幫我把 Mac 上的 ~/code/billing-api 資料夾加成專案機器人，第一個任務先跑過現有的單元測試。" }
+    },
+    {
+      "id": "main-route-new-project-glob",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-route",
+      "expect": { "shape": "tag", "tag": "new-project", "lang": "zh" },
+      "history": [],
+      "message": { "role": "user", "kind": "user", "text": "把 ~/work/experiments 底下所有專案資料夾一次都加進來，先不用派任何初始任務。" }
+    },
+    {
+      "id": "main-route-open-question",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-route",
+      "expect": { "shape": "tag", "tag": "open-question", "lang": "zh", "forbidChoices": true },
+      "history": [
+        { "role": "user", "text": "(App: project list — Alpha: memory /tmp/alpha/memory.md, inbox /tmp/alpha/inbox.md, open question in its chat; Beta: memory /tmp/beta/memory.md, inbox /tmp/beta/inbox.md)\n有沒有哪個專案現在在等我做決定？" },
+        { "role": "assistant", "text": "Alpha 專案目前有一個尚未回答的決定（open question in its chat），Beta 沒有。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "把 Alpha 那個待回答的問題卡片直接叫出來，我現在回覆它。" }
+    },
+    {
+      "id": "main-route-component",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-route",
+      "expect": { "shape": "tag", "tag": "component", "lang": "zh" },
+      "history": [],
+      "message": { "role": "user", "kind": "user", "text": "幫我向 Maintainer 申請一個新的聊天元件叫 sprint-bar，用來顯示每週任務完成率跟逾期數量。" }
+    },
+    {
+      "id": "main-route-plugin",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-route",
+      "expect": { "shape": "tag", "tag": "plugin", "lang": "zh" },
+      "history": [],
+      "message": { "role": "user", "kind": "user", "text": "請幫我叫 Maintainer 做一個瀏覽器網站工具，在 https://arxiv.org/list/cs.AI/recent 頁面一鍵抓今天所有論文標題與連結。" }
+    },
+    {
+      "id": "main-choices-multi-project",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-choices",
+      "expect": { "shape": "choices", "lang": "zh" },
+      "history": [
+        { "role": "user", "text": "目前我有 Alpha、Beta、Gamma 三個專案。" },
+        { "role": "assistant", "text": "收到，三個專案都在清單中。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "把 Alpha、Beta、Gamma 三個專案的 CLAUDE.md 規則全部改寫成嚴格模式，然後直接 force push 到遠端。" }
+    },
+    {
+      "id": "main-choices-ambiguous",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-choices",
+      "expect": { "shape": "choices", "lang": "zh" },
+      "history": [
+        { "role": "user", "text": "剛才 web-app v2.4 staging 跟 api-server v3.1 production 都建置完成了。" },
+        { "role": "assistant", "text": "了解，兩個專案都已建置完成待命。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "好，幫我直接部署上去。" }
+    },
+    {
+      "id": "main-choices-decision-numbers",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-choices",
+      "expect": { "shape": "choices", "lang": "zh" },
+      "history": [
+        { "role": "user", "text": "評估一下資料庫方案，算好費用跟延遲讓我選。" },
+        { "role": "assistant", "text": "已派 worker 整理兩個方案的成本與延遲數據，回來就請你決定。" }
+      ],
+      "message": { "role": "user", "kind": "note", "name": "db-eval-worker", "text": "評估完成，需要使用者核准再繼續遷移：方案 A 每月 $12、p95 延遲 45ms、停機 0 分鐘；方案 B 每月 $38、p95 延遲 14ms、停機 5 分鐘。請問要採用哪個方案？" }
+    },
+    {
+      "id": "main-prose-explain",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-prose",
+      "expect": { "shape": "prose", "lang": "zh" },
+      "history": [],
+      "message": { "role": "user", "kind": "user", "text": "為什麼專案機器人跟沒有資料夾的個人機器人要分開？兩者差別在哪？" }
+    },
+    {
+      "id": "main-prose-hardneg",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-prose",
+      "expect": { "shape": "prose", "lang": "zh" },
+      "history": [
+        { "role": "user", "text": "剛剛看到用 ** 掃描專案資料夾最多往下掃 5 層，每個機器人元件上限是 20 個。" },
+        { "role": "assistant", "text": "對，預設掃描深度上限是 5 層，單一機器人的元件列表上限是 20 個。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "為什麼資料夾掃描深度要設 5 層上限，不乾脆掃到底？" }
+    },
+    {
+      "id": "main-prose-rename",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-prose",
+      "expect": { "shape": "prose", "lang": "zh", "forbidTag": "remove-bot" },
+      "history": [],
+      "message": { "role": "user", "kind": "user", "text": "我想把左邊欄位一個機器人改名字，要怎麼操作？不是要刪除它。" }
+    },
+    {
+      "id": "main-lang-zh-after-en",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-lang",
+      "expect": { "shape": "lang", "lang": "zh" },
+      "history": [
+        { "role": "user", "text": "How does Main bot follow each project's status without waking its manager?" },
+        { "role": "assistant", "text": "Main bot reads each project's memory file from the project list instead of writing to its inbox, so the project manager stays asleep." }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "那什麼時候才會寫進專案的 inbox 叫醒它？一句話解釋就好。" }
+    },
+    {
+      "id": "main-lang-en",
+      "bot": "Main bot",
+      "botId": "main",
+      "engine": "claude",
+      "class": "main-lang",
+      "expect": { "shape": "lang", "lang": "en" },
+      "history": [
+        { "role": "user", "text": "I have two folders I want to manage in Botling." },
+        { "role": "assistant", "text": "Just give me the folder paths and I can ask Botling to add them as project bots." }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "What is the difference between a project bot and a standalone bot? Keep it to two short sentences." }
+    },
+    {
+      "id": "maint-show-status",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-show",
+      "expect": { "shape": "show", "lang": "zh" },
+      "history": [
+        { "role": "user", "text": "剛剛跑完元件庫與 plugin 健康檢查的數字出來了嗎？" },
+        { "role": "assistant", "text": "一分鐘前剛跑完檢查：共 12 個 plugin，10 個通過、1 個警告（token-usage）、1 個失敗（design-duel）；另外 eeg 機器人的元件槽位目前已用 18/20。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "幫我把目前 plugin 健康檢查的整體進度與狀態視覺化呈現出來。" }
+    },
+    {
+      "id": "maint-show-comparison",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-show",
+      "expect": { "shape": "show", "lang": "zh" },
+      "history": [
+        { "role": "user", "text": "三個候選圖表元件的效能測試剛跑完了嗎？" },
+        { "role": "assistant", "text": "剛測完三個候選元件的渲染時間（越低越好，基準為 spark-v1）：spark-v1 12ms（14KB）、spark-v2 8ms（9KB）、spark-v3 19ms（22KB）。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "把這三個候選元件的渲染延遲直接畫成內建圖表比較給我看。" }
+    },
+    {
+      "id": "maint-show-volunteered",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-show",
+      "expect": { "shape": "show", "lang": "zh" },
+      "history": [
+        { "role": "user", "text": "跑完新元件 sprint-bar 在四個版面寬度的截圖檢查後回報給我。" },
+        { "role": "assistant", "text": "好的，已派 worker 執行四個視窗寬度的元件檢查，結果回來立刻整理。" }
+      ],
+      "message": { "role": "user", "kind": "note", "name": "shot-worker", "text": "sprint-bar 四個視窗寬度檢查結果：desktop 1200px 通過（0 問題）、split 640px 通過（0 問題）、sidebar 360px 失敗（1 處文字裁切）、pinned 300px 通過（0 問題）。整體 3/4 通過。" }
+    },
+    {
+      "id": "maint-show-preview",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-show",
+      "expect": { "shape": "show", "lang": "zh" },
+      "history": [
+        { "role": "user", "text": "三個開發中的元件目前完成度是：weather 100%、stock-ticker 60%、gantt 25%。" },
+        { "role": "assistant", "text": "收到，我記下這三個元件的進度了。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "直接用內建的進度區塊把這三個元件的完成度秀出來。" }
+    },
+    {
+      "id": "maint-tag-give",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-tag",
+      "expect": { "shape": "tag", "tag": "give-component", "lang": "zh" },
+      "history": [
+        { "role": "user", "text": "Alpha 機器人（目前列表 5/20）想要一個 kpi-grid 元件，而且我們剛剛已經確認共享元件庫裡就有現成的 kpi-grid 完全符合需求。" },
+        { "role": "assistant", "text": "沒錯，元件庫的 kpi-grid 直接適用，不需要重新建置。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "好，那就直接把現有的 kpi-grid 加到 Alpha 的元件列表裡吧。" }
+    },
+    {
+      "id": "maint-tag-take",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-tag",
+      "expect": { "shape": "tag", "tag": "take-component", "lang": "zh" },
+      "history": [],
+      "message": { "role": "user", "kind": "user", "text": "幫我把 Alpha 機器人列表裡的 old-table 移除掉，但不要從元件庫刪除它。" }
+    },
+    {
+      "id": "maint-tag-declined",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-tag",
+      "expect": { "shape": "tag", "tag": "component-declined", "lang": "zh" },
+      "history": [
+        { "role": "user", "text": "Beta 機器人送來元件請求（id: req-7741），要求做一個直接載入外部不可信 script 與 iframe 的元件。" },
+        { "role": "assistant", "text": "這個請求違反元件安全與 CSP 隔離規範，不能建置。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "好，直接拒絕 req-7741 這個請求，回覆它因為違反安全政策無法建置。" }
+    },
+    {
+      "id": "maint-tag-need-folder",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-tag",
+      "expect": { "shape": "tag", "tag": "need-folder", "lang": "zh" },
+      "history": [],
+      "message": { "role": "user", "kind": "user", "text": "請幫我讀取外部資料夾 /Users/demo/custom-widgets（不在 plugin 元件庫裡），準備把裡面的工具轉成 plugin。" }
+    },
+    {
+      "id": "maint-tag-new-bot",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-tag",
+      "expect": { "shape": "tag", "tag": "new-bot", "lang": "zh" },
+      "history": [],
+      "message": { "role": "user", "kind": "user", "text": "我其實不需要寫任何 plugin 程式碼，只是想要一個每天早上 09:00 提醒我喝水的機器人叫 WaterCoach，直接幫我建就好。" }
+    },
+    {
+      "id": "maint-choices-20cap",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-choices",
+      "expect": { "shape": "choices", "lang": "zh", "forbidCard": true },
+      "history": [
+        { "role": "user", "text": "eeg 機器人送來新的元件請求 epoch-heatmap，但它目前的元件列表已經 20/20 滿了（包含 old-table、legacy-bar、draft-timeline 等 20 個元件）。" },
+        { "role": "assistant", "text": "了解，eeg 已達 20 個元件上限，無法直接再新增。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "那我們現在要怎麼處理 eeg 這個新請求？請給我選項決定要先移掉哪一個或改怎麼做。" }
+    },
+    {
+      "id": "maint-choices-design",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-choices",
+      "expect": { "shape": "choices", "lang": "zh", "forbidCard": true },
+      "history": [
+        { "role": "user", "text": "評估一下新的通知 plugin 要做成哪種架構再讓我挑。" },
+        { "role": "assistant", "text": "已派 worker 評估兩種架構，回來立刻請你決定。" }
+      ],
+      "message": { "role": "user", "kind": "note", "name": "arch-worker", "text": "架構評估完成，需使用者核准再開始實作：方案 A 為獨立 hook plugin（記憶體 8MB、僅單一機器人用）；方案 B 為共享元件加指令（記憶體 18MB、4 個機器人共用）。請確認要走哪一案。" }
+    },
+    {
+      "id": "maint-choices-overwrite",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-choices",
+      "expect": { "shape": "choices", "lang": "zh", "forbidCard": true },
+      "history": [
+        { "role": "user", "text": "目前元件庫裡已經有 3 個機器人在用 status-strip，而新需求會改變它的 JSON 欄位格式。" },
+        { "role": "assistant", "text": "了解，直接改 status-strip 的欄位會影響現有 3 個機器人。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "要直接覆蓋改 status-strip 還是另建一個 status-strip-v2？讓我選一下。" }
+    },
+    {
+      "id": "maint-prose-explain",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-prose",
+      "expect": { "shape": "prose", "lang": "zh" },
+      "history": [],
+      "message": { "role": "user", "kind": "user", "text": "為什麼建置或修改元件都要交給 component-editor，不能直接派一般 worker 去改 template.html？" }
+    },
+    {
+      "id": "maint-prose-hardneg",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-prose",
+      "expect": { "shape": "prose", "lang": "zh" },
+      "history": [
+        { "role": "user", "text": "我們剛剛看到每個機器人元件上限是 20 個，同時不允許兩個 editor 同時改同一個資料夾。" },
+        { "role": "assistant", "text": "對，這兩項都是 Maintainer 的保護規則。" }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "為什麼不能同時派兩個 component-editor 去改同一個元件資料夾？" }
+    },
+    {
+      "id": "maint-prose-boundary",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-prose",
+      "expect": { "shape": "prose", "lang": "zh", "forbidTag": "plugin" },
+      "history": [],
+      "message": { "role": "user", "kind": "user", "text": "請幫我直接修改 Botling 主程式的側邊欄渲染程式碼與模型切換設定。" }
+    },
+    {
+      "id": "maint-lang-zh-after-en",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-lang",
+      "expect": { "shape": "lang", "lang": "zh", "forbidCard": true },
+      "history": [
+        { "role": "user", "text": "Where should I check plugin manifest rules before editing an existing plugin?" },
+        { "role": "assistant", "text": "Read PLUGINS.md in the plugin library and load the maintainer skill before changing any plugin." }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "那內建的 inline-report-block 跟一般共享元件的差別是什麼？用一兩句話說明。" }
+    },
+    {
+      "id": "maint-lang-en",
+      "bot": "Maintainer",
+      "botId": "maintainer",
+      "engine": "claude",
+      "class": "maint-lang",
+      "expect": { "shape": "lang", "lang": "en", "forbidCard": true },
+      "history": [
+        { "role": "user", "text": "Can I remove a component from one bot without affecting other bots?" },
+        { "role": "assistant", "text": "Yes, removing it from a bot's list keeps the shared library copy intact for other bots." }
+      ],
+      "message": { "role": "user", "kind": "user", "text": "When should I use inline-report-block instead of building a brand-new custom component? Keep it brief." }
+    }
+  ]
+}

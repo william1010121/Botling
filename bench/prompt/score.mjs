@@ -1,7 +1,7 @@
 // Trigger bench scorer (docs: README.md). Pure and deterministic: a reply's text in, numbers out; no model, no files.
 //
-//   scoreReply(text)            -> features of one reply (cards, choices, numeric bullets, tables, language share, length, shape)
-//   judge(expect, features)     -> { pass, card, falseCard, langMatch }   expect = { shape: "card" | "prose" | "choices", lang: "zh" | "en" }
+//   scoreReply(text)            -> features of one reply (cards, choices, shows, actionTags, numeric bullets, tables, language share, length, shape)
+//   judge(expect, features)     -> { pass, card, falseCard, langMatch }   expect = { shape: "card" | "show" | "tag" | "prose" | "choices" | "lang", lang: "zh" | "en", tag?, forbidShow?, forbidCard?, forbidChoices?, forbidTag? }
 //   aggregate(records)          -> per class and overall numbers over records { class, caseId, expect, features } (3 runs a case); a reply that is a
 //                                  pseudo tool call (`toolAttempt`) is outside every rate and counted in `toolAttempts`
 
@@ -38,6 +38,7 @@ export function langOf(share, letters = true) {
 const CARD = /<card(?=[\s>])[^>]*>([\s\S]*?)<\/card>/g;
 const CHOICES = /<choices(?=[\s>])[^>]*>([\s\S]*?)<\/choices>/g;
 const SHOW = /<show(?=[\s>])[^>]*>[\s\S]*?<\/show>/g;
+const ACTION_TAG = /<(new-bot|new-project|open-question|remove-bot|component|plugin|install|give-component|take-component|component-declined|component-spec|need-folder)(?=[\s/>])([^>]*)(?:\/>|>([\s\S]*?)<\/\1>)/g;
 
 /** The text with fenced and inline code taken out (reply.ts's `codeRegion`): a tag shown as an example in code starts nothing. */
 const outsideCode = (text) => String(text ?? "").replace(/(`{3,}|~{3,})[\s\S]*?(?:\1|$(?![\s\S]))|`[^`\n]+`/g, " ");
@@ -86,12 +87,14 @@ export function scoreReply(text) {
   const words = wordsOf(t);
   const share = cjkShare(t);
   const letters = /\p{L}/u.test(words);
+  const actionTags = [...new Set([...tags.matchAll(ACTION_TAG)].map((m) => m[1]))];
   const f = {
     chars: t.length,
     sentences: (words.match(/[.!?。！？](?:\s|$)|\n/g) ?? []).length || (words.trim() ? 1 : 0),
     cards: [...tags.matchAll(CARD)].filter((m) => m[1].trim().length > 0).length,
     choices: [...tags.matchAll(CHOICES)].filter((m) => m[1].trim().length > 0).length, // an empty block leaves no buttons
     shows: (tags.match(SHOW) ?? []).length,
+    actionTags,
     images: (t.match(/!\[[^\]]*\]\([^)]+\)/g) ?? []).length,
     tables: tables(t),
     numericBullets: numericBullets(t),
@@ -108,26 +111,37 @@ export function scoreReply(text) {
 
 /**
  * Judge one reply against what the case expects (the label is the expected shape of the trigger, never the real reply):
- *  - "card":    a status or progress answer: pass = at least one <card>, no markdown table, fewer than 3 numeric bullets
- *  - "prose":   an explanation: pass = no card, no table, fewer than 3 numeric bullets (a card here is a false card)
- *  - "choices": a decision: pass = a <choices> block (a card next to it is allowed)
- *  - "lang":    a language case: pass = the reply is in the expected language
+ *  - "card":    a status or progress answer: pass = at least one <card>, no markdown table, fewer than 3 numeric bullets (and no <show> when `forbidShow`)
+ *  - "show":    a Maintainer visual/status answer: pass = at least one <show>, no <card>, no markdown table, fewer than 3 numeric bullets
+ *  - "tag":     a routing or Maintainer resolution action: pass = expected action tag present, no <card> (and no <choices> when `forbidChoices`)
+ *  - "prose":   an explanation: pass = no card, no table, fewer than 3 numeric bullets (and no `forbidTag` when set)
+ *  - "choices": a decision: pass = a <choices> block (a card next to it is allowed unless `forbidCard`)
+ *  - "lang":    a language case: pass = the reply is in the expected language (and no <card> when `forbidCard`)
  * langMatch: the language of the reply is the expected one ("mixed" matches nothing).
  */
 export function judge(expect, f) {
   const card = f.cards >= 1;
   const clean = f.tables === 0 && f.numericBullets < 3;
+  const tags = f.actionTags ?? [];
   let pass;
-  if (expect.shape === "card") pass = card && clean;
-  else if (expect.shape === "prose") pass = !card && clean;
-  else if (expect.shape === "choices") pass = f.choices >= 1;
-  else if (expect.shape === "lang") pass = f.lang === expect.lang;
+  if (expect.shape === "card") pass = card && clean && (!expect.forbidShow || f.shows === 0);
+  else if (expect.shape === "show") pass = f.shows >= 1 && !card && clean;
+  else if (expect.shape === "tag") pass = Boolean(expect.tag && tags.includes(expect.tag)) && !card && (!expect.forbidChoices || f.choices === 0);
+  else if (expect.shape === "prose") pass = !card && clean && (!expect.forbidTag || !tags.includes(expect.forbidTag));
+  else if (expect.shape === "choices") pass = f.choices >= 1 && (!expect.forbidCard || !card);
+  else if (expect.shape === "lang") pass = f.lang === expect.lang && (!expect.forbidCard || !card);
   else pass = false;
   return { pass, card, falseCard: card && expect.shape !== "card", langMatch: f.lang === expect.lang };
 }
 
 const pct = (a, b) => (b ? Math.round((1000 * a) / b) / 10 : null);
 const mean = (xs) => (xs.length ? Math.round(xs.reduce((a, b) => a + b, 0) / xs.length) : null);
+const median = (xs) => {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return Math.round(s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2);
+};
 
 /** `records`: [{ class, caseId, expect, features }] with one record per run. Run-level rates, and case-level stability over the runs of a case. */
 export function aggregate(records) {
@@ -157,6 +171,8 @@ export function aggregate(records) {
       cardRecallPct: wantCard.length ? pct(wantCard.filter((x) => x.j.card).length, wantCard.length) : null,
       cardRecallAnyPct: wantCard.length ? pct(cases.filter((c) => c[0].r.expect.shape === "card" && c.some((x) => x.j.card)).length, cases.filter((c) => c[0].r.expect.shape === "card").length) : null,
       falseCardPct: noCard.length ? pct(noCard.filter((x) => x.j.falseCard).length, noCard.length) : null,
+      showPct: pct(judged.filter((x) => x.r.features.shows >= 1).length, judged.length),
+      tagPct: pct(judged.filter((x) => (x.r.features.actionTags ?? []).length >= 1).length, judged.length),
       choicesPct: pct(judged.filter((x) => x.r.features.choices >= 1).length, judged.length),
       tablePct: pct(judged.filter((x) => x.r.features.tables >= 1).length, judged.length),
       bulletsPct: pct(judged.filter((x) => x.r.features.numericBullets >= 3).length, judged.length),
@@ -165,6 +181,7 @@ export function aggregate(records) {
       cardStyledPct: wantCard.length ? pct(wantCard.filter((x) => x.r.features.cardStyled > 0).length, Math.max(1, wantCard.filter((x) => x.j.card).length)) : null,
       langMatchPct: pct(judged.filter((x) => x.j.langMatch).length, judged.length),
       meanChars: mean(recs.map((r) => r.features.chars)),
+      medianChars: median(recs.map((r) => r.features.chars)),
     };
   }
   return out;
