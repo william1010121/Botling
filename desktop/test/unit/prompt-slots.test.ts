@@ -127,18 +127,22 @@ describe("which lines a text is told", () => {
     expect(room).toBeGreaterThan(0);
     expect(told(fill("actions.tags", 240, room + 2), "actions.tags")).toEqual(Array.from({ length: room }, (_, index) => String(index)));
   });
-  it("what a worker is told ignores the head's engine and abilities (a worker's engine is not the text's), and keeps the role", () => {
+  it("what a worker is told filters reply.output by the worker's own engine/capabilities (L-023) and role", () => {
     const slots = withPluginSlots([
       entry("codexonly", "reply.output", { engines: ["codex"] }), entry("cards", "reply.output", { requires: ["components"] }),
       entry("managers", "reply.output", { roles: ["manager"] }), entry("botonly", "reply.output", { roles: ["bot"] }),
     ]);
-    for (const engine of ["claude", "agy"] as const) {
-      const text = render("manager", engine, slots);
-      expect(text.codexWorkerSystem, engine).toContain("ACME-codexonly");
-      expect(text.codexWorkerSystem, engine).toContain("ACME-cards");
-      expect(text.codexWorkerSystem, engine).toContain("ACME-managers");
-      expect(text.codexWorkerSystem, engine).not.toContain("ACME-botonly");
-    }
+    const codexWorker = render("manager", "claude", slots).codexWorkerSystem;
+    expect(codexWorker).toContain("ACME-codexonly");
+    expect(codexWorker).toContain("ACME-cards");
+    expect(codexWorker).toContain("ACME-managers");
+    expect(codexWorker).not.toContain("ACME-botonly");
+    // Antigravity worker has no components and is not codex (L-023).
+    const agyWorker = render("manager", "agy", slots).codexWorkerSystem;
+    expect(agyWorker).not.toContain("ACME-codexonly");
+    expect(agyWorker).not.toContain("ACME-cards");
+    expect(agyWorker).toContain("ACME-managers");
+    expect(agyWorker).not.toContain("ACME-botonly");
     // The head's own text does apply them.
     expect(render("manager", "claude", slots).system).not.toContain("ACME-codexonly");
     expect(render("manager", "agy", slots).system).not.toContain("ACME-cards");
@@ -159,10 +163,10 @@ describe("flags.reportCommand: the report line is emitted in <reply> only when r
       expect(reply, `${role} ${engine}`).toContain(REPORT_MARK);
     }
   });
-  it("without a resolved report command (or with wrong id/slot/role) no report slot line is emitted", () => {
+  it("without a resolved report command (or with wrong slot/role) no resolved report command is emitted in <reply>", () => {
     for (const slots of [[], [report({ tool: undefined })], [report({ slot: "actions.tags" })], [report({ roles: ["main"] })]]) {
       const reply = sectionOf(render("manager", "claude", withPluginSlots(slots as Entry[])).system, "reply");
-      expect(reply).not.toContain(REPORT_MARK);
+      expect(reply).not.toContain(REPORT_TOOL.command);
     }
   });
   it("a report line that is left out (over its cap, past the slot's total, on another engine, needing components on Antigravity) is not emitted", () => {

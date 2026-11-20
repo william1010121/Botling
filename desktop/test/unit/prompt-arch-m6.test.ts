@@ -190,9 +190,9 @@ describe("M6 Claude execution worker", () => {
       const dir = tempDir(`claude-w-${kind}-`);
       const cardSys = cardSysOverride !== undefined ? cardSysOverride : cardSystemRules(join(dir, ".bot", "card-scripts"));
       const h = claudeHarness(dir, { cardSystem: () => cardSys, coordinatorName: () => "DemoBot" });
-      const extra = kind === "card" ? { [CARD_WORKER]: true } : kind === "card-redo" ? { [CARD_REDO_WORKER]: true } : {};
+      const extra = kind === "card" ? { [CARD_WORKER]: true } : kind === "card-redo" ? { model: CARD_REDO_MODEL, effort: CARD_REDO_EFFORT, [CARD_REDO_WORKER]: true } : {};
       await h.workers.tool("app_handoff", { name: "Task", instructions: "Do it.", ...extra });
-      return { config: h.heads[0]!.config, cardSys };
+      return { config: h.heads[0]!.config, cardSys, dir };
     };
     const v2Normal = await runSpawn("normal");
     expect(v2Normal.config.systemPrompt!.startsWith("<role>\n")).toBe(true);

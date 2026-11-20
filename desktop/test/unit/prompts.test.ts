@@ -10,7 +10,8 @@ import { FILES_TOUCHED_HANDOFF_RULE, WORKER_LOOKUP_RULE, WORKER_NOTIFY_RULE, WOR
 import { CARD_TAG_RULE } from "../../src/core/card-rule";
 import { CLAUDE_WORKER_POLICY } from "../../src/core/agent/claude-workers";
 import { composeAgyWorkerStandalone } from "../../src/core/prompt-arch/compose";
-import { codexWorkerInstructions, desktopPrompts } from "../../src/core/prompts";
+import { codexWorkerInstructions, CORE_SLOT_ENTRIES, desktopPrompts } from "../../src/core/prompts";
+import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
 import { archiveEntry, reactionIntro, reactionUpdate, recentChat, reportNote, seenReactions } from "../../src/core/briefing";
 import type { ChatRecord } from "../../src/core/store/records";
 import { desktop } from "../helpers";

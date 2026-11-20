@@ -72,13 +72,17 @@ describe("the guidance in the prompt", () => {
   const withIt = (engine: "claude" | "codex" | "agy", role: "main" | "manager" | "bot" = "manager") => botPrompts({ profile: profile(role), engine, inlineBlocks: true }).system;
   const without = (engine: "claude" | "codex" | "agy" = "claude") => botPrompts({ profile: profile(), engine }).system;
 
-  it("is told to a bot that has it: inline-report-block / inline-chart <show> guidance, no Maintainer request needed, and ask-only page invariant", () => {
+  it("is told to a bot that has it: <card> for Claude app-worker heads, inline-report-block / inline-chart <show> for Codex, and ask-only page invariant", () => {
     for (const engine of ["claude", "codex"] as const) for (const role of ["main", "manager", "bot"] as const) {
       const text = withIt(engine, role);
-      expect(text, `${engine} ${role}`).toContain('<show name="inline-report-block">');
-      expect(text, `${engine} ${role}`).toContain(INLINE_EXAMPLES);
-      if (engine === "codex") expect(text, `${engine} ${role}`).toContain("need no Maintainer request");
-      expect(text, `${engine} ${role}`).toContain("app_component_usage");
+      if (engine === "claude") {
+        expect(text, `${engine} ${role}`).toContain('<card title="short title">');
+      } else {
+        expect(text, `${engine} ${role}`).toContain('<show name="inline-report-block">');
+        expect(text, `${engine} ${role}`).toContain(INLINE_EXAMPLES);
+        expect(text, `${engine} ${role}`).toContain("need no Maintainer request");
+        expect(text, `${engine} ${role}`).toContain("app_component_usage");
+      }
       expect(text, `${engine} ${role}`).toContain("a page is made only when the user asked or agreed (invariant 6)");
       expect(text, `${engine} ${role}`).toContain("belong to Maintainer");
     }
@@ -101,8 +105,10 @@ describe("the guidance in the prompt", () => {
   it("sits in the cacheable T0 prefix before <bot>: identical across profile names and folders", () => {
     const a = botPrompts({ profile: profile("bot"), inlineBlocks: true }).system;
     const b = botPrompts({ profile: { ...profile("bot"), name: "Other", folder: "/somewhere/else" }, inlineBlocks: true }).system;
-    expect(a.slice(0, a.indexOf("<bot>"))).toBe(b.slice(0, b.indexOf("<bot>")));
-    expect(a.slice(0, a.indexOf("<bot>"))).toContain(INLINE_EXAMPLES);
+    expect(a.slice(0, a.indexOf("\n<bot>\n"))).toBe(b.slice(0, b.indexOf("\n<bot>\n")));
+    expect(a.slice(0, a.indexOf("\n<bot>\n"))).toContain('<card title="short title">');
+    const codexA = botPrompts({ profile: profile("bot"), engine: "codex", inlineBlocks: true }).system;
+    expect(codexA.slice(0, codexA.indexOf("\n<bot>\n"))).toContain(INLINE_EXAMPLES);
     expect(INLINE_BLOCK_GUIDANCE.length).toBeLessThan(3600);
   });
   /** The example lines of the guidance: `label: {json}`, one block each. */

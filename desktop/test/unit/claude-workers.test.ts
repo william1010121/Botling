@@ -559,7 +559,7 @@ describe("agent definitions", () => {
   it("runs a built-in type as a plain worker and refuses what it cannot reproduce", async () => {
     const h = harness();
     await h.workers.tool("app_handoff", { instructions: "Explore", subagent_type: "Explore" });
-    expect(h.heads[0]!.config.systemPrompt).toBe(CLAUDE_WORKER_POLICY);
+    expect(h.heads[0]!.config.systemPrompt).toBe(composeClaudeWorker({ workingFolder: h.cwd }).text);
     await expect(h.workers.tool("app_handoff", { instructions: "x", subagent_type: "missing-agent" })).rejects.toThrow("No agent definition");
     mkdirSync(join(h.cwd, ".claude", "agents"), { recursive: true });
     writeFileSync(join(h.cwd, ".claude", "agents", "hooked.md"), "---\nname: hooked\nhooks: something\n---\nBody\n");

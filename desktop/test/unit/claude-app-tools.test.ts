@@ -153,7 +153,8 @@ describe("the prompt and the hidden setting", () => {
     expect(CLAUDE_WORKERS_RULE).toContain(CLAUDE_DELEGATE_RULE);
     const plain = botPrompts({ profile: manager });
     expect(desktopPrompts(plain, manager).system).toContain("Hand real work");
-    expect(desktopPrompts(plain, { ...manager, role: "main" as const }).system).toContain("hand it to an app worker (app_handoff)");
+    const mainProfile = { ...manager, role: "main" as const };
+    expect(desktopPrompts(botPrompts({ profile: mainProfile }), mainProfile).system).toContain("hand it to an app worker (app_handoff)");
     expect(desktopPrompts(plain, manager, "claude", false).system).not.toContain("Hand real work");
     const codex = desktopPrompts(botPrompts({ profile: manager, engine: "codex" }), manager, "codex");
     expect(codex.system).not.toContain("Hand real work");

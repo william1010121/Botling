@@ -300,7 +300,7 @@ describe("component shots (ComponentShot.swift)", () => {
     expect(rule.split("\n")).toHaveLength(1);
     expect(claudeWorkerPolicy()).not.toContain("Screenshots:");
     const withShot = claudeWorkerPolicy(undefined, command);
-    expect(withShot).toContain(`${rule}\n</engine>`);
+    expect(withShot).toContain(`${rule}\n</work>`);
     const h = claudeHarness();
     (h.workers as unknown as { adapter: { options: { shotCommand?: () => string | null } } }).adapter.options.shotCommand = () => command;
     await h.workers.startFor({ instructions: "designer" });
