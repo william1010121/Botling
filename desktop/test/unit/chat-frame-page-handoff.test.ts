@@ -141,7 +141,7 @@ describe("a component frame's page hand-over", () => {
     expect(cut.getAttribute("srcdoc")).toContain("連線中斷");
   });
 
-  it("also shows the note when a reload's hand-over fails after the frame had loaded its page, and the note's load stays quiet", async () => {
+  it("keeps quiet when a reload's hand-over fails (the frame shows its page or the browser's own Not found), and the next reload tries again", async () => {
     const element = frame();
     element.srcdoc = "<p>one</p>";
     await flush();
@@ -153,11 +153,25 @@ describe("a component frame's page hand-over", () => {
       await answer(pages().at(-1)!.id, null);
       await vi.advanceTimersByTimeAsync(31_000);
     }
-    expect(element.getAttribute("srcdoc")).toContain("卡片載入失敗");
-    const asked = pages().length;
+    expect(pages()).toHaveLength(7);
+    expect(element.hasAttribute("srcdoc")).toBe(false);
+    expect(element.getAttribute("src")).toBe("botling-card://page/aaa");
     element.dispatchEvent(new Event("load"));
-    await vi.advanceTimersByTimeAsync(300_000);
-    expect(pages()).toHaveLength(asked);
+    await flush();
+    expect(pages()).toHaveLength(8);
+  });
+
+  it("does not set the same src again when a reload is answered with the url the frame has (that would load it again, for ever)", async () => {
+    const element = frame();
+    element.srcdoc = "<p>one</p>";
+    await flush();
+    await answer(pages()[0].id, "botling-card://page/aaa");
+    element.dispatchEvent(new Event("load"));
+    const set = vi.spyOn(element, "setAttribute");
+    element.dispatchEvent(new Event("load"));
+    await flush();
+    await answer(pages()[1].id, "botling-card://page/aaa");
+    expect(set).not.toHaveBeenCalled();
   });
 
   it("takes the note away when the frame is given a page again that does get served", async () => {

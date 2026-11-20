@@ -72,7 +72,8 @@ function hand(frame: HTMLIFrameElement, html: string, attempt = 0, own = (genera
     if ("why" in handed) {
       const delay = retryAfter[attempt];
       if (delay !== undefined) setTimeout(() => { if (generation.get(frame) === own) hand(frame, html, attempt + 1, own); }, delay);
-      else showFailure(frame, handed.why);
+      // A frame that has loaded a page before (this was a reload) shows what it loaded, or the browser's own "Not found"; only one that never got a page is blank.
+      else if (!served.has(frame)) showFailure(frame, handed.why);
       return;
     }
     if (served.get(frame)?.url === handed.url) return;
@@ -81,9 +82,8 @@ function hand(frame: HTMLIFrameElement, html: string, attempt = 0, own = (genera
   });
 }
 
-/** The frame says the card did not load. Its own load is no reload (`served` is cleared), so this does not start the hand-over again. */
+/** The frame says the card did not load. A frame with no `served` entry: its own load is no reload, so this does not start the hand-over again. */
 function showFailure(frame: HTMLIFrameElement, why: string): void {
-  served.delete(frame);
   failed.add(frame);
   native.set!.call(frame, failurePage(why));
 }
