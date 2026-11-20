@@ -199,7 +199,7 @@ Three kinds of mistakes, one category per evidence line:
   related test files only, records pass/fail, then restores with `git checkout -- <file>`. The review's whole budget is this one connection: related tests and the mutation batch together. No commit and no separate
   queue entry per mutant. A mutant whose tests still pass is a finding (a guard no test protects).
 - Tags: test
-- Status: promoted → CS-03 (days 4: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18)
+- Status: promoted → CS-03 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20; seen on 1 more day after promotion: 2026-11-20)
 - Evidence:
   - 2026-11-15 | thin-check | `M5-07b-review.md` F2 (nine guards survive mutation, the wrong-peer guard included) | tests in `3ed7e622`
   - 2026-11-15 | thin-check | `M5-15-review.md` F3 (mutants M1 and M9 survive; test 5's assertion is vacuous) | fix `912d34c5`
