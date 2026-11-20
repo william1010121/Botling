@@ -30,17 +30,24 @@ vi.mock("../../src/core/agent/agy-capabilities", () => ({ agyWorkerRuntimeEnable
 import { Bot } from "../../src/core/bot";
 import { CodexSession, CodexThreads, MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
 import { AgyAcpProtocol, writeAgySkills } from "../../src/core/agent/agy-acp";
-import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots } from "../../src/core/prompts";
+import { botPrompts, desktopPrompts, withPluginSlots } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
 import type { Engine } from "../../src/core/heads";
+import type { BotProfile } from "../../src/core/store/workspace";
 import { REPORT_SLOT } from "../report-section";
 import { desktop, tempDir, until } from "../helpers";
 
 const recordings: Record<string, string[]> = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "codex-recordings.json"), "utf8"));
 const REPORT = { plugin: "botling.report", id: REPORT_SLOT.id, slot: REPORT_SLOT.slot, line: REPORT_SLOT.line, roles: REPORT_SLOT.roles, tool: { command: "'/Apps/Botling 3' --render-report", docs: "/x/report-blocks.md" } };
 
-function buildSystem(engine: Engine, layout: "legacy" | "v2", folder: string): string {
-  const profile = { id: "demo-id", name: "Demo", role: "manager" as const, folder, memoryPath: ".bot/memory.md", job: null, instructions: "Keep diffs small." };
+function makeProfile(folder: string): BotProfile {
+  return {
+    id: "demo-id", name: "Demo", role: "manager", avatar: "square", folder,
+    memoryPath: ".bot/memory.md", storeDir: join(folder, ".bot"), tools: [], job: null, problem: null, instructions: "Keep diffs small.",
+  };
+}
+
+function buildSystem(engine: Engine, layout: "legacy" | "v2", folder: string, profile = makeProfile(folder)): string {
   const base = botPrompts({ profile, engine, inlineBlocks: true });
   return desktopPrompts(base, profile, engine, true, withPluginSlots([REPORT]), DEFAULT_ORCHESTRATION_RULES, true, layout).system;
 }
@@ -59,40 +66,52 @@ afterEach(async () => {
   fixture.heads.length = 0;
 });
 
-describe("Claude session: legacy -> v2 transition", () => {
-  it("new session gets v2 once; resumed session after legacy -> v2 starts fresh with wake briefing and v2 once", async () => {
+describe("Claude session: new v2 session and legacy -> v2 transition", () => {
+  function makeClaudeBot(initialLayout: "legacy" | "v2") {
     const folder = tempDir("sessions-claude");
-    const storeDir = join(folder, ".bot");
-    mkdirSync(storeDir, { recursive: true });
-    const profile = { id: "demo-id", name: "Demo", role: "manager" as const, folder, memoryPath: ".bot/memory.md", storeDir, job: null, instructions: null };
-    writeFileSync(join(storeDir, "bot.json"), JSON.stringify({ engine: "claude", heads: { engines: ["claude"], answerWith: "claude" } }));
-    const legacy = buildSystem("claude", "legacy", folder);
-    const v2 = buildSystem("claude", "v2", folder);
-    expect(v2.startsWith("<role>\n")).toBe(true);
-    expect(legacy.startsWith("<role>\n")).toBe(false);
-
-    let activeLayout: "legacy" | "v2" = "legacy";
+    const profile = makeProfile(folder);
+    mkdirSync(profile.storeDir, { recursive: true });
+    writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine: "claude", heads: { engines: ["claude"], answerWith: "claude" } }));
+    let layout: "legacy" | "v2" = initialLayout;
     const bot = new Bot({
       profile, deferStartup: true, ledger: { record() {}, forget() {} } as any,
       headConfig(_p, c) { return { ...c, command: "/never-spawn", cwd: folder, allowedTools: [] }; },
       codexConfig(_p, c) { return { command: "/never-spawn", cwd: folder, threads: new CodexThreads(join(folder, "threads")), sessionId: c.sessionId, resume: c.resume, model: c.codexModel, effort: c.effort, instructions: c.systemPrompt, workerInstructions: null }; },
       prompts: (engine, heads) => {
         const base = botPrompts({ profile, engine, heads, inlineBlocks: true });
-        return desktopPrompts(base, profile, engine, true, withPluginSlots([REPORT]), DEFAULT_ORCHESTRATION_RULES, true, activeLayout);
+        return desktopPrompts(base, profile, engine, true, withPluginSlots([REPORT]), DEFAULT_ORCHESTRATION_RULES, true, layout);
       },
       emit() {}, log() {}, idleMs: 600_000, approvalTimeoutMs: 1_000, interruptGraceMs: 10,
     });
     bots.push(bot);
+    return { bot, folder, profile, setLayout: (next: "legacy" | "v2") => { layout = next; } };
+  }
 
-    // Turn 1 on legacy layout.
+  it("a brand-new Claude v2 session receives the v2 system text once", async () => {
+    const { bot, folder, profile } = makeClaudeBot("v2");
+    const v2 = buildSystem("claude", "v2", folder, profile);
+    bot.send("hello");
+    await until(() => fixture.heads[0]?.sent.length);
+    expect(fixture.heads[0].config.resume).toBe(false);
+    expect(fixture.heads[0].config.systemPrompt).toBe(v2);
+    expect(fixture.heads[0].config.systemPrompt.split("<role>\n").length - 1).toBe(1);
+    fixture.heads[0].endTurn();
+  });
+
+  it("resumed session after legacy -> v2 starts fresh (promptHash mismatch) with wake briefing and v2 once", async () => {
+    const { bot, folder, profile, setLayout } = makeClaudeBot("legacy");
+    const legacy = buildSystem("claude", "legacy", folder, profile);
+    const v2 = buildSystem("claude", "v2", folder, profile);
+    expect(v2.startsWith("<role>\n")).toBe(true);
+    expect(legacy.startsWith("<role>\n")).toBe(false);
+
     bot.send("first");
     await until(() => fixture.heads[0]?.sent.length);
     expect(fixture.heads[0].config.systemPrompt).toBe(legacy);
     fixture.heads[0].endTurn();
     await new Promise((r) => setImmediate(r));
 
-    // Switch layout from legacy -> v2 and restart process (same stored session).
-    activeLayout = "v2";
+    setLayout("v2");
     bot.configure({ model: "other" });
     bot.send("second");
     await until(() => fixture.heads[1]?.sent.length);
