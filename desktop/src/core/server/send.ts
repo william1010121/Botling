@@ -191,12 +191,17 @@ export class CoreSend {
       heads: heads && heads.engines.length > 1 ? { handoffs: heads.handoffs, limits: heads.limits } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
       parentName: profile.parent ? this.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
-    }), { ...profile, specialSkills: engine === "claude" ? this.specialSkills(profile).map((skill) => skill.name) : [] }, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, inlineBlocks, promptLayoutFor(this.settingsFile(), profile.folder));
+    }), { ...profile, specialSkills: engine === "claude" ? this.specialSkillsReady(profile).linked : [] }, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, inlineBlocks, promptLayoutFor(this.settingsFile(), profile.folder));
   }
 
   /** The skills only this bot has (special-skills.ts; settings.json `botSkills`): the ones some source has. Reads only. */
   specialSkills(bot: SpecialSkillsBot) {
     return specialSkillsOf(this.settingsFile(), bot, this.options.dataDir);
+  }
+
+  /** The same, made ready for Claude (links and plugin folder kept, as the head's launch wants them): the `--plugin-dir` folders, and the names that linked, which the prompt tells. */
+  specialSkillsReady(bot: SpecialSkillsBot) {
+    return specialSkillDirs(this.options.dataDir, bot.id, this.specialSkills(bot));
   }
 
   /** The slot lines plugins give, each that names a command with that command's line and guide (none without one). */
@@ -230,7 +235,7 @@ export class CoreSend {
     // `mcpServers`: the plugins' own MCP servers, for a head with the engine layer (`--strict-mcp-config` drops them; engine-layer.ts).
     const wiring = claudeWiring(contributions, claudeSkillFolders(own, join(this.options.dataDir, "plugin-skills", "claude")));
     // The bot's special skills (special-skills.ts) are the last --plugin-dir, so the dirs before them are the same as for a bot without any. Claude only: the other engines' roots are shared by every bot.
-    const special = bot ? specialSkillDirs(this.options.dataDir, bot.id, this.specialSkills(bot)) : [];
+    const special = bot ? this.specialSkillsReady(bot).dirs : [];
     return { ...wiring, dirs: [...wiring.dirs, ...special], skillRoots: [...new Set([...skillRootsWiring(contributions, place), ...(common ? [common] : [])])], mcpServers: pluginMcpServers(contributions.claude) };
   }
 

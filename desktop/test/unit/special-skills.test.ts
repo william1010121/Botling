@@ -5,11 +5,17 @@
 //  - the text: the special skills are the very last lines of a v2 text, everything before them is byte for byte the text without them, and without
 //    skills (or in any other layout or engine) nothing about them is in the text;
 //  - the common skill default is ego-browser and clean-flowchart and nothing else.
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { composeSystem, makeContext, normalize } from "../../src/core/prompt-arch";
+import { composeSystem, fragmentById, makeContext, normalize } from "../../src/core/prompt-arch";
+import { Core } from "../../src/core/server";
+import type { Bot } from "../../src/core/bot";
+import { saveProjectRow } from "../../src/core/projects";
+import { Layout } from "../../src/core/store/workspace";
+import { tempDir } from "../helpers";
 import { SPECIAL_SKILLS_CLAUDE_PLUGIN, specialSkillsText } from "../../src/core/prompt-arch/words";
 import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
@@ -66,7 +72,7 @@ describe("finding the skills", () => {
     symlinkSync(real, join(second, "linked"));
     const found = resolveSpecialSkills(["in-first", "in-second", "linked", "no-skill-file", "missing", "../x"], [first, second]);
     expect(found.map((entry) => entry.name)).toEqual(["in-first", "in-second", "linked"]);
-    expect(found[0]!.folder).toBe(join(first, "in-first"));
+    expect(found[0]!.folder).toBe(realpathSync.native(join(first, "in-first")));
     expect(found[2]!.folder.endsWith("owner-folder")).toBe(true);
   });
   it("the sources are the app's own folder, then the user's Claude skills, then ~/.agents/skills", () => {
@@ -83,12 +89,14 @@ describe("the Claude plugin folder of a bot's special skills", () => {
   it("is a plugin named botling-special whose skills are links to the found folders, one folder per bot", () => {
     const data = temp(), sources = temp();
     const colab = skill(sources, "colab-ops");
-    const [dir, ...rest] = specialSkillDirs(data, "BOT-A", [{ name: "colab-ops", folder: colab }]);
+    const made = specialSkillDirs(data, "BOT-A", [{ name: "colab-ops", folder: colab }]);
+    const [dir, ...rest] = made.dirs;
+    expect(made.linked).toEqual(["colab-ops"]);
     expect(rest).toEqual([]);
     expect(dir).toBe(join(data, "plugin-skills", "special", "BOT-A", "claude", SPECIAL_SKILLS_PLUGIN));
     expect(JSON.parse(readFileSync(join(dir!, ".claude-plugin", "plugin.json"), "utf8")).name).toBe(SPECIAL_SKILLS_CLAUDE_PLUGIN);
     expect(readFileSync(join(dir!, "skills", "colab-ops", "SKILL.md"), "utf8")).toContain("name: colab-ops");
-    expect(specialSkillDirs(data, "BOT-B", [])).toEqual([]);
+    expect(specialSkillDirs(data, "BOT-B", [])).toEqual({ dirs: [], linked: [] });
     expect(existsSync(join(data, "plugin-skills", "special", "BOT-B"))).toBe(false);
   });
   it("the prompt's plugin name is the one Claude gives the plugin", () => {
@@ -101,9 +109,9 @@ describe("the Claude plugin folder of a bot's special skills", () => {
     const root = join(data, "plugin-skills", "special", "BOT", "skills");
     writeFileSync(join(root, "keep.txt"), "mine");
     expect(readdirSync(root).sort()).toEqual(["a", "b", "keep.txt"]);
-    expect(specialSkillDirs(data, "BOT", [{ name: "a", folder: a }])).toHaveLength(1);
+    expect(specialSkillDirs(data, "BOT", [{ name: "a", folder: a }]).dirs).toHaveLength(1);
     expect(readdirSync(root).sort()).toEqual(["a", "keep.txt"]);
-    expect(specialSkillDirs(data, "BOT", [])).toEqual([]);
+    expect(specialSkillDirs(data, "BOT", []).dirs).toEqual([]);
     expect(readdirSync(root)).toEqual(["keep.txt"]);
     // The owner's folder is never touched by a removal.
     expect(lstatSync(a).isDirectory()).toBe(true);
@@ -111,7 +119,7 @@ describe("the Claude plugin folder of a bot's special skills", () => {
   it("an id that is not a safe path part gets nothing", () => {
     const data = temp();
     const a = skill(temp(), "a");
-    for (const id of ["..", "a/b", "", null, undefined, "x y"]) expect(specialSkillDirs(data, id as never, [{ name: "a", folder: a }]), String(id)).toEqual([]);
+    for (const id of ["..", "a/b", "", null, undefined, "x y"]) expect(specialSkillDirs(data, id as never, [{ name: "a", folder: a }]), String(id)).toEqual({ dirs: [], linked: [] });
     expect(existsSync(join(data, "plugin-skills"))).toBe(false);
   });
 });
@@ -122,7 +130,7 @@ describe("only the bot that has them gets them (CoreSend.agentWiring)", () => {
   skill(join(data, "special-skills"), "colab-ops");
   const registry = { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] };
   const settings = { botSkills: { [colabFolder]: ["colab-ops", "not-installed"] } };
-  const fake = { plugins: { registry, agentCommands: () => [] }, options: { dataDir: data }, skillPlace: CoreSend.prototype.skillPlace, settingsFile: () => settings, specialSkills: CoreSend.prototype.specialSkills };
+  const fake = { plugins: { registry, agentCommands: () => [] }, options: { dataDir: data }, skillPlace: CoreSend.prototype.skillPlace, settingsFile: () => settings, specialSkills: CoreSend.prototype.specialSkills, specialSkillsReady: CoreSend.prototype.specialSkillsReady };
   const wire = (bot?: { id: string; folder: string; parent?: string | null }) => CoreSend.prototype.agentWiring.call(fake as never, bot);
 
   it("the colab bot's dirs end with its special skills; every other bot, a sub bot of it, and a call without a bot have none", () => {
@@ -200,5 +208,131 @@ describe("the common skill default", () => {
     const script = readFileSync(join(__dirname, "..", "..", "scripts", "seed-common-skills.sh"), "utf8");
     for (const name of COMMON_SKILLS_DEFAULT) expect(script).toContain(`/${name}`);
     expect([...new Set([...script.matchAll(/"\$target\/([A-Za-z0-9._-]+)"/g)].map((match) => match[1]))].sort()).toEqual([...COMMON_SKILLS_DEFAULT].sort());
+  });
+});
+
+
+describe("the fragment's own conditions", () => {
+  const ctx = (engine: "claude" | "codex", specialSkills: readonly string[], v2 = true) => {
+    const profile = { name: "colab", role: "manager" as const, folder: "/p/colab", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "mgr-id" };
+    const made = makeContext(normalize({ profile, inlineBlocks: true, engine }), { profile: { ...profile, specialSkills }, engine, claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES, inlineBlocks: true, layout: "v2" });
+    return { ...made, engine, flags: { ...made.flags, v2 } };
+  };
+  const told = (c: ReturnType<typeof ctx>) => fragmentById("v2.bot-skills")!.when!(c);
+  it("is told to a Claude text written in v2 that has a skill, and to no other text (a v2 text for another engine, a text that is not v2, no names, only names that are not folder names)", () => {
+    expect(told(ctx("claude", ["colab-ops"]))).toBe(true);
+    expect(told(ctx("codex", ["colab-ops"]))).toBe(false);
+    expect(told(ctx("claude", ["colab-ops"], false))).toBe(false);
+    expect(told(ctx("claude", []))).toBe(false);
+    expect(told(ctx("claude", ["bad name", "../x", "a\nb"]))).toBe(false);
+    expect(told(ctx("claude", ["bad name", "ok"]))).toBe(true);
+    expect(composeSystem(ctx("claude", ["bad name"])).text).not.toContain("special skills");
+  });
+});
+
+describe("through the real Core (CoreBots builds each bot's options)", () => {
+  const COLAB = "7320B010-0AD5-404E-823E-C18330424C17", OTHER = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
+  async function withCore<T>(run: (core: Core, colab: Bot, other: Bot, dir: string) => T | Promise<T>): Promise<T> {
+    const dir = tempDir("special-skills-core");
+    const colabFolder = tempDir("special-skills-colab"), otherFolder = tempDir("special-skills-other");
+    for (const folder of [colabFolder, otherFolder]) mkdirSync(join(folder, ".bot"), { recursive: true });
+    skill(join(dir, "special-skills"), "colab-ops");
+    saveProjectRow(dir, { id: COLAB, name: "colab", folder: colabFolder, avatar: "triangle" });
+    saveProjectRow(dir, { id: OTHER, name: "other", folder: otherFolder, avatar: "circle" });
+    writeFileSync(Layout.settings(dir), JSON.stringify({ botSkills: { [colabFolder]: ["colab-ops"] }, promptLayout: { v2: "all" }, inlineBlockGuidance: "all" }));
+    const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true, routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
+    try {
+      const bots = (core as any).bots as Map<string, Bot>;
+      return await run(core, bots.get(COLAB)!, bots.get(OTHER)!, dir);
+    } finally { await core.shutdown(); }
+  }
+
+  it("the colab bot's launch has the special folder (last) and its stamp has the skill; another bot's has neither", async () => {
+    await withCore((_core, colab, other, dir) => {
+      const dirs = colab.options.plugins!().dirs;
+      expect(dirs.at(-1)).toBe(join(dir, "plugin-skills", "special", COLAB, "claude", SPECIAL_SKILLS_PLUGIN));
+      expect(other.options.plugins!().dirs.some((entry) => entry.includes(`${join("plugin-skills", "special")}`))).toBe(false);
+      expect(colab.options.pluginStamp!().some((entry) => entry.startsWith("special:colab-ops="))).toBe(true);
+      expect(other.options.pluginStamp!().some((entry) => entry.startsWith("special:"))).toBe(false);
+      // The stamp of the colab bot is the other's plus the skill: nothing before it moves.
+      expect(colab.options.pluginStamp!().slice(0, other.options.pluginStamp!().length)).toEqual(other.options.pluginStamp!());
+    });
+  });
+  it("the colab bot's Claude text ends with its special skills, a Codex text of it and another bot's text say nothing of them, and the text before the skills is the other's", async () => {
+    await withCore((_core, colab, other) => {
+      const text = colab.options.prompts("claude", null).system;
+      expect(text.startsWith("<role>")).toBe(true);
+      expect(text.endsWith(`${specialSkillsText(["colab-ops"])}\n</bot>`)).toBe(true);
+      expect(colab.options.prompts("codex", null).system).not.toContain("special skills");
+      expect(other.options.prompts("claude", null).system).not.toContain("special skills");
+      expect(text.slice(0, text.indexOf("\n<bot>\n"))).toBe(other.options.prompts("claude", null).system.slice(0, other.options.prompts("claude", null).system.indexOf("\n<bot>\n")));
+    });
+  });
+  it("the prompt tells only a skill that linked: with the plugin folder unmakeable, the text has none", async () => {
+    await withCore((_core, colab, _other, dir) => {
+      // A file where the bot's plugin-skills folder must go: nothing can be linked there.
+      mkdirSync(join(dir, "plugin-skills"), { recursive: true });
+      writeFileSync(join(dir, "plugin-skills", "special"), "in the way");
+      expect(colab.options.plugins!().dirs.some((entry) => entry.includes(join("plugin-skills", "special")))).toBe(false);
+      expect(colab.options.prompts("claude", null).system).not.toContain("special skills");
+    });
+  });
+});
+
+describe("scripts/seed-common-skills.sh", () => {
+  const script = join(__dirname, "..", "..", "scripts", "seed-common-skills.sh");
+  const setup = () => {
+    const home = temp(), data = temp();
+    const owner = join(home, "owner");
+    skill(owner, "ego-browser");
+    mkdirSync(join(home, ".claude", "skills"), { recursive: true });
+    return { home, data, owner, run: (...args: string[]) => spawnSync("bash", [script, data, ...args], { env: { ...process.env, HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude") }, encoding: "utf8" }) };
+  };
+  it("links ego-browser through the owner's own link, also when that link is relative (resolved against the folder it sits in)", () => {
+    const { home, data, owner, run } = setup();
+    symlinkSync(join("..", "..", "owner", "ego-browser"), join(home, ".claude", "skills", "ego-browser"));
+    const out = run();
+    expect(out.status, out.stderr).toBe(0);
+    const link = join(data, "common-skills", "ego-browser");
+    expect(existsSync(join(link, "SKILL.md"))).toBe(true);
+    expect(readlinkSync(link).startsWith("/")).toBe(true);
+    expect(readFileSync(join(link, "SKILL.md"), "utf8")).toContain("name: ego-browser");
+    expect(owner.length).toBeGreaterThan(0);
+  });
+  it("leaves an entry that is already there as it is, and puts nothing but the two defaults in", () => {
+    const { home, data, run } = setup();
+    symlinkSync(join(home, "owner", "ego-browser"), join(home, ".claude", "skills", "ego-browser"));
+    mkdirSync(join(data, "common-skills", "clean-flowchart"), { recursive: true });
+    writeFileSync(join(data, "common-skills", "clean-flowchart", "SKILL.md"), "mine");
+    mkdirSync(join(home, ".claude", "skills", "synced", "x", "clean-flowchart"), { recursive: true });
+    writeFileSync(join(home, ".claude", "skills", "synced", "x", "clean-flowchart", "SKILL.md"), "theirs");
+    mkdirSync(join(data, "common-skills", "ego-browser"));
+    writeFileSync(join(data, "common-skills", "ego-browser", "SKILL.md"), "kept");
+    const out = run();
+    expect(out.status, out.stderr).toBe(0);
+    expect(readFileSync(join(data, "common-skills", "clean-flowchart", "SKILL.md"), "utf8")).toBe("mine");
+    expect(readFileSync(join(data, "common-skills", "ego-browser", "SKILL.md"), "utf8")).toBe("kept");
+    expect(readdirSync(join(data, "common-skills")).sort()).toEqual(["clean-flowchart", "ego-browser"]);
+    expect(out.stdout).toContain("left as it is");
+  });
+  it("copies the account-synced clean-flowchart, and a dry run writes nothing", () => {
+    const { home, data, run } = setup();
+    symlinkSync(join(home, "owner", "ego-browser"), join(home, ".claude", "skills", "ego-browser"));
+    mkdirSync(join(home, ".claude", "skills", "synced", "x", "clean-flowchart"), { recursive: true });
+    writeFileSync(join(home, ".claude", "skills", "synced", "x", "clean-flowchart", "SKILL.md"), "theirs");
+    expect(run("--dry-run").status).toBe(0);
+    expect(existsSync(join(data, "common-skills"))).toBe(false);
+    expect(run().status).toBe(0);
+    expect(readFileSync(join(data, "common-skills", "clean-flowchart", "SKILL.md"), "utf8")).toBe("theirs");
+    expect(lstatSync(join(data, "common-skills", "clean-flowchart")).isSymbolicLink()).toBe(false);
+  });
+  it("refuses an argument it does not know, and a data folder that is not there", () => {
+    const { data, run } = setup();
+    const bad = run("--dryrun");
+    expect(bad.status).toBe(2);
+    expect(bad.stderr).toContain("unknown argument");
+    expect(existsSync(join(data, "common-skills"))).toBe(false);
+    expect(spawnSync("bash", [script, join(data, "missing")], { encoding: "utf8" }).status).toBe(2);
+    expect(execFileSync("bash", ["-n", script]).length).toBe(0);
   });
 });

@@ -13,7 +13,8 @@
 //     `--plugin-dir` (a Claude plugin named `botling.special`: the Skill tool lists them as `botling-special:<name>`), LAST of the dirs;
 //   - a bot written in the v2 layout is told their names in the last lines of its text (`v2.bot-skills`: after `<bot>`'s facts and the user's words), so
 //     everything before them is byte for byte what a bot without special skills is told (prompt cache);
-//   - the plugin stamp carries them: a change restarts that bot's head once it is free, like a plugin turned on.
+//   - the plugin stamp carries them (what the head started with). A changed `botSkills` is read the next time that bot's head starts (it is not watched: restart
+//     the bot, or it happens at its next wake); the prompt changes with it, so a Claude session then starts new, as for any change of the system text.
 // A name that is not a safe folder name, or has no skill in any source, is left out everywhere (the prompt names only skills the bot has).
 import { existsSync, readdirSync, realpathSync, statSync, lstatSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
@@ -87,12 +88,12 @@ export function specialSkillsStamp(found: readonly { name: string; folder: strin
 }
 
 /**
- * Makes (or keeps) the bot's special skills ready for Claude and gives the `--plugin-dir` folder, or [] without any: links the found skills under
+ * Makes (or keeps) the bot's special skills ready for Claude and gives the `--plugin-dir` folder (`dirs`: none without any) and the names that really got linked (`linked`): links the found skills under
  * `<data>/plugin-skills/special/<bot id>/skills` (a link nobody asks for any more is removed), then a Claude plugin folder over that root. Nothing is made for a bot
  * that never had one. An id that is not a safe path part gets none (L-006).
  */
-export function specialSkillDirs(dataDir: string, botId: string | null | undefined, found: readonly { name: string; folder: string }[]): string[] {
-  if (!botId || !BOT_ID.test(botId)) return [];
+export function specialSkillDirs(dataDir: string, botId: string | null | undefined, found: readonly { name: string; folder: string }[]): { dirs: string[]; linked: string[] } {
+  if (!botId || !BOT_ID.test(botId)) return { dirs: [], linked: [] };
   const base = join(dataDir, "plugin-skills", "special", botId);
   const root = join(base, "skills");
   const linked: { name: string; folder: string }[] = [];
@@ -103,5 +104,7 @@ export function specialSkillDirs(dataDir: string, botId: string | null | undefin
       if (!linked.some((skill) => skill.name === entry) && lstatSync(join(root, entry)).isSymbolicLink()) unlinkSync(join(root, entry));
     }
   } catch { /* no root yet */ }
-  return linked.length ? claudeSkillFolders([{ plugin: SPECIAL_SKILLS_PLUGIN, root }], join(base, "claude")) : [];
+  const dirs = linked.length ? claudeSkillFolders([{ plugin: SPECIAL_SKILLS_PLUGIN, root }], join(base, "claude")) : [];
+  // The names the prompt may tell are the ones the bot really has: none when no plugin folder could be made.
+  return { dirs, linked: dirs.length ? linked.map((skill) => skill.name) : [] };
 }

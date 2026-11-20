@@ -58,6 +58,7 @@ export class CoreBots {
   private projectBriefing(...a: Parameters<Core["projectBriefing"]>) { return this.host.projectBriefing(...a); }
   private projectRequests(...a: Parameters<Core["projectRequests"]>) { return this.host.projectRequests(...a); }
   private prompts(...a: Parameters<Core["prompts"]>) { return this.host.prompts(...a); }
+  private specialSkills(...a: Parameters<Core["specialSkills"]>) { return this.host.specialSkills(...a); }
   private refreshWaiting(...a: Parameters<Core["refreshWaiting"]>) { return this.host.refreshWaiting(...a); }
   private replied(...a: Parameters<Core["replied"]>) { return this.host.replied(...a); }
   private get usage() { return this.host.usage; }

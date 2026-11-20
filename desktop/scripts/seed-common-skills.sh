@@ -12,7 +12,7 @@
 set -euo pipefail
 data="${1:-}"
 dry=""
-[ "${2:-}" = "--dry-run" ] && dry=1
+case "${2:-}" in "") ;; --dry-run) dry=1 ;; *) echo "unknown argument: $2" >&2; echo "usage: $0 <data dir> [--dry-run]" >&2; exit 2 ;; esac
 [ -n "$data" ] && [ -d "$data" ] || { echo "usage: $0 <data dir> [--dry-run]  (the folder with settings.json)" >&2; exit 2; }
 config="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 target="$data/common-skills"
@@ -24,7 +24,11 @@ if [ -e "$target/ego-browser" ] || [ -L "$target/ego-browser" ]; then
 elif [ -f "$config/skills/ego-browser/SKILL.md" ]; then
   # One level only: the link the skill's owner keeps current (a version folder inside the ego app would go stale on its next update).
   real="$config/skills/ego-browser"
-  if [ -L "$real" ]; then real="$(readlink "$real")"; fi
+  if [ -L "$real" ]; then
+    real="$(readlink "$real")"
+    # A relative link is relative to the folder it sits in, not to wherever the new link will be.
+    case "$real" in /*) ;; *) real="$config/skills/$real" ;; esac
+  fi
   do_it ln -s "$real" "$target/ego-browser"
   echo "ego-browser: linked to $real"
 else
