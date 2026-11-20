@@ -3,12 +3,13 @@
 import { describe, expect, it } from "vitest";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { AgentRegistry, AGENTS_CAP, agentId, isDetached, newMoveId, SETTLED_KEEP_MS, type AgentRecord, type HostFacts, type LedgerView, type MoveIntent, type StartupHost } from "../../src/core/agent-registry";
+import { AgentRegistry, AGENTS_CAP, FINISHED_KEEP, FINISHED_KEEP_MS, agentId, isDetached, newMoveId, SETTLED_KEEP_MS, type AgentRecord, type HostFacts, type LedgerView, type MoveIntent, type StartupHost } from "../../src/core/agent-registry";
 import { AgentStore, migrationRecords } from "../../src/core/store/agent-store";
 import { INDEX_FORMAT } from "../../src/core/store/subagent-store";
 import { safeToken } from "../../src/core/sub-bots";
 import type { SubagentRecord } from "../../src/core/subagents";
 import type { BotProfile } from "../../src/core/store/workspace";
+import { toSwiftDate } from "../../src/core/store/records";
 import { tempDir } from "../helpers";
 
 const A = "AAAAAAAA-0000-4000-8000-000000000001";
@@ -145,6 +146,101 @@ describe("retention", () => {
     r.reconcile(startup(books, [A, B]));
     expect(r.get(old.id)).toBeUndefined();
     expect(r.get(recent.id)).toBeDefined();
+  });
+});
+
+describe("retention of finished agents that stay with their own host", () => {
+  const done = (id: string, endedAt: number, more: Partial<SubagentRecord> = {}) => sub(id, { status: "completed", endedAt: toSwiftDate(endedAt), ...more });
+
+  it("keeps at most FINISHED_KEEP of them, newest first; running ones, ones owned elsewhere and ones with a move under way stay", () => {
+    const NOW = 10_000_000_000;
+    const r = memory(() => NOW);
+    const away = r.observe(codexHost, sub("task-away", { type: "codex-worker", status: "completed" }));
+    moveTo(r, away, B);               // owned elsewhere from the start: not this rule's
+    const moving = r.observe(claudeHost, done("toolu_moving", NOW - 2_000_000));   // the oldest finished one, but a move of it is under way
+    r.beginMove({ id: newMoveId(), agentId: moving.id, kind: "owner", from: { owner: { botId: A, engine: "claude" } }, to: { owner: { botId: B, engine: "claude" } }, phase: "intent", at: 1 });
+    const records: AgentRecord[] = [];
+    for (let i = 0; i < FINISHED_KEEP + 120; i++) records.push(r.observe(claudeHost, done(`toolu_${i}`, NOW - 1_000_000 + i * 10)));
+    const running = r.observe(claudeHost, sub("toolu_running"));
+    r.save(true);
+    const finished = r.all.filter((record) => record.state !== "running" && !isDetached(record));
+    expect(finished.length).toBeLessThanOrEqual(FINISHED_KEEP + 1);   // +1: the one with the move under way
+    expect(r.get(records[0]!.id)).toBeUndefined();
+    expect(r.get(records[119]!.id)).toBeUndefined();
+    expect(r.get(records[120]!.id)).toBeDefined();
+    expect(r.get(records.at(-1)!.id)).toBeDefined();
+    expect(r.get(moving.id)).toBeDefined();
+    expect(r.get(running.id)).toBeDefined();
+    expect(r.get(away.id)).toBeDefined();
+  });
+
+  it("drops a finished one that ended more than FINISHED_KEEP_MS ago when the registry is reconciled at start; a recent one stays", () => {
+    const T0 = 10_000_000_000;
+    let now = T0;
+    const r = memory(() => now);
+    const old = r.observe(claudeHost, done("toolu_old", T0));
+    now = T0 + FINISHED_KEEP_MS - 10_000;
+    const recent = r.observe(claudeHost, done("toolu_recent", now));
+    now += 20_000;
+    r.reconcile(startup([host(claudeHost, [done("toolu_old", T0), done("toolu_recent", now - 20_000)])], [A]));
+    expect(r.get(old.id)).toBeUndefined();
+    expect(r.byNative(A, "claude", "toolu_old")).toBeUndefined();
+    expect(r.get(recent.id)).toBeDefined();
+  });
+
+  it("an idle worker is not retired by age, however long ago its run ended (it can still be followed up)", () => {
+    const now = 10_000_000_000;
+    const r = memory(() => now);
+    const ancient = now - 3 * FINISHED_KEEP_MS;
+    const out = r.reconcile(startup([host(codexHost, [sub("task-idle", { type: "codex-worker", status: "completed", endedAt: toSwiftDate(ancient) })])], [A], now));
+    const record = r.byNative(A, "codex", "task-idle");
+    expect(record?.state).toBe("idle");
+    expect(out.added).toEqual([record!.id]);
+    r.reconcile(startup([host(codexHost, [sub("task-idle", { type: "codex-worker", status: "completed", endedAt: toSwiftDate(ancient) })])], [A], now));
+    expect(r.byNative(A, "codex", "task-idle")).toBeDefined();
+  });
+
+  it("does not take a finished row of the host book that ended long ago into the registry at start, and says nothing about it", () => {
+    const now = 10_000_000_000;
+    const r = memory(() => now);
+    const out = r.reconcile(startup([host(claudeHost, [done("toolu_ancient", now - FINISHED_KEEP_MS - 60_000), done("toolu_fresh", now - 60_000), sub("toolu_live")])], [A], now));
+    expect(r.byNative(A, "claude", "toolu_ancient")).toBeUndefined();
+    expect(r.byNative(A, "claude", "toolu_fresh")).toBeDefined();
+    expect(r.byNative(A, "claude", "toolu_live")).toBeDefined();
+    expect(out.added).toHaveLength(2);
+    expect(out.added.every((id) => r.get(id) !== undefined)).toBe(true);
+  });
+
+  it("a host-book row that says it ended in the future counts as ended now (a clock that moved back keeps nothing at the top for ever)", () => {
+    const now = 10_000_000_000;
+    const r = memory(() => now);
+    r.reconcile(startup([host(claudeHost, [done("toolu_future", now + 86_400_000)])], [A], now));
+    expect(r.byNative(A, "claude", "toolu_future")?.endedAt).toBe(now);
+  });
+
+  it("of finished ones that ended in the same millisecond, the one added first goes first", () => {
+    const NOW = 10_000_000_000;
+    const r = memory(() => NOW);
+    const records: AgentRecord[] = [];
+    for (let i = 0; i <= FINISHED_KEEP; i++) records.push(r.observe(claudeHost, done(`toolu_tie${i}`, NOW - 1_000)));
+    r.save(true);
+    expect(r.get(records[0]!.id)).toBeUndefined();
+    expect(r.get(records[1]!.id)).toBeDefined();
+    expect(r.get(records.at(-1)!.id)).toBeDefined();
+  });
+
+  it("2 000 finished rows in the file are down to the cap after a start (the host book keeps its own rows)", () => {
+    const NOW = 10_000_000_000;
+    const dir = tempDir("agents-cap");
+    const first = new AgentRegistry(new AgentStore(dir), () => NOW);
+    const list: SubagentRecord[] = [];
+    for (let i = 0; i < 2_000; i++) list.push(done(`toolu_${i}`, NOW - 100_000 + i));
+    const out = first.reconcile(startup([host(claudeHost, list)], [A], NOW));
+    expect(out.added.length).toBeLessThanOrEqual(FINISHED_KEEP);
+    expect(first.all.length).toBeLessThanOrEqual(FINISHED_KEEP);
+    first.flush();
+    const saved = JSON.parse(readFileSync(join(dir, "agents.json"), "utf8")) as { agents: unknown[] };
+    expect(saved.agents.length).toBeLessThanOrEqual(FINISHED_KEEP);
   });
 });
 

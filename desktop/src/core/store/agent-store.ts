@@ -1,5 +1,5 @@
 // agents.json: the agent registry on disk (core/agent-registry.ts). App-wide, because an agent's owner and host can be
-// different bots. Written atomically; progress is debounced 250 ms, while move intents, state changes and owner changes
+// different bots. Written atomically; progress is debounced (PROGRESS_SAVE_MS), while move intents, state changes and owner changes
 // are written at once. A file that cannot be read is moved aside (agents.json.broken-<time>) and the registry starts
 // again from the host books: that is the same as deleting it, which is always safe (every owner becomes the host).
 //
@@ -14,10 +14,31 @@ import { readHeads, type Engine } from "../heads";
 import { readSubagent } from "../subagents";
 import { fromSwiftDate } from "./records";
 import { safeToken } from "../sub-bots";
-import { AGENTS_FORMAT, agentEngine, agentId, hostKind, recordHostKind, stateFor, type AgentRecord, type AgentsFile, type HostFacts } from "../agent-registry";
+import { AGENTS_FORMAT, TERMINAL_STATES, agentEngine, agentId, hostKind, isDetached, recordHostKind, stateFor, type AgentRecord, type AgentsFile, type HostFacts } from "../agent-registry";
 import type { BotProfile } from "./workspace";
 
-const DEBOUNCE_MS = 250;
+/**
+ * Progress (steps counted, a last report) is written at most this often: the file is rewritten whole each time. State
+ * changes, move intents and owner changes are written at once. A crash costs the last second of progress counts only
+ * (`reconcile` reads the host books again at start).
+ */
+export const PROGRESS_SAVE_MS = 1_000;
+/**
+ * The prompt and last report of a finished agent that stays with its own host are written this short: the host book has
+ * the text (the registry copy is read by nothing for such an agent) and `reconcile` fills it in at start. They were
+ * most of a 6-8 MB file.
+ */
+export const PERSISTED_TEXT_LIMIT = 300;
+
+/** The file as it is written: finished agents of their own host with short texts (memory keeps them whole). */
+function persisted(file: AgentsFile): AgentsFile {
+  return { ...file, agents: file.agents.map((record) => {
+    if (isDetached(record) || !(record.state === "idle" || TERMINAL_STATES.has(record.state))) return record;
+    const { prompt, lastReport } = record.summary;
+    if (prompt.length <= PERSISTED_TEXT_LIMIT && (lastReport === null || lastReport.length <= PERSISTED_TEXT_LIMIT)) return record;
+    return { ...record, summary: { ...record.summary, prompt: prompt.slice(0, PERSISTED_TEXT_LIMIT), lastReport: lastReport === null ? null : lastReport.slice(0, PERSISTED_TEXT_LIMIT) } };
+  }) };
+}
 
 export class AgentStore {
   readonly file: string;
@@ -50,7 +71,7 @@ export class AgentStore {
   save(file: AgentsFile): void {
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.latest = null;
-    writeFileAtomic(this.file, JSON.stringify(file));
+    writeFileAtomic(this.file, JSON.stringify(persisted(file)));
   }
 
   saveSoon(file: () => AgentsFile): void {
@@ -61,8 +82,8 @@ export class AgentStore {
       const take = this.latest;
       this.latest = null;
       if (!take) return;
-      try { writeFileAtomic(this.file, JSON.stringify(take())); } catch (error) { this.log(`agents.json save failed: ${(error as Error).message}`); }
-    }, DEBOUNCE_MS);
+      try { writeFileAtomic(this.file, JSON.stringify(persisted(take()))); } catch (error) { this.log(`agents.json save failed: ${(error as Error).message}`); }
+    }, PROGRESS_SAVE_MS);
     this.timer.unref?.();
   }
 
@@ -70,7 +91,7 @@ export class AgentStore {
     const take = this.latest;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.latest = null;
-    if (take) writeFileAtomic(this.file, JSON.stringify(take()));
+    if (take) writeFileAtomic(this.file, JSON.stringify(persisted(take())));
   }
 }
 

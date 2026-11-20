@@ -21,6 +21,7 @@ import type { RosterStore, RosterView } from "./roster";
 import type { DeviceRoster, SessionOptions } from "./session";
 import { grantTierOf, pluginApproved } from "./slots/grant-check";
 import type { CompactionOptions, Db } from "./store";
+import type { MemoryLimitInfo, MemorySentinelOptions } from "./memory-sentinel";
 
 /**
  * M5-18a (D56, §18.3): a plugin's server (program) part runs only when the own `plugin:<name>` row says
@@ -340,8 +341,8 @@ export interface BotlingdOptions {
   session?: SessionOptions;
   /** How long to wait for another holder of the data folder to let go (ms). */
   lockWaitMs?: number;
-  /** The one-time prune + VACUUM of an oversized old server.db (store/compaction.ts): `false` is off; tests lower the sizes and `delayMs`. */
-  compaction?: (CompactionOptions & { delayMs?: number; batchEntries?: number; scanSpan?: number }) | false;
+  /** The prune of an oversized server.db (store/compaction.ts: the first one, then every `everyMs`) and its one-time VACUUM: `false` is off; tests lower the sizes and `delayMs`. */
+  compaction?: (CompactionOptions & { delayMs?: number; everyMs?: number; batchEntries?: number; scanSpan?: number; reclaimPages?: number; maxReclaimPages?: number }) | false;
   /** Packaged Electron run: launch child Node work (plugin host, pdf-text) via utilityProcess.fork. */
   packaged?: boolean;
   electronUtility?: ElectronUtilityContext;
@@ -349,6 +350,13 @@ export interface BotlingdOptions {
   pushTransport?: PushTransport;
   /** Optional per-bot push coalescing window override in ms (defaults to 60,000 ms). */
   pushCoalesceMs?: number;
+  /**
+   * The memory sentinel (memory-sentinel.ts): `false` is off; tests give a low `limitBytes` and a fake `memoryUsage`.
+   * `limitBytes` defaults to BOTLING_MEMORY_LIMIT_MB (3 GB).
+   */
+  memory?: Partial<Pick<MemorySentinelOptions, "limitBytes" | "intervalMs" | "memoryUsage" | "freeBytes" | "writeSnapshot" | "probes">> | false;
+  /** Asked once when memory crossed the limit: stop gracefully and exit non-zero so a service manager starts it again (default: SIGTERM to itself). */
+  onMemoryLimit?: (info: MemoryLimitInfo) => void;
   /** Stops this process for an install of a developer build (default: SIGTERM to itself, as `botlingd stop` sends). Tests replace it. */
   stopSelf?: () => void;
 }

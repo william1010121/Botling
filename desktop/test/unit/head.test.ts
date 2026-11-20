@@ -42,8 +42,11 @@ describe("a bot's head", () => {
     const log = starts(dir);
     expect(log).toHaveLength(1);
     expect(log[0]!.args).toEqual(expect.arrayContaining(["--input-format", "stream-json", "--permission-prompt-tool", "stdio", "--session-id"]));
-    // 1.x's toolbox, Artifact included (switched on with CLAUDE_CODE_ARTIFACT, as `launchEnvironment` does).
-    expect(log[0]!.args.join(" ")).toMatch(/--allowedTools Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,Agent,Task,SendMessage,Artifact(?!,Bash)/);
+    // 1.x's toolbox and Skill, without Artifact: the engine layer (the default since M8, engine-layer.ts) keeps the Artifact
+    // tool off for a head (only a haiku worker an `artifact` handoff designates has it).
+    expect(log[0]!.args.join(" ")).toMatch(/--allowedTools Read,Write,Edit,Glob,Grep,WebSearch,WebFetch,Agent,Task,SendMessage,Skill(?!,Bash)/);
+    expect(log[0]!.args.join(" ")).toMatch(/--disallowedTools \S*\bArtifact\b/);
+    expect(log[0]!.args.join(" ")).not.toMatch(/--allowedTools \S*\bArtifact\b/);
     expect(log[0]!.cwd).toBe(join(dir, "main"));
     const head = JSON.parse(readFileSync(join(dir, "main", "head.json"), "utf8"));
     expect(head).toEqual({ sessionId: log[0]!.session, started: true, promptHash: expect.stringMatching(/^[0-9a-f]{16}$/), lastModelAt: expect.any(Number) });

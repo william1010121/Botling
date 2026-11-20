@@ -726,7 +726,10 @@ describe("botlingd: the prune runs after the start, then the next start VACUUMs"
       // The start returned with nothing pruned yet; the prune follows by itself.
       expect(daemon.store.meta(PRUNED_KEY)).toBeUndefined();
       expect(logs.some((text) => text.includes("started:"))).toBe(true);
-      await until(() => daemon.store.meta(PRUNED_KEY) !== undefined, { timeout: 30_000, what: "the background prune" });
+      // The run's last act is its "pruned" line, after the marker and after the free pages went back (small steps with a
+      // pause each): the marker alone is not the end of the run.
+      await until(() => logs.some((text) => /compaction: pruned \d+ streams/.test(text)), { timeout: 30_000, what: "the background prune to finish" });
+      expect(daemon.store.meta(PRUNED_KEY)).toBeDefined();
       const reader = daemon.store.openReader();
       try {
         const row = readStream(reader, stream)!;
@@ -750,4 +753,145 @@ describe("botlingd: the prune runs after the start, then the next start VACUUMs"
       await again.stop();
     }
   }, 120_000);
+});
+
+describe("periodic prune: the same eviction, repeated, after the one-time run", () => {
+  /** `count` more entries on a stream that exists (a growing state snapshot, re-sent). */
+  function grow(db: Db, stream: StreamId, count: number): void {
+    const botId = stream.slice(4);
+    tx(db, () => { for (let i = 0; i < count; i++) appendEntries(db, stream, [line(botId, `l${i % 7}`, `${BIG}g${i}`, "message.updated")]); });
+  }
+  const markerValue = (db: Db) => String(db.prepare("SELECT value FROM meta WHERE key = ?").get(PRUNED_KEY)!.value);
+
+  it("evicts what came after the one-time prune, keeps the first marker, and says so in one line", async () => {
+    const { db } = open();
+    fillBot(db, A, 60);
+    await prune(db);                                  // the one-time run: marker
+    const first = markerValue(db);
+    grow(db, A, 200);
+    const lines: string[] = [];
+    const { report } = await prune(db, { recurring: true, log: (text) => lines.push(text) });
+    expect(report).toMatchObject({ ran: true, failed: [], stopped: false });
+    const row = readStream(db, A)!;
+    expect(row.head).toBe(260);
+    expect(row.head - row.tail).toBeLessThanOrEqual(SMALL.keepEntries!);
+    expect(verifyStream(db, A).ok).toBe(true);
+    expect(markerValue(db)).toBe(first);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/^compaction: periodic prune: 200 old entries evicted from 1 streams/);
+  });
+
+  it("a run with nothing to evict logs nothing and writes nothing", async () => {
+    const { db } = open();
+    fillBot(db, A, 60);
+    await prune(db);
+    const lines: string[] = [];
+    const changes = () => Number(db.prepare("SELECT total_changes() AS n").get()!.n);
+    const before = changes();
+    const { report } = await prune(db, { recurring: true, log: (text) => lines.push(text) });
+    expect(report).toMatchObject({ ran: true, skipped: null, failed: [], streams: [{ stream: A, evicted: 0 }] });
+    expect(lines).toEqual([]);
+    expect(changes()).toBe(before);
+  });
+
+  it("a one-time run (not recurring) still stops at its marker", async () => {
+    const { db } = open();
+    fillBot(db, A, 60);
+    await prune(db);
+    grow(db, A, 200);
+    expect((await prune(db)).report).toMatchObject({ ran: false, skipped: "done" });
+    expect(readStream(db, A)!.tail).toBe(40);
+  });
+
+  it("the srv: stream's bot.updated rows are cut to the cap again, and the latest state of each live bot stays", async () => {
+    const { db } = open();
+    tx(db, () => {
+      db.prepare("INSERT INTO bots (botId) VALUES ('B1'), ('B2')").run();
+      ensureStream(db, SRV, "s1");
+      appendEntries(db, SRV, [botUpdated("B2", 7), { kind: "settings.updated", body: { settings: settingsView({}) } }]);
+      for (let i = 0; i < 60; i++) appendEntries(db, SRV, [botUpdated("B1", i)]);
+    });
+    await prune(db);
+    tx(db, () => { for (let i = 60; i < 1_060; i++) appendEntries(db, SRV, [botUpdated("B1", i)]); });
+    expect(Number(db.prepare("SELECT count(*) AS n FROM entries WHERE stream = ? AND kind = 'bot.updated'").get(SRV)!.n)).toBeGreaterThan(1_000);
+    await prune(db, { recurring: true, scanSpan: 50 });
+    const kept = Number(db.prepare("SELECT count(*) AS n FROM entries WHERE stream = ? AND kind = 'bot.updated'").get(SRV)!.n);
+    expect(kept).toBeLessThanOrEqual(SMALL.keepEntries! + 2);   // the cap, and the two carried states at the head
+    const states = new Map<string, number>();
+    for (const row of db.prepare("SELECT body FROM entries WHERE stream = ? AND kind = 'bot.updated' ORDER BY seq").all(SRV)) {
+      const bot = (JSON.parse(String(row.body)) as { bot: BotView }).bot;
+      states.set(bot.id, bot.unread);
+    }
+    expect(states.get("B1")).toBe(1_059);
+    expect(states.get("B2")).toBe(7);
+    expect(verifyStream(db, SRV).ok).toBe(true);
+  });
+
+  it("gives the freed pages back in small steps when the file is auto_vacuum INCREMENTAL, and leaves a plain file's free pages for reuse", async () => {
+    const { db } = open();
+    fillBot(db, A, 400);
+    await prune(db, { keepEntries: 10 });
+    expect(runStartupVacuum(db, SMALL).vacuum).toBe("done");   // sets auto_vacuum INCREMENTAL
+    expect(Number(db.pragma("auto_vacuum"))).toBe(2);
+    grow(db, A, 300);
+    const lines: string[] = [];
+    const first = await prune(db, { recurring: true, reclaimPages: 20, log: (text) => lines.push(text) });
+    expect(Number(db.pragma("freelist_count"))).toBe(0);
+    expect(first.commands).toBeGreaterThan(4);                  // the pages went back in several short commands
+    expect(lines.join("\n")).toMatch(/free pages given back/);
+    expect(db.pragma("integrity_check")).toBe("ok");
+    expect(verifyStream(db, A).ok).toBe(true);
+
+    const plain = open();
+    fillBot(plain.db, A, 400);
+    await prune(plain.db, { keepEntries: 10 });
+    grow(plain.db, A, 300);
+    const free = Number(plain.db.pragma("freelist_count"));
+    await prune(plain.db, { recurring: true, reclaimPages: 20 });
+    expect(Number(plain.db.pragma("auto_vacuum"))).toBe(0);
+    expect(Number(plain.db.pragma("freelist_count"))).toBeGreaterThanOrEqual(free);
+  });
+
+  it("at most maxReclaimPages go back in one run", async () => {
+    const { db } = open();
+    fillBot(db, A, 400);
+    await prune(db, { keepEntries: 10 });
+    runStartupVacuum(db, SMALL);
+    grow(db, A, 300);
+    const lines: string[] = [];
+    await prune(db, { recurring: true, reclaimPages: 5, maxReclaimPages: 12, log: (text) => lines.push(text) });
+    // The prune freed far more than 12 pages; only 12 went back (steps of 5, 5, then 2: never past the budget).
+    expect(Number(db.pragma("freelist_count"))).toBeGreaterThan(12);
+    expect(lines.join("\n")).toMatch(/, 12 free pages given back/);
+  });
+
+  it("startBackgroundPrune repeats every everyMs, and stop() ends it", async () => {
+    const { db } = open();
+    fillBot(db, A, 60);
+    const writer = new Writer(db);
+    cleanups.push(() => writer.close());
+    const handle = startBackgroundPrune({ ...SMALL, submit: (command) => writer.submit(command), pause: noPause, delayMs: 10, everyMs: 60 });
+    await until(() => readStream(db, A)!.tail === 40, { what: "the first run" });
+    await writer.submit((tx2) => { for (let i = 0; i < 100; i++) appendEntries(tx2, A, [line("alpha", `l${i % 7}`, `${BIG}r${i}`, "message.updated")]); });
+    await until(() => readStream(db, A)!.tail === 140, { what: "the second run, with no restart" });
+    await writer.submit((tx2) => { for (let i = 0; i < 100; i++) appendEntries(tx2, A, [line("alpha", `l${i % 7}`, `${BIG}s${i}`, "message.updated")]); });
+    await until(() => readStream(db, A)!.tail === 240, { what: "the third run" });
+    await handle.stop();
+    await writer.submit((tx2) => { for (let i = 0; i < 100; i++) appendEntries(tx2, A, [line("alpha", `l${i % 7}`, `${BIG}t${i}`, "message.updated")]); });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(readStream(db, A)!.tail).toBe(240);
+  }, 30_000);
+
+  it("everyMs 0 runs once", async () => {
+    const { db } = open();
+    fillBot(db, A, 60);
+    const writer = new Writer(db);
+    cleanups.push(() => writer.close());
+    const handle = startBackgroundPrune({ ...SMALL, submit: (command) => writer.submit(command), pause: noPause, delayMs: 10, everyMs: 0 });
+    await until(() => readStream(db, A)!.tail === 40, { what: "the one run" });
+    await handle.stop();
+    await writer.submit((tx2) => { for (let i = 0; i < 100; i++) appendEntries(tx2, A, [line("alpha", `l${i % 7}`, `${BIG}u${i}`, "message.updated")]); });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(readStream(db, A)!.tail).toBe(40);
+  }, 30_000);
 });
