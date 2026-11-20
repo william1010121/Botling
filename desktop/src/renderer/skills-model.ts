@@ -31,3 +31,9 @@ export const runningNames = (view: Pick<SkillsView, "running">, max = 4): string
   const names = view.running.map((bot) => bot.name);
   return names.length > max ? `${names.slice(0, max).join(", ")} +${names.length - max}` : names.join(", ");
 };
+
+/** Whether an answer is a skills view (a page never draws one it cannot read: it shows nothing instead). */
+export const isSkillsView = (value: unknown): value is SkillsView => {
+  const view = value as Partial<SkillsView> | null | undefined;
+  return !!view && Array.isArray(view.skills) && Array.isArray(view.bots) && Array.isArray(view.running) && Array.isArray(view.common) && !!view.pending && typeof view.max === "number";
+};

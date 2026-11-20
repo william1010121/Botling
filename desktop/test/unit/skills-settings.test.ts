@@ -182,7 +182,7 @@ describe("Settings → Skills page", () => {
       // The first press only asks; nothing was applied.
       expect(calls.some((c) => c.type === "skills.apply")).toBe(false);
       await click(button(m.el, words.applyConfirm));
-      await click(button(m.el, words.applyConfirm)); // gone after the first (the edits applied)
+      expect(button(m.el, words.applyConfirm)).toBeUndefined(); // the edits applied: the panel is gone
       expect(calls.filter((c) => c.type === "skills.apply")).toEqual([{ type: "skills.apply", mode: "now", seen: ["A", "B"] }]);
     } finally { await m.done(); }
   });
@@ -298,6 +298,11 @@ describe("a bot's Skills block", () => {
       await click(toggle(m.el, words.botToggle("colab-ops")));
       expect(problems.at(-1)).toContain("at most 12");
     } finally { await m.done(); }
+  });
+
+  it("shows nothing for an answer that is not a skills view (a client that answers every command alike)", async () => {
+    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, client: { request: async () => ({ engineDefaults: {} }) } as unknown as Client });
+    try { expect(m.el.textContent).toBe(""); } finally { await m.done(); }
   });
 
   it("shows nothing for a bot the view does not know", async () => {

@@ -189,6 +189,12 @@ const rows: Row[] = [
   { type: "machines.revoke", cmd: () => ({ type: "machines.revoke", id: "m1" }), err: NO_REMOTE, events: [] },
   { type: "machines.remove", cmd: () => ({ type: "machines.remove", id: "m1" }), err: NO_REMOTE, events: [] },
   { type: "machines.check", cmd: () => ({ type: "machines.check", id: "m1" }), err: NO_REMOTE, events: [] },
+  // Settings → Skills: what is read from the host's own skill folders is left out; the shape, the cap and the refusals are the point.
+  { type: "skills.view", cmd: () => ({ type: "skills.view" }), pick: (r) => ({ keys: keys(r), max: r.max, pending: r.pending, lastApplied: r.lastApplied }), events: [],
+    ok: { keys: ["bots", "common", "lastApplied", "max", "pending", "running", "skills"], max: 12, pending: { add: [], remove: [], whenIdle: false }, lastApplied: null } },
+  { type: "skills.setBot", cmd: () => ({ type: "skills.setBot", botId: MAIN, skill: "zz-no-such-skill", on: true }), err: ["not_found", "No skill named “zz-no-such-skill” is in the skill folders."], events: [] },
+  { type: "skills.common", cmd: () => ({ type: "skills.common", skill: "zz-no-such-skill", op: "add" }), err: ["not_found", "No skill named “zz-no-such-skill” can be shared: it is in none of the skill folders."], events: [] },
+  { type: "skills.apply", cmd: () => ({ type: "skills.apply", mode: "cancel" }), pick: (r) => ({ pending: r.pending, lastApplied: r.lastApplied }), ok: { pending: { add: [], remove: [], whenIdle: false }, lastApplied: null }, events: [] },
   { type: "bot.configure", cmd: () => ({ type: "bot.configure", botId: MAIN, model: null }), ok: botState, events: [] },
   { type: "bot.restart", cmd: () => ({ type: "bot.restart", botId: MAIN }), ok: { restart: "asleep" }, events: [] },
   { type: "files.add", cmd: (v, h) => ({ type: "files.add", botId: MAIN, paths: [join(h.folder, "src", "hello.txt")] }), ok: { files: [{ id: "<uuid>", name: "hello.txt", kind: "file" }] }, events: ["files.updated"] },

@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import type { SkillsView } from "../contract";
 import type { Client } from "./client";
 import { Group, Row, why } from "./settings-controls";
-import { botChoices, groupSkills } from "./skills-model";
+import { botChoices, groupSkills, isSkillsView } from "./skills-model";
 import { skillsWords } from "./skills-text";
 
 export function BotSkills({ client, botId, lang, onProblem, onOpenSkills }: { client: Client; botId: string; lang: string | null; onProblem: (problem: string | null) => void; onOpenSkills?: () => void }) {
@@ -13,7 +13,8 @@ export function BotSkills({ client, botId, lang, onProblem, onOpenSkills }: { cl
   const [view, setView] = useState<SkillsView | null>(null);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  useEffect(() => { void client.request({ type: "skills.view" }).then(setView, () => setView(null)); }, [client, botId]);
+  const read = (answer: unknown) => setView(isSkillsView(answer) ? answer : null);
+  useEffect(() => { void client.request({ type: "skills.view" }).then(read, () => setView(null)); }, [client, botId]);
   if (!view) return null;
   const me = view.bots.find((bot) => bot.id === botId);
   if (!me) return null;
@@ -24,8 +25,8 @@ export function BotSkills({ client, botId, lang, onProblem, onOpenSkills }: { cl
   const give = async (skill: string, on: boolean) => {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); onProblem(null);
-    try { setView(await client.request({ type: "skills.setBot", botId, skill, on })); }
-    catch (failure) { onProblem(why(failure)); void client.request({ type: "skills.view" }).then(setView, () => {}); }
+    try { read(await client.request({ type: "skills.setBot", botId, skill, on })); }
+    catch (failure) { onProblem(why(failure)); void client.request({ type: "skills.view" }).then(read, () => {}); }
     finally { inFlight.current = false; setBusy(false); }
   };
   return (

@@ -12,7 +12,7 @@ describe("Settings' pages", () => {
     const plugins = { settingsSections: [{ plugin: "meter", id: "meter.page", title: "Meter", terms: "quota rings", after: "engines", link: null }] } as unknown as PluginsView;
     expect(settingsNav(plugins.settingsSections!).map((group) => [group.title, group.pages.map((page) => page.title)])).toEqual([
       ["App", ["General", "Appearance", "Shortcuts"]],
-      ["Bots", ["Models & workers", "Permissions", "Chat & reports"]],
+      ["Bots", ["Models & workers", "Permissions", "Chat & reports", "Skills"]],
       ["Connect", ["Engine setup", "Plugins", "Meter", "Phone", "Machines"]],
       ["Advanced", ["Updates", "Developer"]],
     ]);
