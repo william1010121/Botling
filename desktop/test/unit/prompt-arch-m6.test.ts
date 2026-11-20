@@ -693,7 +693,7 @@ describe("M6 Component editor (B3 & M22/M24)", () => {
     expect(readFileSync(editorPath, "utf8")).toContain("Custom hand edit");
   });
 
-  it("M24: Core startup passes editorLayout from settings.json promptLayout to prepareLibrary", () => {
+  it("M24: Core startup writes the v2 component-editor agent via prepareLibrary", () => {
     for (const [label, settings, expectedV2] of [
       ["v2-all", { promptLayout: { v2: "all" } }, true],
       ["default-v2", {}, true],

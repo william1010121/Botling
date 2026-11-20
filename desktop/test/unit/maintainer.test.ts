@@ -48,6 +48,28 @@ describe("Maintainer's strings, as the Swift app wrote them", () => {
     expect(readFileSync(editor, "utf8")).toContain("A rule of Maintainer's.");
   });
 
+  it("auto-upgrades an exact pre-M8 legacy component-editor.md (LEGACY_EDITOR_HASHES) without a record, and preserves a 1-char edit verbatim", () => {
+    const legacy = M.editorAgentSonnet as string;
+
+    // a) Exact pre-M8 legacy text without component-editor.json (no record.written): auto-upgraded to v2.
+    const rootLegacy = tempDir("maintainer-legacy-upgrade");
+    const editorLegacy = join(rootLegacy, "plugins", "ccb-core", "claude", "agents", "component-editor.md");
+    mkdirSync(join(rootLegacy, "plugins", "ccb-core", "claude", "agents"), { recursive: true });
+    writeFileSync(editorLegacy, legacy);
+    expect(prepareLibrary(rootLegacy, "sonnet")).toEqual({ editedEditor: false });
+    expect(readFileSync(editorLegacy, "utf8")).toBe(componentEditorAgent("sonnet"));
+
+    // b) Same legacy text with 1 character changed and no record.written: preserved verbatim and flagged.
+    const rootEdited = tempDir("maintainer-legacy-edited");
+    const editorEdited = join(rootEdited, "plugins", "ccb-core", "claude", "agents", "component-editor.md");
+    mkdirSync(join(rootEdited, "plugins", "ccb-core", "claude", "agents"), { recursive: true });
+    const oneCharEdited = legacy.slice(0, -1) + (legacy.endsWith("!") ? "." : "!");
+    expect(oneCharEdited).not.toBe(legacy);
+    writeFileSync(editorEdited, oneCharEdited);
+    expect(prepareLibrary(rootEdited, "sonnet")).toEqual({ editedEditor: true });
+    expect(readFileSync(editorEdited, "utf8")).toBe(oneCharEdited);
+  });
+
   it("what Maintainer is told about the bot that asked (componentAskNote)", () => {
     const root = tempDir("maintainer");
     const folder = join(root, "plugins", "ccb-components", "components");

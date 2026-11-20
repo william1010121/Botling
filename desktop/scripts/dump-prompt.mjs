@@ -19,11 +19,9 @@
 //   --worktree <dir>  the app worktree the session starts in (adds the worktree line)
 //   --app <path>      the app binary named in the report command (default: ~/Applications/Botling 3.app, when it is there)
 //   --no-plugins      leave plugin prompt sections out
-//   --layout <legacy|v2>   the prompt layout (default: settings.json `promptLayout`, else the BOTLING_PROMPT_LAYOUT environment variable, else legacy). `v2` asks for the v2 layout
-//                     for this bot whatever the settings say, and turns the inline block guidance on (v2 writes Claude heads with app workers,
-//                     including project heads, own bots, sub bots, the main bot, and Maintainer, as well as Codex/Antigravity project/own/sub heads
-//                     and M6 worker/card-worker/editor/summarizer roles; non-Claude main/Maintainer and native/onRequest Claude bots still get legacy).
-//                     A v2 text is reported with the size of each section.
+//   --layout v2       optional (v2 is the sole layout since M8; legacy was retired). Passing `--layout v2` (or BOTLING_PROMPT_LAYOUT=v2)
+//                     also enables inline block guidance unless settings.json sets `inlineBlockGuidance: "off"`.
+//                     Every text is reported with the size of each v2 section.
 //
 // Read only. The text is made by bundling the checkout's own TypeScript with esbuild into a temp folder (removed at the
 // end) and calling `CoreSend.prompts()` on a stub host that has only what `prompts()` reads: the options, the profiles
@@ -188,7 +186,7 @@ export async function run(o) {
       const s = super.settings();
       return o.language ? { ...s, language: o.language } : s;
     }
-    // --layout v2 asks for the v2 layout for every bot (and the card guidance it is written for); legacy asks for none; otherwise settings.json's own.
+    // v2 is the sole layout since M8; --layout v2 also enables inline block guidance unless settings.json sets it to "off".
     settingsFile() {
       const raw = super.settingsFile();
       if (o.layout === "v2") return { ...raw, inlineBlockGuidance: raw?.inlineBlockGuidance === "off" ? "off" : "all" };

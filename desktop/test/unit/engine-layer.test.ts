@@ -67,6 +67,11 @@ describe("which folders get the engine layer (settings promptLayout.v2)", () => 
     // The key's own names are not folders ("constructor" is not a layout), so malformed falls back to default (false when fallback=false).
     expect(engineLayerFor({ promptLayout: { constructor: "all" } }, eeg, false)).toBe(false);
   });
+  it("ignores prototype-chain v2 properties (Object.hasOwn guard)", () => {
+    const eeg = "/tmp/eeg";
+    expect(engineLayerFor({ promptLayout: Object.create({ v2: "off" }) }, eeg)).toBe(true);
+    expect(engineLayerFor({ promptLayout: Object.create({ v2: "all" }) }, eeg, false)).toBe(false);
+  });
 });
 
 describe("a head's arguments", () => {

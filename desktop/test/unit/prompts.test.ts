@@ -329,6 +329,6 @@ describe("prompts say what each engine can really do", () => {
     expect(native).toContain("ccb-core:component-editor");
     expect(native).not.toContain("app_handoff");
     const other = { ...profile, id: "other-id" };
-    expect(desktopPrompts(botPrompts({ profile: other, engine: "codex", language: "en" }), other, "codex", true).system).not.toContain('role "component-editor"');
+    expect(desktopPrompts(botPrompts({ profile: other, engine: "codex", language: "en" }), other, "codex", true).system).not.toContain('role="component-editor"');
   });
 });

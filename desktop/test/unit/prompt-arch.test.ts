@@ -11,7 +11,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   ALL_FRAGMENTS,
-  MAINTAINER_PROMPT_ID,
   V2_AGY_WORKER_SECTIONS,
   V2_CODEX_WORKER_SECTIONS,
   V2_SECTIONS,
@@ -28,6 +27,7 @@ import {
   normalize,
   type NormalInput,
 } from "../../src/core/prompt-arch";
+import { MAINTAINER_PROMPT_ID } from "../../src/core/prompt-arch/words";
 import {
   V2_AGY_HEAD_BUDGET,
   V2_AGY_WORKER_BUDGET,
@@ -177,6 +177,9 @@ describe("the v2 builder invariants", () => {
       }
     }
     expect(ALL_FRAGMENTS.filter((f) => !SCHEMA_ORDER.includes(f.section))).toEqual([]);
+    expect(typeof MAINTAINER_PROMPT_ID).toBe("string");
+    expect(MAINTAINER_PROMPT_ID.length).toBeGreaterThan(0);
+    expect(makeProfile("maintainer").id).toBe(MAINTAINER_PROMPT_ID);
   });
 
   it("manifest slices match rendered fragment text verbatim across heads and workers", () => {
@@ -226,6 +229,33 @@ describe("desktopPrompts composition contract", () => {
     const replyBody = parseSections(a).sections.find((s) => s.id === "reply")!.body;
     expect(replyBody.indexOf("FIRST results line.")).toBeGreaterThan(-1);
     expect(replyBody.indexOf("SECOND results line.")).toBeGreaterThan(replyBody.indexOf("FIRST results line."));
+  });
+
+  it("sets customRules when only onRequestLine is overridden on an onRequest Claude bot (and ignores it when delegation is always)", () => {
+    const onRequestOnlyRules = {
+      ...DEFAULT_ORCHESTRATION_RULES,
+      onRequestLine: () => [{ id: "custom.or", kind: "P" as const, text: "Custom on-request delegation rule." }],
+    };
+    const prof = makeProfile("projectHead", "or");
+    const make = (delegation: "always" | "onRequest", rules = onRequestOnlyRules) => {
+      const input = normalize({ profile: { ...prof, instructions: null }, language: "en", engine: "claude", inlineBlocks: true, rules });
+      const desktop: DesktopLayer = { profile: { ...prof, delegation }, engine: "claude", claudeWorkers: true, slots: [], rules, inlineBlocks: true, maintainer: null };
+      return makeContext(input, desktop);
+    };
+
+    const customOnReq = make("onRequest");
+    expect(customOnReq.flags.onRequest).toBe(true);
+    expect(customOnReq.flags.customRules).toBe(true);
+    expect(composeSystem(customOnReq).text).toContain("Custom on-request delegation rule.");
+
+    const alwaysCtx = make("always");
+    expect(alwaysCtx.flags.onRequest).toBe(false);
+    expect(alwaysCtx.flags.customRules).toBe(false);
+    expect(composeSystem(alwaysCtx).text).not.toContain("Custom on-request delegation rule.");
+
+    const defaultOnReq = make("onRequest", DEFAULT_ORCHESTRATION_RULES);
+    expect(defaultOnReq.flags.onRequest).toBe(true);
+    expect(defaultOnReq.flags.customRules).toBe(false);
   });
 });
 
@@ -318,7 +348,6 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
                     plugin: kind === "subBot" ? "acme.coach" : undefined,
                     slots: [
                       { id: "botling.report.page", slot: "reply.output", line: "Report line.", roles: ["main", "manager", "bot"], tool: { command: "rpt", docs: "/d/r.md" } },
-                      { id: "s.work", slot: "work.rules", line: "Work slot.", roles: ["manager"] },
                       { id: "s.actions", slot: "actions.tags", line: "Actions slot.", roles: ["manager"] },
                       { id: "s.state", slot: "state.extra", line: "State slot.", roles: ["manager"] },
                     ],
@@ -337,7 +366,7 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
     // Worker & specialized roles
     collect(composeClaudeWorker({ coordinatorName: "Proj1", workingFolder: "/tmp/p-1", shotCommand: "shot", agentDefinition: "Specialist." }).manifest);
     collect(composeCardWorker({ scriptsDir: "/tmp/p-1/.bot/card-scripts" }).manifest);
-    collect(composeComponentEditorV2("sonnet").manifest);
+    collect(composeComponentEditorV2({ model: "sonnet" }).manifest);
     collect(composeSummarizer({ language: "en" }).manifest);
     const codexCtx = makeMatrixCtx({
       kind: "ownBot", engine: "codex", inlineBlocks: false, claudeWorkers: true, delegation: "always", withHeads: false,
@@ -381,7 +410,7 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
     expect(parseSections(card.text).stray).toBe("");
     expect(card.text).not.toContain("Files touched");
 
-    const editor = composeComponentEditorV2("sonnet");
+    const editor = composeComponentEditorV2({ model: "sonnet" });
     expect(editor.text.length).toBeLessThanOrEqual(V2_EDITOR_BUDGET);
     expect(parseSections(editor.text).stray).toBe("");
 
@@ -449,7 +478,7 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
     }
     expect(absolutesOutsideInvariants(composeClaudeWorker({ coordinatorName: "Proj", workingFolder: "/tmp/p" }).text)).toBeLessThanOrEqual(7);
     expect(absolutesOutsideInvariants(composeCardWorker({ scriptsDir: "/tmp/p/.bot/card-scripts" }).text)).toBeLessThanOrEqual(8);
-    expect(absolutesOutsideInvariants(composeComponentEditorV2("sonnet").text)).toBeLessThanOrEqual(7);
+    expect(absolutesOutsideInvariants(composeComponentEditorV2({ model: "sonnet" }).text)).toBeLessThanOrEqual(7);
     expect(absolutesOutsideInvariants(composeSummarizer({ language: "en" }).text)).toBeLessThanOrEqual(2);
     expect(absolutesOutsideInvariants(composeCodexWorker(makeMatrixCtx({ kind: "projectHead", engine: "codex", inlineBlocks: false, claudeWorkers: true, delegation: "always", withHeads: false }), { specLocked: true }).text)).toBeLessThanOrEqual(15);
     expect(absolutesOutsideInvariants(composeAgyWorker(makeMatrixCtx({ kind: "projectHead", engine: "agy", inlineBlocks: false, claudeWorkers: true, delegation: "always", withHeads: false })).text)).toBeLessThanOrEqual(13);
