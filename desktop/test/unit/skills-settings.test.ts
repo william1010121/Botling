@@ -3,16 +3,18 @@
 // and a bot's Skills block with a fake client (a detached jsdom tree: no window, no focus), and what the page decides from a view.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MAIN_COMMANDS, RENDERER_COMMANDS, SKILL_CATEGORIES, SkillsView, parseInbound, type SkillView } from "../../src/contract";
 import { Core } from "../../src/core/server";
+import { settingsView } from "../../src/core/settings";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { COMMAND_SCOPES } from "../../src/protocol/scopes";
 import { COMMAND_ROUTES } from "../../src/server/intents/commands";
 import { READ_COMMANDS } from "../../src/main-v3/adapter-types";
 import { BotSkills } from "../../src/renderer/BotSkills";
+import { BotSettings } from "../../src/renderer/BotPanelSettings";
 import { SkillsSettings } from "../../src/renderer/SkillsSettings";
 import { botChoices, canShare, groupSkills, pendingCounts, runningNames, sharedOn } from "../../src/renderer/skills-model";
 import { skillsWords } from "../../src/renderer/skills-text";
@@ -82,6 +84,9 @@ describe("the core answers skills commands", () => {
       expect(shared.common.sort()).toEqual(["colab-ops", "ego-browser"]);
       expect(existsSync(join(data, "common-skills", "colab-ops", "SKILL.md"))).toBe(true);
       expect(shared.lastApplied).toMatchObject({ add: ["colab-ops"], auto: true });
+      // A head's stamp names the shared set by real folder: the applied link is in it, so each bot restarts once when it is next free.
+      const stamp: string[] = core.bots.get(MAIN_BOT_ID).options.pluginStamp();
+      expect(stamp.filter((line) => line.startsWith("common:"))).toEqual([`common:colab-ops=${realpathSync.native(join(home, ".claude", "skills", "colab-ops"))}`, `common:ego-browser=${realpathSync.native(join(data, "common-skills", "ego-browser"))}`]);
       const stopped = await run({ type: "skills.common", skill: "ego-browser", op: "remove" });
       expect(stopped.common).toEqual(["colab-ops"]);
       expect((await run({ type: "skills.apply", mode: "cancel" })).pending).toEqual({ add: [], remove: [], whenIdle: false });
@@ -241,6 +246,49 @@ describe("Settings → Skills page", () => {
     try { expect(old.el.querySelector(".plugins-toast")).toBeNull(); } finally { await old.done(); }
   });
 
+  it("looks again every 3 s only while edits are pending, and stops when they are gone or the page closes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let answer = baseView({ pending: { add: ["colab-ops"], remove: [], whenIdle: true }, running: [{ id: "A", name: "Alpha" }] });
+      const views: number[] = [];
+      const m = await mount(SkillsSettings, { lang: "en", client: { request: async (cmd: Req) => { if (cmd.type === "skills.view") views.push(Date.now()); return answer; } } as unknown as Client });
+      try {
+        expect(views).toHaveLength(1);
+        await act(async () => { vi.advanceTimersByTime(3_000); });
+        expect(views).toHaveLength(2);
+        // The edits applied (by themselves): the next look sees none and the looking stops.
+        answer = baseView();
+        await act(async () => { vi.advanceTimersByTime(3_000); });
+        expect(views).toHaveLength(3);
+        await act(async () => { vi.advanceTimersByTime(9_000); });
+        expect(views).toHaveLength(3);
+        expect(vi.getTimerCount()).toBe(0);
+        answer = baseView({ pending: { add: ["colab-ops"], remove: [], whenIdle: false }, running: [{ id: "A", name: "Alpha" }] });
+        await click(toggle(m.el, words.sharedToggle("colab-ops")));
+        expect(vi.getTimerCount()).toBe(1);
+      } finally { await m.done(); }
+      expect(vi.getTimerCount()).toBe(0);
+      const before = views.length;
+      await act(async () => { vi.advanceTimersByTime(9_000); });
+      expect(views).toHaveLength(before);
+      // Nothing pending from the start: it never looks again by itself.
+      const quiet = await mount(SkillsSettings, { lang: "en", client: { request: async () => baseView() } as unknown as Client });
+      try { expect(vi.getTimerCount()).toBe(0); } finally { await quiet.done(); }
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("an answer that is not a skills view is not drawn: the page says skills are unavailable", async () => {
+    const m = await mount(SkillsSettings, { lang: "en", client: { request: async () => ({ engineDefaults: {} }) } as unknown as Client });
+    try { expect(m.el.textContent).toContain(words.unavailable); expect(m.el.querySelector("input")).toBeNull(); } finally { await m.done(); }
+    // A command whose answer is not a view keeps the view there is and says so.
+    const m2 = await mount(SkillsSettings, { lang: "en", client: { request: async (cmd: Req) => (cmd.type === "skills.common" ? { nope: true } : baseView()) } as unknown as Client });
+    try {
+      await click(toggle(m2.el, words.sharedToggle("colab-ops")));
+      expect(m2.el.textContent).toContain(words.unavailable);
+      expect(toggle(m2.el, words.sharedToggle("colab-ops"))).not.toBeNull();
+    } finally { await m2.done(); }
+  });
+
   it("speaks Traditional Chinese", async () => {
     const m = await mount(SkillsSettings, { client: { request: async () => baseView({ pending: { add: ["colab-ops"], remove: [], whenIdle: false } }) } as unknown as Client, lang: "zh-Hant" });
     try { expect(m.el.textContent).toContain("待套用"); expect(m.el.textContent).toContain("瀏覽器"); } finally { await m.done(); }
@@ -288,6 +336,22 @@ describe("a bot's Skills block", () => {
     } finally { await m.done(); }
   });
 
+  it("a double tap gives once: one command while the first is under way", async () => {
+    let release: (value: unknown) => void = () => {};
+    const calls: Req[] = [];
+    const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, client: { request: async (cmd: Req) => {
+      calls.push(cmd);
+      if (cmd.type === "skills.setBot") return new Promise((resolve) => { release = resolve; });
+      return baseView();
+    } } as unknown as Client });
+    try {
+      const box = toggle(m.el, words.botToggle("colab-ops"))!;
+      await act(async () => { box.click(); box.click(); });
+      expect(calls.filter((c) => c.type === "skills.setBot")).toHaveLength(1);
+      await act(async () => release(baseView()));
+    } finally { await m.done(); }
+  });
+
   it("a refused give is reported through onProblem", async () => {
     const problems: (string | null)[] = [];
     const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: (p: string | null) => problems.push(p), client: { request: async (cmd: Req) => {
@@ -303,6 +367,18 @@ describe("a bot's Skills block", () => {
   it("shows nothing for an answer that is not a skills view (a client that answers every command alike)", async () => {
     const m = await mount(BotSkills, { botId: "A", lang: "en", onProblem: () => {}, client: { request: async () => ({ engineDefaults: {} }) } as unknown as Client });
     try { expect(m.el.textContent).toBe(""); } finally { await m.done(); }
+  });
+
+  it("a bot's settings show the block only when the bot has a Claude head", async () => {
+    const botView = (engines: string[]) => ({ botId: "A", engines, primary: null, primaryEffective: engines[0], model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, codexModel: null });
+    for (const [engines, shown] of [[["claude"], true], [["codex", "claude"], true], [["codex"], false], [["agy"], false]] as const) {
+      const m = await mount(BotSettings, { bot: { id: "A", heads: engines } as any, settings: settingsView({}), client: { request: async (cmd: Req) => {
+        if (cmd.type === "bot.settings") return botView([...engines]);
+        if (cmd.type === "skills.view") return baseView();
+        return { models: [], status: "error", source: "", message: "x" };
+      } } as unknown as Client });
+      try { expect(!!toggle(m.el, words.botToggle("colab-ops")), engines.join("+")).toBe(shown); } finally { await m.done(); }
+    }
   });
 
   it("shows nothing for a bot the view does not know", async () => {

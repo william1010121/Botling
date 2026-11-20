@@ -10,6 +10,7 @@ import { specialSkillNames } from "../../src/core/special-skills";
 import {
   SkillsService, applyCommon, listSkills, markCommon, parseSkillFile, readPending, setBotSkill, skillCategory, writePending, type SkillsBotRow,
 } from "../../src/core/skills-service";
+import { CoreSkills, botAtWork } from "../../src/core/server/skills";
 import { tempDir } from "../helpers";
 
 /** A skill folder: SKILL.md with a front matter. */
@@ -105,6 +106,13 @@ describe("markCommon (pending edits of the shared list)", () => {
     expect(() => markCommon(none, "nowhere", "add", state)).toThrow(ContractError);
     expect(() => markCommon(none, "../x", "add", state)).toThrow(ContractError);
     expect(() => markCommon(none, "constructor", "add", state)).toThrow(ContractError);
+  });
+  it("at most 200 edits wait on each side: one more is refused", () => {
+    const many = Array.from({ length: 200 }, (_, i) => `k${i}`);
+    const full = { add: many, remove: [], whenIdle: false };
+    expect(() => markCommon(full, "x", "add", { common: [], addable: [...many, "x"] })).toThrow(ContractError);
+    expect(markCommon({ add: many.slice(1), remove: [], whenIdle: false }, "x", "add", { common: [], addable: [...many, "x"] }).add).toHaveLength(200);
+    expect(() => markCommon({ add: [], remove: many, whenIdle: false }, "x", "remove", { common: [...many, "x"], addable: [] })).toThrow(ContractError);
   });
   it("is the same state when marked twice", () => {
     const once = markCommon(none, "x", "add", state);
@@ -231,13 +239,47 @@ describe("applyCommon (the shared folder)", () => {
     expect(done.add).toEqual([]); expect(done.remove).toEqual([]);
     expect(existsSync(join(w.dir, "outside", "SKILL.md"))).toBe(true);
   });
-  it("the shared folder being a link elsewhere is not followed to delete: only entries of it are touched", () => {
+  it("the shared folder being a link elsewhere (the user's own skills) is not followed: every edit fails, nothing there is moved or linked", () => {
     const w = world();
-    const real = skill(w.user, "a");
+    const mine = join(w.dir, "my-skills");
+    skill(mine, "keep-me", "the user's own folder");
+    skill(w.user, "colab-ops");
+    symlinkSync(mine, w.common);
+    const done = applyCommon({ dataDir: w.data, env: w.env, home: w.home, pending: { add: ["colab-ops"], remove: ["keep-me"], whenIdle: false } });
+    expect(done).toEqual({ add: [], remove: [], failed: ["keep-me", "colab-ops"] });
+    expect(readFileSync(join(mine, "keep-me", "SKILL.md"), "utf8")).toContain("the user's own folder");
+    expect(existsSync(join(mine, "colab-ops"))).toBe(false);
+    expect(existsSync(join(w.special, "keep-me"))).toBe(false);
+  });
+  it("a copy is not moved into a special-skills folder that is a link elsewhere", () => {
+    const w = world();
+    skill(w.common, "c", "the copy");
+    const elsewhere = join(w.dir, "elsewhere");
+    mkdirSync(elsewhere, { recursive: true });
+    symlinkSync(elsewhere, w.special);
+    expect(applyCommon({ dataDir: w.data, env: w.env, home: w.home, pending: { add: [], remove: ["c"], whenIdle: false } })).toEqual({ add: [], remove: [], failed: ["c"] });
+    expect(readFileSync(join(w.common, "c", "SKILL.md"), "utf8")).toContain("the copy");
+    expect(existsSync(join(elsewhere, "c"))).toBe(false);
+  });
+  it("a link in the shared folder that leads to no skill any more gives way to the new link", () => {
+    const w = world();
+    const real = skill(w.user, "ego-browser");
     mkdirSync(w.common, { recursive: true });
-    symlinkSync(real, join(w.common, "a"));
-    applyCommon({ dataDir: w.data, env: w.env, home: w.home, pending: { add: [], remove: ["a"], whenIdle: false } });
-    expect(realpathSync(real)).toBe(realpathSync(join(w.user, "a")));
+    symlinkSync(join(w.dir, "moved-away"), join(w.common, "ego-browser"));
+    expect(applyCommon({ dataDir: w.data, env: w.env, home: w.home, pending: { add: ["ego-browser"], remove: [], whenIdle: false } })).toEqual({ add: ["ego-browser"], remove: [], failed: [] });
+    expect(readlinkSync(join(w.common, "ego-browser"))).toBe(real);
+    expect(existsSync(join(w.common, "ego-browser", "SKILL.md"))).toBe(true);
+  });
+  it("a dangling link with no source to link stays (failed), and a folder without SKILL.md is never replaced", () => {
+    const w = world();
+    mkdirSync(w.common, { recursive: true });
+    symlinkSync(join(w.dir, "moved-away"), join(w.common, "gone"));
+    skill(w.user, "half");
+    mkdirSync(join(w.common, "half", "notes"), { recursive: true });
+    expect(applyCommon({ dataDir: w.data, env: w.env, home: w.home, pending: { add: ["gone", "half"], remove: [], whenIdle: false } })).toEqual({ add: [], remove: [], failed: ["gone", "half"] });
+    expect(lstatSync(join(w.common, "gone")).isSymbolicLink()).toBe(true);
+    expect(lstatSync(join(w.common, "half")).isDirectory()).toBe(true);
+    expect(existsSync(join(w.common, "half", "notes"))).toBe(true);
   });
 });
 
@@ -357,6 +399,16 @@ describe("SkillsService", () => {
     expect(view.lastApplied).toMatchObject({ add: ["colab-ops"], bots: 2, auto: false });
   });
 
+  it("a running sub bot is seen when the page showed it or its parent", () => {
+    const w = world();
+    skill(w.user, "a");
+    const { svc } = service(w, [row("P"), row("S", { parent: "P", working: true })]);
+    svc.common("a", "add");
+    expect(() => svc.apply("now", ["X"])).toThrow(ContractError);
+    expect(svc.view().bots.find((bot) => bot.id === "P")!.running).toBe(true); // the page shows the parent as running
+    expect(svc.apply("now", ["P"]).lastApplied).toMatchObject({ add: ["a"], auto: false });
+  });
+
   it("apply now with nothing running needs no `seen`, and with nothing pending is no change", () => {
     const w = world();
     skill(w.user, "a");
@@ -438,6 +490,40 @@ describe("SkillsService", () => {
     expect(existsSync(join(w.common, "a", "SKILL.md"))).toBe(true);
   });
 
+  it("a settings.json that is there but cannot be read refuses every change and is left as it was (never written over)", () => {
+    for (const text of ["{ not json", "[1, 2]", "null"]) {
+      const w = world();
+      skill(w.user, "a");
+      skill(w.common, "b");
+      writeFileSync(w.settings, text);
+      const { svc, changes } = service(w, [row("A")]);
+      expect(() => svc.common("a", "add"), text).toThrow(ContractError);
+      expect(() => svc.apply("cancel"), text).toThrow(ContractError);
+      expect(() => svc.apply("whenIdle"), text).toThrow(ContractError);
+      expect(() => svc.setBot("A", "a", true), text).toThrow(ContractError);
+      expect(() => svc.resume(), text).not.toThrow(); // the core's start is never stopped by it
+      expect(svc.view().common, text).toEqual(["b"]); // the page still shows what there is
+      expect(readFileSync(w.settings, "utf8")).toBe(text);
+      expect(existsSync(join(w.common, "a"))).toBe(false);
+      expect(changes.n).toBe(0);
+    }
+  });
+
+  it("no settings.json is no settings, and an edit that changes nothing writes nothing", () => {
+    const w = world();
+    skill(w.user, "a");
+    skill(w.common, "b");
+    const { svc } = service(w, [row("A", { working: true })]);
+    expect(svc.view().pending).toEqual({ add: [], remove: [], whenIdle: false });
+    svc.apply("cancel");
+    svc.common("a", "undo");
+    svc.common("b", "add"); // shared already
+    svc.resume();
+    expect(existsSync(w.settings)).toBe(false);
+    svc.common("a", "add");
+    expect(JSON.parse(readFileSync(w.settings, "utf8"))).toEqual({ skillsPending: { add: ["a"], remove: [], whenIdle: false } });
+  });
+
   it("a plugin's skill is listed but cannot be made shared or given to one bot", () => {
     const w = world();
     skill(join(w.dir, "plug"), "botling-report");
@@ -478,6 +564,53 @@ describe("SkillsService clock", () => {
     expect(vi.getTimerCount()).toBe(1);
     svc.stop();
     expect(vi.getTimerCount()).toBe(0);
+  });
+});
+
+describe("botAtWork (what running means for Settings → Skills)", () => {
+  const member = (working = false, subagents = 0) => ({ working, subagents: { running: Array.from({ length: subagents }) } });
+  it("a turn of any head, or a subagent still running, is at work; nothing else is", () => {
+    expect(botAtWork({ members: [member()] })).toBe(false);
+    expect(botAtWork({ members: [member(), member()] })).toBe(false);
+    expect(botAtWork({ members: [member(true)] })).toBe(true);
+    expect(botAtWork({ members: [member(), member(true)] })).toBe(true); // the partner head's turn
+    expect(botAtWork({ members: [member(false, 1)] })).toBe(true); // a subagent with no turn
+    expect(botAtWork({ members: [member(), member(false, 2)] })).toBe(true);
+  });
+});
+
+describe("CoreSkills (the core's wiring)", () => {
+  it("hands the service the bots with what running means (a partner head's turn, a subagent), the plugins' skill folders, and tells every bot to look at its stamp", () => {
+    const w = world();
+    skill(w.user, "s1");
+    skill(join(w.dir, "plug"), "botling-report");
+    const reloads: string[] = [];
+    const bot = (id: string, members: { working: boolean; subagents: { running: unknown[] } }[], parent: string | null = null) => {
+      const self = { profile: { id, name: `Bot ${id}`, folder: `/nowhere/${id}`, parent, role: "bot" }, members, working: members[0]!.working, subagents: members[0]!.subagents, reloadPlugins: () => reloads.push(id) };
+      return self;
+    };
+    const quiet = { working: false, subagents: { running: [] } };
+    const bots = new Map<string, unknown>([
+      ["A", bot("A", [quiet])],
+      ["B", bot("B", [quiet, { working: true, subagents: { running: [] } }])], // its partner head has a turn
+      ["C", bot("C", [{ working: false, subagents: { running: [{}] } }])], // a subagent, no turn
+      ["S", bot("S", [quiet], "A")],
+    ]);
+    const host = { options: { dataDir: w.data }, bots, plugins: { registry: { skillRoots: () => [{ plugin: "botling.report", root: join(w.dir, "plug"), extra: 1 }] } }, log: () => {} };
+    const saved = { home: process.env.HOME, claude: process.env.CLAUDE_CONFIG_DIR };
+    process.env.HOME = w.home; process.env.CLAUDE_CONFIG_DIR = w.env.CLAUDE_CONFIG_DIR;
+    try {
+      const { service: svc } = new CoreSkills(host as never);
+      const view = svc.view();
+      expect(view.running.map((one) => one.id)).toEqual(["B", "C"]);
+      expect(view.bots.map((one) => one.id)).toEqual(["A", "B", "C"]); // a sub bot is in its parent's row
+      expect(view.skills.find((one) => one.name === "botling-report")).toMatchObject({ source: "plugin", where: "botling.report" });
+      svc.setBot("A", "s1", true);
+      expect(reloads.sort()).toEqual(["A", "B", "C", "S"]);
+    } finally {
+      if (saved.home === undefined) delete process.env.HOME; else process.env.HOME = saved.home;
+      if (saved.claude === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = saved.claude;
+    }
   });
 });
 

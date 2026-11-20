@@ -11,7 +11,7 @@ import { isAbsolute, join } from "node:path";
 import { ContractError, type SkillCategory, type SkillView, type SkillsView, SKILL_CATEGORIES } from "../contract";
 import { realFolder } from "./inline-blocks";
 import { SPECIAL_SKILL_NAME } from "./prompt-arch/words";
-import { readSettings, writeSettings, type RawSettings } from "./settings";
+import { writeSettings, type RawSettings } from "./settings";
 import { SPECIAL_SKILLS_MAX, SPECIAL_SKILLS_SETTING, specialSkillNames, specialSkillSources, type SpecialSkillsBot } from "./special-skills";
 
 /** The settings.json key of the shared list's edits not applied yet. */
@@ -181,6 +181,9 @@ export function listSkills(input: ListInput): SkillView[] {
 
 export interface Applied { add: string[]; remove: string[]; failed: string[] }
 
+/** A folder (links followed) with a SKILL.md. */
+const isSkillFolder = (folder: string) => { try { return statSync(folder).isDirectory() && existsSync(join(folder, "SKILL.md")); } catch { return false; } };
+
 /**
  * Makes the shared folder what the pending edits say. Nothing is deleted that is not a link: an added skill is a link to the folder it was found in
  * (the user's own link, so its updates flow through), a removed link goes, and a removed copy moves to `<data>/special-skills` (where it is still a
@@ -192,6 +195,11 @@ export function applyCommon(input: { dataDir: string; env?: NodeJS.ProcessEnv; h
   const common = join(input.dataDir, "common-skills");
   const done: Applied = { add: [], remove: [], failed: [] };
   const fail = (name: string) => { if (!done.failed.includes(name)) done.failed.push(name); };
+  // The shared folder and special-skills are the app's own real folders: one that is a link (to the user's ~/.claude/skills, say) is not followed to
+  // move or link anything inside it (L-002), and every edit that needs it fails.
+  const linked = (folder: string) => { try { const stat = lstatSync(folder, { throwIfNoEntry: false }); return !!stat && !stat.isDirectory(); } catch { return true; } };
+  if (linked(common)) return { add: [], remove: [], failed: [...new Set([...input.pending.remove, ...input.pending.add])] };
+  const keepRoot = join(input.dataDir, "special-skills");
   for (const name of input.pending.remove) {
     if (!SPECIAL_SKILL_NAME.test(name)) { fail(name); continue; }
     const entry = join(common, name);
@@ -200,9 +208,9 @@ export function applyCommon(input: { dataDir: string; env?: NodeJS.ProcessEnv; h
       if (!stat) { done.remove.push(name); continue; }
       if (stat.isSymbolicLink()) { unlinkSync(entry); done.remove.push(name); continue; }
       if (!stat.isDirectory()) { fail(name); continue; }
-      const keep = join(input.dataDir, "special-skills", name);
-      if (lstatSync(keep, { throwIfNoEntry: false })) { fail(name); continue; }
-      mkdirSync(join(input.dataDir, "special-skills"), { recursive: true });
+      const keep = join(keepRoot, name);
+      if (linked(keepRoot) || lstatSync(keep, { throwIfNoEntry: false })) { fail(name); continue; }
+      mkdirSync(keepRoot, { recursive: true });
       renameSync(entry, keep);
       done.remove.push(name);
     } catch { fail(name); }
@@ -210,10 +218,14 @@ export function applyCommon(input: { dataDir: string; env?: NodeJS.ProcessEnv; h
   for (const name of input.pending.add) {
     if (!SPECIAL_SKILL_NAME.test(name)) { fail(name); continue; }
     try {
-      const where = sources.map((source) => join(source, name)).find((folder) => { try { return statSync(folder).isDirectory() && existsSync(join(folder, "SKILL.md")); } catch { return false; } });
+      const where = sources.map((source) => join(source, name)).find(isSkillFolder);
       const entry = join(common, name);
-      if (lstatSync(entry, { throwIfNoEntry: false })) { done.add.push(name); continue; }
+      const there = lstatSync(entry, { throwIfNoEntry: false });
+      // A skill folder there already is done (a copy is never replaced). A link that leads to no skill any more is only a link: it gives way.
+      if (there && isSkillFolder(entry)) { done.add.push(name); continue; }
+      if (there && !there.isSymbolicLink()) { fail(name); continue; }
       if (!where) { fail(name); continue; }
+      if (there) unlinkSync(entry);
       mkdirSync(common, { recursive: true });
       try { symlinkSync(where, entry, "dir"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
       done.add.push(name);
@@ -241,13 +253,31 @@ export class SkillsService {
   private timer: NodeJS.Timeout | null = null;
   constructor(private readonly options: SkillsServiceOptions) {}
 
-  private raw() { return readSettings(this.options.settingsFile); }
+  /**
+   * settings.json as it is. One that is there but cannot be read refuses (fail closed, L-009): every write here keeps the other keys, and writing over
+   * a file it could not read would drop them all. No file is no settings.
+   */
+  private raw(): RawSettings {
+    let text: string;
+    try { text = readFileSync(this.options.settingsFile, "utf8"); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return {}; throw new ContractError("conflict", "settings.json cannot be read, so skills cannot be changed now."); }
+    let value: unknown;
+    try { value = JSON.parse(text); } catch { value = null; }
+    if (!isRecord(value)) throw new ContractError("conflict", "settings.json cannot be read, so skills cannot be changed now.");
+    return value;
+  }
+  /** Writes the pending edits, only when they differ from what the file has. */
+  private savePending(raw: RawSettings, pending: Pending) {
+    if (JSON.stringify(readPending(raw)) !== JSON.stringify(readPending(writePending({}, pending)))) writeSettings(this.options.settingsFile, writePending(raw, pending));
+  }
   private sources() { return { dataDir: this.options.dataDir, ...(this.options.env ? { env: this.options.env } : {}), ...(this.options.home ? { home: this.options.home } : {}) }; }
   private list(pending: Pending) { return listSkills({ ...this.sources(), pluginRoots: this.options.pluginRoots(), pending }); }
   private running() { return this.options.bots().filter((bot) => bot.working); }
 
   view(): SkillsView {
-    const raw = this.raw();
+    // Reading only: a settings.json that cannot be read shows as none (the changes refuse, see `raw`).
+    let raw: RawSettings;
+    try { raw = this.raw(); } catch { raw = {}; }
     const pending = readPending(raw);
     const skills = this.list(pending);
     const running = this.running();
@@ -283,7 +313,7 @@ export class SkillsService {
     const pending = readPending(raw);
     const skills = this.list(pending);
     const next = markCommon(pending, skill, op, { common: skills.filter((one) => one.source === "common").map((one) => one.name), addable: skills.filter((one) => one.source === "folder" || one.source === "user").map((one) => one.name) });
-    writeSettings(this.options.settingsFile, writePending(raw, next));
+    this.savePending(raw, next);
     if ((next.add.length || next.remove.length) && !this.running().length) this.applyNow(true);
     return this.view();
   }
@@ -295,10 +325,10 @@ export class SkillsService {
   apply(mode: "now" | "whenIdle" | "cancel", seen?: readonly string[]): SkillsView {
     const raw = this.raw();
     const pending = readPending(raw);
-    if (mode === "cancel") { writeSettings(this.options.settingsFile, writePending(raw, NO_PENDING())); return this.view(); }
+    if (mode === "cancel") { this.savePending(raw, NO_PENDING()); return this.view(); }
     if (!pending.add.length && !pending.remove.length) return this.view();
     if (mode === "whenIdle") {
-      writeSettings(this.options.settingsFile, writePending(raw, { ...pending, whenIdle: true }));
+      this.savePending(raw, { ...pending, whenIdle: true });
       this.ensureTimer();
       return this.view();
     }
@@ -310,10 +340,12 @@ export class SkillsService {
 
   /** Pending edits left by an earlier run (or never confirmed) wait for idle: nobody is asked after a restart. */
   resume() {
-    const raw = this.raw();
+    // Called while the core starts: a settings.json that cannot be read is said in the log, never thrown into the start.
+    let raw: RawSettings;
+    try { raw = this.raw(); } catch (error) { this.options.log?.(`skills: ${(error as Error).message}`); return; }
     const pending = readPending(raw);
     if (!pending.add.length && !pending.remove.length) return;
-    if (!pending.whenIdle) writeSettings(this.options.settingsFile, writePending(raw, { ...pending, whenIdle: true }));
+    this.savePending(raw, { ...pending, whenIdle: true });
     this.ensureTimer();
   }
 
@@ -338,7 +370,7 @@ export class SkillsService {
     const raw = this.raw();
     const pending = readPending(raw);
     const done = applyCommon({ ...this.sources(), pending });
-    writeSettings(this.options.settingsFile, writePending(raw, NO_PENDING()));
+    this.savePending(raw, NO_PENDING());
     this.lastApplied = { at: (this.options.now ?? Date.now)(), add: done.add, remove: done.remove, failed: done.failed, bots: this.options.bots().length, auto };
     this.options.changed?.();
     this.options.log?.(`skills: shared list applied (+${done.add.length} −${done.remove.length}, ${done.failed.length} failed${auto ? ", by itself" : ""})`);

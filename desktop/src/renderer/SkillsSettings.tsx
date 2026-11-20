@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SkillsView } from "../contract";
 import type { Client } from "./client";
 import { Group, Row, why } from "./settings-controls";
-import { canShare, groupSkills, pendingCounts, runningNames, sharedOn } from "./skills-model";
+import { canShare, groupSkills, isSkillsView, pendingCounts, runningNames, sharedOn } from "./skills-model";
 import { skillsWords } from "./skills-text";
 
 export function SkillsSettings({ client, lang }: { client: Client; lang: string | null }) {
@@ -21,7 +21,9 @@ export function SkillsSettings({ client, lang }: { client: Client; lang: string 
   // One request at a time from this page: a double tap or a retry never sends twice.
   const inFlight = useRef(false);
 
-  const refresh = useCallback(() => client.request({ type: "skills.view" }).then(setView, () => setFailed(words.unavailable)), [client, words.unavailable]);
+  // A page never draws an answer it cannot read (a client that answers every command alike): it says skills are unavailable instead.
+  const take = useCallback((answer: unknown) => { if (isSkillsView(answer)) setView(answer); else setFailed(words.unavailable); }, [words.unavailable]);
+  const refresh = useCallback(() => client.request({ type: "skills.view" }).then(take, () => setFailed(words.unavailable)), [client, take, words.unavailable]);
   useEffect(() => { void refresh(); }, [refresh]);
   const waiting = view ? pendingCounts(view).any : false;
   // Edits wait for the bots and apply by themselves: look again while some are pending.
@@ -35,7 +37,7 @@ export function SkillsSettings({ client, lang }: { client: Client; lang: string 
   const run = async (action: () => Promise<SkillsView>) => {
     if (inFlight.current) return;
     inFlight.current = true; setBusy(true); setFailed(null);
-    try { setView(await action()); }
+    try { take(await action()); }
     catch (failure) { setFailed(why(failure)); void refresh(); setConfirming(false); }
     finally { inFlight.current = false; setBusy(false); }
   };
