@@ -587,7 +587,7 @@ describe("M5 / B13: Main bot on v2", () => {
 
 describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
   const legacyInstr = `${maintainerInstructions("/data/plugins", "'/Apps/Botling 3' --check-plugin", "'/Apps/Botling 3' --component-shot")}\n${maintainerVisualToolRules("/data/browser-tools")}`;
-  const full = textOf("maintainer", { instructions: legacyInstr, slots: withPluginSlots([REPORT]) });
+  const full = textOf("maintainer", { folder: "/data/plugins", instructions: legacyInstr, slots: withPluginSlots([REPORT]) });
   const section = (name: SectionId, from = full) => from.slice(from.indexOf(`<${name}>\n`), from.indexOf(`</${name}>`));
 
   it("never writes <card>, keeps <show> with inline-report-block/inline-chart examples and app_component_usage", () => {
@@ -695,7 +695,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
       const fake = {
         maintainerId: MAINTAINER_ID,
         options: { dataDir: dir, pluginOverrides: null },
-        plugins: { registry: { plugins: () => [], plugin: () => undefined }, agentCommands: () => [] },
+        plugins: { registry: { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] }, agentCommands: () => [] },
         skillPlace: CoreSend.prototype.skillPlace,
       };
       const none = CoreSend.prototype.agentWiring.call(fake as never);
@@ -779,6 +779,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
         // without emitting any focus-switch / select event or changing the asking bot's chat focus.
         const beforeEvents = emitted.length;
         (core as any).maintainer.handle(otherBot, [{ kind: "component", name: "weather-v2", request: "a weather card" }]);
+        await new Promise((resolve) => setImmediate(resolve));
         const newEvents = emitted.slice(beforeEvents);
         expect(newEvents.some((e) => /select|focus|activate/i.test(e.type))).toBe(false);
         expect(core.shownChat).not.toBe(MAINTAINER_ID);
