@@ -3,7 +3,7 @@
 //   - a compact `memory:` line goes to the log the first time, then once a minute, or sooner when rss moved by 256 MB;
 //   - when rss crosses the limit (3 GB; BOTLING_MEMORY_LIMIT_MB changes it, 0 or `off` only logs) it acts once: one
 //     `LIMIT` line with the sizes of the known queues (core/memory-probes.ts), one heap snapshot when the disk and the heap
-//     allow it (kept in <data>/diagnostics, at most two), and one request to restart gracefully, before the kernel
+//     allow it (kept in <data>/diagnostics, at most two, at most one an hour), and one request to restart gracefully, before the kernel
 //     decides for us. It never acts a second time: after the request the process is on its way out.
 // A heap snapshot holds what the heap held, so the folder is private (0700) like the data folder, and the file never
 // leaves the machine.
@@ -26,6 +26,11 @@ const SNAPSHOT_MAX_HEAP_BYTES = 1024 * MB;
 /** Room a snapshot needs on the disk: this plus twice the heap in use. */
 const SNAPSHOT_DISK_MARGIN_BYTES = 1024 * MB;
 const KEEP_SNAPSHOTS = 2;
+/**
+ * A snapshot younger than this means none is written now: a cause that comes back after each restart (a restart loop)
+ * would otherwise write up to a heap's worth to the disk every few minutes.
+ */
+const SNAPSHOT_MIN_GAP_MS = 60 * 60_000;
 const SNAPSHOT_SUFFIX = ".heapsnapshot";
 
 /** The limit in bytes: BOTLING_MEMORY_LIMIT_MB (0 or `off`: never act, only log); a missing or invalid value is the default. */
@@ -122,6 +127,12 @@ export class MemorySentinel {
     if (usage.heapUsed > SNAPSHOT_MAX_HEAP_BYTES) { log(`memory: heap snapshot skipped: heapUsed ${mb(usage.heapUsed)} is too large to copy while memory is short`); return null; }
     try {
       mkdirSync(snapshotDir, { recursive: true, mode: 0o700 });
+      const now = (this.options.now ?? Date.now)();
+      const newest = listSnapshots(snapshotDir)[0];
+      if (newest && now - newest.at < SNAPSHOT_MIN_GAP_MS) {
+        log(`memory: heap snapshot skipped: ${newest.name} was written less than an hour ago (a restart loop writes at most one an hour)`);
+        return null;
+      }
       const free = (this.options.freeBytes ?? freeOnDisk)(snapshotDir);
       const need = SNAPSHOT_DISK_MARGIN_BYTES + 2 * usage.heapUsed;
       if (free === null || free < need) {
@@ -129,7 +140,7 @@ export class MemorySentinel {
         return null;
       }
       pruneSnapshots(snapshotDir, KEEP_SNAPSHOTS - 1);
-      const file = join(snapshotDir, `botlingd-${new Date((this.options.now ?? Date.now)()).toISOString().replace(/[:.]/g, "-")}${SNAPSHOT_SUFFIX}`);
+      const file = join(snapshotDir, `botlingd-${new Date(now).toISOString().replace(/[:.]/g, "-")}${SNAPSHOT_SUFFIX}`);
       (this.options.writeSnapshot ?? writeHeapSnapshot)(file);
       log(`memory: heap snapshot written: ${file}`);
       return file;
@@ -140,10 +151,14 @@ export class MemorySentinel {
   }
 }
 
-/** Removes snapshots beyond the newest `keep` (a name that does not end in .heapsnapshot is never touched). */
-function pruneSnapshots(dir: string, keep: number): void {
-  const found = readdirSync(dir).filter((name) => name.endsWith(SNAPSHOT_SUFFIX)).flatMap((name) => {
+/** The snapshots in `dir`, newest first (a name that does not end in .heapsnapshot is not one). */
+function listSnapshots(dir: string): Array<{ name: string; at: number }> {
+  return readdirSync(dir).filter((name) => name.endsWith(SNAPSHOT_SUFFIX)).flatMap((name) => {
     try { return [{ name, at: statSync(join(dir, name)).mtimeMs }]; } catch { return []; }
   }).sort((a, b) => b.at - a.at);
-  for (const old of found.slice(keep)) rmSync(join(dir, old.name), { force: true });
+}
+
+/** Removes snapshots beyond the newest `keep` (a name that does not end in .heapsnapshot is never touched). */
+function pruneSnapshots(dir: string, keep: number): void {
+  for (const old of listSnapshots(dir).slice(keep)) rmSync(join(dir, old.name), { force: true });
 }

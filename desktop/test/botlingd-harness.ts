@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
-import { decodeFrame, decodeWireFrame, encodeFrame, FrameSplitter, packFrame, type Cursor, type Entry, type Message, type MessageOf, type Slot } from "../src/protocol";
+import { decodeFrame, decodeWireFrame, encodeFrame, FrameSplitter, packFrame, ResAssembler, type Cursor, type Entry, type Message, type MessageOf, type Slot } from "../src/protocol";
 import { desktop, fakeCli, fakeCodex, until } from "./helpers";
 
 export const botlingdScript = join(desktop, "out", "server", "main.cjs");
@@ -170,8 +170,24 @@ export class ScriptClient {
 
   async req(cmd: unknown, timeout = 30_000): Promise<MessageOf<"res">> {
     const req = `r${++this.counter}`;
+    let seen = this.received.length;
     this.send({ t: "req", req, cmd } as Message);
-    return this.wait((m): m is MessageOf<"res"> => m.t === "res" && m.req === req, `res ${req}`, { timeout });
+    // An answer over the frame limit (a chat.snapshot with the built-in components' templates) comes as `res.part`s
+    // (protocol/frame.ts encodeResFrames): joined here, as the window's fe-link does.
+    const parts = new ResAssembler();
+    return until(() => {
+      for (; seen < this.received.length; seen++) {
+        const m = this.received[seen]!;
+        if (m.t === "res" && m.req === req) return m;
+        if (m.t === "res.part" && m.req === req) {
+          const joined = parts.push(m, { local: true });
+          if (!joined.ok) throw new Error(joined.detail);
+          if (joined.message) return joined.message;
+        }
+      }
+      if (this.closed) throw new Error(`session closed while waiting for res ${req}: ${JSON.stringify(this.received.slice(-3))}`);
+      return null;
+    }, { timeout, what: `res ${req}` });
   }
 
   async content(message: Omit<MessageOf<"content.find">, "req"> | Omit<MessageOf<"content.open">, "req">): Promise<Message> {

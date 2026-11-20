@@ -211,6 +211,13 @@ describe("retention of finished agents that stay with their own host", () => {
     expect(out.added.every((id) => r.get(id) !== undefined)).toBe(true);
   });
 
+  it("a host-book row that says it ended in the future counts as ended now (a clock that moved back keeps nothing at the top for ever)", () => {
+    const now = 10_000_000_000;
+    const r = memory(() => now);
+    r.reconcile(startup([host(claudeHost, [done("toolu_future", now + 86_400_000)])], [A], now));
+    expect(r.byNative(A, "claude", "toolu_future")?.endedAt).toBe(now);
+  });
+
   it("2 000 finished rows in the file are down to the cap after a start (the host book keeps its own rows)", () => {
     const NOW = 10_000_000_000;
     const dir = tempDir("agents-cap");

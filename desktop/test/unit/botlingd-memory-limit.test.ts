@@ -1,11 +1,11 @@
 // botlingd wires the memory sentinel (server/memory-sentinel.ts): over the limit it logs once, writes no snapshot when
 // the disk is short, and asks the caller to stop once (main.ts turns that into a graceful stop with exit code 76).
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Botlingd } from "../../src/server/botlingd";
 import { MEMORY_LIMIT_EXIT_CODE } from "../../src/server/memory-sentinel";
-import { botlingdEnv, testRoot } from "../botlingd-harness";
+import { BotlingdProcess, botlingdEnv, testRoot } from "../botlingd-harness";
 import { desktop, until } from "../helpers";
 
 describe("botlingd's memory limit", () => {
@@ -48,4 +48,20 @@ describe("botlingd's memory limit", () => {
   it("the exit code is 76, not 0 (a service manager restarts only a failed exit)", () => {
     expect(MEMORY_LIMIT_EXIT_CODE).toBe(76);
   });
+
+  it("the built botlingd over its limit writes one heap snapshot, stops gracefully and exits 76", async () => {
+    const root = testRoot("memory-exit");
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const dataDir = join(root, "data");
+    const daemon = new BotlingdProcess(dataDir, { BOTLING_MEMORY_LIMIT_MB: "1" });
+    cleanups.push(async () => { await daemon.stop("SIGKILL"); });
+    await daemon.ready();
+    // The first look is 10 s after the start (MEMORY_TICK_MS).
+    expect(await daemon.exited()).toBe(MEMORY_LIMIT_EXIT_CODE);
+    expect(daemon.log).toMatch(/memory: LIMIT rss=\d+MB limit=1MB/);
+    expect(daemon.log).toMatch(/memory: restarting to stay under the limit/);
+    // The graceful stop ran to its end after the request (not the 120 s cut-off).
+    expect(daemon.log.lastIndexOf("stopped")).toBeGreaterThan(daemon.log.indexOf("memory: restarting"));
+    expect(readdirSync(join(dataDir, "diagnostics")).filter((name) => name.endsWith(".heapsnapshot"))).toHaveLength(1);
+  }, 90_000);
 });

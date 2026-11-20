@@ -79,6 +79,14 @@ describe("the cap on a claude stdout line", () => {
     expect(outcomes).toHaveLength(1);
   });
 
+  it("StreamJsonReader: a turn that already finished is not finished again by a runaway line after it", () => {
+    const outcomes: TurnOutcome[] = [];
+    const reader = new StreamJsonReader({ onDelta() {}, onFinish: (outcome) => outcomes.push(outcome) });
+    reader.push(JSON.stringify({ type: "result", subtype: "success" }) + "\n");
+    reader.push("x".repeat(9 * MB));
+    expect(outcomes).toEqual([{ status: "done", text: "" }]);
+  });
+
   it("StreamJsonReader: a normal turn with a 5 MB line is read as before", () => {
     const outcomes: TurnOutcome[] = [];
     const deltas: string[] = [];

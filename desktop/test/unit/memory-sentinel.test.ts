@@ -150,6 +150,7 @@ describe("MemorySentinel", () => {
     const t = rig();
     const folder = join(t.dir, "diagnostics");
     t.tick(3100);               // creates the folder
+    utimesSync(t.snapshots[0]!, 2000, 2000);   // older than an hour by the next rig's clock (9 000 s)
     const old = ["botlingd-a.heapsnapshot", "botlingd-b.heapsnapshot", "botlingd-c.heapsnapshot"];
     old.forEach((name, i) => { writeFileSync(join(folder, name), "x"); utimesSync(join(folder, name), 1000 + i, 1000 + i); });
     writeFileSync(join(folder, "notes.txt"), "keep");
@@ -161,6 +162,24 @@ describe("MemorySentinel", () => {
     expect(left).toContain(basename(t.snapshots[0]!));
     for (const name of old) expect(left).not.toContain(name);
     expect(existsSync(join(folder, "notes.txt"))).toBe(true);
+  });
+
+  it("writes no second snapshot within an hour of the last one (a restart loop), and still restarts", () => {
+    const t = rig();
+    const folder = join(t.dir, "diagnostics");
+    t.tick(3100);
+    expect(t.snapshots).toHaveLength(1);
+    utimesSync(t.snapshots[0]!, 1_000, 1_000);
+    // The next process, 50 minutes later by its clock: no snapshot, the restart still asked for.
+    const soon = rig({ snapshotDir: folder, now: () => 1_000_000 + 50 * 60_000 });
+    soon.tick(3100);
+    expect(soon.snapshots).toEqual([]);
+    expect(soon.lines.some((line) => /heap snapshot skipped: .*less than an hour ago/.test(line))).toBe(true);
+    expect(soon.limits).toEqual([{ rss: 3100 * MB, snapshot: null }]);
+    // 61 minutes after it: one again.
+    const later = rig({ snapshotDir: folder, now: () => 1_000_000 + 61 * 60_000 });
+    later.tick(3100);
+    expect(later.snapshots).toHaveLength(1);
   });
 
   it("a probe that throws does not stop the report or the restart", () => {
