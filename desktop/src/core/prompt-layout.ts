@@ -1,8 +1,8 @@
-// Which bots get the v2 prompt layout (prompt architecture M4, design.md §6): a trial first, like the inline block guidance (inline-blocks.ts).
+// Which bots get the v2 prompt layout (prompt architecture M4–M5, design.md §6): a trial first, like the inline block guidance (inline-blocks.ts).
 // settings.json `promptLayout`:
 //   absent / anything else   the legacy layout (today's text) for every bot
-//   {"v2": ["/path", …]}     the bots whose project folder is one of these paths get v2 (when they are a kind v2 writes: a Claude head with app workers and the card
-//                            guidance, not the main bot, not Maintainer; every other bot keeps the legacy text)
+//   {"v2": ["/path", …]}     the bots whose folder is one of these paths get v2 (when they are a kind v2 writes: a Claude head with app workers and inline/card
+//                            guidance — project heads, bots of their own, sub bots, the main bot `<data>/main`, and Maintainer `<data>/plugins`; every other bot keeps legacy)
 //   {"v2": "all"}            every such bot (the one value to change when the trial is opened to all)
 import { realFolder } from "./inline-blocks";
 

@@ -34,3 +34,11 @@ export const LEGACY_ANCHOR_SLOT: Readonly<Record<"show" | "results" | "end", Plu
 export const V2_SECTION_BUDGETS = { role: 700, invariants: 1_000, reply: 4_700, work: 2_200, state: 1_400, actions: 1_600, engine: 900, bot: 1_500 } as const;
 /** The whole v2 head text without the user's job and instructions (design.md §1 totals). */
 export const V2_HEAD_BUDGET = 11_500;
+
+/** Main bot v2 budgets (design.md §1 & B13): numbered routing rules add ~1.3k to <work>. */
+export const V2_MAIN_SECTION_BUDGETS = { ...V2_SECTION_BUDGETS, work: 3_500 } as const;
+export const V2_MAIN_BUDGET = 12_000;
+
+/** Maintainer v2 budgets (design.md §1 & B14): direct editor route & library pointers add to <work>; build-first/shelf/visual-tool steps live in botling-maintainer skill. */
+export const V2_MAINTAINER_SECTION_BUDGETS = { ...V2_SECTION_BUDGETS, work: 3_500 } as const;
+export const V2_MAINTAINER_BUDGET = 13_000;

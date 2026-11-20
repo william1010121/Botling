@@ -132,7 +132,7 @@ export class CoreBots {
       replyFilter: (): ((text: string) => Promise<string>) | null => this.plugins.afterReplyFilter(() => this.botInfo(bot)),
       replied: (bot, record) => this.replied(bot, record),
       pluginTags: (bot, tags) => this.plugins.replyTags(this.botInfo(bot), tags),
-      plugins: () => this.agentWiring(),
+      plugins: () => this.agentWiring(profile),
       pluginStamp: () => agentStamp(this.plugins.registry),
       launch: () => launchSettings(readSettings(Layout.settings(this.options.dataDir))),
       // (Asked while the bots are made, before the conversations exist.)

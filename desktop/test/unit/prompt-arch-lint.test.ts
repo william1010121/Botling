@@ -83,7 +83,7 @@ describe("prompt text is composed, never patched", () => {
 // a site (take it off), so the list shrinks as the milestones land. The broad rules above see a `.replace` anywhere, so outside the builder they
 // would flag every string edit in core; a new patch site outside the builder is caught by the narrow forms (by the text's own name), NARROW above.
 const LEGACY: Record<string, string> = {
-  "maintainer-text.ts": "M5: maintainerEditorRoute rewrites Maintainer's instructions; the instructions file says it once",
+  "maintainer-text.ts": "M8 (legacy only): maintainerEditorRoute rewrites legacy Maintainer's instructions; v2 Maintainer composes the route directly",
 };
 // Across all of core and the built-in plugins, the narrow forms of patching a system text (by its own name, an anchor line, a launch-time
 // template that glues words onto a finished text). Only the files below may have one, each with what moves it.
@@ -95,7 +95,7 @@ const NARROW: RegExp[] = [
   /\b(systemPrompt|developerInstructions|appendSystemPrompt)\s*:\s*`\$\{/,
 ];
 const NARROW_LEGACY: Record<string, string> = {
-  "src/core/maintainer-text.ts": "M5: maintainerEditorRoute rewrites Maintainer's instructions",
+  "src/core/maintainer-text.ts": "M8 (legacy only): maintainerEditorRoute rewrites legacy Maintainer's instructions",
   "src/core/agent/agy-workers.ts": "M6: the Antigravity worker's policy is glued onto its instructions at launch",
   "src/core/agent/codex-thread.ts": "M6: the Codex worker's monitor hand-back and spec note are glued onto its instructions at launch",
 };

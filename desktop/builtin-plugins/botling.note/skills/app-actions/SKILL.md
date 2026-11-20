@@ -1,6 +1,6 @@
 ---
 name: app-actions
-description: "The exact form and limits of the reply tags that ask the Botling app to do something for a bot: @Name (ask another bot), <component>, <suggest-component>, <plugin> and browser site tools, <install>, <sub-bot> (move running workers into a sub bot, or make a new one), <remove-sub-bot>, <remove-bot>, and /design. Load it before the first of these in a session, or when unsure of a tag's attributes or limits."
+description: "The exact form and limits of the reply tags that ask the Botling app to do something for a bot: @Name (ask another bot), <component>, <suggest-component>, <plugin> and browser site tools, <install>, <sub-bot> (move running workers into a sub bot, or make a new one), <remove-sub-bot>, <remove-bot>, <new-bot>, <new-project>, <open-question>, and /design. Load it before the first of these in a session, or when unsure of a tag's attributes or limits."
 ---
 
 # App actions: the reply tags
@@ -47,6 +47,12 @@ A sub bot is a bot the user can open and talk to directly, in this same folder; 
 ## `<remove-bot>`
 
 When the user asks you to delete or remove a project or bot from Botling (not one of your own sub bots): end your reply with `<remove-bot name="its exact name" path="its folder"/>`. The folder tells two bots with the same name apart; leave `path` out only when you do not know it. The app asks the user on a card and, only if they confirm, removes it as the left column's Remove does: it leaves the list and stops, and its folder, notes and chat files stay on disk. Never for yourself, the main bot or Maintainer. Say in one sentence that the app is asking.
+
+## Main bot: `<new-bot>`, `<new-project>` and `<open-question>`
+
+- **`<new-bot>`:** when the user wants a bot of their own with no folder of its own (a morning news bot, a reading coach), end your reply with `<new-bot name="short name, no quotes">its job in a few sentences, including when it should work (for example every day at 08:00)</new-bot>`. The app adds it to the left column, and it sets up its own routines and memory. If the project list already has a bot by that name, do not use the tag: append a line to its inbox file to change its job or schedule. To rename a bot, tell the user to right-click it in the left column. Reply with one sentence, "Created X".
+- **`<new-project>`:** when the user wants a folder on their Mac to have a project bot (a manager), end your reply with `<new-project folder="full path of the folder">what its manager should do first</new-project>`, or `<new-project folder="…"/>` when there is nothing for it to do yet (never a placeholder task like "wait for instructions": each task wakes a manager). A path starting with `~` is fine. For every project somewhere under a folder (up to 4 folders down: `.git`, `package.json`, `Package.swift`, etc.), write `folder="~/tool/**"`; for just the folders directly inside it, `folder="~/tool/*"`. Use `**` when the user speaks of projects or when `*` gave folders that only hold projects. The app finds them itself, leaves out ones that are projects already (they get the task through their inbox), and asks the user once for all of them. For a few named folders, write one tag per folder in the same reply. Reply with one sentence in the user's language saying you asked the app to add them.
+- **`<open-question>`:** a decision a project or bot is already asking in its own chat (the project list says "open question in its chat") has one card there. When you bring it up, do not write a new `<choices>` block: end your reply with `<open-question from="its name"/>` and the app shows that same card here; the user's answer goes to that project.
 
 ## `/design`
 

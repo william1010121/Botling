@@ -20,8 +20,8 @@
 //   --app <path>      the app binary named in the report command (default: ~/Applications/Botling 3.app, when it is there)
 //   --no-plugins      leave plugin prompt sections out
 //   --layout <legacy|v2>   the prompt layout (default: settings.json `promptLayout`, else the BOTLING_PROMPT_LAYOUT environment variable, else legacy). `v2` asks for the v2 layout
-//                     for this bot whatever the settings say, and turns the inline block guidance on (v2 is a card-writing head's text); a bot v2 does not write
-//                     (the main bot, Maintainer, a bot whose engine is not Claude) still gets its legacy text. A v2 text is reported with the size of each section.
+//                     for this bot whatever the settings say, and turns the inline block guidance on (v2 writes Claude heads with app workers,
+//                     including project heads, own bots, sub bots, the main bot, and Maintainer; other engines still get legacy). A v2 text is reported with the size of each section.
 //
 // Read only. The text is made by bundling the checkout's own TypeScript with esbuild into a temp folder (removed at the
 // end) and calling `CoreSend.prompts()` on a stub host that has only what `prompts()` reads: the options, the profiles
@@ -167,6 +167,7 @@ export async function run(o) {
   const runCommand = ({ script, flag }) => app ? "env -u ELECTRON_RUN_AS_NODE " + quote(app) + " " + flag : "node " + quote(script);
   const languages = process.env.BOTLING_LANGUAGES ? process.env.BOTLING_LANGUAGES.split(",").filter(Boolean) : undefined;
   const host = {
+    maintainerId: MAINTAINER_ID,
     options: { dataDir: o.data, languages, plugins: existsSync(builtIns) ? { builtIns } : null, runCommand, pluginOverrides: null },
     profiles: all,
     plugins: { agentCommands: () => commands, promptSections: () => entries, promptSlots: () => slotEntries, registry: { plugin: () => undefined } },
