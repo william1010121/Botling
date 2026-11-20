@@ -19,6 +19,8 @@ export interface CatchUpView {
   since?: string | null;
   until?: string | null;
   latest?: string | null;
+  /** When each covered message that holds cards was posted (epoch ms by message id), for the card shelf. */
+  postedAt?: Record<string, number>;
 }
 
 /** The summary a decoration of this plugin carries. */

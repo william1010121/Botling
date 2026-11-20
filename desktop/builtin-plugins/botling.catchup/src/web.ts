@@ -12,7 +12,12 @@ export function activate(ccb: CcbWeb): () => void {
     render: (text) => ccb.messages.render(text),
     media: (url, label) => ccb.messages.media(url, label),
     // The stored data only, read only: a card made by a command is drawn from its last output, never runs the command again, and has no Detail to run.
-    component: (name, info, display, key) => ccb.draw.component({ name, info, display: { ...display, command: null, detail: null, folder: null, card: null }, key, cardKey: key, lazy: false }),
+    // The shelf's "See current" (`live`) is the one exception: the user pressed it, so the card draws as in the chat, with its command.
+    component: (name, info, display, key, options) => ccb.draw.component({
+      // A live card's runs are asked of the app by its real message and place (a made-up key finds no card, and Allow or ↻ would do nothing).
+      name, info, key, lazy: false, cardKey: options?.live ? options.live.messageId : key, ...(options?.live ? { index: options.live.index } : {}), ...(options?.size ? { size: options.size } : {}),
+      display: options?.live ? display : { ...display, command: null, detail: null, folder: null, card: null },
+    }),
     call: (method, params) => ccb.call(method, params),
   });
   return ccb.decorations.register(catchUpRenderer());

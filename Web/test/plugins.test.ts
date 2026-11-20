@@ -3,7 +3,7 @@ import { activate as latex } from "../../desktop/builtin-plugins/ccb-latex/src/w
 import { sent } from "../src/bridge";
 import { Composer } from "../src/composer";
 import { messageElement } from "../src/messages";
-import { PluginHost, type PluginSpec } from "../src/plugins";
+import { PluginHost, type CcbWeb, type PluginSpec } from "../src/plugins";
 import type { MessageView } from "../src/types";
 
 function message(overrides: Partial<MessageView>): MessageView {
@@ -185,6 +185,37 @@ describe("plugin host calls from the page", () => {
     });
     expect(ran).toBe(0);
     expect(sent.filter((action) => action.type === "command")).toEqual([{ type: "command", id: "asker.run" }]);
+  });
+});
+
+describe("ccb.draw.component (a built-in plugin draws a card)", () => {
+  const info = { template: "<p>x</p>", version: 1, working: false, updated: false, hasPrevious: false };
+  let ccbDraw: CcbWeb;
+  const draw = (extra: Record<string, unknown>, display: Record<string, unknown> = {}) =>
+    ccbDraw.draw.component({ name: "x", info, display: { name: "x", data: "{}", ...display }, key: "k", cardKey: "m7", lazy: false, ...extra } as never);
+  beforeEach(async () => { await host.sync([spec("shelf", { builtIn: true })], async () => (ccb) => { ccbDraw = ccb; }); });
+
+  it("draws at the size it is asked for (a Board size), else at the chat's own", () => {
+    expect(draw({ size: "1x1" })!.querySelector("iframe")!.srcdoc).toContain('<html data-size="1x1" data-surface="chat">');
+    expect(draw({})!.querySelector("iframe")!.srcdoc).toContain('<html data-size="2x2" data-surface="chat">');
+  });
+
+  it("a size that is not a Board size never reaches the frame's page (it is written there as text)", () => {
+    for (const size of ['"><script>alert(1)</script>', "5x1", "0x1", "big", "constructor", 7, null, {}]) {
+      const srcdoc = draw({ size })!.querySelector("iframe")!.srcdoc;
+      expect(srcdoc).toContain('<html data-size="2x2" data-surface="chat">');
+      expect(srcdoc).not.toContain("<script>alert(1)");
+    }
+  });
+
+  it("a command card's runs name the message and the card's place in it; a bad place is the first", () => {
+    const command = { command: "date", folder: "/p", status: "approve" };
+    draw({ index: 2 }, command)!.querySelector<HTMLButtonElement>(".command-allow")!.click();
+    expect(sent.at(-1)).toMatchObject({ type: "componentCommand", messageID: "m7", index: 2, command: "date" });
+    for (const index of [-1, 1.5, "1", NaN, null]) {
+      draw({ index }, command)!.querySelector<HTMLButtonElement>(".command-allow")!.click();
+      expect(sent.at(-1)).toMatchObject({ type: "componentCommand", messageID: "m7", index: 0 });
+    }
   });
 });
 
