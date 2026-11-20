@@ -6,7 +6,7 @@
 // member's core the bot injects (its worker ledger, importing <acpHome>/workers.json once); without one (tests), a core
 // over <acpHome>/workers.json (AgyLegacyStore).
 import { NOTE_AGY_CARRIED } from "../prompt-arch/notes";
-import {composeAgyWorkerFallback} from '../prompt-arch/compose';
+import {composeAgyWorkerStandalone} from '../prompt-arch/compose';
 import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import type {HeadHandlers} from './head';
@@ -126,7 +126,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const rules = this.config.rules?.();
     return this.config.workerInstructionsFor
       ? this.config.workerInstructionsFor({ rules })
-      : composeAgyWorkerFallback(this.config.workerInstructions, rules);
+      : composeAgyWorkerStandalone({ cwd: this.config.cwd, baseInstructions: this.config.workerInstructions, rules });
   }
   /** Words into the run under way, read at its next tool result; false: it cannot take them now (the core answers busy). */
   steer(record:Readonly<WorkerLedgerRecord>,words:string):boolean{

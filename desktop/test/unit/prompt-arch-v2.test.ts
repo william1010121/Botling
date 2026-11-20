@@ -16,9 +16,7 @@ import type { DesktopLayer, HeadsSettings, MaintainerFacts, SectionId, SlotEntry
 import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../../src/core/orchestration/default-rules";
 import { QUOTE_USER_AGREED, QUOTE_USER_ALLOWED } from "../../src/core/prompt-arch/notes";
-import { promptLayoutFor } from "../../src/core/prompt-layout";
 import { ensureMaintainerSkill, MAINTAINER_SKILL_NAME, MAINTAINER_SKILL_TEXT, MAINTAINER_SKILLS_PLUGIN } from "../../src/core/maintainer-skill";
-import { maintainerInstructions, maintainerVisualToolRules } from "../../src/core/maintainer-text";
 import { Core } from "../../src/core/server";
 import { CoreSend } from "../../src/core/server/send";
 import { saveProjectRow } from "../../src/core/projects";
@@ -40,7 +38,7 @@ const DEFAULT_MAINTAINER_FACTS: MaintainerFacts = {
 };
 
 const DEFAULT_HEADS_LIMITS = { discussion: 3, review: 2, handoffs: 6 };
-interface Options { engine?: Engine; layout?: "legacy" | "v2"; inlineBlocks?: boolean; desktopInlineBlocks?: boolean; claudeWorkers?: boolean; delegation?: "onRequest"; rules?: OrchestrationRules; slots?: readonly SlotEntry[]; instructions?: string | null; job?: string | null; heads?: boolean | Engine[] | HeadsSettings; tree?: string; name?: string; folder?: string; instructionsFile?: string; maintainer?: MaintainerFacts | null }
+interface Options { engine?: Engine; inlineBlocks?: boolean; desktopInlineBlocks?: boolean; claudeWorkers?: boolean; delegation?: "onRequest"; rules?: OrchestrationRules; slots?: readonly SlotEntry[]; instructions?: string | null; job?: string | null; heads?: boolean | Engine[] | HeadsSettings; tree?: string; name?: string; folder?: string; instructionsFile?: string; maintainer?: MaintainerFacts | null }
 function context(name: string, options: Options = {}) {
   const k = kind(name);
   const engine = options.engine ?? "claude";
@@ -61,103 +59,16 @@ function context(name: string, options: Options = {}) {
   const desktop: DesktopLayer = {
     profile: { role: k.role, ...(k.id ? { id: k.id } : {}), ...(k.parent ? { parent: k.parent } : {}), ...(k.plugin ? { plugin: k.plugin } : {}), folder: options.folder ?? k.folder, ...(options.delegation ? { delegation: options.delegation } : {}), ...(options.instructionsFile ? { instructionsFile: options.instructionsFile } : {}) },
     engine, claudeWorkers: options.claudeWorkers ?? true, slots: options.slots ?? CORE_SLOT_ENTRIES, rules: options.rules ?? DEFAULT_ORCHESTRATION_RULES, inlineBlocks: desktopInlineBlocks,
-    ...(options.layout ? { layout: options.layout } : {}),
     ...(options.maintainer !== undefined ? { maintainer: options.maintainer } : k.maintainer ? { maintainer: DEFAULT_MAINTAINER_FACTS } : {}),
   };
   return makeContext(input, desktop);
 }
-const v2 = (name: string, options: Options = {}) => context(name, { ...options, layout: "v2" });
+const v2 = (name: string, options: Options = {}) => context(name, options);
 const textOf = (name: string, options: Options = {}) => composeSystem(v2(name, options)).text;
 const HEADS = ["manager", "own", "sub", "sub-job", "plugin-sub"] as const;
 const ALL_V2_ROLES = [...HEADS, "main", "maintainer"] as const;
 
-describe("who gets the v2 layout", () => {
-  it("a Claude head with app workers and inline/card guidance (project, own, sub, main, Maintainer) gets v2 only when the layout is asked for", () => {
-    for (const name of ALL_V2_ROLES) expect(v2(name).flags.v2, name).toBe(true);
-    expect(v2("manager").kind).toBe("projectHead");
-    expect(v2("own").kind).toBe("ownBot");
-    expect(v2("sub").kind).toBe("subBot");
-    expect(v2("main").kind).toBe("mainBot");
-    expect(v2("main").flags.cards).toBe(true);
-    expect(v2("maintainer").kind).toBe("maintainer");
-    expect(v2("maintainer").flags.cards).toBe(false);
-    expect(v2("maintainer").flags.blocks).toBe(true);
-    expect(v2("maintainer").flags.desktopMaintainer).toBe(true);
-    for (const name of ALL_V2_ROLES) expect(context(name).flags.v2, `${name} without the layout`).toBe(false);
-    for (const name of ["manager", "main", "maintainer"]) expect(context(name, { layout: "legacy" }).flags.v2, `${name} legacy`).toBe(false);
-  });
 
-  it("Claude keeps legacy for native subagents, no guidance, and delegation onRequest; Codex and Antigravity heads opt into v2 (M7) while non-Claude main/Maintainer keep legacy", () => {
-    for (const engine of ["codex", "agy"] as const) {
-      for (const name of HEADS) expect(v2(name, { engine }).flags.v2, `${engine} ${name}`).toBe(true);
-      expect(v2("manager", { engine, inlineBlocks: false }).flags.v2, `${engine} inlineBlocks:false`).toBe(true);
-      expect(context("manager", { engine }).flags.v2, `${engine} default legacy`).toBe(false);
-      expect(context("manager", { engine, layout: "legacy" }).flags.v2, `${engine} explicit legacy`).toBe(false);
-      expect(v2("main", { engine }).flags.v2, `${engine} main`).toBe(false);
-      expect(v2("maintainer", { engine }).flags.v2, `${engine} maintainer`).toBe(false);
-    }
-    for (const name of ["manager", "main", "maintainer"]) {
-      expect(v2(name, { claudeWorkers: false }).flags.v2, `${name} native`).toBe(false);
-      expect(v2(name, { inlineBlocks: false }).flags.v2, `${name} no guidance`).toBe(false);
-    }
-    expect(v2("maintainer", { inlineBlocks: true, desktopInlineBlocks: false }).flags.v2).toBe(false);
-    expect(v2("maintainer", { inlineBlocks: false, desktopInlineBlocks: true }).flags.v2).toBe(false);
-    expect(composeSystem(v2("maintainer", { inlineBlocks: false, desktopInlineBlocks: true })).text.startsWith("<role>")).toBe(false);
-    expect(v2("own", { delegation: "onRequest" }).flags.v2).toBe(false);
-  });
-
-  it("a bot v2 does not write (or that did not opt in) gets exactly the legacy text byte for byte", () => {
-    for (const name of ["main", "maintainer"]) {
-      const legacyDefault = context(name), legacyExplicit = context(name, { layout: "legacy" });
-      expect(composeSystem(legacyExplicit).text, name).toBe(composeSystem(legacyDefault).text);
-      for (const opts of [{ engine: "codex" as const }, { engine: "agy" as const }, { claudeWorkers: false }, { inlineBlocks: false }]) {
-        expect(composeSystem(v2(name, opts)).text, `${name} ${JSON.stringify(opts)}`).toBe(composeSystem(context(name, opts)).text);
-      }
-    }
-  });
-
-  it("through botPrompts + desktopPrompts: legacy is the default, v2 only when asked, and the text starts with <role>", () => {
-    const profile = { name: "eeg", role: "manager" as const, folder: "/p/eeg", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "m-id" };
-    const base = botPrompts({ profile, inlineBlocks: true });
-    const args = [profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true] as const;
-    const legacy = desktopPrompts(base, ...args);
-    expect(desktopPrompts(base, ...args, "legacy").system).toBe(legacy.system);
-    expect(legacy.system.startsWith("<role>")).toBe(false);
-    const asked = desktopPrompts(base, ...args, "v2");
-    expect(asked.system.startsWith("<role>\n")).toBe(true);
-    expect(asked.system).not.toBe(legacy.system);
-    // M6: codexWorkerSystem also moves onto the v2 schema when layout === "v2"; wake, tidy, handoff, resume and headsRule stay unchanged.
-    expect(asked.codexWorkerSystem.startsWith("<role>\n")).toBe(true);
-    expect({ ...asked, system: "", codexWorkerSystem: "" }).toEqual({ ...legacy, system: "", codexWorkerSystem: "" });
-  });
-});
-
-describe("settings.json promptLayout", () => {
-  const dirs: string[] = [];
-  afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
-  const folder = () => { const dir = mkdtempSync(join(tmpdir(), "prompt-layout-")); dirs.push(dir); return dir; };
-
-  it("is the legacy layout unless the bot's project folder is on the v2 list (or the list is \"all\")", () => {
-    const a = folder(), b = folder();
-    expect(promptLayoutFor(undefined, a)).toBe("legacy");
-    expect(promptLayoutFor({}, a)).toBe("legacy");
-    expect(promptLayoutFor({ promptLayout: { v2: [a] } }, a)).toBe("v2");
-    expect(promptLayoutFor({ promptLayout: { v2: [` ${a} `, 3, ""] } }, a)).toBe("v2");
-    expect(promptLayoutFor({ promptLayout: { v2: [a] } }, b)).toBe("legacy");
-    expect(promptLayoutFor({ promptLayout: { v2: [a] } }, null)).toBe("legacy");
-    expect(promptLayoutFor({ promptLayout: { v2: "all" } }, b)).toBe("v2");
-    expect(promptLayoutFor({ promptLayout: { v2: "all" } }, null)).toBe("v2");
-  });
-
-  it("takes a symlink to the folder for the folder, and any malformed value for the legacy layout", () => {
-    const a = folder(), link = join(folder(), "link");
-    symlinkSync(a, link);
-    mkdirSync(join(a, "sub"));
-    expect(promptLayoutFor({ promptLayout: { v2: [link] } }, a)).toBe("v2");
-    for (const value of ["v2", "all", 7, null, ["x"], { v2: 7 }, { v2: true }, { legacy: [a] }]) expect(promptLayoutFor({ promptLayout: value }, a), JSON.stringify(value)).toBe("legacy");
-    expect(promptLayoutFor({ promptLayout: { v2: [join(a, "sub")] } }, a)).toBe("legacy");
-  });
-});
 
 describe("the structure of a v2 text", () => {
   it("has the eight sections once each, in the schema's order, and nothing outside them", () => {
@@ -240,16 +151,6 @@ describe("the structure of a v2 text", () => {
     console.info(`v2 section sizes without slots/user words: ${report.join(" | ")}`);
   });
 
-  it("is about half of the legacy text for the same bot (and under half for Maintainer with legacy instructions)", () => {
-    const legacy = composeSystem(context("manager")).text.length, now = textOf("manager").length;
-    expect(now).toBeLessThan(legacy * 0.6);
-    const mainLegacy = composeSystem(context("main")).text.length, mainNow = textOf("main").length;
-    expect(mainNow).toBeLessThan(mainLegacy * 0.8);
-    const fullLegacyInstr = `${maintainerInstructions("/data/plugins", "'/Apps/Botling 3' --check-plugin", "'/Apps/Botling 3' --component-shot")}\n${maintainerVisualToolRules("/data/browser-tools")}`;
-    const maintLegacy = composeSystem(context("maintainer", { instructions: fullLegacyInstr })).text.length;
-    const maintNow = textOf("maintainer", { instructions: fullLegacyInstr }).length;
-    expect(maintNow).toBeLessThan(maintLegacy * 0.5);
-  });
 
   it("has the same sections 1–7 for every bot of a kind, with the report slot told: only <bot> differs", () => {
     const prefix = (text: string) => text.slice(0, text.indexOf("\n<bot>\n"));
@@ -376,7 +277,7 @@ describe("what the sections say", () => {
     const local = (publishing: "localOnly" | "artifactAlways") => {
       const profile = { name: "p", role: "manager" as const, folder: "/p/p", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "x" };
       const input = normalize({ profile, inlineBlocks: true, results: publishing });
-      return composeSystem(makeContext(input, { profile: { role: "manager", id: "x", folder: "/p/p" }, engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES, inlineBlocks: true, layout: "v2" })).text;
+      return composeSystem(makeContext(input, { profile: { role: "manager", id: "x", folder: "/p/p" }, engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES, inlineBlocks: true })).text;
     };
     expect(section("engine", local("localOnly"))).toContain("never publish a page with the Artifact tool");
     expect(section("engine", local("artifactAlways"))).toContain("when that tool fails");
@@ -592,25 +493,10 @@ describe("M5 / B13: Main bot on v2", () => {
     expect(v2("main").flags.customRules).toBe(false);
   });
 
-  it("puts Main bot's per-bot facts in <bot> (and desktopPrompts keeps legacy unchanged unless v2 is requested)", () => {
-    const bot = section("bot");
-    expect(bot).toContain("Kind: main bot");
-    expect(bot).toContain("projects' and bots' inbox files");
-    const profile = { name: "Main bot", role: "main" as const, folder: "/data/main", memoryPath: "memory.md", job: null, instructions: null, id: MAIN_BOT_ID };
-    const base = botPrompts({ profile, inlineBlocks: true });
-    const args = [profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true] as const;
-    const legacy = desktopPrompts(base, ...args);
-    expect(legacy.system.startsWith("<role>")).toBe(false);
-    const upgraded = desktopPrompts(base, ...args, "v2");
-    expect(upgraded.system.startsWith("<role>\n")).toBe(true);
-    expect(upgraded.codexWorkerSystem.startsWith("<role>\n")).toBe(true);
-    expect({ ...upgraded, system: "", codexWorkerSystem: "" }).toEqual({ ...legacy, system: "", codexWorkerSystem: "" });
-  });
 });
 
 describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
-  const legacyInstr = `${maintainerInstructions("/data/plugins", "'/Apps/Botling 3' --check-plugin", "'/Apps/Botling 3' --component-shot")}\n${maintainerVisualToolRules("/data/browser-tools")}`;
-  const full = textOf("maintainer", { folder: "/data/plugins", instructions: legacyInstr, slots: withPluginSlots([REPORT]) });
+  const full = textOf("maintainer", { folder: "/data/plugins", instructions: null, slots: withPluginSlots([REPORT]) });
   const section = (name: SectionId, from = full) => from.slice(from.indexOf(`<${name}>\n`), from.indexOf(`</${name}>`));
 
   it("never writes <card>, keeps <show> with inline-report-block/inline-chart examples and app_component_usage", () => {
@@ -680,20 +566,6 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
     expect(noFactsBot).not.toContain(", and the browser site tools folder");
   });
 
-  it("keeps Maintainer's legacy layout byte-identical (with legacy maintainerInstructions) when v2 is not enabled", () => {
-    const profile = { name: "Maintainer", role: "manager" as const, folder: "/data/plugins", memoryPath: ".bot/memory.md", job: null, instructions: legacyInstr, id: MAINTAINER_ID };
-    const base = botPrompts({ profile, inlineBlocks: true });
-    const args = [profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true] as const;
-    const legacy = desktopPrompts(base, ...args);
-    expect(legacy.system.startsWith("<role>")).toBe(false);
-    expect(legacy.system).toContain("action: build-first");
-    const upgraded = desktopPrompts(base, ...args, "v2", DEFAULT_MAINTAINER_FACTS);
-    expect(upgraded.system.startsWith("<role>\n")).toBe(true);
-    expect(upgraded.system).not.toContain("action: build-first");
-    expect(upgraded.system).not.toContain("<card");
-    expect(upgraded.codexWorkerSystem.startsWith("<role>\n")).toBe(true);
-    expect({ ...upgraded, system: "", codexWorkerSystem: "" }).toEqual({ ...legacy, system: "", codexWorkerSystem: "" });
-  });
 
   it("identifies Maintainer via non-null MaintainerFacts even with a custom non-default profile.id (context.ts & desktopPrompts)", () => {
     const customId = "CUSTOM-MAINTAINER-ID";
@@ -702,7 +574,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
     const desktop: DesktopLayer = {
       profile: { role: "manager", id: customId, folder: "/data/plugins" },
       engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES, inlineBlocks: true,
-      layout: "v2", maintainer: DEFAULT_MAINTAINER_FACTS,
+      maintainer: DEFAULT_MAINTAINER_FACTS,
     };
     const ctx = makeContext(input, desktop);
     expect(ctx.kind).toBe("maintainer");
@@ -711,7 +583,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
     expect(ctx.flags.cards).toBe(false);
     expect(ctx.flags.v2).toBe(true);
     const base = botPrompts({ profile, inlineBlocks: true });
-    const prompt = desktopPrompts(base, profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, "v2", DEFAULT_MAINTAINER_FACTS).system;
+    const prompt = desktopPrompts(base, profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, DEFAULT_MAINTAINER_FACTS).system;
     expect(prompt.startsWith("<role>\n")).toBe(true);
     expect(prompt).toContain("You are Maintainer in Botling");
     expect(prompt).toContain('<show name="inline-report-block">');
@@ -1047,22 +919,6 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     }
   });
 
-  it("through botPrompts + desktopPrompts: non-opted-in Codex/agy keep byte-identical legacy; v2 changes system and codexWorkerSystem", () => {
-    const profile = { name: "Demo", role: "manager" as const, folder: "/p/demo", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "m-id" };
-    for (const engine of ["codex", "agy"] as const) {
-      const base = botPrompts({ profile, engine, inlineBlocks: true });
-      const args = [profile, engine, true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true] as const;
-      const legacy = desktopPrompts(base, ...args);
-      expect(desktopPrompts(base, ...args, "legacy").system).toBe(legacy.system);
-      expect(legacy.system.startsWith("<role>")).toBe(false);
-      expect(legacy.codexWorkerSystem.startsWith("<role>")).toBe(false);
-      const asked = desktopPrompts(base, ...args, "v2");
-      expect(asked.system.startsWith("<role>\n")).toBe(true);
-      expect(asked.system).not.toBe(legacy.system);
-      expect(asked.codexWorkerSystem.startsWith("<role>\n")).toBe(true);
-      expect({ ...asked, system: "", codexWorkerSystem: "" }).toEqual({ ...legacy, system: "", codexWorkerSystem: "" });
-    }
-  });
 
   it("B17/B18 & L-023 for Codex: <show> + inline blocks + monitors + checkpoint + reviewer + scope contract; never <card>, Artifact, /design, app_cancel_task, app_reconcile_report, Grep or legacy 10.6k policy", () => {
     const text = textOf("manager", { engine: "codex", slots: withPluginSlots([REPORT]) });

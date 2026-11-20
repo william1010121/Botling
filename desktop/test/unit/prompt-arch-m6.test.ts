@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
-  ALL_FRAGMENTS, composeAgyWorker, composeAgyWorkerFallback, composeCardWorker, composeClaudeWorker,
-  composeCodexWorker, composeCodexWorkerFallback, composeComponentEditorBody, composeComponentEditorV2,
+  ALL_FRAGMENTS, composeAgyWorker, composeAgyWorkerStandalone, composeCardWorker, composeClaudeWorker,
+  composeCodexWorker, composeCodexWorkerStandalone, composeComponentEditorBody, composeComponentEditorV2,
   composeSummarizer, composeWorker, makeContext, normalize, sectionSizes,
   type Composed, type PromptContext, type SectionId, type SlotEntry,
 } from "../../src/core/prompt-arch";
@@ -18,7 +18,6 @@ import {
   V2_CODEX_WORKER_BUDGET, V2_EDITOR_BUDGET, V2_SUMMARIZER_BUDGET, V2_WORKER_SECTION_BUDGETS,
 } from "../../src/core/prompt-arch/schema";
 import { AgyAcpAdapter } from "../../src/core/agent/agy-workers";
-import { agyWorkerPolicy } from "../../src/core/prompts-agy";
 import { CARD_REDO_WORKER, CARD_WORKER, CARD_WORKER_TOOLS, claudeWorkerPolicy } from "../../src/core/agent/claude-workers";
 import { CodexHead, CodexThreads } from "../../src/core/agent/codex-head";
 import { CodexThreadAdapter } from "../../src/core/agent/codex-thread";
@@ -32,8 +31,6 @@ import { Core } from "../../src/core/server";
 import { CoreSend } from "../../src/core/server/send";
 import { ProcessLedger } from "../../src/core/process/ledger";
 import { CARD_REDO_EFFORT, CARD_REDO_MODEL, CARD_SHOWS_MAX, cardRedoInstructions, cardSystemPrompt, cardSystemRules, type CardBrief } from "../../src/core/worker-cards";
-import { CARD_CHART_RULE, INLINE_EXAMPLES } from "../../src/core/inline-blocks";
-import { cardWorkerRules } from "../../src/core/prompt-arch/notes";
 import { componentEditorAgent } from "../../src/core/maintainer-text";
 import { prepareLibrary } from "../../src/core/maintainer-library";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
@@ -102,7 +99,6 @@ function workerCtx(overrides: {
   instructions?: string | null;
   workingFolder?: string | null;
   engine?: "codex" | "agy";
-  layout?: "legacy" | "v2";
   rules?: typeof DEFAULT_ORCHESTRATION_RULES;
   slots?: readonly SlotEntry[];
 } = {}): PromptContext {
@@ -131,7 +127,6 @@ function workerCtx(overrides: {
     slots: overrides.slots ?? CORE_SLOT_ENTRIES,
     rules,
     inlineBlocks: true,
-    layout: overrides.layout ?? "v2",
   });
 }
 
@@ -143,16 +138,10 @@ describe("M6 fragment registry", () => {
 });
 
 describe("M6 Claude execution worker", () => {
-  it("keeps legacy layout byte-identical when layout is omitted or legacy", () => {
-    expect(composeClaudeWorker().text).toBe(claudeWorkerPolicy());
-    expect(composeClaudeWorker({ layout: "legacy" }).text).toBe(claudeWorkerPolicy());
-    expect(composeClaudeWorker({ layout: "legacy", shotCommand: "shot-cmd" }).text).toBe(claudeWorkerPolicy(undefined, "shot-cmd"));
-    expect(composeClaudeWorker({ layout: "legacy", agentDefinition: "Custom agent role" }).text).toBe(`${claudeWorkerPolicy()}\n\nCustom agent role`);
-  });
 
   it("composes v2 in schema order within budgets, restores data-is-not-instructions (B1), and keeps T0 static prefix", () => {
-    const plain = composeClaudeWorker({ layout: "v2", coordinatorName: "BotA" });
-    const withShot = composeClaudeWorker({ layout: "v2", coordinatorName: "BotB", shotCommand: "/app/shot", agentDefinition: "Specialist notes." });
+    const plain = composeClaudeWorker({ coordinatorName: "BotA" });
+    const withShot = composeClaudeWorker({ coordinatorName: "BotB", shotCommand: "/app/shot", agentDefinition: "Specialist notes." });
 
     const plainSections = parseV2Sections(plain.text);
     expect(plainSections.map((s) => s.name)).toEqual(["role", "invariants", "reply", "work", "actions", "engine", "bot"]);
@@ -176,7 +165,7 @@ describe("M6 Claude execution worker", () => {
     }
 
     // T0 static prefix: sections 1-6 are byte-identical across different coordinators & agent definitions.
-    const otherCoord = composeClaudeWorker({ layout: "v2", coordinatorName: "BotC", agentDefinition: "Different definition." });
+    const otherCoord = composeClaudeWorker({ coordinatorName: "BotC", agentDefinition: "Different definition." });
     expect(beforeBotSection(plain.text)).toBe(beforeBotSection(otherCoord.text));
     expect(plain.text).toContain("Coordinator: BotA");
     expect(otherCoord.text).toContain("Coordinator: BotC");
@@ -190,43 +179,24 @@ describe("M6 Claude execution worker", () => {
         reportBlock: { id: "custom.report", kind: "P" as const, text: "CUSTOM_REPORT_MARKER" },
       }),
     };
-    const v2 = composeClaudeWorker({ layout: "v2", rules: custom });
+    const v2 = composeClaudeWorker({ rules: custom });
     expect(v2.text).toContain("CUSTOM_LOOKUP_MARKER");
     expect(v2.text).toContain("CUSTOM_REPORT_MARKER");
-    expect(composeClaudeWorker({ layout: "v2" }).text).not.toContain("CUSTOM_LOOKUP_MARKER");
+    expect(composeClaudeWorker({}).text).not.toContain("CUSTOM_LOOKUP_MARKER");
   });
 
-  it("ClaudeWorkers spawn passes v2 worker text, B15 card-only text, B2 Opus redoCard card-only text (non-lean, full tools), and B4 null-cardSystem fail-closed guard", async () => {
-    const runSpawn = async (layout: "legacy" | "v2", kind: "normal" | "card" | "card-redo", cardSysOverride?: string | null) => {
-      const dir = tempDir("cw-m6-");
-      const cardSys = cardSysOverride !== undefined ? cardSysOverride : cardSystemRules(join(dir, ".bot", "card-scripts"), layout);
-      const h = claudeHarness(dir, { cardSystem: () => cardSys, layout: () => layout, coordinatorName: () => "DemoBot" });
-      try {
-        await h.workers.tool("app_handoff", {
-          name: kind === "card" ? "Draw card" : kind === "card-redo" ? "Redo card (Opus)" : "Run task",
-          instructions: "Do the work.",
-          ...(kind === "card" ? { [CARD_WORKER]: true } : {}),
-          ...(kind === "card-redo" ? { [CARD_REDO_WORKER]: true, model: CARD_REDO_MODEL, effort: CARD_REDO_EFFORT } : {}),
-        });
-        return { config: h.heads[0]!.config, cardSys, dir };
-      } finally {
-        await h.workers.close();
-      }
+  it("ClaudeWorkers spawn passes v2 worker text, B15 card-only text, Opus redoCard card-only text (non-lean, full tools), and null-cardSystem fail-closed guard", async () => {
+    const runSpawn = async (kind: "normal" | "card" | "card-redo", cardSysOverride?: string | null) => {
+      const dir = tempDir(`claude-w-${kind}-`);
+      const cardSys = cardSysOverride !== undefined ? cardSysOverride : cardSystemRules(join(dir, ".bot", "card-scripts"));
+      const h = claudeHarness(dir, { cardSystem: () => cardSys, coordinatorName: () => "DemoBot" });
+      const extra = kind === "card" ? { [CARD_WORKER]: true } : kind === "card-redo" ? { [CARD_REDO_WORKER]: true } : {};
+      await h.workers.tool("app_handoff", { name: "Task", instructions: "Do it.", ...extra });
+      return { config: h.heads[0]!.config, cardSys };
     };
-
-    const legacyNormal = await runSpawn("legacy", "normal");
-    expect(legacyNormal.config.systemPrompt).toBe(claudeWorkerPolicy());
-
-    const v2Normal = await runSpawn("v2", "normal");
+    const v2Normal = await runSpawn("normal");
     expect(v2Normal.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
-    expect(v2Normal.config.systemPrompt).toContain("Coordinator: DemoBot");
-
-    const legacyCard = await runSpawn("legacy", "card");
-    expect(legacyCard.config.systemPrompt).toBe(`${claudeWorkerPolicy()}\n\n${legacyCard.cardSys}`);
-    expect(legacyCard.config.lean).toBe(true);
-    expect(legacyCard.config.tools).toEqual(CARD_WORKER_TOOLS);
-
-    const v2Card = await runSpawn("v2", "card");
+    expect(v2Normal.config.systemPrompt).toContain("DemoBot");
     // B15: v2 card worker receives ONLY cardSystem (no claudeWorkerPolicy, no Files touched, no app_notify_owner).
     expect(v2Card.config.systemPrompt).toBe(v2Card.cardSys);
     expect(v2Card.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
@@ -236,7 +206,7 @@ describe("M6 Claude execution worker", () => {
     expect(v2Card.config.tools).toEqual(CARD_WORKER_TOOLS);
 
     // B2: Opus redoCard in v2 gets clean v2 card system prompt (no Files touched, no app_notify_owner) while keeping Opus model and full tools (not lean).
-    const v2Redo = await runSpawn("v2", "card-redo");
+    const v2Redo = await runSpawn("card-redo");
     expect(v2Redo.config.systemPrompt).toBe(v2Redo.cardSys);
     expect(v2Redo.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
     expect(v2Redo.config.systemPrompt).not.toContain("Files touched");
@@ -246,15 +216,10 @@ describe("M6 Claude execution worker", () => {
     expect(v2Redo.config.lean).toBeUndefined();
     expect(v2Redo.config.tools).toBeUndefined();
 
-    // B2 legacy parity: redoCard in legacy keeps claudeWorkerPolicy system prompt and non-lean full tools.
-    const legacyRedo = await runSpawn("legacy", "card-redo");
-    expect(legacyRedo.config.systemPrompt).toBe(claudeWorkerPolicy());
-    expect(legacyRedo.config.lean).toBeUndefined();
-    expect(legacyRedo.config.tools).toBeUndefined();
 
     // B4 (M3): fail-closed if cardSystem is null in v2 (both card and card-redo never get silent empty string "").
     for (const kind of ["card", "card-redo"] as const) {
-      const nullCard = await runSpawn("v2", kind, null);
+      const nullCard = await runSpawn(kind, null);
       expect(nullCard.config.systemPrompt!.length, `null cardSystem for ${kind}`).toBeGreaterThan(500);
       expect(nullCard.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
       expect(nullCard.config.systemPrompt).toContain(join(nullCard.dir, "project", ".bot", "card-scripts"));
@@ -265,22 +230,11 @@ describe("M6 Claude execution worker", () => {
 });
 
 describe("M6 Codex execution worker", () => {
-  it("keeps legacy layout byte-identical (with MONITOR_HANDBACK and specLocked guard)", () => {
-    const ctx = workerCtx({ engine: "codex", layout: "legacy" });
-    const base = composeWorker(ctx).text;
-    expect(base.startsWith("<role>")).toBe(false);
-    const unlocked = composeCodexWorker(ctx, { specLocked: false }).text;
-    const locked = composeCodexWorker(ctx, { specLocked: true }).text;
-    expect(unlocked).toBe(`${base}\n\n${MONITOR_POLICY_HANDBACK}`);
-    expect(locked).toBe(`${base}\n\n${MONITOR_POLICY_HANDBACK}\n\n${SPEC_DENIED}`);
-    expect(composeCodexWorkerFallback("RAW_BASE", false)).toBe(`RAW_BASE\n\n${MONITOR_POLICY_HANDBACK}`);
-    expect(composeCodexWorkerFallback("RAW_BASE", true)).toBe(`RAW_BASE\n\n${MONITOR_POLICY_HANDBACK}\n\n${SPEC_DENIED}`);
-  });
 
   it("composes v2 in schema order within budgets, restores B1 invariants/research-only, enforces specLocked, and keeps T0 static prefix", () => {
-    const a = composeCodexWorker(workerCtx({ engine: "codex", name: "Alpha", folder: "/proj/alpha", layout: "v2" }), { specLocked: false });
-    const b = composeCodexWorker(workerCtx({ engine: "codex", name: "Beta", folder: "/proj/beta", job: "Watch CI", instructions: "Use strict types.", workingFolder: "/wt/beta", layout: "v2" }), { specLocked: false });
-    const locked = composeCodexWorker(workerCtx({ engine: "codex", name: "Alpha", folder: "/proj/alpha", layout: "v2" }), { specLocked: true });
+    const a = composeCodexWorker(workerCtx({ engine: "codex", name: "Alpha", folder: "/proj/alpha" }), { specLocked: false });
+    const b = composeCodexWorker(workerCtx({ engine: "codex", name: "Beta", folder: "/proj/beta", job: "Watch CI", instructions: "Use strict types.", workingFolder: "/wt/beta" }), { specLocked: false });
+    const locked = composeCodexWorker(workerCtx({ engine: "codex", name: "Alpha", folder: "/proj/alpha" }), { specLocked: true });
 
     const sectionsA = parseV2Sections(a.text);
     const expectedOrder: SectionId[] = ["role", "invariants", "reply", "work", "actions", "engine", "bot"];
@@ -315,7 +269,7 @@ describe("M6 Codex execution worker", () => {
     // M20: v2.worker.exec.instructions renders when non-empty, omitted when empty/whitespace.
     expect(b.text).toContain("Project-specific instructions:\nUse strict types.");
     expect(a.text).not.toContain("Project-specific instructions:");
-    expect(composeCodexWorker(workerCtx({ engine: "codex", instructions: "   ", layout: "v2" })).text).not.toContain("Project-specific instructions:");
+    expect(composeCodexWorker(workerCtx({ engine: "codex", instructions: "   " })).text).not.toContain("Project-specific instructions:");
     // No project-specific paths leak into sections 1-7.
     expect(beforeBotSection(a.text)).not.toContain("/proj/alpha");
     expect(beforeBotSection(b.text)).not.toContain("/proj/beta");
@@ -348,9 +302,9 @@ describe("M6 Codex execution worker", () => {
     };
     const slots = withPluginSlots([universalReport, claudeOnlySlot, componentsOnlySlot]);
 
-    const codexA = composeCodexWorker(workerCtx({ engine: "codex", folder: "/proj/a", layout: "v2", slots }));
-    const codexB = composeCodexWorker(workerCtx({ engine: "codex", folder: "/proj/b", layout: "v2", slots }));
-    const agyA = composeAgyWorker(workerCtx({ engine: "agy", folder: "/proj/a", layout: "v2", slots }));
+    const codexA = composeCodexWorker(workerCtx({ engine: "codex", folder: "/proj/a", slots }));
+    const codexB = composeCodexWorker(workerCtx({ engine: "codex", folder: "/proj/b", slots }));
+    const agyA = composeAgyWorker(workerCtx({ engine: "agy", folder: "/proj/a", slots }));
 
     // Universal slot appears in both with neutral <artifacts folder>, preserving T0 static prefix.
     expect(codexA.text).toContain("Build reports with render-report spec.json '<artifacts folder>/out.html' via '/guides/report.md'.");
@@ -380,20 +334,11 @@ describe("M6 Codex execution worker", () => {
     // desktopPrompts for a Claude head composing codexWorkerSystem also filters out Claude-only slots.
     const profile = { id: "p-1", name: "Demo", role: "manager" as const, folder: "/p/demo", memoryPath: ".bot/memory.md", job: null, instructions: null };
     const base = botPrompts({ profile, engine: "claude", inlineBlocks: true });
-    const dp = desktopPrompts(base, profile, "claude", true, slots, DEFAULT_ORCHESTRATION_RULES, true, "v2");
+    const dp = desktopPrompts(base, profile, "claude", true, slots, DEFAULT_ORCHESTRATION_RULES, true);
     expect(dp.codexWorkerSystem).not.toContain("CLAUDE_ONLY_REPLY_SLOT");
     expect(dp.codexWorkerSystem).toContain("COMPONENTS_ONLY_REPLY_SLOT");
   });
 
-  it("desktopPrompts switches codexWorkerSystem to v2 only when layout === v2", () => {
-    const profile = { id: "p-1", name: "Demo", role: "manager" as const, folder: "/p/demo", memoryPath: ".bot/memory.md", job: null, instructions: null };
-    const base = botPrompts({ profile, engine: "codex", inlineBlocks: true });
-    const legacy = desktopPrompts(base, profile, "codex", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, "legacy");
-    const v2 = desktopPrompts(base, profile, "codex", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, "v2");
-    expect(legacy.codexWorkerSystem.startsWith("<role>")).toBe(false);
-    expect(v2.codexWorkerSystem.startsWith("<role>\n")).toBe(true);
-    expect(parseV2Sections(v2.codexWorkerSystem).map((s) => s.name)).toEqual(["role", "invariants", "reply", "work", "actions", "engine", "bot"]);
-  });
 
   it("M5/M6: CodexThreadAdapter calls workerInstructionsFor on thread/start, thread/resume, and thread/inject_items with exact specLocked flag", () => {
     const calls: { method: string; params: Record<string, unknown>; reply: (r: any, e: any) => void }[] = [];
@@ -446,15 +391,9 @@ describe("M6 Codex execution worker", () => {
 });
 
 describe("M6 Antigravity execution worker", () => {
-  it("keeps legacy layout byte-identical and supports fallback policy", () => {
-    const ctx = workerCtx({ engine: "agy", layout: "legacy" });
-    const base = composeWorker(ctx).text;
-    expect(composeAgyWorker(ctx).text).toBe(`${base}\n${agyWorkerPolicy()}`);
-    expect(composeAgyWorkerFallback("RAW_BASE")).toBe(`RAW_BASE\n${agyWorkerPolicy()}`);
-  });
 
   it("M16: composeWorker(agyV2Ctx) selects Antigravity v2 sections, not Codex", () => {
-    const composed = composeWorker(workerCtx({ engine: "agy", layout: "v2" }));
+    const composed = composeWorker(workerCtx({ engine: "agy" }));
     expect(parseV2Sections(composed.text).map((s) => s.name)).toEqual(["role", "invariants", "reply", "work", "actions", "engine", "bot"]);
     expect(composed.manifest.map((e) => e.id)).toContain("v2.worker.agy.role");
     expect(composed.manifest.map((e) => e.id)).toContain("v2.worker.agy.engine");
@@ -462,8 +401,8 @@ describe("M6 Antigravity execution worker", () => {
   });
 
   it("composes v2 in schema order within budgets, propagates custom rules (keeping desktop.rules in sync), and keeps T0 static prefix", () => {
-    const a = composeAgyWorker(workerCtx({ engine: "agy", name: "Alpha", folder: "/proj/alpha", layout: "v2" }));
-    const b = composeAgyWorker(workerCtx({ engine: "agy", name: "Beta", folder: "/proj/beta", workingFolder: "/wt/beta", layout: "v2" }));
+    const a = composeAgyWorker(workerCtx({ engine: "agy", name: "Alpha", folder: "/proj/alpha" }));
+    const b = composeAgyWorker(workerCtx({ engine: "agy", name: "Beta", folder: "/proj/beta", workingFolder: "/wt/beta" }));
 
     const expectedOrder: SectionId[] = ["role", "invariants", "reply", "work", "actions", "engine", "bot"];
     expect(parseV2Sections(a.text).map((s) => s.name)).toEqual(expectedOrder);
@@ -492,7 +431,7 @@ describe("M6 Antigravity execution worker", () => {
         reportBlock: { id: "agy.report", kind: "P" as const, text: "AGY_CUSTOM_REPORT" },
       }),
     };
-    const c = composeAgyWorker(workerCtx({ engine: "agy", layout: "v2" }), { rules: custom });
+    const c = composeAgyWorker(workerCtx({ engine: "agy" }), { rules: custom });
     expect(c.text).toContain("AGY_CUSTOM_LOOKUP");
     expect(c.text).toContain("AGY_CUSTOM_REPORT");
     expect(a.text).not.toContain("AGY_CUSTOM_LOOKUP");
@@ -551,16 +490,10 @@ describe("M6 Card worker (B15 & B2)", () => {
     expect(cardArtifactsDir("/projects/alpha/custom-scripts")).toBe("/projects/alpha/custom-scripts/artifacts");
   });
 
-  it("keeps legacy cardSystemRules byte-identical", () => {
-    const legacy = cardWorkerRules(scriptsA, "/projects/alpha/.bot", CARD_SHOWS_MAX, CARD_CHART_RULE, INLINE_EXAMPLES);
-    expect(cardSystemRules(scriptsA)).toBe(legacy);
-    expect(cardSystemRules(scriptsA, "legacy")).toBe(legacy);
-    expect(composeCardWorker({ scriptsDir: scriptsA, layout: "legacy" }).text).toBe(legacy);
-  });
 
   it("composes v2 in schema order within budget, enforces B15 (no Files touched), preserves refresh/chart rules and T0 static prefix", () => {
-    const a = composeCardWorker({ scriptsDir: scriptsA, layout: "v2" });
-    const b = composeCardWorker({ scriptsDir: scriptsB, layout: "v2" });
+    const a = composeCardWorker({ scriptsDir: scriptsA });
+    const b = composeCardWorker({ scriptsDir: scriptsB });
 
     const expectedOrder: SectionId[] = ["role", "invariants", "reply", "work", "engine", "bot"];
     expect(parseV2Sections(a.text).map((s) => s.name)).toEqual(expectedOrder);
@@ -585,31 +518,22 @@ describe("M6 Card worker (B15 & B2)", () => {
     expect(b.text).toContain(scriptsB);
 
     // Same project -> identical fixed system prompt (no component library contents).
-    expect(cardSystemRules(scriptsA, "v2")).toBe(cardSystemRules(scriptsA, "v2"));
+    expect(cardSystemRules(scriptsA)).toBe(cardSystemRules(scriptsA));
   });
 
-  it("B2: cardSystemPrompt and cardRedoInstructions separate v2 catalog-only redo message from legacy in-message rules", () => {
+  it("B2/M8: cardSystemPrompt and cardRedoInstructions use v2 card rules and catalog-only redo message", () => {
     const brief: CardBrief = { components: "inline-chart — charts", others: "", scriptsDir: scriptsA, usageDir: "/tmp/usage" };
     const card = { title: "Metrics", prompt: "Show metrics", text: "old", shows: [], rejected: undefined, invalid: undefined, error: undefined };
-    expect(cardSystemPrompt(brief, "v2").startsWith("<role>\n")).toBe(true);
-    expect(cardSystemPrompt(brief, "legacy").startsWith("<role>\n")).toBe(false);
-
-    // In v2, redo worker receives v2 card rules in systemPrompt (CARD_REDO_WORKER), so message has catalog + redo frame, no duplicate <role> or Files touched.
-    const redoV2 = cardRedoInstructions(card, brief, undefined, "v2");
+    expect(cardSystemPrompt(brief).startsWith("<role>\n")).toBe(true);
+    const redoV2 = cardRedoInstructions(card, brief, undefined);
     expect(redoV2).toContain("inline-chart — charts");
     expect(redoV2).toContain("(App: REDO.");
     expect(redoV2).not.toContain("<role>\n");
     expect(redoV2).not.toContain("Files touched");
-
-    // In legacy, redo message carries legacy cardWorkerRules ("You are a card worker").
-    const redoLegacy = cardRedoInstructions(card, brief, undefined, "legacy");
-    expect(redoLegacy).toContain("You are a card worker");
-    expect(redoLegacy).toContain("(App: REDO.");
-    expect(redoLegacy).not.toContain("<role>\n");
   });
 
-  it("M7 & B2: BotCardWorkers wires promptLayout into cardSystemNow and redoCard (Opus v2 gets no Files touched; legacy stays byte-identical)", async () => {
-    for (const layout of ["v2", "legacy"] as const) {
+  it("M7 & B2/M8: BotCardWorkers uses v2 cardSystemNow and redoCard (Opus redo gets no Files touched)", async () => {
+    for (const layout of ["v2"] as const) {
       const dir = tempDir(`bot-card-${layout}-`);
       const folder = join(dir, "proj");
       const profile: BotProfile = {
@@ -632,7 +556,6 @@ describe("M6 Card worker (B15 & B2)", () => {
         headConfig: (_p, s) => ({ command: "claude", cwd: folder, sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt, allowedTools: [] }),
         codexConfig: null,
         prompts: () => botPrompts({ profile, engine: "claude", inlineBlocks: true }),
-        promptLayout: () => layout,
         components,
         ledger,
         emit() {},
@@ -643,7 +566,7 @@ describe("M6 Card worker (B15 & B2)", () => {
       });
 
       const sys = bot.workers.cardWorkers.cardSystemNow();
-      expect(sys).toBe(cardSystemRules(bot.cards.cardRules().scriptsDir, layout));
+      expect(sys).toBe(cardSystemRules(bot.cards.cardRules().scriptsDir));
       expect(sys!.startsWith("<role>\n")).toBe(layout === "v2");
 
       // Spy on app_handoff args for redoCard.
@@ -685,17 +608,11 @@ describe("M6 Card worker (B15 & B2)", () => {
 });
 
 describe("M6 Component editor (B3 & M22/M24)", () => {
-  it("keeps legacy componentEditorAgent byte-identical", () => {
-    const legacy = componentEditorAgent("sonnet");
-    expect(componentEditorAgent("sonnet", "legacy")).toBe(legacy);
-    expect(legacy.length).toBeGreaterThan(10_000);
-    expect(legacy).not.toContain("<role>\n");
-  });
 
   it("B3: tightens v2 body to <= 6,000 chars, fixes all 4 API rules + component-shot reporting, preserves YAML frontmatter, and passes maintainerEditorBinding", () => {
-    const body = composeComponentEditorBody({ model: "sonnet", layout: "v2" });
-    const full = composeComponentEditorV2({ model: "sonnet", layout: "v2" });
-    expect(componentEditorAgent("sonnet", "v2")).toBe(full.text);
+    const body = composeComponentEditorBody("sonnet");
+    const full = composeComponentEditorV2("sonnet");
+    expect(componentEditorAgent("sonnet")).toBe(full.text);
 
     const expectedOrder: SectionId[] = ["role", "invariants", "reply", "work", "engine", "bot"];
     expect(parseV2Sections(body.text).map((s) => s.name)).toEqual(expectedOrder);
@@ -704,12 +621,12 @@ describe("M6 Component editor (B3 & M22/M24)", () => {
     expect(body.text.length).toBeLessThanOrEqual(V2_EDITOR_BUDGET);
 
     // T0 static prefix: sections 1-5 (before <bot>) are byte-identical across models; model lives only in <bot> and frontmatter.
-    const opusBody = composeComponentEditorBody({ model: "opus", layout: "v2" });
+    const opusBody = composeComponentEditorBody("opus");
     expect(beforeBotSection(opusBody.text)).toBe(beforeBotSection(body.text));
     expect(opusBody.text).toContain("Model: opus");
     expect(body.text).toContain("Model: sonnet");
-    expect(componentEditorAgent("opus", "v2")).toContain("model: opus\n");
-    expect(componentEditorAgent("sonnet", "v2")).toContain("model: sonnet\n");
+    expect(componentEditorAgent("opus")).toContain("model: opus\n");
+    expect(componentEditorAgent("sonnet")).toContain("model: sonnet\n");
 
     // B3(a): Board command is only a suggestion for bots, not run by chat, does not override Command:.
     expect(body.text).toContain("is only a suggested command for bots filling a JSON/data component and is not run by chat");
@@ -737,24 +654,11 @@ describe("M6 Component editor (B3 & M22/M24)", () => {
     expect(body.text).toContain("no ccb call re-runs a command");
     expect(body.text).toContain("ccb.onData");
 
-    // prepareLibrary upgrade (legacy -> v2) and M22 downgrade (v2 -> legacy) + maintainerEditorBinding verification.
     const root = tempDir("editor-m6-");
-    const first = prepareLibrary(root, "sonnet", null, "legacy");
+    const first = prepareLibrary(root, "sonnet", null);
     expect(first.editedEditor).toBe(false);
     const editorPath = join(root, "plugins", "ccb-core", "claude", "agents", "component-editor.md");
-    expect(readFileSync(editorPath, "utf8")).toBe(componentEditorAgent("sonnet", "legacy"));
-
-    // Opting into v2 cleanly replaces the app-written legacy file.
-    const migrated = prepareLibrary(root, "sonnet", null, "v2");
-    expect(migrated.editedEditor).toBe(false);
-    expect(readFileSync(editorPath, "utf8")).toBe(componentEditorAgent("sonnet", "v2"));
-
-    // M22: Downgrading v2 -> legacy cleanly replaces the app-written v2 file back to legacy.
-    const downgraded = prepareLibrary(root, "sonnet", null, "legacy");
-    expect(downgraded.editedEditor).toBe(false);
-    expect(readFileSync(editorPath, "utf8")).toBe(componentEditorAgent("sonnet", "legacy"));
-    // Re-upgrade to v2 for binding check.
-    expect(prepareLibrary(root, "sonnet", null, "v2").editedEditor).toBe(false);
+    expect(readFileSync(editorPath, "utf8")).toBe(componentEditorAgent("sonnet"));
 
     // maintainerEditorBinding parses the v2 file and returns a valid launch config.
     const owner: BotProfile = {
@@ -783,7 +687,7 @@ describe("M6 Component editor (B3 & M22/M24)", () => {
 
     // Hand-edited editor file is preserved and flagged.
     writeFileSync(editorPath, "---\nname: component-editor\nmodel: sonnet\ntools: Read\n---\nCustom hand edit\n");
-    const kept = prepareLibrary(root, "sonnet", null, "v2");
+    const kept = prepareLibrary(root, "sonnet", null);
     expect(kept.editedEditor).toBe(true);
     expect(readFileSync(editorPath, "utf8")).toContain("Custom hand edit");
   });
@@ -791,7 +695,7 @@ describe("M6 Component editor (B3 & M22/M24)", () => {
   it("M24: Core startup passes editorLayout from settings.json promptLayout to prepareLibrary", () => {
     for (const [label, settings, expectedV2] of [
       ["v2-all", { promptLayout: { v2: "all" } }, true],
-      ["legacy-default", {}, false],
+      ["default-v2", {}, true],
     ] as const) {
       const dir = tempDir(`core-editor-${label}-`);
       writeFileSync(join(dir, "settings.json"), JSON.stringify(settings));
@@ -889,7 +793,6 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
       headConfig: (_p, s) => ({ command: "claude", cwd: folder, sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt, allowedTools: [] }),
       codexConfig: null,
       prompts: () => botPrompts({ profile, engine: "claude", inlineBlocks: true }),
-      promptLayout: () => "v2",
       ledger,
       emit() {},
       log() {},
@@ -898,7 +801,6 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
       interruptGraceMs: 0,
     });
     const workers = bot.workers.ensureClaudeWorkers() as unknown as { adapter: { options: { layout?: () => string; coordinatorName?: () => string } } };
-    expect(workers.adapter.options.layout?.()).toBe("v2");
     expect(workers.adapter.options.coordinatorName?.()).toBe("CoordM8");
     await bot.shutdown({ tidy: false });
   });
@@ -985,7 +887,6 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
     });
     openCores.push(core);
     const mainBot = [...((core as unknown as { bots: Map<string, Bot> }).bots.values())][0]!;
-    expect(mainBot.options.promptLayout?.()).toBe("v2");
     expect(mainBot.options.codexWorkerInstructions?.(true)).toContain(SPEC_DENIED);
     expect(mainBot.options.codexWorkerInstructions?.(false).startsWith("<role>\n")).toBe(true);
     expect(mainBot.options.agyWorkerInstructions?.().startsWith("<role>\n")).toBe(true);
@@ -1024,17 +925,10 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
 });
 
 describe("M6 Catch-up summary (B16)", () => {
-  it("keeps legacy instructions byte-identical for en and zh-Hant", () => {
-    for (const language of ["en", "zh-Hant"] as const) {
-      expect(composeSummarizer({ language, layout: "legacy" }).text).toBe(catchUpInstructions(language));
-      expect(catchUpInstructions(language, "legacy")).toBe(catchUpInstructions(language));
-      expect(catchUpInstructions(language).startsWith("<role>")).toBe(false);
-    }
-  });
 
   it("composes v2 with exactly <role>, <invariants>, <reply> within 1,500 chars and wires CLI args", () => {
-    const en = composeSummarizer({ language: "en", layout: "v2" });
-    const zh = composeSummarizer({ language: "zh-Hant", layout: "v2" });
+    const en = composeSummarizer({ language: "en" });
+    const zh = composeSummarizer({ language: "zh-Hant" });
 
     for (const [label, composed] of [["en", en], ["zh-Hant", zh]] as const) {
       const sections = parseV2Sections(composed.text);
@@ -1058,15 +952,21 @@ describe("M6 Catch-up summary (B16)", () => {
     expect(zh.text).toContain("Traditional Chinese (as used in Taiwan)");
     expect(en.text).not.toBe(zh.text);
 
-    // CLI argument builders honor layout = "v2" vs "legacy".
-    const codexV2 = summaryArguments("hello", "/tmp/c", "gpt-test", "en", "v2");
-    const codexLegacy = summaryArguments("hello", "/tmp/c", "gpt-test", "en", "legacy");
+    const codexV2 = summaryArguments("hello", "/tmp/c", "gpt-test", "en");
     expect(codexV2).toContain(`developer_instructions=${JSON.stringify(en.text)}`);
-    expect(codexLegacy).not.toContain(`developer_instructions=${JSON.stringify(en.text)}`);
-
-    const claudeV2 = claudeSummaryArguments("sonnet", "zh-Hant", "v2");
-    const claudeLegacy = claudeSummaryArguments("sonnet", "zh-Hant", "legacy");
+    const claudeV2 = claudeSummaryArguments("sonnet", "zh-Hant");
     expect(claudeV2[claudeV2.indexOf("--system-prompt") + 1]).toBe(zh.text);
-    expect(claudeLegacy[claudeLegacy.indexOf("--system-prompt") + 1]).toBe(catchUpInstructions("zh-Hant", "legacy"));
+  });
+});
+
+describe("M8 standalone worker composers", () => {
+  it("composeCodexWorkerStandalone and composeAgyWorkerStandalone compose full v2 sections", () => {
+    const cx = composeCodexWorkerStandalone({ cwd: "/tmp/p", baseInstructions: "RAW_BASE", specLocked: true });
+    expect(cx.startsWith("<role>\n")).toBe(true);
+    expect(cx).toContain("RAW_BASE");
+    expect(cx).toContain(SPEC_DENIED);
+    const agy = composeAgyWorkerStandalone({ cwd: "/tmp/p", baseInstructions: "AGY_BASE" });
+    expect(agy.startsWith("<role>\n")).toBe(true);
+    expect(agy).toContain("AGY_BASE");
   });
 });

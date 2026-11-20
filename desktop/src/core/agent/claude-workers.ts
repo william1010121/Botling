@@ -31,8 +31,7 @@ import { commandEnded, type StreamItem } from "./stream";
 import type { WaitingOn } from "../worker-core/events";
 import { DEFAULT_SPEC_WRITERS } from "../spec-guard";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
-import { composeCardWorker, composeClaudeWorker, legacyClaudeWorkerPolicy } from "../prompt-arch";
-import type { PromptLayout } from "../prompt-layout";
+import { composeCardWorker, composeClaudeWorker } from "../prompt-arch";
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../orchestration/default-rules";
 import { ADMITTED, PLUGIN_STARTED } from "../orchestration/plugin-workers";
 import { API_RETRY_NOTE, apiGaveUpText, apiRetryDelays, apiRetryText } from "../api-retry";
@@ -76,7 +75,7 @@ export const CLAUDE_AGENT_GUARD = "Native subagents are off in Botling: the app 
 export const CLAUDE_WORKER_GUARD = "You are an app-managed worker: you cannot start subagents or workers. Do this part yourself, or say in your report what should be handed to someone else.";
 
 /** What a worker is told about itself, before any agent definition's own prompt. */
-export const claudeWorkerPolicy = legacyClaudeWorkerPolicy;
+export const claudeWorkerPolicy = (rules?: OrchestrationRules, shotCommand: string | null = null): string => composeClaudeWorker({ rules, shotCommand }).text;
 export const CLAUDE_WORKER_POLICY = claudeWorkerPolicy();
 
 /** Set (a symbol, so no JSON from a model can carry it) on the handoff of a `<card>` worker (bot/workers.ts `startCard`): it runs lean (`HeadConfig.lean`) with the card rules as system prompt. */
@@ -153,8 +152,6 @@ export interface ClaudeWorkersOptions {
   shotCommand?(): string | null;
   /** What every card worker is told besides its own card (`cardSystemPrompt`), read as each of its processes starts; null: nothing more. */
   cardSystem?(): string | null;
-  /** The prompt layout (settings.json `promptLayout`); default legacy. */
-  layout?(): PromptLayout;
   /** Coordinator bot's name (rendered in `<bot>` for v2 Claude workers). */
   coordinatorName?(): string;
   /** The bot's subagent model (null: the coordinator's model). */
@@ -199,7 +196,7 @@ export const workerLimit = (wanted = DEFAULT_CLAUDE_WORKER_LIMIT) =>
 
 
 /** What the Claude adapter needs of the bot (ClaudeWorkersOptions without the journal and the coordinator). */
-export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "settleMs" | "home" | "specWriters" | "extraDirs" | "siteToolsFolder" | "browser" | "remote" | "defaultMachine" | "shotCommand" | "cardSystem" | "layout" | "coordinatorName">;
+export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "settleMs" | "home" | "specWriters" | "extraDirs" | "siteToolsFolder" | "browser" | "remote" | "defaultMachine" | "shotCommand" | "cardSystem" | "coordinatorName">;
 
 /**
  * The Claude engine adapter (shared-core spec 4.1, the Claude row of 4.2): one `claude` process per worker, its
@@ -313,21 +310,16 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     this.spawn(proc, r, words, run, sessionId);
   }
 
-  /** Composes the worker's system prompt (M6: in v2, card and card-redo workers get only the card prompt without claudeWorkerPolicy or Files-touched [B15/B2], failing closed if cardSystem is null [B4]; legacy stays byte-identical). */
+  /** Composes the worker's v2 system prompt (card and card-redo workers get only the card prompt without Files-touched [B15], failing closed if cardSystem is null). */
   private workerSystemPrompt(card: boolean, cardRedo: boolean, cardSystem: string | null, agentDefinition: string | null, shotCommand: string | null): string {
-    const layout = this.options.layout?.() ?? "legacy";
-    if (layout === "v2") {
-      if (card || cardRedo) return cardSystem ?? composeCardWorker({ scriptsDir: join(this.options.cwd(), ".bot", "card-scripts"), layout: "v2" }).text;
-      return composeClaudeWorker({
-        layout: "v2",
-        rules: this.options.rules?.(),
-        shotCommand,
-        coordinatorName: this.options.coordinatorName?.() ?? null,
-        workingFolder: this.options.cwd(),
-        agentDefinition,
-      }).text;
-    }
-    return [claudeWorkerPolicy(this.options.rules?.(), shotCommand), agentDefinition ?? "", cardSystem ?? ""].filter(Boolean).join("\n\n");
+    if (card || cardRedo) return cardSystem ?? composeCardWorker({ scriptsDir: join(this.options.cwd(), ".bot", "card-scripts") }).text;
+    return composeClaudeWorker({
+      rules: this.options.rules?.(),
+      shotCommand,
+      coordinatorName: this.options.coordinatorName?.() ?? null,
+      workingFolder: this.options.cwd(),
+      agentDefinition,
+    }).text;
   }
 
   /** The folders that are there now (an unmounted drive's folder is skipped, so claude never gets a --add-dir that is missing). */
@@ -347,8 +339,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     // A card worker: lean process, its few tools, and the card rules in the system prompt (the same text for every card, so it is cached).
     const card = r.engineData.card === true;
     const cardRedo = r.engineData.cardRedo === true;
-    const layout = this.options.layout?.() ?? "legacy";
-    const cardSystem = (card || (cardRedo && layout === "v2")) ? this.options.cardSystem?.() ?? null : null;
+    const cardSystem = (card || cardRedo) ? this.options.cardSystem?.() ?? null : null;
     const extra = nonEmpty(r.engineData.machine) ? [] : this.existingDirs(this.options.extraDirs?.() ?? []);
     // With the engine layer (head.ts `engineLayer`, inherited from the bot's head config) a worker has no Artifact tool, unless its handoff
     // designated it (`artifact: true`, a haiku worker: `prepare`). The tool leaves `--allowedTools` and, in headArguments, is disallowed.

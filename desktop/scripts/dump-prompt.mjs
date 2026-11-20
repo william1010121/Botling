@@ -68,7 +68,7 @@ export function parseArgs(argv) {
     else if (opts.bot === null) opts.bot = a;
     else throw new Usage(`unexpected argument ${a}`);
   }
-  if (opts.layout !== null && !["legacy", "v2"].includes(opts.layout)) throw new Usage(`--layout (or BOTLING_PROMPT_LAYOUT) must be legacy or v2, not "${opts.layout}"`);
+  if (opts.layout !== null && opts.layout !== "v2") throw new Usage(`--layout (or BOTLING_PROMPT_LAYOUT) must be v2 (legacy was retired in M8), not "${opts.layout}"`);
   if (!opts.list && opts.bot === null && opts.role !== "editor" && opts.role !== "summarizer") throw new Usage("which bot? (a name, an id, \"main\" or \"maintainer\"; --list shows them)");
   return opts;
 }
@@ -124,11 +124,9 @@ function entrySource(root) {
 import { CoreSend } from ${core("server/send")};
 import { loadProjects, mainProfile, projectProfile } from ${core("store/workspace")};
 import { maintainerProfile } from ${core("maintainer")};
-import { componentEditorAgent, maintainerInstructions, maintainerVisualToolRules } from ${core("maintainer-text")};
+import { componentEditorAgent } from ${core("maintainer-text")};
 import { composeClaudeWorker, composeSummarizer } from ${core("prompt-arch")};
-import { promptLayoutFor } from ${core("prompt-layout")};
 import { cardSystemRules } from ${core("worker-cards")};
-import { siteToolsFolder } from ${core("site-tools-guard")};
 import { DEFAULT_ORCHESTRATION_RULES } from ${core("orchestration/default-rules")};
 import { MAIN_BOT_ID, MAINTAINER_ID } from ${core("store/records")};
 import { NOTE_TAIL, REPORT_TAIL, workerNoteText, workerReportText } from ${core("worker-core/report")};
@@ -140,8 +138,7 @@ export function framing() { return { noteTail: NOTE_TAIL, reportTail: REPORT_TAI
 export function profilesOf(dataDir) {
   // Not loadProfiles: it makes the main bot folder (mkdirSync), and this tool only reads. The same list, without that call.
   const loaded = { profiles: [mainProfile(dataDir), ...loadProjects(dataDir).projects.map((project) => projectProfile(dataDir, project))] };
-  const checkCommand = null, shotCommand = null;
-  const maintainer = maintainerProfile(dataDir, maintainerInstructions(join(dataDir, "plugins"), checkCommand, shotCommand) + "\\n" + maintainerVisualToolRules(siteToolsFolder(dataDir, undefined)));
+  const maintainer = maintainerProfile(dataDir, "");
   return { all: [...loaded.profiles, maintainer], mainId: MAIN_BOT_ID, maintainerId: MAINTAINER_ID };
 }
 
@@ -194,8 +191,7 @@ export async function run(o) {
     // --layout v2 asks for the v2 layout for every bot (and the card guidance it is written for); legacy asks for none; otherwise settings.json's own.
     settingsFile() {
       const raw = super.settingsFile();
-      if (o.layout === "v2") return { ...raw, promptLayout: { v2: "all" }, inlineBlockGuidance: raw?.inlineBlockGuidance === "off" ? "off" : "all" };
-      if (o.layout === "legacy") { const { promptLayout, ...rest } = raw ?? {}; return rest; }
+      if (o.layout === "v2") return { ...raw, inlineBlockGuidance: raw?.inlineBlockGuidance === "off" ? "off" : "all" };
       return raw;
     }
   }
@@ -210,25 +206,21 @@ export async function run(o) {
     prompts = send.prompts(profile, o.engine, null, o.worktree);
     botInfo = { id: profile.id, name: profile.name, role: profile.role, parent: profile.parent ?? null, folder: profile.folder };
   } else if (role === "worker") {
-    const layout = send.promptLayout(profile);
     const system = o.engine === "claude"
-      ? composeClaudeWorker({ rules: send.orchestrationRules(), shotCommand: null, layout, coordinatorName: profile.name, workingFolder: o.worktree ?? profile.folder }).text
+      ? composeClaudeWorker({ rules: send.orchestrationRules(), shotCommand: null, coordinatorName: profile.name, workingFolder: o.worktree ?? profile.folder }).text
       : o.engine === "codex"
         ? send.codexWorkerPrompt(profile, o.worktree, o.specLocked === true)
         : send.agyWorkerPrompt(profile, o.worktree);
     prompts = { ...emptyExtras, system };
     botInfo = { id: profile.id, name: profile.name, role: "worker", parent: profile.parent ?? null, folder: profile.folder };
   } else if (role === "card-worker") {
-    const layout = send.promptLayout(profile);
-    prompts = { ...emptyExtras, system: cardSystemRules(join(profile.folder, ".bot", "card-scripts"), layout) };
+    prompts = { ...emptyExtras, system: cardSystemRules(join(profile.folder, ".bot", "card-scripts")) };
     botInfo = { id: profile.id, name: profile.name, role: "card-worker", parent: profile.parent ?? null, folder: profile.folder };
   } else if (role === "editor") {
-    const layout = promptLayoutFor(send.settingsFile(), join(o.data, "plugins"));
-    prompts = { ...emptyExtras, system: componentEditorAgent("sonnet", layout) };
+    prompts = { ...emptyExtras, system: componentEditorAgent("sonnet") };
     botInfo = { id: "component-editor", name: "component-editor", role: "editor", parent: null, folder: join(o.data, "plugins") };
   } else {
-    const layout = promptLayoutFor(send.settingsFile(), null);
-    prompts = { ...emptyExtras, system: composeSummarizer({ language: send.language(), layout }).text };
+    prompts = { ...emptyExtras, system: composeSummarizer({ language: send.language() }).text };
     botInfo = { id: "catchup-summarizer", name: "catchup-summarizer", role: "summarizer", parent: null, folder: o.data };
   }
   const matchRole = profile ? profile.role : null;

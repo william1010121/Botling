@@ -42,14 +42,13 @@ function transport(config: Partial<HeadConfig>) {
 }
 
 describe("which folders get the engine layer (settings promptLayout.v2)", () => {
-  it("is off by default, as the trial; M8 flips ENGINE_LAYER_DEFAULT", () => {
-    expect(ENGINE_LAYER_DEFAULT).toBe(false);
-    expect(engineLayerFor(undefined, "/p")).toBe(false);
-    expect(engineLayerFor({}, "/p")).toBe(false);
-    expect(engineLayerFor({ promptLayout: {} }, "/p")).toBe(false);
-    // What M8 does: the default is true, and "off" is still the way back.
-    expect(engineLayerFor({}, "/p", true)).toBe(true);
-    expect(engineLayerFor({ promptLayout: { v2: "off" } }, "/p", true)).toBe(false);
+  it("is on by default since M8 (ENGINE_LAYER_DEFAULT = true), with \"off\" as the escape hatch", () => {
+    expect(ENGINE_LAYER_DEFAULT).toBe(true);
+    expect(engineLayerFor(undefined, "/p")).toBe(true);
+    expect(engineLayerFor({}, "/p")).toBe(true);
+    expect(engineLayerFor({ promptLayout: {} }, "/p")).toBe(true);
+    expect(engineLayerFor({ promptLayout: { v2: "off" } }, "/p")).toBe(false);
+    expect(engineLayerFor({}, "/p", false)).toBe(false);
   });
   it("takes a list of folders (real paths, a trailing slash, a symlink), \"all\" and \"off\"; a malformed value is the default", () => {
     const dir = temp();
@@ -191,7 +190,7 @@ describe("the head config from settings (core-process.ts), per folder", () => {
       expect(flag(args, "--setting-sources")).toBe("project,local");
       expect(list(args, "--disallowedTools")).toContain("Artifact");
     }
-    for (const config of [configFor(settings, other), configFor(null, eeg), configFor({ promptLayout: { v2: [] } }, eeg)]) {
+    for (const config of [configFor(settings, other), configFor({ promptLayout: { v2: "off" } }, eeg), configFor({ promptLayout: { v2: [] } }, eeg)]) {
       expect(config.engineLayer).toBeUndefined();
       expect(config.userSettings).toBeUndefined();
       expect(config.env).not.toHaveProperty("HTTPS_PROXY");

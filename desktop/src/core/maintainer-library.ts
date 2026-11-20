@@ -13,7 +13,6 @@ import { OLDER_PREVIEW_ABOUTS, OLDER_PREVIEW_TEMPLATES, PREVIEW_ABOUT, PREVIEW_T
 import { PAGE_COMPONENT } from "./preview-url";
 import { writeFileAtomic } from "./durable/atomic";
 import { componentEditorAgent, pluginGuide } from "./maintainer-text";
-import type { PromptLayout } from "./prompt-layout";
 import { GUIDE_FOLDER, pluginGuideFiles } from "./plugin-guide-text";
 import { checkPlugin, ENGINE_RANGE, PERMISSIONS, title, type PluginManifest } from "./plugins/manifest";
 import type { Plugins } from "./plugins";
@@ -45,6 +44,10 @@ const LEGACY_EDITOR_HASHES = new Set([
   "4cad9d371e5e4259d4ac45d729c2c94a32f4bc9890a0b7560122027e2c92cea6",
   "63a27b73cc7637548fde9a19e3a1075dae2215f524484ecbd76ae9d5f440ddb9",
   "1d9ebab6f2f968ed5ac6e941a21322775487a0cf6925aa2eb8adcf287e223e3c",
+  // Pre-M8 legacy componentEditorAgent bodies (sonnet/default, opus, haiku): auto-upgraded to v2 unless hand-edited.
+  "07aa5d7f3fa571606c15e52cdced26b5e98de5981be0c64c50c47fa60ad72efd",
+  "e5a73c4554bf4577aebfdcc816de5a7bc18d3d2c69bc616dc978597c19ca7134",
+  "8e9100b5f9d759bb3d78bff5052b4b30883605908fe47c48b0b0d2207b39554b",
 ]);
 
 /**
@@ -54,7 +57,7 @@ const LEGACY_EDITOR_HASHES = new Set([
  * editor's file follows the app, but only over a file the app wrote itself (or an older app's text): an edited
  * one stays (true is returned; 1.x then asks whether to keep it, 2.0 keeps it and says so in the log).
  */
-export function prepareLibrary(root: string, model = "sonnet", builtIns: string | null = null, layout: PromptLayout = "legacy"): { editedEditor: boolean } {
+export function prepareLibrary(root: string, model = "sonnet", builtIns: string | null = null): { editedEditor: boolean } {
   const library = join(root, "plugins");
   mkdirSync(join(library, "ccb-components", "components"), { recursive: true });
   const components = join(library, "ccb-components", "package.json");
@@ -74,7 +77,7 @@ export function prepareLibrary(root: string, model = "sonnet", builtIns: string 
   const isNew = !existsSync(core);
   let edited = false;
   if (isNew || existsSync(join(core, "claude", "agents"))) {
-    const desired = componentEditorAgent(model, layout);
+    const desired = componentEditorAgent(model);
     let record: { written?: string; kept?: string } = {};
     try { record = JSON.parse(readFileSync(recordFile, "utf8")); } catch { /* none yet */ }
     const before = JSON.stringify(record);

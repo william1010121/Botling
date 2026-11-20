@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { botPrompts, CLAUDE_WORKERS_RULE, codexWorkerInstructions, desktopPrompts, ON_REQUEST_WORKERS_RULE } from "../../src/core/prompts";
-import { AGY_DELEGATION_POLICY, AGY_WORKER_POLICY } from "../../src/core/prompts-agy";
+import { AGY_DELEGATION_POLICY } from "../../src/core/prompts-agy";
 import { DELEGATION_CAPS, delegationPolicy, FILES_TOUCHED_HANDOFF_RULE, policySectionIds, VERBATIM_HANDOFF_RULE, WORKER_LOOKUP_RULE, WORKER_REPORT_BLOCK_RULE, workerNoteRule, type DelegationCaps } from "../../src/core/prompts/delegation";
 import { DEFAULT_ORCHESTRATION_RULES as RULES, renderFragments, SECTION_IDS, type Fragment, type OrchestrationRules } from "../../src/core/orchestration/default-rules";
 import { desktop } from "../helpers";
@@ -59,7 +59,6 @@ describe("the default rules give today's text, byte for byte", () => {
     expect(concat(RULES.onRequestLine(DELEGATION_CAPS.claude))).toBe(golden["const/ON_REQUEST_WORKERS_RULE"]);
     expect(concat(RULES.claudeMainLine())).toBe(golden["const/CLAUDE_MAIN_WORKERS_LINE"]);
     expect(AGY_DELEGATION_POLICY).toBe(golden["const/AGY_DELEGATION_POLICY"]);
-    expect(AGY_WORKER_POLICY).toBe(golden["const/AGY_WORKER_POLICY"]);
     expect(WORKER_LOOKUP_RULE).toBe(golden["const/WORKER_LOOKUP_RULE"]);
     expect(WORKER_REPORT_BLOCK_RULE).toBe(golden["const/WORKER_REPORT_BLOCK_RULE"]);
     expect(FILES_TOUCHED_HANDOFF_RULE).toBe(golden["const/FILES_TOUCHED_HANDOFF_RULE"]);

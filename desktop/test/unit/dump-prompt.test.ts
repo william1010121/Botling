@@ -26,11 +26,11 @@ describe("parseArgs", () => {
 });
 
 describe("--layout", () => {
-  it("takes legacy or v2 (also from BOTLING_PROMPT_LAYOUT), and refuses anything else", () => {
+  it("accepts v2 (or omitted) and refuses legacy or unknown layouts since M8", () => {
     expect(parseArgs(["x"]).layout ?? null).toBe(process.env.BOTLING_PROMPT_LAYOUT || null);
     expect(parseArgs(["x", "--layout", "v2"]).layout).toBe("v2");
-    expect(parseArgs(["x", "--layout", "legacy"]).layout).toBe("legacy");
-    expect(() => parseArgs(["x", "--layout", "v3"])).toThrow(/legacy or v2/);
+    expect(() => parseArgs(["x", "--layout", "legacy"])).toThrow(/retired in M8/);
+    expect(() => parseArgs(["x", "--layout", "v3"])).toThrow(/must be v2/);
     expect(() => parseArgs(["x", "--layout"])).toThrow(/needs a value/);
   });
 });
@@ -79,7 +79,7 @@ describe("dumpPrompt", () => {
     const before = snapshot(data);
     const out = await dumpPrompt({ bot: "main", engine: "claude", data, root: REPO });
     expect(out.prompts.system.length).toBeGreaterThan(1000);
-    expect(out.prompts.system).toContain('<card title="'); // CARD_TAG_RULE, put in by CoreSend.prompts()
+    expect(out.sections.map((section: { name: string }) => section.name)).toEqual(["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"]);
     expect(out.manifest.system.chars).toBe(out.prompts.system.length);
     expect(out.manifest.system.blocks.length).toBeGreaterThan(5);
     expect(out.settings.language).toBe("en");
@@ -109,48 +109,37 @@ describe("dumpPrompt with the v2 layout", () => {
   });
   afterAll(() => rmSync(data, { recursive: true, force: true }));
 
-  it("--layout v2 writes the project head in eight sections (and turns the card guidance on); legacy is the default", async () => {
-    const legacy = await dumpPrompt({ bot: "Demo", engine: "claude", data, root: REPO, plugins: false });
-    expect(legacy.sections).toBeNull();
-    expect(legacy.prompts.system.startsWith("<role>")).toBe(false);
+  it("emits v2 eight sections by default for the project head (with or without --layout v2)", async () => {
+    const def = await dumpPrompt({ bot: "Demo", engine: "claude", data, root: REPO, plugins: false });
+    expect(def.sections.map((section: { name: string }) => section.name)).toEqual(["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"]);
+    expect(def.prompts.system.startsWith("<role>\n")).toBe(true);
+    expect(def.prompts.system).toContain("Name: Demo");
     const v2 = await dumpPrompt({ bot: "Demo", engine: "claude", data, root: REPO, plugins: false, layout: "v2" });
     expect(v2.sections.map((section: { name: string }) => section.name)).toEqual(["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"]);
-    expect(v2.prompts.system.startsWith("<role>\n")).toBe(true);
-    expect(v2.prompts.system).toContain("Name: Demo");
-    expect(v2.prompts.system.length).toBeLessThan(legacy.prompts.system.length);
-    // --layout legacy wins over settings.json.
-    writeFileSync(join(data, "settings.json"), JSON.stringify({ languageChoice: "en", inlineBlockGuidance: "all", promptLayout: { v2: [project] } }));
-    const fromSettings = await dumpPrompt({ bot: "Demo", engine: "claude", data, root: REPO, plugins: false });
-    expect(fromSettings.sections).not.toBeNull();
-    expect((await dumpPrompt({ bot: "Demo", engine: "claude", data, root: REPO, plugins: false, layout: "legacy" })).sections).toBeNull();
+    expect(v2.prompts.system).toContain('<card title="');
   }, 120_000);
 
-  it("M5: main and maintainer dump cleanly in both legacy and v2 (eight sections, read-only), while non-Claude main/maintainer keep legacy", async () => {
-    writeFileSync(join(data, "settings.json"), JSON.stringify({ languageChoice: "en" }));
+  it("M5/M8: main and maintainer dump all eight v2 sections across every engine (read-only)", async () => {
+    writeFileSync(join(data, "settings.json"), JSON.stringify({ languageChoice: "en", inlineBlockGuidance: "all" }));
     const before = snapshot(data);
-    const mainLegacy = await dumpPrompt({ bot: "main", engine: "claude", data, root: REPO, plugins: false, layout: "legacy" });
-    const mainV2 = await dumpPrompt({ bot: "main", engine: "claude", data, root: REPO, plugins: false, layout: "v2" });
-    expect(mainLegacy.sections).toBeNull();
+    const mainV2 = await dumpPrompt({ bot: "main", engine: "claude", data, root: REPO, plugins: false });
     expect(mainV2.sections.map((section: { name: string }) => section.name)).toEqual(["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"]);
     expect(mainV2.prompts.system).toContain('<card title="');
     expect(mainV2.prompts.system).not.toContain("<show");
-    expect(mainV2.prompts.system.length).toBeLessThan(mainLegacy.prompts.system.length);
 
-    const maintLegacy = await dumpPrompt({ bot: "maintainer", engine: "claude", data, root: REPO, plugins: false, layout: "legacy" });
-    const maintV2 = await dumpPrompt({ bot: "maintainer", engine: "claude", data, root: REPO, plugins: false, layout: "v2" });
-    expect(maintLegacy.sections).toBeNull();
+    const maintV2 = await dumpPrompt({ bot: "maintainer", engine: "claude", data, root: REPO, plugins: false });
     expect(maintV2.sections.map((section: { name: string }) => section.name)).toEqual(["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"]);
     expect(maintV2.prompts.system).not.toContain("<card");
     expect(maintV2.prompts.system).toContain('<show name="inline-report-block">');
     expect(maintV2.prompts.system).toContain("botling-maintainer");
-    expect(maintV2.prompts.system.length).toBeLessThan(maintLegacy.prompts.system.length * 0.5);
 
-    // Non-Claude main and Maintainer keep their legacy text whatever layout is asked for.
-    expect((await dumpPrompt({ bot: "main", engine: "codex", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
-    expect((await dumpPrompt({ bot: "main", engine: "agy", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
-    expect((await dumpPrompt({ bot: "maintainer", engine: "codex", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
-    expect((await dumpPrompt({ bot: "maintainer", engine: "agy", data, root: REPO, plugins: false, layout: "v2" })).sections).toBeNull();
-    // Dumping main and maintainer wrote nothing under data (no maintainer-skills materialized on dump).
+    // Non-Claude main and Maintainer also emit all eight v2 sections since M8.
+    for (const bot of ["main", "maintainer"]) {
+      for (const engine of ["codex", "agy"]) {
+        const out = await dumpPrompt({ bot, engine, data, root: REPO, plugins: false });
+        expect(out.sections.map((s: { name: string }) => s.name), `${bot}/${engine}`).toEqual(["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"]);
+      }
+    }
     expect(snapshot(data)).toEqual(before);
   }, 120_000);
 
@@ -179,18 +168,14 @@ describe("dumpPrompt with the v2 layout", () => {
     expect(summarizer.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply"]);
   }, 120_000);
 
-  it("M7: Codex and Antigravity heads dump all eight v2 sections under --layout v2 and stay legacy under --layout legacy", async () => {
+  it("M7/M8: Codex and Antigravity heads dump all eight v2 sections by default", async () => {
     writeFileSync(join(data, "settings.json"), JSON.stringify({ languageChoice: "en" }));
     const before = snapshot(data);
     for (const engine of ["codex", "agy"] as const) {
-      const legacy = await dumpPrompt({ bot: "Demo", engine, data, root: REPO, plugins: false, layout: "legacy" });
-      expect(legacy.sections, `${engine} legacy`).toBeNull();
-      expect(legacy.prompts.system.startsWith("<role>"), `${engine} legacy prefix`).toBe(false);
-      const v2 = await dumpPrompt({ bot: "Demo", engine, data, root: REPO, plugins: false, layout: "v2" });
+      const v2 = await dumpPrompt({ bot: "Demo", engine, data, root: REPO, plugins: false });
       expect(v2.sections.map((section: { name: string }) => section.name), `${engine} v2 sections`).toEqual(["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"]);
       expect(v2.prompts.system.startsWith("<role>\n"), `${engine} v2 prefix`).toBe(true);
       expect(v2.prompts.system, `${engine} v2 name`).toContain("Name: Demo");
-      expect(v2.prompts.system.length, `${engine} v2 shorter`).toBeLessThan(legacy.prompts.system.length);
     }
     expect(snapshot(data)).toEqual(before);
   }, 120_000);

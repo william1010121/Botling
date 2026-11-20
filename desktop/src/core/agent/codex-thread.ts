@@ -2,7 +2,7 @@
 // (split out of codex.ts, M7-S10b; the coordinator `CodexSession` stays there).
 import { appNote } from "../prompt-arch/notes";
 import { CodexRequestTracker } from "../token-speed";
-import { composeCodexWorkerFallback } from "../prompt-arch/compose";
+import { composeCodexWorkerStandalone } from "../prompt-arch/compose";
 import { DEFAULT_SPEC_WRITERS, inSpec, maySpecWrite, shellWritesSpec } from "../spec-guard";
 import { approveIsolatedGit, type IsolatedGitOwnership } from "./isolated-git";
 import { codexAutoRiskConfig } from "./auto-risk-policy";
@@ -503,7 +503,7 @@ export class CodexThreadAdapter implements WorkerAdapter {
     const specLocked = this.specLocked(w);
     return this.o.config.workerInstructionsFor
       ? this.o.config.workerInstructionsFor({ specLocked })
-      : composeCodexWorkerFallback(this.o.config.workerInstructions, specLocked);
+      : composeCodexWorkerStandalone({ cwd: this.o.config.cwd, baseInstructions: this.o.config.workerInstructions, specLocked });
   }
 
   /** An approval request that writes into spec/: a command that clearly does, or a patch with a path there. */

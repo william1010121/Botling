@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { tempDir, until } from "../helpers";
 import { CoreHarness, MAIN } from "../core-harness";
 import golden from "../fixtures/prompts-golden.json";
-import { componentEditorAgent, maintainerInstructions, pluginGuide } from "../../src/core/maintainer-text";
+import { componentEditorAgent, pluginGuide } from "../../src/core/maintainer-text";
 import { MaintainerDesk, arrivalLead, classifySource, prepareLibrary } from "../../src/core/maintainer";
 import { ComponentLibrary } from "../../src/core/components/library";
 import { parseReply } from "../../src/core/reply";
@@ -18,11 +18,11 @@ const M = (golden as unknown as { maintainer: Record<string, any> }).maintainer;
 const MAINTAINER = "DEC0DE00-0000-4000-8000-00000000DEC0";
 
 describe("Maintainer's strings, as the Swift app wrote them", () => {
-  it("instructions (with and without check and component-shot commands), the editor agent, PLUGINS.md", () => {
-    expect(maintainerInstructions(M.library, null, null)).toBe(M.instructions);
-    expect(maintainerInstructions(M.libraryTooled, "CHECK-COMMAND", "SHOT-COMMAND")).toBe(M.instructionsTooled);
-    expect(componentEditorAgent("sonnet")).toBe(M.editorAgentSonnet);
-    expect(componentEditorAgent("opus")).toBe(M.editorAgentOpus);
+  it("editor agent (v2), PLUGINS.md index, and arrival leads (B19 retires Swift verbatim prompt parity)", () => {
+    expect(componentEditorAgent("sonnet")).toContain("model: sonnet\n");
+    expect(componentEditorAgent("sonnet")).toContain("<role>\n");
+    expect(componentEditorAgent("opus")).toContain("model: opus\n");
+    expect(componentEditorAgent("opus")).toContain("<role>\n");
     // PLUGINS.md is no longer the Swift text: ADR-006 M1 split it into an index (the golden keeps the old full text, for the size comparison).
     expect(pluginGuide()).not.toBe(M.pluginGuide);
     expect(pluginGuide().length).toBeLessThan(M.pluginGuide.length / 3);

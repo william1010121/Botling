@@ -19,7 +19,6 @@ import { pathToFileURL } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { rmSync } from "node:fs";
 import { PendingFiles, writeIncoming } from "./attachments";
-import { promptLayoutFor } from "./prompt-layout";
 import { DEFAULT_COMPONENT_EDITOR_MODEL, moveSettingsToPlugins, moveShortcutsToPlugins, readSettings, seedEngineDefaults, settingsView, writeSettings } from "./settings";
 import { claudeModelOrNull } from "../contract/claude-model";
 import { botName, MemoryFiles } from "./projects";
@@ -48,8 +47,6 @@ import { Plugins } from "./plugins";
 import { MaintainerDesk, builtInManifest, maintainerProfile, prepareLibrary, MAINTAINER_ID } from "./maintainer";
 import { PluginStore } from "./plugin-store";
 import { INDEX_URL_SETTING } from "./plugins/catalog";
-import { maintainerInstructions, maintainerVisualToolRules } from "./maintainer-text";
-import { siteToolsFolder } from "./site-tools-guard";
 import type { ChatRecord } from "./store/records";
 import { ReleaseNotices, confirmHealthyWhen } from "./self-update";
 import { CoreWatch } from "./server/watch";
@@ -227,8 +224,7 @@ export class Core {
     // After the import (1.x's settings and library), before the component library first looks: a preview card
     // an app wrote there and nobody edited goes, so botling.cards' shows.
     const editorModel = this.settingsFile()?.componentEditorModel ?? this.settingsFile()?.componentEditor;
-    const editorLayout = promptLayoutFor(this.settingsFile(), join(options.dataDir, "plugins"));
-    const { editedEditor } = prepareLibrary(options.dataDir, claudeModelOrNull(editorModel) ?? DEFAULT_COMPONENT_EDITOR_MODEL, options.plugins?.builtIns ?? null, editorLayout);
+    const { editedEditor } = prepareLibrary(options.dataDir, claudeModelOrNull(editorModel) ?? DEFAULT_COMPONENT_EDITOR_MODEL, options.plugins?.builtIns ?? null);
     if (editedEditor) this.log("ccb-core/claude/agents/component-editor.md was edited by hand; it is left as it is");
     marks.lap("prepare library");
     // The component library: <data>/plugins/ccb-components/components first, then other plugins' components/,
@@ -279,8 +275,7 @@ export class Core {
       const removed = readJSON(join(options.dataDir, "removed-bots.json"));
       if (Array.isArray(removed)) for (const key of removed) if (typeof key === "string") this.removedPluginBots.add(key);
     } catch { /* none */ }
-    const appMaintainer = maintainerProfile(options.dataDir, maintainerInstructions(join(options.dataDir, "plugins"), options.checkCommand ?? null, options.shotCommand ?? null)
-      + "\n" + maintainerVisualToolRules(siteToolsFolder(options.dataDir, options.app?.dataDir)), this.maintainerId);
+    const appMaintainer = maintainerProfile(options.dataDir, "", this.maintainerId);
     fine.lap("maintainer profile");
     const baseProfiles = this.runMainBot
       ? loaded.profiles
@@ -693,7 +688,6 @@ export class Core {
 
   prompts(...a: Parameters<CoreSend["prompts"]>) { return this.coreSend.prompts(...a); }
 
-  promptLayout(...a: Parameters<CoreSend["promptLayout"]>) { return this.coreSend.promptLayout(...a); }
 
   codexWorkerPrompt(...a: Parameters<CoreSend["codexWorkerPrompt"]>) { return this.coreSend.codexWorkerPrompt(...a); }
 

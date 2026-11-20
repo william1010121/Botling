@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { tempDir } from "../helpers";
 import { GUIDE_FOLDER, pluginGuideFiles, pluginGuideIndex } from "../../src/core/plugin-guide-text";
 import { prepareLibrary } from "../../src/core/maintainer";
-import { maintainerInstructions } from "../../src/core/maintainer-text";
+import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts } from "../../src/core/prompts";
+import { MAINTAINER_ID } from "../../src/core/store/records";
+import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
 
 const referenced = (index: string) => [...index.matchAll(/`(plugins-guide\/[^`]+)`/g)].map((match) => match[1].slice(GUIDE_FOLDER.length + 1));
 
@@ -25,7 +27,9 @@ describe("the plugin guide index", () => {
   });
 
   it("is what Maintainer's instructions point at, and the app writes the index and every file it names", () => {
-    expect(maintainerInstructions("/lib", null, null)).toContain("/lib/PLUGINS.md");
+    const prof = { id: MAINTAINER_ID, name: "Maintainer", role: "manager" as const, folder: "/lib", memoryPath: ".bot/memory.md", job: null, instructions: null };
+    const sys = desktopPrompts(botPrompts({ profile: prof, engine: "claude", inlineBlocks: true }), prof, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, { checkCommand: null, shotCommand: null, siteToolsFolder: null }).system;
+    expect(sys).toContain("/lib/PLUGINS.md");
     const root = tempDir("plugin-guide");
     prepareLibrary(root);
     const library = join(root, "plugins");

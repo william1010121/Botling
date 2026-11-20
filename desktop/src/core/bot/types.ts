@@ -21,7 +21,6 @@ import type { BotProfile } from "../store/workspace";
 import type { RemoteWorkerHost } from "../agent/claude-workers";
 import type { Bot, Status } from "../bot";
 import type { WorkerCoreOptions } from "../worker-core/core";
-import type { PromptLayout } from "../prompt-layout";
 import type { OrchestrationRules } from "../orchestration/default-rules";
 
 export interface SessionStart {
@@ -80,8 +79,6 @@ export interface BotOptions {
   codexConfig?: ((profile: BotProfile, session: SessionStartCodex) => CodexHeadConfig) | null;
   /** The instructions for this bot's head (settings may change between wakes). */
   prompts: (engine: Engine, heads: Heads | null) => BotPrompts;
-  /** The prompt layout (`"legacy"` or `"v2"`) for this bot right now (settings.json `promptLayout`). */
-  promptLayout?: () => PromptLayout;
   /** Typed builder callback for Codex worker developerInstructions (M6). */
   codexWorkerInstructions?: (specLocked: boolean) => string;
   /** Typed builder callback for Antigravity worker systemPrompt (M6). */

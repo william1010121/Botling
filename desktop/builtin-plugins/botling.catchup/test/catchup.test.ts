@@ -22,8 +22,13 @@ describe("Catch-up text, as Swift writes it", () => {
   it("instructions in every language, the isolated codex exec's arguments, the schema and the range key", () => {
     // Swift's golden still has the languages 2.1.0 dropped; only the two kept are compared.
     // Task cards are gone (2026-11-08): the [[task:…]] sentence Swift had is no longer asked for.
-    const noTasks = (text: string) => text.replace(" When a bullet is about one of the listed tasks, also add [[task:TASK_UUID]] with that task's id; never invent task ids.", "");
-    for (const language of ["en", "zh-Hant"] as const) expect(instructions(language)).toBe(noTasks((golden.instructions as Record<string, string>)[language]!));
+    // B16/B19 (M8): summary instructions use the 3-section v2 schema; Swift verbatim instruction parity is retired.
+    for (const language of ["en", "zh-Hant"] as const) {
+      const inst = instructions(language);
+      expect(inst.startsWith("<role>\n")).toBe(true);
+      expect(inst).toContain("<invariants>\n");
+      expect(inst).toContain("<reply>\n");
+    }
     // The golden's arguments were made for Japanese: everything but that language's instructions is compared.
     const own = (args: string[]) => args.filter((arg) => !arg.startsWith("developer_instructions="));
     expect(own(summaryArguments("hello", "/tmp/catchup", "gpt-test", "zh-Hant"))).toEqual(own(golden.arguments));
@@ -48,22 +53,22 @@ describe("Catch-up text, as Swift writes it", () => {
     expect(() => validateCodexEvents(JSON.stringify({ type: "turn.started" }))).toThrow(/did not complete/);
   });
 
-  it("supports v2 3-section summary instructions (B16) while keeping legacy default byte-identical", () => {
-    const v2 = instructions("en", "v2");
+  it("uses v2 3-section summary instructions by default (B16/M8)", () => {
+    const v2 = instructions("en");
     expect(v2.startsWith("<role>\n")).toBe(true);
     expect(v2).toContain("<invariants>\n");
     expect(v2).toContain("<reply>\n");
     expect(v2.length).toBeLessThanOrEqual(1_500);
-    expect(summaryArguments("hello", "/tmp/catchup", "gpt-test", "en", "v2")).toContain(`developer_instructions=${JSON.stringify(v2)}`);
+    expect(summaryArguments("hello", "/tmp/catchup", "gpt-test", "en")).toContain(`developer_instructions=${JSON.stringify(v2)}`);
   });
 
-  it("M26: codexSummarizer and claudeSummarizer forward the layout callback into spawned CLI arguments", async () => {
+  it("M26/M8: codexSummarizer and claudeSummarizer always pass v2 instructions in spawned CLI arguments", async () => {
     const dir = tempDir("catchup-summarizer-layout");
     const codexLog = join(dir, "codex.log");
-    const codexRun = codexSummarizer({ file: process.execPath, prefixArgs: [fakeCodex], env: { FAKE_CODEX_EXEC_LOG: codexLog } }, 10_000, () => "v2");
+    const codexRun = codexSummarizer({ file: process.execPath, prefixArgs: [fakeCodex], env: { FAKE_CODEX_EXEC_LOG: codexLog } }, 10_000);
     await codexRun("[source:11111111-0000-4000-8000-000000000001] Bot: done", "gpt-test", "en");
     const codexArgs = (JSON.parse(readFileSync(codexLog, "utf8").trim()) as { args: string[] }).args;
-    expect(codexArgs).toContain(`developer_instructions=${JSON.stringify(instructions("en", "v2"))}`);
+    expect(codexArgs).toContain(`developer_instructions=${JSON.stringify(instructions("en"))}`);
 
     const fakeClaudeScript = join(dir, "fake-claude-summary.mjs");
     const claudeLog = join(dir, "claude.log");
@@ -71,10 +76,10 @@ describe("Catch-up text, as Swift writes it", () => {
       fakeClaudeScript,
       `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(claudeLog)}, JSON.stringify(process.argv.slice(2)));\nprocess.stdout.write(JSON.stringify({ structured_output: { bullets: ["Done [[source:11111111-0000-4000-8000-000000000001]]"] } }));\n`,
     );
-    const claudeRun = claudeSummarizer({ file: process.execPath, prefixArgs: [fakeClaudeScript] }, 10_000, () => "v2");
+    const claudeRun = claudeSummarizer({ file: process.execPath, prefixArgs: [fakeClaudeScript] }, 10_000);
     const bullets = await claudeRun("[source:11111111-0000-4000-8000-000000000001] Bot: done", "sonnet", "zh-Hant");
     expect(bullets).toEqual(["Done [[source:11111111-0000-4000-8000-000000000001]]"]);
     const claudeArgs = JSON.parse(readFileSync(claudeLog, "utf8")) as string[];
-    expect(claudeArgs[claudeArgs.indexOf("--system-prompt") + 1]).toBe(instructions("zh-Hant", "v2"));
+    expect(claudeArgs[claudeArgs.indexOf("--system-prompt") + 1]).toBe(instructions("zh-Hant"));
   });
 });

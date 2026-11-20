@@ -1,27 +1,22 @@
-// The prompt invariant, kept as a lint (prompt architecture M1, design.md §1): a system text is written in one go from typed fragments, never
-// patched afterwards. In the builder (src/core/prompt-arch/**), in prompts.ts and in the one method of send.ts that builds the prompts, no code may
-// append to a text (`+=`, a template that starts from the text so far), replace or insert into it (`.replace`, `.replaceAll`, `insertAfterLine`), or
-// test it for a sentence to find a place (`.includes(SHOW_LINE)`). A line that must (escaping one word, filling a `{{placeholder}}`) says why with
-// `prompt-lint-allow: <reason>`.
-//
-// The code that still patches text and is not yet on the builder is listed in LEGACY below with what moves it (the maintainer's route M5; the
-// `(App:` notes M3 are not patches of this text). A new patch site there fails this test: the list may only shrink.
-//
-// The app's notes (`(App: …)`, family N, M3) are written only in src/core/prompt-arch/notes.ts: an `(App:` literal anywhere else in core is a hard
-// error (the last describe below), so every note has one builder, one kind and one place to read it.
+// The builder invariant (prompt architecture M8, design.md §4.4): system text is composed from typed inputs in
+// `src/core/prompt-arch/`, never patched with `.replace`, `+=`, `insertAfterLine`, or anchor regexes. Both legacy
+// allowlists (`LEGACY` and `NARROW_LEGACY`) are empty as of M8 — every violation is a hard failure across all of
+// `desktop/src/core/` and `desktop/builtin-plugins/*/src/`.
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { desktop } from "../helpers";
 
+const desktop = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+/** Lines in a file under `src/core/prompts.ts` or `src/core/prompt-arch/` that look like patching a prompt text. */
 const FORBIDDEN: { name: string; test: RegExp }[] = [
   { name: "replace / replaceAll on a text", test: /\.replace(All)?\(/ },
-  { name: "insertAfterLine", test: /insertAfterLine/ },
-  { name: "+= (appending)", test: /[^+]\+=/ },
-  { name: "x = x + … (appending)", test: /\b([A-Za-z_$][\w$]*)\s*=\s*\1\s*\+(?!\+)/ },
-  { name: "split/join (a replace by another name)", test: /\.split\([^)]*\)\s*\.join\(/ },
-  { name: ".concat( on a text", test: /\.concat\(/ },
-  { name: "a template that starts from the text so far", test: /`\$\{(system|text|prompt|codexWorkerSystem)\}\\n/ },
+  { name: "+= (appending)", test: /\+=/ },
+  { name: "concat on a text", test: /\.concat\(/ },
+  { name: "split/join rewrite", test: /\.split\([^)]+\)\.join\(/ },
+  { name: "concatenating with +", test: /(?:^|[^+])\+(?!\+)/ },
+  { name: "template wrapping a composed text", test: /`\$\{(system|prompt|instructions|codexWorkerSystem|text)\}\\n/ },
   { name: "a sentence used as an anchor", test: /\.(includes|startsWith|endsWith|indexOf)\(\s*[A-Z][A-Z_]*(LINE|RULE|ANCHOR|NOTE)\b/ },
 ];
 
@@ -59,7 +54,7 @@ describe("prompt text is composed, never patched", () => {
     expect(patchSites(promptsMethod)).toEqual([]);
   });
   it("the linted code is where the builder lives (the check would pass on an empty list)", () => {
-    expect(linted.length).toBeGreaterThan(12);
+    expect(linted.length).toBeGreaterThan(10);
     expect(readFileSync(join(src, "prompts.ts"), "utf8")).toContain("composeSystem");
   });
   it("the lint sees a patch when there is one", () => {
@@ -79,14 +74,8 @@ describe("prompt text is composed, never patched", () => {
   });
 });
 
-// Where patching of prompt text is still done outside the builder. Each entry says what moves it; the test fails when a listed file no longer has
-// a site (take it off), so the list shrinks as the milestones land. The broad rules above see a `.replace` anywhere, so outside the builder they
-// would flag every string edit in core; a new patch site outside the builder is caught by the narrow forms (by the text's own name), NARROW above.
-const LEGACY: Record<string, string> = {
-  "maintainer-text.ts": "M8 (legacy only): maintainerEditorRoute rewrites legacy Maintainer's instructions; v2 Maintainer composes the route directly",
-};
-// Across all of core and the built-in plugins, the narrow forms of patching a system text (by its own name, an anchor line, a launch-time
-// template that glues words onto a finished text). Only the files below may have one, each with what moves it.
+// M8 (design.md §4.4): both allowlists are empty — zero legacy patch sites remain anywhere in core or built-in plugins.
+const LEGACY: Record<string, string> = {};
 const NARROW: RegExp[] = [
   /insertAfterLine|\b(MAIN_)?RESULTS_ANCHOR\b/,
   /\b(system|prompt|instructions|codexWorkerSystem|developerInstructions|appendSystemPrompt|systemPrompt|workerInstructions)\s*\+=/,
@@ -94,9 +83,8 @@ const NARROW: RegExp[] = [
   /\b(system|prompt|instructions|codexWorkerSystem|developerInstructions|systemPrompt|workerInstructions)\s*=\s*\1\s*\+/,
   /\b(systemPrompt|developerInstructions|appendSystemPrompt)\s*:\s*`\$\{/,
 ];
-const NARROW_LEGACY: Record<string, string> = {
-  "src/core/maintainer-text.ts": "M8 (legacy only): maintainerEditorRoute rewrites legacy Maintainer's instructions",
-};
+const NARROW_LEGACY: Record<string, string> = {};
+
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     if (name === "node_modules" || name === "out") return [];
@@ -104,8 +92,13 @@ function sources(dir: string): string[] {
     return statSync(path).isDirectory() ? sources(path) : /\.(ts|tsx|js|mjs)$/.test(name) ? [path] : [];
   });
 }
-describe("no other file in core or a built-in plugin patches a system text", () => {
-  it("the narrow patch forms appear only in the listed legacy files", () => {
+
+describe("no file in core or a built-in plugin patches a system text (M8 hard lint)", () => {
+  it("LEGACY and NARROW_LEGACY allowlists are completely empty", () => {
+    expect(Object.keys(LEGACY)).toEqual([]);
+    expect(Object.keys(NARROW_LEGACY)).toEqual([]);
+  });
+  it("zero narrow patch forms appear anywhere in core or built-in plugins", () => {
     const plugins = join(desktop, "builtin-plugins");
     const roots = [src, ...readdirSync(plugins).map((name) => join(plugins, name, "src")).filter((dir) => { try { return statSync(dir).isDirectory(); } catch { return false; } })];
     const hits = new Set<string>();
@@ -115,21 +108,12 @@ describe("no other file in core or a built-in plugin patches a system text", () 
         if (NARROW.some((rule) => rule.test(line))) hits.add(file.slice(desktop.length + 1));
       }
     }
-    expect([...hits].sort()).toEqual(Object.keys(NARROW_LEGACY).sort());
+    expect([...hits].sort()).toEqual([]);
   });
   it("the narrow forms see a patch when there is one", () => {
     for (const line of ["system += x;", "prompt = prompt + x;", "instructions.replace(A, B)", "insertAfterLine(t, a, b)", "{ systemPrompt: `${a}\\n${b}` }"]) expect(NARROW.some((rule) => rule.test(line)), line).toBe(true);
     expect(NARROW.some((rule) => rule.test("const systemPrompt = composeSystem(ctx).text;"))).toBe(false);
   });
-});
-
-describe("the legacy patch sites are the ones listed", () => {
-  for (const [name, why] of Object.entries(LEGACY)) {
-    it(`${name} (${why.slice(0, 40)}…) still has a patch site, or is removed from the list`, () => {
-      const sites = patchSites(readFileSync(join(src, name), "utf8"));
-      expect(sites.length, `${name} no longer patches text: take it off LEGACY`).toBeGreaterThan(0);
-    });
-  }
 });
 
 // A note the app writes into a user turn is made by a builder in prompt-arch/notes.ts (design.md §2.3). A literal that starts one anywhere else in

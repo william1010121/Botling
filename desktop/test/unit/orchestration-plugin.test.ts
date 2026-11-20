@@ -19,7 +19,7 @@ import { DELEGATION_CAPS, delegationPolicy, type DelegationCaps } from "../../sr
 import { claudeWorkerPolicy } from "../../src/core/agent/claude-workers";
 import { AgyWorkers, type AgyWorkerHead } from "../../src/core/agent/agy-workers";
 import type { AgyConfig } from "../../src/core/agent/agy";
-import { agyWorkerPolicy } from "../../src/core/prompts-agy";
+import { composeAgyWorkerStandalone } from "../../src/core/prompt-arch/compose";
 import { Core as RealCore } from "../../src/core/server";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { claudeHarness } from "../claude-workers-fake";
@@ -372,11 +372,12 @@ describe("a rules set reaches the workers' own instructions", () => {
     const config: AgyConfig = { command: "not-executed", cwd: home, acpHome: home, sessionId: "owner", resume: false, systemPrompt: "c", workerInstructions: "w" };
     const m = new AgyWorkers(config, () => {}, () => {}, (made) => { starts.push(made); return { start() {}, send() {}, answer() {}, async terminate() { return { killed: [], forced: false }; } } as AgyWorkerHead; });
     await m.tool("app_handoff", { instructions: "first" });
-    expect(starts[0]!.systemPrompt).toContain(agyWorkerPolicy());
+    expect(starts[0]!.systemPrompt).toBe(composeAgyWorkerStandalone({ cwd: home, baseInstructions: "w" }));
     config.rules = () => MARKED;
     await m.tool("app_handoff", { instructions: "second" });
-    expect(starts[1]!.systemPrompt).toContain(agyWorkerPolicy(MARKED));
-    expect(starts[1]!.systemPrompt).toContain("<<lookup>> <<reportBlock>>");
+    expect(starts[1]!.systemPrompt).toBe(composeAgyWorkerStandalone({ cwd: home, baseInstructions: "w", rules: MARKED }));
+    expect(starts[1]!.systemPrompt).toContain("<<lookup>>");
+    expect(starts[1]!.systemPrompt).toContain("<<reportBlock>>");
     expect(starts[1]!.systemPrompt).not.toContain("Files touched");
     await m.close();
   });
@@ -411,7 +412,7 @@ describe("the coordinator's and the worker's Files touched sentences are one pai
     expect(renderFragments(both.claudeLine(DELEGATION_CAPS.claude))).toContain("PAIR-A");
     expect(renderFragments(both.section("followUp", DELEGATION_CAPS.codex, { engine: "codex", worktree: null }))).toContain("PAIR-A");
     expect(claudeWorkerPolicy(both)).toContain("PAIR-B");
-    expect(agyWorkerPolicy(both)).toContain("PAIR-B");
+    expect(composeAgyWorkerStandalone({ cwd: "/tmp", rules: both })).toContain("PAIR-B");
   });
 });
 

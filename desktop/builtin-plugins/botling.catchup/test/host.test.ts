@@ -132,12 +132,12 @@ describe("botling.catchup's program part", () => {
     expect(fake.exposed.has("expand")).toBe(false);
   });
 
-  it("M25: summaryLayout resolves promptLayout.v2=all to v2 and falls back fail-closed to legacy for project arrays, corrupt JSON, or missing appDataDir", async () => {
-    const cases: { label: string; settingsRaw?: string; noAppDataDir?: boolean; expectV2: boolean }[] = [
-      { label: "v2-all", settingsRaw: JSON.stringify({ promptLayout: { v2: "all" } }), expectV2: true },
-      { label: "project-array", settingsRaw: JSON.stringify({ promptLayout: { v2: ["/some/project"] } }), expectV2: false },
-      { label: "corrupt-json", settingsRaw: "{not-json", expectV2: false },
-      { label: "missing-appDataDir", settingsRaw: JSON.stringify({ promptLayout: { v2: "all" } }), noAppDataDir: true, expectV2: false },
+  it("M25/M8: catch-up host always uses v2 summary instructions regardless of legacy promptLayout settings or missing appDataDir", async () => {
+    const cases: { label: string; settingsRaw?: string; noAppDataDir?: boolean }[] = [
+      { label: "empty-settings", settingsRaw: JSON.stringify({}) },
+      { label: "legacy-promptLayout-key", settingsRaw: JSON.stringify({ promptLayout: { v2: ["/some/project"] } }) },
+      { label: "corrupt-json", settingsRaw: "{not-json" },
+      { label: "missing-appDataDir", noAppDataDir: true },
     ];
     for (const c of cases) {
       const dir = tempDir(`catchup-layout-${c.label}`);
@@ -150,7 +150,7 @@ describe("botling.catchup's program part", () => {
       await until(() => (fake.last()[0]?.data as { state?: string } | undefined)?.state === "ready");
       const logged = JSON.parse(readFileSync(join(dir, "exec.log"), "utf8").trim().split("\n")[0]!) as { args: string[] };
       const devArg = logged.args.find((a) => a.startsWith("developer_instructions=")) ?? "";
-      expect(devArg.includes("<role>\\n"), c.label).toBe(c.expectV2);
+      expect(devArg.includes("<role>\\n"), c.label).toBe(true);
     }
   });
 });
