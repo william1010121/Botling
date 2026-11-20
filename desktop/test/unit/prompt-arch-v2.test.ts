@@ -531,14 +531,14 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
       const a = prefix(textOf("manager", { engine, name: "eeg", folder: "/home/a/eeg", instructions: "Be brief.", slots }));
       const b = prefix(textOf("manager", { engine, name: "strength_predict", folder: "/Volumes/x/strength", instructions: null, slots }));
       expect(b, `${engine} projectHead T0`).toBe(a);
-      const c = prefix(textOf("own", { engine, job: "Read the news at 08:00.", folder: "/home/a/news", slots }));
-      const d = prefix(textOf("own", { engine, job: "Coach the user.", folder: "/Volumes/x/coach", slots }));
+      const c = prefix(textOf("own", { engine, name: "alpha-bot", job: "Read alpha-bot feed at 08:00.", folder: "/home/a/alpha-bot", slots }));
+      const d = prefix(textOf("own", { engine, name: "beta-bot", job: "Coach beta-bot daily.", folder: "/Volumes/x/beta-bot", slots }));
       expect(d, `${engine} ownBot T0`).toBe(c);
       const e = prefix(textOf("sub", { engine, slots }));
       const f = prefix(textOf("sub-job", { engine, slots }));
       expect(f, `${engine} subBot T0`).toBe(e);
       for (const text of [a, c, e]) {
-        expect(text, `${engine} T0 leaks no bot/path`).not.toMatch(/\/home\/|\/Volumes\/x|eeg|strength|news|coach/);
+        expect(text, `${engine} T0 leaks no bot/path`).not.toMatch(/\/home\/|\/Volumes\/x|eeg|strength|alpha-bot|beta-bot/);
       }
     }
   });
@@ -571,10 +571,12 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     ]) expect(text, `codex must have ${expected}`).toContain(expected);
     // Forbidden capabilities & removed B17/B18 boilerplate (L-023):
     for (const forbidden of [
-      "<card", "Artifact", "\"/design\"", "app_cancel_task", "app_reconcile_report",
+      "<card", "\"/design\"", "app_cancel_task", "app_reconcile_report",
       "Claude Code auto mode classifier", "Grep", "where.mjs",
       "App-owned Codex delegation policy:", "Do not delegate to native subagents", "Validation default:",
     ]) expect(text, `codex must NOT have ${forbidden}`).not.toContain(forbidden);
+    expect(text, "codex must NOT name the Artifact tool").not.toMatch(/\bArtifact\b/);
+    expect(text.slice(0, text.indexOf("\n<bot>\n")), "codex sections 1-7 must NOT mention Artifact").not.toContain("Artifact");
 
     // When inlineBlocks is false, Codex gets basic <show> + app_component_usage and NO inline-report-block/inline-chart.
     const plain = textOf("manager", { engine: "codex", inlineBlocks: false });
@@ -615,10 +617,12 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
 
     for (const forbidden of [
       "<card", "<show", "inline-report-block", "inline-chart", "app_component_usage",
-      "Artifact", "\"/design\"", "<component", "<suggest-component", "<plugin", "<whiteboard",
+      "\"/design\"", "<component", "<suggest-component", "<plugin", "<whiteboard",
       "app_monitor_", "monitor tick", "Grep", ".bot/card-scripts/", "where.mjs",
       "Claude Code auto mode classifier", "Codex's reviewer",
     ]) expect(text, `agy must NOT have ${forbidden}`).not.toContain(forbidden);
+    expect(text, "agy must NOT name the Artifact tool").not.toMatch(/\bArtifact\b/);
+    expect(text.slice(0, text.indexOf("\n<bot>\n")), "agy sections 1-7 must NOT mention Artifact").not.toContain("Artifact");
 
     // Two-head Antigravity mentions the <handoff> protocol instead of saying peer handoff tags are unavailable.
     const twoHead = textOf("manager", { engine: "agy", heads: ["claude", "agy"] });
@@ -645,8 +649,10 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     for (const forbidden of [
       "app_handoff", "app_send_message", "app_cancel_task", "app_task_checkpoint", "app_reconcile_report",
       "hand real work to workers", "moves workers you started", "delegate reads",
-      "<card", "<show", "Artifact", "Grep", "<whiteboard",
+      "<card", "<show", "Grep", "<whiteboard",
     ]) expect(text, `agy direct must NOT have ${forbidden}`).not.toContain(forbidden);
+    expect(text, "agy direct must NOT name the Artifact tool").not.toMatch(/\bArtifact\b/);
+    expect(text.slice(0, text.indexOf("\n<bot>\n")), "agy direct sections 1-7 must NOT mention Artifact").not.toContain("Artifact");
   });
 
   it("custom OrchestrationRules replace core delegation words in <work> for Codex and Antigravity while keeping T0 bot-neutral", () => {
