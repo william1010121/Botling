@@ -286,10 +286,10 @@ describe("prompts say what each engine can really do", () => {
   const main = { name: "Main", role: "main" as const, folder: "/m", ...base, memoryPath: "memory.md" };
   const MAINTAINER_ID = "DEC0DE00-0000-4000-8000-00000000DEC0";
 
-  it("#4: only the Codex main bot is told it has no file tools; a worker does its memory reads and inbox lines", () => {
-    expect(botPrompts({ profile: main, engine: "codex", language: "en" }).system).toContain("no file or shell tools");
-    expect(botPrompts({ profile: main, engine: "claude", language: "en" }).system).not.toContain("no file or shell tools");
-    expect(botPrompts({ profile: { ...main, role: "manager" }, engine: "codex", language: "en" }).system).not.toContain("no file or shell tools");
+  it("#4: only the Codex main bot is told to delegate project memory reads and inbox appends (no local file tools)", () => {
+    expect(botPrompts({ profile: main, engine: "codex", language: "en" }).system).toContain("You have no local file tools: delegate reading project memory files and appending to inbox files");
+    expect(botPrompts({ profile: main, engine: "claude", language: "en" }).system).not.toContain("You have no local file tools");
+    expect(botPrompts({ profile: { ...main, role: "manager" }, engine: "codex", language: "en" }).system).not.toContain("delegate reading project memory files");
   });
 
   it("#6: the Codex tidy and switch turns go receipt, end, report, checkpoint, OK", () => {
@@ -305,8 +305,8 @@ describe("prompts say what each engine can really do", () => {
   it("#7: an allowed call is re-run by its owner, and a refusal ends it", () => {
     for (const engine of ["claude", "codex"] as const) {
       const system = botPrompts({ profile: { ...main, role: "manager" }, engine, language: "en" }).system;
-      expect(system).toContain("re-run your own allowed call");
-      expect(system).toContain("a worker's call is the worker's");
+      expect(system).toContain("run your own call again exactly, or tell the worker whose call it was to run it again");
+      expect(system).toContain("if it is refused again or not allowed, do not retry: carry on without it");
       expect(system).not.toContain("arrives, run it again exactly as it was;");
     }
   });
@@ -316,13 +316,13 @@ describe("prompts say what each engine can really do", () => {
     const facts = { checkCommand: "check", shotCommand: "shot", siteToolsFolder: "/tmp/site-tools" };
     const system = (engine: "claude" | "codex" | "agy", workers: boolean) => desktopPrompts(botPrompts({ profile, engine, language: "en", inlineBlocks: engine !== "agy" }), profile, engine, workers, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, engine !== "agy", facts).system;
     const codex = system("codex", true);
-    expect(codex).toContain('role "component-editor"');
+    expect(codex).toContain('role="component-editor"');
     expect(codex).toContain("app_send_message");
-    expect(codex).toContain("no file or shell tools");
+    expect(codex).toContain("shell, web search and native subagents are off");
     const claude = system("claude", true);
-    expect(claude).toContain('subagent_type "ccb-core:component-editor"');
+    expect(claude).toContain('subagent_type="ccb-core:component-editor"');
     expect(claude).toContain("app_send_message");
-    expect(claude).not.toContain("no file or shell tools");
+    expect(claude).not.toContain("shell, web search and native subagents are off");
     const native = system("claude", false);
     expect(native).toContain("Agent tool");
     expect(native).toContain("ccb-core:component-editor");

@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { SLOT_CAPS } from "../../src/core/prompt-arch/schema";
-import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, HAND_WRITTEN_PAGE, REPORT_FIRST_PAGE, withPluginSlots, type SlotEntry } from "../../src/core/prompts";
+import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots, type SlotEntry } from "../../src/core/prompts";
 import { oneLine } from "../../src/core/plugins/contributions";
 import { REPORT_SLOT } from "../report-section";
 
@@ -16,33 +16,35 @@ const profile = (role: Role) => ({ name: "P", role, folder: "/tmp/p", memoryPath
 const render = (role: Role, engine: Engine, slots: readonly SlotEntry[], workers = true) => desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), engine, workers, slots);
 const entry = (id: string, slot: Entry["slot"], extra: Partial<Entry> = {}): Entry => ({ plugin: "acme", id: `acme.${id}`, slot, line: `ACME-${id}`, roles: ["main", "manager", "bot"], ...extra });
 const lines = (text: string) => text.split("\n");
-const at = (text: string, needle: string) => lines(text).findIndex((line) => line.includes(needle));
 const REPORT_TOOL = { command: "report-cmd", docs: "/x/report-blocks.md" };
 
-describe("where a slot's lines go (the legacy layout, until the v2 one)", () => {
-  it("reply.output goes right after the results rule, as list items", () => {
+const sectionOf = (text: string, name: string) => {
+  const open = `<${name}>\n`, close = `\n</${name}>`;
+  const start = text.indexOf(open);
+  const end = text.indexOf(close, start);
+  return start >= 0 && end >= 0 ? text.slice(start + open.length, end) : "";
+};
+
+describe("where a slot's lines go (v2 layout)", () => {
+  it("reply.output goes in <reply>", () => {
     const text = render("manager", "claude", withPluginSlots([entry("out", "reply.output")])).system;
-    const results = at(text, "Results meant for the user");
-    expect(results).toBeGreaterThan(0);
-    expect(lines(text)[results + 1]).toBe("- ACME-out");
+    expect(lines(sectionOf(text, "reply"))).toContain("ACME-out");
   });
-  it("actions.tags goes after the <show> lines (the bot's own card-scripts line first), the core's line before a plugin's", () => {
+  it("actions.tags goes in <actions>, the core's line before a plugin's", () => {
     const text = render("manager", "claude", withPluginSlots([entry("tag", "actions.tags")])).system;
-    const tag = at(text, "ACME-tag");
-    expect(lines(text)[tag - 1]).toBe(`- ${CORE_SLOT_ENTRIES[0]!.line}`);
-    expect(lines(text)[tag - 2]).toMatch(/^ {2}Preprocess scripts you write for your own cards/);
-    expect(lines(text)[tag]).toBe("- ACME-tag");
+    const actionLines = lines(sectionOf(text, "actions"));
+    const coreAt = actionLines.indexOf(`- ${CORE_SLOT_ENTRIES[0]!.line}`);
+    const tagAt = actionLines.indexOf("- ACME-tag");
+    expect(coreAt).toBeGreaterThan(-1);
+    expect(tagAt).toBe(coreAt + 1);
   });
-  it("state.extra goes right after the Note rule", () => {
+  it("state.extra goes in <state>", () => {
     for (const engine of ["claude", "codex", "agy"] as const) {
       const text = render("manager", engine, withPluginSlots([entry("state", "state.extra")])).system;
-      const state = at(text, "ACME-state");
-      expect(state, engine).toBeGreaterThan(0);
-      expect(lines(text)[state - 1], engine).toContain(".bot/note.md");
-      expect(lines(text)[state], engine).toBe("- ACME-state");
+      expect(lines(sectionOf(text, "state")), engine).toContain("ACME-state");
     }
   });
-  it("a text with no <show> line (Antigravity's) or no results rule line gets the lines at the end, once", () => {
+  it("Antigravity and the main bot each get their eligible slot lines once, in their sections", () => {
     const agy = render("manager", "agy", withPluginSlots([entry("tag", "actions.tags"), entry("out", "reply.output")])).system;
     for (const mark of ["ACME-tag", "ACME-out"]) expect(lines(agy).filter((line) => line.includes(mark)), mark).toHaveLength(1);
     const main = render("main", "claude", withPluginSlots([entry("out", "reply.output"), entry("tag", "actions.tags")])).system;
@@ -51,21 +53,21 @@ describe("where a slot's lines go (the legacy layout, until the v2 one)", () => 
   it("an app-managed worker is told the reply.output lines of its role (the engine of a worker is not the text's), and no other slot", () => {
     const slots = withPluginSlots([entry("out", "reply.output", { roles: ["manager"] }), entry("tag", "actions.tags"), entry("state", "state.extra"), entry("botonly", "reply.output", { roles: ["bot"] })]);
     const manager = render("manager", "claude", slots);
-    expect(manager.codexWorkerSystem).toContain("- ACME-out");
+    expect(manager.codexWorkerSystem).toContain("ACME-out");
     expect(manager.codexWorkerSystem).not.toContain("ACME-botonly");
     expect(manager.codexWorkerSystem).not.toContain("ACME-tag");
     expect(manager.codexWorkerSystem).not.toContain("ACME-state");
-    expect(render("bot", "claude", slots).codexWorkerSystem).toContain("- ACME-botonly");
+    expect(render("bot", "claude", slots).codexWorkerSystem).toContain("ACME-botonly");
   });
 });
 
 describe("which lines a text is told", () => {
   it("the bots of the entry's roles, and no others", () => {
     const slots = withPluginSlots([entry("m", "reply.output", { roles: ["main"] }), entry("b", "reply.output", { roles: ["bot"] }), entry("mb", "reply.output", { roles: ["manager", "bot"] })]);
-    const told = (role: Role) => lines(render(role, "claude", slots).system).filter((line) => line.startsWith("- ACME-"));
-    expect(told("main")).toEqual(["- ACME-m"]);
-    expect(told("manager")).toEqual(["- ACME-mb"]);
-    expect(told("bot")).toEqual(["- ACME-b", "- ACME-mb"]);
+    const told = (role: Role) => lines(render(role, "claude", slots).system).filter((line) => line.startsWith("ACME-"));
+    expect(told("main")).toEqual(["ACME-m"]);
+    expect(told("manager")).toEqual(["ACME-mb"]);
+    expect(told("bot")).toEqual(["ACME-b", "ACME-mb"]);
   });
   it("only the engines it names, and `requires: components` never reaches Antigravity (L-023)", () => {
     const slots = withPluginSlots([entry("codex", "actions.tags", { engines: ["codex"] }), entry("cards", "actions.tags", { requires: ["components"] }), entry("any", "actions.tags")]);
@@ -87,12 +89,12 @@ describe("which lines a text is told", () => {
     expect(cap).toEqual({ entry: 240, total: 600 });
     const full = (id: string, length: number) => entry(id, "state.extra", { line: `${id}${"x".repeat(length - id.length)}` });
     const slots = withPluginSlots([full("a", 240), full("b", 240), full("c", 120), full("d", 20), entry("long", "state.extra", { line: "x".repeat(241) }), entry("two", "state.extra", { line: "one\ntwo" }), entry("blank", "state.extra", { line: "  " })]);
-    const told = lines(render("manager", "claude", slots).system).filter((line) => /^- [a-d]x*$/.test(line)).map((line) => line[2]);
+    const told = lines(render("manager", "claude", slots).system).filter((line) => /^[a-d]x*$/.test(line)).map((line) => line[0]);
     // 240 + 240 = 480; the next 120 would make 600, which fits (the total is a cap, not a limit below it); the last 20 does not.
     expect(told).toEqual(["a", "b", "c"]);
     const text = render("manager", "claude", slots).system;
-    expect(text).not.toContain(`- ${"x".repeat(241)}`);
-    expect(text).not.toContain("- one");
+    expect(text).not.toContain("x".repeat(241));
+    expect(text).not.toContain("\none\n");
     expect(text).not.toContain("one\ntwo");
   });
   it("the caps are the design's (§3.2): reply.output 400/800, actions.tags 240/1200, state.extra 240/600", () => {
@@ -102,7 +104,8 @@ describe("which lines a text is told", () => {
     for (const [slot, cap] of [["state.extra", 240], ["actions.tags", 240], ["reply.output", 400]] as const) {
       const told = (line: string) => render("manager", "claude", withPluginSlots([entry("only", slot, { line })])).system;
       const atCap = `AT${"x".repeat(cap - 2)}`;
-      expect(told(atCap), `${slot} at the cap`).toContain(`- ${atCap}`);
+      const prefix = slot === "actions.tags" ? "- " : "";
+      expect(told(atCap), `${slot} at the cap`).toContain(`${prefix}${atCap}`);
       expect(told(`OVER${"x".repeat(cap - 3)}`), `${slot} over the cap`).not.toContain("OVERx");
       expect(told("TWOA\nTWOB"), `${slot} two lines`).not.toContain("TWOA");
       expect(told("TWOC\rTWOD"), `${slot} carriage return`).not.toContain("TWOC");
@@ -112,14 +115,17 @@ describe("which lines a text is told", () => {
   });
   it("the slot's total, per slot: the entries that fit the total are told in order, the first that does not fit ends the list", () => {
     const fill = (slot: "reply.output" | "actions.tags", length: number, count: number) => Array.from({ length: count }, (_, index) => entry(`e${index}`, slot, { line: `E${index}${"x".repeat(length - 2)}` }));
-    const told = (slots: Entry[]) => lines(render("manager", "claude", withPluginSlots(slots)).system).filter((line) => /^- E\dx+$/.test(line)).map((line) => line[3]);
+    const told = (slots: Entry[], slot: "reply.output" | "actions.tags") =>
+      lines(render("manager", "claude", withPluginSlots(slots)).system)
+        .filter((line) => (slot === "actions.tags" ? /^- E\dx+$/.test(line) : /^E\dx+$/.test(line)))
+        .map((line) => line.replace(/^- /, "")[1]);
     // reply.output: 2 x 400 = 800 fits, a third does not.
-    expect(told(fill("reply.output", 400, 3))).toEqual(["0", "1"]);
+    expect(told(fill("reply.output", 400, 3), "reply.output")).toEqual(["0", "1"]);
     // actions.tags: the core's whiteboard line counts in the total; 240-character entries fill what is left of 1200.
     const core = CORE_SLOT_ENTRIES.filter((line) => line.slot === "actions.tags" && line.roles.includes("manager")).reduce((sum, line) => sum + line.line.length, 0);
     const room = Math.floor((1_200 - core) / 240);
     expect(room).toBeGreaterThan(0);
-    expect(told(fill("actions.tags", 240, room + 2))).toEqual(Array.from({ length: room }, (_, index) => String(index)));
+    expect(told(fill("actions.tags", 240, room + 2), "actions.tags")).toEqual(Array.from({ length: room }, (_, index) => String(index)));
   });
   it("what a worker is told ignores the head's engine and abilities (a worker's engine is not the text's), and keeps the role", () => {
     const slots = withPluginSlots([
@@ -128,9 +134,9 @@ describe("which lines a text is told", () => {
     ]);
     for (const engine of ["claude", "agy"] as const) {
       const text = render("manager", engine, slots);
-      expect(text.codexWorkerSystem, engine).toContain("- ACME-codexonly");
-      expect(text.codexWorkerSystem, engine).toContain("- ACME-cards");
-      expect(text.codexWorkerSystem, engine).toContain("- ACME-managers");
+      expect(text.codexWorkerSystem, engine).toContain("ACME-codexonly");
+      expect(text.codexWorkerSystem, engine).toContain("ACME-cards");
+      expect(text.codexWorkerSystem, engine).toContain("ACME-managers");
       expect(text.codexWorkerSystem, engine).not.toContain("ACME-botonly");
     }
     // The head's own text does apply them.
@@ -143,25 +149,23 @@ describe("which lines a text is told", () => {
   });
 });
 
-describe("flags.reportCommand: the report line told is what turns the page rule to the ReportSpec way", () => {
+describe("flags.reportCommand: the report line is emitted in <reply> only when resolved and eligible", () => {
   const report = (extra: Partial<Entry> = {}): Entry => ({ plugin: "botling.report", id: REPORT_SLOT.id, slot: "reply.output", line: REPORT_SLOT.line, roles: REPORT_SLOT.roles, tool: REPORT_TOOL, ...extra });
-  const results = (role: Role, engine: Engine, slots: readonly SlotEntry[]) => lines(render(role, engine, slots).system).find((line) => line.includes("Results meant for the user")) ?? "";
+  const REPORT_MARK = "A report page is built from a ReportSpec v2 JSON";
 
-  it("with the line told (a resolved command) the results rule names the hand-written page as any other page", () => {
-    // The main bot of Claude or Codex makes no pages: its prompt has no results rule with the page sentences, so the swap has no place there.
+  it("with a resolved report command the report slot line appears in <reply> for every role and engine", () => {
     for (const engine of ["claude", "codex", "agy"] as const) for (const role of ["main", "manager", "bot"] as const) {
-      if (role === "main" && engine !== "agy") continue;
-      expect(results(role, engine, withPluginSlots([report()])), `${role} ${engine}`).toContain(REPORT_FIRST_PAGE);
-      expect(results(role, engine, withPluginSlots([report()])), `${role} ${engine}`).not.toContain(HAND_WRITTEN_PAGE);
+      const reply = sectionOf(render(role, engine, withPluginSlots([report()])).system, "reply");
+      expect(reply, `${role} ${engine}`).toContain(REPORT_MARK);
     }
   });
-  it("without it (no plugin, no resolved command, another id, another slot, another role) the results rule keeps the hand-written page", () => {
-    for (const slots of [[], [report({ tool: undefined })], [report({ id: "acme.page" })], [report({ slot: "actions.tags" })], [report({ roles: ["main"] })]]) {
-      expect(results("manager", "claude", withPluginSlots(slots as Entry[]))).toContain(HAND_WRITTEN_PAGE);
-      expect(results("manager", "claude", withPluginSlots(slots as Entry[]))).not.toContain(REPORT_FIRST_PAGE);
+  it("without a resolved report command (or with wrong id/slot/role) no report slot line is emitted", () => {
+    for (const slots of [[], [report({ tool: undefined })], [report({ slot: "actions.tags" })], [report({ roles: ["main"] })]]) {
+      const reply = sectionOf(render("manager", "claude", withPluginSlots(slots as Entry[])).system, "reply");
+      expect(reply).not.toContain(REPORT_MARK);
     }
   });
-  it("the swap follows what the text is told: a report line that is left out (over its cap, past the slot's total, on another engine, needing components on Antigravity) does not turn it", () => {
+  it("a report line that is left out (over its cap, past the slot's total, on another engine, needing components on Antigravity) is not emitted", () => {
     const filler = (id: string, length: number) => entry(id, "reply.output", { plugin: "aaa", id: `aaa.${id}`, line: `F${"x".repeat(length - 1)}` });
     const left: [string, Entry[], Engine][] = [
       ["over the entry cap", [report({ line: `R${"x".repeat(REPORT_SLOT.line.length + 400)}` })], "claude"],
@@ -170,18 +174,16 @@ describe("flags.reportCommand: the report line told is what turns the page rule 
       ["needs components on Antigravity", [report({ requires: ["components"] })], "agy"],
     ];
     for (const [name, slots, engine] of left) {
-      expect(results("manager", engine, withPluginSlots(slots)), name).toContain(HAND_WRITTEN_PAGE);
-      expect(results("manager", engine, withPluginSlots(slots)), name).not.toContain(REPORT_FIRST_PAGE);
+      expect(sectionOf(render("manager", engine, withPluginSlots(slots)).system, "reply"), name).not.toContain(REPORT_MARK);
     }
-    // And the same line told (inside the total, on its engine) does turn it.
-    expect(results("manager", "claude", withPluginSlots([filler("one", 400), report({ plugin: "zzz" })]))).toContain(REPORT_FIRST_PAGE);
-    expect(results("manager", "codex", withPluginSlots([report({ engines: ["codex"] })]))).toContain(REPORT_FIRST_PAGE);
+    expect(sectionOf(render("manager", "claude", withPluginSlots([filler("one", 400), report({ plugin: "zzz" })])).system, "reply")).toContain(REPORT_MARK);
+    expect(sectionOf(render("manager", "codex", withPluginSlots([report({ engines: ["codex"] })])).system, "reply")).toContain(REPORT_MARK);
   });
-  it("the page sentences are the core's in both cases: the plugin's line only says how a report is built", () => {
+  it("the core ask-only page rule stays in every system text whether or not the report plugin is installed", () => {
     for (const slots of [withPluginSlots([]), withPluginSlots([report()])]) {
-      const rule = results("manager", "claude", slots);
-      expect(rule).toContain("Every result page, the local fallback included, is one report built from a ReportSpec v2 JSON with the report command.");
-      expect(rule).toContain("stays short in chat.");
+      const text = render("manager", "claude", slots).system;
+      expect(text).toContain("a page is made only when the user asked or agreed (invariant 6)");
+      expect(text).toContain("Nothing is published, installed, removed or sent outside this chat unless the user asked for it or agreed when you asked.");
     }
   });
 });

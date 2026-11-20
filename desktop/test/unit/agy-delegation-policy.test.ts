@@ -5,10 +5,10 @@ import {AGY_APP_TOOLS} from '../../src/core/agent/agy-mcp';
 const profile={name:'Probe',role:'bot' as const,folder:'/fixture',memoryPath:'.bot/memory.md',job:null};
 it('uses a coordinator policy when managed transport is available, with distinct worker instructions',()=>{
  const p=botPrompts({profile,engine:'agy'});
- expect(p.system).toContain('You are the coordinator, not an execution worker');
- for(const contract of ['research-only','implementation_authorized=false','file_release_authorizes_implementation=false','isolated git worktree','END YOUR CURRENT TURN','app_task_checkpoint'])expect(p.system).toContain(contract);
- expect(p.system).not.toContain('Work directly on');expect(p.system).not.toContain('app_monitor_start');expect(p.system).not.toContain('app_routines');
- expect(p.codexWorkerSystem).toContain('research/design-only');expect(p.codexWorkerSystem).not.toContain('You are the coordinator');
+ expect(p.system).toContain('Coordinator with no local shell/file tools');
+ for(const contract of ['research/design-only','implementation_authorized','file release grants no authorization','worktrees','end the turn without waiting','app_task_checkpoint'])expect(p.system).toContain(contract);
+ expect(p.system).not.toContain('Work directly on');expect(p.system).not.toContain('app_monitor_start');
+ expect(p.codexWorkerSystem).toContain('research/design-only');expect(p.codexWorkerSystem).not.toContain('Coordinator with no local shell/file tools');
  expect(AGY_APP_TOOLS.map(t=>t.name)).toContain('app_task_checkpoint');
 });
 it('exposes only coordinator tools and keeps cross-engine dispatch gated',async()=>{

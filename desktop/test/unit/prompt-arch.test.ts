@@ -47,7 +47,10 @@ import {
 import type { ContextKind, DesktopLayer, PromptContext, SectionId } from "../../src/core/prompt-arch/types";
 import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { checkPlugin } from "../../src/core/plugins/manifest";
+import { tempDir } from "../helpers";
 import type { Engine } from "../../src/core/heads";
 
 let mockAgyWorkers = true;
@@ -162,9 +165,9 @@ describe("the v2 builder invariants", () => {
     expect(new Set(ids).size).toBe(ids.length);
     for (const layout of [V2_SECTIONS, V2_CODEX_WORKER_SECTIONS, V2_AGY_WORKER_SECTIONS]) {
       const seen = new Set<string>();
-      for (const [section, list] of Object.entries(layout) as [SectionId, readonly string[]][]) {
+      for (const { section, fragments } of layout) {
         expect(SCHEMA_ORDER).toContain(section);
-        for (const id of list) {
+        for (const id of fragments) {
           const frag = fragmentById(id);
           expect(frag, `missing fragment ${id}`).toBeDefined();
           expect(frag!.section, `${id} declared section matches layout section`).toBe(section);
@@ -400,7 +403,8 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
     expect(sys).not.toContain("Components you may use");
     expect(sys).not.toContain("template.html");
 
-    const badSlot = checkPlugin({
+    const badDir = tempDir("bad-slot-plugin");
+    writeFileSync(join(badDir, "package.json"), JSON.stringify({
       name: "acme.bad",
       displayName: "Bad",
       version: "1.0.0",
@@ -408,6 +412,7 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
       license: "MIT",
       engines: { ccb: ">=2.0.0" },
       ccb: {
+        apiVersion: 1,
         permissions: ["prompt"],
         contributes: {
           promptSlots: [
@@ -416,8 +421,9 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
           ],
         },
       },
-    });
-    expect(badSlot.ok).toBe(false);
+    }));
+    const badSlot = checkPlugin(badDir);
+    expect(badSlot.length).toBeGreaterThan(0);
   });
 
   it("ratcheting ceiling on absolutes (never/must/always/only) outside <invariants> across every role (frozen held-out <reply> prose)", () => {

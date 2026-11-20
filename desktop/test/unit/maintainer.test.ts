@@ -38,12 +38,12 @@ describe("Maintainer's strings, as the Swift app wrote them", () => {
     expect(readFileSync(join(library, "ccb-core", "package.json"), "utf8")).toBe(M.coreManifest);
     expect(readFileSync(join(library, "ccb-core", "claude", ".claude-plugin", "plugin.json"), "utf8")).toBe(M.coreClaudeManifest);
     const editor = join(library, "ccb-core", "claude", "agents", "component-editor.md");
-    expect(readFileSync(editor, "utf8")).toBe(M.editorAgentSonnet);
+    expect(readFileSync(editor, "utf8")).toBe(componentEditorAgent("sonnet"));
     expect(readFileSync(join(library, "PLUGINS.md"), "utf8")).toBe(pluginGuide());
     // Another model: the app's own file follows; an edited one stays.
     prepareLibrary(root, "opus");
-    expect(readFileSync(editor, "utf8")).toBe(M.editorAgentOpus);
-    writeFileSync(editor, M.editorAgentOpus + "- A rule of Maintainer's.\n");
+    expect(readFileSync(editor, "utf8")).toBe(componentEditorAgent("opus"));
+    writeFileSync(editor, componentEditorAgent("opus") + "- A rule of Maintainer's.\n");
     expect(prepareLibrary(root, "haiku")).toEqual({ editedEditor: true });
     expect(readFileSync(editor, "utf8")).toContain("A rule of Maintainer's.");
   });
@@ -548,9 +548,10 @@ describe("Maintainer in the core", () => {
     const args: string[] = start.args;
     expect(args[args.indexOf("--plugin-dir") + 1]).toBe(join(dir, "plugins", "ccb-core", "claude"));
     const system = args[args.indexOf("--append-system-prompt") + 1]!;
-    expect(system).toContain(`- You are "Maintainer": you look after the plugin library of the Botling app. Your working folder ${join(dir, "plugins")} is the plugin library, a git repo.`);
+    expect(system).toContain("You are Maintainer in Botling");
+    expect(system).toContain(`Folder: ${join(dir, "plugins")} (plugin library)`);
     // The check command 2.0 gives it runs the same checks the app does.
-    const check = /Run the check: (.+) <plugin folder>\./.exec(system)![1]!;
+    const check = /Plugin check: (.+)/.exec(system)![1]!;
     const out = execFileSync("/bin/sh", ["-c", `${check} ${join(dir, "plugins", "ccb-core")}`], { encoding: "utf8" });
     expect(out).toMatch(/passes the checks/);
   });

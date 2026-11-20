@@ -299,7 +299,8 @@ describe("component shots (ComponentShot.swift)", () => {
     expect(rule).toContain("never hunt for or launch your own Chrome");
     expect(rule.split("\n")).toHaveLength(1);
     expect(claudeWorkerPolicy()).not.toContain("Screenshots:");
-    expect(claudeWorkerPolicy(undefined, command).split("\n").at(-1)).toBe(rule);
+    const withShot = claudeWorkerPolicy(undefined, command);
+    expect(withShot).toContain(`${rule}\n</engine>`);
     const h = claudeHarness();
     (h.workers as unknown as { adapter: { options: { shotCommand?: () => string | null } } }).adapter.options.shotCommand = () => command;
     await h.workers.startFor({ instructions: "designer" });

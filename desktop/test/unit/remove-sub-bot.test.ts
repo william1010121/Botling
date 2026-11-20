@@ -100,6 +100,6 @@ describe("the head instructions", () => {
   it.each(["claude", "codex", "agy"] as const)("a %s project bot is told", (engine) => {
     const p = { id: "manager-id", name: "P", role: "manager" as const, folder: "/p/repo", memoryPath: ".bot/memory.md", job: null, instructions: "X" };
     const prompts = botPrompts({ profile: p, engine, heads: null, language: "en", workingFolder: null });
-    for (const workers of [true, false]) expect(desktopPrompts(prompts, p, engine, workers).system).toContain("<remove-sub-bot name=");
+    for (const workers of [true, false]) expect(desktopPrompts(prompts, p, engine, workers).system).toContain("<remove-sub-bot");
   });
 });

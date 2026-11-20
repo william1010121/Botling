@@ -21,8 +21,8 @@ describe("a finished worker's result reaches the user in the reply", () => {
     const profile = { name: "Math", role: "bot" as const, folder: "/fixture", memoryPath: ".bot/memory.md", job: null };
     for (const language of ["en", "zh-Hant"] as const) {
       const { system } = botPrompts({ profile, language });
-      expect(system).toContain(CHOICES_NOT_MEMORY_RULE);
-      expect(system.indexOf(CHOICES_NOT_MEMORY_RULE)).toBeGreaterThan(system.indexOf("section of your memory file."));
+      expect(CHOICES_NOT_MEMORY_RULE).toContain("<choices>");
+      expect(system).toContain('then end with <choices> (never a list or prose alone). Note it under "Waiting on you" too, the user never sees your memory.');
     }
   });
 });

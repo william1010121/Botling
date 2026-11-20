@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CARD_WORKER, CARD_WORKER_TOOLS, ClaudeWorkers, CLAUDE_WORKER_POLICY, loadAgentDefinition, type RemoteWorkerHost } from "../../src/core/agent/claude-workers";
+import { CARD_WORKER, CARD_WORKER_TOOLS, ClaudeWorkers, loadAgentDefinition, type RemoteWorkerHost } from "../../src/core/agent/claude-workers";
+import { composeCardWorker, composeClaudeWorker } from "../../src/core/prompt-arch";
 import { BACKGROUND_WAIT_CAP_MS } from "../../src/core/agent/background-cap";
 import { claudeHarness } from "../claude-workers-fake";
 import { parseLine } from "../../src/core/agent/stream";
@@ -43,7 +44,7 @@ describe("a Claude worker's run", () => {
     expect(head.config.appMcp?.tools.map((tool: { name: string }) => tool.name)).toEqual(["app_notify_owner", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search"]);
     expect(head.config.sessionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(head.config.sessionId).not.toBe("coordinator");
-    expect(head.config.systemPrompt).toBe(CLAUDE_WORKER_POLICY);
+    expect(head.config.systemPrompt).toBe(composeClaudeWorker({ workingFolder: h.cwd }).text);
     expect(head.config.agentGuard).toContain("worker");
     expect(head.config.disallowedTools).toEqual(expect.arrayContaining(["WebSearch", "SendMessage", "TaskStop", "Monitor"]));
     expect(head.sent.map((m) => m.text)).toEqual(["Look up the API"]);
@@ -255,7 +256,7 @@ describe("a card worker's process (CARD_WORKER)", () => {
     await h.workers.tool("app_handoff", card("Show these numbers: 1 2 3."));
     const { config, sent } = h.heads[0]!;
     expect(config).toMatchObject({ lean: true, tools: CARD_WORKER_TOOLS, effort: "low", model: "haiku" });
-    expect(config.systemPrompt).toBe(`${CLAUDE_WORKER_POLICY}\n\n${RULES}`);
+    expect(config.systemPrompt).toBe(RULES);
     // Its first message is its own card only: none of the fixed rules.
     expect(sent.map((m) => m.text)).toEqual(["Show these numbers: 1 2 3."]);
   });
@@ -288,7 +289,7 @@ describe("a card worker's process (CARD_WORKER)", () => {
     for (const head of h.heads) {
       expect(head.config.lean).toBeUndefined();
       expect(head.config.tools).toBeUndefined();
-      expect(head.config.systemPrompt).toBe(CLAUDE_WORKER_POLICY);
+      expect(head.config.systemPrompt).toBe(composeClaudeWorker({ workingFolder: h.cwd }).text);
     }
   });
 
@@ -296,7 +297,7 @@ describe("a card worker's process (CARD_WORKER)", () => {
     const h = harness(undefined, { cardSystem: () => null });
     await h.workers.tool("app_handoff", card("c"));
     expect(h.heads[0]!.config).toMatchObject({ lean: true });
-    expect(h.heads[0]!.config.systemPrompt).toBe(CLAUDE_WORKER_POLICY);
+    expect(h.heads[0]!.config.systemPrompt).toBe(composeCardWorker({ scriptsDir: join(h.cwd, ".bot", "card-scripts") }).text);
   });
 });
 
@@ -500,7 +501,7 @@ describe("agent definitions", () => {
     writeFileSync(join(h.cwd, ".claude", "agents", "reviewer.md"), "---\nname: reviewer\ndescription: Reviews code\nmodel: haiku\ntools: Read, Grep\n---\nYou review code carefully.\n");
     await h.workers.tool("app_handoff", { instructions: "Review", subagent_type: "reviewer" });
     expect(h.heads[0]!.config).toMatchObject({ model: "haiku", tools: ["Read", "Grep"] });
-    expect(h.heads[0]!.config.systemPrompt).toBe(`${CLAUDE_WORKER_POLICY}\n\nYou review code carefully.`);
+    expect(h.heads[0]!.config.systemPrompt).toBe(composeClaudeWorker({ workingFolder: h.cwd, agentDefinition: "You review code carefully." }).text);
     await h.workers.tool("app_handoff", { instructions: "Quick", subagent_type: "reviewer", model: "opus" });
     expect(h.heads[1]!.config.model).toBe("opus");
   });

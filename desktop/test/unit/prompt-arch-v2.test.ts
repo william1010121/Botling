@@ -581,7 +581,6 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
     expect(ctx.flags.maintainer).toBe(true);
     expect(ctx.flags.desktopMaintainer).toBe(true);
     expect(ctx.flags.cards).toBe(false);
-    expect(ctx.flags.v2).toBe(true);
     const base = botPrompts({ profile, inlineBlocks: true });
     const prompt = desktopPrompts(base, profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, DEFAULT_MAINTAINER_FACTS).system;
     expect(prompt.startsWith("<role>\n")).toBe(true);
@@ -786,8 +785,8 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
         expect(maintPrompt).toContain(`Browser site tools: ${join(dir, "browser-tools")}`);
         expect(maintPrompt).not.toContain("action: build-first");
 
-        // Non-opted-in project bot stays on legacy.
-        expect(otherPrompt.startsWith("<role>")).toBe(false);
+        // M8: every bot runs v2 by default (including project bots without opt-in settings).
+        expect(otherPrompt.startsWith("<role>\n")).toBe(true);
 
         // Per-bot skill wiring on real Bot instances: ONLY Maintainer gets botling-maintainer.
         const mainWiring = mainBot.options.plugins();
@@ -895,9 +894,9 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     }
     reportSizes("agy direct manager", "agy", "manager");
     agyRuntime.enabled = true;
-    // B17/B18: Codex and Antigravity v2 heads shrink dramatically relative to legacy.
-    expect(textOf("manager", { engine: "codex" }).length).toBeLessThan(composeSystem(context("manager", { engine: "codex" })).text.length * 0.5);
-    expect(textOf("manager", { engine: "agy" }).length).toBeLessThan(composeSystem(context("manager", { engine: "agy" })).text.length * 0.6);
+    // B17/B18/M8: Codex and Antigravity v2 heads stay compact within their M7/M8 budgets (legacy ~25k/20k deleted in M8).
+    expect(textOf("manager", { engine: "codex" }).length).toBeLessThanOrEqual(V2_CODEX_HEAD_BUDGET);
+    expect(textOf("manager", { engine: "agy" }).length).toBeLessThanOrEqual(V2_AGY_HEAD_BUDGET);
   });
 
   it("§5 cache invariant: sections 1–7 are byte-identical across two different Codex bots and two different Antigravity bots of each kind", () => {

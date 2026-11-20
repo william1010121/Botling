@@ -198,6 +198,7 @@ describe("M6 Claude execution worker", () => {
     expect(v2Normal.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
     expect(v2Normal.config.systemPrompt).toContain("DemoBot");
     // B15: v2 card worker receives ONLY cardSystem (no claudeWorkerPolicy, no Files touched, no app_notify_owner).
+    const v2Card = await runSpawn("card");
     expect(v2Card.config.systemPrompt).toBe(v2Card.cardSys);
     expect(v2Card.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
     expect(v2Card.config.systemPrompt).not.toContain("Files touched");
@@ -610,8 +611,8 @@ describe("M6 Card worker (B15 & B2)", () => {
 describe("M6 Component editor (B3 & M22/M24)", () => {
 
   it("B3: tightens v2 body to <= 6,000 chars, fixes all 4 API rules + component-shot reporting, preserves YAML frontmatter, and passes maintainerEditorBinding", () => {
-    const body = composeComponentEditorBody("sonnet");
-    const full = composeComponentEditorV2("sonnet");
+    const body = composeComponentEditorBody({ model: "sonnet" });
+    const full = composeComponentEditorV2({ model: "sonnet" });
     expect(componentEditorAgent("sonnet")).toBe(full.text);
 
     const expectedOrder: SectionId[] = ["role", "invariants", "reply", "work", "engine", "bot"];
@@ -621,7 +622,7 @@ describe("M6 Component editor (B3 & M22/M24)", () => {
     expect(body.text.length).toBeLessThanOrEqual(V2_EDITOR_BUDGET);
 
     // T0 static prefix: sections 1-5 (before <bot>) are byte-identical across models; model lives only in <bot> and frontmatter.
-    const opusBody = composeComponentEditorBody("opus");
+    const opusBody = composeComponentEditorBody({ model: "opus" });
     expect(beforeBotSection(opusBody.text)).toBe(beforeBotSection(body.text));
     expect(opusBody.text).toContain("Model: opus");
     expect(body.text).toContain("Model: sonnet");

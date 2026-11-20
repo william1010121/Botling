@@ -197,28 +197,25 @@ describe("what a card worker is told: its own card in its message, the fixed rul
 
   it("the system prompt carries every component with its usage, the rest of the library, the scripts folder and the rules (one <show>, a script command, a picture, a component request)", () => {
     const text = cardSystemPrompt(brief);
-    expect(text).toContain("You are a card worker");
+    expect(text).toContain("You are a Botling card worker");
     expect(text).toContain("Usage: JSON {kind}");
     expect(text).toContain("Command: git log");
     expect(text).toContain("- eeg-board: EEG");
-    expect(text).toContain("/p/repo/.bot/card-scripts/<short-name>/");
-    expect(text).toMatch(/one <show name="component">JSON as its usage says<\/show> for each figure the card needs/);
-    // The worker draws nothing itself: matplotlib is only for a card whose text explicitly asks for a picture, and a component only if it fits exactly as its usage defines it.
+    expect(text).toContain("Scripts folder: /p/repo/.bot/card-scripts");
+    expect(text).toContain("<scripts folder>/<short-name>/");
+    expect(text).toContain('<show name="component">JSON</show> per figure (max 10, in order)');
+    // The worker draws nothing itself: matplotlib is only for a card whose text explicitly asks for a picture, and a component only if it fits exactly.
     const steps = text.split("\n");
-    const step3 = steps.find((line) => line.startsWith("3. "))!, step4 = steps.find((line) => line.startsWith("4. "))!;
-    expect(step3).toContain("Only when the card text explicitly asks for a picture");
-    expect(step3).toContain("Without that explicit ask, never draw a figure yourself.");
-    expect(step4).toContain("Use a component only if it fits exactly as its usage defines it.");
-    expect(step4).toContain("do not force one, do not draw the figure yourself");
-    expect(step4).toContain("a progress value above its max");
+    const step3 = steps.find((line) => line.startsWith("3. "))!, step4 = steps.find((line) => line.startsWith("4. "))!, step5 = steps.find((line) => line.startsWith("5. "))!;
+    expect(step3).toContain("Use only exact schema fits (e.g. never progress above max)");
+    expect(step4).toContain("No fit: never force or hand-draw");
+    expect(step4).toContain("<component>what it shows, data shape, short example</component>");
+    expect(step4).toContain("Maintainer builds it");
+    expect(step5).toContain("Explicit picture ask only (image/PNG)");
     expect(text).not.toContain("If none fits and a new one is not worth it");
-    // The only matplotlib in the whole prompt is the explicit-picture exit (step 3) and the chart rule's pointer to it.
-    expect(text.split("matplotlib").length - 1).toBe(2);
-    expect(steps.filter((line) => line.includes("matplotlib") && !line.startsWith("3. ") && !line.startsWith("Charts:"))).toEqual([]);
-    // A new kind of figure is only described: no component name, no choice of where it goes (Maintainer's).
-    expect(text).toContain("<component>the chart you want, described: what it must show, the shape of its data, and a short example of that data</component>");
-    expect(text).toContain("do not name or build anything");
-    expect(text).toContain("Maintainer decides what is built");
+    // The only matplotlib in the whole prompt is the explicit-picture exit (step 5).
+    expect(text.split("matplotlib").length - 1).toBe(1);
+    expect(steps.filter((line) => line.includes("matplotlib") && !line.startsWith("5. "))).toEqual([]);
     expect(text).not.toContain("short-english-name");
     expect(text).toContain("read-only script");
   });
@@ -233,18 +230,17 @@ describe("what a card worker is told: its own card in its message, the fixed rul
   it("tells it first to use data the card already gives and call no tool", () => {
     const text = cardSystemPrompt(brief);
     const rule = text.split("\n").find((line) => line.startsWith("0. "))!;
-    expect(rule).toMatch(/already holds every number/);
-    expect(rule).toMatch(/run no tool/);
-    expect(rule).toMatch(/answer at once/);
+    expect(rule).toMatch(/already has every number/);
+    expect(rule).toMatch(/run no tools/);
+    expect(rule).toMatch(/answer directly/);
     // It comes before the step that gathers data.
-    expect(text.indexOf("0. If the card text")).toBeLessThan(text.indexOf("1. Gather"));
+    expect(text.indexOf("0. Fast path")).toBeLessThan(text.indexOf("1. Gather"));
   });
 
-  it("the card's words are one or two sentences with no Files touched block (the generic worker report rule does not apply to a card)", () => {
-    const step5 = cardSystemPrompt(brief).split("\n").find((line) => line.startsWith("5. "))!;
-    expect(step5).toContain("one or two sentences");
-    expect(step5).toContain('no "Files touched" block');
-    expect(step5).toContain("whatever your other rules say about the end of a report");
+  it("the card's words are 1–2 concise sentences with no Files touched block (B15: card worker omits generic worker report rule)", () => {
+    const text = cardSystemPrompt(brief);
+    expect(text).toContain("Write 1–2 concise sentences");
+    expect(text).not.toContain("Files touched");
   });
 
   it("is the same text whatever the card, so it caches: only the card's own message differs", () => {
@@ -258,11 +254,8 @@ describe("what a card worker is told: its own card in its message, the fixed rul
 
   it("lets it end with several <show> blocks (several charts to compare), in order, at most CARD_SHOWS_MAX; one figure is one <show>", () => {
     const text = cardSystemPrompt(brief);
-    expect(text).toMatch(/several in a row when it needs several \(for example three bar charts to compare side by side/);
-    expect(text).toContain(`at most ${CARD_SHOWS_MAX}`);
-    expect(text).toMatch(/one figure is one <show>/);
+    expect(text).toContain(`<show name="component">JSON</show> per figure (max ${CARD_SHOWS_MAX}, in order)`);
     expect(text).not.toContain("exactly one <show");
-    expect(text).toContain("end with one <show> for each, in the order they should read");
   });
 
   // 2026-11-19, the eeg progress card: the worker drew four one-bar `progress` blocks (runs and CCU side by side, ETAs only in titles, spent and forecast as two bars
@@ -281,11 +274,9 @@ describe("what a card worker is told: its own card in its message, the fixed rul
 
   it("carries the chart rule and the inline component examples (moved from the head's guidance), fixed text before the component list", () => {
     const text = cardSystemPrompt(brief);
-    expect(text).toContain(CARD_CHART_RULE);
-    expect(text).toContain("Charts: first decide what the figure must show (groups side by side, time axis, error bars, measured vs estimated).");
-    expect(text).toContain("Use a component only if it fits exactly as its usage defines it; never force one, and never put a value in a field outside its meaning (for example a progress value above its max).");
-    expect(text).toContain("If none fits, do not draw the figure yourself: end with a <component> that describes the chart (step 4).");
-    expect(text).toContain("A matplotlib picture only when the card text explicitly asks for a picture (step 3).");
+    expect(text).toContain("Use only exact schema fits (e.g. never progress above max)");
+    expect(text).toContain("No fit: never force or hand-draw");
+    expect(text).toContain("Explicit picture ask only (image/PNG)");
     expect(text).not.toContain("otherwise draw it with Python matplotlib");
     expect(text).toContain(INLINE_EXAMPLES);
     for (const kind of ['"kind":"bars"', '"kind":"waterfall"', '"kind":"dumbbell"', '"kind":"line"', '"type":"kpi"', '"type":"options"']) expect(text, kind).toContain(kind);
@@ -487,9 +478,10 @@ describe("a rejected script command is never dropped silently", () => {
     expect(cardWaiting({ status: "done" }, 2_000)).toBeUndefined();
   });
 
-  it("cardInstructions says every script the command runs must live in <project>/.bot/card-scripts/<component>/ (copy it there; arguments are fine)", () => {
+  it("cardSystemPrompt says every script the command runs lives under <scripts folder>/<short-name>/ (copy any repo helper there; plain args are fine)", () => {
     const text = cardSystemPrompt({ components: "- a: b", others: "", scriptsDir: "/p/repo/.bot/card-scripts" });
-    expect(text).toMatch(/command[^\n]*must[^\n]*\/p\/repo\/\.bot\/card-scripts\/<short-name>\//);
+    expect(text).toContain("Scripts folder: /p/repo/.bot/card-scripts");
+    expect(text).toContain('command="python3 <scripts folder>/<short-name>/<file>.py"');
     expect(text).toMatch(/copy/i);
   });
 
@@ -569,10 +561,9 @@ describe("redo with Opus: the instructions, the rebinding, what a stored card ke
     expect(text).toMatch(/check the data yourself/);
     expect(text).toContain("/p/.bot/card-scripts/<short-name>/");
     expect(text).toMatch(/replaces the card's drawing in place/);
-    // The redo worker is no card worker (no card system prompt): the card worker's rules are in its message, before the redo order.
-    expect(text).toContain("You are a card worker");
-    expect(text.indexOf("You are a card worker")).toBeLessThan(text.indexOf("(App: REDO."));
-    expect(text.indexOf("Collect the plan prices.")).toBeLessThan(text.indexOf("You are a card worker"));
+    // B15: the redo worker uses the clean v2 card worker system prompt (no Files-touched), so its message holds the catalog, card prompt, and REDO order.
+    expect(text.indexOf("inline-chart: usage")).toBeLessThan(text.indexOf("Collect the plan prices."));
+    expect(text.indexOf("Collect the plan prices.")).toBeLessThan(text.indexOf("(App: REDO."));
   });
 
   it("quotes what the first worker left as data (a line break or a quote cannot close it), cuts a huge JSON, and says none when there are no components", () => {
@@ -880,9 +871,9 @@ describe("a picture the worker only linked in its words (Markdown image) is stil
 
   it("the system prompt makes the <show> of the image component the rule, and names the project's artifacts folder", () => {
     const text = cardSystemPrompt({ components: "- inline-report-block (JSON): x", others: "", scriptsDir: "/p/repo/.bot/card-scripts" });
-    expect(text).toContain('end with <show name="inline-report-block">{"type":"image","src":"/full/path.png","alt":"caption"}</show>');
-    expect(text).toContain("/p/repo/.bot/artifacts/<name>.png");
-    expect(text).toContain("Never leave a picture only as a Markdown link");
+    expect(text).toContain('emit <show name="inline-report-block">{"type":"image","src":"/full/path.png","alt":"caption"}</show>');
+    expect(text).toContain("Artifacts folder: /p/repo/.bot/artifacts");
+    expect(text).toContain("<artifacts folder>/<name>.png");
   });
 });
 

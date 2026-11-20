@@ -89,7 +89,8 @@ describe("the default rules give today's text, byte for byte", () => {
     const system = desktopPrompts(botPrompts({ profile, engine: "claude", language: "en", rules: other }), profile, "claude", true, undefined, other).system;
     expect(system).toContain("- OTHER $& LINE");
     expect(system).not.toContain(CLAUDE_WORKERS_RULE);
-    expect(codexWorkerInstructions(profile, "en", null, other)).toContain("- LOOKUP?\n");
+    expect(codexWorkerInstructions(profile, "en", null, other)).toContain("LOOKUP?\n");
+    expect(codexWorkerInstructions(profile, "en", null, other)).toContain("BLOCK?\n");
   });
 });
 

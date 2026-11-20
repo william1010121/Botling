@@ -14,17 +14,17 @@ for(const engine of ['agy','codex','claude'] as const) it(`${engine}: the result
  const profile={name:'Math',role:'bot' as const,folder:'/Users/x/docs/Math',memoryPath:'.bot/memory.md',job:null};
  const prompts=desktopPrompts(botPrompts({profile,engine}),profile,engine,true,reportSlots({command:"'/Applications/Botling 2.app/Contents/MacOS/Botling 2' --render-report",docs}));
  for(const text of [prompts.system,prompts.codexWorkerSystem]){
-  const results=text.split('\n').find(line=>line.includes('Results meant for the user'))!;
-  expect(results).toBeTruthy();
-  expect(results).not.toContain(HAND_WRITTEN);
-  expect(results).toContain('a report page as the report page rule says, never written by hand');
+  expect(text).not.toContain(HAND_WRITTEN);
+  expect(text).toContain('A report page is built from a ReportSpec v2 JSON, not written as HTML by hand');
   expect(text).toContain(`it reads '${docs}'`);
  }
 });
 
-it('without the report plugin the results rule keeps the hand-written page wording (but still no .md results)',()=>{
+it('without the report plugin the results rule keeps the local HTML page wording (but still no .md results)',()=>{
  const profile={name:'Math',role:'bot' as const,folder:'/Users/x/docs/Math',memoryPath:'.bot/memory.md',job:null};
  const base=botPrompts({profile,engine:'agy'});
- expect(desktopPrompts(base,profile,'agy',true,reportSlots(null)).system).toContain('Results meant for the user');
- expect(desktopPrompts(base,profile,'agy',true,reportSlots(null)).system).not.toContain('a report page as the report page rule says');
+ const system=desktopPrompts(base,profile,'agy',true,reportSlots(null)).system;
+ expect(system).toContain('single HTML file');
+ expect(system).not.toContain('ReportSpec v2 JSON');
+ expect(system).not.toContain('<english-file-name>.md');
 });

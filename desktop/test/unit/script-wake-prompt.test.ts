@@ -8,24 +8,22 @@ const profile = (role: "main" | "manager" | "bot") => ({ id: `${role}-id`, name:
 const system = (engine: "claude" | "codex" | "agy", role: "main" | "manager" | "bot" = "manager") =>
   desktopPrompts(botPrompts({ profile: profile(role), engine, language: "en" }), profile(role), engine).system;
 
-const LINE = (file: string) => `A script or monitor you start can wake you by appending the line "@once Alert: what happened" to ${file}; the app runs it once at its next check and removes the line.`;
-
-describe("the routines rule", () => {
-  it("tells every engine the same rule: app_routines first, routines.cron still readable", () => {
+describe("the routines rule (B11: syntax in app_routines tool description, concise rule in <state>)", () => {
+  it("tells every engine the same concise app_routines rule in <state> and keeps routinesRule intact", () => {
     for (const engine of ["claude", "codex", "agy"] as const) {
       const text = system(engine);
-      expect(text).toContain(routinesRule("/p/repo/.bot/routines.cron"));
-      expect(text).not.toMatch(/On Codex, use app_routines|Codex uses app_routines instead|For one-time scheduling on Claude/);
+      expect(text, engine).toContain("goes through app_routines; its description has the details. Confirm a routine only after the tool succeeded.");
+      expect(text, engine).not.toMatch(/On Codex, use app_routines|Codex uses app_routines instead|For one-time scheduling on Claude/);
     }
     const rule = routinesRule("/p/repo/.bot/routines.cron");
     expect(rule).toMatch(/^- Routines: [^\n]*app_routines/);
     expect(rule).toContain("kind=watch");
     expect(rule).toContain("prefer app_routines");
   });
-  it("keeps the @once Alert line for scripts, with the full path", () => {
-    expect(system("claude")).toContain(`  ${LINE("/p/repo/.bot/routines.cron")}\n`);
-    expect(system("codex")).toContain(`  ${LINE("/p/repo/.bot/routines.cron")}`);
-    expect(system("agy")).toContain(`  ${LINE("/p/repo/.bot/routines.cron")}`);
-    expect(system("claude", "main")).toContain(LINE("/p/repo/routines.cron"));
+  it("lists each bot's routines.cron file as its own in <bot>", () => {
+    expect(system("claude")).toContain(".bot/routines.cron");
+    expect(system("codex")).toContain(".bot/routines.cron");
+    expect(system("agy")).toContain(".bot/routines.cron");
+    expect(system("claude", "main")).toContain("routines.cron");
   });
 });

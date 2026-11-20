@@ -291,6 +291,7 @@ const STATE_ARCHIVE = "Every message of this chat is in your archive, one file a
 const STATE_ARCHIVE_DELEGATED = "Your wake note includes memory and recent chat. Every message of this chat is in your archive (one file a month, starting \"[date time] Who:\"); delegate archive searches and memory updates to a worker when needed.";
 const STATE_ARCHIVE_DIRECT = "Every message of this chat is in your archive, one file a month, each message starting \"[date time] Who:\"; read only what you need when looking further back than memory.";
 const STATE_NOTE = "The user's Note for you: read it with the app_note_* tools when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
+const STATE_NOTE_DIRECT = "The user's Note for you (named in <bot>): read it with read_file when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
 const STATE_NOTE_FILE = "The user's Note for you (named in <bot>): read the Note file directly when it is relevant, change it only when the user asks, and load the note skill (botling.note) before writing it.";
 const STATE_ROUTINES = "Timed work (one-time, recurring, or a watch that wakes you only when a check fails) goes through app_routines; its description has the details. Confirm a routine only after the tool succeeded.";
 const STATE_ROUTINES_DIRECT = "Your schedules live in the routines.cron file named in <bot>; change it only when the user asks for timed work, and confirm a change only after writing it.";
@@ -526,7 +527,7 @@ export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.state-archive-delegated", section: "state", when: (ctx) => isCodex(ctx) || agyWorkers(ctx), text: () => STATE_ARCHIVE_DELEGATED,
     why: "M7 / L-023: Codex and Antigravity coordinators have no local Grep/file tools; memory and recent chat arrive in the wake note, and archive/memory operations are delegated to workers." },
   { id: "v2.state-archive-direct", section: "state", when: agyDirect, text: () => STATE_ARCHIVE_DIRECT, why: "M7 / L-023: Antigravity direct MCP mode has no Grep tool or app workers." },
-  { id: "v2.state-note", section: "state", text: (ctx) => (agyDirect(ctx) || ctx.flags.nativeSubagents ? STATE_NOTE_FILE : STATE_NOTE),
+  { id: "v2.state-note", section: "state", text: (ctx) => (agyDirect(ctx) ? STATE_NOTE_DIRECT : ctx.flags.nativeSubagents ? STATE_NOTE_FILE : STATE_NOTE),
     why: "M7 / M8 / L-023: direct MCP mode and Claude native-subagent mode do not expose app_note_* tools; read the Note file directly." },
   { id: "v2.state-routines", section: "state", text: (ctx) => (agyDirect(ctx) ? STATE_ROUTINES_DIRECT : STATE_ROUTINES), why: "The syntax is the app_routines tool description's (B11); direct MCP mode has no app_routines tool (L-023)." },
   { id: "v2.state-sub-bots", section: "state", when: canHaveSubBots, text: () => "When your wake note lists sub bots, answer how one is going from its progress file; it reports to you when it finishes." },

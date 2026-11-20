@@ -191,7 +191,7 @@ describe("the instructions", () => {
       const prompts = botPrompts({ profile: p, engine, heads: null, language: "en", workingFolder: null });
       for (const workers of [true, false]) {
         const system = desktopPrompts(prompts, p, engine, workers).system;
-        expect(system).toContain("<remove-bot name=");
+        expect(system).toContain("<remove-bot");
         expect(system).not.toMatch(/To remove or rename a bot, tell the user to right-click/);
       }
     }

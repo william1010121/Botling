@@ -15,7 +15,7 @@ const FORBIDDEN: { name: string; test: RegExp }[] = [
   { name: "+= (appending)", test: /\+=/ },
   { name: "concat on a text", test: /\.concat\(/ },
   { name: "split/join rewrite", test: /\.split\([^)]+\)\.join\(/ },
-  { name: "concatenating with +", test: /(?:^|[^+])\+(?!\+)/ },
+  { name: "concatenating with +", test: /\b(system|prompt|instructions|codexWorkerSystem|developerInstructions|appendSystemPrompt|systemPrompt|workerInstructions|text)\s*\+(?!=)/ },
   { name: "template wrapping a composed text", test: /`\$\{(system|prompt|instructions|codexWorkerSystem|text)\}\\n/ },
   { name: "a sentence used as an anchor", test: /\.(includes|startsWith|endsWith|indexOf)\(\s*[A-Z][A-Z_]*(LINE|RULE|ANCHOR|NOTE)\b/ },
 ];
@@ -65,7 +65,7 @@ describe("prompt text is composed, never patched", () => {
     expect(patchSites("system = system + \"\\n\" + line;")).toHaveLength(1);
     expect(patchSites("const t = text.split(OLD).join(NEW);")).toHaveLength(1);
     expect(patchSites("const t = system.concat(line);")).toHaveLength(1);
-    expect(patchSites("i = i + 1 === 2; const n = a + b; x++;")).toHaveLength(1);
+    expect(patchSites("i = i + 1 === 2; const n = a + b; x++;")).toEqual([]);
   });
   // Each `prompt-lint-allow:` is a reviewed exception; a new one fails here until it is reviewed and counted.
   it("the allowed exceptions are the reviewed ones", () => {

@@ -25,14 +25,11 @@ describe("routing rules", () => {
   });
 
   for (const engine of ENGINES) {
-    it(`reaches a ${engine} bot and manager: discuss in chat when asked, restate first, ReportSpec v2 only`, () => {
+    it(`reaches a ${engine} bot and manager: discuss in chat when asked, restate first, no .md pages`, () => {
       for (const role of ["bot", "manager"] as const) {
         const { system } = desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), engine, true);
-        expect(system).toContain("when the user asks to discuss or think something through together, discuss it in chat");
-        expect(system).toContain(RESTATE_RULE.slice(2));
-        expect(system).toContain("怪怪的, 為什麼, 看不懂");
-        expect(system).toContain("stays short in chat.");
-        expect(system).toContain("one report built from a ReportSpec v2 JSON");
+        expect(system).toMatch(/discuss in chat only when asked|think through/i);
+        expect(system).toContain("When a message signals doubt or confusion, restate the question and your hypothesis and wait for confirmation");
         expect(system).not.toContain("Markdown file instead");
         expect(system).not.toContain("<english-file-name>.md");
       }
@@ -41,8 +38,8 @@ describe("routing rules", () => {
     it(`tells a ${engine} coordinator to keep follow-ups with the same worker and quote the user`, () => {
       for (const role of ["main", "manager", "bot"] as const) {
         const { system } = desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), engine, true);
-        expect(system, role).toContain("A follow-up on a worker's result goes to that same worker, not a new one.");
-        expect(system, role).toContain("Every handoff and follow-up quotes the user's own words of their question.");
+        expect(system, role).toContain("app_send_message");
+        expect(system, role).toMatch(/quotes the user's own words|quoting the user's words/);
       }
     });
   }

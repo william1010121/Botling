@@ -106,7 +106,7 @@ describe("a reply with <card>: the worker starts", () => {
     expect((args as Record<symbol, unknown>)[CARD_WORKER]).toBe(true);
     expect(String(args.instructions)).toContain("Collect the prices of the three plans.");
     // Only the card's own part is the message; the fixed rules are its system prompt (ClaudeWorkers `cardSystem`), not repeated per card.
-    expect(String(args.instructions)).not.toContain("You are a card worker");
+    expect(String(args.instructions)).not.toContain("You are a Botling card worker");
     expect(record.workerCards![0]).toMatchObject({ title: "Prices", taskId: "T1", status: "running", run: 1, at: "Checking.\n".length });
   });
 
@@ -128,7 +128,7 @@ describe("a reply with <card>: the worker starts", () => {
     const head = fixture.heads.at(-1);
     expect(fixture.heads.length).toBeGreaterThan(before);
     const system = String(head.config.systemPrompt);
-    expect(system).toContain("You are a card worker");
+    expect(system).toContain("You are a Botling card worker");
     expect(system).toContain(r.peek.workers.cardSystemNow());
     expect(system).not.toContain("Components you may use");
     expect(system).not.toContain("Inline chart: a chart.");

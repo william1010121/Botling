@@ -62,10 +62,10 @@ describe("which folders get the engine layer (settings promptLayout.v2)", () => 
     expect(engineLayerFor(list, null)).toBe(false);
     expect(engineLayerFor({ promptLayout: { v2: "all" } }, other)).toBe(true);
     expect(engineLayerFor({ promptLayout: { v2: "off" } }, eeg)).toBe(false);
-    for (const bad of [7, true, { all: true }, "yes", null]) expect(engineLayerFor({ promptLayout: { v2: bad } }, eeg)).toBe(false);
-    for (const bad of [["x"], "all", 3, null]) expect(engineLayerFor({ promptLayout: bad }, eeg)).toBe(false);
-    // The key's own names are not folders ("constructor" is not a layout).
-    expect(engineLayerFor({ promptLayout: { constructor: "all" } }, eeg)).toBe(false);
+    for (const bad of [7, true, { all: true }, "yes", null]) expect(engineLayerFor({ promptLayout: { v2: bad } }, eeg)).toBe(ENGINE_LAYER_DEFAULT);
+    for (const bad of [["x"], "all", 3, null]) expect(engineLayerFor({ promptLayout: bad }, eeg)).toBe(ENGINE_LAYER_DEFAULT);
+    // The key's own names are not folders ("constructor" is not a layout), so malformed falls back to default (false when fallback=false).
+    expect(engineLayerFor({ promptLayout: { constructor: "all" } }, eeg, false)).toBe(false);
   });
 });
 

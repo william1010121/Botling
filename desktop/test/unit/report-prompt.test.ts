@@ -6,14 +6,10 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { promptDoc } from "../../reports/v2/promptdoc";
-import { AGY_DELEGATION_POLICY } from "../../src/core/prompts-agy";
-import { botPrompts, desktopPrompts, HAND_WRITTEN_PAGE, REPORT_FIRST_PAGE, REPORT_PAGE_SENTENCES, codexLocalReportRule, codexWorkerInstructions, shellQuote, type ReportTool } from "../../src/core/prompts";
-import { DISCUSS_IN_CHAT } from "../../src/core/prompt-arch/words";
+import { botPrompts, desktopPrompts, codexLocalReportRule, codexWorkerInstructions, shellQuote, type ReportTool } from "../../src/core/prompts";
 import { REPORT_SLOT, reportPageLine, reportSlots } from "../report-section";
 
 const tool: ReportTool = { command: "env -u ELECTRON_RUN_AS_NODE '/Applications/Botling 2.app/Contents/MacOS/Botling 2' --render-report", docs: "/Applications/Botling 2.app/Contents/Resources/report/report-blocks.md" };
-/** The prompts without the report line, their results rule pointing report pages at it (what the line changes besides itself). */
-const reportFirst = (text: string) => text.replaceAll(HAND_WRITTEN_PAGE, REPORT_FIRST_PAGE);
 const profile = (role: "main" | "manager" | "bot") => ({ name: "P", role, folder: "/tmp/p", memoryPath: role === "main" ? "memory.md" : ".bot/memory.md", job: role === "bot" ? "News" : null });
 
 describe("the report page rule as botling.report gives it", () => {
@@ -25,15 +21,16 @@ describe("the report page rule as botling.report gives it", () => {
     }
   });
   for (const role of ["main", "manager", "bot"] as const) {
-    it(`puts the line after the results rule and changes nothing else but the page wording, for a ${role}`, () => {
+    it(`puts the report line in <reply> and leaves the rest of the v2 sections unchanged, for a ${role}`, () => {
       const plain = botPrompts({ profile: profile(role), engine: "claude" });
-      const artifacts = role === "main" ? "/tmp/p/artifacts" : "/tmp/p/.bot/artifacts";
       const got = desktopPrompts(plain, profile(role), "claude", true, reportSlots(tool));
       const bare = desktopPrompts(plain, profile(role));
-      const anchor = role === "main" ? "- You are the single point of contact." : "Results meant for the user";
-      const insert = (text: string, anchorText: string) => { const lines = text.split("\n"); lines.splice(lines.findIndex((l) => l.includes(anchorText)) + 1, 0, reportPageLine(tool, artifacts)); return lines.join("\n"); };
-      expect(got.system).toBe(insert(reportFirst(bare.system), anchor));
-      expect(got.codexWorkerSystem).toBe(insert(reportFirst(bare.codexWorkerSystem), "Results meant for the user"));
+      const line = reportPageLine(tool, "<artifacts folder>").slice(2);
+      expect(got.system.split("\n")).toContain(line);
+      expect(bare.system).not.toContain(line);
+      expect(got.system.split("\n").filter((l) => l !== line).join("\n")).toBe(bare.system);
+      expect(got.codexWorkerSystem.split("\n")).toContain(line);
+      expect(got.codexWorkerSystem.split("\n").filter((l) => l !== line).join("\n")).toBe(bare.codexWorkerSystem);
     });
   }
   it("the manifest's slot, command and skill agree, and the guide is shell-quoted", () => {
@@ -46,19 +43,16 @@ describe("the report page rule as botling.report gives it", () => {
 describe("the report page rule", () => {
   for (const role of ["main", "manager", "bot"] as const) {
     for (const engine of ["claude", "codex"] as const) {
-      it(`follows the results rule for a ${role} (${engine}) and keeps the rest unchanged`, () => {
+      it(`sits in <reply> for a ${role} (${engine}) and keeps the rest unchanged`, () => {
         const plain = botPrompts({ profile: profile(role), engine });
-        const ours = desktopPrompts(plain, profile(role), "claude", true, reportSlots(tool));
-        const artifacts = role === "main" ? "/tmp/p/artifacts" : "/tmp/p/.bot/artifacts";
-        const line = reportPageLine(tool, artifacts);
-        const lines = ours.system.split("\n");
-        const at = lines.indexOf(line);
-        expect(at).toBeGreaterThan(0);
-        expect(lines[at - 1]).toContain(role === "main" ? "You are the single point of contact." : "Results meant for the user");
-        // Nothing else moves: removing the line gives the prompts without it.
-        expect(lines.filter((l) => l !== line).join("\n")).toBe(reportFirst(desktopPrompts(plain, profile(role)).system));
+        const ours = desktopPrompts(plain, profile(role), engine, true, reportSlots(tool));
+        const bare = desktopPrompts(plain, profile(role), engine, true);
+        const line = reportPageLine(tool, "<artifacts folder>").slice(2);
+        const reply = ours.system.slice(ours.system.indexOf("<reply>\n"), ours.system.indexOf("</reply>"));
+        expect(reply.split("\n")).toContain(line);
+        expect(ours.system.split("\n").filter((l) => l !== line).join("\n")).toBe(bare.system);
         expect(ours.codexWorkerSystem.split("\n")).toContain(line);
-        expect(line).toContain(`${tool.command} spec.json '${artifacts}/<english-name>.html' (--slides`);
+        expect(line).toContain(`${tool.command} spec.json '<artifacts folder>/<english-name>.html' (--slides`);
         expect(line).toContain(`it reads '${tool.docs}'`);
       });
     }
@@ -72,16 +66,11 @@ describe("the report page rule", () => {
   });
 
   for (const engine of ["claude", "codex", "agy"] as const) {
-    it(`keeps the ask-only page rule and the chat sentences in the results rule, not in the plugin's line (${engine})`, () => {
+    it(`keeps the ask-only page invariant in core and the one-line report slot in <reply> (${engine})`, () => {
       for (const role of ["main", "manager", "bot"] as const) {
-        // The main bot of Claude or Codex makes no pages: its prompt has no results rule with the page sentences.
-        if (role === "main" && engine !== "agy") continue;
         const ours = desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), engine, true, reportSlots(tool));
-        const results = ours.system.split("\n").find((l) => l.includes("Results meant for the user")) ?? "";
-        expect(results).toContain(DISCUSS_IN_CHAT);
-        expect(results).toContain(REPORT_PAGE_SENTENCES);
-        expect(results).toMatch(/only when the user asks or agrees|pages the user asks for \(or agrees/);
-        expect(results).toContain("a report page as the report page rule says, never written by hand");
+        expect(ours.system).toContain("a page is made only when the user asked or agreed (invariant 6)");
+        expect(ours.system).toContain("A report page is built from a ReportSpec v2 JSON, not written as HTML by hand");
         expect(ours.system).not.toMatch(/never on your own|never paste the report body|Do you want this as a report page/);
       }
     });
@@ -175,9 +164,10 @@ describe("report writing guidance", () => {
     expect(local).toContain("failed check that affects the conclusion or decision, with its practical effect");
     expect(local).toContain("validate the saved report in production PagePreview/WKWebView through ccb-preview:");
     expect(local).toContain("never fabricate replacement images or claim unperformed checks passed");
-    expect(worker).toContain("research-only scope, test commands, and preview-tool details in this internal handback");
-    expect(worker).toContain("For research/design-only work, deliver findings and stop: do not implement source changes");
-    expect(worker).toContain("Require explicit user authorization relayed by the coordinator before implementation");
+    expect(worker).toContain("Distinguish observed evidence from inference; keep internal test/preview notes separate from user prose.");
+    expect(worker).toContain("verify via ccb-preview:");
+    expect(worker).toContain("In research/design-only work, edit no source files");
+    expect(worker).toContain("without explicit user authorization relayed by the coordinator");
   });
 });
 
@@ -204,19 +194,22 @@ describe("generated report writing guide", () => {
 
 describe("the reply length rule reaches every engine", () => {
   for (const engine of ["claude", "codex", "agy"] as const) {
-    it(`caps chat replies at 3 sentences and forbids pasting long text (${engine})`, () => {
+    it(`caps chat replies at 3 sentences and keeps prose concise (${engine})`, () => {
       for (const role of ["bot", "manager"] as const) {
-        const ours = desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), "claude", true, reportSlots(tool)).system;
-        expect(ours).toContain("At most 3 sentences, only the conclusion and the next step");
-        expect(ours).toMatch(/never paste long text|Do not paste long text/i);
+        const ours = desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), engine, true, reportSlots(tool)).system;
+        expect(ours).toMatch(/at most 3 short plain sentences|≤3 short sentences/i);
+        expect(ours).toMatch(/conclusion and next step/i);
+        expect(ours).toContain("Plain prose, no headings, no bullet list or table for status, options or data.");
       }
     });
   }
 
-  it("puts the specific brevity rule near the top of the Antigravity system text, before the delegation policy", () => {
-    const system = desktopPrompts(botPrompts({ profile: profile("bot"), engine: "agy" }), profile("bot"), "claude", true, reportSlots(tool)).system;
-    for (const phrase of ["no praise, greeting or filler opener", "No headings, no bullet lists, no emoji", "how many and what for", "translations and rewrites of a report"]) expect(system).toContain(phrase);
-    expect(system.split("\n").findIndex((l) => l.includes("no praise, greeting"))).toBeLessThanOrEqual(2);
-    expect(system.indexOf("no praise, greeting")).toBeLessThan(system.indexOf(AGY_DELEGATION_POLICY.slice(0, 60)));
+  it("puts the brevity rule in <reply> before the delegation policy in <work> on Antigravity", () => {
+    const system = desktopPrompts(botPrompts({ profile: profile("bot"), engine: "agy" }), profile("bot"), "agy", true, reportSlots(tool)).system;
+    expect(system).toContain("Reply like to a busy CEO: at most 3 short plain sentences, only the conclusion and next step");
+    expect(system).toContain("Plain prose, no headings, no bullet list or table for status, options or data.");
+    expect(system.indexOf("<reply>")).toBeGreaterThan(-1);
+    expect(system.indexOf("<reply>")).toBeLessThan(system.indexOf("<work>"));
+    expect(system.indexOf("at most 3 short plain sentences")).toBeLessThan(system.indexOf("Coordinator with no local shell/file tools"));
   });
 });
