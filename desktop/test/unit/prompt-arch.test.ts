@@ -46,7 +46,7 @@ import {
 } from "../../src/core/prompt-arch/schema";
 import type { ContextKind, DesktopLayer, PromptContext, SectionId } from "../../src/core/prompt-arch/types";
 import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts } from "../../src/core/prompts";
-import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
+import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../../src/core/orchestration/default-rules";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkPlugin } from "../../src/core/plugins/manifest";
@@ -232,12 +232,12 @@ describe("desktopPrompts composition contract", () => {
   });
 
   it("sets customRules when only onRequestLine is overridden on an onRequest Claude bot (and ignores it when delegation is always)", () => {
-    const onRequestOnlyRules = {
+    const onRequestOnlyRules: OrchestrationRules = {
       ...DEFAULT_ORCHESTRATION_RULES,
       onRequestLine: () => [{ id: "custom.or", kind: "P" as const, text: "Custom on-request delegation rule." }],
     };
     const prof = makeProfile("projectHead", "or");
-    const make = (delegation: "always" | "onRequest", rules = onRequestOnlyRules) => {
+    const make = (delegation: "always" | "onRequest", rules: OrchestrationRules = onRequestOnlyRules) => {
       const input = normalize({ profile: { ...prof, instructions: null }, language: "en", engine: "claude", inlineBlocks: true, rules });
       const desktop: DesktopLayer = { profile: { ...prof, delegation }, engine: "claude", claudeWorkers: true, slots: [], rules, inlineBlocks: true, maintainer: null };
       return makeContext(input, desktop);

@@ -28,7 +28,7 @@ describe("the plugin guide index", () => {
 
   it("is what Maintainer's instructions point at, and the app writes the index and every file it names", () => {
     const prof = { id: MAINTAINER_ID, name: "Maintainer", role: "manager" as const, folder: "/lib", memoryPath: ".bot/memory.md", job: null, instructions: null };
-    const sys = desktopPrompts(botPrompts({ profile: prof, engine: "claude", inlineBlocks: true }), prof, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, { checkCommand: null, shotCommand: null, siteToolsFolder: null }).system;
+    const sys = desktopPrompts(botPrompts({ profile: prof, engine: "claude", inlineBlocks: true }), prof, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, { checkCommand: null, shotCommand: null, siteToolsFolder: "/lib/browser-tools" }).system;
     expect(sys).toContain("/lib/PLUGINS.md");
     const root = tempDir("plugin-guide");
     prepareLibrary(root);
