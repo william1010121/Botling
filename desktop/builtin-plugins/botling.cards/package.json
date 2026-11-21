@@ -12,7 +12,18 @@
     "requires": { "services": [] },
     "uses": { "services": [] },
     "contributes": {
-      "components": "components"
+      "components": "components",
+      "skills": "skills",
+      "promptSlots": [
+        {
+          "id": "botling.cards.skill",
+          "slot": "actions.tags",
+          "roles": ["main", "manager", "bot"],
+          "requires": ["components"],
+          "skill": "botling.cards:cards",
+          "line": "Custom chat cards, interactive components, or Board dashboards (only when the user explicitly asks): load the cards skill (botling.cards) before using <show>, <component>, or <suggest-component>."
+        }
+      ]
     }
   }
 }

@@ -84,6 +84,35 @@
     }
   },
   {
+    "kind": "promptSlot",
+    "plugin": "botling.cards",
+    "id": "botling.cards.skill",
+    "slot": "actions.tags",
+    "line": "Custom chat cards, interactive components, or Board dashboards (only when the user explicitly asks): load the cards skill (botling.cards) before using <show>, <component>, or <suggest-component>.",
+    "roles": [
+      "main",
+      "manager",
+      "bot"
+    ],
+    "requires": [
+      "components"
+    ],
+    "skill": "botling.cards:cards"
+  },
+  {
+    "kind": "agent",
+    "plugin": "botling.cards",
+    "claude": null,
+    "mcp": null,
+    "skills": [
+      {
+        "name": "cards",
+        "dir": "skills/cards"
+      }
+    ],
+    "agents": []
+  },
+  {
     "kind": "setting",
     "plugin": "botling.catchup",
     "key": "botling.catchup.unread",

@@ -14,7 +14,7 @@ import { COMPONENT_USAGE_TOOL, FETCH_TOOL, parseFetchRequest, type BotToolName, 
 import { isBrowserTool } from "../../browser-bot";
 import { runBrowserTool } from "../browser-tools";
 import { CallInWorkBook, type CallInRelay } from "../call-in-work";
-import { UNLISTED_COMPONENTS } from "../components/library";
+import { UNLISTED_COMPONENTS, componentRoles, ownLine } from "../components/library";
 import type { ComponentsContext } from "../components/service";
 import type { Engine } from "../heads";
 import { connectionErrorLine, isConnectionError } from "../network-resume";
@@ -317,13 +317,29 @@ export class BotWorkers {
     return fetch(this.owner.profile.id, parseFetchRequest(args));
   }
 
-  /** app_component_usage: one component's whole usage (its about.md), for the coordinator that is about to use it. */
+  /** app_component_usage: list available components (when name is omitted, "" or "*"), or return one component's whole usage (its about.md). */
   componentUsage(args: Record<string, unknown>, caller: ToolCaller): Record<string, unknown> {
     if (caller !== "coordinator") throw new Error("Only the bot itself reads component usage; a worker does not show components.");
     const library = this.context?.library;
     if (!library) throw new Error("The component library is not available here.");
+    if (args.name !== undefined && args.name !== null && typeof args.name !== "string") {
+      throw new Error("Component name must be a string.");
+    }
     const wanted = typeof args.name === "string" ? args.name.trim() : "";
     // A pin-only component (only the pin strip offers it) is not the bot's to know: it is neither answered nor listed.
+    if (!wanted || wanted === "*") {
+      const roles = componentRoles(library);
+      const mine = new Set(this.ownComponents());
+      const own = roles.order(roles.usable.filter((each) => mine.has(each)));
+      const shared = roles.usable.filter((each) => !mine.has(each));
+      return {
+        own: own.map((each) => ownLine(library, each)),
+        shared: shared.map((each) => ownLine(library, each)),
+        ...(shared.length
+          ? { note: "Shared components are not on your list yet: ask Maintainer with <component name=\"...\">add it to my list</component> before you show one, or call app_component_usage with its name to inspect its usage." }
+          : own.length === 0 ? { note: "No components in the library yet." } : {}),
+      };
+    }
     const known = library.names.filter((each) => !library.pinOnly(each));
     const name = known.find((each) => each === wanted) ?? known.find((each) => each.toLowerCase() === wanted.toLowerCase());
     if (!name) throw new Error(`No component named "${wanted}". The library has: ${known.join(", ")}.`);
