@@ -24,8 +24,9 @@ export function observeEditorLayout(element: HTMLElement, bridge: EditorBridge, 
     const rect = element.getBoundingClientRect();
     const bounds = visible() && rect.width > 0 && rect.height > 0
       ? { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.floor(rect.width), height: Math.floor(rect.height) } : null;
-    const occluded = shellOverlayActive();
-    const revealImmediately = shellOverlayRevealImmediately();
+    // Only an overlay over the chat's own box covers it (the title bar's box, ShellOverlay.tsx); one elsewhere leaves it on screen.
+    const occluded = shellOverlayActive(bounds ?? undefined);
+    const revealImmediately = shellOverlayRevealImmediately(bounds ?? undefined);
     // Floating over a page (FloatingChat.tsx), the native chat is drawn as a panel with rounded corners.
     const rounded = !!bounds && element.classList.contains("chat-floating");
     const key = JSON.stringify({bounds, occluded, revealImmediately, rounded, stamp: bridge.current()});

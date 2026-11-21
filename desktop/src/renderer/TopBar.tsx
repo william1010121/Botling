@@ -14,12 +14,23 @@ function focusVisible(el: Element): boolean {
   try { return el.matches(":focus-visible"); } catch { return false; }
 }
 
+/** How far the full bar's shadow (07-compact-chrome.css `.topbar-full` box-shadow 0 6px 18px) reaches below it. */
+const BAR_SHADOW_PX = 24;
+
+/** The box the shown full bar covers, in page CSS px: the bar and its shadow below (null until it is laid out). */
+function coveredBox(element: HTMLElement | null) {
+  if (!element) return null;
+  const rect = element.getBoundingClientRect();
+  return rect.width > 0 && rect.height > 0 ? { x: rect.x, y: rect.y, width: rect.width, height: rect.height + BAR_SHADOW_PX } : null;
+}
+
 /** The strip and the full bar. `strip`: what the thin strip shows; `children`: the full bar's controls. */
 export function TopBar({ mode, strip, children }: { mode: TitleBarMode; strip: ReactNode; children: ReactNode }) {
   const [hover, setHover] = useState(false);
   const [held, setHeld] = useState(false);
   const [focus, setFocus] = useState(false);
   const root = useRef<HTMLDivElement>(null);
+  const full = useRef<HTMLDivElement>(null);
   const gate = useRef<HoverGate | null>(null);
   gate.current ??= createHoverGate(setHover);
   useEffect(() => () => gate.current?.cancel(), []);
@@ -34,6 +45,7 @@ export function TopBar({ mode, strip, children }: { mode: TitleBarMode; strip: R
     return () => observer.disconnect();
   }, []);
   const always = mode === "always";
+  const barArea = () => coveredBox(full.current);
   const open = fullBarShown({ mode, hover, held, focusWithin: focus });
   return (
     <div ref={root} className={`topbar${always ? " always" : ""}`} data-mode={mode} data-open={open ? "1" : "0"}
@@ -42,8 +54,10 @@ export function TopBar({ mode, strip, children }: { mode: TitleBarMode; strip: R
       onFocus={(event) => { if (focusVisible(event.target as Element)) setFocus(true); }}
       onBlur={(event) => { if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setFocus(false); }}>
       {!always && <div className="topbar-strip">{strip}</div>}
-      <ShellOverlay active={!always && open} revealImmediately>
-        <div className={`topbar-full${always ? " drag" : ""}`}>{children}</div>
+      {/* No reveal-at-once: the native chat stays on screen until its picture is painted under the bar (editor-host.ts), so a hover never
+          blanks the chat; and the bar covers only its own box, so the browser page beside the chat column stays on screen. */}
+      <ShellOverlay active={!always && open} area={barArea}>
+        <div ref={full} className={`topbar-full${always ? " drag" : ""}`}>{children}</div>
       </ShellOverlay>
     </div>
   );

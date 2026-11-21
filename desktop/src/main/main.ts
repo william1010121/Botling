@@ -13,7 +13,7 @@ import { scrubEnvironment } from "./packaged";
 import {configureHiddenApp,hidden} from "./hidden-mode";
 import { permissionAllowed } from "./permissions";
 import { sealWithSafeStorage } from "./safe-seal";
-import {nativeEditorNavigation,hasNativeEditorHost,isNativeEditorHost,prepareNativeEditorHost,reloadNativeEditor} from "./editor-host";
+import {nativeEditorNavigation,hasNativeEditorHost,isNativeEditorHost,prepareNativeEditorHost,reloadNativeEditor,syncNativeEditorBackgrounds} from "./editor-host";
 import {windowPicture,shotFor} from "./window-shot";
 import {appMenuTemplate} from "./app-menu";
 import {bindingsFor} from "../contract/shortcuts";
@@ -142,7 +142,7 @@ let reportTheme: ReportTheme = "dark";
 /** Settings → Appearance → App: drives nativeTheme (every page's prefers-color-scheme) live, no restart. */
 function applyAppTheme(setting: AppTheme | null | undefined) {
   const source = themeSourceFor(setting);
-  if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source;
+  if (nativeTheme.themeSource !== source) { nativeTheme.themeSource = source; paintBackgrounds(); }
 }
 /**
  * The saved shortcuts, report look and app look, once the core is started (it cannot answer before): the menu starts on
@@ -153,6 +153,12 @@ function applySavedSettings() {
 }
 /** Whether the app is drawn dark now (the setting, or the system's look for "system"). */
 function appDark(): boolean { return nativeTheme.shouldUseDarkColors; }
+/** Every window's background and every native chat view's, for the current look. */
+function paintBackgrounds() {
+  const color = windowBackground(appDark());
+  for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.setBackgroundColor(color);
+  syncNativeEditorBackgrounds();
+}
 
 /** Result pages for preview cards (Phase 5c; core/page-preview.ts). */
 const PREVIEW_PREFIX = "botling-card://preview/";
@@ -949,7 +955,7 @@ function createWindow() {
   window.on("closed", () => { appContents.delete(id); browserHosts.delete(id); if (mainWindow === window) mainWindow = null; });
   window.webContents.once('did-finish-load',()=>startup.mark('window.loaded'));
   const ownerReady=window.loadURL(`${APP_ORIGIN}/index.html`);
-  const editor=prepareNativeEditorHost(window,root,ownerReady,preloadDir,{onDroppedFile:droppedFile});
+  const editor=prepareNativeEditorHost(window,root,ownerReady,preloadDir,{onDroppedFile:droppedFile,background:()=>windowBackground(appDark())});
   const opening=editor.revealWhenReady(hidden);
   // First paint: the window revealed (with the chat's input ready, or after the reveal gate's timeout).
   void opening.then(shown=>{if(shown)startup.mark('window.shown');},()=>{});
@@ -1088,8 +1094,10 @@ app.whenReady().then(async () => {
   // The app starts dark, as 1.x's windows (`preferredColorScheme(.dark)`), until the saved Settings → Appearance → App
   // look arrives (applySavedSettings, once the core is started); pages and component frames that ask (prefers-color-scheme) follow it (Phase 5c).
   nativeTheme.themeSource = "dark";
-  // A window's background (seen while resizing, before its page draws) follows the look.
-  nativeTheme.on("updated", () => { for (const window of BrowserWindow.getAllWindows()) if (!window.isDestroyed()) window.setBackgroundColor(windowBackground(appDark())); });
+  // A window's background (seen while resizing, before its page draws) follows the look, and so does the native chat view's
+  // (seen when it is shown again: after another window covered the app, or a shell overlay hid it). A browser tab's page view
+  // stays white (browser-host.ts): that is what a web page without a background of its own expects.
+  nativeTheme.on("updated", paintBackgrounds);
   hardenSession(session.defaultSession);
   serveApp();
   if (shotMode) {

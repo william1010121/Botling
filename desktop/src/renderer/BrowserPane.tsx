@@ -53,6 +53,14 @@ const pathForFile = (file: File): string => {
 };
 const hasFiles = (event: DragEvent) => Array.from(event.dataTransfer?.types ?? []).includes("Files");
 
+/** The native page's bounds for the page area's box (page CSS px), or null to hide it: too small, or under a shell overlay that covers
+ * this box (an overlay that covers only another box, as the title bar over the chat column, leaves the page on screen). */
+export function pageBounds(rect: { x: number; y: number; width: number; height: number }): { x: number; y: number; width: number; height: number } | null {
+  const box = { x: rect.x, y: rect.y, width: rect.width, height: rect.height };
+  return box.width >= 2 && box.height >= 2 && !shellOverlayActive(box)
+    ? { x: Math.round(box.x), y: Math.round(box.y), width: Math.floor(box.width), height: Math.floor(box.height) } : null;
+}
+
 export interface BrowserPaneProps {
   bot: BotView;
   state: BrowserBotState;
@@ -129,9 +137,7 @@ export function BrowserPane({ bot, state, full, look, miniChat, onMiniChat, line
     if (!element) return;
     let previous = "";
     const update = () => {
-      const rect = element.getBoundingClientRect();
-      const bounds = rect.width >= 2 && rect.height >= 2 && !shellOverlayActive()
-        ? { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.floor(rect.width), height: Math.floor(rect.height) } : null;
+      const bounds = pageBounds(element.getBoundingClientRect());
       const key = JSON.stringify(bounds);
       if (key === previous) return;
       previous = key;
