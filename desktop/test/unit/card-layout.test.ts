@@ -36,12 +36,13 @@ beforeEach(() => {
   document.head.append(style);
 });
 
+const card = {
+  id: "c1", title: "待辦總覽（11/21）", status: "done" as const, run: 1, taskId: "T1", at: 9, text: "四組清單。",
+  displays: [checklist("① 期限 · 2 件", 2), checklist("② 等你決定 · 8 件", 8), checklist("③ 還沒做 · 5 件", 5), checklist("④ 進行中 · 2 件", 2)]
+    .map((data) => ({ name: "inline-report-block", data, at: null })),
+};
+
 describe("several figures in one card", () => {
-  const card = {
-    id: "c1", title: "待辦總覽（11/21）", status: "done" as const, run: 1, taskId: "T1", at: 9, text: "四組清單。",
-    displays: [checklist("① 期限 · 2 件", 2), checklist("② 等你決定 · 8 件", 8), checklist("③ 還沒做 · 5 件", 5), checklist("④ 進行中 · 2 件", 2)]
-      .map((data) => ({ name: "inline-report-block", data, at: null })),
-  };
 
   for (const style of ["bubble", "flat"] as const) {
     it(`share one container that can lay them side by side (${style} style)`, () => {

@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { feedback, messageElement, messageMenu } from "../../../../Web/src/messages";
 import { studioSeam } from "../../../../Web/src/plugins";
-import { forgetPinnableAsks, makePinnableText, PinArea } from "../src/pins";
+import { figureOf, forgetPinnableAsks, makePinnableText, PinArea } from "../src/pins";
 import { installBoard, pageCss, sent } from "./support";
 import { resolvePx } from "../../../../Web/test/helpers/chat-tokens";
 import { parseInterval, refreshWords } from "../../../../Web/src/refresh";
@@ -195,23 +195,26 @@ describe("a worker card's component", () => {
     expect(none.querySelector(".worker-card-pins")).toBeNull();
   });
 
-  it("the report picture of a moved bar is its own figure's frame (the bar is out of its holder, the figure finds it by data-figure)", () => {
+  it("the report picture of a moved bar comes from its own figure: the bar is out of its holder, and `figureOf` finds the holder by data-figure", () => {
     setUp().update(state());
     const row = workerRow([
       { name: "提交紀錄", data: "null", command: "python3 s1.py", folder: "/p", status: "done" },
       { name: "提交紀錄", data: "null", command: "python3 s2.py", folder: "/p", status: "done" },
     ]);
     document.body.append(row);
-    const second = row.querySelectorAll<HTMLElement>(".pin-holder")[1]!;
-    const frame = document.createElement("iframe");
-    frame.className = "component-frame";
-    second.append(frame);
-    const more = row.querySelectorAll<HTMLElement>(".worker-card-tools .pin-bar")[1]!.querySelector<HTMLElement>("[aria-label='More']")!;
-    click(more);
-    expect([...document.querySelectorAll(".pin-menu button")].map((b) => b.textContent)).toContain("Report a problem…");
-    // The lookup the Board's report uses for its picture: the figure that carries the bar's data-figure.
-    expect(more.closest(".pin-holder")).toBeNull();
-    expect(more.closest(".worker-card")!.querySelector(`.pin-holder[data-figure="${more.closest<HTMLElement>(".pin-bar")!.dataset.figure}"] .component-frame`)).toBe(frame);
+    const holders = [...row.querySelectorAll<HTMLElement>(".pin-holder")];
+    const bars = [...row.querySelectorAll<HTMLElement>(".worker-card-tools .pin-bar")];
+    expect(holders).toHaveLength(2);
+    for (const [index, bar] of bars.entries()) {
+      const more = bar.querySelector<HTMLElement>("[aria-label='More']")!;
+      expect(more.closest(".pin-holder")).toBeNull();
+      expect(figureOf(more)).toBe(holders[index]);
+    }
+    // A bar still in its holder (a reply's) finds that holder.
+    const reply = messageElement(message([{ name: "提交紀錄", data: "null", command: "python3 s.py", folder: "/p", status: "done" }]), components);
+    document.body.append(reply);
+    const inHolder = reply.querySelector<HTMLElement>(".pin-bar [aria-label='More']")!;
+    expect(figureOf(inHolder)).toBe(inHolder.closest(".pin-holder"));
   });
 
   it("no rule puts a card's pin bar at the figure's top-left (the old `left: 8px; right: auto`); in the toolbar it is a row, not a floating box", () => {
