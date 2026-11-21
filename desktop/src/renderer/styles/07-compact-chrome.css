@@ -44,8 +44,8 @@
 
 /* ---- Sidebar: the bottom row ------------------------------------------------------------------------------------------------------------ */
 .rail-foot { display: flex; align-items: center; gap: 2px; padding: 6px 8px 8px; border-top: 1px solid var(--line); }
-.rail-new { position: relative; }
-.rail-new-button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
+.rail-new { position: relative; flex-shrink: 0; }
+.rail-new-button { white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
 .rail-new-button:hover, .rail-new-button.on { background: var(--hover); color: var(--text); }
 .rail-new-menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 50; min-width: 168px; padding: 4px; display: flex; flex-direction: column; gap: 1px;
   background: var(--popover); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / calc(0.4 * var(--shade, 1))); }

@@ -157,6 +157,9 @@ button { font: inherit; color: inherit; }
 .plugins-list.plugins-v2 { flex: 1; }
 .plugins-panel.plugins-v2 { width: min(940px, calc(100vw - 280px)); height: min(680px, 80vh); max-height: none; overflow: hidden; padding: 12px 0 0; }
 .plugins-panel.plugins-v2 .plugins-head { padding: 0 16px; }
+/* Out of the flow: `.plugins-v2` (position: relative, for the embedded page) comes later than `.plugins-panel` at the same specificity, and in the sidebar's bottom row an in-flow dialog
+   becomes a 940 x 680 flex child that squeezes the New button and the bot list. */
+.plugins-panel.plugins-v2 { position: fixed; }
 .plugins-banner { display: flex; align-items: center; gap: 10px; flex-shrink: 0; margin: 12px 20px 0; padding: 9px 12px; border: 1px solid var(--orange-line); border-radius: 10px; background: var(--waiting-bg); color: var(--orange-text); }
 .plugins-banner svg { flex-shrink: 0; color: var(--orange); }
 .plugins-banner-text { flex: 1; min-width: 0; color: var(--text); }
