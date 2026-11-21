@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { desktop, tempDir, until } from "../helpers";
 import { writeLibrary } from "../fixtures/components";
-import { audit, launch, say } from "./launch";
+import { audit, launch, revealTitleBar, say } from "./launch";
 
 const screens = join(desktop, ".tmp", "screens");
 const shot = async (page: import("@playwright/test").Page, name: string) => {
@@ -87,6 +87,7 @@ test("a command card asks first, runs after Allow and run, and its runDetail ans
       return pins[0]?.status?.text === "2 open" && pins[0].status.tone === "good";
     }, { what: "the chip status set by ccb.setStatus" });
     await shot(page, "component-board");
+    await revealTitleBar(page);
     await page.getByRole("button", { name: "Chat", exact: true }).click();
     await expect(chat.locator(".pin-chip, .pin-area button").first()).toBeVisible();
     await shot(page, "component-pin-chip");

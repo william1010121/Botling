@@ -5,7 +5,7 @@ import { expect, test } from "@playwright/test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { desktop, tempDir, until } from "../helpers";
-import { launch, MAIN, post } from "./launch";
+import { launch, MAIN, post, revealTitleBar } from "./launch";
 
 const screens = join(desktop, ".tmp", "screens");
 const shot = async (page: import("@playwright/test").Page, name: string) => {
@@ -48,6 +48,7 @@ test("the Routines panel lists a schedule and pauses it", async () => {
     await page.setViewportSize({ width: 1120, height: 820 });
     const made = await post(page, { v: 10, id: "r1", cmd: { type: "routines.change", botId: MAIN, operation: "create", kind: "recurring", cron: "0 9 * * 1-5", timezone: "Asia/Taipei", task: "Standup: check the board", requestId: "standup" } });
     expect(made.ok).toBe(true);
+    await revealTitleBar(page); // the Routines icon is in the auto-hide title bar
     await page.getByRole("button", { name: "Routines" }).click();
     // The panel is botling.routines' frame inside the header's popover.
     const panel = page.getByRole("dialog", { name: "Routines" }).frameLocator("iframe");
