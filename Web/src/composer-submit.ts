@@ -110,7 +110,8 @@ export class ComposerSubmit {
 
   /** Sends what is typed (and any files). Returns true so Return does not also add a line. */
   submit(): boolean {
-    if (this.draftKey && this.models.blocked(this.draftKey)) return false;
+    // A model change still being saved (the Answer-with pickers or the ⚙ popover) settles before the next turn goes out.
+    if (this.draftKey && (this.models.blocked(this.draftKey) || this.session.blocked(this.draftKey))) return false;
     let text = this.text;
     const key = this.draftKey;
     // What each chip sends, as it was when sent: a chip changed meanwhile stays.

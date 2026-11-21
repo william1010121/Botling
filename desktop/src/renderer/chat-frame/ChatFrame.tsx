@@ -16,7 +16,7 @@ import { Client, RequestFailed } from "../client";
 import { DELIVERY_UNCONFIRMED } from "../delivery";
 import { WorkspaceStore } from "../store";
 import { chatState, chatStyleSetting, subagentState } from "../payload";
-import { COMPOSER_MODEL_KEYS } from "./composer-model-keys";
+import { composerModelChange, machineChoices } from "./composer-model-keys";
 import { chatPlugins, useChatSlotsVersion } from "../chat-slot";
 import { chatLinkOffered, keybindingsOf, offered, type PluginMenu } from "../plugin-commands";
 import { ChatStateChannel } from "../chat-state-channel";
@@ -310,10 +310,11 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
             if (action.operation === 'settings') return client.request({type:'bot.settings',botId});
             if (action.operation === 'catalog' && ['claude','codex','agy'].includes(String(action.value)))
               return client.request({type:'engine.models',botId,engine:action.value as 'claude'|'codex'|'agy'});
-            if (action.operation === 'machines') return client.request({type:'machines.view'});
+            // Names and trust only: the page (and the plugins in it) need no ssh alias, fingerprint or relay URL.
+            if (action.operation === 'machines') return machineChoices(await client.request({type:'machines.view'}));
             if (action.operation === 'save') {
-              const change = action.value;
-              if (!change || typeof change !== 'object' || Array.isArray(change) || !Object.keys(change).length || Object.keys(change).some(key=>!COMPOSER_MODEL_KEYS.includes(key))) throw new Error('Invalid model setting');
+              const change = composerModelChange(action.value);
+              if (!change) throw new Error('Invalid model setting');
               // Core command validation remains authoritative for IDs and effort values.
               return client.request({type:'bot.configure',botId,...change});
             }

@@ -13,7 +13,10 @@ import { setComposerHost, type ComposerHost, type ModelCatalog, type ModelChange
 import { SessionSettings, effortLevels, sessionRows } from "../../../Web/src/session-settings";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { chatState, chatStyleSetting } from "../../src/renderer/payload";
-import { COMPOSER_MODEL_KEYS } from "../../src/renderer/chat-frame/composer-model-keys";
+import { COMPOSER_MODEL_KEYS, composerModelChange, machineChoices } from "../../src/renderer/chat-frame/composer-model-keys";
+import { editorMessageAllowed } from "../../src/editor-host-wire";
+import { Composer } from "../../../Web/src/composer";
+import type { ChatState } from "../../../Web/src/types";
 import type { BotView } from "../../src/contract";
 import type { MessageView, QuestionView } from "../../../Web/src/types";
 
@@ -347,7 +350,8 @@ describe("the ⚙ popover", () => {
     expect([...COMPOSER_MODEL_KEYS].sort()).toEqual(["agyModel", "agyWorkerEffort", "agyWorkerModel", "codexModel", "codexWorkers", "effort", "efforts", "model", "subagentEffort", "subagentModel", "workerMachine"]);
     const frame = readFileSync(join(__dirname, "../../src/renderer/chat-frame/ChatFrame.tsx"), "utf8");
     expect(frame).toContain('"botSettings"');
-    expect(frame).toContain("COMPOSER_MODEL_KEYS.includes(key)");
+    expect(frame).toContain("const change = composerModelChange(action.value);\n              if (!change) throw new Error('Invalid model setting');");
+    expect(frame).toContain("return machineChoices(await client.request({type:'machines.view'}));");
     expect(readFileSync(join(__dirname, "../../src/renderer/App.tsx"), "utf8")).toContain('(event as CustomEvent).detail === "botSettings"');
   });
 
@@ -358,3 +362,143 @@ describe("the ⚙ popover", () => {
   });
 });
 afterEach(() => vi.restoreAllMocks());
+
+describe("review probes (bot/compact-ui-chat)", () => {
+  it("the relay takes only a plain object of the listed fields: primary, prototype keys, arrays and empty changes are refused", () => {
+    expect(composerModelChange({ subagentModel: "sonnet", efforts: { claude: "high" } })).toEqual({ subagentModel: "sonnet", efforts: { claude: "high" } });
+    for (const bad of [{ primary: "codex" }, { model: "opus", primary: "codex" }, JSON.parse('{"__proto__":{"model":"x"}}'), JSON.parse('{"constructor":1}'), { toString: 1 }, {}, [], ["model"], null, undefined, "model", 3])
+      expect(composerModelChange(bad), JSON.stringify(bad)).toBeNull();
+  });
+
+  it("the page learns each machine's name and trust only, and the native wire lets exactly that through", () => {
+    const full = { enabled: true, relay: { url: "wss://relay", state: "online" as const }, machines: [{ id: "m1", name: "mylinux", via: "ssh" as const, trust: "trusted" as const, host: "mylinux.lan", fingerprint: "SHA256:abc", known: true, waiting: false, connected: false, info: null, workers: 0 }] };
+    const slim = machineChoices(full);
+    expect(slim).toEqual({ enabled: true, machines: [{ name: "mylinux", trust: "trusted" }] });
+    const packet = (value: unknown) => ({ botling: "composerModelsResult", requestID: 7, value });
+    expect(editorMessageAllowed("down", packet(slim))).toBe(true);
+    expect(editorMessageAllowed("down", packet({ enabled: false, machines: [] }))).toBe(true);
+    expect(editorMessageAllowed("down", packet(full))).toBe(false);
+    expect(editorMessageAllowed("down", packet({ ...slim, relay: null }))).toBe(false);
+    expect(editorMessageAllowed("down", packet({ enabled: "yes", machines: [] }))).toBe(false);
+    expect(editorMessageAllowed("down", packet({ enabled: true, machines: [{ name: "x", trust: "owner" }] }))).toBe(false);
+    expect(editorMessageAllowed("down", packet({ enabled: true, machines: [{ name: "x", trust: "trusted", host: "x.lan" }] }))).toBe(false);
+    expect(editorMessageAllowed("down", packet({ enabled: true, machines: [{ name: "x".repeat(65), trust: "trusted" }] }))).toBe(false);
+    expect(editorMessageAllowed("down", packet({ enabled: true, machines: Array.from({ length: 101 }, (_, i) => ({ name: `m${i}`, trust: "trusted" })) }))).toBe(false);
+  });
+
+  it("while a ⚙ change is being saved, neither the send button nor Return sends", async () => {
+    let release: (value: ModelPreferences) => void = () => {};
+    const send = vi.fn(async () => {});
+    host({ send, configureModels: () => new Promise<ModelPreferences>((resolve) => { release = resolve; }) });
+    const composer = new Composer(document.body);
+    composer.update({ botID: "B", botName: "botling", placeholder: "Message", pendingFiles: [], replyingTo: null } as unknown as ChatState);
+    composer.setText("hello");
+    const button = document.querySelector<HTMLButtonElement>(".send")!;
+    expect(button.disabled).toBe(false);
+    const session = (composer as unknown as { session: SessionSettings }).session;
+    void session.save({ model: "sonnet" });
+    expect(button.disabled).toBe(true);
+    expect(composer.submit()).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    release(settings({ model: "sonnet" }));
+    await flush();
+    expect(button.disabled).toBe(false);
+    composer.view.destroy();
+  });
+
+  it("an answer for a popover that was closed and opened again does not overwrite the newer one", async () => {
+    let first: (value: ModelPreferences) => void = () => {};
+    let calls = 0;
+    const h = host({ modelSettings: () => (++calls === 1 ? new Promise<ModelPreferences>((resolve) => { first = resolve; }) : Promise.resolve(settings({ model: "sonnet" }))) });
+    void h;
+    const root = document.createElement("div");
+    document.body.append(root);
+    const session = new SessionSettings(root);
+    session.sync("B", "botling");
+    void session.open("B", "botling");
+    session.close(false);
+    await session.open("B", "botling");
+    await flush();
+    first(settings({ model: "opus" }));
+    await flush();
+    expect(root.querySelector<HTMLSelectElement>('[data-field="claude.head.model"]')!.value).toBe("sonnet");
+  });
+
+  it("switching to another bot, or to a chat without the settings (a worker's), closes the popover", async () => {
+    const one = await popover();
+    one.session.sync("B", "botling");
+    expect(one.panel()).not.toBeNull();
+    one.session.sync("C", "other");
+    expect(one.root.querySelector(".session-popover")).toBeNull();
+    document.body.innerHTML = "";
+    const two = await popover();
+    two.session.sync("B", "botling", false);
+    expect(two.root.querySelector(".session-popover")).toBeNull();
+  });
+
+  it("a plain question's empty Other sends nothing on Enter", () => {
+    const row = messageElement(message(), {});
+    const input = row.querySelector<HTMLInputElement>(".question-other input")!;
+    type(input, "   ");
+    enter(input);
+    expect(sent).toEqual([]);
+    expect(input.disabled).toBe(false);
+  });
+
+  it("a primary engine the bot does not have falls back to its first engine; a saved model the list lacks stays listed", async () => {
+    expect(sessionRows(settings({ engines: ["codex", "claude"], primaryEffective: "agy" })).head.engine).toBe("codex");
+    const { panel } = await popover({}, settings({ model: "opus-old" }));
+    const select = panel().querySelector<HTMLSelectElement>('[data-field="claude.head.model"]')!;
+    expect(select.value).toBe("opus-old");
+    expect([...select.options].map((o) => o.textContent)).toEqual(["Default", "Opus 5.5", "Sonnet 5.5", "opus-old (saved)"]);
+  });
+
+  it("a saved machine name in another case is the listed machine, not 'not available'", async () => {
+    const { panel } = await popover({}, settings({ workerMachine: "MyLinux" }));
+    const select = panel().querySelector<HTMLSelectElement>('[data-field="workerMachine"]')!;
+    expect([...select.options].map((o) => o.textContent)).toEqual(["This computer", "mylinux"]);
+    expect(select.value).toBe("mylinux");
+  });
+
+  it("a late catalog or save answer for one bot is not drawn in another bot's popover", async () => {
+    let catalogB: (value: ModelCatalog) => void = () => {};
+    let saveB: (value: ModelPreferences) => void = () => {};
+    host({
+      modelSettings: async (bot) => settings({ botId: bot, model: null }),
+      modelCatalog: (bot) => (bot === "B" ? new Promise<ModelCatalog>((resolve) => { catalogB = resolve; }) : Promise.resolve(catalog())),
+      configureModels: (bot) => (bot === "B" ? new Promise<ModelPreferences>((resolve) => { saveB = resolve; }) : Promise.resolve(settings({ botId: bot }))),
+    });
+    const root = document.createElement("div");
+    document.body.append(root);
+    const session = new SessionSettings(root);
+    session.sync("B", "one");
+    void session.open("B", "one");
+    await flush();
+    void session.save({ model: "haiku" });
+    session.sync("C", "two");
+    await session.open("C", "two");
+    await flush();
+    catalogB({ status: "ready", message: "", models: [{ id: "only-b", name: "Only B", isDefault: true, efforts: null }] });
+    saveB(settings({ botId: "B", model: "haiku" }));
+    await flush();
+    // Any redraw (here: opening the other workers' row) draws what C's popover holds.
+    root.querySelector<HTMLButtonElement>(".session-more-toggle")!.click();
+    const model = root.querySelector<HTMLSelectElement>('[data-field="claude.head.model"]')!;
+    expect([...model.options].map((o) => o.value)).toEqual(["", "opus", "sonnet"]);
+    expect(model.value).toBe("");
+  });
+
+  it("a bot without a Claude head gets no machine row, even with approved machines", async () => {
+    const { panel } = await popover({}, settings({ engines: ["codex"], primaryEffective: "codex" }));
+    expect(panel().querySelector('[data-field="workerMachine"]')).toBeNull();
+  });
+
+  it("an empty reactions list is not 'has-reactions'", () => {
+    const base = message({ choices: null, reactionEnabled: true, open: false });
+    expect(messageElement({ ...base, reactions: [] }, {}).querySelector(".reactions")?.classList.contains("has-reactions")).toBe(false);
+  });
+
+  it("Flat: a folded long reply fades into the page, not into the undrawn bubble", () => {
+    expect(readChatCss()).toContain("body.chat-flat .long-reply.collapsed::after { background: linear-gradient(to bottom, transparent, var(--ground)); }");
+  });
+});

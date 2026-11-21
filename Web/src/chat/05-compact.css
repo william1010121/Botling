@@ -12,7 +12,8 @@ body.chat-flat .row.user { justify-content: flex-start; }
 body.chat-flat .user-body { max-width: none; flex: 1; align-items: stretch; }
 body.chat-flat .user-bubble { border-radius: 10px; padding: 7px 12px; font-size: 14px; }
 body.chat-flat .user-bubble::before { content: "›"; color: var(--faint); margin-right: 8px; font-weight: 600; }
-body.chat-flat .long-reply { --fade: var(--ground); }
+/* A folded long reply fades into the page, not into a bubble that is not drawn (04-reports-and-long-replies.css). */
+body.chat-flat .long-reply.collapsed::after { background: linear-gradient(to bottom, transparent, var(--ground)); }
 body.chat-flat .row.user .reply-button { order: 0; }
 
 /* ---- Reactions and read marks: only on hover (the newest message keeps its read marks) ---- */

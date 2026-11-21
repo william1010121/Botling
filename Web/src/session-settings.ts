@@ -247,8 +247,10 @@ export class SessionSettings {
         label.dataset.side = "machine";
         label.textContent = t("session.runsOn");
         const options = [{ value: "", label: t("session.thisComputer") }, ...trusted.map((machine) => ({ value: machine.name, label: machine.name }))];
-        if (current && !options.some((option) => option.value.toLowerCase() === current.toLowerCase())) options.push({ value: current, label: t("session.notAvailable", { name: current }) });
-        const select = this.select(t("session.runsOn"), current ?? "", options, (value) => void this.save({ workerMachine: value || null }), busy || this.loading);
+        // Names match whatever their case (as the core resolves them); the select shows the listed spelling.
+        const listed = current ? options.find((option) => option.value.toLowerCase() === current.toLowerCase()) : undefined;
+        if (current && !listed) options.push({ value: current, label: t("session.notAvailable", { name: current }) });
+        const select = this.select(t("session.runsOn"), listed?.value ?? current ?? "", options, (value) => void this.save({ workerMachine: value || null }), busy || this.loading);
         select.dataset.field = "workerMachine";
         grid.append(label, select);
       }
