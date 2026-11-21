@@ -2,7 +2,7 @@ import {afterEach,expect,it,vi} from 'vitest';
 import {EventEmitter} from 'node:events';
 import {join} from 'node:path';
 import {ipcMain} from 'electron';
-import {prepareNativeEditorHost,nativeEditorNavigation,editorBounds,reloadNativeEditor,nativeEditorLayer,isNativeEditorHost} from '../../src/main/editor-host';
+import {prepareNativeEditorHost,nativeEditorNavigation,editorBounds,reloadNativeEditor,nativeEditorLayer,isNativeEditorHost,syncNativeEditorBackgrounds} from '../../src/main/editor-host';
 import {EDITOR_CHANNEL,EDITOR_URL} from '../../src/editor-host-wire';
 vi.mock('electron',async()=>{
  const {EventEmitter}=await import('node:events');
@@ -14,7 +14,7 @@ vi.mock('electron',async()=>{
    this.emit('did-finish-load');
   });});
   setWindowOpenHandler=vi.fn();isDestroyed(){return this.dead;}close(){this.dead=true;this.emit('destroyed');}}
- class View {webContents=new Contents();setBounds=vi.fn();setVisible=vi.fn();constructor(readonly options:unknown){}}
+ class View {webContents=new Contents();setBounds=vi.fn();setVisible=vi.fn();setBackgroundColor=vi.fn();constructor(readonly options:unknown){}}
  return{ipcMain:Object.assign(new EventEmitter(),{handle:vi.fn()}),WebContentsView:View};
 });
 const disposers:(()=>void)[]=[];afterEach(()=>{for(const dispose of disposers.splice(0))dispose();});
@@ -418,4 +418,16 @@ it('the native chat view counts as the app\'s own and fills the window while a v
  f.owner.getContentBounds=()=>({x:0,y:0,width:1512,height:982});f.owner.emit('resize');expect(setBounds).toHaveBeenLastCalledWith({x:0,y:0,width:1512,height:982});
  contents.emit('leave-html-full-screen');expect(setBounds).toHaveBeenLastCalledWith({...bounds,width:500});
  f.dispose();expect(isNativeEditorHost(contents as any)).toBe(false);
+});
+
+// The chat view is a separate native layer over the window: until its page draws (on reveal, after being covered by another window
+// or hidden under a shell overlay) it shows its own background, which must be the app's ground of the current look, never white.
+it('paints the native chat view with the app ground on creation and again when the look changes, until it is disposed',async()=>{
+ let color='#0E0E10';
+ const f=fixture(Promise.resolve(),{background:()=>color}),paint=(f.view as any).setBackgroundColor;
+ expect(paint).toHaveBeenCalledExactlyOnceWith('#0E0E10');
+ color='#F5F5F7';syncNativeEditorBackgrounds();
+ expect(paint).toHaveBeenLastCalledWith('#F5F5F7');expect(paint).toHaveBeenCalledTimes(2);
+ f.dispose();color='#0E0E10';syncNativeEditorBackgrounds();
+ expect(paint).toHaveBeenCalledTimes(2);
 });

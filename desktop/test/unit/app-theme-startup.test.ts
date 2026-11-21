@@ -28,3 +28,16 @@ it("main reads the saved settings (app look, report look, shortcuts) only after 
   expect(body).toContain('type: "settings.get"');
   expect(body).toContain("applyAppTheme(");
 });
+
+// The native chat view is its own layer over the window: it shows its background before its page draws (shown again after another
+// window covered the app, or after a shell overlay hid it). It gets the app's ground when made, and again whenever the look changes.
+it("main paints the native chat view's background with the window's, when it is made and on every change of the look", () => {
+  const main = readFileSync(join(desktop, "src/main/main.ts"), "utf8");
+  const painter = main.slice(main.indexOf("function paintBackgrounds"), main.indexOf("function paintBackgrounds") + 400);
+  expect(painter).toContain("window.setBackgroundColor(color)");
+  expect(painter).toContain("syncNativeEditorBackgrounds()");
+  expect(main).toMatch(/nativeTheme\.on\("updated", paintBackgrounds\)/);
+  const theme = main.slice(main.indexOf("function applyAppTheme"), main.indexOf("function applyAppTheme") + 300);
+  expect(theme).toContain("paintBackgrounds()");
+  expect(main).toMatch(/prepareNativeEditorHost\([^)]*background:\(\)=>windowBackground\(appDark\(\)\)/);
+});
