@@ -173,9 +173,9 @@ function gridFigures(bubble: HTMLElement): void {
 
 /**
  * The bars a plugin puts on a card's figures (the Board's pin / ↻ / ⋯) go into the card's own toolbar, one group: drawn over each figure they sat on the
- * section titles (top-left) or under the card's toolbar (top-right). The group shows the bar of the figure last pointed at (or focused; a figure's frame
- * says it is hovered with `.hovered`, as the pointer is inside the frame's page), the first figure's before any. A bar's pin is the figure's still: the
- * figure carries the same `data-figure` as its bar, so the bar finds it (the Board's report picture).
+ * section titles (top-left) or under the card's toolbar (top-right). The group shows the bar of the figure last pointed at (`pointerenter` reaches the
+ * figure's holder when the pointer enters its frame, though the frame's page then takes the moves) or focused, the first figure's before any. A bar's pin
+ * is the figure's still: the figure carries the same `data-figure` as its bar, so the bar finds it (the Board's report picture).
  */
 function barsToTools(root: HTMLElement, tools: HTMLElement): void {
   const holders = [...root.querySelectorAll<HTMLElement>(".pin-holder")].filter((holder) => holder.querySelector(":scope > .pin-bar"));
@@ -194,13 +194,6 @@ function barsToTools(root: HTMLElement, tools: HTMLElement): void {
     holder.addEventListener("pointerenter", () => current(index));
     holder.addEventListener("focusin", () => current(index));
   });
-  const watch = new MutationObserver((records) => {
-    for (const record of records) {
-      const index = holders.indexOf(record.target as HTMLElement);
-      if (index >= 0 && (record.target as HTMLElement).classList.contains("hovered")) current(index);
-    }
-  });
-  holders.forEach((holder) => watch.observe(holder, { attributes: true, attributeFilter: ["class"] }));
   tools.prepend(group);
 }
 

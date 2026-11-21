@@ -175,16 +175,14 @@ describe("a worker card's component", () => {
     const holders = [...row.querySelectorAll<HTMLElement>(".pin-holder")];
     expect(holders.map((holder) => holder.dataset.figure)).toEqual(["0", "1", "2"]);
     expect(bars.map((bar) => bar.dataset.figure)).toEqual(["0", "1", "2"]);
-    // Pointing at the third figure (or, over its frame's page, `.hovered`) brings its bar.
+    // Pointing at the third figure brings its bar; focus in the second one (a keyboard) brings that one's.
     holders[2]!.dispatchEvent(new Event("pointerenter"));
     expect(bars.map((bar) => bar.classList.contains("current"))).toEqual([false, false, true]);
-    holders[1]!.classList.add("hovered");
-    return Promise.resolve().then(() => {
-      expect(bars.map((bar) => bar.classList.contains("current"))).toEqual([false, true, false]);
-      // Each bar still acts on its own figure: the second one's run-again names the second command.
-      click(bars[1]!.querySelector("[aria-label='Run the command again']"));
-      expect(sent.at(-1)).toMatchObject({ type: "componentCommand", index: 1, command: "python3 s2.py" });
-    });
+    holders[1]!.dispatchEvent(new Event("focusin"));
+    expect(bars.map((bar) => bar.classList.contains("current"))).toEqual([false, true, false]);
+    // Each bar still acts on its own figure: the second one's run-again names the second command.
+    click(bars[1]!.querySelector("[aria-label='Run the command again']"));
+    expect(sent.at(-1)).toMatchObject({ type: "componentCommand", index: 1, command: "python3 s2.py" });
   });
 
   it("a figure with no bar (nothing to pin) adds no group to the toolbar", () => {
