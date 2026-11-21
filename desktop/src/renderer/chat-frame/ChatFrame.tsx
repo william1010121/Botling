@@ -428,16 +428,15 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           return;
         }
         case "injectCharts": {
-          // On-demand Haiku in-place chart overlay (PR 3a adds chat.injectCharts to Command).
+          // On-demand Haiku in-place chart overlay (`chat.injectCharts`).
           if (!chat || typeof action.messageID !== "string" || !action.messageID || !paced("injectCharts")) return;
-          const req = {
-            type: "chat.injectCharts" as const,
+          void client.request({
+            type: "chat.injectCharts",
             botId: chat.botId,
             messageId: action.messageID.slice(0, 200),
             ...(action.clear === true ? { clear: true } : {}),
             ...(action.force === true ? { force: true } : {}),
-          };
-          void client.request(req as unknown as import("../../contract").Command).catch(onError);
+          }).catch(onError);
           return;
         }
         case "openSubagent": {

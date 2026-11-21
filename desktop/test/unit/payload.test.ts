@@ -47,7 +47,7 @@ describe("chat state for the Web/src page", () => {
     };
     const { state } = chatState(bot, { botId: "B", messages: [plain, withCharts], running: null, live: [] });
     expect(state.messages[0]).not.toHaveProperty("chartOverlay");
-    expect((state.messages[1] as unknown as { chartOverlay: unknown }).chartOverlay).toEqual({
+    expect(state.messages[1]!.chartOverlay).toEqual({
       status: "ready",
       charts: [{ id: "chart-abc123", name: "inline-chart", data: "{\"kind\":\"bars\"}", at: 12 }],
     });
