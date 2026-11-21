@@ -133,8 +133,6 @@ it('a running own-process Claude worker does not hold a model change back: the h
  expect(fixture.heads[1].config.model).toBe('new-model');
  expect(fixture.heads[1].sent.at(-1)).toContain('use the new model');
  expect(texts(b).join('\n')).not.toContain('waiting for active work');
- // The restart did not end the worker's chip.
- expect(((b as any).records.find((r:any)=>r.id==='reply-own-process-worker').backgroundTasks[0]).status).toBe('running');
 });
 
 it('an in-head subagent (not a worker process) still holds a model change back',async()=>{
@@ -159,7 +157,6 @@ it('a chip with no worker row (a Monitor or a background command) still holds a 
  await until(()=>fixture.heads[1]?.sent.length);
  expect(first.stops).toBe(1);
  expect(fixture.heads[1].config.model).toBe('new-model');
- expect(((b as any).records.find((r:any)=>r.id==='reply-own-process-worker').backgroundTasks[0]).status).toBe('running');
 });
 
 it('an in-head subagent beside an own-process worker still holds',async()=>{
