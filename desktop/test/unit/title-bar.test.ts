@@ -5,7 +5,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
+import { desktop } from "../helpers";
 import { attentionChips, createHoverGate, engineDots, fullBarShown, headerIcon, HIDE_DELAY_MS, popoverHeld, titleBarMode } from "../../src/renderer/title-bar";
 import { AttentionChips, TopBar } from "../../src/renderer/TopBar";
 import type { BotView, SubagentRowView } from "../../src/contract";
@@ -42,7 +43,7 @@ describe("when the full bar is shown", () => {
     expect(popoverHeld(root)).toBe(true);
   });
   it("lets the bar's controls opt out of the 'Always shown' drag area (a drag area swallows their clicks and tooltips)", () => {
-    const css = readFileSync(fileURLToPath(new URL("../../src/renderer/styles/07-compact-chrome.css", import.meta.url)), "utf8");
+    const css = readFileSync(join(desktop, "src", "renderer", "styles", "07-compact-chrome.css"), "utf8");
     const rule = css.split("}").map((block) => block.trim()).find((block) => block.includes(".botcard-anchor,") && block.includes("no-drag"));
     expect(rule).toBeDefined();
     for (const selector of [".botcard-anchor", ".topbar-full .topbar-chips", ".topbar-full .chat-heads"]) expect(rule!.split("{")[0]).toContain(selector);
