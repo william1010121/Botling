@@ -60,6 +60,9 @@ export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES
     appTheme: oneOf(["dark", "light", "system"] as const, raw.appTheme) ?? "dark",
     // Report pages follow the app's look unless one is chosen (an old "dark" chosen before this was left out: it follows the app, dark by default).
     reportTheme: oneOf(["dark", "light", "system"] as const, raw.reportTheme) ?? "system",
+    chatStyle: oneOf(["bubble", "flat"] as const, raw.chatStyle) ?? "bubble",
+    titleBar: oneOf(["auto", "always"] as const, raw.titleBar) ?? "auto",
+    rightPanelPinned: bool(raw.rightPanelPinned, false),
     subagentModel: claudeModelOrNull(raw.subagentModelDefault),
     subagentEffort: oneOf(EFFORTS_BY_ENGINE.claude, raw.subagentEffortDefault),
     subagentHourCache: bool(raw.subagentHourCacheChoice, false),
@@ -190,6 +193,9 @@ export function applySetting(raw: RawSettings, change: SettingsChange): RawSetti
     case "chatAvatarSize": set("chatAvatarSizeChoice", change.value === null ? null : Math.min(96, Math.max(32, Math.round(change.value)))); break;
     case "appTheme": set("appTheme", change.value === "dark" ? null : change.value); break;
     case "reportTheme": set("reportTheme", change.value === "system" ? null : change.value); break;
+    case "chatStyle": set("chatStyle", change.value === "bubble" ? null : change.value); break;
+    case "titleBar": set("titleBar", change.value === "auto" ? null : change.value); break;
+    case "rightPanelPinned": set("rightPanelPinned", change.value ? true : null); break;
     case "subagentModel": set("subagentModelDefault", change.value); break;
     case "subagentEffort": set("subagentEffortDefault", change.value); break;
     case "claudeBypassPermissions": set("claudeBypassPermissions", change.value); break;

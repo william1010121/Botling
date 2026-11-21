@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+// The ☀ quick settings popover's rows (compact chrome, part A): Chat style, Appearance and Title bar are value+▾ rows that send
+// `settings.set`; "More switches…" opens the rest. jsdom only: no window, no focus taken.
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { QuickRow, SidebarSettings } from "../../src/renderer/SidebarSettings";
+import { settingsView } from "../../src/core/settings";
+import type { Client } from "../../src/renderer/client";
+
+let host: HTMLDivElement, root: Root;
+beforeEach(() => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  vi.unstubAllGlobals();
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+});
+
+function choose(select: HTMLSelectElement, value: string) {
+  return act(async () => {
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
+describe("QuickRow", () => {
+  it("shows its current value next to the ▾ and reports a new choice", async () => {
+    const onChange = vi.fn();
+    await act(async () => root.render(createElement(QuickRow, { label: "Chat style", value: "flat", options: [{ value: "bubble", label: "Bubble" }, { value: "flat", label: "Flat" }], onChange })));
+    expect(host.querySelector(".qs-label")?.textContent).toBe("Chat style");
+    expect(host.querySelector(".qs-current")?.textContent).toBe("Flat");
+    await choose(host.querySelector("select")!, "bubble");
+    expect(onChange).toHaveBeenCalledWith("bubble");
+  });
+});
+
+describe("the quick settings popover", () => {
+  async function open(settings = settingsView({})) {
+    const request = vi.fn(async (command: { type: string; change?: { key: string; value: unknown } }) => command.type === "settings.set" ? { ...settings, [command.change!.key]: command.change!.value } : { plugins: [] });
+    const client = { request, onEvent: () => () => {} } as unknown as Client;
+    await act(async () => root.render(createElement(SidebarSettings, { client, settings, plugins: null, settingsOpen: false, onOpen: vi.fn() })));
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
+    return request;
+  }
+
+  it("has Chat style, Appearance and Title bar rows with their defaults, and the link to all settings", async () => {
+    await open();
+    const rows = [...host.querySelectorAll(".qs-row")].map((row) => [row.querySelector(".qs-label")?.textContent, row.querySelector(".qs-current")?.textContent]);
+    expect(rows).toEqual([["Chat style", "Bubble"], ["Appearance", "Dark"], ["Title bar", "Auto-hide"]]);
+    expect(host.querySelector(".all-settings")?.textContent).toContain("All settings");
+    expect(host.querySelector(".qs-more")).toBeNull();
+  });
+
+  it("sends each choice as settings.set: chatStyle, appTheme, titleBar", async () => {
+    const request = await open();
+    const selects = [...host.querySelectorAll<HTMLSelectElement>(".qs-row select")];
+    await choose(selects[0]!, "flat");
+    expect(request).toHaveBeenLastCalledWith({ type: "settings.set", change: { key: "chatStyle", value: "flat" } });
+    await choose(selects[1]!, "light");
+    expect(request).toHaveBeenLastCalledWith({ type: "settings.set", change: { key: "appTheme", value: "light" } });
+    await choose(selects[2]!, "always");
+    expect(request).toHaveBeenLastCalledWith({ type: "settings.set", change: { key: "titleBar", value: "always" } });
+  });
+
+  it("opens the rest under 'More switches…' and folds it again when the popover closes", async () => {
+    await open();
+    const toggle = host.querySelector<HTMLButtonElement>(".qs-more-toggle")!;
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await act(async () => toggle.click());
+    expect(host.querySelector(".qs-more")).not.toBeNull();
+    expect(host.querySelector('[role="switch"]')).not.toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
+    expect(host.querySelector(".qs-more")).toBeNull();
+  });
+});

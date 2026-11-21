@@ -130,7 +130,7 @@ const fed = (header: number, bar: number) => vi.waitFor(() => {
   expect(rendererKernel.entries("chat/header")).toHaveLength(header);
   expect(rendererKernel.entries("composer/bar")).toHaveLength(bar);
 });
-const buttons = (host: HTMLElement) => [...host.querySelectorAll(".header-view > button")].map((button) => button.textContent);
+const buttons = (host: HTMLElement) => [...host.querySelectorAll(".header-view > button")].map((button) => button.getAttribute("aria-label") ?? button.textContent); // an icon button (Routines) is named by its aria-label
 const headerNode = (views: PluginsView["chatHeaderViews"]) => () => createElement(ChatHeaderViews, { client: client(), views: views ?? [], botId: "B1" });
 const MAIN = { role: "main", parent: undefined as never } as const;
 const Bar = ({ plugins, bot }: { plugins: PluginsView | null; bot: typeof MAIN | null }) => {

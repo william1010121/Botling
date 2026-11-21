@@ -370,7 +370,7 @@ describe("the whole page with the plugin away", () => {
     localStorage.setItem("botling.mainWhiteboard", "0");
     const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
     const bot = { ...projectBot, id: "B0000000-0000-4000-8000-000000000001" } as BotView;
-    const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({}), plugins: fixturePlugins(), chat: { botId: bot.id, messages: [], running: null, live: [] } };
+    const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({ rightPanelPinned: true }), plugins: fixturePlugins(), chat: { botId: bot.id, messages: [], running: null, live: [] } };
     const store = { getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} } as unknown as WorkspaceStore;
     const page = await mount(createElement(App, { client, store }));
     expect(page.element.querySelector("#chat-frame")).not.toBeNull();

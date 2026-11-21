@@ -8,6 +8,8 @@ import type { Client } from "./client";
 import { slotViews, useChatSlotsVersion } from "./chat-slot";
 import { SlotFrame, type BuiltinRunner, type FrameServices } from "./Plugins";
 import { ShellOverlay } from "./ShellOverlay";
+import { Icon } from "./icons";
+import { headerIcon } from "./title-bar";
 
 export type ChatHeaderView = NonNullable<PluginsView["chatHeaderViews"]>[number];
 
@@ -21,9 +23,12 @@ export function ChatHeaderViews({ client, views: offered, botId, onBuiltin, ...s
   return <>
     {views.map((view) => {
       const key = `${view.plugin}/${view.id}`;
+      // An icon where one is known (Routines: a clock), its title as the tooltip; else the title as text.
+      const icon = headerIcon(view.plugin, view.id);
       return (
         <span key={key} className="header-view">
-          <button type="button" className={`header-button${open === key ? " on" : ""}`} aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}>{view.title}</button>
+          <button type="button" className={`header-button${icon ? " bar-icon" : ""}${open === key ? " on" : ""}`} aria-expanded={open === key} onClick={() => setOpen(open === key ? null : key)}
+            {...(icon ? { "aria-label": view.title, title: view.title } : {})}>{icon ? <Icon name={icon} size={15} /> : view.title}</button>
           {open === key && (
             <ShellOverlay><div className="header-view-panel" role="dialog" aria-label={view.title}>
               <SlotFrame key={botId} client={client} plugin={view.plugin} view={view.id} title={view.title} fontSize={12.5} botId={botId} onBuiltin={onBuiltin} {...services} />
