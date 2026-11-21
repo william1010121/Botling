@@ -215,6 +215,20 @@ describe("a worker card's component", () => {
     expect(figureOf(inHolder)).toBe(inHolder.closest(".pin-holder"));
   });
 
+  it("Report in a moved bar's ⋯ menu offers the screenshot of its own figure (the bar is out of its holder, so the frame is found through figureOf)", () => {
+    setUp().update(state());
+    const row = workerRow([
+      { name: "提交紀錄", data: "null", command: "python3 s1.py", folder: "/p", status: "done" },
+      { name: "提交紀錄", data: "null", command: "python3 s2.py", folder: "/p", status: "done" },
+    ]);
+    document.body.append(row);
+    const bars = [...row.querySelectorAll<HTMLElement>(".worker-card-tools .pin-bar")];
+    click(bars[1]!.querySelector("[aria-label='More']"));
+    click([...document.querySelectorAll<HTMLButtonElement>(".pin-menu button")].find((b) => b.textContent === "Report a problem…"));
+    // The box has its "attach a screenshot" line only when it found the figure's frame.
+    expect(document.querySelector(".report .report-shot")).not.toBeNull();
+  });
+
   it("no rule puts a card's pin bar at the figure's top-left (the old `left: 8px; right: auto`); in the toolbar it is a row, not a floating box", () => {
     const css = pageCss();
     expect(css).not.toMatch(/\.worker-card[^{}]*\.pin-holder[^{}]*>\s*\.pin-bar\s*\{[^}]*\bleft:/);

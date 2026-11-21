@@ -132,6 +132,20 @@ describe("the grid they share", () => {
     expect(lone.querySelector(".bubble > .figure.component")).not.toBeNull();
   });
 
+  it("a plugin's own component keeps its place: it is no figure (no Flat frame) and two of them in a row are not put in a grid", async () => {
+    const { extensions } = await import("../../../Web/src/messages");
+    extensions.components.set("plug-in-part", { plugin: "t", render: (root: HTMLElement) => { root.textContent = "mine"; } });
+    try {
+      const row = messageElement(message({ text: "", displays: many(["plug-in-part", "plug-in-part"]) }), components);
+      document.body.append(row);
+      expect(row.querySelectorAll(".plugin-component")).toHaveLength(2);
+      expect(row.querySelector(".figure")).toBeNull();
+      expect(row.querySelector(".figure-grid")).toBeNull();
+    } finally {
+      extensions.components.delete("plug-in-part");
+    }
+  });
+
   it("a hover bar stays with its own figure: in a reply each cell is that figure's `.pin-holder` with its bar; in a card the bars go to the card's toolbar, each naming its figure", async () => {
     const { extensions } = await import("../../../Web/src/messages");
     const bar = { plugin: "t", make: () => { const b = document.createElement("div"); b.className = "pin-bar"; return b; } };

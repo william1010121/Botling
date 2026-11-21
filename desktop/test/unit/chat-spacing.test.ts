@@ -139,3 +139,30 @@ describe("the pin bar of a card's figure is not drawn over the section titles", 
     expect(need(".worker-card-tools .pin-bar", "position")).toBe("static");
   });
 });
+
+describe("the figure grid and a card's pin bars: the rules their layout rests on", () => {
+  it("a grid cell may shrink below its content and has no margin of its own (the grid's gap is the only space)", () => {
+    expect(need(".figure-grid > *", "min-width")).toBe("0");
+    expect(need(".figure-grid > *", "margin-top")).toBe("0");
+  });
+
+  it("a figure in the grid has no side margin in a wide reply, and a grid in a worker card has no top margin", () => {
+    expect(need(".bubble.wide > .wide-part", "margin-left")).toBe("0");
+    expect(need(".bubble.wide > .figure-grid > .wide-part", "margin-left")).toBe("0");
+    expect(need(".bubble.wide > .figure-grid > .wide-part", "margin-right")).toBe("0");
+    expect(need(".worker-card-body > .figure-grid", "margin-top")).toBe("0");
+  });
+
+  it("in a card's toolbar only the bar of the figure last pointed at (`.current`) is drawn", () => {
+    expect(need(".worker-card-tools .pin-bar", "display")).toBe("none");
+    expect(need(".worker-card-tools .pin-bar.current", "display")).toBe("flex");
+  });
+
+  it("each button of the reply's toolbar moves a card's bar and a card's toolbar by one button (30px) further, from the first count to the fifth", () => {
+    const px = (text: string) => Number(/\+ (\d+)px\)$/.exec(text)![1]);
+    for (const selector of [".pin-holder.wide-part > .pin-bar", ".worker-card > .worker-card-tools"]) {
+      const shifts = [1, 2, 3, 4, 5].map((n) => px(need(`.row.wide[data-actions="${n}"] ${selector}`, "right")));
+      expect(shifts.slice(1).map((shift, i) => shift - shifts[i]!), selector).toEqual([30, 30, 30, 30]);
+    }
+  });
+});
