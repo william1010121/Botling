@@ -36,20 +36,17 @@ beforeEach(() => {
   document.head.append(style);
 });
 
-const card = {
-  id: "c1", title: "待辦總覽（11/21）", status: "done" as const, run: 1, taskId: "T1", at: 9, text: "四組清單。",
-  displays: [checklist("① 期限 · 2 件", 2), checklist("② 等你決定 · 8 件", 8), checklist("③ 還沒做 · 5 件", 5), checklist("④ 進行中 · 2 件", 2)]
-    .map((data) => ({ name: "inline-report-block", data, at: null })),
-};
+const fourChecklists = [checklist("① 期限 · 2 件", 2), checklist("② 等你決定 · 8 件", 8), checklist("③ 還沒做 · 5 件", 5), checklist("④ 進行中 · 2 件", 2)]
+  .map((data) => ({ name: "inline-report-block", data, at: null }));
 
-describe("several figures in one card", () => {
+describe("several figures in one reply", () => {
 
   for (const style of ["bubble", "flat"] as const) {
     it(`share one container that can lay them side by side (${style} style)`, () => {
       if (style === "flat") document.body.classList.add("chat-flat");
-      const row = messageElement(message({ workerCards: [card] }), components);
+      const row = messageElement(message({ displays: fourChecklists }), components);
       document.body.append(row);
-      const figures = [...row.querySelectorAll<HTMLElement>(".worker-card .component")];
+      const figures = [...row.querySelectorAll<HTMLElement>(".bubble .component")];
       expect(figures).toHaveLength(4);
       const holders = new Set(figures.map((figure) => figure.parentElement));
       expect(holders.size, "all four figures in one container").toBe(1);
@@ -60,14 +57,14 @@ describe("several figures in one card", () => {
     });
   }
 
-  it("a card with one figure keeps it as wide as the reply (one figure is not squeezed into a column)", () => {
-    const row = messageElement(message({ workerCards: [{ ...card, displays: card.displays.slice(0, 1) }] }), components);
+  it("a reply with one figure keeps it as wide as the reply (one figure is not squeezed into a column)", () => {
+    const row = messageElement(message({ displays: fourChecklists.slice(0, 1) }), components);
     document.body.append(row);
-    const figure = row.querySelector<HTMLElement>(".worker-card .component")!;
+    const figure = row.querySelector<HTMLElement>(".bubble .component")!;
     expect(figure).not.toBeNull();
     expect(getComputedStyle(figure).maxWidth === "" || getComputedStyle(figure).maxWidth === "none").toBe(true);
-    // Nothing wraps it: it is a child of the card's body as it was, not a one-cell grid.
-    expect(figure.parentElement!.classList.contains("worker-card-body")).toBe(true);
+    // Nothing wraps it: it is a child of the bubble as it was, not a one-cell grid.
+    expect(figure.parentElement!.classList.contains("bubble")).toBe(true);
     expect(row.querySelector(".figure-grid")).toBeNull();
   });
 });
@@ -96,16 +93,16 @@ describe("the grid they share", () => {
   });
 
   it("a figure of a wide kind (flowchart, gantt, table, roadmap) takes a whole row of the grid; a plain figure does not", () => {
-    const row = messageElement(message({ workerCards: [{ ...card, displays: many(["inline-report-block", "flowchart", "inline-report-block", "gantt-chart", "inline-report-block"]) }] }), components);
+    const row = messageElement(message({ displays: many(["inline-report-block", "flowchart", "inline-report-block", "gantt-chart", "inline-report-block"]) }), components);
     document.body.append(row);
-    const grid = row.querySelector<HTMLElement>(".worker-card .figure-grid")!;
+    const grid = row.querySelector<HTMLElement>(".bubble > .figure-grid")!;
     expect(grid).not.toBeNull();
     const cells = [...grid.children] as HTMLElement[];
     expect(cells).toHaveLength(5);
     expect(cells.map((cell) => cell.classList.contains("figure-wide"))).toEqual([false, true, false, true, false]);
     expect(ruleOf(".figure-grid > .figure-wide")).toMatch(/grid-column:\s*1\s*\/\s*-1/);
     // Only a table, flowchart, gantt chart or roadmap is wide: a name that merely contains such a letter run is not.
-    const other = messageElement(message({ workerCards: [{ ...card, displays: many(["stable-diffusion", "inline-report-block"]) }] }), components);
+    const other = messageElement(message({ displays: many(["stable-diffusion", "inline-report-block"]) }), components);
     document.body.append(other);
     expect(other.querySelector(".figure-wide")).toBeNull();
   });
@@ -125,7 +122,7 @@ describe("the grid they share", () => {
   });
 
   it("every figure carries `.figure`, the hook for the Flat style's frame", () => {
-    const row = messageElement(message({ workerCards: [card] }), components);
+    const row = messageElement(message({ displays: fourChecklists }), components);
     document.body.append(row);
     expect(row.querySelectorAll(".figure-grid > .figure.component")).toHaveLength(4);
     const lone = messageElement(message({ displays: many(["inline-report-block"]) }), components);
@@ -146,7 +143,7 @@ describe("the grid they share", () => {
     }
   });
 
-  it("a hover bar stays with its own figure: in a reply each cell is that figure's `.pin-holder` with its bar; in a card the bars go to the card's toolbar, each naming its figure", async () => {
+  it("a hover bar stays with its own figure: each cell in a reply grid is that figure's `.pin-holder` with its bar", async () => {
     const { extensions } = await import("../../../Web/src/messages");
     const bar = { plugin: "t", make: () => { const b = document.createElement("div"); b.className = "pin-bar"; return b; } };
     extensions.cardBars.push(bar);
@@ -161,12 +158,6 @@ describe("the grid they share", () => {
         expect(cell.querySelectorAll(":scope > .pin-bar")).toHaveLength(1);
         expect(cell.querySelectorAll(":scope > .component")).toHaveLength(1);
       }
-      const row = messageElement(message({ workerCards: [card] }), components);
-      document.body.append(row);
-      const holders = [...row.querySelectorAll<HTMLElement>(".worker-card .figure-grid > .pin-holder")];
-      expect(holders).toHaveLength(4);
-      expect(row.querySelectorAll(".worker-card-tools .pin-bar")).toHaveLength(4);
-      expect(holders.map((holder) => holder.dataset.figure)).toEqual([...row.querySelectorAll<HTMLElement>(".worker-card-tools .pin-bar")].map((one) => one.dataset.figure));
     } finally {
       extensions.cardBars.splice(extensions.cardBars.indexOf(bar), 1);
     }

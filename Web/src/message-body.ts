@@ -1,29 +1,50 @@
 import { findMessageRow } from "./message-navigation";
 import { artifactCard } from "./artifacts";
+import { chartOverlaySlot, chartOverlayStatus, isChartOverlayHidden, markAutoExpandedForCharts, precedingTableBlock, shouldAutoExpandForCharts } from "./chart-overlays";
 import { longReply } from "./long-reply";
 import { enhanceMarkdownCards } from "./markdown-cards";
 import { isReportEntry, reportButtonData, reportCard } from "./report-button";
 import { post } from "./bridge";
-import { isComposingEnter } from "./ime";
 import { t } from "./i18n";
 import { answerAction, answerImages, choicesData, choicesDrawGroups, commandCard, componentElement, detailTarget, fallbackChoices, questionGroupData } from "./components";
 import { groupSummary, questionGroupElement } from "./question-group";
 import type { ComponentAnswer } from "./components";
 import { mediaHTML, mediaSrc, renderMarkdown } from "./markdown";
-import { avatar, cubeIcon, extensions, messageMenu, openReportBox, quickIcon } from "./messages";
-import { newComponentText } from "./regather";
-import { chevron as stepsChevron, liveElement, stepsElement } from "./steps";
-import type { ChatState, ComponentInfo, DisplayView, FileView, MessageView, StepView, WorkerCardView } from "./types";
+import { avatar, extensions, messageMenu, quickIcon } from "./messages";
+import { liveElement, stepsElement } from "./steps";
+import type { ChatState, ComponentInfo, DisplayView, FileView, MessageView, StepView } from "./types";
 import { escapeHTML, queuedBadge } from "./util";
 
 export function botBody(message: MessageView, components: Record<string, ComponentInfo>, botId: string | null = null): HTMLElement {
   const bubble = document.createElement("div");
   bubble.className = message.role === "notice" ? `bubble notice-bubble${message.open ? " open" : ""}` : "bubble bot-bubble";
+  const hasReadyCharts = message.chartOverlay?.status === "ready" && message.chartOverlay.charts.length > 0;
+  if (hasReadyCharts && isChartOverlayHidden(message.id)) bubble.classList.add("charts-hidden");
+  const autoExpandLongReply = shouldAutoExpandForCharts(message);
   if (message.fromSubagent) bubble.append(fromSubagent(message.fromSubagent));
   if (message.steps?.length) bubble.append(stepsElement(message.id, message.steps, message.earlier === true));
   const displays = (message.displays ?? (message.display ? [message.display] : []))
     .map((display, index) => ({ display, index, at: typeof display.at === "number" ? Math.min(Math.max(display.at, 0), message.text.length) : null }));
-  // The text in pieces, with each component drawn where it was written.
+  // Historical chat.json compatibility: render saved displays from legacy workerCards read-only, with zero redo/reply chrome.
+  const legacyCardDisplays = (message.workerCards ?? []).flatMap((card, cardIndex) => {
+    if (!card.displays?.length) return [];
+    const at = typeof card.at === "number" ? Math.min(Math.max(card.at, 0), message.text.length) : null;
+    return card.displays.map((display, displayIndex) => ({
+      display,
+      index: displayIndex,
+      at,
+      order: 1_000 + cardIndex * 100 + displayIndex,
+      keyId: `${message.id}:card-${cardIndex}`,
+    }));
+  });
+  const overlayCharts = hasReadyCharts
+    ? message.chartOverlay!.charts.map((chart, index) => ({
+        chart,
+        index,
+        at: typeof chart.at === "number" ? Math.min(Math.max(chart.at, 0), message.text.length) : null,
+      }))
+    : [];
+  // The text in pieces, with each component or embedded chart drawn where it was written.
   let from = 0;
   let pieces = 0;
   const appendText = (to: number) => {
@@ -34,8 +55,8 @@ export function botBody(message: MessageView, components: Record<string, Compone
     text.className = "markdown";
     text.innerHTML = renderMarkdown(piece, message.id);
     enhanceMarkdownCards(text);
-    // A long bot reply folds behind an expand control (long-reply.ts); a notice and a short reply stay as they were.
-    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`) : text);
+    // A long bot reply folds behind an expand control (long-reply.ts); auto-expand when ready chart overlays are embedded.
+    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`, autoExpandLongReply) : text);
   };
   // A component in it spans the reply edge to edge, and the reply the whole message column: the
   // bubble is its frame, as a tile is on the Board (a plugin's own component keeps its place).
@@ -46,8 +67,8 @@ export function botBody(message: MessageView, components: Record<string, Compone
     }
     bubble.append(element);
   };
-  const appendComponent = ({ display, index }: { display: DisplayView; index: number }) => {
-    const element = componentView(message, display, index, components, botId);
+  const appendComponent = ({ display, index, keyId, readOnly = false }: { display: DisplayView; index: number; keyId?: string; readOnly?: boolean }) => {
+    const element = componentView(message, display, index, components, botId, { keyId, readOnly });
     if (!element) return;
     appendWide(element);
     // A figure: the part the Flat style frames and `gridFigures` lays out (a plugin's own component keeps its place, see appendWide).
@@ -55,11 +76,19 @@ export function botBody(message: MessageView, components: Record<string, Compone
     element.classList.add("figure");
     if (isWideFigure(display.name)) element.classList.add("figure-wide");
   };
-  // Worker cards (`<card>` tags) stand where the tag was, among the components.
-  const cards = (message.workerCards ?? []).map((card, index) => ({ card, index, at: typeof card.at === "number" ? Math.min(Math.max(card.at, 0), message.text.length) : null }));
+  const appendChartOverlay = ({ chart, index }: { chart: DisplayView; index: number }) => {
+    const table = precedingTableBlock(bubble);
+    const slot = chartOverlaySlot(message, chart, index, components, table, unknownComponentCard);
+    if (!slot) return;
+    appendWide(slot);
+    if (!slot.classList.contains("wide-part")) return;
+    slot.classList.add("figure");
+    if (isWideFigure(chart.name || "inline-chart")) slot.classList.add("figure-wide");
+  };
   const parts = [
     ...displays.map((shown) => ({ at: shown.at, order: shown.index, draw: () => appendComponent(shown) })),
-    ...cards.map((shown) => ({ at: shown.at, order: 1_000 + shown.index, draw: () => appendWide(workerCardElement(message, shown.card, shown.index, components, botId)) })),
+    ...legacyCardDisplays.map((shown) => ({ at: shown.at, order: shown.order, draw: () => appendComponent({ display: shown.display, index: shown.index, keyId: shown.keyId, readOnly: true }) })),
+    ...overlayCharts.map((shown) => ({ at: shown.at, order: 2_000 + shown.index, draw: () => appendChartOverlay(shown) })),
   ];
   // One written at the very end goes after the question, as a single component always has.
   const inline = parts.filter((part) => part.at !== null && part.at < message.text.length).sort((x, y) => x.at! - y.at! || x.order - y.order);
@@ -68,6 +97,7 @@ export function botBody(message: MessageView, components: Record<string, Compone
     shown.draw();
   }
   appendText(message.text.length);
+  if (autoExpandLongReply) markAutoExpandedForCharts(message.id);
   // Cut off before it answered: its words and steps so far stay, and it says so.
   if (message.interrupted) {
     const note = document.createElement("div");
@@ -93,6 +123,9 @@ export function botBody(message: MessageView, components: Record<string, Compone
   }
   // Ones at the end, or with no place (saved before places were kept), come after the text.
   parts.filter((part) => !inline.includes(part)).forEach((part) => part.draw());
+  // Inline status strip for chart overlay generation (loading / transient empty / failed with retry).
+  const overlayStatus = chartOverlayStatus(message);
+  if (overlayStatus) bubble.append(overlayStatus);
   // Result pages it links to, as preview cards under the text (the links stay chips too).
   message.previews?.forEach((preview, index) => {
     // A linked .md/.html report is a button the user may press, never a preview (report-button.ts).
@@ -173,295 +206,6 @@ function gridFigures(bubble: HTMLElement): void {
   flush();
 }
 
-/**
- * The bars a plugin puts on a card's figures (the Board's pin / ↻ / ⋯) go into the card's own toolbar, one group: drawn over each figure they sat on the
- * section titles (top-left) or under the card's toolbar (top-right). The group shows the bar of the figure last pointed at (`pointerenter` reaches the
- * figure's holder when the pointer enters its frame, though the frame's page then takes the moves) or focused, the first figure's before any. A bar's pin
- * is the figure's still: the figure carries the same `data-figure` as its bar, so the bar finds it (the Board's report picture).
- */
-function barsToTools(root: HTMLElement, tools: HTMLElement): void {
-  const holders = [...root.querySelectorAll<HTMLElement>(".pin-holder")].filter((holder) => holder.querySelector(":scope > .pin-bar"));
-  if (!holders.length) return;
-  const group = document.createElement("span");
-  group.className = "worker-card-pins";
-  const bars = holders.map((holder, index) => {
-    const bar = holder.querySelector<HTMLElement>(":scope > .pin-bar")!;
-    holder.dataset.figure = bar.dataset.figure = String(index);
-    group.append(bar);
-    return bar;
-  });
-  const current = (index: number) => bars.forEach((bar, at) => bar.classList.toggle("current", at === index));
-  current(0);
-  holders.forEach((holder, index) => {
-    holder.addEventListener("pointerenter", () => current(index));
-    holder.addEventListener("focusin", () => current(index));
-  });
-  tools.prepend(group);
-}
-
-/** The pseudo messages a worker card's report is drawn from (see `componentView`). */
-const cardBodies = new WeakSet<MessageView>();
-/** What was typed in a card's reply box and not sent, by card id: a redraw of the line (the worker moved on) keeps it. */
-const cardDrafts = new Map<string, string>();
-/** Cards whose words were just sent: their box stays shut until the worker's run shows, so a double Enter sends once. */
-const cardSending = new Set<string>();
-
-const CARD_STATUS_KEYS = {
-  starting: "card.status.starting", running: "card.status.running", done: "card.status.done",
-  failed: "card.status.failed", stopped: "card.status.stopped", interrupted: "card.status.interrupted",
-} as const;
-
-/**
- * A worker card: its worker's latest report drawn as a reply is, with nothing around it. A finished card is only its data (the component,
- * or the words when the worker made a picture): no title, no state. A card with no data to show says so in one quiet line (title and state,
- * red with the error when it failed). Its tools (redo with Opus, new component, notes, reply) are a small toolbar at the top-right corner,
- * shown while the pointer or focus is on the card or something it opened is still open; the Opus tag stays in that corner. Its next report
- * replaces the one shown.
- */
-export function workerCardElement(message: MessageView, card: WorkerCardView, index: number, components: Record<string, ComponentInfo>, botId: string | null): HTMLElement {
-  const root = document.createElement("div");
-  root.className = `worker-card status-${card.status}${cardToolsHeld.has(card.id) ? " tools-open" : ""}`;
-  root.dataset.card = card.id;
-  const tools = document.createElement("div");
-  tools.className = "worker-card-tools";
-  tools.setAttribute("role", "toolbar");
-  tools.setAttribute("aria-label", card.title);
-  // "Redo with Opus": a finished card whose first worker is still the card worker; its words go to the core, which starts the Opus worker and binds the card to it.
-  if (card.taskId && !card.model && card.status !== "starting" && card.status !== "running") tools.append(redoButton(card.id, card.taskId));
-  // "Make a new component": the same small box as "make it a visual report" on a reply; its words go to the card's worker as any reply on the card does.
-  if (card.taskId) tools.append(newComponentButton(card.id, card.taskId));
-  root.append(tools);
-  const hasDisplays = !!card.displays?.length;
-  const drawn = !!card.text || hasDisplays;
-  let notes: { toggle: HTMLElement; panel: HTMLElement } | null = null;
-  if (drawn || card.warning) {
-    // The report is drawn as a reply is. The component keeps the id `<line>:card-<n>` (its command and answers are found by it).
-    const draw = (text: string, displays: DisplayView[] | null): HTMLElement => {
-      const report: MessageView = {
-        ...message, id: `${message.id}:card-${index}`, role: "bot", text, displays, display: null, workerCards: null,
-        choices: null, chosen: null, answer: null, questions: null, picks: null, open: false, steps: null, previews: null, artifacts: null, attachments: null,
-        openable: false, interrupted: null, fromSubagent: null, tasks: null, queued: false, replyTo: null, replyPreview: null, reactions: null, reactionEnabled: false, component: null,
-      };
-      cardBodies.add(report);
-      const body = botBody(report, components, botId);
-      body.className = "worker-card-body";
-      return body;
-    };
-    // With a component drawn, the worker's own words (how it got the data, notes) are folded; with none they are all the card has (a picture it made is in them), so they stay in sight.
-    if (card.text && !hasDisplays) root.append(draw(card.text, null));
-    if (hasDisplays) {
-      root.append(draw("", card.displays!));
-      barsToTools(root, tools);
-    }
-    // A rejected command is said on the card, one orange line under the data, never folded.
-    if (card.warning) {
-      const warning = document.createElement("div");
-      warning.className = "worker-card-warning";
-      warning.textContent = card.warning;
-      root.append(warning);
-    }
-    if (card.text && hasDisplays) notes = cardNotes(card.id, root, () => draw(card.text!, null));
-  }
-  // No data to show, or its worker is not done: one quiet line with the title and the state (the error, in red, when it failed).
-  if (card.status !== "done" || (!drawn && !card.warning)) {
-    const waiting = card.status === "starting" || card.status === "running";
-    const line = document.createElement("div");
-    line.className = "worker-card-line";
-    const dot = document.createElement("span");
-    dot.className = "worker-card-dot";
-    dot.setAttribute("aria-hidden", "true");
-    const title = document.createElement("span");
-    title.className = "worker-card-title";
-    title.textContent = card.title;
-    const detail = document.createElement("span");
-    detail.className = card.status === "failed" ? "worker-card-detail worker-card-error" : "worker-card-detail";
-    detail.textContent = card.error || (card.status === "starting" ? t(CARD_STATUS_KEYS.starting) : waiting && !drawn ? t("card.waiting") : t(CARD_STATUS_KEYS[card.status]));
-    line.append(dot, title, detail);
-    root.append(line);
-  }
-  if (card.waiting) {
-    const waiting = document.createElement("div");
-    waiting.className = "worker-card-wait";
-    waiting.textContent = t(card.waiting === "late" ? "card.waitLate" : "card.waitComponent");
-    root.append(waiting);
-  }
-  const taskId = card.taskId;
-  let reply: HTMLElement | null = null;
-  let replyToggle: HTMLElement | null = null;
-  if (taskId) {
-    const form = document.createElement("form");
-    form.className = "worker-card-reply";
-    const input = document.createElement("input");
-    input.type = "text";
-    input.placeholder = t("card.reply");
-    input.setAttribute("aria-label", t("card.reply"));
-    input.value = cardDrafts.get(card.id) ?? "";
-    const send = document.createElement("button");
-    send.type = "submit";
-    send.textContent = t("card.send");
-    const toggle = document.createElement("button");
-    toggle.type = "button";
-    toggle.className = "steps-toggle worker-card-reply-toggle";
-    toggle.innerHTML = `${replyIcon}<span>${escapeHTML(t("card.replyOpen"))}</span>`;
-    const setOpen = (open: boolean, focus = false) => {
-      form.hidden = !open;
-      toggle.setAttribute("aria-expanded", String(open));
-      root.classList.toggle("replying", open);
-      if (open) openReplies.add(card.id);
-      else openReplies.delete(card.id);
-      if (open && focus) input.focus();
-    };
-    const shut = () => { const closed = cardSending.has(card.id); input.disabled = closed; send.disabled = closed || !input.value.trim(); };
-    input.addEventListener("input", () => { if (input.value) cardDrafts.set(card.id, input.value); else cardDrafts.delete(card.id); shut(); });
-    form.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const text = input.value.trim();
-      if (!text || cardSending.has(card.id)) return;
-      cardSending.add(card.id);
-      post({ type: "cardSend", taskID: taskId, text });
-      cardDrafts.delete(card.id);
-      input.value = "";
-      shut();
-      setOpen(false);
-      setTimeout(() => { cardSending.delete(card.id); shut(); }, 1_500);
-    });
-    // Enter while the IME is composing picks a character, it does not send. Escape on an empty box puts it away.
-    input.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && isComposingEnter(event)) event.preventDefault();
-      else if (event.key === "Escape" && !input.value) { setOpen(false); toggle.focus(); }
-    });
-    // A draft in the box is never put away by the toggle (it would hide words the user wrote): pressing Reply again just puts the cursor back.
-    toggle.addEventListener("click", () => setOpen(form.hidden || !!input.value, true));
-    shut();
-    form.append(input, send);
-    reply = form;
-    replyToggle = toggle;
-    setOpen(!!input.value || openReplies.has(card.id));
-  }
-  // The toolbar's last buttons, then the Opus tag in the corner; what the buttons opened (notes, the reply box) comes below the data.
-  if (notes) tools.append(notes.toggle);
-  if (replyToggle) tools.append(replyToggle);
-  if (card.model) tools.append(modelTag(card.model));
-  if (notes) root.append(notes.panel);
-  if (reply) root.append(reply);
-  return root;
-}
-
-/** The small tag in a card's corner that says which model its worker is ("Opus"); it stays when the other tools are put away. */
-function modelTag(model: string): HTMLElement {
-  const tag = document.createElement("span");
-  tag.className = "worker-card-model";
-  tag.textContent = model.charAt(0).toUpperCase() + model.slice(1);
-  tag.title = t("card.model.title");
-  return tag;
-}
-
-/**
- * Cards whose small input box (redo, new component) is open: their toolbar stays shown (class `tools-open`) while it is, though the pointer
- * has left the card to reach the box. A redraw keeps it. Returns what the box calls when it goes away.
- */
-const cardToolsHeld = new Map<string, symbol>();
-
-function holdTools(button: HTMLElement, cardID: string): () => void {
-  // A box opened on the same card's other tool replaces this one: the older box's closing must not undo the newer hold.
-  const mine = Symbol(cardID);
-  cardToolsHeld.set(cardID, mine);
-  button.closest(".worker-card")?.classList.add("tools-open");
-  return () => {
-    if (cardToolsHeld.get(cardID) !== mine) return;
-    cardToolsHeld.delete(cardID);
-    for (const card of document.querySelectorAll<HTMLElement>(".worker-card.tools-open")) if (card.dataset.card === cardID) card.classList.remove("tools-open");
-  };
-}
-
-/** Cards whose redo was just asked for: their button does nothing more until the card shows the new worker (a double tap asks once). */
-const cardRedoing = new Set<string>();
-
-function redoButton(cardID: string, taskId: string): HTMLElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "worker-card-redo";
-  button.textContent = t("card.redo.label");
-  button.title = t("card.redo.title");
-  button.disabled = cardRedoing.has(cardID);
-  button.addEventListener("click", (event) => {
-    event.stopPropagation();
-    if (cardRedoing.has(cardID)) return;
-    openReportBox(button, {
-      question: t("card.redo.question"),
-      placeholder: t("card.redo.placeholder"),
-      pictures: false,
-      onClose: holdTools(button, cardID),
-      send: (text) => {
-        if (cardRedoing.has(cardID)) return;
-        cardRedoing.add(cardID);
-        button.disabled = true;
-        const note = text.trim();
-        post({ type: "cardRedo", taskID: taskId, ...(note ? { note } : {}) });
-        // The card shows the Opus tag when the core has started it; if it refused, the button comes back after a moment.
-        setTimeout(() => { cardRedoing.delete(cardID); button.disabled = false; }, 4_000);
-      },
-    });
-  });
-  return button;
-}
-
-const replyIcon = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/></svg>`;
-
-function newComponentButton(cardID: string, taskId: string): HTMLElement {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "reply-button regather-button worker-card-new";
-  button.setAttribute("aria-label", t("card.new.label"));
-  button.title = t("card.new.title");
-  button.innerHTML = cubeIcon;
-  button.addEventListener("click", (event) => {
-    event.stopPropagation();
-    openReportBox(button, {
-      question: t("card.new.question"),
-      placeholder: t("card.new.placeholder"),
-      pictures: false,
-      onClose: holdTools(button, cardID),
-      send: (text) => post({ type: "cardSend", taskID: taskId, text: newComponentText(text) }),
-    });
-  });
-  return button;
-}
-
-/** Cards whose reply box the user opened (a redraw, as the worker moves on, keeps it open). */
-const openReplies = new Set<string>();
-
-/** Cards whose folded words the user opened (a redraw, as the worker moves on, keeps them open). */
-const openNotes = new Set<string>();
-
-/**
- * The worker's words under a card's component, folded ("Show notes" in the card's toolbar, as a reply's steps are "Worked · 5 steps"):
- * the toggle goes in the toolbar, the panel below the data. The words are built when first opened.
- */
-function cardNotes(cardID: string, root: HTMLElement, build: () => HTMLElement): { toggle: HTMLElement; panel: HTMLElement } {
-  const panel = document.createElement("div");
-  panel.className = "worker-card-notes";
-  const toggle = document.createElement("button");
-  toggle.type = "button";
-  toggle.className = "steps-toggle";
-  toggle.innerHTML = `${stepsChevron}<span></span>`;
-  const label = toggle.querySelector("span")!;
-  let body: HTMLElement | null = null;
-  const setOpen = (open: boolean) => {
-    panel.classList.toggle("open", open);
-    root.classList.toggle("notes-open", open);
-    toggle.setAttribute("aria-expanded", String(open));
-    label.textContent = t(open ? "card.notesHide" : "card.notesShow");
-    if (open && !body) { body = build(); panel.append(body); }
-    if (body) body.hidden = !open;
-    if (open) openNotes.add(cardID);
-    else openNotes.delete(cardID);
-  };
-  toggle.addEventListener("click", () => setOpen(!panel.classList.contains("open")));
-  setOpen(openNotes.has(cardID));
-  return { toggle, panel };
-}
-
 /** Whose call it was: one of the bot's subagents ("Subagent · Fix group B  Open ›"), opening it. */
 function fromSubagent(agent: { id: string; title: string }): HTMLElement {
   const button = document.createElement("button");
@@ -480,19 +224,25 @@ function fromSubagent(agent: { id: string; title: string }): HTMLElement {
  * One component a bot's message shows. Its answers go back as answers to that message; the
  * first keeps the message's id as its key (its height survives a redraw), the rest add their place.
  */
-function componentView(message: MessageView, display: DisplayView, index: number, components: Record<string, ComponentInfo>, botId: string | null): HTMLElement | null {
-  // A worker card's report is drawn as a reply is (`cardBodies`), but is no message of the chat: nothing in it answers or saves (`drawComponent`). Its components do
-  // have a plugin's bars (the Board's pin): `<line>:card-<n>` is the key the core finds a card's component by (`BotCards.shownAt` / `cardsShown`).
+function componentView(
+  message: MessageView,
+  display: DisplayView,
+  index: number,
+  components: Record<string, ComponentInfo>,
+  botId: string | null,
+  options: { keyId?: string; readOnly?: boolean } = {},
+): HTMLElement | null {
+  const targetId = options.keyId ?? message.id;
   // Shown with no data and nothing to get it from: nothing to draw, and no error card in the
   // user's chat (the app tells the bot with the user's next message).
   if (display.status === "empty" && !display.command) return null;
   // Data from a command: the card around it asks to allow it, runs it, or says why it failed.
   const element = display.command || display.status
-    ? commandCard(display, message.id, index, () => drawComponent(message, display, index, components, botId), { lazy: true, heightKey: `${index === 0 ? message.id : `${message.id}/show-${index}`}/${display.name}` })
-    : drawComponent(message, display, index, components, botId);
+    ? commandCard(display, targetId, index, () => drawComponent(message, display, index, components, botId, options), { lazy: true, heightKey: `${index === 0 ? targetId : `${targetId}/show-${index}`}/${display.name}` })
+    : drawComponent(message, display, index, components, botId, options);
   // A plugin's bars (the Board's pin / ↻ / ⋯, in a chat that can pin) show on hover.
   if (!element || element.classList.contains("unknown-component")) return element;
-  const bars = extensions.cardBars.flatMap(({ plugin, make }) => extensions.guard(plugin, () => make(display, message.id, index)) ?? []);
+  const bars = extensions.cardBars.flatMap(({ plugin, make }) => extensions.guard(plugin, () => make(display, targetId, index)) ?? []);
   if (!bars.length) return element;
   const holder = document.createElement("div");
   holder.className = "pin-holder" + (bars.some((bar) => bar.dataset.holder === "pinned") ? " pinned" : "");
@@ -513,8 +263,16 @@ export function unknownComponentCard(name: string): HTMLElement {
   return problem;
 }
 
-function drawComponent(message: MessageView, display: DisplayView, index: number, components: Record<string, ComponentInfo>, botId: string | null): HTMLElement | null {
-  const readOnly = cardBodies.has(message);
+function drawComponent(
+  message: MessageView,
+  display: DisplayView,
+  index: number,
+  components: Record<string, ComponentInfo>,
+  botId: string | null,
+  options: { keyId?: string; readOnly?: boolean } = {},
+): HTMLElement | null {
+  const targetId = options.keyId ?? message.id;
+  const readOnly = options.readOnly === true;
   const answer = (value: ComponentAnswer) => {
     const action = readOnly ? null : answerAction(message.id, value);
     if (action) post(action);
@@ -540,7 +298,7 @@ function drawComponent(message: MessageView, display: DisplayView, index: number
   const info = Object.hasOwn(components, display.name) ? components[display.name] : undefined;
   if (!info) return unknownComponentCard(display.name);
   return componentElement(display.name, info, display.data, answer,
-    index === 0 ? message.id : `${message.id}/show-${index}`, display.images, detailTarget(display), undefined, "chat", false, save, true);
+    index === 0 ? targetId : `${targetId}/show-${index}`, display.images, detailTarget(display), undefined, "chat", false, save, true);
 }
 
 /** Answered questions you opened again, by message id; the rest stay folded to one line. */
