@@ -84,8 +84,10 @@ export interface MessageView {
   displays?: DisplayView[] | null;
   /** One component, as older payloads sent it. */
   display?: DisplayView | null;
-  /** The worker cards its `<card>` tags drew, each at `at` in `text` (null: after the text). */
+  /** Historical worker cards from older chat.json logs: saved `displays` are rendered read-only. */
   workerCards?: WorkerCardView[] | null;
+  /** On-demand Haiku in-place chart overlays attached to this reply (`chat.injectCharts`). */
+  chartOverlay?: ChartOverlayView | null;
   attachments: FileView[] | null;
   replyTo: string | null;
   replyPreview: string | null;
@@ -196,7 +198,14 @@ export interface SpecChipView {
 export type SpecStatus = "draft" | "building" | "done";
 export type SpecOrigin = "user" | "maintainer" | "app";
 
-/** A worker card (`<card title="…">prompt</card>`): its worker's state and its latest report; the box under it sends words to the worker `taskId`. */
+/** On-demand Haiku in-place chart overlay attached to a bot reply (`chat.injectCharts`). */
+export interface ChartOverlayView {
+  status: "loading" | "ready" | "empty" | "failed";
+  error?: string;
+  charts: DisplayView[];
+}
+
+/** Historical worker card shape kept read-only so saved `displays` in older chat.json logs still render. */
 export interface WorkerCardView {
   id: string;
   title: string;
@@ -215,6 +224,7 @@ export interface WorkerCardView {
 }
 
 export interface DisplayView {
+  id?: string;
   name: string;
   data: string;
   at?: number | null;
@@ -457,10 +467,8 @@ export type Action =
   | { type: "dragFile"; url: string }
   | { type: "openSource"; messageID: string }
   | { type: "openSubagent"; id: string }
-  /** Words typed on a worker card: they go to its worker (`taskID`), as a follow-up on its task. */
-  | { type: "cardSend"; taskID: string; text: string }
-  /** "Redo with Opus" on a worker card whose worker (`taskID`) has finished; `note` is the user's wish, if they typed one. */
-  | { type: "cardRedo"; taskID: string; note?: string }
+  /** On-demand Haiku in-place chart overlay: generate, retry (`force`), or remove (`clear`) charts for a bot reply. */
+  | { type: "injectCharts"; messageID: string; clear?: boolean; force?: boolean }
   | { type: "taskOutput"; messageID: string; taskID: string }
   | { type: "closeSubagent" }
   | { type: "feedback"; messageID: string; text: string; images: { name: string; base64: string }[] }

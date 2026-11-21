@@ -116,3 +116,58 @@
   overflow-x: auto; white-space: pre; font-size: 12.5px; line-height: 1.5;
 }
 .md-mermaid-card pre.md-mermaid-source[hidden] { display: none; }
+
+/* ---- On-demand Haiku chart overlays (chart-overlays.ts) ---- */
+.chart-inject-button:hover:not(:disabled) { color: var(--link); }
+.chart-inject-button.active { color: var(--link); }
+.row .message-actions .chart-inject-button.loading,
+.row.wide > .message-actions:has(.chart-inject-button.loading) { opacity: 1; }
+.chart-inject-button.loading { color: var(--link); cursor: default; }
+.chart-spinner { animation: chart-spin 0.85s linear infinite; }
+@keyframes chart-spin { to { transform: rotate(360deg); } }
+
+.chart-overlay-slot { position: relative; margin: 10px 0; min-width: 0; }
+.chart-overlay-slot[hidden], .bubble.charts-hidden .chart-overlay-slot { display: none; }
+.chart-overlay-slot > .component { margin-top: 0; }
+.bubble:not(.charts-hidden) .md-source-collapsed { display: none; }
+
+.chart-overlay-bar {
+  display: flex; align-items: center; justify-content: flex-end; gap: 6px;
+  margin-bottom: 4px; min-height: 22px;
+}
+.chart-overlay-pill {
+  height: 22px; padding: 0 9px; border: 1px solid var(--card-line); border-radius: 999px;
+  background: var(--card); color: var(--muted); font: inherit; font-size: 11.5px; line-height: 1;
+  cursor: pointer; white-space: nowrap;
+}
+.chart-overlay-pill:hover { background: var(--chip); color: var(--text); border-color: var(--strong-line); }
+.chart-overlay-pill:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.chart-overlay-clear {
+  width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: 6px;
+  background: transparent; color: var(--muted); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.chart-overlay-clear:hover { background: var(--chip); color: var(--error); }
+.chart-overlay-clear:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+
+.chart-overlay-status {
+  display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 6px 10px;
+  border: 1px solid var(--line); border-radius: 9px; background: var(--card);
+  font-size: 12px; line-height: 1.4; color: var(--muted);
+}
+.chart-overlay-status.loading { color: var(--link); border-color: color-mix(in srgb, var(--link) 30%, var(--line)); }
+.chart-overlay-status.failed { color: var(--error); border-color: color-mix(in srgb, var(--error) 35%, var(--line)); background: var(--stale-bg); }
+.chart-status-icon { display: inline-flex; align-items: center; flex-shrink: 0; }
+.chart-status-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.chart-status-retry {
+  flex-shrink: 0; height: 22px; padding: 0 8px; border: 1px solid currentColor; border-radius: 6px;
+  background: transparent; color: inherit; font: inherit; font-size: 11.5px; font-weight: 500; cursor: pointer;
+}
+.chart-status-retry:hover { background: color-mix(in srgb, currentColor 12%, transparent); }
+.chart-status-dismiss {
+  flex-shrink: 0; margin-left: auto; width: 20px; height: 20px; padding: 0; border: none; border-radius: 5px;
+  background: transparent; color: var(--muted); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.chart-status-dismiss:hover { background: var(--chip); color: var(--text); }
+.chart-overlay-status.failed .chart-status-dismiss { margin-left: 0; }

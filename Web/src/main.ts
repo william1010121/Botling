@@ -279,7 +279,7 @@ class Chat {
     let previous: Element | null = null;
     for (const message of messages) {
       let entry = this.drawn.get(message.id);
-      const mark = message.choices || message.displays || message.display || message.previews ? this.componentsMark : -1;
+      const mark = message.choices || message.displays || message.display || message.previews || message.chartOverlay?.charts?.length || message.workerCards?.some((card) => card.displays?.length) ? this.componentsMark : -1;
       // The very message drawn last time, with the same components: nothing to do.
       const same = !!entry && entry.message === message && entry.mark === mark;
       // A stamp is part of the row it heads.

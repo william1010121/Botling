@@ -180,12 +180,9 @@ export function pinBar(display: DisplayView, messageID: string, index: number): 
   return bar;
 }
 
-/** The figure a bar belongs to: the holder it sits in, or (a bar the chat moved into its worker card's toolbar) the figure with the same `data-figure`. */
+/** The figure a bar belongs to: the `.pin-holder` it sits in. */
 export function figureOf(anchor: HTMLElement): HTMLElement | null {
-  const own = anchor.closest<HTMLElement>(".pin-holder");
-  if (own) return own;
-  const figure = anchor.closest<HTMLElement>(".pin-bar")?.dataset.figure;
-  return figure === undefined ? null : anchor.closest(".worker-card")?.querySelector<HTMLElement>(`.pin-holder[data-figure="${figure.replace(/\W/g, "")}"]`) ?? null;
+  return anchor.closest<HTMLElement>(".pin-holder");
 }
 
 /**
