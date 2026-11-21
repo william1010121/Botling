@@ -122,9 +122,12 @@ export function stopBackgroundTasks(records: ChatRecord[], status: "stopped" | "
   return changed;
 }
 
-/** Background work still going that its bot started not too long ago (sleeping would end it). */
-export function hasBackgroundWorkRunning(records: ChatRecord[], now = Date.now()): boolean {
-  return records.some((record) => tasksOf(record)?.some((task) => task.status === "running" && (isScheduled(task) ? holdsScheduleAwake(task, now) : now - fromSwiftDate(task.startedAt) < HOLDS_BOT_AWAKE_MS)));
+/**
+ * Background work still going that its bot started not too long ago (sleeping would end it). `skip` leaves out a task
+ * that the question at hand is not about (a restart of the head does not end a worker process of its own).
+ */
+export function hasBackgroundWorkRunning(records: ChatRecord[], now = Date.now(), skip?: (task: BackgroundTask) => boolean): boolean {
+  return records.some((record) => tasksOf(record)?.some((task) => task.status === "running" && !skip?.(task) && (isScheduled(task) ? holdsScheduleAwake(task, now) : now - fromSwiftDate(task.startedAt) < HOLDS_BOT_AWAKE_MS)));
 }
 
 const twoDigits = (value: number) => String(value).padStart(2, "0");

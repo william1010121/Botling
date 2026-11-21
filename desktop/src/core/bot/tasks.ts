@@ -168,6 +168,20 @@ export class BotTasks {
     return this.inHeadSubagents.length > 0 || this.managedPending || this.backgroundWorkRunning || !!this.outage || this.steered.size > 0;
   }
 
+  /**
+   * `ownWorkRunning` for a restart of the head (a new model, effort or folder, or its plugins): what that restart ends. An
+   * agent chip whose worker is a process of its own (`ownProcessWorker`, a Claude worker) survives it, so it does not count;
+   * a chip with no worker row, an in-head subagent's, a command's or a Monitor's still does.
+   */
+  get restartWorkRunning(): boolean {
+    return this.inHeadSubagents.length > 0 || this.managedPending || this.headBackgroundWorkRunning || !!this.outage || this.steered.size > 0;
+  }
+
+  /** `backgroundWorkRunning` without the chips of workers that run in a process of their own. */
+  get headBackgroundWorkRunning(): boolean {
+    return hasBackgroundWorkRunning(this.ownRecords, Date.now(), (task) => task.kind === "agent" && ownProcessWorker(this.subagents.get(task.id)?.type));
+  }
+
   /** Its subagents at work inside its head's process (a Claude worker is a process of its own: a restart or sleep leaves it be). */
   get inHeadSubagents(): SubagentRecord[] {
     return this.subagents.running.filter((subagent) => !ownProcessWorker(subagent.type));

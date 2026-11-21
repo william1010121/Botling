@@ -57,6 +57,7 @@ export class BotDelivery {
   private waitsForRestart(turn: Turn) { return this.host.restarts.waitsForRestart(turn); }
   private get folderPending() { return this.host.folderPending; }
   private get ownWorkRunning() { return this.host.ownWorkRunning; }
+  private get restartWorkRunning() { return this.host.restartWorkRunning; }
   private holdForSettings(turn: Turn) { return this.host.restarts.holdForSettings(turn); }
   private ensureHead() { return this.host.ensureHead(); }
   private finishTurn(turn: Turn, status: Status, error?: string) { return this.host.finishTurn(turn, status, error); }
@@ -89,7 +90,7 @@ export class BotDelivery {
     }
     // Keep workers alive, but never send a user turn under a known stale model/effort: it waits for this
     // head's own work to finish (a partner head's work does not count), then the restart, then it goes.
-    if (!given && this.waitsForRestart(turn) && (this.modelSettingsPending || this.folderPending) && old?.running && this.ownWorkRunning) {
+    if (!given && this.waitsForRestart(turn) && (this.modelSettingsPending || this.folderPending) && old?.running && this.restartWorkRunning) {
       this.turns.close();
       turn.head = null;
       turn.sent = false;
@@ -98,7 +99,7 @@ export class BotDelivery {
       this.holdForSettings(turn);
       return;
     }
-    if (!given && this.restartPending && old?.running && !this.ownWorkRunning) {
+    if (!given && this.restartPending && old?.running && !this.restartWorkRunning) {
       restarted = this.host.consumeRestart(old);
       this.log("starting its process again before this message");
       old.finish();

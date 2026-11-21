@@ -48,7 +48,7 @@ export class BotRestart {
   private get switching(): boolean { return this.host.switching; }
   private get turn(): Turn | null { return this.host.turn; }
   private get paused() { return this.host.paused; }
-  private get ownWorkRunning(): boolean { return this.host.ownWorkRunning; }
+  private get restartWorkRunning(): boolean { return this.host.restartWorkRunning; }
   private ownWorkWords(): string { return this.host.workers.ownWorkWords(); }
   private appNotice(text: string, choices?: { label: string; recommended?: boolean; detail?: string }[], onPick?: (index: number) => void): string { return this.host.appNotice(text, choices, onPick); }
   private deliverTo(...args: Parameters<Bot["deliverTo"]>): Turn { return this.host.deliverTo(...args); }
@@ -256,7 +256,7 @@ export class BotRestart {
     const hold = this.settingsHold;
     if (!hold) return true;
     const waiting = this.queue.some((turn) => turn.open && this.waitsForRestart(turn));
-    if (waiting && (this.modelSettingsPending || this.folderPending) && this.head?.running && this.ownWorkRunning) return false;
+    if (waiting && (this.modelSettingsPending || this.folderPending) && this.head?.running && this.restartWorkRunning) return false;
     clearInterval(hold.timer);
     this.settingsHold = null;
     const card = this.owner.records.find((record) => record.id === hold.noticeId);

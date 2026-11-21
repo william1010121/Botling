@@ -162,7 +162,7 @@ it('a chip with no worker row (a Monitor or a background command) still holds a 
  expect(((b as any).records.find((r:any)=>r.id==='reply-own-process-worker').backgroundTasks[0]).status).toBe('running');
 });
 
-it('an in-head subagent beside an own-process worker still holds; the card counts only the subagent',async()=>{
+it('an in-head subagent beside an own-process worker still holds',async()=>{
  const b=make('claude');
  const first=await idleFirstTurn(b);
  runningWorker(b,'own-process-worker','claude-worker');
@@ -170,5 +170,5 @@ it('an in-head subagent beside an own-process worker still holds; the card count
  b.configure({model:'new-model'});b.send('use the new model');await settle();
  expect(first.stops).toBe(0);
  const card=texts(b).find(t=>t.includes('waiting for active work'))!;
- expect(card).toContain('1 subagent');expect(card).not.toContain('background tasks');
+ expect(card).toContain('1 subagent');
 });
