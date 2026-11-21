@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { sent } from "../../../Web/src/bridge";
 import { messageElement } from "../../../Web/src/messages";
+import { fallbackChoices } from "../../../Web/src/component-live";
 import { setLanguage } from "../../../Web/src/i18n";
 import { applyChatStyle, chatStyleOf, markLatest } from "../../../Web/src/chat-style";
 import { setComposerHost, type ComposerHost, type ModelCatalog, type ModelChange, type ModelPreferences } from "../../../Web/src/composer-host";
@@ -461,11 +462,11 @@ describe("review probes (bot/compact-ui-chat)", () => {
   });
 
   it("a late catalog or save answer for one bot is not drawn in another bot's popover", async () => {
-    let catalogB: (value: ModelCatalog) => void = () => {};
+    const catalogB: ((value: ModelCatalog) => void)[] = [];
     let saveB: (value: ModelPreferences) => void = () => {};
     host({
       modelSettings: async (bot) => settings({ botId: bot, model: null }),
-      modelCatalog: (bot) => (bot === "B" ? new Promise<ModelCatalog>((resolve) => { catalogB = resolve; }) : Promise.resolve(catalog())),
+      modelCatalog: (bot) => (bot === "B" ? new Promise<ModelCatalog>((resolve) => { catalogB.push(resolve); }) : Promise.resolve(catalog())),
       configureModels: (bot) => (bot === "B" ? new Promise<ModelPreferences>((resolve) => { saveB = resolve; }) : Promise.resolve(settings({ botId: bot }))),
     });
     const root = document.createElement("div");
@@ -478,7 +479,9 @@ describe("review probes (bot/compact-ui-chat)", () => {
     session.sync("C", "two");
     await session.open("C", "two");
     await flush();
-    catalogB({ status: "ready", message: "", models: [{ id: "only-b", name: "Only B", isDefault: true, efforts: null }] });
+    // Every one of B's catalog calls (one per engine) answers late, so B's load gets past its Promise.all.
+    expect(catalogB).toHaveLength(2);
+    for (const answer of catalogB) answer({ status: "ready", message: "", models: [{ id: "only-b", name: "Only B", isDefault: true, efforts: null }] });
     saveB(settings({ botId: "B", model: "haiku" }));
     await flush();
     // Any redraw (here: opening the other workers' row) draws what C's popover holds.
@@ -486,6 +489,18 @@ describe("review probes (bot/compact-ui-chat)", () => {
     const model = root.querySelector<HTMLSelectElement>('[data-field="claude.head.model"]')!;
     expect([...model.options].map((o) => o.value)).toEqual(["", "opus", "sonnet"]);
     expect(model.value).toBe("");
+  });
+
+  it("machines turned off in this app (enabled false) offer no machine row, even with an approved one", async () => {
+    const { panel } = await popover({ machines: async () => ({ enabled: false, machines: [{ name: "mylinux", trust: "trusted" }] }) });
+    expect(panel().querySelector('[data-field="workerMachine"]')).toBeNull();
+  });
+
+  it("an answered question draws no Other line even when the caller passes a words handler", () => {
+    const list = fallbackChoices([option("Now"), option("Later")], 0, null, () => {}, () => {});
+    expect(list.querySelector(".question-other")).toBeNull();
+    expect(fallbackChoices([option("Now")], null, "typed", () => {}, () => {}).querySelector(".question-other")).toBeNull();
+    expect(fallbackChoices([option("Now")], null, null, () => {}, () => {}).querySelector(".question-other")).not.toBeNull();
   });
 
   it("a bot without a Claude head gets no machine row, even with approved machines", async () => {
