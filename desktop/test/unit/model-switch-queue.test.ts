@@ -48,6 +48,7 @@ function runningWorker(b:Bot,id:string,type:string){
  runningTask(b,'claude',id);
 }
 const texts=(b:Bot)=>b.snapshot().messages.map((m:any)=>m.text);
+const chip=(b:Bot,id:string)=>(b as any).records.flatMap((r:any)=>r.backgroundTasks??[]).find((t:any)=>t.id===id);
 async function idleFirstTurn(b:Bot){
  b.send('first');await until(()=>fixture.heads[0]?.sent.length);
  const first=fixture.heads[0];first.endTurn();await settle();return first;
@@ -133,6 +134,16 @@ it('a running own-process Claude worker does not hold a model change back: the h
  expect(fixture.heads[1].config.model).toBe('new-model');
  expect(fixture.heads[1].sent.at(-1)).toContain('use the new model');
  expect(texts(b).join('\n')).not.toContain('waiting for active work');
+ // The worker goes on past the head's restart: its chip stays at work (its end is the ledger's).
+ expect(chip(b,'own-process-worker').status).toBe('running');
+});
+
+it('a head that exits on its own (not for a restart) still marks an own-process worker\'s chip stopped',async()=>{
+ const b=make('claude');
+ const first=await idleFirstTurn(b);
+ runningWorker(b,'own-process-worker','claude-worker');
+ first.running=false;first.handlers.onExit({code:1,signal:null,stderr:'',expected:false,silent:false});
+ expect(chip(b,'own-process-worker').status).toBe('stopped');
 });
 
 it('an in-head subagent (not a worker process) still holds a model change back',async()=>{
