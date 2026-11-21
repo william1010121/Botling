@@ -59,16 +59,16 @@ const CATALOG = {
   run1: { category: CAT_BASE, group: "基準線 live 對 main", round: "opus" },
   // v2 prompt: the M2/M3 split
   "m2m3-haiku": { category: CAT_V2, group: "M2／M3 拆分", round: "haiku" },
-  // v2 prompt: training cases (haiku), the text edited round by round
+  // v2 prompt: training cases (64, haiku), the text edited round by round; m4-ctl-1 is the control run (no harness note) on the same cases
   "m4-iter": { category: CAT_V2, group: "v2 訓練題", round: "iter 1–11" },
   "m4-v2-train": { category: CAT_V2, group: "v2 訓練題", round: "r1" },
   "m4-v2-train-r2": { category: CAT_V2, group: "v2 訓練題", round: "r2" },
-  // v2 prompt: held-out cases (haiku)
+  "m4-ctl-1": { category: CAT_V2, group: "v2 訓練題", round: "對照" },
+  // v2 prompt: held-out cases (60, haiku)
   "m4-v2-heldout": { category: CAT_V2, group: "v2 留出題", round: "r1" },
   "m4-v2-heldout-r2": { category: CAT_V2, group: "v2 留出題", round: "r2" },
-  "m4-heldout-1": { category: CAT_V2, group: "v2 留出題", round: "對照" },
-  // v2 prompt: the same control comparison (legacy vs v2, no harness note) on three models
-  "m4-ctl-1": { category: CAT_V2, group: "v2 跨模型對照", round: "haiku" },
+  // v2 prompt: the control comparison (legacy vs v2, no harness note) on the SAME held-out cases (opus ran 41 of the 60) on three models
+  "m4-heldout-1": { category: CAT_V2, group: "v2 跨模型對照", round: "haiku" },
   "models-sonnet-1": { category: CAT_V2, group: "v2 跨模型對照", round: "sonnet" },
   "models-opus-1": { category: CAT_V2, group: "v2 跨模型對照", round: "opus" },
   // how long the head's reply is
