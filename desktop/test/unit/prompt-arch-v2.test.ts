@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { KINDS } from "../helpers/prompt-matrix";
-import { composeSystem, fragmentById, makeContext, normalize, sectionSizes, V2_SECTIONS, type NormalInput } from "../../src/core/prompt-arch";
+import { composeClaudeWorker, composeSystem, fragmentById, makeContext, normalize, sectionSizes, V2_SECTIONS, type NormalInput } from "../../src/core/prompt-arch";
 import { V2_AGY_HEAD_BUDGET, V2_CODEX_HEAD_BUDGET, V2_HEAD_BUDGET, V2_MAIN_BUDGET, V2_MAIN_SECTION_BUDGETS, V2_MAINTAINER_BUDGET, V2_MAINTAINER_SECTION_BUDGETS, V2_SECTION_BUDGETS } from "../../src/core/prompt-arch/schema";
 import type { DesktopLayer, HeadsSettings, MaintainerFacts, SectionId, SlotEntry } from "../../src/core/prompt-arch/types";
 import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots } from "../../src/core/prompts";
@@ -284,6 +284,8 @@ describe("what the sections say", () => {
     // The plain-prose rule it lifts is still there for every other reply, and the long shape claims no visual kind.
     expect(section("reply")).toContain("Plain prose, no headings, no bullet list or table for status, options or data.");
     expect(section("reply")).not.toMatch(/A long result[^\n]*comparison/);
+    // A Claude worker's findings go in its final message, not a .md file (the coordinator relays them inline).
+    expect(section("reply", composeClaudeWorker({ coordinatorName: "BotA" }).text)).toContain("Findings to relay go in your final message, not a .md file.");
   });
 
   it("B20: <engine> says the reply rules win over Claude Code's own defaults, and what a page is for each results setting", () => {
