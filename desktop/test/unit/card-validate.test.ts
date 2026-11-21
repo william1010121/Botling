@@ -254,3 +254,69 @@ describe("unknownComponentError: a name that is not in the library", () => {
     expect(exact).not.toContain("more)");
   });
 });
+
+describe("validateCardShow: inline-chart stacked, columns, grouped, meter (PR 3a)", () => {
+  const valid: Array<[string, unknown]> = [
+    ["stacked with default segments", { kind: "stacked", title: "Tasks", items: [{ label: "API", done: 8, remaining: 2, cancelled: 1 }] }],
+    ["stacked with custom segments and rows alias", { kind: "stacked", rows: [{ label: "Q1", a: 5, b: 3 }], segments: [{ key: "a", label: "A", tone: "good" }, { key: "b", label: "B", tone: "warn" }] }],
+    ["columns with per-day items", { kind: "columns", items: [{ date: "2026-11-13", items: [{ label: "Claude", value: 12 }, { label: "Codex", value: 5 }] }] }],
+    ["columns with fixed segments, topKey, extra", { kind: "columns", segments: [{ key: "in", label: "In", tone: "accent" }, { key: "out", label: "Out", tone: "good" }], topKey: "hit", extra: [{ key: "calls", label: "Calls" }], items: [{ label: "Haiku", in: 100, out: 40, hit: 92, calls: 15 }] }],
+    ["grouped with numeric values and series", { kind: "grouped", series: ["A", { label: "B", tone: "warn" }], categories: [{ label: "C1", values: [-2, 4] }], threshold: { value: 0, label: "zero" }, decimals: 2 }],
+    ["grouped with mean/se2 and value/low/high", { kind: "grouped", categories: [{ label: "C1", values: [{ mean: 1.5, se2: 0.3 }, { value: 2.0, low: 1.2, high: 2.8 }] }], ref: 1 }],
+    ["meter with used, max, cap, forecast range, watch", { kind: "meter", used: 40, cap: 80, max: 100, forecast: { low: 55, high: 70, label: "EOM" }, watch: { value: 75, label: "warn" } }],
+    ["meter with cap only and numeric forecast/watch", { kind: "meter", used: 30, cap: 100, forecast: 60, watch: 80 }],
+  ];
+  for (const [what, data] of valid) {
+    it(`passes ${what}, and the real drawer draws it without its error card`, () => {
+      expect(validateCardShow("inline-chart", JSON.stringify(data))).toBeNull();
+      expect(drawn("inline-chart", data).error).toBe(false);
+    });
+  }
+
+  const invalid: Array<[string, unknown, RegExp]> = [
+    // stacked
+    ["stacked with empty items", { kind: "stacked", items: [] }, /at least 1/],
+    ["stacked with reserved segment key label", { kind: "stacked", segments: [{ key: "label", label: "L" }], items: [{ label: "A" }] }, /must not be "label"/],
+    ["stacked with duplicate segment key", { kind: "stacked", segments: [{ key: "a" }, { key: "a" }], items: [{ label: "A", a: 1 }] }, /duplicated/],
+    ["stacked with bad segment tone", { kind: "stacked", segments: [{ key: "a", tone: "purple" }], items: [{ label: "A", a: 1 }] }, /tone must be/],
+    ["stacked with >6 segments", { kind: "stacked", segments: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ key: `k${n}` })), items: [{ label: "A" }] }, /at most 6/],
+    ["stacked with negative segment value", { kind: "stacked", items: [{ label: "A", done: -1 }] }, /must not be negative/],
+    // columns
+    ["columns with reserved segment key date", { kind: "columns", segments: [{ key: "date" }], items: [{ label: "A" }] }, /must not be "date"/],
+    ["columns with >7 segments", { kind: "columns", segments: [1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ key: `k${n}` })), items: [{ label: "A" }] }, /at most 7/],
+    ["columns without segments and missing row items array", { kind: "columns", items: [{ date: "2026-11-13" }] }, /items must be an array/],
+    ["columns with missing date/label", { kind: "columns", items: [{ items: [{ label: "A", value: 1 }] }] }, /date is missing/],
+    ["columns with bad topKey", { kind: "columns", topKey: "", items: [{ date: "2026-11-13", items: [] }] }, /topKey must be/],
+    ["columns with bad extra entry", { kind: "columns", extra: [{}], items: [{ date: "2026-11-13", items: [] }] }, /extra\[0\]\.key is missing/],
+    ["columns with non-string/number top value", { kind: "columns", items: [{ date: "2026-11-13", items: [], top: { bad: 1 } }] }, /must be a number or string/],
+    // grouped
+    ["grouped with mismatched values length vs series", { kind: "grouped", series: ["A", "B"], categories: [{ label: "C1", values: [1] }] }, /has 1 values but expected 2/],
+    ["grouped with >8 series", { kind: "grouped", series: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], categories: [{ label: "C1", values: [1, 2, 3, 4, 5, 6, 7, 8, 9] }] }, /at most 8/],
+    ["grouped with bad series tone", { kind: "grouped", series: [{ label: "A", tone: "neon" }], categories: [{ label: "C1", values: [1] }] }, /tone must be/],
+    ["grouped with negative se2", { kind: "grouped", categories: [{ label: "C1", values: [{ mean: 1, se2: -0.5 }] }] }, /must not be negative/],
+    ["grouped with low > high", { kind: "grouped", categories: [{ label: "C1", values: [{ value: 5, low: 8, high: 4 }] }] }, /must not be above high/],
+    ["grouped with invalid decimals", { kind: "grouped", categories: [{ label: "C1", values: [1] }], decimals: 10 }, /decimals must be/],
+    ["grouped with invalid threshold", { kind: "grouped", categories: [{ label: "C1", values: [1] }], threshold: "bad" }, /threshold must be a number/],
+    // meter
+    ["meter missing max and cap", { kind: "meter", used: 10 }, /max or cap is missing/],
+    ["meter with max = 0", { kind: "meter", used: 0, max: 0 }, /max must be above 0/],
+    ["meter with cap > max", { kind: "meter", used: 10, cap: 120, max: 100 }, /must not be above max/],
+    ["meter with used > max", { kind: "meter", used: 120, max: 100 }, /used .* exceeds max/],
+    ["meter with forecast below used", { kind: "meter", used: 50, max: 100, forecast: 40 }, /must not be below used/],
+    ["meter with forecast low > high", { kind: "meter", used: 20, max: 100, forecast: { low: 70, high: 60 } }, /must not be above high/],
+    ["meter with forecast exceeding max", { kind: "meter", used: 20, max: 100, forecast: { low: 50, high: 110 } }, /exceeds max/],
+    ["meter with empty forecast object", { kind: "meter", used: 20, max: 100, forecast: {} }, /forecast needs low/],
+    ["meter with watch exceeding max", { kind: "meter", used: 20, max: 100, watch: { value: 150 } }, /watch\.value .* exceeds max/],
+  ];
+  for (const [what, data, message] of invalid) {
+    it(`rejects ${what}, as the real drawer does`, () => {
+      expect(validateCardShow("inline-chart", JSON.stringify(data))).toMatch(message);
+      expect(drawn("inline-chart", data).error).toBe(true);
+    });
+  }
+
+  it("uses Object.hasOwn when reading data-keyed segment fields (CS-01 prototype keys)", () => {
+    const withProtoKeys = { kind: "stacked", segments: [{ key: "constructor", label: "C" }, { key: "toString", label: "T" }], items: [{ label: "Row" }] };
+    expect(validateCardShow("inline-chart", JSON.stringify(withProtoKeys))).toBeNull();
+  });
+});

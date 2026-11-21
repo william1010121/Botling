@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { writeFileAtomic } from "../durable/atomic";
-import { launchSettings, readSettings, seedEngineDefaults } from "../settings";
+import { chartInjectorModel, launchSettings, readSettings, seedEngineDefaults } from "../settings";
 import { HANDED_OUT, botName, firstLine, folderURLText, nextAvatar, prepareNotesFolder, removeProjectRow, saveProjectRow, updateProjectRow } from "../projects";
 import { ContractError, PROTOCOL_VERSION, rowPromptPreview, type SubagentRowView } from "../../contract";
 import { Bot } from "../bot";
@@ -128,6 +128,8 @@ export class CoreBots {
       remoteWorkers: () => options.remoteWorkers ?? null,
       subBotRows: profile.role === "main" || profile.id === this.maintainerId ? undefined : () => this.subBotRows(profile.id),
       components: this.components,
+      ...(options.engineCli ? { engineCli: options.engineCli } : {}),
+      chartInjectorModel: () => chartInjectorModel(readSettings(Layout.settings(this.options.dataDir))),
       onRequests: (bot, requests) => this.maintainer.handle(bot, this.projectRequests(bot, requests)),
       // What each turn used, by bot, and the subscriptions' limits (1.x's `record`, `note`).
       usage: (name, spent, tokens) => this.usage.record(spent, tokens, name),

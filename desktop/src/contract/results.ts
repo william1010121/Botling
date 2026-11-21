@@ -14,7 +14,7 @@ import type { CommandType, MachinePairView, MachinesView, WebPluginSpecView } fr
 
 /** Commands the renderer may send. */
 export const RENDERER_COMMANDS = new Set<CommandType>([
-  "chat.snapshot", "chat.history", "chat.send", "chat.choose", "chat.answer", "chat.ignoreQuestion", "chat.react", "task.output", "subagent.view", "chat.read", "chat.shown", "turn.stop", "turn.await",
+  "chat.snapshot", "chat.history", "chat.send", "chat.choose", "chat.answer", "chat.ignoreQuestion", "chat.react", "chat.injectCharts", "task.output", "subagent.view", "chat.read", "chat.shown", "turn.stop", "turn.await",
   "heads.set", "heads.answerWith", "handoff.stop", "rounds.stop", "routines.list", "routines.change",
   "component.command", "component.approve", "component.detail", "component.save", "component.report", "component.revert", "chat.feedback", "codex.models", "engine.models", "card.page",
   "plugins.list", "plugins.enable", "plugins.store", "plugins.storeInstall", "plugins.storeDismiss", "plugins.revert", "plugins.remove", "plugins.setting", "plugins.secret", "plugins.command", "plugins.tabCommand", "plugins.linkCommand", "plugins.panel", "plugins.call", "plugins.approvalAsk", "plugins.approve", "plugins.tileImages", "plugins.noteSnapshot", "plugins.openLink", "plugin.grant",
@@ -130,6 +130,7 @@ export interface Results {
   "chat.answer": { accepted: boolean };
   "chat.ignoreQuestion": { accepted: boolean };
   "chat.react": { changed: boolean };
+  "chat.injectCharts": { status: "loading" | "ready" | "empty" | "failed"; count: number; error?: string };
   "task.output": { text: string };
   "subagent.view": { subagent: SubagentView };
   "chat.read": { read: true };

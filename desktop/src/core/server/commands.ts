@@ -302,6 +302,7 @@ export class CoreCommands {
         } finally { for (const file of files) rmSync(file, { force: true }); }
       }
       case "chat.react": return this.bot(cmd.botId).react(cmd.messageId, cmd.emoji, cmd.present);
+      case "chat.injectCharts": return this.bot(cmd.botId).injectCharts(cmd.messageId, { clear: cmd.clear, force: cmd.force });
       case "chat.history": return this.bot(cmd.botId).history(cmd.before, cmd.bytes, cmd.until);
       case "task.output": return this.bot(cmd.botId).taskOutput(cmd.messageId, cmd.taskId);
       case "subagent.view": return this.agentView(cmd.botId, cmd.subagentId);

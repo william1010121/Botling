@@ -139,6 +139,23 @@ export function displayView(view: DisplayView): WebDisplay {
   };
 }
 
+type WebChartDisplay = WebDisplay & { id?: string };
+type WebChartOverlay = { status: "loading" | "ready" | "empty" | "failed"; error?: string; charts: WebChartDisplay[] };
+type WebMessageWithCharts = WebMessage & { chartOverlay?: WebChartOverlay };
+
+function chartOverlayView(overlay: NonNullable<MessageView["chartOverlay"]>): WebChartOverlay {
+  return {
+    status: overlay.status,
+    ...(overlay.error ? { error: overlay.error } : {}),
+    charts: overlay.charts.map((chart): WebChartDisplay => ({
+      ...(chart.id ? { id: chart.id } : {}),
+      name: chart.name,
+      data: chart.data,
+      at: chart.at,
+    })),
+  };
+}
+
 
 /** The library as the page needs it: being changed by Maintainer now, an earlier version to go back to. */
 const componentCache = new WeakMap<Record<string, ComponentInfoView>, Record<string, ComponentInfo>>();
@@ -233,7 +250,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
       return { id: message.id, role: message.role, text: message.text, stamp: stamp(shown, index, now), avatar: faceOf(message.engine), choices, chosen: message.chosen ?? null, answer: message.answer ?? null, ignoredAt: message.ignoredAt,
         open: false, attachments: null, replyTo: null, replyPreview: null, openable: false, speaker: "A removed bot", steps: steps?.length ? steps.map(step) : null };
     }
-    return {
+    const mapped: WebMessageWithCharts = {
       id: message.id,
       role: message.role,
       text: message.role === "bot" && message.state === "failed" && !message.text ? "(The reply did not finish.)" : message.text,
@@ -278,7 +295,9 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
       previews: message.previews?.length ? message.previews.map((preview) => ({ name: preview.name, data: preview.data })) : null,
       component: message.component ?? null,
       feedback: message.feedback ?? null,
+      ...(message.chartOverlay ? { chartOverlay: chartOverlayView(message.chartOverlay) } : {}),
     };
+    return mapped;
   });
   // Another bot answering here (called in with @) while the chat's own bot is not at work: its typing bubble.
   const answering = runs.length === 0 && bot.guest ? bots.find((other) => other.id === bot.guest) ?? null : null;
