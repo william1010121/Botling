@@ -17,7 +17,7 @@ function rules(): Rule[] {
   let order = 0;
   for (const file of readdirSync(STYLES).filter((name) => name.endsWith(".css")).sort()) {
     const text = readFileSync(join(STYLES, file), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    for (const match of text.matchAll(/(?:^|[}])\s*([^{}@]+)\{([^{}]*)\}/g)) {
+    for (const match of text.matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
       const decl: Record<string, string> = {};
       for (const part of match[2]!.split(";")) {
         const at = part.indexOf(":");
