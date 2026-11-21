@@ -1,6 +1,8 @@
 // TEMPORARY (L-010 batch mutation check for the bot/compact-ui-chrome review; removed in the next commit).
 // Copies the worktree, then for each mutant patches one src file in the copy and runs vitest on that mutant's related files there.
-// The renderer tests import src directly; none of the mutated files is read through out/ (L-017), so nothing is rebuilt per mutant.
+// The renderer tests import src directly; none of the mutated files is read through out/ (L-017), so nothing is rebuilt per mutant. out/ (built
+// by remote-test before the run) is copied too: quick-settings-usage-data starts the built core (CoreHarness), and without out/ the copy's baseline
+// failed (runs 20261121-165835-2247-3afaa6f3 and 20261121-171409-18583-ca8711fc).
 import { it } from "vitest";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -94,7 +96,7 @@ function runVitest(cwd: string, filters: string[]) {
 it("batch mutation check", () => {
   const tmp = mkdtempSync(join(tmpdir(), "mut-"));
   try {
-    cpSync(root, tmp, { recursive: true, filter: (src) => ![".git", "node_modules", "out", "dist", ".bot", "release"].includes(basename(src)) });
+    cpSync(root, tmp, { recursive: true, filter: (src) => ![".git", "node_modules", "dist", ".bot", "release"].includes(basename(src)) });
     for (const dir of ["desktop", "Web", ""]) if (existsSync(join(root, dir, "node_modules"))) symlinkSync(join(root, dir, "node_modules"), join(tmp, dir, "node_modules"));
     const cwd = join(tmp, "desktop");
     rmSync(join(cwd, "test/unit/zz-mutation-batch.test.ts"), { force: true });
