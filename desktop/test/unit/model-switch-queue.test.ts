@@ -42,6 +42,11 @@ const settle=()=>new Promise(r=>setImmediate(r));
 function runningTask(b:Bot,engine:string,id:string){
  (b as any).records.push({id:`reply-${id}`,role:'bot',text:'',date:toSwiftDate(),state:'done',engine,backgroundTasks:[{id,kind:'agent',title:'worker',status:'running',startedAt:toSwiftDate()}]});
 }
+/** A worker of `type` the head started in the background: its running row and the chip in its reply (the chip's id is the row's). */
+function runningWorker(b:Bot,id:string,type:string){
+ (b as any).subagents.toolUse({id,tool:'Agent',title:'worker',detail:'work',parent:null,input:{description:'worker',prompt:'work',subagent_type:type,run_in_background:true}});
+ runningTask(b,'claude',id);
+}
 const texts=(b:Bot)=>b.snapshot().messages.map((m:any)=>m.text);
 async function idleFirstTurn(b:Bot){
  b.send('first');await until(()=>fixture.heads[0]?.sent.length);
@@ -115,4 +120,55 @@ it('taking back the queued message removes its card and restarts nothing',async(
  await b.stop((queued as any).turnId ?? (b as any).queue[0].id);
  expect(texts(b).join('\n')).not.toContain('waiting for active work');
  expect(first.stops).toBe(0);expect(first.sent).toHaveLength(1);
+});
+
+// A Claude worker is a process of its own (`ownProcessWorker`): the head's restart for a new model leaves it be.
+it('a running own-process Claude worker does not hold a model change back: the head restarts at once',async()=>{
+ const b=make('claude');
+ const first=await idleFirstTurn(b);
+ runningWorker(b,'own-process-worker','claude-worker');
+ b.configure({model:'new-model'});b.send('use the new model');
+ await until(()=>fixture.heads[1]?.sent.length);
+ expect(first.stops).toBe(1);
+ expect(fixture.heads[1].config.model).toBe('new-model');
+ expect(fixture.heads[1].sent.at(-1)).toContain('use the new model');
+ expect(texts(b).join('\n')).not.toContain('waiting for active work');
+ // The restart did not end the worker's chip.
+ expect(((b as any).records.find((r:any)=>r.id==='reply-own-process-worker').backgroundTasks[0]).status).toBe('running');
+});
+
+it('an in-head subagent (not a worker process) still holds a model change back',async()=>{
+ const b=make('claude');
+ const first=await idleFirstTurn(b);
+ runningWorker(b,'in-head-subagent','general-purpose');
+ b.configure({model:'new-model'});b.send('use the new model');await settle();
+ expect(first.sent).toHaveLength(1);expect(first.stops).toBe(0);
+ expect(texts(b).find(t=>t.includes('waiting for active work'))).toContain('1 subagent');
+});
+
+it('a chip with no worker row (a Monitor or a background command) still holds a model change back, even beside an own-process worker',async()=>{
+ const b=make('claude');
+ const first=await idleFirstTurn(b);
+ runningWorker(b,'own-process-worker','claude-worker');
+ (b as any).records.push({id:'reply-cmd',role:'bot',text:'',date:toSwiftDate(),state:'done',engine:'claude',backgroundTasks:[{id:'cmd-1',kind:'command',title:'sleep 600',status:'running',startedAt:toSwiftDate()}]});
+ b.configure({model:'new-model'});b.send('use the new model');await settle();
+ expect(first.sent).toHaveLength(1);expect(first.stops).toBe(0);
+ expect(texts(b).find(t=>t.includes('waiting for active work'))).toContain('background tasks');
+ // The command ends; the worker goes on, and the held message is sent on the new model.
+ (b as any).endBackground('cmd-1','completed',null);
+ await until(()=>fixture.heads[1]?.sent.length);
+ expect(first.stops).toBe(1);
+ expect(fixture.heads[1].config.model).toBe('new-model');
+ expect(((b as any).records.find((r:any)=>r.id==='reply-own-process-worker').backgroundTasks[0]).status).toBe('running');
+});
+
+it('an in-head subagent beside an own-process worker still holds; the card counts only the subagent',async()=>{
+ const b=make('claude');
+ const first=await idleFirstTurn(b);
+ runningWorker(b,'own-process-worker','claude-worker');
+ runningWorker(b,'in-head-subagent','general-purpose');
+ b.configure({model:'new-model'});b.send('use the new model');await settle();
+ expect(first.stops).toBe(0);
+ const card=texts(b).find(t=>t.includes('waiting for active work'))!;
+ expect(card).toContain('1 subagent');expect(card).not.toContain('background tasks');
 });
