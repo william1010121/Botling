@@ -72,7 +72,7 @@ export function SidebarSettings({ client, settings, plugins, doctor, compact = f
   }, [open, compact, problem]);
   useEffect(() => {
     if (!open) return;
-    panel.current?.querySelector<HTMLElement>("input:not(:disabled), button")?.focus();
+    panel.current?.querySelector<HTMLElement>("select:not(:disabled), input:not(:disabled), button")?.focus();
     const outside = (event: PointerEvent) => { if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false); };
     // Pointer events inside the chat iframe do not bubble to the shell.
     const frameFocus = () => { if (document.activeElement instanceof HTMLIFrameElement) setOpen(false); };

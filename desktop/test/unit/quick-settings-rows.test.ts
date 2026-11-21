@@ -58,6 +58,11 @@ describe("the quick settings popover", () => {
     expect(host.querySelector(".qs-more")).toBeNull();
   });
 
+  it("puts the keyboard focus on the first row's menu when it opens", async () => {
+    await open();
+    expect(document.activeElement).toBe(host.querySelector('select[aria-label="Chat style"]'));
+  });
+
   it("sends each choice as settings.set: chatStyle, appTheme, titleBar", async () => {
     const request = await open();
     const selects = [...host.querySelectorAll<HTMLSelectElement>(".qs-row select")];

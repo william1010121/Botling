@@ -37,8 +37,8 @@ export interface BotCardProps {
   onCloseSettings: () => void;
   /** The plugins' blocks under the Now line (`rightPanel.section` views: Worktrees). */
   pluginSections?: ReactNode;
-  /** Pins the contents as the right column. */
-  onPin: () => void;
+  /** Pins the contents as the right column; absent (Botling Web, which has no column): no pin button. */
+  onPin?: () => void;
 }
 
 /** What the card's "RESULTS" row shows: the newest result straight, the rest behind "+N". */
@@ -46,15 +46,17 @@ export function resultSplit<T>(results: readonly T[]): { first: T | null; more: 
   return { first: results[0] ?? null, more: results.slice(1, 12) };
 }
 
-/** The trigger in the title bar ("botling ▾") and, while open, the card under it. */
+/** The trigger in the title bar ("botling ▾") and, while open, the card under it. `children` replace the face and name (a sub bot's title
+ * already shows them): the trigger is then named by its label. */
 export function BotCardButton(props: BotCardProps & { children?: ReactNode }) {
   const { bot, look, lang, open, onOpenChange, children } = props;
   const box = useRef<HTMLSpanElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const words = chromeWords(lang);
   useEffect(() => {
     if (!open) return;
     const away = (event: PointerEvent) => { if (event.target instanceof Node && !box.current?.contains(event.target)) onOpenChange(false); };
-    const key = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onOpenChange(false); } };
+    const key = (event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); onOpenChange(false); trigger.current?.focus(); } };
     // A click inside the chat frame does not bubble to this page: the page losing focus to it closes the card.
     const frameFocus = () => { if (document.activeElement instanceof HTMLIFrameElement) onOpenChange(false); };
     document.addEventListener("pointerdown", away, true);
@@ -65,7 +67,8 @@ export function BotCardButton(props: BotCardProps & { children?: ReactNode }) {
   const asleep = bot.phase === "asleep" && !bot.working;
   return (
     <span ref={box} className="botcard-anchor">
-      <button type="button" className={`botcard-trigger${open ? " on" : ""}`} aria-haspopup="dialog" aria-expanded={open} title={words.botCard} onClick={() => onOpenChange(!open)}>
+      <button ref={trigger} type="button" className={`botcard-trigger${open ? " on" : ""}`} aria-haspopup="dialog" aria-expanded={open} title={words.botCard}
+        {...(children !== undefined ? { "aria-label": `${bot.name} ${words.botCard}` } : {})} onClick={() => onOpenChange(!open)}>
         {children ?? <>
           <img className="botcard-face" src={faceURL(bot, look, { asleep, working: bot.working, waiting: bot.approvals > 0 })} alt="" />
           <span className="botcard-name">{bot.name}</span>
@@ -153,7 +156,7 @@ export function BotCard({ bot, bots, waiting, look, status, results, watching, l
       <div className="bc-foot">
         <button type="button" className="bc-link" onClick={onSettings}><Icon name="sliders" size={12} />{words.fullBotSettings}</button>
         <span className="bot-gap" />
-        <button type="button" className="bc-link bc-pin" onClick={onPin}><Icon name="sidebarRight" size={12} />{words.pinPanel}</button>
+        {onPin && <button type="button" className="bc-link bc-pin" onClick={onPin}><Icon name="sidebarRight" size={12} />{words.pinPanel}</button>}
       </div>
     </div>
   );

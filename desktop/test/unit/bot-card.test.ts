@@ -87,6 +87,12 @@ describe("the bot card", () => {
     expect(onPin).toHaveBeenCalledTimes(1);
   });
 
+  it("has no pin button where there is no column to pin (Botling Web: no onPin)", async () => {
+    await draw(props({ onPin: undefined }));
+    expect(host.querySelector(".bc-pin")).toBeNull();
+    expect(host.querySelector(".bc-foot .bc-link")).not.toBeNull();
+  });
+
   it("opens the bot's settings from the head icon and from the foot link (nothing from the old panel is lost)", async () => {
     const onSettings = vi.fn();
     await draw(props({ onSettings }));
@@ -147,6 +153,26 @@ describe("the trigger", () => {
     await act(async () => trigger.click());
     await act(async () => host.querySelector("#outside")!.dispatchEvent(new Event("pointerdown", { bubbles: true })));
     expect(host.querySelector(".botcard")).toBeNull();
+  });
+
+  it("gives the keyboard focus back to the trigger after Esc", async () => {
+    await act(async () => root.render(createElement(Harness)));
+    const trigger = host.querySelector<HTMLButtonElement>(".botcard-trigger")!;
+    await act(async () => trigger.click());
+    (document.activeElement as HTMLElement | null)?.blur();
+    await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true })));
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("with children (after a sub bot's title) shows only them and the ▾, and is named by its label; without, the face and the name", async () => {
+    await act(async () => root.render(createElement(BotCardButton, { ...props(), open: false }, createElement("i", { className: "bare" }))));
+    const trigger = host.querySelector<HTMLButtonElement>(".botcard-trigger")!;
+    expect(trigger.querySelector(".botcard-name")).toBeNull();
+    expect(trigger.querySelector(".bare")).not.toBeNull();
+    expect(trigger.getAttribute("aria-label")).toBe("botling Bot 卡");
+    await act(async () => root.render(createElement(BotCardButton, { ...props(), open: false })));
+    expect(host.querySelector(".botcard-trigger .botcard-name")?.textContent).toBe("botling");
+    expect(host.querySelector(".botcard-trigger")!.hasAttribute("aria-label")).toBe(false);
   });
 
   it("stays open for a click inside the card", async () => {

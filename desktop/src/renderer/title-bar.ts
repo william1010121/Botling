@@ -17,9 +17,12 @@ export function fullBarShown(input: { mode: TitleBarMode; hover: boolean; held: 
   return input.mode === "always" || input.hover || input.held || input.focusWithin === true;
 }
 
-/** True when something inside `root` is an open popover's trigger (`aria-expanded="true"`): the bar stays open for it. */
+/**
+ * True when something inside `root` is an open popover's trigger (`aria-expanded="true"`): the bar stays open for it. A bottom panel's toggle
+ * (the Terminal) also says aria-expanded, but its panel is docked under the chat, not a popover of the bar: it does not hold the bar.
+ */
 export function popoverHeld(root: Pick<ParentNode, "querySelector"> | null): boolean {
-  return !!root?.querySelector('[aria-expanded="true"]');
+  return !!root?.querySelector('[aria-expanded="true"]:not(.bottom-toggle)');
 }
 
 export interface HoverGate { enter(): void; leave(): void; cancel(): void }

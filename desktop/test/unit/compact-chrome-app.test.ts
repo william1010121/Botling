@@ -10,6 +10,7 @@ import { App } from "../../src/renderer/App";
 import type { Client } from "../../src/renderer/client";
 import { WorkspaceStore, type WorkspaceView } from "../../src/renderer/store";
 import type { BotView, SettingsView } from "../../src/contract";
+import type { WebChrome } from "../../src/renderer/app-shared";
 
 const BOT = "B0000000-0000-4000-8000-000000000001";
 const bot: BotView = { id: BOT, name: "Site", role: "manager", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 1, unread: 2, subagents: 0, problem: null, heads: ["claude", "codex"], job: null, subagentRows: [] };
@@ -21,20 +22,25 @@ afterEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
 });
 
-async function page(settings: SettingsView): Promise<HTMLElement> {
+let lastRequest: ReturnType<typeof vi.fn> = vi.fn();
+async function page(settings: SettingsView, { bots = [bot], botId = BOT, web }: { bots?: BotView[]; botId?: string; web?: WebChrome } = {}): Promise<HTMLElement> {
   localStorage.setItem("botling.mainWhiteboard", "0");
   const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
-  const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings, plugins: null, chat: { botId: BOT, messages: [], running: null, live: [] } };
+  const view: WorkspaceView = { ...defaults, ready: true, bots, settings, plugins: null, chat: { botId, messages: [], running: null, live: [] } };
   const store = { getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} } as unknown as WorkspaceStore;
-  const client = { request: vi.fn(async () => ({ result: null, plugins: [], specs: [] })), onEvent: () => () => {} } as unknown as Client;
+  lastRequest = vi.fn(async () => ({ result: null, plugins: [], specs: [] }));
+  const client = { request: lastRequest, onEvent: () => () => {} } as unknown as Client;
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  await act(async () => root.render(createElement(App, { client, store })));
+  await act(async () => root.render(createElement(App, { client, store, web })));
   cleanups.push(async () => { await act(async () => root.unmount()); host.remove(); });
   return host;
 }
+/** The right column's `settings.set` changes the page sent, in order. */
+const changes = () => lastRequest.mock.calls.map(([command]) => command as { type: string; change?: { key: string; value: unknown } })
+  .filter((command) => command.type === "settings.set" && command.change?.key.startsWith("rightPanel")).map((command) => command.change);
 
 describe("the app page's chrome", () => {
   it("has no right column by default: the bot card is under the bot's name in the title bar", async () => {
@@ -72,6 +78,42 @@ describe("the app page's chrome", () => {
     const host = await page(settingsView({ titleBar: "always" }));
     expect(host.querySelectorAll(".topbar-full .engine-dot")).toHaveLength(2);
     expect(host.querySelector(".topbar-full .board-switch")).not.toBeNull();
+  });
+
+  it("pins the bot card's contents as the right column (and unfolds a folded column first)", async () => {
+    let host = await page(settingsView({}));
+    await act(async () => host.querySelector<HTMLButtonElement>(".botcard-trigger")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".botcard .bc-pin")!.click());
+    expect(changes()).toEqual([{ key: "rightPanelPinned", value: true }]);
+    expect(host.querySelector(".botcard")).toBeNull();
+    host = await page(settingsView({ rightPanelCollapsed: true }));
+    await act(async () => host.querySelector<HTMLButtonElement>(".botcard-trigger")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".botcard .bc-pin")!.click());
+    expect(changes()).toEqual([{ key: "rightPanelCollapsed", value: false }, { key: "rightPanelPinned", value: true }]);
+  });
+
+  it("unpins the column from its pin button", async () => {
+    const host = await page(settingsView({ rightPanelPinned: true }));
+    await act(async () => host.querySelector<HTMLButtonElement>("aside.detail-panel .detail-unpin")!.click());
+    expect(changes()).toEqual([{ key: "rightPanelPinned", value: false }]);
+  });
+
+  it("names a sub bot once: its title, then a bare ▾ for the bot card", async () => {
+    const parent: BotView = { ...bot, id: "B0000000-0000-4000-8000-000000000002", name: "Project" };
+    const sub: BotView = { ...bot, name: "Release", parent: parent.id } as BotView;
+    const host = await page(settingsView({ titleBar: "always" }), { bots: [parent, sub] });
+    const title = host.querySelector(".topbar-full .chat-title")!;
+    expect(title.querySelector(".chat-sub-bot")?.textContent).toBe("Release");
+    expect(title.querySelector(".botcard-trigger .botcard-name")).toBeNull();
+    expect(title.querySelector(".botcard-trigger")?.getAttribute("aria-label")).toBe("Release Bot card");
+  });
+
+  it("in Botling Web offers no 'Pin as right panel' (it has no column) and draws no column even with the pref", async () => {
+    const host = await page(settingsView({ rightPanelPinned: true }), { web: { railFooter: null } });
+    expect(host.querySelector("aside.detail-panel")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>(".botcard-trigger")!.click());
+    expect(host.querySelector(".botcard")).not.toBeNull();
+    expect(host.querySelector(".botcard .bc-pin")).toBeNull();
   });
 
   it("puts Add project and New bot in the bottom row's New menu, with the Plugins and Settings icons beside it", async () => {

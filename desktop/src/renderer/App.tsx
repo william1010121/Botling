@@ -606,8 +606,9 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
 
   const lang = view.settings?.effectiveLanguage ?? null;
   const titleMode = titleBarMode(view.settings?.titleBar);
-  // "botling ▾": the bot card (the right panel's contents as a popover).
-  const botCardButton = bot ? (
+  // "botling ▾": the bot card (the right panel's contents as a popover). `bare`: only the ▾ (after a sub bot's title, which already shows its
+  // face and name).
+  const botCardButton = (bare: boolean) => bot ? (
     <BotCardButton bot={bot} bots={view.bots} waiting={view.waiting} look={view.settings?.botLook ?? "original"} status={{ key: status(bot), text: statusText(bot) }}
       results={results} watching={watching} lang={lang} open={botCard} onOpenChange={(open) => { setBotCard(open); if (!open && !rightPinned) setBotSettings(false); }}
       onSelect={selectBot} onIgnore={(item) => void client.request(item.messageId ? { type: "chat.ignoreQuestion", botId: item.botId, messageId: item.messageId } : { type: "waiting.ignore", botId: item.botId, text: item.text }).catch(fail)}
@@ -616,7 +617,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
       settingsPage={botSettings ? <BotSettings client={client} bot={bot} settings={view.settings} onOpenAppSettings={() => openSettings("models")} onOpenSkills={() => openSettings("skills")} /> : undefined}
       onCloseSettings={() => setBotSettings(false)}
       pluginSections={rightPanelSectionsFor(view.plugins, bot).map((block) => <SlotFrame key={`${bot.id}/${block.plugin}/${block.id}`} client={client} plugin={block.plugin} view={block.id} title={block.title} fontSize={13} botId={bot.id} onBuiltin={runBuiltin} />)}
-      onPin={() => pinPanel(true)} />
+      onPin={web ? undefined : () => pinPanel(true)}>{bare ? <></> : undefined}</BotCardButton>
   ) : null;
 
   // The chat column (header, Chat / tab / Storage switch, the tab or Storage page, the chat frame): `botling.chat`'s contribution to `app/main`.
@@ -631,8 +632,8 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
         <header className="chat-header">
           {web?.headerLead}
           {bot && (bot.parent
-            ? <span className="chat-title"><SubBotTitle bot={bot} parent={view.bots.find((candidate) => candidate.id === bot.parent) ?? null} onOpenParent={selectBot} />{botCardButton}</span>
-            : <span className="chat-title">{botCardButton}</span>)}
+            ? <span className="chat-title"><SubBotTitle bot={bot} parent={view.bots.find((candidate) => candidate.id === bot.parent) ?? null} onOpenParent={selectBot} />{botCardButton(true)}</span>
+            : <span className="chat-title">{botCardButton(false)}</span>)}
           {bot && bot.heads.length > 0 && <EngineDots heads={bot.heads} lang={lang} />}
           {bot && <span className="chat-status" data-status={status(bot)}>{statusText(bot)}</span>}
           {bot && titleMode === "always" && <span className="topbar-chips"><AttentionChips bot={bot} waitingItems={view.waiting.items.filter((item) => item.botId === bot.id).length} now={now} seenFailed={seenFailed} lang={lang} /></span>}
@@ -666,7 +667,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
     </section>
   );
 
-  return <ShellFrame plugins={view.plugins} client={client} regions={{ main: mainRegion, side: sideRegion, bottom: bottomRegion, away: { source: { client, store }, parts: { lead: web?.headerLead, header: <>{botCardButton}{bottomControlsSlot}</>, bar: switchBar, alerts, page: storagePage, worker: workerBar, error: errorBar } } }} inline={[RAIL_SLOT]} legacy={(
+  return <ShellFrame plugins={view.plugins} client={client} regions={{ main: mainRegion, side: sideRegion, bottom: bottomRegion, away: { source: { client, store }, parts: { lead: web?.headerLead, header: <>{botCardButton(false)}{bottomControlsSlot}</>, bar: switchBar, alerts, page: storagePage, worker: workerBar, error: errorBar } } }} inline={[RAIL_SLOT]} legacy={(
     <div className={`shell${paneOpen ? " browser-on" : ""}${browserFull ? " browser-full" : ""}${browserDocked ? " browser-mini" : ""}${browserFloat ? " browser-float" : ""}`} data-ready={view.ready ? "1" : "0"}>
       {/* A panel a plugin's program part opened (`ui.openView`). */}
       {!web && view.pluginPanel && (

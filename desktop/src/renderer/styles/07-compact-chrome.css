@@ -107,6 +107,9 @@ button.attn-chip:hover { filter: brightness(1.15); }
 .bar-icon:disabled { opacity: 0.4; cursor: default; }
 .bar-icon:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .header-view { position: relative; }
+/* In "Always shown" the full bar is a window drag area (the fallback page's header too), which swallows clicks and hovers: the bar's own
+   controls and tooltips opt out. */
+.botcard-anchor, .topbar-full .topbar-chips, .topbar-full .chat-heads, .topbar-full .bar-icon, .topbar-full .header-button { -webkit-app-region: no-drag; }
 
 /* ---- The bot card ------------------------------------------------------------------------------------------------------------------------ */
 .botcard-anchor { position: relative; display: inline-flex; align-items: center; min-width: 0; }

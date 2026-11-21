@@ -4,6 +4,8 @@
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { attentionChips, createHoverGate, engineDots, fullBarShown, headerIcon, HIDE_DELAY_MS, popoverHeld, titleBarMode } from "../../src/renderer/title-bar";
 import { AttentionChips, TopBar } from "../../src/renderer/TopBar";
 import type { BotView, SubagentRowView } from "../../src/contract";
@@ -31,6 +33,19 @@ describe("when the full bar is shown", () => {
     root.querySelector("button")!.setAttribute("aria-expanded", "true");
     expect(popoverHeld(root)).toBe(true);
     expect(popoverHeld(null)).toBe(false);
+  });
+  it("is not held by an open bottom panel's toggle (the Terminal docked under the chat is not a popover of the bar)", () => {
+    const root = document.createElement("div");
+    root.innerHTML = '<button class="bottom-toggle" aria-expanded="true"></button>';
+    expect(popoverHeld(root)).toBe(false);
+    root.insertAdjacentHTML("beforeend", '<button class="header-button" aria-expanded="true"></button>');
+    expect(popoverHeld(root)).toBe(true);
+  });
+  it("lets the bar's controls opt out of the 'Always shown' drag area (a drag area swallows their clicks and tooltips)", () => {
+    const css = readFileSync(fileURLToPath(new URL("../../src/renderer/styles/07-compact-chrome.css", import.meta.url)), "utf8");
+    const rule = css.split("}").map((block) => block.trim()).find((block) => block.includes(".botcard-anchor,") && block.includes("no-drag"));
+    expect(rule).toBeDefined();
+    for (const selector of [".botcard-anchor", ".topbar-full .topbar-chips", ".topbar-full .chat-heads"]) expect(rule!.split("{")[0]).toContain(selector);
   });
 });
 
@@ -157,6 +172,35 @@ describe("TopBar", () => {
     expect(bar().classList.contains("always")).toBe(true);
     expect(host.querySelector(".topbar-strip")).toBeNull();
     expect(host.querySelector(".topbar-full")?.classList.contains("drag")).toBe(true);
+  });
+
+  it("opens for keyboard focus inside it and folds when focus leaves (a mouse click's focus does not open it)", async () => {
+    const matches = Element.prototype.matches;
+    let visible = true;
+    Element.prototype.matches = function (this: Element, selector: string) { return selector === ":focus-visible" ? visible : matches.call(this, selector); };
+    try {
+      await draw("auto");
+      const button = host.querySelector<HTMLElement>(".the-popover")!;
+      await act(async () => { button.dispatchEvent(new FocusEvent("focusin", { bubbles: true })); });
+      expect(bar().dataset.open).toBe("1");
+      await act(async () => { button.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: null })); });
+      expect(bar().dataset.open).toBe("0");
+      visible = false;
+      await act(async () => { button.dispatchEvent(new FocusEvent("focusin", { bubbles: true })); });
+      expect(bar().dataset.open).toBe("0");
+    } finally { Element.prototype.matches = matches; }
+  });
+
+  it("stays open while focus moves between its own controls", async () => {
+    const matches = Element.prototype.matches;
+    Element.prototype.matches = function (this: Element, selector: string) { return selector === ":focus-visible" ? true : matches.call(this, selector); };
+    try {
+      await draw("auto");
+      const button = host.querySelector<HTMLElement>(".the-popover")!;
+      await act(async () => { button.dispatchEvent(new FocusEvent("focusin", { bubbles: true })); });
+      await act(async () => { button.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: host.querySelector(".topbar-strip") })); });
+      expect(bar().dataset.open).toBe("1");
+    } finally { Element.prototype.matches = matches; }
   });
 
   it("never marks the auto-hide bar as a drag area (a drag area swallows the hover that opens it)", async () => {
