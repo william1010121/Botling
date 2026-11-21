@@ -347,13 +347,14 @@ function longReply(root) {
 
   const cost = Object.entries(r.cost ?? {}).filter(([k]) => !k.startsWith("void")).reduce((s, [, v]) => s + v, 0);
   const tiles = kpis([
-    kpi(`transformer 中位數行數（${headV}）`, num(headMedian), "行", `${headMedian >= target ? "✓" : "✗"} 長答需 ≥ ${target} 行`, headMedian >= target ? "ok" : "bad"),
-    ...variants.map((v) => kpi(`${LONG_LABELS[v] ?? v}：長度合格`, num(Math.round(okRate(v) * 10) / 10), "%", stuck && v === headV ? "transformer 題每個變體都太短" : "")),
+    kpi(`transformer（${headV}）`, num(headMedian), "行", `${headMedian >= target ? "✓" : "✗"} 需 ≥ ${target}`, headMedian >= target ? "ok" : "bad"),
+    ...variants.map((v) => kpi(`${v} 長度合格`, num(Math.round(okRate(v) * 10) / 10), "%", LONG_LABELS[v] ? LONG_LABELS[v].slice(4) : "")),
     kpi("花費", money(cost), "", `${variants.length} 個變體`),
   ]);
   const body = [
     head("Head 回答長度（long-reply）", `head bot 回答的長度是否符合問題需要：解釋要長、是非題要短、狀態要狀態卡。Sonnet，每題 ${runsPerCase} 次，工具關閉；變體是 head prompt 長度規則的修改。`, ["sonnet", `${variants.length} 個變體`, `${caseIds.length} 題`, `花費 ${money(cost)}`, r.generated && `產生於 ${r.generated}`]),
     tiles,
+    stuck ? `<section class="bench-section">${note("transformer 這題在每個變體都太短（中位數行數低於長答門檻）。")}</section>` : "",
     section("變體", card(`<ul style="margin:0;padding-left:18px">${variants.map((v) => `<li>${esc(LONG_LABELS[v] ?? v)}</li>`).join("")}</ul>`)),
     section("每題中位數長度", summary),
     section("判定用的長度上下限", rule),
