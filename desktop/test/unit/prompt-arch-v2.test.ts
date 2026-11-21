@@ -271,16 +271,16 @@ describe("what the sections say", () => {
     for (const engine of ["claude", "codex", "agy"] as const) {
       for (const name of ["manager", "main"]) {
         const reply = section("reply", textOf(name, { engine }));
-        expect(reply, `${engine}/${name}`).toContain("A long result the user asked for or needs (investigation, report, analysis)");
-        expect(reply, `${engine}/${name}`).toContain("write all of it in this reply, conclusion first");
-        expect(reply, `${engine}/${name}`).toContain("short headings, lists and tables (the 3-sentence and plain-prose limits do not apply)");
+        expect(reply, `${engine}/${name}`).toContain("A long result the user asked for or needs (investigation, report, review)");
+        expect(reply, `${engine}/${name}`).toContain("write it all in this reply, conclusion first");
+        expect(reply, `${engine}/${name}`).toContain("headings, lists and tables (3-sentence and plain-prose limits do not apply)");
         expect(reply, `${engine}/${name}`).toContain("a .md file or page when the user asks.");
         expect(reply, `${engine}/${name}`).not.toMatch(/then offer (a|a local) page/);
       }
     }
     // The short shapes keep their 3-sentence rule and the long shape says it is the exception.
     expect(section("reply")).toContain("at most 3 short plain sentences");
-    expect(section("reply")).toContain("the 3-sentence and plain-prose limits do not apply");
+    expect(section("reply")).toContain("3-sentence and plain-prose limits do not apply");
     // The plain-prose rule it lifts is still there for every other reply, and the long shape claims no visual kind.
     expect(section("reply")).toContain("Plain prose, no headings, no bullet list or table for status, options or data.");
     expect(section("reply")).not.toMatch(/A long result[^\n]*comparison/);
