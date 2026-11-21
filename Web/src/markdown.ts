@@ -3,6 +3,7 @@ import MarkdownIt from "markdown-it";
 import { escapeHTML } from "./util";
 
 const videoExtensions = /\.(mp4|mov|m4v|webm)$/i;
+const taskPrefix = /^\[([ xX])\] /;
 
 /**
  * Bot replies: markdown. Raw HTML from the bot is shown as text, never run. Links become chips;
@@ -19,6 +20,36 @@ export function createMarkdown(): MarkdownIt {
     if (/^(javascript|vbscript):/.test(value)) return false;
     if (value.startsWith("data:")) return /^data:image\/(png|jpe?g|gif|webp);/.test(value);
     return true;
+  };
+
+  // Detect GFM task-list items (`[ ] `, `[x] `, `[X] `) in list items while keeping selectable text intact.
+  md.core.ruler.after("inline", "task_lists", (state) => {
+    const tokens = state.tokens;
+    for (let i = 0; i < tokens.length - 2; i++) {
+      if (tokens[i].type !== "list_item_open") continue;
+      if (tokens[i + 1].type !== "paragraph_open" || tokens[i + 2].type !== "inline") continue;
+      const inline = tokens[i + 2];
+      const match = taskPrefix.exec(inline.content);
+      if (!match) continue;
+      const first = inline.children?.[0];
+      if (!first || first.type !== "text" || !first.content.startsWith(match[0])) continue;
+      const checked = match[1].toLowerCase() === "x";
+      first.content = first.content.slice(match[0].length);
+      inline.content = inline.content.slice(match[0].length);
+      tokens[i].attrJoin("class", "md-task");
+      tokens[i].attrSet("data-checked", checked ? "true" : "false");
+    }
+  });
+
+  const defaultListItemOpen = md.renderer.rules.list_item_open;
+  md.renderer.rules.list_item_open = (tokens, index, options, env, self) => {
+    const rendered = defaultListItemOpen
+      ? defaultListItemOpen(tokens, index, options, env, self)
+      : self.renderToken(tokens, index, options);
+    if (tokens[index].attrGet("data-checked") !== null) {
+      return `${rendered}<span class="md-check" aria-hidden="true"></span>`;
+    }
+    return rendered;
   };
 
   md.renderer.rules.link_open = (tokens, index) => {
@@ -42,18 +73,44 @@ export function createMarkdown(): MarkdownIt {
   // (a version, a name) is not squeezed to a letter while a long one takes the whole bubble.
   md.renderer.rules.table_open = (tokens, index, options, _env, self) => {
     const rows: string[][] = [];
+    let bodyRows = 0;
+    let inBody = false;
     for (let i = index + 1; i < tokens.length && tokens[i].type !== "table_close"; i++) {
-      if (tokens[i].type === "tr_open") rows.push([]);
-      else if (tokens[i].type === "inline") rows[rows.length - 1]?.push(tokens[i].content);
+      const type = tokens[i].type;
+      if (type === "tbody_open") inBody = true;
+      else if (type === "tbody_close") inBody = false;
+      else if (type === "tr_open") {
+        rows.push([]);
+        if (inBody) bodyRows++;
+      } else if (type === "inline") {
+        rows[rows.length - 1]?.push(tokens[i].content);
+      }
     }
+    const colCount = Math.max(0, ...rows.map((row) => row.length));
     const widths = tableColumnWidths(rows);
+    const meta = ` data-rows="${bodyRows}" data-cols="${colCount}"`;
     // In a block of its own that scrolls sideways when the table is still too wide (many columns,
     // a long URL), so it never widens the chat column.
-    if (!widths) return `<div class="table-scroll">${self.renderToken(tokens, index, options)}`;
+    if (!widths) return `<div class="table-scroll"${meta}>${self.renderToken(tokens, index, options)}`;
     const cols = widths.map((width) => `<col style="width: ${width}%">`).join("");
-    return `<div class="table-scroll"><table class="fitted"><colgroup>${cols}</colgroup>\n`;
+    return `<div class="table-scroll"${meta}><table class="fitted"><colgroup>${cols}</colgroup>\n`;
   };
   md.renderer.rules.table_close = (tokens, index, options, _env, self) => `${self.renderToken(tokens, index, options)}</div>\n`;
+
+  // Annotate fenced code blocks with normalized language and line count for post-render cards.
+  const defaultFence = md.renderer.rules.fence;
+  md.renderer.rules.fence = (tokens, index, options, env, self) => {
+    const token = tokens[index];
+    const lang = (token.info.trim().split(/\s+/)[0] ?? "").toLowerCase();
+    const raw = token.content;
+    const trimmed = raw.endsWith("\n") ? raw.slice(0, -1) : raw;
+    const lines = trimmed === "" ? (raw === "" ? 0 : 1) : trimmed.split("\n").length;
+    const html = defaultFence
+      ? defaultFence(tokens, index, options, env, self)
+      : `<pre><code${lang ? ` class="language-${escapeHTML(lang)}"` : ""}>${escapeHTML(raw)}</code></pre>\n`;
+    return html.replace(/^<pre\b/, `<pre data-lang="${escapeHTML(lang)}" data-lines="${lines}"`);
+  };
+
   return md;
 }
 

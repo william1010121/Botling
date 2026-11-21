@@ -1,0 +1,118 @@
+/* Deterministic post-render markdown cards (markdown-cards.ts) and GFM task list items (markdown.ts).
+   All colours come from tokens.css so dark and light themes follow automatically. */
+
+/* ---- GFM task list items ---- */
+.markdown ul:has(> .md-task), .markdown ol:has(> .md-task) { list-style: none; padding-left: 4px; }
+.markdown li.md-task { position: relative; padding-left: 22px; list-style: none; }
+.markdown li.md-task > .md-check {
+  position: absolute; left: 0; top: 4px; width: 15px; height: 15px;
+  border: 1.5px solid var(--strong-line); border-radius: 4px; background: transparent;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.markdown li.md-task[data-checked="true"] > .md-check { border-color: var(--green); background: var(--done-bg); }
+.markdown li.md-task[data-checked="true"] > .md-check::after {
+  content: ""; width: 8px; height: 4px;
+  border-left: 1.8px solid var(--green); border-bottom: 1.8px solid var(--green);
+  transform: rotate(-45deg) translate(0.5px, -0.5px);
+}
+.markdown li.md-task[data-checked="true"] { color: var(--muted); }
+
+/* ---- Base auto-card shell ---- */
+.md-card {
+  margin: 10px 0; border: 1px solid var(--card-line); border-radius: 12px; background: var(--card);
+  overflow: hidden; min-width: 0;
+}
+.markdown > .md-card:first-child, .markdown > .md-checklist-grid:first-child { margin-top: 0; }
+.markdown > .md-card:last-child, .markdown > .md-checklist-grid:last-child { margin-bottom: 0; }
+.md-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  min-height: 32px; padding: 4px 8px 4px 12px;
+  border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--notice) 55%, var(--card));
+  font-size: 12px; color: var(--muted);
+}
+.md-card-head-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.md-card-badge {
+  display: inline-flex; align-items: center; font-size: 11.5px; font-weight: 600;
+  color: var(--soft-text); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.md-card-actions { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.md-card-btn {
+  width: 26px; height: 26px; padding: 0; border: none; border-radius: 6px;
+  background: transparent; color: var(--muted); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.md-card-btn:hover { background: var(--chip); color: var(--text); }
+.md-card-btn:focus-visible { outline: 2px solid var(--blue); outline-offset: -1px; }
+.md-card-btn.copied { color: var(--green); }
+
+/* ---- Table card ---- */
+.md-table-card > .table-scroll { margin: 0; overflow-x: auto; overflow-y: hidden; }
+.md-table-card.md-table-tall > .table-scroll { max-height: 360px; overflow-y: auto; }
+.md-table-card table { width: 100%; border-collapse: separate; border-spacing: 0; }
+.md-table-card th, .md-table-card td { padding: 7px 12px; border-bottom: 1px solid var(--line); }
+.md-table-card thead th { background: var(--card); color: var(--muted); font-weight: 600; }
+.md-table-card.md-table-tall thead th { position: sticky; top: 0; z-index: 1; background: var(--card); box-shadow: inset 0 -1px 0 var(--line); }
+.md-table-card tbody tr:last-child td { border-bottom: none; }
+.md-table-card tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--text) 2.5%, transparent); }
+
+/* ---- Multi-group checklist grid ---- */
+.md-checklist-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  gap: 10px; align-items: start; margin: 10px 0; min-width: 0;
+}
+@media (width < 480px) { .md-checklist-grid { grid-template-columns: minmax(0, 1fr); } }
+.md-checklist-grid > .md-checklist-card { margin: 0; }
+.md-checklist-title {
+  margin: 0; font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.35;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.md-checklist-progress {
+  flex-shrink: 0; padding: 1px 7px; border-radius: 999px;
+  background: var(--chip); color: var(--muted);
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.md-checklist-progress.done { background: var(--done-bg); color: var(--green); }
+.md-checklist-list { margin: 0; padding: 8px 12px 10px 14px; font-size: 13.5px; line-height: 1.5; }
+.md-checklist-list:has(> .md-task) { padding-left: 12px; }
+.md-checklist-list > li:not(.md-task) { list-style: none; }
+
+/* ---- Diff card ---- */
+.md-diff-stats { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.md-diff-add-count { color: var(--green); }
+.md-diff-del-count { color: var(--error); }
+.md-diff-sep { color: var(--faint); font-weight: 400; }
+.md-diff-card > pre.md-diff-code {
+  margin: 0; padding: 8px 0; border-radius: 0; background: var(--code);
+  overflow-x: auto; white-space: pre; font-size: 12.5px; line-height: 1.5;
+}
+.md-diff-card > pre.md-diff-code > code { display: block; min-width: max-content; }
+.diff-line { display: block; padding: 0 12px; min-height: 1.5em; }
+.diff-add { background: var(--done-bg); color: var(--verify); }
+.diff-del { background: var(--stale-bg); color: var(--error); }
+.diff-hunk { background: var(--info-bg); color: var(--link); }
+.diff-meta { color: var(--muted); }
+:root[data-theme="light"] .diff-add { color: var(--green); }
+
+/* ---- JSON card ---- */
+.md-json-body { position: relative; }
+.md-json-body.collapsed { max-height: 240px; overflow: hidden; }
+.md-json-body.collapsed::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 48px; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--code));
+}
+.md-json-card pre.md-json-code {
+  margin: 0; padding: 10px 12px; border-radius: 0; background: var(--code);
+  overflow-x: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.5;
+}
+.md-card-toggle svg { transition: transform 0.15s; }
+.md-card-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+
+/* ---- Mermaid diagram card ---- */
+.md-mermaid-preview { padding: 12px; overflow-x: auto; text-align: center; }
+.md-mermaid-preview[hidden] { display: none; }
+.md-mermaid-preview svg { max-width: 100%; height: auto; }
+.md-mermaid-card pre.md-mermaid-source {
+  margin: 0; padding: 10px 12px; border-radius: 0; background: var(--code);
+  overflow-x: auto; white-space: pre; font-size: 12.5px; line-height: 1.5;
+}
+.md-mermaid-card pre.md-mermaid-source[hidden] { display: none; }
