@@ -426,6 +426,12 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const openBotSettings = useCallback(() => {
     openBotSettingsIn(rightPinned, collapsed, { unfold: toggleRight, openCard: () => setBotCard(true), showSettings: () => setBotSettings(true) });
   }, [rightPinned, collapsed, toggleRight]);
+  // The chat's ⚙ popover ("Full settings…"): this bot's settings page, as the right panel's slider button opens it.
+  useEffect(() => {
+    const onCommand = (event: Event) => { if ((event as CustomEvent).detail === "botSettings") openBotSettings(); };
+    window.addEventListener("botling:chat-command", onCommand);
+    return () => window.removeEventListener("botling:chat-command", onCommand);
+  }, [openBotSettings]);
 
   // The core learns what the main window shows, for plugins' `workspace.current`; said again after every snapshot
   // (a restarted core knows nothing). Botling Web's page never says it: it is not the main window.

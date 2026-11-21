@@ -2,6 +2,8 @@
 // with one Submit. Each question keeps "Other" and "Skip"; a multi-select one uses checkboxes. The answers
 // go back as one `answer` action with `picks` (one per question, in order); the app writes the bot's message.
 // Answered: read only, each pick marked (the chat folds it to one line first, messages.ts).
+// Compact (Botling 3): one line per option (label, tag, short note), "Other" an inline input with Skip as a small icon at
+// the end of its line, and no Submit for a single single-choice question: a click, or Enter in Other, sends it.
 import { t } from "./i18n";
 import { isSendEnter } from "./ime";
 import type { QuestionPickView, QuestionView } from "./types";
@@ -31,6 +33,9 @@ interface Draft { options: Set<number>; other: string; skipped: boolean }
 
 const answered = (draft: Draft) => draft.skipped || draft.options.size > 0 || draft.other.trim() !== "";
 
+const skipIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l9 7-9 7z"/><path d="M19 5v14"/></svg>`;
+const unskipIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>`;
+
 /**
  * The group's card. `onSubmit` null: read only (answered, or not this user's to answer); `picks` mark what was given.
  */
@@ -38,6 +43,9 @@ export function questionGroupElement(questions: QuestionView[], picks: QuestionP
   const root = document.createElement("div");
   root.className = "choices question-group";
   const readOnly = !onSubmit;
+  // One single-choice question needs no Submit: the click (or Enter in Other, or Skip) is the answer.
+  const instant = !readOnly && questions.length === 1 && !questions[0]!.multiple;
+  if (instant) root.classList.add("instant");
   const drafts: Draft[] = questions.map((_, index) => {
     const pick = picks?.[index];
     return { options: new Set(pick?.options ?? []), other: pick?.other ?? "", skipped: !!pick?.skipped };
@@ -46,6 +54,17 @@ export function questionGroupElement(questions: QuestionView[], picks: QuestionP
   let submit: HTMLButtonElement | null = null;
   let progress: HTMLElement | null = null;
   let sent = false;
+
+  /** Sends every answer once: `sent` is set before the handler runs, so a double click or Enter + click sends one answer. */
+  const sendAll = () => {
+    if (sent || !onSubmit || drafts.some((draft) => !answered(draft))) return;
+    sent = true;
+    root.classList.add("sending");
+    refresh();
+    onSubmit(drafts.map((draft): GroupPick => draft.skipped
+      ? { options: [], skipped: true }
+      : { options: [...draft.options].sort((a, b) => a - b), ...(draft.other.trim() ? { other: draft.other.trim() } : {}) }));
+  };
 
   const refresh = () => {
     redraws.forEach((redraw) => redraw());
@@ -86,8 +105,11 @@ export function questionGroupElement(questions: QuestionView[], picks: QuestionP
       label.textContent = option.label;
       const side = document.createElement("span");
       side.className = "detail";
-      side.textContent = option.recommended && !readOnly ? (option.detail ? `${t("choices.recommended")} · ${option.detail}` : t("choices.recommended")) : (option.detail ?? "");
-      button.append(mark, label, side);
+      side.textContent = option.detail ?? "";
+      if (option.detail) side.title = option.detail;
+      const tag = option.recommended && !readOnly ? document.createElement("span") : null;
+      if (tag) { tag.className = "question-tag"; tag.textContent = t("choices.recommended"); }
+      button.append(mark, label, ...(tag ? [tag] : []), side);
       if (readOnly) button.disabled = true;
       else button.addEventListener("click", () => {
         if (sent) return;
@@ -100,6 +122,7 @@ export function questionGroupElement(questions: QuestionView[], picks: QuestionP
           input.value = "";
         }
         refresh();
+        if (instant) sendAll();
       });
       return button;
     });
@@ -126,7 +149,7 @@ export function questionGroupElement(questions: QuestionView[], picks: QuestionP
     input.addEventListener("keydown", (event) => {
       if (!isSendEnter(event)) return;
       event.preventDefault();
-      if (submit && !submit.disabled) submit.click();
+      sendAll();
     });
     other.append(input);
     let skip: HTMLButtonElement | null = null;
@@ -139,6 +162,7 @@ export function questionGroupElement(questions: QuestionView[], picks: QuestionP
         draft.skipped = !draft.skipped;
         if (draft.skipped) { draft.options.clear(); draft.other = ""; input.value = ""; }
         refresh();
+        if (instant && draft.skipped) sendAll();
       });
       other.append(skip);
     }
@@ -160,7 +184,10 @@ export function questionGroupElement(questions: QuestionView[], picks: QuestionP
       section.classList.toggle("skipped", draft.skipped);
       status.hidden = !draft.skipped;
       if (skip) {
-        skip.textContent = draft.skipped ? t("questions.unskip") : t("questions.skip");
+        const words = draft.skipped ? t("questions.unskip") : t("questions.skip");
+        skip.innerHTML = draft.skipped ? unskipIcon : skipIcon;
+        skip.title = words;
+        skip.setAttribute("aria-label", words);
         skip.setAttribute("aria-pressed", String(draft.skipped));
       }
       // A finished answer, read only: an "Other" left empty says nothing.
@@ -169,7 +196,7 @@ export function questionGroupElement(questions: QuestionView[], picks: QuestionP
     root.append(section);
   });
 
-  if (onSubmit) {
+  if (onSubmit && !instant) {
     const footer = document.createElement("div");
     footer.className = "question-footer";
     progress = document.createElement("span");
@@ -179,15 +206,7 @@ export function questionGroupElement(questions: QuestionView[], picks: QuestionP
     submit.type = "button";
     submit.className = "question-submit";
     submit.textContent = t("questions.submit");
-    submit.addEventListener("click", () => {
-      if (sent || drafts.some((draft) => !answered(draft))) return;
-      sent = true;
-      root.classList.add("sending");
-      refresh();
-      onSubmit(drafts.map((draft): GroupPick => draft.skipped
-        ? { options: [], skipped: true }
-        : { options: [...draft.options].sort((a, b) => a - b), ...(draft.other.trim() ? { other: draft.other.trim() } : {}) }));
-    });
+    submit.addEventListener("click", sendAll);
     footer.append(progress, submit);
     root.append(footer);
   }

@@ -68,13 +68,15 @@ describe("question groups", () => {
   });
 
   it("typing Other on a single-choice question clears its option", () => {
-    const row = messageElement(message({ questions: [questions[0]!], choices: questions[0]!.options }), {});
+    // Two questions, so the group keeps its Submit (one single-choice question sends on the click).
+    const row = messageElement(message({ questions: [questions[0]!, questions[2]!], choices: questions[0]!.options }), {});
     row.querySelector<HTMLButtonElement>(".question-option")!.click();
     const input = row.querySelector<HTMLInputElement>(".question-other input")!;
     input.value = "MySQL";
     input.dispatchEvent(new Event("input"));
+    row.querySelectorAll<HTMLButtonElement>(".question-skip")[1]!.click();
     row.querySelector<HTMLButtonElement>(".question-submit")!.click();
-    expect(sent).toEqual([{ type: "answer", messageID: "g1", text: "", picks: [{ options: [], other: "MySQL" }] }]);
+    expect(sent).toEqual([{ type: "answer", messageID: "g1", text: "", picks: [{ options: [], other: "MySQL" }, { options: [], skipped: true }] }]);
   });
 
   it("folds an answered group to each answer, and opens it again read only", () => {

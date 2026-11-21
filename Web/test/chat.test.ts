@@ -73,7 +73,8 @@ describe("messages", () => {
     }), {});
     const buttons = row.querySelectorAll<HTMLButtonElement>(".choice");
     expect(buttons).toHaveLength(2);
-    expect(buttons[0].textContent).toContain("Recommended · fast");
+    // One line: label, a Recommended tag, then the short note.
+    expect([...buttons[0].children].map((part) => part.textContent)).toEqual(["A", "Recommended", "fast"]);
     buttons[1].click();
     expect(sent).toEqual([{ type: "choose", messageID: "m1", index: 1 }]);
   });

@@ -23,6 +23,7 @@ export class ComposerSubmit {
   private get draftKey(): string | null { return this.host["draftKey"]; }
   private get drafts(): Map<string, Draft> { return this.host["drafts"]; }
   private get models() { return this.host["models"]; }
+  private get session() { return this.host["session"]; }
   private get text(): string { return this.host.text; }
   private setText(text: string): void { this.host.setText(text); }
   private get view() { return this.host.view; }
@@ -74,6 +75,7 @@ export class ComposerSubmit {
     }
     this.view.dispatch({ effects: this.placeholder.reconfigure(placeholderExtension(state.placeholder)) });
     this.setAnswer(state.answerWith ?? null, state.botID);
+    this.session.sync(state.botID, state.botName, !state.subagent);
 
     if (state.replyingTo) {
       this.replyBar.hidden = false;
@@ -108,7 +110,8 @@ export class ComposerSubmit {
 
   /** Sends what is typed (and any files). Returns true so Return does not also add a line. */
   submit(): boolean {
-    if (this.draftKey && this.models.blocked(this.draftKey)) return false;
+    // A model change still being saved (the Answer-with pickers or the ⚙ popover) settles before the next turn goes out.
+    if (this.draftKey && (this.models.blocked(this.draftKey) || this.session.blocked(this.draftKey))) return false;
     let text = this.text;
     const key = this.draftKey;
     // What each chip sends, as it was when sent: a chip changed meanwhile stays.
@@ -271,7 +274,7 @@ export class ComposerSubmit {
   }
 
   refreshSend(): void {
-    this.sendButton.disabled = !!(this.draftKey && (this.sending.has(this.draftKey) || this.models.blocked(this.draftKey))) || (this.text.trim() === "" && !this.hasFiles && !(this.chips.get(this.draftKey ?? "") ?? []).some((entry) => !entry.chip.standing));
+    this.sendButton.disabled = !!(this.draftKey && (this.sending.has(this.draftKey) || this.models.blocked(this.draftKey) || this.session.blocked(this.draftKey))) || (this.text.trim() === "" && !this.hasFiles && !(this.chips.get(this.draftKey ?? "") ?? []).some((entry) => !entry.chip.standing));
   }
 
   /** A plugin's chip in the chat open now; it stays with that chat's draft until sent or removed. */

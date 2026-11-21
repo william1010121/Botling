@@ -22,6 +22,8 @@ export const summaryCountable = (message: Pick<MessageView, "role">): boolean =>
  * element is the old `catchup-head`). "Show N messages" and the source chips open the originals.
  */
 export class CatchUpGroup {
+  /** Cards opened to their full content, by chat and summary key: a ready summary is one line until the user opens it. */
+  private static readonly expanded = new Set<string>();
   private state: ChatState | null = null;
   private context: PlacedContext | null = null;
   private tooltip: HTMLElement | null = null;
@@ -51,6 +53,7 @@ export class CatchUpGroup {
     if(this.owner && this.owner!==owner)summaryViewer.close(this.owner);
     this.owner=owner;
     const open = summaryViewer.isOpen(this.owner);
+    const expanded = CatchUpGroup.expanded.has(owner);
     const source = summaryMessages(view,state.messages);
     // Interval payloads carry reply counts but omit the unread group's display metadata.
     if (this.interval) {
@@ -62,11 +65,11 @@ export class CatchUpGroup {
     summaryViewer.sync(this.owner,state,view);
     const avatars = [...new Set(state.messages.filter((m) => view.ids.includes(m.id) && m.avatar).map((m) => m.avatar!))].slice(0, 3);
     const links = sourceLinks(state.messages.filter((m) => view.ids.includes(m.id)));
-    const drawKey = JSON.stringify([view, open, avatars, links, source, state.lang, state.avatar]);
+    const drawKey = JSON.stringify([view, open, expanded, avatars, links, source, state.lang, state.avatar]);
     if (drawKey !== this.drawnKey) {
       const focused = this.head.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.action : undefined;
       this.drawnKey = drawKey;
-      this.head.innerHTML = headHTML(view, open, avatars, links, source, this.interval);
+      this.head.innerHTML = headHTML(view, open, avatars, links, source, this.interval, expanded);
       this.head.querySelector(".catchup-shelf-slot")?.replaceWith(this.shelf.element);
       if (focused) this.head.querySelector<HTMLElement>(`[data-action="${focused}"]`)?.focus({ preventScroll: true });
     }
@@ -88,6 +91,14 @@ export class CatchUpGroup {
   private clicked(event: Event): void {
     const button = (event.target as HTMLElement).closest<HTMLElement>("[data-action]");
     if (!button || !this.view || !this.context) return;
+    if (button.dataset.action === "unfold") {
+      // One line or the full card: only the drawing changes, the summary and its sources are the same.
+      if (CatchUpGroup.expanded.has(this.owner)) CatchUpGroup.expanded.delete(this.owner); else CatchUpGroup.expanded.add(this.owner);
+      this.drawnKey = "";
+      this.update(this.view, this.context);
+      this.head.querySelector<HTMLElement>('[data-action="unfold"]')?.focus({ preventScroll: true });
+      return;
+    }
     if (button.dataset.action === "retry") {
       void page.call("retry", { botId: this.botID, ...(this.interval ? { key: this.view.key } : {}) }).catch(() => {});
       return;
@@ -197,6 +208,7 @@ function drawTriggers(context: DecorationContext, triggers: Map<string, HTMLButt
 }
 
 const sparkle = `<svg class="catchup-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>`;
+const chevronDown = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>`;
 const alert = `<svg class="catchup-icon error" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5"/><path d="M12 16.5h.01"/></svg>`;
 const retry = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>`;
 
@@ -213,7 +225,7 @@ export function bulletHTML(bullet: string): string {
     : `<li><span class="dot" aria-hidden="true"></span><span>${body}</span></li>`;
 }
 
-function headHTML(view: CatchUpView, open: boolean, avatars: string[], links: SourceLink[], source: MessageView[], interval = false): string {
+function headHTML(view: CatchUpView, open: boolean, avatars: string[], links: SourceLink[], source: MessageView[], interval = false, expanded = false): string {
   const n = interval || view.manual ? view.ids.length : view.count;
   const divider = view.manual ? t("catchup.manualRange", { n }) : view.since ? t("catchup.divider", { n, since: view.since }) : t("catchup.dividerNoTime", { n });
   const heads = interval ? Object.entries(view.speakerCounts ?? {}).filter(([head, count]) => head !== "unknown" && count > 0).length || view.heads : view.heads;
@@ -231,8 +243,19 @@ function headHTML(view: CatchUpView, open: boolean, avatars: string[], links: So
   }
   const footer = view.latest ? t("catchup.latest", { line: view.latest }) : "";
   const faces = avatars.map((src) => `<img src="${escapeHTML(src)}" alt="">`).join("");
+  // A ready summary is one line (what it is, its newest line, "Show N messages", a chevron) until it is opened; one still
+  // writing or failed shows in full (its Retry is in the body).
+  const compact = view.state === "ready";
+  const open1 = !compact || expanded;
+  const lineTitle = interval || view.manual ? `${t(interval || !view.manual ? "catchup.title" : "catchup.manualTitle")} · ${meta}` : view.since ? t("catchup.divider", { n, since: view.since }) : t("catchup.dividerNoTime", { n });
+  const line = compact
+    ? `<div class="catchup-line">${sparkle}<span class="catchup-line-title">${escapeHTML(lineTitle)}</span><span class="catchup-line-latest">${escapeHTML(view.latest ?? "")}</span>`
+      + `<button type="button" class="catchup-show" data-action="toggle" aria-expanded="${open}" aria-haspopup="dialog">${escapeHTML(t("catchup.show", { n }))}↗</button>`
+      + `<button type="button" class="catchup-expand" data-action="unfold" aria-expanded="${expanded}" aria-label="${escapeHTML(t(expanded ? "catchup.collapse" : "catchup.expand"))}" title="${escapeHTML(t(expanded ? "catchup.collapse" : "catchup.expand"))}">${chevronDown}</button></div>`
+    : "";
   return (interval ? "" : `<div class="catchup-divider"><div class="line"></div><div>${escapeHTML(divider)}</div><div class="line"></div></div>`)
-    + `<section class="catchup-card stacked" aria-label="${escapeHTML(t("catchup.label"))}">`
+    + `<section class="catchup-card stacked${open1 ? " expanded" : " collapsed"}" aria-label="${escapeHTML(t("catchup.label"))}">`
+    + line
     + `<div class="catchup-card-body">`
     + `<div class="catchup-top">${view.state === "failed" ? alert : sparkle}<span class="catchup-title">${escapeHTML(t(interval || !view.manual ? "catchup.title" : "catchup.manualTitle"))}</span><span class="catchup-meta">${escapeHTML(meta)}</span><span class="catchup-space"></span><span class="catchup-range">${escapeHTML(range)}</span></div>`
     + body

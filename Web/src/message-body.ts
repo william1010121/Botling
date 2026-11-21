@@ -484,9 +484,11 @@ export const chevron = `<svg width="12" height="12" viewBox="0 0 24 24" fill="no
 export function ignoreQuestionButton(messageId: string): HTMLButtonElement {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "folded-choice question-ignore";
-  button.textContent = t("messages.ignoreQuestion");
-  button.title = t("messages.ignoreQuestionHint");
+  // A small icon at the end of the "Other" line (UI-01); the words stay as its name and tooltip.
+  button.className = "question-ignore";
+  button.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>`;
+  button.setAttribute("aria-label", t("messages.ignoreQuestion"));
+  button.title = `${t("messages.ignoreQuestion")}: ${t("messages.ignoreQuestionHint")}`;
   button.addEventListener("click", () => post({ type: "ignoreQuestion", messageID: messageId }));
   return button;
 }
@@ -522,9 +524,18 @@ function choicesElement(message: MessageView, components: Record<string, Compone
   const options = message.questions?.length
     ? groupOptions(message, components, onAnswer)
     : componentElement("choices", components.choices, choicesData(choices, message.chosen ?? null, message.answer ?? null), onAnswer, message.id, null, null, undefined, "chat", false, null, true)
-      ?? fallbackChoices(choices, message.chosen ?? null, message.answer ?? null, onAnswer ? (index) => onAnswer({ index }) : null);
+      // A tool question (Allow / Deny) takes no words: only a plain question gets the inline "Other" line.
+      ?? fallbackChoices(choices, message.chosen ?? null, message.answer ?? null, onAnswer ? (index) => onAnswer({ index }) : null,
+        onAnswer && !choices.some((choice) => choice.action) ? (text) => onAnswer({ text }) : null);
   if (message.open) {
     if (!message.canIgnoreQuestion) return options;
+    // Ignore sits at the end of the "Other" line; a card without one (a template, a tool question) keeps it under the options.
+    const lines = options.querySelectorAll<HTMLElement>(".question-other:not([hidden])");
+    const line = lines.length === 1 ? lines[0] : null;
+    if (line) {
+      line.append(ignoreQuestionButton(message.id));
+      return options;
+    }
     const wrap = document.createElement("div");
     wrap.append(options, ignoreQuestionButton(message.id));
     return wrap;

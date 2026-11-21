@@ -185,3 +185,33 @@
 .shelf-current:hover, .shelf-fold:hover, .shelf-more:hover { background: var(--hover-strong); }
 .shelf-tile button:focus-visible, .shelf-preview:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 @media (max-width: 480px) { .shelf-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Compact (Botling 3): a ready summary is one line until opened (group.ts); opened, it is the full card as before. */
+.catchup-card .catchup-line { display: none; }
+.catchup-card.collapsed, .catchup-card.expanded:has(> .catchup-line) { position: relative; }
+.catchup-card:has(> .catchup-line) .catchup-line {
+  display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 0 6px 0 10px; min-width: 0;
+  border: 1px solid var(--line); border-left: 2px solid var(--blue); border-radius: 9px; background: var(--notice); font-size: 12.5px;
+}
+.catchup-card.expanded > .catchup-line { margin-bottom: 8px; }
+.catchup-line .catchup-icon { width: 14px; height: 14px; }
+.catchup-line-title { flex: none; color: var(--link); font-weight: 600; white-space: nowrap; }
+.catchup-line-latest { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.catchup-card.expanded .catchup-line-latest, .catchup-card.expanded .catchup-show { display: none; }
+.catchup-card.expanded .catchup-line-title { flex: 1; }
+.catchup-show, .catchup-expand {
+  flex: none; display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 6px; border: 0; border-radius: 6px;
+  background: transparent; font: inherit; white-space: nowrap; cursor: pointer;
+}
+.catchup-show { color: var(--link); font-size: 11.5px; }
+.catchup-show:hover { background: var(--accent-bg); }
+.catchup-expand { color: var(--faint); transition: transform .15s; }
+.catchup-expand:hover { color: var(--text); background: var(--chip); }
+.catchup-card.expanded .catchup-expand { transform: rotate(180deg); }
+.catchup-show:focus-visible, .catchup-expand:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+/* Folded: only the line (no stack behind it, no divider, none of the body). */
+.catchup-card.collapsed > .catchup-card-body { display: none; }
+.catchup-card.collapsed.stacked { padding-bottom: 0; }
+.catchup-card.collapsed.stacked::before, .catchup-card.collapsed.stacked::after { display: none; }
+.catchup-head:has(.catchup-card.collapsed) .catchup-divider { display: none; }
+.catchup-head:has(.catchup-card.collapsed) { margin-top: 4px; }

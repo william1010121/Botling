@@ -4,6 +4,7 @@ import { acceptPictures } from "./pictures";
 import { LiveSchedule, liveTick, type LiveCard } from "./refresh";
 import { onScreen, whenShownAgain, windowVisible } from "./visible";
 import { escapeHTML } from "./util";
+import { isSendEnter } from "./ime";
 import type { ChoiceView, ComponentInfo, DisplayView } from "./types";
 import { resizeFrame, type ComponentFrame } from "./component-page";
 import { whenNear, builtFrames, keepReading, settleHeight, rememberedHeight } from "./component-frames";
@@ -391,20 +392,54 @@ export function commandCard(
   return card;
 }
 
-/** Plain buttons, for when the 「choices」 template is missing. */
-export function fallbackChoices(choices: ChoiceView[], chosen: number | null, answer: string | null, onPick: ((i: number) => void) | null): HTMLElement {
+/**
+ * Plain option lines, for when the 「choices」 template is missing: one line per option (label, a Recommended tag, a short
+ * note), a click sends it. `onText` (a question without tool buttons): an inline "Other" line, Enter sends the words.
+ * Only one answer goes out (a double click or Enter + click is dropped).
+ */
+export function fallbackChoices(choices: ChoiceView[], chosen: number | null, answer: string | null, onPick: ((i: number) => void) | null, onText: ((text: string) => void) | null = null): HTMLElement {
   const list = document.createElement("div");
-  list.className = "choices";
+  list.className = "choices compact";
   const answered = chosen !== null || answer !== null;
+  let sent = false;
+  const buttons: HTMLButtonElement[] = [];
+  let input: HTMLInputElement | null = null;
+  const lock = () => { sent = true; list.classList.add("sending"); buttons.forEach((button) => { button.disabled = true; }); if (input) input.disabled = true; };
   choices.forEach((choice, index) => {
     const button = document.createElement("button");
     button.className = "choice" + (choice.recommended && !answered ? " recommended" : "") + (chosen === index ? " picked" : "") + (answered && chosen !== index ? " faded" : "");
     button.disabled = answered || !onPick;
-    const side = chosen === index ? "✓" : choice.recommended ? (choice.detail ? `${t("choices.recommended")} · ${choice.detail}` : t("choices.recommended")) : (choice.detail ?? "");
-    button.innerHTML = `<span>${escapeHTML(choice.label)}</span><span class="detail">${escapeHTML(side)}</span>`;
-    button.addEventListener("click", () => onPick?.(index));
+    const note = chosen === index ? "✓" : (choice.detail ?? "");
+    const tag = choice.recommended && !answered && chosen !== index ? `<span class="question-tag">${escapeHTML(t("choices.recommended"))}</span>` : "";
+    button.innerHTML = `<span class="question-label">${escapeHTML(choice.label)}</span>${tag}<span class="detail" title="${escapeHTML(note)}">${escapeHTML(note)}</span>`;
+    button.addEventListener("click", () => {
+      if (sent || !onPick) return;
+      lock();
+      onPick(index);
+    });
+    buttons.push(button);
     list.append(button);
   });
+  if (onText && !answered) {
+    const other = document.createElement("div");
+    other.className = "question-other";
+    input = document.createElement("input");
+    input.type = "text";
+    input.maxLength = 1_000;
+    input.placeholder = t("questions.otherEnter");
+    input.setAttribute("aria-label", t("questions.other"));
+    const field = input;
+    field.addEventListener("keydown", (event) => {
+      if (!isSendEnter(event)) return;
+      event.preventDefault();
+      const words = field.value.trim();
+      if (sent || !words) return;
+      lock();
+      onText(words);
+    });
+    other.append(field);
+    list.append(other);
+  }
   return list;
 }
 
