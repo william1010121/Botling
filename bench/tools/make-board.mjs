@@ -7,10 +7,10 @@
 //   score.json = { schema: 1, name, description, updated (ISO), status: "done"|"running"|"failed",
 //                  headline: { label, value, unit, target|null, better: "higher"|"lower" },
 //                  scores: [ { label, value, unit, better, group? } ], cost_usd: number|null, board: "board.html" }
-//   board.html = one self-contained page (inline CSS, no scripts, no network), light/dark by prefers-color-scheme,
-//                colours from Web/src/tokens.css.
+//   board.html = one self-contained page (inline CSS, no scripts, no network, no relative paths; it runs in a sandboxed srcdoc
+//                iframe; under 4 MB, the generator refuses above 3.5 MB), light/dark by prefers-color-scheme, colours from Web/src/tokens.css.
 // The raw results (and so the generated files) hold private chat excerpts: they live in `bench/<name>/data/` (gitignored). Nothing
-// is written anywhere git does not ignore (assertPrivate-style check below).
+// is written anywhere git does not ignore (`assertPrivate` of bench/prompt/private.mjs, checked for both files before anything is written).
 //
 // A new bench = one adapter: a function `(root) => Board[]` pushed into ADAPTERS, where
 //   Board = { dir (absolute, inside bench/<name>/data/), score (the score.json object without `updated`/`board`), body (HTML string), mtimes (files read) }.
@@ -18,9 +18,9 @@
 // two special shapes.
 
 import { existsSync, readFileSync, statSync, writeFileSync, readdirSync, mkdirSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { dirname, join, resolve, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertPrivate } from "../prompt/private.mjs";
 
 // ---------- small helpers ----------
 
@@ -30,16 +30,11 @@ const readJsonl = (p) => (existsSync(p) ? readFileSync(p, "utf8").split("\n").fi
 const iso = (ms) => new Date(ms).toISOString();
 const num = (v, d = 1) => (v == null || Number.isNaN(v) ? "–" : Number.isInteger(v) ? String(v) : v.toFixed(d));
 const money = (v) => (v == null ? "–" : `$${v.toFixed(2)}`);
+const usd = (v) => Math.round(v * 10000) / 10000;
+/** The host loads at most 4 MB per file (card-bench); stay well under it so a growing result never makes a board unreadable. */
+const MAX_BOARD_BYTES = 3.5 * 1024 * 1024;
 const clip = (s, n) => (s.length > n ? `${s.slice(0, n)}\n… (${s.length - n} more characters)` : s);
 const newest = (files) => Math.max(0, ...files.filter(existsSync).map((f) => statSync(f).mtimeMs));
-
-/** Throws unless `file` is ignored by git (fails closed): the boards hold private chat text. */
-function assertPrivate(file) {
-  let cwd = dirname(resolve(file));
-  while (!existsSync(cwd) && dirname(cwd) !== cwd) cwd = dirname(cwd);
-  const r = spawnSync("git", ["check-ignore", "-q", "--", resolve(file)], { cwd });
-  if (r.error || r.status !== 0) throw new Error(`${file} is not ignored by git (or git cannot say): refusing to write private bench text there`);
-}
 
 // ---------- page shell (Botling tokens, dark default, light by media query) ----------
 
@@ -90,9 +85,9 @@ const PROMPT_RUNS = [
   { dir: "run1", name: "Baseline: live vs main prompt (opus)", head: "main", note: "live2 is a second sample of the live prompt (A/A noise floor)" },
   { dir: "haiku", name: "Haiku: base vs r4 card rules", head: "r4_confirm", note: "base_aa is the baseline replicate" },
   { dir: "heldout-eval", name: "Held-out cases: base vs new (haiku)", head: "new", note: "cases the prompt was not tuned on" },
-  { dir: "opus-confirm", name: "Opus confirm: base vs r4", head: "r4", note: "stopped at its budget: about 93 of 192 runs per variant" },
+  { dir: "opus-confirm", name: "Opus confirm: base vs r4", head: "r4", note: "confirmation run of the r4 card rules on opus" },
   { dir: "m2m3-haiku", name: "M2/M3 prompt split (haiku)", head: "main", note: "pre_aa is a replicate of pre" },
-  { dir: "models-opus-1", name: "Legacy vs v2 prompt: opus", head: "v2", note: "no harness note (control); 1 run per case, stopped at budget" },
+  { dir: "models-opus-1", name: "Legacy vs v2 prompt: opus", head: "v2", note: "opus run of the legacy/v2 comparison" },
   { dir: "models-sonnet-1", name: "Legacy vs v2 prompt: sonnet", head: "v2", note: "no harness note (control)" },
   { dir: "m4-ctl-1", name: "Legacy vs v2 prompt: haiku, control", head: "v2", note: "no harness note (control), training cases" },
   { dir: "m4-heldout-1", name: "Legacy vs v2 prompt: haiku, held-out, control", head: "v2", note: "no harness note (control), held-out cases" },
@@ -177,7 +172,7 @@ function promptRun(root, cfg) {
   }).join("");
 
   const body = `<h1>${esc(cfg.name)}</h1><p class="sub">${esc(cfg.note)}. Answers are shared between variants whose prompt text is identical; each answer shows its prompt hash.</p>
-${chips([model, r.effort && `effort ${r.effort}`, r.runs && `${r.runs} runs / case`, setting, `spent ${money(r.ledger?.spent)}`, r.ledger?.stopped ? "stopped at budget" : ""])}
+${chips([model, r.effort && `effort ${r.effort}`, r.runs && `${r.runs} runs / case`, `runs done: ${names.map((v) => `${v} ${num(all(v).runs)}`).join(", ")}`, setting, `spent ${money(r.ledger?.spent)}`, r.ledger?.stopped ? "stopped at budget" : ""])}
 ${hero({ label: `pass rate, ${headVariant}`, value: all(headVariant).passPct, unit: "%", target: null, better: "higher" })}
 <h2>Variants</h2>${summary}
 <h2>By case class (pass rate)</h2>${perClass}
@@ -192,7 +187,7 @@ ${hero({ label: `pass rate, ${headVariant}`, value: all(headVariant).passPct, un
       status: "done",
       headline: { label: `pass rate, ${headVariant}`, value: all(headVariant).passPct, unit: "%", target: null, better: "higher" },
       scores,
-      cost_usd: r.ledger?.spent ?? null,
+      cost_usd: r.ledger?.spent == null ? null : usd(r.ledger.spent),
     },
     body,
     mtimes: [resultsFile, samplesFile],
@@ -204,22 +199,22 @@ function iterSeries(root) {
   const promptData = join(root, "bench", "prompt", "data");
   const dirs = readdirSync(promptData).filter((d) => /^m4-iter-\d+$/.test(d) && existsSync(join(promptData, d, "results.json"))).sort((a, b) => Number(a.slice(8)) - Number(b.slice(8)));
   if (!dirs.length) return [];
-  const rows = dirs.map((d) => { const r = readJson(join(promptData, d, "results.json")); return { d, n: d.slice(8), v: r.variants.v2 ?? Object.values(r.variants)[0], legacy: r.variants.legacy, spent: r.ledger?.spent ?? 0 }; });
+  const rows = dirs.map((d) => { const r = readJson(join(promptData, d, "results.json")); return { d, n: d.slice(8), v: r.variants.v2 ?? Object.values(r.variants)[0], legacy: r.variants.legacy, spent: r.ledger?.spent ?? 0, model: r.model ?? "opus", runs: r.runs }; });
   const last = rows[rows.length - 1];
   const scores = rows.flatMap((x) => METRICS.map(([key, label, better]) => (x.v.aggregate.ALL[key] == null ? null : { label, value: x.v.aggregate.ALL[key], unit: "%", better, group: `iter ${x.n}` }))).filter(Boolean);
   const legacy = rows.find((x) => x.legacy)?.legacy?.aggregate.ALL;
-  const body = `<h1>M4 v2 prompt iterations</h1><p class="sub">Eleven rounds of editing the v2 prompt text, each measured on haiku with the tools note (64 training cases × 3 runs, a smaller budget per round).${legacy ? ` The legacy prompt, measured once in iteration 11, passes ${num(legacy.passPct)}%.` : ""}</p>
+  const body = `<h1>M4 v2 prompt iterations</h1><p class="sub">${rows.length} rounds of editing the v2 prompt text, each measured on ${last.model} with the tools note (${last.v.aggregate.ALL.cases} training cases × ${last.runs ?? "?"} runs, a smaller budget per round).${legacy ? ` The legacy prompt, measured in iteration ${rows.find((x) => x.legacy).n}, passes ${num(legacy.passPct)}%.` : ""}</p>
 ${hero({ label: `pass rate, iteration ${last.n}`, value: last.v.aggregate.ALL.passPct, unit: "%", target: null, better: "higher" })}
 <h2>Iterations</h2>${table(["iteration", "runs", ...METRICS.map((m) => m[1]), "mean chars", "spent"], rows.map((x) => { const a = x.v.aggregate.ALL; return [`<b>${esc(x.n)}</b>`, num(a.runs), ...METRICS.map(([k, , b]) => (b === "lower" ? (a[k] == null ? "–" : `${num(a[k])}%`) : pct(a[k]))), num(a.meanChars), money(x.spent)]; }), [1, 7, 8])}`;
   return [{
     dir: join(promptData, "m4-iter"),
     score: {
       name: "M4 v2 prompt iterations",
-      description: `haiku, ${rows.length} rounds of the v2 prompt text (iteration ${rows[0].n}–${last.n}), pass rate per round`,
+      description: `${last.model}, ${rows.length} rounds of the v2 prompt text (iteration ${rows[0].n}–${last.n}), pass rate per round`,
       status: "done",
       headline: { label: `pass rate, iteration ${last.n}`, value: last.v.aggregate.ALL.passPct, unit: "%", target: null, better: "higher" },
       scores,
-      cost_usd: rows.reduce((s, x) => s + x.spent, 0),
+      cost_usd: usd(rows.reduce((s, x) => s + x.spent, 0)),
     },
     body,
     mtimes: dirs.map((d) => join(promptData, d, "results.json")),
@@ -247,6 +242,8 @@ function longReply(root) {
   const lim = r.limits;
   const target = lim.long.minLines;
   const headV = variants[variants.length - 1];
+  const runsPerCase = run.variants[variants[0]][caseIds[0]]?.n ?? 3;
+  const stuck = variants.every((v) => stat(v, "transformer") && stat(v, "transformer").verdicts.every((x) => x !== "ok"));
   const headline = { label: `transformer answer, median lines (${headV}); a long answer needs ${target}+`, value: stat(headV, "transformer")?.lines.median ?? 0, unit: "lines", target, better: "higher" };
 
   const scores = variants.flatMap((v) => [
@@ -283,7 +280,7 @@ function longReply(root) {
   }).join("");
 
   const cost = Object.entries(r.cost ?? {}).filter(([k]) => !k.startsWith("void")).reduce((s, [, v]) => s + v, 0);
-  const body = `<h1>Head reply length (long-reply bench)</h1><p class="sub">Does the head bot answer at the length the question needs: a long answer for an explanation, a short one for a yes/no, a status card for status? Sonnet, ${run.variants[variants[0]][caseIds[0]]?.n ?? 3} runs per case, tools off. Variants are edits of the length rule in the head prompt.</p>
+  const body = `<h1>Head reply length (long-reply bench)</h1><p class="sub">Does the head bot answer at the length the question needs: a long answer for an explanation, a short one for a yes/no, a status card for status? Sonnet, ${runsPerCase} runs per case, tools off. Variants are edits of the length rule in the head prompt.</p>
 ${chips(["sonnet", `${variants.length} variants`, `${caseIds.length} cases`, `spent ${money(cost)}`, `generated ${r.generated ?? ""}`])}
 ${hero(headline)}
 <h2>Variants</h2><ul class="sub" style="padding-left:18px;margin:0">${variants.map((v) => `<li>${esc(LONG_LABELS[v] ?? v)}</li>`).join("")}</ul>
@@ -295,11 +292,11 @@ ${hero(headline)}
     dir,
     score: {
       name: "Head reply length (long-reply)",
-      description: `sonnet, variants ${variants.join("/")} of the head length rule, ${caseIds.length} cases × 3 runs; the transformer question stays too short in every variant`,
+      description: `sonnet, variants ${variants.join("/")} of the head length rule, ${caseIds.length} cases × ${runsPerCase} runs${stuck ? "; the transformer question stays too short in every variant" : ""}`,
       status: "done",
       headline,
       scores,
-      cost_usd: Math.round(cost * 10000) / 10000,
+      cost_usd: usd(cost),
     },
     body,
     mtimes: [file, join(dir, "cases.json")],
@@ -327,10 +324,14 @@ function main() {
       const scoreFile = join(b.dir, "score.json");
       const boardFile = join(b.dir, "board.html");
       assertPrivate(scoreFile);
-      mkdirSync(b.dir, { recursive: true });
+      assertPrivate(boardFile);
       const score = { schema: 1, ...b.score, updated: iso(newest(b.mtimes) || Date.now()), board: "board.html" };
+      const html = page(score.name, b.body);
+      const bytes = Buffer.byteLength(html);
+      if (bytes > MAX_BOARD_BYTES) throw new Error(`${relative(root, boardFile)} would be ${bytes} bytes (limit ${MAX_BOARD_BYTES}; the host loads at most 4 MB per file): shorten what the adapter prints`);
+      mkdirSync(b.dir, { recursive: true });
       writeFileSync(scoreFile, `${JSON.stringify(score, null, 2)}\n`);
-      writeFileSync(boardFile, page(score.name, b.body));
+      writeFileSync(boardFile, html);
       n++;
       console.log(`${relative(root, scoreFile)}  ${score.headline.label}: ${num(score.headline.value)}${score.headline.unit}`);
     }
