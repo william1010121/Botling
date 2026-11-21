@@ -15,7 +15,8 @@ import { type ApprovalAskView, type BotView } from "../../contract";
 import { Client, RequestFailed } from "../client";
 import { DELIVERY_UNCONFIRMED } from "../delivery";
 import { WorkspaceStore } from "../store";
-import { chatState, subagentState } from "../payload";
+import { chatState, chatStyleSetting, subagentState } from "../payload";
+import { COMPOSER_MODEL_KEYS } from "./composer-model-keys";
 import { chatPlugins, useChatSlotsVersion } from "../chat-slot";
 import { chatLinkOffered, keybindingsOf, offered, type PluginMenu } from "../plugin-commands";
 import { ChatStateChannel } from "../chat-state-channel";
@@ -95,7 +96,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     if (!quoted && askRef.current?.botId === chat.botId) quoted = askReference(askRef.current.worker, askRef.current.ownerName);
     const { state, extras } = current.subagent ? subagentState(bot, current.subagent) : chatState(bot, chat, new Date(), quoted, {
       components: current.components, look: current.settings?.botLook ?? "original",
-      lang: current.settings?.effectiveLanguage ?? null, chatAvatarSize: current.settings?.chatAvatarSize ?? null, bots: current.bots,
+      lang: current.settings?.effectiveLanguage ?? null, chatAvatarSize: current.settings?.chatAvatarSize ?? null, chatStyle: chatStyleSetting(current.settings), bots: current.bots,
       // Developer mode with Botling's source among the projects: replies get "not right" (`feedback`).
       feedback: !!current.settings?.developerMode && current.bots.some((candidate) => candidate.id === current.settings?.developerProject && candidate.role === "manager"),
       // The chat's menus are what the kernel slots of `botling.chat` hold (chat-slot.ts).
@@ -309,9 +310,10 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
             if (action.operation === 'settings') return client.request({type:'bot.settings',botId});
             if (action.operation === 'catalog' && ['claude','codex','agy'].includes(String(action.value)))
               return client.request({type:'engine.models',botId,engine:action.value as 'claude'|'codex'|'agy'});
+            if (action.operation === 'machines') return client.request({type:'machines.view'});
             if (action.operation === 'save') {
               const change = action.value;
-              if (!change || typeof change !== 'object' || Array.isArray(change) || !Object.keys(change).length || Object.keys(change).some(key=>!['model','codexModel','agyModel','effort'].includes(key))) throw new Error('Invalid model setting');
+              if (!change || typeof change !== 'object' || Array.isArray(change) || !Object.keys(change).length || Object.keys(change).some(key=>!COMPOSER_MODEL_KEYS.includes(key))) throw new Error('Invalid model setting');
               // Core command validation remains authoritative for IDs and effort values.
               return client.request({type:'bot.configure',botId,...change});
             }
@@ -331,7 +333,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           return;
         }
         case "shellCommand":
-          if (nativeEditor() && (["settings", "rightPanel", "workers", "browser", "sidebar", "search", "subBots", "roomBack", "roomForward"].includes(String(action.command)) || pinnedNumber(String(action.command)) !== null)) {
+          if (nativeEditor() && (["settings", "rightPanel", "botSettings", "workers", "browser", "sidebar", "search", "subBots", "roomBack", "roomForward"].includes(String(action.command)) || pinnedNumber(String(action.command)) !== null)) {
             window.dispatchEvent(new CustomEvent("botling:chat-command", { detail: action.command }));
           }
           return;

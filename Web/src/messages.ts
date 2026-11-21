@@ -88,7 +88,8 @@ export function messageElement(message: MessageView, components: Record<string, 
 
 export function reactionBar(message: MessageView): HTMLElement {
   const bar = document.createElement("div");
-  bar.className = "reactions";
+  // Reactions already given stay in sight; the "add" button and an empty row show on hover (chat/05-compact.css).
+  bar.className = message.reactions?.length ? "reactions has-reactions" : "reactions";
   const send = (emoji: string, present: boolean) => post({ type: "setReaction", messageID: message.id, emoji, present });
   for (const reaction of message.reactions ?? []) {
     const chip = document.createElement("button");

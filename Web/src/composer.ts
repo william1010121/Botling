@@ -1,4 +1,5 @@
 import { ComposerModels } from './composer-models';
+import { SessionSettings } from './session-settings';
 import { renderFilePreview, fileReference, emphasizePath } from "./file-preview";
 import type { ProjectFile, FilePreview } from "./composer-host";
 import { defaultKeymap, history, historyKeymap, insertNewlineAndIndent } from "@codemirror/commands";
@@ -79,6 +80,8 @@ export class Composer {
   private readonly answerHint: HTMLElement;
   private answer: AnswerWithView | null = null;
   private readonly models: ComposerModels;
+  /** The ⚙ button beside send and the popover it opens: this bot's models, workers and machine (session-settings.ts). */
+  private readonly session: SessionSettings;
   /** The submit half (composer-submit.ts): state sync, sending, "Answer with", chips. */
   private readonly submitPart = new ComposerSubmit(this);
   /** Explicit choices awaiting the app's saved state, keyed so switching chats keeps them. */
@@ -118,6 +121,8 @@ export class Composer {
     this.root = document.createElement("div");
     this.root.className = "composer";
     this.models = new ComposerModels(this.root, () => this.refreshSend());
+    this.session = new SessionSettings(this.root, () => this.refreshSend());
+    this.session.button.addEventListener("click", () => this.models.close(false), { capture: true });
     this.submissionStatus.setAttribute("role", "status");
     this.submissionStatus.className = "composer-submission-status";
     this.root.append(this.submissionStatus);
@@ -159,7 +164,7 @@ export class Composer {
     const gap = document.createElement("span");
     gap.className = "composer-gap";
     row.append(editorHost);
-    tools.append(plus, this.answerRow, this.answerHint, gap, this.sendButton);
+    tools.append(plus, this.answerRow, this.answerHint, gap, this.session.button, this.sendButton);
     this.mentionList = document.createElement("div");
     this.mentionList.className = "mention-list";
     this.mentionList.setAttribute("role", "listbox");

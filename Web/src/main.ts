@@ -17,6 +17,7 @@ import { watchFileDrops } from "./drops";
 import { setWindowVisible } from "./visible";
 import { animateSeenArrivals, setSeenHeads } from "./heads";
 import { redrawKeepingMedia } from "./media-keep";
+import { applyChatStyle, markLatest } from "./chat-style";
 
 // Before anything listens for keys: an input method's Return never reaches a page handler.
 installImeGuard(window);
@@ -162,6 +163,7 @@ class Chat {
     } else {
       document.documentElement.style.removeProperty("--chat-avatar-size");
     }
+    applyChatStyle(document.body, state.chatStyle);
     const subagentID = state.subagent?.id ?? null;
     const switched = state.botID !== this.botID || subagentID !== this.subagentID;
     let animateArrivals = !switched && !redrawing;
@@ -306,6 +308,7 @@ class Chat {
       previous = entry.element;
     }
 
+    markLatest(this.list, this.newestID);
     this.plugins.decorations.update(state, (id) => this.drawn.get(id)?.element ?? null);
 
     const runs = !state.working ? [] : !state.subagent && state.liveRuns ? state.liveRuns : [{

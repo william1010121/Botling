@@ -10,13 +10,25 @@ export class DeliveryUncertain extends Error {
 export interface ProjectFile { path: string; url: string }
 export interface FilePreview { text: string; status: "text" | "truncated" | "binary" | "unavailable" }
 export type ModelEngine = 'claude' | 'codex' | 'agy';
-export interface ModelPreferences { botId: string; engines: ModelEngine[]; model: string | null; codexModel: string | null; agyModel: string | null; effort: string | null }
-export type ModelChange = Partial<Pick<ModelPreferences, 'model' | 'codexModel' | 'agyModel' | 'effort'>>;
+export interface CodexWorkerSettings { model: string | null; effort: string | null; fast: boolean | null }
+export interface ModelPreferences {
+  botId: string; engines: ModelEngine[]; model: string | null; codexModel: string | null; agyModel: string | null; effort: string | null;
+  /** The ⚙ popover's extra fields (the bot's own settings, as the bot settings page reads them). */
+  primaryEffective?: ModelEngine; efforts?: Partial<Record<ModelEngine, string | null>>;
+  subagentModel?: string | null; subagentEffort?: string | null; codexWorkers?: CodexWorkerSettings | null;
+  agyWorkerModel?: string | null; agyWorkerEffort?: string | null; workerMachine?: string | null;
+}
+export type ModelChange = Partial<Pick<ModelPreferences, 'model' | 'codexModel' | 'agyModel' | 'effort' | 'subagentModel' | 'subagentEffort' | 'codexWorkers' | 'agyWorkerModel' | 'agyWorkerEffort' | 'workerMachine' | 'efforts'>>;
+/** The approved machines Claude workers can run on (Settings › Machines). */
+export interface MachineChoices { enabled: boolean; machines: { name: string; trust: string }[] }
 export interface ModelCatalog { status: string; message: string; models: {id: string; name: string; isDefault: boolean; efforts: string[] | null}[] }
 export interface ComposerHost {
   modelSettings?(botID: string): Promise<ModelPreferences>;
   modelCatalog?(botID: string, engine: ModelEngine): Promise<ModelCatalog>;
   configureModels?(botID: string, change: ModelChange): Promise<ModelPreferences>;
+  machines?(botID: string): Promise<MachineChoices>;
+  /** Opens this bot's full settings page in the app ("Full settings…" in the ⚙ popover). */
+  openBotSettings?(): void;
   searchFiles?(botID: string, query: string): Promise<{files: ProjectFile[]; limited: boolean}>;
   previewFile?(botID: string, path: string): Promise<FilePreview>;
   send(action: { type: 'send'; botID: string; text: string; to?: string }, lateResult?: (result: DeliveryResult) => void): Promise<void>;

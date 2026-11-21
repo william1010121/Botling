@@ -121,6 +121,8 @@ setComposerHost({
   modelSettings: botID => modelRequest(botID, 'settings'),
   modelCatalog: (botID, engine) => modelRequest(botID, 'catalog', engine),
   configureModels: (botID, change) => modelRequest(botID, 'save', change),
+  machines: botID => modelRequest(botID, 'machines'),
+  openBotSettings: () => toShell({botling: 'action', action: {type: 'shellCommand', command: 'botSettings'}}),
   searchFiles: (botID, query) => projectRequest(botID, "searchProjectFiles", query),
   previewFile: (botID, path) => projectRequest(botID, "previewProjectFile", path),
   uncertainSend(botID) { return requests.unknown(botID).find(item => item.type === 'send')?.requestID; },
