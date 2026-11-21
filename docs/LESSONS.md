@@ -223,7 +223,7 @@ Three kinds of mistakes, one category per evidence line:
   Maintainer ids are made, tests on main failed; the first fix repaired two of them, five more with the same cause
   failed until a second fix, and a later merge (`be8be56b`) was blamed in the meantime.
 - Tags: merge, test
-- Status: promoted → CS-04 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19; seen on 3 more days after promotion, mechanical guard proposed in the 2026-11-19 report; days 8 with 2026-11-20, 2026-11-21 and 2026-11-22; seen again on both days after the mechanical guard was proposed, the coordinator has not decided yet)
+- Status: promoted → CS-04 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19; seen on 3 more days after promotion, mechanical guard proposed in the 2026-11-19 report; days 7 with 2026-11-20 and 2026-11-21; seen again on both days after the mechanical guard was proposed, the coordinator has not decided yet)
 - Evidence:
   - 2026-11-15 | bad-merge | `fix-main-tests-review.md` (tests failing on main since M5-04g `ff352ce8` and M5-13a) | fix `8f296801`, merge `5159a781`
   - 2026-11-15 | bad-merge | (no review file; commit message) five more botlingd tests failing on main since `ff352ce8`, first blamed on M5-18a `be8be56b` | fix `fad57516`, merge `4dbe4909`
@@ -237,8 +237,6 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-20 | bad-merge | (no review file; commit messages) after the M3+M2 merges the `plugin-kernel-acceptance` test did not pin the three kernel goldens M2 re-recorded (found by the remote run's received values), and `card-recall-70` was merged with a re-recorded prompt matrix on the merged code | fix `ad48b7f54`, merge `d79040eb3`
   - 2026-11-20 | bad-merge | (no review file; commit messages) after the M5+M6+M7 merges typecheck errors and worker slot parity needed a fix commit; after the M8 merge strict TS errors in its unit tests and an agy runtime-gates test still on the old coordinator wording | fix `3d9c3b7dd`, `3eebc6447`, `797d463af`, merge `84787fd84`
   - 2026-11-21 | bad-merge | (no review file; commit messages) after the M8b merge the prompt matrix and the agentWiring fakes missed `v2.bot-skills` / `specialSkillsReady`; the mem-guard review fixed tests broken by main's drift (ScriptClient joins `res.part`, `head.test` follows M8's engine layer) | fix `45a6bd66a`, `aa2b06e5e`, merge `6edecd927`
-  - 2026-11-21 | bad-merge | (no review file; commit message) after the card-grid change `tokens.test` did not know the three new chat spacing tokens (it failed in the Web run) | fix `fc45371f5`, merge `3368591ba`
-  - 2026-11-22 | bad-merge | (no review file; commit message) after the PR 1+2 merge the retired `Parsed.cards` was still read in `head-turn.ts` and the prompt-matrix helper had a `c.instructionsFile` typo (the prompt matrix re-recorded); the PR 3a+3b merge needed a type-seam fix commit | fix `39b68b15d`, `4d3d370ff`, merge `e45bfd752`, `1b9d5276c`
 
 ## L-012 · A fix commit gets its own probe tests and a fresh mutation check
 - Rule: each fix in a review round comes with the probe that failed before it, and the fix round's single
@@ -403,7 +401,7 @@ Three kinds of mistakes, one category per evidence line:
   that lacked a value the code writes (`TraceData.by`), a nullable id, a storage type that asked for more than it
   needs, an untyped test dependency fixed twice, an import name that clashed with an export of the same file.
 - Tags: build, test
-- Status: promoted → CS-06 (days 3 of 3: 2026-11-16, 2026-11-17, 2026-11-18; seen on 4 more days after promotion: 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22; mechanical guard proposed in the 2026-11-20 report, the coordinator has not decided yet)
+- Status: promoted → CS-06 (days 3 of 3: 2026-11-16, 2026-11-17, 2026-11-18; seen on 3 more days after promotion: 2026-11-19, 2026-11-20, 2026-11-21; mechanical guard proposed in the 2026-11-20 report, the coordinator has not decided yet)
 - Evidence:
   - 2026-11-16 | bad-merge | (no review file; commit messages) a line id can be null in `shell-fallback.test.ts`; the layout store's storage type asked for more than get and set | fix `c42bd5c5`, `81625739`
   - 2026-11-17 | bad-merge | `board-empty-plus-review.md` F1 (`subagent: true` is a type error, found by reading); `TraceData.by` lacked "app" ("typecheck failed after the merge"); `phase3a.spec` missed an import and the prompt helper's profile types | fix `860007e0`, `7ae93822`
@@ -413,7 +411,6 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-20 | bad-merge | (no review file; commit messages) the merge confirmation of M3+M2 found type errors in source and four tests (`ownSkill` read `c.skills` through a Record, a `promptSection` kind, a spy callback type, `Stub.commandGuide`'s parameter, `slot.tool`); a symbol key against `Record<string, unknown>` in an engine-layer test | fix `4248d69e4`, `fd58c19f8`
   - 2026-11-20 | bad-merge | (no review file; commit messages) post-merge strict TS errors in the M8 unit tests, and a post-merge typecheck fix for M5+M6+M7 | fix `3eebc6447`, `3d9c3b7dd`, merge `84787fd84`
   - 2026-11-21 | bad-merge | (no review file; commit message) `title-bar.test.ts` passed TopBar's children outside the props object (TS2769), found only by the final typecheck | fix `bb1731ecb`
-  - 2026-11-22 | bad-merge | (no review file; commit message) after the PR 1+2 merge a `c.instructionsFile` typo and a read of a retired field reached main | fix `39b68b15d`
 
 ## L-023 · A sentence in a prompt or brief that names an ability is true for every engine that receives it
 - Rule: a sentence in a bot prompt, worker brief or guide that names a tool, script, block kind or ability is checked
