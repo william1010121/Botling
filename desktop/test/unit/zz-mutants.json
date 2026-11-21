@@ -1,0 +1,522 @@
+[
+[
+"K1 an empty change passes the relay",
+"src/renderer/chat-frame/composer-model-keys.ts",
+"if (!keys.length || keys.some",
+"if (keys.some",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"K2 any key passes the relay",
+"src/renderer/chat-frame/composer-model-keys.ts",
+"keys.some((key) => !COMPOSER_MODEL_KEYS.includes(key))",
+"false",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"K3 arrays not refused (expected equivalent: an array's keys are indexes)",
+"src/renderer/chat-frame/composer-model-keys.ts",
+" || Array.isArray(value)) return null;",
+") return null;",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"K4 primary allowed",
+"src/renderer/chat-frame/composer-model-keys.ts",
+"\"workerMachine\", \"efforts\",\n];",
+"\"workerMachine\", \"efforts\", \"primary\",\n];",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"K5 the full machine view reaches the page",
+"src/renderer/chat-frame/composer-model-keys.ts",
+"machines: view.machines.map((machine) => ({ name: machine.name, trust: machine.trust }))",
+"machines: view.machines",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"C1 ChatFrame sends the full machines.view",
+"src/renderer/chat-frame/ChatFrame.tsx",
+"return machineChoices(await client.request({type:'machines.view'}));",
+"return client.request({type:'machines.view'});",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"C2 ChatFrame saves an invalid change",
+"src/renderer/chat-frame/ChatFrame.tsx",
+"if (!change) throw new Error('Invalid model setting');",
+"if (false) throw new Error('Invalid model setting');",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"C3 botSettings not routed",
+"src/renderer/chat-frame/ChatFrame.tsx",
+"\"rightPanel\", \"botSettings\", \"workers\"",
+"\"rightPanel\", \"workers\"",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"A1 App ignores botSettings",
+"src/renderer/App.tsx",
+"(event as CustomEvent).detail === \"botSettings\"",
+"(event as CustomEvent).detail === \"botSettingz\"",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"W1 wire: extra top-level keys in machines",
+"src/editor-host-wire.ts",
+"Object.keys(result).every(key=>['enabled','machines'].includes(key))&&",
+"",
+[
+"test/unit/compact-chat.test.ts",
+"test/unit/composer-model-transport.test.ts"
+]
+],
+[
+"W2 wire: extra keys per machine",
+"src/editor-host-wire.ts",
+"Object.keys(m).every(key=>['name','trust'].includes(key))&&",
+"",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"W3 wire: long names",
+"src/editor-host-wire.ts",
+"&&m.name.length<=64",
+"",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"W4 wire: any trust",
+"src/editor-host-wire.ts",
+"&&['asked','trusted','revoked'].includes(m.trust)",
+"",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"W5 wire: any count",
+"src/editor-host-wire.ts",
+"&&result.machines.length<=100",
+"",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"W6 wire: enabled any type",
+"src/editor-host-wire.ts",
+"&&typeof result.enabled==='boolean'&&result.machines",
+"&&result.machines",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"W7 wire: machines branch dropped (reply falls to the settings check)",
+"src/editor-host-wire.ts",
+"if(Array.isArray(result.machines))return ",
+"if(false)return ",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"P1 payload sends bubble too",
+"src/renderer/payload.ts",
+"...(chatStyle === \"flat\" ? { chatStyle } : {}),",
+"...({ chatStyle }),",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"P2 chatStyleSetting takes anything",
+"src/renderer/payload.ts",
+"?.chatStyle === \"flat\" ? \"flat\" : \"bubble\";",
+"?.chatStyle ? \"flat\" : \"bubble\";",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"S1 send button not held while the popover saves",
+"../Web/src/composer-submit.ts",
+"this.models.blocked(this.draftKey) || this.session.blocked(this.draftKey))) ||",
+"this.models.blocked(this.draftKey))) ||",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"S2 Return sends while the popover saves",
+"../Web/src/composer-submit.ts",
+"(this.models.blocked(this.draftKey) || this.session.blocked(this.draftKey))) return false;",
+"(this.models.blocked(this.draftKey))) return false;",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"SS1 button shown in a worker's chat",
+"../Web/src/session-settings.ts",
+"const can = available && !!composerHost",
+"const can = !!composerHost",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"SS2 bot switch keeps the popover",
+"../Web/src/session-settings.ts",
+"if (bot !== this.bot) { this.bot = bot; if (this.panel) this.close(false); }",
+"if (bot !== this.bot) { this.bot = bot; }",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"SS3 unavailable keeps the popover",
+"../Web/src/session-settings.ts",
+"if (!can && this.panel) this.close(false);",
+"",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"SS4 stale settings answer drawn",
+"../Web/src/session-settings.ts",
+"if (epoch !== this.generation) return;\n      this.settings = settings;",
+"this.settings = settings;",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"SS5 stale catalogs drawn",
+"../Web/src/session-settings.ts",
+"if (epoch !== this.generation) return;\n      this.catalogs",
+"this.catalogs",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"SS6 two saves at once",
+"../Web/src/session-settings.ts",
+"if (this.pending.has(bot) || !composerHost?.configureModels) return;",
+"if (!composerHost?.configureModels) return;",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"SS7 stale save answer kept",
+"../Web/src/session-settings.ts",
+"if (epoch === this.generation) this.settings = settings;",
+"this.settings = settings;",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"SS8 untrusted machines offered",
+"../Web/src/session-settings.ts",
+"this.machines.machines.filter((machine) => machine.trust === \"trusted\")",
+"this.machines.machines",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"SS9 machine row without a Claude head",
+"../Web/src/session-settings.ts",
+"if (settings.engines.includes(\"claude\") && (trusted.length || current))",
+"if ((trusted.length || current))",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"SS10 case-sensitive machine selection",
+"../Web/src/session-settings.ts",
+"listed?.value ?? current ?? \"\"",
+"current ?? \"\"",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"SS11 primary not checked against engines",
+"../Web/src/session-settings.ts",
+"settings.primaryEffective && settings.engines.includes(settings.primaryEffective) ?",
+"settings.primaryEffective ?",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"SS12 saved model dropped from the list",
+"../Web/src/session-settings.ts",
+"if (row.model && row.model !== \"default\" && !models.some((model) => model.id === row.model)) options.push",
+"if (false) options.push",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"SS13 machines disabled still offered",
+"../Web/src/session-settings.ts",
+"this.machines?.enabled ? this.machines",
+"this.machines ? this.machines",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"Q1 several questions are instant",
+"../Web/src/question-group.ts",
+"questions.length === 1 && !questions[0]!.multiple",
+"!questions[0]!.multiple",
+[
+"test/unit/compact-chat.test.ts",
+"test/unit/question-group-answer.test.ts"
+]
+],
+[
+"Q2 multiple-choice is instant",
+"../Web/src/question-group.ts",
+"questions.length === 1 && !questions[0]!.multiple",
+"questions.length === 1",
+[
+"test/unit/compact-chat.test.ts",
+"test/unit/question-group-answer.test.ts"
+]
+],
+[
+"Q3 sendAll sends twice",
+"../Web/src/question-group.ts",
+"if (sent || !onSubmit || drafts.some",
+"if (!onSubmit || drafts.some",
+[
+"test/unit/compact-chat.test.ts",
+"test/unit/question-group-answer.test.ts"
+]
+],
+[
+"Q4 a click does not send",
+"../Web/src/question-group.ts",
+"        if (instant) sendAll();\n",
+"",
+[
+"test/unit/compact-chat.test.ts",
+"test/unit/question-group-answer.test.ts"
+]
+],
+[
+"Q5 Skip does not send",
+"../Web/src/question-group.ts",
+"if (instant && draft.skipped) sendAll();",
+"",
+[
+"test/unit/compact-chat.test.ts",
+"test/unit/question-group-answer.test.ts"
+]
+],
+[
+"Q6 instant keeps Submit",
+"../Web/src/question-group.ts",
+"if (onSubmit && !instant) {",
+"if (onSubmit) {",
+[
+"test/unit/compact-chat.test.ts",
+"test/unit/question-group-answer.test.ts"
+]
+],
+[
+"Q7 sendAll sends an unanswered draft",
+"../Web/src/question-group.ts",
+" || drafts.some((draft) => !answered(draft))) return;\n    sent = true;",
+") return;\n    sent = true;",
+[
+"test/unit/compact-chat.test.ts",
+"test/unit/question-group-answer.test.ts"
+]
+],
+[
+"F1 plain choice double click",
+"../Web/src/component-live.ts",
+"if (sent || !onPick) return;",
+"if (!onPick) return;",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"F2 plain Other Enter twice",
+"../Web/src/component-live.ts",
+"if (sent || !words) return;",
+"if (!words) return;",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"F3 plain Other empty sends",
+"../Web/src/component-live.ts",
+"if (sent || !words) return;",
+"if (sent) return;",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"F4 answered question keeps Other",
+"../Web/src/component-live.ts",
+"if (onText && !answered) {",
+"if (onText) {",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"F5 lock leaves the buttons enabled",
+"../Web/src/component-live.ts",
+"buttons.forEach((button) => { button.disabled = true; });",
+"",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"MB1 tool question gets Other",
+"../Web/src/message-body.ts",
+"onAnswer && !choices.some((choice) => choice.action) ?",
+"onAnswer ?",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"MB2 Ignore on the first of several Other lines",
+"../Web/src/message-body.ts",
+"const line = lines.length === 1 ? lines[0] : null;",
+"const line = lines[0] ?? null;",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"MB3 Ignore always under the card",
+"../Web/src/message-body.ts",
+"    if (line) {\n      line.append(ignoreQuestionButton(message.id));",
+"    if (false) {\n      line!.append(ignoreQuestionButton(message.id));",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"R1 empty reactions list is has-reactions",
+"../Web/src/messages.ts",
+"message.reactions?.length ? \"reactions has-reactions\"",
+"message.reactions ? \"reactions has-reactions\"",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"CS1 markLatest keeps old latest",
+"../Web/src/chat-style.ts",
+"if (row.dataset.id !== id) row.classList.remove(\"latest\");",
+"",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"CS2 chatStyleOf any truthy is flat",
+"../Web/src/chat-style.ts",
+"return value === \"flat\" ? \"flat\" : \"bubble\";",
+"return value ? \"flat\" : \"bubble\";",
+[
+"test/unit/compact-chat.test.ts"
+]
+],
+[
+"CU1 every summary compact",
+"builtin-plugins/botling.catchup/src/group.ts",
+"const compact = view.state === \"ready\";",
+"const compact = true;",
+[
+"builtin-plugins/botling.catchup/test/compact.test.ts"
+]
+],
+[
+"CU2 unfold does nothing",
+"builtin-plugins/botling.catchup/src/group.ts",
+"const open1 = !compact || expanded;",
+"const open1 = !compact;",
+[
+"builtin-plugins/botling.catchup/test/compact.test.ts"
+]
+],
+[
+"CU3 opened state shared by every summary",
+"builtin-plugins/botling.catchup/src/group.ts",
+"const owner = `${state.botID}:${view.key}`;",
+"const owner = `${state.botID}`;",
+[
+"builtin-plugins/botling.catchup/test/compact.test.ts",
+"builtin-plugins/botling.catchup/test/group.test.ts",
+"builtin-plugins/botling.catchup/test/viewer.test.ts"
+]
+],
+[
+"CU4 unfold not toggled back",
+"builtin-plugins/botling.catchup/src/group.ts",
+"if (CatchUpGroup.expanded.has(this.owner)) CatchUpGroup.expanded.delete(this.owner); else CatchUpGroup.expanded.add(this.owner);",
+"CatchUpGroup.expanded.add(this.owner);",
+[
+"builtin-plugins/botling.catchup/test/compact.test.ts"
+]
+],
+[
+"CU5 expanded and drawnKey reset both dropped (redraw guard pair)",
+"builtin-plugins/botling.catchup/src/group.ts",
+[
+"const drawKey = JSON.stringify([view, open, expanded, avatars",
+"this.drawnKey = \"\";\n      this.update(this.view, this.context);\n      this.head.querySelector<HTMLElement>('[data-action=\"unfold\"]')"
+],
+[
+"const drawKey = JSON.stringify([view, open, avatars",
+"this.update(this.view, this.context);\n      this.head.querySelector<HTMLElement>('[data-action=\"unfold\"]')"
+],
+[
+"builtin-plugins/botling.catchup/test/compact.test.ts"
+]
+]
+]
