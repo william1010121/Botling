@@ -1,6 +1,6 @@
-// A Markdown result in an artifacts folder gets the 「網頁預覽卡片」 card a result page gets (approved 2026-11-04): found
-// in a reply's links, titled by its first `# heading`, served from botling-card://preview as a page the chat's markdown
-// draws (tables, code, LaTeX, pictures beside it), with no scripts.
+// A Markdown result in an artifacts folder (approved 2026-11-04) is found in a reply's links and titled by its first
+// `# heading`; since 2026-11-21 it is not previewed in the chat (a button opens it), and opened it is served from
+// botling-card://preview as a page the chat's markdown draws (tables, code, LaTeX, pictures beside it), with no scripts.
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,7 +42,9 @@ describe("its title", () => {
     writeFileSync(plain, "no heading here");
     const one = JSON.parse(cardData(JSON.stringify({ path: titled, title: "link label" })));
     expect(one).toMatchObject({ title: "Why the loss rises", name: "why-loss.md", missing: false, url: pathToFileURL(titled).href });
-    expect(one.src).toMatch(/^botling-card:\/\/preview\/.*why-loss\.md\?v=\d+$/);
+    // A Markdown result gets no preview (2026-11-21): no src, the chat draws a button (report-button.test.ts).
+    expect(one).not.toHaveProperty("src");
+    expect(one.report).toBe("md");
     expect(JSON.parse(cardData(JSON.stringify({ path: plain }))).title).toBe("draft-notes");
   });
 

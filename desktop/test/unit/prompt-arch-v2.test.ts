@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { KINDS } from "../helpers/prompt-matrix";
-import { composeSystem, fragmentById, makeContext, normalize, sectionSizes, V2_SECTIONS, type NormalInput } from "../../src/core/prompt-arch";
+import { composeClaudeWorker, composeSystem, fragmentById, makeContext, normalize, sectionSizes, V2_SECTIONS, type NormalInput } from "../../src/core/prompt-arch";
 import { V2_AGY_HEAD_BUDGET, V2_CODEX_HEAD_BUDGET, V2_HEAD_BUDGET, V2_MAIN_BUDGET, V2_MAIN_SECTION_BUDGETS, V2_MAINTAINER_BUDGET, V2_MAINTAINER_SECTION_BUDGETS, V2_SECTION_BUDGETS } from "../../src/core/prompt-arch/schema";
 import type { DesktopLayer, HeadsSettings, MaintainerFacts, SectionId, SlotEntry } from "../../src/core/prompt-arch/types";
 import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots } from "../../src/core/prompts";
@@ -263,8 +263,29 @@ describe("what the sections say", () => {
   it("B9: a screenshot or a preview goes inline as an image, a page only when the user asks or agrees", () => {
     const reply = section("reply");
     expect(reply).toContain("![caption](file://path)");
-    expect(reply).toContain("then offer a page");
+    expect(reply).not.toContain("then offer a page");
     expect(section("invariants")).toContain("unless the user asked for it or agreed");
+  });
+
+  it("a long result is written in the reply itself, not into a .md file or a page, for every engine and kind of head (2026-11-21)", () => {
+    for (const engine of ["claude", "codex", "agy"] as const) {
+      for (const name of ["manager", "main"]) {
+        const reply = section("reply", textOf(name, { engine }));
+        expect(reply, `${engine}/${name}`).toContain("A long result the user asked for or needs (investigation, report, review)");
+        expect(reply, `${engine}/${name}`).toContain("write it all in this reply, conclusion first");
+        expect(reply, `${engine}/${name}`).toContain("headings, lists and tables (3-sentence and plain-prose limits do not apply)");
+        expect(reply, `${engine}/${name}`).toContain("a .md file or page when the user asks.");
+        expect(reply, `${engine}/${name}`).not.toMatch(/then offer (a|a local) page/);
+      }
+    }
+    // The short shapes keep their 3-sentence rule and the long shape says it is the exception.
+    expect(section("reply")).toContain("at most 3 short plain sentences");
+    expect(section("reply")).toContain("3-sentence and plain-prose limits do not apply");
+    // The plain-prose rule it lifts is still there for every other reply, and the long shape claims no visual kind.
+    expect(section("reply")).toContain("Plain prose, no headings, no bullet list or table for status, options or data.");
+    expect(section("reply")).not.toMatch(/A long result[^\n]*comparison/);
+    // A Claude worker's findings go in its final message, not a .md file (the coordinator relays them inline).
+    expect(section("reply", composeClaudeWorker({ coordinatorName: "BotA" }).text)).toContain("Findings to relay go in your final message, not a .md file.");
   });
 
   it("B20: <engine> says the reply rules win over Claude Code's own defaults, and what a page is for each results setting", () => {

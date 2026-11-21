@@ -697,14 +697,16 @@ async function openResult(botId: string, url: string): Promise<{ opened: boolean
   const markdown = markdownLinkPath(url);
   return markdown ? markdownPreview(markdown, url) : openLink(url);
 }
-async function openOrdinaryLink(botId: string, url: string, source: "user" | "component", messageId?:string,pinId?:string,reveal=false,preview=false,cardImage?:string,external=false,sender?:WebContents): Promise<{opened:boolean;previewURL?:string}> {
+async function openOrdinaryLink(botId: string, url: string, source: "user" | "component", messageId?:string,pinId?:string,reveal=false,preview=false,cardImage?:string,external=false,sender?:WebContents,report=false): Promise<{opened:boolean;previewURL?:string}> {
   // A file attached in this chat, as the chat page shows it (served by the chat origin): the file it
   // names, which the core accepts only when a line of this chat has it (1.x opens it like any link).
   url = attachmentFile(url, botId) ?? url;
+  // A report button's press is the user's own (ChatFrame drops any other); a `report` from anywhere else is refused.
+  if (report && source !== "user") throw Object.assign(new Error("A report opens only from your own press of its button."),{code:"not_found"});
   const access = await core.call({type:"link.authorize",source,botId,url,...(messageId?{messageId}:{}),...(pinId?{pinId}:{}),...(cardImage?{cardImage}:{})});
   if (!(source === "user" && /^(https?|mailto):/i.test(url)) && !access.linked) throw Object.assign(new Error("That link is not in this chat."),{code:"not_found"});
   const pane = sender ? browserFor(sender) : null;
-  const way = linkOpenWay({ url, source, preview, reveal, external, pane: !!pane });
+  const way = linkOpenWay({ url, source, preview, reveal, external, report, pane: !!pane });
   if (way === "pane") {
     // A local PDF (browser-pdf.ts) the pane cannot show (not a readable PDF) opens as any other file does.
     const pdf = linkPdfPath(url);
@@ -829,7 +831,7 @@ async function handleInMain(cmd: Command, sender: WebContents, via?: { plugin: s
         reveal: (path) => { openedResults.push(path); if (process.env.BOTLING_NO_EXTERNAL !== "1") shell.showItemInFolder(path); },
       });
     }
-    case "link.open": return openOrdinaryLink(cmd.botId, cmd.url, cmd.source,cmd.messageId,cmd.pinId,cmd.reveal===true,cmd.preview===true,cmd.cardImage,cmd.external===true,sender);
+    case "link.open": return openOrdinaryLink(cmd.botId, cmd.url, cmd.source,cmd.messageId,cmd.pinId,cmd.reveal===true,cmd.preview===true,cmd.cardImage,cmd.external===true,sender,cmd.report===true);
     case "doctor.copy": return copyDoctorFix(cmd.tool, await core.call({ type: "doctor.view" }), text => clipboard.writeText(text));
     case "chat.reloadPage": return { reloaded: await reloadNativeEditor(sender) };
     case "updates.check": return announce(await updater.check(cmd.manual));

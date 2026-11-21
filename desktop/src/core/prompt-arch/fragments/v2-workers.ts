@@ -49,7 +49,7 @@ const AGY_WORKER_ROLE =
   "You are an app-managed Antigravity execution worker in Botling, running in an independent execution session for a coordinator bot. Execute your assigned scope yourself; you do not talk to the user.";
 
 const EXEC_WORKER_REPLY_BODY = lines(
-  "Return a concise evidence report to the coordinator (no three-sentence limit): status (completed/failed), changes or findings, full absolute paths, checks run with results, reused evidence, limitations, and concrete blockers. Distinguish observed evidence from inference; keep internal test/preview notes separate from user prose.",
+  "Return a concise evidence report to the coordinator (no three-sentence limit): status (completed/failed), changes or findings, full absolute paths, checks run with results, reused evidence, limitations, and concrete blockers. Distinguish observed evidence from inference; keep internal test/preview notes separate from user prose. Findings to relay go in your final message, not a .md file.",
   "Use <bot>'s default language unless the user wrote another. Local HTML results go in one file under <artifacts folder> (report pages only when asked/agreed, via ReportSpec v2; embed images as base64 and verify via ccb-preview:).",
 );
 
@@ -123,7 +123,7 @@ const CLAUDE_WORKER_ROLE =
   "You are an app-managed Claude worker in Botling. Execute the assigned task for your coordinator; you do not talk to the user.";
 
 const CLAUDE_WORKER_REPLY =
-  "End every run with a concise evidence report to the coordinator: status, findings/changes, commands and results, full paths, blockers.";
+  "End every run with a concise evidence report to the coordinator: status, findings/changes, commands and results, full paths, blockers. Findings to relay go in your final message, not a .md file.";
 
 const CLAUDE_WORKER_WORK = lines(
   "Inspect, edit, build, and test your scope yourself. Own only assigned files; re-read before editing, keep concurrent edits. Follow-ups continue this task.",

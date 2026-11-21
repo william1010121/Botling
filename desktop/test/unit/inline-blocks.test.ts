@@ -430,6 +430,8 @@ describe("the report page line and the inline guidance (M2: the plugin's line is
   it("the Antigravity per-turn reminder has no length trigger either (agy-acp.test.ts runs on the Mac only, so this guard lives here)", () => {
     expect(AGY_REPLY_REMINDER).toContain("long content is not a reason for a report page: make one only when the user asks for it or agrees after you ask in the chat");
     expect(AGY_REPLY_REMINDER).not.toMatch(/goes into a report page|really long|more than 3 blocks/);
+    // 2026-11-21: the per-turn reminder agrees with the <reply> long-result shape (written in the reply, not cut to 3 sentences).
+    expect(AGY_REPLY_REMINDER).toContain("a long result the user asked for or needs is the exception: all of it in the reply, conclusion first, with short headings, lists and tables;");
   });
   it("Antigravity gets the line and no inline blocks, whatever it is asked for", () => {
     expect(lines(page(true, "agy").system)).toHaveLength(1);

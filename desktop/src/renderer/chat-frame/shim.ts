@@ -29,7 +29,7 @@ function userDrag(url:unknown):boolean {
         if (value?.type === "dragFile" && !userDrag(value.url)) return;
         // Mirrored for Reload Chat Page (draft-keep.ts); the app still receives the action as before.
         if (nativeChat && value?.type === "draft") keepDraft(pageDraftStore(), (value as { botID?: unknown }).botID as string, value as { text?: unknown; cursor?: unknown } as { text: unknown; cursor: unknown });
-        const linkSource = value?.type === "openURL" && userLink(value.url) ? "user" : "component";
+        const linkSource = (value?.type === "openURL" || value?.type === "openReport") && userLink(value.url) ? "user" : "component";
         const event=window.event;
         // A web link clicked with ⌘ opens in the default browser; a plain click in the app's browser pane.
         const linkExternal = linkSource === "user" && event instanceof MouseEvent && clickOpensOutside(event, /Mac/i.test(navigator.platform) ? "darwin" : "other");

@@ -117,6 +117,11 @@ export const zhHant: Dictionary = {
   // artifacts.ts
   "artifact.kind": "Artifact",
   "artifact.openLabel": "在瀏覽器開啟 {title}",
+  // report-button.ts, long-reply.ts
+  "report.open": "開啟",
+  "report.openLabel": "開啟報告 {title}",
+  "longReply.expand": "展開全文",
+  "longReply.collapse": "收合",
   // lightbox.ts
   "lightbox.picture": "圖片",
   "lightbox.openInPreview": "用「預覽程式」開啟",

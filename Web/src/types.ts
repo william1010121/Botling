@@ -448,6 +448,7 @@ export type Action =
   | { type: "stopRounds" }
   | { type: "stopHandoff"; botID: string; handoffID: string }
   | { type: "openURL"; url: string; label: string }
+  | { type: "openReport"; url: string; label: string }
   | { type: "openExternal"; url: string; shown?: string }
   | { type: "revealFile"; url: string; shown?: string }
   /** A local file's link, chip or picture dragged out of the chat: the app starts an OS file drag of it. */

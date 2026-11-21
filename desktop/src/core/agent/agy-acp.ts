@@ -436,7 +436,9 @@ export const agyInsertTiming = { waitMs: 20_000, recheckMs: 2_000 };
 /** Heads a turn sent again after it was cancelled for words that no tool result carried (`insertStalled`). */
 export const AGY_RESTART_NOTE = NOTE_AGY_RESTART;
 export const AGY_WORKER_INSERT_NOTE = NOTE_AGY_WORKER_INSERT;
-export const AGY_REPLY_REMINDER = "(Reply rule: at most 3 sentences, conclusion and next step only; no opening praise or filler, no headings, no bullet lists, no emoji; long content is not a reason for a report page: make one only when the user asks for it or agrees after you ask in the chat; after dispatching subagents say only how many and what for, in one sentence.)";
+// 2026-11-21: a long result is written in the reply itself (as the <reply> section's long-result shape says), so the
+// per-turn reminder names it as the exception to its 3 sentences and no headings/lists.
+export const AGY_REPLY_REMINDER = "(Reply rule: at most 3 sentences, conclusion and next step only; no opening praise or filler, no headings, no bullet lists, no emoji; a long result the user asked for or needs is the exception: all of it in the reply, conclusion first, with short headings, lists and tables; long content is not a reason for a report page: make one only when the user asks for it or agrees after you ask in the chat; after dispatching subagents say only how many and what for, in one sentence.)";
 export class AgyAcpHead {
   private process?: ManagedProcess;
   private bridge?: AgyMcpBridge;
