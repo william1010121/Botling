@@ -216,11 +216,11 @@ body.pin-resizing { cursor: grabbing; user-select: none; }
 .pin-holder.wide-part > .pin-bar { top: var(--chat-overlay-inset); right: var(--chat-overlay-inset); }
 /* The reply's toolbar floats over the row's top-right corner: this bar moves left of it by as many buttons as it has (data-actions; chat.css
    does the same for a result card's bar). */
-.row.wide[data-actions="1"] .pin-holder.wide-part > .pin-bar { right: calc(var(--chat-overlay-inset) + 26px); }
-.row.wide[data-actions="2"] .pin-holder.wide-part > .pin-bar { right: calc(var(--chat-overlay-inset) + 56px); }
-.row.wide[data-actions="3"] .pin-holder.wide-part > .pin-bar { right: calc(var(--chat-overlay-inset) + 86px); }
-.row.wide[data-actions="4"] .pin-holder.wide-part > .pin-bar { right: calc(var(--chat-overlay-inset) + 116px); }
-.row.wide[data-actions="5"] .pin-holder.wide-part > .pin-bar { right: calc(var(--chat-overlay-inset) + 146px); }
+.row.wide[data-actions="1"] .bubble.wide > .pin-holder.wide-part:first-child > .pin-bar { right: calc(var(--chat-overlay-inset) + 26px); }
+.row.wide[data-actions="2"] .bubble.wide > .pin-holder.wide-part:first-child > .pin-bar { right: calc(var(--chat-overlay-inset) + 56px); }
+.row.wide[data-actions="3"] .bubble.wide > .pin-holder.wide-part:first-child > .pin-bar { right: calc(var(--chat-overlay-inset) + 86px); }
+.row.wide[data-actions="4"] .bubble.wide > .pin-holder.wide-part:first-child > .pin-bar { right: calc(var(--chat-overlay-inset) + 116px); }
+.row.wide[data-actions="5"] .bubble.wide > .pin-holder.wide-part:first-child > .pin-bar { right: calc(var(--chat-overlay-inset) + 146px); }
 /* In a worker card the chat moves the bars of the card's figures into the card's own toolbar (message-body.ts `barsToTools`), so none sits over a figure's
    section titles or under the toolbar: one group in the toolbar's row, showing the bar of the figure last pointed at. The toolbar's own fade shows it. */
 .worker-card-pins { display: inline-flex; align-items: center; }

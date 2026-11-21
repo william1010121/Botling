@@ -91,7 +91,7 @@ describe("serving it", () => {
 describe("rendering it as the chat does", () => {
   it("draws tables, code and LaTeX", () => {
     const body = renderMarkdownBody("| a | b |\n|---|---|\n| 1 | 2 |\n\n```ts\nconst x = 1;\n```\n\nInline $x^2$ and\n\n$$\\int_0^1 x\\,dx$$\n\nCosts $5 and $6.");
-    expect(body).toContain('<div class="table-scroll"><table>');
+    expect(body).toContain('<div class="table-scroll" data-rows="1" data-cols="2"><table>');
     expect(body).toContain('<code class="language-ts">const x = 1;');
     expect(body).toContain('<span class="math-inline"><span class="katex">');
     expect(body).toContain('<div class="math-display">');

@@ -13,20 +13,24 @@
 .report-open:hover { background: var(--accent-bg-hover); }
 .report-open:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
-/* A long reply (long-reply.ts): read in the chat, folded to a height with an expand control. It gets the column's
-   whole width, and a reading rhythm: looser lines, headings that divide, tables with row lines. */
-.bot-column:has(.long-reply), .speaker-column:has(.long-reply) { max-width: min(760px, 100%); }
-.bot-bubble:has(.long-reply) { max-width: none; }
-.long-reply { position: relative; }
-.long-reply.collapsed { max-height: 640px; overflow: hidden; }
+/* A long reply (long-reply.ts): read in the chat, folded to --long-reply-fold when its DOM height reaches 2× that
+   height. Plain text long replies keep a 760px reading measure; replies with auto-cards (.md-card) relax that cap
+   so multi-column checklists and wide table cards use the available width cleanly. */
+:root { --long-reply-fold: 11rem; }
+.bot-column:has(.long-reply):not(:has(.md-card)), .speaker-column:has(.long-reply):not(:has(.md-card)) { max-width: min(760px, 100%); }
+.bot-column:has(.md-card), .speaker-column:has(.md-card) { max-width: 100%; flex: 1 1 auto; }
+.bot-bubble:has(.long-reply), .bot-bubble:has(.md-card) { max-width: none; }
+.long-reply-wrap, .long-reply { position: relative; }
+.long-reply.collapsed { max-height: var(--long-reply-fold); overflow: hidden; }
 .long-reply.collapsed::after {
-  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 96px; pointer-events: none;
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 4.5rem; pointer-events: none;
   background: linear-gradient(to bottom, transparent, var(--bubble));
 }
 .long-reply-toggle {
   display: block; margin: 8px auto 0; padding: 6px 16px; border-radius: 10px; border: 1px solid var(--line);
   background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer;
 }
+.long-reply-toggle[hidden] { display: none; }
 .long-reply-toggle:hover { color: var(--text); background: var(--active); }
 .long-reply-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .long-reply .markdown { line-height: 1.65; }

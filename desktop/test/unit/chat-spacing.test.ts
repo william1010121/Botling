@@ -120,7 +120,7 @@ describe("hover bars sit on --chat-overlay-inset", () => {
   it("a toolbar made room for by `data-actions` is moved by the token plus the buttons' width, for the preview bar, the pin bar and the card's toolbar", () => {
     for (const n of [1, 2, 3, 4, 5]) {
       const shift = (selector: string) => need(`.row.wide[data-actions="${n}"] ${selector}`, "right");
-      for (const selector of [".preview-holder.wide-part > .preview-bar", ".pin-holder.wide-part > .pin-bar", ".worker-card > .worker-card-tools"]) {
+      for (const selector of [".preview-holder.wide-part > .preview-bar", ".bubble.wide > .pin-holder.wide-part:first-child > .pin-bar", ".worker-card > .worker-card-tools"]) {
         expect(shift(selector), `data-actions=${n} ${selector}`).toMatch(/^calc\(var\(--chat-overlay-inset\) \+ \d+px\)$/);
       }
     }
@@ -160,7 +160,7 @@ describe("the figure grid and a card's pin bars: the rules their layout rests on
 
   it("each button of the reply's toolbar moves a card's bar and a card's toolbar by one button (30px) further, from the first count to the fifth", () => {
     const px = (text: string) => Number(/\+ (\d+)px\)$/.exec(text)![1]);
-    for (const selector of [".pin-holder.wide-part > .pin-bar", ".worker-card > .worker-card-tools"]) {
+    for (const selector of [".bubble.wide > .pin-holder.wide-part:first-child > .pin-bar", ".worker-card > .worker-card-tools"]) {
       const shifts = [1, 2, 3, 4, 5].map((n) => px(need(`.row.wide[data-actions="${n}"] ${selector}`, "right")));
       expect(shifts.slice(1).map((shift, i) => shift - shifts[i]!), selector).toEqual([30, 30, 30, 30]);
     }
