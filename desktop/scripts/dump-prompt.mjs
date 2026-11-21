@@ -48,7 +48,7 @@ export function parseArgs(argv) {
   const value = (i, flag) => { if (i + 1 >= argv.length) throw new Usage(`${flag} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === "--role") { opts.role = value(i++, a); if (!["head", "worker", "card-worker", "editor", "summarizer"].includes(opts.role)) throw new Usage(`--role must be head, worker, card-worker, editor or summarizer, not "${opts.role}"`); }
+    if (a === "--role") { opts.role = value(i++, a); if (!["head", "worker", "editor", "summarizer"].includes(opts.role)) throw new Usage(`--role must be head, worker, editor or summarizer, not "${opts.role}"`); }
     else if (a === "--spec-locked") opts.specLocked = true;
     else if (a === "--engine") { opts.engine = value(i++, a); if (!["claude", "codex", "agy"].includes(opts.engine)) throw new Usage(`--engine must be claude, codex or agy, not "${opts.engine}"`); }
     else if (a === "--data") opts.data = resolve(value(i++, a));
@@ -124,7 +124,6 @@ import { loadProjects, mainProfile, projectProfile } from ${core("store/workspac
 import { maintainerProfile } from ${core("maintainer")};
 import { componentEditorAgent } from ${core("maintainer-text")};
 import { composeClaudeWorker, composeSummarizer } from ${core("prompt-arch")};
-import { cardSystemRules } from ${core("worker-cards")};
 import { DEFAULT_ORCHESTRATION_RULES } from ${core("orchestration/default-rules")};
 import { MAIN_BOT_ID, MAINTAINER_ID } from ${core("store/records")};
 import { NOTE_TAIL, REPORT_TAIL, workerNoteText, workerReportText } from ${core("worker-core/report")};
@@ -186,12 +185,7 @@ export async function run(o) {
       const s = super.settings();
       return o.language ? { ...s, language: o.language } : s;
     }
-    // v2 is the sole layout since M8; --layout v2 also enables inline block guidance unless settings.json sets it to "off".
-    settingsFile() {
-      const raw = super.settingsFile();
-      if (o.layout === "v2") return { ...raw, inlineBlockGuidance: raw?.inlineBlockGuidance === "off" ? "off" : "all" };
-      return raw;
-    }
+    settingsFile() { return super.settingsFile(); }
   }
   const send = new DumpSend(host);
   // The rules plugin is asked off the turn in the app; here its answer is waited for, so the text is the one a later turn gets.
@@ -211,9 +205,6 @@ export async function run(o) {
         : send.agyWorkerPrompt(profile, o.worktree);
     prompts = { ...emptyExtras, system };
     botInfo = { id: profile.id, name: profile.name, role: "worker", parent: profile.parent ?? null, folder: profile.folder };
-  } else if (role === "card-worker") {
-    prompts = { ...emptyExtras, system: cardSystemRules(join(profile.folder, ".bot", "card-scripts")) };
-    botInfo = { id: profile.id, name: profile.name, role: "card-worker", parent: profile.parent ?? null, folder: profile.folder };
   } else if (role === "editor") {
     prompts = { ...emptyExtras, system: componentEditorAgent("sonnet") };
     botInfo = { id: "component-editor", name: "component-editor", role: "editor", parent: null, folder: join(o.data, "plugins") };

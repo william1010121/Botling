@@ -38,12 +38,11 @@ const DEFAULT_MAINTAINER_FACTS: MaintainerFacts = {
 };
 
 const DEFAULT_HEADS_LIMITS = { discussion: 3, review: 2, handoffs: 6 };
-interface Options { engine?: Engine; inlineBlocks?: boolean; desktopInlineBlocks?: boolean; claudeWorkers?: boolean; delegation?: "onRequest"; rules?: OrchestrationRules; slots?: readonly SlotEntry[]; instructions?: string | null; job?: string | null; heads?: boolean | Engine[] | HeadsSettings; tree?: string; name?: string; folder?: string; instructionsFile?: string; maintainer?: MaintainerFacts | null }
+interface Options { engine?: Engine; claudeWorkers?: boolean; delegation?: "onRequest"; rules?: OrchestrationRules; slots?: readonly SlotEntry[]; instructions?: string | null; job?: string | null; heads?: boolean | Engine[] | HeadsSettings; tree?: string; name?: string; folder?: string; instructionsFile?: string; maintainer?: MaintainerFacts | null }
 function context(name: string, options: Options = {}) {
   const k = kind(name);
   const engine = options.engine ?? "claude";
-  const inlineBlocks = options.inlineBlocks ?? true;
-  const desktopInlineBlocks = options.desktopInlineBlocks ?? inlineBlocks;
+
   const profile = { name: options.name ?? (k.maintainer ? "Maintainer" : k.name), role: k.role, folder: options.folder ?? k.folder, memoryPath: k.memoryPath, job: options.job !== undefined ? options.job : k.job, instructions: options.instructions !== undefined ? options.instructions : "Prefer small diffs.", ...(k.id ? { id: k.id } : {}), ...(k.parent ? { parent: k.parent } : {}) };
   const heads: HeadsSettings | undefined = options.heads === true
     ? { handoffs: true, engines: ["claude", "codex"], limits: DEFAULT_HEADS_LIMITS }
@@ -51,14 +50,14 @@ function context(name: string, options: Options = {}) {
       ? { handoffs: true, engines: options.heads, limits: DEFAULT_HEADS_LIMITS }
       : options.heads || undefined;
   const input: NormalInput = normalize({
-    profile, engine, inlineBlocks, parentName: k.parent ? "botling" : null,
+    profile, engine, parentName: k.parent ? "botling" : null,
     ...(options.rules ? { rules: options.rules } : {}),
     ...(heads ? { heads } : {}),
     ...(options.tree ? { workingFolder: options.tree } : {}),
   });
   const desktop: DesktopLayer = {
     profile: { role: k.role, ...(k.id ? { id: k.id } : {}), ...(k.parent ? { parent: k.parent } : {}), ...(k.plugin ? { plugin: k.plugin } : {}), folder: options.folder ?? k.folder, ...(options.delegation ? { delegation: options.delegation } : {}), ...(options.instructionsFile ? { instructionsFile: options.instructionsFile } : {}) },
-    engine, claudeWorkers: options.claudeWorkers ?? true, slots: options.slots ?? CORE_SLOT_ENTRIES, rules: options.rules ?? DEFAULT_ORCHESTRATION_RULES, inlineBlocks: desktopInlineBlocks,
+    engine, claudeWorkers: options.claudeWorkers ?? true, slots: options.slots ?? CORE_SLOT_ENTRIES, rules: options.rules ?? DEFAULT_ORCHESTRATION_RULES,
     ...(options.maintainer !== undefined ? { maintainer: options.maintainer } : k.maintainer ? { maintainer: DEFAULT_MAINTAINER_FACTS } : {}),
   };
   return makeContext(input, desktop);
@@ -220,37 +219,17 @@ describe("what the sections say", () => {
     expect(text.split("never inside code").length - 1).toBe(1);
   });
 
-  it("<reply> has the shape table with the card, choices and missing-data shapes, and whole-reply examples (B10)", () => {
+  it("<reply> uses natural Markdown guidance with <choices> and no retired <card>, 3-sentence, or plain-prose rules", () => {
     const reply = section("reply");
-    for (const words of ["A decision the user must make", "related numbers", "Explanation, opinion", "work just started", "A long result", "what is needed marked unconfirmed", "never guess numbers", "<card title=", "<choices>"]) expect(reply, words).toContain(words);
-    expect(reply.split("<example>").length - 1).toBeGreaterThanOrEqual(2);
-    expect(reply).toContain("User: 現在進度怎麼樣？");
-  });
-
-  it("<reply> carries the card principles for the bench's weak spots, as principles and examples, not incident sentences", () => {
-    const reply = section("reply");
-    // A value against its target is related numbers, even when single; a turn the app started is a status to tell; a number inside an explanation is no reason for a card;
-    // a card is plain text and not a tool call.
-    expect(reply).toContain("a value against target/baseline even when single");
-    expect(reply).toContain("or brought by a worker report, routine or monitor: 1–2 sentences with the point, then always one <card>");
-    expect(reply).toContain("a card is for figures, not every answer with a number");
-    expect(reply).toContain("not a tool call");
-    // The negative control: an explanation with a number in it has no card (said in the shape row; no example is spent on it).
-    expect(reply).toContain("at most 3 plain sentences, no headings, lists or card, even with a number");
-    // Every card example sits under a reply that states the point first.
-    for (const example of reply.split("<example>").slice(1)) if (example.includes("<card")) expect(example.indexOf("You:")).toBeLessThan(example.indexOf("<card"));
-  });
-
-  it("B5: a card-writing head is not told about <show>, the component lists or the inline-block examples", () => {
+    expect(reply).toContain("Write naturally in Markdown (headings, lists, tables, code blocks; conclusion first for longer answers");
+    expect(reply).toContain("<choices>");
+    expect(reply).toContain("Waiting on you");
+    expect(reply).not.toContain("<card");
+    expect(reply).not.toContain("Plain prose, no headings");
+    expect(reply).not.toContain("at most 3 short plain sentences");
     expect(text).not.toContain("<show");
     expect(text).not.toContain("inline-report-block");
     expect(text).not.toContain("app_component_usage");
-  });
-
-  it("B7: no \"markdown (lists, tables)\"; data never goes in a markdown table or a numbered list", () => {
-    expect(text).not.toMatch(/tables?\)/);
-    expect(text).not.toContain("Replies may use markdown");
-    expect(section("reply")).toContain("no bullet list or table for status, options or data");
   });
 
   it("B8: the language of the user's latest message, the last message's for a turn the app started, the app language only as the fallback", () => {
@@ -267,24 +246,15 @@ describe("what the sections say", () => {
     expect(section("invariants")).toContain("unless the user asked for it or agreed");
   });
 
-  it("a long result is written in the reply itself, not into a .md file or a page, for every engine and kind of head (2026-11-21)", () => {
+  it("natural Markdown guidance applies to every engine and kind of head, and Claude workers relay findings inline", () => {
     for (const engine of ["claude", "codex", "agy"] as const) {
       for (const name of ["manager", "main"]) {
         const reply = section("reply", textOf(name, { engine }));
-        expect(reply, `${engine}/${name}`).toContain("A long result the user asked for or needs (investigation, report, review)");
-        expect(reply, `${engine}/${name}`).toContain("write it all in this reply, conclusion first");
-        expect(reply, `${engine}/${name}`).toContain("headings, lists and tables (3-sentence and plain-prose limits do not apply)");
-        expect(reply, `${engine}/${name}`).toContain("a .md file or page when the user asks.");
-        expect(reply, `${engine}/${name}`).not.toMatch(/then offer (a|a local) page/);
+        expect(reply, `${engine}/${name}`).toContain("Write naturally in Markdown");
+        expect(reply, `${engine}/${name}`).not.toContain("Plain prose, no headings");
+        expect(reply, `${engine}/${name}`).not.toContain("<card");
       }
     }
-    // The short shapes keep their 3-sentence rule and the long shape says it is the exception.
-    expect(section("reply")).toContain("at most 3 short plain sentences");
-    expect(section("reply")).toContain("3-sentence and plain-prose limits do not apply");
-    // The plain-prose rule it lifts is still there for every other reply, and the long shape claims no visual kind.
-    expect(section("reply")).toContain("Plain prose, no headings, no bullet list or table for status, options or data.");
-    expect(section("reply")).not.toMatch(/A long result[^\n]*comparison/);
-    // A Claude worker's findings go in its final message, not a .md file (the coordinator relays them inline).
     expect(section("reply", composeClaudeWorker({ coordinatorName: "BotA" }).text)).toContain("Findings to relay go in your final message, not a .md file.");
   });
 
@@ -297,8 +267,8 @@ describe("what the sections say", () => {
     expect(engine).toContain("when the content is sensitive");
     const local = (publishing: "localOnly" | "artifactAlways") => {
       const profile = { name: "p", role: "manager" as const, folder: "/p/p", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "x" };
-      const input = normalize({ profile, inlineBlocks: true, results: publishing });
-      return composeSystem(makeContext(input, { profile: { role: "manager", id: "x", folder: "/p/p" }, engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES, inlineBlocks: true })).text;
+      const input = normalize({ profile, results: publishing });
+      return composeSystem(makeContext(input, { profile: { role: "manager", id: "x", folder: "/p/p" }, engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES })).text;
     };
     expect(section("engine", local("localOnly"))).toContain("never publish a page with the Artifact tool");
     expect(section("engine", local("artifactAlways"))).toContain("when that tool fails");
@@ -307,8 +277,10 @@ describe("what the sections say", () => {
 
   it("B11: one line per rare feature, the syntax is in the app-actions skill; routines have only the pointer", () => {
     const actions = section("actions");
-    for (const words of ["@Name", "<component name=", "<suggest-component name=", "<plugin>", "<install>", "<sub-bot", "<remove-sub-bot", "<remove-bot", '"/design"', "app-actions skill (botling.note)"]) expect(actions, words).toContain(words);
-    expect(actions.split("\n").filter((line) => line.startsWith("- ")).length).toBeGreaterThanOrEqual(7);
+    for (const words of ["@Name", "<plugin>", "<install>", "<sub-bot", "<remove-sub-bot", "<remove-bot", '"/design"', "app-actions skill (botling.note)"]) expect(actions, words).toContain(words);
+    expect(actions).not.toContain("<component name=");
+    expect(actions).not.toContain("<suggest-component name=");
+    expect(actions.split("\n").filter((line) => line.startsWith("- ")).length).toBeGreaterThanOrEqual(5);
     // The syntax of the moved parts is not here.
     expect(text).not.toContain('subagents="task_id');
     expect(text).not.toContain("@once");
@@ -344,7 +316,7 @@ describe("what the sections say", () => {
     expect(section("state", sub)).not.toContain("The main bot follows you");
     // A sub bot is not told about making sub bots.
     expect(section("actions", sub)).not.toContain("<sub-bot");
-    expect(section("actions", sub)).toContain("<component name=");
+    expect(section("actions", sub)).toContain("<plugin>");
   });
 
   it("a two-head bot (Claude and Codex) gets the heads rule in <work>; one head gets none", () => {
@@ -390,33 +362,11 @@ describe("the rules the v2 text keeps from the legacy one (the fix round after t
   const text = textOf("manager", { slots: withPluginSlots([REPORT]) });
   const section = (name: SectionId, from = text) => from.slice(from.indexOf(`<${name}>\n`), from.indexOf(`</${name}>`));
 
-  it("a status with a pending decision: the card first, then <choices>; the card is not waited for or repeated in text", () => {
-    expect(section("reply")).toContain("If a report or status also needs a decision, put <card> first and <choices> after it");
-    expect(section("reply")).toContain("do not wait for it or repeat its numbers");
-  });
-
-  it("a status is always carded, however little is known: numbers in the conversation are data you have (with how fresh), never \"no tools\", and with nothing at all the card lists what is missing", () => {
-    const reply = section("reply");
-    expect(reply).toContain("Card what you know, however little: numbers in this chat");
-    expect(reply).toContain("else done/running/waiting, or what is needed marked unconfirmed");
-    expect(reply).toContain("Never say you cannot see it or have no tools");
-    expect(reply).toContain("The user asks for a card, chart, timeline or visual report");
-    expect(reply).toContain("so card a status, chart or visual report even when you cannot read the data yourself");
-    expect(reply).toContain("then always one <card>; never lists, tables or pages");
-    // An asked status whose numbers come from an earlier worker report.
-    const example = reply.slice(reply.indexOf("<example>"), reply.indexOf("</example>"));
-    expect(example).toContain("(App: worker report, 14:20");
-    expect(example).toContain("User: 現在進度怎麼樣？");
-    expect(example).toContain("<card");
-  });
-
   it("choice labels follow the reply's language; file links are never bare or relative; code explanations keep their references", () => {
     const reply = section("reply");
     expect(reply).toContain("choice labels included");
-    expect(reply).toContain("never a bare or relative path");
-    expect(reply).toContain("file_path:line references, commands and identifiers as they are");
-    expect(reply).toContain("any chart,");
-    expect(reply).toContain("several figures: say so");
+    expect(reply).toContain("no bare/relative paths");
+    expect(reply).toContain("Keep file_path:line, commands and identifiers verbatim");
   });
 
   it("<work>: a worker's report is news and never <no-reply/>; every follow-up quotes the user's words; a blocked call keeps its trigger and no <choices>", () => {
@@ -438,10 +388,9 @@ describe("the rules the v2 text keeps from the legacy one (the fix round after t
     for (const words of ['<choices question="Which database?">', 'multiple="true"', "2 to 12 options", "(a `*` is optional there", '"(Skipped)"', "one Submit"]) expect(skill, words).toContain(words);
   });
 
-  it("the form line keeps the attachments sentence, and no example card ends in a stray separator", () => {
+  it("the form line keeps the attachments sentence", () => {
     const reply = section("reply");
-    expect(reply).toContain("Attachments are listed as readable paths.");
-    for (const card of reply.match(/<card title="[^"]*">[^<]*<\/card>/g) ?? []) expect(card, card).not.toMatch(/[；;,，、]<\/card>$/);
+    expect(reply).toContain("Attachments arrive as readable paths.");
   });
 
   it("the report slot line names the artifacts folder neutrally, the same for every bot", () => {
@@ -455,10 +404,10 @@ describe("M5 / B13: Main bot on v2", () => {
   const full = textOf("main", { slots: withPluginSlots([REPORT]) });
   const section = (name: SectionId, from = full) => from.slice(from.indexOf(`<${name}>\n`), from.indexOf(`</${name}>`));
 
-  it("uses the same card-writing reply shape as project bots (can write <card>, never <show>) plus routing confirmation rule", () => {
+  it("uses natural Markdown + <choices> (no <card>, no <show>) plus routing confirmation rule", () => {
     expect(section("role")).toContain("You are the main bot in Botling");
     const reply = section("reply");
-    expect(reply).toContain("<card title=");
+    expect(reply).not.toContain("<card");
     expect(reply).toContain("<choices>");
     expect(reply).toContain('Routing/setup: 1 sentence ("Handed to X" / "Created X")');
     expect(reply).toContain("only when this reply carries the inbox line or tag");
@@ -486,9 +435,11 @@ describe("M5 / B13: Main bot on v2", () => {
     expect(section("state")).not.toContain("The main bot follows you through");
   });
 
-  it("lists Main bot actions (<new-bot>, <new-project>, <open-question>, <remove-bot>, components/plugins/install/design), no <sub-bot>, and app-actions skill documents Main tags", () => {
+  it("lists Main bot actions (<new-bot>, <new-project>, <open-question>, <remove-bot>, plugins/install/design), no <sub-bot> or <component>, and app-actions skill documents Main tags", () => {
     const actions = section("actions");
-    for (const words of ["@Name", "<new-bot", "<new-project", "<open-question", "<remove-bot", "<component name=", "<suggest-component name=", "<plugin>", "<install>", '"/design"', "app-actions skill (botling.note)"]) expect(actions, words).toContain(words);
+    for (const words of ["@Name", "<new-bot", "<new-project", "<open-question", "<remove-bot", "<plugin>", "<install>", '"/design"', "app-actions skill (botling.note)"]) expect(actions, words).toContain(words);
+    expect(actions).not.toContain("<component name=");
+    expect(actions).not.toContain("<suggest-component name=");
     expect(actions).not.toContain("<sub-bot");
     expect(actions).not.toContain("<remove-sub-bot");
     // Whiteboard picture slot is roles: ["manager", "bot"], so Main bot never gets it.
@@ -520,15 +471,10 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
   const full = textOf("maintainer", { folder: "/data/plugins", instructions: null, slots: withPluginSlots([REPORT]) });
   const section = (name: SectionId, from = full) => from.slice(from.indexOf(`<${name}>\n`), from.indexOf(`</${name}>`));
 
-  it("never writes <card>, keeps <show> with inline-report-block/inline-chart examples and app_component_usage", () => {
+  it("never writes <card>, uses natural Markdown with <choices> and --render-report", () => {
     expect(full).not.toContain("<card");
     const reply = section("reply");
-    expect(reply).toContain('<show name="inline-report-block">');
-    expect(reply).toContain('<show name="inline-chart">');
-    expect(reply).toContain('<show name="component-name">{JSON}</show>');
-    expect(reply).toContain("app_component_usage");
-    expect(reply).toContain('"type":"kpi"');
-    expect(reply).toContain('"kind":"waterfall"');
+    expect(reply).toContain("Write naturally in Markdown");
     expect(reply).toContain("<choices>");
     expect(reply).toContain("--render-report");
   });
@@ -591,22 +537,21 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
   it("identifies Maintainer via non-null MaintainerFacts even with a custom non-default profile.id (context.ts & desktopPrompts)", () => {
     const customId = "CUSTOM-MAINTAINER-ID";
     const profile = { name: "Maintainer", role: "manager" as const, folder: "/data/plugins", memoryPath: ".bot/memory.md", job: null, instructions: null, id: customId };
-    const input = normalize({ profile, engine: "claude", inlineBlocks: true });
+    const input = normalize({ profile, engine: "claude" });
     const desktop: DesktopLayer = {
       profile: { role: "manager", id: customId, folder: "/data/plugins" },
-      engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES, inlineBlocks: true,
+      engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES,
       maintainer: DEFAULT_MAINTAINER_FACTS,
     };
     const ctx = makeContext(input, desktop);
     expect(ctx.kind).toBe("maintainer");
     expect(ctx.flags.maintainer).toBe(true);
     expect(ctx.flags.desktopMaintainer).toBe(true);
-    expect(ctx.flags.cards).toBe(false);
-    const base = botPrompts({ profile, inlineBlocks: true });
-    const prompt = desktopPrompts(base, profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, DEFAULT_MAINTAINER_FACTS).system;
+    const base = botPrompts({ profile });
+    const prompt = desktopPrompts(base, profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, DEFAULT_MAINTAINER_FACTS).system;
     expect(prompt.startsWith("<role>\n")).toBe(true);
     expect(prompt).toContain("You are Maintainer in Botling");
-    expect(prompt).toContain('<show name="inline-report-block">');
+    expect(prompt).toContain("<give-component");
     expect(prompt).not.toContain("<card");
   });
 
@@ -733,7 +678,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
       const customSys = makeSend("CUSTOM-MAINTAINER-ID").prompts(customProfile, "claude").system;
       expect(customSys.startsWith("<role>\n")).toBe(true);
       expect(customSys).toContain("You are Maintainer in Botling");
-      expect(customSys).toContain('<show name="inline-report-block">');
+      expect(customSys).toContain("<give-component");
       expect(customSys).toContain("Plugin check: '/Apps/Botling 3' --check-plugin");
       expect(customSys).toContain("Component shot: '/Apps/Botling 3' --component-shot");
       expect(customSys).not.toContain("<card");
@@ -797,12 +742,12 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
         const otherPrompt = core.prompts(otherBot.profile, "claude").system;
 
         expect(mainPrompt.startsWith("<role>\n")).toBe(true);
-        expect(mainPrompt).toContain("<card title=");
+        expect(mainPrompt).not.toContain("<card");
         expect(mainPrompt).not.toContain("<show");
 
         expect(maintPrompt.startsWith("<role>\n")).toBe(true);
         expect(maintPrompt).not.toContain("<card");
-        expect(maintPrompt).toContain('<show name="inline-report-block">');
+        expect(maintPrompt).toContain("<give-component");
         expect(maintPrompt).toContain("Plugin check: '/Apps/Botling 3' --check-plugin");
         expect(maintPrompt).toContain("Component shot: '/Apps/Botling 3' --component-shot");
         expect(maintPrompt).toContain(`Browser site tools: ${join(dir, "browser-tools")}`);
@@ -849,7 +794,7 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
   it("every Codex and Antigravity head renders all eight sections in order with exact manifest slices and zero outside text", () => {
     for (const engine of ["codex", "agy"] as const) {
       for (const name of HEADS) {
-        for (const options of [{}, { inlineBlocks: false }, { heads: true }, { tree: "/w/tree" }, { slots: withPluginSlots([REPORT]) }] as Options[]) {
+        for (const options of [{}, { heads: true }, { tree: "/w/tree" }, { slots: withPluginSlots([REPORT]) }] as Options[]) {
           const ctx = v2(name, { ...options, engine });
           const composed = composeSystem(ctx);
           let at = 0;
@@ -885,7 +830,7 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     };
     for (const engine of ["codex", "agy"] as const) {
       for (const name of HEADS) {
-        for (const options of [{}, { inlineBlocks: false }, { heads: true }, { tree: "/w/tree" }] as Options[]) {
+        for (const options of [{}, { heads: true }, { tree: "/w/tree" }] as Options[]) {
           const composed = composeSystem(v2(name, { ...options, engine }));
           const own = { ...composed, manifest: composed.manifest.filter((entry) => !slotIds.has(entry.id) && !userIds.has(entry.id)) };
           const sizes = sectionSizes(own);
@@ -898,7 +843,6 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
       }
     }
     reportSizes("codex manager", "codex", "manager");
-    reportSizes("codex manager plain", "codex", "manager", { inlineBlocks: false });
     reportSizes("agy coord manager", "agy", "manager");
     reportSizes("agy coord sub", "agy", "sub");
     // Direct MCP mode also stays within every section budget and V2_AGY_HEAD_BUDGET.
@@ -942,49 +886,32 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
   });
 
 
-  it("B17/B18 & L-023 for Codex: <show> + inline blocks + monitors + checkpoint + reviewer + scope contract; never <card>, Artifact, /design, app_cancel_task, app_reconcile_report, Grep or legacy 10.6k policy", () => {
+  it("B17/B18 & L-023 for Codex: natural Markdown + monitors + checkpoint + reviewer + scope contract; never <card>, Artifact, /design, app_cancel_task, app_reconcile_report, Grep or legacy 10.6k policy", () => {
     const text = textOf("manager", { engine: "codex", slots: withPluginSlots([REPORT]) });
     // Required Codex capabilities & contracts:
     for (const expected of [
-      "<show name=\"inline-report-block\">", "<show name=\"inline-chart\">", "app_component_usage",
+      "Write naturally in Markdown",
       "app_handoff", "app_send_message", "app_task_checkpoint", "app_monitor_start", "app_monitor_status", "app_monitor_cancel",
       "scope contract", "implementation_authorized", "file release grants no authorization", "Files touched",
       "Codex's reviewer refuses", QUOTE_USER_ALLOWED, "app_routines", "app_note_*",
-      "<component name=", "<suggest-component name=", "<plugin>", "<install>", "<sub-bot", "<whiteboard",
+      "<plugin>", "<install>", "<sub-bot", "<whiteboard",
       "Where Codex's own guidance differs from this text, this text applies", "Results stay local", ".bot/card-scripts/",
     ]) expect(text, `codex must have ${expected}`).toContain(expected);
-    // Forbidden capabilities & removed B17/B18 boilerplate (L-023):
+    // Forbidden capabilities & removed boilerplate (L-023):
     for (const forbidden of [
-      "<card", "\"/design\"", "app_cancel_task", "app_reconcile_report",
+      "<card", "<show", "inline-report-block", "inline-chart", "app_component_usage",
+      "<component name=", "<suggest-component name=",
+      "\"/design\"", "app_cancel_task", "app_reconcile_report",
       "Claude Code auto mode classifier", "Grep", "where.mjs",
       "App-owned Codex delegation policy:", "Do not delegate to native subagents", "Validation default:",
     ]) expect(text, `codex must NOT have ${forbidden}`).not.toContain(forbidden);
     expect(text, "codex must NOT name the Artifact tool").not.toMatch(/\bArtifact\b/);
     expect(text.slice(0, text.indexOf("\n<bot>\n")), "codex sections 1-7 must NOT mention Artifact").not.toContain("Artifact");
 
-    // M9/M11/M13: Codex flags.blocks=true emits REPLY_SHAPES_CODEX_BLOCKS + EXAMPLES_CODEX_BLOCKS and excludes plain/show-only fragments.
-    const codexReply = section("reply", text);
-    expect(codexReply).toContain("CEO brevity: ≤3 short sentences");
-    expect(codexReply).toContain("You: A 完成，B 31/50（14:20）。");
-    expect(codexReply).not.toContain("<show name=\"exact name\">JSON</show>");
-    expect(codexReply).not.toContain("or a matching component via <show>");
-    expect(codexReply).not.toContain("需要最新數據我再派 worker 查");
     // M15 & M17: Codex <work> includes <no-reply/> monitor rule; <state> uses delegated archive wording (not direct).
     expect(section("work", text)).toContain("Only a monitor tick with nothing new gets <no-reply/>");
     expect(section("state", text)).toContain("delegate archive searches and memory updates to a worker");
     expect(section("state", text)).not.toContain("read only what you need when looking further back than memory");
-
-    // When inlineBlocks is false, Codex gets REPLY_SHAPES_CODEX_PLAIN + REPLY_SHOW_CODEX + EXAMPLES_PLAIN_DECISION and NO inline blocks.
-    const plain = textOf("manager", { engine: "codex", inlineBlocks: false });
-    const plainReply = section("reply", plain);
-    expect(plainReply).toContain("or a matching component via <show>");
-    expect(plainReply).toContain("<show name=\"exact name\">JSON</show>");
-    expect(plainReply).toContain("app_component_usage");
-    expect(plainReply).toContain("需要最新數據我再派 worker 查");
-    expect(plainReply).not.toContain("CEO brevity: ≤3 short sentences");
-    expect(plainReply).not.toContain("You: A 完成，B 31/50（14:20）。");
-    expect(plain).not.toContain("inline-report-block");
-    expect(plain).not.toContain("inline-chart");
 
     // Two-head <handoff to="claude"> in <engine> ONLY when Claude is an enabled peer with handoffs (including omitted heads.engines default, B1).
     expect(text).not.toContain("<handoff");
@@ -1008,7 +935,8 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     expect(section("work", sub)).not.toContain("(From the main bot)");
     expect(section("state", sub)).not.toContain("The main bot follows you");
     expect(section("actions", sub)).not.toContain("<sub-bot");
-    expect(section("actions", sub)).toContain("<component name=");
+    expect(section("actions", sub)).toContain("<plugin>");
+    expect(section("actions", sub)).not.toContain("<component name=");
   });
 
   it("L-023 for Antigravity coordinator mode: exact worker tool set + approval/steering rules + sub-bot tags; never <card>, <show>, <component>, <plugin>, <whiteboard>, monitors, Artifact, /design, Grep or card-scripts", () => {
@@ -1041,8 +969,8 @@ describe("M7: Codex and Antigravity heads on the v2 8-section schema", () => {
     // M8, M12, M14, M15, M17, M18: exact coordinator fragments and exclusion of direct-mode fragments.
     expect(section("role", text)).toContain("hand real work to workers");
     expect(section("role", text)).not.toContain("botling MCP tools");
-    expect(section("reply", text)).toContain("state what is missing and how you will get it");
-    expect(section("reply", text)).toContain("需要最新數據我再派 worker 查");
+    expect(section("reply", text)).toContain("Write naturally in Markdown");
+    expect(section("reply", text)).not.toContain("<card");
     for (const directOnly of ["read_file", "write_file", "run_command", "unavailable in this mode"]) expect(agyWork, `agy coord must NOT have ${directOnly}`).not.toContain(directOnly);
     expect(agyWork).toContain("Only a background wake with nothing new gets <no-reply/>");
     expect(section("state", text)).toContain("delegate archive searches and memory updates to a worker");

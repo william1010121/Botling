@@ -5,7 +5,7 @@
 // `components/` folder — the first launch imports 1.x's (store/importer.ts, read-only). A change
 // on disk (a template edited by hand) is picked up by `rescan`, and the page draws it anew.
 //
-import { NOTE_COMPONENTS_SHELF, componentMention, componentsHeader, componentsHeaderViaCards, componentsUpdated, notBuiltInNote, viaCardsNote } from "../prompt-arch/notes";
+import { NOTE_COMPONENTS_SHELF, componentMention, componentsHeader, componentsUpdated } from "../prompt-arch/notes";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
@@ -245,12 +245,12 @@ export class ComponentLibrary {
   }
 
   /** What goes to the bot, unseen, with a message that names components with / (`mentionNote(for:)`). */
-  mentionNote(text: string, cardsOnly = false): string | null {
+  mentionNote(text: string): string | null {
     const named = this.mentioned(text);
     if (!named.length) return null;
     const one = named.length === 1;
     const list = named.map((name) => `"${name}"`).join(", ");
-    return componentMention(one, list, this.catalog(named), cardsOnly);
+    return componentMention(one, list, this.catalog(named));
   }
 
   /** What the page needs to draw it (`ChatPayload.ComponentInfo`). */
@@ -427,20 +427,6 @@ export interface ComponentKnowledge {
   limit: number;
   /** The built-in components (the library's tag, in their order): in `own` but not counted toward `limit`. */
   builtIn?: string[];
-  /** The bot's instructions carry examples for a component (the inline blocks guidance): no app_component_usage lookup for it. */
-  examples?: boolean;
-  /**
-   * The components the guidance's examples teach (`INLINE_BLOCK_COMPONENTS`, static text in the system prompt that says "yours to use") that are NOT built in by the tag
-   * now and are not on the bot's list: the examples do not apply to them, so the note says so (app_component_usage says `yours: false` for the same ones). Only with `examples`.
-   */
-  notBuiltIn?: string[];
-  /**
-   * A bot that can start `<card>` workers is told only about the built-in components; every other one is reached through a card, whose worker
-   * is given the whole list with each usage (`cardBriefing`). `hidden`: how many components that leaves out of its note.
-   */
-  viaCards?: { hidden: number };
-  /** The head writes only `<card>` (`headWritesCards`): its notes never teach `<show>`. */
-  cardsOnly?: boolean;
 }
 
 /** "- name (command): first line" or "- name (JSON): first line" (`ownLine`): how to fill it, and what it is for. */
@@ -450,7 +436,7 @@ export function ownLine(library: Pick<ComponentLibrary, "command" | "summaries">
 }
 
 /** What a bot with these components of its own is told about the library (`componentKnowledge`). */
-export function componentKnowledgeFor(library: Pick<ComponentLibrary, "names" | "command" | "summaries"> & Partial<Pick<ComponentLibrary, "pinOnly" | "builtInNames">>, mine: readonly string[], examples = false, viaCards = false, cardsOnly = false): ComponentKnowledge {
+export function componentKnowledgeFor(library: Pick<ComponentLibrary, "names" | "command" | "summaries"> & Partial<Pick<ComponentLibrary, "pinOnly" | "builtInNames">>, mine: readonly string[]): ComponentKnowledge {
   // choices is the app's own buttons: the instructions already teach its block, so it is not listed again. A pin-only component (status
   // things for the pin strip) is in neither list: the bots do not see it. The built-ins come first, in their placed order (`Built-in order:`);
   // the rest stay in the library's order (a stable sort): one projection (`componentRoles`) for every reader.
@@ -459,63 +445,28 @@ export function componentKnowledgeFor(library: Pick<ComponentLibrary, "names" | 
   const builtIn = roles.builtIn;
   const own = roles.order(library.names.filter((name) => mine.includes(name) && listed(name)));
   const others = library.names.filter((name) => !mine.includes(name) && listed(name));
-  // The guidance in the system prompt is fixed text (it cannot follow the tag without rewriting the cached front); the tag decides, so where they disagree the appended note says so.
-  const unbuilt = examples && !cardsOnly ? INLINE_BLOCK_COMPONENTS.filter((name) => library.names.includes(name) && !roles.isBuiltIn(name) && !mine.includes(name)) : [];
-  const notBuiltIn = unbuilt.length ? { notBuiltIn: unbuilt } : {};
-  if (viaCards) {
-    // Only the built-ins stay in the note (the tagged ones, which the bot draws itself); the rest is the card worker's to pick from.
-    // Which ones is the library's tag, never the bot's own list: the note does not move when a list does, nor when a component that is
-    // not built in comes or goes (`knowledgeChanges` has nothing to say, so a wake keeps its cached front).
-    const everything = roles.usable;
-    // A head that writes only `<card>` for blocks and charts (`cardsOnly`: `headWritesCards`) has the inline blocks as the card worker's, not in its note.
-    const kept = roles.order(everything.filter((name) => roles.isBuiltIn(name) && !(cardsOnly && INLINE_BLOCK_COMPONENTS.includes(name))));
-    return {
-      own: kept.map((name) => ({ name, text: ownLine(library, name) })), others: [], limit: COMPONENT_LIMIT,
-      ...(builtIn.length ? { builtIn } : {}), ...(examples && !cardsOnly ? { examples } : {}), ...notBuiltIn, viaCards: { hidden: everything.length - kept.length },
-      ...(cardsOnly ? { cardsOnly } : {}),
-    };
-  }
   return {
     // One line each, its whole usage only when the bot asks (app_component_usage), so a wake does not carry every about.md.
     own: own.map((name) => ({ name, text: ownLine(library, name) })),
     others: others.map((name) => ({ name, text: library.summaries([name]) })),
     limit: COMPONENT_LIMIT,
     ...(builtIn.length ? { builtIn } : {}),
-    ...(examples && !cardsOnly ? { examples } : {}),
-    ...notBuiltIn,
-    ...(cardsOnly ? { cardsOnly } : {}),
   };
 }
 
 /**
- * The two components the inline guidance's examples teach (inline-blocks.ts: static prompt text). This names what the TEXT is about, never who may use them: that is the
- * tag (`componentRoles`); `ComponentKnowledge.notBuiltIn` tells a bot where the text and the tag disagree.
- */
-export const INLINE_BLOCK_COMPONENTS: readonly string[] = ["inline-report-block", "inline-chart"];
-
-/** What a card-capable bot is told instead of the rest of the list (one line; the worker of a `<card>` gets every component with its usage). */
-export const VIA_CARDS_NOTE = (hidden: number): string => viaCardsNote(hidden);
-
-/**
  * The note a bot is told about its components (`wake.components`, prompt architecture B4): the list, one line each, and the few facts about `<show>`
- * that no other text carries. What `<show>` and `<component>` are, and the lookup rule, are in the bot's instructions and in app_component_usage.
+ * that no other text carries.
  */
 export function knowledgeFull(k: ComponentKnowledge): string {
   const count = countedComponents(k.own.map((e) => e.name), k.builtIn ?? []).length;
-  let text = `${k.viaCards ? componentsHeaderViaCards(!!k.examples, !!k.cardsOnly) : componentsHeader(count, k.limit, !!k.examples, !!k.cardsOnly)}\n` + k.own.map((e) => e.text).join("\n");
-  if (k.notBuiltIn?.length) text += `\n${NOT_BUILT_IN_NOTE(k.notBuiltIn)}`;
+  let text = `${componentsHeader(count, k.limit)}\n` + k.own.map((e) => e.text).join("\n");
   if (k.others.length) text += NOTE_COMPONENTS_SHELF + k.others.map((e) => e.text).join("\n");
-  // A bot that reaches the other components through cards: the usual note over the built-ins alone, then one line on the rest.
-  return k.viaCards ? `${text}\n${VIA_CARDS_NOTE(k.viaCards.hidden)}` : text;
+  return text;
 }
-
-/** The note for a component the guidance's examples teach that the tag does not make built in (`ComponentKnowledge.notBuiltIn`). */
-export const NOT_BUILT_IN_NOTE = (names: readonly string[]): string => notBuiltInNote(names);
 
 /** Only what changed since `told`; null when nothing did (`changes(since:)`). */
 export function knowledgeChanges(k: ComponentKnowledge, told: ComponentKnowledge): string | null {
-  // The bot went from the whole list to the built-ins alone (or back): what it was told no longer fits, so it is told again.
-  if (!!k.viaCards !== !!told.viaCards || !!k.cardsOnly !== !!told.cardsOnly) return knowledgeFull(k);
   const toldOwn = new Map(told.own.map((e) => [e.name, e.text]));
   const toldOthers = new Map(told.others.map((e) => [e.name, e.text]));
   const library = new Set([...k.own.map((e) => e.name), ...k.others.map((e) => e.name)]);
@@ -530,11 +481,6 @@ export function knowledgeChanges(k: ComponentKnowledge, told: ComponentKnowledge
   if (dropped.length) parts.push(`No longer yours (still in the shared library; ask Maintainer to get one back):\n${dropped.map((e) => e.text).join("\n")}`);
   if (gone.length) parts.push(`Gone from the library: ${gone.join(", ")}`);
   if (shelf.length) parts.push(`New or changed in the shared library, not yours yet:\n${shelf.map((e) => e.text).join("\n")}`);
-  // The guidance's examples and the tag: told when they come to disagree, and when they agree again.
-  const toldNot = told.notBuiltIn ?? [], nowNot = k.notBuiltIn ?? [];
-  if (nowNot.some((name) => !toldNot.includes(name))) parts.push(NOT_BUILT_IN_NOTE(nowNot));
-  const again = toldNot.filter((name) => !nowNot.includes(name) && library.has(name));
-  if (again.length) parts.push(`Built in again, the examples in your instructions apply: ${again.join(", ")}`);
   if (!parts.length) return null;
   return componentsUpdated(countedComponents(k.own.map((e) => e.name), k.builtIn ?? []).length, k.limit, parts.join("\n"));
 }

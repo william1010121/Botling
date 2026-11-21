@@ -10,18 +10,16 @@ import type { ApprovalAskView, Event, MessageView, ResultOf, WorkerCardView } fr
 import type { Bot } from "../bot";
 import type { BotContext } from "./context";
 import { detailValues, type CommandStatus } from "../components/commands";
-import { unknownComponentError, validateCardShow } from "../card-validate";
-import { headWritesCards, inlineBlocksFor } from "../inline-blocks";
-import { APP_DRAWN, COMPONENT_LIMIT, componentKnowledgeFor, componentRoles, countedComponents, knowledgeChanges, knowledgeFull, ownLine, safeName, type ComponentKnowledge, type ComponentLibrary } from "../components/library";
+import { APP_DRAWN, COMPONENT_LIMIT, componentRoles, countedComponents, safeName, type ComponentKnowledge, type ComponentLibrary } from "../components/library";
 import { displayCommand, displayView, type ComponentsContext, type DisplayData } from "../components/service";
 import { cardData, PAGE_COMPONENT, previewCards } from "../page-preview";
 import type { Display } from "../reply";
 import type { BotStore } from "../store/bot-store";
-import { MAINTAINER_ID, toSwiftDate, type ChatRecord } from "../store/records";
+import { toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotOptions } from "./types";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { keepable, resolvePath } from "./view-functions";
-import { CARD_BRIEF_MAX, CARD_OTHERS_MAX, cardScriptCommand, writeCardUsage, readCards, splitCardWarning, cardWaiting, type CardBrief, type CardRules, type CardShow } from "../worker-cards";
+import { cardScriptCommand, readCards, splitCardWarning, cardWaiting, type CardShow } from "../worker-cards";
 
 export class BotCards {
   constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
@@ -118,42 +116,12 @@ export class BotCards {
   }
 
   /**
-   * Whether this bot is told the built-in components only: a `<card>` of it starts a worker (a Claude bot with app-managed workers) and the
-   * app's launch settings say so (`componentsViaCards`, on unless settings.json turns it off). A bot made without launch settings keeps the whole list.
+   * Components are discovered on demand via `app_component_usage` (when the `botling.cards` skill loads),
+   * not eagerly dumped on first wake. Explicit `/component` mentions and Maintainer give/take notes still go through their own channels.
    */
-  reachesByCards(): boolean {
-    return this.owner.engine === "claude" && this.owner.workers.claudeWorkersOn() && this.options.launch?.().componentsViaCards === true;
-  }
-
-  /** Whether the head writes only `<card>` for blocks and charts (`headWritesCards`): the notes it is given never teach `<show>`. */
-  writesCardsOnly(): boolean {
-    const examples = inlineBlocksFor({ inlineBlockGuidance: this.options.launch?.().inlineBlockGuidance }, this.owner.profile.folder);
-    // The same test as the prompt's (prompts.ts). The head's OWN engine decides (as `desktopPrompts` does for its system prompt): an Antigravity or Codex head of a Claude bot is offered `<card>` (`reachesByCards`),
-    // but its prompt keeps the inline block guidance (it has no `REPLY_SHAPE_RULE`), so its note keeps the blocks and the examples that guidance names.
-    const appWorkers = this.owner.engine === "claude" && this.owner.workers.claudeWorkersOn();
-    return headWritesCards(this.ctx.engine, appWorkers, examples, this.owner.profile.id === MAINTAINER_ID);
-  }
-
-  /** What it has and what else the library holds (`componentKnowledge`). */
-  private componentKnowledge(): ComponentKnowledge | null {
-    const context = this.context;
-    if (!context || !context.library.names.length) return null;
-    // A bot with the inline block guidance has its examples in its instructions: its note says no usage lookup is needed for them.
-    const examples = inlineBlocksFor({ inlineBlockGuidance: this.options.launch?.().inlineBlockGuidance }, this.owner.profile.folder);
-    // A Claude bot that can start `<card>` workers is told the built-in components only; a card's worker picks from the rest (`cardBriefing`).
-    // A head that writes only `<card>` has neither the examples nor the inline blocks in its note.
-    return componentKnowledgeFor(context.library, this.ownComponents(), examples, this.reachesByCards(), this.writesCardsOnly());
-  }
-
-  /** The components part of a message (`componentNote`): the whole briefing the first time in a session, then only what changed. */
   componentNote(): string {
     this.componentsMayHaveChanged = false;
-    const now = this.componentKnowledge();
-    if (!now) return "";
-    const told = this.briefedComponents;
-    this.briefedComponents = now;
-    if (!told) return knowledgeFull(now);
-    return knowledgeChanges(now, told) ?? "";
+    return "";
   }
 
   /** The library or its list changed: its next message (and the other head's) says what changed. */
@@ -239,15 +207,9 @@ export class BotCards {
     });
   }
 
-  /** What a card's report is checked against: the folder its scripts may live in, the components that fill themselves from a Command:, and each component's JSON (`validateCardShow`, against the live template of the library, which Maintainer may have extended). */
-  cardRules(): CardRules {
-    const library = this.context?.library;
-    return { scriptsDir: join(this.owner.profile.folder, ".bot", "card-scripts"), folder: this.owner.profile.folder, hasCommand: (name) => !!library?.command(name), validate: (name, data) => (library ? unknownComponentError(name, [...library.names, ...APP_DRAWN], componentRoles(library).usable) : null) ?? validateCardShow(name, data, library?.template?.(name)) };
-  }
-
-  /** A component of a card as a `Display` (its command checked again: a chat.json that was edited gets no command it should not). */
+  /** A component of a historical worker card as a `Display` (its command checked again: a chat.json that was edited gets no command it should not). */
   private cardDisplay(show: CardShow): Display {
-    const command = show.command ? cardScriptCommand(show.command, this.cardRules()) : null;
+    const command = show.command ? cardScriptCommand(show.command, { scriptsDir: join(this.owner.profile.folder, ".bot", "card-scripts"), folder: this.owner.profile.folder }) : null;
     return { name: show.name, data: show.data, ...(show.at !== undefined ? { at: show.at } : {}), ...(command ? { command, ...(show.refresh ? { refresh: show.refresh } : {}) } : {}) };
   }
 
@@ -265,49 +227,6 @@ export class BotCards {
     }
     const show = readCards(record.workerCards)[Number(cardOf[2])]?.shows?.[index];
     return show ? { record, display: this.cardDisplay(show), key: `${messageId}/${index}`, detail: false } : null;
-  }
-
-  /**
-   * What the worker of a card is given besides the prompt: the usage of every component of the bot's (its list and the library's built-ins, the tagged ones first), whole component by whole component while they fit (`CARD_BRIEF_MAX`), and the rest of the library in a
-   * line each (`CARD_OTHERS_MAX`). A cut never lands inside a component's usage: what does not fit moves to the one-line list.
-   */
-  cardBrief(): CardBrief | null {
-    const context = this.context;
-    if (!context) return null;
-    const library = context.library;
-    const roles = componentRoles(library);
-    // The bot's own components (its list and the tagged built-ins, `ownComponents`), the built-ins first in their placed order, the rest in the library's order.
-    const own = roles.order(this.ownComponents().filter((name) => roles.usable.includes(name)));
-    const whole: string[] = [], moved: string[] = [];
-    let used = 0;
-    for (const name of own) {
-      const text = library.catalog([name]);
-      if (used + text.length + 1 > CARD_BRIEF_MAX) { moved.push(name); continue; }
-      used += text.length + 1;
-      whole.push(name);
-    }
-    // One line each in the order told (the ones that did not fit first), not the library's: `summaries` itself keeps the library's order.
-    const lines = [...moved, ...roles.usable.filter((name) => !own.includes(name))].map((name) => library.summaries([name])).filter(Boolean);
-    let shown = 0, size = 0;
-    while (shown < lines.length && size + lines[shown]!.length + 1 <= CARD_OTHERS_MAX) size += lines[shown++]!.length + 1;
-    const others = [...lines.slice(0, shown), ...(shown < lines.length ? [`(…and ${lines.length - shown} more components in the library)`] : [])].filter(Boolean).join("\n");
-    return { components: whole.map((name) => library.catalog([name])).join("\n"), others, scriptsDir: this.cardRules().scriptsDir };
-  }
-
-  /**
-   * The catalog brief (progressive disclosure): one line for every component the card may show (the bot's own, the built-ins and the rest of the library:
-   * nothing is left without a line, whatever its usage weighs), and each one's whole usage in `<project>/.bot/card-usage/<name>.md`, which the worker reads for the
-   * components it picked, in one step. Null when the usage files cannot be written (the caller then uses `cardBrief`, the usages up front).
-   */
-  cardCatalogBrief(): CardBrief | null {
-    const context = this.context;
-    if (!context) return null;
-    const library = context.library;
-    const names = componentRoles(library).order(componentRoles(library).usable);
-    const scriptsDir = this.cardRules().scriptsDir;
-    const usageDir = join(dirname(scriptsDir), "card-usage");
-    try { writeCardUsage(usageDir, names.map((name) => ({ name, text: library.catalog([name]) }))); } catch { return null; }
-    return { components: names.map((name) => ownLine(library, name)).join("\n"), others: "", scriptsDir, usageDir };
   }
 
   /**

@@ -7,7 +7,6 @@ import { displayName, otherHead } from "../heads";
 import type { BotProfile } from "../store/workspace";
 import { DEFAULT_ORCHESTRATION_RULES, renderFragments, type OrchestrationRules } from "../orchestration/default-rules";
 import { DELEGATION_CAPS, delegationPolicy } from "../prompts/delegation";
-import { RESULTS_LIST, RESULTS_LIST_INLINE } from "../inline-blocks";
 import type { AppLanguage, HeadsSettings, ResultPublishing, ReportTool } from "./types";
 export { DELEGATION_CAPS, delegationPolicy };
 
@@ -151,7 +150,9 @@ export function localPage(folder: string, reportCommand = false): string {
 export const ARTIFACT_PAGE = "one page published as a claude.ai Artifact with the Artifact tool (private by default; follow the tool's own instructions, which load its design skill first); link it in your reply as [name](the https://claude.ai/… link it returns).";
 
 /** `reportCommand`: botling.report's one line (slot reply.output) is told, so a page that is not a report names the hand-written one as "any other page" (REPORT_FIRST_PAGE); the chat-or-page sentences stay here, the line carries only how a report is built. */
-export function resultsRule(choice: ResultPublishing, folder: string, inlineBlocks = false, reportCommand = false): string {
+const RESULTS_LIST = "Results meant for the user (a report or comparison only when the user asks or agrees after you ask in the chat; screenshots, previews)";
+
+export function resultsRule(choice: ResultPublishing, folder: string, reportCommand = false): string {
   const local = localPage(folder, reportCommand);
   const artifact = ARTIFACT_PAGE;
   const rule = choice === "artifactUnlessSensitive"
@@ -159,7 +160,7 @@ export function resultsRule(choice: ResultPublishing, folder: string, inlineBloc
     : choice === "localOnly"
       ? `go into ${local} The user chose to keep results local: do not publish them with the Artifact tool.`
       : `go into ${artifact} The user chose this for every result, sensitive or not. Only when the Artifact tool is unavailable or fails (offline, not signed in), make it ${local}`;
-  return `${inlineBlocks ? RESULTS_LIST_INLINE : RESULTS_LIST} ${rule} Pictures and videos shown inline stay file:// links. ${reportOnlyRule(folder)}`;
+  return `${RESULTS_LIST} ${rule} Pictures and videos shown inline stay file:// links. ${reportOnlyRule(folder)}`;
 }
 
 /**

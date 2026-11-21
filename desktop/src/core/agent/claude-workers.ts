@@ -31,7 +31,7 @@ import { commandEnded, type StreamItem } from "./stream";
 import type { WaitingOn } from "../worker-core/events";
 import { DEFAULT_SPEC_WRITERS } from "../spec-guard";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
-import { composeCardWorker, composeClaudeWorker } from "../prompt-arch";
+import { composeClaudeWorker } from "../prompt-arch";
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../orchestration/default-rules";
 import { ADMITTED, PLUGIN_STARTED } from "../orchestration/plugin-workers";
 import { API_RETRY_NOTE, apiGaveUpText, apiRetryDelays, apiRetryText } from "../api-retry";
@@ -78,12 +78,6 @@ export const CLAUDE_WORKER_GUARD = "You are an app-managed worker: you cannot st
 export const claudeWorkerPolicy = (rules?: OrchestrationRules, shotCommand: string | null = null): string => composeClaudeWorker({ rules, shotCommand }).text;
 export const CLAUDE_WORKER_POLICY = claudeWorkerPolicy();
 
-/** Set (a symbol, so no JSON from a model can carry it) on the handoff of a `<card>` worker (bot/workers.ts `startCard`): it runs lean (`HeadConfig.lean`) with the card rules as system prompt. */
-export const CARD_WORKER = Symbol("card worker");
-/** Set (a symbol, so no JSON from a model can carry it) on the handoff of a "Redo with Opus" card worker (bot/card-workers.ts `redoCard`): keeps Opus model and full tools (not lean), while receiving the clean v2 card worker system prompt without Files-touched in v2 (B2). */
-export const CARD_REDO_WORKER = Symbol("card redo worker");
-/** The tools of a card worker: it writes and runs a small read-only script, reads files and searches; nothing else (no Edit, no web, no subagents). */
-export const CARD_WORKER_TOOLS = ["Bash", "Read", "Write", "Grep", "Glob"];
 
 /** A `.claude/agents/<type>.md` definition, as far as a worker can reproduce it. */
 export interface AgentDefinition {
@@ -150,8 +144,6 @@ export interface ClaudeWorkersOptions {
   rules?(): OrchestrationRules | undefined;
   /** The app's component-shot command (BOTLING_SHOT_COMMAND); a worker a plugin started, with Bash, is told it in one line. Absent or null: no line. */
   shotCommand?(): string | null;
-  /** What every card worker is told besides its own card (`cardSystemPrompt`), read as each of its processes starts; null: nothing more. */
-  cardSystem?(): string | null;
   /** Coordinator bot's name (rendered in `<bot>` for v2 Claude workers). */
   coordinatorName?(): string;
   /** The bot's subagent model (null: the coordinator's model). */
@@ -196,7 +188,7 @@ export const workerLimit = (wanted = DEFAULT_CLAUDE_WORKER_LIMIT) =>
 
 
 /** What the Claude adapter needs of the bot (ClaudeWorkersOptions without the journal and the coordinator). */
-export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "settleMs" | "home" | "specWriters" | "extraDirs" | "siteToolsFolder" | "browser" | "remote" | "defaultMachine" | "shotCommand" | "cardSystem" | "coordinatorName">;
+export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "settleMs" | "home" | "specWriters" | "extraDirs" | "siteToolsFolder" | "browser" | "remote" | "defaultMachine" | "shotCommand" | "coordinatorName">;
 
 /**
  * The Claude engine adapter (shared-core spec 4.1, the Claude row of 4.2): one `claude` process per worker, its
@@ -246,7 +238,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     // the handoff's, else its definition's, else the bot's subagent model (what `model()` would pick), and nothing else is substituted.
     const artifact = request.args.artifact === true;
     if (artifact && !isHaikuModel(request.model ?? definition?.model ?? this.options.subagentModel())) throw new Error('artifact: true is only for a haiku worker: also give model: "haiku". Nothing was started.');
-    return { engineData: { ...(request.args[PLUGIN_STARTED] === true ? { pluginStarted: true } : {}), ...(artifact ? { artifact: true } : {}), ...((request.args as Record<symbol, unknown>)[CARD_WORKER] === true ? { card: true } : {}), ...((request.args as Record<symbol, unknown>)[CARD_REDO_WORKER] === true ? { cardRedo: true } : {}), sessionId: randomUUID(), sessionStarted: false, model: request.model ?? definition?.model ?? null, effort, ...(ignored.length ? { effortIgnored: ignored } : {}), ...(machine ? { machine: machine.id, machineName: machine.name } : {}) } };
+    return { engineData: { ...(request.args[PLUGIN_STARTED] === true ? { pluginStarted: true } : {}), ...(artifact ? { artifact: true } : {}), sessionId: randomUUID(), sessionStarted: false, model: request.model ?? definition?.model ?? null, effort, ...(ignored.length ? { effortIgnored: ignored } : {}), ...(machine ? { machine: machine.id, machineName: machine.name } : {}) } };
   }
 
   /** app_handoff's `machine`: a trusted machine, or the refusal (nothing started). */
@@ -268,9 +260,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     try { return this.machine(name); }
     catch (error) { throw new Error(`This bot's workers run on ${name} by default (its settings), but: ${(error as Error).message} Pass machine "local" to run it here.`); }
   }
-
-  /** A card's worker (`engineData.card`, set from `CARD_WORKER`) is not under the worker limit: it starts at once and is not counted against it. */
-  slotFree(r: Readonly<WorkerLedgerRecord>) { return r.engineData.card === true; }
 
   /** A run into its kept-alive process takes no slot. */
   needsSlot(r: Readonly<WorkerLedgerRecord>) { return !nonEmpty(r.engineData.machine) && !this.procs.get(r.id)?.head?.running; }
@@ -310,9 +299,8 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     this.spawn(proc, r, words, run, sessionId);
   }
 
-  /** Composes the worker's v2 system prompt (card and card-redo workers get only the card prompt without Files-touched [B15], failing closed if cardSystem is null). */
-  private workerSystemPrompt(card: boolean, cardRedo: boolean, cardSystem: string | null, agentDefinition: string | null, shotCommand: string | null): string {
-    if (card || cardRedo) return cardSystem ?? composeCardWorker({ scriptsDir: join(this.options.cwd(), ".bot", "card-scripts") }).text;
+  /** Composes the worker's v2 system prompt. */
+  private workerSystemPrompt(agentDefinition: string | null, shotCommand: string | null): string {
     return composeClaudeWorker({
       rules: this.options.rules?.(),
       shotCommand,
@@ -336,10 +324,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const def = r.type ? this.definition(r.type) : null;
     if (def && "error" in def) throw new Error(def.error);
     const siteToolsFolder = this.options.siteToolsFolder?.();
-    // A card worker: lean process, its few tools, and the card rules in the system prompt (the same text for every card, so it is cached).
-    const card = r.engineData.card === true;
-    const cardRedo = r.engineData.cardRedo === true;
-    const cardSystem = (card || cardRedo) ? this.options.cardSystem?.() ?? null : null;
     const extra = nonEmpty(r.engineData.machine) ? [] : this.existingDirs(this.options.extraDirs?.() ?? []);
     // With the engine layer (head.ts `engineLayer`, inherited from the bot's head config) a worker has no Artifact tool, unless its handoff
     // designated it (`artifact: true`, a haiku worker: `prepare`). The tool leaves `--allowedTools` and, in headArguments, is disallowed.
@@ -350,11 +334,10 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       model: this.model(r, base), effort: this.effort(r, base), appMcp: { server: CLAUDE_APP_SERVER, tools: CLAUDE_WORKER_TOOLS }, agentGuard: CLAUDE_WORKER_GUARD,
       specGuard: { writers: r.engineData.pluginStarted === true ? [] : this.options.specWriters?.() ?? DEFAULT_SPEC_WRITERS },
       ...(siteToolsFolder ? { siteToolsGuard: { folder: siteToolsFolder } } : {}),
-      systemPrompt: this.workerSystemPrompt(card, cardRedo, cardSystem, def?.prompt ?? null, r.engineData.pluginStarted === true && (!def?.tools || def.tools.includes("Bash")) ? this.options.shotCommand?.() ?? null : null),
+      systemPrompt: this.workerSystemPrompt(def?.prompt ?? null, r.engineData.pluginStarted === true && (!def?.tools || def.tools.includes("Bash")) ? this.options.shotCommand?.() ?? null : null),
       // Monitor is off for workers (2026-11-18, the user): a `tail -f` Monitor never exits, so the run sat at "Monitor running". Also under a definition's own tools list.
       disallowedTools: [...new Set([...(base.disallowedTools ?? []), "SendMessage", "TaskStop", "Monitor"])],
-      ...(def?.tools ? { tools: def.tools } : card ? { tools: CARD_WORKER_TOOLS } : {}),
-      ...(card ? { lean: true } : {}),
+      ...(def?.tools ? { tools: def.tools } : {}),
       ...(extra.length ? { addDirs: [...new Set([...(base.addDirs ?? []), ...extra])] } : {}),
       // A worker a plugin started (M7-O03a, review F3/F4): never spec/ whatever its model, never the bot's skip-the-cards modes, and none of the "always allow" rules the user gave the bot (M7-O04).
       ...(r.engineData.pluginStarted === true ? { bypassPermissions: false, autoMode: false, askPermission: true, allowRules: [] } : {}),

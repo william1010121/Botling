@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { JSDOM } from "jsdom";
 import { describe, expect, it } from "vitest";
 import { CHART_KIND_NAMES, REPORT_BLOCK_TYPES, liveList, unknownComponentError, validateCardShow } from "../../src/core/card-validate";
-import { INLINE_EXAMPLES } from "../../src/core/inline-blocks";
 
 const cardsFolder = new URL("../../builtin-plugins/botling.cards/components", import.meta.url).pathname;
 const template = (name: string) => readFileSync(join(cardsFolder, name, "template.html"), "utf8");
@@ -23,7 +22,12 @@ function drawn(name: "inline-chart" | "inline-report-block", data: unknown): { e
   return { error };
 }
 
-const examples = INLINE_EXAMPLES.split("\n").map((line) => /: (\{.*\})$/.exec(line)![1]!);
+const examples = [
+  JSON.stringify({ type: "kpi", title: "Overview", items: [{ label: "Done", value: "12" }, { label: "Left", value: "3" }] }),
+  JSON.stringify({ type: "table", title: "Status", columns: ["Name", "State"], rows: [["API", "OK"], ["Web", "OK"]] }),
+  JSON.stringify({ kind: "bars", title: "Counts", items: [{ label: "A", value: 10 }, { label: "B", value: 20 }] }),
+  JSON.stringify({ kind: "line", title: "Trend", x: ["Mon", "Tue"], series: [{ name: "s", values: [1, 3] }] }),
+];
 const BARS = { kind: "bars", title: "t", items: [{ label: "a", value: 1 }, { label: "b", value: 2 }] };
 
 describe("validateCardShow: the lists are the templates' own", () => {

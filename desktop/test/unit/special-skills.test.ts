@@ -156,9 +156,9 @@ describe("only the bot that has them gets them (CoreSend.agentWiring)", () => {
 
 describe("the text", () => {
   const profile = { name: "colab", role: "manager" as const, folder: "/p/colab", memoryPath: ".bot/memory.md", job: null, instructions: "Prefer small diffs.\nKeep tests quick.", id: "mgr-id" };
-  const base = botPrompts({ profile, inlineBlocks: true });
+  const base = botPrompts({ profile });
   const text = (specialSkills?: readonly string[], engine: "claude" | "codex" = "claude") =>
-    desktopPrompts(engine === "claude" ? base : botPrompts({ profile, inlineBlocks: true, engine }), { ...profile, ...(specialSkills ? { specialSkills } : {}) }, engine, true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true).system;
+    desktopPrompts(engine === "claude" ? base : botPrompts({ profile, engine }), { ...profile, ...(specialSkills ? { specialSkills } : {}) }, engine, true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES).system;
   const CLOSE = "\n</bot>";
 
   it("is absent when there are no special skills (none, an empty list, or another engine)", () => {
@@ -176,7 +176,7 @@ describe("the text", () => {
     expect(withSkills.match(/## Your special skills/g)).toHaveLength(1);
     expect(withSkills).toContain(`${SPECIAL_SKILLS_CLAUDE_PLUGIN}:<name>`);
     expect(withSkills).toContain("- colab-ops");
-    const ctx = makeContext(normalize({ profile, inlineBlocks: true }), { profile: { ...profile, specialSkills: ["colab-ops"] }, engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES, inlineBlocks: true });
+    const ctx = makeContext(normalize({ profile }), { profile: { ...profile, specialSkills: ["colab-ops"] }, engine: "claude", claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES });
     const manifest = composeSystem(ctx).manifest;
     expect(manifest.at(-1)).toMatchObject({ id: "v2.bot-skills", section: "bot" });
     expect(manifest.slice(0, -1).every((entry) => entry.end <= manifest.at(-1)!.start)).toBe(true);
@@ -214,7 +214,7 @@ describe("the common skill default", () => {
 describe("the fragment's own conditions", () => {
   const ctx = (engine: "claude" | "codex", specialSkills: readonly string[]) => {
     const profile = { name: "colab", role: "manager" as const, folder: "/p/colab", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "mgr-id" };
-    const made = makeContext(normalize({ profile, inlineBlocks: true, engine }), { profile: { ...profile, specialSkills }, engine, claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES, inlineBlocks: true });
+    const made = makeContext(normalize({ profile, engine }), { profile: { ...profile, specialSkills }, engine, claudeWorkers: true, slots: CORE_SLOT_ENTRIES, rules: DEFAULT_ORCHESTRATION_RULES });
     return { ...made, engine };
   };
   const told = (c: ReturnType<typeof ctx>) => fragmentById("v2.bot-skills")!.when!(c);

@@ -309,7 +309,7 @@ describe('agy per-turn reply reminder',()=>{
  it('starts every main-head turn with the reminder, one time, and leaves the rest untouched',async()=>{
   const {sent,items}=await turn({},'hello there');
   expect(sent).toEqual([`${AGY_REPLY_REMINDER}\n\nhello there`]);
-  expect(AGY_REPLY_REMINDER.startsWith('(Reply rule: at most 3 sentences')).toBe(true);
+  expect(AGY_REPLY_REMINDER.startsWith('(Reply rule: lead with the answer in natural Markdown')).toBe(true);
   expect(JSON.stringify(items)).not.toContain('Reply rule');
  });
  it('does not touch agy worker turns',async()=>{

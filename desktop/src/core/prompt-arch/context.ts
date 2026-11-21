@@ -2,7 +2,6 @@
 import type { Engine } from "../heads";
 import { agyWorkerRuntimeEnabled } from "../agent/agy-capabilities";
 import { DEFAULT_ORCHESTRATION_RULES, renderFragments } from "../orchestration/default-rules";
-import { headWritesCards } from "../inline-blocks";
 import { DELEGATION_CAPS, delegationPolicy, REPORT_SECTION_ID, MAINTAINER_PROMPT_ID } from "./words";
 import { slotEntries } from "./slot-lines";
 import type { ContextKind, DesktopLayer, PromptContext, PromptFlags, PromptInput } from "./types";
@@ -20,7 +19,6 @@ export function normalize(input: PromptInput): NormalInput {
     workingFolder: input.workingFolder ?? null,
     parentName: input.parentName ?? null,
     rules: input.rules ?? DEFAULT_ORCHESTRATION_RULES,
-    inlineBlocks: input.inlineBlocks ?? false,
   };
 }
 
@@ -41,8 +39,6 @@ export function makeContext(input: NormalInput, desktop: DesktopLayer | null = n
   const native = claude && d !== null && !d.claudeWorkers;
   const dMaintainer = d !== null && (d.profile.id === MAINTAINER_PROMPT_ID || d.maintainer != null);
   const maintainer = profile.id === MAINTAINER_PROMPT_ID || dMaintainer;
-  // Antigravity draws no components (L-023); when desktop layer is present, both layers must agree inlineBlocks is enabled.
-  const blocks = !agy && (d !== null ? input.inlineBlocks && d.inlineBlocks : input.inlineBlocks);
   const onRequest = d !== null && d.profile.delegation === "onRequest" && d.profile.role !== "main" && claude;
   const kind: ContextKind = main ? "mainBot" : maintainer ? "maintainer" : sub ? "subBot" : profile.job != null ? "ownBot" : "projectHead";
   const customRules = claude
@@ -62,14 +58,11 @@ export function makeContext(input: NormalInput, desktop: DesktopLayer | null = n
     tree,
     // Codex and Antigravity have no Artifact tool: their results stay local (L-023).
     publishing: codex || agy ? "localOnly" : input.results,
-    blocks,
     maintainer,
     desktop: d !== null,
     appWorkers: workers,
     nativeSubagents: native,
     onRequest,
-    // A Claude head with app-managed workers and inline/card guidance (not Maintainer) writes `<card>` for figures and charts.
-    cards: headWritesCards(engine, workers, blocks, maintainer),
     reportCommand: false,
     customRules,
     desktopMaintainer: dMaintainer,

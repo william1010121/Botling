@@ -52,14 +52,13 @@ function composeFor(role: "main" | "manager" | "bot", engine: Engine, slots: rea
     : role === "manager"
       ? { id: "proj-1", name: "Proj", role: "manager" as const, folder: "/tmp/proj", memoryPath: ".bot/memory.md", job: null }
       : { id: "bot-1", name: "Worker", role: "bot" as const, folder: "/tmp/proj", memoryPath: ".bot/bots/bot-1/memory.md", job: "Help out" };
-  const input = normalize({ profile, engine, inlineBlocks: engine !== "agy", rules: DEFAULT_ORCHESTRATION_RULES });
+  const input = normalize({ profile, engine, rules: DEFAULT_ORCHESTRATION_RULES });
   const layer: DesktopLayer = {
     profile,
     engine,
     claudeWorkers: true,
     slots,
     rules: DEFAULT_ORCHESTRATION_RULES,
-    inlineBlocks: engine !== "agy",
   };
   return composeSystem(makeContext(input, layer)).text;
 }

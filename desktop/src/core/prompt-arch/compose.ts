@@ -4,11 +4,11 @@ import type { OrchestrationRules } from "../orchestration/default-rules";
 import { makeContext, normalize } from "./context";
 import { V2_FRAGMENTS } from "./fragments/v2";
 import {
-  V2_WORKER_FRAGMENTS, cardWorkerV2Sections, claudeWorkerV2Sections, componentEditorV2Sections,
+  V2_WORKER_FRAGMENTS, claudeWorkerV2Sections, componentEditorV2Sections,
   editorFrontmatter, summarizerV2Sections, type V2SectionParts,
 } from "./fragments/v2-workers";
 import { V2_AGY_WORKER_SECTIONS, V2_CODEX_WORKER_SECTIONS, V2_SECTIONS, type V2SectionLayout } from "./layouts";
-import type { CardWorkerInput, ClaudeWorkerInput, ComponentEditorInput, Composed, Fragment, ManifestEntry, PromptContext, SectionId, SummarizerInput } from "./types";
+import type { ClaudeWorkerInput, ComponentEditorInput, Composed, Fragment, ManifestEntry, PromptContext, SectionId, SummarizerInput } from "./types";
 
 export const ALL_FRAGMENTS: readonly Fragment[] = [...V2_FRAGMENTS, ...V2_WORKER_FRAGMENTS];
 const REGISTRY = new Map<string, Fragment>();
@@ -20,7 +20,7 @@ export const fragmentById = (id: string): Fragment | undefined => REGISTRY.get(i
 
 /**
  * Renders an ordered list of v2 sections (`<name>\n...\n</name>`, one blank line apart; empty sections omitted).
- * Every v2 composer (heads, workers, card worker, component editor, summarizer) renders through this single function.
+ * Every v2 composer (heads, workers, component editor, summarizer) renders through this single function.
  */
 export function renderV2Sections(sections: readonly V2SectionParts[]): Composed {
   const manifest: ManifestEntry[] = [];
@@ -128,11 +128,6 @@ export function composeAgyWorkerStandalone(options: { cwd?: string; baseInstruct
     ...(options.rules ? { rules: options.rules } : {}),
   }));
   return composeAgyWorker(ctx, { ...(options.rules ? { rules: options.rules } : {}) }).text;
-}
-
-/** Composes a card worker's system text (v2 only, B15: no "Files touched" rule). */
-export function composeCardWorker(input: CardWorkerInput): Composed {
-  return renderV2Sections(cardWorkerV2Sections(input));
 }
 
 /** Composes the v2 component-editor agent body (without YAML frontmatter), for budget inspection and wrapping. */

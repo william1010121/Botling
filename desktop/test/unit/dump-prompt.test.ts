@@ -116,7 +116,8 @@ describe("dumpPrompt with the v2 layout", () => {
     expect(def.prompts.system).toContain("Name: Demo");
     const v2 = await dumpPrompt({ bot: "Demo", engine: "claude", data, root: REPO, plugins: false, layout: "v2" });
     expect(v2.sections.map((section: { name: string }) => section.name)).toEqual(["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"]);
-    expect(v2.prompts.system).toContain('<card title="');
+    expect(v2.prompts.system).toContain("Write naturally in Markdown");
+    expect(v2.prompts.system).not.toContain("<card");
   }, 120_000);
 
   it("M5/M8: main and maintainer dump all eight v2 sections across every engine (read-only)", async () => {
@@ -124,13 +125,14 @@ describe("dumpPrompt with the v2 layout", () => {
     const before = snapshot(data);
     const mainV2 = await dumpPrompt({ bot: "main", engine: "claude", data, root: REPO, plugins: false });
     expect(mainV2.sections.map((section: { name: string }) => section.name)).toEqual(["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"]);
-    expect(mainV2.prompts.system).toContain('<card title="');
+    expect(mainV2.prompts.system).not.toContain("<card");
     expect(mainV2.prompts.system).not.toContain("<show");
+    expect(mainV2.prompts.system).toContain("Write naturally in Markdown");
 
     const maintV2 = await dumpPrompt({ bot: "maintainer", engine: "claude", data, root: REPO, plugins: false });
     expect(maintV2.sections.map((section: { name: string }) => section.name)).toEqual(["role", "invariants", "reply", "work", "state", "actions", "engine", "bot"]);
     expect(maintV2.prompts.system).not.toContain("<card");
-    expect(maintV2.prompts.system).toContain('<show name="inline-report-block">');
+    expect(maintV2.prompts.system).toContain("<give-component");
     expect(maintV2.prompts.system).toContain("botling-maintainer");
 
     // Non-Claude main and Maintainer also emit all eight v2 sections since M8.
@@ -143,7 +145,7 @@ describe("dumpPrompt with the v2 layout", () => {
     expect(snapshot(data)).toEqual(before);
   }, 120_000);
 
-  it("M6 roles (--role worker|card-worker|editor|summarizer, --spec-locked) render v2 sections and write nothing", async () => {
+  it("M6 roles (--role worker|editor|summarizer, --spec-locked) render v2 sections and write nothing", async () => {
     expect(parseArgs(["--role", "editor"]).role).toBe("editor");
     expect(parseArgs(["--role", "summarizer"]).role).toBe("summarizer");
     expect(parseArgs(["Demo", "--role", "worker", "--engine", "codex", "--spec-locked"]).specLocked).toBe(true);
@@ -157,9 +159,6 @@ describe("dumpPrompt with the v2 layout", () => {
     expect(codexLocked.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply", "work", "actions", "engine", "bot"]);
     expect(codexLocked.prompts.system).toContain("spec/ is changed only by the strong model");
 
-    const cardWorker = await dumpPrompt({ bot: "Demo", role: "card-worker", data, root: REPO, plugins: false, layout: "v2" });
-    expect(cardWorker.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply", "work", "engine", "bot"]);
-    expect(cardWorker.prompts.system).not.toContain("Files touched");
 
     const editor = await dumpPrompt({ role: "editor", data, root: REPO, plugins: false, layout: "v2" });
     expect(editor.sections.map((s: { name: string }) => s.name)).toEqual(["role", "invariants", "reply", "work", "engine", "bot"]);

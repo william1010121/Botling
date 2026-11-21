@@ -10,7 +10,7 @@ import { PassThrough } from "node:stream";
 import { afterAll, describe, expect, it } from "vitest";
 import { ClaudeHead, headArguments, type HeadConfig } from "../../src/core/agent/head";
 import { APP_WORKERS_OFF_TOOLS, ENGINE_LAYER_DEFAULT, ENGINE_OFF_TOOLS, engineLayerCarry, engineLayerFor, isHaikuModel, pluginMcpServers, splitCarry } from "../../src/core/agent/engine-layer";
-import { CARD_WORKER, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS } from "../../src/core/agent/claude-workers";
+import { CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS } from "../../src/core/agent/claude-workers";
 import { appTools } from "../../src/core/app-tools/registry";
 import { COMMON_SKILLS_PLUGIN, claudeSkillFolders, commonSkillsRoot } from "../../src/core/plugins/engine-skills";
 import { machineConfig } from "../../src/remote/agent/server";
@@ -292,16 +292,6 @@ describe("a worker's arguments (claude-workers.ts)", () => {
       for (const gone of LAYER_FLAGS) expect(argv(head)).not.toContain(gone);
       expect(list(argv(head), "--disallowedTools")).not.toContain("Artifact");
     }
-  });
-  it("a card worker stays lean (its own, stricter flags) with the layer on", async () => {
-    const h = claudeHarness(undefined, { base: layered, cardSystem: () => "CARD" });
-    // (A variable, as claude-workers.test.ts passes it: a fresh literal with a symbol key is checked against Record<string, unknown>.)
-    const handoff = { instructions: "Show", model: "haiku", effort: "low", [CARD_WORKER]: true };
-    await h.workers.tool("app_handoff", handoff);
-    const args = argv(h.heads[0]!);
-    expect(flag(args, "--setting-sources")).toBe("project");
-    expect(args).toContain("--disable-slash-commands");
-    expect(flag(args, "--tools")).toBe("Bash,Read,Write,Grep,Glob");
   });
   it("the designation outlives a restart of the app: it is in the saved record and read back (a follow-up run keeps the tool), and an undesignated worker has no such key", async () => {
     const h = claudeHarness(undefined, { base: layered });

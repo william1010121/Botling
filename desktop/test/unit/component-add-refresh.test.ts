@@ -1,5 +1,6 @@
-// Maintainer puts a shared-library component on another bot's list: that bot's very next turn, also one it takes
-// as an @ call-in from another chat (a "guest" turn), carries the new list entry; it need not be woken first.
+// Maintainer puts a shared-library component on another bot's list: components are discovered on demand via
+// app_component_usage (no eager first-wake or diff catalog dump into chat turns), and giving a component updates
+// `yours: true` immediately for that bot.
 import { describe, expect, it } from "vitest";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +13,7 @@ import { writeLibrary } from "../fixtures/components";
 const FLUX = "6AC64E3A-C7D7-4000-8000-000000000001";
 
 describe("a component added to a bot's list", () => {
-  it("reaches the bot with its next turn, including a call-in turn", async () => {
+  it("does not eagerly dump a catalog note on wake or call-in, and reflects immediately in app_component_usage", async () => {
     const dir = tempDir("component-add-refresh");
     const folder = tempDir("component-add-refresh-flux");
     mkdirSync(join(folder, ".bot"), { recursive: true });
@@ -23,24 +24,20 @@ describe("a component added to a bot's list", () => {
     try {
       const flux = ((core as any).bots as Map<string, Bot>).get(FLUX)! as any;
       flux.setComponentList(["status"]);
-      // Told at its wake: status is on its list, todo is not.
-      expect(flux.componentNote()).toContain("Components in the chat: 1 / 20 yours");
+      // No eager catalog dump on wake.
+      expect(flux.componentNote()).toBe("");
       // Maintainer gives it todo while it is awake.
       expect((core as any).maintainer.giveComponent("todo", flux)).toBe(true);
       const call = flux.newTurn("tidy", "@flux-k8s show the todo", null);
       call.guest = true;
       call.callIn = "caller";
-      const text: string = flux.compose(call, false);
-      expect(text).toMatch(/^\(App: Components were updated;.*You have 2 \/ 20\.\)\nNew on your list:\n- todo \(JSON\): /);
-      expect(text).toContain("@flux-k8s show the todo");
-      // Said once: the turn after it carries nothing more.
-      const next = flux.newTurn("tidy", "again", null);
-      next.guest = true;
-      expect(flux.compose(next, false)).toBe("again");
+      expect(flux.compose(call, false)).toBe("@flux-k8s show the todo");
+      const todo = await flux.botTool("app_component_usage", { name: "todo" }, "coordinator");
+      expect(todo).toMatchObject({ name: "todo", yours: true });
     } finally { await core.shutdown(); }
   });
 
-  // Components on demand (audit 2026-11-11): the wake lists one line each; app_component_usage gives one whole usage.
+  // Components on demand: app_component_usage gives one whole usage to the coordinator, not to a worker.
   it("app_component_usage gives a component's whole usage to the bot, not to a worker", async () => {
     const dir = tempDir("component-usage");
     const folder = tempDir("component-usage-flux");
@@ -52,7 +49,7 @@ describe("a component added to a bot's list", () => {
     try {
       const flux = ((core as any).bots as Map<string, Bot>).get(FLUX)! as any;
       flux.setComponentList(["status"]);
-      expect(flux.componentNote()).toContain("\n- status (JSON): Status card: one line saying whether something is OK.\n");
+      expect(flux.componentNote()).toBe("");
       const status = await flux.botTool("app_component_usage", { name: "status" }, "coordinator");
       expect(status).toEqual({ name: "status", yours: true, command: null, usage: "- status: Status card: one line saying whether something is OK.\n  Data: {\"ok\": true}\n  Sizes: 2x1, 2x2\n  Icon: 📊" });
       const gitlog = await flux.botTool("app_component_usage", { name: "GitLog" }, "coordinator");

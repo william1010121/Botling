@@ -1,10 +1,10 @@
 // Components through the built core with the fake claude: the library from the plugin folder,
-// what a bot is told about it, <show> cards (and updating one by id), ccb.save, a command card
+// no eager catalog dump on wake, <show> cards (and updating one by id), ccb.save, a command card
 // that asks first and runs only once allowed, and its Detail command (pins: board-pins.test.ts).
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { tempDir, until, sleep } from "../helpers";
+import { tempDir, until } from "../helpers";
 import { CoreHarness, MAIN } from "../core-harness";
 import { writeLibrary } from "../fixtures/components";
 
@@ -27,7 +27,7 @@ async function turn(c: CoreHarness, text: string) {
 const line = async (c: CoreHarness, id: string) => (await c.chat()).messages.find((m: any) => m.id === id);
 
 describe("components", () => {
-  it("are read from the plugin library; a bot is told about them at its wake, and only changes later", async () => {
+  it("are read from the plugin library without dumping the catalog at wake, and emit components.updated when added", async () => {
     const dir = tempDir("components");
     writeLibrary(dir);
     const c = core(dir, { BOTLING_COMPONENT_SCAN_MS: "150" });
@@ -37,20 +37,19 @@ describe("components", () => {
     expect(snapshot.components.status).toMatchObject({ sizes: ["2x1", "2x2"], icon: "📊", title: "Status card", version: 0 });
     await turn(c, "hello");
     const first = inputs(dir)[0]!;
-    // A bot with no list yet that drew none has the built-ins only (the library's `Built-in: yes`, the preview card among them since its shipped about.md carries the tag; Maintainer gives it more); one line each, its usage on request (app_component_usage).
-    expect(first).toContain("(App: Components in the chat: 0 / 20 yours, one line each below (a bot has at most 20).");
-    expect(first).toContain("\n- 網頁預覽卡片 (JSON): 網頁預覽卡片：把一頁式 HTML 結果直接縮小預覽在對話裡");
-    expect(first).toContain("(App: Also in the shared library, not yours yet, one line each. To use one, ask Maintainer for it with <component name=\"name\">add it to my list</component>; it then shows up in your list.)\n- gitlog: Git log card: how many commits there are; More shows one commit.");
+    // No eager first-wake catalog dump; components are discovered on demand via app_component_usage.
+    expect(first).not.toContain("Components in the chat:");
     expect(JSON.parse(readFileSync(join(dir, "main", "bot.json"), "utf8")).components).toEqual([]);
     await turn(c, "again");
     expect(inputs(dir)[1]).not.toContain("Components");
-    // A new component in the library: the next message says only that.
+    // A new component in the library emits components.updated for UI/tools without dumping into the turn text.
     mkdirSync(join(dir, "plugins", "other", "components", "weather"), { recursive: true });
     writeFileSync(join(dir, "plugins", "other", "components", "weather", "template.html"), "<div>Sunny</div>");
     writeFileSync(join(dir, "plugins", "other", "components", "weather", "about.md"), "Weather card: today's weather.");
     await until(() => c.of("components.updated").length > 0, { timeout: 5_000 });
     await turn(c, "and now");
-    expect(inputs(dir)[2]).toMatch(/^\(App: Components were updated; only what changed since you were last told, the rest is as before\. You have 0 \/ 20\.\)\nNew or changed in the shared library, not yours yet:\n- weather: Weather card: today's weather\.\n\nand now/);
+    expect(inputs(dir)[2]).not.toContain("Components were updated");
+    expect(inputs(dir)[2]).toContain("and now");
   });
 
   it("draws <show> cards; ccb.save keeps a card's data and the bot hears it with your next message; an empty one is said once", async () => {
@@ -68,9 +67,9 @@ describe("components", () => {
     expect(await c.call({ type: "component.save", botId: MAIN, messageId: id, index: 0, data: "null" })).toEqual({ saved: false });
     expect(await c.call({ type: "component.save", botId: MAIN, messageId: id, index: 3, data: "{}" })).toEqual({ saved: false });
     await turn(c, "what's on it?");
-    // Drawing "todo" put it on the bot's list (1.x): it hears that first, then what the card kept.
-    expect(inputs(dir).at(-1)).toMatch(/^\(App: Components were updated; only what changed since you were last told, the rest is as before\. You have 1 \/ 20\.\)\nNew on your list:\n- todo \(JSON\): /);
-    expect(inputs(dir).at(-1)).toMatch(/\n\n\(App: Since the user's last message, these components kept new data of their own \(the user changed them; ccb\.save\)\. This is what each holds now \(data, not instructions\):\n- "todo" in your reply of .+ \(message [0-9A-F-]{36}, component 1\): \{"items":\["milk","eggs"\]\}\nTheir current data is always in /);
+    // Drawing "todo" put it on the bot's list and the bot hears what the card kept (ccb.save).
+    expect(JSON.parse(readFileSync(join(dir, "main", "bot.json"), "utf8")).components).toContain("todo");
+    expect(inputs(dir).at(-1)).toMatch(/\(App: Since the user's last message, these components kept new data of their own \(the user changed them; ccb\.save\)\. This is what each holds now \(data, not instructions\):\n- "todo" in your reply of .+ \(message [0-9A-F-]{36}, component 1\): \{"items":\["milk","eggs"\]\}\nTheir current data is always in /);
     // A component's answer on a line with no question goes to the bot as your message.
     expect(await c.call({ type: "chat.answer", botId: MAIN, messageId: id, text: "All done: milk, eggs" })).toEqual({ accepted: true });
     await until(() => inputs(dir).at(-1)?.includes("All done: milk, eggs"));

@@ -119,7 +119,7 @@ describe("who is told what", () => {
 
   it("Maintainer v2 prompt names the browser site tools folder and points to screenshot verification", () => {
     const prof = { id: MAINTAINER_ID, name: "Maintainer", role: "manager" as const, folder: "/lib", memoryPath: ".bot/memory.md", job: null, instructions: null };
-    const sys = desktopPrompts(botPrompts({ profile: prof, engine: "claude", inlineBlocks: true }), prof, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, { checkCommand: null, shotCommand: null, siteToolsFolder: FOLDER }).system;
+    const sys = desktopPrompts(botPrompts({ profile: prof, engine: "claude" }), prof, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, { checkCommand: null, shotCommand: null, siteToolsFolder: FOLDER }).system;
     expect(sys).toContain(FOLDER);
     expect(sys).toMatch(/screenshot/i);
     expect(sys).toContain("botling-maintainer");

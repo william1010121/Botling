@@ -192,24 +192,23 @@ describe("generated report writing guide", () => {
   });
 });
 
-describe("the reply length rule reaches every engine", () => {
+describe("natural Markdown reply guidance reaches every engine", () => {
   for (const engine of ["claude", "codex", "agy"] as const) {
-    it(`caps chat replies at 3 sentences and keeps prose concise (${engine})`, () => {
+    it(`uses natural Markdown guidance without the retired 3-sentence/plain-prose limits (${engine})`, () => {
       for (const role of ["bot", "manager"] as const) {
         const ours = desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), engine, true, reportSlots(tool)).system;
-        expect(ours).toMatch(/at most 3 short plain sentences|≤3 short sentences/i);
-        expect(ours).toMatch(/conclusion and next step/i);
-        expect(ours).toContain("Plain prose, no headings, no bullet list or table for status, options or data.");
+        expect(ours).toContain("Write naturally in Markdown (headings, lists, tables, code blocks");
+        expect(ours).not.toContain("Plain prose, no headings");
+        expect(ours).not.toMatch(/at most 3 short plain sentences|≤3 short sentences/i);
       }
     });
   }
 
-  it("puts the brevity rule in <reply> before the delegation policy in <work> on Antigravity", () => {
+  it("puts the reply guidance in <reply> before the delegation policy in <work> on Antigravity", () => {
     const system = desktopPrompts(botPrompts({ profile: profile("bot"), engine: "agy" }), profile("bot"), "agy", true, reportSlots(tool)).system;
-    expect(system).toContain("Reply like to a busy CEO: at most 3 short plain sentences, only the conclusion and next step");
-    expect(system).toContain("Plain prose, no headings, no bullet list or table for status, options or data.");
+    expect(system).toContain("Write naturally in Markdown");
     expect(system.indexOf("<reply>")).toBeGreaterThan(-1);
     expect(system.indexOf("<reply>")).toBeLessThan(system.indexOf("<work>"));
-    expect(system.indexOf("at most 3 short plain sentences")).toBeLessThan(system.indexOf("Coordinator with no local shell/file tools"));
+    expect(system.indexOf("Write naturally in Markdown")).toBeLessThan(system.indexOf("Coordinator with no local shell/file tools"));
   });
 });

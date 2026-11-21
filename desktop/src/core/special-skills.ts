@@ -19,7 +19,7 @@
 import { existsSync, readdirSync, realpathSync, statSync, lstatSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { realFolder } from "./inline-blocks";
+import { realFolder } from "./real-folder";
 import { guideLink } from "./plugins/app-command";
 import { claudeSkillFolders } from "./plugins/engine-skills";
 import { SPECIAL_SKILL_NAME } from "./prompt-arch/words";
