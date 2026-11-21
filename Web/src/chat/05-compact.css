@@ -10,7 +10,10 @@ body.chat-flat .reaction-message-column { flex: 1; }
 body.chat-flat .speaker { padding-left: 0; }
 body.chat-flat .row.user { justify-content: flex-start; }
 body.chat-flat .user-body { max-width: none; flex: 1; align-items: stretch; }
-body.chat-flat .user-bubble { border-radius: 10px; padding: 7px 12px; font-size: 14px; }
+body.chat-flat .user-bubble { border-radius: 10px; padding: 7px var(--chat-inset); font-size: 14px; }
+/* A figure has no bubble to frame it here (the component's contract: the bubble, or under a reply a tile like the Board's, is its frame):
+   the app's own frame, as the input box has, light and dark by the tokens. Its inset is the bubble's. */
+body.chat-flat .figure { background: var(--bubble); border: 1px solid var(--border); border-radius: 12px; padding: 12px var(--chat-inset); }
 body.chat-flat .user-bubble::before { content: "›"; color: var(--faint); margin-right: 8px; font-weight: 600; }
 /* A folded long reply fades into the page, not into a bubble that is not drawn (04-reports-and-long-replies.css). */
 body.chat-flat .long-reply.collapsed::after { background: linear-gradient(to bottom, transparent, var(--ground)); }
@@ -19,7 +22,7 @@ body.chat-flat .row.user .reply-button { order: 0; }
 /* ---- Reactions and read marks: only on hover (the newest message keeps its read marks) ---- */
 .message-footer { position: relative; }
 .message-footer > .reactions:not(.has-reactions) {
-  position: absolute; z-index: 4; top: -12px; right: 6px; width: max-content; max-width: min(100%, 360px);
+  position: absolute; z-index: 4; top: calc(var(--chat-overlay-inset) * -2); right: var(--chat-overlay-inset); width: max-content; max-width: min(100%, 360px);
   padding: 2px 4px; border: 1px solid var(--border); border-radius: 12px; background: var(--popover);
   opacity: 0; pointer-events: none; transition: opacity .12s;
 }
@@ -29,7 +32,7 @@ body.chat-flat .row.user .reply-button { order: 0; }
 .row:is(:hover, :focus-within) .message-footer > .reactions.has-reactions .reaction-picker,
 .reaction-picker[open] { opacity: 1; }
 .row:not(.latest) .message-footer > .seen-marks {
-  position: absolute; z-index: 3; right: 6px; top: 2px; margin: 0; padding: 1px 4px; border-radius: 8px; background: var(--popover);
+  position: absolute; z-index: 3; right: var(--chat-overlay-inset); top: 2px; margin: 0; padding: 1px 4px; border-radius: 8px; background: var(--popover);
   opacity: 0; pointer-events: none; transition: opacity .12s;
 }
 .row:not(.latest):is(:hover, :focus-within) .message-footer > .seen-marks { opacity: 1; pointer-events: auto; }

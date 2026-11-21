@@ -47,10 +47,11 @@ button.primary:disabled { opacity: 0.4; cursor: default; }
 @keyframes blink { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 
 /* The input box */
-#composer-slot { max-width: 640px; width: 100%; margin: 0 auto; padding: 8px 24px 24px; }
+#composer-slot { max-width: 640px; width: 100%; margin: 0 auto; padding: 8px var(--chat-gutter) 24px; }
 .composer { position: relative; background: var(--bubble); border: 1px solid var(--border); border-radius: 16px; container: composer / inline-size; }
 /* Under the text: + and "Answer with" on the left, send on the right. */
-.composer-tools { display: flex; align-items: center; gap: 8px; padding: 0 8px 8px; flex-wrap: wrap; }
+/* Its boxes are 32px with a 16px icon: half the inset puts the icon where the text of the rows above starts. */
+.composer-tools { display: flex; align-items: center; gap: 8px; padding: 0 calc(var(--chat-inset) / 2) 8px; flex-wrap: wrap; }
 .composer-gap { flex: 1; }
 /* "Answer with", in a bot with two heads: Both / Claude / Codex as one segmented control */
 .answer-with {
@@ -95,7 +96,7 @@ body.seen-heads .typing > .avatar { animation: head-working 1.8s ease-in-out inf
 @media (prefers-reduced-motion: reduce) {
   body.seen-heads .head-arrive, body.seen-heads .receipt-arrive, body.seen-heads .typing > .avatar { animation: none; transform: none; }
 }
-.reply-bar { display: flex; align-items: center; gap: 10px; padding: 10px 18px 0; }
+.reply-bar { display: flex; align-items: center; gap: 10px; padding: 10px var(--chat-inset) 0; }
 .reply-bar[hidden], .pending-files[hidden] { display: none; }
 .reply-line { width: 3px; height: 30px; border-radius: 2px; background: var(--blue); flex-shrink: 0; }
 .reply-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -104,7 +105,7 @@ body.seen-heads .typing > .avatar { animation: head-working 1.8s ease-in-out inf
 .reply-bar .close, .pending .remove {
   width: 28px; height: 28px; border: none; background: transparent; color: var(--muted); font-size: 16px; cursor: pointer;
 }
-.pending-files { display: flex; gap: 8px; padding: 12px 18px 0; overflow-x: auto; scrollbar-width: none; }
+.pending-files { display: flex; gap: 8px; padding: 12px var(--chat-inset) 0; overflow-x: auto; scrollbar-width: none; }
 .pending { position: relative; width: 64px; height: 64px; flex-shrink: 0; border-radius: 10px; background: var(--chip); overflow: visible; }
 .pending img { width: 64px; height: 64px; object-fit: cover; border-radius: 10px; }
 .pending-name { display: block; padding: 6px; font-size: 10px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; word-break: break-all; height: 64px; }
@@ -112,7 +113,7 @@ body.seen-heads .typing > .avatar { animation: head-working 1.8s ease-in-out inf
   position: absolute; top: -8px; right: -8px; width: 22px; height: 22px; border-radius: 50%;
   background: rgba(0, 0, 0, 0.7); color: var(--text); font-size: 13px; line-height: 1;
 }
-.composer-row { display: flex; padding: 12px 14px 6px; }
+.composer-row { display: flex; padding: 12px var(--chat-inset) 6px; }
 .plus, .send {
   width: var(--control-h); height: var(--control-h); flex-shrink: 0; border-radius: var(--control-radius);
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;

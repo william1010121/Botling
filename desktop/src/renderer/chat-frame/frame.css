@@ -20,9 +20,6 @@ body.dropping::after { z-index: 50; }
 #messages, body.watching #messages, body:not(.board) #composer-slot, #pin-area {
   width: 100%; min-width: 0; max-width: none;
 }
-@media (width < 480px) {
-  body:not(.board) #composer-slot, #pin-area { padding-left: 16px; padding-right: 16px; }
-}
 
 /* Let long replies use the wider column; short bubbles still size to their content. */
 #messages .bot-column, #messages .speaker-column, #messages .bot-bubble,
@@ -39,7 +36,7 @@ body.dropping::after { z-index: 50; }
 #pin-area.has-composer-bar { min-height: calc(var(--control-h) + 6px); }
 #pin-area.has-composer-bar > .dock-row { margin-right: calc(min(var(--composer-bar-width), 45%) + 8px); }
 .composer-bar {
-  position: absolute; bottom: 0; right: 24px; height: var(--control-h); width: min(var(--composer-bar-width), 45%);
+  position: absolute; bottom: 0; right: var(--chat-gutter); height: var(--control-h); width: min(var(--composer-bar-width), 45%);
   border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--bubble); overflow: hidden;
 }
 .composer-bar:hover, .composer-bar.open { border-color: var(--muted); }
@@ -53,7 +50,6 @@ body.dropping::after { z-index: 50; }
 }
 .composer-bar-card-frame { display: block; width: 100%; border: 0; background: transparent; }
 body.panel-mode .composer-bar { display: none; }
-@media (width < 480px) { .composer-bar { right: 16px; } }
 
 /* "Press Esc again to stop", under the input box after one Escape while a reply is written (escape-stop.ts).
    Quiet and brief: it fades in, and out when the double-press window ends. */

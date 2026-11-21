@@ -68,6 +68,8 @@ const chatBefore = {
   "--link": "#8DB5FF", "--green": "#4CC38A", "--orange-line": "#6B4A1F", "--orange-text": "#F7C27F", "--error": "#FF8A80",
   "--code": "#111114", "--control-h": "32px", "--control-radius": "10px", "--border": "#2E2E35", "--raised": "#2C2C33",
   "--claude": "#D97757", "--codex": "#6E9BFF",
+  // Not colours: the chat's spacing (card-grid-margins), set once in chat/01-page-and-messages.css and read by the chat's rules.
+  "--chat-gutter": "24px", "--chat-inset": "16px", "--chat-overlay-inset": "6px",
 };
 const chatLightBefore = { "--border": "#DADADF", "--raised": "#FFFFFF", "--claude": "#C2603F", "--codex": "#3D6FE0" };
 

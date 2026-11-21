@@ -46,7 +46,12 @@ export function botBody(message: MessageView, components: Record<string, Compone
   };
   const appendComponent = ({ display, index }: { display: DisplayView; index: number }) => {
     const element = componentView(message, display, index, components, botId);
-    if (element) appendWide(element);
+    if (!element) return;
+    appendWide(element);
+    // A figure: the part the Flat style frames and `gridFigures` lays out (a plugin's own component keeps its place, see appendWide).
+    if (!element.classList.contains("wide-part")) return;
+    element.classList.add("figure");
+    if (isWideFigure(display.name)) element.classList.add("figure-wide");
   };
   // Worker cards (`<card>` tags) stand where the tag was, among the components.
   const cards = (message.workerCards ?? []).map((card, index) => ({ card, index, at: typeof card.at === "number" ? Math.min(Math.max(card.at, 0), message.text.length) : null }));
@@ -131,7 +136,65 @@ export function botBody(message: MessageView, components: Record<string, Compone
     open.addEventListener("click", () => post({ type: "openSource", messageID: message.id }));
     bubble.append(open);
   }
+  gridFigures(bubble);
   return bubble;
+}
+
+/**
+ * Figure kinds that read across the whole row (a drawing or a table with many columns): in a grid of figures they take a row of their own.
+ * Matched as whole words of the component's name (`gantt-chart`, `project_table`), so `stable-diffusion` is not a table. A short, explicit list:
+ * the app only decides where a figure's frame goes, never what is inside it (L-018).
+ */
+const WIDE_FIGURES = new Set(["flowchart", "gantt", "timeline", "roadmap", "table", "diagram"]);
+const isWideFigure = (name: string): boolean => name.toLowerCase().split(/[^a-z0-9]+/).some((word) => WIDE_FIGURES.has(word));
+
+/**
+ * Two or more figures one after the other (no text or other part between them) go into one `.figure-grid`: side by side where the reply is wide
+ * (columns of at least 340px, see the CSS), one under the other where it is narrow. A figure on its own stays where it was, as wide as the reply.
+ * Each figure keeps its own element (its pin holder, its frame, its hover bars), so a bar still lands on the figure it belongs to.
+ */
+function gridFigures(bubble: HTMLElement): void {
+  let run: HTMLElement[] = [];
+  const flush = () => {
+    if (run.length >= 2) {
+      const grid = document.createElement("div");
+      grid.className = "figure-grid";
+      run[0]!.before(grid);
+      grid.append(...run);
+    }
+    run = [];
+  };
+  for (const child of [...bubble.children] as HTMLElement[]) {
+    if (child.classList.contains("figure") && child.classList.contains("wide-part")) run.push(child);
+    else flush();
+  }
+  flush();
+}
+
+/**
+ * The bars a plugin puts on a card's figures (the Board's pin / ↻ / ⋯) go into the card's own toolbar, one group: drawn over each figure they sat on the
+ * section titles (top-left) or under the card's toolbar (top-right). The group shows the bar of the figure last pointed at (`pointerenter` reaches the
+ * figure's holder when the pointer enters its frame, though the frame's page then takes the moves) or focused, the first figure's before any. A bar's pin
+ * is the figure's still: the figure carries the same `data-figure` as its bar, so the bar finds it (the Board's report picture).
+ */
+function barsToTools(root: HTMLElement, tools: HTMLElement): void {
+  const holders = [...root.querySelectorAll<HTMLElement>(".pin-holder")].filter((holder) => holder.querySelector(":scope > .pin-bar"));
+  if (!holders.length) return;
+  const group = document.createElement("span");
+  group.className = "worker-card-pins";
+  const bars = holders.map((holder, index) => {
+    const bar = holder.querySelector<HTMLElement>(":scope > .pin-bar")!;
+    holder.dataset.figure = bar.dataset.figure = String(index);
+    group.append(bar);
+    return bar;
+  });
+  const current = (index: number) => bars.forEach((bar, at) => bar.classList.toggle("current", at === index));
+  current(0);
+  holders.forEach((holder, index) => {
+    holder.addEventListener("pointerenter", () => current(index));
+    holder.addEventListener("focusin", () => current(index));
+  });
+  tools.prepend(group);
 }
 
 /** The pseudo messages a worker card's report is drawn from (see `componentView`). */
@@ -184,7 +247,10 @@ export function workerCardElement(message: MessageView, card: WorkerCardView, in
     };
     // With a component drawn, the worker's own words (how it got the data, notes) are folded; with none they are all the card has (a picture it made is in them), so they stay in sight.
     if (card.text && !hasDisplays) root.append(draw(card.text, null));
-    if (hasDisplays) root.append(draw("", card.displays!));
+    if (hasDisplays) {
+      root.append(draw("", card.displays!));
+      barsToTools(root, tools);
+    }
     // A rejected command is said on the card, one orange line under the data, never folded.
     if (card.warning) {
       const warning = document.createElement("div");
