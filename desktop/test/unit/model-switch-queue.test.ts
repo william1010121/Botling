@@ -146,6 +146,14 @@ it('a head that exits on its own (not for a restart) still marks an own-process 
  expect(chip(b,'own-process-worker').status).toBe('stopped');
 });
 
+it('a head that exits expected but not for a restart (it went to sleep) still marks an own-process worker\'s chip stopped',async()=>{
+ const b=make('claude');
+ const first=await idleFirstTurn(b);
+ runningWorker(b,'own-process-worker','claude-worker');
+ first.finish();
+ expect(chip(b,'own-process-worker').status).toBe('stopped');
+});
+
 it('an in-head subagent (not a worker process) still holds a model change back',async()=>{
  const b=make('claude');
  const first=await idleFirstTurn(b);
