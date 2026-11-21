@@ -32,6 +32,13 @@ describe("long replies", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
   });
 
+  it("stays folded after the next frame when it was not measured (not in the page, or no height yet)", async () => {
+    const row = messageElement(message({ id: "frame", text: long }), {});
+    await new Promise((done) => requestAnimationFrame(() => done(null)));
+    expect(row.querySelector(".long-reply")!.classList.contains("collapsed")).toBe(true);
+    expect(row.querySelector<HTMLButtonElement>(".long-reply-toggle")!.hidden).toBe(false);
+  });
+
   it("the control expands and collapses it, and the choice survives a redraw of the same message", () => {
     const row = messageElement(message({ text: long }), {});
     const toggle = row.querySelector<HTMLButtonElement>(".long-reply-toggle")!;
@@ -47,6 +54,20 @@ describe("long replies", () => {
   it("a short reply, a user's long text and a notice get no control", () => {
     expect(messageElement(message({ id: "s", text: "好了，三句話以內。" }), {}).querySelector(".long-reply-toggle")).toBeNull();
     expect(messageElement(message({ id: "u", role: "user", text: long }), {}).querySelector(".long-reply-toggle")).toBeNull();
+    const notice = messageElement(message({ id: "n", role: "notice", text: long }), {});
+    expect(notice.querySelector(".markdown")?.textContent).toContain("第 30 節");
+    expect(notice.querySelector(".long-reply, .long-reply-toggle")).toBeNull();
+  });
+
+  it("a reply over the character limit on a single line is folded", () => {
+    const row = messageElement(message({ id: "chars", text: "字".repeat(1_700) }), {});
+    expect(row.querySelector(".long-reply.collapsed")).not.toBeNull();
+  });
+
+  it("a reply over the line limit but under the character limit is folded too", () => {
+    const lines = Array.from({ length: 40 }, (_, i) => `第 ${i + 1} 行`).join("\n");
+    expect(lines.length).toBeLessThan(1_600);
+    expect(messageElement(message({ id: "lines", text: lines }), {}).querySelector(".long-reply.collapsed")).not.toBeNull();
   });
 
   it("a reply just under the limit is not collapsed", () => {

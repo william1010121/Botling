@@ -74,8 +74,9 @@ const INVARIANTS_MAINTAINER = lines(
 // ---------------------------------------------------------------- reply
 // 2026-11-21 (the user: long results written into a .md were hard to read; they want to read them in the chat): a long
 // result is written in the reply itself, which the chat draws as readable Markdown and folds when it is tall. A file or
-// page stays for an ask (the report link then shows as a button, never a preview).
-const LONG_RESULT = "- A long result the user asked for or needs (investigation, report, comparison): write all of it in this reply, conclusion first, with short headings, lists and tables (the 3-sentence limit does not apply); a .md file or page when the user asks. A worker's long report goes into your reply.";
+// page stays for an ask (the report link then shows as a button, never a preview). It names the plain-prose rule of
+// REPLY_FORM as not applying, and no kind of result the visual shapes claim (a comparison goes to a card or block).
+const LONG_RESULT = "- A long result the user asked for or needs (investigation, report, analysis): write all of it in this reply, conclusion first, with short headings, lists and tables (the 3-sentence and plain-prose limits do not apply); a .md file or page when the user asks. A worker's long report goes into your reply.";
 
 // Held-out-validated <reply> prose (M4b/M5/M7): frozen verbatim.
 const REPLY_SHAPES = lines(

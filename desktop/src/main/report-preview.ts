@@ -45,7 +45,7 @@ export function linkOpenWay(link: { url: string; source: "user" | "component"; p
   if (link.reveal) return "open";
   if (markdownLinkPath(link.url)) return "markdown";
   // A report button's press (the chat's own button for a linked .md/.html report): the .html opens in the app's page view.
-  if (link.report && isLocalHtml(link.url)) return "preview";
+  if (link.report && link.source === "user" && isLocalHtml(link.url)) return "preview";
   if (link.preview && link.source === "component") return "preview";
   // 2026-11-10: a web page opens in the app's browser pane beside the chat; ⌘-click (`external`) and the lightbox's
   // "open in browser" still use the default browser.

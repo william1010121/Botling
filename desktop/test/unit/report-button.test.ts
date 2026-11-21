@@ -49,6 +49,8 @@ describe("a linked report is a button, not a preview", () => {
     const gone = join(artifacts, "gone.md");
     expect(linkedCards(link(gone))).toEqual([]);
     expect(JSON.parse(cardData(JSON.stringify({ path: gone }))).missing).toBe(true);
+    expect(JSON.parse(cardData(JSON.stringify({ path: gone }))).report).toBeUndefined();
+    expect(JSON.parse(cardData(JSON.stringify({ path: gone, report: "md" }), true)).report).toBeUndefined();
   });
 });
 
@@ -63,6 +65,9 @@ describe("pressing the button opens the report in the app's own view", () => {
     expect(linkOpenWay({ url: "file:///p/artifacts/r.html", source: "user", preview: false, reveal: false })).toBe("open");
     expect(linkOpenWay({ url: "file:///p/artifacts/r.html", source: "user", preview: false, reveal: true, report: true })).toBe("open");
   });
+  it("report: true from anything but a user's press (a component's postMessage) never reaches the report view", () => {
+    expect(linkOpenWay({ url: "file:///p/artifacts/r.html", source: "component", preview: false, reveal: false, report: true })).toBe("open");
+  });
 });
 
 describe("wiring", () => {
@@ -70,12 +75,20 @@ describe("wiring", () => {
   it("the chat frame turns the button's action into link.open with report: true, from a user's press only", () => {
     const frame = read("src/renderer/chat-frame/ChatFrame.tsx");
     expect(frame).toMatch(/case "openReport"/);
-    expect(frame).toMatch(/report: true/);
+    // The action is dropped unless the shim saw the user's own press, and it is sent as the user's.
+    const branch = frame.slice(frame.indexOf('case "openReport"'), frame.indexOf("return;", frame.indexOf('case "openReport"')));
+    expect(branch).toMatch(/message\.linkSource === "user" &&/);
+    expect(branch).toMatch(/report: true, source: "user"/);
+    expect(branch).not.toMatch(/"component"/);
     const shim = read("src/renderer/chat-frame/shim.ts");
     expect(shim).toMatch(/openReport/);
   });
   it("the contract and main carry report through", () => {
     expect(read("src/contract/commands.ts")).toMatch(/type: z\.literal\("link\.open"\)[^\n]*report: z\.boolean\(\)\.optional\(\)/);
     expect(read("src/main/main.ts")).toMatch(/cmd\.report===true/);
+    // main refuses a report press that is not the user's, before it asks the core whether the link is in the chat.
+    const main = read("src/main/main.ts");
+    const open = main.slice(main.indexOf("async function openOrdinaryLink"), main.indexOf('core.call({type:"link.authorize",source'));
+    expect(open).toMatch(/if \(report && source !== "user"\) throw/);
   });
 });

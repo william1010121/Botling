@@ -485,9 +485,10 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           if (chat && typeof action.url === "string" && action.url) void client.request({ type: "link.open", ...(action.type === "openExternal" || message.linkExternal === true ? { external: true } : {}), ...(message.reportPreview === true && action.type === "openURL" ? {preview: true} : {}), ...(action.type === "revealFile" ? { reveal: true } : {}), ...(cardImageOf(action.shown) ? { cardImage: cardImageOf(action.shown)! } : {}), source: message.linkSource === "user" ? "user" : "component", ...(typeof message.linkMessageId === "string" ? {messageId:message.linkMessageId} : {}), ...(typeof message.linkPinId === "string" ? {pinId:message.linkPinId} : {}), botId: chat.botId, url: action.url.slice(0, 8_000) }).then(result => { if (result.previewURL && store.getChatView().chat?.botId === chat.botId) setReport({botId: chat.botId, url: result.previewURL}); }).catch(onError);
           return;
         // The press of a report button (a linked .md/.html report, Web/src/report-button.ts): main opens it in the app's own
-        // view; the link must be the user's own press of a link in this chat (shim.ts marks it "user"), else it is refused.
+        // view. Only the user's own press of the button counts (shim.ts marks it "user"); any other sender of the action (a
+        // component's postMessage) is dropped here, and main refuses `report` from anything but a user's press.
         case "openReport":
-          if (chat && typeof action.url === "string" && action.url) void client.request({ type: "link.open", report: true, source: message.linkSource === "user" ? "user" : "component", botId: chat.botId, url: action.url.slice(0, 8_000) }).then(result => { if (result.previewURL && store.getChatView().chat?.botId === chat.botId) setReport({botId: chat.botId, url: result.previewURL}); }).catch(onError);
+          if (chat && message.linkSource === "user" && typeof action.url === "string" && action.url) void client.request({ type: "link.open", report: true, source: "user", botId: chat.botId, url: action.url.slice(0, 8_000) }).then(result => { if (result.previewURL && store.getChatView().chat?.botId === chat.botId) setReport({botId: chat.botId, url: result.previewURL}); }).catch(onError);
           return;
         // A local file's link or picture dragged out of the chat: main checks it is this chat's file and starts an OS file drag.
         case "dragFile":

@@ -701,6 +701,8 @@ async function openOrdinaryLink(botId: string, url: string, source: "user" | "co
   // A file attached in this chat, as the chat page shows it (served by the chat origin): the file it
   // names, which the core accepts only when a line of this chat has it (1.x opens it like any link).
   url = attachmentFile(url, botId) ?? url;
+  // A report button's press is the user's own (ChatFrame drops any other); a `report` from anywhere else is refused.
+  if (report && source !== "user") throw Object.assign(new Error("A report opens only from your own press of its button."),{code:"not_found"});
   const access = await core.call({type:"link.authorize",source,botId,url,...(messageId?{messageId}:{}),...(pinId?{pinId}:{}),...(cardImage?{cardImage}:{})});
   if (!(source === "user" && /^(https?|mailto):/i.test(url)) && !access.linked) throw Object.assign(new Error("That link is not in this chat."),{code:"not_found"});
   const pane = sender ? browserFor(sender) : null;

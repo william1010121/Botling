@@ -70,6 +70,34 @@ describe("report buttons", () => {
   });
 });
 
+describe("what a report button needs", () => {
+  it("a report entry with no URL to open draws neither a button nor the component", () => {
+    for (const data of [card({ url: undefined }), card({ url: "" })]) {
+      const row = messageElement(message({ id: "nourl", text: "x", previews: [{ name: "網頁預覽卡片", data }] }), components);
+      expect(row.querySelector(".report-card"), data).toBeNull();
+      expect(row.querySelector(".component-frame, .page-preview"), data).toBeNull();
+    }
+  });
+
+  it("a blank title gives way to the file name, shown once", () => {
+    const row = messageElement(message({ id: "blank", text: "x", previews: [{ name: "網頁預覽卡片", data: card({ title: "   " }) }] }), components);
+    expect(row.querySelector(".report-title")?.textContent).toBe("report.md");
+    expect(row.querySelector(".report-kind")).toBeNull();
+    expect(row.querySelector(".report-open")?.getAttribute("aria-label")).toBe("Open report report.md");
+  });
+
+  it("an entry that carries a src is a live preview even with a report kind (it is never turned into a button)", () => {
+    const data = card({ path: "/p/.bot/artifacts/a.html", url: "file:///p/.bot/artifacts/a.html", name: "a.html", report: "html", src: "botling-card://preview/p/a.html" });
+    const row = messageElement(message({ id: "src", text: "x", previews: [{ name: "網頁預覽卡片", data }] }), components);
+    expect(row.querySelector(".report-card")).toBeNull();
+  });
+
+  it("a report kind other than md or html is not a button", () => {
+    const row = messageElement(message({ id: "pdf", text: "x", previews: [{ name: "網頁預覽卡片", data: card({ report: "pdf" }) }] }), components);
+    expect(row.querySelector(".report-card")).toBeNull();
+  });
+});
+
 describe("report buttons leave the live preview cards alone", () => {
   it("an entry with a src (a <show> card's data, older data) or no report kind still draws the component", () => {
     for (const data of [JSON.stringify({ path: "/p/.bot/artifacts/a.html", url: "file:///p/.bot/artifacts/a.html", name: "a.html", src: "botling-card://preview/p/a.html" }), "{}", JSON.stringify({ url: "report.html" })]) {
