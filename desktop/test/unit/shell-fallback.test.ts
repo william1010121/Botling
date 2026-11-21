@@ -414,7 +414,7 @@ describe("the whole app page with the chat plugin refused", () => {
     expect(page.host.querySelector(".chat-fallback .bottom-toggle")).not.toBeNull();
     await settle(() => { expect(page.host.querySelector(".chat-fallback .banner.bottom[role=alert]")).not.toBeNull(); });
     expect(page.host.querySelector("aside.rail")).not.toBeNull();
-    expect(page.host.querySelector(".right-toggle")).not.toBeNull();
+    expect(page.host.querySelector(".botcard-trigger")).not.toBeNull(); // the right panel is the bot card now (pinned: the column)
     // Back to Chat shows the fallback's own lines and input (the Storage page goes).
     await act(async () => { page.host.querySelector<HTMLButtonElement>(".board-switch button:not([data-tab])")!.click(); });
     // The pick is remembered by main (`settings.set`): the page hears the new setting.

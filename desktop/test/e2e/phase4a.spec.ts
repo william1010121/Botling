@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { desktop, tempDir, until } from "../helpers";
-import { chatFrame, launch, MAIN, say } from "./launch";
+import { chatFrame, launch, MAIN, newMenu, openBotCard, pinRightPanel, say } from "./launch";
 
 const screens = join(desktop, ".tmp", "screens");
 const shot = async (page: import("@playwright/test").Page, name: string) => {
@@ -187,8 +187,8 @@ test("Settings: language, bot look and avatar size reach the chat page; a summar
     await expect(sheet.getByRole("region", { name: "Plugins" })).toBeVisible();
     await sheet.getByRole("button", { name: "Done" }).click();
     await expect(sheet).toHaveCount(0);
-    // This bot's own settings: the right panel's slider button, one level in (1.x's DetailPanel).
-    const panel = page.getByRole("complementary", { name: "Details" });
+    // This bot's own settings: the bot card's slider button (compact chrome: the right panel's contents under "Main bot ▾"), one level in.
+    const panel = await openBotCard(page);
     await panel.getByRole("button", { name: "Bot settings" }).click();
     await panel.getByLabel("Claude's model").selectOption("opus");
     await expect(panel.getByLabel("Claude's model")).toHaveValue("opus");
@@ -220,9 +220,11 @@ test("projects: Add project picks a folder and shows its chat; the right panel g
   const { app, page, chat } = await launch({ dataDir, env: { BOTLING_TEST_PICK_FOLDER: folder, BOTLING_WAITING_SCAN_MS: "200" } });
   try {
     await page.setViewportSize({ width: 1120, height: 820 });
+    // The right panel is pinned from the bot card ("Pin as right panel"; compact chrome has no column by default).
+    await pinRightPanel(page);
     const panel = page.locator(".detail-panel");
     await expect(panel.locator(".detail-name")).toHaveText("Main bot");
-    await page.getByRole("button", { name: "Add project" }).click();
+    await newMenu(page, "Add project");
     // The new project is in the column (under the main bot and Maintainer) and its chat is on screen.
     const row = page.locator(".bot-row", { hasText: "Garden" });
     await expect(row).toHaveAttribute("aria-current", "page");
@@ -233,7 +235,7 @@ test("projects: Add project picks a folder and shows its chat; the right panel g
     expect(JSON.parse(readFileSync(join(dataDir, "core", "projects.json"), "utf8"))[0]).toMatchObject({ name: "Garden", folder: pathToFileURL(folder).href + "/" });
     // Picking it again finds the same project.
     await page.locator(".bot-row", { hasText: "Main bot" }).click();
-    await page.getByRole("button", { name: "Add project" }).click();
+    await newMenu(page, "Add project");
     await expect(row).toHaveAttribute("aria-current", "page");
     expect(await page.locator(".bot-row", { hasText: "Garden" }).count()).toBe(1);
     // Its memory says what it is doing and what waits on you.

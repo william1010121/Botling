@@ -19,7 +19,39 @@ function startOnChat() {
 
 /** The main bot's whiteboard is its default view: switches to its chat when the whiteboard shows. */
 export async function showChat(page: Page) {
-  if (await page.locator(".chat-column.main-tab-on").count()) await page.locator(".board-switch").getByRole("button", { name: "Chat", exact: true }).click();
+  if (await page.locator(".chat-column.main-tab-on").count()) {
+    await revealTitleBar(page);
+    await page.locator(".board-switch").getByRole("button", { name: "Chat", exact: true }).click();
+  }
+}
+
+/** Compact chrome ("Auto-hide" title bar): the full bar (tabs, engines, Browser / Routines / Terminal) fades in over the chat while the pointer
+ * is at the top edge; the pointer goes to the thin strip first, as a person's would. With "Always shown" there is no strip and nothing to do. */
+export async function revealTitleBar(page: Page) {
+  const strip = page.locator(".topbar-strip");
+  if (await strip.count()) await strip.hover();
+}
+
+/** Opens the bot card ("<bot> ▾" in the title bar, the old right panel's contents) and returns it. */
+export async function openBotCard(page: Page) {
+  await revealTitleBar(page);
+  await page.locator(".chat-title .botcard-trigger").click();
+  const card = page.locator(".botcard");
+  await card.waitFor();
+  return card;
+}
+
+/** Pins the bot card's contents as the right column (`rightPanelPinned`), for the checks that read the right panel. */
+export async function pinRightPanel(page: Page) {
+  const card = await openBotCard(page);
+  await card.getByRole("button", { name: "Pin as right panel", exact: true }).click();
+  await page.locator(".detail-panel").waitFor();
+}
+
+/** "+ New ▾" in the sidebar's bottom row, then one of its items. */
+export async function newMenu(page: Page, item: "Add project" | "New bot") {
+  await page.locator(".rail-new-button").click();
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
 }
 
 export async function launch(options: { whiteboard?: boolean; dataDir?: string; env?: Record<string, string>; chat?: unknown[]; importFrom?: string; waitForState?: boolean; args?: string[]; trace?:TraceFixture; onLaunched?:(app:ElectronApplication)=>Promise<void> } = {}): Promise<Launched> {

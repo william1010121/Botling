@@ -5,7 +5,7 @@
 // The DOM goldens in test/fixtures/sidebar/ were recorded from the code before the rail moved (the rail drawn by App.tsx): the plugin's
 // slot and the plugin-less path (a page without the shell) both draw exactly those bytes.
 // The slot's canonical id is still the 2.x one (`statusItem/botRow`): tests ask by either name and compare with `canonicalSlot`.
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -25,7 +25,14 @@ import { ID, mountPage, NOW, RAIL_SELECTOR, type MountedPage, type PageOptions }
 const BOT_ROW = "statusItem/botRow";
 const manifest = parseFeManifest(JSON.parse(feBuildManifestFile(desktop).toString("utf8")));
 const shipped = manifest.plugins.find((entry) => entry.name === SIDEBAR_PLUGIN);
-const golden = (name: string) => readFileSync(join(desktop, "test", "fixtures", "sidebar", `rail.${name}.html`), "utf8").replace(/^<!-- [^\n]* -->\n/, "").replace(/\n$/, "");
+const goldenFile = (name: string) => join(desktop, "test", "fixtures", "sidebar", `rail.${name}.html`);
+const golden = (name: string) => readFileSync(goldenFile(name), "utf8").replace(/^<!-- [^\n]* -->\n/, "").replace(/\n$/, "");
+/** Like the other DOM goldens: written only in a change that means to change the column, with UPDATE_SIDEBAR_GOLDEN=1 (the file's first comment line stays). */
+const record = (name: string, markup: string) => {
+  if (process.env.UPDATE_SIDEBAR_GOLDEN !== "1") return;
+  const head = /^<!-- [^\n]* -->\n/.exec(readFileSync(goldenFile(name), "utf8"))?.[0] ?? "";
+  writeFileSync(goldenFile(name), `${head}${markup}\n`);
+};
 
 const lines: string[] = [];
 const hosts: InPageHost[] = [];
@@ -164,6 +171,7 @@ describe("the left column as drawn", () => {
       // Without the shell's plugins: the column is drawn directly, as before.
       const bare = await page(scenario.options);
       await scenario.act?.(bare);
+      record(scenario.name, bare.rail());
       expect(bare.rail(), "without the plugin").toBe(golden(scenario.name));
       await bare.unmount();
       pages.splice(pages.indexOf(bare), 1);

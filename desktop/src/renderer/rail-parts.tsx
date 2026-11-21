@@ -18,6 +18,11 @@ import { subBotRow } from "./sub-bot-nav";
 import { StripPeek, subBotsOf } from "./Rail";
 import { Icon } from "./icons";
 
+/** Whether a row has something going on, which makes it a taller (32 px) row than an idle one (26 px). */
+export function rowBusy(row: { unread: number; needsYou: number; waiting: boolean; working: boolean; workers: number }): boolean {
+  return row.unread > 0 || row.needsYou > 0 || row.waiting || row.working || row.workers > 0;
+}
+
 export function BotRow({ bot, selected, inside, onSelect, look, waiting, counts, onMenu, pinned, onTogglePin, idle, peek, workers }: {
   bot: BotView; selected: boolean;
   /** Navigation v5: the sub bot of this project bot on screen ("› Release" on the row); sub bots are never rows of their own. */
@@ -38,6 +43,8 @@ export function BotRow({ bot, selected, inside, onSelect, look, waiting, counts,
   const asleep = bot.phase === "asleep" && !bot.working;
   const unread = counts ? counts.unread : selected ? 0 : bot.unread;
   const needsYou = counts ? counts.needsYou : bot.approvals;
+  // A row with something going on (unread, something waiting on you, at work, workers) is taller than an idle one (compact sidebar).
+  const busy = rowBusy({ unread, needsYou, waiting, working: bot.working, workers: workers?.total ?? 0 });
   const label = [bot.name, statusText(bot), needsYou ? `${needsYou} waiting on you` : waiting ? "waiting on you" : null, unread ? `${unread} unread` : null,
     inside ? `in ${inside}` : null, pinned ? "pinned" : null, idle?.away ? "in Idle" : null].filter(Boolean).join(", ");
   return (
@@ -45,7 +52,7 @@ export function BotRow({ bot, selected, inside, onSelect, look, waiting, counts,
       // A touch has no hover: its tap opens the card instead (onSelect).
       onPointerEnter={peek ? (event) => { if (event.pointerType !== "touch") peek.enter(event.currentTarget.querySelector<HTMLElement>(".bot-row") ?? event.currentTarget); } : undefined}
       onPointerLeave={peek ? (event) => { if (event.pointerType !== "touch") peek.leave(); } : undefined}>
-      <button className={`bot-row${selected ? " selected" : ""}${asleep ? " asleep" : ""}`} data-bot={bot.id} aria-current={selected ? "page" : undefined} aria-label={label}
+      <button className={`bot-row${selected ? " selected" : ""}${asleep ? " asleep" : ""}${busy ? " busy" : ""}`} data-bot={bot.id} aria-current={selected ? "page" : undefined} aria-label={label}
         onClick={(event) => onSelect({ el: event.currentTarget, keyboard: event.detail === 0 })}
         onFocus={peek ? (event) => { if (focusVisible(event.currentTarget)) peek.focus(event.currentTarget); } : undefined}
         onBlur={peek ? (event) => { if (!(event.relatedTarget instanceof Element && event.relatedTarget.closest(".rail-peek, .bot-row-wrap"))) peek.leave(); } : undefined}

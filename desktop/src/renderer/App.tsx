@@ -1,5 +1,9 @@
 import { BottomPanels } from "./BottomPanels";
 import { ChatHeaderViews } from "./ChatHeaderViews";
+import { BotCardButton, openBotSettingsIn } from "./BotCard";
+import { chromeWords } from "./chrome-text";
+import { AttentionChips, BarIcon, EngineDots, TitleStrip, TopBar } from "./TopBar";
+import { titleBarMode } from "./title-bar";
 import { useComposerBar, useComposerBarView } from "./ComposerBar";
 // The app page: React chrome around the reused chat page, drawn inside shell/ShellFrame (the chat column is botling.chat's contribution to `app/main`).
 // The left column lists the bots (as the Swift app's sidebar); the chat area hosts Web/src's chat page in a same-origin
@@ -99,6 +103,19 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const toggleRight = useCallback(() => {
     void client.request({ type: "settings.set", change: { key: "rightPanelCollapsed", value: !(store.getView().settings?.rightPanelCollapsed ?? false) } }).catch(() => {});
   }, [client, store]);
+  // Compact chrome: the right panel is not in the default layout; its contents are the bot card (opened from the title bar's bot name). "Pin as right
+  // panel" brings the column back (settings `rightPanelPinned`), and its unpin button takes it off again. Botling Web has no panel column either.
+  const rightPinned = !web && (view.settings?.rightPanelPinned ?? false);
+  const [botCard, setBotCard] = useState(false);
+  const pinPanel = useCallback((pin: boolean) => {
+    if (pin) setBotCard(false);
+    if (pin && store.getView().settings?.rightPanelCollapsed) void client.request({ type: "settings.set", change: { key: "rightPanelCollapsed", value: false } }).catch(() => {});
+    void client.request({ type: "settings.set", change: { key: "rightPanelPinned", value: pin } }).catch(() => {});
+  }, [client, store]);
+  // ⌃⌘I: folds or opens the pinned column; with none pinned it opens or closes the bot card.
+  const toggleRightKey = useCallback(() => {
+    if (store.getView().settings?.rightPanelPinned) toggleRight(); else setBotCard((open) => !open);
+  }, [store, toggleRight]);
   // Navigation v5: the workers badge's menu (open for the bot on screen) and the failed workers whose log you opened
   // (the badge stops showing them as failed). A worker opens in the main area, like a left-column click.
   const [workersMenu, setWorkersMenu] = useState<string | null>(null);
@@ -187,7 +204,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const runCommand = useCallback((id: string, args: string[] = [], caller?: { from: "frame"; name: string }) => {
     runPluginCommand(client, store.getView().plugins, id, args, (failure) => setError(failure instanceof RequestFailed ? failure.error.message : String((failure as Error)?.message ?? failure)), caller);
   }, [client, store]);
-  const forwardKey = useAppKeys({ openSettings, toggleRight, toggleWorkers, toggleBrowser, toggleRail, startSearch, toggleSubBots, stepRoom, openPinned, shortcutBindings, pluginKeys, runCommand });
+  const forwardKey = useAppKeys({ openSettings, toggleRight: toggleRightKey, toggleWorkers, toggleBrowser, toggleRail, startSearch, toggleSubBots, stepRoom, openPinned, shortcutBindings, pluginKeys, runCommand });
   const chat = view.chat;
   const results = useMemo<ResultView[]>(() => (chat ? resultLinks(chat.messages) : []), [chat]);
   const watching = view.subagent?.id ?? null;
@@ -399,8 +416,16 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   const [botSettings, setBotSettings] = useState(false);
   // Settings → Models & workers → "Open" on a bot with its own settings: that bot, with its settings panel open.
   const openingBotSettings = useRef<string | null>(null);
-  useEffect(() => { setBotSettings(!!bot && openingBotSettings.current === bot.id); openingBotSettings.current = null; }, [bot?.id]);
-  const openBotSettings = useCallback(() => { if (collapsed) toggleRight(); setBotSettings(true); }, [collapsed, toggleRight]);
+  useEffect(() => {
+    const opening = !!bot && openingBotSettings.current === bot.id;
+    setBotSettings(opening);
+    // No pinned column: the settings open in the bot card.
+    setBotCard(opening && !store.getView().settings?.rightPanelPinned);
+    openingBotSettings.current = null;
+  }, [bot?.id]);
+  const openBotSettings = useCallback(() => {
+    openBotSettingsIn(rightPinned, collapsed, { unfold: toggleRight, openCard: () => setBotCard(true), showSettings: () => setBotSettings(true) });
+  }, [rightPinned, collapsed, toggleRight]);
 
   // The core learns what the main window shows, for plugins' `workspace.current`; said again after every snapshot
   // (a restarted core knows nothing). Botling Web's page never says it: it is not the main window.
@@ -490,8 +515,9 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
       <TakeoverPage key={`${takeover.plugin}/${takeover.view}/${bot.id}`} client={client} plugin={takeover.plugin} view={takeover.view} title={takeoverView.title} wide={takeover.wide} botId={bot.id}
         plugins={view.plugins} onError={fail} onAsk={approval.ask} />
     )}
-    {bot && !(takeover && takeoverView) && (
+    {bot && rightPinned && !(takeover && takeoverView) && (
       <TaskDetails
+        onUnpin={() => pinPanel(false)} unpinLabel={chromeWords(view.settings?.effectiveLanguage).unpinPanel}
         onDrawerSettings={() => setBotSettings(true)}
         bot={bot} bots={view.bots} waiting={view.waiting} look={view.settings?.botLook ?? "original"}
         status={{ key: status(bot), text: statusText(bot) }}
@@ -577,27 +603,50 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   ) : null;
   const errorBar = error && error !== bot?.problem ? <div className="banner bottom" role="alert">{error}</div> : null;
 
+  const lang = view.settings?.effectiveLanguage ?? null;
+  const titleMode = titleBarMode(view.settings?.titleBar);
+  // "botling ▾": the bot card (the right panel's contents as a popover). `bare`: only the ▾ (after a sub bot's title, which already shows its
+  // face and name).
+  const botCardButton = (bare: boolean) => bot ? (
+    <BotCardButton bot={bot} bots={view.bots} waiting={view.waiting} look={view.settings?.botLook ?? "original"} status={{ key: status(bot), text: statusText(bot) }}
+      results={results} watching={watching} lang={lang} open={botCard} onOpenChange={(open) => { setBotCard(open); if (!open && !rightPinned) setBotSettings(false); }}
+      onSelect={selectBot} onIgnore={(item) => void client.request(item.messageId ? { type: "chat.ignoreQuestion", botId: item.botId, messageId: item.messageId } : { type: "waiting.ignore", botId: item.botId, text: item.text }).catch(fail)}
+      onOpenResult={openResult} onOpenSubagent={(row) => openSubagent(bot.id, row)} onUnsettle={(row) => settleSubagent(bot.id, row, false)}
+      onAgentMenu={(row, at) => openAgentMenu(bot.id, row, at)} onSettings={openBotSettings} showingSettings={botSettings}
+      settingsPage={botSettings ? <BotSettings client={client} bot={bot} settings={view.settings} onOpenAppSettings={() => openSettings("models")} onOpenSkills={() => openSettings("skills")} /> : undefined}
+      onCloseSettings={() => setBotSettings(false)}
+      pluginSections={rightPanelSectionsFor(view.plugins, bot).map((block) => <SlotFrame key={`${bot.id}/${block.plugin}/${block.id}`} client={client} plugin={block.plugin} view={block.id} title={block.title} fontSize={13} botId={bot.id} onBuiltin={runBuiltin} />)}
+      onPin={web ? undefined : () => pinPanel(true)}>{bare ? <></> : undefined}</BotCardButton>
+  ) : null;
+
   // The chat column (header, Chat / tab / Storage switch, the tab or Storage page, the chat frame): `botling.chat`'s contribution to `app/main`.
   const mainRegion = (
     <section className="chat-pane">
       <div className={`chat-column${tab || storageOn ? " main-tab-on" : ""}`}>
-      <header className="chat-header drag">
-        {web?.headerLead}
-        {bot && <span className="chat-title">{bot.parent ? <SubBotTitle bot={bot} parent={view.bots.find((candidate) => candidate.id === bot.parent) ?? null} onOpenParent={selectBot} /> : bot.name}</span>}
-        {bot && bot.heads.length > 0 && (
-          <span className="chat-heads" data-heads={bot.heads.join(" ")}>{bot.heads.map((head) => ({ claude: "Claude", codex: "Codex", agy: "Antigravity" }[head])).join(" & ")}</span>
-        )}
-        {bot && <span className="chat-status" data-status={status(bot)}>{statusText(bot)}</span>}
-        {bottomControlsSlot}
-        {bot && chat && !web && (
-          <span className="chat-actions">
-            <button type="button" className={`header-button${paneOpen ? " on" : ""}`} aria-pressed={paneOpen} onClick={toggleBrowser}
-              title={`${say(view.settings?.effectiveLanguage, "browser.headerHint")} (${shortcutLabel("toggleBrowser")})`}>{say(view.settings?.effectiveLanguage, "browser.header")}</button>
-            <ChatHeaderViews client={client} views={view.plugins?.chatHeaderViews ?? []} botId={bot.id} onBuiltin={runBuiltin} components={view.components} bots={view.bots} ask={approval.ask} />
-          </span>
-        )}
-      </header>
-      {switchBar}
+      {/* Compact chrome: the thin strip is always there; the full title bar (this header and the switch bar, in one row) fades in over the chat on hover. */}
+      <TopBar mode={titleMode}
+        strip={bot ? <TitleStrip bot={bot} look={view.settings?.botLook ?? "original"} statusKey={status(bot)} statusText={statusText(bot)}
+          waitingItems={view.waiting.items.filter((item) => item.botId === bot.id).length} now={now} seenFailed={seenFailed} lang={lang}
+          onWorkers={() => setWorkersMenu(workersMenu === bot.id ? null : bot.id)} /> : null}>
+        <header className="chat-header">
+          {web?.headerLead}
+          {bot && (bot.parent
+            ? <span className="chat-title"><SubBotTitle bot={bot} parent={view.bots.find((candidate) => candidate.id === bot.parent) ?? null} onOpenParent={selectBot} />{botCardButton(true)}</span>
+            : <span className="chat-title">{botCardButton(false)}</span>)}
+          {bot && bot.heads.length > 0 && <EngineDots heads={bot.heads} lang={lang} />}
+          {bot && <span className="chat-status" data-status={status(bot)}>{statusText(bot)}</span>}
+          {bot && titleMode === "always" && <span className="topbar-chips"><AttentionChips bot={bot} waitingItems={view.waiting.items.filter((item) => item.botId === bot.id).length} now={now} seenFailed={seenFailed} lang={lang} /></span>}
+          {bottomControlsSlot}
+          {bot && chat && !web && (
+            <span className="chat-actions">
+              <BarIcon icon="globe" pressed={paneOpen} onClick={toggleBrowser} label={say(view.settings?.effectiveLanguage, "browser.header")}
+                title={`${say(view.settings?.effectiveLanguage, "browser.headerHint")} (${shortcutLabel("toggleBrowser")})`} />
+              <ChatHeaderViews client={client} views={view.plugins?.chatHeaderViews ?? []} botId={bot.id} onBuiltin={runBuiltin} components={view.components} bots={view.bots} ask={approval.ask} />
+            </span>
+          )}
+        </header>
+        {switchBar}
+      </TopBar>
       {alerts}
       <ChatBody docked={noteDocked}>
       {tab && bot ? <MainTabFrame key={`${bot.id}/${tabKey(tab)}`} client={client} plugin={tab.plugin} view={tab.id} title={tab.title} botId={bot.id} onBuiltin={runBuiltin} components={view.components} bots={view.bots} ask={approval.ask}
@@ -617,7 +666,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
     </section>
   );
 
-  return <ShellFrame plugins={view.plugins} client={client} regions={{ main: mainRegion, side: sideRegion, bottom: bottomRegion, away: { source: { client, store }, parts: { lead: web?.headerLead, header: bottomControlsSlot, bar: switchBar, alerts, page: storagePage, worker: workerBar, error: errorBar } } }} inline={[RAIL_SLOT]} legacy={(
+  return <ShellFrame plugins={view.plugins} client={client} regions={{ main: mainRegion, side: sideRegion, bottom: bottomRegion, away: { source: { client, store }, parts: { lead: web?.headerLead, header: <>{botCardButton(false)}{bottomControlsSlot}</>, bar: switchBar, alerts, page: storagePage, worker: workerBar, error: errorBar } } }} inline={[RAIL_SLOT]} legacy={(
     <div className={`shell${paneOpen ? " browser-on" : ""}${browserFull ? " browser-full" : ""}${browserDocked ? " browser-mini" : ""}${browserFloat ? " browser-float" : ""}`} data-ready={view.ready ? "1" : "0"}>
       {/* A panel a plugin's program part opened (`ui.openView`). */}
       {!web && view.pluginPanel && (
@@ -664,7 +713,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
       {removing && <RemoveDialog bot={removing} onCancel={() => setRemoving(null)} onRemove={() => removeBot(removing)} />}
       {approval.sheet}
       {settingsOpen && <SettingsSheet client={client} settings={view.settings} bot={bot} bots={view.bots} plugins={view.plugins} initialSection={settingsSection} onClose={() => setSettingsOpen(false)}
-        onOpenBot={(botId) => { if (botId === bot?.id) openBotSettings(); else { openingBotSettings.current = botId; if (collapsed) toggleRight(); selectBot(botId); } }} />}
+        onOpenBot={(botId) => { if (botId === bot?.id) openBotSettings(); else { openingBotSettings.current = botId; if (rightPinned && collapsed) toggleRight(); selectBot(botId); } }} />}
     </div>
   )} />;
 }

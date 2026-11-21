@@ -56,7 +56,8 @@ test('native editor opening, overlays, chat switching and Whiteboard visibility 
   const png=await app.evaluate(async({BrowserWindow})=>(await BrowserWindow.getAllWindows()[0].webContents.capturePage(undefined,{stayHidden:true,stayAwake:false})).toPNG().toString('base64'));
   writeFileSync(join(folder,'chat-under-menu.png'),Buffer.from(png,'base64'));
   expect(await editor.locator('.cm-content').textContent()).toBe('n');checks.push('menu decodes preserved chat pixels before native suspension');
-  await shell.getByRole('button',{name:'Close quick settings'}).evaluate((el:HTMLElement)=>el.click());
+  // The compact quick settings popover has no × of its own: its ☀ trigger closes it again.
+  await shell.getByRole('button',{name:'Quick settings',exact:true}).evaluate((el:HTMLElement)=>el.click());
   await expect.poll(nativeVisible).toBe(true);
   await expect(image).toHaveCount(0);
   await shell.getByRole('button',{name:'Settings',exact:true}).evaluate((el:HTMLElement)=>el.click());

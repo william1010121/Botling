@@ -8,7 +8,7 @@ import { expect, test } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { desktop, tempDir } from "../helpers";
-import { launch, MAIN, post, say } from "./launch";
+import { launch, MAIN, newMenu, pinRightPanel, post, say } from "./launch";
 
 const screens = join(desktop, ".tmp", "screens");
 const shot = async (page: import("@playwright/test").Page, name: string) => {
@@ -22,8 +22,10 @@ test("New bot, subagent rows and Settled, Results, the folded strip, removing a 
   const { app, page, chat } = await launch({ dataDir });
   try {
     await page.setViewportSize({ width: 1280, height: 820 });
-    // New bot: the form under the column, Create only with a name and a job.
-    await page.getByRole("button", { name: "New bot" }).click();
+    // Compact chrome: the right panel is pinned from the bot card ("Pin as right panel"); the checks below read it.
+    await pinRightPanel(page);
+    // New bot: the form under the column ("+ New ▾" → New bot), Create only with a name and a job.
+    await newMenu(page, "New bot");
     const form = page.getByRole("form", { name: "New bot" });
     await expect(form.getByRole("button", { name: "Create" })).toBeDisabled();
     await form.getByRole("textbox", { name: "Name" }).fill("Morning news");
@@ -70,7 +72,7 @@ test("New bot, subagent rows and Settled, Results, the folded strip, removing a 
     await expect(settled).toHaveCount(1);
     await expect(settled.locator(".settled-title")).toHaveText("Research the API");
     // The column with the new bot, the Results and Settled sections (looked at).
-    await page.getByRole("button", { name: "New bot" }).click();
+    await newMenu(page, "New bot");
     await page.getByRole("form", { name: "New bot" }).getByRole("textbox", { name: "Name" }).fill("Reading coach");
     await shot(page, "phase4b-panel");
     await page.getByRole("form", { name: "New bot" }).getByRole("button", { name: "Cancel" }).click();

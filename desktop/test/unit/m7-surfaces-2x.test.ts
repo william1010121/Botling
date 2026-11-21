@@ -344,6 +344,7 @@ describe("Settings and the gear, drawn with every built-in plugin loaded", () =>
     await act(async () => root.render(createElement(SidebarSettings, { client: client(), settings: settingsView({}), plugins: all, settingsOpen: false, onOpen() {} })));
     got["gear:closed"] = ids(q(".sidebar-settings")!.outerHTML);
     await act(async () => { (q('[aria-label="Quick settings"]') as HTMLButtonElement).click(); });
+    await act(async () => { (q(".qs-more-toggle") as HTMLButtonElement).click(); }); // the plugins' blocks and links are under "More switches…"
     await act(async () => { await Promise.resolve(); });
     got["gear:open"] = ids(q(".sidebar-settings-popover")!.outerHTML);
     for (const key of Object.keys(got)) expect(got[key], key).toBe(golden[key]);

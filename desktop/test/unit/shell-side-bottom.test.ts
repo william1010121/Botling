@@ -61,7 +61,7 @@ afterEach(async () => {
 async function mountPage(plugins: PluginsView | null = pluginsView()) {
   localStorage.setItem("botling.mainWhiteboard", "0");
   const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
-  const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({}), plugins, chat: { botId: BOT, messages: [], running: null, live: [] } };
+  const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({ rightPanelPinned: true }), plugins, chat: { botId: BOT, messages: [], running: null, live: [] } };
   const store = { getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} } as unknown as WorkspaceStore;
   let pages = 0;
   const client = {

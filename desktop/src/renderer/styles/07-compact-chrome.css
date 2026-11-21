@@ -1,0 +1,159 @@
+/* Compact chrome (part A of the compact Botling 3 redesign): the sidebar's denser rows, search as an icon + ⌘K in the traffic-light row, the
+   bottom row ("+ New ▾" and three icons); the thin title strip and the full title bar that fades in over the chat; the bot card; the quick
+   settings popover. Colours and sizes are the app's own tokens (Web/src/tokens.css) and the existing controls'; this file only changes the layout. */
+
+/* ---- Sidebar: rows ---------------------------------------------------------------------------------------------------------------------- */
+.bots { padding: 2px 8px 8px; gap: 0; }
+.bot-row { height: 26px; gap: 8px; padding: 0 8px; border-radius: 8px; }
+.bot-row.busy { height: 32px; }
+.bot-avatar { width: 18px; height: 18px; }
+.bot-row.busy .bot-avatar { width: 22px; height: 22px; }
+.bot-name { font-size: 13.5px; }
+.bot-row.busy .bot-name { font-size: 14px; }
+.bot-entry { gap: 0; }
+.rail-section { margin: 6px 8px 1px; height: 16px; font-size: 11.5px; line-height: 16px; }
+.rail-rule { margin: 4px 8px; }
+/* The pin, the Idle clock and the workers' count sit on the row's centre line (a 26 px row has no room to stack them). */
+.bot-row-wrap .bot-pin, .bot-row-wrap .bot-idle { top: 50%; bottom: auto; transform: translateY(-50%); right: 6px; width: 20px; height: 20px; }
+.bot-row-wrap.idleable .bot-pin { right: 30px; }
+.bot-row-wrap.pinnable:hover .bot-row { padding-right: 30px; }
+.bot-row-wrap.idleable:hover .bot-row { padding-right: 54px; }
+.bot-row-wrap.idleable:hover .bot-counts { margin-top: 0; }
+.rail-wk-pill { top: 50%; transform: translateY(-50%); right: 8px; }
+.bot-row-wrap.idleable:hover .rail-wk-pill { right: 54px; }
+.bot-row-wrap.pinnable:not(.idleable):hover .rail-wk-pill { right: 30px; }
+.bot-row-wrap.has-workers .bot-row { padding-right: 56px; }
+.bot-row-wrap.has-workers.idleable:hover .bot-row, .bot-row-wrap.has-workers.pinnable:hover .bot-row { padding-right: 84px; }
+/* A worker under its bot: one line (name, then state and time), 26 px. */
+.rail-wk-open { min-height: 26px; padding: 2px 4px 2px 22px; }
+.rail-wk-text { flex-direction: row; align-items: baseline; gap: 6px; }
+.rail-wk-name { font-size: 12.5px; flex-shrink: 1; }
+.rail-wk-meta { font-size: 11px; flex-shrink: 0; }
+.rail-idle-row { min-height: 26px; }
+
+/* ---- Sidebar: search is an icon and ⌘K in the traffic-light row; focusing it opens the field ---------------------------------------------- */
+.rail-top { display: block; }
+.rail-top .rail-search { position: absolute; right: 10px; top: 8px; margin: 0; height: 24px; display: flex; align-items: center; gap: 5px; padding: 0 6px; border: 1px solid transparent;
+  border-radius: 7px; color: var(--faint); cursor: pointer; -webkit-app-region: no-drag; }
+.rail-top .rail-search:hover { color: var(--text); }
+.rail-top .rail-search-icon, .rail-top .rail-search-key { position: static; }
+.rail-top .rail-search input { width: 0; min-width: 0; flex: 0 0 0; height: 22px; padding: 0; border: 0; border-radius: 0; background: transparent; opacity: 0; font-size: 13px; }
+.rail-top .rail-search:focus-within, .rail-top .rail-search.has-query { left: 112px; background: var(--bubble); border-color: var(--strong-line); color: var(--text); cursor: text; }
+.rail-top .rail-search:focus-within input, .rail-top .rail-search.has-query input { width: auto; flex: 1 1 auto; opacity: 1; padding: 0 2px; }
+.rail-top .rail-search:focus-within .rail-search-key { display: none; }
+
+/* ---- Sidebar: the bottom row ------------------------------------------------------------------------------------------------------------ */
+.rail-foot { display: flex; align-items: center; gap: 2px; padding: 6px 8px 8px; border-top: 1px solid var(--line); }
+.rail-new { position: relative; }
+.rail-new-button { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 13px; cursor: pointer; }
+.rail-new-button:hover, .rail-new-button.on { background: var(--hover); color: var(--text); }
+.rail-new-menu { position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 50; min-width: 168px; padding: 4px; display: flex; flex-direction: column; gap: 1px;
+  background: var(--popover); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / calc(0.4 * var(--shade, 1))); }
+.rail-new-menu .rail-button { width: 100%; padding: 6px 8px; border-radius: 7px; white-space: nowrap; }
+.rail-foot .rail-plugins { position: static; padding: 0; border: 0; }
+.rail-foot .rail-plugins .rail-button.strip-gear { width: 28px; height: 28px; padding: 0; justify-content: center; position: relative; }
+.rail-foot .rail-plugins .badge { position: absolute; top: -2px; right: -2px; margin: 0; min-width: 14px; height: 14px; font-size: 9.5px; }
+.rail-foot .rail-dot { position: absolute; top: 3px; right: 3px; }
+.rail-foot .sidebar-settings { gap: 2px; }
+.rail-foot .strip-gear { width: 28px; height: 28px; }
+.rail-update { padding: 0 8px 2px; }
+
+/* ---- Title bar: the thin strip, always there ---------------------------------------------------------------------------------------------- */
+.topbar { position: relative; flex-shrink: 0; z-index: 45; }
+.topbar:not(.always) { height: 24px; }
+.topbar-strip { height: 24px; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 0 12px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; }
+.strip-avatar { width: 16px; height: 16px; flex-shrink: 0; }
+.strip-name { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.strip-status { display: inline-flex; align-items: center; gap: 5px; color: var(--faint); }
+.strip-status .now-dot { width: 6px; height: 6px; }
+.strip-status[data-status="working"] { color: var(--blue); }
+.strip-status[data-status="waiting"], .strip-status[data-status="disconnected"], .strip-status[data-status="retrying"] { color: var(--orange); }
+.strip-count { color: var(--faint); }
+.attn-chip { display: inline-flex; align-items: center; height: 18px; padding: 0 8px; border: 0; border-radius: 999px; font-size: 11.5px; font-weight: 600; line-height: 18px; cursor: default; flex-shrink: 0; }
+.attn-chip[data-kind="waiting"] { background: var(--waiting-bg); color: var(--orange-text); }
+.attn-chip[data-kind="running"] { background: var(--info-bg); color: var(--link); cursor: pointer; }
+.attn-chip[data-kind="failed"] { background: var(--stale-bg); color: var(--error); cursor: pointer; }
+button.attn-chip:hover { filter: brightness(1.15); }
+
+/* ---- Title bar: the full bar, fading in over the chat (auto-hide) or in the flow (always shown) --------------------------------------------- */
+.topbar-full { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; font-size: 13px; }
+.topbar:not(.always) .topbar-full { position: absolute; top: 0; left: 0; right: 0; background: var(--ground); border-bottom: 1px solid var(--line);
+  box-shadow: 0 6px 18px rgb(0 0 0 / calc(0.22 * var(--shade, 1))); opacity: 0; pointer-events: none; transition: opacity 0.14s ease; -webkit-app-region: no-drag; }
+.topbar[data-open="1"] .topbar-full { opacity: 1; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) { .topbar:not(.always) .topbar-full { transition: none; } }
+/* The header's parts and the switch bar share one row: the header itself draws nothing (its children are the row's items), ordered
+   left (bot, engines, status), middle (sub bots, Chat | Note | More, workers), right (the Terminal, Browser and Routines icons). */
+.topbar-full .chat-header { display: contents; }
+.topbar-full .chat-title { order: 1; position: relative; display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; flex-shrink: 1; }
+.topbar-full .chat-heads, .topbar-full .chat-status, .topbar-full .topbar-chips { order: 1; flex-shrink: 0; }
+.topbar-full .topbar-chips { display: inline-flex; gap: 6px; }
+.topbar-full .board-switch-bar { order: 2; flex: 1; min-width: 0; padding: 0; gap: 10px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
+.topbar-full .board-switch-bar > .board-switch-left { grid-column: 1; grid-row: 1; }
+.topbar-full .board-switch-bar > .board-switch { grid-column: 2; grid-row: 1; justify-self: center; }
+.topbar-full .board-switch-bar > .workers-badge-slot { position: static; transform: none; grid-column: 3; grid-row: 1; }
+.topbar-full .bottom-controls, .topbar-full .chat-actions { order: 3; }
+.topbar-full .chat-actions { position: static; display: inline-flex; gap: 2px; }
+.topbar-full .bottom-controls { gap: 2px; align-items: center; }
+.topbar-full .workers-badge b { display: none; }
+.chat-heads { display: inline-flex; align-items: center; gap: 4px; padding: 3px 7px; border: 1px solid var(--line); border-radius: 999px; opacity: 1; }
+.engine-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--muted); }
+.engine-dot[data-engine="claude"] { background: var(--claude); }
+.engine-dot[data-engine="codex"] { background: var(--codex); }
+.engine-dot[data-engine="agy"] { background: var(--green); }
+/* An icon button of the bar (Terminal, Browser, Routines): 28 px square, the name in its tooltip. */
+.bar-icon { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); cursor: pointer; line-height: 1; }
+.bar-icon:hover { background: var(--hover); color: var(--text); }
+.bar-icon.on, .bar-icon[aria-expanded="true"], .bar-icon[aria-pressed="true"] { background: var(--selected); color: var(--text); }
+.bar-icon:disabled { opacity: 0.4; cursor: default; }
+.bar-icon:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.header-view { position: relative; }
+/* In "Always shown" the full bar is a window drag area (the fallback page's header too), which swallows clicks and hovers: the bar's own
+   controls and tooltips opt out. */
+.botcard-anchor, .topbar-full .topbar-chips, .topbar-full .chat-heads, .topbar-full .bar-icon, .topbar-full .header-button { -webkit-app-region: no-drag; }
+
+/* ---- The bot card ------------------------------------------------------------------------------------------------------------------------ */
+.botcard-anchor { position: relative; display: inline-flex; align-items: center; min-width: 0; }
+.botcard-trigger { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 6px 0 4px; border: 0; border-radius: 8px; background: transparent; color: var(--text); font-size: 14px; font-weight: 600; cursor: pointer; min-width: 0; }
+.botcard-trigger:hover, .botcard-trigger.on { background: var(--hover); }
+.botcard-trigger:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.botcard-face { width: 22px; height: 22px; flex-shrink: 0; }
+.botcard-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.botcard-caret { color: var(--faint); flex-shrink: 0; }
+.botcard { position: absolute; top: calc(100% + 6px); left: 0; z-index: 60; width: 380px; max-width: calc(100vw - 24px); max-height: calc(100vh - 80px); overflow-y: auto; padding: 10px 14px 8px;
+  background: var(--bubble); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgb(0 0 0 / calc(0.45 * var(--shade, 1))); font-size: 13px; font-weight: 400; -webkit-app-region: no-drag; }
+.bc-head { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.bc-face { width: 24px; height: 24px; flex-shrink: 0; }
+.bc-name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-status { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.bc-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 34px; }
+.bc-label { color: var(--faint); font-size: 12.5px; }
+.bc-value { min-width: 0; color: var(--text); display: flex; flex-direction: column; gap: 4px; }
+.bc-now .bc-value { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-block { align-items: start; padding: 4px 0; }
+.bc-block-slot { display: contents; }
+.bc-more { display: inline-flex; align-items: center; gap: 3px; border: 0; background: transparent; color: var(--muted); font-size: 12.5px; cursor: pointer; padding: 2px 4px; border-radius: 6px; }
+.bc-more:hover { background: var(--hover); color: var(--text); }
+.bc-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.botcard .result-list, .botcard .waiting-list, .botcard .settled-list { margin: 0; }
+.botcard .plugin-slot-frame { width: 100%; }
+.bc-foot { display: flex; align-items: center; gap: 10px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.bc-link { display: inline-flex; align-items: center; gap: 5px; border: 0; background: transparent; color: var(--link); font-size: 12.5px; cursor: pointer; padding: 3px 4px; border-radius: 6px; }
+.bc-link.bc-pin { color: var(--muted); }
+.bc-link:hover { background: var(--hover); }
+.bc-settings { max-height: 60vh; overflow-y: auto; }
+
+/* ---- Quick settings (☀): value + ▾ rows on one two-column grid ------------------------------------------------------------------------------ */
+.quick-settings { width: min(300px, calc(100vw - 24px)); padding: 8px 14px 6px; }
+.qs-row { display: grid; grid-template-columns: minmax(0, 1fr) 128px; align-items: center; gap: 8px; min-height: 38px; cursor: pointer; font-size: 14px; }
+.qs-label { color: var(--muted); }
+.qs-value { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 30px; padding: 0 2px; border-radius: 7px; color: var(--text); }
+.qs-row:hover .qs-value { background: var(--hover); }
+.qs-caret { color: var(--faint); flex-shrink: 0; }
+.qs-value select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font: inherit; }
+.qs-value:focus-within { outline: 2px solid var(--blue); outline-offset: 1px; }
+.qs-more { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
+.qs-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--line); }
+.qs-foot button { display: inline-flex; align-items: center; gap: 8px; border: 0; background: transparent; color: var(--muted); font-size: 13px; padding: 5px 4px; border-radius: 6px; cursor: pointer; }
+.qs-foot button:hover { background: var(--hover); }
+.qs-foot .all-settings { color: var(--blue); }
+.qs-foot .all-settings span { color: var(--faint); }

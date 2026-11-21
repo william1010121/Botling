@@ -85,9 +85,11 @@ it("the gear popover draws each quickSettings block above the switch, links to t
   await act(async () => root.render(createElement(SidebarSettings, { client: c, settings: settingsView({}), plugins, settingsOpen: false, onOpen })));
   expect(frameOf()).toBeNull();
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
+  expect(frameOf()).toBeNull(); // the plugins' blocks are under "More switches…"
+  await act(async () => host.querySelector<HTMLButtonElement>(".qs-more-toggle")!.click());
   await vi.waitFor(() => expect(frameOf()).not.toBeNull());
   expect(requests).toContainEqual({ type: "plugins.panel", name: "meter", panel: "meter.rings" });
-  const popover = host.querySelector(".sidebar-settings-popover")!;
+  const popover = host.querySelector(".sidebar-settings-popover .qs-more")!;
   const order = [...popover.children].map((child) => child.className || child.tagName.toLowerCase());
   expect(order.indexOf("plugin-slot")).toBeLessThan(order.indexOf("sidebar-settings-switch"));
   const link = [...popover.querySelectorAll("button")].find((button) => button.textContent?.startsWith("Meter by bot"))!;
@@ -102,8 +104,9 @@ it("the gear popover without plugin blocks has no frame and no extra link", asyn
   const { client: c } = client();
   await act(async () => root.render(createElement(SidebarSettings, { client: c, settings: settingsView({}), plugins: null, settingsOpen: false, onOpen() {} })));
   await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>(".qs-more-toggle")!.click());
   expect(frameOf()).toBeNull();
-  expect([...host.querySelectorAll(".sidebar-settings-links button")].map((button) => button.textContent)).toHaveLength(3);
+  expect([...host.querySelectorAll(".sidebar-settings-links button")].map((button) => button.textContent)).toHaveLength(2); // Plugins, Developer settings (All settings is the foot's link)
 });
 
 it("repositions the popup when a block's height changes after it was placed", async () => {

@@ -47,7 +47,8 @@ async function mount() {
 it('opens and focuses the shell with an unresolved plugin block, sends immediate native reveal, and restores on Escape', async () => {
   const ui = await mount();
   expect(host.querySelector('[role="dialog"]')).not.toBeNull();
-  expect(document.activeElement?.getAttribute('aria-label')).toBe('Close quick settings');
+  // The compact popover has no close button: focus goes to its first control (the "More switches…" toggle), inside the dialog.
+  expect(host.querySelector('[role="dialog"]')!.contains(document.activeElement)).toBe(true);
   expect(ui.send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout, { stamp, bounds: { x: 200, y: 60, width: 600, height: 600 }, occluded: true, revealImmediately: true });
   await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })));
   expect(host.querySelector('[role="dialog"]')).toBeNull();
@@ -56,21 +57,25 @@ it('opens and focuses the shell with an unresolved plugin block, sends immediate
 });
 it('keeps developer controls and navigation usable while the usage block is pending', async () => {
   const ui = await mount();
+  // The developer switch, the plugins' blocks and the page links sit under "More switches…".
+  expect(host.querySelector('[role="switch"]')).toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>('.qs-more-toggle')!.click());
   await act(async () => host.querySelector<HTMLInputElement>('[role="switch"]')!.click());
   expect(ui.request).toHaveBeenCalledWith({ type: 'settings.set', change: { key: 'developerMode', value: true } });
   expect(host.querySelector<HTMLInputElement>('[role="switch"]')!.checked).toBe(true);
-  for (const [label, section] of [['Plugins', 'plugins'], ['Usage by bot', 'botling.usage/botling.usage.settings'], ['Developer settings…', 'developer'], ['All settings…', undefined]] as const) {
+  for (const [label, section] of [['Plugins', 'plugins'], ['Usage by bot', 'botling.usage/botling.usage.settings'], ['Developer settings…', 'developer'], ['All settings', undefined]] as const) {
     const button = [...host.querySelectorAll('button')].find(b => b.textContent?.startsWith(label))!;
     await act(async () => button.click());
     expect(ui.onOpen).toHaveBeenLastCalledWith(section);
     expect(host.querySelector('[role="dialog"]')).toBeNull();
     await act(async () => ui.gear.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('.qs-more-toggle')!.click());
   }
 });
-it('closes by button and outside click, and reopens without waiting for old requests', async () => {
+it('closes by the ☀ button and outside click, and reopens without waiting for old requests', async () => {
   const ui = await mount();
-  await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Close quick settings"]')!.click());
-  expect(document.activeElement).toBe(ui.gear);
+  await act(async () => ui.gear.click());
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
   await act(async () => ui.gear.click());
   expect(host.querySelector('[role="dialog"]')).not.toBeNull();
   await act(async () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));

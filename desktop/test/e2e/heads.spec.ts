@@ -27,7 +27,9 @@ test("Claude and Codex in one chat: both answer, each labelled, with seen marks;
   const { app, page, chat } = await launch({ dataDir });
   try {
     await page.setViewportSize({ width: 1120, height: 780 });
-    await expect(page.locator(".chat-heads")).toHaveText("Claude & Codex");
+    // The engines are dots with their names (compact chrome: an icon, not text), in the title bar.
+    await expect(page.locator(".chat-title ~ .chat-heads")).toHaveAttribute("data-heads", "claude codex");
+    expect(await page.locator(".chat-title ~ .chat-heads .engine-dot").evaluateAll((dots) => dots.map((dot) => dot.getAttribute("aria-label")))).toEqual(["Claude", "Codex"]);
     const answer = chat.locator(".answer-with");
     await expect(answer).toBeVisible();
     await expect(answer.getByRole("button")).toHaveText(["Both", "Claude", "Codex"]);

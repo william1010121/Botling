@@ -9,6 +9,8 @@ import { frameEvent } from "../../../Web/src/frame-protocol";
 import type { Client } from "./client";
 import { BottomPanelFrame, type BuiltinRunner, type FrameServices } from "./Plugins";
 import { ShellOverlay } from "./ShellOverlay";
+import { Icon } from "./icons";
+import { headerIcon } from "./title-bar";
 
 import { bottomPanelToggledBy, type BottomPanel } from "./plugin-commands";
 
@@ -65,9 +67,11 @@ export function BottomPanels({ client, panels, botId, botIds, onHide, toggleHost
     {toggleHost && panels.map((panel) => {
       const key = botId ? itemKey(panel, botId) : "";
       const label = shortcutFor(panel.toggle);
+      // The Terminal is an icon in the title bar (its name and key are the tooltip); a panel with no known icon keeps its title.
+      const icon = headerIcon(panel.plugin, panel.id);
       return createPortal(
-        <button key={`${panel.plugin}/${panel.id}`} className="bottom-toggle" disabled={!botId || !botIds.includes(botId)} aria-expanded={!!botId && !!visible[key]} onClick={() => toggle(panel)}
-          title={`Toggle ${panel.title.toLowerCase()}${label ? ` (${label})` : ""}`}>{panel.title}</button>, toggleHost, `${panel.plugin}/${panel.id}`);
+        <button key={`${panel.plugin}/${panel.id}`} className={`bottom-toggle${icon ? " bar-icon" : ""}`} disabled={!botId || !botIds.includes(botId)} aria-expanded={!!botId && !!visible[key]} onClick={() => toggle(panel)}
+          title={`Toggle ${panel.title.toLowerCase()}${label ? ` (${label})` : ""}`} {...(icon ? { "aria-label": panel.title } : {})}>{icon ? <Icon name={icon} size={15} /> : panel.title}</button>, toggleHost, `${panel.plugin}/${panel.id}`);
     })}
     {mounted.map(({ panel, key, bot }) => <BottomPanelItem key={key} client={client} panel={panel} botId={bot} shown={bot === botId && !!visible[key]} onBuiltin={onBuiltin} onKey={onKey}
       register={(entry) => { if (entry) frames.current.set(key, entry); else frames.current.delete(key); }}

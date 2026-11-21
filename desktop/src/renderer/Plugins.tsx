@@ -8,6 +8,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type Reac
 import { isMaintainer, type BotView, type Command, type ComponentInfoView, type PluginStoreEntryView, type PluginStoreView, type PluginView, type PluginsView } from "../contract";
 import { permissionWords, StoreList, usePluginStore } from "./PluginStore";
 import { say } from "./shortcut-labels";
+import { Icon } from "./icons";
 import type { Lang } from "../../../Web/src/i18n";
 import { buildRequest, PLUGIN_STARTERS } from "./plugin-starters";
 import { Client, RequestFailed } from "./client";
@@ -20,7 +21,9 @@ import { asksLine, canInstall, installCommand, waitingForAllow } from "./plugin-
 
 const why = (failure: unknown) => (failure instanceof RequestFailed ? failure.error.message : String((failure as Error)?.message ?? failure));
 
-export function PluginsButton({ client, plugins, bots, onAsked, lang = null, onShowMain, initialStore = null }: { client: Client; plugins: PluginsView | null; bots?: BotView[]; onAsked?: () => void; lang?: Lang | null;
+export function PluginsButton({ client, plugins, bots, onAsked, lang = null, onShowMain, initialStore = null, icon = false }: { client: Client; plugins: PluginsView | null; bots?: BotView[]; onAsked?: () => void; lang?: Lang | null;
+  /** An icon button (the sidebar's bottom row) instead of the "Plugins" row; its name is the tooltip. */
+  icon?: boolean;
   /** Shows the main bot's chat (where the install card is). */
   onShowMain?: () => void;
   /** The catalog's view before the core's answer (tests). */
@@ -32,9 +35,9 @@ export function PluginsButton({ client, plugins, bots, onAsked, lang = null, onS
   const updates = store?.updates ?? 0;
   const waiting = waitingForAllow(plugins?.plugins).length;
   return (
-    <div className="rail-plugins">
-      <button type="button" className={`rail-button${open ? " on" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}>
-        Plugins{broken && <span className="rail-dot" aria-label="a plugin needs attention" />}
+    <div className={`rail-plugins${icon ? " rail-plugins-icon" : ""}`}>
+      <button type="button" className={`rail-button${icon ? " strip-gear" : ""}${open ? " on" : ""}`} aria-expanded={open} aria-label={icon ? "Plugins" : undefined} title={icon ? "Plugins" : undefined} onClick={() => setOpen(!open)}>
+        {icon ? <Icon name="grid" size={15} /> : "Plugins"}{broken && <span className="rail-dot" aria-label="a plugin needs attention" />}
         {waiting > 0 && <span className="badge waiting plugins-allow-badge" title={say(lang, "plugins.allowCount", { n: waiting })} aria-label={say(lang, "plugins.allowCount", { n: waiting })}>{waiting}</span>}
         {updates > 0 && <span className="badge plugins-updates-badge" title={say(lang, "plugins.updatesCount", { n: updates })} aria-label={say(lang, "plugins.updatesCount", { n: updates })}>{updates}</span>}
       </button>

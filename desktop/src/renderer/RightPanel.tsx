@@ -55,6 +55,10 @@ export interface RightPanelProps {
   pluginSections?: ReactNode;
   onCloseSettings?: () => void;
   onExpand: () => void;
+  /** Takes the panel back off the layout (the bot card shows its contents again); absent: no button. */
+  onUnpin?: () => void;
+  /** The words of the unpin button's tooltip (chrome-text.ts). */
+  unpinLabel?: string;
 }
 
 /** `ArtifactLink.isArtifact`: a claude.ai Artifact's page. */
@@ -83,7 +87,7 @@ function OpenPanel(props: RightPanelProps) {
   return <Overview {...props} />;
 }
 
-function Overview({ pluginSections, bot, bots, waiting, look, status, results, watching, onSelect, onIgnore, onOpenResult, onOpenSubagent, onUnsettle, onAgentMenu, onSettings }: RightPanelProps) {
+function Overview({ onUnpin, unpinLabel, pluginSections, bot, bots, waiting, look, status, results, watching, onSelect, onIgnore, onOpenResult, onOpenSubagent, onUnsettle, onAgentMenu, onSettings }: RightPanelProps) {
   const panel = usePanelState();
   const doing = bot.role === "manager" ? waiting.doing[bot.id] : undefined;
   const items = panelWaiting(bot, waiting);
@@ -122,6 +126,7 @@ function Overview({ pluginSections, bot, bots, waiting, look, status, results, w
         <span className="detail-name">{bot.name}</span>
         <span className="bot-gap" />
         <button type="button" className="detail-settings" title={`${bot.name}'s settings`} aria-label="Bot settings" onClick={onSettings}><Icon name="sliders" size={15} /></button>
+        {onUnpin && <button type="button" className="detail-settings detail-unpin" title={unpinLabel ?? "Unpin"} aria-label={unpinLabel ?? "Unpin"} onClick={onUnpin}><Icon name="pinSlash" size={15} /></button>}
       </div>
       <section className="detail-section now-section">
         <h3>Now</h3>
@@ -138,7 +143,7 @@ function Overview({ pluginSections, bot, bots, waiting, look, status, results, w
   );
 }
 
-function WaitingList({ items, bots, look, onSelect, onIgnore }: { items: WaitingItemView[]; bots: BotView[]; look: "original" | "cute"; onSelect: (botId: string) => void; onIgnore: (item: WaitingItemView) => void }) {
+export function WaitingList({ items, bots, look, onSelect, onIgnore }: { items: WaitingItemView[]; bots: BotView[]; look: "original" | "cute"; onSelect: (botId: string) => void; onIgnore: (item: WaitingItemView) => void }) {
   return (
     <ul className="waiting-list">
       {items.map((item) => {
@@ -158,7 +163,7 @@ function WaitingList({ items, bots, look, onSelect, onIgnore }: { items: Waiting
   );
 }
 
-function ResultRow({ result, onOpen, compact = false }: { result: ResultView; onOpen: (result: ResultView) => void; compact?: boolean }) {
+export function ResultRow({ result, onOpen, compact = false }: { result: ResultView; onOpen: (result: ResultView) => void; compact?: boolean }) {
   return (
     <button type="button" className={`result-row${compact ? " compact" : ""}`} title={result.url} onClick={() => onOpen(result)}>
       <span className="result-label">{result.label}</span>
@@ -168,7 +173,7 @@ function ResultRow({ result, onOpen, compact = false }: { result: ResultView; on
 }
 
 /** "Settled": the subagents you settled, five then "Show N more"; ↩ brings one back to the left column (1.x's SettledList). */
-function SettledList({ avatar, botId, look, rows, watching, onOpen, onUnsettle, onAgentMenu }: { avatar: string; botId?: string; look: "original" | "cute"; rows: SubagentRowView[]; watching: string | null; onOpen: (row: SubagentRowView) => void; onUnsettle: (row: SubagentRowView) => void; onAgentMenu?: (row: SubagentRowView, at: { x: number; y: number }) => void }) {
+export function SettledList({ avatar, botId, look, rows, watching, onOpen, onUnsettle, onAgentMenu }: { avatar: string; botId?: string; look: "original" | "cute"; rows: SubagentRowView[]; watching: string | null; onOpen: (row: SubagentRowView) => void; onUnsettle: (row: SubagentRowView) => void; onAgentMenu?: (row: SubagentRowView, at: { x: number; y: number }) => void }) {
   const [all, setAll] = useState(false);
   const more = Math.max(0, rows.length - 5);
   return (

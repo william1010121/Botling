@@ -42,12 +42,15 @@ async function launch(collapsed = false, failSave = false) {
 }
 const quick = (page: Page) => page.getByRole("dialog", { name: "Quick settings", exact: true });
 const gear = (page: Page) => page.getByRole("button", { name: "Quick settings", exact: true });
+/** Compact chrome: the developer switch, the plugin blocks and the section links sit behind "More switches…" in the ☀ popover. */
+const more = (page: Page) => quick(page).getByRole("button", { name: "More switches…", exact: true }).click();
 
 test("sidebar gear exposes developer control, saves it, and preserves the source and unrelated settings", async () => {
   const { page, file, commands } = await launch();
   try {
     await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
     await gear(page).click({ timeout: 3000 });
+    await more(page);
     const toggle = quick(page).getByRole("switch", { name: "Develop Botling itself" });
     await toggle.click();
     await expect.poll(() => readSettings(file).developerMode).toBe(true);
@@ -58,6 +61,7 @@ test("sidebar gear exposes developer control, saves it, and preserves the source
     expect(readSettings(file)).toMatchObject({ developerProjectID: "ABCDEF00-0000-4000-8000-000000000001", futureSetting: "keep" });
     await page.reload();
     await gear(page).click();
+    await more(page);
     await expect(quick(page).getByRole("switch", { name: "Develop Botling itself" })).not.toBeChecked();
     expect(commands.every(type => ["settings.get", "settings.set"].includes(type))).toBe(true);
   } finally { await page.close(); }
@@ -66,8 +70,10 @@ test("sidebar gear exposes developer control, saves it, and preserves the source
 test("quick links open their Settings section, while the full entrance and keyboard shortcut still work", async () => {
   const { page } = await launch();
   try {
-    for (const [link, heading] of [["Plugins", "Plugins"], ["Usage by bot", "Usage"], ["Developer settings…", "Developer"], ["All settings…", "General"]]) {
+    // "All settings" is in the popover's foot; the others are behind "More switches…".
+    for (const [link, heading] of [["Plugins", "Plugins"], ["Usage by bot", "Usage"], ["Developer settings…", "Developer"], ["All settings", "General"]]) {
       await gear(page).click({ timeout: 3000 });
+      if (link !== "All settings") await more(page);
       await quick(page).getByRole("button", { name: link, exact: true }).click();
       await expect(quick(page)).toHaveCount(0);
       const sheet = page.getByRole("dialog", { name: "Settings", exact: true });
@@ -87,7 +93,7 @@ test("folded sidebar keeps the gear, dismisses with Escape or outside click, and
   try {
     await page.setViewportSize({ width: 720, height: 420 });
     await gear(page).click({ timeout: 3000 });
-    await expect(quick(page).getByRole("button", { name: "All settings…", exact: true })).toBeVisible();
+    await expect(quick(page).getByRole("button", { name: "All settings", exact: true })).toBeVisible();
     const box = await quick(page).boundingBox();
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.y).toBeGreaterThanOrEqual(0);
@@ -97,7 +103,8 @@ test("folded sidebar keeps the gear, dismisses with Escape or outside click, and
     await expect(quick(page)).toHaveCount(0);
     await expect(gear(page)).toBeFocused();
     await gear(page).click();
-    await page.locator(".chat-header").click({ position: { x: 400, y: 20 } });
+    // A press outside (on the title strip; the full title bar over it is hidden until hovered, so the press is dispatched, not aimed).
+    await page.locator(".topbar-strip").dispatchEvent("pointerdown");
     await expect(quick(page)).toHaveCount(0);
     await page.locator("#chat-frame").evaluate((frame) => { (frame as HTMLIFrameElement).srcdoc = '<button style="margin:80px 450px">Chat area</button>'; });
     await gear(page).click();
@@ -110,6 +117,7 @@ test("failed saves show an error and keep the saved state; permission policy has
   const { page, file, commands } = await launch(false, true);
   try {
     await gear(page).click();
+    await more(page);
     const toggle = quick(page).getByRole("switch", { name: "Develop Botling itself" });
     await toggle.click();
     await expect(quick(page).getByRole("alert")).toContainText("Settings could not be saved");
