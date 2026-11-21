@@ -2,7 +2,7 @@
 /* Pinned components: the hover bar on a chat component, the pin dialog, the toast. */
 .pin-holder { position: relative; }
 .pin-bar {
-  position: absolute; top: -6px; right: 44px; z-index: 3; display: flex; gap: 2px; padding: 2px;
+  position: absolute; top: calc(var(--chat-overlay-inset) * -1); right: calc(var(--chat-overlay-inset) + 38px); z-index: 3; display: flex; gap: 2px; padding: 2px;
   background: var(--user-bubble); border: 1px solid var(--strong-line); border-radius: 9px; box-shadow: 0 6px 16px rgb(0 0 0 / calc(0.45 * var(--shade, 1)));
   opacity: 0; pointer-events: none; transition: opacity 0.12s;
 }
@@ -16,7 +16,6 @@
   display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer; flex: none;
 }
 .pin-tool:hover:not(:disabled), .pin-tool:focus-visible { background: var(--strong-line); color: #fff; }
-.pin-tool.pin-make { width: auto; gap: 5px; padding: 0 8px; font-size: 11.5px; }
 .pin-tool:disabled { opacity: 0.45; cursor: default; }
 .pin-tool.spinning svg { animation: spin 0.8s linear infinite; }
 .pin-badge {
@@ -80,7 +79,7 @@
 .pin-tag { font-size: 10.5px; border-radius: 5px; padding: 1px 6px; background: var(--selected); color: var(--muted); }
 .pin-tag.command { background: rgba(76, 195, 138, 0.14); color: #8FDDB6; }
 /* The chips above the input box, and the sheet one raises. */
-#pin-area { container: status-strip / inline-size; position: relative; max-width: none; width: 100%; margin: 0 auto; padding: 0 24px; }
+#pin-area { container: status-strip / inline-size; position: relative; max-width: none; width: 100%; margin: 0 auto; padding: 0 var(--chat-gutter); }
 .dock-row { display: flex; align-items: center; gap: 0; flex-wrap: nowrap; padding-top: 6px; }
 .dock-row:not(:has(> :not([hidden]))) { display: none; }
 /* The pins scroll within one row; + keeps its own slot at the end, even when space is tight. */
@@ -214,17 +213,21 @@ body.pin-resizing { cursor: grabbing; user-select: none; }
 .pin-size-grid button.checked { box-shadow: inset 0 0 0 2px var(--blue); }
 .pin-size-grid button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 .pin-size-caption { margin-top: 6px; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.pin-holder.wide-part > .pin-bar { right: 8px; }
+.pin-holder.wide-part > .pin-bar { top: var(--chat-overlay-inset); right: var(--chat-overlay-inset); }
 /* The reply's toolbar floats over the row's top-right corner: this bar moves left of it by as many buttons as it has (data-actions; chat.css
    does the same for a result card's bar). */
-.row.wide[data-actions="1"] .pin-holder.wide-part > .pin-bar { right: 32px; }
-.row.wide[data-actions="2"] .pin-holder.wide-part > .pin-bar { right: 62px; }
-.row.wide[data-actions="3"] .pin-holder.wide-part > .pin-bar { right: 92px; }
-.row.wide[data-actions="4"] .pin-holder.wide-part > .pin-bar { right: 122px; }
-.row.wide[data-actions="5"] .pin-holder.wide-part > .pin-bar { right: 152px; }
-/* In a worker card the card's own toolbar (redo, new component, notes) takes the top-right corner: the pin bar goes to the top-left, whatever the reply's toolbar
-   (data-actions) has moved it by. */
-.worker-card .pin-holder.wide-part > .pin-bar, .row.wide[data-actions] .worker-card .pin-holder.wide-part > .pin-bar { right: auto; left: 8px; }
+.row.wide[data-actions="1"] .pin-holder.wide-part > .pin-bar { right: calc(var(--chat-overlay-inset) + 26px); }
+.row.wide[data-actions="2"] .pin-holder.wide-part > .pin-bar { right: calc(var(--chat-overlay-inset) + 56px); }
+.row.wide[data-actions="3"] .pin-holder.wide-part > .pin-bar { right: calc(var(--chat-overlay-inset) + 86px); }
+.row.wide[data-actions="4"] .pin-holder.wide-part > .pin-bar { right: calc(var(--chat-overlay-inset) + 116px); }
+.row.wide[data-actions="5"] .pin-holder.wide-part > .pin-bar { right: calc(var(--chat-overlay-inset) + 146px); }
+/* In a worker card the chat moves the bars of the card's figures into the card's own toolbar (message-body.ts `barsToTools`), so none sits over a figure's
+   section titles or under the toolbar: one group in the toolbar's row, showing the bar of the figure last pointed at. The toolbar's own fade shows it. */
+.worker-card-pins { display: inline-flex; align-items: center; }
+.worker-card-tools .pin-bar { position: static; display: none; gap: 2px; padding: 0; background: transparent; border: 0; box-shadow: none; opacity: 1; pointer-events: auto; }
+.worker-card-tools .pin-bar.current { display: flex; }
+.worker-card-tools .pin-tool, .worker-card-tools .pin-badge { height: 22px; }
+.worker-card-tools .pin-tool { width: 24px; }
 /* A card that can be pinned has Report in its ⋯ menu: no flag of its own over its bottom-right
    corner (it covered the content, and was a second flag beside the reply's own). */
 .pin-holder.wide-part .component-side > .flag { display: none; }

@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { sent } from "../src/bridge";
 import { readChatCss } from "./helpers/chat-css";
+import { chatTokens } from "./helpers/chat-tokens";
 import { Composer } from "../src/composer";
 import { setLanguage, t } from "../src/i18n";
 import { regatherText } from "../src/regather";
@@ -559,11 +560,13 @@ describe("messages", () => {
       // Each component sits inside it, inset as its text is on both sides (never past its edge
       // or its rounded corners), and as wide as the text: the bubble is its frame, so a command's
       // card draws no border of its own, and its header lines up with the text too.
-      const parts = [...bubble.querySelectorAll<HTMLElement>(":scope > .wide-part")];
+      // The two figures one after the other share a grid (a lone one would stay a child of the bubble); the preview card stands apart.
+      const parts = [...bubble.querySelectorAll<HTMLElement>(".wide-part")];
       expect(parts).toHaveLength(3);
-      const padding = getComputedStyle(bubble);
-      expect(padding.paddingLeft).toBe("16px");
-      expect(padding.paddingRight).toBe(padding.paddingLeft);
+      expect(bubble.querySelectorAll(":scope > .figure-grid > .wide-part")).toHaveLength(2);
+      expect(bubble.querySelectorAll(":scope > .wide-part")).toHaveLength(1);
+      // The bubble's padding is `12px var(--chat-inset)` (jsdom keeps no shorthand with a var(): chat-spacing.test.ts reads that rule); the token is 16px.
+      expect(chatTokens()["--chat-inset"]).toBe("16px");
       for (const part of parts) {
         const style = getComputedStyle(part);
         expect(style.marginLeft).toBe("0px");

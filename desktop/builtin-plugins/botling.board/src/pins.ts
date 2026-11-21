@@ -97,6 +97,8 @@ export function askMakePinnable(display: DisplayView, messageID: string, index: 
 
 export const icons = {
   pin: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2v.8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9a2 2 0 0 1-1.1-1.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>`,
+  /** A pin with a small plus: "make it pinnable" (an inline block has no command to pin yet). */
+  pinPlus: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(0 1) scale(.8)"><path d="M12 17v5M9 10.8a2 2 0 0 1-1.1 1.8l-1.8.9A2 2 0 0 0 5 15.2v.8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.8a2 2 0 0 0-1.1-1.8l-1.8-.9a2 2 0 0 1-1.1-1.8V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></g><path d="M19.5 13.5v7M16 17h7"/></svg>`,
   refresh: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>`,
   more: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>`,
   plus: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
@@ -154,7 +156,8 @@ export function pinBar(display: DisplayView, messageID: string, index: number): 
     bar.append(pin);
   } else if (makeable) {
     // An inline block has no command to pin: this first, visible button asks the bot for one.
-    const make = button("pin-tool pin-make", t("pins.makePinnableTitle", { bot: current.botName }), `${icons.pin}<span>${escapeHTML(t("pins.makePinnable"))}</span>`, () => askMakePinnable(display, messageID, index));
+    // Icon only (UI-01): its words are the tooltip and the label; the ⋯ menu has the same words as its first entry.
+    const make = button("pin-tool pin-make", t("pins.makePinnableTitle", { bot: current.botName }), icons.pinPlus, () => askMakePinnable(display, messageID, index));
     bar.append(make);
   }
   if (display.command && (display.status === "done" || display.status === "failed")) {
@@ -169,12 +172,20 @@ export function pinBar(display: DisplayView, messageID: string, index: number): 
         ? [{ label: t("pins.unpin"), run: () => post({ type: "unpin", id: pinned.id }) }]
         : pinnable ? [{ label: t("pins.pinToBotMenu", { bot: current.botName }), run: () => pinIt(more) }]
         : makeable ? [{ label: t("pins.makePinnable"), run: () => askMakePinnable(display, messageID, index) }] : []),
-      reportItem(more, display.name, current.components[display.name], more.closest(".pin-holder")?.querySelector<HTMLElement>(".component-frame") ?? null, pinned?.id)
+      reportItem(more, display.name, current.components[display.name], figureOf(more)?.querySelector<HTMLElement>(".component-frame") ?? null, pinned?.id)
         ?? { label: t("pins.report"), disabled: true, run: () => {} },
     ]);
   });
   bar.append(more);
   return bar;
+}
+
+/** The figure a bar belongs to: the holder it sits in, or (a bar the chat moved into its worker card's toolbar) the figure with the same `data-figure`. */
+function figureOf(anchor: HTMLElement): HTMLElement | null {
+  const own = anchor.closest<HTMLElement>(".pin-holder");
+  if (own) return own;
+  const figure = anchor.closest<HTMLElement>(".pin-bar")?.dataset.figure;
+  return figure === undefined ? null : anchor.closest(".worker-card")?.querySelector<HTMLElement>(`.pin-holder[data-figure="${figure.replace(/\W/g, "")}"]`) ?? null;
 }
 
 /**

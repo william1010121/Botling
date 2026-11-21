@@ -71,7 +71,7 @@
 .task-output[hidden] { display: none; }
 .preview-holder { position: relative; }
 .preview-bar, .link-bar {
-  position: absolute; top: 18px; right: 8px; z-index: 3; display: flex; gap: 2px; padding: 2px;
+  position: absolute; top: calc(var(--chat-overlay-inset) * 3); right: var(--chat-overlay-inset); z-index: 3; display: flex; gap: 2px; padding: 2px;
   background: var(--user-bubble); border: 1px solid var(--strong-line); border-radius: 9px; box-shadow: 0 6px 16px rgb(0 0 0 / calc(0.45 * var(--shade, 1)));
   opacity: 0; pointer-events: none; transition: opacity 0.12s;
 }
@@ -98,23 +98,29 @@
 .bot-column.wide, .speaker-column.wide { flex: 1 1 auto; max-width: none; align-items: flex-start; }
 .bot-column.wide > .bubble.wide, .speaker-column.wide > .bubble.wide { align-self: stretch; }
 .row.wide { position: relative; }
-.row.wide > .message-actions, .row.wide > .reply-button { position: absolute; top: 6px; right: 6px; z-index: 4; }
+.row.wide > .message-actions, .row.wide > .reply-button { position: absolute; top: var(--chat-overlay-inset); right: var(--chat-overlay-inset); z-index: 4; }
 .row.wide > .message-actions { flex-direction: row; padding: 2px; border-radius: 9px; border: 1px solid transparent; }
 .row.wide:hover > .message-actions, .row.wide > .message-actions:focus-within {
   background: var(--user-bubble); border-color: var(--strong-line); box-shadow: 0 6px 16px rgb(0 0 0 / calc(0.45 * var(--shade, 1)));
 }
-.bubble.wide > .wide-part { margin-left: 0; margin-right: 0; }
+.bubble.wide > .wide-part, .bubble.wide > .figure-grid > .wide-part { margin-left: 0; margin-right: 0; }
 .wide-part.command-card, .wide-part > .command-card { border: 0; border-radius: 0; padding: 0; }
 .wide-part.command-card > :not(.component), .wide-part > .command-card > :not(.component) { padding-left: 0; padding-right: 0; }
 /* The reply's toolbar floats over the row's top-right corner, where a card at the top of the reply
    has its own bar (pin / ↻ / ⋯ from botling.board, or a plugin's quick entry): that bar moves left of the toolbar, by as many buttons
    as it has (data-actions; a toolbar is 30px a button + 4px, 6px from the edge, the bar 16px in),
    so the two sit side by side instead of one covering the other. */
-.row.wide[data-actions="1"] .preview-holder.wide-part > .preview-bar { right: 32px; }
-.row.wide[data-actions="2"] .preview-holder.wide-part > .preview-bar { right: 62px; }
-.row.wide[data-actions="3"] .preview-holder.wide-part > .preview-bar { right: 92px; }
-.row.wide[data-actions="4"] .preview-holder.wide-part > .preview-bar { right: 122px; }
-.row.wide[data-actions="5"] .preview-holder.wide-part > .preview-bar { right: 152px; }
+.row.wide[data-actions="1"] .preview-holder.wide-part > .preview-bar { right: calc(var(--chat-overlay-inset) + 26px); }
+.row.wide[data-actions="2"] .preview-holder.wide-part > .preview-bar { right: calc(var(--chat-overlay-inset) + 56px); }
+.row.wide[data-actions="3"] .preview-holder.wide-part > .preview-bar { right: calc(var(--chat-overlay-inset) + 86px); }
+.row.wide[data-actions="4"] .preview-holder.wide-part > .preview-bar { right: calc(var(--chat-overlay-inset) + 116px); }
+.row.wide[data-actions="5"] .preview-holder.wide-part > .preview-bar { right: calc(var(--chat-overlay-inset) + 146px); }
+/* A worker card's toolbar (redo, new component, the figures' pin) is the same: beside the reply's, not under it (+10px: the toolbar's 4px and a gap). */
+.row.wide[data-actions="1"] .worker-card > .worker-card-tools { right: calc(var(--chat-overlay-inset) + 40px); }
+.row.wide[data-actions="2"] .worker-card > .worker-card-tools { right: calc(var(--chat-overlay-inset) + 70px); }
+.row.wide[data-actions="3"] .worker-card > .worker-card-tools { right: calc(var(--chat-overlay-inset) + 100px); }
+.row.wide[data-actions="4"] .worker-card > .worker-card-tools { right: calc(var(--chat-overlay-inset) + 130px); }
+.row.wide[data-actions="5"] .worker-card > .worker-card-tools { right: calc(var(--chat-overlay-inset) + 160px); }
 .wide-part .component { position: relative; }
 .wide-part .component-frame { min-width: 0; border-radius: 12px; }
 .wide-part .component-side { position: absolute; right: 4px; bottom: 4px; min-width: 0; z-index: 1; }

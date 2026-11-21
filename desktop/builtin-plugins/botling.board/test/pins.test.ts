@@ -7,6 +7,7 @@ import { feedback, messageElement, messageMenu } from "../../../../Web/src/messa
 import { studioSeam } from "../../../../Web/src/plugins";
 import { forgetPinnableAsks, makePinnableText, PinArea } from "../src/pins";
 import { installBoard, pageCss, sent } from "./support";
+import { resolvePx } from "../../../../Web/test/helpers/chat-tokens";
 import { parseInterval, refreshWords } from "../../../../Web/src/refresh";
 import { chatSize, componentElement } from "../../../../Web/src/components";
 import type { ComponentInfo, DisplayView, MessageView, PinSize } from "../../../../Web/src/types";
@@ -141,8 +142,10 @@ describe("a worker card's component", () => {
     setUp().update(state());
     const row = workerRow([{ name: "提交紀錄", data: "null", command: "python3 .bot/card-scripts/rooms/fetch.py", folder: "/p", status: "done" }]);
     document.body.append(row);
-    const bar = row.querySelector(".worker-card .pin-holder > .pin-bar");
+    // The bar is in the card's own toolbar (not over the figure, where it sat on the section titles).
+    const bar = row.querySelector(".worker-card > .worker-card-tools .pin-bar");
     expect(bar).not.toBeNull();
+    expect(row.querySelector(".worker-card .pin-holder > .pin-bar")).toBeNull();
     expect(bar!.querySelector("[aria-label='Pin to this bot']")).not.toBeNull();
     // Its ↻ and the pin run the card's own key, which the core finds again.
     click(bar!.querySelector("[aria-label='Run the command again']"));
@@ -159,14 +162,62 @@ describe("a worker card's component", () => {
     expect(row.querySelector(".worker-card .pin-bar [aria-label='Pin to this bot']")).toBeNull();
   });
 
-  it("the pin bar of a worker card's component does not sit over the card's own toolbar (the two share the top-right corner)", () => {
-    const rule = /([^{}]*\.worker-card[^{}]*\.pin-holder[^{}]*>\s*\.pin-bar)\s*\{([^}]*)\}/.exec(pageCss());
-    expect(rule).not.toBeNull();
-    // `left` alone would stretch the bar from its `right` (8px, or the reply toolbar's per-count offset) to the left: `right: auto` lets it keep its own width.
-    expect(rule![2]).toMatch(/\bleft:\s*8px/);
-    expect(rule![2]).toMatch(/\bright:\s*auto/);
-    // The reply toolbar's `[data-actions="n"]` rules are more specific than a plain one: the card's rule must name the row too to win.
-    expect(rule![1]).toMatch(/\.row\.wide\[data-actions\]\s+\.worker-card/);
+  it("the pin bars of a card's figures are one group in the card's toolbar, and only the bar of the figure last pointed at shows", () => {
+    setUp().update(state());
+    const command = (n: number): DisplayView => ({ name: "提交紀錄", data: "null", command: `python3 s${n}.py`, folder: "/p", status: "done" });
+    const row = workerRow([command(1), command(2), command(3)]);
+    document.body.append(row);
+    const group = row.querySelector(".worker-card > .worker-card-tools > .worker-card-pins")!;
+    expect(group).not.toBeNull();
+    const bars = [...group.querySelectorAll<HTMLElement>(":scope > .pin-bar")];
+    expect(bars).toHaveLength(3);
+    expect(bars.map((bar) => bar.classList.contains("current"))).toEqual([true, false, false]);
+    const holders = [...row.querySelectorAll<HTMLElement>(".pin-holder")];
+    expect(holders.map((holder) => holder.dataset.figure)).toEqual(["0", "1", "2"]);
+    expect(bars.map((bar) => bar.dataset.figure)).toEqual(["0", "1", "2"]);
+    // Pointing at the third figure (or, over its frame's page, `.hovered`) brings its bar.
+    holders[2]!.dispatchEvent(new Event("pointerenter"));
+    expect(bars.map((bar) => bar.classList.contains("current"))).toEqual([false, false, true]);
+    holders[1]!.classList.add("hovered");
+    return Promise.resolve().then(() => {
+      expect(bars.map((bar) => bar.classList.contains("current"))).toEqual([false, true, false]);
+      // Each bar still acts on its own figure: the second one's run-again names the second command.
+      click(bars[1]!.querySelector("[aria-label='Run the command again']"));
+      expect(sent.at(-1)).toMatchObject({ type: "componentCommand", index: 1, command: "python3 s2.py" });
+    });
+  });
+
+  it("a figure with no bar (nothing to pin) adds no group to the toolbar", () => {
+    setUp().update(state());
+    const row = workerRow([{ name: "提交紀錄", data: "null", command: "python3 s.py", folder: "/p", status: "done" }]);
+    expect(row.querySelectorAll(".worker-card-pins")).toHaveLength(1);
+    const none = messageElement({ ...message([]), displays: null, workerCards: [{ id: "c2", title: "T", status: "done", run: 1, taskId: "T1", at: null, text: "", displays: [{ name: "不在庫", data: "{}" }] }] }, components);
+    expect(none.querySelector(".worker-card-pins")).toBeNull();
+  });
+
+  it("the report picture of a moved bar is its own figure's frame (the bar is out of its holder, the figure finds it by data-figure)", () => {
+    setUp().update(state());
+    const row = workerRow([
+      { name: "提交紀錄", data: "null", command: "python3 s1.py", folder: "/p", status: "done" },
+      { name: "提交紀錄", data: "null", command: "python3 s2.py", folder: "/p", status: "done" },
+    ]);
+    document.body.append(row);
+    const second = row.querySelectorAll<HTMLElement>(".pin-holder")[1]!;
+    const frame = document.createElement("iframe");
+    frame.className = "component-frame";
+    second.append(frame);
+    const more = row.querySelectorAll<HTMLElement>(".worker-card-tools .pin-bar")[1]!.querySelector<HTMLElement>("[aria-label='More']")!;
+    click(more);
+    expect([...document.querySelectorAll(".pin-menu button")].map((b) => b.textContent)).toContain("Report a problem…");
+    // The lookup the Board's report uses for its picture: the figure that carries the bar's data-figure.
+    expect(more.closest(".pin-holder")).toBeNull();
+    expect(more.closest(".worker-card")!.querySelector(`.pin-holder[data-figure="${more.closest<HTMLElement>(".pin-bar")!.dataset.figure}"] .component-frame`)).toBe(frame);
+  });
+
+  it("no rule puts a card's pin bar at the figure's top-left (the old `left: 8px; right: auto`); in the toolbar it is a row, not a floating box", () => {
+    const css = pageCss();
+    expect(css).not.toMatch(/\.worker-card[^{}]*\.pin-holder[^{}]*>\s*\.pin-bar\s*\{[^}]*\bleft:/);
+    expect(css).toMatch(/\.worker-card-tools \.pin-bar\s*\{[^}]*position:\s*static/);
   });
 });
 
@@ -181,7 +232,11 @@ describe("making an inline block pinnable", () => {
     document.body.append(row);
     expect(row.querySelector("[aria-label='Pin to this bot']")).toBeNull();
     const make = makeButton(row)!;
-    expect(make.textContent).toContain("Make it pinnable");
+    // Icon only (UI-01): no words on the button, its name is the tooltip and the label; the ⋯ menu keeps the words.
+    expect(make.textContent).toBe("");
+    expect(make.querySelector("svg")).not.toBeNull();
+    expect(make.title).toContain("Make it pinnable");
+    expect(make.getAttribute("aria-label")).toBe(make.title);
     click(make);
     expect(sent).toHaveLength(1);
     const action = sent[0] as { type: string; text: string; to?: string };
@@ -753,10 +808,10 @@ describe("a reply that shows a pinnable component, on hover", () => {
         const toolbarWidth = buttons.reduce((sum, b) => sum + px(getComputedStyle(b).width), 0)
           + (buttons.length - 1) * px(a.columnGap || a.gap)
           + px(a.paddingLeft) + px(a.paddingRight) + px(a.borderLeftWidth) + px(a.borderRightWidth);
-        const toolbarLeft = px(a.right) + toolbarWidth;
-        const bubble = row.querySelector<HTMLElement>(".bot-bubble")!;
+        // The offsets are tokens and calc()s of them (`var(--chat-overlay-inset)`): resolved from the stylesheet, as jsdom keeps them as written.
+        const toolbarLeft = resolvePx(a.right) + toolbarWidth;
         const bar = row.querySelector<HTMLElement>(".pin-bar")!;
-        const barRight = px(getComputedStyle(bubble).paddingRight) + px(getComputedStyle(bar).right);
+        const barRight = resolvePx("var(--chat-inset)") + resolvePx(getComputedStyle(bar).right);
         expect(barRight).toBeGreaterThanOrEqual(toolbarLeft + 4);
         row.remove();
       }
