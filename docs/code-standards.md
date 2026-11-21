@@ -35,6 +35,14 @@ Check: The reviewer runs `grep` for the moved path, the fixture name or the chan
 Why: `tsc` runs only in the final confirmation, so these errors surfaced after merges, one fix commit each: a nullable line id and a storage type (2026-11-16), a missing union value (`TraceData.by`) and missing imports (2026-11-17), an untyped `jsdom` fixed twice, a missing type import and an import name clash (2026-11-18).
 Check: The implementer's "Standards check" lists the added imports looked up with `node desktop/scripts/where.mjs --exports <file>` and the typed fields written; the reviewer re-reads the added imports and those writes.
 
+## CS-08 · A test that waits on a timer, a process or a log waits for the event it needs (a gate file, the log line itself), never a fixed delay, a count, or a marker that comes before the event, and asserts the promised result, not a side effect that appears at a varying time   (from L-014, proposed 2026-11-22)
+Why: the two-server test failed in 2 of 16 runs on a wrong side-effect assertion (2026-11-15); CI flakes came from a fake task that ended after 0.6 s, and a count taken once instead of waiting for the log line (2026-11-19); the botlingd prune test waited for a marker that comes before the pruned line (2026-11-21).
+Check: The reviewer reads every wait in the new test and names the event it waits for; a test that starts servers, waits on timers or races processes is looped 10 times inside one `remote-test.sh` run (on the host), not as 10 runs.
+
+## CS-09 · A batched mutation check starts from a passing no-mutant baseline (a failing baseline voids the batch), and rebuilds `out/` after applying each mutant before tests that read the built core   (from L-017, proposed 2026-11-22)
+Why: a batch of 27 checks reported all caught while its baseline already failed (2026-11-18); mutants judged without a rebuild of `out/` looked like survivors (2026-11-16); the compact chrome batch's copy had no built core `out/`, so its baseline failed (2026-11-21).
+Check: The review's batch script runs the selected tests once with no mutant first and stops when that fails; the reviewer reads the baseline line of the result, and a mutant whose only killer reads `out/` is reported "not evaluated" unless `npm run build` ran after applying it.
+
 Format of a rule:
 
 ```markdown
