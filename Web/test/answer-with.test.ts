@@ -199,12 +199,12 @@ describe("Answer with inside the input box", () => {
     replyingTo: null, pendingFiles: [], components: {}, answerWith,
   } as ChatState);
 
-  it("sits in the toolbar under the text: +, the segmented heads, the keys, then send", () => {
+  it("sits in the toolbar under the text: +, the segmented heads, the keys, then the ⚙ session button and send", () => {
     document.body.innerHTML = "";
     const composer = new Composer(document.body);
     composer.update(state(answer));
     const tools = document.querySelector(".composer > .composer-tools")!;
-    expect([...tools.children].map((child) => child.className)).toEqual(["plus", "answer-with", "answer-hint", "composer-gap", "send"]);
+    expect([...tools.children].map((child) => child.className)).toEqual(["plus", "answer-with", "answer-hint", "composer-gap", "session-open", "send"]);
     expect(tools.querySelector(".answer-with")?.getAttribute("aria-label")).toBe("Answer with");
     expect(tools.querySelector(".answer-hint")?.textContent).toBe("⌥1 ⌥2 ⌥3 · or type @codex");
     expect(document.querySelector(".composer > .composer-row .editor")).not.toBeNull();
