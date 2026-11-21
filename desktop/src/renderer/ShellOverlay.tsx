@@ -13,8 +13,11 @@ const listeners = new Set<() => void>();
 const meets = (a: OverlayBox, b: OverlayBox) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 const covers = (entry: Entry, target: OverlayBox | undefined) => {
   if (!target || !entry.area) return true;
-  const area = entry.area();
-  return !area || meets(area, target);
+  // An area that throws, or has a number that is not finite, is an area it cannot measure: it covers (a native view draws over the DOM).
+  try {
+    const area = entry.area();
+    return !area || !Object.values(area).every(Number.isFinite) || meets(area, target);
+  } catch { return true; }
 };
 /** Whether an overlay is open; with `target`, whether one covers that box (a native view's bounds). */
 export const shellOverlayActive = (target?: OverlayBox) => [...overlays.values()].some((entry) => covers(entry, target));

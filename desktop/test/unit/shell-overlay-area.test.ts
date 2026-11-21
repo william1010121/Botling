@@ -54,6 +54,29 @@ it("an overlay with an area covers only the boxes it meets; with no area, or an 
   expect(shellOverlayActive(browser)).toBe(true);
 });
 
+it("an area that throws or is not a finite box covers every box (fail closed)", async () => {
+  const broken = await overlay({ area: () => { throw new Error("not laid out"); }, children: null });
+  expect(shellOverlayActive(browser)).toBe(true);
+  expect(shellOverlayActive(chat)).toBe(true);
+  await broken();
+  expect(shellOverlayActive(browser)).toBe(false);
+  await overlay({ area: () => ({ x: Number.NaN, y: 0, width: 600, height: 44 }), children: null });
+  expect(shellOverlayActive(browser)).toBe(true);
+});
+
+it("an open overlay asks its latest area getter, not the one it was first drawn with", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  roots.push(async () => { await act(async () => root.unmount()); });
+  await act(async () => root.render(createElement(ShellOverlay, { area: () => bar, children: null })));
+  expect(shellOverlayActive(browser)).toBe(false);
+  await act(async () => root.render(createElement(ShellOverlay, { area: () => browser, children: null })));
+  expect(shellOverlayActive(browser)).toBe(true);
+  expect(shellOverlayActive(chat)).toBe(false);
+});
+
 it("reveal-at-once applies only to the boxes the overlay covers", async () => {
   await overlay({ area: () => bar, revealImmediately: true, children: null });
   expect(shellOverlayRevealImmediately(chat)).toBe(true);
@@ -87,5 +110,28 @@ it("the native chat is not occluded by an overlay away from it, and is when the 
   await away();
   await overlay({ area: () => bar, children: null });
   expect(send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout, { stamp, bounds: chat, occluded: true });
+  stop();
+});
+
+it("the native chat is told to hide at once only by an overlay that asks for it over the chat's own box", async () => {
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  const listeners = new Map<string, (...args: unknown[]) => void>();
+  const send = vi.fn();
+  const bridge = editorBridge({ on: (channel: string, fn: (...args: unknown[]) => void) => listeners.set(channel, fn), send } as never, "shell");
+  const stamp = { surfaceId: "surface", documentGeneration: "document" };
+  const holder = document.createElement("div");
+  document.body.append(holder);
+  vi.spyOn(holder, "getBoundingClientRect").mockReturnValue(chat as DOMRect);
+  const stop = observeEditorLayout(holder, bridge, () => true);
+  listeners.get(EDITOR_CHANNEL.bound)!({}, stamp);
+  const away = await overlay({ area: () => ({ x: 0, y: 0, width: 200, height: 44 }), revealImmediately: true, children: null });
+  expect(send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout, { stamp, bounds: chat });
+  // A plain overlay over the chat, beside one that wants an immediate hide elsewhere: the chat is hidden by its picture, not at once.
+  const plain = await overlay({ area: () => bar, children: null });
+  expect(send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout, { stamp, bounds: chat, occluded: true });
+  await plain();
+  await away();
+  await overlay({ area: () => bar, revealImmediately: true, children: null });
+  expect(send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.layout, { stamp, bounds: chat, occluded: true, revealImmediately: true });
   stop();
 });
