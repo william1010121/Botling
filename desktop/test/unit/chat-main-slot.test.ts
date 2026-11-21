@@ -3,7 +3,7 @@
 // (test/fixtures/chat-main/*.html): the page with the chat showing, with a plugin's tab, with the Storage tab and the main bot on its
 // whiteboard, each drawn with no plugin host and with `botling.chat` loaded. They must stay byte-identical when the chat column is
 // drawn from `app/main` (the plugin's contribution) and the tabs from `main/tab`.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { act } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -48,6 +48,8 @@ const fixturePath = (name: string) => join(desktop, "test", "fixtures", "chat-ma
 /** The golden's text; a missing file fails with the markup to record (written to the file by hand, from the log). */
 function golden(name: string, markup: string): string {
   const text = `<!-- ${name} -->\n${markup}\n`;
+  // Written only in a change that means to change the page, with UPDATE_CHAT_MAIN_GOLDEN=1 (like the other DOM goldens).
+  if (process.env.UPDATE_CHAT_MAIN_GOLDEN === "1") writeFileSync(fixturePath(name), text);
   if (!existsSync(fixturePath(name))) throw new Error(`No golden ${fixturePath(name)}; record this text:\n<<<GOLDEN ${name}\n${text}>>>GOLDEN ${name}`);
   return readFileSync(fixturePath(name), "utf8");
 }
@@ -257,7 +259,7 @@ describe("the whole app with the chat column and the tabs from the chat plugin",
     expect(switches(page)).toEqual(["chat", "botling/storage"]);
     // The rail (the sidebar plugin's place) and the right panel's column are the page's, not the chat's.
     expect(page.host.querySelector("aside.rail")).not.toBeNull();
-    expect(page.host.querySelector(".right-toggle")).not.toBeNull();
+    expect(page.host.querySelector(".botcard-trigger")).not.toBeNull(); // the right panel is the bot card now (pinned: the column)
     await act(async () => { await one.start(); });
     await settle(() => { expect(`<!-- chat -->\n${page.markup()}\n`).toBe(golden("chat", page.markup())); });
   });

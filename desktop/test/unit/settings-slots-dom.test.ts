@@ -8,7 +8,7 @@
 // PluginsView arrays) with the step-1 fixture view, and must not change with it: the same view gives the same DOM. Like the other
 // goldens it changes only in a change that means to change the page: with the file missing the test prints the new one as
 // GOLDEN-KEY / GOLDEN-PART lines (and fails). `:r1:`-style React ids are written as `:rN:`.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -92,6 +92,8 @@ const dialog = () => ids(q(".settings")!.outerHTML);
 async function openGear(plugins: PluginsView | null) {
   await act(async () => root.render(createElement(SidebarSettings, { client: client(), settings: settingsView({}), plugins, settingsOpen: false, onOpen() {} })));
   await act(async () => { (q('[aria-label="Quick settings"]') as HTMLButtonElement).click(); });
+  // The plugins' blocks and links, the developer switch: under "More switches…" in the compact popover.
+  await act(async () => { (q(".qs-more-toggle") as HTMLButtonElement).click(); });
   await act(async () => { await Promise.resolve(); });
 }
 const popover = () => ids(q(".sidebar-settings-popover")!.outerHTML);
@@ -136,6 +138,8 @@ describe("the DOM is the one the PluginsView arrays gave (golden recorded before
     reconcileView(null);
     await openGear(null);
     got["gear:open-no-plugins"] = popover();
+    // Like the other DOM goldens: written only in a change that means to change the page, with UPDATE_SETTINGS_SLOTS_GOLDEN=1.
+    if (process.env.UPDATE_SETTINGS_SLOTS_GOLDEN === "1") writeFileSync(GOLDEN, JSON.stringify(got, null, 1) + "\n");
     if (!existsSync(GOLDEN)) {
       // One short line per piece: the log keeps long lines cut.
       for (const [key, html] of Object.entries(got)) {
@@ -292,7 +296,8 @@ describe("the gear is drawn from settings/quick", () => {
     shell = await loadSettingsShell(view);
     await openGear({ ...view, quickSettings: [], settingsSections: [] });
     expect(frames()).toEqual(["botling.usage/botling.usage.quota", "zed.tools/zed.tools.quick"]);
-    expect(links()).toEqual(["Plugins20 on", "Usage by bot›", "Zed by bot›", "Developer settings…›", expect.stringMatching(/^All settings…/)]);
+    expect(links()).toEqual(["Plugins20 on", "Usage by bot›", "Zed by bot›", "Developer settings…›"]);
+    expect(q(".all-settings")?.textContent).toMatch(/^All settings/);
   });
 
   it("follows a plugin being switched off and on, live, in the plugin list's order", async () => {
@@ -310,7 +315,8 @@ describe("the gear is drawn from settings/quick", () => {
   it("without the settings plugin the popover has no plugin block and no plugin link, and the shell's own controls work", async () => {
     await openGear(fixture());
     expect(frames()).toEqual([]);
-    expect(links().map((text) => text?.replace(/[›0-9 ]+on$|›$/, ""))).toEqual(["Plugins", "Developer settings…", expect.stringMatching(/^All settings…/)]);
+    expect(links().map((text) => text?.replace(/[›0-9 ]+on$|›$/, ""))).toEqual(["Plugins", "Developer settings…"]);
+    expect(q(".all-settings")).not.toBeNull();
     expect(q('[role="switch"]')).not.toBeNull();
   });
 });

@@ -26,7 +26,9 @@ it('updates the actual chat header to the selected bot engines, including single
     ] as [BotView['heads'], string][]) {
       await act(async () => { view = { ...view, bots: [{ ...bot, heads }] }; listeners.forEach(fn => fn()); });
       const label = host.querySelector('.chat-header .chat-heads');
-      expect(label?.textContent).toBe(text);
+      // The engines are colored dots (the compact title bar): each is named by its aria-label, and the whole says them in the tooltip.
+      expect([...label!.querySelectorAll('.engine-dot')].map(dot => dot.getAttribute('aria-label')).join(' & ')).toBe(text);
+      expect(label?.getAttribute('title')).toBe(`Engines: ${text}`);
       expect(label?.getAttribute('data-heads')).toBe(heads.join(' '));
     }
   } finally { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; }

@@ -117,6 +117,7 @@ export function SidebarSettings({ client, settings, plugins, doctor, compact = f
           options={[{ value: "dark", label: words.dark }, { value: "light", label: words.light }, { value: "system", label: words.system }]} />
         <QuickRow label={words.titleBar} value={shown?.titleBar ?? "auto"} disabled={!shown || saving} onChange={(value) => void change({ key: "titleBar", value })}
           options={[{ value: "auto", label: words.titleAuto }, { value: "always", label: words.titleAlways }]} />
+        {attention && <div className="sidebar-settings-links qs-links qs-attention"><button type="button" style={{ color: "var(--error)" }} onClick={() => openSection("setup")}>Claude Code needs attention<span>Engine setup ›</span></button></div>}
         {problem && <p className="settings-problem" role="alert">{problem}</p>}
         {more && <div className="qs-more">
           {quickBlocks.map((block) => <SlotFrame key={`${block.plugin}/${block.id}`} client={client} plugin={block.plugin} view={block.id} title={block.title} fontSize={14} />)}
@@ -126,7 +127,6 @@ export function SidebarSettings({ client, settings, plugins, doctor, compact = f
               onChange={(event) => void developer(event.target.checked)} />
           </label>
           <div className="sidebar-settings-links qs-links">
-            {attention && <button type="button" style={{ color: "var(--error)" }} onClick={() => openSection("setup")}>Claude Code needs attention<span>Engine setup ›</span></button>}
             <button type="button" aria-label="Plugins" onClick={() => openSection("plugins")}><span>Plugins</span><span aria-hidden="true">{plugins ? `${plugins.plugins.filter(plugin => plugin.enabled).length} on` : "›"}</span></button>
             {pluginPages.filter((page) => page.link).map((page) => <button key={`${page.plugin}/${page.id}`} type="button" onClick={() => openSection(`${page.plugin}/${page.id}`)}>{page.link}<span aria-hidden="true">›</span></button>)}
             <button type="button" onClick={() => openSection("developer")}>Developer settings…<span aria-hidden="true">›</span></button>
