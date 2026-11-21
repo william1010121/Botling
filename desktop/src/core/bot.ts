@@ -646,6 +646,9 @@ export class Bot {
   endBackground(id: string, status: string, summary: string | null) { this.tasks.endBackground(id, status, summary); }
 
   get ownWorkRunning(): boolean { return this.tasks.ownWorkRunning; }
+  /** What a restart of the head would end (not a worker that runs in a process of its own): what a model/effort/folder change waits for. */
+  get restartWorkRunning(): boolean { return this.tasks.restartWorkRunning; }
+  get headBackgroundWorkRunning(): boolean { return this.tasks.headBackgroundWorkRunning; }
 
   checkSettingsHold() { this.restarts.checkSettingsHold(); }
 

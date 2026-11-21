@@ -109,22 +109,27 @@ export function projectBackgroundTask(records: ChatRecord[], id: string, worker:
 
 /**
  * The process that ran them went away (`stopped`), or the app quit while they ran (`interrupted`, seen
- * at the next launch): whatever had not reported never will. The records that changed.
+ * at the next launch): whatever had not reported never will. The records that changed. `keep` leaves a task out (a worker
+ * in a process of its own that the process which went away did not run).
  */
-export function stopBackgroundTasks(records: ChatRecord[], status: "stopped" | "interrupted", now = toSwiftDate()): ChatRecord[] {
+export function stopBackgroundTasks(records: ChatRecord[], status: "stopped" | "interrupted", now = toSwiftDate(), keep?: (task: BackgroundTask) => boolean): ChatRecord[] {
   const changed: ChatRecord[] = [];
   for (const record of records) {
     const tasks = tasksOf(record);
-    if (!tasks?.some((task) => task.status === "running")) continue;
-    for (const task of tasks) if (task.status === "running") { task.status = status; task.endedAt = now; }
+    const ending = tasks?.filter((task) => task.status === "running" && !keep?.(task));
+    if (!tasks || !ending?.length) continue;
+    for (const task of ending) { task.status = status; task.endedAt = now; }
     changed.push(record);
   }
   return changed;
 }
 
-/** Background work still going that its bot started not too long ago (sleeping would end it). */
-export function hasBackgroundWorkRunning(records: ChatRecord[], now = Date.now()): boolean {
-  return records.some((record) => tasksOf(record)?.some((task) => task.status === "running" && (isScheduled(task) ? holdsScheduleAwake(task, now) : now - fromSwiftDate(task.startedAt) < HOLDS_BOT_AWAKE_MS)));
+/**
+ * Background work still going that its bot started not too long ago (sleeping would end it). `skip` leaves out a task
+ * that the question at hand is not about (a restart of the head does not end a worker process of its own).
+ */
+export function hasBackgroundWorkRunning(records: ChatRecord[], now = Date.now(), skip?: (task: BackgroundTask) => boolean): boolean {
+  return records.some((record) => tasksOf(record)?.some((task) => task.status === "running" && !skip?.(task) && (isScheduled(task) ? holdsScheduleAwake(task, now) : now - fromSwiftDate(task.startedAt) < HOLDS_BOT_AWAKE_MS)));
 }
 
 const twoDigits = (value: number) => String(value).padStart(2, "0");

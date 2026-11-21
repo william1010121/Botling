@@ -141,7 +141,7 @@ export class HeadEvents {
   private settleTurnApprovals() { return this.host.settleTurnApprovals(); }
   private showDenial(denial: Extract<StreamItem, { kind: "permissionDenied" }>) { return this.host.questions.showDenial(denial); }
   private steeredStarted(head: AgentHead, next: Turn) { return this.host.turns.steeredStarted(head, next); }
-  private stopTasks() { return this.host.tasks.stopTasks(); }
+  private stopTasks(keepOwnProcessWorkers = false) { return this.host.tasks.stopTasks(keepOwnProcessWorkers); }
   private takeHandback(turn: Turn): boolean { return this.host.workers.takeHandback(turn); }
   private touchTask(id: string) { return this.host.tasks.touchTask(id); }
   private updated() { return this.host.updated(); }
@@ -606,8 +606,8 @@ export class HeadEvents {
     }
     const deferred = this.turns.takeBack();
     if (deferred?.open) this.finishTurn(deferred, "failed", `The agent exited (${why}) before it began this message.`);
-    // What it left running in the background went with its process.
-    this.stopTasks();
+    // What it left running in the background went with its process (a Claude worker is its own: it goes on past a restart).
+    this.stopTasks(exit.expected && this.restarting === head);
     this.log(`head exited (${why})${exit.expected ? "" : " unexpectedly"}`);
     if (exit.expected && this.restarting === head) {
       // Ended to start again before a message: the same session goes on (`--resume`).

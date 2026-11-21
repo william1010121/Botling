@@ -71,7 +71,8 @@ export class BotWorkers {
   private get commandFolder() { return this.host.commandFolder; }
   private get context(): ComponentsContext | null { return this.host.cards.context; }
   private get inHeadSubagents() { return this.host.tasks.inHeadSubagents; }
-  private get backgroundWorkRunning() { return this.host.tasks.backgroundWorkRunning; }
+  /** The words name what the restart waits for: the chips of workers in a process of their own are not it. */
+  private get backgroundWorkRunning() { return this.host.tasks.headBackgroundWorkRunning; }
   private persist(soon = false) { this.host.persist(soon); }
   private messageView(record: ChatRecord) { return this.host.messageView(record); }
   private changed(record: ChatRecord) { this.host.changed(record); }

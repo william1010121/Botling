@@ -146,11 +146,12 @@ export class BotTasks {
   }
 
   /** Its process went away: whatever had not reported never will (`stopBackgroundTasks(as: .stopped)`). */
-  stopTasks() {
+  stopTasks(keepOwnProcessWorkers = false) {
     this.scheduleCalls.clear();
     this.scheduleDueAt = null;
-    // Only this head's: a partner head's tasks run in its own process, which goes on.
-    const changed = stopBackgroundTasks(this.ownRecords, "stopped");
+    // Only this head's: a partner head's tasks run in its own process, which goes on. A head that ended for a restart
+    // leaves its Claude workers' chips at work: those workers still run, and their end is the ledger's (`projectWorker`).
+    const changed = stopBackgroundTasks(this.ownRecords, "stopped", undefined, keepOwnProcessWorkers ? (task) => this.ownProcessChip(task) : undefined);
     for (const record of changed) this.changed(record);
   }
 
@@ -166,6 +167,25 @@ export class BotTasks {
   get ownWorkRunning(): boolean {
     // Your lines steered into a turn that claude has not read yet count: it still owes them an answer.
     return this.inHeadSubagents.length > 0 || this.managedPending || this.backgroundWorkRunning || !!this.outage || this.steered.size > 0;
+  }
+
+  /**
+   * `ownWorkRunning` for a restart of the head (a new model, effort or folder, or its plugins): what that restart ends. An
+   * agent chip whose worker is a process of its own (`ownProcessWorker`, a Claude worker) survives it, so it does not count;
+   * a chip with no worker row, an in-head subagent's, a command's or a Monitor's still does.
+   */
+  get restartWorkRunning(): boolean {
+    return this.inHeadSubagents.length > 0 || this.managedPending || this.headBackgroundWorkRunning || !!this.outage || this.steered.size > 0;
+  }
+
+  /** `backgroundWorkRunning` without the chips of workers that run in a process of their own. */
+  get headBackgroundWorkRunning(): boolean {
+    return hasBackgroundWorkRunning(this.ownRecords, Date.now(), (task) => this.ownProcessChip(task));
+  }
+
+  /** The chip of a Claude worker (a process of its own; no row at all is not one). */
+  private ownProcessChip(task: BackgroundTask): boolean {
+    return task.kind === "agent" && ownProcessWorker(this.subagents.get(task.id)?.type);
   }
 
   /** Its subagents at work inside its head's process (a Claude worker is a process of its own: a restart or sleep leaves it be). */

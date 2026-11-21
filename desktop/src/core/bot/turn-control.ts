@@ -51,7 +51,7 @@ export class TurnControl {
   private get folderPending() { return this.host.folderPending; }
   private get modelSettingsPending() { return this.host.modelSettingsPending; }
   private get managedPending() { return this.host.managedPending; }
-  private get ownWorkRunning() { return this.host.ownWorkRunning; }
+  private get restartWorkRunning() { return this.host.restartWorkRunning; }
   private get claimHold() { return this.host.claimHold; }
   private newTurn(origin: Origin, words: string, userId: string | null, ids?: PresetTurnIds): Turn { return this.host.newTurn(origin, words, userId, ids); }
   private begin(turn: Turn, head?: AgentHead) { this.host.begin(turn, head); }
@@ -218,7 +218,7 @@ export class TurnControl {
     if (!current && this.switchReady) { this.enqueue(turn); void this.handOver(); return turn; }
     // A message already waits for this head's work before a model/effort restart: this one goes after it.
     if (this.settingsHold) { this.enqueue(turn); this.checkSettingsHold(); return turn; }
-    if (!current && !this.tidying && !this.switching && this.waitsForRestart(turn) && this.head?.running && this.ownWorkRunning
+    if (!current && !this.tidying && !this.switching && this.waitsForRestart(turn) && this.head?.running && this.restartWorkRunning
       && (this.folderPending || (this.modelSettingsPending && !this.canSwitchInPlace(this.head)))) {
       this.holdForSettings(turn);
       return turn;
