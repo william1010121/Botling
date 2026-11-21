@@ -132,107 +132,44 @@ describe("pinning from the chat", () => {
   });
 });
 
-describe("a worker card's component", () => {
-  const workerRow = (displays: DisplayView[]) => messageElement({
-    ...message([]), displays: null,
-    workerCards: [{ id: "c1", title: "Rooms", status: "done", run: 1, taskId: "T1", at: null, text: "", displays }],
-  }, components);
-
-  it("a component a worker card draws from a command has the same pin button as one in a reply, and pinning it names the card's component by `<line>:card-<n>` and its place in the card", () => {
+describe("pin holder lookup (figureOf) and historical workerCard displays", () => {
+  it("figureOf returns the enclosing .pin-holder for a bar control and null outside one", () => {
     setUp().update(state());
-    const row = workerRow([{ name: "提交紀錄", data: "null", command: "python3 .bot/card-scripts/rooms/fetch.py", folder: "/p", status: "done" }]);
-    document.body.append(row);
-    // The bar is in the card's own toolbar (not over the figure, where it sat on the section titles).
-    const bar = row.querySelector(".worker-card > .worker-card-tools .pin-bar");
-    expect(bar).not.toBeNull();
-    expect(row.querySelector(".worker-card .pin-holder > .pin-bar")).toBeNull();
-    expect(bar!.querySelector("[aria-label='Pin to this bot']")).not.toBeNull();
-    // Its ↻ and the pin run the card's own key, which the core finds again.
-    click(bar!.querySelector("[aria-label='Run the command again']"));
-    expect(sent).toEqual([{ type: "componentCommand", messageID: "m1:card-0", index: 0, command: "python3 .bot/card-scripts/rooms/fetch.py", folder: "/p", force: true }]);
-    sent.length = 0;
-    click(bar!.querySelector("[aria-label='Pin to this bot']"));
-    click(document.querySelector(".pin-dialog .primary"));
-    expect(sent[0]).toMatchObject({ type: "pin", messageID: "m1:card-0", index: 0, refresh: "shown" });
-  });
-
-  it("a worker card's component with no command has no pin button, as in a reply", () => {
-    setUp().update(state());
-    const row = workerRow([{ name: "天氣卡片", data: "{}" }]);
-    expect(row.querySelector(".worker-card .pin-bar [aria-label='Pin to this bot']")).toBeNull();
-  });
-
-  it("the pin bars of a card's figures are one group in the card's toolbar, and only the bar of the figure last pointed at shows", () => {
-    setUp().update(state());
-    const command = (n: number): DisplayView => ({ name: "提交紀錄", data: "null", command: `python3 s${n}.py`, folder: "/p", status: "done" });
-    const row = workerRow([command(1), command(2), command(3)]);
-    document.body.append(row);
-    const group = row.querySelector(".worker-card > .worker-card-tools > .worker-card-pins")!;
-    expect(group).not.toBeNull();
-    const bars = [...group.querySelectorAll<HTMLElement>(":scope > .pin-bar")];
-    expect(bars).toHaveLength(3);
-    expect(bars.map((bar) => bar.classList.contains("current"))).toEqual([true, false, false]);
-    const holders = [...row.querySelectorAll<HTMLElement>(".pin-holder")];
-    expect(holders.map((holder) => holder.dataset.figure)).toEqual(["0", "1", "2"]);
-    expect(bars.map((bar) => bar.dataset.figure)).toEqual(["0", "1", "2"]);
-    // Pointing at the third figure brings its bar; focus in the second one (a keyboard) brings that one's.
-    holders[2]!.dispatchEvent(new Event("pointerenter"));
-    expect(bars.map((bar) => bar.classList.contains("current"))).toEqual([false, false, true]);
-    holders[1]!.dispatchEvent(new Event("focusin"));
-    expect(bars.map((bar) => bar.classList.contains("current"))).toEqual([false, true, false]);
-    // Each bar still acts on its own figure: the second one's run-again names the second command.
-    click(bars[1]!.querySelector("[aria-label='Run the command again']"));
-    expect(sent.at(-1)).toMatchObject({ type: "componentCommand", index: 1, command: "python3 s2.py" });
-  });
-
-  it("a figure with no bar (nothing to pin) adds no group to the toolbar", () => {
-    setUp().update(state());
-    const row = workerRow([{ name: "提交紀錄", data: "null", command: "python3 s.py", folder: "/p", status: "done" }]);
-    expect(row.querySelectorAll(".worker-card-pins")).toHaveLength(1);
-    const none = messageElement({ ...message([]), displays: null, workerCards: [{ id: "c2", title: "T", status: "done", run: 1, taskId: "T1", at: null, text: "", displays: [{ name: "不在庫", data: "{}" }] }] }, components);
-    expect(none.querySelector(".worker-card-pins")).toBeNull();
-  });
-
-  it("the report picture of a moved bar comes from its own figure: the bar is out of its holder, and `figureOf` finds the holder by data-figure", () => {
-    setUp().update(state());
-    const row = workerRow([
-      { name: "提交紀錄", data: "null", command: "python3 s1.py", folder: "/p", status: "done" },
-      { name: "提交紀錄", data: "null", command: "python3 s2.py", folder: "/p", status: "done" },
-    ]);
-    document.body.append(row);
-    const holders = [...row.querySelectorAll<HTMLElement>(".pin-holder")];
-    const bars = [...row.querySelectorAll<HTMLElement>(".worker-card-tools .pin-bar")];
-    expect(holders).toHaveLength(2);
-    for (const [index, bar] of bars.entries()) {
-      const more = bar.querySelector<HTMLElement>("[aria-label='More']")!;
-      expect(more.closest(".pin-holder")).toBeNull();
-      expect(figureOf(more)).toBe(holders[index]);
-    }
-    // A bar still in its holder (a reply's) finds that holder.
     const reply = messageElement(message([{ name: "提交紀錄", data: "null", command: "python3 s.py", folder: "/p", status: "done" }]), components);
     document.body.append(reply);
     const inHolder = reply.querySelector<HTMLElement>(".pin-bar [aria-label='More']")!;
     expect(figureOf(inHolder)).toBe(inHolder.closest(".pin-holder"));
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    expect(figureOf(outside)).toBeNull();
   });
 
-  it("Report in a moved bar's ⋯ menu offers the screenshot of its own figure (the bar is out of its holder, so the frame is found through figureOf)", () => {
+  it("Report in a figure's ⋯ menu offers the screenshot of its enclosing .pin-holder frame", () => {
     setUp().update(state());
-    const row = workerRow([
+    const reply = messageElement(message([
       { name: "提交紀錄", data: "null", command: "python3 s1.py", folder: "/p", status: "done" },
       { name: "提交紀錄", data: "null", command: "python3 s2.py", folder: "/p", status: "done" },
-    ]);
-    document.body.append(row);
-    const bars = [...row.querySelectorAll<HTMLElement>(".worker-card-tools .pin-bar")];
+    ]), components);
+    document.body.append(reply);
+    const bars = [...reply.querySelectorAll<HTMLElement>(".pin-holder > .pin-bar")];
+    expect(bars).toHaveLength(2);
     click(bars[1]!.querySelector("[aria-label='More']"));
     click([...document.querySelectorAll<HTMLButtonElement>(".pin-menu button")].find((b) => b.textContent === "Report a problem…"));
-    // The box has its "attach a screenshot" line only when it found the figure's frame.
     expect(document.querySelector(".report .report-shot")).not.toBeNull();
   });
 
-  it("no rule puts a card's pin bar at the figure's top-left (the old `left: 8px; right: auto`); in the toolbar it is a row, not a floating box", () => {
-    const css = pageCss();
-    expect(css).not.toMatch(/\.worker-card[^{}]*\.pin-holder[^{}]*>\s*\.pin-bar\s*\{[^}]*\bleft:/);
-    expect(css).toMatch(/\.worker-card-tools \.pin-bar\s*\{[^}]*position:\s*static/);
+  it("historical workerCards displays render read-only directly in .pin-holder with no .worker-card chrome", () => {
+    setUp().update(state());
+    const row = messageElement({
+      ...message([]), displays: null,
+      workerCards: [{ id: "c1", title: "Rooms", status: "done", run: 1, taskId: "T1", at: null, text: "", displays: [{ name: "提交紀錄", data: "null", command: "python3 s.py", folder: "/p", status: "done" }] }],
+    }, components);
+    document.body.append(row);
+    expect(row.querySelector(".worker-card, .worker-card-tools, .worker-card-pins")).toBeNull();
+    const bar = row.querySelector<HTMLElement>(".pin-holder > .pin-bar");
+    expect(bar).not.toBeNull();
+    click(bar!.querySelector("[aria-label='Run the command again']"));
+    expect(sent).toEqual([{ type: "componentCommand", messageID: "m1:card-0", index: 0, command: "python3 s.py", folder: "/p", force: true }]);
   });
 });
 

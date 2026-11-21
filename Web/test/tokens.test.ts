@@ -40,8 +40,8 @@ const adoptedTokens = {
   // Text on an --orange fill (696cc026): set in the shell's own stylesheet, dark on the dark look, white on the light look.
   "--on-orange": { dark: "#1A1206", light: "#fff" },
 };
-// Shell tokens the chat page reads now though it did not before: the worker card's running dot (86708251) is --orange, set once in tokens.css.
-const chatAdoptedTokens = { "--orange": { dark: "#F2A64A", light: "#B26A00" } };
+// Shell tokens the chat page reads now though it did not before (none after worker-card dot removal).
+const chatAdoptedTokens: Record<string, { dark: string; light: string }> = {};
 // The light look (Botling 2's Settings → Appearance → App) moved the shell's and chat's remaining
 // hard-coded colours onto tokens; each dark value is the colour that was written there before.
 const lightLookTokens = {

@@ -1,7 +1,7 @@
 import { post } from "./bridge";
 import { t } from "./i18n";
 import { acceptPictures, type Picture } from "./pictures";
-import { regatherText } from "./regather";
+import { canInjectCharts, chartInjectButton } from "./chart-overlays";
 import type { ComponentRender } from "./plugins";
 import { attachmentStrip, botBody, chevron, jumpTo } from "./message-body";
 import { taskChips } from "./tasks";
@@ -43,8 +43,6 @@ export const messageMenu: { items: MessageMenuItem[]; previews: MessageMenuItem[
 const quickIcons: Record<string, string> = { cube: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>` };
 export const quickIcon = (name: string | undefined) => (name && quickIcons[name]) || "•";
 
-
-export const cubeIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>`;
 
 const flagIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>`;
 
@@ -283,15 +281,15 @@ export function avatar(src: string | null): HTMLElement {
 }
 
 /**
- * A bot reply's hover column: Reply, "make it a visual report" (re-gather and answer again, with your suggestion), in
+ * A bot reply's hover column: Reply, on-demand chart visualization (when eligible), in
  * developer mode the "not right" flag, and the plugins' quick entries and "⋯".
  */
 function actionColumn(message: MessageView): HTMLElement {
   const column = document.createElement("div");
   column.className = "message-actions";
   column.append(replyButton(message));
+  if (canInjectCharts(message)) column.append(chartInjectButton(message));
   if (feedback.enabled) column.append(feedbackFlag(message));
-  column.append(regatherButton(message));
   // A plugin's quick entries are buttons of their own; the rest are rows of "⋯".
   for (const item of messageMenu.items.filter((entry) => entry.quick)) column.append(quickButton(message, item, "message/context"));
   if (messageMenu.items.some((entry) => !entry.quick)) column.append(menuButton(message));
@@ -390,25 +388,6 @@ function openFeedback(anchor: HTMLElement, message: MessageView): void {
       requestAnimationFrame(() => post({ type: "feedback", messageID: message.id, text, images }));
     },
   });
-}
-
-/** "Make it a visual report", beside a reply: a small box for what you would like, then the bot is asked to gather again and answer as a report. */
-function regatherButton(message: MessageView): HTMLElement {
-  const button = document.createElement("button");
-  button.className = "reply-button regather-button";
-  button.setAttribute("aria-label", t("regather.label"));
-  button.title = t("regather.title");
-  button.innerHTML = cubeIcon;
-  button.addEventListener("click", (event) => {
-    event.stopPropagation();
-    openReportBox(button, {
-      question: t("regather.question"),
-      placeholder: t("regather.placeholder"),
-      pictures: false,
-      send: (text) => post({ type: "regather", messageID: message.id, text: regatherText(text) }),
-    });
-  });
-  return button;
 }
 
 /** The one small box that is open now; opening another puts this one away first (so its `onClose` runs). */

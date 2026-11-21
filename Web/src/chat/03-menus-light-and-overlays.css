@@ -14,8 +14,8 @@
    (the panel rises from the input box, so it grows upward). */
 .resize-handle { position: absolute; z-index: 3; opacity: 0; transition: opacity 0.12s; touch-action: none; }
 
-/* The reply's own hover button that asks the bot for a visual report (regather), and a plugin's quick entries (a reply's toolbar, a result card's toolbar). */
-.regather-button:hover, .quick-button:hover { color: #C4A8F0; }
+/* A plugin's quick entries (a reply's toolbar, a result card's toolbar). */
+.quick-button:hover { color: #C4A8F0; }
 .bot-column { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 520px; }
 /* The chat's background work, under its latest message: up to four icons with counts (subagent, waiting, done, failed); pressed, the list grouped by them; a task pressed, its output. */
 .task-chips {
@@ -115,12 +115,6 @@
 .row.wide[data-actions="3"] .preview-holder.wide-part > .preview-bar { right: calc(var(--chat-overlay-inset) + 86px); }
 .row.wide[data-actions="4"] .preview-holder.wide-part > .preview-bar { right: calc(var(--chat-overlay-inset) + 116px); }
 .row.wide[data-actions="5"] .preview-holder.wide-part > .preview-bar { right: calc(var(--chat-overlay-inset) + 146px); }
-/* A worker card's toolbar (redo, new component, the figures' pin) is the same: beside the reply's, not under it (+10px: the toolbar's 4px and a gap). */
-.row.wide[data-actions="1"] .worker-card > .worker-card-tools { right: calc(var(--chat-overlay-inset) + 40px); }
-.row.wide[data-actions="2"] .worker-card > .worker-card-tools { right: calc(var(--chat-overlay-inset) + 70px); }
-.row.wide[data-actions="3"] .worker-card > .worker-card-tools { right: calc(var(--chat-overlay-inset) + 100px); }
-.row.wide[data-actions="4"] .worker-card > .worker-card-tools { right: calc(var(--chat-overlay-inset) + 130px); }
-.row.wide[data-actions="5"] .worker-card > .worker-card-tools { right: calc(var(--chat-overlay-inset) + 160px); }
 .wide-part .component { position: relative; }
 .wide-part .component-frame { min-width: 0; border-radius: 12px; }
 .wide-part .component-side { position: absolute; right: 4px; bottom: 4px; min-width: 0; z-index: 1; }
@@ -288,7 +282,7 @@ img.media[role="button"]:focus-visible { outline: 2px solid var(--blue); outline
 
 /* The light look (data-theme="light", set by Botling 2 from Settings → Appearance → App) for what has no token. */
 :root[data-theme="light"] .component-frame { color-scheme: light; }
-:root[data-theme="light"] .regather-button:hover, :root[data-theme="light"] .quick-button:hover { color: #6B4FD8; }
+:root[data-theme="light"] .quick-button:hover { color: #6B4FD8; }
 :root[data-theme="light"] .wide-part .component:hover .flag { background: rgba(255, 255, 255, 0.92); }
 :root[data-theme="light"] .mention-file mark { color: #9A5B00; }
 :root[data-theme="light"] .file-preview { border-left-color: var(--border); }

@@ -103,10 +103,9 @@ describe("hover bars sit on --chat-overlay-inset", () => {
     }
   };
 
-  it("the reply's toolbar, the card's toolbar and the pin bar: top and right", () => {
+  it("the reply's toolbar, the preview bar and the pin bar: top and right", () => {
     onToken(".row.wide > .message-actions", ["top", "right"]);
     onToken(".row.wide > .reply-button", ["top", "right"]);
-    onToken(".worker-card-tools", ["top", "right"]);
     onToken(".pin-bar", ["top", "right"]);
     onToken(".preview-bar", ["top", "right"]);
     onToken(".pin-holder.wide-part > .pin-bar", ["top", "right"]);
@@ -117,52 +116,33 @@ describe("hover bars sit on --chat-overlay-inset", () => {
     onToken(".row:not(.latest) .message-footer > .seen-marks", ["right"]);
   });
 
-  it("a toolbar made room for by `data-actions` is moved by the token plus the buttons' width, for the preview bar, the pin bar and the card's toolbar", () => {
+  it("a toolbar made room for by `data-actions` is moved by the token plus the buttons' width, for the preview bar and the pin bar", () => {
     for (const n of [1, 2, 3, 4, 5]) {
       const shift = (selector: string) => need(`.row.wide[data-actions="${n}"] ${selector}`, "right");
-      for (const selector of [".preview-holder.wide-part > .preview-bar", ".bubble.wide > .pin-holder.wide-part:first-child > .pin-bar", ".worker-card > .worker-card-tools"]) {
+      for (const selector of [".preview-holder.wide-part > .preview-bar", ".bubble.wide > .pin-holder.wide-part:first-child > .pin-bar"]) {
         expect(shift(selector), `data-actions=${n} ${selector}`).toMatch(/^calc\(var\(--chat-overlay-inset\) \+ \d+px\)$/);
       }
     }
   });
 });
 
-describe("the pin bar of a card's figure is not drawn over the section titles", () => {
-  it("no rule puts a pin bar at the top-left of a figure in a worker card (the old rule: board.css `left: 8px; right: auto`)", () => {
-    for (const rule of rules) {
-      if (!rule.selectors.some((s) => s.includes(".worker-card") && s.includes(".pin-bar") && !s.includes(".worker-card-tools"))) continue;
-      expect(rule.decl.left, rule.selectors.join(", ")).toBeUndefined();
-    }
-  });
-
-  it("in a card's toolbar the bar is part of the toolbar's row (not absolutely placed)", () => {
-    expect(need(".worker-card-tools .pin-bar", "position")).toBe("static");
-  });
-});
-
-describe("the figure grid and a card's pin bars: the rules their layout rests on", () => {
+describe("the figure grid, markdown cards, and pin bars: the rules their layout rests on", () => {
   it("a grid cell may shrink below its content and has no margin of its own (the grid's gap is the only space)", () => {
     expect(need(".figure-grid > *", "min-width")).toBe("0");
     expect(need(".figure-grid > *", "margin-top")).toBe("0");
   });
 
-  it("a figure in the grid has no side margin in a wide reply, and a grid in a worker card has no top margin", () => {
+  it("a figure in the grid has no side margin in a wide reply, and markdown auto-cards keep their shell tokens", () => {
     expect(need(".bubble.wide > .wide-part", "margin-left")).toBe("0");
     expect(need(".bubble.wide > .figure-grid > .wide-part", "margin-left")).toBe("0");
     expect(need(".bubble.wide > .figure-grid > .wide-part", "margin-right")).toBe("0");
-    expect(need(".worker-card-body > .figure-grid", "margin-top")).toBe("0");
+    expect(need(".md-card", "border-radius")).toBe("12px");
   });
 
-  it("in a card's toolbar only the bar of the figure last pointed at (`.current`) is drawn", () => {
-    expect(need(".worker-card-tools .pin-bar", "display")).toBe("none");
-    expect(need(".worker-card-tools .pin-bar.current", "display")).toBe("flex");
-  });
-
-  it("each button of the reply's toolbar moves a card's bar and a card's toolbar by one button (30px) further, from the first count to the fifth", () => {
+  it("each button of the reply's toolbar moves a card's pin bar by one button (30px) further, from the first count to the fifth", () => {
     const px = (text: string) => Number(/\+ (\d+)px\)$/.exec(text)![1]);
-    for (const selector of [".bubble.wide > .pin-holder.wide-part:first-child > .pin-bar", ".worker-card > .worker-card-tools"]) {
-      const shifts = [1, 2, 3, 4, 5].map((n) => px(need(`.row.wide[data-actions="${n}"] ${selector}`, "right")));
-      expect(shifts.slice(1).map((shift, i) => shift - shifts[i]!), selector).toEqual([30, 30, 30, 30]);
-    }
+    const selector = ".bubble.wide > .pin-holder.wide-part:first-child > .pin-bar";
+    const shifts = [1, 2, 3, 4, 5].map((n) => px(need(`.row.wide[data-actions="${n}"] ${selector}`, "right")));
+    expect(shifts.slice(1).map((shift, i) => shift - shifts[i]!), selector).toEqual([30, 30, 30, 30]);
   });
 });

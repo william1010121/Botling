@@ -22,6 +22,8 @@ import type { RemoteWorkerHost } from "../agent/claude-workers";
 import type { Bot, Status } from "../bot";
 import type { WorkerCoreOptions } from "../worker-core/core";
 import type { OrchestrationRules } from "../orchestration/default-rules";
+import type { EngineCli } from "../plugins/types";
+import type { ChartInjectorRunner } from "../chart-inject";
 
 export interface SessionStart {
   sessionId: string;
@@ -115,6 +117,12 @@ export interface BotOptions {
   deferStartup?: boolean;
   /** The component library, command runs and pictures every bot shares (null: none). */
   components?: ComponentsContext | null;
+  /** Engine CLI resolver for isolated one-shot helpers (such as Layer 2 chart injection). */
+  engineCli?: (engine: "claude" | "codex") => EngineCli | null;
+  /** Injectable Layer 2 chart runner override for deterministic tests. */
+  chartInjector?: ChartInjectorRunner | null;
+  /** Model name for Layer 2 chart injection (defaults to "haiku"). */
+  chartInjectorModel?: () => string;
   /** The requests in a reply (<component>, <plugin>, <install>, …) the app acts on; the rest come back (a notice says 2.0 cannot do them yet). */
   onRequests?: (bot: Bot, requests: BotRequest[]) => BotRequest[];
   /** What a turn spent (dollars, Claude's; Codex: 0) and used (tokens), by the bot's name (1.x's `onSpend`, `onTokens`). */

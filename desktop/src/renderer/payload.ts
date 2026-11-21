@@ -2,7 +2,7 @@
 // side builds in ChatPayload.swift. Here the same state is built from the contract's views, so the
 // page runs unchanged; optional fields it does not receive are treated as absent.
 import { isMaintainer, type BotView, type ChatDecoration, type ComponentInfoView, type DisplayView, type HeadsView, type MessageView, type PluginsView, type RoutineView, type SubagentView } from "../contract";
-import type { ComponentInfo, DisplayView as WebDisplay, PinSize, DecorationView, ChatState, ChoiceView as WebChoice, FileView, HandoffView, MessageView as WebMessage, StepView as WebStep, TaskChipView } from "../../../Web/src/types";
+import type { ChartOverlayView as WebChartOverlay, ComponentInfo, DisplayView as WebDisplay, PinSize, DecorationView, ChatState, ChoiceView as WebChoice, FileView, HandoffView, MessageView as WebMessage, StepView as WebStep, TaskChipView } from "../../../Web/src/types";
 import type { ChatView } from "./store";
 import { attachmentURL } from "../contract/attachment-url";
 import { characterURL, faceURL, type Look } from "./avatars";
@@ -136,6 +136,19 @@ export function displayView(view: DisplayView): WebDisplay {
   return {
     name: view.name, data: view.data, at: view.at, command: view.command, folder: view.folder, detail: view.detail, card: view.card,
     status: view.status, error: view.error, ranAt: view.ranAt, images: view.images, every: view.every,
+  };
+}
+
+function chartOverlayView(overlay: NonNullable<MessageView["chartOverlay"]>): WebChartOverlay {
+  return {
+    status: overlay.status,
+    ...(overlay.error ? { error: overlay.error } : {}),
+    charts: overlay.charts.map((chart): WebDisplay => ({
+      ...(chart.id ? { id: chart.id } : {}),
+      name: chart.name,
+      data: chart.data,
+      at: chart.at,
+    })),
   };
 }
 
@@ -278,6 +291,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
       previews: message.previews?.length ? message.previews.map((preview) => ({ name: preview.name, data: preview.data })) : null,
       component: message.component ?? null,
       feedback: message.feedback ?? null,
+      ...(message.chartOverlay ? { chartOverlay: chartOverlayView(message.chartOverlay) } : {}),
     };
   });
   // Another bot answering here (called in with @) while the chat's own bot is not at work: its typing bubble.

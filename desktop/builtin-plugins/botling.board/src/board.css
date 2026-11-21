@@ -221,13 +221,6 @@ body.pin-resizing { cursor: grabbing; user-select: none; }
 .row.wide[data-actions="3"] .bubble.wide > .pin-holder.wide-part:first-child > .pin-bar { right: calc(var(--chat-overlay-inset) + 86px); }
 .row.wide[data-actions="4"] .bubble.wide > .pin-holder.wide-part:first-child > .pin-bar { right: calc(var(--chat-overlay-inset) + 116px); }
 .row.wide[data-actions="5"] .bubble.wide > .pin-holder.wide-part:first-child > .pin-bar { right: calc(var(--chat-overlay-inset) + 146px); }
-/* In a worker card the chat moves the bars of the card's figures into the card's own toolbar (message-body.ts `barsToTools`), so none sits over a figure's
-   section titles or under the toolbar: one group in the toolbar's row, showing the bar of the figure last pointed at. The toolbar's own fade shows it. */
-.worker-card-pins { display: inline-flex; align-items: center; }
-.worker-card-tools .pin-bar { position: static; display: none; gap: 2px; padding: 0; background: transparent; border: 0; box-shadow: none; opacity: 1; pointer-events: auto; }
-.worker-card-tools .pin-bar.current { display: flex; }
-.worker-card-tools .pin-tool, .worker-card-tools .pin-badge { height: 22px; }
-.worker-card-tools .pin-tool { width: 24px; }
 /* A card that can be pinned has Report in its ⋯ menu: no flag of its own over its bottom-right
    corner (it covered the content, and was a second flag beside the reply's own). */
 .pin-holder.wide-part .component-side > .flag { display: none; }
