@@ -155,7 +155,7 @@ export function renderCase(c: MatrixCase): { base: BotPrompts; desktop: BotPromp
   };
   const desktopProfile = c.bareDesktopProfile
     ? { role: kind.role, ...(kind.id ? { id: kind.id } : {}), ...(c.delegation ? { delegation: c.delegation } : {}) }
-    : { ...profile, ...(kind.plugin ? { plugin: kind.plugin } : {}), ...(kind.instructionsFile ? { instructionsFile: c.instructionsFile } : {}), ...(c.delegation ? { delegation: c.delegation } : {}) };
+    : { ...profile, ...(kind.plugin ? { plugin: kind.plugin } : {}), ...(c.instructionsFile ? { instructionsFile: c.instructionsFile } : {}), ...(c.delegation ? { delegation: c.delegation } : {}) };
   const attached = c.tree === "tree" ? TREE : c.tree === "same-as-folder" ? kind.folder : null;
   (globalThis as { __promptMatrixAgyRuntime?: boolean }).__promptMatrixAgyRuntime = c.agyRuntime;
   const base = botPrompts({
