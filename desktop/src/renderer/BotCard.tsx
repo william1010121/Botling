@@ -41,6 +41,15 @@ export interface BotCardProps {
   onPin?: () => void;
 }
 
+/**
+ * Where the bot's settings open: in the pinned right column (unfolded first when it is folded), or, with no column pinned, in the bot card,
+ * opened for it. Called from the Settings sheet's "Open" and the bot card / column slider buttons.
+ */
+export function openBotSettingsIn(pinned: boolean, collapsed: boolean, act: { unfold: () => void; openCard: () => void; showSettings: () => void }): void {
+  if (pinned) { if (collapsed) act.unfold(); } else act.openCard();
+  act.showSettings();
+}
+
 /** What the card's "RESULTS" row shows: the newest result straight, the rest behind "+N". */
 export function resultSplit<T>(results: readonly T[]): { first: T | null; more: T[] } {
   return { first: results[0] ?? null, more: results.slice(1, 12) };

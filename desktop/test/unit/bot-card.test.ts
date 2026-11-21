@@ -4,7 +4,7 @@
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BotCard, BotCardButton, resultSplit, type BotCardProps } from "../../src/renderer/BotCard";
+import { BotCard, BotCardButton, openBotSettingsIn, resultSplit, type BotCardProps } from "../../src/renderer/BotCard";
 import type { BotView, ResultView } from "../../src/contract";
 
 const bot: BotView = { id: "p", name: "botling", role: "manager", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude", "codex"], job: null, subagentRows: [] };
@@ -25,6 +25,20 @@ describe("resultSplit", () => {
     const split = resultSplit(many);
     expect(split.first).toBe(many[0]);
     expect(split.more).toEqual(many.slice(1, 12));
+  });
+});
+
+describe("where the bot's settings open", () => {
+  const run = (pinned: boolean, collapsed: boolean) => {
+    const calls: string[] = [];
+    openBotSettingsIn(pinned, collapsed, { unfold: () => calls.push("unfold"), openCard: () => calls.push("card"), showSettings: () => calls.push("settings") });
+    return calls;
+  };
+  it("in the bot card (opened for them) when no column is pinned; in the pinned column, unfolded first when it is folded", () => {
+    expect(run(false, false)).toEqual(["card", "settings"]);
+    expect(run(false, true)).toEqual(["card", "settings"]);
+    expect(run(true, true)).toEqual(["unfold", "settings"]);
+    expect(run(true, false)).toEqual(["settings"]);
   });
 });
 
@@ -111,6 +125,16 @@ describe("the bot card", () => {
     expect(onCloseSettings).toHaveBeenCalledTimes(1);
   });
 
+  it("opens a waiting item's chat and closes the card", async () => {
+    const main: BotView = { ...bot, id: "m", name: "Main bot", role: "main" };
+    const waiting = { items: [{ botId: "m", text: "Pick a name", messageId: null }], doing: {} };
+    const onSelect = vi.fn(), onOpenChange = vi.fn();
+    await draw(props({ bot: main, bots: [main], waiting, onSelect, onOpenChange }));
+    await act(async () => host.querySelector<HTMLButtonElement>(".bc-waiting .waiting-open")!.click());
+    expect(onSelect).toHaveBeenCalledWith("m");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   it("lists what waits on you for the main bot, and not for a project bot", async () => {
     const main: BotView = { ...bot, id: "m", name: "Main bot", role: "main" };
     const waiting = { items: [{ botId: "m", text: "Pick a name", messageId: null }], doing: {} };
@@ -173,6 +197,20 @@ describe("the trigger", () => {
     await act(async () => root.render(createElement(BotCardButton, { ...props(), open: false })));
     expect(host.querySelector(".botcard-trigger .botcard-name")?.textContent).toBe("botling");
     expect(host.querySelector(".botcard-trigger")!.hasAttribute("aria-label")).toBe(false);
+  });
+
+  it("closes when the chat frame takes the focus (its clicks never reach this page), and not on another blur of the window", async () => {
+    await act(async () => root.render(createElement(Harness)));
+    await act(async () => host.querySelector<HTMLButtonElement>(".botcard-trigger")!.click());
+    await act(async () => { window.dispatchEvent(new Event("blur")); });
+    expect(host.querySelector(".botcard")).not.toBeNull();
+    const frame = document.createElement("iframe");
+    host.append(frame);
+    Object.defineProperty(document, "activeElement", { configurable: true, get: () => frame });
+    try {
+      await act(async () => { window.dispatchEvent(new Event("blur")); });
+    } finally { delete (document as { activeElement?: unknown }).activeElement; }
+    expect(host.querySelector(".botcard")).toBeNull();
   });
 
   it("stays open for a click inside the card", async () => {

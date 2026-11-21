@@ -58,6 +58,19 @@ describe("the quick settings popover", () => {
     expect(host.querySelector(".qs-more")).toBeNull();
   });
 
+  it("disables its rows while a change is being saved, so a second choice is not sent meanwhile", async () => {
+    const settings = settingsView({});
+    let finish: (value: unknown) => void = () => {};
+    const request = vi.fn((command: { type: string }) => command.type === "settings.set" ? new Promise((resolve) => { finish = resolve; }) : Promise.resolve({ plugins: [] }));
+    const client = { request, onEvent: () => () => {} } as unknown as Client;
+    await act(async () => root.render(createElement(SidebarSettings, { client, settings, plugins: null, settingsOpen: false, onOpen: vi.fn() })));
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
+    await choose(host.querySelector<HTMLSelectElement>('select[aria-label="Title bar"]')!, "always");
+    for (const label of ["Chat style", "Appearance", "Title bar"]) expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!.disabled).toBe(true);
+    await act(async () => { finish({ ...settings, titleBar: "always" }); });
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Chat style"]')!.disabled).toBe(false);
+  });
+
   it("puts the keyboard focus on the first row's menu when it opens", async () => {
     await open();
     expect(document.activeElement).toBe(host.querySelector('select[aria-label="Chat style"]'));

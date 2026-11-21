@@ -23,12 +23,18 @@ afterEach(async () => {
 });
 
 let lastRequest: ReturnType<typeof vi.fn> = vi.fn();
-async function page(settings: SettingsView, { bots = [bot], botId = BOT, web }: { bots?: BotView[]; botId?: string; web?: WebChrome } = {}): Promise<HTMLElement> {
+/** Changes the last page's view and tells the page (a snapshot from the core). */
+let setView: (change: Partial<WorkspaceView>) => Promise<void> = async () => {};
+async function page(settings: SettingsView, { bots = [bot], botId = BOT, web, waiting }: { bots?: BotView[]; botId?: string; web?: WebChrome; waiting?: WorkspaceView["waiting"] } = {}): Promise<HTMLElement> {
   localStorage.setItem("botling.mainWhiteboard", "0");
   const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
-  const view: WorkspaceView = { ...defaults, ready: true, bots, settings, plugins: null, chat: { botId, messages: [], running: null, live: [] } };
-  const store = { getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} } as unknown as WorkspaceStore;
-  lastRequest = vi.fn(async () => ({ result: null, plugins: [], specs: [] }));
+  let view: WorkspaceView = { ...defaults, ready: true, bots, settings, plugins: null, chat: { botId, messages: [], running: null, live: [] }, ...(waiting ? { waiting } : {}) };
+  const listeners = new Set<() => void>();
+  const store = { getView: () => view, getChatView: () => view, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    subscribeChat: () => () => {}, showBoard: () => {} } as unknown as WorkspaceStore;
+  setView = (change) => act(async () => { view = { ...view, ...change }; for (const listener of listeners) listener(); });
+  // A bot's own settings page asks for `bot.settings`: refused here, so the page draws only its problem line (no engine rows to fake).
+  lastRequest = vi.fn(async (command: { type: string }) => { if (command.type === "bot.settings") throw new Error("no bot settings in this test"); return { result: null, plugins: [], specs: [] }; });
   const client = { request: lastRequest, onEvent: () => () => {} } as unknown as Client;
   const host = document.createElement("div");
   document.body.append(host);
@@ -114,6 +120,53 @@ describe("the app page's chrome", () => {
     await act(async () => host.querySelector<HTMLButtonElement>(".botcard-trigger")!.click());
     expect(host.querySelector(".botcard")).not.toBeNull();
     expect(host.querySelector(".botcard .bc-pin")).toBeNull();
+  });
+
+  it("⌃⌘I (and the chat's rightPanel command) opens and closes the bot card when no column is pinned, and changes no setting", async () => {
+    const host = await page(settingsView({}));
+    const command = () => act(async () => { window.dispatchEvent(new CustomEvent("botling:chat-command", { detail: "rightPanel" })); });
+    await command();
+    expect(host.querySelector(".botcard")).not.toBeNull();
+    await command();
+    expect(host.querySelector(".botcard")).toBeNull();
+    expect(changes()).toEqual([]);
+  });
+
+  it("⌃⌘I folds the pinned column instead", async () => {
+    const host = await page(settingsView({ rightPanelPinned: true }));
+    await act(async () => { window.dispatchEvent(new CustomEvent("botling:chat-command", { detail: "rightPanel" })); });
+    expect(changes()).toEqual([{ key: "rightPanelCollapsed", value: true }]);
+    expect(host.querySelector(".botcard")).toBeNull();
+  });
+
+  it("leaves the bot's settings page when the card closes: it opens again on the overview", async () => {
+    const host = await page(settingsView({}));
+    await act(async () => host.querySelector<HTMLButtonElement>(".botcard-trigger")!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>(".botcard .bc-head .detail-settings")!.click());
+    expect(host.querySelector(".botcard .bc-settings")).not.toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>(".botcard-trigger")!.click());
+    expect(host.querySelector(".botcard")).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>(".botcard-trigger")!.click());
+    expect(host.querySelector(".botcard .bc-now")).not.toBeNull();
+    expect(host.querySelector(".botcard .bc-settings")).toBeNull();
+  });
+
+  it("counts on the strip only the open questions of the bot on screen", async () => {
+    const other = "B0000000-0000-4000-8000-000000000003";
+    const host = await page(settingsView({}), { bots: [{ ...bot, approvals: 0 }, { ...bot, id: other, name: "Other", approvals: 0 }],
+      waiting: { items: [{ botId: other, text: "Pick one", messageId: null }], doing: {} } });
+    expect(host.querySelector(".topbar-strip .strip-name")?.textContent).toBe("Site");
+    expect(host.querySelector(".topbar-strip .attn-chip[data-kind='waiting']")).toBeNull();
+  });
+
+  it("closes the bot card when another bot comes on screen", async () => {
+    const other: BotView = { ...bot, id: "B0000000-0000-4000-8000-000000000004", name: "Other" };
+    const host = await page(settingsView({}), { bots: [bot, other] });
+    await act(async () => host.querySelector<HTMLButtonElement>(".botcard-trigger")!.click());
+    expect(host.querySelector(".botcard")).not.toBeNull();
+    await setView({ chat: { botId: other.id, messages: [], running: null, live: [] } });
+    expect(host.querySelector(".chat-title .botcard-name")?.textContent).toBe("Other");
+    expect(host.querySelector(".botcard")).toBeNull();
   });
 
   it("puts Add project and New bot in the bottom row's New menu, with the Plugins and Settings icons beside it", async () => {

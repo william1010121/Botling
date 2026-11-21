@@ -1,6 +1,6 @@
 import { BottomPanels } from "./BottomPanels";
 import { ChatHeaderViews } from "./ChatHeaderViews";
-import { BotCardButton } from "./BotCard";
+import { BotCardButton, openBotSettingsIn } from "./BotCard";
 import { chromeWords } from "./chrome-text";
 import { AttentionChips, BarIcon, EngineDots, TitleStrip, TopBar } from "./TopBar";
 import { titleBarMode } from "./title-bar";
@@ -424,8 +424,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
     openingBotSettings.current = null;
   }, [bot?.id]);
   const openBotSettings = useCallback(() => {
-    if (rightPinned) { if (collapsed) toggleRight(); } else setBotCard(true);
-    setBotSettings(true);
+    openBotSettingsIn(rightPinned, collapsed, { unfold: toggleRight, openCard: () => setBotCard(true), showSettings: () => setBotSettings(true) });
   }, [rightPinned, collapsed, toggleRight]);
 
   // The core learns what the main window shows, for plugins' `workspace.current`; said again after every snapshot

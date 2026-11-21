@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { desktop } from "../helpers";
 import { attentionChips, createHoverGate, engineDots, fullBarShown, headerIcon, HIDE_DELAY_MS, popoverHeld, titleBarMode } from "../../src/renderer/title-bar";
 import { AttentionChips, TopBar } from "../../src/renderer/TopBar";
+import { shellOverlayActive } from "../../src/renderer/ShellOverlay";
 import type { BotView, SubagentRowView } from "../../src/contract";
 
 const base: BotView = { id: "a", name: "botling", role: "manager", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
@@ -142,6 +143,27 @@ describe("TopBar", () => {
   // React derives onPointerEnter / onPointerLeave from pointerover / pointerout with a relatedTarget on the other side of the element.
   const enter = () => act(async () => { host.querySelector(".topbar-strip")!.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, relatedTarget: document.body })); });
   const leave = () => act(async () => { host.querySelector(".topbar-strip")!.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body })); });
+
+  it("does not open for a touch (a tap has no hover), only for a pointer that hovers", async () => {
+    await draw("auto");
+    await act(async () => {
+      const event = new MouseEvent("pointerover", { bubbles: true, relatedTarget: document.body });
+      Object.defineProperty(event, "pointerType", { value: "touch" });
+      host.querySelector(".topbar-strip")!.dispatchEvent(event);
+    });
+    expect(bar().dataset.open).toBe("0");
+    await enter();
+    expect(bar().dataset.open).toBe("1");
+  });
+
+  it("lays itself over the native chat only while the full bar shows, and never in 'always' mode (the bar is in the flow there)", async () => {
+    await draw("auto");
+    expect(shellOverlayActive()).toBe(false);
+    await enter();
+    expect(shellOverlayActive()).toBe(true);
+    await draw("always");
+    expect(shellOverlayActive()).toBe(false);
+  });
 
   it("shows the strip and keeps the full bar closed until the pointer comes to it", async () => {
     await draw("auto");
