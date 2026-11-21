@@ -30,6 +30,9 @@ const CUT = {
 /** Text added to a cut section after the cut: exact lines, each once, inside that file (removing them gives the cut's bytes back). */
 const ADDED_TEXT: { file: keyof typeof CUT; text: string; by: string }[] = [
   { file: "01-app-chrome-and-settings.css", by: "M7-02c 2718d191", text: ".settings-unavailable { padding: 6px 10px; }\n" },
+  { file: "01-app-chrome-and-settings.css", by: "sidebar-squeeze", text: "/* Out of the flow: `.plugins-v2` (position: relative, for the embedded page) comes later than `.plugins-panel` at the same specificity, and in the sidebar's bottom row an in-flow dialog\n"
+    + "   becomes a 940 x 680 flex child that squeezes the New button and the bot list. */\n"
+    + ".plugins-panel.plugins-v2 { position: fixed; }\n" },
   { file: "02-new-bot-and-right-panel.css", by: "M7-03a 48806485", text: "/* The shell's line where the bot-panel plugin's part would be (M7-03a). */\n"
     + ".panel-unavailable { font-size: 12px; color: var(--faint); padding: 6px 12px; margin: 0; }\n"
     + ".strip-unavailable { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; color: var(--faint); }\n" },
@@ -38,6 +41,7 @@ const ADDED_TEXT: { file: keyof typeof CUT; text: string; by: string }[] = [
 const ADDED_SECTIONS: Record<string, { sha256: string; by: string }> = {
   "05-shell-fallback.css": { by: "M7-07c 9210abef", sha256: "d25895d8ac083d090d5f0b4e1b0ddd6e94082952891f7d3ba569ff325433849e" },
   "06-dynamic-tabs.css": { by: "dynamic tabs", sha256: "7c5df9954f9a09f6744d5f67d66e053784f669efcdaf254530a6f1c2400b9520" },
+  "07-compact-chrome.css": { by: "compact chrome 1eba562d9, c7829175c; sidebar-squeeze", sha256: "6b124c54ed03f65cdb1f2a20543f2180ee53087eb054115136a7e4bf255ac67a" },
 };
 const sectionsDir = join(__dirname, "../../src/renderer/styles");
 const sections = () => readdirSync(sectionsDir).filter((name) => name.endsWith(".css")).sort();
