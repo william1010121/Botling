@@ -4,7 +4,7 @@ Every night a worker looks back at the day's commits and reviews and writes down
 mistake is not made a fourth time. The procedure is in [`lessons-retro.md`](lessons-retro.md). Hard rules that came
 out of this file are in [`code-standards.md`](code-standards.md).
 
-Last run: 2026-11-21T03:00+08:00 (main at `45a6bd66a`; commits on main and all `bot/*` branches since 2026-11-20T03:00, no review files changed in the window; the chat archive was not read).
+Last run: 2026-11-22T03:01+0800 (main at `1b9d5276c`; commits on main and all `bot/*` branches since 2026-11-21T03:00, no review files changed in the window; the chat archive was not read).
 
 ## What goes in
 
@@ -199,7 +199,7 @@ Three kinds of mistakes, one category per evidence line:
   related test files only, records pass/fail, then restores with `git checkout -- <file>`. The review's whole budget is this one connection: related tests and the mutation batch together. No commit and no separate
   queue entry per mutant. A mutant whose tests still pass is a finding (a guard no test protects).
 - Tags: test
-- Status: promoted → CS-03 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20; seen on 1 more day after promotion: 2026-11-20)
+- Status: promoted → CS-03 (days 6: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20, 2026-11-21; seen on 2 more days after promotion: 2026-11-20, 2026-11-21; mechanical guard proposed in the 2026-11-22 report)
 - Evidence:
   - 2026-11-15 | thin-check | `M5-07b-review.md` F2 (nine guards survive mutation, the wrong-peer guard included) | tests in `3ed7e622`
   - 2026-11-15 | thin-check | `M5-15-review.md` F3 (mutants M1 and M9 survive; test 5's assertion is vacuous) | fix `912d34c5`
@@ -212,6 +212,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-18 | thin-check | (no review files; commit messages) review batches left mutants alive on `pickUp` (M5), the results-list wording (M7 M9), the make-pinnable JSON (M8), the notice's own `try` (M12), the head-turn guard, the report box's pictures, `sameLine` and the seventh summary row, the isFile check of the shot folder, a Monitor past the cap held for an instant (M6), the all-twelve-options ticks; one probe was written but not run (`c5a72320`, budget spent) | fixes `a25910f0`, `8026faae`, `ae878513`, `333e6a10`, `4a8d31fc`, `db83159e`, `87d26953`, `fed92518`, `4b772b0c`, `a9e76a6e`, `c5a72320`
   - 2026-11-18 | thin-check | (no review file; commit messages) the release gate's command line, its workflow steps, the publish asset check and `package.mjs`'s version guard had no test until the review's mutation check found them unprotected; the platform guard and the repaired helper's mode of the agy helper likewise | fix `bc52f156e`, `095f033fb`
   - 2026-11-20 | thin-check | (no review file; commit messages) review rounds again found guards no test protected: M4 cards-only wiring and prompt bench (CS-03/L-010 gaps), M5 B-2 surviving mutants, M6 "L-010 test gaps", M7 "13 surviving mutants", and the lazy card frames review (older answer after a newer page, note after a new page on a loaded frame, one load listener, add-only touch) | fixes `4548867b4`, `02b35ea1f`, `069224cb4`, `7c736c7a6`, `19989e316`, merge `aa603388a`
+  - 2026-11-21 | thin-check | (no review file; commit messages) review batches again left mutants alive: compact chrome 10 of 63 survived (B3, B7, C4, C11, A8-A13, S3), compact chat and card-grid survivors needed probe commits, the long-output sentence had no test (VW1), and the rail-foot test's stylesheet reader skipped adjacent rules so its assertion could not fail; the chrome probes were "written by reading the code; not run" | probes `e9b692e80`, `42887b780`, `fc45371f5`, `a4d70be35`, `967dfcf12`
 
 ## L-011 · Run both sides' related tests on the merged tree before merging, and sweep a cause across all tests
 - Rule: before review, merge the base (main or the open batch) into the branch; the related tests of both sides
@@ -222,7 +223,7 @@ Three kinds of mistakes, one category per evidence line:
   Maintainer ids are made, tests on main failed; the first fix repaired two of them, five more with the same cause
   failed until a second fix, and a later merge (`be8be56b`) was blamed in the meantime.
 - Tags: merge, test
-- Status: promoted → CS-04 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19; seen on 3 more days after promotion, mechanical guard proposed in the 2026-11-19 report; days 7 with 2026-11-20 and 2026-11-21; seen again on both days after the mechanical guard was proposed, the coordinator has not decided yet)
+- Status: promoted → CS-04 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19; seen on 3 more days after promotion, mechanical guard proposed in the 2026-11-19 report; days 8 with 2026-11-20, 2026-11-21 and 2026-11-22; seen again on both days after the mechanical guard was proposed, the coordinator has not decided yet)
 - Evidence:
   - 2026-11-15 | bad-merge | `fix-main-tests-review.md` (tests failing on main since M5-04g `ff352ce8` and M5-13a) | fix `8f296801`, merge `5159a781`
   - 2026-11-15 | bad-merge | (no review file; commit message) five more botlingd tests failing on main since `ff352ce8`, first blamed on M5-18a `be8be56b` | fix `fad57516`, merge `4dbe4909`
@@ -236,6 +237,8 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-20 | bad-merge | (no review file; commit messages) after the M3+M2 merges the `plugin-kernel-acceptance` test did not pin the three kernel goldens M2 re-recorded (found by the remote run's received values), and `card-recall-70` was merged with a re-recorded prompt matrix on the merged code | fix `ad48b7f54`, merge `d79040eb3`
   - 2026-11-20 | bad-merge | (no review file; commit messages) after the M5+M6+M7 merges typecheck errors and worker slot parity needed a fix commit; after the M8 merge strict TS errors in its unit tests and an agy runtime-gates test still on the old coordinator wording | fix `3d9c3b7dd`, `3eebc6447`, `797d463af`, merge `84787fd84`
   - 2026-11-21 | bad-merge | (no review file; commit messages) after the M8b merge the prompt matrix and the agentWiring fakes missed `v2.bot-skills` / `specialSkillsReady`; the mem-guard review fixed tests broken by main's drift (ScriptClient joins `res.part`, `head.test` follows M8's engine layer) | fix `45a6bd66a`, `aa2b06e5e`, merge `6edecd927`
+  - 2026-11-21 | bad-merge | (no review file; commit message) after the card-grid change `tokens.test` did not know the three new chat spacing tokens (it failed in the Web run) | fix `fc45371f5`, merge `3368591ba`
+  - 2026-11-22 | bad-merge | (no review file; commit message) after the PR 1+2 merge the retired `Parsed.cards` was still read in `head-turn.ts` and the prompt-matrix helper had a `c.instructionsFile` typo (the prompt matrix re-recorded); the PR 3a+3b merge needed a type-seam fix commit | fix `39b68b15d`, `4d3d370ff`, merge `e45bfd752`, `1b9d5276c`
 
 ## L-012 · A fix commit gets its own probe tests and a fresh mutation check
 - Rule: each fix in a review round comes with the probe that failed before it, and the fix round's single
@@ -259,6 +262,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-18 | rework | (no review file; commit messages) Note/Whiteboard card page hand-off: first the ready word, then a queue variant that failed its own tests and was taken back, then a page given up once asked again, then the review's S1 F1 (pages after a given-up page); the agy helper went from a pin, to no pin, to "an empty shipped helper is no helper" | fix `e1aa12012`, `1697538d6`, `0110916f3`, `095f033fb`
   - 2026-11-20 | rework | (no review file; commit messages) lazy card frames: the first fix (`fcf9b4fd9`) raised the page cap and retried, but a frame whose hand-over failed still showed a blank box, then a reload that failed dropped the page; the review's surviving mutants needed a third commit | fixes `56d33d2ba`, `277eaa11d`, `19989e316`, merge `aa603388a`
   - 2026-11-21 | rework | (no review file; commit messages) mem-guard: the agents retention retired idle workers that could still be followed up, and the heap snapshot was written once per restart of a restart loop; both found by the review after the first commits | fix `cb38ad176`, `aa2b06e5e`, from `e767211cf`, `483da94c3`
+  - 2026-11-21 | rework | (no review file; commit messages) compact chat and compact chrome each needed review-fix commits after the first feature commit (`15bd60858` for the popover, send hold and Flat long replies; `c7829175c` "part A"), then probe commits for the batch survivors; the card grid's toolbar bars needed a second fix because the `.hovered` watcher never fired in the chat | fix `15bd60858`, `c7829175c`, `15c630ea6`, from `d19f2c18c`, `1eba562d9`, `83a2f5ac0`
 
 ## L-013 · A branch that runs only in the packaged app gets a test that simulates packaged mode
 - Rule: when code behaves differently when packaged (`app.isPackaged`, Electron fuses, `ELECTRON_RUN_AS_NODE`,
@@ -280,11 +284,12 @@ Three kinds of mistakes, one category per evidence line:
   of several runs.
 - Why: the M5-04c two-server test failed in 2 of 16 runs because of one wrong assertion, which cost a re-review round.
 - Tags: test
-- Status: open · days 2 of 3 (2026-11-15, 2026-11-19)
+- Status: proposed → CS-08 (days 3 of 3: 2026-11-15, 2026-11-19, 2026-11-21)
 - Evidence:
   - 2026-11-15 | thin-check | `M5-04c-review.md` re-review (two-server test flaky, 2 of 16 runs) | fix `43cbda13`
   - 2026-11-19 | thin-check | (no review file; commit messages) CI runs after the merge: `background-work-output` fake task ended after 0.6 s and a loaded runner overran it, `two-servers-peer` counted once instead of waiting for the log line, the perf gate took one slow run (263 ms against 113-167 ms) | fix `46f4bf8d6`, `826ee854c`
   - 2026-11-19 | thin-check | (no review file; commit messages) four more timing flakes from the next CI run: the `site-tools` watcher rewrite, revoked-peer waiting for the log line, push F1 settling each batch, the gossip oversize set | fix `77a3e45f2`, `a52476fc0`
+  - 2026-11-21 | thin-check | (no review file; commit message) the botlingd prune test waited for a marker that comes before the pruned line (the free pages go back between the two), so it read too early | fix `0672de702`, merge `c6c95280d`
 
 ## L-015 · Secret bytes never reach error text, reports, logs or a durable queue
 - Rule: an error about a secrets file names the file, not its contents (no raw parser message); a secret typed in a
@@ -322,11 +327,12 @@ Three kinds of mistakes, one category per evidence line:
   The mutant looks like it survived (or is judged wrongly): M13 (drop the `files` grant check at `host-events.ts:290`)
   in the duel-apis re-check, and R6 and R7 in the plugin-deps review.
 - Tags: test, build
-- Status: open · days 2 of 3 (2026-11-16, 2026-11-18)
+- Status: proposed → CS-09 (days 3 of 3: 2026-11-16, 2026-11-18, 2026-11-21)
 - Evidence:
   - 2026-11-16 | thin-check | `.bot/artifacts/v3-m7/duel-apis-review.md` Re-check (M13 judged without a rebuild) | log `.bot/remote-test-logs/20261116-200436-6786-7cea257e.log`
   - 2026-11-16 | thin-check | `.bot/artifacts/v3-m7/plugin-deps-review.md` (R6 and R7, `frame.test.ts` reads prebuilt `out/…/ui.js`)
   - 2026-11-18 | thin-check | (no review file; chat of 11-18 11:14) a mutation batch of 27 checks for the Opus redo reported all of them caught, but its baseline run (no mutant) already failed on an assertion the test rig cannot satisfy, so no result counted; the batch was run again after the fix | fix `c998df9c`, merge `410dcd3e`
+  - 2026-11-21 | thin-check | (no review file; commit messages) two batches started from a failing baseline: the long-output run was void because main's reply budget already failed (4,706 against 4,700), and the compact chrome batch's copy had no built core `out/` | fixes `d044f4f84`, `001dac43a`, removal `d26a87f0d`
 
 ## L-018 · App code never hard-codes a fix for a component's inner look; ask Maintainer to change the component
 - Rule: when something inside a component frame looks wrong in the chat (padding, spacing, alignment, colors, sizes of
@@ -397,7 +403,7 @@ Three kinds of mistakes, one category per evidence line:
   that lacked a value the code writes (`TraceData.by`), a nullable id, a storage type that asked for more than it
   needs, an untyped test dependency fixed twice, an import name that clashed with an export of the same file.
 - Tags: build, test
-- Status: promoted → CS-06 (days 3 of 3: 2026-11-16, 2026-11-17, 2026-11-18; seen on 2 more days after promotion: 2026-11-19, 2026-11-20; mechanical guard proposed in the 2026-11-20 report)
+- Status: promoted → CS-06 (days 3 of 3: 2026-11-16, 2026-11-17, 2026-11-18; seen on 4 more days after promotion: 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22; mechanical guard proposed in the 2026-11-20 report, the coordinator has not decided yet)
 - Evidence:
   - 2026-11-16 | bad-merge | (no review file; commit messages) a line id can be null in `shell-fallback.test.ts`; the layout store's storage type asked for more than get and set | fix `c42bd5c5`, `81625739`
   - 2026-11-17 | bad-merge | `board-empty-plus-review.md` F1 (`subagent: true` is a type error, found by reading); `TraceData.by` lacked "app" ("typecheck failed after the merge"); `phase3a.spec` missed an import and the prompt helper's profile types | fix `860007e0`, `7ae93822`
@@ -406,6 +412,8 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-19 | bad-merge | (no review file; commit message) the agy helper test imported `build.mjs` without types for its new exports (`AGY_HELPER_BUNDLE_DIRS`, `placeAgyHelper`) | fix `d2edbb238`
   - 2026-11-20 | bad-merge | (no review file; commit messages) the merge confirmation of M3+M2 found type errors in source and four tests (`ownSkill` read `c.skills` through a Record, a `promptSection` kind, a spy callback type, `Stub.commandGuide`'s parameter, `slot.tool`); a symbol key against `Record<string, unknown>` in an engine-layer test | fix `4248d69e4`, `fd58c19f8`
   - 2026-11-20 | bad-merge | (no review file; commit messages) post-merge strict TS errors in the M8 unit tests, and a post-merge typecheck fix for M5+M6+M7 | fix `3eebc6447`, `3d9c3b7dd`, merge `84787fd84`
+  - 2026-11-21 | bad-merge | (no review file; commit message) `title-bar.test.ts` passed TopBar's children outside the props object (TS2769), found only by the final typecheck | fix `bb1731ecb`
+  - 2026-11-22 | bad-merge | (no review file; commit message) after the PR 1+2 merge a `c.instructionsFile` typo and a read of a retired field reached main | fix `39b68b15d`
 
 ## L-023 · A sentence in a prompt or brief that names an ability is true for every engine that receives it
 - Rule: a sentence in a bot prompt, worker brief or guide that names a tool, script, block kind or ability is checked
@@ -506,6 +514,19 @@ Three kinds of mistakes, one category per evidence line:
 - Evidence:
   - 2026-11-20 | thin-check | (no review file; commit messages) component pages over 200 000 chars refused and never loaded, no retry, blank frame; then a frame that could not be handed over showed nothing, and a failed reload dropped the old page | tests `39fd24870`, fixes `fcf9b4fd9`, `56d33d2ba`, `277eaa11d`, merge `aa603388a`
 
+## L-030 · UI code that relies on a CSS token, class or event checks that it exists on the surface where it runs
+- Rule: a style or script that reads a custom property (`--hover`), toggles on a class (`.hovered`) or waits for an
+  event must be checked against the page it ships in (the chat page, the Board, a native view), not the page where it
+  was first seen. A test loads the real stylesheet or mounts the real component for that surface; a token added to one
+  surface is listed in the token test of every surface that reads it.
+- Why: the compact chat CSS used `--hover`, which the chat page does not define (it reads `--chip`), and the card
+  toolbar's figure bars waited for a `.hovered` class that only Board tiles, pins and floats set, so they never
+  appeared in the chat; `tokens.test` also did not know the three new chat spacing tokens.
+- Tags: ui, web, test
+- Status: open · days 1 of 3 (2026-11-21)
+- Evidence:
+  - 2026-11-21 | thin-check | (no review file; commit messages) `--hover` used where the chat page reads `--chip`; the card toolbar's bars followed a `.hovered` class the chat never sets; the new spacing tokens were missing in `tokens.test` | fixes `85bca7648`, `15c630ea6`, `fc45371f5`
+
 ## Watch list (seen once, not a lesson yet)
 
 - Plugin names matched by prefix: a `write` plugin `my` could run `my.plugin`'s commands
@@ -528,3 +549,9 @@ Three kinds of mistakes, one category per evidence line:
 - A status check written twice in two places that disagree on order: `groupOf` checked attention before done, and
   `sub-bot-nav` had its own filter (2026-11-20, fixes `d4b50abf5`, `817406d76`, merge `dd175d398`). Becomes a lesson if a
   second duplicated status check drifts.
+- A check that throws must cover, not reveal: the overlay area of the title-bar hover that threw or was not finite left
+  native views uncovered (2026-11-21, fix `7e57614ac`). Counted for L-009 only if a second overlay or layout check
+  fails open.
+- Test edits to follow a UI change that were never run: the e2e specs for the compact chrome ("unverified: e2e runs in
+  the pre-release full suite", `cff2ebc30`) and the chrome probes "written by reading the code; not run"
+  (`e9b692e80`, 2026-11-21). Becomes a lesson if the pre-release run finds one of them broken.
