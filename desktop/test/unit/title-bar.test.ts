@@ -138,8 +138,10 @@ describe("TopBar", () => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
   });
   const bar = () => host.querySelector<HTMLElement>(".topbar")!;
-  const draw = (mode: "auto" | "always", expanded = false) => act(async () => root.render(createElement(TopBar, { mode, strip: createElement("span", { className: "the-strip" }, "strip") },
-    createElement("button", { type: "button", className: "the-popover", "aria-expanded": expanded }, "bar"))));
+  const draw = (mode: "auto" | "always", expanded = false) => act(async () => root.render(createElement(TopBar, {
+    mode, strip: createElement("span", { className: "the-strip" }, "strip"),
+    children: createElement("button", { type: "button", className: "the-popover", "aria-expanded": expanded }, "bar"),
+  })));
   // React derives onPointerEnter / onPointerLeave from pointerover / pointerout with a relatedTarget on the other side of the element.
   const enter = () => act(async () => { host.querySelector(".topbar-strip")!.dispatchEvent(new MouseEvent("pointerover", { bubbles: true, relatedTarget: document.body })); });
   const leave = () => act(async () => { host.querySelector(".topbar-strip")!.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body })); });
