@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { desktop } from "../helpers";
 import { attentionChips, createHoverGate, engineDots, fullBarShown, headerIcon, HIDE_DELAY_MS, popoverHeld, titleBarMode } from "../../src/renderer/title-bar";
 import { AttentionChips, TopBar } from "../../src/renderer/TopBar";
-import { shellOverlayActive } from "../../src/renderer/ShellOverlay";
+import { shellOverlayActive, shellOverlayRevealImmediately } from "../../src/renderer/ShellOverlay";
 import type { BotView, SubagentRowView } from "../../src/contract";
 
 const base: BotView = { id: "a", name: "botling", role: "manager", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
@@ -165,6 +165,24 @@ describe("TopBar", () => {
     expect(shellOverlayActive()).toBe(true);
     await draw("always");
     expect(shellOverlayActive()).toBe(false);
+  });
+
+  // Hovering the strip must not blank the main chat or the browser page: the bar covers only its own box (plus the shadow below it),
+  // and the native chat stays on screen until its picture is painted under the bar (no immediate hide, ShellOverlay.tsx).
+  it("covers only the native views under its own box, and hands the chat over to its picture instead of hiding it at once", async () => {
+    await draw("auto");
+    const full = host.querySelector<HTMLElement>(".topbar-full")!;
+    vi.spyOn(full, "getBoundingClientRect").mockReturnValue({ x: 240, y: 0, width: 600, height: 44, top: 0, left: 240, right: 840, bottom: 44 } as DOMRect);
+    await enter();
+    expect(shellOverlayActive()).toBe(true);
+    expect(shellOverlayRevealImmediately()).toBe(false);
+    // The chat column under the bar (it starts below the 24 px strip): covered.
+    expect(shellOverlayActive({ x: 240, y: 24, width: 600, height: 700 })).toBe(true);
+    // Only the shadow reaches it (a chat pushed down by a banner): still covered.
+    expect(shellOverlayActive({ x: 240, y: 60, width: 600, height: 600 })).toBe(true);
+    // The browser page beside the chat column, and a chat far below the bar and its shadow: not covered.
+    expect(shellOverlayActive({ x: 840, y: 0, width: 400, height: 700 })).toBe(false);
+    expect(shellOverlayActive({ x: 240, y: 200, width: 600, height: 500 })).toBe(false);
   });
 
   it("shows the strip and keeps the full bar closed until the pointer comes to it", async () => {

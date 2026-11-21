@@ -14,7 +14,14 @@ const listenForDrops=()=>{if(dropChannel||typeof ipcMain.handle!=='function')ret
 export interface NativeEditorOptions {
  /** A file dropped on the chat, by the path the editor's preload read from the dropped File; true once it waits in the input box. */
  onDroppedFile?:(botId:string,path:string)=>Promise<boolean>;
+ /** The view's own background (the app's ground for the current look, app-theme.ts windowBackground): what shows before its page draws. */
+ background?:()=>string;
 }
+/** Each live view's background painter; syncNativeEditorBackgrounds runs them when the look changes. */
+const painters=new Set<()=>void>();
+/** Paint every native chat view's background again (the app's look changed: nativeTheme `updated`). Without it the view shows
+ * Chromium's white before its page draws: on reveal, after another window covered it, or after it was hidden under a shell overlay. */
+export const syncNativeEditorBackgrounds=()=>{for(const paint of painters)paint();};
 /** Reload Chat Page: a fresh chat document (new chat.js/css, new preload) in the same native view.
  * The shell sees unbound, then bound with a new document generation, and pushes state again. */
 export const reloadNativeEditor=(owner:WebContents):Promise<boolean>=>reloaders.get(owner)?.()??Promise.resolve(false);
@@ -54,7 +61,9 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
  let settleInitial!:(ready:boolean)=>void;
  const initial=new Promise<boolean>(resolve=>{settleInitial=resolve;});
  const checkInitial=()=>{if(laidOut&&initialized)settleInitial(true);};
- const contents=view.webContents,ownerContents=owner.webContents,boundary=new EditorHostBoundary(),host={loaded:false};hosts.set(contents,host);owners.add(ownerContents);view.setBounds({x:0,y:0,width:0,height:0});owner.contentView.addChildView(view);
+ const contents=view.webContents,ownerContents=owner.webContents,boundary=new EditorHostBoundary(),host={loaded:false};hosts.set(contents,host);owners.add(ownerContents);view.setBounds({x:0,y:0,width:0,height:0});
+ const paint=()=>{const color=options.background?.();if(color)view.setBackgroundColor(color);};paint();painters.add(paint);
+ owner.contentView.addChildView(view);
  contents.setWindowOpenHandler(()=>({action:'deny'}));contents.on('will-attach-webview',event=>event.preventDefault());
  const up=(event:IpcMainEvent,packet:unknown)=>{const route=boundary.route('up',event,packet);if(!route)return;
   const message=route.packet.message as {botling?:string;chatId?:unknown;revision?:number};
@@ -145,7 +154,7 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
  const ownerNavigation=(details:{isMainFrame:boolean})=>{if(details.isMainFrame){stopSnapshots();occluded=false;laidOut=false;initialized=false;view.setBounds({x:0,y:0,width:0,height:0});view.setVisible(false);if(owner.isVisible()&&contents.isFocused())owner.webContents.focus();invalidateOwner();}};
  const editorNavigation=(details:{isMainFrame:boolean})=>{if(details.isMainFrame&&host.loaded)dispose();};
  const ownerLoaded=()=>{if(host.loaded){try{bindOwner();}catch{dispose();}}};
- const dispose=()=>{if(closed)return;closed=true;stopSnapshots();settleInitial(false);if(lastStamp&&!ownerContents.isDestroyed())ownerContents.send(EDITOR_CHANNEL.unbound,lastStamp);boundary.revoke(contents);owner.removeListener('closed',dispose);owner.removeListener('resize',fillWindow);hosts.delete(contents);droppers.delete(contents);owners.delete(ownerContents);reloaders.delete(ownerContents);layers.delete(ownerContents);ownerContents.removeListener('did-start-navigation',ownerNavigation);ownerContents.removeListener('did-finish-load',ownerLoaded);ipcMain.removeListener(EDITOR_CHANNEL.up,up);ipcMain.removeListener(EDITOR_CHANNEL.down,down);ipcMain.removeListener(EDITOR_CHANNEL.layout,layout);if(!owner.isDestroyed())owner.contentView.removeChildView(view);if(!contents.isDestroyed())contents.close();};
+ const dispose=()=>{if(closed)return;closed=true;painters.delete(paint);stopSnapshots();settleInitial(false);if(lastStamp&&!ownerContents.isDestroyed())ownerContents.send(EDITOR_CHANNEL.unbound,lastStamp);boundary.revoke(contents);owner.removeListener('closed',dispose);owner.removeListener('resize',fillWindow);hosts.delete(contents);droppers.delete(contents);owners.delete(ownerContents);reloaders.delete(ownerContents);layers.delete(ownerContents);ownerContents.removeListener('did-start-navigation',ownerNavigation);ownerContents.removeListener('did-finish-load',ownerLoaded);ipcMain.removeListener(EDITOR_CHANNEL.up,up);ipcMain.removeListener(EDITOR_CHANNEL.down,down);ipcMain.removeListener(EDITOR_CHANNEL.layout,layout);if(!owner.isDestroyed())owner.contentView.removeChildView(view);if(!contents.isDestroyed())contents.close();};
  owner.webContents.on('did-start-navigation',ownerNavigation);owner.webContents.on('did-finish-load',ownerLoaded);contents.on('did-start-navigation',editorNavigation);
  owner.once('closed',dispose);contents.once('render-process-gone',dispose);contents.once('destroyed',dispose);
  const ready=Promise.all([ownerReady,contents.loadURL(EDITOR_URL)]).then(()=>{if(closed||owner.isDestroyed())throw new Error('Editor owner closed before binding');host.loaded=true;return bindOwner()!;});
