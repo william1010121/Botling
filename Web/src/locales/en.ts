@@ -118,6 +118,11 @@ export const en = {
   // artifacts.ts
   "artifact.kind": "Artifact",
   "artifact.openLabel": "Open {title} in the browser",
+  // report-button.ts, long-reply.ts
+  "report.open": "Open",
+  "report.openLabel": "Open report {title}",
+  "longReply.expand": "Show the full reply",
+  "longReply.collapse": "Collapse",
   // lightbox.ts
   "lightbox.picture": "Picture",
   "lightbox.openInPreview": "Open in Preview",

@@ -1,0 +1,37 @@
+/* A linked .md/.html report: a button the user may press (report-button.ts). Nothing is previewed or opened unasked. */
+.report-card {
+  display: flex; align-items: center; gap: 12px; margin-top: 10px; padding: 8px 8px 8px 14px;
+  border: 1px solid var(--card-line); border-radius: 14px; background: var(--card);
+}
+.report-names { flex: 1; min-width: 0; }
+.report-title { font-size: 14px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.report-kind { margin-top: 2px; font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.report-open {
+  flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px;
+  border-radius: 10px; border: 1px solid var(--accent-line); background: var(--accent-bg); color: var(--text); font: inherit; font-size: 13px; cursor: pointer;
+}
+.report-open:hover { background: var(--accent-bg-hover); }
+.report-open:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+/* A long reply (long-reply.ts): read in the chat, folded to a height with an expand control. It gets the column's
+   whole width, and a reading rhythm: looser lines, headings that divide, tables with row lines. */
+.bot-column:has(.long-reply), .speaker-column:has(.long-reply) { max-width: min(760px, 100%); }
+.bot-bubble:has(.long-reply) { max-width: none; }
+.long-reply { position: relative; }
+.long-reply.collapsed { max-height: 640px; overflow: hidden; }
+.long-reply.collapsed::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 96px; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--bubble));
+}
+.long-reply-toggle {
+  display: block; margin: 8px auto 0; padding: 6px 16px; border-radius: 10px; border: 1px solid var(--line);
+  background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer;
+}
+.long-reply-toggle:hover { color: var(--text); background: var(--active); }
+.long-reply-toggle:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.long-reply .markdown { line-height: 1.65; }
+.long-reply .markdown h1, .long-reply .markdown h2 { margin: 18px 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.long-reply .markdown h3, .long-reply .markdown h4 { margin: 14px 0 6px; }
+.long-reply .markdown > :first-child { margin-top: 0; }
+.long-reply .markdown th { color: var(--muted); font-weight: 600; }
+.long-reply .markdown tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--text) 3%, transparent); }

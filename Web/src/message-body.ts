@@ -1,5 +1,7 @@
 import { findMessageRow } from "./message-navigation";
 import { artifactCard } from "./artifacts";
+import { longReply } from "./long-reply";
+import { isReportEntry, reportButtonData, reportCard } from "./report-button";
 import { post } from "./bridge";
 import { isComposingEnter } from "./ime";
 import { t } from "./i18n";
@@ -22,6 +24,7 @@ export function botBody(message: MessageView, components: Record<string, Compone
     .map((display, index) => ({ display, index, at: typeof display.at === "number" ? Math.min(Math.max(display.at, 0), message.text.length) : null }));
   // The text in pieces, with each component drawn where it was written.
   let from = 0;
+  let pieces = 0;
   const appendText = (to: number) => {
     const piece = message.text.slice(from, to);
     from = to;
@@ -29,7 +32,8 @@ export function botBody(message: MessageView, components: Record<string, Compone
     const text = document.createElement("div");
     text.className = "markdown";
     text.innerHTML = renderMarkdown(piece, message.id);
-    bubble.append(text);
+    // A long bot reply folds behind an expand control (long-reply.ts); a notice and a short reply stay as they were.
+    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`, piece) : text);
   };
   // A component in it spans the reply edge to edge, and the reply the whole message column: the
   // bubble is its frame, as a tile is on the Board (a plugin's own component keeps its place).
@@ -84,6 +88,12 @@ export function botBody(message: MessageView, components: Record<string, Compone
   parts.filter((part) => !inline.includes(part)).forEach((part) => part.draw());
   // Result pages it links to, as preview cards under the text (the links stay chips too).
   message.previews?.forEach((preview, index) => {
+    // A linked .md/.html report is a button the user may press, never a preview (report-button.ts).
+    if (isReportEntry(preview.data)) {
+      const button = reportButtonData(preview.data);
+      if (button) bubble.append(reportCard(button));
+      return;
+    }
     const card = componentElement(preview.name, components[preview.name], preview.data, null, `${message.id}/preview-${index}`, null, null, undefined, "chat", false, null, true);
     if (!card) return;
     card.classList.add("page-preview");

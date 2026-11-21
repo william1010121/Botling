@@ -263,8 +263,24 @@ describe("what the sections say", () => {
   it("B9: a screenshot or a preview goes inline as an image, a page only when the user asks or agrees", () => {
     const reply = section("reply");
     expect(reply).toContain("![caption](file://path)");
-    expect(reply).toContain("then offer a page");
+    expect(reply).not.toContain("then offer a page");
     expect(section("invariants")).toContain("unless the user asked for it or agreed");
+  });
+
+  it("a long result is written in the reply itself, not into a .md file or a page, for every engine and kind of head (2026-11-21)", () => {
+    for (const engine of ["claude", "codex", "agy"] as const) {
+      for (const name of ["manager", "main"]) {
+        const reply = section("reply", textOf(name, { engine }));
+        expect(reply, `${engine}/${name}`).toContain("A long result the user asked for or needs (investigation, report, comparison)");
+        expect(reply, `${engine}/${name}`).toContain("write all of it in this reply, conclusion first");
+        expect(reply, `${engine}/${name}`).toContain("short headings, lists and tables (the 3-sentence limit does not apply)");
+        expect(reply, `${engine}/${name}`).toContain("a .md file or page when the user asks.");
+        expect(reply, `${engine}/${name}`).not.toMatch(/then offer (a|a local) page/);
+      }
+    }
+    // The short shapes keep their 3-sentence rule and the long shape says it is the exception.
+    expect(section("reply")).toContain("at most 3 short plain sentences");
+    expect(section("reply")).toContain("the 3-sentence limit does not apply");
   });
 
   it("B20: <engine> says the reply rules win over Claude Code's own defaults, and what a page is for each results setting", () => {

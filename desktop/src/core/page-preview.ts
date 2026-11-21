@@ -5,8 +5,10 @@
 // from `botling-card://preview/<path>` — only files inside a folder called `artifacts` (pictures beside a
 // page load too), checked again by main through symlinks (src/main/main.ts).
 //
-// A Markdown result (`artifacts/x.md`, long text still being discussed) gets the same card: main renders it as the chat
-// does (src/main/markdown-page.ts), and its title is its first `# heading`.
+// A Markdown result (`artifacts/x.md`, long text still being discussed) is titled by its first `# heading`; main renders
+// it as the chat does (src/main/markdown-page.ts) when the user opens it. A report a reply links (.md or .html) is drawn
+// by the chat as a button the user may press (`report` in the data, no `src`): nothing is previewed or opened unasked
+// (2026-11-21). Only a `<show name="網頁預覽卡片">` for an .html page still draws the live preview the bot asked for.
 //
 // 2.0 differences: no pictures of the pages (1.x's PageShots): a card always runs its page in a frame; and a
 // page named by a `<show>` card outside an `artifacts` folder is not served (1.x serves that one file).
@@ -74,7 +76,7 @@ const sorted = (object: Record<string, unknown>) => JSON.stringify(Object.fromEn
  * adds: `src` (to load the preview from), `url` (to open it full-size), `name` (the file name) and
  * `missing` (no such page). Keys sorted, as 1.x's JSONSerialization writes them.
  */
-export function cardData(data: string): string {
+export function cardData(data: string, button = false): string {
   let object: Record<string, unknown>;
   try {
     const parsed = JSON.parse(data);
@@ -96,8 +98,13 @@ export function cardData(data: string): string {
   object.url = pathToFileURL(file).href;
   object.name = basename(file);
   delete object.shot;
-  if (exists && isArtifactResult(file)) object.src = previewURL(file, Math.trunc(stat!.mtimeMs / 1000));
+  // A Markdown result is never previewed, and a link in a reply is a button, not a preview (2026-11-21): no `src`, so the
+  // chat loads nothing; `report` says which kind the button opens.
+  const markdownResult = isArtifactMarkdown(file);
+  if (exists && isArtifactResult(file) && !markdownResult && !button) object.src = previewURL(file, Math.trunc(stat!.mtimeMs / 1000));
   else delete object.src;
+  if (exists && isArtifactResult(file) && (markdownResult || button)) object.report = markdownResult ? "md" : "html";
+  else delete object.report;
   object.missing = !exists;
   // A Markdown result is titled by its first `# heading`.
   const heading = exists && isArtifactMarkdown(file) ? fileTitle(file) : null;
@@ -121,7 +128,7 @@ export function linkedCards(text: string, skipping: string[] = []): string[] {
     if (!file || !isArtifactResult(file) || seen.has(file)) continue;
     try { if (!statSync(file).isFile()) continue; } catch { continue; }
     seen.add(file);
-    cards.push(cardData(JSON.stringify({ path: file, title: match[1]!.trim() })));
+    cards.push(cardData(JSON.stringify({ path: file, title: match[1]!.trim() }), true));
   }
   return cards;
 }

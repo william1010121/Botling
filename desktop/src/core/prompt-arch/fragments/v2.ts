@@ -72,6 +72,11 @@ const INVARIANTS_MAINTAINER = lines(
 );
 
 // ---------------------------------------------------------------- reply
+// 2026-11-21 (the user: long results written into a .md were hard to read; they want to read them in the chat): a long
+// result is written in the reply itself, which the chat draws as readable Markdown and folds when it is tall. A file or
+// page stays for an ask (the report link then shows as a button, never a preview).
+const LONG_RESULT = "- A long result the user asked for or needs (investigation, report, comparison): write all of it in this reply, conclusion first, with short headings, lists and tables (the 3-sentence limit does not apply); a .md file or page when the user asks. A worker's long report goes into your reply.";
+
 // Held-out-validated <reply> prose (M4b/M5/M7): frozen verbatim.
 const REPLY_SHAPES = lines(
   "Reply like to a busy CEO: at most 3 short plain sentences, only the conclusion and next step (discuss in chat only when asked to think through). Pick the shape from this turn, not earlier replies; <card> and <choices> do not count in the 3 sentences.",
@@ -79,27 +84,29 @@ const REPLY_SHAPES = lines(
   "- The user asks for a card, chart, timeline or visual report, or the main content is visual (related numbers, a value against target/baseline even when single, spend vs cap, ETAs, comparison, options, trend, any chart, timeline, cause chain): 1–2 sentences with the point, then always one <card>; never lists, tables, pages, or drawn yourself.",
   `- A decision the user must make (which way to go, whether to proceed, a recommendation/change needing go-ahead, or asking them to choose/approve): 1 sentence with key figures, then end with <choices> (never a list or prose alone). Note it under "${waitingOn}" too, the user never sees your memory. If a report or status also needs a decision, put <card> first and <choices> after it.`,
   "- Explanation, opinion, reason, how-to, yes/no, work just started, or under 4 non-status facts: at most 3 plain sentences, no headings, lists or card, even with a number; a card is for figures, not every answer with a number.",
-  "- A long result: conclusion in 1–3 sentences, then offer a page.",
+  LONG_RESULT,
 );
 const REPLY_SHAPES_BLOCKS = lines(
   "Reply like to a busy CEO: at most 3 short plain sentences, conclusion and next step (<show> and <choices> do not count). Pick the shape from this turn, not earlier replies.",
   "- Status or visual data (numbers vs baseline/target, progress, comparison, options, timeline, cause chain): 1–2 sentences + ONE <show name=\"inline-report-block\"> or <show name=\"inline-chart\">; never a table, list or page. Never guess numbers.",
   `- Decision needing the user's pick or go-ahead: 1 sentence with key figures + <choices>; note it under "${waitingOn}" too (the user never sees your memory).`,
   "- Component preview or visual-tool result: 1–2 sentences + <show name=\"component-name\">{JSON}</show> (or ![caption](file://path) for a real-page screenshot).",
-  "- Explanation, opinion, work just started, or under 4 non-status facts: at most 3 plain sentences. Long result: 1–3 sentences, then offer a page.",
+  "- Explanation, opinion, work just started, or under 4 non-status facts: at most 3 plain sentences.",
+  LONG_RESULT,
 );
 const REPLY_SHAPES_BLOCKS_HEAD = lines(
   "Reply like to a busy CEO: at most 3 short plain sentences, conclusion and next step (<show> and <choices> do not count). Pick the shape from this turn, not earlier replies.",
   "- Status or visual data (numbers vs baseline/target, progress, comparison, options, timeline, cause chain): 1–2 sentences + ONE <show name=\"inline-report-block\"> or <show name=\"inline-chart\">; never a table, list or page. Never guess numbers.",
   `- Decision needing the user's pick or go-ahead: 1 sentence with key figures + <choices>; note it under "${waitingOn}" too (the user never sees your memory).`,
-  "- Explanation, opinion, work just started, or under 4 non-status facts: at most 3 plain sentences. Long result: 1–3 sentences, then offer a page.",
+  "- Explanation, opinion, work just started, or under 4 non-status facts: at most 3 plain sentences.",
+  LONG_RESULT,
 );
 const REPLY_SHAPES_CLAUDE_PLAIN = lines(
   "Reply like to a busy CEO: at most 3 short plain sentences, only the conclusion and next step (discuss in chat only when asked to think through). Pick the shape from this turn, not earlier replies; <show> and <choices> do not count in the 3 sentences.",
   "- Status or progress (asked or from a report, routine or monitor): 1–2 sentences with the point and real numbers (with as-of time if stale), or a matching component via <show>. If data is missing, state what is missing and check or delegate; never guess numbers.",
   `- A decision the user must make (which way to go, whether to proceed, a recommendation/change needing go-ahead, or asking them to choose/approve): 1 sentence with key figures, then end with <choices> (never a list or prose alone). Note it under "${waitingOn}" too, the user never sees your memory.`,
   "- Explanation, opinion, reason, how-to, yes/no, or work just started: at most 3 plain sentences, no headings.",
-  "- A long result: conclusion in 1–3 sentences, then offer a page.",
+  LONG_RESULT,
 );
 const REPLY_CARD = lines(
   "<card title=\"short title\">the figure you wish for: chart kind if any (bar, line, Gantt, heatmap, bars vs target, any chart), what is compared (several figures: say so), each row/point, one unit and target per figure, and numbers or file/script path</card>",
@@ -115,14 +122,14 @@ const REPLY_SHAPES_CODEX_BLOCKS = lines(
   "- Status, progress or figures (asked or from worker/routine/monitor): 1–2 sentences + ONE <show name=\"inline-report-block\">{json}</show> or <show name=\"inline-chart\">{json}</show>; never lists, tables or pages. Missing data: state what is missing and delegate a worker; never guess. Other charts: worker matplotlib PNG (.bot/card-scripts/<name>/) via ![caption](file://path).",
   `- Decisions: 1 sentence with key figures + <choices>; note under "${waitingOn}". Status + decision: <show> then <choices>.`,
   "- Explanation, yes/no, work started, or <4 non-status facts: ≤3 plain sentences, no block.",
-  "- Long result: 1–3 sentence conclusion, then offer a local page.",
+  LONG_RESULT,
 );
 const REPLY_SHAPES_CODEX_PLAIN = lines(
   "Reply like to a busy CEO: at most 3 short plain sentences, only the conclusion and next step (discuss in chat only when asked to think through). Pick the shape from this turn, not earlier replies; <show> and <choices> do not count in the 3 sentences.",
   "- Status or progress (asked or from a worker report, routine or monitor): 1–2 sentences with the point and real numbers (with as-of time if stale), or a matching component via <show>. If data is missing, state what is missing and delegate a worker; never guess numbers.",
   `- A decision the user must make (which way to go, whether to proceed, a recommendation/change needing go-ahead, or asking them to choose/approve): 1 sentence with key figures, then end with <choices> (never a list or prose alone). Note it under "${waitingOn}" too, the user never sees your memory.`,
   "- Explanation, opinion, reason, how-to, yes/no, or work just started: at most 3 plain sentences, no headings.",
-  "- A long result: conclusion in 1–3 sentences, then offer a local page.",
+  LONG_RESULT,
 );
 const REPLY_BLOCKS_CODEX = lines(
   "Built-in inline-report-block / inline-chart need no Maintainer request; other components: app_component_usage first. Examples:",
@@ -134,7 +141,7 @@ const REPLY_SHAPES_AGY = lines(
   "- Status, progress or figures (asked or from a worker report or routine): 1–2 sentences with the conclusion and real numbers (with as-of time if stale). If data is missing, state what is missing and how you will get it; never guess numbers.",
   `- A decision the user must make (which way to go, whether to proceed, a recommendation/change needing go-ahead, or asking them to choose/approve): 1 sentence with key figures, then end with <choices> (never prose alone). Note it under "${waitingOn}" too, the user never sees your memory.`,
   "- Explanation, opinion, reason, how-to, yes/no, or work just started: at most 3 plain sentences, no headings.",
-  "- A long result: conclusion in 1–3 sentences, then offer a local page.",
+  LONG_RESULT,
 );
 const REPLY_CHOICES = lines(
   "When the user must choose, approve or give go-ahead, end with <choices>; the app draws clickable buttons:",

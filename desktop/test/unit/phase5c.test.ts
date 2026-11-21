@@ -70,8 +70,10 @@ describe("result pages' preview cards (PagePreview.swift)", () => {
 
   it("draws a card for each result page a message links to (at most three, each once, not one a card shows already)", () => {
     for (const { text, cards, skipping } of P.linked) {
-      expect(linkedCards(ours(text)).map(same)).toEqual(cards.map(ours));
-      expect(linkedCards(ours(text), [join(root, "p/.bot/artifacts/report.html")]).map(same)).toEqual(skipping.map(ours));
+      // 2026-11-21: a link's card is a button, not the 1.x live preview: the same data without `src`, plus the report kind.
+      const asButton = (card: string) => { const data = JSON.parse(ours(card)); delete data.src; data.report = /\.(md|markdown)$/i.test(data.path) ? "md" : "html"; return data; };
+      expect(linkedCards(ours(text)).map((card) => JSON.parse(same(card)))).toEqual(cards.map(asButton));
+      expect(linkedCards(ours(text), [join(root, "p/.bot/artifacts/report.html")]).map((card) => JSON.parse(same(card)))).toEqual(skipping.map(asButton));
     }
   });
 
