@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { botPrompts, noteRule, DEFAULT_HEADS, headsRule, isPlainOK, reportOnlyRule, PAUSE_NOTE, RELAY_PREFIX, RESTATE_RULE, TIDY_LEAD, VERBATIM_HANDOFF_RULE, SITE_TOOLS_RULE, FILE_LINK_RULE, WAKE_LEAD, CHOICES_NOT_MEMORY_RULE, CODEX_MAIN_NO_FILES_LINE, QUESTION_GROUP_RULE, type AppLanguage, type ResultPublishing } from "../../src/core/prompts";
 import { FILES_TOUCHED_HANDOFF_RULE, WORKER_LOOKUP_RULE, WORKER_NOTIFY_RULE, WORKER_REPORT_BLOCK_RULE, workerNoteRule } from "../../src/core/prompts/delegation";
-import { CARD_TAG_RULE } from "../../src/core/card-rule";
 import { CLAUDE_WORKER_POLICY } from "../../src/core/agent/claude-workers";
 import { composeAgyWorkerStandalone } from "../../src/core/prompt-arch/compose";
 import { codexWorkerInstructions, CORE_SLOT_ENTRIES, desktopPrompts } from "../../src/core/prompts";
@@ -90,8 +89,6 @@ function withApprovedRouting(swift: string): string {
   expected = expected.replace("\n\nThe app delivers worker execution reports through app_task_result", `\n\n${workerNoteRule({ steerWorkerRun: true })}\n\nThe app delivers worker execution reports through app_task_result`);
   // Approved 2026-11-16 (the user, M7-F02): a worker sends independent lookups together and finds a symbol with where.mjs.
   expected = expected.replace("\n- Complete the task before returning your final report.", `\n- ${WORKER_NOTIFY_RULE}\n- ${WORKER_LOOKUP_RULE}\n- Complete the task before returning your final report.`);
-  // Approved 2026-11-18 (the user): a worker card (<card>), told to a Claude bot on its own line before the /design line (a Codex head loses it below).
-  expected = expected.replace(/^(- When the user says "\/design" or asks for a design)/m, `${CARD_TAG_RULE}\n$1`);
   // Approved 2026-11-08 (the user): task cards are gone, so no bot is told to write <task …/> lines any more.
   expected = expected.replace(/^- The app keeps a task card for each piece of work[^\n]*\n/m, "");
   // Approved 2026-11-18 (the user, prompt audit #7): an allowed call is re-run by its owner: the head's own call by the head, a worker's or subagent's by that worker; a refusal or a second refusal ends it.
@@ -111,7 +108,6 @@ function withoutClaudeOnly(swift: string): string {
     .replace("Maintenance reports also require a checkpoint before OK.", "A maintenance (tidy or switch) turn goes: acceptance receipt, end the turn, worker report, checkpoint, then OK.")
     .replace(/- When auto mode blocks a tool call you need \("denied by the Claude Code auto mode classifier"\),/, "- When Codex's reviewer refuses a tool call you need,")
     .replace(/^- When the user says "\/design" or asks for a design[^\n]*\n/m, "")
-    .replace(`${CARD_TAG_RULE}\n`, "")
     .replace("The Claude Code tools these instructions name (the Artifact tool, ScheduleWakeup, CronCreate, the Agent tool, Skill) are not yours:", "The Artifact tool, Claude Design and Claude Code's own tools are not yours:");
 }
 
@@ -143,12 +139,13 @@ describe("prompts: the Swift app's strings", () => {
     });
   }
 
-  it("the <card> line is told to a Claude bot with app-managed workers only: not to native Agent subagents, not to Codex or Antigravity", () => {
+  it("the retired <card> tag rule is never told to any engine", () => {
     const profile = { id: "m", name: "P", role: "manager" as const, folder: "/p/repo", memoryPath: ".bot/memory.md", job: null, instructions: "X" };
-    const plain = botPrompts({ profile, engine: "claude", language: "en", inlineBlocks: true });
-    expect(desktopPrompts(plain, profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true).system).toContain("<card title=");
-    expect(desktopPrompts(plain, profile, "claude", false, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true).system).not.toContain("<card title=");
-    expect(botPrompts({ profile, engine: "codex", language: "en", inlineBlocks: true }).system).not.toContain("<card title=");
+    for (const engine of ["claude", "codex", "agy"] as const) {
+      const plain = botPrompts({ profile, engine, language: "en" });
+      expect(desktopPrompts(plain, profile, engine, true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES).system).not.toContain("<card title=");
+      expect(desktopPrompts(plain, profile, engine, false, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES).system).not.toContain("<card title=");
+    }
   });
 
   it("every engine's worker text carries the lookup rule exactly once (M7-F02)", () => {
@@ -315,7 +312,7 @@ describe("prompts say what each engine can really do", () => {
   it("#5: Maintainer's component editor is started and followed up the way its transport does it (v2)", () => {
     const profile = { id: MAINTAINER_ID, name: "Maintainer", role: "manager" as const, folder: "/lib", ...base, instructions: null };
     const facts = { checkCommand: "check", shotCommand: "shot", siteToolsFolder: "/tmp/site-tools" };
-    const system = (engine: "claude" | "codex" | "agy", workers: boolean) => desktopPrompts(botPrompts({ profile, engine, language: "en", inlineBlocks: engine !== "agy" }), profile, engine, workers, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, engine !== "agy", facts).system;
+    const system = (engine: "claude" | "codex" | "agy", workers: boolean) => desktopPrompts(botPrompts({ profile, engine, language: "en" }), profile, engine, workers, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, facts).system;
     const codex = system("codex", true);
     expect(codex).toContain('role="component-editor"');
     expect(codex).toContain("app_send_message");

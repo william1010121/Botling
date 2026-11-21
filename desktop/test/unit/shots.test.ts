@@ -141,9 +141,9 @@ describe("component shots (ComponentShot.swift)", () => {
 
   it("gives Maintainer the component-shot command in v2 <bot> when present, and the editor always checks with component-shot", () => {
     const prof = { id: MAINTAINER_ID, name: "Maintainer", role: "manager" as const, folder: "/lib", memoryPath: ".bot/memory.md", job: null, instructions: null };
-    const base = botPrompts({ profile: prof, engine: "claude", inlineBlocks: true });
-    const withShot = desktopPrompts(base, prof, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, { checkCommand: "check", shotCommand: "'/Apps/Botling 2' --component-shot", siteToolsFolder: "/lib/browser-tools" }).system;
-    const noShot = desktopPrompts(base, prof, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true, { checkCommand: "check", shotCommand: null, siteToolsFolder: "/lib/browser-tools" }).system;
+    const base = botPrompts({ profile: prof, engine: "claude" });
+    const withShot = desktopPrompts(base, prof, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, { checkCommand: "check", shotCommand: "'/Apps/Botling 2' --component-shot", siteToolsFolder: "/lib/browser-tools" }).system;
+    const noShot = desktopPrompts(base, prof, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, { checkCommand: "check", shotCommand: null, siteToolsFolder: "/lib/browser-tools" }).system;
     expect(withShot).toContain("'/Apps/Botling 2' --component-shot");
     expect(noShot).not.toContain("--component-shot");
     expect(componentEditorAgent()).toContain("component-shot");

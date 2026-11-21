@@ -65,8 +65,6 @@ export interface PromptInput {
   workingFolder?: string | null;
   /** The orchestration rules the delegation text comes from (default: core's own, M7-O02). */
   rules?: OrchestrationRules;
-  /** The inline block guidance is told (inline-blocks.ts `inlineBlocksFor`; Claude and Codex only, Antigravity draws no components). */
-  inlineBlocks?: boolean;
 }
 
 export interface BotPrompts {
@@ -97,14 +95,13 @@ export interface DesktopLayer {
   /** The slot lines the plugins gave (plugin-platform `promptSlots`); the builder filters them by role, engine and ability. */
   slots: readonly SlotEntry[];
   rules: OrchestrationRules;
-  inlineBlocks: boolean;
   /** Maintainer's dynamic per-install facts (check/shot commands, site-tools folder), placed in <bot>. */
   maintainer?: MaintainerFacts | null;
 }
 
 export type SectionId = "role" | "invariants" | "reply" | "work" | "state" | "actions" | "engine" | "bot";
 /** What kind of text a context is (design.md §2.1). */
-export type ContextKind = "mainBot" | "projectHead" | "ownBot" | "subBot" | "maintainer" | "worker" | "cardWorker" | "editor" | "summarizer";
+export type ContextKind = "mainBot" | "projectHead" | "ownBot" | "subBot" | "maintainer" | "worker" | "editor" | "summarizer";
 
 /**
  * The typed switches fragments read. All of them come from settings and the bot's identity, never from another text.
@@ -121,20 +118,16 @@ export interface PromptFlags {
   tree: string | null;
   /** Results the engine may publish (Codex and Antigravity have no Artifact tool). */
   publishing: ResultPublishing;
-  /** Inline block guidance is active (Claude and Codex only; never Antigravity). */
-  blocks: boolean;
   /** The profile is Maintainer. */
   maintainer: boolean;
   /** A desktop layer is present (`desktopPrompts`). */
   desktop: boolean;
   /** Claude's subagents are app-managed workers (`claudeWorkers` on, or default when no desktop layer is passed). */
   appWorkers: boolean;
-  /** Claude keeps the native Agent tool (`claudeWorkers` off): no app_handoff, no app_note_*, no <card>. */
+  /** Claude keeps the native Agent tool (`claudeWorkers` off): no app_handoff, no app_note_*. */
   nativeSubagents: boolean;
   /** A bot made with delegation "onRequest" (never the main bot, Claude only). */
   onRequest: boolean;
-  /** The head writes only `<card>` for blocks and charts (`headWritesCards`: Claude + appWorkers + inlineBlocks + not Maintainer). */
-  cards: boolean;
   /** A plugin's orchestration rules replace core's own: `<work>` carries the rules' line instead of its own delegation words. */
   customRules: boolean;
   /** botling.report's page rule is told (resolved command). */
@@ -148,7 +141,7 @@ export interface PromptFlags {
 export interface PromptContext {
   kind: ContextKind;
   engine: Engine;
-  input: PromptInput & Required<Pick<PromptInput, "profile" | "results" | "language" | "heads" | "workingFolder" | "parentName" | "rules" | "inlineBlocks">>;
+  input: PromptInput & Required<Pick<PromptInput, "profile" | "results" | "language" | "heads" | "workingFolder" | "parentName" | "rules">>;
   flags: PromptFlags;
   desktop: DesktopLayer | null;
 }
@@ -178,13 +171,6 @@ export interface ClaudeWorkerInput {
   workingFolder?: string | null;
   /** Optional `.claude/agents/<type>.md` body (rendered in `<bot>`). */
   agentDefinition?: string | null;
-}
-
-/** Input for composing a card worker's system text (M6/M8, B15). */
-export interface CardWorkerInput {
-  scriptsDir: string;
-  /** Artifacts folder for explicit picture requests (default: `<project>/artifacts` derived from `scriptsDir`). */
-  artifactsDir?: string;
 }
 
 /** Input for composing the component-editor agent's file (M6/M8). */

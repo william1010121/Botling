@@ -48,8 +48,8 @@ function makeProfile(folder: string): BotProfile {
 }
 
 function buildSystem(engine: Engine, folder: string, profile = makeProfile(folder)): string {
-  const base = botPrompts({ profile, engine, inlineBlocks: true });
-  return desktopPrompts(base, profile, engine, true, withPluginSlots([REPORT]), DEFAULT_ORCHESTRATION_RULES, true).system;
+  const base = botPrompts({ profile, engine });
+  return desktopPrompts(base, profile, engine, true, withPluginSlots([REPORT]), DEFAULT_ORCHESTRATION_RULES).system;
 }
 
 class Out {
@@ -78,8 +78,8 @@ describe("Claude session: new v2 session and legacy -> v2 transition", () => {
       headConfig(_p, c) { return { ...c, command: "/never-spawn", cwd: folder, allowedTools: [] }; },
       codexConfig(_p, c) { return { command: "/never-spawn", cwd: folder, threads: new CodexThreads(join(folder, "threads")), sessionId: c.sessionId, resume: c.resume, model: c.codexModel, effort: c.effort, instructions: c.systemPrompt, workerInstructions: null }; },
       prompts: (engine, heads) => {
-        const base = botPrompts({ profile: activeProfile, engine, heads, inlineBlocks: true });
-        return desktopPrompts(base, activeProfile, engine, true, withPluginSlots([REPORT]), DEFAULT_ORCHESTRATION_RULES, true);
+        const base = botPrompts({ profile: activeProfile, engine, heads });
+        return desktopPrompts(base, activeProfile, engine, true, withPluginSlots([REPORT]), DEFAULT_ORCHESTRATION_RULES);
       },
       emit() {}, log() {}, idleMs: 600_000, approvalTimeoutMs: 1_000, interruptGraceMs: 10,
     });

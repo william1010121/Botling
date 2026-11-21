@@ -278,8 +278,9 @@ function notifyForms(): Partial<Record<AppToolProvider, ToolForm>> {
 }
 
 /**
- * app_component_usage (2026-11-11, components on demand): the wake note lists each component in one line; a coordinator
- * reads one component's whole usage (its about.md) only when it needs it. Every engine's coordinator, the same words.
+ * app_component_usage (2026-11-11, components on demand; 2026-11-21, list mode): omit `name` or pass "*" / "" to get a
+ * 1-line-per-component summary of the bot's own and shared library components; pass a specific component name to read
+ * its whole usage (its about.md).
  */
 function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
   const usage = (command: string) => `Read the full usage of one in-chat component (its about.md: data format, options, examples), by the name the app's component list gives. Call it before you fill a component's JSON or use one of its options; a component listed as (command) needs ${command}.`;
@@ -288,9 +289,14 @@ function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
     params: ["name"], required: ["name"],
     schemas: { name: { type: "string", description: "The component's name, as the component list gives it." } },
   };
-  // Claude's coordinators are told it without <show> (a card-writing head is never taught the tag); agy's and Codex's forms are unchanged, so their threads keep their tools
-  // (Codex's managed-tool signature is pinned: a change restarts every Codex thread).
-  return { claude: { ...form, description: usage("no JSON") }, agy: form, codex: form };
+  // Claude's coordinators have optional `name` (list mode when omitted or "*") and no <show> in the tool schema; agy's and Codex's forms stay unchanged
+  // so their threads keep their tools (Codex's managed-tool signature is pinned: a change restarts every Codex thread; Codex lists via name: "*").
+  const claude: ToolForm = {
+    description: "List available in-chat components (omit name or pass \"*\" for a 1-line summary of your own and shared library components), or read the full usage (about.md: data format, options, examples) of one component by name. Call it before you fill a component's JSON or use one of its options; a component listed as (command) needs no JSON.",
+    params: ["name"],
+    schemas: { name: { type: "string", description: "Optional component name to inspect; omit or pass \"*\" to list available components." } },
+  };
+  return { claude, agy: form, codex: form };
 }
 
 /**

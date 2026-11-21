@@ -14,7 +14,7 @@ import { COMPONENT_USAGE_TOOL, FETCH_TOOL, parseFetchRequest, type BotToolName, 
 import { isBrowserTool } from "../../browser-bot";
 import { runBrowserTool } from "../browser-tools";
 import { CallInWorkBook, type CallInRelay } from "../call-in-work";
-import { UNLISTED_COMPONENTS } from "../components/library";
+import { UNLISTED_COMPONENTS, componentRoles, ownLine } from "../components/library";
 import type { ComponentsContext } from "../components/service";
 import type { Engine } from "../heads";
 import { connectionErrorLine, isConnectionError } from "../network-resume";
@@ -30,13 +30,9 @@ import type { RequestEvent } from "../token-speed";
 import { totalTokens } from "../usage";
 import { WorkerCore, WorkerLedger, workerNoteLine, type WorkerCoreFactory, type WorkerLedgerRecord, type WorkerNote } from "../worker-core";
 import { projectWorker } from "../worker-projection";
-import { projectCard } from "../worker-cards";
-import { BotCardWorkers } from "./card-workers";
 import { BotContext } from "./context";
 import { NO_LONGER_NEEDED, type AgentHead, type BotOptions, type SessionStart, type Turn } from "./types";
 import { subagentView } from "./view-functions";
-
-export { CARD_NEEDS_CLAUDE } from "./card-workers";
 
 export class BotWorkers {
   constructor(private readonly host: Bot, private readonly ctx: BotContext = new BotContext(host)) {}
@@ -278,7 +274,6 @@ export class BotWorkers {
       cwd: () => this.owner.options.worktree?.()?.cwd ?? this.commandFolder,
       rules: () => this.options.orchestrationRules?.(),
       shotCommand: () => this.options.shotCommand?.() ?? null,
-      cardSystem: () => this.cardSystemNow(),
       coordinatorName: () => this.profile.name,
       subagentModel: () => this.owner.choices().subagentModel,
       subagentEffort: () => this.owner.choices().subagentEffort,
@@ -317,13 +312,29 @@ export class BotWorkers {
     return fetch(this.owner.profile.id, parseFetchRequest(args));
   }
 
-  /** app_component_usage: one component's whole usage (its about.md), for the coordinator that is about to use it. */
+  /** app_component_usage: list available components (when name is omitted, "" or "*"), or return one component's whole usage (its about.md). */
   componentUsage(args: Record<string, unknown>, caller: ToolCaller): Record<string, unknown> {
     if (caller !== "coordinator") throw new Error("Only the bot itself reads component usage; a worker does not show components.");
     const library = this.context?.library;
     if (!library) throw new Error("The component library is not available here.");
+    if (args.name !== undefined && args.name !== null && typeof args.name !== "string") {
+      throw new Error("Component name must be a string.");
+    }
     const wanted = typeof args.name === "string" ? args.name.trim() : "";
     // A pin-only component (only the pin strip offers it) is not the bot's to know: it is neither answered nor listed.
+    if (!wanted || wanted === "*") {
+      const roles = componentRoles(library);
+      const mine = new Set(this.ownComponents());
+      const own = roles.order(roles.usable.filter((each) => mine.has(each)));
+      const shared = roles.usable.filter((each) => !mine.has(each));
+      return {
+        own: own.map((each) => ownLine(library, each)),
+        shared: shared.map((each) => ownLine(library, each)),
+        ...(shared.length
+          ? { note: "Shared components are not on your list yet: ask Maintainer with <component name=\"...\">add it to my list</component> before you show one, or call app_component_usage with its name to inspect its usage." }
+          : own.length === 0 ? { note: "No components in the library yet." } : {}),
+      };
+    }
     const known = library.names.filter((each) => !library.pinOnly(each));
     const name = known.find((each) => each === wanted) ?? known.find((each) => each.toLowerCase() === wanted.toLowerCase());
     if (!name) throw new Error(`No component named "${wanted}". The library has: ${known.join(", ")}.`);
@@ -344,12 +355,8 @@ export class BotWorkers {
     return plugin ? { plugin } : {};
   }
 
-  private isCardWorker(id: string): boolean { return this.cardWorkers.isCardWorker(id); }
-
   /** A Claude worker's run ended: its report goes to this head as the app's message (waking it, or queued behind its turn). */
   workerReport(text: string, workerId?: string): boolean {
-    // A card's worker reports to its card (the ledger moves it, `projectCard`), never to the head: the card is the only place its result shows, and the user follows up on the card.
-    if (workerId && this.isCardWorker(workerId)) return true;
     if (this.shuttingDown || this.problem || this.profile.problem) return false;
     try { this.relayIfCallInWork((this.options.primary ?? this.host).deliverTo(this.engine, text, null, { origin: "app", ...this.pluginBehind(workerId) }), workerId, "report"); return true; }
     catch (error) { this.log(`claude worker report not delivered: ${(error as Error).message}`); return false; }
@@ -393,8 +400,6 @@ export class BotWorkers {
   workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & { id?: string }, text: string): boolean {
     const bot = this.options.primary ?? this.host;
     if (this.shuttingDown || this.problem || this.profile.problem || bot.shuttingDown) return false;
-    // A card's worker at work (an interim note) says nothing to the head, as its report does not: the card is where the user follows it. Its question still reaches the head.
-    if (note.kind === "report" && note.id && this.isCardWorker(note.id)) return true;
     try {
       bot.add({ id: newId(), role: "relay", text: workerNoteLine(note), date: toSwiftDate() });
       this.owner.options.workerNoted?.({ ...(note.id ? { id: note.id } : {}), kind: note.kind, message: note.message });
@@ -475,14 +480,6 @@ export class BotWorkers {
     const pending = this.turn?.tasks?.some((task) => task.id === record.id) ? { backgroundTasks: this.turn.tasks } as unknown as ChatRecord : null;
     const projected = projectWorker(this.subagents, pending ? [...this.records, pending] : this.records, record);
     if (projected.chip && projected.chip !== pending) this.changed(projected.chip);
-    // The card a `<card>` tag drew for it follows (worker-cards.ts).
-    // A component's JSON is checked only for a run that ends while the app is up: one that ended before a restart is drawn as it is (nobody is left to correct it).
-    const rules = this.host.cards.cardRules();
-    const drawn = projectCard(this.records, record, atStart ? { ...rules, validate: undefined } : rules);
-    if (drawn) {
-      if (!atStart) { this.cardWorkers.passOnCardRequests(drawn); this.cardWorkers.tellCardRejections(drawn); this.cardWorkers.tellCardInvalid(drawn); }
-      this.changed(drawn);
-    }
     const row = projected.row;
     // A row the start itself changed (a worker cut off by a crash, or a row older than its ledger) was told to nobody:
     // the log, the plugins and the windows still hold the old state, so the next projection of it tells it in full.
@@ -499,15 +496,6 @@ export class BotWorkers {
     }
     this.subagentChanged(row, false, true);
   }
-
-  // ---- The card workers (`BotCardWorkers`, card-workers.ts): what other code calls stays here ----
-  private madeCardWorkers?: BotCardWorkers;
-  get cardWorkers(): BotCardWorkers { return this.madeCardWorkers ??= new BotCardWorkers(this.host, this, this.ctx); }
-  startCards(...a: Parameters<BotCardWorkers["startCards"]>) { return this.cardWorkers.startCards(...a); }
-  requeueCards() { this.cardWorkers.requeueCards(); }
-  cardSystemNow() { return this.cardWorkers.cardSystemNow(); }
-  redoCard(...a: Parameters<BotCardWorkers["redoCard"]>) { return this.cardWorkers.redoCard(...a); }
-  tellCardWorker(...a: Parameters<BotCardWorkers["tellCardWorker"]>) { this.cardWorkers.tellCardWorker(...a); }
 
   /** The step that started a worker shows how its latest run ended (a report left unresolved later fails it too). */
   markWorkerStep(id: string, failed: boolean) {
@@ -534,11 +522,10 @@ export class BotWorkers {
     for (const record of records) {
       this.projectWorker(record.status === "running" ? { ...record, status: "interrupted", interruptedBy: "crash", report: { ...record.report, status: "interrupted", state: "none" } } : record, true);
     }
-    // A card bound to a worker its ledger no longer has (or has no ledger at all) would show it at work for ever: it shows as interrupted.
+    // Historical worker cards left in running/starting state in old chat.json records are marked interrupted so they never spin forever.
     let orphaned = false;
-    const known = new Set(records.map((record) => record.id));
     for (const line of this.records) for (const card of line.workerCards ?? []) {
-      if (!card.taskId || known.has(card.taskId) || (card.status !== "running" && card.status !== "starting")) continue;
+      if (card.status !== "running" && card.status !== "starting") continue;
       card.status = "interrupted";
       card.error = "The worker's record is gone; the app went away while it was at work.";
       orphaned = true;
@@ -550,7 +537,6 @@ export class BotWorkers {
   restoreAtStart() {
     // Subagents that were running when the app went away went with their process. App-managed workers are their
     // ledger's: shown as it says (one it still lists at work was cut off), until their core is up.
-    this.requeueCards();
     this.projectLedgerAtStart();
     // A worker its ledger does not have yet (an old journal not imported until its core is up) stopped, as before.
     if (this.subagents.stopRunning(undefined, (subagent) => this.workerViews.has(subagent.id))) this.saveSubagents();

@@ -1,6 +1,7 @@
 import { findMessageRow } from "./message-navigation";
 import { artifactCard } from "./artifacts";
 import { longReply } from "./long-reply";
+import { enhanceMarkdownCards } from "./markdown-cards";
 import { isReportEntry, reportButtonData, reportCard } from "./report-button";
 import { post } from "./bridge";
 import { isComposingEnter } from "./ime";
@@ -32,8 +33,9 @@ export function botBody(message: MessageView, components: Record<string, Compone
     const text = document.createElement("div");
     text.className = "markdown";
     text.innerHTML = renderMarkdown(piece, message.id);
+    enhanceMarkdownCards(text);
     // A long bot reply folds behind an expand control (long-reply.ts); a notice and a short reply stay as they were.
-    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`, piece) : text);
+    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`) : text);
   };
   // A component in it spans the reply edge to edge, and the reply the whole message column: the
   // bubble is its frame, as a tile is on the Board (a plugin's own component keeps its place).

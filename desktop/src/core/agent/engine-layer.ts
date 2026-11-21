@@ -22,7 +22,7 @@
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { realFolder } from "../inline-blocks";
+import { realFolder } from "../real-folder";
 
 /** What a bot not named in `promptLayout.v2` gets: M8 flips this. */
 export const ENGINE_LAYER_DEFAULT = true;

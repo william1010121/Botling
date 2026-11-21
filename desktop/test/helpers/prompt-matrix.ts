@@ -1,18 +1,8 @@
 // The render matrix of the prompt architecture (docs: .bot/artifacts/prompt-architecture/design.md §6, step M1).
 //
 // Every combination of engine, bot kind, settings and plugin sections that `botPrompts` + `desktopPrompts` can be called with,
-// rendered and hashed. test/fixtures/prompt-matrix.json holds the SHA-256 of each combination as the code wrote it before M1
-// (the patch chain of `desktopPrompts`); the builder in src/core/prompt-arch/ must give the same bytes for every one of them.
-// M2 (plugin slots, 2026-11-20) re-recorded it on purpose: a plugin gives one-line slot entries (reply.output, actions.tags, state.extra) instead of
-// free sections, the report plugin's text moved into its skill, and the report page sentences are the core's.
-// A prompt change made on purpose re-records the fixture (see prompt-matrix.test.ts) and says so in the commit.
-//
-// The matrix is a seeded enumeration, not a recording of calls: the same code gives the same cases on any machine. A full
-// factorial of every setting is millions of cases, so it is the union of
-//   - `corner`: the full factorial of the settings that change the text most (engine pair × bot kind × inline guidance × app
-//     workers × delegation × plugin slot entries), the others at one default;
-//   - `identity`: engine pair × bot kind × heads × worktree × instructions × results × language, the rest at one default;
-//   - `random`: 6,000 draws over every setting at once (seed below).
+// rendered and hashed. test/fixtures/prompt-matrix.json holds the SHA-256 of each combination; a prompt change made on purpose
+// re-records the fixture (see prompt-matrix.test.ts) and says so in the commit.
 import { createHash } from "node:crypto";
 import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots, type BotPrompts, type HeadsSettings, type ResultPublishing, type SlotEntry } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../../src/core/orchestration/default-rules";
@@ -91,8 +81,6 @@ export interface MatrixCase {
   results: ResultPublishing;
   language: "en" | "zh-Hant";
   heads: number;
-  inlineBlocks: boolean;
-  desktopInlineBlocks: boolean;
   claudeWorkers: boolean;
   delegation: "onRequest" | null;
   sections: number;
@@ -104,7 +92,7 @@ export interface MatrixCase {
 const RESULTS: ResultPublishing[] = ["artifactUnlessSensitive", "localOnly", "artifactAlways"];
 const BASE: MatrixCase = {
   engine: "claude", desktopEngine: "claude", kind: 1, bareDesktopProfile: false, instructions: "Prefer small diffs.", instructionsFile: null, tree: "none",
-  results: "artifactUnlessSensitive", language: "en", heads: 0, inlineBlocks: true, desktopInlineBlocks: true, claudeWorkers: true, delegation: null,
+  results: "artifactUnlessSensitive", language: "en", heads: 0, claudeWorkers: true, delegation: null,
   sections: 2, otherRules: false, agyRuntime: true, parentName: "botling",
 };
 
@@ -124,13 +112,13 @@ export const SEED = 20261119;
 
 export function* matrixCases(): Generator<MatrixCase> {
   // corner: the settings that change the text the most.
-  for (const engine of ENGINES) for (let kind = 0; kind < KINDS.length; kind++) for (const [inlineBlocks, desktopInlineBlocks] of [[false, false], [true, true], [true, false], [false, true]])
+  for (const engine of ENGINES) for (let kind = 0; kind < KINDS.length; kind++)
     for (const claudeWorkers of [true, false]) for (const delegation of [null, "onRequest"] as const) for (let sections = 0; sections < SECTION_SETS.length; sections++)
-      yield { ...BASE, engine, desktopEngine: engine, kind, inlineBlocks, desktopInlineBlocks, claudeWorkers, delegation, sections };
+      yield { ...BASE, engine, desktopEngine: engine, kind, claudeWorkers, delegation, sections };
   // engine pairs the tests use (a head written for one engine patched as another).
   for (const engine of ENGINES) for (const desktopEngine of ENGINES) if (engine !== desktopEngine) for (let kind = 0; kind < KINDS.length; kind++)
-    for (const inlineBlocks of [false, true]) for (const claudeWorkers of [true, false]) for (const sections of [0, 2, 4])
-      yield { ...BASE, engine, desktopEngine, kind, inlineBlocks, desktopInlineBlocks: inlineBlocks, claudeWorkers, sections };
+    for (const claudeWorkers of [true, false]) for (const sections of [0, 2, 4])
+      yield { ...BASE, engine, desktopEngine, kind, claudeWorkers, sections };
   // identity: who the bot is and what it is told about itself.
   for (const engine of ENGINES) for (let kind = 0; kind < KINDS.length; kind++) for (let heads = 0; heads < HEADS.length; heads++)
     for (const tree of ["none", "tree", "same-as-folder"] as const) for (const instructions of [null, "Prefer small diffs.\nSecond line."]) for (const instructionsFile of [null, "/p/instr.md"])
@@ -142,11 +130,10 @@ export function* matrixCases(): Generator<MatrixCase> {
   for (let i = 0; i < RANDOM_DRAWS; i++) {
     const engine = pick(ENGINES);
     const same = rnd() < 0.85;
-    const inlineBlocks = pick([true, false]);
     yield {
       engine, desktopEngine: same ? engine : pick(ENGINES), kind: Math.floor(rnd() * KINDS.length), bareDesktopProfile: rnd() < 0.2,
       instructions: pick([null, "Prefer small diffs.", "Line one.\nLine two."]), instructionsFile: pick([null, null, "/p/instr.md"]), tree: pick(["none", "none", "tree", "same-as-folder"] as const),
-      results: pick(RESULTS), language: pick(["en", "zh-Hant"] as const), heads: Math.floor(rnd() * HEADS.length), inlineBlocks, desktopInlineBlocks: rnd() < 0.9 ? inlineBlocks : !inlineBlocks,
+      results: pick(RESULTS), language: pick(["en", "zh-Hant"] as const), heads: Math.floor(rnd() * HEADS.length),
       claudeWorkers: pick([true, true, false]), delegation: pick([null, null, "onRequest"] as const), sections: Math.floor(rnd() * SECTION_SETS.length), otherRules: rnd() < 0.15,
       agyRuntime: rnd() < 0.8, parentName: pick([null, "botling"]),
     };
@@ -172,11 +159,11 @@ export function renderCase(c: MatrixCase): { base: BotPrompts; desktop: BotPromp
   const attached = c.tree === "tree" ? TREE : c.tree === "same-as-folder" ? kind.folder : null;
   (globalThis as { __promptMatrixAgyRuntime?: boolean }).__promptMatrixAgyRuntime = c.agyRuntime;
   const base = botPrompts({
-    profile, engine: c.engine, heads: HEADS[c.heads], language: c.language, results: c.results, workingFolder: attached, rules, inlineBlocks: c.inlineBlocks,
+    profile, engine: c.engine, heads: HEADS[c.heads], language: c.language, results: c.results, workingFolder: attached, rules,
     parentName: kind.parent ? c.parentName : null,
   });
   const maintainer = kind.maintainer ? { checkCommand: "check-cmd", shotCommand: "shot-cmd", siteToolsFolder: "/data/browser-tools" } : null;
-  const desktop = desktopPrompts(base, desktopProfile as never, c.desktopEngine, c.claudeWorkers, SECTION_SETS[c.sections]!.sections, rules, c.desktopInlineBlocks, maintainer);
+  const desktop = desktopPrompts(base, desktopProfile as never, c.desktopEngine, c.claudeWorkers, SECTION_SETS[c.sections]!.sections, rules, maintainer);
   return { base, desktop };
 }
 

@@ -18,7 +18,7 @@ const builders = Object.entries(notes).filter(([name]) => !NOT_BUILDERS.has(name
 
 describe("the note registry is whole", () => {
   it("every builder has a kind, and every kind names a builder", () => {
-    expect(builders.length).toBeGreaterThan(100);
+    expect(builders.length).toBeGreaterThan(80);
     expect(builders.map(([name]) => name).sort()).toEqual(Object.keys(NOTE_KINDS).sort());
     for (const kind of Object.values(NOTE_KINDS)) expect(kind, kind).toMatch(/^[a-z]+(-[a-z]+)*(\.[a-z]+(-[a-z]+)*)?$/);
   });
@@ -44,10 +44,9 @@ describe("the note registry is whole", () => {
   });
 });
 
-// Every builder and constant, called with fixed sentinel arguments (a string is «its parameter's name», so a parameter placed in the wrong spot or
-// dropped shows; booleans, numbers, nulls and lists are tried both ways), compared with the text recorded in test/fixtures/prompt-arch-notes.golden.json.
-// The record was made from the moved builders and checked against the literals main had (every static piece of text of a builder appears verbatim in
-// main's src/core). A one-byte change to any note fails here; a note changed on purpose is changed in the record too (the diff of that file is the review).
+// Every builder and constant, called with fixed sentinel arguments, compared with the text recorded in
+// test/fixtures/prompt-arch-notes.golden.json. A one-byte change to any note fails here; a note changed on purpose
+// is changed in the record too (the diff of that file is the review).
 type Recorded = { text?: string; cases?: { args: unknown[]; text: string }[] };
 const golden = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "prompt-arch-notes.golden.json"), "utf8")) as Record<string, Recorded>;
 describe("every note is the text recorded for it", () => {
@@ -113,11 +112,12 @@ describe("B3: the main bot's routine note carries no project list", () => {
   it("the routine note is the one sentence and the ask, whatever the project list is", () => {
     const summary = parseRoutine(DAILY_SUMMARY)!;
     const main = routinePrompt(summary, "main");
-    expect(main).toBe(notes.routineWakeMain("Daily summary", main.slice(main.indexOf('. ') + 2, -1)));
+    expect(main).toBe(notes.routineWakeMain("Daily summary", main.slice(main.indexOf(". ") + 2, -1)));
     expect(main.startsWith('(App: Time for the routine "Daily summary". ')).toBe(true);
     expect(main).not.toContain("Project list");
     expect(main.split("\n")).toHaveLength(1);
   });
+
   it("a manager's and a bot's note are as they were", () => {
     const job = parseRoutine("0 9 * * * Standup: say hi")!;
     expect(routinePrompt(job, "manager")).toBe('(App: Time for the routine "Standup": say hi. When done, report the result in one sentence; if the user needs to decide something, attach a choices block.)');
@@ -130,7 +130,7 @@ describe("B4: the component note lists components without re-explaining the tags
   const old = [
     "A (command) one fills itself from its own Command:", "A (JSON) one needs its JSON inside the tag", "an empty one draws nothing", '"Board command:" is never run by the chat',
     "call app_component_usage with its name for its data format and options before you fill it.", "asks Maintainer to change one, make a new one, or give you one from the shared library.",
-    "<show name=\"name\"></show> is all it needs", "<component name=\"name\">request</component>",
+    '<show name="name"></show> is all it needs', '<component name="name">request</component>',
   ];
 
   it("the header is the count, then only what no other text says", () => {
@@ -141,39 +141,17 @@ describe("B4: the component note lists components without re-explaining the tags
     expect(header.endsWith(")")).toBe(true);
     // From about 1,650 characters before: the list's header is a third of that now.
     expect(header.length).toBeLessThan(600);
-    expect(text).toContain('\n- status (JSON): A status card.\n- chart (command): A chart.');
+    expect(text).toContain("\n- status (JSON): A status card.\n- chart (command): A chart.");
     expect(header).toContain("ccb.save");
   });
-  it("the lookup exception stays only for a bot whose instructions carry examples", () => {
-    expect(knowledgeFull(knowledge)).not.toContain("needs no lookup");
-    expect(knowledgeFull({ ...knowledge, examples: true })).toContain("needs no lookup for the kinds and types its examples show; for any other kind or type call app_component_usage first.");
-  });
-  it("a bot that reaches the rest through cards is told the same list in a short header, then one line", () => {
-    const text = knowledgeFull({ ...knowledge, viaCards: { hidden: 3 } });
-    expect(text.startsWith("(App: Components in the chat, one line each below.")).toBe(true);
-    expect(text).not.toContain("at most 20");
-    expect(text.endsWith("\n" + notes.viaCardsNote(3))).toBe(true);
-    expect(notes.viaCardsNote(0)).toContain("Any other component is not listed here.");
-    expect(knowledgeFull({ ...knowledge, viaCards: { hidden: 0 } })).toContain("\n(App: Any other component is not listed here.");
-  });
+
   it("what changed is still told as it was", () => {
     const now: ComponentKnowledge = { ...knowledge, own: [{ name: "status", text: "- status (JSON): New." }, ...knowledge.own.slice(1)] };
     expect(knowledgeChanges(now, knowledge)).toBe("(App: Components were updated; only what changed since you were last told, the rest is as before. You have 2 / 20.)\nChanged (this replaces what you had):\n- status (JSON): New.");
     expect(knowledgeChanges(knowledge, knowledge)).toBeNull();
   });
-  // B5 (M4 fix round): a head that writes only <card> is never taught <show>, in the list header or in the note for a component the user names with /.
-  it("a head that writes only <card> is not told about <show> (the list header, the / mention)", () => {
-    for (const k of [{ ...knowledge, cardsOnly: true }, { ...knowledge, viaCards: { hidden: 3 }, cardsOnly: true }, { ...knowledge, viaCards: { hidden: 3 }, examples: true, cardsOnly: true }]) {
-      const text = knowledgeFull(k);
-      expect(text).not.toContain("<show");
-      expect(text.slice(0, text.indexOf("\n"))).toContain("ccb.save");
-    }
-    expect(knowledgeFull(knowledge)).toContain("<show> also takes");
-    const mention = notes.componentMention(true, '"status"', "- status: A card.", true);
-    expect(mention).not.toContain("<show");
-    expect(mention).toContain("write <card title=");
+
+  it("componentMention explains <show> for explicit /name mentions", () => {
     expect(notes.componentMention(true, '"status"', "- status: A card.")).toContain('<show name="name">JSON</show> draws one');
-    // Told again when a bot's way of drawing changes.
-    expect(knowledgeChanges({ ...knowledge, cardsOnly: true }, knowledge)).toBe(knowledgeFull({ ...knowledge, cardsOnly: true }));
   });
 });

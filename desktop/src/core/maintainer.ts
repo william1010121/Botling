@@ -22,7 +22,7 @@
 //
 // Since Phase 5a: specs (the built-in plugin botling.component-studio), reports, revert and component shots (main/shot.ts). 2.0 gaps: design flows; installs take a folder or
 // a git URL (npm packages and archives: not yet).
-import { askAlreadyInLibrary, askChange, askListFull, askNew, askPinOnly, cardAsk, cardNotAdded, cardWorkerNotInLibrary, cardWorkerPinOnly, componentGiven, componentNotAdded, componentNotForCard, componentReady, componentTakenOff, folderAlreadyAllowed, hotUpdateBroken, listFull, listNotInLibrary, listPinOnly, noAskWaiting, noSuchBotNoListChange, pluginAllowed, pluginLive, refreshAsk } from "./prompt-arch/notes";
+import { askAlreadyInLibrary, askChange, askListFull, askNew, askPinOnly, componentGiven, componentNotAdded, componentTakenOff, folderAlreadyAllowed, hotUpdateBroken, listFull, listNotInLibrary, listPinOnly, noSuchBotNoListChange, pluginAllowed, pluginLive, refreshAsk } from "./prompt-arch/notes";
 import { mkdirSync, cpSync, renameSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -36,7 +36,6 @@ import type { BotRequest } from "./reply";
 import { MAINTAINER_ID } from "./store/records";
 import { Layout, TOOLBOX, type BotProfile } from "./store/workspace";
 import { LibraryGit, shortened, firstLine, fetchPlugin, installSummary, arrivalLead, folderAnswer, problemReport } from "./maintainer-library";
-import { isUnnamedCardAsk, unnamedCardAsk } from "./worker-cards";
 import type { ComponentAsk, InstallProposal, MaintainerDeps, ReportCard } from "./maintainer-library";
 
 // The library functions live in maintainer-library.ts; this file keeps exporting every name it exported.
@@ -66,8 +65,6 @@ export function standardFolder(path: string): string {
 /** A manifest's text as one JSON-quoted line (control characters escaped, at most 100 characters) before it goes into a message to Maintainer. */
 const quoted = (text: string): string => JSON.stringify(text.slice(0, 100));
 
-/** The most card asks kept for a restart (the oldest go first). */
-const CARD_ASKS_MAX = 200;
 /**
  * Said to Maintainer with every card ask: re-running a command is the app's own feature, never a component's (2026-11-18: a card worker asked for a component with its own
  * "refresh" button and Maintainer went looking for a re-run API there is none of). The same rule is in the component editor's file and the plugin guide's components reference.
@@ -79,13 +76,12 @@ const ASKS_REFRESH = /refresh|reload|re-?run|重新整理|重新載入|重新执
 
 export class MaintainerDesk {
   readonly git: LibraryGit;
-  /** The asks waiting for an answer. A card worker's are kept in `card-asks.json` (`saveCardAsks`) and read back at start; a bot's own are in memory only. */
+  /** The asks waiting for an answer (in memory). */
   private asks: ComponentAsk[] = [];
   private installing = new Set<string>();
 
   constructor(private readonly deps: MaintainerDeps) {
     this.git = new LibraryGit(join(deps.root, "plugins"));
-    this.asks = this.loadCardAsks();
     // The library asks the plugin library's git about earlier versions (`ComponentLibrary.git`).
     deps.library.git = this.git;
     this.git.onPrepared = () => deps.library.forgetHistory();
@@ -117,13 +113,6 @@ export class MaintainerDesk {
         case "component":
           later.push(() => this.requestComponentChange(request.name, request.request, from.id === mainId ? "Main bot" : from.profile.name, from, []));
           break;
-        // A card worker's own kinds (worker-cards.ts), made by the app from the card's record: never parsed from text, and never a plain `component` request.
-        case "cardNeed":
-          later.push(() => this.requestCardNeed(request.request, from, request.card));
-          break;
-        case "cardUsage":
-          later.push(() => this.requestCardUsage(request.name, request.request, from, request.card));
-          break;
         case "plugin":
           if (!isMaintainer) later.push(() => this.handTo(`${from.id === mainId ? "Main bot" : from.profile.name}'s request for Botling: ${request.request}`));
           break;
@@ -132,7 +121,7 @@ export class MaintainerDesk {
           break;
         case "giveComponent":
         case "takeComponent":
-          if (isMaintainer) later.push(() => this.changeList(request.kind === "giveComponent", request.name, request.bot, request.kind === "giveComponent" ? request.id : undefined));
+          if (isMaintainer) later.push(() => this.changeList(request.kind === "giveComponent", request.name, request.bot));
           break;
         case "componentDeclined":
           if (isMaintainer) later.push(() => this.decline(request.id, request.reason));
@@ -214,41 +203,6 @@ export class MaintainerDesk {
   }
 
   /**
-   * A card worker describes a chart it needs (`cardNeed`): the only thing of a card that reaches Maintainer. The worker named nothing and chose nothing: what is built (a new
-   * component, or a new kind in an existing one), its name and where it goes are Maintainer's. The ask is kept with the worker's task id and an id of its own, which the answer
-   * (`<give-component id>`, `<component-declined id>`) must carry; the worker's earlier ask is replaced by this one. It never touches the bot's list, and its limit is no part of it.
-   */
-  requestCardNeed(rawRequest: string, bot: Bot, card: string) {
-    const request = rawRequest.trim();
-    if (!request || !card) return;
-    const botName = this.nameOf(bot);
-    const ask: ComponentAsk = { key: randomUUID().slice(0, 8).toLowerCase(), name: unnamedCardAsk(request), botId: bot.id, request, userAsked: shortened(bot.lastAsked, 300), stamp: "", changing: false, card };
-    this.asks = this.asks.filter((other) => other.card !== card);
-    this.asks.push(ask);
-    this.saveCardAsks();
-    // A chart the worker only described has no name yet: nothing in the library is "worked on" until Maintainer picks one.
-    const note = cardAsk(botName, REFRESH_NOTE, ask.key);
-    this.handTo(`${botName} asks for a chart it describes without naming a component: ${request}${note}`);
-  }
-
-  /**
-   * A card worker names a component (`cardUsage`): a lookup, not a request. One the library has is answered by the app at once with its usage (a pin-only one is not available)
-   * and Maintainer is not woken; it can never get a component changed (it may have read web text). A name the library does not have (or that is no name) is the worker's guess,
-   * not a name to build under: it becomes a described need, with the name only a hint in the description.
-   */
-  requestCardUsage(rawName: string, rawRequest: string, bot: Bot, card: string) {
-    const name = safeName(rawName);
-    const library = this.deps.library;
-    if (name && library.names.includes(name)) {
-      bot.workers.tellCardWorker(card, library.pinOnly(name)
-        ? componentNotForCard(name)
-        : this.cardReadyText(name, name, false));
-      return;
-    }
-    this.requestCardNeed(`${rawRequest.trim()}\n(The worker called it ${JSON.stringify((name || rawName).slice(0, 100))}: a hint only, not the name to give it.)`, bot, card);
-  }
-
-  /**
    * "Report a problem…" in a component card's ⋯ menu (`reportComponentProblem`): the user's words go to
    * Maintainer by the same road as a bot's <component> request, with whose chat the card is in, how it
    * refreshes, when its data is from, and the screenshot of the card (kept in that bot's attachments).
@@ -316,12 +270,6 @@ export class MaintainerDesk {
     return askNew(botName, countedComponents(own, this.deps.library.builtInNames()).length, limit, answerBack);
   }
 
-  /** What a card worker is told when the component it asked for is in the library (`instead`: what it was named when it asked, if differently). */
-  private cardReadyText(name: string, asked: string, changed: boolean): string {
-    const instead = asked === name || isUnnamedCardAsk(asked) ? "" : ` in place of the "${asked}" you asked for`;
-    return componentReady(name, instead, !!changed, this.deps.library.catalog([name]));
-  }
-
   private nameOf(bot: Bot) {
     return bot.id === this.deps.mainBot()?.id ? "Main bot" : bot.profile.name;
   }
@@ -334,12 +282,6 @@ export class MaintainerDesk {
     const instead = ask.name === name ? "" : ` in place of the "${ask.name}" you asked for`;
     const request = ask.request ? ` (your request: ${shortened(ask.request, 200)})` : "";
     const user = ask.userAsked ? ` The user had asked you: "${ask.userAsked}".` : "";
-    if (ask.card) {
-      // A card worker asked: the card is filled by that worker, not by the bot (worker-cards.ts).
-      bot.workers.tellCardWorker(ask.card, this.cardReadyText(name, ask.name, changed));
-      bot.appNotice(changed ? `${maker ?? "Maintainer"} changed ${shown} for a card of ${this.nameOf(bot)}.` : `${maker ?? "Maintainer"} added ${shown} for a card of ${this.nameOf(bot)}.`);
-      return;
-    }
     bot.appMessage(arrivalLead(name, changed) + `${instead}${request}.${user} Answer that now: draw it with <show name="${name}">…</show> as its usage says, with one short sentence in the user's language. Do not ask Maintainer for it again.)\n${library.catalog([name])}`);
     bot.appNotice(changed ? `${maker ?? "Maintainer"} changed ${shown} as ${this.nameOf(bot)} asked.` : `${maker ?? "Maintainer"} added ${shown} to your components.`);
   }
@@ -347,8 +289,7 @@ export class MaintainerDesk {
   /** The library changed: components bots asked for that are in it now go on their lists (`deliverAskedComponents`). */
   deliverAsked() {
     for (const ask of [...this.asks]) {
-      // A card worker's ask is answered by Maintainer under its id alone (`changeList`, `decline`): a library that gains some name answers no card.
-      if (ask.card || ask.changing || !this.deps.library.names.includes(ask.name)) continue;
+      if (ask.changing || !this.deps.library.names.includes(ask.name)) continue;
       const bot = this.deps.bots().find((candidate) => candidate.id === ask.botId);
       if (!bot) { this.asks = this.asks.filter((other) => other !== ask); continue; }
       if (!this.giveComponent(ask.name, bot)) continue;
@@ -380,68 +321,15 @@ export class MaintainerDesk {
   decline(rawId: string, rawReason: string) {
     const id = rawId.trim().toLowerCase();
     const ask = this.asks.find((candidate) => candidate.key === id);
-    if (!ask) { this.unmatchedAsk("<component-declined>", id, this.asks.filter((candidate) => candidate.card)); return; }
+    if (!ask) return;
     this.asks = this.asks.filter((other) => other !== ask);
-    if (ask.card) this.saveCardAsks();
     const bot = this.deps.bots().find((candidate) => candidate.id === ask.botId);
     if (!bot) return;
     const reason = rawReason.trim();
     const said = reason ? ` Maintainer said: "${shortened(reason, 500)}".` : "";
     const user = ask.userAsked ? ` The user had asked you: "${ask.userAsked}".` : "";
-    if (ask.card) {
-      // A card ask is always a described need (`requestCardNeed`): it is "the chart you described", never a placeholder name.
-      bot.workers.tellCardWorker(ask.card, cardNotAdded(said));
-      bot.appNotice(`Maintainer did not add a component for a card:` + (reason ? " " + shortened(firstLine(reason), 160) : ""));
-      return;
-    }
     bot.appMessage(componentNotAdded(ask.name, !!ask.changing, said, user));
     bot.appNotice((ask.changing ? `Maintainer did not change ${ask.name}:` : `Maintainer did not add ${ask.name}:`) + (reason ? " " + shortened(firstLine(reason), 160) : ""));
-  }
-
-  /**
-   * An answer whose id names no waiting ask (answered already, or mistyped) reaches nothing: it is logged and told to Maintainer with the ids that still wait, so it can answer again with
-   * the right one. `id` is Maintainer's text: one quoted, cut line.
-   */
-  private unmatchedAsk(tag: string, id: string, waiting: readonly ComponentAsk[]) {
-    const shownId = JSON.stringify(id.slice(0, 40));
-    const ids = waiting.map((ask) => ask.key);
-    this.deps.log(`${tag}: no waiting ask has the id ${shownId}; dropped${ids.length ? ` (waiting: ${ids.join(", ")})` : ""}`);
-    this.maintainer?.queueNote(noAskWaiting(shownId, ids.length ? ` Card asks still waiting: ${ids.join(", ")}.` : ""));
-  }
-
-  // ------------------------------------------------------------------------------------------
-  // The card asks that wait, kept across a restart
-
-  private get cardAsksFile() { return join(this.deps.root, "card-asks.json"); }
-
-  /** The card asks that wait (`card-asks.json`), written whenever one comes or goes; a bot's own asks are not kept. A failed write is logged, never thrown. */
-  private saveCardAsks() {
-    const cards = this.asks.filter((ask) => ask.card).slice(-CARD_ASKS_MAX);
-    try {
-      if (!cards.length && !existsSync(this.cardAsksFile)) return;
-      writeFileAtomic(this.cardAsksFile, JSON.stringify(cards));
-    } catch (error) {
-      this.deps.log(`card asks not kept: ${(error as Error).message}`);
-    }
-  }
-
-  /** The card asks kept before the app went away; a missing or damaged file, and any entry of the wrong shape, is none. An ask whose bot or card is gone is dropped when it is answered, as before. */
-  private loadCardAsks(): ComponentAsk[] {
-    let value: unknown;
-    try { value = JSON.parse(readFileSync(this.cardAsksFile, "utf8")); } catch { return []; }
-    if (!Array.isArray(value)) return [];
-    const asks: ComponentAsk[] = [];
-    for (const each of value.slice(-CARD_ASKS_MAX)) {
-      if (!each || typeof each !== "object" || Array.isArray(each)) continue;
-      const row = each as Record<string, unknown>;
-      if (typeof row.key !== "string" || !/^[0-9a-f]{8}$/.test(row.key) || asks.some((ask) => ask.key === row.key)) continue;
-      if (typeof row.card !== "string" || !row.card || typeof row.botId !== "string" || !row.botId || typeof row.name !== "string" || typeof row.request !== "string") continue;
-      asks.push({
-        key: row.key, name: row.name.slice(0, 100), botId: row.botId, request: row.request.slice(0, 5_000), card: row.card,
-        userAsked: typeof row.userAsked === "string" ? row.userAsked.slice(0, 300) : "", stamp: typeof row.stamp === "string" ? row.stamp : "", changing: false,
-      });
-    }
-    return asks;
   }
 
   /** The bot a tag names (`componentHolder(named:)`). */
@@ -453,45 +341,26 @@ export class MaintainerDesk {
   }
 
   /** Maintainer's `<give-component>` / `<take-component>` (`changeComponentList`). */
-  changeList(give: boolean, rawName: string, botName: string, askId?: string) {
+  changeList(give: boolean, rawName: string, botName: string) {
     const maintainer = this.maintainer;
     const bot = this.holder(botName);
     if (!bot) { maintainer?.queueNote(noSuchBotNoListChange(botName)); return; }
     const name = this.deps.library.names.find((candidate) => candidate.toLowerCase() === rawName.toLowerCase()) ?? rawName;
     const shown = this.nameOf(bot);
     if (give) {
-      const waiting = this.asks.filter((ask) => ask.botId === bot.id && ask.card);
-      if (askId !== undefined) {
-        // An id is the answer to a chart a card worker only described: the worker whose ask carries that id gets it, and no list changes. Nothing else answers a card: an id that names
-        // no waiting ask of this bot (answered already, or wrong) is logged and told to Maintainer, never given to another card and never a change of the bot's list.
-        const id = askId.trim().toLowerCase();
-        const forCard = waiting.find((ask) => ask.key === id);
-        if (!forCard) { this.unmatchedAsk("<give-component>", id, waiting); return; }
-        if (!this.deps.library.names.includes(name)) { maintainer?.queueNote(cardWorkerNotInLibrary(name, forCard.key)); return; }
-        if (this.deps.library.pinOnly(name)) { maintainer?.queueNote(cardWorkerPinOnly(name, forCard.key)); return; }
-        this.asks = this.asks.filter((other) => other !== forCard);
-        this.saveCardAsks();
-        this.arrived(name, forCard, bot, "Maintainer");
-        return;
-      }
-      // No id: this is the bot's own plain give, and it answers no card, whatever waits (the card asks that still wait are said, with their ids, in the one note Maintainer gets).
-      const hint = waiting.length ? ` That <give-component> had no id, so it answered no card. Card asks of ${shown} still waiting: ${waiting.map((ask) => ask.key).join(", ")}. To answer one, repeat it with id="…".` : "";
-      const note = (text: string) => maintainer?.queueNote(`${text}${hint}`);
-      if (!this.deps.library.names.includes(name)) { note(listNotInLibrary(name, shown)); return; }
-      if (this.deps.library.pinOnly(name)) { note(listPinOnly(name, shown)); return; }
+      if (!this.deps.library.names.includes(name)) { maintainer?.queueNote(listNotInLibrary(name, shown)); return; }
+      if (this.deps.library.pinOnly(name)) { maintainer?.queueNote(listPinOnly(name, shown)); return; }
       if (!this.giveComponent(name, bot)) {
-        note(listFull(shown, countedComponents(bot.ownComponentNames, this.deps.library.builtInNames()).length, COMPONENT_LIMIT, name));
+        maintainer?.queueNote(listFull(shown, countedComponents(bot.ownComponentNames, this.deps.library.builtInNames()).length, COMPONENT_LIMIT, name));
         return;
       }
-      // A card worker's ask is never this reply's (it is answered under its id above).
-      const asked = this.asks.find((ask) => ask.botId === bot.id && !ask.card && ask.name === name) ?? this.asks.find((ask) => ask.botId === bot.id && !ask.card && !ask.changing);
+      const asked = this.asks.find((ask) => ask.botId === bot.id && ask.name === name) ?? this.asks.find((ask) => ask.botId === bot.id && !ask.changing);
       if (asked) {
         this.asks = this.asks.filter((other) => other !== asked);
         this.arrived(name, asked, bot, "Maintainer");
       } else {
         bot.queueNote(componentGiven(name));
       }
-      if (hint) maintainer?.queueNote(hint.trim());
     } else if (this.takeComponent(name, bot)) {
       bot.queueNote(componentTakenOff(name));
       this.deliverAsked();

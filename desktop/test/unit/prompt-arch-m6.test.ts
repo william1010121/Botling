@@ -7,18 +7,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
-  ALL_FRAGMENTS, composeAgyWorker, composeAgyWorkerStandalone, composeCardWorker, composeClaudeWorker,
+  ALL_FRAGMENTS, composeAgyWorker, composeAgyWorkerStandalone, composeClaudeWorker,
   composeCodexWorker, composeCodexWorkerStandalone, composeComponentEditorBody, composeComponentEditorV2,
   composeSummarizer, composeWorker, makeContext, normalize, sectionSizes,
   type Composed, type PromptContext, type SectionId, type SlotEntry,
 } from "../../src/core/prompt-arch";
-import { cardArtifactsDir } from "../../src/core/prompt-arch/fragments/v2-workers";
 import {
-  V2_AGY_WORKER_BUDGET, V2_CARD_WORKER_BUDGET, V2_CLAUDE_WORKER_BUDGET,
+  V2_AGY_WORKER_BUDGET, V2_CLAUDE_WORKER_BUDGET,
   V2_CODEX_WORKER_BUDGET, V2_EDITOR_BUDGET, V2_SUMMARIZER_BUDGET, V2_WORKER_SECTION_BUDGETS,
 } from "../../src/core/prompt-arch/schema";
 import { AgyAcpAdapter } from "../../src/core/agent/agy-workers";
-import { CARD_REDO_WORKER, CARD_WORKER, CARD_WORKER_TOOLS, claudeWorkerPolicy } from "../../src/core/agent/claude-workers";
+import { claudeWorkerPolicy } from "../../src/core/agent/claude-workers";
 import { CodexHead, CodexThreads } from "../../src/core/agent/codex-head";
 import { CodexThreadAdapter } from "../../src/core/agent/codex-thread";
 import type { CodexConfig, CodexSession } from "../../src/core/agent/codex";
@@ -30,7 +29,6 @@ import { coreProcessOptions } from "../../src/core/core-process";
 import { Core } from "../../src/core/server";
 import { CoreSend } from "../../src/core/server/send";
 import { ProcessLedger } from "../../src/core/process/ledger";
-import { CARD_REDO_EFFORT, CARD_REDO_MODEL, CARD_SHOWS_MAX, cardRedoInstructions, cardSystemPrompt, cardSystemRules, type CardBrief } from "../../src/core/worker-cards";
 import { componentEditorAgent } from "../../src/core/maintainer-text";
 import { prepareLibrary } from "../../src/core/maintainer-library";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
@@ -117,7 +115,6 @@ function workerCtx(overrides: {
     profile,
     engine,
     rules,
-    inlineBlocks: true,
     workingFolder: overrides.workingFolder ?? null,
   });
   return makeContext(input, {
@@ -126,7 +123,6 @@ function workerCtx(overrides: {
     claudeWorkers: true,
     slots: overrides.slots ?? CORE_SLOT_ENTRIES,
     rules,
-    inlineBlocks: true,
   });
 }
 
@@ -185,48 +181,13 @@ describe("M6 Claude execution worker", () => {
     expect(composeClaudeWorker({}).text).not.toContain("CUSTOM_LOOKUP_MARKER");
   });
 
-  it("ClaudeWorkers spawn passes v2 worker text, B15 card-only text, Opus redoCard card-only text (non-lean, full tools), and null-cardSystem fail-closed guard", async () => {
-    const runSpawn = async (kind: "normal" | "card" | "card-redo", cardSysOverride?: string | null) => {
-      const dir = tempDir(`claude-w-${kind}-`);
-      const cardSys = cardSysOverride !== undefined ? cardSysOverride : cardSystemRules(join(dir, ".bot", "card-scripts"));
-      const h = claudeHarness(dir, { cardSystem: () => cardSys, coordinatorName: () => "DemoBot" });
-      const extra = kind === "card" ? { [CARD_WORKER]: true } : kind === "card-redo" ? { model: CARD_REDO_MODEL, effort: CARD_REDO_EFFORT, [CARD_REDO_WORKER]: true } : {};
-      await h.workers.tool("app_handoff", { name: "Task", instructions: "Do it.", ...extra });
-      return { config: h.heads[0]!.config, cardSys, dir };
-    };
-    const v2Normal = await runSpawn("normal");
-    expect(v2Normal.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
-    expect(v2Normal.config.systemPrompt).toContain("DemoBot");
-    // B15: v2 card worker receives ONLY cardSystem (no claudeWorkerPolicy, no Files touched, no app_notify_owner).
-    const v2Card = await runSpawn("card");
-    expect(v2Card.config.systemPrompt).toBe(v2Card.cardSys);
-    expect(v2Card.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
-    expect(v2Card.config.systemPrompt).not.toContain("Files touched");
-    expect(v2Card.config.systemPrompt).not.toContain("app_notify_owner");
-    expect(v2Card.config.lean).toBe(true);
-    expect(v2Card.config.tools).toEqual(CARD_WORKER_TOOLS);
-
-    // B2: Opus redoCard in v2 gets clean v2 card system prompt (no Files touched, no app_notify_owner) while keeping Opus model and full tools (not lean).
-    const v2Redo = await runSpawn("card-redo");
-    expect(v2Redo.config.systemPrompt).toBe(v2Redo.cardSys);
-    expect(v2Redo.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
-    expect(v2Redo.config.systemPrompt).not.toContain("Files touched");
-    expect(v2Redo.config.systemPrompt).not.toContain("app_notify_owner");
-    expect(v2Redo.config.model).toBe(CARD_REDO_MODEL);
-    expect(v2Redo.config.effort).toBe(CARD_REDO_EFFORT);
-    expect(v2Redo.config.lean).toBeUndefined();
-    expect(v2Redo.config.tools).toBeUndefined();
-
-
-    // B4 (M3): fail-closed if cardSystem is null in v2 (both card and card-redo never get silent empty string "").
-    for (const kind of ["card", "card-redo"] as const) {
-      const nullCard = await runSpawn(kind, null);
-      expect(nullCard.config.systemPrompt!.length, `null cardSystem for ${kind}`).toBeGreaterThan(500);
-      expect(nullCard.config.systemPrompt!.startsWith("<role>\n")).toBe(true);
-      expect(nullCard.config.systemPrompt).toContain(join(nullCard.dir, "project", ".bot", "card-scripts"));
-      expect(nullCard.config.systemPrompt).not.toContain("Files touched");
-      expect(nullCard.config.systemPrompt).not.toContain("app_notify_owner");
-    }
+  it("ClaudeWorkers spawn passes v2 worker text with coordinatorName", async () => {
+    const dir = tempDir("claude-w-normal-");
+    const h = claudeHarness(dir, { coordinatorName: () => "DemoBot" });
+    await h.workers.tool("app_handoff", { name: "Task", instructions: "Do it." });
+    const config = h.heads[0]!.config;
+    expect(config.systemPrompt!.startsWith("<role>\n")).toBe(true);
+    expect(config.systemPrompt).toContain("DemoBot");
   });
 });
 
@@ -334,8 +295,8 @@ describe("M6 Codex execution worker", () => {
 
     // desktopPrompts for a Claude head composing codexWorkerSystem also filters out Claude-only slots.
     const profile = { id: "p-1", name: "Demo", role: "manager" as const, folder: "/p/demo", memoryPath: ".bot/memory.md", job: null, instructions: null };
-    const base = botPrompts({ profile, engine: "claude", inlineBlocks: true });
-    const dp = desktopPrompts(base, profile, "claude", true, slots, DEFAULT_ORCHESTRATION_RULES, true);
+    const base = botPrompts({ profile, engine: "claude" });
+    const dp = desktopPrompts(base, profile, "claude", true, slots, DEFAULT_ORCHESTRATION_RULES);
     expect(dp.codexWorkerSystem).not.toContain("CLAUDE_ONLY_REPLY_SLOT");
     expect(dp.codexWorkerSystem).toContain("COMPONENTS_ONLY_REPLY_SLOT");
   });
@@ -478,133 +439,6 @@ describe("M6 Antigravity execution worker", () => {
     adapter.start(record, "Check files.", { workerId: "w-1", run: 1, emit() {}, setEngineData() {} });
     expect(receivedRules).toBe(customRules);
     expect(received[0]).toBe("<role>\nM14_LOOKUP\n</role>");
-  });
-});
-
-describe("M6 Card worker (B15 & B2)", () => {
-  const scriptsA = "/projects/alpha/.bot/card-scripts";
-  const scriptsB = "/projects/beta/.bot/card-scripts";
-
-  it("M21: cardArtifactsDir handles POSIX /card-scripts, Windows \\card-scripts, and custom paths", () => {
-    expect(cardArtifactsDir("/projects/alpha/.bot/card-scripts")).toBe("/projects/alpha/.bot/artifacts");
-    expect(cardArtifactsDir("C:\\projects\\alpha\\.bot\\card-scripts")).toBe("C:\\projects\\alpha\\.bot\\artifacts");
-    expect(cardArtifactsDir("/projects/alpha/custom-scripts")).toBe("/projects/alpha/custom-scripts/artifacts");
-  });
-
-
-  it("composes v2 in schema order within budget, enforces B15 (no Files touched), preserves refresh/chart rules and T0 static prefix", () => {
-    const a = composeCardWorker({ scriptsDir: scriptsA });
-    const b = composeCardWorker({ scriptsDir: scriptsB });
-
-    const expectedOrder: SectionId[] = ["role", "invariants", "reply", "work", "engine", "bot"];
-    expect(parseV2Sections(a.text).map((s) => s.name)).toEqual(expectedOrder);
-    expectValidManifest(a, expectedOrder);
-    expect(a.text.length).toBeLessThanOrEqual(V2_CARD_WORKER_BUDGET);
-
-    // B15: no "Files touched" rule, no app_notify_owner.
-    expect(a.text).not.toContain("Files touched");
-    expect(a.text).not.toContain("app_notify_owner");
-
-    // Required card-refresh-rule & inline-example phrases stay intact.
-    expect(a.text).toContain("the app re-runs the command");
-    expect(a.text).toContain("its own refresh button");
-    expect(a.text).toContain("never ask for a refresh, reload or re-run button");
-    expect(a.text).toContain("inline-chart");
-    expect(a.text).toContain(String(CARD_SHOWS_MAX));
-
-    // T0 static prefix: sections 1-5 byte-identical across projects; project paths live only in <bot>.
-    expect(beforeBotSection(a.text)).toBe(beforeBotSection(b.text));
-    expect(beforeBotSection(a.text)).not.toContain(scriptsA);
-    expect(a.text).toContain(scriptsA);
-    expect(b.text).toContain(scriptsB);
-
-    // Same project -> identical fixed system prompt (no component library contents).
-    expect(cardSystemRules(scriptsA)).toBe(cardSystemRules(scriptsA));
-  });
-
-  it("B2/M8: cardSystemPrompt and cardRedoInstructions use v2 card rules and catalog-only redo message", () => {
-    const brief: CardBrief = { components: "inline-chart — charts", others: "", scriptsDir: scriptsA, usageDir: "/tmp/usage" };
-    const card = { title: "Metrics", prompt: "Show metrics", text: "old", shows: [], rejected: undefined, invalid: undefined, error: undefined };
-    expect(cardSystemPrompt(brief).startsWith("<role>\n")).toBe(true);
-    const redoV2 = cardRedoInstructions(card, brief, undefined);
-    expect(redoV2).toContain("inline-chart — charts");
-    expect(redoV2).toContain("(App: REDO.");
-    expect(redoV2).not.toContain("<role>\n");
-    expect(redoV2).not.toContain("Files touched");
-  });
-
-  it("M7 & B2/M8: BotCardWorkers uses v2 cardSystemNow and redoCard (Opus redo gets no Files touched)", async () => {
-    for (const layout of ["v2"] as const) {
-      const dir = tempDir(`bot-card-${layout}-`);
-      const folder = join(dir, "proj");
-      const profile: BotProfile = {
-        id: `bot-${layout}`,
-        name: "CardBot",
-        role: "manager",
-        avatar: "square",
-        folder,
-        storeDir: join(dir, "store"),
-        memoryPath: ".bot/memory.md",
-        tools: [],
-        job: null,
-        problem: null,
-        instructions: null,
-      };
-      const components = new ComponentsContext(dir, () => []);
-      const ledger = new ProcessLedger(join(dir, "children.json"));
-      const bot = new Bot({
-        profile,
-        headConfig: (_p, s) => ({ command: "claude", cwd: folder, sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt, allowedTools: [] }),
-        codexConfig: null,
-        prompts: () => botPrompts({ profile, engine: "claude", inlineBlocks: true }),
-        components,
-        ledger,
-        emit() {},
-        log() {},
-        approvalTimeoutMs: 0,
-        idleMs: 0,
-        interruptGraceMs: 0,
-      });
-
-      const sys = bot.workers.cardWorkers.cardSystemNow();
-      expect(sys).toBe(cardSystemRules(bot.cards.cardRules().scriptsDir));
-      expect(sys!.startsWith("<role>\n")).toBe(layout === "v2");
-
-      // Spy on app_handoff args for redoCard.
-      const handoffCalls: Record<PropertyKey, unknown>[] = [];
-      (bot.workers as any).claudeWorkerHost = {
-        tool: async (name: string, args: Record<PropertyKey, unknown>) => {
-          expect(name).toBe("app_handoff");
-          handoffCalls.push(args);
-          return { task_id: "redo-task-1", run: 1 };
-        },
-        close: async () => {},
-      };
-      const record: ChatRecord = {
-        id: "msg-1",
-        role: "bot",
-        text: "Done",
-        date: 1,
-        workerCards: [{ id: "card-1", title: "KPI", prompt: "Show KPI", taskId: "orig-task", status: "done", run: 1, text: "orig" }],
-      };
-      bot.records.push(record);
-
-      const res = await bot.workers.cardWorkers.redoCard("orig-task");
-      expect(res).toEqual({ taskId: "redo-task-1", run: 1 });
-      expect(handoffCalls).toHaveLength(1);
-      expect(handoffCalls[0]!.model).toBe(CARD_REDO_MODEL);
-      expect(handoffCalls[0]!.effort).toBe(CARD_REDO_EFFORT);
-      expect(handoffCalls[0]![CARD_REDO_WORKER]).toBe(true);
-      expect(handoffCalls[0]![CARD_WORKER]).toBeUndefined();
-      const instructions = String(handoffCalls[0]!.instructions);
-      if (layout === "v2") {
-        expect(instructions).not.toContain("Files touched");
-        expect(instructions).not.toContain("<role>\n");
-      } else {
-        expect(instructions).toContain("You are a card worker");
-      }
-      await bot.shutdown({ tidy: false });
-    }
   });
 });
 
@@ -793,7 +627,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
       profile,
       headConfig: (_p, s) => ({ command: "claude", cwd: folder, sessionId: s.sessionId, resume: false, systemPrompt: s.systemPrompt, allowedTools: [] }),
       codexConfig: null,
-      prompts: () => botPrompts({ profile, engine: "claude", inlineBlocks: true }),
+      prompts: () => botPrompts({ profile, engine: "claude" }),
       ledger,
       emit() {},
       log() {},
@@ -904,7 +738,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
         seenAgyCb = cfg.workerInstructionsFor;
         throw CAPTURED;
       },
-      prompts: () => botPrompts({ profile, engine: "codex", inlineBlocks: true }),
+      prompts: () => botPrompts({ profile, engine: "codex" }),
       codexWorkerInstructions: (locked) => (locked ? "BOT_CODEX_LOCKED" : "BOT_CODEX_OPEN"),
       agyWorkerInstructions: () => "BOT_AGY_V2",
       ledger: new ProcessLedger(join(dir, "ledger-2.json")),

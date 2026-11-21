@@ -14,6 +14,7 @@ body.chat-flat .user-bubble { border-radius: 10px; padding: 7px var(--chat-inset
 /* A figure has no bubble to frame it here (the component's contract: the bubble, or under a reply a tile like the Board's, is its frame):
    the app's own frame, as the input box has, light and dark by the tokens. Its inset is the bubble's. */
 body.chat-flat .figure { background: var(--bubble); border: 1px solid var(--border); border-radius: 12px; padding: 12px var(--chat-inset); }
+body.chat-flat .md-card { background: var(--bubble); border: 1px solid var(--border); border-radius: 12px; }
 body.chat-flat .user-bubble::before { content: "›"; color: var(--faint); margin-right: 8px; font-weight: 600; }
 /* A folded long reply fades into the page, not into a bubble that is not drawn (04-reports-and-long-replies.css). */
 body.chat-flat .long-reply.collapsed::after { background: linear-gradient(to bottom, transparent, var(--ground)); }

@@ -9,7 +9,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { ContractError, type SkillCategory, type SkillView, type SkillsView, SKILL_CATEGORIES } from "../contract";
-import { realFolder } from "./inline-blocks";
+import { realFolder } from "./real-folder";
 import { SPECIAL_SKILL_NAME } from "./prompt-arch/words";
 import { writeSettings, type RawSettings } from "./settings";
 import { SPECIAL_SKILLS_MAX, SPECIAL_SKILLS_SETTING, specialSkillNames, specialSkillSources, type SpecialSkillsBot } from "./special-skills";

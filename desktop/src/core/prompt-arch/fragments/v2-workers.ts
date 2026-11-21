@@ -1,17 +1,15 @@
 // The v2 fragments for worker and specialized contexts (design.md §1, §2.1, §5, §6): Claude/Codex/Antigravity
-// execution workers, the card worker (B15: no "Files touched" rule), the component editor (<= 6,000 chars body),
+// execution workers, the component editor (<= 6,000 chars body),
 // and the catch-up summary (B16: <role>, <invariants>, <reply> <= 1,500 chars).
 //
 // Cache invariant (§5): sections 1–7 (<role> through <engine>) carry ZERO per-bot, per-project, or per-card paths,
 // names, jobs, or component catalogs. All per-bot / per-project / per-worker facts live in <bot> (section 8).
-import { dirname, join } from "node:path";
 import { MONITOR_HANDBACK } from "../../agent/monitor-policy";
-import { INLINE_EXAMPLES } from "../../inline-blocks";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../orchestration/default-rules";
 import { shotWorkerRule } from "../../prompts/delegation";
 import { SPEC_DENIED } from "../../spec-guard";
 import { slotTexts } from "../slot-lines";
-import type { AppLanguage, CardWorkerInput, ClaudeWorkerInput, ComponentEditorInput, Fragment, PromptContext, SectionId, SummarizerInput } from "../types";
+import type { AppLanguage, ClaudeWorkerInput, ComponentEditorInput, Fragment, PromptContext, SectionId, SummarizerInput } from "../types";
 import { L } from "./locals";
 import { LANGUAGE_PROMPT_NAMES, worktreeWorkerLine } from "../words";
 
@@ -161,72 +159,7 @@ export function claudeWorkerV2Sections(input: ClaudeWorkerInput): V2SectionParts
 }
 
 // ---------------------------------------------------------------------------
-// 3. Card worker (M6/M8, B15: no "Files touched" rule, no app_notify_owner, static T0 prefix, <= 5,000 chars)
-
-const CARD_ROLE =
-  "You are a Botling card worker: you gather data for one chat card and choose how it is drawn in the user's chat.";
-
-const CARD_INVARIANTS = lines(
-  "Read-only: write scripts only under <scripts folder>/<short-name>/ (and requested pictures under <artifacts folder>/); modify no project state.",
-  "Never invent numbers, force a component outside its schema, or build/ask for a refresh, reload or re-run button.",
-);
-
-const CARD_REPLY = lines(
-  'Write 1–2 concise sentences in the user\'s language, then <show name="component">JSON</show> per figure (max 10, in order).',
-  'For re-runnable scripts printing JSON, write <show name="component" command="python3 <scripts folder>/<short-name>/<file>.py"></show> (plain python3/node/bash + script + plain args; no pipes/redirects). The app re-runs the command and gives the card its own refresh button.',
-  'Components with a Command: line in usage need only <show name="component"></show>.',
-);
-
-const CARD_WORK = lines(
-  "0. Fast path: if the prompt already has every number, run no tools and answer directly with sentences and <show>.",
-  "1. Gather data: write/run a read-only script under <scripts folder>/<short-name>/ (copy any repo helper there first).",
-  "2. Pick components from the card message catalog; read chosen usage files in parallel before writing JSON (examples below need no read for shown kinds/types).",
-  "3. Charts: match data (KPI, progress, options, steps, bars, waterfall, dumbbell, line, flowchart) to inline-report-block / inline-chart instead of markdown tables. Use only exact schema fits (e.g. never progress above max).",
-  "4. No fit: never force or hand-draw; end with one nameless <component>what it shows, data shape, short example</component> instead of <show>. Describe only chart and data: never ask for a refresh, reload or re-run button (the app re-runs the command and redraws). Maintainer builds it; the app notifies you.",
-  '5. Explicit picture ask only (image/PNG): render with matplotlib to <artifacts folder>/<name>.png and emit <show name="inline-report-block">{"type":"image","src":"/full/path.png","alt":"caption"}</show>.',
-);
-
-const CARD_EXAMPLES = lines(
-  "Inline component JSON examples (the title states the point; follow usage files for other kinds or types):",
-  INLINE_EXAMPLES,
-);
-
-const CARD_ENGINE =
-  "Lean Claude card worker: your final report is drawn directly in the card (follow-up replies typed on the card come back to you).";
-
-/** Derives the project's artifacts folder from `scriptsDir` (`<project>/.bot/card-scripts` -> `<project>/.bot/artifacts`). */
-export function cardArtifactsDir(scriptsDir: string): string {
-  if (scriptsDir.endsWith("/card-scripts")) return join(dirname(scriptsDir), "artifacts");
-  if (scriptsDir.endsWith("\\card-scripts")) return `${scriptsDir.slice(0, -"\\card-scripts".length)}\\artifacts`;
-  return join(scriptsDir, "artifacts");
-}
-
-export function cardWorkerV2Sections(input: CardWorkerInput): V2SectionParts[] {
-  const artifactsDir = input.artifactsDir ?? cardArtifactsDir(input.scriptsDir);
-  return [
-    { section: "role", parts: [{ id: "v2.card.role", text: CARD_ROLE }] },
-    { section: "invariants", parts: [{ id: "v2.card.invariants", text: CARD_INVARIANTS }] },
-    { section: "reply", parts: [{ id: "v2.card.reply", text: CARD_REPLY }] },
-    {
-      section: "work",
-      parts: [
-        { id: "v2.card.work", text: CARD_WORK },
-        { id: "v2.card.examples", text: CARD_EXAMPLES },
-      ],
-    },
-    { section: "engine", parts: [{ id: "v2.card.engine", text: CARD_ENGINE }] },
-    {
-      section: "bot",
-      parts: [{
-        id: "v2.card.bot",
-        text: lines(`Scripts folder: ${input.scriptsDir}`, `Artifacts folder: ${artifactsDir}`),
-      }],
-    },
-  ];
-}
-
-// ---------------------------------------------------------------------------
-// 4. Component editor (M6/M8: <= 6,000 chars body, YAML frontmatter preserved)
+// 3. Component editor (M6/M8: <= 6,000 chars body, YAML frontmatter preserved)
 
 export function editorFrontmatter(model = "sonnet"): string {
   return lines(
@@ -285,7 +218,7 @@ export function componentEditorV2Sections(input: ComponentEditorInput): V2Sectio
 }
 
 // ---------------------------------------------------------------------------
-// 5. Catch-up summary (M6/M8, B16: <role>, <invariants>, <reply> <= 1,500 chars)
+// 4. Catch-up summary (M6/M8, B16: <role>, <invariants>, <reply> <= 1,500 chars)
 
 const SUMMARIZER_ROLE =
   "You summarize a selected range of Botling chat messages so the user can review what happened at a glance.";

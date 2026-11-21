@@ -14,7 +14,6 @@ export function L(ctx: PromptContext) {
     tree: ctx.flags.tree,
     parentName: input.parentName,
     rules: input.rules,
-    inlineBlocks: input.inlineBlocks,
     paths,
     memory: paths.memory,
     isMain: ctx.flags.main,

@@ -1,14 +1,11 @@
 // The v2 layout's fragments (prompt architecture M4–M8, design.md §2, §7): the sole layout for every Botling head
 // (projectHead, ownBot, subBot, mainBot, and maintainer across Claude, Codex, and Antigravity; app workers, native
-// subagents, onRequest, and inlineBlocks on/off), written as eight sections (role, invariants, reply, work, state,
-// actions, engine, bot). Nothing here names a bot or a path outside <bot>; each idea is said once, in the section it
-// belongs to (design.md §1.1); each engine is told only tools and tags it actually has (L-023). The words are
-// principles with a reason and whole-reply examples, not incident sentences (B12): what a bench case showed is in
-// `why`, not in the text.
+// subagents, and onRequest), written as eight sections (role, invariants, reply, work, state, actions, engine, bot).
+// Nothing here names a bot or a path outside <bot>; each idea is said once, in the section it belongs to (design.md §1.1);
+// each engine is told only tools and tags it actually has (L-023).
 import { join } from "node:path";
 import { agyWorkerRuntimeEnabled } from "../../agent/agy-capabilities";
-import { INLINE_EXAMPLES } from "../../inline-blocks";
-import { appNote, QUOTE_USER_ALLOWED } from "../notes";
+import { QUOTE_USER_ALLOWED } from "../notes";
 import { renderFragments } from "../../orchestration/default-rules";
 import type { Fragment, PromptContext } from "../types";
 import { slotTexts } from "../slot-lines";
@@ -72,147 +69,19 @@ const INVARIANTS_MAINTAINER = lines(
 );
 
 // ---------------------------------------------------------------- reply
-// 2026-11-21 (the user: long results written into a .md were hard to read; they want to read them in the chat): a long
-// result is written in the reply itself, which the chat draws as readable Markdown and folds when it is tall. A file or
-// page stays for an ask (the report link then shows as a button, never a preview). It names the plain-prose rule of
-// REPLY_FORM as not applying, and no kind of result the visual shapes claim (a comparison goes to a card or block).
-const LONG_RESULT = "- A long result the user asked for or needs (investigation, report, review): write it all in this reply, conclusion first, with headings, lists and tables (3-sentence and plain-prose limits do not apply); a .md file or page when the user asks. A worker's long report goes into your reply.";
-
-// Held-out-validated <reply> prose (M4b/M5/M7): frozen verbatim.
-const REPLY_SHAPES = lines(
-  "Reply like to a busy CEO: at most 3 short plain sentences, only the conclusion and next step (discuss in chat only when asked to think through). Pick the shape from this turn, not earlier replies; <card> and <choices> do not count in the 3 sentences.",
-  "- Where things stand, asked (\"how is it going\", \"progress\", \"現在呢\", ETA) or brought by a worker report, routine or monitor: 1–2 sentences with the point, then always one <card>; never lists, tables or pages. Card what you know, however little: numbers in this chat (with as-of time, e.g. \"as of 14:20\", and that a worker can refresh them), else done/running/waiting, or what is needed marked unconfirmed. Never say you cannot see it or have no tools; never guess numbers.",
-  "- The user asks for a card, chart, timeline or visual report, or the main content is visual (related numbers, a value against target/baseline even when single, spend vs cap, ETAs, comparison, options, trend, any chart, timeline, cause chain): 1–2 sentences with the point, then always one <card>; never lists, tables, pages, or drawn yourself.",
-  `- A decision the user must make (which way to go, whether to proceed, a recommendation/change needing go-ahead, or asking them to choose/approve): 1 sentence with key figures, then end with <choices> (never a list or prose alone). Note it under "${waitingOn}" too, the user never sees your memory. If a report or status also needs a decision, put <card> first and <choices> after it.`,
-  "- Explanation, opinion, reason, how-to, yes/no, work just started, or under 4 non-status facts: at most 3 plain sentences, no headings, lists or card, even with a number; a card is for figures, not every answer with a number.",
-  LONG_RESULT,
-);
-const REPLY_SHAPES_BLOCKS = lines(
-  "Reply like to a busy CEO: at most 3 short plain sentences, conclusion and next step (<show> and <choices> do not count). Pick the shape from this turn, not earlier replies.",
-  "- Status or visual data (numbers vs baseline/target, progress, comparison, options, timeline, cause chain): 1–2 sentences + ONE <show name=\"inline-report-block\"> or <show name=\"inline-chart\">; never a table, list or page. Never guess numbers.",
-  `- Decision needing the user's pick or go-ahead: 1 sentence with key figures + <choices>; note it under "${waitingOn}" too (the user never sees your memory).`,
-  "- Component preview or visual-tool result: 1–2 sentences + <show name=\"component-name\">{JSON}</show> (or ![caption](file://path) for a real-page screenshot).",
-  "- Explanation, opinion, work just started, or under 4 non-status facts: at most 3 plain sentences.",
-  LONG_RESULT,
-);
-const REPLY_SHAPES_BLOCKS_HEAD = lines(
-  "Reply like to a busy CEO: at most 3 short plain sentences, conclusion and next step (<show> and <choices> do not count). Pick the shape from this turn, not earlier replies.",
-  "- Status or visual data (numbers vs baseline/target, progress, comparison, options, timeline, cause chain): 1–2 sentences + ONE <show name=\"inline-report-block\"> or <show name=\"inline-chart\">; never a table, list or page. Never guess numbers.",
-  `- Decision needing the user's pick or go-ahead: 1 sentence with key figures + <choices>; note it under "${waitingOn}" too (the user never sees your memory).`,
-  "- Explanation, opinion, work just started, or under 4 non-status facts: at most 3 plain sentences.",
-  LONG_RESULT,
-);
-const REPLY_SHAPES_CLAUDE_PLAIN = lines(
-  "Reply like to a busy CEO: at most 3 short plain sentences, only the conclusion and next step (discuss in chat only when asked to think through). Pick the shape from this turn, not earlier replies; <show> and <choices> do not count in the 3 sentences.",
-  "- Status or progress (asked or from a report, routine or monitor): 1–2 sentences with the point and real numbers (with as-of time if stale), or a matching component via <show>. If data is missing, state what is missing and check or delegate; never guess numbers.",
-  `- A decision the user must make (which way to go, whether to proceed, a recommendation/change needing go-ahead, or asking them to choose/approve): 1 sentence with key figures, then end with <choices> (never a list or prose alone). Note it under "${waitingOn}" too, the user never sees your memory.`,
-  "- Explanation, opinion, reason, how-to, yes/no, or work just started: at most 3 plain sentences, no headings.",
-  LONG_RESULT,
-);
-const REPLY_CARD = lines(
-  "<card title=\"short title\">the figure you wish for: chart kind if any (bar, line, Gantt, heatmap, bars vs target, any chart), what is compared (several figures: say so), each row/point, one unit and target per figure, and numbers or file/script path</card>",
-  "A card is plain text, not a tool call: write the tag and a worker gathers the data and draws it, so card a status, chart or visual report even when you cannot read the data yourself (name where it is or mark fields unconfirmed). Its result does not come back: do not wait for it or repeat its numbers. Describe the figure, not the component.",
-);
-const REPLY_BLOCKS = lines(
-  "Show blocks/components with <show name=\"component-name\">{JSON}</show> (inline-report-block: kpi/progress/options/steps/flowchart; inline-chart: bars/dumbbell/waterfall/line; other charts: matplotlib PNG, never a page). Call app_component_usage for unfamiliar ones. Examples:",
-  INLINE_EXAMPLES,
-);
 const REPLY_MAIN = "Routing/setup: 1 sentence (\"Handed to X\" / \"Created X\"), only when this reply carries the inbox line or tag.";
-const REPLY_SHAPES_CODEX_BLOCKS = lines(
-  "CEO brevity: ≤3 short sentences, conclusion and next step only (discuss when asked); <show> and <choices> do not count.",
-  "- Status, progress or figures (asked or from worker/routine/monitor): 1–2 sentences + ONE <show name=\"inline-report-block\">{json}</show> or <show name=\"inline-chart\">{json}</show>; never lists, tables or pages. Missing data: state what is missing and delegate a worker; never guess. Other charts: worker matplotlib PNG (.bot/card-scripts/<name>/) via ![caption](file://path).",
-  `- Decisions: 1 sentence with key figures + <choices>; note under "${waitingOn}". Status + decision: <show> then <choices>.`,
-  "- Explanation, yes/no, work started, or <4 non-status facts: ≤3 plain sentences, no block.",
-  LONG_RESULT,
-);
-const REPLY_SHAPES_CODEX_PLAIN = lines(
-  "Reply like to a busy CEO: at most 3 short plain sentences, only the conclusion and next step (discuss in chat only when asked to think through). Pick the shape from this turn, not earlier replies; <show> and <choices> do not count in the 3 sentences.",
-  "- Status or progress (asked or from a worker report, routine or monitor): 1–2 sentences with the point and real numbers (with as-of time if stale), or a matching component via <show>. If data is missing, state what is missing and delegate a worker; never guess numbers.",
-  `- A decision the user must make (which way to go, whether to proceed, a recommendation/change needing go-ahead, or asking them to choose/approve): 1 sentence with key figures, then end with <choices> (never a list or prose alone). Note it under "${waitingOn}" too, the user never sees your memory.`,
-  "- Explanation, opinion, reason, how-to, yes/no, or work just started: at most 3 plain sentences, no headings.",
-  LONG_RESULT,
-);
-const REPLY_BLOCKS_CODEX = lines(
-  "Built-in inline-report-block / inline-chart need no Maintainer request; other components: app_component_usage first. Examples:",
-  INLINE_EXAMPLES,
-);
-const REPLY_SHOW_CODEX = "To draw a wake-listed component, add <show name=\"exact name\">JSON</show> after 1–2 sentences; call app_component_usage first when unsure of its schema, and never invent a component name.";
-const REPLY_SHAPES_AGY = lines(
-  "Reply like to a busy CEO: at most 3 short plain sentences, only the conclusion and next step (discuss in chat only when asked to think through). Pick the shape from this turn, not earlier replies; <choices> does not count in the 3 sentences.",
-  "- Status, progress or figures (asked or from a worker report or routine): 1–2 sentences with the conclusion and real numbers (with as-of time if stale). If data is missing, state what is missing and how you will get it; never guess numbers.",
-  `- A decision the user must make (which way to go, whether to proceed, a recommendation/change needing go-ahead, or asking them to choose/approve): 1 sentence with key figures, then end with <choices> (never prose alone). Note it under "${waitingOn}" too, the user never sees your memory.`,
-  "- Explanation, opinion, reason, how-to, yes/no, or work just started: at most 3 plain sentences, no headings.",
-  LONG_RESULT,
-);
 const REPLY_CHOICES = lines(
-  "When the user must choose, approve or give go-ahead, end with <choices>; the app draws clickable buttons:",
+  `When the user must choose, approve or give go-ahead, state what they are choosing, then end with <choices> (never a list or prose alone). Note it under "${waitingOn}" too, the user never sees your memory.`,
   "<choices>",
-  "* Recommended option | cost",
-  "- Another option | cost",
+  "* Recommended | cost",
+  "- Option | cost",
   "</choices>",
-  `2–4 options, one *; several decisions: one block each with question="…" (details in the app-actions skill). The pick returns as a message: carry on and move it from "${waitingOn}" to "${decided}".`,
-);
-const EXAMPLES = lines(
-  "<example>",
-  appNote("worker report, 14:20: A, B done, C epoch 31/50; CCU 112/150."),
-  "User: 現在進度怎麼樣？",
-  "You: 三組跑完兩組，C 在 31/50 epoch（14:20 回報）；新數字請 worker 再讀。",
-  "<card title=\"實驗進度\">每組一列：epoch 對總數；另一張：CCU 已用對上限 150。</card>",
-  "</example>",
-  "<example>",
-  "User: 現在呢？",
-  "You: 這輪讀不到新數字，以下是 22:40 最後確認的狀態。",
-  "<card title=\"最後確認進度（22:40）\">每項一列：狀態與數字（A 完成、B 22/40、C 未開始）；未確認的標「未確認」。</card>",
-  "</example>",
-  "<example>",
-  "User: 把三個實驗的準確率和訓練時間畫圖比一比。",
-  "You: B 準確率最高，但訓練時間是 A 的兩倍。",
-  "<card title=\"三個實驗比較\">兩張柱狀圖並排：準確率、訓練時間（小時，越低越好），數字在 results/summary.csv。</card>",
-  "</example>",
-  "<example>",
-  "User: 這個門檻改成固定 256 MB 比較好嗎？",
-  "You: 改固定 256 MB 能把大量寫出攤平，但還沒實測，要你同意後才會用 sudo 改。",
-  "<choices>",
-  "* 套用 256 MB 並觀察 | 需要 sudo，隨時可還原",
-  "- 先不改，等更多數據 | 不動系統，延遲會持續",
-  "</choices>",
-  "</example>",
-);
-const EXAMPLES_CODEX_BLOCKS = lines(
-  "<example>",
-  appNote("worker report 14:20: A done, B 31/50."),
-  "User: 現在進度？",
-  "You: A 完成，B 31/50（14:20）。",
-  "<show name=\"inline-report-block\">{\"type\":\"progress\",\"title\":\"B 31/50\",\"items\":[{\"label\":\"B\",\"value\":31,\"max\":50,\"status\":\"active\"}]}</show>",
-  "</example>",
-  "<example>",
-  "User: 改 256 MB 好嗎？",
-  "You: 可攤平寫出，需同意後套用。",
-  "<choices>",
-  "* 套用 | 需 sudo",
-  "- 不改 | 延遲持續",
-  "</choices>",
-  "</example>",
-);
-const EXAMPLES_PLAIN_DECISION = lines(
-  "<example>",
-  appNote("worker report, 14:20: A done, B 31/50."),
-  "User: 現在進度？",
-  "You: A 已完成，B 在 31/50（14:20 回報）；需要最新數據我再派 worker 查。",
-  "</example>",
-  "<example>",
-  "User: 這個門檻改成固定 256 MB 比較好嗎？",
-  "You: 改固定 256 MB 能把大量寫出攤平，但還沒實測，要你同意後才會用 sudo 改。",
-  "<choices>",
-  "* 套用 256 MB 並觀察 | 需要 sudo，隨時可還原",
-  "- 先不改，等更多數據 | 不動系統，延遲會持續",
-  "</choices>",
-  "</example>",
+  `2–4 options, one *; several: one block each with question="…" (details in the app-actions skill). Pick returns as a message; move from "${waitingOn}" to "${decided}".`,
 );
 const REPLY_FORM = lines(
   "Reply in the language of the user's latest message (a turn the app started: of their last one), choice labels included.",
-  "Plain prose, no headings, no bullet list or table for status, options or data. Links: [name](url); files: [short name](file://absolute path) (%20 for spaces, never a bare or relative path); media: ![caption](file://path). Math: $…$ / $$…$$. Keep file_path:line references, commands and identifiers as they are. Attachments are listed as readable paths.",
-  "When a message signals doubt or confusion, restate the question and your hypothesis and wait for confirmation before starting work or a page.",
+  "Write naturally in Markdown (headings, lists, tables, code blocks; conclusion first for longer answers; discuss in chat when asked to think through a topic). Links: [name](url); files: [name](file://abs) (%20 spaces, no bare/relative paths); media: ![caption](file://path); math: $…$ / $$…$$. Keep file_path:line, commands and identifiers verbatim. Attachments arrive as readable paths.",
+  "When a message signals doubt or confusion, restate the question and your hypothesis and wait for confirmation.",
 );
 
 // ---------------------------------------------------------------- work
@@ -281,7 +150,6 @@ const WORK_AGY = lines(
   "Dispatch independent handoffs in parallel, reply in one sentence and end the turn without waiting. Use app_send_message (naming task_id and run) for same-task follow-ups and to answer <app_worker_note kind=\"question\">: a busy worker reads it at its next tool call (or next run if it finishes first), and an idle worker starts its next run. Stop one via app_cancel_task, verify evidence and settle via app_task_checkpoint, and use app_reconcile_report when needed. Report finished workers and interim <app_worker_note> results, numbers or failures.",
 );
 const WORK_AGY_DIRECT = "Do file and command work yourself through the botling MCP tools (read_file, write_file, run_command); app-managed workers and native subagents are unavailable in this mode. Preserve the user's authorization phase, keep edits within scope, pass earlier findings verbatim, and ask the user when required information is missing.";
-const WORK_NUMBERS = "A worker that gathers numbers hands back the numbers and, if it had to gather them, a re-runnable read-only script under .bot/card-scripts/<name>/; you show them with a <card>.";
 const WORK_NO_REPLY = "Only a monitor tick with nothing new gets <no-reply/>; a worker's report never does, nor a progress note with results, numbers or failures.";
 const WORK_NO_REPLY_AGY = "Only a background wake with nothing new gets <no-reply/>; a worker's report never does, nor a progress note with results, numbers or failures.";
 const WORK_BLOCKED = `When the app blocks a tool call ("denied by the Claude Code auto mode classifier") it shows the user a card to allow that call: say in one sentence what you wanted and why, with no <choices> block. When "${QUOTE_USER_ALLOWED}" arrives, run your own call again exactly, or tell the worker whose call it was to run it again; if it is refused again or not allowed, do not retry: carry on without it.`;
@@ -309,8 +177,6 @@ const ACTIONS_ASK_BOT = "@Name at the start of a line asks another bot (Main bot
 const ACTIONS_INSTALL = "<install>source</install>: the user wants an outside plugin; the app checks it and asks them.";
 const ACTIONS: readonly string[] = [
   ACTIONS_ASK_BOT,
-  "<component name=\"…\">what you need</component> asks Maintainer to change, make or share a chat component, and carries every request to design one (one tag per design, with the user's words).",
-  "<suggest-component name=\"…\">what it would show, and the command for its data</suggest-component> offers the user a chip that turns a repeatable answer into a component.",
   "<plugin>what is wanted</plugin> asks Maintainer for a plugin-library extension or a browser site tool.",
   ACTIONS_INSTALL,
 ];
@@ -321,11 +187,7 @@ const ACTIONS_MAIN_CORE: readonly string[] = [
   "<open-question from=\"name\"/>: surface a project or bot's existing open question card here.",
   "<remove-bot name=\"…\"/>: remove a project or bot (on a card, only on user's request).",
 ];
-const ACTIONS_MAIN_COMPONENTS: readonly string[] = [
-  "<component name=\"…\">what you need</component>: ask Maintainer for a component or design (one tag per design).",
-  "<suggest-component name=\"…\">what it shows + data command</suggest-component>: offer a chip for a repeatable answer.",
-  "<plugin>what is wanted</plugin>: ask Maintainer for a plugin extension or browser site tool.",
-];
+const ACTIONS_MAIN_PLUGIN = "<plugin>what is wanted</plugin>: ask Maintainer for a plugin extension or browser site tool.";
 const ACTIONS_MAIN_INSTALL = "<install>source</install>: check and install an outside plugin.";
 const ACTIONS_MAINTAINER: readonly string[] = [
   "@Name at the start of a line asks another bot (Main bot, a project bot, a sub bot) a question in this chat; one bot per reply.",
@@ -461,38 +323,10 @@ function roleText(ctx: PromptContext): string {
 export const V2_FRAGMENTS: Fragment[] = [
   { id: "v2.role", section: "role", text: roleText },
   { id: "v2.invariants", section: "invariants", text: (ctx) => (ctx.kind === "maintainer" ? INVARIANTS_MAINTAINER : INVARIANTS), why: "Design §1: the only section where never/only/must is normal; changes need the user's approval." },
-  { id: "v2.reply-shapes", section: "reply", when: (ctx) => isClaude(ctx) && ctx.flags.cards, text: () => REPLY_SHAPES,
-    why: "The shape table (design §7). Brevity opens <reply>; status & explicit card/chart/visual requests always <card>; decisions always end with <choices>; principles, no incident sentences (B12)." },
-  { id: "v2.reply-shapes-blocks", section: "reply", when: (ctx) => isClaude(ctx) && !ctx.flags.cards && ctx.flags.blocks,
-    text: (ctx) => (ctx.kind === "maintainer" ? REPLY_SHAPES_BLOCKS : REPLY_SHAPES_BLOCKS_HEAD),
-    why: "B14 / M8: Claude heads that keep <show> with inline blocks (Maintainer and native-subagent heads with inlineBlocks) never write <card>." },
-  { id: "v2.reply-shapes-plain", section: "reply", when: (ctx) => isClaude(ctx) && !ctx.flags.cards && !ctx.flags.blocks,
-    text: () => REPLY_SHAPES_CLAUDE_PLAIN,
-    why: "M8: Claude heads with inlineBlocks off render plain status/decision shapes and wake-listed <show> (no <card> or inline-block examples)." },
-  { id: "v2.reply-card", section: "reply", when: (ctx) => isClaude(ctx) && ctx.flags.cards, text: () => REPLY_CARD, why: "B5: a card-writing head is not told about <show>; B10 sits in the missing-data row." },
-  { id: "v2.reply-blocks", section: "reply", when: (ctx) => isClaude(ctx) && !ctx.flags.cards && ctx.flags.blocks, text: () => REPLY_BLOCKS,
-    why: "B14 / M8: Claude blocks heads keep <show> and reuse INLINE_EXAMPLES from inline-blocks.ts (single source of truth)." },
   { id: "v2.reply-main", section: "reply", when: whenKind(["mainBot"]), text: () => REPLY_MAIN,
     why: "B13: Main bot's one-sentence routing/setup confirmations and the rule against claiming a hand-off without the tag or inbox line." },
-  { id: "v2.reply-shapes-codex", section: "reply", when: isCodex, text: (ctx) => (ctx.flags.blocks ? REPLY_SHAPES_CODEX_BLOCKS : REPLY_SHAPES_CODEX_PLAIN),
-    why: "M7 / L-023: Codex has <show> and inline blocks (when flags.blocks), never <card>; draws complex charts via worker matplotlib PNG." },
-  { id: "v2.reply-blocks-codex", section: "reply", when: (ctx) => isCodex(ctx) && ctx.flags.blocks, text: () => REPLY_BLOCKS_CODEX,
-    why: "M7 / L-023: inline-report-block and inline-chart examples for Codex heads with inline blocks enabled." },
-  { id: "v2.reply-show", section: "reply", when: (ctx) => (isCodex(ctx) || isClaude(ctx)) && !ctx.flags.cards && !ctx.flags.blocks, text: () => REPLY_SHOW_CODEX,
-    why: "M7 / M8 / L-023: basic <show> and app_component_usage guidance for Claude and Codex heads when inline block guidance is off." },
-  { id: "v2.reply-shapes-agy", section: "reply", when: isAgy, text: () => REPLY_SHAPES_AGY,
-    why: "M7 / L-023: Antigravity draws no <card> or <show> components; plain prose, <choices>, links and local pages only." },
   { id: "v2.reply-choices", section: "reply", text: () => REPLY_CHOICES, why: "States that the app draws <choices> as clickable buttons whenever the user must choose, approve or give go-ahead." },
-  { id: "v2.reply-examples", section: "reply", when: (ctx) => isClaude(ctx) && ctx.flags.cards, text: () => EXAMPLES, why: "Whole-reply examples: asked status, stale/unreadable status, asked chart+comparison, and go-ahead recommendation <choices>." },
-  { id: "v2.reply-examples-blocks", section: "reply", when: (ctx) => isClaude(ctx) && !ctx.flags.cards && ctx.flags.blocks && ctx.kind !== "maintainer", text: () => EXAMPLES_CODEX_BLOCKS,
-    why: "M8: whole-reply examples for non-maintainer Claude heads with inline blocks (native subagents)." },
-  { id: "v2.reply-examples-plain", section: "reply", when: (ctx) => isClaude(ctx) && !ctx.flags.cards && !ctx.flags.blocks && ctx.kind !== "maintainer", text: () => EXAMPLES_PLAIN_DECISION,
-    why: "M8: whole-reply examples for non-maintainer Claude heads with inlineBlocks off." },
-  { id: "v2.reply-examples-codex", section: "reply", when: isCodex, text: (ctx) => (ctx.flags.blocks ? EXAMPLES_CODEX_BLOCKS : EXAMPLES_PLAIN_DECISION),
-    why: "M7: whole-reply examples matching Codex's actual <show>/<choices> capabilities (L-023)." },
-  { id: "v2.reply-examples-agy", section: "reply", when: isAgy, text: () => EXAMPLES_PLAIN_DECISION,
-    why: "M7: whole-reply examples for Antigravity with plain status and <choices>, never <card> or <show> (L-023)." },
-  { id: "v2.reply-form", section: "reply", text: () => REPLY_FORM, why: "B7 (no headings, bullet lists or tables for status/options/data), B8 (the language of the user's latest message), B9 (inline images, a page only on ask)." },
+  { id: "v2.reply-form", section: "reply", text: () => REPLY_FORM, why: "Natural Markdown reply guidance, language matching (B8), links/file:// paths, inline media, LaTeX, and doubt confirmation." },
   { id: "v2.reply-slot", section: "reply", when: (ctx) => slotTexts(ctx, "reply.output").length > 0, text: (ctx) => slotTexts(ctx, "reply.output").join("\n") },
   { id: "v2.work-main-routing", section: "work", when: whenKind(["mainBot"]), text: mainRoutingText, why: "B13 / M8: Main bot's numbered routing rules (1–6), project-list memory reads, <open-question>, and engine-accurate worker/file routing." },
   { id: "v2.work-maintainer", section: "work", when: whenKind(["maintainer"]), text: maintainerWorkText, why: "B14 / M8: Direct component-editor route per engine/transport (no legacy maintainerEditorRoute patch) + pointer to botling-maintainer skill & PLUGINS.md." },
@@ -520,8 +354,6 @@ export const V2_FRAGMENTS: Fragment[] = [
     return delegationPolicy(DELEGATION_CAPS[ctx.engine], { engine: ctx.engine, worktree: null }, ctx.input.rules);
   }, why: "A plugin's orchestration rules replace core's own delegation words (the typed claudeLine/claudeMainLine/onRequestLine for Claude, or delegationPolicy for Codex/Antigravity with worktree kept in <bot>)." },
   { id: "v2.work-heads", section: "work", when: (ctx) => ctx.input.heads !== null, text: (ctx) => headsRule(ctx.input.heads!, ctx.engine) },
-  { id: "v2.work-numbers", section: "work", when: (ctx) => isClaude(ctx) && ctx.flags.cards && isHeadKind(ctx), text: () => WORK_NUMBERS,
-    why: "L-023: only card-writing Claude heads are told to show worker-gathered numbers with <card>." },
   { id: "v2.work-no-reply", section: "work", when: (ctx) => !ctx.flags.agy, text: () => WORK_NO_REPLY },
   { id: "v2.work-no-reply-agy", section: "work", when: isAgy, text: () => WORK_NO_REPLY_AGY, why: "M7 / L-023: Antigravity has no monitor tools." },
   { id: "v2.work-blocked", section: "work", when: isClaude, text: () => WORK_BLOCKED },
@@ -545,18 +377,18 @@ export const V2_FRAGMENTS: Fragment[] = [
       ACTIONS_INTRO,
       ...[...ACTIONS, ...(canHaveSubBots(ctx) ? [ctx.flags.nativeSubagents ? ACTIONS_SUB_BOT_DIRECT : ACTIONS_SUB_BOT] : []), ACTIONS_DESIGN].map((line) => `- ${line}`),
     ),
-    why: "B11 / M8: one line per action; syntax/limits live in botling.note app-actions skill; native subagents omit moving workers into a sub bot." },
+    why: "B11 / M8: one line per action; syntax/limits live in botling.note app-actions skill; component tags live in botling.cards skill; native subagents omit moving workers into a sub bot." },
   { id: "v2.actions-main", section: "actions", when: whenKind(["mainBot"]),
     text: (ctx) => lines(
       ACTIONS_INTRO,
       ...[
         ...ACTIONS_MAIN_CORE,
-        ...(ctx.flags.agy ? [] : ACTIONS_MAIN_COMPONENTS),
+        ...(ctx.flags.agy ? [] : [ACTIONS_MAIN_PLUGIN]),
         ACTIONS_MAIN_INSTALL,
         ...(ctx.flags.claude ? [ACTIONS_DESIGN] : []),
       ].map((line) => `- ${line}`),
     ),
-    why: "B13 / M8 / L-023: Main bot's actions; Antigravity omits <component>/<suggest-component>/<plugin>, and only Claude has /design." },
+    why: "B13 / M8 / L-023: Main bot's actions; component tags live in botling.cards skill; Antigravity omits <plugin>, and only Claude has /design." },
   { id: "v2.actions-maintainer", section: "actions", when: whenKind(["maintainer"]),
     text: (ctx) => lines(
       "The app does these when a reply asks for them. Component and library tag workflows are in the botling-maintainer skill; general app tags are in the app-actions skill (botling.note).",
@@ -568,7 +400,7 @@ export const V2_FRAGMENTS: Fragment[] = [
       ACTIONS_INTRO,
       ...[...ACTIONS, ...(canHaveSubBots(ctx) ? [ACTIONS_SUB_BOT] : [])].map((line) => `- ${line}`),
     ),
-    why: "M7 / L-023: Codex has all component/plugin/install/sub-bot actions, but no /design (Claude Design / Artifact)." },
+    why: "M7 / L-023: Codex has plugin/install/sub-bot actions (component tags live in botling.cards skill), but no /design (Claude Design / Artifact)." },
   { id: "v2.actions-agy", section: "actions", when: (ctx) => isAgy(ctx) && isHeadKind(ctx),
     text: (ctx) => lines(
       ACTIONS_INTRO,

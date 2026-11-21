@@ -13,7 +13,6 @@ import { Bot, type PresetTurnIds } from "../bot";
 import type { Engine, Heads } from "../heads";
 import type { OrchestrationRules } from "../orchestration/default-rules";
 import { builtinSource, chosenSource, OrchestrationRulesBook } from "../orchestration/plugin-rules";
-import { inlineBlocksFor } from "../inline-blocks";
 import { composeAgyWorker, composeCodexWorker, makeContext, normalize } from "../prompt-arch";
 import { botPrompts, desktopPrompts, isResultPublishing, preferredLanguage, savedLanguage, withPluginSlots, type BotPrompts } from "../prompts";
 import { readJSON } from "../store/bot-store";
@@ -184,13 +183,11 @@ export class CoreSend {
     const settings = this.settings();
     const languages = this.options.languages ?? [Intl.DateTimeFormat().resolvedOptions().locale];
     const rules = this.orchestrationRules();
-    // The inline block guidance (settings.json `inlineBlockGuidance`, inline-blocks.ts): a trial first; Antigravity draws no components, so it never gets it.
-    const inlineBlocks = engine !== "agy" && inlineBlocksFor(this.settingsFile(), profile.folder);
     const maintainer = profile.id === (this.maintainerId ?? MAINTAINER_ID)
       ? { checkCommand: this.options.checkCommand ?? null, shotCommand: this.options.shotCommand ?? null, siteToolsFolder: siteToolsFolder(this.options.dataDir, this.options.app?.dataDir) }
       : null;
     return desktopPrompts(botPrompts({
-      rules, inlineBlocks,
+      rules,
       profile: { ...profile, instructions: profile.instructions ?? null },
       language: savedLanguage(settings.language) ?? preferredLanguage(languages),
       results: isResultPublishing(settings.results) ? settings.results : "artifactUnlessSensitive",
@@ -198,7 +195,7 @@ export class CoreSend {
       heads: heads && heads.engines.length > 1 ? { engines: heads.engines, handoffs: heads.handoffs, limits: heads.limits } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
       parentName: profile.parent ? this.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
-    }), { ...profile, specialSkills: engine === "claude" ? this.specialSkillsReady(profile).linked : [] }, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, inlineBlocks, maintainer);
+    }), { ...profile, specialSkills: engine === "claude" ? this.specialSkillsReady(profile).linked : [] }, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, maintainer);
   }
 
   /** The skills only this bot has (special-skills.ts; settings.json `botSkills`): the ones some source has. Reads only. */
@@ -228,9 +225,8 @@ export class CoreSend {
     const settings = this.settings();
     const languages = this.options.languages ?? [Intl.DateTimeFormat().resolvedOptions().locale];
     const activeRules = rules ?? this.orchestrationRules();
-    const inlineBlocks = engine !== "agy" && inlineBlocksFor(this.settingsFile(), profile.folder);
     const input = normalize({
-      rules: activeRules, inlineBlocks,
+      rules: activeRules,
       profile: { ...profile, instructions: profile.instructions ?? null },
       language: savedLanguage(settings.language) ?? preferredLanguage(languages),
       results: isResultPublishing(settings.results) ? settings.results : "artifactUnlessSensitive",
@@ -243,7 +239,7 @@ export class CoreSend {
       profile, engine,
       claudeWorkers: claudeWorkersMode(this.settingsFile() ?? {}) === "app",
       slots: withPluginSlots(this.promptSlots()),
-      rules: activeRules, inlineBlocks,
+      rules: activeRules,
     });
   }
 

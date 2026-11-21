@@ -2,46 +2,103 @@ import { t } from "./i18n";
 
 /**
  * A long bot reply is read in the chat itself (2026-11-21: long results are written in the reply, not in a .md file).
- * When its text is long, the reply is drawn inside `.long-reply`, folded to a height with an expand control; the words
- * stay whole in the page (folding is CSS only), so Find, selection and copy see all of it. Kept apart from the message
- * body so a redesign of the chat restyles it alone.
+ * Folding uses a deterministic 2× DOM height rule anchored on `--long-reply-fold` (default `11rem`): a reply folds to
+ * `var(--long-reply-fold)` only when `!opened.has(key) && scrollHeight >= foldPx * 2`. The words stay whole in the page
+ * (folding is CSS only), so Find, selection and copy see all of it.
  */
-export const LONG_REPLY_CHARS = 1_600;
-export const LONG_REPLY_LINES = 28;
+export const LONG_REPLY_FOLD_VAR = "--long-reply-fold";
+export const LONG_REPLY_DEFAULT_REM = 11;
+export const LONG_REPLY_FOLD_MULTIPLIER = 2;
 
 /** Piece keys (message id/piece number) whose long reply the user opened; a redraw of the same message keeps the choice. */
 const opened = new Set<string>();
 
-export function isLongReply(text: string): boolean {
-  return text.length > LONG_REPLY_CHARS || text.split("\n").length > LONG_REPLY_LINES;
+/** Pure 2× DOM height predicate: folds only when measured scrollHeight reaches at least twice the fold height. */
+export function shouldFoldHeight(scrollHeight: number, foldHeight: number): boolean {
+  if (!Number.isFinite(scrollHeight) || !Number.isFinite(foldHeight)) return false;
+  if (scrollHeight <= 0 || foldHeight <= 0) return false;
+  return scrollHeight >= foldHeight * LONG_REPLY_FOLD_MULTIPLIER;
 }
 
-/** The reply's markdown element inside a fold with its control when `text` (that piece of the message) is long; else the element itself. */
-export function longReply(content: HTMLElement, messageId: string, text: string): HTMLElement {
-  if (!isLongReply(text)) return content;
+function rootFontSizePx(): number {
+  const raw = typeof getComputedStyle === "function"
+    ? parseFloat(getComputedStyle(document.documentElement).fontSize)
+    : NaN;
+  return Number.isFinite(raw) && raw > 0 ? raw : 16;
+}
+
+/** Resolve `--long-reply-fold` to pixels for `element`, falling back to `11rem` when styles are not computed. */
+export function resolveFoldPx(element: HTMLElement): number {
+  const rootPx = rootFontSizePx();
+  if (typeof getComputedStyle === "function") {
+    const raw = getComputedStyle(element).getPropertyValue(LONG_REPLY_FOLD_VAR).trim()
+      || getComputedStyle(document.documentElement).getPropertyValue(LONG_REPLY_FOLD_VAR).trim();
+    if (raw) {
+      const num = parseFloat(raw);
+      if (Number.isFinite(num) && num > 0) {
+        if (raw.endsWith("px")) return num;
+        if (raw.endsWith("rem")) return num * rootPx;
+        if (raw.endsWith("em")) {
+          const emPx = parseFloat(getComputedStyle(element).fontSize);
+          return num * (Number.isFinite(emPx) && emPx > 0 ? emPx : rootPx);
+        }
+      }
+    }
+  }
+  return LONG_REPLY_DEFAULT_REM * rootPx;
+}
+
+/**
+ * Wrap a bot reply's markdown element in a height-measured container that folds to `var(--long-reply-fold)` only when
+ * its rendered DOM height reaches at least 2× the fold height and the user has not expanded `messageId`.
+ */
+export function longReply(content: HTMLElement, messageId: string): HTMLElement {
   const wrap = document.createElement("div");
-  wrap.className = "long-reply";
+  wrap.className = "long-reply-wrap";
   const toggle = document.createElement("button");
   toggle.type = "button";
   toggle.className = "long-reply-toggle";
+  toggle.hidden = true;
+  toggle.setAttribute("aria-expanded", "false");
+
   const show = (open: boolean) => {
     wrap.classList.toggle("collapsed", !open);
     toggle.setAttribute("aria-expanded", String(open));
     toggle.textContent = t(open ? "longReply.collapse" : "longReply.expand");
   };
-  show(opened.has(messageId));
+
   toggle.addEventListener("click", () => {
     const open = wrap.classList.contains("collapsed");
-    if (open) opened.add(messageId); else opened.delete(messageId);
+    if (open) opened.add(messageId);
+    else opened.delete(messageId);
     show(open);
   });
+
   wrap.append(content);
   const box = document.createElement("div");
   box.className = "long-reply-box";
   box.append(wrap, toggle);
-  // A fold that hides nothing (the text turned out short once drawn) is taken away; not measured while out of the page.
-  requestAnimationFrame(() => {
-    if (wrap.isConnected && wrap.clientHeight > 0 && wrap.classList.contains("collapsed") && wrap.scrollHeight <= wrap.clientHeight + 4) { wrap.classList.remove("collapsed"); toggle.hidden = true; }
-  });
+
+  const measure = () => {
+    if (!wrap.isConnected) return;
+    const height = Math.max(wrap.scrollHeight, content.scrollHeight);
+    const foldPx = resolveFoldPx(wrap);
+    const tall = shouldFoldHeight(height, foldPx);
+    wrap.classList.toggle("long-reply", tall);
+    if (!tall) {
+      wrap.classList.remove("collapsed");
+      toggle.hidden = true;
+      toggle.setAttribute("aria-expanded", "false");
+      return;
+    }
+    toggle.hidden = false;
+    show(opened.has(messageId));
+  };
+
+  requestAnimationFrame(measure);
+  if (typeof ResizeObserver === "function") {
+    const observer = new ResizeObserver(measure);
+    observer.observe(content);
+  }
   return box;
 }

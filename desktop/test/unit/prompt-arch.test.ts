@@ -15,7 +15,6 @@ import {
   V2_CODEX_WORKER_SECTIONS,
   V2_SECTIONS,
   composeAgyWorker,
-  composeCardWorker,
   composeClaudeWorker,
   composeCodexWorker,
   composeComponentEditorV2,
@@ -31,7 +30,6 @@ import { MAINTAINER_PROMPT_ID } from "../../src/core/prompt-arch/words";
 import {
   V2_AGY_HEAD_BUDGET,
   V2_AGY_WORKER_BUDGET,
-  V2_CARD_WORKER_BUDGET,
   V2_CLAUDE_WORKER_BUDGET,
   V2_CODEX_HEAD_BUDGET,
   V2_CODEX_WORKER_BUDGET,
@@ -73,7 +71,6 @@ function makeProfile(kind: ContextKind, suffix = "1") {
 function makeMatrixCtx(opts: {
   kind: ContextKind;
   engine: Engine;
-  inlineBlocks: boolean;
   claudeWorkers: boolean;
   delegation: "always" | "onRequest";
   withHeads: boolean;
@@ -94,7 +91,6 @@ function makeMatrixCtx(opts: {
     language: "en",
     results: "artifactUnlessSensitive",
     engine: opts.engine,
-    inlineBlocks: opts.inlineBlocks,
     heads: opts.withHeads ? { engines: ["claude", "codex"], handoffs: true, limits: { discussion: 2, review: 2, handoffs: 4 } } : null,
     workingFolder: opts.kind === "projectHead" && opts.withHeads ? `/tmp/wt-${opts.suffix ?? "1"}` : null,
     parentName: opts.kind === "subBot" ? `Proj${opts.suffix ?? "1"}` : null,
@@ -112,7 +108,6 @@ function makeMatrixCtx(opts: {
     claudeWorkers: opts.claudeWorkers,
     slots: opts.slots ?? [{ id: "botling.report.page", slot: "reply.output", line: "Report page via {{command}} (docs {{docs}}).", roles: ["main", "manager", "bot"], tool: { command: "rpt", docs: "/d/r.md" } }],
     rules,
-    inlineBlocks: opts.inlineBlocks,
     maintainer: opts.kind === "maintainer" ? { checkCommand: "chk", shotCommand: "shot", siteToolsFolder: "/tmp/site-tools" } : null,
   };
   return makeContext(input, desktop);
@@ -187,7 +182,7 @@ describe("the v2 builder invariants", () => {
   it("manifest slices match rendered fragment text verbatim across heads and workers", () => {
     for (const kind of HEAD_KINDS) {
       for (const engine of ENGINES) {
-        const ctx = makeMatrixCtx({ kind, engine, inlineBlocks: engine !== "agy", claudeWorkers: true, delegation: "always", withHeads: false });
+        const ctx = makeMatrixCtx({ kind, engine, claudeWorkers: true, delegation: "always", withHeads: false });
         const composed = composeSystem(ctx);
         let prevEnd = -1;
         for (const entry of composed.manifest) {
@@ -209,7 +204,7 @@ describe("the v2 builder invariants", () => {
 
 describe("desktopPrompts composition contract", () => {
   const profile = { name: "botling", role: "manager" as const, folder: "/p/repo", memoryPath: ".bot/memory.md", job: null, instructions: null, id: "mgr-id" };
-  const base = botPrompts({ profile, inlineBlocks: true });
+  const base = botPrompts({ profile });
 
   it("refuses prompts botPrompts did not make (never patches a hand-made object)", () => {
     expect(() => desktopPrompts({ ...base }, profile)).toThrow(/botPrompts/);
@@ -217,8 +212,8 @@ describe("desktopPrompts composition contract", () => {
   });
 
   it("is idempotent when given its own result again", () => {
-    const once = desktopPrompts(base, profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true);
-    expect(desktopPrompts(once, profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES, true)).toEqual(once);
+    const once = desktopPrompts(base, profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES);
+    expect(desktopPrompts(once, profile, "claude", true, CORE_SLOT_ENTRIES, DEFAULT_ORCHESTRATION_RULES)).toEqual(once);
   });
 
   it("orders reply.output plugin slot lines deterministically by plugin then id inside <reply>", () => {
@@ -240,8 +235,8 @@ describe("desktopPrompts composition contract", () => {
     };
     const prof = makeProfile("projectHead", "or");
     const make = (delegation: "always" | "onRequest", rules: OrchestrationRules = onRequestOnlyRules) => {
-      const input = normalize({ profile: { ...prof, instructions: null }, language: "en", engine: "claude", inlineBlocks: true, rules });
-      const desktop: DesktopLayer = { profile: { ...prof, delegation }, engine: "claude", claudeWorkers: true, slots: [], rules, inlineBlocks: true, maintainer: null };
+      const input = normalize({ profile: { ...prof, instructions: null }, language: "en", engine: "claude", rules });
+      const desktop: DesktopLayer = { profile: { ...prof, delegation }, engine: "claude", claudeWorkers: true, slots: [], rules, maintainer: null };
       return makeContext(input, desktop);
     };
 
@@ -268,13 +263,12 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
       for (const kind of HEAD_KINDS) {
         for (const engine of ENGINES) {
           if (engine !== "agy" && agyW) continue;
-          for (const inlineBlocks of engine === "agy" ? [false] : [false, true]) {
-            for (const claudeWorkers of engine === "claude" ? [true, false] : [true]) {
-              for (const delegation of engine === "claude" && kind !== "mainBot" ? (["always", "onRequest"] as const) : (["always"] as const)) {
-                for (const withHeads of [false, true]) {
-                  const ctx = makeMatrixCtx({ kind, engine, inlineBlocks, claudeWorkers, delegation, withHeads });
-                  const res = composeSystem(ctx);
-                  const label = `${kind}/${engine}/blk=${inlineBlocks}/cw=${claudeWorkers}/del=${delegation}/heads=${withHeads}/agyW=${agyW}`;
+          for (const claudeWorkers of engine === "claude" ? [true, false] : [true]) {
+            for (const delegation of engine === "claude" && kind !== "mainBot" ? (["always", "onRequest"] as const) : (["always"] as const)) {
+              for (const withHeads of [false, true]) {
+                const ctx = makeMatrixCtx({ kind, engine, claudeWorkers, delegation, withHeads });
+                const res = composeSystem(ctx);
+                const label = `${kind}/${engine}/cw=${claudeWorkers}/del=${delegation}/heads=${withHeads}/agyW=${agyW}`;
 
                   // 1. Exact section order & zero stray text outside <section> tags
                   const { sections, stray } = parseSections(res.text);
@@ -310,12 +304,10 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
                   }
 
                   // 4. L-023 capability probes
-                  const hasCards = ctx.flags.cards;
                   const hasComponents = engine !== "agy";
                   const hasAppWorkers = (engine === "claude" && claudeWorkers) || engine === "codex" || (engine === "agy" && agyW);
-                  if (!hasCards) expect(res.text, `${label}: no <card`).not.toContain("<card");
+                  expect(res.text, `${label}: no <card`).not.toContain("<card");
                   if (!hasComponents) expect(res.text, `${label}: no <show on agy`).not.toContain("<show");
-                  if (hasCards) expect(res.text, `${label}: B5 no <show on card head`).not.toContain("<show");
                   if (!hasAppWorkers) expect(res.text, `${label}: no app_handoff without appWorkers`).not.toContain("app_handoff");
                   if (engine !== "claude") {
                     expect(res.text, `${label}: no positive Artifact publishing on non-Claude`).not.toContain("published with the Artifact tool");
@@ -323,7 +315,6 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
                 }
               }
             }
-          }
         }
       }
     }
@@ -339,12 +330,11 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
       for (const kind of HEAD_KINDS) {
         for (const engine of ENGINES) {
           if (engine !== "agy" && agyW) continue;
-          for (const inlineBlocks of engine === "agy" ? [false] : [false, true]) {
-            for (const claudeWorkers of engine === "claude" ? [true, false] : [true]) {
-              for (const delegation of engine === "claude" && kind !== "mainBot" ? (["always", "onRequest"] as const) : (["always"] as const)) {
-                for (const withHeads of [false, true]) {
-                  const ctx = makeMatrixCtx({
-                    kind, engine, inlineBlocks, claudeWorkers, delegation, withHeads,
+          for (const claudeWorkers of engine === "claude" ? [true, false] : [true]) {
+            for (const delegation of engine === "claude" && kind !== "mainBot" ? (["always", "onRequest"] as const) : (["always"] as const)) {
+              for (const withHeads of [false, true]) {
+                const ctx = makeMatrixCtx({
+                  kind, engine, claudeWorkers, delegation, withHeads,
                     instructions: kind === "projectHead" ? "Follow project rules." : null,
                     instructionsFile: kind === "projectHead" && withHeads ? "/tmp/p-1/instr.md" : null,
                     plugin: kind === "subBot" ? "acme.coach" : undefined,
@@ -358,28 +348,26 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
                 }
               }
             }
-          }
         }
       }
     }
     // M8b: a Claude bot given special skills by name has the last line of <bot> (special-skills.ts)
-    collect(composeSystem(makeMatrixCtx({ kind: "projectHead", engine: "claude", inlineBlocks: true, claudeWorkers: true, delegation: "always", withHeads: false, specialSkills: ["colab-ops"] })).manifest);
+    collect(composeSystem(makeMatrixCtx({ kind: "projectHead", engine: "claude", claudeWorkers: true, delegation: "always", withHeads: false, specialSkills: ["colab-ops"] })).manifest);
     mockAgyWorkers = true;
     // Custom orchestration rules
-    collect(composeSystem(makeMatrixCtx({ kind: "projectHead", engine: "claude", inlineBlocks: true, claudeWorkers: true, delegation: "always", withHeads: false, customRules: true })).manifest);
+    collect(composeSystem(makeMatrixCtx({ kind: "projectHead", engine: "claude", claudeWorkers: true, delegation: "always", withHeads: false, customRules: true })).manifest);
     // Worker & specialized roles
     collect(composeClaudeWorker({ coordinatorName: "Proj1", workingFolder: "/tmp/p-1", shotCommand: "shot", agentDefinition: "Specialist." }).manifest);
-    collect(composeCardWorker({ scriptsDir: "/tmp/p-1/.bot/card-scripts" }).manifest);
     collect(composeComponentEditorV2({ model: "sonnet" }).manifest);
     collect(composeSummarizer({ language: "en" }).manifest);
     const codexCtx = makeMatrixCtx({
-      kind: "ownBot", engine: "codex", inlineBlocks: false, claudeWorkers: true, delegation: "always", withHeads: false,
+      kind: "ownBot", engine: "codex", claudeWorkers: true, delegation: "always", withHeads: false,
       instructions: "Own instructions.",
       slots: [{ id: "botling.report.page", slot: "reply.output", line: "Report line.", roles: ["bot"], tool: { command: "rpt", docs: "/d/r.md" } }],
     });
     collect(composeCodexWorker(codexCtx, { specLocked: true }).manifest);
     const agyCtx = makeMatrixCtx({
-      kind: "ownBot", engine: "agy", inlineBlocks: false, claudeWorkers: true, delegation: "always", withHeads: false,
+      kind: "ownBot", engine: "agy", claudeWorkers: true, delegation: "always", withHeads: false,
       instructions: "Own instructions.",
       slots: [{ id: "botling.report.page", slot: "reply.output", line: "Report line.", roles: ["bot"], tool: { command: "rpt", docs: "/d/r.md" } }],
     });
@@ -397,8 +385,8 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
     };
     for (const kind of HEAD_KINDS) {
       for (const engine of ENGINES) {
-        const a = composeSystem(makeMatrixCtx({ kind, engine, inlineBlocks: engine !== "agy", claudeWorkers: true, delegation: "always", withHeads: false, suffix: "alpha", instructions: "Alpha rule." })).text;
-        const b = composeSystem(makeMatrixCtx({ kind, engine, inlineBlocks: engine !== "agy", claudeWorkers: true, delegation: "always", withHeads: false, suffix: "beta", instructions: "Beta rule." })).text;
+        const a = composeSystem(makeMatrixCtx({ kind, engine, claudeWorkers: true, delegation: "always", withHeads: false, suffix: "alpha", instructions: "Alpha rule." })).text;
+        const b = composeSystem(makeMatrixCtx({ kind, engine, claudeWorkers: true, delegation: "always", withHeads: false, suffix: "beta", instructions: "Beta rule." })).text;
         expect(prefixBeforeBot(a), `T0 prefix ${kind}/${engine}`).toBe(prefixBeforeBot(b));
       }
     }
@@ -409,11 +397,6 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
     expect(cw.text.length).toBeLessThanOrEqual(V2_CLAUDE_WORKER_BUDGET);
     expect(parseSections(cw.text).stray).toBe("");
 
-    const card = composeCardWorker({ scriptsDir: "/tmp/p/.bot/card-scripts" });
-    expect(card.text.length).toBeLessThanOrEqual(V2_CARD_WORKER_BUDGET);
-    expect(parseSections(card.text).stray).toBe("");
-    expect(card.text).not.toContain("Files touched");
-
     const editor = composeComponentEditorV2({ model: "sonnet" });
     expect(editor.text.length).toBeLessThanOrEqual(V2_EDITOR_BUDGET);
     expect(parseSections(editor.text).stray).toBe("");
@@ -422,17 +405,17 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
     expect(sum.text.length).toBeLessThanOrEqual(V2_SUMMARIZER_BUDGET);
     expect(parseSections(sum.text).stray).toBe("");
 
-    const cxW = composeCodexWorker(makeMatrixCtx({ kind: "projectHead", engine: "codex", inlineBlocks: false, claudeWorkers: true, delegation: "always", withHeads: false }), { specLocked: true });
+    const cxW = composeCodexWorker(makeMatrixCtx({ kind: "projectHead", engine: "codex", claudeWorkers: true, delegation: "always", withHeads: false }), { specLocked: true });
     expect(cxW.text.length).toBeLessThanOrEqual(V2_CODEX_WORKER_BUDGET);
     expect(parseSections(cxW.text).stray).toBe("");
 
-    const agyW = composeAgyWorker(makeMatrixCtx({ kind: "projectHead", engine: "agy", inlineBlocks: false, claudeWorkers: true, delegation: "always", withHeads: false }));
+    const agyW = composeAgyWorker(makeMatrixCtx({ kind: "projectHead", engine: "agy", claudeWorkers: true, delegation: "always", withHeads: false }));
     expect(agyW.text.length).toBeLessThanOrEqual(V2_AGY_WORKER_BUDGET);
     expect(parseSections(agyW.text).stray).toBe("");
   });
 
   it("never puts component catalogs in system text and rejects unknown/disallowed plugin slots", () => {
-    const sys = composeSystem(makeMatrixCtx({ kind: "projectHead", engine: "claude", inlineBlocks: true, claudeWorkers: true, delegation: "always", withHeads: false })).text;
+    const sys = composeSystem(makeMatrixCtx({ kind: "projectHead", engine: "claude", claudeWorkers: true, delegation: "always", withHeads: false })).text;
     expect(sys).not.toContain("Components you may use");
     expect(sys).not.toContain("template.html");
 
@@ -462,29 +445,27 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
   it("ratcheting ceiling on absolutes (never/must/always/only) outside <invariants> across every role (frozen held-out <reply> prose)", () => {
     // Ratcheting ceilings match the exact M8 bench-validated counts: lowering is fine, creeping upward fails.
     const headCeilings: Record<string, number> = {
-      "projectHead:claude:blk": 27,
-      "projectHead:claude:plain": 22,
-      "projectHead:codex:blk": 19,
-      "projectHead:agy:plain": 23,
-      "ownBot:claude:blk": 27,
-      "subBot:claude:blk": 25,
-      "mainBot:claude:blk": 29,
-      "mainBot:codex:blk": 22,
-      "mainBot:agy:plain": 26,
-      "maintainer:claude:blk": 19,
-      "maintainer:codex:blk": 19,
-      "maintainer:agy:plain": 22,
+      "projectHead:claude": 22,
+      "projectHead:codex": 19,
+      "projectHead:agy": 23,
+      "ownBot:claude": 22,
+      "subBot:claude": 22,
+      "mainBot:claude": 24,
+      "mainBot:codex": 22,
+      "mainBot:agy": 26,
+      "maintainer:claude": 19,
+      "maintainer:codex": 19,
+      "maintainer:agy": 22,
     };
     for (const [key, ceiling] of Object.entries(headCeilings)) {
-      const [kind, engine, mode] = key.split(":") as [ContextKind, Engine, "blk" | "plain"];
-      const res = composeSystem(makeMatrixCtx({ kind, engine, inlineBlocks: mode === "blk", claudeWorkers: true, delegation: "always", withHeads: false }));
+      const [kind, engine] = key.split(":") as [ContextKind, Engine];
+      const res = composeSystem(makeMatrixCtx({ kind, engine, claudeWorkers: true, delegation: "always", withHeads: false }));
       expect(absolutesOutsideInvariants(res.text), `${key} absolutes`).toBeLessThanOrEqual(ceiling);
     }
     expect(absolutesOutsideInvariants(composeClaudeWorker({ coordinatorName: "Proj", workingFolder: "/tmp/p" }).text)).toBeLessThanOrEqual(7);
-    expect(absolutesOutsideInvariants(composeCardWorker({ scriptsDir: "/tmp/p/.bot/card-scripts" }).text)).toBeLessThanOrEqual(8);
     expect(absolutesOutsideInvariants(composeComponentEditorV2({ model: "sonnet" }).text)).toBeLessThanOrEqual(7);
     expect(absolutesOutsideInvariants(composeSummarizer({ language: "en" }).text)).toBeLessThanOrEqual(2);
-    expect(absolutesOutsideInvariants(composeCodexWorker(makeMatrixCtx({ kind: "projectHead", engine: "codex", inlineBlocks: false, claudeWorkers: true, delegation: "always", withHeads: false }), { specLocked: true }).text)).toBeLessThanOrEqual(15);
-    expect(absolutesOutsideInvariants(composeAgyWorker(makeMatrixCtx({ kind: "projectHead", engine: "agy", inlineBlocks: false, claudeWorkers: true, delegation: "always", withHeads: false })).text)).toBeLessThanOrEqual(13);
+    expect(absolutesOutsideInvariants(composeCodexWorker(makeMatrixCtx({ kind: "projectHead", engine: "codex", claudeWorkers: true, delegation: "always", withHeads: false }), { specLocked: true }).text)).toBeLessThanOrEqual(15);
+    expect(absolutesOutsideInvariants(composeAgyWorker(makeMatrixCtx({ kind: "projectHead", engine: "agy", claudeWorkers: true, delegation: "always", withHeads: false })).text)).toBeLessThanOrEqual(13);
   });
 });
