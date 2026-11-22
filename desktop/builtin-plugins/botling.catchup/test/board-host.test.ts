@@ -504,6 +504,15 @@ describe("a board that grew after its summary (stale): asked again", () => {
     expect(shown(catchUps, chat([...between, bot(4)]))[0]).toMatchObject({ fold: [id(1), id(3)], stale: true });
   });
 
+  it("a summary whose first line is gone is not stale, even with a reply after it: a press would start a second summary beside it, not replace it", async () => {
+    const { catchUps } = setup();
+    const open = [user(0), bot(1), bot(2)];
+    catchUps.interval(chat(open), id(0));
+    await settled(catchUps, chat(open));
+    expect(shown(catchUps, chat([user(0), bot(2), bot(3)]))[0]).toMatchObject({ fold: [id(2)], state: "ready" });
+    expect(shown(catchUps, chat([user(0), bot(2), bot(3)]))[0]!.stale).toBeFalsy();
+  });
+
   it("another board's reply is not this board's: a later board that grew leaves an earlier summary fresh", async () => {
     const { catchUps } = setup();
     const records = [user(0), bot(1), bot(2), user(3), bot(4)];
