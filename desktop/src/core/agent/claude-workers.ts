@@ -390,13 +390,17 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     return true;
   }
 
-  /** Its Monitors that still hold its report back (started less than the cap and a minute ago), the oldest first. */
+  /**
+   * Its background work that still holds its report back (a Monitor or a background command, started less than the cap and a
+   * minute ago), the oldest first. A command holds it too (2026-11-22): its end wakes the model in the same process, and a
+   * report that had gone out before left that turn with no run to take it.
+   */
   private liveMonitors(proc: Proc) {
     const now = Date.now();
-    return [...proc.background.values()].filter((task) => task.kind === "monitor" && now - task.since < MONITOR_HOLD_MS).sort((a, b) => a.since - b.since);
+    return [...proc.background.values()].filter((task) => (task.kind === "monitor" || task.kind === "command") && now - task.since < MONITOR_HOLD_MS).sort((a, b) => a.since - b.since);
   }
 
-  /** The turn's report is kept back: the run stays at work and its row says "Monitor running". */
+  /** The turn's report is kept back: the run stays at work and its row says "Monitor running" (or names the background command). */
   private holdForMonitor(proc: Proc, result: Extract<StreamItem, { kind: "result" }>) {
     proc.queued.clear();
     proc.apiRetries = 0;
@@ -419,7 +423,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     // A Monitor lives: its row says so, and the report goes out at the latest when the oldest one's cap runs out. None
     // lives: the Monitor's wake turn is on its way; if it never starts, the report goes out after the grace.
     this.armHold(proc, run, live ? "cap" : "grace", live ? Math.max(0, live.since + MONITOR_HOLD_MS - Date.now()) : monitorWakeGraceMs());
-    run.emit({ type: "waitingOn", on: live ? { kind: "monitorRunning", title: live.title, since: live.since, queued: 0 } : null });
+    run.emit({ type: "waitingOn", on: live ? { kind: live.kind === "monitor" ? "monitorRunning" : "command", title: live.title, since: live.since, queued: 0 } : null });
   }
 
   /** The held report goes out when `wait` is over, unless a turn is under way by then: that turn's own result ends the run. */
@@ -471,14 +475,14 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     if (item.kind === "backgroundStarted") {
       const monitor = item.monitor || proc.monitorCalls?.has(item.id) === true;
       proc.background.set(item.id, { kind: monitor ? "monitor" : "command", title: item.description, since: Date.now() });
-      if (monitor) this.monitorChanged(proc);
+      this.monitorChanged(proc);
     }
     else if (item.kind === "subagentStarted" && item.background) proc.background.set(item.id, { kind: "agent", title: item.description, since: Date.now() });
     else if (item.kind === "subagentEnded") {
       const gone = proc.background.get(item.id);
       if (proc.background.delete(item.id)) {
         if (proc.held) proc.held.run.emit({ type: "waitingOn", on: this.waitingOn(proc) });
-        if (gone?.kind === "monitor") this.monitorChanged(proc);
+        if (gone?.kind === "monitor" || gone?.kind === "command") this.monitorChanged(proc);
       }
     }
     // A turn begins while a report waits for a Monitor (its wake turn): its result, not a timer, ends the run.
