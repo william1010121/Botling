@@ -15,7 +15,7 @@ export function activate(ccb: CcbWeb): void {
 
   ccb.messages.afterRender((element, message) => {
     if (message.role !== "user") {
-      for (const piece of element.querySelectorAll<HTMLElement>(".bot-bubble > .markdown, .notice-bubble > .markdown")) groupImages(piece);
+      for (const piece of element.querySelectorAll<HTMLElement>(".bot-bubble > .markdown, .bot-bubble > .long-reply-box > .long-reply-wrap > .markdown, .notice-bubble > .markdown")) groupImages(piece);
       return;
     }
     const { text, pasted } = splitPasted(message.text);
