@@ -194,7 +194,7 @@ function leaveSoon(ms = LEAVE_MS): void {
 /** The first focusable element after `link` in the page (Tab out of the bar goes on from the link, as without it). */
 function nextFocusable(link: HTMLElement): HTMLElement | null {
   const all = [...document.querySelectorAll<HTMLElement>('a[href], button, input, textarea, select, [tabindex]:not([tabindex="-1"])')];
-  return all.find((element) => !shown?.bar.contains(element) && !link.contains(element) && !!(link.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)) ?? null;
+  return all.find((element) => !element.closest("[hidden]") && !shown?.bar.contains(element) && !link.contains(element) && !!(link.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)) ?? null;
 }
 
 /** Inside the bar: Tab and Shift+Tab move between its buttons, out at the ends (back to the link, or on past it); Escape closes it. */
