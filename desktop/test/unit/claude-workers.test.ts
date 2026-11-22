@@ -1095,6 +1095,29 @@ describe("a background command the worker started holds its report back (no repo
     expect(head.sent.map((m) => m.text)).toEqual(["Run the batch", "Also check the log"]);
   });
 
+  // Review probe: a command started by the wake turn names itself on the row at once (backgroundStarted calls monitorChanged for a command too).
+  it("a command the wake turn starts is named on the row at once, and holds the wake turn's report too", async () => {
+    const { h, task_id, head } = await open();
+    h.say(head, used); h.say(head, started);
+    h.result(head, "Started it.");
+    h.say(head, ended);
+    expect(waits(h).at(-1)).toEqual({ kind: "subagentWaitingOn", id: task_id, on: null });
+    h.say(head, { kind: "init", sessionId: "00000000-0000-4000-8000-000000000002" });
+    h.say(head, { kind: "backgroundStarted", id: "bg2", description: "rerun", monitor: false });
+    expect(waits(h).at(-1)).toMatchObject({ id: task_id, on: { kind: "command", title: "rerun", queued: 0 } });
+    h.result(head, "Rerunning it.");
+    await wait(20);
+    expect(h.reports).toEqual([]);
+    h.say(head, { kind: "subagentEnded", id: "bg2", status: "completed", summary: null });
+    h.say(head, { kind: "init", sessionId: "00000000-0000-4000-8000-000000000002" });
+    h.result(head, "The rerun passed.");
+    await wait(20);
+    expect(h.reports).toHaveLength(1);
+    expect(h.reports[0]!.text).toContain("Started it.");
+    expect(h.reports[0]!.text).toContain("Rerunning it.");
+    expect(h.reports[0]!.text).toContain("The rerun passed.");
+  });
+
   it("a second command that still lives keeps the report back after the first one ended", async () => {
     const { h, head } = await open();
     h.say(head, used); h.say(head, started);

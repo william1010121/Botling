@@ -97,6 +97,17 @@ describe("a worker whose own Monitor runs", () => {
     expect(document.querySelector("#messages .sub-waiting")?.textContent).toBe("Its Monitor is still running; the worker reports when it ends.");
   });
 
+  // 2026-11-22: a background command holds the report as a Monitor does (claude-workers.ts); nothing waits to be delivered.
+  it("a background command that holds its report: no undelivered words, the live row says the worker reports when it ends", () => {
+    const holding: WaitingOnView = { kind: "command", title: "mutation batch", since: NOW - 7 * 60_000, queued: 0 };
+    render(holding);
+    expect(document.querySelector("#subagent-bar .waiting-on")!.textContent).toBe("Waiting for background command: mutation batch · 7 min");
+    expect(document.querySelectorAll("#messages .queued-badge")).toHaveLength(0);
+    const note = document.querySelector("#messages .sub-waiting")?.textContent;
+    expect(note).toBe("Its background command is still running; the worker reports when it ends.");
+    expect(note).not.toContain("Not delivered");
+  });
+
   it("its left-column row says Monitor running, in both languages", () => {
     const row: SubagentRowView = { id: "w", title: "deploy-watch", status: "running", head: "claude", startedAt: NOW - 40 * 60_000, endedAt: null, unsettledAt: null, settled: false, prompt: "Watch", waitingOn: monitoring } as SubagentRowView;
     const item = railWorkerItems({ ...bot, subagentRows: [row] }, NOW, { viewed: new Set(), since: 0, watching: null, folded: new Set(), all: new Set() })[0]!;

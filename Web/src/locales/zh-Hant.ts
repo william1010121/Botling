@@ -174,6 +174,7 @@ export const zhHant: Dictionary = {
   "subagent.waitingOn": "等{what}",
   "subagent.monitorRunning": "Monitor 執行中：{title}",
   "subagent.monitorRunningNote": "它的 Monitor 還在跑，結束後 worker 才會回報。",
+  "subagent.commandRunningNote": "它的背景指令還在跑，結束後 worker 才會回報。",
   "subagent.notDelivered": "尚未送達",
   "subagent.notDeliveredOn": "尚未送達：在等{what}",
   "subagent.minutes": "{n} 分鐘",
