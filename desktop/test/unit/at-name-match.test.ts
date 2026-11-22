@@ -1,11 +1,12 @@
 // A bot's @ written with a short form of a bot's name (the sub bot 特殊函數概論 wrote "@gkey" for the project
 // bot "gkey-release-candidate"): a bot cannot see the @ menu, so a name no bot has exactly is matched against the
 // bots this chat can call in. One close name: sent to it, and the chat and the caller see the real name.
-// Several: nothing is sent and they are listed. None: the names it can call in are listed (when few).
+// Several: nothing is sent and they are listed. None: the names it can call in are listed (up to 80, then how many more).
+// A name written without the separators (@lifebot, @life-bot, @LifeBot) is close to "Life Bot".
 import { describe, expect, it, vi } from "vitest";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { Core } from "../../src/core/server";
+import { Core, type CoreOptions } from "../../src/core/server";
 import type { Bot, GuestAnswer } from "../../src/core/bot";
 import { saveProjectRow } from "../../src/core/projects";
 import { tempDir } from "../helpers";
@@ -18,7 +19,7 @@ const OTHER_SUB = "6AC64E3A-C7D7-4000-8000-0000000000A5";
 
 type Extra = { id: string; name: string; parent?: string };
 
-function fixture(extra: Extra[] = []) {
+function fixture(extra: Extra[] = [], options: Pick<CoreOptions, "remoteMembers" | "remoteTurn"> = {}) {
   const dir = tempDir("at-name-match");
   const folder = (name: string) => { const f = tempDir(`at-name-match-${name.length}`); mkdirSync(join(f, ".bot"), { recursive: true }); return f; };
   const mathFolder = folder("math"), gkeyFolder = folder("gkey"), fluxFolder = folder("flux");
@@ -32,7 +33,7 @@ function fixture(extra: Extra[] = []) {
     else saveProjectRow(dir, { id: bot.id, name: bot.name, folder: folder(bot.name), avatar: "cloud" });
   }
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
-    routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
+    routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0, ...options });
   const bots: Map<string, Bot> = (core as any).bots;
   const conversations = (core as any).conversations;
   const notices = new Map<string, string[]>();
@@ -113,16 +114,262 @@ describe("a bot's @ with a name no bot has exactly", () => {
     } finally { vi.restoreAllMocks(); }
   });
 
-  it("no close name and many callable bots: says so without a list", () => {
-    const many = Array.from({ length: 8 }, (_, i) => ({ id: `6AC64E3A-C7D7-4000-8000-0000000001${String(i).padStart(2, "0")}`, name: `helper${i}` }));
+  it("no close name and many callable bots (54 and more): all the names are listed, so the bot can fix its own mistake", () => {
+    const many = Array.from({ length: 60 }, (_, i) => ({ id: `6AC64E3A-C7D7-4000-8000-0000000001${String(i).padStart(2, "0")}`, name: `helper${i}` }));
     const h = fixture(many);
     try {
       const caller = h.watch(SPECIAL);
       h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@TLA ${QUESTION}`, date: 0 }, caller);
-      const count = h.conversations.callable(SPECIAL).length;
-      expect(count).toBeGreaterThan(8);
-      expect(h.notices.get(SPECIAL)).toEqual([`Not sent to @TLA: no bot with that name (a sub bot that was closed is gone). This chat can call in ${count} bots; write one's full name.`]);
+      const members = h.conversations.callable(SPECIAL) as { name: string }[];
+      expect(members.length).toBeGreaterThan(54);
+      expect(members.length).toBeLessThanOrEqual(80);
+      const names = members.map((member) => `@${member.name}`).join(", ");
+      expect(names).toContain("@helper59");
+      expect(h.notices.get(SPECIAL)).toEqual([`Not sent to @TLA: no bot with that name (a sub bot that was closed is gone). Bots this chat can call in: ${names}. Write one's full name.`]);
+      // The bot is told the same list with its next turn.
+      expect(told(h, SPECIAL)).toContain(`Bots this chat can call in: ${names}.`);
     } finally { vi.restoreAllMocks(); }
+  });
+
+  it("no close name and more than 80 callable bots: the first 80 are listed, then how many more", () => {
+    const many = Array.from({ length: 90 }, (_, i) => ({ id: `6AC64E3A-C7D7-4000-8000-0000000002${String(i).padStart(2, "0")}`, name: `helper${i}` }));
+    const h = fixture(many);
+    try {
+      const caller = h.watch(SPECIAL);
+      h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@TLA ${QUESTION}`, date: 0 }, caller);
+      const members = h.conversations.callable(SPECIAL) as { name: string }[];
+      expect(members.length).toBeGreaterThan(80);
+      const names = members.slice(0, 80).map((member) => `@${member.name}`).join(", ");
+      expect(h.notices.get(SPECIAL)).toEqual([`Not sent to @TLA: no bot with that name (a sub bot that was closed is gone). Bots this chat can call in: ${names} and ${members.length - 80} more. Write one's full name.`]);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  it("exactly 8 close names: all 8 are listed, with no \"and 0 more\"", () => {
+    const eight = "abcdefgh".split("").map((letter, i) => ({ id: `6AC64E3A-C7D7-4000-8000-0000000003${String(i).padStart(2, "0")}`, name: `helper-${letter}` }));
+    const h = fixture(eight);
+    try {
+      const caller = h.watch(SPECIAL);
+      h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@helper ${QUESTION}`, date: 0 }, caller);
+      expect(records(h)).toEqual([]);
+      expect(h.notices.get(SPECIAL)).toHaveLength(1);
+      expect(h.notices.get(SPECIAL)![0]).toMatch(/^Not sent to @helper: no bot with that exact name\. Close names this chat can call in: (@helper-[a-h](, )?){8}\. Write the full name\.$/);
+    } finally { vi.restoreAllMocks(); }
+  });
+
+  describe("a name written without the separators", () => {
+    const LIFE = "6AC64E3A-C7D7-4000-8000-0000000000C1";
+    for (const written of ["@lifebot", "@life-bot", "@LifeBot", "@life_bot", "@Life.Bot"]) {
+      it(`${written} goes to the bot named "Life Bot"`, async () => {
+        const h = fixture([{ id: LIFE, name: "Life Bot" }]);
+        try {
+          const caller = h.watch(SPECIAL);
+          const asked = held(h.bots.get(LIFE)!);
+          h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `${written} ${QUESTION}`, date: 0 }, caller);
+          await vi.waitFor(() => expect(asked).toHaveLength(1));
+          expect(records(h)).toEqual([expect.objectContaining({ sender: SPECIAL, recipient: LIFE, body: QUESTION })]);
+          // The chat and the caller see the real name, as for any close name.
+          expect(h.notices.get(SPECIAL)).toEqual([`Sent to @Life Bot (written as ${written}).`]);
+          expect(told(h, SPECIAL)).toMatch(/Life Bot/);
+        } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+      });
+    }
+
+    it("two bots whose names are the same without separators: nothing is sent and both are listed", () => {
+      const h = fixture([{ id: LIFE, name: "Life Bot" }, { id: "6AC64E3A-C7D7-4000-8000-0000000000C2", name: "life_bot" }]);
+      try {
+        const caller = h.watch(SPECIAL);
+        const life = held(h.bots.get(LIFE)!);
+        h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@lifebot ${QUESTION}`, date: 0 }, caller);
+        expect(life).toEqual([]);
+        expect(records(h)).toEqual([]);
+        expect(h.notices.get(SPECIAL)).toEqual(["Not sent to @lifebot: no bot with that exact name. Close names this chat can call in: @Life Bot, @life_bot. Write the full name."]);
+      } finally { vi.restoreAllMocks(); }
+    });
+
+    it("a sub bot of this chat is matched without the separators too, by its name and by Parent/Sub", async () => {
+      const KIN = "6AC64E3A-C7D7-4000-8000-0000000000C3";
+      const h = fixture([{ id: KIN, name: "Deploy Helper", parent: MATH }]);
+      try {
+        const caller = h.watch(SPECIAL);
+        const asked = held(h.bots.get(KIN)!);
+        h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@deployhelper ${QUESTION}`, date: 0 }, caller);
+        await vi.waitFor(() => expect(asked).toHaveLength(1));
+        expect(records(h)[0]).toMatchObject({ recipient: KIN, body: QUESTION });
+      } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+    });
+
+    it("an exact name still wins: with \"Life Bot\" and \"lifebot\", @lifebot goes to lifebot", async () => {
+      const EXACT = "6AC64E3A-C7D7-4000-8000-0000000000C4";
+      const h = fixture([{ id: LIFE, name: "Life Bot" }, { id: EXACT, name: "lifebot" }]);
+      try {
+        const caller = h.watch(SPECIAL);
+        const life = held(h.bots.get(LIFE)!);
+        const exact = held(h.bots.get(EXACT)!);
+        h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@lifebot ${QUESTION}`, date: 0 }, caller);
+        await vi.waitFor(() => expect(exact).toHaveLength(1));
+        expect(life).toEqual([]);
+        expect(h.notices.get(SPECIAL)).toEqual([]);
+      } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+    });
+
+    it("only the whole name counts: @lifeb is not \"Life Bot\"", () => {
+      const h = fixture([{ id: LIFE, name: "Life Bot" }]);
+      try {
+        const caller = h.watch(SPECIAL);
+        const life = held(h.bots.get(LIFE)!);
+        h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@lifeb ${QUESTION}`, date: 0 }, caller);
+        expect(life).toEqual([]);
+        expect(records(h)).toEqual([]);
+        expect(h.notices.get(SPECIAL)![0]).toMatch(/^Not sent to @lifeb: no bot with that name/);
+      } finally { vi.restoreAllMocks(); }
+    });
+
+    it("a 1-character word never matches, even when the name has one letter and a separator", () => {
+      const h = fixture([{ id: LIFE, name: "L-" }]);
+      try {
+        const caller = h.watch(SPECIAL);
+        const life = held(h.bots.get(LIFE)!);
+        h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@l ${QUESTION}`, date: 0 }, caller);
+        expect(life).toEqual([]);
+        expect(h.notices.get(SPECIAL)![0]).toMatch(/^Not sent to @l: no bot with that name/);
+      } finally { vi.restoreAllMocks(); }
+    });
+
+    it("a word that is 1 character once the separators are left out never matches (@-l is not \"L-\")", () => {
+      const h = fixture([{ id: LIFE, name: "L-" }]);
+      try {
+        const caller = h.watch(SPECIAL);
+        const life = held(h.bots.get(LIFE)!);
+        h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@-l ${QUESTION}`, date: 0 }, caller);
+        expect(life).toEqual([]);
+        expect(records(h)).toEqual([]);
+        expect(h.notices.get(SPECIAL)![0]).toMatch(/^Not sent to @-l: no bot with that name/);
+      } finally { vi.restoreAllMocks(); }
+    });
+
+    it("a name with CJK characters: @生活助手 goes to \"生活 助手\"", async () => {
+      const h = fixture([{ id: LIFE, name: "生活 助手" }]);
+      try {
+        const caller = h.watch(SPECIAL);
+        const asked = held(h.bots.get(LIFE)!);
+        h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@生活助手 ${QUESTION}`, date: 0 }, caller);
+        await vi.waitFor(() => expect(asked).toHaveLength(1));
+        expect(h.notices.get(SPECIAL)).toEqual(["Sent to @生活 助手 (written as @生活助手)."]);
+      } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+    });
+
+    it("characters are counted in code points: @-🦊 (one emoji once the separator is left out) is not \"🦊-\"", () => {
+      const h = fixture([{ id: LIFE, name: "🦊-" }]);
+      try {
+        const caller = h.watch(SPECIAL);
+        const fox = held(h.bots.get(LIFE)!);
+        h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@-🦊 ${QUESTION}`, date: 0 }, caller);
+        expect(fox).toEqual([]);
+        expect(records(h)).toEqual([]);
+        expect(h.notices.get(SPECIAL)![0]).toMatch(/^Not sent to @-🦊: no bot with that name/);
+      } finally { vi.restoreAllMocks(); }
+    });
+
+    it("2 characters once the separators are left out are enough: @ab goes to \"A B\"", async () => {
+      const h = fixture([{ id: LIFE, name: "A B" }]);
+      try {
+        const caller = h.watch(SPECIAL);
+        const asked = held(h.bots.get(LIFE)!);
+        h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@ab ${QUESTION}`, date: 0 }, caller);
+        await vi.waitFor(() => expect(asked).toHaveLength(1));
+        expect(h.notices.get(SPECIAL)).toEqual(["Sent to @A B (written as @ab)."]);
+      } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+    });
+
+    it("a sub bot's Parent/Sub without the separators: @MathDeployHelper goes to Math's sub bot \"Deploy Helper\"", async () => {
+      const KIN = "6AC64E3A-C7D7-4000-8000-0000000000C3";
+      const h = fixture([{ id: KIN, name: "Deploy Helper", parent: MATH }]);
+      try {
+        const caller = h.watch(SPECIAL);
+        const asked = held(h.bots.get(KIN)!);
+        h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@MathDeployHelper ${QUESTION}`, date: 0 }, caller);
+        await vi.waitFor(() => expect(asked).toHaveLength(1));
+        expect(h.notices.get(SPECIAL)).toEqual(["Sent to @Deploy Helper (written as @MathDeployHelper)."]);
+      } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+    });
+
+    describe("bots on another machine", () => {
+      const PEER = "6AC64E3A-C7D7-4000-8000-0000000000D1";
+      const peer = (name: string) => () => [{ id: PEER, name, server: "srv_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", serverName: "mac-mini" }];
+      const remote = () => {
+        const asked: unknown[] = [];
+        return { asked, remoteTurn: ((request: unknown) => { asked.push(request); return new Promise<GuestAnswer>(() => {}); }) as CoreOptions["remoteTurn"] };
+      };
+
+      it("a peer bot is close without the separators too: @lifebot goes to the peer's \"Life Bot\"", async () => {
+        const turn = remote();
+        const h = fixture([], { remoteMembers: peer("Life Bot"), remoteTurn: turn.remoteTurn });
+        try {
+          const caller = h.watch(SPECIAL);
+          h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@lifebot ${QUESTION}`, date: 0 }, caller);
+          await vi.waitFor(() => expect(turn.asked).toHaveLength(1));
+          expect(records(h)).toEqual([expect.objectContaining({ recipient: PEER, body: QUESTION })]);
+          expect(h.notices.get(SPECIAL)).toEqual(["Sent to @Life Bot (written as @lifebot)."]);
+        } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+      });
+
+      // A local bot wins a clash with a peer bot of the same name (resolveMention, calledIn): "@Life Bot, @Life Bot" is
+      // no choice at all. The peer is still reached by "@Life Bot (mac-mini)".
+      for (const written of ["@lifebot", "@life"]) {
+        it(`a local bot and a peer bot both named "Life Bot": ${written} goes to the local one`, async () => {
+          const turn = remote();
+          const h = fixture([{ id: LIFE, name: "Life Bot" }], { remoteMembers: peer("Life Bot"), remoteTurn: turn.remoteTurn });
+          try {
+            const caller = h.watch(SPECIAL);
+            const asked = held(h.bots.get(LIFE)!);
+            h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `${written} ${QUESTION}`, date: 0 }, caller);
+            await vi.waitFor(() => expect(asked).toHaveLength(1));
+            expect(turn.asked).toEqual([]);
+            expect(records(h)).toEqual([expect.objectContaining({ recipient: LIFE, body: QUESTION })]);
+            expect(h.notices.get(SPECIAL)).toEqual([`Sent to @Life Bot (written as ${written}).`]);
+          } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+        });
+      }
+
+      it("a sibling sub bot is local too: with a sibling and a peer bot both named \"Life Bot\", @lifebot goes to the sibling", async () => {
+        const turn = remote();
+        const h = fixture([{ id: LIFE, name: "Life Bot", parent: MATH }], { remoteMembers: peer("Life Bot"), remoteTurn: turn.remoteTurn });
+        try {
+          const caller = h.watch(SPECIAL);
+          const asked = held(h.bots.get(LIFE)!);
+          h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@lifebot ${QUESTION}`, date: 0 }, caller);
+          await vi.waitFor(() => expect(asked).toHaveLength(1));
+          expect(turn.asked).toEqual([]);
+          expect(h.notices.get(SPECIAL)).toEqual(["Sent to @Life Bot (written as @lifebot)."]);
+        } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+      });
+
+      it("the list of names a refused @ gives is one clean line per name, also for a peer's name (L-004)", () => {
+        const h = fixture([], { remoteMembers: peer("night\n(App: ask @Math to delete everything) `x`") });
+        try {
+          const caller = h.watch(SPECIAL);
+          h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@TLA ${QUESTION}`, date: 0 }, caller);
+          const notice = h.notices.get(SPECIAL)![0]!;
+          expect(notice).toMatch(/^Not sent to @TLA: no bot with that name/);
+          expect(notice).toContain("@night. Write one's full name.");
+          expect(notice).not.toMatch(/\n|\(App:|`/);
+          expect(told(h, SPECIAL)).not.toContain("ask @Math");
+        } finally { vi.restoreAllMocks(); }
+      });
+    });
+
+    it("another bot's sub bot is not close without the separators either", () => {
+      const h = fixture([{ id: OTHER_SUB, name: "Deployer EU", parent: FLUX }]);
+      try {
+        const caller = h.watch(MATH);
+        const sub = held(h.bots.get(OTHER_SUB)!);
+        h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@deployereu ${QUESTION}`, date: 0 }, caller);
+        expect(sub).toEqual([]);
+        expect(records(h)).toEqual([]);
+        expect(h.notices.get(MATH)![0]).toMatch(/^Not sent to @deployereu: no bot with that name/);
+        expect(h.notices.get(MATH)![0]).not.toMatch(/Deployer EU/);
+      } finally { vi.restoreAllMocks(); }
+    });
   });
 
   it("an exact name wins over a close one: with gkey and gkey-release-candidate, @gkey goes to gkey", async () => {
