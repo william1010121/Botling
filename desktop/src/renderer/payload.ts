@@ -7,6 +7,7 @@ import type { ChatView } from "./store";
 import { attachmentURL } from "../contract/attachment-url";
 import { characterURL, faceURL, type Look } from "./avatars";
 import { chatLinkMenu, menuItems, slashMenu } from "./plugin-commands";
+import { appSlashCommands } from "./discuss";
 
 /** What the chat frame needs besides the page's own state: turn states. */
 export interface FrameExtras {
@@ -189,8 +190,9 @@ export function slashLists(bot: BotView, allNames: string[], pinOnly: readonly s
 /** The bots the @ menu offers first (`offeredAfterAt`): the main bot and Maintainer. */
 const isOffered = (other: BotView) => other.role === "main" || isMaintainer(other);
 
-/** The bots you can @ in `bot`'s chat (`callInView`): the main bot and Maintainer first, then every other bot. */
-export function mentionNames(bot: BotView, bots: BotView[]): { mentions: string[]; allMentions: string[] } {
+/** The bots you can @ in `bot`'s chat (`callInView`): the main bot and Maintainer first, then every other bot. A /discuss room (`ephemeral`) is never one. */
+export function mentionNames(bot: BotView, allBots: BotView[]): { mentions: string[]; allMentions: string[] } {
+  const bots = allBots.filter((other) => !other.ephemeral);
   const callable = bots.filter((other) => other.id !== bot.id);
   const first = callable.filter(isOffered);
   const rest = callable.filter((other) => !isOffered(other));
@@ -329,7 +331,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
         retrying: head === "codex" ? bot.codexRetry ?? null : null };
     }) } : {}),
     // The / menu: the app's and plugins' commands, then the bot's own components, then the rest of the library (`ChatPayload`).
-    slashCommands: slashMenu(plugins),
+    slashCommands: [...appSlashCommands(bot, lang), ...slashMenu(plugins, appSlashCommands(bot, lang).map((row) => row.name))],
     messageMenu: menuItems(plugins, "message/context", lang),
     previewMenu: menuItems(plugins, "message/preview", lang),
     linkMenu: chatLinkMenu(plugins, lang),

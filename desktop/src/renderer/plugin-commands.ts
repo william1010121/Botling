@@ -41,14 +41,17 @@ export interface SlashCommand { name: string; about: string; command?: string }
 export type PluginMenu = NonNullable<PluginsView["menus"]>[number]["menu"];
 export type CommandVia = "key" | "slash" | "menu";
 
-/** The / menu's commands: built-in plugins' first (/design), then the others' by plugin name; a name already taken reads "name (plugin)". */
-export function slashMenu(plugins: PluginsView | null | undefined): SlashCommand[] {
+/**
+ * The / menu's commands: built-in plugins' first (/design), then the others' by plugin name; a name already taken reads "name (plugin)".
+ * `reserved` are names the app's own rows (`appSlashCommands`) already use.
+ */
+export function slashMenu(plugins: PluginsView | null | undefined, reserved: readonly string[] = []): SlashCommand[] {
   const view = viewOf(plugins);
   const builtIn = new Set(view.plugins.filter((plugin) => plugin.builtIn).map((plugin) => plugin.name));
   const rank = (plugin: string) => (builtIn.has(plugin) ? 0 : 1);
   const contributed = [...(view.slash ?? [])].sort((a, b) => rank(a.plugin) - rank(b.plugin) || (a.plugin < b.plugin ? -1 : a.plugin > b.plugin ? 1 : 0));
   const out: SlashCommand[] = [];
-  const taken = new Set<string>();
+  const taken = new Set<string>(reserved.map((name) => name.toLowerCase()));
   for (const entry of contributed) {
     const name = taken.has(entry.name.toLowerCase()) ? `${entry.name} (${entry.plugin})` : entry.name;
     taken.add(name.toLowerCase());

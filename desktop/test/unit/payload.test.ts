@@ -200,11 +200,13 @@ describe("the / menu and menus from the plugin registry (M6)", () => {
     menus: [{ menu: "message/context", command: "zeta.quote", plugin: "zeta", title: "Quote it" }, { menu: "bot/context", command: "zeta.wake", plugin: "zeta", title: "Wake" }],
   };
   it("keeps the app's own /design first and as it is today when no plugin adds any", () => {
-    expect(chatState(bot, chat).state.slashCommands).toEqual([{ name: "design", about: "Make a Claude Design and get its claude.ai link" }]);
+    // `bot` is a project bot, which also has the app's own /discuss (first); a bot of its own has only /design.
+    expect(chatState({ ...bot, role: "bot" }, chat).state.slashCommands).toEqual([{ name: "design", about: "Make a Claude Design and get its claude.ai link" }]);
+    expect(chatState(bot, chat).state.slashCommands?.map((row) => row.name)).toEqual(["discuss", "design"]);
     expect(chatState(bot, chat).state.messageMenu).toEqual([]);
   });
   it("adds plugins' slash commands after it, by plugin name; a name already taken shows whose it is", () => {
-    const { state } = chatState(bot, chat, new Date(), null, { plugins });
+    const { state } = chatState({ ...bot, role: "bot" }, chat, new Date(), null, { plugins });
     expect(state.slashCommands).toEqual([
       { name: "design", about: "Make a Claude Design and get its claude.ai link" },
       { name: "design (alpha)", about: "Not the app's", command: "alpha.design" },

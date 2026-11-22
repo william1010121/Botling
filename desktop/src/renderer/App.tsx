@@ -46,6 +46,7 @@ export type { WebChrome } from "./app-shared";
 import { ChatFrame } from "./chat-frame/ChatFrame";
 import { focusComposer, rowTarget, runPluginCommand, SubBotTitle } from "./rail-parts";
 export { BotRow, focusComposer, railMatches, RailStrip, rowTarget, runPluginCommand, SubBotTitle } from "./rail-parts";
+import { closeSubBotRoom } from "./discuss";
 import { AgentMenu, BotMenu, CloseSubBotDialog, RemoveDialog, SubBotMenu, useMinuteClock, type AgentMoveTo, type AgentTargets } from "./Rail";
 import { Icon, isIconName } from "./icons";
 import { useApprovalSheet } from "./ApprovalSheet";
@@ -354,12 +355,10 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
       .then((result) => { void store.select(result.ownerBotId); }, fail);
   }, [client, store, fail, picking]);
   // "Close sub bot": its agents go back to their host; then its project bot's chat is shown again.
-  const closeSubBot = useCallback((target: BotView) => {
+  const closeSubBot = useCallback((target: BotView, deleteFiles?: boolean) => {
     setClosingSubBot(null);
     setError(null);
-    const shown = store.getView().chat?.botId === target.id;
-    void client.request({ type: "subbot.close", botId: target.id })
-      .then((result) => { if (shown || store.getView().chat?.botId === target.id) void store.select(result.parentBotId); }, fail);
+    void closeSubBotRoom(client, store, target, deleteFiles, { onError: fail, onNotice: setError }, store.getView().settings?.effectiveLanguage);
   }, [client, store, fail]);
 
   // "+ New sub bot…" (Navigation v5): only a project bot opens sub bots, so it is asked in its chat, as you would yourself.
@@ -715,7 +714,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
         onSelectSeveral={() => { setPicking({ botId: agentMenu.botId, ids: [agentMenu.row.id] }); setAgentMenu(null); }} />}
       {subBotMenu && (() => { const target = view.bots.find((candidate) => candidate.id === subBotMenu.botId); return target ? <SubBotMenu name={target.name} at={{ x: subBotMenu.x, y: subBotMenu.y }} onClose={() => setSubBotMenu(null)}
         onCloseSubBot={() => { setClosingSubBot(target); setSubBotMenu(null); }} /> : null; })()}
-      {closingSubBot && <CloseSubBotDialog name={closingSubBot.name} onCancel={() => setClosingSubBot(null)} onConfirm={() => closeSubBot(closingSubBot)} />}
+      {closingSubBot && <CloseSubBotDialog name={closingSubBot.name} ephemeral={closingSubBot.ephemeral} lang={view.settings?.effectiveLanguage ?? null} onCancel={() => setClosingSubBot(null)} onConfirm={(deleteFiles) => closeSubBot(closingSubBot, deleteFiles)} />}
       {removing && <RemoveDialog bot={removing} onCancel={() => setRemoving(null)} onRemove={() => removeBot(removing)} />}
       {approval.sheet}
       {settingsOpen && <SettingsSheet client={client} settings={view.settings} bot={bot} bots={view.bots} plugins={view.plugins} initialSection={settingsSection} onClose={() => setSettingsOpen(false)}

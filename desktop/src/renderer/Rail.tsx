@@ -6,6 +6,7 @@ import { ShellOverlay } from "./ShellOverlay";
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type FocusEvent } from "react";
 import { LISTED_AT_MOST, listedRows, type AgentTargetView, type BotView, type SubagentRowView } from "../contract";
 import { Icon, SubagentMark } from "./icons";
+import { DiscussionClose } from "./DiscussionDialog";
 import { faceURL, type Look } from "./avatars";
 import { elapsedText, type peekCard } from "./rail-idle";
 import { BUILTIN_BOT_MENU, type BotMenuItemId } from "./bot-menu-items";
@@ -294,8 +295,11 @@ export function SubBotMenu({ name, at, onCloseSubBot, onClose }: { name: string;
   );
 }
 
-/** "Close "X"?": the agents it owns go back to the bot that runs them (or are stopped when that bot is gone). */
-export function CloseSubBotDialog({ name, onConfirm, onCancel }: { name: string; onConfirm: () => void; onCancel: () => void }) {
+/**
+ * "Close "X"?": the agents it owns go back to the bot that runs them (or are stopped when that bot is gone). A /discuss room (`ephemeral`)
+ * asks instead whether to keep or delete its files (`DiscussionClose`); `onConfirm(deleteFiles)` then says which.
+ */
+export function CloseSubBotDialog({ name, onConfirm, onCancel, ephemeral = false, lang = null }: { name: string; onConfirm: (deleteFiles?: boolean) => void; onCancel: () => void; ephemeral?: boolean; lang?: string | null }) {
   useEffect(() => {
     const key = (event: KeyboardEvent) => { if (event.key === "Escape") onCancel(); };
     window.addEventListener("keydown", key);
@@ -304,12 +308,14 @@ export function CloseSubBotDialog({ name, onConfirm, onCancel }: { name: string;
   return (
     <ShellOverlay><div className="dialog-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onCancel(); }}>
       <div className="dialog" role="alertdialog" aria-labelledby="close-sub-bot-title" aria-describedby="close-sub-bot-message">
-        <h2 id="close-sub-bot-title">Close the sub bot "{name}"?</h2>
-        <p id="close-sub-bot-message">Its agents go back to the bot that runs them; any that bot cannot take back, and any running on the sub bot itself, are stopped. Its chat stays in the project folder.</p>
-        <div className="dialog-buttons">
-          <button type="button" className="dialog-cancel" onClick={onCancel} autoFocus>Cancel</button>
-          <button type="button" className="dialog-destructive" onClick={onConfirm}>Close sub bot</button>
-        </div>
+        {ephemeral ? <DiscussionClose name={name} lang={lang} onConfirm={onConfirm} onCancel={onCancel} /> : <>
+          <h2 id="close-sub-bot-title">Close the sub bot "{name}"?</h2>
+          <p id="close-sub-bot-message">Its agents go back to the bot that runs them; any that bot cannot take back, and any running on the sub bot itself, are stopped. Its chat stays in the project folder.</p>
+          <div className="dialog-buttons">
+            <button type="button" className="dialog-cancel" onClick={onCancel} autoFocus>Cancel</button>
+            <button type="button" className="dialog-destructive" onClick={() => onConfirm()}>Close sub bot</button>
+          </div>
+        </>}
       </div>
     </div></ShellOverlay>
   );
