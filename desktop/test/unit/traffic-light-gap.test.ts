@@ -50,7 +50,7 @@ function page(lights: boolean) {
     <aside class="rail"><div class="rail-top drag"><button class="rail-toggle on" id="open-toggle"></button><div class="rail-search has-query" id="search"><input></div></div></aside>
     <aside class="rail-strip"><div class="rail-top drag" id="folded-top"><button class="rail-toggle" id="folded-toggle"></button></div></aside></body></html>`);
   const at = (id: string) => dom.window.document.getElementById(id)! as Element;
-  return { openToggle: at("open-toggle"), search: at("search"), foldedTop: at("folded-top"), foldedToggle: at("folded-toggle") };
+  return { root: dom.window.document.documentElement as Element, openToggle: at("open-toggle"), search: at("search"), foldedTop: at("folded-top"), foldedToggle: at("folded-toggle") };
 }
 /** The cascaded value of `property` for `element`: the matching rule with the highest specificity, the later one on a tie. */
 function cascaded(element: Element, property: string): string {
@@ -68,14 +68,16 @@ function cascaded(element: Element, property: string): string {
   if (!best) throw new Error(`no ${property} for ${element.outerHTML.slice(0, 80)}`);
   return best.value;
 }
-const rootVars = () => {
+/** The custom properties the page root (html, with or without the lights attribute) gets from the stylesheet, in source order. */
+const rootVars = (lights: boolean) => {
+  const root = page(lights).root;
   const vars = new Map<string, string>();
-  for (const rule of rules) if (rule.selector === ":root") for (const [name, value] of declarations(rule.body)) if (name.startsWith("--")) vars.set(name, value);
+  for (const rule of rules) if (root.matches(rule.selector)) for (const [name, value] of declarations(rule.body)) if (name.startsWith("--")) vars.set(name, value);
   return vars;
 };
 /** A length of this stylesheet (px, var(), calc() with + - * /) as CSS px at the given page zoom (--ui-zoom; undefined: not set at all). */
-function cssPx(value: string, zoom: number | undefined): number {
-  const vars = rootVars();
+function cssPx(value: string, zoom: number | undefined, lights = true): number {
+  const vars = rootVars(lights);
   if (zoom !== undefined) vars.set(UI_ZOOM_PROPERTY, String(zoom));
   let text = value;
   for (let round = 0; round < 12 && /var\(/.test(text); round++) {
@@ -146,20 +148,28 @@ describe("the sidebar toggle against the traffic lights (macOS: the page root ha
   });
 
   it("before the zoom is known (no --ui-zoom yet) the positions are those of zoom 1", () => {
-    expect(rootVars().has(UI_ZOOM_PROPERTY)).toBe(false);
+    expect(rootVars(true).has(UI_ZOOM_PROPERTY)).toBe(false);
+    expect(rootVars(false).has(UI_ZOOM_PROPERTY)).toBe(false);
     expect(cssPx(cascaded(mac.openToggle, "left"), undefined)).toBe(cssPx(cascaded(mac.openToggle, "left"), 1));
     expect(cssPx(cascaded(mac.foldedToggle, "top"), undefined)).toBe(cssPx(cascaded(mac.foldedToggle, "top"), 1));
   });
 });
 
+it("the lights' numbers live on the root only with the lights attribute, not as shell-wide :root tokens (Web/test/tokens.test.ts admits no new ones)", () => {
+  for (const name of ["--traffic-end", "--traffic-bottom", "--traffic-gap", "--rail-toggle-left", "--rail-toggle-below"]) {
+    expect(rootVars(true).has(name), name).toBe(true);
+    expect(rootVars(false).has(name), name).toBe(false);
+  }
+});
+
 describe("without the lights (Windows, Linux: a native title bar, nothing over the page) the old layout stays as it was", () => {
   it("opened: the toggle at 78, the search field at 112; folded: the toggle at 14 x 8 in a 40 px top area", () => {
     for (const zoom of [undefined, 1, 1.2 ** -1, 1.2]) {
-      expect(cssPx(cascaded(other.openToggle, "left"), zoom)).toBe(78);
-      expect(cssPx(cascaded(other.search, "left"), zoom)).toBe(112);
-      expect(cssPx(cascaded(other.foldedToggle, "left"), zoom)).toBe(14);
-      expect(cssPx(cascaded(other.foldedToggle, "top"), zoom)).toBe(8);
-      expect(cssPx(cascaded(other.foldedTop, "height"), zoom)).toBe(40);
+      expect(cssPx(cascaded(other.openToggle, "left"), zoom, false)).toBe(78);
+      expect(cssPx(cascaded(other.search, "left"), zoom, false)).toBe(112);
+      expect(cssPx(cascaded(other.foldedToggle, "left"), zoom, false)).toBe(14);
+      expect(cssPx(cascaded(other.foldedToggle, "top"), zoom, false)).toBe(8);
+      expect(cssPx(cascaded(other.foldedTop, "height"), zoom, false)).toBe(40);
     }
   });
 });
