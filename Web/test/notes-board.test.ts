@@ -121,6 +121,29 @@ describe("the chat page draws each turn's rows in one board", () => {
     expect(shape()).toBe("u1 [b1 b2]");
   });
 
+  it("the live rows (the working bubble, the waiting line, call-ins) keep their place in the board from one state to the next: none is taken out and put back", () => {
+    const moved = (records: MutationRecord[], rows: HTMLElement[]) => records.some((record) => [...record.addedNodes, ...record.removedNodes].some((node) => rows.includes(node as HTMLElement)));
+    const working = { working: true, avatar: FACE, callIns: [{ name: "Orchard", state: "queued" }, { name: "Garden", state: "answering" }] } as Partial<ChatState>;
+    window.ccb.setState(state(turn(), working));
+    const rows = [...list().querySelectorAll<HTMLElement>(".typing, .call-in-status")];
+    expect(rows).toHaveLength(3);
+    expect(shape()).toBe("u1 [b1 b2 bot call-in-status call-in-status]");
+    const watch = watchList();
+    window.ccb.setState(state(turn(), working));
+    window.ccb.setState(state([...turn(), message("w1", "bot")], working));
+    const records = watch.done();
+    expect(moved(records, [...rows, boards()[0]!])).toBe(false);
+    // A new reply goes before them: they stay last.
+    expect(shape()).toBe("u1 [b1 b2 w1 bot call-in-status call-in-status]");
+    // The waiting line, with the call-ins after it.
+    window.ccb.setState(state(turn(), { waitingForWorkers: true, callIns: [{ name: "Orchard", state: "queued" }] } as Partial<ChatState>));
+    const tail = [...list().querySelectorAll<HTMLElement>(".worker-waiting, .call-in-status")];
+    expect(shape()).toBe("u1 [b1 b2 worker-waiting call-in-status]");
+    const again = watchList();
+    window.ccb.setState(state(turn(), { waitingForWorkers: true, callIns: [{ name: "Orchard", state: "queued" }] } as Partial<ChatState>));
+    expect(moved(again.done(), tail)).toBe(false);
+  });
+
   it("the worker-waiting line and a call-in line are rows of the newest board", () => {
     window.ccb.setState(state(turn(), { waitingForWorkers: true }));
     expect(shape()).toBe("u1 [b1 b2 worker-waiting]");
@@ -208,6 +231,34 @@ describe("the chat page draws each turn's rows in one board", () => {
       expect(typing.parentElement?.classList.contains("board")).toBe(true);
       expect(typing.parentElement?.classList.contains("board-empty")).toBe(false);
     } finally { HTMLElement.prototype.scrollIntoView = previous; }
+  });
+});
+
+describe("the reading place of a chat left scrolled up is kept by unit", () => {
+  it("a board that fills the view is the place: back in the chat, it is not at the bottom (no unit with an id of its own is in view)", () => {
+    const page = box(scroller(), 3000, 600);
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    // The first unit (a board, since the window starts inside a turn) fills the 600px view; your line is below it.
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this === scroller()) return rect(0, 600);
+      const at = [...list().children].indexOf(this);
+      return at < 0 ? rect(0, 0) : rect([0, 700, 900][at] ?? 1100, at === 0 ? 700 : 200);
+    };
+    try {
+      const messages = [message("b1", "bot"), message("b2", "bot"), message("u2", "user"), message("b3", "bot")];
+      const here = `place-a-${chat}`;
+      window.ccb.setState(state(messages, { botID: here }));
+      expect(shape()).toBe("[b1 b2] u2 [b3]");
+      // Reading back on the page itself (not in a board): it stops following the bottom.
+      scroller().dispatchEvent(new WheelEvent("wheel", { deltaY: -40, bubbles: true }));
+      window.ccb.setState(state(turn(), { botID: `place-b-${chat}` }));
+      page.writes.length = 0;
+      window.ccb.setState(state(messages, { botID: here }));
+      expect(shape()).toBe("[b1 b2] u2 [b3]");
+      // Opened where it was left, not at the bottom (the bottom would be a write of the whole height).
+      expect(page.writes).not.toContain(3000);
+    } finally { HTMLElement.prototype.getBoundingClientRect = original; }
   });
 });
 
@@ -349,7 +400,8 @@ describe("decorations among a board's rows", () => {
     return [...root.children].map((node) => (node.classList.contains("board") ? `{${[...node.children].map(name).join(" ")}}` : name(node))).join(" ");
   };
   const decoState = (decorations: DecorationView[]): ChatState => state([], { botID: "deco", decorations });
-  const drawer = (): DecorationRenderer => ({ draw: (root, decoration) => { root.textContent = String(decoration.data); } });
+  // (Draws its words only when they change: a draw that rewrote them every time would be a change the list did not need.)
+  const drawer = (): DecorationRenderer => ({ draw: (root, decoration) => { if (root.textContent !== String(decoration.data)) root.textContent = String(decoration.data); } });
   const layer = () => {
     const out = new DecorationLayer();
     out.register("p", drawer());
@@ -411,6 +463,30 @@ describe("decorations among a board's rows", () => {
     decorations.update(decoState([]), row);
     expect(decoShape()).toBe("u {a b c} u2 {d}");
     expect(document.querySelector(".decoration-folded")).toBeNull();
+  });
+
+  it("a decoration folding your own line goes before it, the board before takes it, and the next draw finds it in place (it is not put back)", () => {
+    const decorations = layer();
+    const folding = [{ plugin: "p", key: "k", fold: ["u2"], data: "Summary" }];
+    decorations.update(decoState(folding), row);
+    groupBoards(document.getElementById("deco")!);
+    expect(decoShape()).toBe("u {a b c [k]} u2 {d}");
+    const changes = watch();
+    decorations.update(decoState(folding), row);
+    groupBoards(document.getElementById("deco")!);
+    expect(changes()).toBe(0);
+  });
+
+  it("a decoration after your own line goes after it, in the board that follows, and the next draw finds it in place", () => {
+    const decorations = layer();
+    const after = [{ plugin: "p", key: "k", after: "u2", data: "Card" }];
+    decorations.update(decoState(after), row);
+    groupBoards(document.getElementById("deco")!);
+    expect(decoShape()).toBe("u {a b c} u2 {[k] d}");
+    const changes = watch();
+    decorations.update(decoState(after), row);
+    groupBoards(document.getElementById("deco")!);
+    expect(changes()).toBe(0);
   });
 
   it("a decoration on the first row of a board goes inside the board, before it: found in place on the next draw", () => {

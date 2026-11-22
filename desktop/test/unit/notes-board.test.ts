@@ -514,6 +514,17 @@ describe("BoardFollow: the newest board stays on its bottom while a reply stream
     expect(boards[0]!.scrollTop).toBe(900);
   });
 
+  it("a scroll that does not go up (the content grew under a board on its bottom) does not stop it", () => {
+    const { follow, boards } = setup(`${U("u")}${B("a")}`);
+    const state = box(boards[0]!, 800, 300);
+    follow.update();
+    state.height = 1500;
+    scrolled(boards[0]!);
+    expect(follow.stuck(boards[0]!)).toBe(true);
+    resized();
+    expect(boards[0]!.scrollTop).toBe(1200);
+  });
+
   it("follows only the newest board: an older one is left where it is, and a list that ends with your line (nothing answered yet) has none", () => {
     const { element, follow, boards } = setup(`${U("u1")}${B("a")}${U("u2")}${B("b")}`);
     const older = box(boards[0]!, 800, 300);

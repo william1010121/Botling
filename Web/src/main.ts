@@ -19,7 +19,7 @@ import { animateSeenArrivals, setSeenHeads } from "./heads";
 import { redrawKeepingMedia } from "./media-keep";
 import { applyChatStyle } from "./chat-style";
 import { groupBoards, markLatest } from "./turns";
-import { firstRow, lastRow, nextRow, putLast, unitId } from "./rows";
+import { firstRow, lastRow, nextRow, prevRow, unitId } from "./rows";
 import { BoardFollow, boardTakesWheel } from "./board-follow";
 
 // Before anything listens for keys: an input method's Return never reaches a page handler.
@@ -360,16 +360,6 @@ class Chat {
       }
       if (label) label.textContent = run.label;
     }
-    // Preserve the nodes and their order when an unrelated run updates.
-    let following: HTMLElement | null = null;
-    for (const run of [...runs].reverse()) {
-      const row = this.typing.get(run.id)!;
-      if (!row.isConnected || (following ? nextRow(row) !== following : lastRow(this.list) !== row)) {
-        if (following) following.before(row);
-        else putLast(this.list, row);
-      }
-      following = row;
-    }
     // Each row keeps its own thinking clock. Retry text belongs only to its run.
     if (this.thinkTimer) { clearInterval(this.thinkTimer); this.thinkTimer = null; }
     if (runs.length && !state.subagent) {
@@ -391,7 +381,6 @@ class Chat {
         this.workerWaiting.setAttribute("role", "status");
       }
       this.workerWaiting.textContent = t("messages.waitingForWorkers");
-      putLast(this.list, this.workerWaiting);
     } else {
       this.workerWaiting?.remove();
       this.workerWaiting = null;
@@ -412,7 +401,18 @@ class Chat {
       }
       row.textContent = text;
     });
-    for (const row of this.callInRows) putLast(this.list, row);
+    // The live rows end the list, in this order: the working bubbles, the waiting line, the call-in lines. Each is put after the one before it
+    // only if it is not there yet, so an update that changes none of them moves none (they are rows of the newest board in the board style).
+    let before = lastRow(this.list);
+    const live = [...runs.map((run) => this.typing.get(run.id)!), ...(this.workerWaiting ? [this.workerWaiting] : []), ...this.callInRows];
+    while (before && live.includes(before)) before = prevRow(before);
+    for (const row of live) {
+      if (!row.isConnected || prevRow(row) !== before) {
+        if (before) before.after(row);
+        else this.list.prepend(row);
+      }
+      before = row;
+    }
 
     this.showSubagentHeader(state);
     showMainSpeed(state, this.list);
