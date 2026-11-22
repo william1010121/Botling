@@ -258,6 +258,18 @@ describe("a bot's @ with a name no bot has exactly", () => {
       } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
     });
 
+    it("characters are counted in code points: @-🦊 (one emoji once the separator is left out) is not \"🦊-\"", () => {
+      const h = fixture([{ id: LIFE, name: "🦊-" }]);
+      try {
+        const caller = h.watch(SPECIAL);
+        const fox = held(h.bots.get(LIFE)!);
+        h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@-🦊 ${QUESTION}`, date: 0 }, caller);
+        expect(fox).toEqual([]);
+        expect(records(h)).toEqual([]);
+        expect(h.notices.get(SPECIAL)![0]).toMatch(/^Not sent to @-🦊: no bot with that name/);
+      } finally { vi.restoreAllMocks(); }
+    });
+
     it("2 characters once the separators are left out are enough: @ab goes to \"A B\"", async () => {
       const h = fixture([{ id: LIFE, name: "A B" }]);
       try {
