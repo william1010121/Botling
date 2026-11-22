@@ -3,9 +3,19 @@
 // desktop/test/unit/notes-board.test.ts; this file runs the whole page (main.ts) through `ccb.setState`.
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sent } from "../src/bridge";
+import { jumpTo } from "../src/messages";
 import type { ChatState, MessageView } from "../src/types";
 
-globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+/** The page's size watchers, kept so a test can say "the list changed size". */
+class Sizes {
+  static all: Sizes[] = [];
+  constructor(readonly callback: ResizeObserverCallback) { Sizes.all.push(this); }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  fire() { this.callback([], this as unknown as ResizeObserver); }
+}
+globalThis.ResizeObserver = Sizes as unknown as typeof ResizeObserver;
 // jsdom has no CSS.escape; finding a row by id (the quote jump) uses it.
 (globalThis as { CSS?: unknown }).CSS ??= { escape: (value: string) => value };
 
@@ -90,5 +100,39 @@ describe("the chat page draws the board from the flat list", () => {
     window.ccb.jumpTo(`board-${chat}`, "b2");
     expect(child("b2").scrollIntoView).toHaveBeenCalled();
     expect(child("b2").classList.contains("flash")).toBe(true);
+  });
+
+  it("a row shown or folded away outside a state (a decoration's show press) is marked again once the list changes size", () => {
+    const paints: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => paints.push(callback));
+    try {
+      window.ccb.setState(state(turn()));
+      // Folded away with no new state: nothing changes until the page sees the size change.
+      child("b1").classList.add("decoration-folded");
+      for (const watcher of Sizes.all) watcher.fire();
+      for (const paint of paints.splice(0)) paint(0);
+      expect(["b1", "b2"].map(classes)).toEqual(["", "in-board board-first board-last board-tail"]);
+      // Shown again in place: back on the board, with its corner.
+      child("b1").classList.remove("decoration-folded");
+      for (const watcher of Sizes.all) watcher.fire();
+      for (const paint of paints.splice(0)) paint(0);
+      expect(["b1", "b2"].map(classes)).toEqual(["in-board board-first", "in-board board-last board-tail"]);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("an older window hides the typing row: the board's last corner goes on the last row shown, not on the hidden typing row", () => {
+    const previous = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    try {
+      const many = [message("u0", "user", { avatar: FACE }), ...Array.from({ length: 159 }, (_, i) => message(`m${i + 1}`, "bot"))];
+      window.ccb.setState(state(many, { working: true, avatar: FACE }));
+      const typing = list().querySelector<HTMLElement>(".row.typing")!;
+      expect(typing.classList.contains("board-last")).toBe(true);
+      jumpTo("m20");
+      expect(typing.style.display).toBe("none");
+      expect(typing.classList.contains("board-last")).toBe(false);
+      const shown = [...list().children].filter((row) => (row as HTMLElement).style.display !== "none");
+      expect(shown.at(-1)!.classList.contains("board-last")).toBe(true);
+    } finally { HTMLElement.prototype.scrollIntoView = previous; }
   });
 });

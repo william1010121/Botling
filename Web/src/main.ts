@@ -17,7 +17,7 @@ import { watchFileDrops } from "./drops";
 import { setWindowVisible } from "./visible";
 import { animateSeenArrivals, setSeenHeads } from "./heads";
 import { redrawKeepingMedia } from "./media-keep";
-import { markLatest, markTurns, pinCurrentHead } from "./turns";
+import { markLatest, markTurns, pinCurrentHead, rowInView } from "./turns";
 
 // Before anything listens for keys: an input method's Return never reaches a page handler.
 installImeGuard(window);
@@ -59,6 +59,7 @@ class Chat {
   private typing = new Map<string, HTMLElement>();
   private thinkTimer: ReturnType<typeof setInterval> | null = null;
   private pinFrame: number | null = null;
+  private remarkTurns = false;
   private workerWaiting: HTMLElement | null = null;
   /** Call-ins still out: who answers here or waits its turn, or where this bot answers. */
   private callInRows: HTMLElement[] = [];
@@ -400,8 +401,6 @@ class Chat {
     });
     for (const row of this.callInRows) if (row.parentElement !== this.list || row !== this.list.lastElementChild) this.list.append(row);
 
-    // The notes board: which rows head a turn and which sit on its board (a subagent's view has no question rows).
-    markTurns(this.list, !state.subagent);
     this.showSubagentHeader(state);
     showMainSpeed(state, this.list);
     this.plugins.chatState(state);
@@ -410,6 +409,9 @@ class Chat {
     for (const row of this.typing.values()) row.style.display = this.historyLatest.hidden ? "" : "none";
     if (this.workerWaiting) this.workerWaiting.style.display = this.historyLatest.hidden ? "" : "none";
     for (const row of this.callInRows) row.style.display = this.historyLatest.hidden ? "" : "none";
+    // The notes board: which rows head a turn and which sit on its board (a subagent's view has no question rows). After the live
+    // rows are shown or hidden above: a hidden typing row must not take the board's last corners.
+    markTurns(this.list, !state.subagent);
     // Something you just sent always shows, even if you had scrolled up.
     if (switched || sentNow) {
       this.stuck = true;
@@ -463,10 +465,7 @@ class Chat {
     this.places.delete(key);
     if (this.stuck) return;
     const box = this.scroller.getBoundingClientRect();
-    const element = [...this.list.children].find((row) => {
-      const rect = row.getBoundingClientRect();
-      return !!(row as HTMLElement).dataset.id && rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom;
-    }) as HTMLElement | undefined;
+    const element = rowInView(this.list, box, true);
     if (!element) return;
     this.places.set(key, { firstID: this.firstID, navigating: this.navigatingHistory, messageID: element.dataset.id!, top: element.getBoundingClientRect().top - box.top });
     // Only the last few chats are kept.
@@ -476,10 +475,7 @@ class Chat {
   /** Remember a visible row, rather than total height: content below it can resize too. */
   private rememberReadingAnchor(): void {
     const box = this.scroller.getBoundingClientRect();
-    const element = [...this.list.children].find((row) => {
-      const rect = row.getBoundingClientRect();
-      return rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom;
-    });
+    const element = rowInView(this.list, box);
     this.readingAnchor = element ? { element, top: element.getBoundingClientRect().top - box.top } : null;
   }
 
@@ -645,17 +641,23 @@ class Chat {
     const observer = new ResizeObserver(() => {
       if (this.stuck) this.scrollToBottom();
       else this.restoreReadingAnchor();
-      this.pinSoon();
+      // A row shown or folded away outside a state (a decoration's "show" press, a plugin's redraw) changes the list's size: mark again.
+      this.pinSoon(true);
     });
     observer.observe(this.list);
     observer.observe(this.scroller);
   }
 
-  /** Pins the current turn's question row once per frame (scrolling and resizing call it often). */
-  private pinSoon(): void {
+  /** Pins the current turn's question row once per frame (scrolling and resizing call it often); `remark`: puts the turn classes on again first. */
+  private pinSoon(remark = false): void {
+    if (remark) this.remarkTurns = true;
     if (this.pinFrame !== null) return;
     this.pinFrame = requestAnimationFrame(() => {
       this.pinFrame = null;
+      if (this.remarkTurns) {
+        this.remarkTurns = false;
+        markTurns(this.list, !this.last?.subagent);
+      }
       pinCurrentHead(this.scroller, this.list);
     });
   }

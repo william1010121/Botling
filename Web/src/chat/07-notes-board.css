@@ -33,6 +33,8 @@
 /* A very long question scrolls inside its bubble instead of covering the page while it is pinned. */
 .turn-head .user-bubble { max-height: min(30vh, 240px); overflow-y: auto; }
 #messages > .turn-head.pinned { position: sticky; top: 0; z-index: 6; box-shadow: 0 1px 0 var(--line); }
+/* Your line jumped to (a quote of it): the highlight goes over the row's opaque ground, which would otherwise hide `.row.flash`. */
+#messages > .turn-head.flash { background: linear-gradient(rgb(76 141 255 / 0.12), rgb(76 141 255 / 0.12)), var(--ground); }
 @media (width < 480px) {
   /* Two lines: the face and the bot's name, then your bubble. */
   .turn-head.row, .turn-head > .row.user { flex-wrap: wrap; row-gap: 8px; }

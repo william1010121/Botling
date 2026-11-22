@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
-import { markTurns, pinCurrentHead } from "../../../Web/src/turns";
+import { markTurns, pinCurrentHead, rowInView } from "../../../Web/src/turns";
 import { messageElement } from "../../../Web/src/messages";
 import type { MessageView } from "../../../Web/src/types";
 
@@ -220,6 +220,36 @@ describe("pinCurrentHead: the turn being read keeps its question row at the top"
   });
 });
 
+describe("rowInView: the row the reading place is kept by", () => {
+  /** Children with the given tops (each 100px tall, `pinned` / without data-id as asked), the scroller's box 0..500. */
+  function list(rows: { top: number; pinned?: boolean; id?: string | null }[]) {
+    const element = document.createElement("div");
+    for (const [index, row] of rows.entries()) {
+      const child = document.createElement("div");
+      if (row.pinned) child.classList.add("pinned");
+      if (row.id !== null) child.dataset.id = row.id ?? `r${index}`;
+      child.getBoundingClientRect = () => ({ top: row.top, bottom: row.top + 100, height: 100 }) as DOMRect;
+      element.append(child);
+    }
+    return element;
+  }
+  const box = { top: 0, bottom: 500 };
+
+  it("is the first child in view", () => {
+    expect(rowInView(list([{ top: -300 }, { top: -50 }, { top: 60 }]), box)?.dataset.id).toBe("r1");
+  });
+
+  it("is never the pinned question row, whose sticky box stays at the top whatever the scroll", () => {
+    expect(rowInView(list([{ top: -900 }, { top: 0, pinned: true }, { top: 40 }]), box)?.dataset.id).toBe("r2");
+  });
+
+  it("with `withId`, only a message's own row (a live row without data-id is passed over)", () => {
+    const element = list([{ top: 10, id: null }, { top: 120 }]);
+    expect(rowInView(element, box)?.dataset.id).toBeUndefined();
+    expect(rowInView(element, box, true)?.dataset.id).toBe("r1");
+  });
+});
+
 describe("the stylesheets: what the board's look depends on (read as text, nothing is opened)", () => {
   const css = readChatCss();
   const board = readFileSync(join(__dirname, "../../../Web/src/chat/07-notes-board.css"), "utf8");
@@ -285,6 +315,10 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
     expect(board).toMatch(/\.row\.note > \.message-actions, \.row\.note > \.reply-button \{\s*position: absolute/);
     expect(board).toContain("right: calc(var(--edge-x, 0px) + var(--chat-overlay-inset))");
     expect(rule(board, "#messages > .in-board.flash")).toContain("var(--side)");
+    // Your own line jumped to: its opaque ground would hide `.row.flash`, so the highlight is drawn over that ground.
+    const headFlash = rule(board, "#messages > .turn-head.flash");
+    expect(headFlash).toContain("var(--ground)");
+    expect(headFlash).toContain("rgb(76 141 255 / 0.12)");
   });
 
   it("the byline's engine words are hidden behind the mark, never replaced by Cl / Cx / Ag", () => {

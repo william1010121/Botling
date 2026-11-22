@@ -80,3 +80,17 @@ export function pinCurrentHead(scroller: HTMLElement, list: HTMLElement): void {
   }
   for (const head of heads) head.classList.toggle("pinned", head === current);
 }
+
+/**
+ * The first of the list's children in view in `box` (the scroller's box), the row the reading place is kept by. Never the pinned
+ * question row: its sticky box stays at the top whatever the scroll, so it cannot tell how far the page moved (a page of older lines
+ * put in above would jump, and a chat you come back to would open at the turn's start instead of where you were).
+ * `withId`: only a message's own row (one with `data-id`).
+ */
+export function rowInView(list: HTMLElement, box: { top: number; bottom: number }, withId = false): HTMLElement | undefined {
+  return ([...list.children] as HTMLElement[]).find((row) => {
+    if (row.classList.contains("pinned") || (withId && !row.dataset.id)) return false;
+    const rect = row.getBoundingClientRect();
+    return rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom;
+  });
+}
