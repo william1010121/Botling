@@ -582,12 +582,17 @@ describe("review round 4", () => {
 describe("background work its process left running", () => {
   const bg = { kind: "backgroundStarted", id: "bg1", description: "Write deploy record and update TODO", monitor: false };
   const waits = (h: ReturnType<typeof harness>) => h.items.filter((i) => i.kind === "subagentWaitingOn");
+  // A command past the hold's cap no longer keeps the run's report back (the cap is the Monitor's, background-cap.ts): its process still lives on.
+  const pastCap = (h: ReturnType<typeof harness>, task_id: string) => {
+    (h.workers as any).adapter.procs.get(task_id).background.get("bg1").since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 120_000);
+  };
 
   it("keeps its process past the keep-alive while a background command runs, so the next run goes in at once", async () => {
     const h = harness(undefined, { keepAliveMs: 10 });
     const { task_id } = await h.workers.tool("app_handoff", { instructions: "Deploy" }) as any;
     const head = h.heads[0]!;
     h.say(head, bg);
+    pastCap(h, task_id);
     h.result(head, "Deployed.");
     await wait(40);
     expect(head.finished).toBe(false);
@@ -637,6 +642,7 @@ describe("background work its process left running", () => {
     const old = h.heads[0]!;
     old.finish = function () { this.finished = true; };
     h.say(old, bg);
+    pastCap(h, task_id);
     h.result(old, "Deployed.");
     // A stop of the keep-alive for another reason (it already closed stdin) leaves the command running.
     (h.workers as any).adapter.procs.get(task_id).finishing = old;
@@ -675,16 +681,6 @@ describe("a Monitor the worker started (2026-11-18: workers may use Monitor; the
     expect(h.reports).toHaveLength(1);
     expect(h.reports[0]!.text).toContain("Monitor started; waiting for the deploy.");
     expect(h.reports[0]!.text).toContain("The deploy finished: ok.");
-  });
-
-  it("a background command that is not a Monitor still ends the run at its first result", async () => {
-    const { h, head } = await open();
-    h.say(head, { kind: "toolUse", id: "bg1", tool: "Bash", title: "Bash", detail: "sleep 30", parent: null, input: {} });
-    h.say(head, { kind: "backgroundStarted", id: "bg1", description: "sleep", monitor: false });
-    h.result(head, "Started it in the background.");
-    await wait(20);
-    expect(h.reports.map((r) => r.run)).toEqual([1]);
-    expect(waits(h)).toEqual([]);
   });
 
   it("a Monitor on a socket or an MCP server (monitor: true) holds the run too", async () => {
@@ -983,6 +979,131 @@ describe("a Monitor the worker started (2026-11-18: workers may use Monitor; the
     await wait(20);
     expect(h.workers.sendToWorker(task_id, "Also check the disk")).toEqual({ ok: true, how: "steered", run: 1 });
     expect(head.sent.map((m) => m.text)).toEqual(["Watch the deploy", "Also check the disk"]);
+  });
+});
+
+// 2026-11-22: a worker that started a background command (Bash run_in_background) and ended its turn saying "I will report when
+// it is done" was reported done at once; the command's end woke the kept-alive process with no run to take that turn, so the real report
+// never came (workers b281a8f7, 93d77ccb, 07963c44). A live background command holds the report back as a Monitor does.
+describe("a background command the worker started holds its report back (no report promised for later is lost)", () => {
+  const used = { kind: "toolUse", id: "bg1", tool: "Bash", title: "Bash", detail: "remote-test.sh abc", parent: null, input: { run_in_background: true } };
+  const started = { kind: "backgroundStarted", id: "bg1", description: "mutation batch", monitor: false };
+  const ended = { kind: "subagentEnded", id: "bg1", status: "completed", summary: null };
+  const waits = (h: ReturnType<typeof harness>) => h.items.filter((i) => i.kind === "subagentWaitingOn");
+  const open = async () => {
+    const h = harness(undefined, { keepAliveMs: 10 });
+    const { task_id } = await h.workers.tool("app_handoff", { instructions: "Run the batch" }) as any;
+    return { h, task_id, head: h.heads[0]! };
+  };
+
+  it("does not report at the turn's result while the command runs; its row names the command, and the wake turn's report carries both turns' words", async () => {
+    const { h, task_id, head } = await open();
+    h.say(head, used); h.say(head, started);
+    h.result(head, "Run 2 is still running; I will report when it ends.");
+    await wait(30);
+    expect(h.reports).toEqual([]);
+    expect(waits(h).at(-1)).toMatchObject({ id: task_id, on: { kind: "command", title: "mutation batch", queued: 0 } });
+    expect(head.finished).toBe(false);
+    // The command ends; its notice wakes the model, and that turn is the run's own.
+    h.say(head, ended);
+    expect(waits(h).at(-1)).toEqual({ kind: "subagentWaitingOn", id: task_id, on: null });
+    h.say(head, { kind: "init", sessionId: "00000000-0000-4000-8000-000000000002" });
+    h.result(head, "The batch finished: 3 survivors.");
+    await wait(20);
+    expect(h.reports).toHaveLength(1);
+    expect(h.reports[0]!.run).toBe(1);
+    expect(h.reports[0]!.text).toContain("Run 2 is still running; I will report when it ends.");
+    expect(h.reports[0]!.text).toContain("The batch finished: 3 survivors.");
+  });
+
+  it("a command that already ended inside the turn holds nothing: the report goes out at once", async () => {
+    const { h, head } = await open();
+    h.say(head, used); h.say(head, started); h.say(head, ended);
+    h.result(head, "Done.");
+    await wait(20);
+    expect(h.reports.map((r) => r.run)).toEqual([1]);
+    expect(waits(h)).toEqual([]);
+  });
+
+  it("a failed turn is not held back for its command", async () => {
+    const { h, head } = await open();
+    h.say(head, used); h.say(head, started);
+    h.result(head, "It broke.", false);
+    await wait(20);
+    expect(h.reports.map((r) => r.run)).toEqual([1]);
+  });
+
+  it("a command past the 50-minute cap and a minute no longer holds the report", async () => {
+    const { h, task_id, head } = await open();
+    h.say(head, used); h.say(head, started);
+    (h.workers as any).adapter.procs.get(task_id).background.get("bg1").since = Date.now() - 52 * 60_000;
+    h.result(head, "Started it.");
+    await wait(20);
+    expect(h.reports.map((r) => r.run)).toEqual([1]);
+    expect(waits(h)).toEqual([]);
+  });
+
+  it("a command that runs to the cap lets the held report go, once", async () => {
+    const { h, task_id, head } = await open();
+    h.say(head, used); h.say(head, started);
+    // Its command is 30 ms short of the cap when the report comes (the timer on it is armed by the report).
+    (h.workers as any).adapter.procs.get(task_id).background.get("bg1").since = Date.now() - (BACKGROUND_WAIT_CAP_MS + 60_000) + 30;
+    h.result(head, "Started it; I will report when it ends.");
+    await wait(10);
+    expect(h.reports).toEqual([]);
+    await wait(100);
+    expect(h.reports.map((r) => r.run)).toEqual([1]);
+    expect(h.reports[0]!.text).toContain("Started it; I will report when it ends.");
+  });
+
+  it("the report goes out after the grace when the command's wake turn never starts, once", async () => {
+    process.env.BOTLING_MONITOR_GRACE_MS = "40";
+    try {
+      const { h, head } = await open();
+      h.say(head, used); h.say(head, started);
+      h.result(head, "Started it; I will report when it ends.");
+      h.say(head, ended);
+      await wait(10);
+      expect(h.reports).toEqual([]);
+      await wait(80);
+      expect(h.reports.map((r) => r.run)).toEqual([1]);
+      expect(h.reports[0]!.text).toContain("Started it; I will report when it ends.");
+      h.result(head, "Late wake turn.");
+      await wait(30);
+      expect(h.reports).toHaveLength(1);
+    } finally { delete process.env.BOTLING_MONITOR_GRACE_MS; }
+  });
+
+  it("its process ending while the command lives delivers the held report instead of an error", async () => {
+    const { h, head } = await open();
+    h.say(head, used); h.say(head, started);
+    h.result(head, "Started it; the log shows nothing yet.");
+    await wait(20);
+    expect(h.reports).toEqual([]);
+    head.exit(0, true);
+    await wait(30);
+    expect(h.reports).toHaveLength(1);
+    expect(h.reports[0]!.text).toContain("Started it; the log shows nothing yet.");
+  });
+
+  it("a steer while the command runs goes into the run as usual", async () => {
+    const { h, task_id, head } = await open();
+    h.say(head, used); h.say(head, started);
+    h.result(head, "Started it.");
+    await wait(20);
+    expect(h.workers.sendToWorker(task_id, "Also check the log")).toEqual({ ok: true, how: "steered", run: 1 });
+    expect(head.sent.map((m) => m.text)).toEqual(["Run the batch", "Also check the log"]);
+  });
+
+  it("a second command that still lives keeps the report back after the first one ended", async () => {
+    const { h, head } = await open();
+    h.say(head, used); h.say(head, started);
+    h.say(head, { kind: "backgroundStarted", id: "bg2", description: "second command", monitor: false });
+    h.result(head, "Two started.");
+    h.say(head, ended);
+    await wait(20);
+    expect(h.reports).toEqual([]);
+    expect(waits(h).at(-1)).toMatchObject({ on: { kind: "command", title: "second command" } });
   });
 });
 
