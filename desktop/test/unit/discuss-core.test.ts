@@ -2,16 +2,17 @@
 // project bot, hidden from every list that names the project bot's sub bots), closed by `subbot.close` with the user's choice
 // of deleting its scratch files (memory.md, note.md, progress.md ... but never archive/).
 import { describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BotView, Command } from "../../src/contract";
 import { Core } from "../../src/core/server";
 import { Bot } from "../../src/core/bot";
 import { botPrompts, desktopPrompts } from "../../src/core/prompts";
-import { saveProjectRow } from "../../src/core/projects";
+import { folderURLText, saveProjectRow } from "../../src/core/projects";
 import { DISCUSSION_NAME, DISCUSSION_TEXT, deleteDiscussionFiles } from "../../src/core/discussion";
 import { handoffFolder, progressFile } from "../../src/core/sub-bots";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
+import { Layout } from "../../src/core/store/workspace";
 import { tempDir } from "../helpers";
 
 const PROJECT = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
@@ -306,8 +307,7 @@ describe("deleteDiscussionFiles", () => {
     expect(readFileSync(join(folder, ".bot", "keep.md"), "utf8")).toBe("keep");
   });
 
-  it("does not follow a symlinked room folder or sub-bots folder out of the project", async () => {
-    const { symlinkSync } = await import("node:fs");
+  it("does not follow a symlinked room folder or sub-bots folder out of the project", () => {
     const folder = tempDir("discuss-del-link");
     const outside = tempDir("discuss-del-outside");
     writeFileSync(join(outside, "precious.md"), "precious");
@@ -325,5 +325,85 @@ describe("deleteDiscussionFiles", () => {
     symlinkSync(outside, join(other, ".bot", "sub-bots"));
     expect(deleteDiscussionFiles(other, id)).toBe(false);
     expect(existsSync(join(outside, id, "memory.md"))).toBe(true);
+  });
+});
+
+describe("deleteDiscussionFiles: more probes", () => {
+  const ID = "A1B2C3D4-0000-4000-8000-0000000000CC";
+
+  it("does not follow a symlinked .bot/subagents/<id> out of the project", () => {
+    const folder = tempDir("discuss-del-progress");
+    const outside = tempDir("discuss-del-progress-outside");
+    writeFileSync(join(outside, "progress.md"), "precious");
+    mkdirSync(join(notesOf(folder, ID), "archive"), { recursive: true });
+    writeFileSync(join(notesOf(folder, ID), "memory.md"), "m");
+    mkdirSync(join(folder, ".bot", "subagents"), { recursive: true });
+    symlinkSync(outside, join(folder, ".bot", "subagents", ID));
+    expect(deleteDiscussionFiles(folder, ID)).toBe(false);
+    expect(readFileSync(join(outside, "progress.md"), "utf8")).toBe("precious");
+    // The room's own files are still deleted: a bad progress folder does not stop it.
+    expect(existsSync(join(notesOf(folder, ID), "memory.md"))).toBe(false);
+  });
+
+  it.skipIf(process.getuid?.() === 0)("one entry that cannot be removed does not stop the others, and the answer is false", () => {
+    const folder = tempDir("discuss-del-partial");
+    const room = notesOf(folder, ID);
+    mkdirSync(join(room, "locked"), { recursive: true });
+    mkdirSync(join(room, "archive"), { recursive: true });
+    writeFileSync(join(room, "locked", "inside.md"), "x");
+    for (const name of ["a.md", "z.md", "memory.md"]) writeFileSync(join(room, name), name);
+    mkdirSync(handoffFolder(folder, ID), { recursive: true });
+    writeFileSync(progressFile(folder, ID), "Status: working\n");
+    chmodSync(join(room, "locked"), 0o500);
+    try {
+      expect(deleteDiscussionFiles(folder, ID)).toBe(false);
+      expect(readdirSync(room).sort()).toEqual(["archive", "locked"]);
+      expect(existsSync(progressFile(folder, ID))).toBe(false);
+    } finally { chmodSync(join(room, "locked"), 0o700); }
+  });
+});
+
+describe("subbot.close with deleteFiles: order", () => {
+  it("the room's bot is stopped before its files are deleted, so whatever it writes while stopping does not survive", async () => {
+    const h = fixture(), core = await activated(h.open());
+    try {
+      const { subBotId } = await handle(core, { type: "subbot.discuss", botId: PROJECT });
+      const bot = bots(core).get(subBotId)!;
+      const real = bot.shutdown.bind(bot);
+      vi.spyOn(bot, "shutdown").mockImplementation((async (...args: Parameters<Bot["shutdown"]>) => {
+        await real(...args);
+        mkdirSync(notesOf(h.folder, subBotId), { recursive: true });
+        writeFileSync(join(notesOf(h.folder, subBotId), "memory.md"), "written while stopping");
+      }) as never);
+      await handle(core, { type: "subbot.close", botId: subBotId, deleteFiles: true });
+      expect(existsSync(join(notesOf(h.folder, subBotId), "memory.md"))).toBe(false);
+    } finally { vi.restoreAllMocks(); await core.shutdown(); }
+  });
+});
+
+describe("a hand-written projects.json", () => {
+  it("gives the flag only to a sub bot whose ephemeral is exactly true", () => {
+    const dir = tempDir("discuss-rows");
+    const folder = tempDir("discuss-rows-project");
+    mkdirSync(join(folder, ".bot"), { recursive: true });
+    const row = (id: string, name: string, more: object) => ({ id, name, folder: folderURLText(folder), avatar: "triangle", ...more });
+    const TOP = "98BDBF26-850C-4521-AEB4-CCF9073E8BD1", YES = "A1B2C3D4-0000-4000-8000-0000000000D1", TRUE = "A1B2C3D4-0000-4000-8000-0000000000D2";
+    writeFileSync(Layout.projectsFile(dir), JSON.stringify([
+      row(PROJECT, "botling", {}),
+      row(TOP, "Loose", { ephemeral: true }),
+      row(YES, "Yes room", { job: "j", parent: PROJECT, createdAt: 1, ephemeral: "yes" }),
+      row(TRUE, "True room", { job: "j", parent: PROJECT, createdAt: 1, ephemeral: true }),
+    ]));
+    const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true, routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
+    try {
+      expect(profileOf(core, TOP).ephemeral).toBeUndefined();
+      expect(profileOf(core, YES).ephemeral).toBeUndefined();
+      expect(profileOf(core, TRUE).ephemeral).toBe(true);
+      const views = core.snapshot().bots;
+      expect(views.find((bot) => bot.id === TOP)!.ephemeral).toBeUndefined();
+      expect(views.find((bot) => bot.id === YES)!.ephemeral).toBeUndefined();
+      expect(views.find((bot) => bot.id === TRUE)!.ephemeral).toBe(true);
+      expect(BotView.safeParse(views.find((bot) => bot.id === TRUE)).success).toBe(true);
+    } finally { void core.shutdown(); }
   });
 });

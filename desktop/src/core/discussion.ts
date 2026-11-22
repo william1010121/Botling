@@ -37,8 +37,13 @@ function empty(folder: string, expected: string, keep: readonly string[]): boole
   let info: Stats;
   try { info = lstatSync(folder); } catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
   if (!info.isDirectory() || realpathSync.native(folder) !== expected) return false;
-  for (const name of readdirSync(folder)) if (!keep.includes(name)) rmSync(join(folder, name), { recursive: true, force: true });
-  return true;
+  // Each entry on its own, under the path that was just checked: one that cannot be removed does not stop the others.
+  let all = true;
+  for (const name of readdirSync(folder)) {
+    if (keep.includes(name)) continue;
+    try { rmSync(join(expected, name), { recursive: true, force: true }); } catch { all = false; }
+  }
+  return all;
 }
 
 /**

@@ -270,7 +270,7 @@ export class CoreAgents {
     targets.push(view("newSubBot", { kind: "newSubBot", name: "New sub bot" }, null, "New sub bot…", (handoff ? base.owner.folder : base.project?.folder) ?? base.owner.folder, base));
     // Its project's own family first (the project bot and its sub bots), then every other bot that can take one.
     const project = base.project?.id ?? null;
-    const candidates = this.profiles.filter((profile) => !this.removed.has(profile.id) && profile.role !== "main" && profile.id !== this.maintainerId && profile.id !== record.owner.botId && !(isDetached(record) && profile.id === record.host.botId));
+    const candidates = this.profiles.filter((profile) => !this.removed.has(profile.id) && profile.role !== "main" && profile.id !== this.maintainerId && !profile.ephemeral && profile.id !== record.owner.botId && !(isDetached(record) && profile.id === record.host.botId));
     const family = (profile: BotProfile) => profile.id === project || (project !== null && profile.parent === project) ? 0 : 1;
     for (const profile of [...candidates].sort((a, b) => family(a) - family(b))) {
       const facts = { ...base, target: this.botFacts(profile.id) };
@@ -322,6 +322,9 @@ export class CoreAgents {
    */
   async moveOwners(records: AgentRecord[], to: MoveTarget, options: { notifyAgent?: boolean; note?: string; task?: string }): Promise<string> {
     if (!records.length) throw new ContractError("bad_request", "No agents to move.");
+    // A /discuss room takes no workers: refused before anything is moved or told (its first message would be a hand-over).
+    const targetBot = to.kind === "bot" ? to.botId : null;
+    if (targetBot !== null && this.profiles.some((profile) => profile.id === targetBot && profile.ephemeral)) throw new ContractError("conflict", "A discussion room takes no workers.");
     const plans = records.map((record) => {
       const plan = planMove(record, to, this.moveFacts(record, to));
       if ("refuse" in plan) throw new ContractError("conflict", records.length > 1 ? `"${record.summary.description || record.nativeId}" cannot move: ${plan.refuse}` : plan.refuse);
