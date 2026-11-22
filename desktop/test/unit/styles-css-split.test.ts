@@ -42,7 +42,7 @@ const ADDED_SECTIONS: Record<string, { sha256: string; by: string }> = {
   "05-shell-fallback.css": { by: "M7-07c 9210abef", sha256: "d25895d8ac083d090d5f0b4e1b0ddd6e94082952891f7d3ba569ff325433849e" },
   "06-dynamic-tabs.css": { by: "dynamic tabs", sha256: "7c5df9954f9a09f6744d5f67d66e053784f669efcdaf254530a6f1c2400b9520" },
   "07-compact-chrome.css": { by: "compact chrome 1eba562d9, c7829175c; sidebar-squeeze", sha256: "6b124c54ed03f65cdb1f2a20543f2180ee53087eb054115136a7e4bf255ac67a" },
-  "08-traffic-lights.css": { by: "traffic-gap; review: macOS only, preload zoom", sha256: "74a5413cadb7773d72ea5be0c0bb2cbd4f43151c107b51cae3aac0e91dceef97" },
+  "08-traffic-lights.css": { by: "traffic-gap; review: macOS only, preload zoom", sha256: "a319426105f266edf977733d37f740859b9fb7b182bb2def99b792fa417de1e0" },
 };
 const sectionsDir = join(__dirname, "../../src/renderer/styles");
 const sections = () => readdirSync(sectionsDir).filter((name) => name.endsWith(".css")).sort();

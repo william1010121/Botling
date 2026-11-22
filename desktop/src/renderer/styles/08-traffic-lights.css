@@ -4,7 +4,7 @@
    and --ui-zoom (src/renderer/ui-zoom.ts, from webFrame.getZoomFactor(); 1 when absent) turns points into the page's CSS px. Only under the
    root's data-traffic-lights (macOS); Windows and Linux keep the old 78 / 14 layout. Opened, the toggle sits right of the lights; folded, the
    strip is 56 wide and the lights are 72 wide, so it sits under them. test/unit/traffic-light-gap.test.ts pins the gaps at every zoom. */
-:root {
+:root[data-traffic-lights] {
   --traffic-end: 72px;
   --traffic-bottom: 26px;
   --traffic-gap: 10px;
