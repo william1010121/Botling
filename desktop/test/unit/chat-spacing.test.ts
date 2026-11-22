@@ -67,7 +67,7 @@ describe("a figure has no frame of its own: the note is its frame", () => {
 
   it("a note is padded by --chat-inset like the bubble it replaces (the column that is the note, and the user's tile)", () => {
     // (Read from the text: parseCss splits a selector list at every comma, including the ones inside :is().)
-    const note = page.match(/#messages \.row\.note > :is\(\.speaker-column, \.bot-column, \.reaction-message-column\) \{([^}]*)\}/)?.[1];
+    const note = page.match(/body\.chat-board #messages \.row\.note > :is\(\.speaker-column, \.bot-column, \.reaction-message-column\) \{([^}]*)\}/)?.[1];
     expect(note, "the note's column rule").toBeDefined();
     expect(note).toMatch(/padding: 12px var\(--chat-inset\);/);
     expect(sides(need(".user-bubble", "padding")).left).toBe("var(--chat-inset)");

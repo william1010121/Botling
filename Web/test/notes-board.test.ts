@@ -1,5 +1,6 @@
-// The notes board on the page: the list stays flat (every row a direct child of #messages, found by data-id), and `turns.ts` puts the
-// board's classes on those children after each state. The row-level cases (byline, question row, markTurns, pinning) are in
+// The notes board on the page (a chat style, `chatStyle: "board"`; the default is Bubble, drawn as it always was): the list stays flat
+// (every row a direct child of #messages, found by data-id), and `turns.ts` puts the board's classes on those children after each state.
+// Your line stays in place (no sticky question row). The row-level cases (byline, markTurns, the stylesheet) are in
 // desktop/test/unit/notes-board.test.ts; this file runs the whole page (main.ts) through `ccb.setState`.
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sent } from "../src/bridge";
@@ -26,7 +27,7 @@ const message = (id: string, role: MessageView["role"], extra: Partial<MessageVi
 });
 let chat = 0;
 const state = (messages: MessageView[], extra: Partial<ChatState> = {}): ChatState => ({
-  botID: `board-${chat}`, botName: "Garden", messages, working: false, avatar: "", placeholder: "", replyingTo: null, pendingFiles: [], components: {}, ...extra,
+  botID: `board-${chat}`, botName: "Garden", messages, working: false, avatar: "", placeholder: "", replyingTo: null, pendingFiles: [], components: {}, chatStyle: "board", ...extra,
 });
 
 const list = () => document.getElementById("messages")!;
@@ -48,8 +49,7 @@ describe("the chat page draws the board from the flat list", () => {
   it("every row is still a direct child of #messages, found by data-id; the question row and the board are classes on them", () => {
     window.ccb.setState(state([...turn(), message("u2", "user", { avatar: FACE }), message("b3", "bot", { avatar: FACE })]));
     expect([...list().children].map((row) => (row as HTMLElement).dataset.id)).toEqual(["u1", "b1", "b2", "u2", "b3"]);
-    expect(["u1", "b1", "b2", "u2", "b3"].map(classes)).toEqual(["turn-head", "in-board board-first", "in-board board-last", "turn-head", "in-board board-first board-last board-tail"]);
-    expect(child("u1").querySelector(".ask-face .ask-name")?.textContent).toBe("Garden");
+    expect(["u1", "b1", "b2", "u2", "b3"].map(classes)).toEqual(["turn-head", "in-board board-first", "in-board board-last", "turn-head", "in-board board-first board-last"]);
     expect(child("b2").querySelector(".engine-mark")?.getAttribute("title")).toBe("Codex");
   });
 
@@ -58,12 +58,12 @@ describe("the chat page draws the board from the flat list", () => {
     const before = ["u1", "b1", "b2"].map(child);
     window.ccb.setState(state([...turn(), message("w1", "bot", { avatar: FACE, sourceEngine: "claude", sourceAuthor: "worker-1" })]));
     expect(["u1", "b1", "b2"].map(child)).toEqual(before);
-    expect(["u1", "b1", "b2", "w1"].map(classes)).toEqual(["turn-head", "in-board board-first", "in-board", "in-board board-last board-tail"]);
+    expect(["u1", "b1", "b2", "w1"].map(classes)).toEqual(["turn-head", "in-board board-first", "in-board", "in-board board-last"]);
     // Your next line starts a new question row; the earlier board closes where it is.
     window.ccb.setState(state([...turn(), message("w1", "bot"), message("u2", "user", { avatar: FACE })]));
     expect(["u1", "w1", "u2"].map(classes)).toEqual(["turn-head", "in-board board-last", "turn-head"]);
     window.ccb.setState(state([...turn(), message("w1", "bot"), message("u2", "user", { avatar: FACE }), message("b4", "bot")]));
-    expect(classes("b4")).toBe("in-board board-first board-last board-tail");
+    expect(classes("b4")).toBe("in-board board-first board-last");
     expect(classes("w1")).toBe("in-board board-last");
   });
 
@@ -75,7 +75,7 @@ describe("the chat page draws the board from the flat list", () => {
     expect(typing.classList.contains("board-last")).toBe(true);
     expect(child("b2").classList.contains("board-last")).toBe(false);
     window.ccb.setState(state(turn(), { working: false }));
-    expect(classes("b2")).toBe("in-board board-last board-tail");
+    expect(classes("b2")).toBe("in-board board-last");
   });
 
   it("a subagent's view has no question rows, so it has no board either", () => {
@@ -85,18 +85,18 @@ describe("the chat page draws the board from the flat list", () => {
     expect(list().querySelector(".turn-head, .in-board")).toBeNull();
   });
 
-  it("the bot's face on your line follows the bot's name: a rename draws it again", () => {
-    window.ccb.setState(state(turn()));
-    expect(child("u1").querySelector(".ask-name")?.textContent).toBe("Garden");
-    window.ccb.setState(state(turn(), { botName: "Orchard" }));
-    expect(child("u1").querySelector(".ask-name")?.textContent).toBe("Orchard");
-  });
-
-  it("a rename draws your line again even when the update hands back the very same message objects (patchState)", () => {
-    const same = turn();
-    window.ccb.setState(state(same));
-    window.ccb.setState(state(same, { botName: "Orchard" }));
-    expect(child("u1").querySelector(".ask-name")?.textContent).toBe("Orchard");
+  it("your line is the plain bubble in its place in the list: no face, no name, nothing pinned or stuck, whatever the scroll", () => {
+    window.ccb.setState(state([...turn(), message("u2", "user", { avatar: FACE }), message("b3", "bot")]));
+    for (const id of ["u1", "u2"]) {
+      expect(child(id).querySelector(".ask-face, .ask-name, img"), id).toBeNull();
+      expect(child(id).classList.contains("pinned"), id).toBe(false);
+    }
+    list().parentElement!.dispatchEvent(new Event("scroll"));
+    expect(list().querySelector(".pinned")).toBeNull();
+    // A rename changes nothing on your line any more.
+    const line = child("u1");
+    window.ccb.setState(state([...turn(), message("u2", "user"), message("b3", "bot")], { botName: "Orchard" }));
+    expect(child("u1")).toBe(line);
   });
 
   it("the new-since divider and the quote jump find their rows by data-id as before", () => {
@@ -118,12 +118,12 @@ describe("the chat page draws the board from the flat list", () => {
       child("b1").classList.add("decoration-folded");
       for (const watcher of Sizes.all) watcher.fire();
       for (const paint of paints.splice(0)) paint(0);
-      expect(["b1", "b2"].map(classes)).toEqual(["", "in-board board-first board-last board-tail"]);
+      expect(["b1", "b2"].map(classes)).toEqual(["", "in-board board-first board-last"]);
       // Shown again in place: back on the board, with its corner.
       child("b1").classList.remove("decoration-folded");
       for (const watcher of Sizes.all) watcher.fire();
       for (const paint of paints.splice(0)) paint(0);
-      expect(["b1", "b2"].map(classes)).toEqual(["in-board board-first", "in-board board-last board-tail"]);
+      expect(["b1", "b2"].map(classes)).toEqual(["in-board board-first", "in-board board-last"]);
     } finally { vi.unstubAllGlobals(); }
   });
 
@@ -141,5 +141,43 @@ describe("the chat page draws the board from the flat list", () => {
       const shown = [...list().children].filter((row) => (row as HTMLElement).style.display !== "none");
       expect(shown.at(-1)!.classList.contains("board-last")).toBe(true);
     } finally { HTMLElement.prototype.scrollIntoView = previous; }
+  });
+});
+
+describe("the chat style: Bubble is the default, Board is chosen", () => {
+  const bubbleRows = () => [...list().children].map((row) => (row as HTMLElement).className);
+
+  it("with no chatStyle (or an unknown one) the chat is Bubble: no body class, no turn classes, no byline, the face beside the bubble", () => {
+    for (const style of [undefined, null, "flat" as never]) {
+      window.ccb.setState(state(turn(), { chatStyle: style }));
+      expect(document.body.classList.contains("chat-board"), String(style)).toBe(false);
+      expect(list().querySelector(".turn-head, .in-board, .board-first, .board-last, .note, .note-by, .engine-mark")).toBeNull();
+      expect(child("b1").querySelector(":scope > .avatar")).not.toBeNull();
+      expect(child("u1").querySelector("img")).toBeNull();
+    }
+  });
+
+  it("choosing Board puts the board and the bylines on, and choosing Bubble again takes them off: the rows keep their order and ids", () => {
+    const ids = () => [...list().children].map((row) => (row as HTMLElement).dataset.id);
+    window.ccb.setState(state(turn(), { chatStyle: null }));
+    const plain = bubbleRows();
+    window.ccb.setState(state(turn(), { chatStyle: "board" }));
+    expect(document.body.classList.contains("chat-board")).toBe(true);
+    expect(["u1", "b1", "b2"].map(classes)).toEqual(["turn-head", "in-board board-first", "in-board board-last"]);
+    expect(child("b1").querySelector(".note-by .engine-mark")).not.toBeNull();
+    expect(ids()).toEqual(["u1", "b1", "b2"]);
+    window.ccb.setState(state(turn(), { chatStyle: "bubble" }));
+    expect(document.body.classList.contains("chat-board")).toBe(false);
+    expect(bubbleRows()).toEqual(plain);
+    expect(list().querySelector(".note-by, .note")).toBeNull();
+    expect(ids()).toEqual(["u1", "b1", "b2"]);
+  });
+
+  it("a reply that arrives in the Bubble style is drawn without a byline, and in Board with one", () => {
+    window.ccb.setState(state(turn(), { chatStyle: null }));
+    window.ccb.setState(state([...turn(), message("b3", "bot", { avatar: FACE, sourceEngine: "claude", sourceAuthor: "Garden" })], { chatStyle: null }));
+    expect(child("b3").querySelector(".note-by")).toBeNull();
+    window.ccb.setState(state([...turn(), message("b3", "bot", { avatar: FACE, sourceEngine: "claude", sourceAuthor: "Garden" })], { chatStyle: "board" }));
+    expect(child("b3").querySelector(".note-by")).not.toBeNull();
   });
 });

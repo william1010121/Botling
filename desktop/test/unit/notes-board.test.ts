@@ -1,16 +1,21 @@
 // @vitest-environment jsdom
-// The notes board (user, 2026-11-22: "在我還沒有傳入新訊息之前，他們就會在白板裡面留言，然後我就是用滾動的來看"): each turn opens with your
-// question row (the bot's face and your bubble, pinned at the top while the turn scrolls) and everything said after it, by anyone, sits
-// on one board under it, each reply a note headed by a byline (engine mark, face, name). The list stays flat, so incremental drawing and
-// every `data-id` lookup are as before: `turns.ts` only puts classes on #messages' children. jsdom only: no window, no focus taken.
+// The notes board (user, 2026-11-22: "在我還沒有傳入新訊息之前，他們就會在白板裡面留言，然後我就是用滾動的來看"), adjusted after the user's
+// feedback the same day: it is a chat style you choose (Bubble, the look the chat always had, is the default); your line stays where it
+// was (the right-hand bubble: no sticky question row, no face moved to a top row); the board is under it and has no blank room below the
+// newest one; each reply is a note headed by a byline (engine mark, face, name). The list stays flat, so incremental drawing and every
+// `data-id` lookup are as before: `turns.ts` only puts classes on #messages' children. jsdom only: no window, no focus taken.
 // The page-level cases (a state through `ccb.setState`) are in Web/test/notes-board.test.ts.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
-import { markTurns, pinCurrentHead, rowInView } from "../../../Web/src/turns";
-import { messageElement } from "../../../Web/src/messages";
+import * as turns from "../../../Web/src/turns";
+import { markTurns } from "../../../Web/src/turns";
+import { applyChatStyle, chatStyleOf } from "../../../Web/src/chat-style";
+import { messageElement as drawMessage } from "../../../Web/src/messages";
 import { showMainSpeed } from "../../../Web/src/subagent-speed";
+import { chatState, chatStyleSetting } from "../../src/renderer/payload";
+import type { BotView } from "../../src/contract";
 import type { ChatState } from "../../../Web/src/types";
 import type { MessageView } from "../../../Web/src/types";
 
@@ -19,6 +24,8 @@ const message = (id: string, role: MessageView["role"], extra: Partial<MessageVi
   attachments: null, replyTo: null, replyPreview: null, openable: false, ...extra,
 });
 const FACE = "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=";
+/** A message as the board style draws it (the fourth argument says the style; Bubble, the default, draws no byline). */
+const messageElement = (view: MessageView, components: Parameters<typeof drawMessage>[1]) => drawMessage(view, components, null, true);
 
 describe("the byline over a reply", () => {
   const bot = (extra: Partial<MessageView> = {}) => message("b", "bot", { avatar: FACE, sourceEngine: "codex", sourceAuthor: "Garden", ...extra });
@@ -105,21 +112,65 @@ describe("the head's speed on a note", () => {
   });
 });
 
-describe("the question row", () => {
-  it("opens with the bot's face (and, for a narrow page, its name) before your bubble, in one row", () => {
-    const row = messageElement(message("u", "user", { avatar: FACE }), {}, "board", "Garden");
-    const [face, ...rest] = [...row.children] as HTMLElement[];
-    expect(face!.className).toBe("ask-face");
-    expect(face!.querySelector("img.avatar.ask-avatar")?.getAttribute("src")).toBe(FACE);
-    expect(face!.querySelector(".ask-name")?.textContent).toBe("Garden");
-    expect(face!.title).toBe("Garden");
-    expect(rest.map((child) => child.className.split(" ")[0])).toEqual(["user-body", "reply-button"]);
-    expect(row.querySelector(".user-bubble")?.textContent).toBe("user u");
+describe("a chat in the Bubble style (the default) is drawn as it always was", () => {
+  const bot = (extra: Partial<MessageView> = {}) => message("b", "bot", { avatar: FACE, sourceEngine: "codex", sourceAuthor: "Garden", ...extra });
+
+  it("a reply has no byline, no note class and no engine mark: the face beside the bubble and the `.speaker` line are the whole head", () => {
+    for (const row of [drawMessage(bot(), {}), drawMessage(bot({ speaker: "garden · Codex", reactionEnabled: true }), {})]) {
+      expect(row.querySelector(".note-by")).toBeNull();
+      expect(row.querySelector(".engine-mark, .note-face, .engine-text")).toBeNull();
+      expect(row.classList.contains("note")).toBe(false);
+    }
+    const two = drawMessage(bot({ speaker: "garden · Codex", reactionEnabled: true }), {});
+    expect(two.querySelector(":scope > .speaker-column > .speaker")?.textContent).toBe("garden · Codex");
+    expect(two.querySelector(":scope > .avatar")).not.toBeNull();
+    expect([...drawMessage(bot({ reactionEnabled: false }), {}).querySelector<HTMLElement>(":scope > .bot-bubble")!.classList].includes("bot-bubble")).toBe(true);
   });
 
-  it("without a face (a subagent's view, an older host) it is the line it was; without a name, no name", () => {
-    expect(messageElement(message("u", "user"), {}, "board", "Garden").querySelector(".ask-face")).toBeNull();
-    expect(messageElement(message("u", "user", { avatar: FACE }), {}).querySelector(".ask-name")).toBeNull();
+  it("the style is the fourth argument, off unless asked for", () => {
+    expect(drawMessage(bot(), {}, null).querySelector(".note-by")).toBeNull();
+    expect(drawMessage(bot(), {}, null, false).querySelector(".note-by")).toBeNull();
+    expect(drawMessage(bot(), {}, null, true).querySelector(".note-by")).not.toBeNull();
+  });
+});
+
+describe("the chat style setting on the page", () => {
+  it("is Board only for \"board\"; anything else (absent, null, bubble, an old \"flat\", junk) is Bubble", () => {
+    expect(["board", "bubble", null, undefined, "Board", "flat", 3].map(chatStyleOf)).toEqual(["board", "bubble", "bubble", "bubble", "bubble", "bubble", "bubble"]);
+  });
+
+  it("the app sends it from the pref, Board only (Bubble sends nothing, as an older page expects)", () => {
+    const bot: BotView = { id: "B", name: "eeg", role: "main", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
+    const chat = { botId: "B", messages: [], running: null, live: [] };
+    expect(chatState(bot, chat, new Date(), null, { chatStyle: "board" }).state.chatStyle).toBe("board");
+    expect(chatState(bot, chat, new Date(), null, { chatStyle: "bubble" }).state.chatStyle).toBeUndefined();
+    expect(chatState(bot, chat).state.chatStyle).toBeUndefined();
+    expect([{ chatStyle: "board" }, { chatStyle: "bubble" }, { chatStyle: "flat" }, {}, null, undefined, { chatStyle: "x" }].map(chatStyleSetting)).toEqual(["board", "bubble", "bubble", "bubble", "bubble", "bubble", "bubble"]);
+  });
+
+  it("puts `chat-board` on the body for Board and takes it off again", () => {
+    applyChatStyle(document.body, "board");
+    expect(document.body.classList.contains("chat-board")).toBe(true);
+    applyChatStyle(document.body, null);
+    expect(document.body.classList.contains("chat-board")).toBe(false);
+    applyChatStyle(document.body, "flat");
+    expect(document.body.classList.contains("chat-board")).toBe(false);
+  });
+});
+
+describe("your line stays where it was: no sticky question row", () => {
+  it("is the right-hand bubble and its reply button, with or without the bot's face on the message: no face, no name, no head row", () => {
+    for (const avatar of [FACE, null]) {
+      const row = messageElement(message("u", "user", { avatar }), {});
+      expect([...row.children].map((child) => child.className.split(" ")[0])).toEqual(["user-body", "reply-button"]);
+      expect(row.querySelector(".ask-face, .ask-avatar, .ask-name, img")).toBeNull();
+      expect(row.querySelector(".user-bubble")?.textContent).toBe("user u");
+    }
+  });
+
+  it("the page has no pinning left: no `pinCurrentHead`, no `rowInView` (the reading place is kept by the first row in view, as before)", () => {
+    expect("pinCurrentHead" in turns).toBe(false);
+    expect("rowInView" in turns).toBe(false);
   });
 });
 
@@ -130,20 +181,28 @@ describe("markTurns: which rows head a turn and which sit on its board", () => {
     element.innerHTML = html;
     return element;
   };
-  const marks = (element: HTMLElement) => [...element.children].map((child) => ["turn-head", "in-board", "board-first", "board-last", "board-tail"].filter((name) => child.classList.contains(name)).join(" "));
+  const NAMES = ["turn-head", "in-board", "board-first", "board-last", "board-tail"];
+  const marks = (element: HTMLElement) => [...element.children].map((child) => NAMES.filter((name) => child.classList.contains(name)).join(" "));
 
-  it("your line heads a turn; the rows after it, whoever wrote them, are its board; the board's ends and the newest board's tail are marked", () => {
+  it("your line heads a turn; the rows after it, whoever wrote them, are its board; the board's first and last row are marked", () => {
     const element = list('<div class="row user" data-id="u1"></div><div class="row bot" data-id="b1"></div><div class="row bot" data-id="b2"></div><div class="row notice" data-id="n"></div>'
       + '<div class="row user" data-id="u2"></div><div class="row bot" data-id="b3"></div>');
     markTurns(element);
-    expect(marks(element)).toEqual(["turn-head", "in-board board-first", "in-board", "in-board board-last", "turn-head", "in-board board-first board-last board-tail"]);
+    expect(marks(element)).toEqual(["turn-head", "in-board board-first", "in-board", "in-board board-last", "turn-head", "in-board board-first board-last"]);
+  });
+
+  it("the newest board has no `board-tail` (the blank room under it is gone): the last row has only the board's own last corner", () => {
+    const element = list('<div class="row user"></div><div class="row bot"></div>');
+    markTurns(element);
+    expect(element.querySelector(".board-tail")).toBeNull();
+    expect(marks(element)).toEqual(["turn-head", "in-board board-first board-last"]);
   });
 
   it("a stamped line is a head when it holds your row, and a note when it holds a reply; a decoration and the live rows are on the board", () => {
     const element = list('<div class="stamped" data-x="1"><div class="stamp">Today</div><div class="row user" data-id="u"></div></div><div class="row bot" data-id="b"></div>'
       + '<div class="decoration-extra"></div><div class="stamped"><div class="stamp">Later</div><div class="row bot" data-id="c"></div></div><div class="row bot typing"></div><div class="call-in-status"></div>');
     markTurns(element);
-    expect(marks(element)).toEqual(["turn-head", "in-board board-first", "in-board", "in-board", "in-board", "in-board board-last board-tail"]);
+    expect(marks(element)).toEqual(["turn-head", "in-board board-first", "in-board", "in-board", "in-board", "in-board board-last"]);
   });
 
   it("rows before your first line (a window that starts inside a turn) are a board without a head", () => {
@@ -152,19 +211,19 @@ describe("markTurns: which rows head a turn and which sit on its board", () => {
     expect(marks(element)).toEqual(["in-board board-first", "in-board board-last", "turn-head"]);
   });
 
-  it("a row folded away or hidden is not counted: the corners go on what is shown, and a newest board whose last row is hidden has no tail on it", () => {
+  it("a row folded away or hidden is not counted: the corners go on what is shown", () => {
     const element = list('<div class="row user"></div><div class="row bot decoration-folded"></div><div class="row bot" id="shown"></div><div class="row bot typing" style="display: none"></div>');
     markTurns(element);
-    expect(marks(element)).toEqual(["turn-head", "", "in-board board-first board-last board-tail", ""]);
+    expect(marks(element)).toEqual(["turn-head", "", "in-board board-first board-last", ""]);
   });
 
   it("a child with the hidden attribute is not counted either", () => {
     const element = list('<div class="row user"></div><div class="row bot"></div><div class="decoration-extra" hidden></div>');
     markTurns(element);
-    expect(marks(element)).toEqual(["turn-head", "in-board board-first board-last board-tail", ""]);
+    expect(marks(element)).toEqual(["turn-head", "in-board board-first board-last", ""]);
   });
 
-  it("is off in a subagent's view (no question rows): every class is taken off", () => {
+  it("is off in a subagent's view and in the Bubble style (no board): every class is taken off", () => {
     const element = list('<div class="row user"></div><div class="row bot"></div>');
     markTurns(element);
     markTurns(element, false);
@@ -183,144 +242,90 @@ describe("markTurns: which rows head a turn and which sit on its board", () => {
     element.insertAdjacentHTML("beforeend", '<div class="row bot" id="b"></div>');
     markTurns(element);
     expect(element.querySelector("#a")!.className).toBe("row bot in-board board-first");
-    expect(element.querySelector("#b")!.className).toBe("row bot in-board board-last board-tail");
+    expect(element.querySelector("#b")!.className).toBe("row bot in-board board-last");
     watch.disconnect();
-  });
-});
-
-describe("pinCurrentHead: the turn being read keeps its question row at the top", () => {
-  /** A scroller at y = 100 and `heads` whose tops (and heights) are as given. */
-  function page(tops: number[], height = 60) {
-    const scroller = document.createElement("main");
-    scroller.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
-    const list = document.createElement("div");
-    const heads = tops.map((top) => {
-      const head = document.createElement("div");
-      head.className = "row user turn-head";
-      head.getBoundingClientRect = () => ({ top }) as DOMRect;
-      Object.defineProperty(head, "offsetHeight", { value: height });
-      list.append(head, document.createElement("div"));
-      return head;
-    });
-    return { scroller, list, heads, pinned: () => heads.map((head) => head.classList.contains("pinned")) };
-  }
-
-  it("pins nothing while the first question is still in view", () => {
-    const { scroller, list, pinned } = page([300, 800]);
-    pinCurrentHead(scroller, list);
-    expect(pinned()).toEqual([false, false]);
-  });
-
-  it("pins the last question whose top has reached the page's top, and only that one", () => {
-    const { scroller, list, pinned } = page([-900, -200, 500]);
-    pinCurrentHead(scroller, list);
-    expect(pinned()).toEqual([false, true, false]);
-  });
-
-  it("the next question takes over as it reaches the pinned one's bottom, not after it has slid under", () => {
-    const { scroller, list, heads, pinned } = page([100, 400]);
-    pinCurrentHead(scroller, list);
-    expect(pinned()).toEqual([true, false]);
-    heads[1]!.getBoundingClientRect = () => ({ top: 100 + 60 + 1 }) as DOMRect;
-    pinCurrentHead(scroller, list);
-    expect(pinned()).toEqual([false, true]);
-    // Scrolled back up: the earlier one is pinned again.
-    heads[1]!.getBoundingClientRect = () => ({ top: 100 + 60 + 2 }) as DOMRect;
-    pinCurrentHead(scroller, list);
-    expect(pinned()).toEqual([true, false]);
-  });
-
-  it("looks only at the list's own children (a row inside a card is not a question row)", () => {
-    const { scroller, list, pinned } = page([300]);
-    const inner = document.createElement("div");
-    inner.className = "turn-head";
-    inner.getBoundingClientRect = () => ({ top: -500 }) as DOMRect;
-    list.querySelector(".turn-head")!.append(inner);
-    pinCurrentHead(scroller, list);
-    expect(pinned()).toEqual([false]);
-    expect(inner.classList.contains("pinned")).toBe(false);
-  });
-});
-
-describe("rowInView: the row the reading place is kept by", () => {
-  /** Children with the given tops (each 100px tall, `pinned` / without data-id as asked), the scroller's box 0..500. */
-  function list(rows: { top: number; pinned?: boolean; id?: string | null }[]) {
-    const element = document.createElement("div");
-    for (const [index, row] of rows.entries()) {
-      const child = document.createElement("div");
-      if (row.pinned) child.classList.add("pinned");
-      if (row.id !== null) child.dataset.id = row.id ?? `r${index}`;
-      child.getBoundingClientRect = () => ({ top: row.top, bottom: row.top + 100, height: 100 }) as DOMRect;
-      element.append(child);
-    }
-    return element;
-  }
-  const box = { top: 0, bottom: 500 };
-
-  it("is the first child in view", () => {
-    expect(rowInView(list([{ top: -300 }, { top: -50 }, { top: 60 }]), box)?.dataset.id).toBe("r1");
-  });
-
-  it("is never the pinned question row, whose sticky box stays at the top whatever the scroll", () => {
-    expect(rowInView(list([{ top: -900 }, { top: 0, pinned: true }, { top: 40 }]), box)?.dataset.id).toBe("r2");
-  });
-
-  it("with `withId`, only a message's own row (a live row without data-id is passed over)", () => {
-    const element = list([{ top: 10, id: null }, { top: 120 }]);
-    expect(rowInView(element, box)?.dataset.id).toBeUndefined();
-    expect(rowInView(element, box, true)?.dataset.id).toBe("r1");
   });
 });
 
 describe("the stylesheets: what the board's look depends on (read as text, nothing is opened)", () => {
   const css = readChatCss();
   const board = readFileSync(join(__dirname, "../../../Web/src/chat/07-notes-board.css"), "utf8");
+  /** The board's rules without its comments (they name the classes that are gone). */
+  const bare = board.replace(/\/\*[\s\S]*?\*\//g, "");
   const tokens = readFileSync(join(__dirname, "../../../Web/src/tokens.css"), "utf8");
   const pluginDir = join(__dirname, "../../builtin-plugins");
+  const ON = "body.chat-board";
   /** The declarations of every rule in `text` whose selector text is exactly `selector` (it starts a line), joined. */
   const rule = (text: string, selector: string): string => {
     const found = [...text.matchAll(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`, "g"))].map((match) => match[1]);
     expect(found.length, selector).toBeGreaterThan(0);
     return found.join(" ");
   };
+  /** Every selector of every rule in the stylesheet (comments out; a list split at its top-level commas, not the ones inside :is()). */
+  const selectors = (text: string): string[] => {
+    const plain = text.replace(/\/\*[\s\S]*?\*\//g, "");
+    const out: string[] = [];
+    for (const match of plain.matchAll(/([^{}]+)\{[^{}]*\}/g)) {
+      let depth = 0;
+      let part = "";
+      for (const char of match[1]!) {
+        if (char === "(") depth++;
+        if (char === ")") depth--;
+        if (char === "," && depth === 0) { out.push(part.trim()); part = ""; } else part += char;
+      }
+      if (part.trim()) out.push(part.trim());
+    }
+    return out;
+  };
 
-  it("the Flat style is gone: no `chat-flat` anywhere in the page's CSS, and the settings page has no Chat style row", () => {
+  it("the Flat style is gone (no `chat-flat` anywhere in the page's CSS); the quick settings' Chat style row is Bubble or Board", () => {
     expect(css).not.toContain("chat-flat");
-    expect(readFileSync(join(__dirname, "../../src/renderer/SidebarSettings.tsx"), "utf8")).not.toMatch(/chatStyle|chat-style/i);
+    const row = readFileSync(join(__dirname, "../../src/renderer/SidebarSettings.tsx"), "utf8");
+    expect(row).toMatch(/words\.chatStyle/);
+    expect(row).toMatch(/value: "bubble"[^}]*\}, \{ value: "board"/);
+    expect(row).not.toMatch(/"flat"/);
+  });
+
+  it("every rule of the board's stylesheet is under `body.chat-board` (or a token on :root): the Bubble style is not touched by it", () => {
+    const all = selectors(board);
+    expect(all.length).toBeGreaterThan(20);
+    for (const selector of all) expect(selector === ":root" || selector.startsWith(`${ON} `) || selector === ON, selector).toBe(true);
+  });
+
+  it("the Bubble style keeps its 640px column; only the board grows to 1100px (the input box follows the same token)", () => {
+    expect(readFileSync(join(__dirname, "../../../Web/src/chat/01-page-and-messages.css"), "utf8")).toMatch(/--chat-max: 640px;/);
+    expect(rule(board, ON)).toContain("--chat-max: 1100px");
+    expect(rule(css, "#messages")).toContain("max-width: var(--chat-max)");
+    expect(rule(css, "#composer-slot")).toContain("max-width: var(--chat-max)");
   });
 
   it("the board is two layers of existing tokens, light and dark: the board `--side`, the note `--bubble`, no border and no rule between notes", () => {
     expect(tokens.match(/--side:/g)).toHaveLength(2);
     expect(tokens.match(/--bubble:/g)).toHaveLength(2);
-    expect(rule(board, "#messages > .in-board")).toContain("background: var(--side)");
+    expect(rule(board, `${ON} #messages > .in-board`)).toContain("background: var(--side)");
     expect(board).toMatch(/\.row\.note > :is\(\.speaker-column, \.bot-column, \.reaction-message-column\) \{ background: var\(--bubble\)/);
     const bandRules = [...board.matchAll(/#messages > \.in-board[^{]*\{[^}]*\}/g)].map((match) => match[0]);
     for (const text of bandRules) expect(text, text).not.toMatch(/border(?!-radius)|outline|box-shadow/);
     expect(board).not.toMatch(/border-(top|bottom)\s*:/);
   });
 
-  it("the question row is opaque and sticks below the popovers and the top bar (z-index under 10), only while it is the current one", () => {
-    const pinned = rule(board, "#messages > .turn-head.pinned");
-    expect(pinned).toContain("position: sticky");
-    expect(Number(pinned.match(/z-index: (\d+)/)?.[1])).toBeLessThan(10);
-    expect(rule(board, "#messages > .turn-head")).toContain("background: var(--ground)");
-    expect(board).not.toMatch(/\.turn-head \{[^}]*position: sticky/);
+  it("no blank room under the newest board: no reserve token, no tail rule, the board's last row has only the board's own padding", () => {
+    expect(bare).not.toMatch(/board-reserve|board-tail/);
+    expect(css).not.toMatch(/board-reserve|board-tail/);
+    const last = rule(board, `${ON} #messages > .in-board.board-last`);
+    expect(last).toContain("padding-bottom: var(--board-pad)");
+    expect(last).not.toMatch(/calc/);
   });
 
-  it("one midline: the face before the bubble, centred; the user bubble keeps its own max width (not set here)", () => {
-    expect(board).toMatch(/\.turn-head\.row, \.turn-head > \.row\.user \{[^}]*align-items: center/);
-    expect(board).not.toMatch(/\.user-bubble \{[^}]*max-width/);
-    expect(board).toMatch(/\.turn-head \.ask-face \{[^}]*order: -2/);
+  it("your line is not restyled: no sticky row, no `.turn-head` / `.pinned` / `.ask-face` rule, no opaque ground band behind it", () => {
+    expect(bare).not.toMatch(/sticky|\.pinned|\.ask-face|\.ask-avatar|\.ask-name/);
+    expect(bare).not.toMatch(/\.turn-head\b[^{]*\{/);
+    expect(css).not.toMatch(/\.turn-head|\.pinned/);
   });
 
-  it("below 480px the question row is two lines (the name shows, the row wraps) and the board is one column", () => {
-    const narrow = board.slice(board.indexOf("@media (width < 480px) {\n  /* Two lines"));
-    expect(narrow).toContain("flex-wrap: wrap");
-    expect(narrow).toMatch(/\.ask-face \{ flex: 1 0 100%/);
-    expect(narrow).toMatch(/\.ask-name \{ display: inline/);
-    // The board never makes columns: notes are rows stacked in the flat list.
+  it("the board never makes columns: notes are rows stacked in the flat list; below 480px the padding is smaller", () => {
     expect(board).not.toMatch(/grid-template-columns|column-count/);
-    expect(board).toMatch(/@media \(width < 480px\) \{ :root \{ --board-pad: 10px/);
+    expect(board).toMatch(/@media \(width < 480px\) \{ :root \{ --board-pad: 10px; \} \}/);
   });
 
   it("notes fill the board; plain text keeps 72ch while a figure, a table and a grid use the full width", () => {
@@ -328,40 +333,22 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
     const text = board.match(/\.row\.note \.markdown > :is\(([^)]*)\) \{ max-width: 72ch; \}/)?.[1] ?? "";
     expect(text).toContain("p");
     for (const wide of ["table", "pre", "figure", "grid"]) expect(text).not.toContain(wide);
-    expect(css).toMatch(/--chat-max: 1100px/);
-    expect(rule(css, "#messages")).toContain("max-width: var(--chat-max)");
-    expect(rule(css, "#composer-slot")).toContain("max-width: var(--chat-max)");
   });
 
   it("the rows' actions float over the note's corner by the board's padding, and the flash goes over the board's colour", () => {
     expect(board).toMatch(/\.row\.note > \.message-actions, \.row\.note > \.reply-button \{\s*position: absolute/);
     expect(board).toContain("right: calc(var(--edge-x, 0px) + var(--chat-overlay-inset))");
-    expect(rule(board, "#messages > .in-board.flash")).toContain("var(--side)");
-    // Your own line jumped to: its opaque ground would hide `.row.flash`, so the highlight is drawn over that ground.
-    const headFlash = rule(board, "#messages > .turn-head.flash");
-    expect(headFlash).toContain("var(--ground)");
-    expect(headFlash).toContain("rgb(76 141 255 / 0.12)");
-  });
-
-  it("a very long question scrolls inside its bubble (capped at min(30vh, 240px)) instead of covering the page while pinned", () => {
-    const bubble = rule(board, ".turn-head .user-bubble");
-    expect(bubble).toContain("max-height: min(30vh, 240px)");
-    expect(bubble).toContain("overflow-y: auto");
+    expect(rule(board, `${ON} #messages > .in-board.flash`)).toContain("var(--side)");
   });
 
   it("a note's own face is not drawn beside it (the byline carries the face), and the board's rows join with no gap between them", () => {
-    expect(rule(board, ".row.note > .avatar")).toContain("display: none");
-    expect(rule(board, "#messages > .in-board")).toContain("margin-top: 0");
+    expect(rule(board, `${ON} .row.note > .avatar`)).toContain("display: none");
+    expect(rule(board, `${ON} #messages > .in-board`)).toContain("margin-top: 0");
   });
 
   it("the byline's engine words are hidden behind the mark, never replaced by Cl / Cx / Ag", () => {
     expect(board).toMatch(/\.note-by \.engine-text \{ display: none; \}/);
     expect(readFileSync(join(__dirname, "../../../Web/src/engine-icons.ts"), "utf8")).not.toMatch(/["'`](Cl|Cx|Ag)["'`]/);
-  });
-
-  it("room is left under the newest board and nothing is drawn there (no new interactive feature)", () => {
-    expect(rule(board, "#messages > .in-board.board-tail")).toContain("var(--board-reserve)");
-    expect(board).not.toMatch(/\.board-tail::(before|after)/);
   });
 
   it("the pin bar's reserve: `.pin-holder` sets 64px, and the chart title stops short of it", () => {

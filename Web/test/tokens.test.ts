@@ -70,8 +70,8 @@ const chatBefore = {
   "--claude": "#D97757", "--codex": "#6E9BFF",
   // Not colours: the chat's spacing (card-grid-margins), set once in chat/01-page-and-messages.css and read by the chat's rules.
   "--chat-gutter": "24px", "--chat-inset": "16px", "--chat-overlay-inset": "6px", "--long-reply-fold": "11rem",
-  // The notes board (2026-11-22): the transcript's widest line, the board's padding and corner, and the room kept under the newest board.
-  "--chat-max": "1100px", "--board-pad": "12px", "--board-radius": "18px", "--board-reserve": "90px",
+  // The transcript's widest line (640px; the notes board style widens it, chat/07-notes-board.css), and the board's padding and corner (2026-11-22).
+  "--chat-max": "640px", "--board-pad": "12px", "--board-radius": "18px",
 };
 const chatLightBefore = { "--border": "#DADADF", "--raised": "#FFFFFF", "--claude": "#C2603F", "--codex": "#3D6FE0" };
 
