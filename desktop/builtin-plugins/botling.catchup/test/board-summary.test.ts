@@ -60,7 +60,7 @@ describe("a past board with a ready summary, in the notes board style", () => {
     press().click();
     expect(folded()).toEqual([]);
     expect(holder()!.hidden).toBe(true);
-    expect(card()!.closest(".decoration-extra")!.hidden).toBe(true);
+    expect(card()!.closest<HTMLElement>(".decoration-extra")!.hidden).toBe(true);
     window.ccb.setState(stateOf(interval(), { working: true }));
     expect(folded()).toEqual([]);
     expect(press().dataset.mode).toBe("original");
