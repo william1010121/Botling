@@ -212,6 +212,18 @@ describe("a bot's @ with a name no bot has exactly", () => {
       } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
     });
 
+    it("only the whole name counts: @lifeb is not \"Life Bot\"", () => {
+      const h = fixture([{ id: LIFE, name: "Life Bot" }]);
+      try {
+        const caller = h.watch(SPECIAL);
+        const life = held(h.bots.get(LIFE)!);
+        h.conversations.receiveBotMention({ id: "R1", role: "bot", text: `@lifeb ${QUESTION}`, date: 0 }, caller);
+        expect(life).toEqual([]);
+        expect(records(h)).toEqual([]);
+        expect(h.notices.get(SPECIAL)![0]).toMatch(/^Not sent to @lifeb: no bot with that name/);
+      } finally { vi.restoreAllMocks(); }
+    });
+
     it("a 1-character word never matches, even when the name has one letter and a separator", () => {
       const h = fixture([{ id: LIFE, name: "L-" }]);
       try {
