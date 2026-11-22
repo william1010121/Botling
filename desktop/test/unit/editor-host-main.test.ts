@@ -1,12 +1,12 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {EventEmitter} from 'node:events';
 import {join} from 'node:path';
-import {ipcMain} from 'electron';
+import {Menu,clipboard,ipcMain,type MenuItemConstructorOptions} from 'electron';
 import {prepareNativeEditorHost,nativeEditorNavigation,editorBounds,reloadNativeEditor,nativeEditorLayer,isNativeEditorHost,syncNativeEditorBackgrounds} from '../../src/main/editor-host';
 import {EDITOR_CHANNEL,EDITOR_URL} from '../../src/editor-host-wire';
 vi.mock('electron',async()=>{
  const {EventEmitter}=await import('node:events');
- class Contents extends EventEmitter {id=2;mainFrame:any={url:EDITOR_URL,parent:null};dead=false;send=vi.fn();focus=vi.fn();isFocused=vi.fn(()=>false);capturePage=vi.fn(async()=>({isEmpty:()=>false,toDataURL:()=> 'data:image/png;base64,AA=='}));loadURL=vi.fn(async()=>{});
+ class Contents extends EventEmitter {id=2;mainFrame:any={url:EDITOR_URL,parent:null};dead=false;send=vi.fn();focus=vi.fn();isFocused=vi.fn(()=>false);copy=vi.fn();cut=vi.fn();paste=vi.fn();pasteAndMatchStyle=vi.fn();selectAll=vi.fn();undo=vi.fn();redo=vi.fn();copyImageAt=vi.fn();capturePage=vi.fn(async()=>({isEmpty:()=>false,toDataURL:()=> 'data:image/png;base64,AA=='}));loadURL=vi.fn(async()=>{});
   // Electron's cache-bypassing reload returns void; completion arrives through load events.
   reloadIgnoringCache=vi.fn(()=>{queueMicrotask(()=>{
    this.emit('did-start-navigation',{isMainFrame:true});
@@ -15,12 +15,12 @@ vi.mock('electron',async()=>{
   });});
   setWindowOpenHandler=vi.fn();isDestroyed(){return this.dead;}close(){this.dead=true;this.emit('destroyed');}}
  class View {webContents=new Contents();setBounds=vi.fn();setVisible=vi.fn();setBackgroundColor=vi.fn();constructor(readonly options:unknown){}}
- return{ipcMain:Object.assign(new EventEmitter(),{handle:vi.fn()}),WebContentsView:View};
+ return{ipcMain:Object.assign(new EventEmitter(),{handle:vi.fn()}),WebContentsView:View,Menu:{buildFromTemplate:vi.fn(()=>({popup:vi.fn()}))},clipboard:{writeText:vi.fn()}};
 });
-const disposers:(()=>void)[]=[];afterEach(()=>{for(const dispose of disposers.splice(0))dispose();});
+const disposers:(()=>void)[]=[];afterEach(()=>{for(const dispose of disposers.splice(0))dispose();vi.mocked(Menu.buildFromTemplate).mockClear();vi.mocked(clipboard.writeText).mockClear();});
 function fixture(ownerReady:Promise<void>=Promise.resolve(),options:Parameters<typeof prepareNativeEditorHost>[4]={}){
  const contents=Object.assign(new EventEmitter(),{id:1,mainFrame:{url:'app://botling/index.html',parent:null},isDestroyed:()=>false,send:vi.fn(),focus:vi.fn(),getZoomFactor:()=>1});
- const owner=Object.assign(new EventEmitter(),{webContents:contents,isVisible:():boolean=>false,isDestroyed:():boolean=>false,getContentBounds:()=>({x:0,y:0,width:1120,height:820}),contentView:{addChildView:vi.fn(),removeChildView:vi.fn()},focus:vi.fn(),show:vi.fn()});
+ const owner=Object.assign(new EventEmitter(),{webContents:contents,isVisible:():boolean=>false,isFocused:():boolean=>false,isDestroyed:():boolean=>false,getContentBounds:()=>({x:0,y:0,width:1120,height:820}),contentView:{addChildView:vi.fn(),removeChildView:vi.fn()},focus:vi.fn(),show:vi.fn()});
  const result=prepareNativeEditorHost(owner as any,'/Volumes/My-SSD/synthetic/desktop',ownerReady,undefined,options);disposers.push(result.dispose);return{owner,...result};
 }
 it('creates only a sandboxed separate native root with narrow preload, no focus/reveal, and rejects navigation escapes',async()=>{
@@ -313,7 +313,7 @@ it('a failed chat page load disposes the editor instead of leaving a dead view b
 
 it('loads the editor preload from a chosen developer preload directory',async()=>{
  const contents=Object.assign(new EventEmitter(),{id:1,mainFrame:{url:'app://botling/index.html',parent:null},isDestroyed:()=>false,send:vi.fn(),focus:vi.fn(),getZoomFactor:()=>1});
- const owner=Object.assign(new EventEmitter(),{webContents:contents,isVisible:()=>false,isDestroyed:()=>false,getContentBounds:()=>({x:0,y:0,width:1120,height:820}),contentView:{addChildView:vi.fn(),removeChildView:vi.fn()},focus:vi.fn(),show:vi.fn()});
+ const owner=Object.assign(new EventEmitter(),{webContents:contents,isVisible:()=>false,isFocused:()=>false,isDestroyed:()=>false,getContentBounds:()=>({x:0,y:0,width:1120,height:820}),contentView:{addChildView:vi.fn(),removeChildView:vi.fn()},focus:vi.fn(),show:vi.fn()});
  const result=prepareNativeEditorHost(owner as any,'/Volumes/My-SSD/synthetic/desktop',Promise.resolve(),'/Volumes/My-SSD/synthetic/dev-preload');disposers.push(result.dispose);
  expect((result.view as any).options.webPreferences.preload).toBe(join('/Volumes/My-SSD/synthetic/dev-preload','editor-host.cjs'));
  await result.ready;
@@ -430,4 +430,155 @@ it('paints the native chat view with the app ground on creation and again when t
  expect(paint).toHaveBeenLastCalledWith('#F5F5F7');expect(paint).toHaveBeenCalledTimes(2);
  f.dispose();color='#0E0E10';syncNativeEditorBackgrounds();
  expect(paint).toHaveBeenCalledTimes(2);
+});
+
+it('handles clipboard shortcuts (Cmd+C/X/V/Shift+V) on the chat view and leaves Cmd+A/Z/Shift+Z to CodeMirror',async()=>{
+ const f=fixture(Promise.resolve(),{platform:'darwin'});await f.ready;
+ const contents=f.view.webContents as any;
+ const press=(key:string,extra:object={})=>{
+  const event={preventDefault:vi.fn()};
+  contents.emit('before-input-event',event,{type:'keyDown',key,meta:true,control:false,alt:false,shift:false,...extra});
+  return event.preventDefault;
+ };
+ expect(press('c')).toHaveBeenCalledOnce();expect(contents.copy).toHaveBeenCalledOnce();
+ expect(press('x')).toHaveBeenCalledOnce();expect(contents.cut).toHaveBeenCalledOnce();
+ expect(press('v')).toHaveBeenCalledOnce();expect(contents.paste).toHaveBeenCalledOnce();
+ expect(press('V',{shift:true})).toHaveBeenCalledOnce();expect(contents.pasteAndMatchStyle).toHaveBeenCalledOnce();
+
+ // Intentionally not intercepted so CodeMirror 6 keeps its own select-all and undo/redo history.
+ expect(press('a')).not.toHaveBeenCalled();expect(contents.selectAll).not.toHaveBeenCalled();
+ expect(press('z')).not.toHaveBeenCalled();expect(contents.undo).not.toHaveBeenCalled();
+ expect(press('Z',{shift:true})).not.toHaveBeenCalled();expect(contents.redo).not.toHaveBeenCalled();
+ // Unrelated or keyUp events are untouched.
+ expect(press('c',{meta:false})).not.toHaveBeenCalled();
+ expect(press('c',{type:'keyUp'})).not.toHaveBeenCalled();
+ expect(contents.copy).toHaveBeenCalledTimes(1);
+
+ // Destroyed contents takes no command and does not prevent default.
+ contents.dead=true;
+ expect(press('c')).not.toHaveBeenCalled();
+ expect(contents.copy).toHaveBeenCalledTimes(1);
+
+ // Non-macOS uses Ctrl for clipboard and still leaves Ctrl+A/Z/Y/Shift+Z untouched.
+ const linux=fixture(Promise.resolve(),{platform:'linux'});await linux.ready;
+ const lc=linux.view.webContents as any;
+ const pressLinux=(key:string,extra:object={})=>{
+  const event={preventDefault:vi.fn()};
+  lc.emit('before-input-event',event,{type:'keyDown',key,meta:false,control:true,alt:false,shift:false,...extra});
+  return event.preventDefault;
+ };
+ expect(pressLinux('c')).toHaveBeenCalledOnce();expect(lc.copy).toHaveBeenCalledOnce();
+ expect(pressLinux('a')).not.toHaveBeenCalled();expect(lc.selectAll).not.toHaveBeenCalled();
+ expect(pressLinux('z')).not.toHaveBeenCalled();expect(lc.undo).not.toHaveBeenCalled();
+ expect(pressLinux('y')).not.toHaveBeenCalled();expect(lc.redo).not.toHaveBeenCalled();
+});
+
+it('shows a native context menu on the chat view for selection, editable input, links and images',async()=>{
+ const f=fixture(Promise.resolve(),{platform:'darwin'});await f.ready;
+ const contents=f.view.webContents as any;
+ const buildMenu=vi.mocked(Menu.buildFromTemplate);
+ contents.emit('context-menu',{},{
+  x:42,y:84,isEditable:false,selectionText:'selected text',linkURL:'https://example.com/doc',hasImageContents:true,mediaType:'image',
+  editFlags:{canUndo:false,canRedo:false,canCut:false,canCopy:true,canPaste:false,canSelectAll:true},
+ });
+ expect(buildMenu).toHaveBeenCalledTimes(1);
+ const template=buildMenu.mock.calls[0][0] as MenuItemConstructorOptions[];
+ const popup=(buildMenu.mock.results[0].value as {popup:ReturnType<typeof vi.fn>}).popup;
+ expect(popup).toHaveBeenCalledExactlyOnceWith({window:f.owner});
+ const byLabel=(label:string)=>template.find(item=>item.label===label);
+ expect(byLabel('Copy')).toMatchObject({label:'Copy',enabled:true,accelerator:'Cmd+C',registerAccelerator:false});
+ expect(byLabel('Copy Link Address')).toMatchObject({label:'Copy Link Address',enabled:true,registerAccelerator:false});
+ expect(byLabel('Copy Image')).toMatchObject({label:'Copy Image',enabled:true,registerAccelerator:false});
+ expect(byLabel('Select All')).toMatchObject({label:'Select All',enabled:true,accelerator:'Cmd+A',registerAccelerator:false});
+ byLabel('Copy')!.click!({} as any,undefined,{} as any);expect(contents.copy).toHaveBeenCalledOnce();
+ byLabel('Select All')!.click!({} as any,undefined,{} as any);expect(contents.selectAll).toHaveBeenCalledOnce();
+ byLabel('Copy Link Address')!.click!({} as any,undefined,{} as any);expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith('https://example.com/doc');
+ byLabel('Copy Image')!.click!({} as any,undefined,{} as any);expect(contents.copyImageAt).toHaveBeenCalledExactlyOnceWith(42,84);
+
+ // Editable composer offers Cut / Copy / Paste / Select All.
+ contents.emit('context-menu',{},{
+  x:10,y:20,isEditable:true,selectionText:'draft',linkURL:'',hasImageContents:false,mediaType:'none',
+  editFlags:{canUndo:true,canRedo:false,canCut:true,canCopy:true,canPaste:true,canSelectAll:true},
+ });
+ expect(buildMenu).toHaveBeenCalledTimes(2);
+ const editTemplate=buildMenu.mock.calls[1][0] as MenuItemConstructorOptions[];
+ const editItem=(label:string)=>editTemplate.find(item=>item.label===label);
+ expect(editItem('Cut')).toMatchObject({enabled:true,accelerator:'Cmd+X'});
+ expect(editItem('Paste')).toMatchObject({enabled:true,accelerator:'Cmd+V'});
+ editItem('Cut')!.click!({} as any,undefined,{} as any);expect(contents.cut).toHaveBeenCalledOnce();
+ editItem('Paste')!.click!({} as any,undefined,{} as any);expect(contents.paste).toHaveBeenCalledOnce();
+
+ // Destroyed owner or destroyed contents does not pop up a menu.
+ f.owner.isDestroyed=()=>true;
+ contents.emit('context-menu',{},{x:1,y:1,isEditable:false,selectionText:'x',linkURL:'',hasImageContents:false,mediaType:'none',editFlags:{canUndo:false,canRedo:false,canCut:false,canCopy:true,canPaste:false,canSelectAll:true}});
+ expect(buildMenu).toHaveBeenCalledTimes(2);
+ f.owner.isDestroyed=()=>false;contents.dead=true;
+ contents.emit('context-menu',{},{x:1,y:1,isEditable:false,selectionText:'x',linkURL:'',hasImageContents:false,mediaType:'none',editFlags:{canUndo:false,canRedo:false,canCut:false,canCopy:true,canPaste:false,canSelectAll:true}});
+ expect(buildMenu).toHaveBeenCalledTimes(2);
+});
+
+it('restores focus to the chat view after occlusion only when it was focused before and the window is focused',async()=>{
+ const f=await snapshotFixture();
+ const contents=f.view.webContents as any;
+ const focus=vi.mocked(contents.focus);
+ const setVisible=vi.mocked(f.view.setVisible);
+ f.layout({occluded:false});
+ focus.mockClear();
+
+ // 1. Normal cover (snapshotReady) -> uncover restores focus after setVisible(true).
+ let chatFocused=true;
+ contents.isFocused.mockImplementation(()=>chatFocused);
+ f.owner.isVisible=()=>true;
+ f.owner.isFocused=()=>true;
+ const order:string[]=[];
+ setVisible.mockImplementation(visible=>{order.push(`visible:${visible}`);if(!visible)chatFocused=false;});
+ focus.mockImplementation(()=>{order.push('focus');chatFocused=true;});
+ f.layout();
+ await Promise.resolve();
+ const captured=f.snapshots().at(-1)![1];
+ ipcMain.emit(EDITOR_CHANNEL.layout,f.event,{stamp:f.stamp,snapshotReady:captured.revision});
+ expect(chatFocused).toBe(false);
+ order.length=0;
+ f.layout({occluded:false});
+ expect(order).toEqual(['visible:true','focus']);
+ expect(focus).toHaveBeenCalledTimes(1);
+ // A follow-up uncovered layout does not steal focus again.
+ f.layout({occluded:false});
+ expect(focus).toHaveBeenCalledTimes(1);
+
+ // 2. Immediate cover (revealImmediately) records focus BEFORE setVisible(false) / owner.webContents.focus(),
+ //    and repeated occluded:true packets do not clobber wasFocused.
+ chatFocused=true;
+ focus.mockClear();
+ f.layout({revealImmediately:true});
+ expect(chatFocused).toBe(false);
+ f.layout({bounds:{...f.bounds,width:590},occluded:true});
+ f.layout({occluded:false});
+ expect(focus).toHaveBeenCalledTimes(1);
+
+ // 3. If chat was NOT focused before cover (e.g. shell search input had focus), uncover does not steal focus.
+ chatFocused=false;
+ focus.mockClear();
+ f.layout({revealImmediately:true});
+ f.layout({occluded:false});
+ expect(focus).not.toHaveBeenCalled();
+
+ // 4. If the window lost focus while covered, uncover clears wasFocused and does not steal focus.
+ chatFocused=true;
+ f.owner.isFocused=()=>false;
+ focus.mockClear();
+ f.layout({revealImmediately:true});
+ f.layout({occluded:false});
+ expect(focus).not.toHaveBeenCalled();
+ f.owner.isFocused=()=>true;
+ f.layout({occluded:false});
+ expect(focus).not.toHaveBeenCalled();
+
+ // 5. Hiding the view (bounds: null) while occluded clears wasFocused.
+ chatFocused=true;
+ focus.mockClear();
+ f.layout({revealImmediately:true});
+ ipcMain.emit(EDITOR_CHANNEL.layout,f.event,{stamp:f.stamp,bounds:null});
+ f.layout({occluded:false});
+ expect(focus).not.toHaveBeenCalled();
 });

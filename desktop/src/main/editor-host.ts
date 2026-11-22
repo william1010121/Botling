@@ -1,8 +1,9 @@
 // Main owns the native input surface and establishes it before the opening window is revealed.
-import {WebContentsView,ipcMain,type BrowserWindow,type WebContents,type IpcMainEvent,type IpcMainInvokeEvent,type WebFrameMain} from 'electron';
+import {Menu,WebContentsView,clipboard,ipcMain,type BrowserWindow,type MenuItemConstructorOptions,type WebContents,type IpcMainEvent,type IpcMainInvokeEvent,type WebFrameMain} from 'electron';
 import {isAbsolute,join} from 'node:path';
 import {EditorHostBoundary} from './editor-host-boundary';
 import {EDITOR_CHANNEL,EDITOR_URL} from '../editor-host-wire';
+import {editCommandFor,pageMenuItems,type EditCommand,type PageMenuEntry} from './browser-edit';
 import type {ChatLayer} from './window-capture';
 const hosts=new Map<WebContents,{loaded:boolean}>(),owners=new Set<WebContents>(),reloaders=new Map<WebContents,()=>Promise<boolean>>(),layers=new Map<WebContents,()=>ChatLayer|null>();
 export const hasNativeEditorHost=(owner:WebContents)=>owners.has(owner);
@@ -11,11 +12,19 @@ export const isNativeEditorHost=(contents:WebContents)=>hosts.has(contents);
 /** Each editor's dropped-file handler; one invoke handler for the channel serves them all (by sender). */
 const droppers=new Map<WebContents,(event:IpcMainInvokeEvent,value:unknown)=>Promise<boolean>>();let dropChannel=false;
 const listenForDrops=()=>{if(dropChannel||typeof ipcMain.handle!=='function')return;dropChannel=true;ipcMain.handle(EDITOR_CHANNEL.drop,(event,value)=>droppers.get(event.sender)?.(event,value)??false);};
+/** Clipboard shortcuts handled directly on the native chat WebContentsView.
+ * selectAll / undo / redo stay untouched so CodeMirror 6 in Web/src/composer.ts keeps its own handling. */
+const CHAT_CLIPBOARD_COMMANDS=new Set<EditCommand>(['copy','cut','paste','pasteAndMatchStyle']);
+const toMenuTemplate=(items:PageMenuEntry[]):MenuItemConstructorOptions[]=>items.map(item=>item==='separator'
+ ?{type:'separator' as const}
+ :{label:item.label,enabled:item.enabled,accelerator:item.accelerator,registerAccelerator:false,click:()=>item.run()});
 export interface NativeEditorOptions {
  /** A file dropped on the chat, by the path the editor's preload read from the dropped File; true once it waits in the input box. */
  onDroppedFile?:(botId:string,path:string)=>Promise<boolean>;
  /** The view's own background (the app's ground for the current look, app-theme.ts windowBackground): what shows before its page draws. */
  background?:()=>string;
+ /** Platform for edit shortcuts and context-menu accelerators (defaults to process.platform). */
+ platform?:NodeJS.Platform|string;
 }
 /** Each live view's background painter; syncNativeEditorBackgrounds runs them when the look changes. */
 const painters=new Set<()=>void>();
@@ -53,7 +62,7 @@ export function editorBounds(value:unknown,size:{width:number;height:number},zoo
 export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,ownerReady:Promise<void>,preloadDirectory=join(desktopRoot,'out/preload'),options:NativeEditorOptions={}){
  if(owner.isVisible())throw new Error('Prepare the native editor before window reveal');
  const view=new WebContentsView({webPreferences:{preload:join(preloadDirectory,'editor-host.cjs'),additionalArguments:['--botling-editor-host=1'],sandbox:true,contextIsolation:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,nodeIntegrationInWorker:false,webSecurity:true,allowRunningInsecureContent:false,navigateOnDragDrop:false,spellcheck:false}});
- let laidOut=false,initialized=false,closed=false,occluded=false,snapshotRevision=0;
+ let laidOut=false,initialized=false,closed=false,occluded=false,wasFocused=false,snapshotRevision=0;
  let snapshotTimer:ReturnType<typeof setTimeout>|undefined;
  let snapshotDirty=false,captureInFlight=false,lastCaptureAt=-Infinity;
  let lastBounds:Electron.Rectangle|undefined;
@@ -65,6 +74,22 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
  const paint=()=>{const color=options.background?.();if(color)view.setBackgroundColor(color);};paint();painters.add(paint);
  owner.contentView.addChildView(view);
  contents.setWindowOpenHandler(()=>({action:'deny'}));contents.on('will-attach-webview',event=>event.preventDefault());
+ const platform=options.platform??process.platform;
+ // The macOS Edit menu targets the shell's WebContents, not child WebContentsViews. Intercept only clipboard
+ // shortcuts here so Cmd+C/X/V/Shift+V reach Blink directly (firing DOM copy/paste for ccb-latex and attachments)
+ // while Cmd+A / Cmd+Z / Shift+Cmd+Z stay with CodeMirror 6 in the composer.
+ contents.on('before-input-event',(event,input)=>{
+  const command=editCommandFor(input,platform);
+  if(!command||!CHAT_CLIPBOARD_COMMANDS.has(command)||contents.isDestroyed())return;
+  event.preventDefault();
+  contents[command]();
+ });
+ contents.on('context-menu',(_event,params)=>{
+  if(owner.isDestroyed()||contents.isDestroyed())return;
+  const items=pageMenuItems(params,contents,text=>clipboard.writeText(text),platform);
+  if(items.length===0)return;
+  Menu.buildFromTemplate(toMenuTemplate(items)).popup({window:owner});
+ });
  const up=(event:IpcMainEvent,packet:unknown)=>{const route=boundary.route('up',event,packet);if(!route)return;
   const message=route.packet.message as {botling?:string;chatId?:unknown;revision?:number};
   if(message.botling==='hostObservation'&&message.chatId!==null&&(message.revision ?? 0)>0){initialized=true;checkInitial();if(occluded)invalidateSnapshot();}
@@ -109,7 +134,7 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
    return;
   }
   if(value.bounds===null){
-   stopSnapshots();occluded=false;laidOut=false;view.setVisible(false);view.setBounds({x:0,y:0,width:0,height:0});snapshot(null);
+   stopSnapshots();occluded=false;wasFocused=false;laidOut=false;view.setVisible(false);view.setBounds({x:0,y:0,width:0,height:0});snapshot(null);
    if(owner.isVisible()&&contents.isFocused())owner.webContents.focus();return;
   }
   const bounds=editorBounds(value.bounds,owner.getContentBounds(),ownerContents.getZoomFactor());if(!bounds)return;
@@ -119,6 +144,7 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
   // column, square.
   const radius=value.rounded===true?FLOAT_RADIUS:0;if(radius!==cornerRadius){cornerRadius=radius;if(!htmlFullscreen)view.setBorderRadius(radius);}
   if(value.occluded===true){
+   if(!occluded)wasFocused=contents.isFocused();
    // Quick settings must be usable before capture/PNG decode (or the 1s capture budget).
    // The snapshot fills the background asynchronously; other overlays keep their handoff.
    if(value.revealImmediately===true){
@@ -128,7 +154,10 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
    if(!occluded){occluded=true;laidOut=false;stopSnapshots();invalidateSnapshot();}
    else if(boundsChanged)invalidateSnapshot();
   }else{
+   const restoreFocus=occluded&&wasFocused;
+   wasFocused=false;
    stopSnapshots();occluded=false;view.setVisible(true);snapshot(null);laidOut=true;checkInitial();
+   if(restoreFocus&&owner.isFocused())contents.focus();
   }
  };
 
@@ -151,7 +180,7 @@ export function prepareNativeEditorHost(owner:BrowserWindow,desktopRoot:string,o
  let surfaceId:string|undefined,lastStamp:import('../editor-host-wire').EditorStamp|undefined;
  const invalidateOwner=()=>{boundary.revoke(owner.webContents);if(lastStamp&&!contents.isDestroyed())contents.send(EDITOR_CHANNEL.unbound,lastStamp);};
  const bindOwner=()=>{if(closed||!host.loaded||owner.isDestroyed())return;boundary.revoke(owner.webContents);const stamp=boundary.bind(owner.webContents,contents,surfaceId);surfaceId=stamp.surfaceId;lastStamp=stamp;owner.webContents.send(EDITOR_CHANNEL.bound,stamp);contents.send(EDITOR_CHANNEL.bound,stamp);return stamp;};
- const ownerNavigation=(details:{isMainFrame:boolean})=>{if(details.isMainFrame){stopSnapshots();occluded=false;laidOut=false;initialized=false;view.setBounds({x:0,y:0,width:0,height:0});view.setVisible(false);if(owner.isVisible()&&contents.isFocused())owner.webContents.focus();invalidateOwner();}};
+ const ownerNavigation=(details:{isMainFrame:boolean})=>{if(details.isMainFrame){stopSnapshots();occluded=false;wasFocused=false;laidOut=false;initialized=false;view.setBounds({x:0,y:0,width:0,height:0});view.setVisible(false);if(owner.isVisible()&&contents.isFocused())owner.webContents.focus();invalidateOwner();}};
  const editorNavigation=(details:{isMainFrame:boolean})=>{if(details.isMainFrame&&host.loaded)dispose();};
  const ownerLoaded=()=>{if(host.loaded){try{bindOwner();}catch{dispose();}}};
  const dispose=()=>{if(closed)return;closed=true;painters.delete(paint);stopSnapshots();settleInitial(false);if(lastStamp&&!ownerContents.isDestroyed())ownerContents.send(EDITOR_CHANNEL.unbound,lastStamp);boundary.revoke(contents);owner.removeListener('closed',dispose);owner.removeListener('resize',fillWindow);hosts.delete(contents);droppers.delete(contents);owners.delete(ownerContents);reloaders.delete(ownerContents);layers.delete(ownerContents);ownerContents.removeListener('did-start-navigation',ownerNavigation);ownerContents.removeListener('did-finish-load',ownerLoaded);ipcMain.removeListener(EDITOR_CHANNEL.up,up);ipcMain.removeListener(EDITOR_CHANNEL.down,down);ipcMain.removeListener(EDITOR_CHANNEL.layout,layout);if(!owner.isDestroyed())owner.contentView.removeChildView(view);if(!contents.isDestroyed())contents.close();};
