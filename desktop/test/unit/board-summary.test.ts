@@ -959,6 +959,41 @@ describe("a stale summary: a second button asks again, the toggle is untouched",
       expect(buttonOf("d")!.dataset.mode).toBe("summary");
     });
 
+    it("a new summary the board already outgrew while it was written (ready, another range, stale itself) answers the press: the newest board turns to it, not back to its rows, and the second button is stale again", () => {
+      stale();
+      refresh([newest()]);
+      redoOf("d")!.click();
+      status = { status: "loading", run: 8 };
+      refresh([newest()]);
+      // Another reply came while it was written: the new summary is ready and stale at once (the renderer says `stale` for it).
+      stale(8);
+      refresh([{ plugin: "p", key: "k4", fold: ["d"], data: "Summary of d, whole" }]);
+      expect(folded()).toEqual(["d"]);
+      expect(buttonOf("d")!.dataset.mode).toBe("summary");
+      expect(redoOf("d")!.dataset.mode).toBe("stale");
+      expect(redoOf("d")!.hasAttribute("aria-busy")).toBe(false);
+      // Answered once: the toggle still goes to the rows and stays there.
+      buttonOf("d")!.click();
+      refresh(undefined, { working: true });
+      expect(folded()).toEqual([]);
+      expect(asks).toHaveLength(1);
+    });
+
+    it("the same for a press on a board with no summary: a first summary that is stale when it arrives turns the newest board to it", () => {
+      refresh([]);
+      buttonOf("d")!.click();
+      ready = false;
+      status = { status: "loading", run: 3 };
+      refresh([newest()]);
+      expect(buttonOf("d")!.dataset.mode).toBe("busy");
+      ready = true;
+      stale(3);
+      refresh([newest()]);
+      expect(folded()).toEqual(["d"]);
+      expect(buttonOf("d")!.dataset.mode).toBe("summary");
+      expect(redoOf("d")!.dataset.mode).toBe("stale");
+    });
+
     it("the summary being written that goes away (the plugin dropped it) and leaves the old one stale: the second button is stale again, not busy and then failed", () => {
       vi.useFakeTimers();
       try {
@@ -1226,6 +1261,24 @@ describe("probes (mutation batch of the stale summary)", () => {
     answer(false);
     await settle();
     ready = false;
+    refresh([]);
+    expect(buttonOf("a")!.dataset.mode).toBe("idle");
+  });
+
+  it("B2: a new press after a start that failed forgets that failure: written and then dropped, the switch is idle again, not failed", async () => {
+    askAnswer = async () => false;
+    refresh([]);
+    buttonOf("a")!.click();
+    await settle();
+    expect(buttonOf("a")!.dataset.mode).toBe("failed");
+    askAnswer = async () => true;
+    buttonOf("a")!.click();
+    await settle();
+    ready = false;
+    status = { status: "loading", run: 2 };
+    refresh([past()]);
+    expect(buttonOf("a")!.dataset.mode).toBe("busy");
+    status = undefined;
     refresh([]);
     expect(buttonOf("a")!.dataset.mode).toBe("idle");
   });

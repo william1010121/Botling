@@ -491,6 +491,19 @@ describe("a board that grew after its summary (stale): asked again", () => {
     expect(shown(catchUps, chat([...open, notice]))[0]!.stale).toBe(true);
   });
 
+  it("a reply that came in between the summary's own lines does not make it stale: its range (first and last line) is the same, so a press could not summarize it again; one after its last line does", async () => {
+    const { catchUps, summarizer } = setup();
+    const open = [user(0), bot(1), bot(3)];
+    catchUps.interval(chat(open), id(0));
+    await settled(catchUps, chat(open));
+    const between = [user(0), bot(1), bot(2), bot(3)];
+    expect(shown(catchUps, chat(between))[0]!.stale).toBeFalsy();
+    // What a press would do there: nothing (the same range is already summarized). No button promises it.
+    catchUps.interval(chat(between), id(0));
+    expect(summarizer).toHaveBeenCalledTimes(1);
+    expect(shown(catchUps, chat([...between, bot(4)]))[0]).toMatchObject({ fold: [id(1), id(3)], stale: true });
+  });
+
   it("another board's reply is not this board's: a later board that grew leaves an earlier summary fresh", async () => {
     const { catchUps } = setup();
     const records = [user(0), bot(1), bot(2), user(3), bot(4)];
