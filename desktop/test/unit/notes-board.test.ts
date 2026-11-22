@@ -767,6 +767,21 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
     for (const selector of all) expect(selector === ":root" || selector.startsWith(`${ON} `) || selector === ON, selector).toBe(true);
   });
 
+  // jsdom cannot measure geometry, so the add-reaction pill's float is pinned in the rules (the cause is in them): the pill is absolute inside its
+  // `.message-footer`, whose width is whatever is in the flow (nothing, on your own line: the footer is a shrink-to-fit item of `.user-body`), and
+  // chat/05-compact.css caps the pill at `min(100%, 360px)`, 100% of that footer. The pill collapsed to its padding and its "☺ +" spilled out to the
+  // right, past the row's edge, onto the page's scrollbar (user, 2026-11-22: 「卡在邊界。那一個不是應該是懸浮的嗎」).
+  it("the add-reaction pill is not capped by its footer's width in the board style: it floats at its own width, leftwards from the row's edge (the Bubble rule is as it was)", () => {
+    const floating = rule(bare, `${ON} .message-footer > .reactions:not(.has-reactions)`);
+    expect(floating).toMatch(/max-width: min\(360px, calc\(100vw - 2 \* var\(--chat-inset\)\)\)/);
+    expect(floating).not.toMatch(/100%/);
+    expect(floating).not.toMatch(/(?:^|[;\s])(?:left|right|top|bottom|position):/);
+    // It wins over the Bubble rule: more specific, and later in the page's sheet.
+    expect(bareCss.indexOf(`${ON} .message-footer > .reactions:not(.has-reactions)`)).toBeGreaterThan(bareCss.indexOf("\n.message-footer > .reactions:not(.has-reactions) {"));
+    // The Bubble style's own rule is untouched.
+    expect(rule(bareCss, ".message-footer > .reactions:not(.has-reactions)")).toMatch(/position: absolute;[^}]*right: var\(--chat-overlay-inset\); width: max-content; max-width: min\(100%, 360px\);/);
+  });
+
   it("the Bubble style keeps its 640px column; only the board grows to 1100px (the input box follows the same token)", () => {
     expect(readFileSync(join(__dirname, "../../../Web/src/chat/01-page-and-messages.css"), "utf8")).toMatch(/--chat-max: 640px;/);
     expect(rule(board, ON)).toContain("--chat-max: 1100px");
