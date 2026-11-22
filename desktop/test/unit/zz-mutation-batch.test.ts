@@ -1,6 +1,7 @@
 // TEMPORARY review harness (L-010, CS-09) for bot/board-adjust: one run, one connection. The related tests once with no mutant (the
 // baseline: a failure voids the batch), the whole Web suite once (information), the tests-first commit's tests against the old product
 // code, then each mutant in turn (patch, npm run build, related tests with --bail, restore). Removed again before the merge.
+// (The tree check after the old-code run skips untracked files: the Web/node_modules link made above is one; run 20261122-170542 stopped there.)
 import { describe, expect, it } from "vitest";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -93,7 +94,7 @@ describe("mutation batch", () => {
     } finally {
       execFileSync("git", ["checkout", "HEAD", "--", "Web", "desktop/src", "desktop/test"], { cwd: "..", stdio: "pipe" });
     }
-    const dirty = execFileSync("git", ["status", "--porcelain", "--", "Web", "desktop/src", "desktop/test"], { cwd: "..", encoding: "utf8" }).trim();
+    const dirty = execFileSync("git", ["status", "--porcelain", "--untracked-files=no", "--", "Web", "desktop/src", "desktop/test"], { cwd: "..", encoding: "utf8" }).trim();
     console.log(`MUTATION tree after old-code run: ${dirty ? `DIRTY\n${dirty}` : "clean"}`);
     expect(dirty).toBe("");
 
