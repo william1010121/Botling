@@ -8,7 +8,7 @@ import { sent } from "../../../../Web/src/bridge";
 import { resetBoardAsks } from "../../../../Web/src/board-summary";
 import type { ChatState, MessageView } from "../../../../Web/src/types";
 import type { CatchUpView } from "../src/types";
-import { line, openPage, withSummaries } from "./page";
+import { catchupCSS, chatCSS, line, openPage, withSummaries } from "./page";
 
 const interval = (extra: Partial<CatchUpView> = {}): CatchUpView => ({
   key: "iv1", kind: "interval", ids: ["b1", "b2", "b3"], count: 3, state: "ready", bullets: ["Build passed for 51db02f0", "!! Ship it now?"],
@@ -324,5 +324,121 @@ describe("every board has the switch, and pressing one with no summary asks the 
     press().click();
     window.ccb.setState(stateOf(null));
     expect(intervalCalls()).toEqual([]);
+  });
+});
+
+// A board that grew after its summary (user, 2026-11-22: 「過時後可重按重新統整」): the program part's view says `stale` (and `refresh` while the whole
+// board is summarized again, or when that failed); the page shows a second button beside the toggle, and a press on it is the `interval` call.
+describe("a stale summary: asked again from a second button", () => {
+  const intervalCalls = () => (sent as unknown as Record<string, unknown>[]).filter((message) => message.type === "hostCall" && message.method === "interval");
+  const buttons = () => [...document.querySelectorAll<HTMLButtonElement>("#messages > .board-tab button")];
+  const redo = () => document.querySelector<HTMLButtonElement>("#messages > .board-tab button.board-tab-redo");
+  const asked = { requestedBy: "user", automatic: false, attempt: 3 } as const;
+
+  it("a ready summary with `stale` has the toggle and a second button; a fresh one has only the toggle", () => {
+    window.ccb.setState(stateOf(interval({ ...asked })));
+    expect(buttons()).toHaveLength(1);
+    window.ccb.setState(stateOf(interval({ ...asked, stale: true })));
+    expect(buttons().map((button) => button.dataset.mode)).toEqual(["summary", "stale"]);
+    expect(redo()!.querySelector("svg")).not.toBeNull();
+    expect(redo()!.textContent!.trim()).toBe("");
+    expect(redo()!.title).toBeTruthy();
+    expect(folded()).toEqual(["b1", "b2", "b3"]);
+    window.ccb.setState(stateOf(interval({ ...asked, stale: false })));
+    expect(buttons()).toHaveLength(1);
+  });
+
+  it("pressing it calls `interval` with the chat and your line before the board, once, and goes busy; the old summary stays; no model is asked by drawing or toggling", () => {
+    window.ccb.setState(stateOf(interval({ ...asked, stale: true })));
+    press().click();
+    press().click();
+    expect(intervalCalls()).toHaveLength(0);
+    redo()!.click();
+    redo()!.click();
+    expect(intervalCalls()).toHaveLength(1);
+    expect(intervalCalls()[0]).toMatchObject({ plugin: "botling.catchup", params: { botId: `board-summary-${chat}`, userMessageId: "u1" } });
+    expect(redo()!.dataset.mode).toBe("busy");
+    window.ccb.setState(stateOf(interval({ ...asked, stale: true, refresh: { state: "loading", attempt: 6 } }), { working: true }));
+    expect(redo()!.dataset.mode).toBe("busy");
+    expect(card()).not.toBeNull();
+    expect(folded()).toEqual(["b1", "b2", "b3"]);
+    expect(intervalCalls()).toHaveLength(1);
+  });
+
+  it("the whole board summarized: the new summary (another range) replaces it, the second button goes, and a later state does not ask again", () => {
+    window.ccb.setState(stateOf(interval({ ...asked, stale: true })));
+    redo()!.click();
+    window.ccb.setState(stateOf(interval({ ...asked, stale: true, refresh: { state: "loading", attempt: 6 } })));
+    window.ccb.setState(stateOf(interval({ ...asked, key: "iv2", attempt: 6, bullets: ["The whole board, written again"] })));
+    expect(redo()).toBeNull();
+    expect(card()!.textContent).toContain("The whole board, written again");
+    expect(folded()).toEqual(["b1", "b2", "b3"]);
+    expect(press().dataset.mode).toBe("summary");
+    window.ccb.setState(stateOf(interval({ ...asked, key: "iv2", attempt: 6, bullets: ["The whole board, written again"] }), { working: true }));
+    expect(intervalCalls()).toHaveLength(1);
+  });
+
+  it("a refresh that failed: the old summary stays, the second button is failed with a tooltip; pressing it asks again and waits for a newer run", () => {
+    window.ccb.setState(stateOf(interval({ ...asked, stale: true, refresh: { state: "failed", attempt: 4 } })));
+    expect(redo()!.dataset.mode).toBe("failed");
+    expect(card()).not.toBeNull();
+    expect(folded()).toEqual(["b1", "b2", "b3"]);
+    redo()!.click();
+    expect(intervalCalls()).toHaveLength(1);
+    expect(redo()!.dataset.mode).toBe("busy");
+    window.ccb.setState(stateOf(interval({ ...asked, stale: true, refresh: { state: "failed", attempt: 4 } }), { working: true }));
+    expect(redo()!.dataset.mode).toBe("busy");
+    window.ccb.setState(stateOf(interval({ ...asked, stale: true, refresh: { state: "failed", attempt: 8 } })));
+    expect(redo()!.dataset.mode).toBe("failed");
+  });
+
+  it("the toggle between the summary and the board works on a stale one", () => {
+    window.ccb.setState(stateOf(interval({ ...asked, stale: true })));
+    press().click();
+    expect(folded()).toEqual([]);
+    expect(press().dataset.mode).toBe("original");
+    expect(redo()!.dataset.mode).toBe("stale");
+    press().click();
+    expect(folded()).toEqual(["b1", "b2", "b3"]);
+  });
+
+  it("the Bubble style is as it was: the card, no switch, no second button", () => {
+    window.ccb.setState(stateOf(interval({ ...asked, stale: true }), { chatStyle: "bubble" }));
+    expect(tab()).toBeNull();
+    expect(redo()).toBeNull();
+    expect(document.querySelector(".catchup-card")).not.toBeNull();
+  });
+});
+
+// The old footer button under each span's last reply ("Summarize N replies", the plugin's `interval-summary-trigger`): in the notes board style the
+// board's own switch asks for a summary, so the footer button is hidden there (user, 2026-11-22: 「在板樣式隱藏它」). In the Bubble style it is as before.
+describe("the footer's \"Summarize N replies\" button in the notes board style", () => {
+  const triggers = () => [...document.querySelectorAll<HTMLElement>(".interval-summary-trigger")];
+  const withSheet = (css: string, run: () => void) => {
+    const style = document.createElement("style");
+    style.textContent = css;
+    document.head.append(style);
+    try { run(); } finally { style.remove(); }
+  };
+
+  it("hidden by the page's own sheet in the board style, with or without the plugin's sheet; still made (the model path stays), and the Web sheet alone does not hide it in Bubble", () => {
+    window.ccb.setState(stateOf(null));
+    expect(triggers().length).toBeGreaterThan(0);
+    expect(document.body.classList.contains("chat-board")).toBe(true);
+    withSheet(chatCSS, () => { for (const trigger of triggers()) expect(getComputedStyle(trigger).display).toBe("none"); });
+    withSheet(chatCSS + catchupCSS, () => { for (const trigger of triggers()) expect(getComputedStyle(trigger).display).toBe("none"); });
+    window.ccb.setState(stateOf(null, { chatStyle: "bubble" }));
+    expect(triggers().length).toBeGreaterThan(0);
+    expect(document.body.classList.contains("chat-board")).toBe(false);
+    withSheet(chatCSS, () => { for (const trigger of triggers()) expect(getComputedStyle(trigger).display).not.toBe("none"); });
+    // As before: the plugin's own sheet hides it in Bubble.
+    withSheet(chatCSS + catchupCSS, () => { for (const trigger of triggers()) expect(getComputedStyle(trigger).display).toBe("none"); });
+  });
+
+  it("pressing it (a test can) still makes the same `interval` call: the model path is not removed", () => {
+    window.ccb.setState(stateOf(null));
+    sent.length = 0;
+    triggers()[0]!.click();
+    expect((sent as unknown as Record<string, unknown>[]).filter((message) => message.method === "interval")).toHaveLength(1);
   });
 });
