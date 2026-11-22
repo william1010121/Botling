@@ -416,7 +416,8 @@ export class CoreBots {
     }
     this.options.emit({ v: PROTOCOL_VERSION, epoch: this.epoch, seq: this.nextSeq(), event: { type: "bot.removed", botId: id } });
     this.plugins.event("botRemoved", { botId: id });
-    this.briefAwakeMainBot();
+    // A /discuss room is no project or bot of the list the main bot is told about.
+    if (!profile.ephemeral) this.briefAwakeMainBot();
     this.refreshWaiting();
     if (!quiet && !profile.ephemeral) main?.appNotice(profile.role === "bot"
       ? `Removed the bot "${profile.name}". Its folder stays at ${profile.folder}.`

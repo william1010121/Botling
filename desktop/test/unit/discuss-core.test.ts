@@ -2,7 +2,7 @@
 // project bot, hidden from every list that names the project bot's sub bots), closed by `subbot.close` with the user's choice
 // of deleting its scratch files (memory.md, note.md, progress.md ... but never archive/).
 import { describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { BotView, Command } from "../../src/contract";
 import { Core } from "../../src/core/server";
@@ -116,9 +116,11 @@ describe("subbot.discuss: the room that is made", () => {
     const h = fixture({ sub: true }), core = await activated(h.open());
     try {
       const before = (core as any).profiles.length;
+      const rooms = () => existsSync(join(h.folder, ".bot", "sub-bots")) ? readdirSync(join(h.folder, ".bot", "sub-bots")) : [];
+      const files = rooms();
       await expect(handle(core, { type: "subbot.discuss", botId: pick(core) })).rejects.toMatchObject({ code });
       expect((core as any).profiles).toHaveLength(before);
-      expect(existsSync(join(h.folder, ".bot", "sub-bots"))).toBe(false);
+      expect(rooms()).toEqual(files);
     } finally { await core.shutdown(); }
   });
 
@@ -160,8 +162,11 @@ describe("a room is kept out of what names the project bot's sub bots", () => {
     const r = await withRoom({ sub: true });
     try {
       const conversations = (r.core as any).conversations;
-      for (const written of ["@Discuss hello", "@botling/Discuss hello"]) {
-        for (const chat of [PROJECT, SUB, r.subBotId]) expect(conversations.resolveMention(written, chat), `${written} in ${chat}`).toEqual({ kind: "unknown" });
+      for (const chat of [PROJECT, SUB, r.subBotId]) {
+        expect(conversations.resolveMention("@Discuss hello", chat), `@Discuss in ${chat}`).toEqual({ kind: "unknown" });
+        // "@botling/Discuss" starts with the project bot's own name: at most that bot is named, never the room.
+        const full = conversations.resolveMention("@botling/Discuss hello", chat);
+        expect(full.member?.id, `@botling/Discuss in ${chat}`).not.toBe(r.subBotId);
       }
       expect(conversations.resolveMention("@Settings page hello", PROJECT)).toMatchObject({ kind: "bot", member: { id: SUB } });
     } finally { await r.core.shutdown(); }
