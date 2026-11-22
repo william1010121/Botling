@@ -126,11 +126,15 @@ const MAX_FOLLOW_DEPTH = 2;
 
 /** How many bot names a refused @ lists for the bot to choose from (more: only how many). */
 const LISTED_NAMES = 8;
-/** "@a, @b": the names a refused @ offers, at most LISTED_NAMES of them. */
-const listNames = (members: Member[]) => {
+/** How many names the note for an @ that matches no bot lists (more: only how many more): the bot has no @ menu, so it needs them all. */
+const LISTED_ALL_NAMES = 80;
+/** "@a, @b": the names a refused @ offers, at most `cap` of them. */
+const listNames = (members: Member[], cap = LISTED_NAMES) => {
   const names = members.map((member) => `@${member.name}`);
-  return names.length <= LISTED_NAMES ? names.join(", ") : `${names.slice(0, LISTED_NAMES).join(", ")} and ${names.length - LISTED_NAMES} more`;
+  return names.length <= cap ? names.join(", ") : `${names.slice(0, cap).join(", ")} and ${names.length - cap} more`;
 };
+/** A name with the separators (space - _ . /) left out, in lower case: "Life Bot", "life-bot" and "LifeBot" all give "lifebot". */
+const bare = (name: string) => name.toLowerCase().replace(/[-_ /.]+/g, "");
 
 export class Conversations {
   readonly mentionLog: BotMentionLog;
@@ -290,16 +294,18 @@ export class Conversations {
   /**
    * The bots this chat can call in whose name is close to `word`, an @ name no bot has exactly (a bot cannot see the
    * @ menu, so it may write "@gkey" for "gkey-release-candidate"): `word` (2 characters or more, any case) starts the
-   * name, or is one of its parts split on - _ space / . (a sub bot is matched by its name and by "Parent/Sub").
+   * name, or is one of its parts split on - _ space / ., or is the whole name with those separators left out ("lifebot" for
+   * "Life Bot"; a sub bot is matched by its name and by "Parent/Sub").
    * Only bots this chat can call in: another bot's sub bot is never close. No fuzzy matching.
    */
   private closeMentions(word: string, chatId: string): Member[] {
     const key = word.toLowerCase();
     if ([...key].length < 2) return [];
     const callable = this.callable(chatId);
+    const joined = bare(key);
     const close = (name: string) => {
       const lower = name.toLowerCase();
-      return lower.startsWith(key) || lower.split(/[-_ /.]+/).includes(key);
+      return lower.startsWith(key) || lower.split(/[-_ /.]+/).includes(key) || ([...joined].length >= 2 && bare(lower) === joined);
     };
     const found = this.mentionAliases(chatId)
       .filter((alias) => (alias.full || alias.own) && close(alias.name))
@@ -419,10 +425,9 @@ export class Conversations {
     }
     if (unknown.length) {
       const names = [...new Set(unknown)].map((name) => `@${name}`);
-      // A bot cannot see the @ menu: it is told the names it can write, when they are few.
+      // A bot cannot see the @ menu: it is told the names it can write (all of them, up to LISTED_ALL_NAMES).
       const reach = callable.length === 0 ? " This chat can call in no bot."
-        : callable.length <= LISTED_NAMES ? ` Bots this chat can call in: ${listNames(callable)}. Write one's full name.`
-        : ` This chat can call in ${callable.length} bots; write one's full name.`;
+        : ` Bots this chat can call in: ${listNames(callable, LISTED_ALL_NAMES)}. Write one's full name.`;
       this.failed(chat, `Not sent to ${names.join(", ")}: no bot with that name (a sub bot that was closed is gone).${reach}`);
     }
     for (const note of new Set(several)) this.failed(chat, note);
