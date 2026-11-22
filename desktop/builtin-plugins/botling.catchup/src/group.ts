@@ -157,7 +157,9 @@ export function catchUpRenderer(): DecorationRenderer {
     },
     update(context) {
       drawTriggers(context, triggers);
-      const board = boardStyle(context.state);
+      // The chat's style only, not whether a subagent's view is open: looking at a subagent is not leaving the board style (a line you send
+      // meanwhile still closes a board, and coming back must not count as a style change).
+      const board = chatStyleOf(context.state.chatStyle) === "board";
       if (told !== board) {
         told = board;
         void page.call("style", { botId: context.state.botID, board }).catch(() => { told = null; });

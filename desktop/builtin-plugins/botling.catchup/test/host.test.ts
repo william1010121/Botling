@@ -179,6 +179,27 @@ describe("botling.catchup's program part", () => {
     expect(again.execs()).toBe(1);
   });
 
+  it("probe (review of 2026-11-22): in the board style, reading a chat brings its boards' summaries back from the cache, with no model call", async () => {
+    const dir = tempDir("catchup-host");
+    const messages = [line(1, "user"), line(2, "bot"), line(3, "bot"), line(4, "bot"), line(5, "user"), line(6, "bot")];
+    const fake = fakeApi(dir, { messages: messages.slice(0, 5), unread: 0 });
+    await activate(fake.api);
+    await fake.exposed.get("style")!({ botId: "main", board: true });
+    fake.emit("messagePosted", { botId: "main", role: "user", text: "user 5", id: id(5) });
+    await until(() => (fake.last()[0]?.data as { state?: string } | undefined)?.state === "ready");
+    expect(fake.execs()).toBe(1);
+    // A restart; the page says board style without naming a chat (nothing is read for it), then you open the chat.
+    const again = fakeApi(dir, { messages, unread: 0 });
+    Object.assign(again.storage, fake.storage);
+    await activate(again.api);
+    expect(await again.exposed.get("style")!({ board: true })).toEqual({ board: true });
+    expect(again.drawn).toEqual([]);
+    again.emit("chatRead", { botId: "main", unread: 0, through: id(6) });
+    await until(() => (again.last()[0]?.data as { state?: string } | undefined)?.state === "ready");
+    expect(again.last()[0]).toMatchObject({ fold: [id(2), id(3), id(4)], data: { kind: "interval", state: "ready" } });
+    expect(again.execs()).toBe(1);
+  });
+
   it("M25/M8: catch-up host always uses v2 summary instructions regardless of legacy promptLayout settings or missing appDataDir", async () => {
     const cases: { label: string; settingsRaw?: string; noAppDataDir?: boolean }[] = [
       { label: "empty-settings", settingsRaw: JSON.stringify({}) },

@@ -201,3 +201,42 @@ describe("summaries of unread lines are off until the user turns them on", () =>
     expect(catchUpSettings((key) => (key === SETTING.unread ? true : undefined)).catchUpEnabled).toBe(true);
   });
 });
+
+describe("probes (review of 2026-11-22)", () => {
+  it("only replies count toward the words: a long tool line does not make a short board long", () => {
+    const { catchUps, summarizer } = setup();
+    const tool: ChatRecord = { id: id(2), role: "tool", text: "x".repeat(BOARD_TEXT_LIMIT * 2), date: 800_000_002 };
+    catchUps.boardClosed(chat([user(0), bot(1), tool, user(3)]), id(3));
+    // The model would be asked at once (run() calls it synchronously): nothing to wait for.
+    expect(summarizer).not.toHaveBeenCalled();
+  });
+
+  it("an event about an earlier line of yours (late, or repeated after you wrote again) closes nothing", () => {
+    const { catchUps, summarizer } = setup();
+    catchUps.boardClosed(chat([user(0), bot(1), bot(2), bot(3), user(4)]), id(0));
+    expect(summarizer).not.toHaveBeenCalled();
+  });
+
+  it("restoreBoards brings back only long boards: a short board's cached summary (made in the Bubble style) stays away", () => {
+    const { catchUps, summarizer, cache, views } = setup();
+    const records = [user(0), bot(1), user(2), bot(3), bot(4), bot(5), user(6)];
+    cache.store(rangeKey(foldable(intervalAfter(records, id(0))), "en"), ["short"], "m", null);
+    catchUps.restoreBoards(chat(records));
+    expect(views(chat(records))).toEqual([]);
+    expect(summarizer).not.toHaveBeenCalled();
+  });
+
+  it("restoreBoards looks at the newest 50 closed boards only", () => {
+    const { catchUps, summarizer, cache, views } = setup();
+    const records: ChatRecord[] = [];
+    for (let b = 0; b < 52; b++) records.push(user(b * 4), bot(b * 4 + 1), bot(b * 4 + 2), bot(b * 4 + 3));
+    records.push(user(52 * 4));
+    for (let b = 0; b < 52; b++) cache.store(rangeKey(foldable(intervalAfter(records, id(b * 4))), "en"), [`board ${b}`], "m", null);
+    catchUps.restoreBoards(chat(records));
+    const shown = views(chat(records)).map((view) => view.bullets[0]);
+    expect(shown).toHaveLength(50);
+    expect(shown[0]).toBe("board 2");
+    expect(shown.at(-1)).toBe("board 51");
+    expect(summarizer).not.toHaveBeenCalled();
+  });
+});

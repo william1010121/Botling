@@ -3,7 +3,7 @@
 // edge goes between the summary and the board's own content). The real chat page (Web/src/main.ts) in the notes board style with this plugin's web
 // part loaded the way Botling loads it, and an interval summary handed to it as the decoration its program part makes. In the Bubble style the same
 // decoration is the folded card it always was.
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sent } from "../../../../Web/src/bridge";
 import type { ChatState, MessageView } from "../../../../Web/src/types";
 import type { CatchUpView } from "../src/types";
@@ -156,5 +156,60 @@ describe("telling the program part which style the chat is in", () => {
     window.ccb.setState(stateOf(null, { chatStyle: "bubble" }));
     expect(styleCalls()).toHaveLength(2);
     expect(styleCalls()[1]).toMatchObject({ params: { board: false } });
+  });
+});
+
+describe("probes (review of 2026-11-22)", () => {
+  const styleCalls = () => (sent as unknown as Record<string, unknown>[]).filter((message) => message.type === "hostCall" && message.method === "style");
+
+  it("pressing the switch changes the switch at once (the page sorts the boards on the press, not on the next state)", () => {
+    window.ccb.setState(stateOf(interval()));
+    const before = press().getAttribute("aria-label");
+    press().click();
+    expect(press().dataset.mode).toBe("original");
+    expect(press().getAttribute("aria-label")).not.toBe(before);
+    press().click();
+    expect(press().dataset.mode).toBe("summary");
+    expect(press().getAttribute("aria-label")).toBe(before);
+  });
+
+  it("a summary being written again (still loading, old bullets kept) is not shown: the rows stay, no switch", () => {
+    window.ccb.setState(stateOf(interval({ state: "loading" })));
+    expect(folded()).toEqual([]);
+    expect(tab()).toBeNull();
+    expect(card()).toBeNull();
+  });
+
+  it("the same chat going from the Bubble style to the board: its card is drawn again as the board's summary", () => {
+    window.ccb.setState(stateOf(interval(), { chatStyle: "bubble" }));
+    expect(document.querySelector(".catchup-card")).not.toBeNull();
+    window.ccb.setState(stateOf(interval()));
+    expect(card()).not.toBeNull();
+    expect(document.querySelector(".catchup-card")).toBeNull();
+    expect(tab()).not.toBeNull();
+  });
+
+  it("a subagent's view is not leaving the board style: the program part is not told the chat left it", () => {
+    window.ccb.setState(stateOf(null, { chatStyle: "bubble" }));
+    sent.length = 0;
+    window.ccb.setState(stateOf(null));
+    expect(styleCalls()).toHaveLength(1);
+    window.ccb.setState(stateOf(null, { subagent: { id: "S", title: "check", owner: "Garden", status: "running", type: null } as unknown as ChatState["subagent"] }));
+    window.ccb.setState(stateOf(null));
+    expect(styleCalls()).toHaveLength(1);
+  });
+
+  it("a call that failed (the program part was restarting) is made again with the next state", async () => {
+    window.ccb.setState(stateOf(null, { chatStyle: "bubble" }));
+    sent.length = 0;
+    window.ccb.setState(stateOf(null));
+    expect(styleCalls()).toHaveLength(1);
+    window.ccb.hostReply(styleCalls()[0]!.callID as number, false, "restarting");
+    // Waits for the call again (each try is one more state), not for a time.
+    await vi.waitFor(() => {
+      window.ccb.setState(stateOf(null, { working: styleCalls().length % 2 === 0 }));
+      expect(styleCalls()).toHaveLength(2);
+    });
+    expect(styleCalls()[1]).toMatchObject({ params: { board: true } });
   });
 });

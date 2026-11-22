@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { DecorationLayer, type DecorationRenderer, type PlacedContext } from "../../../Web/src/decorations";
+import { boardMode, setBoardMode } from "../../../Web/src/board-summary";
 import { dictionaries, setLanguage, t } from "../../../Web/src/i18n";
 import { firstRow, lastRow, nextRow, prevRow, rowsOf, unitId } from "../../../Web/src/rows";
 import { groupBoards } from "../../../Web/src/turns";
@@ -113,6 +114,16 @@ describe("a ready summary of a past board", () => {
     expect(press.type).toBe("button");
   });
 
+  it("its icon changes with what pressing will show: lines (the whole board) from the summary, a sparkle (the summary) from the board", () => {
+    refresh([past()]);
+    const lines = button()!.querySelector("path")!.getAttribute("d");
+    button()!.click();
+    const sparkle = button()!.querySelector("path")!.getAttribute("d");
+    expect(lines).toMatch(/^M2\.5 4h11/);
+    expect(sparkle).not.toBe(lines);
+    expect(button()!.querySelectorAll("svg")).toHaveLength(1);
+  });
+
   it("its words are in both languages and differ from each other", () => {
     for (const lang of ["en", "zh-Hant"] as const) {
       for (const key of ["board.showFull", "board.showSummary"] as const) expect(dictionaries[lang][key], `${lang} ${key}`).toBeTruthy();
@@ -166,10 +177,11 @@ describe("a ready summary of a past board", () => {
   it("a line of the summary's sources shown on its own (the viewer's jump) shows the board as it is", () => {
     refresh([past()]);
     expect(folded()).toEqual(["a", "b", "c"]);
+    // No groupBoards here: the reveal itself tells the page (the `ccb-board-mode` event) to sort the boards again, so the switch says so at once.
     contexts.at(-1)!.reveal("b");
-    groupBoards(list, true);
     expect(folded()).toEqual([]);
     expect(button()!.dataset.mode).toBe("original");
+    expect(button()!.getAttribute("aria-label")).toBe(t("board.showSummary"));
   });
 });
 
@@ -404,5 +416,30 @@ describe("the stylesheet", () => {
     expect(board).toMatch(/body\.chat-board #messages > \.board \{[^}]*max-height: var\(--board-max\);[^}]*overflow-y: auto;/);
     expect(board).toMatch(/body\.chat-board #messages > \.board\.board-empty \{ display: contents; \}/);
     expect([...board.matchAll(/max-height\s*:\s*([^;}]*)/g)].map((match) => match[1]!.trim())).toEqual(["var(--board-max)"]);
+  });
+});
+
+describe("probes (review of 2026-11-22)", () => {
+  it("a list that starts with a board (its line of yours not loaded): the switch is the list's first child, and still no row", () => {
+    row("u")!.remove();
+    refresh([past()], { messages: IDS.filter((id) => id !== "u").map(view) });
+    expect(list.firstElementChild!.classList.contains("board-tab")).toBe(true);
+    expect(firstRow(list)).toBe(summary());
+    expect(prevRow(firstRow(list)!)).toBeNull();
+    expect(rowsOf(list).some((node) => node.classList.contains("board-tab"))).toBe(false);
+    expect(folded()).toEqual(["a", "b", "c"]);
+  });
+
+  it("at most 400 choices are kept: the one chosen longest ago goes back to its default; choosing one again makes it the newest", () => {
+    const key = (n: number) => `${bot}-evict-${n}`;
+    for (let n = 0; n < 400; n++) setBoardMode(key(n), "original");
+    expect(boardMode(key(0), false)).toBe("original");
+    setBoardMode(key(0), "original");
+    setBoardMode(key(400), "original");
+    expect(boardMode(key(0), false)).toBe("original");
+    expect(boardMode(key(1), false)).toBe("summary");
+    expect(boardMode(key(1), true)).toBe("original");
+    expect(boardMode(key(2), false)).toBe("original");
+    expect(boardMode(key(400), false)).toBe("original");
   });
 });
