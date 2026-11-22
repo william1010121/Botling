@@ -528,6 +528,39 @@ describe("BoardFollow: the newest board stays on its bottom while a reply stream
     expect(boards[0]!.scrollTop).toBe(900);
   });
 
+  it("a wheel turned up over a board that can scroll up stops it at once (a trackpad's small steps are not pulled back by the next line); down, at its top, or over another board, it does not", () => {
+    const { element, follow, boards } = setup(`${U("u1")}${B("a")}${U("u2")}${B("b")}`);
+    const older = box(boards[0]!, 800, 300);
+    const state = box(boards[1]!, 800, 300);
+    follow.update();
+    const wheel = (target: Element, deltaY: number) => target.dispatchEvent(new WheelEvent("wheel", { deltaY, bubbles: true }));
+    // Down (where it can still scroll down), or up over the older board: the newest one still follows.
+    state.top = 200;
+    wheel(byId(element, "b"), 40);
+    expect(follow.stuck(boards[1]!)).toBe(true);
+    state.top = 500;
+    older.top = 200;
+    wheel(byId(element, "a"), -40);
+    expect(follow.stuck(boards[1]!)).toBe(true);
+    // Up over it, a step far smaller than 80px: it stays where you are while the reply grows.
+    wheel(byId(element, "b"), -10);
+    boards[1]!.scrollTop = 490;
+    scrolled(boards[1]!);
+    expect(follow.stuck(boards[1]!)).toBe(false);
+    state.height = 900;
+    resized();
+    follow.update();
+    expect(boards[1]!.scrollTop).toBe(490);
+    // Back at its bottom it follows again.
+    boards[1]!.scrollTop = 600;
+    scrolled(boards[1]!);
+    expect(follow.stuck(boards[1]!)).toBe(true);
+    // At its top a wheel up is the page's: the board's follow is not touched.
+    state.top = 0;
+    wheel(byId(element, "b"), -40);
+    expect(follow.stuck(boards[1]!)).toBe(true);
+  });
+
   it("a scroll that does not go up (the content grew under a board on its bottom) does not stop it", () => {
     const { follow, boards } = setup(`${U("u")}${B("a")}`);
     const state = box(boards[0]!, 800, 300);
@@ -609,6 +642,72 @@ describe("BoardFollow: the newest board stays on its bottom while a reply stream
     state.top = 0;
     expect(wheel(row, 40)).toBe(false);
     expect(wheel(row, -40)).toBe(false);
+  });
+
+  it("the place read inside a board is its first row in view; kept, the board scrolls that row back to where it was, but not the newest board while it follows, nor a row that is gone", () => {
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    // Each board is 300px tall at the top of the page; its rows 100px each (one hidden row has no height), under 12px of padding.
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.classList.contains("board")) return rect(0, 300);
+      const board = this.parentElement;
+      if (!board?.classList.contains("board")) return rect(0, 0);
+      const before = [...board.children].slice(0, [...board.children].indexOf(this)).filter((row) => !(row as HTMLElement).hidden).length;
+      return rect(12 + before * 100 - board.scrollTop, this.hidden ? 0 : 100);
+    };
+    try {
+      const { element, follow, boards } = setup(`${U("u1")}${B("a")}${B("b")}${B("c")}${B("d")}${U("u2")}${B("e")}${B("f")}${B("g")}${B("h")}`);
+      const older = box(boards[0]!, 612, 300);
+      const newer = box(boards[1]!, 412, 300);
+      follow.update();
+      older.top = 150;
+      // a is scrolled out of view; b is cut at the board's top (its bottom is in view): it is the place, its top 38px above the board's edge.
+      expect(follow.placeIn(boards[0]!)).toEqual({ row: byId(element, "b"), top: -38 });
+      const place = follow.placeIn(boards[0]!)!;
+      // Two rows put in front of a: b is 200px further down; the board scrolls 200px and b is where it was.
+      boards[0]!.prepend(...made(B("y"), B("z")));
+      older.height = 812;
+      follow.keep(place);
+      expect(older.top).toBe(350);
+      expect(byId(element, "b").getBoundingClientRect().top).toBe(-38);
+      follow.keep(place);
+      expect(older.top).toBe(350);
+      // A hidden row has no height: it is never the place.
+      byId(element, "y").hidden = true;
+      byId(element, "z").hidden = true;
+      older.top = 0;
+      expect(follow.placeIn(boards[0]!)?.row).toBe(byId(element, "a"));
+      // The newest board, following its bottom: the bottom is its place.
+      expect(newer.top).toBe(112);
+      const inNewest = { row: byId(element, "f"), top: 12 };
+      follow.keep(inNewest);
+      expect(newer.top).toBe(112);
+      // Scrolled up inside it, it no longer follows: the place is kept there too.
+      boards[1]!.scrollTop = 0;
+      scrolled(boards[1]!);
+      follow.keep(inNewest);
+      expect(newer.top).toBe(100);
+      // A board taken off the page with the row still in it: nothing moves.
+      const detached = boards[0]!;
+      const next = detached.nextElementSibling;
+      detached.remove();
+      follow.keep({ row: detached.querySelector('[data-id="b"]')!, top: 50 });
+      expect(older.top).toBe(0);
+      element.insertBefore(detached, next);
+      // A row taken out of its board, or out of the page: nothing moves.
+      const gone = byId(element, "c");
+      gone.remove();
+      follow.keep({ row: gone, top: 12 });
+      element.append(gone);
+      follow.keep({ row: gone, top: 12 });
+      expect(older.top).toBe(0);
+      expect(newer.top).toBe(100);
+      // No row in view: no place.
+      const empty = listOf(`${U("u")}${B("x")}`);
+      groupBoards(empty);
+      byId(empty, "x").hidden = true;
+      expect(follow.placeIn(empty.querySelector<HTMLElement>(".board")!)).toBeNull();
+    } finally { HTMLElement.prototype.getBoundingClientRect = original; }
   });
 
   it("does nothing, and throws nothing, where a page has no size watcher or no board", () => {
@@ -703,8 +802,10 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
     expect([...bare.matchAll(/max-height\s*:\s*([^;}]*)/g)].map((match) => match[1]!.trim())).toEqual(["var(--board-max)"]);
   });
 
-  it("a board with nothing shown (every row folded or hidden) takes no room", () => {
-    expect(rule(board, `${ON} #messages > .board.board-empty`)).toContain("display: none");
+  it("a board with nothing shown (every row folded or hidden) takes no room, and is not `display: none`: a row shown again outside a state shows at once and changes the list's size (that is what sorts the boards again)", () => {
+    const empty = rule(board, `${ON} #messages > .board.board-empty`);
+    expect(empty).toContain("display: contents");
+    expect(empty).not.toContain("display: none");
   });
 
   it("the old classes are gone from the board's rules and from the page's CSS: no `.in-board`, `.board-first`, `.board-last`, `.turn-head`, `.board-tail`", () => {

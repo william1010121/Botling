@@ -13,10 +13,11 @@ import type { ChatState, DecorationView, MessageView } from "../src/types";
 /** The page's size watchers, kept so a test can say "the list changed size". */
 class Sizes {
   static all: Sizes[] = [];
+  targets = new Set<Element>();
   constructor(readonly callback: ResizeObserverCallback) { Sizes.all.push(this); }
-  observe() {}
-  unobserve() {}
-  disconnect() {}
+  observe(element: Element) { this.targets.add(element); }
+  unobserve(element: Element) { this.targets.delete(element); }
+  disconnect() { this.targets.clear(); }
   fire() { this.callback([], this as unknown as ResizeObserver); }
 }
 globalThis.ResizeObserver = Sizes as unknown as typeof ResizeObserver;
@@ -219,6 +220,24 @@ describe("the chat page draws each turn's rows in one board", () => {
     } finally { vi.unstubAllGlobals(); }
   });
 
+  it("a board made on a frame outside a state (a plugin's element after your newest line, nothing answered yet) is followed at once: it and its row are watched for their size", () => {
+    const paints: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => paints.push(callback));
+    try {
+      window.ccb.setState(state([...turn(), message("u2", "user", { avatar: FACE })]));
+      expect(shape()).toBe("u1 [b1 b2] u2");
+      const watched = (element: Element) => Sizes.all.some((watcher) => watcher.targets.has(element));
+      expect(watched(boards()[0]!)).toBe(false);
+      const extra = Object.assign(document.createElement("div"), { className: "decoration-extra" });
+      list().append(extra);
+      for (const watcher of Sizes.all) watcher.fire();
+      for (const run of paints.splice(0)) run(0);
+      expect(shape()).toBe("u1 [b1 b2] u2 [decoration-extra]");
+      expect(watched(boards()[1]!)).toBe(true);
+      expect(watched(extra)).toBe(true);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("an older window hides the typing row: it stays where it is in the board (hidden), and the board with rows shown is still a board", () => {
     const previous = HTMLElement.prototype.scrollIntoView;
     HTMLElement.prototype.scrollIntoView = vi.fn();
@@ -259,6 +278,41 @@ describe("the reading place of a chat left scrolled up is kept by unit", () => {
       expect(shape()).toBe("[b1 b2] u2 [b3]");
       // Opened where it was left, not at the bottom (the bottom would be a write of the whole height).
       expect(page.writes).not.toContain(3000);
+    } finally { HTMLElement.prototype.getBoundingClientRect = original; }
+  });
+});
+
+describe("an older page put in front keeps the place you read inside the top board", () => {
+  it("the window starts inside a turn: the older rows join that board at its top, and the board scrolls so the row you read stays where it was", () => {
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    // The page: a 600px view; the first unit (the board) at its top, 640px tall; inside a board each row is 100px, under 12px of padding.
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this === scroller()) return rect(0, 600);
+      const at = [...list().children].indexOf(this);
+      if (at >= 0) return rect(at === 0 ? 0 : 640 + at * 100, at === 0 ? 640 : 100);
+      const board = this.parentElement;
+      if (board?.classList.contains("board")) {
+        const frame = board.getBoundingClientRect();
+        return rect(frame.top + 12 + [...board.children].indexOf(this) * 100 - board.scrollTop, 100);
+      }
+      return rect(0, 0);
+    };
+    try {
+      const long = [...Array.from({ length: 70 }, (_, i) => message(`m${i}`, "bot")), message("u1", "user"), message("z1", "bot")];
+      window.ccb.setState(state(long));
+      // The last 50 lines: the window starts at m22, inside the first turn.
+      expect(shape()).toBe(`[${Array.from({ length: 48 }, (_, i) => `m${i + 22}`).join(" ")}] u1 [z1]`);
+      const top = boards()[0]!;
+      const inside = box(top, 10_000, 640);
+      expect(inside.top).toBe(0);
+      document.querySelector<HTMLButtonElement>(".history-more")!.click();
+      // The same board, now with m0…m21 in front of m22, the row that was at its top.
+      expect(boards()[0]).toBe(top);
+      expect((top.firstElementChild as HTMLElement).dataset.id).toBe("m0");
+      expect(top.children[22]).toBe(child("m22"));
+      expect(inside.top).toBe(2200);
+      expect(child("m22").getBoundingClientRect().top).toBe(12);
     } finally { HTMLElement.prototype.getBoundingClientRect = original; }
   });
 });

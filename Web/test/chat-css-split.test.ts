@@ -9,12 +9,12 @@ import { chatCssPath, readChatCss } from "./helpers/chat-css";
 // Web/src/chat.css is cut into Web/src/chat/NN-*.css (M7-S80). The page's stylesheet must not change by accident: the
 // hashes are of the stylesheet's bytes (raw, and with tokens.css put in as the app builds do), last taken for 3.2.0 (the card styles
 // since card-style-1b: a failed run keeps its picture with a notice, a card's new page waits behind the old one, and the Note's
-// card hand-over; then the spacing tokens, the figure grid and the Flat figure frame, card-grid-margins; then the notes board of 2026-11-22: the Flat style removed, the question row and the board in chat/07-notes-board.css, auto-fit grids, the flash on your own line; adjusted the same day: a chat style you choose, every board rule under body.chat-board, no sticky question row, no room under the newest board; then each board a `.board` container with a height cap, scrolling inside). They are a snapshot: an
+// card hand-over; then the spacing tokens, the figure grid and the Flat figure frame, card-grid-margins; then the notes board of 2026-11-22: the Flat style removed, the question row and the board in chat/07-notes-board.css, auto-fit grids, the flash on your own line; adjusted the same day: a chat style you choose, every board rule under body.chat-board, no sticky question row, no room under the newest board; then each board a `.board` container with a height cap, scrolling inside, an empty one `display: contents`). They are a snapshot: an
 // edit to any chat CSS file changes them on purpose, and the same commit takes the new values from this test's failure
 // message. The cut itself (only imports in chat.css, one section per import, none over 800 lines) is the third test.
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
-const RAW_BEFORE = "e3b3353ac6bd795d0e5aadef9196c846069832cdcff0590e7c5e5bab4fca7d53";
-const BUILT_BEFORE = "0a2cd28f6cbb74c701855d8aecbb41bfd4b150c2d168b722e7b9b2ee3baf5d70";
+const RAW_BEFORE = "a93e616c4fc5c3eb235dd4b98a504cc9195f2b96d0ec7fd3bbc00806c796e263";
+const BUILT_BEFORE = "2a3ac959c9e922f298b15378d6e22c3fa0e089e5e09f15ea05f6902b970b8149";
 
 describe("chat.css cut into sections", () => {
   it("builds to the snapshot bytes (tokens.css put in, as the app builds do)", () => {

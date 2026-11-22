@@ -19,8 +19,8 @@ import { animateSeenArrivals, setSeenHeads } from "./heads";
 import { redrawKeepingMedia } from "./media-keep";
 import { applyChatStyle } from "./chat-style";
 import { groupBoards, markLatest } from "./turns";
-import { firstRow, lastRow, nextRow, prevRow, unitId } from "./rows";
-import { BoardFollow, boardTakesWheel } from "./board-follow";
+import { firstRow, isBoard, lastRow, nextRow, prevRow, unitId } from "./rows";
+import { BoardFollow, boardTakesWheel, type BoardPlace } from "./board-follow";
 
 // Before anything listens for keys: an input method's Return never reaches a page handler.
 installImeGuard(window);
@@ -85,7 +85,8 @@ class Chat {
   private readonly historyLatest = document.createElement("button");
   private readonly historyMore = document.createElement("button");
   private historyRequest: number | null = null;
-  private readingAnchor: { element: Element; top: number } | null = null;
+  /** The row (a unit: a line of yours or a board) kept in place while the window changes; in a board, also the place read inside it. */
+  private readingAnchor: { element: Element; top: number; inner?: BoardPlace } | null = null;
   /** Where you were reading in each chat you left scrolled up (a line and its place): opened there again. */
   private readonly places = new Map<string, { firstID: string | null; navigating: boolean; messageID: string; top: number }>();
   private last: ChatState | null = null;
@@ -496,7 +497,10 @@ class Chat {
       const rect = row.getBoundingClientRect();
       return rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom;
     });
-    this.readingAnchor = element ? { element, top: element.getBoundingClientRect().top - box.top } : null;
+    if (!element) { this.readingAnchor = null; return; }
+    // A board is one unit on the page and scrolls inside: the first row you see in it is kept too (an older page put in front adds rows at its top).
+    const inner = isBoard(element) ? this.boardFollow.placeIn(element) : null;
+    this.readingAnchor = { element, top: element.getBoundingClientRect().top - box.top, ...(inner ? { inner } : {}) };
   }
 
   private restoreReadingAnchor(): void {
@@ -505,6 +509,7 @@ class Chat {
     const top = anchor.element.getBoundingClientRect().top - this.scroller.getBoundingClientRect().top;
     this.scroller.scrollTop += top - anchor.top;
     this.lastTop = this.scroller.scrollTop;
+    if (anchor.inner) this.boardFollow.keep(anchor.inner);
   }
 
   private loadEarlier(): void {
