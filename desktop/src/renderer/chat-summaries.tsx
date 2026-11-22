@@ -70,7 +70,7 @@ export function ChatSummaries({ client, plugins, onProblem, onModel }: { client:
   const threshold = (key: string) => (typeof value(key) === "number" ? Math.min(50, Math.max(1, Math.round(value(key) as number))) : 3);
   return (
     <Group title="Chat summaries" note={<>The model that writes them is in <button type="button" className="settings-link" onClick={onModel}>Models &amp; workers</button>.</>}>
-      <Toggle label="Summarize unread messages" checked={value("unread") !== false} onChange={(next) => set("unread", next)} />
+      <Toggle label="Summarize unread messages" checked={value("unread") === true} onChange={(next) => set("unread", next)} />
       <Toggle label="Summarize between your messages" checked={value("interval") === true} onChange={(next) => set("interval", next)} />
       {value("customThresholds") === true ? (
         <>

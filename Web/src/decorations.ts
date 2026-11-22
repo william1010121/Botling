@@ -8,6 +8,8 @@
 // Elements carry `decoration-extra`, so the message loop steps over them; a folded row carries
 // `decoration-folded`. In the notes board style the rows sit in `.board` wrappers: the places are found through rows.ts (a decoration goes in
 // its message's board, next to it; turns.ts sorts out the rest on the next update). Nothing is drawn while you watch a subagent.
+import { BOARD_MODE_EVENT, boardMode, setBoardMode } from "./board-summary";
+import { chatStyleOf } from "./chat-style";
 import { findMessageRow } from "./message-navigation";
 import { nextRow, prevRow } from "./rows";
 import type { ChatState, DecorationView } from "./types";
@@ -45,6 +47,13 @@ export interface DecorationRenderer {
   removed?(decoration: DecorationView): void;
   /** Once per update, after the decorations are drawn: for marks that are no one decoration's (a button under replies). */
   update?(context: DecorationContext): void;
+  /**
+   * In the notes board style: is this decoration the summary of the board it sits in (board-summary.ts)? `undefined` (or no such method): it is
+   * not, and it folds its lines as it always did. `false`: it is, but not ready (still writing, failed): the board shows its own rows and the
+   * element stays hidden. `true`: ready: a past board shows this and folds its rows, the newest shows its rows, and a switch on the board's
+   * edge goes between the two. Asked on every draw; never with the Bubble style or in a subagent's view.
+   */
+  boardSummary?(decoration: DecorationView, state: ChatState): boolean | undefined;
 }
 
 interface Placed {
@@ -55,6 +64,14 @@ interface Placed {
   decoration: DecorationView;
   revealed: Set<string>;
   folded: Set<HTMLElement>;
+  /** The element is hidden by the page because it is a board summary whose board shows its own rows (or has no summary yet). */
+  hid?: boolean;
+}
+
+/** Is the newest board the one these lines are in: none of your lines comes after the last of them. */
+function inNewestBoard(fold: readonly string[], state: ChatState): boolean {
+  const last = state.messages.reduce((found, message, index) => (fold.includes(message.id) ? index : found), -1);
+  return last >= 0 && !state.messages.slice(last + 1).some((message) => message.role === "user");
 }
 
 /**
@@ -141,9 +158,24 @@ export class DecorationLayer {
     }
     placed.decoration = decoration;
     const now = new Set(rows);
+    const renderer = this.renderers.get(decoration.plugin)!;
+    // The notes board's summary (board-summary.ts): a renderer that says so shows the summary or the board's own rows, never both. `summary`
+    // undefined: not one (the lines fold behind it as always); false: not ready (the rows stay, the element is away); true: ready.
+    const summary = rows.length && chatStyleOf(state.chatStyle) === "board" && !state.subagent && renderer.boardSummary
+      ? this.guard(decoration.plugin, () => renderer.boardSummary!(decoration, state)) : undefined;
+    const mode = summary ? boardMode(id, inNewestBoard(decoration.fold ?? [], state)) : null;
     for (const folded of placed.folded) if (!now.has(folded)) folded.classList.remove("decoration-folded");
-    for (const id of decoration.fold ?? []) row(id)?.classList.toggle("decoration-folded", !placed.revealed.has(id));
+    for (const line of decoration.fold ?? []) {
+      row(line)?.classList.toggle("decoration-folded", summary === undefined ? !placed.revealed.has(line) : mode === "summary");
+    }
     placed.folded = now;
+    const hide = summary === undefined ? false : mode !== "summary";
+    if (!!placed.hid !== hide) { placed.element.hidden = hide; placed.hid = hide; }
+    const { dataset } = placed.element;
+    if (mode) {
+      if (dataset.boardMode !== mode) dataset.boardMode = mode;
+      if (dataset.boardKey !== id) dataset.boardKey = id;
+    } else if (dataset.boardMode !== undefined) { delete dataset.boardMode; delete dataset.boardKey; }
     const { element } = placed;
     if (rows.length) { if (prevRow(rows[0]) !== element) rows[0].before(element); }
     else if (anchor) { if (nextRow(anchor) !== element) anchor.after(element); }
@@ -151,7 +183,6 @@ export class DecorationLayer {
       const column = columnOf(under!, placed);
       if (column.lastElementChild !== element) column.append(element);
     }
-    const renderer = this.renderers.get(decoration.plugin)!;
     const context: PlacedContext = {
       ...this.context(state, row),
       reveal: (message) => this.reveal(id, message),
@@ -189,10 +220,13 @@ export class DecorationLayer {
   private reveal(id: string, message: string): void {
     const placed = this.placed.get(id);
     if (!placed?.decoration.fold?.includes(message)) return;
-    placed.revealed.add(message);
+    // The summary of a board: showing a line of its sources is showing the board as it is (the switch says so, and goes back to the summary).
+    if (placed.element.dataset.boardMode) setBoardMode(id, "original"); else placed.revealed.add(message);
     const row = this.last?.row(message) ?? findMessageRow(message);
     // (A person clicked to show it: mounting the window around it is wanted here.)
     this.redraw();
+    // The page sorts the boards again (the switch says the board is shown as it is).
+    if (placed.element.dataset.boardMode) placed.element.dispatchEvent(new CustomEvent(BOARD_MODE_EVENT, { bubbles: true }));
     if (!row) return;
     row.classList.remove("decoration-folded");
     row.classList.add("source-live-flash");

@@ -66,6 +66,7 @@ describe("Catch-up", () => {
 
   it("summarizes unread notices even in a Main chat with no user boundary", async () => {
     const dir = tempDir("notice-unread");
+    settings(dir, { catchUpEnabledChoice: true });
     const lines = seedNotices(dir, ["notice", "notice", "notice", "notice"], 4);
     const c = core(dir);
     await c.call({ type: "chat.read", botId: MAIN });
@@ -89,6 +90,7 @@ describe("Catch-up", () => {
 
   it("folds more than 3 unread replies into a summary on your return, citing them; the same range is not summarized twice", async () => {
     const dir = tempDir("catchup");
+    settings(dir, { catchUpEnabledChoice: true });
     const c = core(dir);
     for (const text of ["one", "two", "three", "four"]) await reply(c, text);
     expect((await c.call({ type: "chat.snapshot", botId: MAIN })).bots[0].unread).toBeGreaterThanOrEqual(4);
@@ -121,6 +123,7 @@ describe("Catch-up", () => {
 
   it("at or below the threshold, or turned off, nothing folds", async () => {
     const dir = tempDir("catchup");
+    settings(dir, { catchUpEnabledChoice: true });
     const c = core(dir);
     for (const text of ["one", "two", "three"]) await reply(c, text);
     await ready(c);
@@ -142,6 +145,7 @@ describe("Catch-up", () => {
 
   it("a failed summary says why; Retry runs it again", async () => {
     const dir = tempDir("catchup");
+    settings(dir, { catchUpEnabledChoice: true });
     const c = core(dir, { FAKE_CODEX_EXEC_FAIL: "1" });
     for (const text of ["one", "two", "three", "four"]) await reply(c, text);
     await c.call({ type: "chat.read", botId: MAIN });

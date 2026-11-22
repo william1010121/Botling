@@ -326,6 +326,21 @@ describe("Settings' model, effort and permission choices", () => {
     } finally { await done(); }
   });
 
+  it("probe (review of 2026-11-22): 'Summarize unread messages' is off unless it was turned on (no value reads as off)", async () => {
+    const sent: any[] = [];
+    const client = fakeClient({}, sent);
+    const sheet = (value: unknown) => createElement(SettingsSheet, { client, settings: null, bot: null, plugins: plugins({ "botling.catchup.unread": value }), initialSection: "chat", onClose() {} });
+    const { host, done, rerender } = await render(sheet(null));
+    try {
+      const box = () => host.querySelector<HTMLInputElement>('input[aria-label="Summarize unread messages"]')!;
+      expect(box().checked).toBe(false);
+      await rerender(sheet(true));
+      expect(box().checked).toBe(true);
+      await rerender(sheet(false));
+      expect(box().checked).toBe(false);
+    } finally { await done(); }
+  });
+
   it("a bot's own head and workers' model and effort, per engine", async () => {
     const sent: any[] = [];
     const bot = { id: "main", name: "Main bot", heads: ["claude", "codex"], phase: "asleep" } as unknown as BotView;

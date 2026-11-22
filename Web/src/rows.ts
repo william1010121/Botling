@@ -4,16 +4,22 @@
 // skip a board that holds nothing, so the same code is right in both styles (in the Bubble style there is no wrapper and every step is a sibling step).
 //
 // Your own line, the list's other children and the board itself are `units`: the children of the list. The reading place is kept by unit (a board
-// does not move when you scroll inside it; a row inside it does).
+// does not move when you scroll inside it; a row inside it does). A board's switch (`.board-tab`, board-summary.ts) is neither: every walk skips it.
 
 /** A board wrapper (turns.ts `groupBoards` makes them): by its class, nothing else. */
 export function isBoard(node: Element | null | undefined): node is HTMLElement {
   return !!node && node.classList.contains("board");
 }
 
+/** A board's switch (board-summary.ts): a zero-height list child before its board; it is no row and no unit with an id. */
+export function isTab(node: Element | null | undefined): boolean {
+  return !!node && node.classList.contains("board-tab");
+}
+
 /** The first row of `root` (a list, or a board): into a board, over one that holds nothing. */
 export function firstRow(root: ParentNode): HTMLElement | null {
   for (let node = root.firstElementChild; node; node = node.nextElementSibling) {
+    if (isTab(node)) continue;
     if (!isBoard(node)) return node as HTMLElement;
     const found = firstRow(node);
     if (found) return found;
@@ -24,6 +30,7 @@ export function firstRow(root: ParentNode): HTMLElement | null {
 /** The last row of `root`, the same way. */
 export function lastRow(root: ParentNode): HTMLElement | null {
   for (let node = root.lastElementChild; node; node = node.previousElementSibling) {
+    if (isTab(node)) continue;
     if (!isBoard(node)) return node as HTMLElement;
     const found = lastRow(node);
     if (found) return found;
@@ -35,6 +42,7 @@ function step(from: Element, forward: boolean): HTMLElement | null {
   let at: Element = from;
   for (;;) {
     for (let node = forward ? at.nextElementSibling : at.previousElementSibling; node; node = forward ? node.nextElementSibling : node.previousElementSibling) {
+      if (isTab(node)) continue;
       if (!isBoard(node)) return node as HTMLElement;
       const found = forward ? firstRow(node) : lastRow(node);
       if (found) return found;

@@ -47,7 +47,9 @@ button { font: inherit; color: inherit; }
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  gap: 14px;
+  /* The gap is a variable: a board's switch (a zero-height item, chat/07-notes-board.css) takes it back, so the gap before a board is the same. */
+  --messages-gap: 14px;
+  gap: var(--messages-gap);
 }
 
 .stamped { display: flex; flex-direction: column; gap: 14px; }

@@ -28,6 +28,19 @@ body.chat-board #messages > .board {
 /* A turn whose rows are all folded away or hidden has nothing to show: no padding, no band. Not `display: none`: a row shown again outside a
    state (a decoration's show press) must show at once and change the list's size, which is what makes the page sort the boards again. */
 body.chat-board #messages > .board.board-empty { display: contents; }
+/* A board with a ready summary has a switch on its top-right edge (board-summary.ts). It is a zero-height item of the list just before its board, so
+   the board is not wrapped or moved and the gap before it is what it was (the item's own gap is taken back); the button hangs over the board's edge. */
+body.chat-board #messages > .board-tab {
+  position: relative; height: 0; margin-bottom: calc(-1 * var(--messages-gap)); z-index: 1;
+}
+body.chat-board #messages > .board-tab[hidden] { display: none; }
+body.chat-board .board-tab-button {
+  position: absolute; top: -11px; right: 14px; width: 22px; height: 22px; padding: 0; box-sizing: border-box;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  color: var(--muted); background: var(--ground); border: 1px solid var(--line); border-radius: 11px;
+}
+body.chat-board .board-tab-button:hover { color: var(--text); }
+body.chat-board .board-tab-button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 /* A row keeps its own height: a board that is too tall scrolls instead of squeezing its rows. */
 body.chat-board #messages > .board > * { flex: none; }
 body.chat-board #messages > .board > :is(.worker-waiting, .call-in-status) { padding-left: 6px; }

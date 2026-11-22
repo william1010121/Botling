@@ -106,6 +106,31 @@ export function intervalAfter(messages: ChatRecord[], userId: string): ChatRecor
 /** Top-level replies and app notices; tools and workers are not messages. */
 export const replyCount = (messages: ChatRecord[]) => messages.filter(isSummaryReply).length;
 
+/**
+ * As many characters of replies as a board holds before it scrolls (the chat caps a board at 70vh, at most 640px: about this much text). The
+ * program part cannot measure a screen, so the words stand for the height.
+ */
+export const BOARD_TEXT_LIMIT = 2_400;
+
+/** A long board (the notes board style): at least `threshold` replies, or as many words as the board's height holds. Short boards get no summary. */
+export function isLongBoard(source: ChatRecord[], threshold: number): boolean {
+  if (replyCount(source) >= threshold) return true;
+  let characters = 0;
+  for (const reply of source) if (isSummaryReply(reply)) characters += reply.text.length;
+  return characters >= BOARD_TEXT_LIMIT;
+}
+
+/** The closed boards of a chat, newest last: each user line's interval up to the next user line, with its folding lines (not the open one at the end). */
+function closedBoards(records: ChatRecord[]): ChatRecord[][] {
+  const users = records.flatMap((record, index) => (record.role === "user" ? [index] : []));
+  const boards: ChatRecord[][] = [];
+  for (let i = 0; i + 1 < users.length; i++) boards.push(foldable(records.slice(users[i]! + 1, users[i + 1]!)));
+  return boards;
+}
+
+/** Most closed boards looked up in the cache when a chat is opened. */
+const RESTORE_LIMIT = 50;
+
 export function instructions(language: AppLanguage): string {
   return composeSummarizer({ language }).text;
 }
@@ -375,7 +400,7 @@ export function catchUpSettings(get: (key: string) => unknown): CatchUpSettings 
   const number = (key: string) => (typeof get(key) === "number" ? (get(key) as number) : null);
   const prompt = get(SETTING.prompt);
   return {
-    catchUpEnabled: get(SETTING.unread) !== false,
+    catchUpEnabled: get(SETTING.unread) === true,
     catchUpThreshold: clampedThreshold(number(SETTING.unreadThreshold) ?? DEFAULT_THRESHOLD),
     intervalSummaryEnabled: get(SETTING.interval) === true,
     intervalSummaryThreshold: clampedThreshold(number(SETTING.intervalThreshold) ?? DEFAULT_THRESHOLD),
@@ -454,6 +479,8 @@ export class CatchUps {
     settings: () => CatchUpSettings;
     language: () => AppLanguage;
     changed: (chatId: string) => void;
+    /** The page is in the notes board style (it says so, web.ts): boards are summarized only then. Absent: not. */
+    boardStyle?: () => boolean;
   }) {}
 
   /** You came back to `chat`: more than the threshold of unread replies fold into a group with a summary. */
@@ -473,6 +500,32 @@ export class CatchUps {
     this.closures.set(chat.id, messageId);
     const source = foldable(intervalMessages(chat.records));
     if (replyCount(source) >= settings.intervalSummaryThreshold) this.beginInterval(chat, source, true);
+  }
+
+  /**
+   * The notes board style: your line was just added and closes the board before it. Only that board, only when it is long (`isLongBoard`),
+   * only in the board style: a short board and an older one cost nothing. Not the same as `closedInterval` (the Bubble style's own setting, which
+   * this does not read or change); both may name the same range, which is then summarized once.
+   */
+  boardClosed(chat: CatchUpChat, messageId: string) {
+    const last = chat.records.at(-1);
+    if (!this.options.boardStyle?.() || !last || last.id !== messageId || last.role !== "user") return;
+    if (!chat.records.slice(0, -1).some((m) => m.role === "user")) return;
+    const source = foldable(intervalMessages(chat.records));
+    if (isLongBoard(source, this.options.settings().intervalSummaryThreshold)) this.beginInterval(chat, source, true);
+  }
+
+  /**
+   * The notes board style: the summaries already made for this chat's closed boards come back (a restart forgets them, the cache does not).
+   * Cache only: no model is called, and a board with none gets none (no backfill). The open board after your last line is not one.
+   */
+  restoreBoards(chat: CatchUpChat) {
+    if (!this.options.boardStyle?.()) return;
+    const threshold = this.options.settings().intervalSummaryThreshold;
+    const language = this.options.language();
+    for (const source of closedBoards(chat.records).slice(-RESTORE_LIMIT)) {
+      if (replyCount(source) && isLongBoard(source, threshold) && this.options.cache.get(rangeKey(source, language))) this.beginInterval(chat, source, true);
+    }
   }
 
   /** The footer's button under a user line (`summarizeInterval`). */

@@ -7,11 +7,15 @@
 //   your line   a `.row.user`, or the `.stamped` wrapper holding one: a child of the list, never inside a board (nothing is drawn for it)
 //   .board      a div, a child of the list, holding every row after your line up to your next line (replies, decorations, the typing
 //               bubble, call-in lines); `.board-empty` when none of them is shown (folded away, hidden): it takes no room
+//   .board-tab  a zero-height div before a board whose summary is ready: the switch on the board's top-right edge (board-summary.ts)
 //
 // A row already drawn is never moved when it can stay: the wrapper that holds most of a run is reused, rows go in by position, and only a
 // row that is out of place moves (a moved component frame loads again). In the Bubble style, and in a subagent's view, nothing is wrapped.
 
-import { isBoard, rowsOf } from "./rows";
+import { syncTab } from "./board-summary";
+/** The switch's event (board-summary.ts), for the page (main.ts) to hear it without one more import line (main.ts is at the 800-line cap). */
+export { BOARD_MODE_EVENT } from "./board-summary";
+import { isBoard, isTab, rowsOf } from "./rows";
 
 /**
  * Marks the newest message's row `latest`: its read marks stay in sight when the others show theirs only on hover.
@@ -33,9 +37,20 @@ function isHidden(element: HTMLElement): boolean {
   return element.hidden || element.style.display === "none" || element.classList.contains("decoration-folded");
 }
 
-/** Takes every board off: its rows go back into the list, in place. */
+/** Each board's switch (board-summary.ts), kept for as long as the board is: the same element and button on every state. */
+const tabs = new WeakMap<HTMLElement, HTMLElement>();
+
+/** A summary's element in a run: the decoration that made its board a summarized one (decorations.ts marks it `data-board-mode`). */
+function summaryOf(rows: HTMLElement[]): HTMLElement | undefined {
+  return rows.find((row) => !!row.dataset.boardMode);
+}
+
+/** Takes every board off (its rows go back into the list, in place) and every switch with them. */
 function unwrap(list: HTMLElement): void {
-  for (const board of [...list.children].filter(isBoard)) board.replaceWith(...board.childNodes);
+  for (const child of [...list.children]) {
+    if (isTab(child)) child.remove();
+    else if (isBoard(child)) child.replaceWith(...child.childNodes);
+  }
 }
 
 /**
@@ -86,7 +101,19 @@ export function groupBoards(list: HTMLElement, on = true): void {
     }
   }
   // The list holds your lines and the boards, in order; a board that holds nothing any more goes.
-  const wanted = units.map((unit) => (Array.isArray(unit) ? boardOf.get(unit)! : unit));
+  // A board with a ready summary has its switch just before it (a zero-height item: the gap before the board is as without it, chat/07-notes-board.css).
+  const wanted: HTMLElement[] = [];
+  for (const unit of units) {
+    if (!Array.isArray(unit)) { wanted.push(unit); continue; }
+    const board = boardOf.get(unit)!;
+    const marker = summaryOf(unit);
+    if (marker) {
+      const tab = syncTab(list.ownerDocument, tabs.get(board) ?? null, marker, unit.every(isHidden));
+      tabs.set(board, tab);
+      wanted.push(tab);
+    } else tabs.delete(board);
+    wanted.push(board);
+  }
   const keep = new Set<Element>(wanted);
   let at = list.firstElementChild;
   for (const unit of wanted) {

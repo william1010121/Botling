@@ -10,6 +10,8 @@ import manifest from "../package.json";
 import { activate } from "../src/host";
 
 const id = (n: number) => `11111111-0000-4000-8000-${String(n).padStart(12, "0")}`;
+/** Summaries of unread lines are off until the user turns them on (the board's own summaries took their place): these cases turn them on. */
+const UNREAD = { "botling.catchup.unread": true };
 const line = (n: number, role: string, text = `${role} ${n}`) => ({ id: id(n), role, text, date: 800_000_000 + n, ...(role === "bot" ? { engine: "claude" } : {}) });
 
 /** A fake Botling for one chat ("main"): what the plugin asked and drew is recorded. */
@@ -75,7 +77,7 @@ describe("botling.catchup's program part", () => {
   it("folds more than three unread replies into a summary when you read the chat, and draws it as it goes", async () => {
     const dir = tempDir("catchup-host");
     const messages = [line(1, "user"), line(2, "bot"), line(3, "bot"), line(4, "notice"), line(5, "bot")];
-    const fake = fakeApi(dir, { messages, unread: 4 });
+    const fake = fakeApi(dir, { messages, unread: 4 }, UNREAD);
     await activate(fake.api);
     fake.emit("chatRead", { botId: "main", unread: 4, through: id(5) });
     await until(() => fake.last()[0]?.data && (fake.last()[0]!.data as { state: string }).state === "ready");
@@ -123,13 +125,92 @@ describe("botling.catchup's program part", () => {
     const dir = tempDir("catchup-host");
     const question = { ...line(4, "bot"), choices: [{ label: "A" }, { label: "B" }] };
     const messages = [line(1, "user"), line(2, "bot"), line(3, "bot"), question, line(5, "bot"), line(6, "bot")];
-    const fake = fakeApi(dir, { messages, unread: 5 });
+    const fake = fakeApi(dir, { messages, unread: 5 }, UNREAD);
     await activate(fake.api);
     fake.emit("chatRead", { botId: "main", unread: 5, through: id(6) });
     await until(() => (fake.last()[0]?.data as { state?: string } | undefined)?.state === "ready");
     const [summary] = fake.last();
     expect(summary!.fold).toEqual([id(2), id(3), id(5), id(6)]);
     expect(fake.exposed.has("expand")).toBe(false);
+  });
+
+  it("board style (the page says so with `style`): the board your line closes is summarized when it is long, with the old interval setting off; before that, or in the Bubble style, nothing is", async () => {
+    const dir = tempDir("catchup-host");
+    const messages = [line(1, "user"), line(2, "bot"), line(3, "bot"), line(4, "bot"), line(5, "user")];
+    const fake = fakeApi(dir, { messages, unread: 0 });
+    await activate(fake.api);
+    fake.emit("messagePosted", { botId: "main", role: "user", text: "user 5", id: id(5) });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect([fake.execs(), fake.drawn]).toEqual([0, []]);
+    expect(await fake.exposed.get("style")!({ botId: "main", board: true })).toEqual({ board: true });
+    fake.emit("messagePosted", { botId: "main", role: "user", text: "user 5", id: id(5) });
+    await until(() => (fake.last()[0]?.data as { state?: string } | undefined)?.state === "ready");
+    expect(fake.last()[0]).toMatchObject({ key: expect.stringMatching(/^interval:/), fold: [id(2), id(3), id(4)], data: { kind: "interval", state: "ready" } });
+    expect(fake.execs()).toBe(1);
+    // The page leaves the board style, or sends nonsense: off again.
+    expect(await fake.exposed.get("style")!({ botId: "main", board: false })).toEqual({ board: false });
+    expect(await fake.exposed.get("style")!({ botId: "main", board: "yes" })).toEqual({ board: false });
+    expect(await fake.exposed.get("style")!(null)).toEqual({ board: false });
+  });
+
+  it("a summary made before comes back when the page says board style or you read the chat, after a restart, with no model call; a board never summarized does not get one", async () => {
+    const dir = tempDir("catchup-host");
+    const messages = [line(1, "user"), line(2, "bot"), line(3, "bot"), line(4, "bot"), line(5, "user"), line(6, "bot"), line(7, "bot"), line(8, "bot"), line(9, "user")];
+    const fake = fakeApi(dir, { messages: messages.slice(0, 5), unread: 0 });
+    await activate(fake.api);
+    await fake.exposed.get("style")!({ botId: "main", board: true });
+    fake.emit("messagePosted", { botId: "main", role: "user", text: "user 5", id: id(5) });
+    await until(() => (fake.last()[0]?.data as { state?: string } | undefined)?.state === "ready");
+    expect(fake.execs()).toBe(1);
+    // A restart: the same data folder, the chat has grown by a long board nobody summarized.
+    const again = fakeApi(dir, { messages, unread: 0 });
+    Object.assign(again.storage, fake.storage);
+    await activate(again.api);
+    again.emit("chatRead", { botId: "main", unread: 0, through: id(9) });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(again.drawn).toEqual([]);
+    await again.exposed.get("style")!({ botId: "main", board: true });
+    await until(() => (again.last()[0]?.data as { state?: string } | undefined)?.state === "ready");
+    expect(again.last()).toHaveLength(1);
+    expect(again.last()[0]).toMatchObject({ fold: [id(2), id(3), id(4)], data: { kind: "interval", state: "ready" } });
+    expect(again.execs()).toBe(1);
+    again.emit("chatRead", { botId: "main", unread: 0, through: id(9) });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(again.execs()).toBe(1);
+  });
+
+  it("probe (review of 2026-11-22): in the board style, reading a chat brings its boards' summaries back from the cache, with no model call", async () => {
+    const dir = tempDir("catchup-host");
+    const messages = [line(1, "user"), line(2, "bot"), line(3, "bot"), line(4, "bot"), line(5, "user"), line(6, "bot")];
+    const fake = fakeApi(dir, { messages: messages.slice(0, 5), unread: 0 });
+    await activate(fake.api);
+    await fake.exposed.get("style")!({ botId: "main", board: true });
+    fake.emit("messagePosted", { botId: "main", role: "user", text: "user 5", id: id(5) });
+    await until(() => (fake.last()[0]?.data as { state?: string } | undefined)?.state === "ready");
+    expect(fake.execs()).toBe(1);
+    // A restart; the page says board style without naming a chat (nothing is read for it), then you open the chat.
+    const again = fakeApi(dir, { messages, unread: 0 });
+    Object.assign(again.storage, fake.storage);
+    await activate(again.api);
+    expect(await again.exposed.get("style")!({ board: true })).toEqual({ board: true });
+    expect(again.drawn).toEqual([]);
+    again.emit("chatRead", { botId: "main", unread: 0, through: id(6) });
+    await until(() => (again.last()[0]?.data as { state?: string } | undefined)?.state === "ready");
+    expect(again.last()[0]).toMatchObject({ fold: [id(2), id(3), id(4)], data: { kind: "interval", state: "ready" } });
+    expect(again.execs()).toBe(1);
+  });
+
+  it("probe (review of 2026-11-22): in the Bubble style with 'summarize between your messages' on, a board long only by its words costs nothing (that rule is the board style's)", async () => {
+    const dir = tempDir("catchup-host");
+    const messages = [line(1, "user"), line(2, "bot", "x".repeat(2_400)), line(3, "user")];
+    const fake = fakeApi(dir, { messages, unread: 0 }, { "botling.catchup.interval": true });
+    await activate(fake.api);
+    fake.emit("messagePosted", { botId: "main", role: "user", text: "user 3", id: id(3) });
+    await until(() => fake.reads.length >= 1);
+    // The read's answer is handled in microtasks; a summary started there reads the chat again to draw it (redraw) before the next task runs.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fake.reads).toHaveLength(1);
+    expect(fake.drawn).toEqual([]);
   });
 
   it("M25/M8: catch-up host always uses v2 summary instructions regardless of legacy promptLayout settings or missing appDataDir", async () => {
@@ -143,7 +224,7 @@ describe("botling.catchup's program part", () => {
       const dir = tempDir(`catchup-layout-${c.label}`);
       if (c.settingsRaw !== undefined) writeFileSync(join(dir, "settings.json"), c.settingsRaw);
       const messages = [line(1, "user"), line(2, "bot"), line(3, "bot"), line(4, "bot"), line(5, "bot")];
-      const fake = fakeApi(dir, { messages, unread: 4 });
+      const fake = fakeApi(dir, { messages, unread: 4 }, UNREAD);
       if (c.noAppDataDir) (fake.api.plugin as { appDataDir?: string }).appDataDir = undefined;
       await activate(fake.api);
       fake.emit("chatRead", { botId: "main", unread: 4, through: id(5) });

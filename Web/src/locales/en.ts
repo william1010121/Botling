@@ -499,6 +499,8 @@ export const en = {
   "plugins.updatedToast": "{name} updated, no restart needed.",
   "plugins.depsOff": "The dependency board is not available: the Plugin dependencies plugin is off.",
   "plugins.askBuild": "Build a new plugin",
+  "board.showFull": "Show the whole board",
+  "board.showSummary": "Show the summary",
 } as const satisfies Record<string, Word>;
 
 export type Key = keyof typeof en;

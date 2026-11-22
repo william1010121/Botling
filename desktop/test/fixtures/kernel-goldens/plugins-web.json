@@ -18,7 +18,7 @@
       "botling-chat://chat/plugin-files/botling.catchup/catchup.css"
     ],
     "settings": {
-      "botling.catchup.unread": true,
+      "botling.catchup.unread": false,
       "botling.catchup.interval": false,
       "botling.catchup.customThresholds": false,
       "botling.catchup.unreadThreshold": 3,

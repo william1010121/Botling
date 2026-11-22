@@ -197,6 +197,8 @@ img.media[role="button"]:focus-visible { outline: 2px solid var(--blue); outline
 
 /* A message folded behind a plugin's decoration (decorations.ts); the timestamp wrapper folds with its row. */
 .row.decoration-folded, .stamped.decoration-folded { display: none; }
+/* A decoration the page hides (a board's summary while its board shows its own rows): away even if the plugin gives it a display. */
+.decoration-extra[hidden] { display: none; }
 /* A message a decoration showed again in place (a summary's "Show in chat"). */
 .source-live-flash { outline: 2px solid #4C8DFF; outline-offset: 3px; }
 
