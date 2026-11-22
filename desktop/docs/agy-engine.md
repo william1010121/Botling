@@ -63,7 +63,7 @@ The new `AgyAcpHead`:
    workspace untrusted for hooks, and uses a restricted environment. It does not
    change the user's CLI/global settings, permission rules or instructions.
 2. Sends initialize and session/new or session/load with an explicit builtin
-   inventory containing only `finish`. Native shell/file mutation, native
+   inventory containing only `finish` (the head; for workers see 'Workers: Full permission and native tools'). Native shell/file mutation, native
    subagents, workflows, scheduling, browser agents and image generation are NOT
    exposed. There is no fallback to native tools when an app tool is refused.
 3. Awaits the pinned agent/version, session identity, model/effort selection and
@@ -435,7 +435,7 @@ Scope: app-managed Antigravity workers only. The head (main chat) keeps `ACP_TOO
 
 - **Mode.** A worker starts in Full permission (`yolo`, the same negotiated mode as the Settings switch) unless the user
   chose otherwise. `launchSettings().agyWorkerBypassPermissions` is the saved `agyBypassPermissions` when it is a boolean
-  (an explicit `false` = approval mode wins), `AGY_WORKERS_FULL_BY_DEFAULT` (true) when it is unset, and false for any
+  (an explicit `false` = approval mode wins), `AGY_WORKERS_FULL_BY_DEFAULT` (true) when it is unset or null (settings set() deletes the key), and false for any
   other value. The bot gives its head `workerBypassPermissions()`, read as each worker starts, so a Settings change reaches the
   next worker with no coordinator restart (`changeAgyPermissions` already revokes running sessions of the other mode).
   Fail closed as before: if the runtime does not confirm `yolo` (`verifyMode`), no task is submitted and the error shows.
