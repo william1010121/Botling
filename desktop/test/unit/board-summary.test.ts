@@ -315,11 +315,18 @@ describe("where the notes board's summary is not asked for", () => {
     expect(folded()).toEqual([]);
   });
 
-  it("a plugin whose renderer has no `boardSummary` folds as it always did in the board style too: its card shown, the board's switch is idle", () => {
+  it("a plugin whose renderer has no `boardSummary` folds as it always did in the board style too: its card shown; the board's switch is idle when another plugin can ask", () => {
     build(null);
     refresh([past()]);
     expect(folded()).toEqual(["a", "b", "c"]);
     expect(summary()!.hidden).toBe(false);
+    expect(summary()!.dataset.boardMode).toBeUndefined();
+    // Nothing in this page can make a summary: no switch on a board that has none (review of 2026-11-22: not one that can only fail).
+    expect(tabs()).toHaveLength(0);
+    // A second plugin that can ask (and draws no board summary of its own): the boards get the idle switch, the folding is unchanged.
+    layer.register("q", { draw: () => {}, boardAsk: async () => false });
+    refresh([past()]);
+    expect(folded()).toEqual(["a", "b", "c"]);
     expect(summary()!.dataset.boardMode).toBeUndefined();
     expect(buttonOf("a")!.dataset.mode).toBe("idle");
   });
