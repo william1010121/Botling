@@ -28,14 +28,14 @@ body.chat-board #messages > .board {
 /* A turn whose rows are all folded away or hidden has nothing to show: no padding, no band. Not `display: none`: a row shown again outside a
    state (a decoration's show press) must show at once and change the list's size, which is what makes the page sort the boards again. */
 body.chat-board #messages > .board.board-empty { display: contents; }
-/* A board with a ready summary has a switch on its top-right edge (board-summary.ts). It is a zero-height item of the list just before its board, so
+/* A board with a ready summary has a switch on its top-left edge (board-summary.ts). It is a zero-height item of the list just before its board, so
    the board is not wrapped or moved and the gap before it is what it was (the item's own gap is taken back); the button hangs over the board's edge. */
 body.chat-board #messages > .board-tab {
   position: relative; height: 0; margin-bottom: calc(-1 * var(--messages-gap)); z-index: 1;
 }
 body.chat-board #messages > .board-tab[hidden] { display: none; }
 body.chat-board .board-tab-button {
-  position: absolute; top: -11px; right: 14px; width: 22px; height: 22px; padding: 0; box-sizing: border-box;
+  position: absolute; top: -11px; left: 14px; width: 22px; height: 22px; padding: 0; box-sizing: border-box;
   display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
   color: var(--muted); background: var(--ground); border: 1px solid var(--line); border-radius: 11px;
 }
@@ -65,6 +65,12 @@ body.chat-board .row.note > .message-actions { flex-direction: row; padding: 2px
 body.chat-board .row.note:hover > .message-actions, body.chat-board .row.note > .message-actions:focus-within {
   background: var(--user-bubble); border-color: var(--strong-line); box-shadow: 0 6px 16px rgb(0 0 0 / calc(0.45 * var(--shade, 1)));
 }
+
+/* The add-reaction pill ("☺ +", on hover) floats over its message's lower right corner, at its own width. Its footer is only as wide as what is in the
+   flow, and on your own line (a shrink-to-fit item of `.user-body`) that is nothing: the Bubble rule's `min(100%, 360px)` shrank the pill to its padding and
+   its buttons spilled out to the right of the row, over the page's scrollbar. Here the cap is a length (and the window), so it grows leftwards from the
+   edge it hangs on. */
+body.chat-board .message-footer > .reactions:not(.has-reactions) { max-width: min(360px, calc(100vw - 2 * var(--chat-inset))); }
 
 /* Jumped to (a quote, a task link): the highlight goes over the note's colour, which hides the row's own. */
 body.chat-board #messages .row.note.flash > :is(.speaker-column, .bot-column, .reaction-message-column) { background: linear-gradient(rgb(76 141 255 / 0.12), rgb(76 141 255 / 0.12)), var(--bubble); }

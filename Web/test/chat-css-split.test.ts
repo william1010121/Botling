@@ -9,12 +9,12 @@ import { chatCssPath, readChatCss } from "./helpers/chat-css";
 // Web/src/chat.css is cut into Web/src/chat/NN-*.css (M7-S80). The page's stylesheet must not change by accident: the
 // hashes are of the stylesheet's bytes (raw, and with tokens.css put in as the app builds do), last taken for 3.2.0 (the card styles
 // since card-style-1b: a failed run keeps its picture with a notice, a card's new page waits behind the old one, and the Note's
-// card hand-over; then the spacing tokens, the figure grid and the Flat figure frame, card-grid-margins; then the notes board of 2026-11-22: the Flat style removed, the question row and the board in chat/07-notes-board.css, auto-fit grids, the flash on your own line; adjusted the same day: a chat style you choose, every board rule under body.chat-board, no sticky question row, no room under the newest board; then each board a `.board` container with a height cap, scrolling inside, an empty one `display: contents`; then a board's summary switch: `--messages-gap`, `.board-tab`, `.decoration-extra[hidden]`). They are a snapshot: an
+// card hand-over; then the spacing tokens, the figure grid and the Flat figure frame, card-grid-margins; then the notes board of 2026-11-22: the Flat style removed, the question row and the board in chat/07-notes-board.css, auto-fit grids, the flash on your own line; adjusted the same day: a chat style you choose, every board rule under body.chat-board, no sticky question row, no room under the newest board; then each board a `.board` container with a height cap, scrolling inside, an empty one `display: contents`; then a board's summary switch: `--messages-gap`, `.board-tab`, `.decoration-extra[hidden]`; the switch on the board's top-left edge; the add-reaction pill floats at its own width in the board style, 2026-11-22). They are a snapshot: an
 // edit to any chat CSS file changes them on purpose, and the same commit takes the new values from this test's failure
 // message. The cut itself (only imports in chat.css, one section per import, none over 800 lines) is the third test.
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
-const RAW_BEFORE = "d1dc9499c2521c76fa4bab183d12e7ba995df3f9c115fd4c6bbe7dc0f23c4a0a";
-const BUILT_BEFORE = "c0d4ed61a501b9ef1e6c9429a0d345b88e22159448af780b839638b5f32cd0c4";
+const RAW_BEFORE = "63f9ae69ce43623f8caf694898f1486e1c295863a67f19251a26085266b62dec";
+const BUILT_BEFORE = "068336abb432dab8c58dc39d513e21960b01e1d695a0a5f57d5b2f8edc347848";
 
 describe("chat.css cut into sections", () => {
   it("builds to the snapshot bytes (tokens.css put in, as the app builds do)", () => {

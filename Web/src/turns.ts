@@ -7,7 +7,7 @@
 //   your line   a `.row.user`, or the `.stamped` wrapper holding one: a child of the list, never inside a board (nothing is drawn for it)
 //   .board      a div, a child of the list, holding every row after your line up to your next line (replies, decorations, the typing
 //               bubble, call-in lines); `.board-empty` when none of them is shown (folded away, hidden): it takes no room
-//   .board-tab  a zero-height div before a board whose summary is ready: the switch on the board's top-right edge (board-summary.ts)
+//   .board-tab  a zero-height div before a board whose summary is ready: the switch on the board's top-left edge (board-summary.ts)
 //
 // A row already drawn is never moved when it can stay: the wrapper that holds most of a run is reused, rows go in by position, and only a
 // row that is out of place moves (a moved component frame loads again). In the Bubble style, and in a subagent's view, nothing is wrapped.

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// A board's summary in the chat (user, 2026-11-22: each board gets its own summary; the board stays the plain, whole board; a switch on its top-right
+// A board's summary in the chat (user, 2026-11-22: each board gets its own summary; the board stays the plain, whole board; a switch on its top-left
 // edge goes between the summary and the board's own content). The real chat page (Web/src/main.ts) in the notes board style with this plugin's web
 // part loaded the way Botling loads it, and an interval summary handed to it as the decoration its program part makes. In the Bubble style the same
 // decoration is the folded card it always was.
