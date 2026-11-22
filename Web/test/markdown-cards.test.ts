@@ -464,14 +464,14 @@ describe("markdown-cards: diff, json & mermaid fenced blocks", () => {
 });
 
 describe("markdown-cards CSS contract", () => {
-  it("defines --long-reply-fold, flat .md-card framing, relaxed width cap, sticky tall tables, and responsive checklist grid", () => {
+  it("defines --long-reply-fold, relaxed width cap, sticky tall tables, and responsive checklist grid", () => {
     const css = readChatCss();
     expect(css).toContain("--long-reply-fold: 11rem");
     expect(css).toContain(".long-reply.collapsed { max-height: var(--long-reply-fold); overflow: hidden; }");
-    expect(css).toContain("body.chat-flat .md-card { background: var(--bubble); border: 1px solid var(--border); border-radius: 12px; }");
+    expect(css).not.toContain("chat-flat");
     expect(css).toContain(".bot-column:has(.long-reply):not(:has(.md-card))");
     expect(css).toContain(".bot-column:has(.md-card)");
-    expect(css).toContain("repeat(auto-fill, minmax(min(100%, 280px), 1fr))");
+    expect(css).toContain("repeat(auto-fit, minmax(min(100%, 280px), 1fr))");
     expect(css).toContain("@media (width < 480px) { .md-checklist-grid { grid-template-columns: minmax(0, 1fr); } }");
     expect(css).toContain(".md-table-card.md-table-tall thead th { position: sticky; top: 0;");
   });

@@ -9,12 +9,12 @@ import { chatCssPath, readChatCss } from "./helpers/chat-css";
 // Web/src/chat.css is cut into Web/src/chat/NN-*.css (M7-S80). The page's stylesheet must not change by accident: the
 // hashes are of the stylesheet's bytes (raw, and with tokens.css put in as the app builds do), last taken for 3.2.0 (the card styles
 // since card-style-1b: a failed run keeps its picture with a notice, a card's new page waits behind the old one, and the Note's
-// card hand-over; then the spacing tokens, the figure grid and the Flat figure frame, card-grid-margins). They are a snapshot: an
+// card hand-over; then the spacing tokens, the figure grid and the Flat figure frame, card-grid-margins; then the notes board of 2026-11-22: the Flat style removed, the question row and the board in chat/07-notes-board.css, auto-fit grids). They are a snapshot: an
 // edit to any chat CSS file changes them on purpose, and the same commit takes the new values from this test's failure
 // message. The cut itself (only imports in chat.css, one section per import, none over 800 lines) is the third test.
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
-const RAW_BEFORE = "b0da5a84c78a825fabe021bf492ae28508bbc8c1a4243530010e5c78fcdaab02";
-const BUILT_BEFORE = "f68febf03f5c1b4bd023580b523b26632eaa0be24b7bc136c319804a46bdf0d9";
+const RAW_BEFORE = "62b73e04a6580f8c954500e271234f54da29c5b518f3519428fb9cb7582822ab";
+const BUILT_BEFORE = "bec665ba99ef8075f4d7d5b0e70bc15201b46519d762ddaf52d1b02fa5f7d0a4";
 
 describe("chat.css cut into sections", () => {
   it("builds to the snapshot bytes (tokens.css put in, as the app builds do)", () => {

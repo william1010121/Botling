@@ -41,21 +41,18 @@ const fourChecklists = [checklist("① 期限 · 2 件", 2), checklist("② 等�
 
 describe("several figures in one reply", () => {
 
-  for (const style of ["bubble", "flat"] as const) {
-    it(`share one container that can lay them side by side (${style} style)`, () => {
-      if (style === "flat") document.body.classList.add("chat-flat");
-      const row = messageElement(message({ displays: fourChecklists }), components);
-      document.body.append(row);
-      const figures = [...row.querySelectorAll<HTMLElement>(".bubble .component")];
-      expect(figures).toHaveLength(4);
-      const holders = new Set(figures.map((figure) => figure.parentElement));
-      expect(holders.size, "all four figures in one container").toBe(1);
-      const holder = getComputedStyle([...holders][0]!);
-      const sideBySide = holder.display === "grid" || holder.display === "inline-grid"
-        || ((holder.display === "flex" || holder.display === "inline-flex") && holder.flexWrap === "wrap" && !holder.flexDirection.startsWith("column"));
-      expect(sideBySide, `the figures' container is display:${holder.display} (flex-wrap ${holder.flexWrap}, direction ${holder.flexDirection}): they can only stack`).toBe(true);
-    });
-  }
+  it("share one container that can lay them side by side", () => {
+    const row = messageElement(message({ displays: fourChecklists }), components);
+    document.body.append(row);
+    const figures = [...row.querySelectorAll<HTMLElement>(".bubble .component")];
+    expect(figures).toHaveLength(4);
+    const holders = new Set(figures.map((figure) => figure.parentElement));
+    expect(holders.size, "all four figures in one container").toBe(1);
+    const holder = getComputedStyle([...holders][0]!);
+    const sideBySide = holder.display === "grid" || holder.display === "inline-grid"
+      || ((holder.display === "flex" || holder.display === "inline-flex") && holder.flexWrap === "wrap" && !holder.flexDirection.startsWith("column"));
+    expect(sideBySide, `the figures' container is display:${holder.display} (flex-wrap ${holder.flexWrap}, direction ${holder.flexDirection}): they can only stack`).toBe(true);
+  });
 
   it("a reply with one figure keeps it as wide as the reply (one figure is not squeezed into a column)", () => {
     const row = messageElement(message({ displays: fourChecklists.slice(0, 1) }), components);
@@ -78,10 +75,11 @@ describe("the grid they share", () => {
   const show = (name: string, data = checklist("x", 1)) => ({ name, data, at: null });
   const many = (names: string[]) => names.map((name) => show(name));
 
-  it("is an auto-fill grid with a 340px column minimum, and each figure grows to its own height (align-items: start)", () => {
+  it("is an auto-fit grid with a 340px column minimum (empty tracks collapse: two figures share the row, one fills it), and each figure grows to its own height (align-items: start)", () => {
     const rule = ruleOf(".figure-grid");
     expect(rule).toMatch(/display:\s*grid/);
-    expect(rule).toMatch(/grid-template-columns:\s*repeat\(auto-fill,\s*minmax\(min\(100%,\s*340px\),\s*1fr\)\)/);
+    expect(rule).toMatch(/grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(100%,\s*340px\),\s*1fr\)\)/);
+    expect(rule).not.toMatch(/auto-fill/);
     expect(rule).toMatch(/align-items:\s*start/);
     expect(rule).toMatch(/gap:\s*var\(--chat-inset\)|gap:\s*12px/);
   });
@@ -121,7 +119,24 @@ describe("the grid they share", () => {
     expect(apart.querySelectorAll(".bubble > .component")).toHaveLength(1);
   });
 
-  it("every figure carries `.figure`, the hook for the Flat style's frame", () => {
+  it("the checklist grid of a markdown reply is auto-fit too (two cards share the row, one fills it)", () => {
+    const rule = ruleOf(".md-checklist-grid");
+    expect(rule).toMatch(/grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(100%,\s*280px\),\s*1fr\)\)/);
+    expect(rule).not.toMatch(/auto-fill/);
+  });
+
+  it("auto-fit does not fight gridFigures: a wide figure still spans every track (1 / -1) and a lone figure is never put in a grid", () => {
+    expect(ruleOf(".figure-grid > .figure-wide")).toMatch(/grid-column:\s*1\s*\/\s*-1/);
+    const two = messageElement(message({ displays: many(["inline-report-block", "inline-report-block"]) }), components);
+    document.body.append(two);
+    // Two plain figures: one grid, no figure takes a whole row, so auto-fit shares the row between them.
+    expect(two.querySelectorAll(".bubble > .figure-grid > .figure:not(.figure-wide)")).toHaveLength(2);
+    const lone = messageElement(message({ displays: many(["inline-report-block"]) }), components);
+    document.body.append(lone);
+    expect(lone.querySelector(".figure-grid")).toBeNull();
+  });
+
+  it("every figure carries `.figure`, the hook `gridFigures` lays out", () => {
     const row = messageElement(message({ displays: fourChecklists }), components);
     document.body.append(row);
     expect(row.querySelectorAll(".figure-grid > .figure.component")).toHaveLength(4);
@@ -129,7 +144,7 @@ describe("the grid they share", () => {
     expect(lone.querySelector(".bubble > .figure.component")).not.toBeNull();
   });
 
-  it("a plugin's own component keeps its place: it is no figure (no Flat frame) and two of them in a row are not put in a grid", async () => {
+  it("a plugin's own component keeps its place: it is no figure and two of them in a row are not put in a grid", async () => {
     const { extensions } = await import("../../../Web/src/messages");
     extensions.components.set("plug-in-part", { plugin: "t", render: (root: HTMLElement) => { root.textContent = "mine"; } });
     try {

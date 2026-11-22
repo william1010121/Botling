@@ -1,24 +1,5 @@
-/* Botling 3 compact redesign, chat side: the Flat style, reactions and read marks on hover, one-line choices, the ⚙ popover.
+/* Botling 3 compact redesign, chat side: reactions and read marks on hover, one-line choices, the ⚙ popover.
    Colours are tokens (tokens.css); nothing here restyles a component's own frame (L-018). */
-
-/* ---- Flat style (`chatStyle: "flat"`, chat-style.ts): no avatar, no bubble, the reply straight on the page ---- */
-body.chat-flat .row > .avatar { display: none; }
-body.chat-flat #messages { gap: 18px; }
-body.chat-flat .bot-bubble { background: transparent; padding: 0; border-radius: 0; max-width: none; flex: 1; }
-body.chat-flat .speaker-column, body.chat-flat .bot-column { max-width: none; flex: 1; }
-body.chat-flat .reaction-message-column { flex: 1; }
-body.chat-flat .speaker { padding-left: 0; }
-body.chat-flat .row.user { justify-content: flex-start; }
-body.chat-flat .user-body { max-width: none; flex: 1; align-items: stretch; }
-body.chat-flat .user-bubble { border-radius: 10px; padding: 7px var(--chat-inset); font-size: 14px; }
-/* A figure has no bubble to frame it here (the component's contract: the bubble, or under a reply a tile like the Board's, is its frame):
-   the app's own frame, as the input box has, light and dark by the tokens. Its inset is the bubble's. */
-body.chat-flat .figure { background: var(--bubble); border: 1px solid var(--border); border-radius: 12px; padding: 12px var(--chat-inset); }
-body.chat-flat .md-card { background: var(--bubble); border: 1px solid var(--border); border-radius: 12px; }
-body.chat-flat .user-bubble::before { content: "›"; color: var(--faint); margin-right: 8px; font-weight: 600; }
-/* A folded long reply fades into the page, not into a bubble that is not drawn (04-reports-and-long-replies.css). */
-body.chat-flat .long-reply.collapsed::after { background: linear-gradient(to bottom, transparent, var(--ground)); }
-body.chat-flat .row.user .reply-button { order: 0; }
 
 /* ---- Reactions and read marks: only on hover (the newest message keeps its read marks) ---- */
 .message-footer { position: relative; }

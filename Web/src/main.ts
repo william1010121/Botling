@@ -17,7 +17,7 @@ import { watchFileDrops } from "./drops";
 import { setWindowVisible } from "./visible";
 import { animateSeenArrivals, setSeenHeads } from "./heads";
 import { redrawKeepingMedia } from "./media-keep";
-import { applyChatStyle, markLatest } from "./chat-style";
+import { markLatest, markTurns, pinCurrentHead } from "./turns";
 
 // Before anything listens for keys: an input method's Return never reaches a page handler.
 installImeGuard(window);
@@ -45,7 +45,7 @@ class Chat {
    * the key was made of, so an update that hands back the same message object (`patchState`)
    * skips making the key again.
    */
-  private readonly drawn = new Map<string, { key: string; element: HTMLElement; message: MessageView; mark: number }>();
+  private readonly drawn = new Map<string, { key: string; element: HTMLElement; message: MessageView; mark: number; askName: string }>();
   /**
    * The components as text, and a number that changes whenever that text does: a message that
    * draws components is redrawn when they change, by the number in its key. (Putting the text
@@ -58,6 +58,7 @@ class Chat {
   private componentsSeen: unknown = null;
   private typing = new Map<string, HTMLElement>();
   private thinkTimer: ReturnType<typeof setInterval> | null = null;
+  private pinFrame: number | null = null;
   private workerWaiting: HTMLElement | null = null;
   /** Call-ins still out: who answers here or waits its turn, or where this bot answers. */
   private callInRows: HTMLElement[] = [];
@@ -163,7 +164,6 @@ class Chat {
     } else {
       document.documentElement.style.removeProperty("--chat-avatar-size");
     }
-    applyChatStyle(document.body, state.chatStyle);
     const subagentID = state.subagent?.id ?? null;
     const switched = state.botID !== this.botID || subagentID !== this.subagentID;
     let animateArrivals = !switched && !redrawing;
@@ -283,10 +283,12 @@ class Chat {
       // The very message drawn last time, with the same components: nothing to do.
       const same = !!entry && entry.message === message && entry.mark === mark;
       // A stamp is part of the row it heads.
-      const key = same ? entry!.key : JSON.stringify([message, mark < 0 ? null : mark]);
+      // (Your own line also draws the bot's name, for a narrow page: a rename draws it again.)
+      const key = same && (message.role !== "user" || entry!.askName === state.botName) ? entry!.key : JSON.stringify([message, mark < 0 ? null : mark, message.role === "user" ? state.botName : null]);
       if (entry && entry.key === key) {
         entry.message = message;
         entry.mark = mark;
+        entry.askName = state.botName;
       } else {
         let element = this.render(message, state);
         if (animateArrivals) animateSeenArrivals(element, entry?.element);
@@ -295,7 +297,7 @@ class Chat {
           // the elements on screen (no reload, a playing one plays on, media-keep.ts).
           element = redrawKeepingMedia(entry.element, element, keepFrames);
         }
-        entry = { key, element, message, mark };
+        entry = { key, element, message, mark, askName: state.botName };
         this.drawn.set(message.id, entry);
       }
       let expected: Element | null = previous ? previous.nextElementSibling : this.list.firstElementChild;
@@ -398,6 +400,8 @@ class Chat {
     });
     for (const row of this.callInRows) if (row.parentElement !== this.list || row !== this.list.lastElementChild) this.list.append(row);
 
+    // The notes board: which rows head a turn and which sit on its board (a subagent's view has no question rows).
+    markTurns(this.list, !state.subagent);
     this.showSubagentHeader(state);
     showMainSpeed(state, this.list);
     this.plugins.chatState(state);
@@ -418,6 +422,7 @@ class Chat {
       }
     }
     if (this.stuck) this.scrollToBottom();
+    pinCurrentHead(this.scroller, this.list);
     // The component frames now in view (or near it) are built; the rest once scrolled to.
     buildNear();
     if (!this.stuck) this.restoreReadingAnchor();
@@ -590,7 +595,7 @@ class Chat {
   }
 
   private render(message: MessageView, state: ChatState): HTMLElement {
-    const element = state.subagent ? subagentMessageElement(message) : messageElement(message, state.components, state.botID);
+    const element = state.subagent ? subagentMessageElement(message) : messageElement(message, state.components, state.botID, state.botName);
     if (!message.stamp) return element;
     const group = document.createElement("div");
     group.className = "stamped";
@@ -635,13 +640,24 @@ class Chat {
       if (!this.stuck && top < this.lastTop && top <= historyTopSlack) this.requestHistory();
       if (top > this.lastTop && distance <= historyTopSlack) this.requestHistory(true);
       this.lastTop = top;
+      this.pinSoon();
     }, { passive: true });
     const observer = new ResizeObserver(() => {
       if (this.stuck) this.scrollToBottom();
       else this.restoreReadingAnchor();
+      this.pinSoon();
     });
     observer.observe(this.list);
     observer.observe(this.scroller);
+  }
+
+  /** Pins the current turn's question row once per frame (scrolling and resizing call it often). */
+  private pinSoon(): void {
+    if (this.pinFrame !== null) return;
+    this.pinFrame = requestAnimationFrame(() => {
+      this.pinFrame = null;
+      pinCurrentHead(this.scroller, this.list);
+    });
   }
 
   /** Pictures open in a lightbox over the chat; other chips and files open outside the page. */

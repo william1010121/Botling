@@ -62,7 +62,9 @@ html[data-surface="board"],html[data-surface="board"] body{height:100%}
 .card{border:0;background:none;border-radius:0;box-shadow:none;padding:var(--ccb-edge-y) var(--ccb-edge-x);min-width:0;color:var(--t-foreground);font:var(--ccb-font-md)/var(--ccb-line) var(--t-font-sans);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 html[data-surface="board"] .card{height:100%;overflow:hidden}
 .ch{--good:var(--t-chart-1);--bad:var(--t-chart-2);--over:var(--t-destructive);--same:var(--t-chart-6);--ctx:color-mix(in srgb,var(--t-foreground) 16%,transparent);--grid:var(--t-border);--axis:color-mix(in srgb,var(--t-foreground) 22%,transparent)}
-.ch-title{font-size:calc((var(--ccb-font-base) + var(--ccb-font-lg)) / 2);font-weight:600;letter-spacing:-.01em;line-height:var(--ccb-line);margin:0}
+/* In the chat the reply's pin bar (pin / refresh / more, ~64px) floats over this corner: the title stops short of it. The chat page's own custom properties do not reach this frame, so the surface sets the value here (botling.board's board.css names the same 64px, `.pin-holder`). */
+html[data-surface="chat"]{--pin-reserve:64px}
+.ch-title{font-size:calc((var(--ccb-font-base) + var(--ccb-font-lg)) / 2);font-weight:600;letter-spacing:-.01em;line-height:var(--ccb-line);margin:0;padding-inline-end:var(--pin-reserve,0)}
 .ch-sub{font-size:var(--ccb-font-sm);color:var(--t-muted-foreground);margin:calc(var(--ccb-space) * 0.5) 0 0}
 .ch-sub + .br,.ch-sub + .wr,.ch-sub + .ln-wrap{margin-top:calc(var(--ccb-space) * 4)}
 .ch-title + .lg{margin-top:calc(var(--ccb-space) * 2.5)}

@@ -10,6 +10,8 @@
   --chat-gutter: 24px;
   --chat-inset: 16px;
   --chat-overlay-inset: 6px;
+  /* How wide the transcript and the input box grow (the notes board fills it: chat/07-notes-board.css). */
+  --chat-max: 1100px;
   color-scheme: dark;
 }
 /* Dark unless the page sets data-theme="light" (Botling 2 does, from its App appearance setting); tokens.css has both sets. */
@@ -38,7 +40,7 @@ button { font: inherit; color: inherit; }
 #scroller { flex: 1; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
 #scroller::-webkit-scrollbar { display: none; }
 #messages {
-  max-width: 640px;
+  max-width: var(--chat-max);
   min-height: 100%;
   margin: 0 auto;
   padding: 24px var(--chat-gutter) 8px;
@@ -214,8 +216,9 @@ video.media { width: 480px; max-height: 270px; background: #000; cursor: default
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* Figures one after the other (message-body.ts `gridFigures`): side by side in columns of at least 340px (1,100px of reply: three; 700px: two), one under
-   the other on a phone; each keeps its own height (start, not stretch: a frame grows to its page's content). A drawing or a table (`.figure-wide`) takes a row. */
-.figure-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 12px; align-items: start; min-width: 0; margin-top: 10px; }
+   the other on a phone; each keeps its own height (start, not stretch: a frame grows to its page's content). `auto-fit`, not `auto-fill`: the empty tracks
+   collapse, so two figures share the whole row and a lone one fills it. A drawing or a table (`.figure-wide`) takes a row. */
+.figure-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 12px; align-items: start; min-width: 0; margin-top: 10px; }
 .figure-grid > * { min-width: 0; margin-top: 0; }
 .figure-grid > .figure-wide { grid-column: 1 / -1; }
 @media (width < 480px) { .figure-grid { grid-template-columns: minmax(0, 1fr); } }

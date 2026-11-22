@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Botling 3's compact chat (part B): one-line choices (a click sends; no Submit for one single-choice question; Other as
-// one inline input; Skip and Ignore as small icons), the Flat style, reactions and read marks on hover, and the ⚙
+// one inline input; Skip and Ignore as small icons), marking the newest row, reactions and read marks on hover, and the ⚙
 // popover beside send (it writes the bot's own settings). The page's actions are recorded by Web/src/bridge.ts.
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
@@ -9,11 +9,10 @@ import { sent } from "../../../Web/src/bridge";
 import { messageElement } from "../../../Web/src/messages";
 import { fallbackChoices } from "../../../Web/src/component-live";
 import { setLanguage } from "../../../Web/src/i18n";
-import { applyChatStyle, chatStyleOf, markLatest } from "../../../Web/src/chat-style";
+import { markLatest } from "../../../Web/src/turns";
 import { setComposerHost, type ComposerHost, type ModelCatalog, type ModelChange, type ModelPreferences } from "../../../Web/src/composer-host";
 import { SessionSettings, effortLevels, sessionRows } from "../../../Web/src/session-settings";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
-import { chatState, chatStyleSetting } from "../../src/renderer/payload";
 import { COMPOSER_MODEL_KEYS, composerModelChange, machineChoices } from "../../src/renderer/chat-frame/composer-model-keys";
 import { editorMessageAllowed } from "../../src/editor-host-wire";
 import { Composer } from "../../../Web/src/composer";
@@ -144,31 +143,7 @@ describe("one-line choices: a plain question", () => {
   });
 });
 
-describe("the Flat style", () => {
-  it("is on only for chatStyle \"flat\"; anything else (absent, null, bubble, junk) is Bubble", () => {
-    expect(["flat", "bubble", null, undefined, "Flat", 3].map(chatStyleOf)).toEqual(["flat", "bubble", "bubble", "bubble", "bubble", "bubble"]);
-    applyChatStyle(document.body, "flat");
-    expect(document.body.classList.contains("chat-flat")).toBe(true);
-    applyChatStyle(document.body, null);
-    expect(document.body.classList.contains("chat-flat")).toBe(false);
-  });
-
-  it("the app sends it from the pref, flat only (bubble sends nothing, as an older page expects)", () => {
-    const bot: BotView = { id: "B", name: "eeg", role: "main", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
-    const chat = { botId: "B", messages: [], running: null, live: [] };
-    expect(chatState(bot, chat, new Date(), null, { chatStyle: "flat" }).state.chatStyle).toBe("flat");
-    expect(chatState(bot, chat, new Date(), null, { chatStyle: "bubble" }).state.chatStyle).toBeUndefined();
-    expect(chatState(bot, chat).state.chatStyle).toBeUndefined();
-    expect([{ chatStyle: "flat" }, { chatStyle: "bubble" }, {}, null, undefined, { chatStyle: "x" }].map(chatStyleSetting)).toEqual(["flat", "bubble", "bubble", "bubble", "bubble", "bubble"]);
-  });
-
-  it("draws no avatar and no bubble background, and the user's line starts at the left (CSS)", () => {
-    const css = readChatCss();
-    expect(css).toContain("body.chat-flat .row > .avatar { display: none; }");
-    expect(css).toMatch(/body\.chat-flat \.bot-bubble \{[^}]*background: transparent;[^}]*\}/);
-    expect(css).toMatch(/body\.chat-flat \.row\.user \{ justify-content: flex-start; \}/);
-  });
-
+describe("the newest row", () => {
   it("marks the newest message's row, and only that one", () => {
     const list = document.createElement("div");
     list.innerHTML = '<div class="row" data-id="a"></div><div class="row" data-id="b"></div>';
@@ -513,7 +488,4 @@ describe("review probes (bot/compact-ui-chat)", () => {
     expect(messageElement({ ...base, reactions: [] }, {}).querySelector(".reactions")?.classList.contains("has-reactions")).toBe(false);
   });
 
-  it("Flat: a folded long reply fades into the page, not into the undrawn bubble", () => {
-    expect(readChatCss()).toContain("body.chat-flat .long-reply.collapsed::after { background: linear-gradient(to bottom, transparent, var(--ground)); }");
-  });
 });

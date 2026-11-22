@@ -167,16 +167,7 @@ export function componentInfos(components: Record<string, ComponentInfoView>): R
 }
 
 /** What the app's settings change in the page: its language, the avatars' size and look. */
-export interface PageLook { lang?: string | null; chatAvatarSize?: number | null; look?: Look; chatStyle?: "bubble" | "flat" | null }
-
-/**
- * The `chatStyle` pref ("bubble" | "flat", default bubble) from the app's settings. Read loosely on purpose: the pref's
- * own switch (quick settings) belongs to the chrome branch; anything but "flat" is the usual Bubble look.
- */
-export function chatStyleSetting(settings: unknown): "bubble" | "flat" {
-  return (settings as { chatStyle?: unknown } | null | undefined)?.chatStyle === "flat" ? "flat" : "bubble";
-}
-
+export interface PageLook { lang?: string | null; chatAvatarSize?: number | null; look?: Look }
 
 /** A bot's own components first in the / menu; a chat without a list (a group) has them all. A pin-only component (`pinOnly`) is in neither: only the pin strip offers it. */
 export function slashLists(bot: BotView, allNames: string[], pinOnly: readonly string[] = []): { slashComponents: string[]; slashLibrary: string[] } {
@@ -206,7 +197,7 @@ export function mentionNames(bot: BotView, bots: BotView[]): { mentions: string[
 }
 
 export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyingTo: ChatState["replyingTo"] = null,
-  { components = {}, lang = null, chatAvatarSize = null, chatStyle = "bubble", look = "original", bots = [], feedback = false, plugins = null }: { components?: Record<string, ComponentInfoView>; bots?: BotView[]; feedback?: boolean; plugins?: PluginsView | null } & PageLook = {}): { state: ChatState; extras: FrameExtras } {
+  { components = {}, lang = null, chatAvatarSize = null, look = "original", bots = [], feedback = false, plugins = null }: { components?: Record<string, ComponentInfoView>; bots?: BotView[]; feedback?: boolean; plugins?: PluginsView | null } & PageLook = {}): { state: ChatState; extras: FrameExtras } {
   const face = faceURL(bot, "original");
   // A line another bot said here (called in with @): its name and face (`speaker`).
   const guestOf = (message: { role: string; sourceId?: string }) => (message.role === "bot" && message.sourceId ? bots.find((other) => other.id === message.sourceId) ?? null : null);
@@ -251,7 +242,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
       role: message.role,
       text: message.role === "bot" && message.state === "failed" && !message.text ? "(The reply did not finish.)" : message.text,
       stamp: stamp(shown, index, now),
-      avatar: guest ? guestFace(guest, message.engine) : message.role === "bot" ? faceOf(message.engine) : message.role === "notice" ? faceOf(null) : null,
+      avatar: guest ? guestFace(guest, message.engine) : message.role === "bot" ? faceOf(message.engine) : message.role === "notice" ? faceOf(null) : message.role === "user" ? face : null,
       choices,
       chosen: message.chosen ?? null,
       answer: message.answer ?? null,
@@ -315,7 +306,6 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
     placeholder: placeholder(bot),
     ...(lang ? { lang } : {}),
     ...(chatAvatarSize ? { chatAvatarSize } : {}),
-    ...(chatStyle === "flat" ? { chatStyle } : {}),
     replyingTo,
     pendingFiles: (chat.pendingFiles ?? []).map((file) => ({ id: file.id, name: file.name, kind: file.kind, url: attachmentURL(bot.id, `pending:${file.id}`) })),
     components: componentInfos(components),
