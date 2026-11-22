@@ -167,6 +167,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "card.redo": legacy(ASYNC, "high", "refused: the card is already redone (or its redo is being started)"),
   "agent.group": legacy(ASYNC, "medium", "a second sub bot may be made for agents that already moved, or it is refused"),
   "subbot.close": legacy(ASYNC, "low", "refused or nothing: already closed"),
+  "subbot.discuss": legacy("makes a sub bot (projects.json, core memory)", "medium", "a second room, \"Discuss 2\", is made"),
   "chat.shown": legacy("what the window shows (core memory, unread counts)", "none", SAME),
   "chat.read": legacy("unread counts (bot.json)", "none", SAME),
   "component.command": legacy("runs a component's command (a process)", "high", "the component's command runs twice"),

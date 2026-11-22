@@ -28,7 +28,7 @@ const FIELDS = [
 ];
 /** What other code calls on a `Core` without a cast. */
 const PUBLIC = [
-  "agentTargets", "attachMobile", "attachRelay", "cancelRestart", "cancelSwap", "closeSubBot", "deliverInboxes", "drainForSwap", "groupAgents", "ignoreWaiting", "mainBot",
+  "agentTargets", "attachMobile", "attachRelay", "cancelRestart", "cancelSwap", "closeSubBot", "deliverInboxes", "discussSubBot", "drainForSwap", "groupAgents", "ignoreWaiting", "mainBot",
   "mobileCommand", "moveAgent", "prepareQuitContinuation", "prepareRestart", "receive", "shutdown", "snapshot", "waiting",
 ];
 const PUBLIC_FIELDS = ["doctor", "epoch", "maintainerId", "mainBotId", "pending", "releases", "storage"];

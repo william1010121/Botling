@@ -65,6 +65,8 @@ export interface BotProfile {
   delegation?: "onRequest";
   /** A file of instructions the plugin that made it keeps (`bots.create`'s `instructions`): the bot is told to read it. */
   instructionsFile?: string;
+  /** A sub bot made by /discuss (`discussion.ts`): a throw-away room. The project bot's lists, notes and tidy leave it out; closing it asks whether to delete its files. */
+  ephemeral?: boolean;
 }
 
 export function mainProfile(root: string, id = MAIN_BOT_ID): BotProfile {
@@ -104,6 +106,7 @@ export function projectProfile(root: string, project: ProjectRecord): BotProfile
     ...(parent && typeof project.handoff === "string" ? { handoff: project.handoff } : {}),
     ...(project.delegation === "onRequest" ? { delegation: "onRequest" as const } : {}),
     ...(typeof project.instructionsFile === "string" && project.instructionsFile ? { instructionsFile: project.instructionsFile } : {}),
+    ...(parent && project.ephemeral === true ? { ephemeral: true } : {}),
   };
 }
 

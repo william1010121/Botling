@@ -236,6 +236,7 @@ const rows: Row[] = [
   { type: "agent.stop", cmd: () => ({ type: "agent.stop", botId: PROJECT, subagentId: "nope" }), err: ["not_found", 'There is no agent "nope".'], events: [] },
   { type: "agent.group", cmd: () => ({ type: "agent.group", botId: PROJECT, subagentIds: ["nope"], name: "Group" }), err: GONE_AGENT, events: [] },
   { type: "subbot.close", cmd: () => ({ type: "subbot.close", botId: PROJECT }), err: ["bad_request", "Only a sub bot can be closed."], events: [] },
+  { type: "subbot.discuss", cmd: () => ({ type: "subbot.discuss", botId: MAIN }), err: ["forbidden", "A discussion room belongs to a project bot, not the main bot or Maintainer."], events: [] },
   { type: "chat.shown", cmd: () => ({ type: "chat.shown", botId: MAIN, view: "chat", tab: null }), ok: { shown: true }, events: [] },
   { type: "chat.read", cmd: () => ({ type: "chat.read", botId: MAIN }), ok: { read: true }, events: ["bot.updated"] },
   { type: "component.command", cmd: (v) => ({ type: "component.command", botId: MAIN, messageId: v.q1, index: 0, command: "ls", folder: "/tmp" }), ok: { accepted: false }, events: [] },
