@@ -12,13 +12,18 @@
      - only the tree check of the process the session is on acts on a held run: an earlier process's check that
        answers late (its process exited, a new one took the session, that one is closing now) leaves it alone.
 
-   A worker may use Monitor (2026-11-18). A turn's report is kept back while a Monitor of its process lives (started
-   less than the 50-minute background cap and a minute ago): the run stays at work, its row says "Monitor running".
-     - each event of a Monitor wakes the model: that turn (a wake turn) goes on in the same run; its result is held
-       again while a Monitor lives, else it ends the run with the words of every turn, once;
-     - once no Monitor lives, the report waits a grace for the wake turn; none starts: the report goes out as it is;
-     - the timer on the oldest live Monitor's cap lets the report go when it runs out (a turn under way: the grace);
-       once a cap has let it go (`capped`), the turn under way ends the run: no Monitor, old or new, keeps it again;
+   A worker may use Monitor (2026-11-18), and leave a command running in the background (Bash run_in_background).
+   A turn's report is kept back while such work of its process lives (started less than the 50-minute background cap
+   and a minute ago; 2026-11-22: a command too, not only a Monitor): the run stays at work, its row says "Monitor
+   running" or names the command.
+     - each event of a Monitor, and a command's end, wakes the model: that turn (a wake turn) goes on in the same run;
+       its result is held again while such work lives, else it ends the run with the words of every turn, once (before
+       2026-11-22, "bgwake": a command did not hold the report, the run ended at once, and the turn its end woke had
+       no run to take its words);
+     - once none lives, the report waits a grace for the wake turn; none starts: the report goes out as it is;
+     - the timer on the cap of the oldest live work (a Monitor or a command) lets the report go when it runs out (a
+       turn under way: the grace); once a cap has let it go (`capped`), the turn under way ends the run: no work, old
+       or new, keeps it again;
      - a timer never cuts off a turn under way: its own result ends the run (0ea2a290);
      - a failed turn is never held, and never takes the good words kept before it: they go out with the error, or
        with the process's end (monitor-fix2); the process's end sends the held report; a stop or the app's close
@@ -33,8 +38,8 @@
            open | closed --ProcExit | Stop | AppClose--> exited --TreeChecked--> none (leftovers may stay: `tree`)
      run:  idle --Start--> working --Result--> idle            (ProcExit: the run ends with an error)
            idle --Start (proc closed)--> held --TreeChecked--> working (new process) | idle (error)
-     hold: none --Result (ok, a Monitor lives)--> cap --MonEnd | MonExpire (turn: capped)--> grace --GraceFires--> none
-           cap | grace --Result--> cap (a Monitor lives, not capped) | none (the run's report: all its turns)
+     hold: none --Result (ok, work lives)--> cap --MonEnd | BgEnd | MonExpire (turn: capped)--> grace --GraceFires--> none
+           cap | grace --Result--> cap (work lives, not capped) | none (the run's report: all its turns)
            cap | grace --ApiError--> none (the words carried over the retry's wait)
 
    Words are counted by where they went: `read` (an open input), `lost` (a closed input), `held` (waiting),
@@ -42,8 +47,10 @@
    the app's close). A turn's report words are counted the same way: `said` (a turn's result), `kept` (held for a
    Monitor or over an API retry), `told` (in the run's report, or said with the error or the process's end that ended
    their run), `dropped` (their run was stopped or cut off by the app's close).
+   Background work that holds a report is a sequence, the oldest first (`work`): the cap that runs out first is the
+   oldest one's, whichever its kind. A background agent holds no report; it is background work like `old`.
    Action names match spec/reference/worker-process.ts and the driver (spec/driver/worker-process-driver.ts). *)
-EXTENDS Naturals
+EXTENDS Naturals, Sequences
 
 CONSTANTS
   MaxWords,   \* bound: words sent in one behaviour (a run's first words and its steers); every process is started
@@ -56,35 +63,38 @@ CONSTANTS
               \* "cutoff": before 0ea2a290 (the hold's timer lets the report go while a wake turn is under way);
               \* "monexit": the process's end does not send the held report (the run ends "exited");
               \* "droperr": before monitor-fix2 (a failed turn, or an API retry, takes the good words kept before it);
-              \* "rehold": before monitor-fix2 (after a cap let the report go during a turn, a newer Monitor keeps it again)
+              \* "rehold": before monitor-fix2 (after a cap let the report go during a turn, a newer Monitor keeps it again);
+              \* "bgwake": before 2026-11-22 (a background command does not hold the report: only a Monitor does)
 
 ASSUME MaxWords \in Nat /\ MaxBg \in Nat /\ MaxWakes \in Nat
-ASSUME Bug \in {"none", "sleep", "bg", "stale", "cutoff", "monexit", "droperr", "rehold"}
+ASSUME Bug \in {"none", "sleep", "bg", "stale", "cutoff", "monexit", "droperr", "rehold", "bgwake"}
 
-VARIABLES proc, tree, run, keep, bg, mon, old, checking, older, sent, read, held, lost, failed, stopped,
+VARIABLES proc, tree, run, keep, work, old, checking, older, sent, read, held, lost, failed, stopped,
           hold, turn, wakes, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed
-vars == <<proc, tree, run, keep, bg, mon, old, checking, older, sent, read, held, lost, failed, stopped,
+vars == <<proc, tree, run, keep, work, old, checking, older, sent, read, held, lost, failed, stopped,
           hold, turn, wakes, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
 
 Outcomes == {"none", "report", "error", "exited", "stopped", "interrupted"}
+Kinds == {"mon", "cmd"}         \* a Monitor, a background command
 
 TypeOK ==
   /\ proc \in {"none", "open", "closed", "exited"}
   /\ tree \in BOOLEAN           \* the last exited process's tree is still alive (children outlived its leader)
   /\ run \in {"idle", "working", "held"}
   /\ keep \in BOOLEAN           \* the keep-alive timer is armed
-  /\ bg \in 0..MaxBg            \* background commands and agents started less than 6 hours ago
-  /\ mon \in 0..MaxBg           \* live Monitors: started less than the cap and a minute ago (they hold a report)
-  /\ old \in 0..MaxBg           \* Monitors past that, started less than 6 hours ago (background work, no hold)
+  /\ work \in UNION {[1..n -> Kinds] : n \in 0..MaxBg}
+                                \* live Monitors and background commands, the oldest first: started less than the cap
+                                \* and a minute ago (they hold a report)
+  /\ old \in 0..MaxBg           \* Monitors and commands past that, started less than 6 hours ago (background work, no hold)
   /\ checking \in BOOLEAN       \* the tree check (endTree) of the process the session is on has not answered yet
   /\ older \in 0..MaxWords      \* tree checks of earlier processes not answered yet
   /\ sent \in 0..MaxWords /\ read \in 0..MaxWords /\ held \in 0..MaxWords /\ lost \in 0..MaxWords
   /\ failed \in 0..MaxWords /\ stopped \in 0..MaxWords
   /\ hold \in {"none", "cap", "grace"}  \* a turn's report is kept back, and what its timer waits for: the oldest live
-                                        \* Monitor's cap, or the grace for the wake turn
+                                        \* work's cap, or the grace for the wake turn
   /\ turn \in BOOLEAN           \* a turn is under way since the report was kept back (its result, not a timer, ends the run)
   /\ wakes \in 0..MaxWakes
-  /\ capped \in BOOLEAN         \* the oldest Monitor's cap ran out during a turn: the report is let go (that turn ends the run)
+  /\ capped \in BOOLEAN         \* the oldest work's cap ran out during a turn: the report is let go (that turn ends the run)
   /\ retry \in BOOLEAN          \* an API retry waits (its timer is armed)
   /\ tried \in BOOLEAN          \* the run has used its try since its last good result
   /\ kept \in 0..(MaxWakes + 1) /\ said \in Nat /\ told \in Nat /\ dropped \in Nat
@@ -94,11 +104,19 @@ TypeOK ==
 
 Live == proc \in {"open", "closed"}
 \* Background work that keeps a process awake: started less than 6 hours ago.
-Bg == bg + mon + old
+Bg == Len(work) + old
+\* Live work of kind `k` holds a report (before 2026-11-22, "bgwake": a Monitor only).
+Holds(k) == k = "mon" \/ Bug # "bgwake"
+HoldsIn(w) == \E i \in 1..Len(w) : Holds(w[i])
+Holding == HoldsIn(work)
+Has(k) == \E i \in 1..Len(work) : work[i] = k
+\* `work` without its newest task of kind `k`.
+Drop(k) == LET i == CHOOSE i \in 1..Len(work) : work[i] = k /\ \A j \in (i + 1)..Len(work) : work[j] # k
+           IN SubSeq(work, 1, i - 1) \o SubSeq(work, i + 1, Len(work))
 \* A new process may take the session: no process of it is alive (spawn's live `gone()` check of the last tree).
 CanSpawn == ~Live /\ ~tree
 \* A new process takes the session: a check still under way is now an earlier process's.
-Spawned == proc' = "open" /\ bg' = 0 /\ mon' = 0 /\ old' = 0 /\ checking' = FALSE /\ older' = older + (IF checking THEN 1 ELSE 0)
+Spawned == proc' = "open" /\ work' = <<>> /\ old' = 0 /\ checking' = FALSE /\ older' = older + (IF checking THEN 1 ELSE 0)
 \* Nothing of the run under way is kept any more (it ended).
 Settled == hold' = "none" /\ turn' = FALSE /\ capped' = FALSE /\ retry' = FALSE /\ tried' = FALSE /\ kept' = 0
 \* The run ends with its report: the turns' words kept and `extra` more.
@@ -111,9 +129,9 @@ EndWithout(how, tell) ==
   /\ run' = "idle" /\ Settled
   /\ IF tell THEN told' = told + kept /\ UNCHANGED dropped ELSE dropped' = dropped + kept /\ UNCHANGED told
   /\ reports' = reports + 1 /\ outcome' = how
-\* What a held report's timer waits for once its Monitors are `m` (monitorChanged): the oldest live one's cap, or the
+\* What a held report's timer waits for once its live work is `w` (monitorChanged): the oldest live one's cap, or the
 \* grace. Once a cap let it go, nothing changes it (before monitor-fix2, "rehold": as before the cap).
-Aim(m) == IF hold = "none" \/ (capped /\ Bug # "rehold") THEN hold ELSE IF m > 0 THEN "cap" ELSE "grace"
+Aim(w) == IF hold = "none" \/ (capped /\ Bug # "rehold") THEN hold ELSE IF HoldsIn(w) THEN "cap" ELSE "grace"
 
 -----------------------------------------------------------------------------
 
@@ -124,14 +142,14 @@ Start ==
   /\ IF proc = "open" \/ (proc = "closed" /\ Bug = "sleep") THEN
        /\ run' = "working"
        /\ IF proc = "open" THEN read' = read + 1 /\ lost' = lost ELSE lost' = lost + 1 /\ read' = read
-       /\ UNCHANGED <<proc, bg, mon, old, checking, older, held, failed, reports, outcome>>
+       /\ UNCHANGED <<proc, work, old, checking, older, held, failed, reports, outcome>>
      ELSE IF proc = "closed" THEN
-       /\ run' = "held" /\ held' = 1 /\ UNCHANGED <<proc, bg, mon, old, checking, older, read, lost, failed, reports, outcome>>
+       /\ run' = "held" /\ held' = 1 /\ UNCHANGED <<proc, work, old, checking, older, read, lost, failed, reports, outcome>>
      ELSE IF CanSpawn THEN
        /\ run' = "working" /\ Spawned /\ read' = read + 1 /\ UNCHANGED <<held, lost, failed, reports, outcome>>
      ELSE
        /\ failed' = failed + 1 /\ reports' = reports + 1 /\ outcome' = "error"
-       /\ UNCHANGED <<proc, run, bg, mon, old, checking, older, read, held, lost>>
+       /\ UNCHANGED <<proc, run, work, old, checking, older, read, held, lost>>
   /\ UNCHANGED <<tree, stopped, hold, turn, wakes, capped, retry, tried, kept, said, told, dropped, closed>>
 
 (* Words for the run under way: into its process (in place of an API retry that waits), or with the held words. *)
@@ -140,23 +158,23 @@ Steer ==
   /\ IF run = "held" THEN held' = held + 1 /\ UNCHANGED <<read, lost>>
      ELSE IF proc = "open" THEN read' = read + 1 /\ UNCHANGED <<held, lost>>
      ELSE lost' = lost + 1 /\ UNCHANGED <<read, held>>
-  /\ UNCHANGED <<proc, tree, run, keep, bg, mon, old, checking, older, failed, stopped,
+  /\ UNCHANGED <<proc, tree, run, keep, work, old, checking, older, failed, stopped,
                  hold, turn, wakes, capped, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
 
-(* A turn ends with its result (`ok`: a report; else an error). While a Monitor lives a report is kept back and the
-   run stays at work (not once a cap let it go); else the run ends, its report carrying every turn's words kept for
+(* A turn ends with its result (`ok`: a report; else an error). While a Monitor or a background command lives a
+   report is kept back and the run stays at work (not once a cap let it go); else the run ends, its report carrying every turn's words kept for
    it. An error ends the run too, the words kept before it said with it. The process stays, its keep-alive armed.
    While a report is kept back, a result ends a turn under way (a wake turn); while an API retry waits, it is the
-   result of a turn that began meanwhile (a Monitor's event): it takes the try's place. *)
+   result of a turn that began meanwhile (a Monitor's event, a command's end): it takes the try's place. *)
 Result(ok) ==
   /\ run = "working" /\ Live /\ (hold # "none" => turn)
   /\ said' = said + (IF ok THEN 1 ELSE 0)
-  /\ IF ok /\ mon > 0 /\ ~(capped /\ Bug # "rehold") THEN
+  /\ IF ok /\ Holding /\ ~(capped /\ Bug # "rehold") THEN
        /\ hold' = "cap" /\ turn' = FALSE /\ retry' = FALSE /\ tried' = FALSE /\ kept' = kept + 1
        /\ UNCHANGED <<run, keep, capped, told, dropped, reports, outcome>>
      ELSE IF ok THEN keep' = TRUE /\ SendKept(1) /\ UNCHANGED dropped
      ELSE keep' = TRUE /\ EndWithout("error", Bug # "droperr")
-  /\ UNCHANGED <<proc, tree, bg, mon, old, checking, older, sent, read, held, lost, failed, stopped, wakes, runs, closed>>
+  /\ UNCHANGED <<proc, tree, work, old, checking, older, sent, read, held, lost, failed, stopped, wakes, runs, closed>>
 
 (* A turn ends on an API error that passes. With its try left, the run stays at work and waits to try again: a held
    report is let go of its timers, the words kept are carried (before monitor-fix2, "droperr": dropped). Its try
@@ -168,18 +186,19 @@ ApiError ==
        /\ IF Bug = "droperr" THEN kept' = 0 /\ dropped' = dropped + kept ELSE UNCHANGED <<kept, dropped>>
        /\ UNCHANGED <<run, keep, capped, told, reports, outcome>>
      ELSE keep' = TRUE /\ EndWithout("error", Bug # "droperr")
-  /\ UNCHANGED <<proc, tree, bg, mon, old, checking, older, sent, read, held, lost, failed, stopped, wakes, said, runs, closed>>
+  /\ UNCHANGED <<proc, tree, work, old, checking, older, sent, read, held, lost, failed, stopped, wakes, said, runs, closed>>
 
 (* The retry's wait is over: the same session is told to carry on (a turn begins; its result, or error, follows). *)
 RetryFires == retry /\ retry' = FALSE
-  /\ UNCHANGED <<proc, tree, run, keep, bg, mon, old, checking, older, sent, read, held, lost, failed, stopped,
+  /\ UNCHANGED <<proc, tree, run, keep, work, old, checking, older, sent, read, held, lost, failed, stopped,
                  hold, turn, wakes, capped, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
 
-(* While its report waits, a turn begins in the same run: a Monitor's event or steered words wake the model. *)
+(* While its report waits, a turn begins in the same run: a Monitor's event, a command's end or steered words wake
+   the model. *)
 WakeTurn ==
   /\ hold # "none" /\ ~turn /\ wakes < MaxWakes
   /\ turn' = TRUE /\ wakes' = wakes + 1
-  /\ UNCHANGED <<proc, tree, run, keep, bg, mon, old, checking, older, sent, read, held, lost, failed, stopped,
+  /\ UNCHANGED <<proc, tree, run, keep, work, old, checking, older, sent, read, held, lost, failed, stopped,
                  hold, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
 
 (* The keep-alive runs out: the input of an idle process is closed, unless fresh background work runs (then the
@@ -187,48 +206,51 @@ WakeTurn ==
 KeepAliveFires ==
   /\ keep /\ keep' = (Bg > 0 /\ proc = "open" /\ run = "idle" /\ Bug \notin {"sleep", "bg"})
   /\ proc' = IF proc = "open" /\ run = "idle" /\ (Bg = 0 \/ Bug \in {"sleep", "bg"}) THEN "closed" ELSE proc
-  /\ UNCHANGED <<tree, run, bg, mon, old, checking, older, sent, read, held, lost, failed, stopped,
+  /\ UNCHANGED <<tree, run, work, old, checking, older, sent, read, held, lost, failed, stopped,
                  hold, turn, wakes, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
 
-(* The process leaves a command or an agent running in the background; it ends; or 6 hours pass (Age: background
-   work then keeps the process no longer; every Monitor is past its cap before that). *)
-BgStart == Live /\ Bg < MaxBg /\ bg' = bg + 1
-  /\ UNCHANGED <<proc, tree, run, keep, mon, old, checking, older, sent, read, held, lost, failed, stopped,
-                 hold, turn, wakes, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
-BgEnd == bg > 0 /\ bg' = bg - 1
-  /\ UNCHANGED <<proc, tree, run, keep, mon, old, checking, older, sent, read, held, lost, failed, stopped,
-                 hold, turn, wakes, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
-Age == mon = 0 /\ bg + old > 0 /\ bg' = 0 /\ old' = 0
-  /\ UNCHANGED <<proc, tree, run, keep, mon, checking, older, sent, read, held, lost, failed, stopped,
-                 hold, turn, wakes, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
-
-(* The process starts a Monitor (a Monitor tool call, or one on a socket or MCP server). While a report waits, only
-   a turn under way starts one; the report's timer then waits on the oldest live Monitor's cap (not once a cap let
-   it go). *)
+(* The process leaves a command running in the background (Bash run_in_background), or starts a Monitor (a Monitor
+   tool call, or one on a socket or MCP server). While a report waits, only a turn under way starts one; the report's
+   timer then waits on the oldest live work's cap (not once a cap let it go). *)
+BgStart ==
+  /\ Live /\ Bg < MaxBg /\ (hold = "none" \/ turn)
+  /\ work' = Append(work, "cmd") /\ hold' = Aim(work')
+  /\ UNCHANGED <<proc, tree, run, keep, old, checking, older, sent, read, held, lost, failed, stopped,
+                 turn, wakes, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
 MonStart ==
   /\ Live /\ Bg < MaxBg /\ (hold = "none" \/ turn)
-  /\ mon' = mon + 1 /\ hold' = Aim(1)
-  /\ UNCHANGED <<proc, tree, run, keep, bg, old, checking, older, sent, read, held, lost, failed, stopped,
+  /\ work' = Append(work, "mon") /\ hold' = Aim(work')
+  /\ UNCHANGED <<proc, tree, run, keep, old, checking, older, sent, read, held, lost, failed, stopped,
                  turn, wakes, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
 
-(* A live Monitor ends; or a Monitor past its cap ends. Either aims the report's timer again (monitorChanged): at the
-   oldest live Monitor's cap, else at the grace for the wake turn. *)
-MonEnd == mon > 0 /\ mon' = mon - 1 /\ hold' = Aim(mon - 1)
-  /\ UNCHANGED <<proc, tree, run, keep, bg, old, checking, older, sent, read, held, lost, failed, stopped,
+(* A live command ends (the newest one); a live Monitor ends (the newest one); or work past its cap ends. Each aims
+   the report's timer again (monitorChanged): at the oldest live work's cap, else at the grace for the wake turn. *)
+BgEnd == Has("cmd") /\ work' = Drop("cmd") /\ hold' = Aim(work')
+  /\ UNCHANGED <<proc, tree, run, keep, old, checking, older, sent, read, held, lost, failed, stopped,
                  turn, wakes, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
-OldEnd == old > 0 /\ old' = old - 1 /\ hold' = Aim(mon)
-  /\ UNCHANGED <<proc, tree, run, keep, bg, mon, checking, older, sent, read, held, lost, failed, stopped,
+MonEnd == Has("mon") /\ work' = Drop("mon") /\ hold' = Aim(work')
+  /\ UNCHANGED <<proc, tree, run, keep, old, checking, older, sent, read, held, lost, failed, stopped,
+                 turn, wakes, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
+OldEnd == old > 0 /\ old' = old - 1 /\ hold' = Aim(work)
+  /\ UNCHANGED <<proc, tree, run, keep, work, checking, older, sent, read, held, lost, failed, stopped,
                  turn, wakes, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
 
-(* The oldest live Monitor runs past the cap and a minute: it holds no report any more. If the report's timer waits
-   on it, the report goes out; a turn under way gets the grace instead (before 0ea2a290, "cutoff": it went out), and
-   the report is let go: that turn's result ends the run, whatever Monitors live then (`capped`). *)
+(* 6 hours pass: background work then keeps the process no longer (all live work is past its cap before that). *)
+Age == work = <<>> /\ old > 0 /\ old' = 0
+  /\ UNCHANGED <<proc, tree, run, keep, work, checking, older, sent, read, held, lost, failed, stopped,
+                 hold, turn, wakes, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
+
+(* The oldest live work (a Monitor or a command) runs past the cap and a minute: it holds no report any more. If the
+   report's timer waits on it, the report goes out; a turn under way gets the grace instead (before 0ea2a290,
+   "cutoff": it went out), and the report is let go: that turn's result ends the run, whatever work lives then
+   (`capped`). ("bgwake": the timer waits on the oldest Monitor; an older command's cap does not touch it.) *)
 MonExpire ==
-  /\ mon > 0 /\ mon' = mon - 1 /\ old' = old + 1
-  /\ IF hold = "cap" /\ ~(turn /\ Bug # "cutoff") THEN keep' = TRUE /\ SendKept(0) /\ UNCHANGED dropped
-     ELSE /\ hold' = (IF hold = "cap" THEN "grace" ELSE hold) /\ capped' = (capped \/ hold = "cap")
+  /\ work # <<>> /\ work' = Tail(work) /\ old' = old + 1
+  /\ LET onIt == hold = "cap" /\ Holds(Head(work)) IN
+     IF onIt /\ ~(turn /\ Bug # "cutoff") THEN keep' = TRUE /\ SendKept(0) /\ UNCHANGED dropped
+     ELSE /\ hold' = (IF onIt THEN "grace" ELSE hold) /\ capped' = (capped \/ onIt)
           /\ UNCHANGED <<run, keep, turn, retry, tried, kept, told, dropped, reports, outcome>>
-  /\ UNCHANGED <<proc, tree, bg, checking, older, sent, read, held, lost, failed, stopped, wakes, said, runs, closed>>
+  /\ UNCHANGED <<proc, tree, checking, older, sent, read, held, lost, failed, stopped, wakes, said, runs, closed>>
 
 (* The grace for the wake turn runs out: no turn began, the report goes out as it is. A turn under way: the timer is
    armed again (a stutter), its result ends the run (before 0ea2a290, "cutoff": the report went out). *)
@@ -236,15 +258,15 @@ GraceFires ==
   /\ hold = "grace"
   /\ IF turn /\ Bug # "cutoff" THEN UNCHANGED vars
      ELSE /\ keep' = TRUE /\ SendKept(0)
-          /\ UNCHANGED <<proc, tree, bg, mon, old, checking, older, sent, read, held, lost, failed, stopped,
+          /\ UNCHANGED <<proc, tree, work, old, checking, older, sent, read, held, lost, failed, stopped,
                          wakes, said, dropped, runs, closed>>
 
 (* The process's leader exits (its input closed and its background done, a crash, a kill): a run at work ends, with
-   its kept report if a Monitor held one, else with an error (words carried over an API retry said with it); its
+   its kept report if live work held one, else with an error (words carried over an API retry said with it); its
    tree may outlive it; its tree check starts. *)
 ProcExit ==
   /\ Live
-  /\ proc' = "exited" /\ checking' = TRUE /\ bg' = 0 /\ mon' = 0 /\ old' = 0 /\ keep' = FALSE /\ tree' \in BOOLEAN
+  /\ proc' = "exited" /\ checking' = TRUE /\ work' = <<>> /\ old' = 0 /\ keep' = FALSE /\ tree' \in BOOLEAN
   /\ IF run = "working" /\ hold # "none" /\ Bug # "monexit" THEN SendKept(0) /\ UNCHANGED dropped
      ELSE IF run = "working" THEN EndWithout("exited", Bug \notin {"monexit", "droperr"})
      ELSE UNCHANGED <<run, hold, turn, capped, retry, tried, kept, told, dropped, reports, outcome>>
@@ -255,39 +277,39 @@ ProcExit ==
 TreeChecked(ok) ==
   /\ checking /\ (ok \/ tree)
   /\ tree' = (tree /\ ~ok) /\ checking' = FALSE
-  /\ UNCHANGED <<keep, mon, old, older, sent, lost, stopped, hold, turn, wakes, capped, retry, tried, kept, said, told,
+  /\ UNCHANGED <<keep, work, old, older, sent, lost, stopped, hold, turn, wakes, capped, retry, tried, kept, said, told,
                  dropped, runs, closed>>
   /\ IF run = "held" /\ ~(tree /\ ~ok)
-     THEN run' = "working" /\ proc' = "open" /\ bg' = 0 /\ read' = read + held /\ held' = 0 /\ UNCHANGED <<failed, reports, outcome>>
+     THEN run' = "working" /\ proc' = "open" /\ read' = read + held /\ held' = 0 /\ UNCHANGED <<failed, reports, outcome>>
      ELSE /\ proc' = "none" /\ run' = (IF run = "held" THEN "idle" ELSE run) /\ failed' = failed + held /\ held' = 0
           /\ reports' = reports + (IF run = "held" THEN 1 ELSE 0) /\ outcome' = (IF run = "held" THEN "error" ELSE outcome)
-          /\ UNCHANGED <<bg, read>>
+          /\ UNCHANGED read
 
 (* An earlier process's tree check answers late. It changes nothing; before the fix ("stale") it took a held run as
    if it were the check of the process that run waits for. *)
 OlderChecked ==
   /\ older > 0
-  /\ UNCHANGED <<tree, keep, mon, old, sent, lost, stopped, hold, turn, wakes, capped, retry, tried, kept, said, told,
+  /\ UNCHANGED <<tree, keep, work, old, sent, lost, stopped, hold, turn, wakes, capped, retry, tried, kept, said, told,
                  dropped, runs, closed>>
   /\ IF Bug = "stale" /\ run = "held"
      THEN /\ IF ~Live /\ ~tree
-             THEN run' = "working" /\ proc' = "open" /\ bg' = 0 /\ checking' = FALSE /\ older' = older - 1 + (IF checking THEN 1 ELSE 0)
+             THEN run' = "working" /\ proc' = "open" /\ checking' = FALSE /\ older' = older - 1 + (IF checking THEN 1 ELSE 0)
                   /\ read' = read + held /\ held' = 0 /\ UNCHANGED <<failed, reports, outcome>>
              ELSE /\ run' = "idle" /\ failed' = failed + held /\ held' = 0 /\ older' = older - 1 /\ reports' = reports + 1
-                  /\ outcome' = "error" /\ UNCHANGED <<proc, bg, checking, read>>
-     ELSE older' = older - 1 /\ UNCHANGED <<proc, run, bg, checking, read, held, failed, reports, outcome>>
+                  /\ outcome' = "error" /\ UNCHANGED <<proc, checking, read>>
+     ELSE older' = older - 1 /\ UNCHANGED <<proc, run, checking, read, held, failed, reports, outcome>>
 
 (* What an exited process left behind ends on its own. *)
 TreeGone == tree /\ ~Live /\ tree' = FALSE
-  /\ UNCHANGED <<proc, run, keep, bg, mon, old, checking, older, sent, read, held, lost, failed, stopped,
+  /\ UNCHANGED <<proc, run, keep, work, old, checking, older, sent, read, held, lost, failed, stopped,
                  hold, turn, wakes, capped, retry, tried, kept, said, told, dropped, runs, reports, outcome, closed>>
 
-(* The run under way and its held words are dropped (so is a report kept for a Monitor), its process is killed. *)
+(* The run under way and its held words are dropped (so is a report kept for live work), its process is killed. *)
 CutOff(how) ==
   /\ run' = "idle" /\ held' = 0 /\ stopped' = stopped + held /\ keep' = FALSE /\ Settled /\ dropped' = dropped + kept
   /\ reports' = reports + (IF run # "idle" THEN 1 ELSE 0) /\ outcome' = (IF run # "idle" THEN how ELSE outcome)
-  /\ IF Live THEN proc' = "exited" /\ checking' = TRUE /\ bg' = 0 /\ mon' = 0 /\ old' = 0 /\ tree' \in BOOLEAN
-     ELSE UNCHANGED <<proc, checking, bg, mon, old, tree>>
+  /\ IF Live THEN proc' = "exited" /\ checking' = TRUE /\ work' = <<>> /\ old' = 0 /\ tree' \in BOOLEAN
+     ELSE UNCHANGED <<proc, checking, work, old, tree>>
   /\ UNCHANGED <<older, sent, read, lost, failed, wakes, said, told, runs>>
 
 (* The core stops the worker (app_cancel_task, the row's Stop). *)
@@ -299,7 +321,7 @@ AppClose == ~closed /\ closed' = TRUE /\ CutOff("interrupted")
 -----------------------------------------------------------------------------
 
 Init ==
-  /\ proc = "none" /\ tree = FALSE /\ run = "idle" /\ keep = FALSE /\ bg = 0 /\ mon = 0 /\ old = 0
+  /\ proc = "none" /\ tree = FALSE /\ run = "idle" /\ keep = FALSE /\ work = <<>> /\ old = 0
   /\ checking = FALSE /\ older = 0
   /\ sent = 0 /\ read = 0 /\ held = 0 /\ lost = 0 /\ failed = 0 /\ stopped = 0
   /\ hold = "none" /\ turn = FALSE /\ wakes = 0 /\ capped = FALSE /\ retry = FALSE /\ tried = FALSE /\ kept = 0 /\ said = 0 /\ told = 0 /\ dropped = 0
@@ -310,7 +332,7 @@ Next ==
   \/ MonStart \/ MonEnd \/ OldEnd \/ MonExpire \/ GraceFires \/ ProcExit
   \/ (\E ok \in BOOLEAN : TreeChecked(ok)) \/ OlderChecked \/ TreeGone \/ Stop \/ AppClose
 
-(* Timers fire; time passes (background work turns old or ends, a Monitor runs past its cap); a process whose input
+(* Timers fire; time passes (background work turns old or ends, live work runs past its cap); a process whose input
    is closed ends; every tree check answers; a wake turn ends with its result; so does the turn after an API retry. *)
 Fairness ==
   /\ WF_vars(KeepAliveFires) /\ WF_vars(Age) /\ WF_vars(\E ok \in BOOLEAN : TreeChecked(ok)) /\ WF_vars(OlderChecked)
@@ -347,7 +369,7 @@ OneReportPerRun == runs = reports + (IF run = "idle" THEN 0 ELSE 1)
 (* Every turn's report words are somewhere: kept, told (in the run's report, or with its error or its process's end),
    or dropped with a run that was stopped or cut off. *)
 TextsAccounted == said = told + kept + dropped
-(* Words are kept for a run at work in an open process: held for a Monitor (a kept report has words), or carried
+(* Words are kept for a run at work in an open process: held for live work (a kept report has words), or carried
    over an API retry. *)
 KeptIsAtWork ==
   /\ (kept > 0 \/ hold # "none" \/ capped \/ tried) => run = "working" /\ proc = "open"
@@ -356,10 +378,10 @@ NothingKept == /\ hold = "none" => ~turn
                /\ (hold = "none" /\ ~tried) => kept = 0
 (* An API retry waits only for a run that used its try. *)
 RetryIsTried == retry => tried
-(* The timer on a cap waits on a live Monitor; the grace, when no cap let the report go, on none. Once a cap let it
-   go, only the turn under way is awaited. *)
-CapIsLive == /\ hold = "cap" => mon > 0
-             /\ (hold = "grace" /\ ~capped) => mon = 0
+(* The timer on a cap waits on live work; the grace, when no cap let the report go, on none. Once a cap let it go,
+   only the turn under way is awaited. *)
+CapIsLive == /\ hold = "cap" => Holding
+             /\ (hold = "grace" /\ ~capped) => ~Holding
              /\ capped => hold # "cap" /\ (hold # "none" => turn)
 (* After the app's close no run is at work and no process lives. *)
 ClosedIsQuiet == closed => run = "idle" /\ ~Live
@@ -369,8 +391,15 @@ NoSleepWithBackground == [][proc = "open" /\ proc' = "closed" => Bg = 0]_vars
 (* A held run fails only when the tree of the process it waited for outlived the kill (the spawn refused for a
    reason the run's error says). *)
 HeldFailsOnlyForLeftovers == [][run = "held" /\ run' = "idle" /\ failed' > failed => tree']_vars
-(* A report is kept back only for a turn that ended well, while a live Monitor runs. *)
-HoldOnlyForMonitor == [][hold = "none" /\ hold' # "none" => mon > 0 /\ said' = said + 1]_vars
+(* A report is kept back only for a turn that ended well, while live work (a Monitor or a command) runs. *)
+HoldOnlyForMonitor == [][hold = "none" /\ hold' # "none" => work # <<>> /\ said' = said + 1]_vars
+(* A good turn's result ends its run only when no live work can wake the model into another turn of it (no Monitor,
+   no background command started less than the cap and a minute ago), or a cap let the report go: a background
+   command holds the report, and the turn its end wakes is part of the same run; the run's report then carries every
+   turn's words, the wake turn's too (before 2026-11-22, "bgwake": the run ended under a live command). *)
+ReportAfterBackground == [][run = "working" /\ said' > said /\ run' = "idle" =>
+                            /\ work = <<>> \/ capped
+                            /\ outcome' = "report" /\ told' = told + kept + 1]_vars
 (* A timer never ends a run while a turn is under way: only that turn's result does (or the process's end, a stop,
    the app's close). *)
 TurnNotCutOff == [][hold # "none" /\ turn /\ run' = "idle" /\ proc' = "open" /\ ~closed' => said' > said \/ outcome' = "error"]_vars
@@ -384,7 +413,7 @@ KeptIsReported == [][kept > 0 /\ run' = "idle" =>
                       \/ outcome' \in {"stopped", "interrupted"}]_vars
 (* Report words are dropped only with a run that is stopped or cut off by the app's close. *)
 DroppedOnlyCutOff == [][dropped' > dropped => outcome' \in {"stopped", "interrupted"} /\ reports' = reports + 1]_vars
-(* Once the oldest Monitor's cap let a report go, no Monitor keeps it again: the turn under way ends the run. *)
+(* Once the oldest work's cap let a report go, no work keeps it again: the turn under way ends the run. *)
 CapLetsGoOnce == [][capped => hold' # "cap"]_vars
 
 (* Liveness *)
@@ -392,8 +421,8 @@ CapLetsGoOnce == [][capped => hold' # "cap"]_vars
 (* Words that wait are taken: read by a new process, or their run ends with an error or is stopped. *)
 HeldIsTaken == run = "held" ~> run # "held"
 WordsSettle == held > 0 ~> held = 0
-(* A kept report goes out (or its run ends otherwise): no run stays at work forever for a Monitor. *)
+(* A kept report goes out (or its run ends otherwise): no run stays at work forever for a Monitor or a command. *)
 KeptIsSent == hold # "none" ~> hold = "none"
-(* Words kept (for a Monitor or over an API retry) go out, or their run is stopped: none stay kept forever. *)
+(* Words kept (for live work or over an API retry) go out, or their run is stopped: none stay kept forever. *)
 KeptSettles == kept > 0 ~> kept = 0
 =============================================================================

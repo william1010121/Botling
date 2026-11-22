@@ -8,15 +8,17 @@
 //     answers when the test says so;
 //   - its turns: a turn's result (a report with words of its own, "T<n>", or an error, or an API error that passes:
 //     the app tries once more, BOTLING_API_RETRY_MS set to one wait during each call); a wake turn's start (an init
-//     item) while a report waits for a Monitor; a Monitor's start (odd ones a Monitor tool call on a command: its
-//     toolUse, then the background task; even ones a Monitor on a socket: a background task with `monitor`) and end;
+//     item) while a report waits for background work; a Monitor's start (odd ones a Monitor tool call on a command:
+//     its toolUse, then the background task; even ones a Monitor on a socket: a background task with `monitor`) and
+//     end; a background command's start (a background task, no `monitor`) and end;
 //   - the core: a run handle per run that records the events the adapter emits (waitingOn, end) and whether the
 //     core stopped it or the app's close cut it off (the core marks that run interrupted); a run's report words are
 //     those of its end's finalText (with its report, or said with its error or its process's end);
 //   - the clock: during each call the app's setTimeout/clearTimeout and Date.now are the session's, so the
 //     keep-alive and a kept report's timers fire when the test says and background work turns 6 hours old when it
-//     says. A Monitor's start is dated so that it runs past the cap and a minute a few ms later (the n-th Monitor n
-//     ms after the clock of its start), so its expiry moves the clock by ms only and never ages other background work.
+//     says. A Monitor's or a command's start is dated so that it runs past the cap and a minute a few ms later (the
+//     n-th of them n ms after the clock of its start: they run past it in the order they started, as the model's
+//     `work`), so its expiry moves the clock by ms only and never ages other background work.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,7 +27,7 @@ import { BACKGROUND_WAIT_CAP_MS } from "../src/core/agent/background-cap";
 import type { HeadConfig, HeadHandlers } from "../src/core/agent/head";
 import type { RunHandle, WorkerEvent, WorkerLedgerRecord } from "../src/core/worker-core";
 import type { WorkerProcessDriver, WorkerProcessSession } from "../../spec/driver/worker-process-driver";
-import type { Hold, Outcome, Proc as ProcState, Run, View } from "../../spec/reference/worker-process";
+import type { Hold, Kind, Outcome, Proc as ProcState, Run, View } from "../../spec/reference/worker-process";
 
 const KEEP_MS = 600_000;
 const SETTLE_MS = 1_500;
@@ -81,6 +83,8 @@ class Session implements WorkerProcessSession {
   private tasks: Task[] = [];
   private taskCount = 0;
   private monitors = 0;
+  /** Monitors and commands started (the n-th is dated to run past the cap n ms after the clock of its start). */
+  private dated = 0;
   /** A turn began (a wake turn, a Monitor tool call) since the last turn's result. */
   private turnSince = false;
   /** The cap timer of a kept report fired and the app armed the grace instead (a turn under way): it let the report go. */
@@ -143,7 +147,7 @@ class Session implements WorkerProcessSession {
   private pendingTree = false;
 
   /** Runs `call` and its microtasks with the session's clock and timers in place of the app's; `since`: what the
-   * first clock reading during the call answers (a Monitor's start time). */
+   * first clock reading during the call answers (a Monitor's or a command's start time). */
   private async within(call: () => unknown, since?: number) {
     const real = { setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout, now: Date.now };
     const retryMs = process.env.BOTLING_API_RETRY_MS;
@@ -159,7 +163,7 @@ class Session implements WorkerProcessSession {
     try {
       try { const result = call(); if (result instanceof Promise) result.catch(() => undefined); } catch { /* a refusal: what it did is in the view */ }
       await flush();
-      if (first !== undefined) throw new Error("the app did not read the clock for the Monitor's start");
+      if (first !== undefined) throw new Error("the app did not read the clock for the background task's start");
     } finally {
       globalThis.setTimeout = real.setTimeout;
       globalThis.clearTimeout = real.clearTimeout;
@@ -230,17 +234,19 @@ class Session implements WorkerProcessSession {
     await this.within(() => timer!.fn());
   }
   async bgStart() {
+    const head = this.live()!;
     const id = `bg${++this.taskCount}`;
-    this.tasks.push({ id, monitor: false, since: this.clock });
-    await this.within(() => this.live()?.handlers.onItem({ kind: "backgroundStarted", id, description: `Spec command ${id}`, monitor: false }));
+    const since = this.clock - HOLD_MS + ++this.dated;
+    this.tasks.push({ id, monitor: false, since });
+    await this.within(() => head.handlers.onItem({ kind: "backgroundStarted", id, description: `Spec command ${id}`, monitor: false }), since);
   }
-  async bgEnd() { await this.end(this.tasks.filter((t) => !t.monitor && this.fresh(t)).at(-1)!); }
+  async bgEnd() { await this.end(this.newest(false)); }
   async age() { this.clock += SIX_HOURS; await flush(); }
   async monStart() {
     const head = this.live()!;
     const n = ++this.monitors;
     const id = `mon${++this.taskCount}`;
-    const since = this.clock - HOLD_MS + n;
+    const since = this.clock - HOLD_MS + ++this.dated;
     const tool = n % 2 === 1;
     this.tasks.push({ id, monitor: true, since });
     if (tool) {
@@ -249,10 +255,10 @@ class Session implements WorkerProcessSession {
     }
     await this.within(() => head.handlers.onItem({ kind: "backgroundStarted", id, description: `Spec Monitor ${id}`, monitor: !tool }), since);
   }
-  async monEnd() { await this.end(this.tasks.filter((t) => this.liveMonitor(t)).sort((a, b) => b.since - a.since)[0]!); }
-  async oldEnd() { await this.end(this.tasks.find((t) => t.monitor && !this.liveMonitor(t) && this.fresh(t))!); }
+  async monEnd() { await this.end(this.newest(true)); }
+  async oldEnd() { await this.end(this.tasks.find((t) => !this.holds(t) && this.fresh(t))!); }
   async monExpire() {
-    const oldest = this.tasks.filter((t) => this.liveMonitor(t)).sort((a, b) => a.since - b.since)[0]!;
+    const oldest = this.work()[0]!;
     this.clock = oldest.since + HOLD_MS;
     const cap = this.holdTimer()?.[2] === "cap";
     await this.fire("cap");
@@ -261,12 +267,14 @@ class Session implements WorkerProcessSession {
   }
   async graceFires() { await this.fire("grace"); }
 
+  /** The newest live Monitor (`monitor`), or the newest live command. */
+  private newest(monitor: boolean) { return this.work().filter((t) => t.monitor === monitor).at(-1)!; }
   /** A background task ends. */
   private async end(task: Task) {
     this.tasks = this.tasks.filter((t) => t !== task);
     await this.within(() => this.live()?.handlers.onItem({ kind: "subagentEnded", id: task.id, status: "completed", summary: null }));
   }
-  /** The timer of a report kept for a Monitor: on a Monitor's cap, or the grace for its wake turn. */
+  /** The timer of a report kept for background work: on the oldest live one's cap, or the grace for its wake turn. */
   private holdTimer(): [number, { fn: () => void; ms: number }, Exclude<Hold, "none">] | undefined {
     const found = [...this.timers].find(([, t]) => t.ms !== KEEP_MS && t.ms !== SETTLE_MS && t.ms !== RETRY_MS);
     return found && [found[0], found[1], found[1].ms === graceMs() ? "grace" : "cap"];
@@ -316,8 +324,10 @@ class Session implements WorkerProcessSession {
 
   /** A background task started less than 6 hours ago (the test's world). */
   private fresh(t: Task) { return this.clock - t.since < SIX_HOURS; }
-  /** A Monitor that still holds a report: started less than the cap and a minute ago. */
-  private liveMonitor(t: Task) { return t.monitor && this.clock - t.since < HOLD_MS; }
+  /** A Monitor or a command that still holds a report: started less than the cap and a minute ago. */
+  private holds(t: Task) { return this.clock - t.since < HOLD_MS; }
+  /** The live Monitors and commands of the live process, the oldest first (the model's `work`). */
+  private work() { return (this.live() ? this.tasks : []).filter((t) => this.holds(t)).sort((a, b) => a.since - b.since); }
   /** How a run ended, as the model names it. */
   private outcome(h: Handle): Outcome {
     if (h.threw) return "error";
@@ -332,11 +342,11 @@ class Session implements WorkerProcessSession {
     const proc: ProcState = !head ? "none" : head.running ? (head.finished ? "closed" : "open") : head.check && !head.check.done ? "exited" : "none";
     const h = this.current();
     const ended = !h || this.ended(h);
-    // A run whose words wait for a closing process (a report kept for a Monitor says "monitorRunning", an API retry
-    // "apiRetry": still at work).
+    // A run whose words wait for a closing process (always some words queued). A report kept for background work says
+    // "monitorRunning" or the command it waits on with none queued, an API retry "apiRetry": still at work.
     const waits = h?.events.filter((e): e is Extract<WorkerEvent, { type: "waitingOn" }> => e.type === "waitingOn") ?? [];
     const on = waits.at(-1)?.on ?? null;
-    const waiting = on && on.kind !== "monitorRunning" && on.kind !== "apiRetry" ? on : null;
+    const waiting = on && on.kind !== "monitorRunning" && on.kind !== "apiRetry" && on.queued > 0 ? on : null;
     const run: Run = ended ? "idle" : waiting ? "held" : "working";
     const read = this.heads.flatMap((x) => x.read);
     const lost = this.heads.flatMap((x) => x.lost);
@@ -363,8 +373,7 @@ class Session implements WorkerProcessSession {
     const tasks = head?.running ? this.tasks.filter((t) => this.fresh(t)) : [];
     return {
       proc, tree: !!head && !head.running && head.treeAlive, run, keep: [...this.timers.values()].some((t) => t.ms === KEEP_MS),
-      bg: tasks.filter((t) => !t.monitor).length, mon: tasks.filter((t) => this.liveMonitor(t)).length,
-      old: tasks.filter((t) => t.monitor && !this.liveMonitor(t)).length,
+      work: this.work().filter((t) => this.fresh(t)).map((t): Kind => (t.monitor ? "mon" : "cmd")), old: tasks.filter((t) => !this.holds(t)).length,
       checking: proc === "exited", older: this.heads.slice(0, -1).filter((x) => x.check && !x.check.done).length,
       sent: this.words, read: read.length, held: run === "held" ? waiting!.queued : 0, lost: lost.length, failed, stopped,
       hold, turn: hold !== "none" && this.turnSince, wakes: this.wakes, capped: !ended && this.capped,
