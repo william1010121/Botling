@@ -124,17 +124,18 @@ export function isLongBoard(source: ChatRecord[], threshold: number): boolean {
 const boardSignature = (source: ChatRecord[]) => source.map((m) => `${m.id}:${m.text.length}`).join("|");
 
 /**
- * A summary's board has a reply the summary does not cover: one that came after it was made (a notice, a late worker's line; on the board still
+ * A summary's board has a reply after the summary's last line: one that came after it was made (a notice, a late worker's line; on the board still
  * being written, the next reply). Only replies count, and not a question still waiting for your pick (it never folds): a reply growing longer, a tool
- * line or such a question do not make a summary stale. Reads the board from the summary's first line to your next line.
+ * line or such a question do not make a summary stale. Reads the board from after the summary's last line to your next line: a reply that came in
+ * between its own lines leaves its range (`rangeKey`: first and last line) as it is, so a press could not summarize it again, and it does not count.
  */
 function grown(records: ChatRecord[], position: Map<string, number>, state: CatchUpState): boolean {
-  const first = position.get(state.messageIds[0] ?? "");
-  if (first === undefined) return false;
-  const covered = new Set(state.messageIds);
-  for (let i = first; i < records.length && records[i]!.role !== "user"; i++) {
+  if (position.get(state.messageIds[0] ?? "") === undefined) return false;
+  let last = -1;
+  for (const id of state.messageIds) last = Math.max(last, position.get(id) ?? -1);
+  for (let i = last + 1; i < records.length && records[i]!.role !== "user"; i++) {
     const record = records[i]!;
-    if (isSummaryReply(record) && !isOpenQuestion(record) && !covered.has(record.id)) return true;
+    if (isSummaryReply(record) && !isOpenQuestion(record)) return true;
   }
   return false;
 }

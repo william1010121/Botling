@@ -48,9 +48,10 @@ export interface BoardStatus { status: "loading" | "failed" | "stale"; run: numb
 
 /**
  * Asks in flight by your line before the board: `from` is the run of the failure the press retried (-1: none); `written` once the page saw the summary
- * being written for it (a summary that was being written and then is gone, with no failure, was dropped by the plugin: the press is over).
+ * being written for it (a summary that was being written and then is gone, with no failure, was dropped by the plugin: the press is over); `key` the
+ * summary the press is to replace ("" for a board with none): that one, still stale, is not the answer.
  */
-const asking = new Map<string, { from: number; at: number; written: boolean }>();
+const asking = new Map<string, { from: number; at: number; written: boolean; key: string }>();
 /** Asks that failed to start (the plugin refused or the call failed); a decoration's own failure is its status. */
 const failedAsks = new Set<string>();
 
@@ -60,10 +61,10 @@ export function resetBoardAsks(): void {
 }
 
 /** Starts an ask; false when one is already in flight (a second press, a double tap, does nothing). */
-function startAsk(head: string, from: number): boolean {
+function startAsk(head: string, from: number, key: string): boolean {
   if (asking.has(head)) return false;
   failedAsks.delete(head);
-  asking.set(head, { from, at: Date.now(), written: false });
+  asking.set(head, { from, at: Date.now(), written: false, key });
   return true;
 }
 
@@ -78,14 +79,15 @@ export function failAsk(head: string): void {
 }
 
 /**
- * What the page saw of the summary on the board of `head`: `"ready"` answers a press (true: the board turns to its summary, whatever its default);
- * a failure of a newer run than the press retried answers it too (the switch then shows the failure); anything else leaves it waiting.
+ * What the page saw of the summary `key` on the board of `head`: `"ready"` answers a press (true: the board turns to its summary, whatever its
+ * default), and so does a `stale` one that is not the summary the press was to replace (a new one the board outgrew while it was written); a failure
+ * of a newer run than the press retried answers it too (the switch then shows the failure); anything else leaves it waiting.
  */
-export function settleAsk(head: string | null, seen: "ready" | BoardStatus | undefined): boolean {
+export function settleAsk(head: string | null, seen: "ready" | BoardStatus | undefined, key = ""): boolean {
   const entry = head ? asking.get(head) : undefined;
   if (!head || !entry || !seen) return false;
-  if (seen === "ready") { asking.delete(head); failedAsks.delete(head); return true; }
-  // (`stale` answers nothing: the old summary is still the one drawn.)
+  // (The summary the press was to replace, still stale, answers nothing: it is still the one drawn.)
+  if (seen === "ready" || (seen.status === "stale" && key !== "" && key !== entry.key)) { asking.delete(head); failedAsks.delete(head); return true; }
   if (seen.status === "failed" && seen.run > entry.from) asking.delete(head);
   else if (seen.status === "loading") entry.written = true;
   return false;
@@ -182,7 +184,7 @@ function press(tab: HTMLElement, button: HTMLButtonElement): void {
   if (mode === "idle" || mode === "failed" || mode === "stale") {
     // No summary, or a stale one: ask for one (the page, `watchBoards`, passes it on). The button is busy from this press, whatever the plugin answers.
     const head = button.dataset.head;
-    if (!head || !startAsk(head, Number(button.dataset.run ?? -1))) return;
+    if (!head || !startAsk(head, Number(button.dataset.run ?? -1), button.dataset.key ?? "")) return;
     paint(tab.ownerDocument, button, "busy");
     tab.dispatchEvent(new CustomEvent(BOARD_ASK_EVENT, { bubbles: true, detail: { head } }));
     return;
@@ -220,6 +222,7 @@ export function syncTab(doc: Document, tab: HTMLElement | null, info: TabInfo, e
   if (again) {
     redo ??= addButton(doc, element, "board-tab-button board-tab-redo");
     paint(doc, redo, again);
+    if (redo.dataset.key !== info.key) redo.dataset.key = info.key;
     if (redo.dataset.head !== head) redo.dataset.head = head;
     if (redo.dataset.run !== run) redo.dataset.run = run;
   } else redo?.remove();

@@ -204,9 +204,9 @@ export class DecorationLayer {
     // board's summary is answered here: a ready summary turns the board to it (even the newest, whose default is its rows).
     const head = summary === undefined ? null : headOf(decoration.fold ?? [], state);
     const note = summary !== undefined && renderer.boardState ? this.guard(decoration.plugin, () => renderer.boardState!(decoration, state)) : undefined;
-    // (A ready summary that has a status is the old one of a board being summarized again: it does not answer the press, the new one does.)
-    if (summary === true && !note && settleAsk(head, "ready")) setBoardMode(id, "summary");
-    else settleAsk(head, note);
+    // A ready summary answers it: one with no status, or a stale one that is not the summary the press was to replace (settleAsk). The old one of a
+    // board being summarized again (`loading`, `failed`) does not: the new one does.
+    if (settleAsk(head, summary === true ? note ?? "ready" : note, summary === true ? id : "")) setBoardMode(id, "summary");
     const mode = summary ? boardMode(id, inNewestBoard(decoration.fold ?? [], state)) : null;
     for (const folded of placed.folded) if (!now.has(folded)) folded.classList.remove("decoration-folded");
     for (const line of decoration.fold ?? []) {
