@@ -56,14 +56,14 @@ const refresh = (decorations: DecorationView[] = current, extra: Partial<ChatSta
 };
 const rowsHtml = IDS.map((id) => `<div class="row ${id.startsWith("u") ? "user" : "bot"}" data-id="${id}"></div>`).join("");
 
-/** A fresh list and layer (the page just opened), whose renderer says `answer` for `boardSummary` (undefined: it has none). */
-function build(answer: boolean | undefined = true) {
+/** A fresh list and layer (the page just opened), whose renderer says `answer` for `boardSummary` (null: it has none). */
+function build(answer: boolean | null = true) {
   document.getElementById("deco")?.remove();
   list = document.createElement("div");
   list.id = "deco";
   list.innerHTML = rowsHtml;
   document.body.append(list);
-  ready = answer;
+  ready = answer ?? undefined;
   asked = 0;
   contexts = [];
   current = [];
@@ -75,7 +75,7 @@ function build(answer: boolean | undefined = true) {
       if (root.textContent !== String(decoration.data)) root.textContent = String(decoration.data);
     },
   };
-  if (answer !== undefined) renderer.boardSummary = () => { asked++; return ready; };
+  if (answer !== null) renderer.boardSummary = () => { asked++; return ready; };
   layer.register("p", renderer);
   // The page redraws the decorations and sorts the boards again when the switch is pressed (main.ts); the test does the same.
   list.addEventListener("ccb-board-mode", () => refresh());
@@ -280,7 +280,7 @@ describe("where the notes board's summary is not asked for", () => {
   });
 
   it("a plugin whose renderer has no `boardSummary` folds as it always did in the board style too: no switch, its card shown", () => {
-    build(undefined);
+    build(null);
     refresh([past()]);
     expect(folded()).toEqual(["a", "b", "c"]);
     expect(summary()!.hidden).toBe(false);

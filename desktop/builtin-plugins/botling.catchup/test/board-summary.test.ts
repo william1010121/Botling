@@ -22,7 +22,7 @@ const stateOf = (view: CatchUpView | null, extra: Partial<ChatState> = {}, lates
   intervalSummaries: view ? [view] : [], ...extra,
 });
 const row = (id: string) => document.querySelector<HTMLElement>(`#messages [data-id="${id}"]`)!;
-const folded = () => ["b1", "b2", "b3", "b4"].filter((id) => row(id).classList.contains("decoration-folded"));
+const folded = () => ["b1", "b2", "b3", "b4"].filter((id) => row(id)?.classList.contains("decoration-folded"));
 const tab = () => document.querySelector<HTMLElement>("#messages > .board-tab");
 const press = () => document.querySelector<HTMLButtonElement>("#messages > .board-tab button")!;
 const card = () => document.querySelector<HTMLElement>(".catchup-board-summary");
