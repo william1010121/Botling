@@ -517,6 +517,23 @@ describe("delivery: policy checkpoint", () => {
     expect(core.checkpoint({ task_id: id, run: 1, outcome: "complete", evidence: "e".repeat(16_000) })).toMatchObject({ outcome: "complete" });
   });
 
+  it("review probe: a refused checkpoint names null and number fields plainly, cuts the quoted outcome short, and gives no hint for a null arguments", async () => {
+    const { core, id } = await ended();
+    core.beginReport(id, 1);
+    const msg = (extra: Record<string, unknown>): string => {
+      try { core.checkpoint({ task_id: id, run: 1, ...extra }); } catch (error) { return (error as Error).message; }
+      throw new Error("expected the checkpoint to be refused");
+    };
+    expect(msg({ outcome: "complete", evidence: null })).toContain("(received null)");
+    expect(msg({ outcome: "complete", evidence: 5 })).toContain("(received a number)");
+    expect(msg({ outcome: null, evidence: "x" })).toContain("(received null)");
+    // the quoted outcome is about 40 characters: the opening quote, "bad\n" escaped, then the cut
+    const long = msg({ outcome: `bad\n${"z".repeat(500)}`, evidence: "x" });
+    expect(long).toContain(`(received "bad\\n${"z".repeat(34)}…)`);
+    expect(msg({ outcome: "accepted", evidence: "x", arguments: null })).not.toContain("arguments");
+    expect(msg({ outcome: "accepted", evidence: "x", arguments: [] })).toContain('not inside an "arguments" object');
+  });
+
   it("an uncertain hand-over stays uncertain until reconciled; a follow-up before the report was shown is refused", async () => {
     const { core, port, store, id } = await ended();
     await expect(core.message({ task_id: id, run: 1, message: "more" })).rejects.toThrow(/must be acknowledged/);
