@@ -394,6 +394,20 @@ describe("groupBoards: your line stays in the list, the rows after it go into on
     again.disconnect();
   });
 
+  it("a line of yours put into the middle of a board splits it: the part with more rows keeps the board (its rows do not move), the rest goes into a new one", () => {
+    const element = listOf(`${U("u1")}${B("a")}${B("b")}${B("c")}`);
+    groupBoards(element);
+    const board = element.querySelector(".board")!;
+    const watch = watchChanges(element);
+    byId(element, "b").before(...made(U("u3")));
+    groupBoards(element);
+    expect(shape(element)).toBe("u1 [a] u3 [b c]");
+    expect(element.querySelectorAll(".board")[1]).toBe(board);
+    // Moved: the line itself, the one row that left the board, and the board made for it ("?"); b and c stayed.
+    expect(touched(watch)).toEqual(["?", "a", "u3"]);
+    watch.disconnect();
+  });
+
   it("a board whose rows are all gone goes too; your line taken out lets the two boards around it be one", () => {
     const element = listOf(`${U("u1")}${B("a")}${U("u2")}${B("b")}`);
     groupBoards(element);
