@@ -6,6 +6,8 @@ import { sent } from "../src/bridge";
 import type { ChatState, MessageView } from "../src/types";
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+// jsdom has no CSS.escape; finding a row by id (the quote jump) uses it.
+(globalThis as { CSS?: unknown }).CSS ??= { escape: (value: string) => value };
 
 const FACE = "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=";
 const message = (id: string, role: MessageView["role"], extra: Partial<MessageView> = {}): MessageView => ({
