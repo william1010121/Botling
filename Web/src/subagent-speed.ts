@@ -48,7 +48,8 @@ export function showMainSpeed(state: ChatState, root: ParentNode = document): vo
     row = node.matches(".row.bot") ? (node as HTMLElement) : node.querySelector<HTMLElement>(":scope > .row.bot");
   }
   if (!row) return;
-  let line = row.querySelector<HTMLElement>(".speaker");
+  // The byline of a note (messages.ts `addByline`) is that line too: the speed goes beside the name.
+  let line = row.querySelector<HTMLElement>(".speaker, .note-by");
   let created = false;
   if (!line) {
     const column = row.querySelector<HTMLElement>(".speaker-column, .bot-column, .reaction-message-column");

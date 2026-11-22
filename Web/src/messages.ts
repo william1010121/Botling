@@ -2,6 +2,7 @@ import { post } from "./bridge";
 import { t } from "./i18n";
 import { acceptPictures, type Picture } from "./pictures";
 import { canInjectCharts, chartInjectButton } from "./chart-overlays";
+import { engineIcon, engineKey, ENGINE_NAMES } from "./engine-icons";
 import type { ComponentRender } from "./plugins";
 import { attachmentStrip, botBody, chevron, jumpTo } from "./message-body";
 import { taskChips } from "./tasks";
@@ -49,13 +50,16 @@ const flagIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" st
 const moreIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>`;
 const replyIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>`;
 
-/** One message, as the element that goes in the chat. `botId`: the bot whose chat it is in (a plugin's component is told it, `ComponentContext`). */
-export function messageElement(message: MessageView, components: Record<string, ComponentInfo>, botId: string | null = null): HTMLElement {
+/**
+ * One message, as the element that goes in the chat. `botId`: the bot whose chat it is in (a plugin's component is told it, `ComponentContext`).
+ * `botName`: its name, which your own line's question row shows beside the bot's face on a narrow page.
+ */
+export function messageElement(message: MessageView, components: Record<string, ComponentInfo>, botId: string | null = null, botName: string | null = null): HTMLElement {
   const row = document.createElement("div");
   row.className = `row ${message.role}`;
   row.dataset.id = message.id;
 
-  drawRole(row, message, components, botId);
+  drawRole(row, message, components, botId, botName);
   const tasks = row.querySelector<HTMLElement>(".task-chips");
   if (tasks || message.reactionEnabled || message.seen?.length) {
     let holder = row.querySelector<HTMLElement>(".user-body, .speaker-column, .bot-column");
@@ -78,6 +82,8 @@ export function messageElement(message: MessageView, components: Record<string, 
       holder.append(footer);
     }
   }
+  // A bot's reply is a note on the board: a line on top says who wrote it (engine mark, face, name).
+  if (message.role === "bot") addByline(row, message);
   for (const { plugin, handler } of extensions.afterRender) {
     extensions.guard(plugin, () => handler(row, { id: message.id, role: message.role, text: message.text }));
   }
@@ -160,11 +166,70 @@ export function seenMarks(seen: SeenView[]): HTMLElement {
   return marks;
 }
 
-function drawRole(row: HTMLElement, message: MessageView, components: Record<string, ComponentInfo>, botId: string | null): void {
+/**
+ * The byline of a note (notes board): the engine's mark (its name is the tooltip), the writer's small face and the name. It is the
+ * message's own `.speaker` line when it has one (a group chat, a bot with two heads: the text stays "garden · Codex", the engine's
+ * words hidden behind its mark), else a `.note-by` line of its own at the top of the note (the column, or the bubble itself).
+ */
+function addByline(row: HTMLElement, message: MessageView): void {
+  row.classList.add("note");
+  const engine = engineKey(message.sourceEngine);
+  let line = row.querySelector<HTMLElement>(":scope > .speaker-column > .speaker");
+  const own = !line;
+  if (!line) {
+    line = document.createElement("div");
+    if (message.sourceAuthor) {
+      const name = document.createElement("span");
+      name.className = "note-name";
+      name.textContent = message.sourceAuthor;
+      line.append(name);
+    }
+  } else {
+    const text = line.textContent ?? "";
+    const suffix = engine ? ` · ${ENGINE_NAMES[engine]}` : "";
+    line.textContent = "";
+    const name = document.createElement("span");
+    name.className = "note-name";
+    name.textContent = suffix && text.endsWith(suffix) ? text.slice(0, -suffix.length) : text;
+    line.append(name);
+    if (suffix && text.endsWith(suffix)) {
+      const words = document.createElement("span");
+      words.className = "engine-text";
+      words.textContent = suffix;
+      line.append(words);
+    }
+  }
+  line.classList.add("note-by");
+  const marks: HTMLElement[] = [];
+  if (engine) marks.push(engineIcon(engine));
+  if (message.avatar) {
+    const face = document.createElement("img");
+    face.className = "mini-avatar note-face";
+    face.alt = "";
+    face.src = message.avatar;
+    face.title = message.sourceAuthor ?? "";
+    marks.push(face);
+  }
+  line.prepend(...marks);
+  if (!own) return;
+  const note = row.querySelector<HTMLElement>(":scope > .speaker-column, :scope > .bot-column, :scope > .reaction-message-column");
+  if (note) { note.prepend(line); return; }
+  // Only a bubble (no reactions, no column): it gets a column, as a decoration's does (decorations.ts), so the byline is not inside the bubble's own parts.
+  const bubble = row.querySelector<HTMLElement>(":scope > .bot-bubble");
+  if (!bubble) return;
+  const column = document.createElement("div");
+  column.className = "bot-column";
+  bubble.replaceWith(column);
+  column.append(line, bubble);
+}
+
+function drawRole(row: HTMLElement, message: MessageView, components: Record<string, ComponentInfo>, botId: string | null, botName: string | null): void {
   switch (message.role) {
     case "user":
       // The chat's background work never goes under your own line, only under the bot's.
       row.append(userBody(message), replyButton(message));
+      // The question row opens its turn with the face of the bot you asked (and, on a narrow page, its name).
+      if (message.avatar) row.prepend(askFace(message.avatar, botName));
       break;
     case "bot":
     case "notice": {
@@ -270,6 +335,23 @@ function feedbackRelay(message: MessageView, note: { about: string; words: strin
   column.append(card);
   if (message.attachments?.length) column.append(attachmentStrip(message.attachments));
   return column;
+}
+
+/** The bot's face at the head of a question row; its name (shown on a narrow page, tooltip always). */
+function askFace(src: string, name: string | null): HTMLElement {
+  const face = document.createElement("span");
+  face.className = "ask-face";
+  const image = avatar(src);
+  image.classList.add("ask-avatar");
+  face.append(image);
+  if (name) {
+    face.title = name;
+    const label = document.createElement("span");
+    label.className = "ask-name";
+    label.textContent = name;
+    face.append(label);
+  }
+  return face;
 }
 
 export function avatar(src: string | null): HTMLElement {

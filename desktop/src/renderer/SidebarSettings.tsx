@@ -111,8 +111,6 @@ export function SidebarSettings({ client, settings, plugins, doctor, compact = f
         {attention && <span className="doctor-dot" role="img" aria-label="Claude Code needs attention" style={{ position: "absolute", right: 2, top: 2, width: 7, height: 7, borderRadius: "50%", background: "var(--error)", pointerEvents: "none" }} />}
       </button>
       {open && <ShellOverlay revealImmediately><div ref={panel} id={id} className="sidebar-settings-popover quick-settings" role="dialog" aria-label="Quick settings" style={position}>
-        <QuickRow label={words.chatStyle} value={shown?.chatStyle ?? "bubble"} disabled={!shown || saving} onChange={(value) => void change({ key: "chatStyle", value })}
-          options={[{ value: "bubble", label: words.bubble }, { value: "flat", label: words.flat }]} />
         <QuickRow label={words.appearance} value={shown?.appTheme ?? "dark"} disabled={!shown || saving} onChange={(value) => void change({ key: "appTheme", value })}
           options={[{ value: "dark", label: words.dark }, { value: "light", label: words.light }, { value: "system", label: words.system }]} />
         <QuickRow label={words.titleBar} value={shown?.titleBar ?? "auto"} disabled={!shown || saving} onChange={(value) => void change({ key: "titleBar", value })}

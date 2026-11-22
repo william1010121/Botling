@@ -1,6 +1,7 @@
 /* Pins (botling.board): the pin bar on a component in a reply, the pin dialog, the chips above the input box and floating cards. */
 /* Pinned components: the hover bar on a chat component, the pin dialog, the toast. */
-.pin-holder { position: relative; }
+/* The pin bar (two icons, ~64px) floats over the card's top-right corner; what a card draws there stops short of it by `--pin-reserve`. */
+.pin-holder { position: relative; --pin-reserve: 64px; }
 .pin-bar {
   position: absolute; top: calc(var(--chat-overlay-inset) * -1); right: calc(var(--chat-overlay-inset) + 38px); z-index: 3; display: flex; gap: 2px; padding: 2px;
   background: var(--user-bubble); border: 1px solid var(--strong-line); border-radius: 9px; box-shadow: 0 6px 16px rgb(0 0 0 / calc(0.45 * var(--shade, 1)));

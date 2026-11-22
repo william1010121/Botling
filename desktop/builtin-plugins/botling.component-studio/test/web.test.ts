@@ -99,7 +99,8 @@ describe("the chips under a reply", () => {
     const page = draw({ m1: [chip({ status: "building" })] });
     const row = page.querySelector<HTMLElement>(".row[data-id='m1']")!;
     const column = row.querySelector<HTMLElement>(":scope > .bot-column")!;
-    expect([...column.children].map((el) => el.className)).toEqual(["bubble bot-bubble", "decoration-extra spec-decoration"].map((c) => expect.stringContaining(c.split(" ")[0]!)));
+    // (The note's byline, `.note-by`, heads the column; the reply's own parts are as the chat drew them before.)
+    expect([...column.children].filter((el) => !el.classList.contains("note-by")).map((el) => el.className)).toEqual(["bubble bot-bubble", "decoration-extra spec-decoration"].map((c) => expect.stringContaining(c.split(" ")[0]!)));
     expect(column.lastElementChild!.querySelector(".spec-chips")).not.toBeNull();
   });
 

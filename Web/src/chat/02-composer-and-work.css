@@ -47,7 +47,7 @@ button.primary:disabled { opacity: 0.4; cursor: default; }
 @keyframes blink { 0%, 100% { opacity: 0.25; } 50% { opacity: 1; } }
 
 /* The input box */
-#composer-slot { max-width: 640px; width: 100%; margin: 0 auto; padding: 8px var(--chat-gutter) 24px; }
+#composer-slot { max-width: var(--chat-max); width: 100%; margin: 0 auto; padding: 8px var(--chat-gutter) 24px; }
 .composer { position: relative; background: var(--bubble); border: 1px solid var(--border); border-radius: 16px; container: composer / inline-size; }
 /* Under the text: + and "Answer with" on the left, send on the right. */
 /* Its boxes are 32px with a 16px icon: half the inset puts the icon where the text of the rows above starts. */

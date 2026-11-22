@@ -57,7 +57,7 @@
 
 /* ---- Multi-group checklist grid ---- */
 .md-checklist-grid {
-  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
   gap: 10px; align-items: start; margin: 10px 0; min-width: 0;
 }
 @media (width < 480px) { .md-checklist-grid { grid-template-columns: minmax(0, 1fr); } }

@@ -40,8 +40,8 @@ const adoptedTokens = {
   // Text on an --orange fill (696cc026): set in the shell's own stylesheet, dark on the dark look, white on the light look.
   "--on-orange": { dark: "#1A1206", light: "#fff" },
 };
-// Shell tokens the chat page reads now though it did not before (none after worker-card dot removal).
-const chatAdoptedTokens: Record<string, { dark: string; light: string }> = {};
+// Shell tokens the chat page reads now though it did not before: the notes board's band (chat/07-notes-board.css, 2026-11-22).
+const chatAdoptedTokens: Record<string, { dark: string; light: string }> = { "--side": { dark: "#141417", light: "#EDEDF0" } };
 // The light look (Botling 2's Settings → Appearance → App) moved the shell's and chat's remaining
 // hard-coded colours onto tokens; each dark value is the colour that was written there before.
 const lightLookTokens = {
@@ -70,6 +70,8 @@ const chatBefore = {
   "--claude": "#D97757", "--codex": "#6E9BFF",
   // Not colours: the chat's spacing (card-grid-margins), set once in chat/01-page-and-messages.css and read by the chat's rules.
   "--chat-gutter": "24px", "--chat-inset": "16px", "--chat-overlay-inset": "6px", "--long-reply-fold": "11rem",
+  // The notes board (2026-11-22): the transcript's widest line, the board's padding and corner, and the room kept under the newest board.
+  "--chat-max": "1100px", "--board-pad": "12px", "--board-radius": "18px", "--board-reserve": "90px",
 };
 const chatLightBefore = { "--border": "#DADADF", "--raised": "#FFFFFF", "--claude": "#C2603F", "--codex": "#3D6FE0" };
 

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The ☀ quick settings popover's rows (compact chrome, part A): Chat style, Appearance and Title bar are value+▾ rows that send
+// The ☀ quick settings popover's rows (compact chrome, part A): Appearance and Title bar are value+▾ rows that send
 // `settings.set`; "More switches…" opens the rest. jsdom only: no window, no focus taken.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -33,11 +33,11 @@ function choose(select: HTMLSelectElement, value: string) {
 describe("QuickRow", () => {
   it("shows its current value next to the ▾ and reports a new choice", async () => {
     const onChange = vi.fn();
-    await act(async () => root.render(createElement(QuickRow, { label: "Chat style", value: "flat", options: [{ value: "bubble", label: "Bubble" }, { value: "flat", label: "Flat" }], onChange })));
-    expect(host.querySelector(".qs-label")?.textContent).toBe("Chat style");
-    expect(host.querySelector(".qs-current")?.textContent).toBe("Flat");
-    await choose(host.querySelector("select")!, "bubble");
-    expect(onChange).toHaveBeenCalledWith("bubble");
+    await act(async () => root.render(createElement(QuickRow, { label: "Appearance", value: "light", options: [{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }], onChange })));
+    expect(host.querySelector(".qs-label")?.textContent).toBe("Appearance");
+    expect(host.querySelector(".qs-current")?.textContent).toBe("Light");
+    await choose(host.querySelector("select")!, "dark");
+    expect(onChange).toHaveBeenCalledWith("dark");
   });
 });
 
@@ -50,10 +50,11 @@ describe("the quick settings popover", () => {
     return request;
   }
 
-  it("has Chat style, Appearance and Title bar rows with their defaults, and the link to all settings", async () => {
+  it("has Appearance and Title bar rows with their defaults (no Chat style row: the chat has one look), and the link to all settings", async () => {
     await open();
     const rows = [...host.querySelectorAll(".qs-row")].map((row) => [row.querySelector(".qs-label")?.textContent, row.querySelector(".qs-current")?.textContent]);
-    expect(rows).toEqual([["Chat style", "Bubble"], ["Appearance", "Dark"], ["Title bar", "Auto-hide"]]);
+    expect(rows).toEqual([["Appearance", "Dark"], ["Title bar", "Auto-hide"]]);
+    expect(host.querySelector('select[aria-label="Chat style"]')).toBeNull();
     expect(host.querySelector(".all-settings")?.textContent).toContain("All settings");
     expect(host.querySelector(".qs-more")).toBeNull();
   });
@@ -66,24 +67,22 @@ describe("the quick settings popover", () => {
     await act(async () => root.render(createElement(SidebarSettings, { client, settings, plugins: null, settingsOpen: false, onOpen: vi.fn() })));
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
     await choose(host.querySelector<HTMLSelectElement>('select[aria-label="Title bar"]')!, "always");
-    for (const label of ["Chat style", "Appearance", "Title bar"]) expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!.disabled).toBe(true);
+    for (const label of ["Appearance", "Title bar"]) expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!.disabled).toBe(true);
     await act(async () => { finish({ ...settings, titleBar: "always" }); });
-    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Chat style"]')!.disabled).toBe(false);
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Appearance"]')!.disabled).toBe(false);
   });
 
   it("puts the keyboard focus on the first row's menu when it opens", async () => {
     await open();
-    expect(document.activeElement).toBe(host.querySelector('select[aria-label="Chat style"]'));
+    expect(document.activeElement).toBe(host.querySelector('select[aria-label="Appearance"]'));
   });
 
-  it("sends each choice as settings.set: chatStyle, appTheme, titleBar", async () => {
+  it("sends each choice as settings.set: appTheme, titleBar", async () => {
     const request = await open();
     const selects = [...host.querySelectorAll<HTMLSelectElement>(".qs-row select")];
-    await choose(selects[0]!, "flat");
-    expect(request).toHaveBeenLastCalledWith({ type: "settings.set", change: { key: "chatStyle", value: "flat" } });
-    await choose(selects[1]!, "light");
+    await choose(selects[0]!, "light");
     expect(request).toHaveBeenLastCalledWith({ type: "settings.set", change: { key: "appTheme", value: "light" } });
-    await choose(selects[2]!, "always");
+    await choose(selects[1]!, "always");
     expect(request).toHaveBeenLastCalledWith({ type: "settings.set", change: { key: "titleBar", value: "always" } });
   });
 

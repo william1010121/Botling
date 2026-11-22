@@ -1,6 +1,6 @@
 // The chat's spacing (user report 2026-11-21: "平鋪的時候他跟左右要有 margin … 很多地方 margin 都會有一點卡"): one shared set of tokens
 // (`--chat-gutter` outside, `--chat-inset` inside, `--chat-overlay-inset` for hover bars) instead of 24 / 18 / 14 / 8 / 6 / -4 / -6 typed
-// on each rule; in the Flat style a figure has a frame (the bubble is gone and the component's contract says the bubble is its frame);
+// on each rule; a figure has no frame of its own (the note is its frame);
 // the three rows of the input box share one inset; the hover bars sit on one token. Nothing is opened: the stylesheets are read as text
 // (as rail-foot-overlay-layout.test.ts does), so no window is made and no focus is taken.
 import { readFileSync } from "node:fs";
@@ -58,22 +58,19 @@ describe("the spacing tokens", () => {
   });
 });
 
-describe("Flat style: a figure has a frame, inset from the page's edge", () => {
-  it("`.figure` gets the app's own frame (bubble colour, the composer's border and a radius) and an inset by --chat-inset", () => {
-    expect(need("body.chat-flat .figure", "background")).toBe("var(--bubble)");
-    expect(need("body.chat-flat .figure", "border")).toMatch(/^1px solid var\(--border\)$/);
-    expect(need("body.chat-flat .figure", "border-radius")).toBe("12px");
-    expect(sides(need("body.chat-flat .figure", "padding")).left).toBe("var(--chat-inset)");
-    expect(sides(need("body.chat-flat .figure", "padding")).right).toBe("var(--chat-inset)");
-  });
-
-  it("the frame is drawn only in Flat: a bubble already is the frame in the other style", () => {
+describe("a figure has no frame of its own: the note is its frame", () => {
+  it("`.figure` draws no background or border (the Flat style's frame is gone; the bubble, or the note's column, is the frame)", () => {
     expect(value(".figure", "background")).toBeUndefined();
     expect(value(".figure", "border")).toBeUndefined();
+    expect(page).not.toContain("chat-flat");
   });
 
-  it("the user's line in Flat starts at the page's text edge and carries its inset in the tile (text and tile share --chat-inset)", () => {
-    expect(sides(need("body.chat-flat .user-bubble", "padding")).left).toBe("var(--chat-inset)");
+  it("a note is padded by --chat-inset like the bubble it replaces (the column that is the note, and the user's tile)", () => {
+    // (Read from the text: parseCss splits a selector list at every comma, including the ones inside :is().)
+    const note = page.match(/#messages \.row\.note > :is\(\.speaker-column, \.bot-column, \.reaction-message-column\) \{([^}]*)\}/)?.[1];
+    expect(note, "the note's column rule").toBeDefined();
+    expect(note).toMatch(/padding: 12px var\(--chat-inset\);/);
+    expect(sides(need(".user-bubble", "padding")).left).toBe("var(--chat-inset)");
   });
 });
 
