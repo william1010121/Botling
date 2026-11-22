@@ -39,7 +39,7 @@ const scroller = () => document.getElementById("scroller")!;
 const child = (id: string) => list().querySelector<HTMLElement>(`[data-id="${id}"]`)!;
 const boards = () => [...list().querySelectorAll<HTMLElement>(".board")];
 /** The list as ids: your lines (and anything else in the list itself) by id, each board as [its rows]. */
-const shape = () => [...list().children].map((node) => {
+const shape = () => [...list().children].filter((node) => !node.classList.contains("board-tab")).map((node) => {
   const name = (el: Element) => (el as HTMLElement).dataset.id ?? el.className.split(" ").filter((word) => word !== "row")[0] ?? "row";
   return node.classList.contains("board") ? `[${[...node.children].map(name).join(" ")}]` : name(node);
 }).join(" ");
@@ -262,7 +262,7 @@ describe("the reading place of a chat left scrolled up is kept by unit", () => {
     // The first unit (a board, since the window starts inside a turn) fills the 600px view; your line is below it.
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
       if (this === scroller()) return rect(0, 600);
-      const at = [...list().children].indexOf(this);
+      const at = [...list().children].filter((node) => !node.classList.contains("board-tab")).indexOf(this);
       return at < 0 ? rect(0, 0) : rect([0, 700, 900][at] ?? 1100, at === 0 ? 700 : 200);
     };
     try {
@@ -289,7 +289,7 @@ describe("an older page put in front keeps the place you read inside the top boa
     // The page: a 600px view; the first unit (the board) at its top, 640px tall; inside a board each row is 100px, under 12px of padding.
     HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
       if (this === scroller()) return rect(0, 600);
-      const at = [...list().children].indexOf(this);
+      const at = [...list().children].filter((node) => !node.classList.contains("board-tab")).indexOf(this);
       if (at >= 0) return rect(at === 0 ? 0 : 640 + at * 100, at === 0 ? 640 : 100);
       const board = this.parentElement;
       if (board?.classList.contains("board")) {
@@ -452,7 +452,7 @@ describe("decorations among a board's rows", () => {
   const decoShape = () => {
     const root = document.getElementById("deco")!;
     const name = (el: Element) => (el as HTMLElement).dataset.id ?? `[${(el as HTMLElement).dataset.key}]`;
-    return [...root.children].map((node) => (node.classList.contains("board") ? `{${[...node.children].map(name).join(" ")}}` : name(node))).join(" ");
+    return [...root.children].filter((node) => !node.classList.contains("board-tab")).map((node) => (node.classList.contains("board") ? `{${[...node.children].map(name).join(" ")}}` : name(node))).join(" ");
   };
   const decoState = (decorations: DecorationView[]): ChatState => state([], { botID: "deco", decorations });
   // (Draws its words only when they change: a draw that rewrote them every time would be a change the list did not need.)

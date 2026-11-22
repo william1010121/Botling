@@ -7,14 +7,13 @@
 //   your line   a `.row.user`, or the `.stamped` wrapper holding one: a child of the list, never inside a board (nothing is drawn for it)
 //   .board      a div, a child of the list, holding every row after your line up to your next line (replies, decorations, the typing
 //               bubble, call-in lines); `.board-empty` when none of them is shown (folded away, hidden): it takes no room
-//   .board-tab  a zero-height div before a board whose summary is ready: the switch on the board's top-left edge (board-summary.ts)
+//   .board-tab  a zero-height div before every board that has a reply: the switch on the board's top-left edge (board-summary.ts): between summary
+//               and rows when the summary is ready, otherwise the button that asks for one
 //
 // A row already drawn is never moved when it can stay: the wrapper that holds most of a run is reused, rows go in by position, and only a
 // row that is out of place moves (a moved component frame loads again). In the Bubble style, and in a subagent's view, nothing is wrapped.
 
-import { syncTab } from "./board-summary";
-/** The switch's event (board-summary.ts), for the page (main.ts) to hear it without one more import line (main.ts is at the 800-line cap). */
-export { BOARD_MODE_EVENT } from "./board-summary";
+import { BOARD_ASK_EVENT, BOARD_MODE_EVENT, failAsk, syncTab, type BoardStatus, type TabInfo } from "./board-summary";
 import { isBoard, isTab, rowsOf } from "./rows";
 
 /**
@@ -43,6 +42,43 @@ const tabs = new WeakMap<HTMLElement, HTMLElement>();
 /** A summary's element in a run: the decoration that made its board a summarized one (decorations.ts marks it `data-board-mode`). */
 function summaryOf(rows: HTMLElement[]): HTMLElement | undefined {
   return rows.find((row) => !!row.dataset.boardMode);
+}
+
+/** A reply (a bot's or an app notice's row, not the typing row): what a board needs to have a switch. */
+function isReply(row: HTMLElement): boolean {
+  return row.classList.contains("row") && (row.classList.contains("bot") || row.classList.contains("notice")) && !row.classList.contains("typing") && !!row.dataset.id;
+}
+
+/** Your line's id: a user row, or the one inside its timestamp wrapper. */
+function headId(head: HTMLElement): string | null {
+  return (head.classList.contains("row") ? head : head.querySelector<HTMLElement>(":scope > .row.user"))?.dataset.id ?? null;
+}
+
+/** What the page has for a board's switch: its ready summary, or one that is being written or failed (decorations.ts marks it `data-board-status`). */
+function tabInfo(rows: HTMLElement[], head: HTMLElement | null): TabInfo | null {
+  const summary = summaryOf(rows);
+  const noted = summary ? undefined : rows.find((row) => !!row.dataset.boardStatus);
+  const id = head ? headId(head) : null;
+  if (!summary && !noted && !(id && rows.some(isReply))) return null;
+  const status: BoardStatus | null = noted ? { status: noted.dataset.boardStatus === "failed" ? "failed" : "loading", run: Number(noted.dataset.boardRun ?? -1) } : null;
+  return {
+    mode: summary ? (summary.dataset.boardMode === "original" ? "original" : "summary") : null, key: summary?.dataset.boardKey ?? "", head: id, status,
+  };
+}
+
+/**
+ * The page's side of the switches (one call from main.ts, which is at the 800-line cap): a press that changes the mode makes the page draw and sort
+ * again (`sort`); a press on a switch with no summary asks the plugins for one (`ask`, decorations.ts) and sorts again when that did not start, so the
+ * switch shows failed.
+ */
+export function watchBoards(list: HTMLElement, sort: () => void, ask: (head: string) => Promise<boolean>): void {
+  list.addEventListener(BOARD_MODE_EVENT, sort);
+  list.addEventListener(BOARD_ASK_EVENT, (event) => {
+    const head = (event as CustomEvent<{ head?: string }>).detail?.head;
+    if (!head) return;
+    const failed = () => { failAsk(head); sort(); };
+    ask(head).then((started) => { if (!started) failed(); }, failed);
+  });
 }
 
 /** Takes every board off (its rows go back into the list, in place) and every switch with them. */
@@ -101,18 +137,20 @@ export function groupBoards(list: HTMLElement, on = true): void {
     }
   }
   // The list holds your lines and the boards, in order; a board that holds nothing any more goes.
-  // A board with a ready summary has its switch just before it (a zero-height item: the gap before the board is as without it, chat/07-notes-board.css).
+  // A board with a reply (or a summary) has its switch just before it (a zero-height item: the gap before the board is as without it, chat/07-notes-board.css).
   const wanted: HTMLElement[] = [];
+  let before: HTMLElement | null = null;
   for (const unit of units) {
-    if (!Array.isArray(unit)) { wanted.push(unit); continue; }
+    if (!Array.isArray(unit)) { wanted.push(unit); before = unit; continue; }
     const board = boardOf.get(unit)!;
-    const marker = summaryOf(unit);
-    if (marker) {
-      const tab = syncTab(list.ownerDocument, tabs.get(board) ?? null, marker, unit.every(isHidden));
+    const info = tabInfo(unit, before);
+    if (info) {
+      const tab = syncTab(list.ownerDocument, tabs.get(board) ?? null, info, unit.every(isHidden));
       tabs.set(board, tab);
       wanted.push(tab);
     } else tabs.delete(board);
     wanted.push(board);
+    before = null;
   }
   const keep = new Set<Element>(wanted);
   let at = list.firstElementChild;

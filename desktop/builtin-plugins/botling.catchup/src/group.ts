@@ -146,6 +146,19 @@ export function catchUpRenderer(): DecorationRenderer {
       const view = viewOf(decoration);
       return view.kind === "interval" ? boardStyle(state) && boardReady(view) : undefined;
     },
+    // A board's summary that is not ready: being written (by any request), or failed after the user asked (the switch or the footer button). An
+    // automatic failure stays quiet, as it always did. `attempt` grows with each run, so a retry is not answered by the failure it retried.
+    boardState(decoration) {
+      const view = viewOf(decoration);
+      if (view.kind !== "interval" || boardReady(view)) return undefined;
+      const run = view.attempt ?? 0;
+      if (view.state === "loading") return { status: "loading", run };
+      return view.state === "failed" && view.requestedBy === "user" ? { status: "failed", run } : undefined;
+    },
+    // The switch of a board with no summary: the same call as the footer's "Summarize N replies" (the program part's `interval`: one model call).
+    boardAsk(head, state) {
+      return page.call("interval", { botId: state.botID, userMessageId: head }).then((answer) => (answer as { started?: unknown } | null)?.started === true);
+    },
     draw(root, decoration, context) {
       const view = viewOf(decoration);
       let group = groups.get(root);

@@ -120,6 +120,9 @@ export function isLongBoard(source: ChatRecord[], threshold: number): boolean {
   return characters >= BOARD_TEXT_LIMIT;
 }
 
+/** A board as it stands: its lines and how long each is (a reply still being written grows in place, so its id alone says nothing). */
+const boardSignature = (source: ChatRecord[]) => source.map((m) => `${m.id}:${m.text.length}`).join("|");
+
 /** The closed boards of a chat, newest last: each user line's interval up to the next user line, with its folding lines (not the open one at the end). */
 function closedBoards(records: ChatRecord[]): ChatRecord[][] {
   const users = records.flatMap((record, index) => (record.role === "user" ? [index] : []));
@@ -336,6 +339,13 @@ export interface CatchUpState {
   manual: boolean;
   automatic: boolean;
   requestedBy: string | null;
+  /** The ticket of the latest run (grows across the whole chat's runs): a retry is newer than the failure it retried. */
+  attempt: number;
+  /**
+   * Asked for by hand while its board was still being written (nothing of yours after it): the board as it stood then (`boardSignature`). Such a
+   * summary is the board's final one only if your next line finds the board unchanged (`settleOpen`); until then it is not in the cache.
+   */
+  open?: string;
 }
 
 /** summaries.json in the plugin's storage (1.x's and 2.0's catchup-summaries.json, migrate.ts): ≤ 200 summaries by range. */
@@ -422,6 +432,7 @@ export interface CatchUpChat {
 
 export interface CatchUpViewData {
   key: string;
+  attempt: number;
   ids: string[];
   count: number;
   heads: number | null;
@@ -512,7 +523,25 @@ export class CatchUps {
     if (!this.options.boardStyle?.() || !last || last.id !== messageId || last.role !== "user") return;
     if (!chat.records.slice(0, -1).some((m) => m.role === "user")) return;
     const source = foldable(intervalMessages(chat.records));
+    this.settleOpen(chat, source);
     if (isLongBoard(source, this.options.settings().intervalSummaryThreshold)) this.beginInterval(chat, source, true);
+  }
+
+  /**
+   * Your line closed the board `source`: a summary asked for by hand while it was still being written (`open`) is its final one only when the board is
+   * exactly as it was then (same lines, same lengths): it is then kept, and cached once ready. Any other one is stale and is dropped (a long board
+   * then gets its automatic summary as always, a short one none): a summary still on its way for it is dropped too and never cached.
+   */
+  private settleOpen(chat: CatchUpChat, source: ChatRecord[]) {
+    const book = this.intervals.get(chat.id);
+    if (!book || !source.length) return;
+    const signature = boardSignature(source);
+    for (const [key, state] of [...book]) {
+      if (state.open === undefined || state.messageIds[0] !== source[0]!.id) continue;
+      if (state.open !== signature) { book.delete(key); continue; }
+      state.open = undefined;
+      if (state.phase === "ready") this.options.cache.store(key, state.bullets, state.model, state.requestedBy);
+    }
   }
 
   /**
@@ -524,15 +553,23 @@ export class CatchUps {
     const threshold = this.options.settings().intervalSummaryThreshold;
     const language = this.options.language();
     for (const source of closedBoards(chat.records).slice(-RESTORE_LIMIT)) {
-      if (replyCount(source) && isLongBoard(source, threshold) && this.options.cache.get(rangeKey(source, language))) this.beginInterval(chat, source, true);
+      if (!replyCount(source)) continue;
+      const cached = this.options.cache.get(rangeKey(source, language));
+      // A long board's summary, or any board's one the user asked for (the switch, or the footer button): a short board's automatic one (the Bubble style's) stays away.
+      if (cached && (isLongBoard(source, threshold) || cached.requestedBy === "user")) this.beginInterval(chat, source, true);
     }
   }
 
-  /** The footer's button under a user line (`summarizeInterval`). */
+  /**
+   * The footer's button under a user line (`summarizeInterval`), and the notes board's switch on a board with no summary (the same call: the same
+   * summarizer, prompt and engine; one model call, and a press on a summary being written or ready starts none). A board still being written (none
+   * of your lines after it) is summarized as it stands, marked `open`: see `settleOpen`.
+   */
   interval(chat: CatchUpChat, userId: string): boolean {
     const source = foldable(intervalAfter(chat.records, userId));
     if (!replyCount(source)) return false;
-    this.beginInterval(chat, source, false);
+    const from = chat.records.findIndex((m) => m.id === userId && m.role === "user");
+    this.beginInterval(chat, source, false, !chat.records.slice(from + 1).some((m) => m.role === "user"));
     return true;
   }
 
@@ -558,7 +595,7 @@ export class CatchUps {
     else this.options.changed(chat.id);
   }
 
-  private beginInterval(chat: CatchUpChat, messages: ChatRecord[], automatic: boolean) {
+  private beginInterval(chat: CatchUpChat, messages: ChatRecord[], automatic: boolean, open = false) {
     const key = rangeKey(messages, this.options.language());
     let book = this.intervals.get(chat.id);
     if (!book) { book = new Map(); this.intervals.set(chat.id, book); }
@@ -570,6 +607,7 @@ export class CatchUps {
     // A growing open interval replaces its own earlier range, never overlaps it.
     for (const [oldKey, old] of book) if (oldKey !== key && old.messageIds[0] === messages[0]?.id) book.delete(oldKey);
     const state = this.fresh(key, messages, true, automatic, automatic ? null : "user");
+    if (open) state.open = boardSignature(messages);
     book.set(key, state);
     if (state.phase === "loading") this.run(chat, messages, state, "interval");
     else this.options.changed(chat.id);
@@ -577,13 +615,15 @@ export class CatchUps {
 
   private fresh(key: string, messages: ChatRecord[], manual: boolean, automatic: boolean, requestedBy: string | null): CatchUpState {
     const settings = this.options.settings();
-    const state: CatchUpState = { key, messageIds: messages.map((m) => m.id), phase: "loading", bullets: [], error: null, model: settings.model, engine: settings.engine, manual, automatic, requestedBy };
+    const state: CatchUpState = { key, messageIds: messages.map((m) => m.id), phase: "loading", bullets: [], error: null, model: settings.model, engine: settings.engine, manual, automatic, requestedBy, attempt: 0 };
     const cached = this.options.cache.get(key);
     if (cached) Object.assign(state, { phase: "ready", bullets: cached.bullets, model: cached.model, requestedBy: cached.requestedBy ?? null });
     return state;
   }
 
   private run(chat: CatchUpChat, messages: ChatRecord[], state: CatchUpState, kind: "group" | "interval") {
+    const ticket = ++this.generation;
+    state.attempt = ticket;
     this.options.changed(chat.id);
     const summarizer = this.options.summarizer;
     if (!summarizer) {
@@ -593,7 +633,6 @@ export class CatchUps {
     }
     const settings = this.options.settings();
     const prompt = summaryPrompt(messages, settings.writingPrompt, (m) => catchUpName(m, chat.name));
-    const ticket = ++this.generation;
     const slot = `${chat.id}/${kind}/${state.key}`;
     this.running.set(slot, ticket);
     summarizer(prompt, state.model, this.options.language(), state.engine).then(
@@ -601,7 +640,8 @@ export class CatchUps {
         if (this.running.get(slot) !== ticket) return;
         this.running.delete(slot);
         Object.assign(state, { phase: "ready", bullets });
-        this.options.cache.store(state.key, bullets, state.model, state.requestedBy);
+        // A summary of a board still being written is not its final one: it reaches the cache only when your next line finds the board unchanged.
+        if (state.open === undefined) this.options.cache.store(state.key, bullets, state.model, state.requestedBy);
         this.options.changed(chat.id);
       },
       (error) => {
@@ -629,7 +669,7 @@ export class CatchUps {
         const last = counted.at(-1);
         const who = last ? (last.role === "bot" ? headName(last.engine) : null) ?? catchUpName(last, chat.name) : null;
         catchUp = {
-          key: group.key, ids, count: counted.length, heads: heads > 1 ? heads : null, state: group.phase, bullets: group.bullets, error: group.error, model: group.model,
+          key: group.key, attempt: group.attempt, ids, count: counted.length, heads: heads > 1 ? heads : null, state: group.phase, bullets: group.bullets, error: group.error, model: group.model,
           since: counted[0] ? shortTime(fromSwiftDate(counted[0].date), language) : null, until: last ? shortTime(fromSwiftDate(last.date), language) : null,
           latest: last ? `${who}: ${[...(last.text.split(/\r?\n/)[0] ?? "")].slice(0, 160).join("")}` : null,
           manual: group.manual, automatic: false, speakerCounts: null, requestedBy: group.requestedBy, postedAt: cardPostedAt(lines),
@@ -645,7 +685,7 @@ export class CatchUps {
       const speakerCounts: Record<string, number> = {};
       for (const reply of replies) { const key = reply.engine === "claude" || reply.engine === "codex" ? reply.engine : "unknown"; speakerCounts[key] = (speakerCounts[key] ?? 0) + 1; }
       intervalSummaries.push({
-        key: state.key, ids: source.map((m) => m.id), count: replyCount(source), heads: null, state: state.phase, bullets: state.bullets, error: state.error, model: state.model,
+        key: state.key, attempt: state.attempt, ids: source.map((m) => m.id), count: replyCount(source), heads: null, state: state.phase, bullets: state.bullets, error: state.error, model: state.model,
         since: null, until: null, latest: null, manual: true, automatic: state.automatic, speakerCounts, requestedBy: state.requestedBy, postedAt: cardPostedAt(source),
       });
     }

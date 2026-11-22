@@ -9,6 +9,8 @@ export interface CatchUpView {
   automatic?: boolean;
   speakerCounts?: Record<string, number> | null;
   requestedBy?: string | null;
+  /** Grows with each run of the summary (a retry is a newer one): the page tells a failure it retried from the new one. */
+  attempt?: number;
   ids: string[];
   count: number;
   heads?: number | null;

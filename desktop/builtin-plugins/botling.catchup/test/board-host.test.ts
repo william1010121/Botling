@@ -240,3 +240,218 @@ describe("probes (review of 2026-11-22)", () => {
     expect(summarizer).not.toHaveBeenCalled();
   });
 });
+
+// Every board has a switch that asks for its summary by hand (user, 2026-11-22: 「每一個白板都可以按…我可以手動觸發的」). The press is the footer
+// button's own call (`CatchUps.interval`: the same summarizer and prompt). What is new here: a board still being written (the open one) is
+// summarized as it stands, and that summary is only the board's final one when nothing changed by the time your next line closes it.
+describe("a board's summary asked for by hand", () => {
+  const gate = () => {
+    let release!: (bullets: string[]) => void;
+    let fail!: (error: Error) => void;
+    const promise = new Promise<string[]>((resolve, reject) => { release = resolve; fail = reject; });
+    return { promise, release, fail };
+  };
+  const detail = (catchUps: CatchUps, c: CatchUpChat) => catchUps.decorations(c).map((d) => ({ fold: d.fold, state: d.data.state, bullets: d.data.bullets, by: d.data.requestedBy, attempt: (d.data as { attempt?: number }).attempt }));
+
+  it("a short closed board: one model call for one press; a second press while it is written starts nothing; a press on the ready one starts nothing", async () => {
+    const held = gate();
+    const { catchUps, summarizer, views } = setup({ summarizer: () => held.promise });
+    const c = chat([user(0), bot(1), bot(2), user(3)]);
+    expect(catchUps.interval(c, id(0))).toBe(true);
+    expect(catchUps.interval(c, id(0))).toBe(true);
+    expect(summarizer).toHaveBeenCalledTimes(1);
+    expect(views(c)).toEqual([{ kind: "interval", fold: [id(1), id(2)], state: "loading", bullets: [] }]);
+    held.release(["short one"]);
+    await settled(catchUps, c);
+    expect(views(c)).toEqual([{ kind: "interval", fold: [id(1), id(2)], state: "ready", bullets: ["short one"] }]);
+    expect(catchUps.interval(c, id(0))).toBe(true);
+    expect(summarizer).toHaveBeenCalledTimes(1);
+  });
+
+  it("it is asked with the same prompt as the automatic one (the board's lines, the writing preferences) and the settings' model and engine", async () => {
+    const auto = setup({ settings: { engine: "claude", model: "claude-test", writingPrompt: "Be brief." } });
+    const records = [user(0), bot(1), bot(2), bot(3), user(4)];
+    auto.catchUps.boardClosed(chat(records), id(4));
+    await settled(auto.catchUps, chat(records));
+    const by = setup({ settings: { engine: "claude", model: "claude-test", writingPrompt: "Be brief." } });
+    by.catchUps.interval(chat(records), id(0));
+    await settled(by.catchUps, chat(records));
+    expect(by.summarizer.mock.calls).toEqual(auto.summarizer.mock.calls);
+    expect(by.summarizer.mock.calls[0]![1]).toBe("claude-test");
+    expect(by.summarizer.mock.calls[0]![3]).toBe("claude");
+  });
+
+  it("a board with nothing to summarize (no reply, or only an open question) is refused: no call", () => {
+    const { catchUps, summarizer } = setup();
+    expect(catchUps.interval(chat([user(0), user(1)]), id(0))).toBe(false);
+    const question: ChatRecord = { ...bot(2), choices: [{ label: "yes" }, { label: "no" }] };
+    expect(catchUps.interval(chat([user(0), question, user(3)]), id(0))).toBe(false);
+    expect(catchUps.interval(chat([user(0), bot(1)]), id(99))).toBe(false);
+    expect(summarizer).not.toHaveBeenCalled();
+  });
+
+  it("a failure is a failed view the user asked for, each run has a newer `attempt`, and pressing again runs once more", async () => {
+    const outcomes = [() => Promise.reject(new Error("no")), () => Promise.resolve(["second try"])];
+    const { catchUps, summarizer } = setup({ summarizer: () => outcomes.shift()!() });
+    const c = chat([user(0), bot(1), user(2)]);
+    catchUps.interval(c, id(0));
+    await until(() => detail(catchUps, c)[0]?.state === "failed");
+    const failed = detail(catchUps, c)[0]!;
+    expect(failed.by).toBe("user");
+    expect(typeof failed.attempt).toBe("number");
+    expect(catchUps.interval(c, id(0))).toBe(true);
+    expect(summarizer).toHaveBeenCalledTimes(2);
+    await settled(catchUps, c);
+    const ready = detail(catchUps, c)[0]!;
+    expect(ready).toMatchObject({ state: "ready", bullets: ["second try"] });
+    expect(ready.attempt!).toBeGreaterThan(failed.attempt!);
+  });
+
+  it("a failed automatic summary is not marked as asked for by the user", async () => {
+    const { catchUps } = setup({ summarizer: () => Promise.reject(new Error("no")) });
+    const c = chat([user(0), bot(1), bot(2), bot(3), user(4)]);
+    catchUps.boardClosed(c, id(4));
+    await until(() => detail(catchUps, c)[0]?.state === "failed");
+    expect(detail(catchUps, c)[0]!.by).toBeNull();
+  });
+
+  it("a closed board's summary is kept in the cache as the user's: it comes back after a restart, even for a short board (no model call)", async () => {
+    const first = setup();
+    const records = [user(0), bot(1), user(2)];
+    first.catchUps.interval(chat(records), id(0));
+    await settled(first.catchUps, chat(records));
+    expect(first.cache.get(rangeKey(foldable(intervalAfter(records, id(0))), "en"))).toMatchObject({ bullets: ["done"], requestedBy: "user" });
+    const second = setup();
+    second.cache.store(rangeKey(foldable(intervalAfter(records, id(0))), "en"), ["done"], "m", "user");
+    second.catchUps.restoreBoards(chat(records));
+    expect(second.views(chat(records))).toEqual([{ kind: "interval", fold: [id(1)], state: "ready", bullets: ["done"] }]);
+    expect(second.summarizer).not.toHaveBeenCalled();
+  });
+
+  describe("the board still being written (nothing of yours after it)", () => {
+    it("is summarized as it stands, and what is made is not put in the cache (it is not the board's final summary)", async () => {
+      const { catchUps, summarizer, cache, views } = setup();
+      const open = [user(0), bot(1), bot(2)];
+      expect(catchUps.interval(chat(open), id(0))).toBe(true);
+      await settled(catchUps, chat(open));
+      expect(summarizer).toHaveBeenCalledTimes(1);
+      expect(views(chat(open))).toEqual([{ kind: "interval", fold: [id(1), id(2)], state: "ready", bullets: ["done"] }]);
+      expect(cache.get(rangeKey(foldable(intervalAfter(open, id(0))), "en"))).toBeUndefined();
+    });
+
+    it("your next line with nothing changed in the board: the summary is the final one (no second call), and it is kept in the cache from then on", async () => {
+      const { catchUps, summarizer, cache, views } = setup();
+      const open = [user(0), bot(1), bot(2)];
+      catchUps.interval(chat(open), id(0));
+      await settled(catchUps, chat(open));
+      const closed = [...open, user(3)];
+      catchUps.boardClosed(chat(closed), id(3));
+      expect(summarizer).toHaveBeenCalledTimes(1);
+      expect(views(chat(closed))).toEqual([{ kind: "interval", fold: [id(1), id(2)], state: "ready", bullets: ["done"] }]);
+      expect(cache.get(rangeKey(foldable(intervalAfter(closed, id(0))), "en"))).toMatchObject({ bullets: ["done"], requestedBy: "user" });
+    });
+
+    it("a long board the same way: the automatic summary at the end finds the asked one ready and makes no second call", async () => {
+      const { catchUps, summarizer } = setup();
+      const open = [user(0), bot(1), bot(2), bot(3)];
+      catchUps.interval(chat(open), id(0));
+      await settled(catchUps, chat(open));
+      catchUps.boardClosed(chat([...open, user(4)]), id(4));
+      expect(summarizer).toHaveBeenCalledTimes(1);
+    });
+
+    it("a reply came after the press: the old summary is dropped when your line closes the board; a short board then has none (the switch is idle again)", async () => {
+      const { catchUps, summarizer, cache, views } = setup();
+      const open = [user(0), bot(1)];
+      catchUps.interval(chat(open), id(0));
+      await settled(catchUps, chat(open));
+      const grown = [user(0), bot(1), bot(2), user(3)];
+      expect(views(chat(open))).toHaveLength(1);
+      catchUps.boardClosed(chat(grown), id(3));
+      expect(views(chat(grown))).toEqual([]);
+      expect(summarizer).toHaveBeenCalledTimes(1);
+      expect(cache.get(rangeKey(foldable(intervalAfter(grown, id(0))), "en"))).toBeUndefined();
+      expect(cache.get(rangeKey(foldable(intervalAfter(open, id(0))), "en"))).toBeUndefined();
+    });
+
+    it("a reply came after the press and the board is long: the automatic summary is made for the whole board and replaces the old one", async () => {
+      const answers = [["stale"], ["final"]];
+      const { catchUps, summarizer, cache, views } = setup({ summarizer: async () => answers.shift()! });
+      const open = [user(0), bot(1), bot(2)];
+      catchUps.interval(chat(open), id(0));
+      await settled(catchUps, chat(open));
+      const closed = [user(0), bot(1), bot(2), bot(3), user(4)];
+      catchUps.boardClosed(chat(closed), id(4));
+      await settled(catchUps, chat(closed));
+      expect(summarizer).toHaveBeenCalledTimes(2);
+      expect(views(chat(closed))).toEqual([{ kind: "interval", fold: [id(1), id(2), id(3)], state: "ready", bullets: ["final"] }]);
+      expect(cache.get(rangeKey(foldable(intervalAfter(closed, id(0))), "en"))).toMatchObject({ bullets: ["final"] });
+    });
+
+    it("the last reply grew while it was written (same lines, more words): the asked summary is dropped, a long board gets a fresh one", async () => {
+      const answers = [["stale"], ["final"]];
+      const { catchUps, summarizer, cache, views } = setup({ settings: { intervalSummaryThreshold: 1 }, summarizer: async () => answers.shift()! });
+      const open = [user(0), bot(1, "half a sentence")];
+      catchUps.interval(chat(open), id(0));
+      await settled(catchUps, chat(open));
+      const closed = [user(0), bot(1, "half a sentence, and the rest of it"), user(2)];
+      catchUps.boardClosed(chat(closed), id(2));
+      await settled(catchUps, chat(closed));
+      expect(summarizer).toHaveBeenCalledTimes(2);
+      expect(views(chat(closed)).map((view) => view.bullets)).toEqual([["final"]]);
+      expect(cache.get(rangeKey(foldable(intervalAfter(closed, id(0))), "en"))).toMatchObject({ bullets: ["final"] });
+    });
+
+    it("the same, when no automatic summary is due (a short board): it is dropped and nothing is cached under the board's key", async () => {
+      const { catchUps, cache, views } = setup();
+      const open = [user(0), bot(1, "half")];
+      catchUps.interval(chat(open), id(0));
+      await settled(catchUps, chat(open));
+      const closed = [user(0), bot(1, "half and the rest"), user(2)];
+      catchUps.boardClosed(chat(closed), id(2));
+      expect(views(chat(closed))).toEqual([]);
+      expect(cache.get(rangeKey(foldable(intervalAfter(closed, id(0))), "en"))).toBeUndefined();
+    });
+
+    it("your line comes while it is still being written and nothing changed: it is kept, and written to the cache when it arrives", async () => {
+      const held = gate();
+      const { catchUps, summarizer, cache, views } = setup({ summarizer: () => held.promise });
+      const open = [user(0), bot(1), bot(2)];
+      catchUps.interval(chat(open), id(0));
+      const closed = [...open, user(3)];
+      catchUps.boardClosed(chat(closed), id(3));
+      held.release(["late but right"]);
+      await settled(catchUps, chat(closed));
+      expect(summarizer).toHaveBeenCalledTimes(1);
+      expect(views(chat(closed)).map((view) => view.bullets)).toEqual([["late but right"]]);
+      expect(cache.get(rangeKey(foldable(intervalAfter(closed, id(0))), "en"))).toMatchObject({ bullets: ["late but right"] });
+    });
+
+    it("a summary of an older state that arrives after the board closed and grew is never shown or cached", async () => {
+      const held = gate();
+      const { catchUps, cache, views } = setup({ summarizer: () => held.promise });
+      const open = [user(0), bot(1)];
+      catchUps.interval(chat(open), id(0));
+      const closed = [user(0), bot(1), bot(2), user(3)];
+      catchUps.boardClosed(chat(closed), id(3));
+      held.release(["old state"]);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(views(chat(closed))).toEqual([]);
+      expect(cache.get(rangeKey(foldable(intervalAfter(open, id(0))), "en"))).toBeUndefined();
+      expect(cache.get(rangeKey(foldable(intervalAfter(closed, id(0))), "en"))).toBeUndefined();
+    });
+
+    it("a restart forgets it (the open board is not restored), and a board that was closed before is not affected by any of this", async () => {
+      const { catchUps, cache, views } = setup();
+      const open = [user(0), bot(1), bot(2)];
+      catchUps.interval(chat(open), id(0));
+      await settled(catchUps, chat(open));
+      const again = setup();
+      again.cache.store(rangeKey(foldable(intervalAfter(open, id(0))), "en"), ["x"], "m", "user");
+      again.catchUps.restoreBoards(chat(open));
+      expect(again.views(chat(open))).toEqual([]);
+      expect(views(chat(open))).toHaveLength(1);
+      expect(cache.get(rangeKey(foldable(intervalAfter(open, id(0))), "en"))).toBeUndefined();
+    });
+  });
+});

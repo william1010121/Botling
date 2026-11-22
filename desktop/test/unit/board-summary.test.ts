@@ -11,10 +11,11 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { DecorationLayer, type DecorationRenderer, type PlacedContext } from "../../../Web/src/decorations";
-import { boardMode, setBoardMode } from "../../../Web/src/board-summary";
+import { ASK_LIMIT_MS, boardMode, resetBoardAsks, setBoardMode } from "../../../Web/src/board-summary";
+import { chatStyleOf } from "../../../Web/src/chat-style";
 import { dictionaries, setLanguage, t } from "../../../Web/src/i18n";
 import { firstRow, lastRow, nextRow, prevRow, rowsOf, unitId } from "../../../Web/src/rows";
-import { groupBoards } from "../../../Web/src/turns";
+import { groupBoards, watchBoards } from "../../../Web/src/turns";
 import type { ChatState, DecorationView, MessageView } from "../../../Web/src/types";
 
 globalThis.CSS ??= { escape: (value: string) => value } as unknown as typeof CSS;
@@ -34,11 +35,19 @@ let asked: number;
 let contexts: PlacedContext[];
 let current: DecorationView[];
 let currentExtra: Partial<ChatState>;
+/** What the renderer's `boardState` says (a summary still writing, or failed), and what its `boardAsk` answers. */
+let status: { status: "loading" | "failed"; run: number } | undefined;
+let askAnswer: () => Promise<boolean>;
+let asks: Array<[string, string]>;
 
 const row = (id: string) => list.querySelector<HTMLElement>(`[data-id="${id}"]`);
 const summary = (key = "k1") => list.querySelector<HTMLElement>(`.decoration-extra[data-key="${key}"]`);
 const tab = () => list.querySelector<HTMLElement>(":scope > .board-tab");
 const button = () => tab()?.querySelector<HTMLButtonElement>("button") ?? null;
+/** The switch of the board that holds row `id`. */
+const tabOf = (id: string) => boardOf(id).previousElementSibling as HTMLElement | null;
+const buttonOf = (id: string) => tabOf(id)?.querySelector<HTMLButtonElement>("button") ?? null;
+const tabs = () => [...list.querySelectorAll<HTMLElement>(":scope > .board-tab")];
 const folded = () => IDS.filter((id) => row(id)?.classList.contains("decoration-folded"));
 const boardOf = (id: string) => row(id)!.closest<HTMLElement>(".board")!;
 const past = (key = "k1"): DecorationView => ({ plugin: "p", key, fold: ["a", "b", "c"], data: "Summary of a b c" });
@@ -52,8 +61,10 @@ const state = (decorations: DecorationView[], extra: Partial<ChatState> = {}): C
 const refresh = (decorations: DecorationView[] = current, extra: Partial<ChatState> = currentExtra) => {
   current = decorations;
   currentExtra = extra;
-  layer.update(state(decorations, extra), row);
-  groupBoards(list, true);
+  const next = state(decorations, extra);
+  layer.update(next, row);
+  // As the page does: the boards are made only in the board style, and not in a subagent's view.
+  groupBoards(list, chatStyleOf(next.chatStyle) === "board" && !next.subagent);
 };
 const rowsHtml = IDS.map((id) => `<div class="row ${id.startsWith("u") ? "user" : "bot"}" data-id="${id}"></div>`).join("");
 
@@ -69,6 +80,9 @@ function build(answer: boolean | null = true) {
   contexts = [];
   current = [];
   currentExtra = {};
+  status = undefined;
+  asks = [];
+  askAnswer = async () => true;
   layer = new DecorationLayer();
   const renderer: DecorationRenderer = {
     draw: (root, decoration, context) => {
@@ -76,16 +90,22 @@ function build(answer: boolean | null = true) {
       if (root.textContent !== String(decoration.data)) root.textContent = String(decoration.data);
     },
   };
-  if (answer !== null) renderer.boardSummary = () => { asked++; return ready; };
+  if (answer !== null) {
+    renderer.boardSummary = () => { asked++; return ready; };
+    renderer.boardState = () => status;
+    renderer.boardAsk = (head, st) => { asks.push([head, st.botID]); return askAnswer(); };
+  }
   layer.register("p", renderer);
-  // The page redraws the decorations and sorts the boards again when the switch is pressed (main.ts); the test does the same.
-  list.addEventListener("ccb-board-mode", () => refresh());
+  // The page redraws the decorations and sorts the boards again when the switch is pressed (main.ts: `watchBoards`); the test wires the same.
+  watchBoards(list, () => refresh(), (head) => layer.ask(head));
   groupBoards(list, true);
 }
 
 beforeEach(() => {
   count++;
   bot = `board-summary-${count}`;
+  // The asks in flight are kept by your line's id, which every test reuses.
+  resetBoardAsks();
   setLanguage("en");
   build();
 });
@@ -99,8 +119,9 @@ describe("a ready summary of a past board", () => {
     expect(boardOf("a").contains(summary()!)).toBe(true);
     expect(tab()).not.toBeNull();
     expect(tab()!.nextElementSibling).toBe(boardOf("a"));
-    // The newest board has none of it: nothing summarizes it.
-    expect(list.querySelectorAll(".board-tab")).toHaveLength(1);
+    // The newest board has its own switch (every board has one, 2026-11-22), with nothing to switch to yet.
+    expect(tabs()).toHaveLength(2);
+    expect(buttonOf("d")!.dataset.mode).toBe("idle");
   });
 
   it("the switch is an icon with a tooltip and a label (no letters on it), and says what it will do: show the whole board", () => {
@@ -191,10 +212,10 @@ describe("the newest board", () => {
     expect(folded()).toEqual([]);
     expect(summary("k2")!.hidden).toBe(true);
     expect(summary("k2")!.dataset.boardMode).toBe("original");
-    expect(tab()!.nextElementSibling).toBe(boardOf("d"));
-    expect(button()!.dataset.mode).toBe("original");
-    expect(button()!.getAttribute("aria-label")).toBe(t("board.showSummary"));
-    button()!.click();
+    expect(tabOf("d")!.nextElementSibling).toBe(boardOf("d"));
+    expect(buttonOf("d")!.dataset.mode).toBe("original");
+    expect(buttonOf("d")!.getAttribute("aria-label")).toBe(t("board.showSummary"));
+    buttonOf("d")!.click();
     expect(folded()).toEqual(["d"]);
     expect(summary("k2")!.hidden).toBe(false);
   });
@@ -221,24 +242,25 @@ describe("the newest board", () => {
 });
 
 describe("no summary to show", () => {
-  it("a summary that is not ready (still writing, or failed): the rows stay, its card is away, no switch; the board is a board", () => {
+  it("a summary that is not ready (still writing, or failed): the rows stay, its card is away, the switch has nothing to switch to; the board is a board", () => {
     build(false);
     refresh([past()]);
     expect(folded()).toEqual([]);
     expect(summary()!.hidden).toBe(true);
     expect(summary()!.dataset.boardMode).toBeUndefined();
-    expect(tab()).toBeNull();
+    // The board has its switch all the same, with nothing to show yet: pressing it asks for a summary.
+    expect(buttonOf("a")!.dataset.mode).toBe("idle");
     expect(boardOf("a").classList.contains("board-empty")).toBe(false);
     expect(row("a")!.hidden).toBe(false);
   });
 
-  it("a summary that was ready and fails to come back (the renderer says not ready now): the rows return, the switch goes", () => {
+  it("a summary that was ready and fails to come back (the renderer says not ready now): the rows return, the switch is idle again", () => {
     refresh([past()]);
     expect(folded()).toEqual(["a", "b", "c"]);
     ready = false;
     refresh([past()]);
     expect(folded()).toEqual([]);
-    expect(tab()).toBeNull();
+    expect(button()!.dataset.mode).toBe("idle");
     expect(summary()!.hidden).toBe(true);
     ready = true;
     refresh([past()]);
@@ -247,24 +269,26 @@ describe("no summary to show", () => {
     expect(button()).not.toBeNull();
   });
 
-  it("no decoration at all: no switch, nothing folded, the boards are as they were", () => {
+  it("no decoration at all: every board has an idle switch, nothing folded, the boards are as they were", () => {
     refresh([]);
-    expect(tab()).toBeNull();
+    expect(tabs().map((node) => node.querySelector("button")!.dataset.mode)).toEqual(["idle", "idle"]);
     expect(list.querySelectorAll(".board")).toHaveLength(2);
     expect(folded()).toEqual([]);
   });
 
-  it("a short board with no summary has no switch while a long one next to it has", () => {
+  it("a board with no summary has a switch like the one next to it that has one (the latest, a short one, an old one)", () => {
     refresh([past()]);
-    expect(list.querySelectorAll(".board-tab")).toHaveLength(1);
-    expect(boardOf("d").previousElementSibling!.classList.contains("board-tab")).toBe(false);
+    expect(tabs()).toHaveLength(2);
+    expect(buttonOf("a")!.dataset.mode).toBe("summary");
+    expect(buttonOf("d")!.dataset.mode).toBe("idle");
+    expect(boardOf("d").previousElementSibling!.classList.contains("board-tab")).toBe(true);
   });
 
-  it("a summary that goes (its decoration is removed): the rows return and the switch goes, the board stays", () => {
+  it("a summary that goes (its decoration is removed): the rows return and the switch is idle again, the board stays", () => {
     refresh([past()]);
     refresh([]);
     expect(folded()).toEqual([]);
-    expect(tab()).toBeNull();
+    expect(button()!.dataset.mode).toBe("idle");
     expect(summary()).toBeNull();
     expect(list.querySelectorAll(".board")).toHaveLength(2);
   });
@@ -291,13 +315,13 @@ describe("where the notes board's summary is not asked for", () => {
     expect(folded()).toEqual([]);
   });
 
-  it("a plugin whose renderer has no `boardSummary` folds as it always did in the board style too: no switch, its card shown", () => {
+  it("a plugin whose renderer has no `boardSummary` folds as it always did in the board style too: its card shown, the board's switch is idle", () => {
     build(null);
     refresh([past()]);
     expect(folded()).toEqual(["a", "b", "c"]);
     expect(summary()!.hidden).toBe(false);
     expect(summary()!.dataset.boardMode).toBeUndefined();
-    expect(tab()).toBeNull();
+    expect(buttonOf("a")!.dataset.mode).toBe("idle");
   });
 
   it("the style changing to Bubble after a summary was shown: the card's mode is cleared and the switch goes; the rows are folded by the decoration as before", () => {
@@ -381,6 +405,261 @@ describe("the page's own walks do not meet the switch", () => {
   });
 });
 
+describe("every board has the switch (user, 2026-11-22: 「每一個白板都可以按…我可以手動觸發的」)", () => {
+  it("a board with at least one reply row has one, short or long, past or newest; the Bubble style and a subagent's view have none", () => {
+    refresh([]);
+    expect(tabs()).toHaveLength(2);
+    expect(tabs().map((node) => node.nextElementSibling)).toEqual([boardOf("a"), boardOf("d")]);
+    refresh([], { chatStyle: "bubble" });
+    expect(tabs()).toHaveLength(0);
+    refresh([], { chatStyle: "board", subagent: { name: "Helper" } as unknown as ChatState["subagent"] });
+    expect(tabs()).toHaveLength(0);
+  });
+
+  it("a board with no reply row has none: a typing row, a call-in line, or a board that holds only a row of another kind", () => {
+    list.innerHTML = `<div class="row user" data-id="u"></div><div class="row bot typing" data-id="t"></div>`
+      + `<div class="row user" data-id="u2"></div><div class="row bot" data-id="d"></div>`;
+    groupBoards(list, true);
+    expect(tabs()).toHaveLength(1);
+    expect(tabs()[0]!.nextElementSibling).toBe(boardOf("d"));
+  });
+
+  it("a board whose rows are all hidden (it shows nothing) has its switch hidden too", () => {
+    refresh([]);
+    for (const id of ["a", "b", "c"]) row(id)!.hidden = true;
+    groupBoards(list, true);
+    expect(tabOf("a")!.hidden).toBe(true);
+    expect(tabOf("d")!.hidden).toBe(false);
+  });
+
+  it("an idle switch is an icon with a tooltip and a label (no letters), says it will make a summary, and is not the summary's wording", () => {
+    refresh([]);
+    const press = buttonOf("a")!;
+    expect(press.dataset.mode).toBe("idle");
+    expect(press.querySelector("svg")).not.toBeNull();
+    expect(press.textContent!.trim()).toBe("");
+    expect(press.title).toBe(t("board.summarize"));
+    expect(press.getAttribute("aria-label")).toBe(t("board.summarize"));
+    for (const lang of ["en", "zh-Hant"] as const) {
+      for (const key of ["board.summarize", "board.summarizing", "board.summarizeFailed"] as const) expect(dictionaries[lang][key], `${lang} ${key}`).toBeTruthy();
+      expect(new Set(["board.summarize", "board.summarizing", "board.summarizeFailed", "board.showFull", "board.showSummary"].map((key) => dictionaries[lang][key as "board.summarize"])).size).toBe(5);
+    }
+  });
+
+  it("each state has its own icon: idle, busy (a spinner) and failed all differ from each other and from the summary/original icons", () => {
+    refresh([]);
+    const idle = buttonOf("a")!.innerHTML;
+    buttonOf("a")!.click();
+    const busy = buttonOf("a")!.innerHTML;
+    expect(buttonOf("a")!.querySelector(".board-tab-spinner")).not.toBeNull();
+    status = { status: "failed", run: 5 };
+    refresh([past()]);
+    ready = false;
+    refresh([past()]);
+    const failed = buttonOf("a")!.innerHTML;
+    expect(new Set([idle, busy, failed]).size).toBe(3);
+    expect(buttonOf("a")!.querySelectorAll("svg")).toHaveLength(1);
+  });
+});
+
+describe("pressing the switch of a board with no summary asks for one", () => {
+  it("the press goes busy at once (an icon, no text, aria-busy, a tooltip), tells the page with one `ccb-board-ask` event naming your line, and asks the renderer once", async () => {
+    const heard = vi.fn();
+    list.addEventListener("ccb-board-ask", (event) => heard((event as CustomEvent).detail));
+    refresh([]);
+    buttonOf("a")!.click();
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(heard).toHaveBeenCalledWith({ head: "u" });
+    expect(buttonOf("a")!.dataset.mode).toBe("busy");
+    expect(buttonOf("a")!.textContent!.trim()).toBe("");
+    expect(buttonOf("a")!.getAttribute("aria-busy")).toBe("true");
+    expect(buttonOf("a")!.title).toBe(t("board.summarizing"));
+    expect(asks).toEqual([["u", bot]]);
+    expect(buttonOf("d")!.dataset.mode).toBe("idle");
+    await Promise.resolve();
+  });
+
+  it("the other board's own line is the one asked about: the newest board names u2", () => {
+    refresh([]);
+    buttonOf("d")!.click();
+    expect(asks).toEqual([["u2", bot]]);
+  });
+
+  it("a second press while it is busy does nothing: no event, no second ask (a double tap, a state in between)", () => {
+    refresh([]);
+    const heard = vi.fn();
+    list.addEventListener("ccb-board-ask", heard);
+    const press = buttonOf("a")!;
+    press.click();
+    press.click();
+    refresh([], { working: true });
+    buttonOf("a")!.click();
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(asks).toHaveLength(1);
+  });
+
+  it("while it is busy the rows stay as they are (nothing folded, no card): asking costs the board nothing", () => {
+    refresh([]);
+    buttonOf("a")!.click();
+    expect(folded()).toEqual([]);
+    expect(list.querySelectorAll(".decoration-extra")).toHaveLength(0);
+    expect(boardOf("a").classList.contains("board-empty")).toBe(false);
+  });
+
+  it("the summary ready: the board turns to it, the newest board too (its default is its rows, but you asked); the switch then goes back to the rows", () => {
+    refresh([]);
+    buttonOf("d")!.click();
+    status = { status: "loading", run: 1 };
+    ready = false;
+    refresh([newest()]);
+    expect(buttonOf("d")!.dataset.mode).toBe("busy");
+    expect(folded()).toEqual([]);
+    status = undefined;
+    ready = true;
+    refresh([newest()]);
+    expect(folded()).toEqual(["d"]);
+    expect(summary("k2")!.hidden).toBe(false);
+    expect(buttonOf("d")!.dataset.mode).toBe("summary");
+    buttonOf("d")!.click();
+    expect(folded()).toEqual([]);
+    expect(buttonOf("d")!.dataset.mode).toBe("original");
+    // The press was answered once: a later state does not turn it back to the summary.
+    refresh([newest()], { working: true });
+    expect(folded()).toEqual([]);
+  });
+
+  it("a summary that was not asked for on the newest board still starts as its rows (the default is not changed)", () => {
+    refresh([newest()]);
+    expect(folded()).toEqual([]);
+    expect(buttonOf("d")!.dataset.mode).toBe("original");
+  });
+
+  it("the summary ready on a past board: the summary shows (its default), and a later press still goes to the board as it is", () => {
+    refresh([]);
+    buttonOf("a")!.click();
+    refresh([past()]);
+    expect(folded()).toEqual(["a", "b", "c"]);
+    buttonOf("a")!.click();
+    expect(folded()).toEqual([]);
+    expect(asks).toHaveLength(1);
+  });
+
+  it("the ready summary of another board does not answer this press", () => {
+    refresh([]);
+    buttonOf("d")!.click();
+    refresh([past()]);
+    expect(buttonOf("d")!.dataset.mode).toBe("busy");
+    expect(buttonOf("a")!.dataset.mode).toBe("summary");
+  });
+
+  it("a summary still being written that you did not ask for (the automatic one) shows busy too, and is not a press", () => {
+    status = { status: "loading", run: 3 };
+    ready = false;
+    refresh([past()]);
+    expect(buttonOf("a")!.dataset.mode).toBe("busy");
+    buttonOf("a")!.click();
+    expect(asks).toEqual([]);
+  });
+});
+
+describe("a failed ask", () => {
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  it("the renderer says it did not start (false): the switch is failed, with a tooltip, still an icon", async () => {
+    askAnswer = async () => false;
+    refresh([]);
+    buttonOf("a")!.click();
+    await settle();
+    expect(buttonOf("a")!.dataset.mode).toBe("failed");
+    expect(buttonOf("a")!.title).toBe(t("board.summarizeFailed"));
+    expect(buttonOf("a")!.textContent!.trim()).toBe("");
+    expect(buttonOf("d")!.dataset.mode).toBe("idle");
+  });
+
+  it("the call itself failed (a rejection, a plugin that throws): the same, and the page does not throw", async () => {
+    askAnswer = () => Promise.reject(new Error("program part restarting"));
+    refresh([]);
+    buttonOf("a")!.click();
+    await settle();
+    expect(buttonOf("a")!.dataset.mode).toBe("failed");
+  });
+
+  it("nothing in the page can ask (no renderer with `boardAsk`): pressing ends in failed, not in a spinner that never stops", async () => {
+    build(null);
+    refresh([]);
+    buttonOf("a")!.click();
+    await settle();
+    expect(buttonOf("a")!.dataset.mode).toBe("failed");
+  });
+
+  it("pressing a failed switch asks again (one more ask, busy again) and the answer then is the new one", async () => {
+    let answer = false;
+    askAnswer = async () => answer;
+    refresh([]);
+    buttonOf("a")!.click();
+    await settle();
+    expect(buttonOf("a")!.dataset.mode).toBe("failed");
+    answer = true;
+    buttonOf("a")!.click();
+    expect(buttonOf("a")!.dataset.mode).toBe("busy");
+    await settle();
+    expect(asks).toHaveLength(2);
+    expect(buttonOf("a")!.dataset.mode).toBe("busy");
+  });
+
+  it("the summary itself failed (a user-asked one, the renderer says `failed`): failed with a tooltip; a pressed retry waits for a newer run, not the old failure", () => {
+    status = { status: "failed", run: 4 };
+    ready = false;
+    refresh([past()]);
+    expect(buttonOf("a")!.dataset.mode).toBe("failed");
+    expect(buttonOf("a")!.title).toBe(t("board.summarizeFailed"));
+    buttonOf("a")!.click();
+    expect(buttonOf("a")!.dataset.mode).toBe("busy");
+    // The page still shows the old failure (the same run): the press is not answered by it.
+    refresh([past()], { working: true });
+    expect(buttonOf("a")!.dataset.mode).toBe("busy");
+    // A newer run that failed too (it never showed as loading): failed again.
+    status = { status: "failed", run: 9 };
+    refresh([past()], { working: false });
+    expect(buttonOf("a")!.dataset.mode).toBe("failed");
+  });
+
+  it("a failure the renderer does not report (an automatic one) leaves the switch idle, as it was", () => {
+    status = undefined;
+    ready = false;
+    refresh([past()]);
+    expect(buttonOf("a")!.dataset.mode).toBe("idle");
+  });
+
+  it("a press that is never answered (no summary, no failure) is a failure after the limit, not a spinner for good", () => {
+    vi.useFakeTimers();
+    try {
+      refresh([]);
+      buttonOf("a")!.click();
+      vi.advanceTimersByTime(ASK_LIMIT_MS - 1000);
+      refresh([], { working: true });
+      expect(buttonOf("a")!.dataset.mode).toBe("busy");
+      vi.advanceTimersByTime(2000);
+      refresh([], { working: false });
+      expect(buttonOf("a")!.dataset.mode).toBe("failed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("asking costs no model call anywhere else", () => {
+  it("drawing, restoring a state, toggling and opening the chat again never ask: only a press does", () => {
+    refresh([past()]);
+    refresh([past()], { working: true });
+    buttonOf("a")!.click();
+    buttonOf("a")!.click();
+    build();
+    refresh([past(), newest()]);
+    expect(asks).toEqual([]);
+  });
+});
+
 describe("the stylesheet", () => {
   const board = readFileSync(join(__dirname, "../../../Web/src/chat/07-notes-board.css"), "utf8");
   const page = readFileSync(join(__dirname, "../../../Web/src/chat/01-page-and-messages.css"), "utf8");
@@ -407,6 +686,13 @@ describe("the stylesheet", () => {
     for (const selector of board.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g)) {
       for (const part of selector[1]!.split(",")) if (part.includes("board-tab")) expect(part.trim().startsWith(ON), part).toBe(true);
     }
+  });
+
+  it("the busy and failed states of the switch have their own lines under `body.chat-board`: a spinner that turns (the page's own `spin` keyframes), and the error colour", () => {
+    expect(board).toMatch(/body\.chat-board \.board-tab-button\[data-mode="busy"\][^{]*\{[^}]*cursor: progress/);
+    expect(board).toMatch(/body\.chat-board \.board-tab-spinner \{[^}]*animation: spin /);
+    expect(css).toMatch(/@keyframes spin \{/);
+    expect(board).toMatch(/body\.chat-board \.board-tab-button\[data-mode="failed"\] \{[^}]*color: var\(--error\)/);
   });
 
   it("a hidden decoration is away even though its own plugin gives it a display", () => {

@@ -5,6 +5,7 @@
 // decoration is the folded card it always was.
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sent } from "../../../../Web/src/bridge";
+import { resetBoardAsks } from "../../../../Web/src/board-summary";
 import type { ChatState, MessageView } from "../../../../Web/src/types";
 import type { CatchUpView } from "../src/types";
 import { line, openPage, withSummaries } from "./page";
@@ -29,7 +30,7 @@ const card = () => document.querySelector<HTMLElement>(".catchup-board-summary")
 const holder = () => card()?.closest<HTMLElement>(".decoration-extra") ?? document.querySelector<HTMLElement>(".decoration-extra");
 
 beforeAll(openPage);
-beforeEach(() => { chat++; });
+beforeEach(() => { chat++; resetBoardAsks(); sent.length = 0; });
 
 describe("a past board with a ready summary, in the notes board style", () => {
   it("shows the summary alone in its board (a short block, no scroll to it): its bullets, a decision marked, no card chrome; the rows are folded", () => {
@@ -77,7 +78,7 @@ describe("a past board with a ready summary, in the notes board style", () => {
     press().click();
     const botID = `board-summary-${chat}`;
     window.ccb.setState(stateOf(null, { botID: `${botID}-other` }));
-    expect(tab()).toBeNull();
+    expect(press().dataset.mode).toBe("idle");
     window.ccb.setState(stateOf(interval(), { botID }));
     expect(folded()).toEqual([]);
     expect(press().dataset.mode).toBe("original");
@@ -97,27 +98,27 @@ describe("the newest board", () => {
 });
 
 describe("no summary to show", () => {
-  it.each(["loading", "failed"] as const)("a %s summary: the board is shown as it is (every row), no switch, no card; nothing is lost", (kind) => {
+  it.each([["loading", "busy"], ["failed", "idle"]] as const)("a %s summary: the board is shown as it is (every row), no card, nothing is lost; its switch is %s (an automatic failure stays quiet)", (kind, mode) => {
     window.ccb.setState(stateOf(interval({ state: kind, bullets: [], error: kind === "failed" ? "boom" : undefined })));
     expect(folded()).toEqual([]);
-    expect(tab()).toBeNull();
+    expect(press().dataset.mode).toBe(mode);
     expect(card()).toBeNull();
     expect(holder()!.hidden).toBe(true);
     expect(row("b1").closest(".board")!.classList.contains("board-empty")).toBe(false);
     expect(document.querySelector(".catchup-error, .catchup-loading")).toBeNull();
   });
 
-  it("no summary at all: the same board, no switch", () => {
+  it("no summary at all: the same board, its switch idle (every board has one)", () => {
     window.ccb.setState(stateOf(null));
-    expect(tab()).toBeNull();
+    expect(press().dataset.mode).toBe("idle");
     expect(card()).toBeNull();
     expect(folded()).toEqual([]);
   });
 
-  it("a ready summary with no bullets is not a summary: the rows stay and there is no switch", () => {
+  it("a ready summary with no bullets is not a summary: the rows stay and the switch is idle", () => {
     window.ccb.setState(stateOf(interval({ bullets: [] })));
     expect(folded()).toEqual([]);
-    expect(tab()).toBeNull();
+    expect(press().dataset.mode).toBe("idle");
   });
 });
 
@@ -173,10 +174,10 @@ describe("probes (review of 2026-11-22)", () => {
     expect(press().getAttribute("aria-label")).toBe(before);
   });
 
-  it("a summary being written again (still loading, old bullets kept) is not shown: the rows stay, no switch", () => {
+  it("a summary being written again (still loading, old bullets kept) is not shown: the rows stay, the switch is busy", () => {
     window.ccb.setState(stateOf(interval({ state: "loading" })));
     expect(folded()).toEqual([]);
-    expect(tab()).toBeNull();
+    expect(press().dataset.mode).toBe("busy");
     expect(card()).toBeNull();
   });
 
@@ -218,5 +219,96 @@ describe("probes (review of 2026-11-22)", () => {
       expect(styleCalls()).toHaveLength(2);
     });
     expect(styleCalls()[1]).toMatchObject({ params: { board: true } });
+  });
+});
+
+describe("every board has the switch, and pressing one with no summary asks the program part (user, 2026-11-22: 「每一個白板都可以按…我可以手動觸發的」)", () => {
+  const intervalCalls = () => (sent as unknown as Record<string, unknown>[]).filter((message) => message.type === "hostCall" && message.method === "interval");
+  const tabs = () => [...document.querySelectorAll<HTMLButtonElement>("#messages > .board-tab button")];
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  it("a chat with no summary at all: both boards (the past one and the newest) have an idle switch, an icon with a tooltip", () => {
+    window.ccb.setState(stateOf(null));
+    expect(tabs().map((button) => button.dataset.mode)).toEqual(["idle", "idle"]);
+    for (const button of tabs()) {
+      expect(button.querySelector("svg")).not.toBeNull();
+      expect(button.textContent!.trim()).toBe("");
+      expect(button.title).toBeTruthy();
+    }
+  });
+
+  it("pressing it calls the program part's `interval` with the chat and your line before the board (the footer button's own call: same summarizer, same prompt), once, and goes busy", () => {
+    window.ccb.setState(stateOf(null));
+    tabs()[0]!.click();
+    tabs()[0]!.click();
+    expect(intervalCalls()).toHaveLength(1);
+    expect(intervalCalls()[0]).toMatchObject({ plugin: "botling.catchup", params: { botId: `board-summary-${chat}`, userMessageId: "u1" } });
+    expect(tabs()[0]!.dataset.mode).toBe("busy");
+    expect(tabs()[1]!.dataset.mode).toBe("idle");
+    window.ccb.setState(stateOf(null, { working: true }));
+    expect(tabs()[0]!.dataset.mode).toBe("busy");
+  });
+
+  it("the program part answered that it started and the summary is written: the board shows it (the newest one too), and the switch goes back to the board", async () => {
+    window.ccb.setState(stateOf(null, {}, true));
+    press().click();
+    window.ccb.hostReply(intervalCalls()[0]!.callID as number, true, { started: true });
+    await settle();
+    expect(press().dataset.mode).toBe("busy");
+    window.ccb.setState(stateOf(interval({ state: "loading", requestedBy: "user", automatic: false, attempt: 3 }), {}, true));
+    expect(press().dataset.mode).toBe("busy");
+    window.ccb.setState(stateOf(interval({ requestedBy: "user", automatic: false, attempt: 3 }), {}, true));
+    expect(folded()).toEqual(["b1", "b2", "b3"]);
+    expect(card()).not.toBeNull();
+    expect(press().dataset.mode).toBe("summary");
+    press().click();
+    expect(folded()).toEqual([]);
+    expect(press().dataset.mode).toBe("original");
+    expect(intervalCalls()).toHaveLength(1);
+  });
+
+  it("the program part said it did not start (nothing to summarize, or the call failed): the switch is failed with a tooltip; pressing it asks again", async () => {
+    window.ccb.setState(stateOf(null, {}, true));
+    press().click();
+    window.ccb.hostReply(intervalCalls()[0]!.callID as number, true, { started: false });
+    await settle();
+    expect(press().dataset.mode).toBe("failed");
+    expect(press().title).toBeTruthy();
+    press().click();
+    expect(intervalCalls()).toHaveLength(2);
+    expect(press().dataset.mode).toBe("busy");
+    window.ccb.hostReply(intervalCalls()[1]!.callID as number, false, "restarting");
+    await settle();
+    expect(press().dataset.mode).toBe("failed");
+  });
+
+  it("a summary the user asked for that failed: the switch is failed (the model's own error stays in the program part); pressing it asks again and waits for a newer run", () => {
+    window.ccb.setState(stateOf(interval({ state: "failed", bullets: [], error: "boom", requestedBy: "user", automatic: false, attempt: 4 })));
+    expect(press().dataset.mode).toBe("failed");
+    expect(folded()).toEqual([]);
+    press().click();
+    expect(intervalCalls()).toHaveLength(1);
+    expect(press().dataset.mode).toBe("busy");
+    window.ccb.setState(stateOf(interval({ state: "failed", bullets: [], error: "boom", requestedBy: "user", automatic: false, attempt: 4 }), { working: true }));
+    expect(press().dataset.mode).toBe("busy");
+    window.ccb.setState(stateOf(interval({ state: "failed", bullets: [], error: "boom", requestedBy: "user", automatic: false, attempt: 7 })));
+    expect(press().dataset.mode).toBe("failed");
+  });
+
+  it("the Bubble style and a subagent's view have no switch, so nothing can be asked there", () => {
+    window.ccb.setState(stateOf(null, { chatStyle: "bubble" }));
+    expect(tab()).toBeNull();
+    window.ccb.setState(stateOf(null, { subagent: { id: "S", title: "check", owner: "Garden", status: "running", type: null } as unknown as ChatState["subagent"] }));
+    expect(tab()).toBeNull();
+    expect(intervalCalls()).toEqual([]);
+  });
+
+  it("opening a chat, drawing and toggling make no call to `interval`", () => {
+    window.ccb.setState(stateOf(interval()));
+    window.ccb.setState(stateOf(interval(), { working: true }));
+    press().click();
+    press().click();
+    window.ccb.setState(stateOf(null));
+    expect(intervalCalls()).toEqual([]);
   });
 });

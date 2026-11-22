@@ -41,6 +41,10 @@ body.chat-board .board-tab-button {
 }
 body.chat-board .board-tab-button:hover { color: var(--text); }
 body.chat-board .board-tab-button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+/* A board with no summary: pressing asks for one. Busy turns a ring (the page's `spin`); failed takes the error colour and still presses to retry. */
+body.chat-board .board-tab-button[data-mode="busy"] { cursor: progress; }
+body.chat-board .board-tab-spinner { animation: spin 0.9s linear infinite; }
+body.chat-board .board-tab-button[data-mode="failed"] { color: var(--error); }
 /* A row keeps its own height: a board that is too tall scrolls instead of squeezing its rows. */
 body.chat-board #messages > .board > * { flex: none; }
 body.chat-board #messages > .board > :is(.worker-waiting, .call-in-status) { padding-left: 6px; }

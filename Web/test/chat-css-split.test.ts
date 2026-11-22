@@ -13,8 +13,8 @@ import { chatCssPath, readChatCss } from "./helpers/chat-css";
 // edit to any chat CSS file changes them on purpose, and the same commit takes the new values from this test's failure
 // message. The cut itself (only imports in chat.css, one section per import, none over 800 lines) is the third test.
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
-const RAW_BEFORE = "743b4f2cf1a200397f83ee4e13b97981823d0821958d6fe5e6b1ef29fdd87414";
-const BUILT_BEFORE = "5c57e9ce84571b2195f0063364dde228ffddd82f78e136f860ee1ac842414d4e";
+const RAW_BEFORE = "c4e87fe0fecd5aeb12e9081b88ab961870db6102aef98762757605b098bfd042";
+const BUILT_BEFORE = "c0fb01652d2a5d4a67b3410d573cd92e6ab2e3e4395ba8cd27626a46093efeac";
 
 describe("chat.css cut into sections", () => {
   it("builds to the snapshot bytes (tokens.css put in, as the app builds do)", () => {
