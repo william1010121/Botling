@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { Core } from "../../src/core/server";
+import { Core, type CoreOptions } from "../../src/core/server";
 import type { Bot, GuestAnswer } from "../../src/core/bot";
 import { saveProjectRow } from "../../src/core/projects";
 import { tempDir } from "../helpers";
@@ -15,15 +15,16 @@ import { tempDir } from "../helpers";
 const MATH = "6AC64E3A-C7D7-4000-8000-0000000000C1";
 const FLUX = "6AC64E3A-C7D7-4000-8000-0000000000C2";
 const GKEY_RC = "6AC64E3A-C7D7-4000-8000-0000000000C3";
+const REMOTE_BUILD = "6AC64E3A-C7D7-4000-8000-0000000000C4";
 
-function fixture() {
+function fixture(more: Pick<CoreOptions, "remoteMembers" | "remoteTurn"> = {}) {
   const dir = tempDir("at-receipt");
   const folder = (name: string) => { const f = tempDir(`at-receipt-${name}`); mkdirSync(join(f, ".bot"), { recursive: true }); return f; };
   saveProjectRow(dir, { id: MATH, name: "Math", folder: folder("math"), avatar: "triangle" });
   saveProjectRow(dir, { id: FLUX, name: "flux-k8s", folder: folder("flux"), avatar: "cloud" });
   saveProjectRow(dir, { id: GKEY_RC, name: "gkey-release-candidate", folder: folder("gkey"), avatar: "cloud" });
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
-    routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
+    routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0, ...more });
   const bots: Map<string, Bot> = (core as any).bots;
   const conversations = (core as any).conversations;
   const sender = bots.get(FLUX)!, math = bots.get(MATH)!, gkey = bots.get(GKEY_RC)!;
@@ -127,6 +128,34 @@ describe("a bot's @ that the app delivered leaves a receipt in the sender's chat
       h.conversations.startCallIn(h.sender, [{ id: MATH, name: "Math" }], null, "請看一下勘誤");
       await vi.waitFor(() => expect((h.math as any).turn?.callIn).toBe(FLUX));
       expect(h.notices).toEqual([]);
+    } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+  });
+
+  it("a turn whose start is told twice still leaves one receipt", async () => {
+    const h = fixture();
+    try {
+      vi.spyOn(h.math, "groupTurn").mockImplementation(async (_text, _wait, _within, options) => {
+        options?.onBegin?.();
+        options?.onBegin?.();
+        return { kind: "reply", text: "收到。", steps: [], engine: "claude" } as GuestAnswer;
+      });
+      h.conversations.receiveBotMention({ id: "R1", role: "bot", text: ASK, date: 0 }, h.sender);
+      await vi.waitFor(() => expect(h.sender.lines().some((line) => line.sourceID === MATH)).toBe(true));
+      expect(receipts(h)).toEqual(["Sent to @Math."]);
+    } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
+  });
+
+  it("a bot on another machine: its ask only queued there (onBegin), so no 'Sent to'; its answer still comes back", async () => {
+    const asked: unknown[] = [];
+    const h = fixture({
+      remoteMembers: () => [{ id: REMOTE_BUILD, name: "build", server: "srv_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", serverName: "build-box" }],
+      remoteTurn: async (call) => { asked.push(call); call.onBegin?.(); return { kind: "reply", text: "Build is green.", steps: [], engine: "claude" }; },
+    });
+    try {
+      h.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@build status?", date: 0 }, h.sender);
+      await vi.waitFor(() => expect(h.sender.lines().some((line) => line.sourceID === REMOTE_BUILD && line.text === "Build is green.")).toBe(true));
+      expect(asked).toHaveLength(1);
+      expect(receipts(h)).toEqual([]);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
 });

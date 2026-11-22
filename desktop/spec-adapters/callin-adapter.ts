@@ -55,8 +55,10 @@ export async function createCallinDriver({ dataDir }: CallinDriverOptions): Prom
     real.deliver = async () => {};
     const appNotice = real.appNotice.bind(real);
     // Only a call-in's notices are the model's: the rules plugin's "using core's own rules" (M7-O04, once per failure; this
-    // app has no built-in plugins, so the first ask fails) is said in the chat too, and is not counted.
-    real.appNotice = (...args: unknown[]) => { if (args[0] !== RULES_NOTICE) notices[key]! += 1; return appNotice(...args); };
+    // app has no built-in plugins, so the first ask fails) is said in the chat too, and is not counted. Nor is the receipt of a
+    // bot's @ whose callee's turn began ("Sent to @Name.", Conversations.runCallIn): the model's notices are those of an @ not
+    // answered (`told`); the receipt is not in the model (desktop/test/unit/at-receipt.test.ts covers it).
+    real.appNotice = (...args: unknown[]) => { if (args[0] !== RULES_NOTICE && !String(args[0]).startsWith("Sent to @")) notices[key]! += 1; return appNotice(...args); };
     const appMessage = real.appMessage.bind(real);
     real.appMessage = (...args: unknown[]) => { const id = appMessage(...args); if (id) wakes[key]! += 1; return id; };
   }
