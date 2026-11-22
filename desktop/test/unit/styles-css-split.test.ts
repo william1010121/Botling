@@ -36,6 +36,7 @@ const ADDED_TEXT: { file: keyof typeof CUT; text: string; by: string }[] = [
   { file: "02-new-bot-and-right-panel.css", by: "M7-03a 48806485", text: "/* The shell's line where the bot-panel plugin's part would be (M7-03a). */\n"
     + ".panel-unavailable { font-size: 12px; color: var(--faint); padding: 6px 12px; margin: 0; }\n"
     + ".strip-unavailable { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 600; color: var(--faint); }\n" },
+  { file: "02-new-bot-and-right-panel.css", by: "discuss dialog icons", text: ".dialog-buttons button.dialog-with-icon { display: inline-flex; align-items: center; gap: 5px; }\n" },
 ];
 /** Sections added after the cut, in order after the cut's four, each pinned by the sha256 of its whole file. */
 const ADDED_SECTIONS: Record<string, { sha256: string; by: string }> = {

@@ -169,7 +169,7 @@ export function SubBotPicker({ rows, currentId = null, parent = null, backKey = 
       {making && onNew && <NewSubBotForm onNew={onNew} onDone={() => (startNew ? onClose(true) : setMaking(false))} />}
       <div className="sbn-foot">
         {onNew && !making && <button type="button" className="sbn-act" onClick={() => setMaking(true)}>+ New sub bot…</button>}
-        {onArchive && current && <button type="button" className="sbn-act sbn-archive" onClick={() => onArchive(current.id)}>Archive {current.name}…</button>}
+        {onArchive && current && <button type="button" className="sbn-act sbn-archive" onClick={() => onArchive(current.id)}>{current.ephemeral ? "Leave" : "Archive"} {current.name}…</button>}
         <span className="sbn-keys"><kbd>↑↓</kbd> <kbd>↵</kbd> <kbd>Esc</kbd></span>
       </div>
     </div>

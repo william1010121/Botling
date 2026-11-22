@@ -11,7 +11,7 @@ export const DISCUSS_COMMAND = "app.discuss";
 /** Whether a command the chat page asks for is /discuss picked in the / menu (a key or a message menu never runs it). */
 export const isDiscussPick = (via: unknown, id: unknown): boolean => via === "slash" && id === DISCUSS_COMMAND;
 
-/** Only a project bot has a discussion room: a manager bot (the same test as "+ New sub bot…"), no parent, not Maintainer. The core refuses the rest. */
+/** Only a project bot has a discussion room: a manager bot with no parent (the test "+ New sub bot…" uses, `canAdd` in App.tsx), and not Maintainer (which `canAdd` does not exclude). The core refuses the rest. */
 export function canDiscuss(bot: Pick<BotView, "id" | "role" | "parent" | "maintainer">): boolean {
   return bot.role === "manager" && !bot.parent && !isMaintainer(bot);
 }
@@ -21,10 +21,20 @@ export function appSlashCommands(bot: BotView, lang?: string | null): SlashComma
   return canDiscuss(bot) ? [{ name: "discuss", about: discussWords(lang).about, command: DISCUSS_COMMAND }] : [];
 }
 
-type Shown = { getView(): { bots: BotView[]; chat: { botId: string } | null }; select(botId: string): Promise<void> | void };
+type Shown = { getView(): { bots: BotView[]; chat: { botId: string } | null; settings?: { effectiveLanguage?: string | null } | null }; select(botId: string): Promise<void> | void };
 type Asks = Pick<Client, "request">;
 
 const making = new Set<string>();
+
+/**
+ * A command the chat page asks for (`runCommand`): /discuss picked in the / menu runs `runDiscuss` in the chat that is shown. True when it
+ * was /discuss (handled, even with no chat shown); false for anything else, which the caller goes on with.
+ */
+export function runIfDiscuss(via: unknown, id: unknown, chatBotId: string | undefined, client: Asks, store: Shown, onError: (failure: unknown) => void): boolean {
+  if (!isDiscussPick(via, id)) return false;
+  if (chatBotId) void runDiscuss(client, store, chatBotId, onError);
+  return true;
+}
 
 /**
  * "/discuss" picked in `botId`'s chat: ask for a room under it, then show the room. The project-bot test is made here again (the menu
@@ -59,4 +69,20 @@ export async function closeSubBotRoom(client: Asks, store: Shown, target: Pick<B
   } catch (failure) {
     onError(failure);
   }
+}
+
+/** What the close dialog is given for the bot being closed: a room asks keep-or-delete in the page's language; `confirm` hears `deleteFiles`. */
+export function closeDialogProps(target: Pick<BotView, "name" | "ephemeral">, lang: string | null | undefined, cancel: () => void, confirm: (deleteFiles?: boolean) => void) {
+  return { name: target.name, ephemeral: target.ephemeral === true, lang: lang ?? null, onCancel: cancel, onConfirm: confirm };
+}
+
+/**
+ * The dialog's confirm in the app page: the dialog goes, the old error is cleared, then `closeSubBotRoom`; a refusal goes to `fail`, and
+ * the "some files could not be deleted" notice, in the page's language, goes where the errors go (`setError`).
+ */
+export function confirmClose(target: Pick<BotView, "id" | "ephemeral">, deleteFiles: boolean | undefined,
+  env: { client: Asks; store: Shown; fail: (failure: unknown) => void; setError: (text: string | null) => void; closeDialog: () => void }): Promise<void> {
+  env.closeDialog();
+  env.setError(null);
+  return closeSubBotRoom(env.client, env.store, target, deleteFiles, { onError: env.fail, onNotice: env.setError }, env.store.getView().settings?.effectiveLanguage);
 }

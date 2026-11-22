@@ -26,7 +26,7 @@ import { askOwnerText, askReference, type AskWorker } from "../worker-panel";
 import { asksUser, cardApprove, cardRun } from "../card-approval";
 import { FloatingChat, floatChatMessage, resendFloatChrome } from "../FloatingChat";
 import { focusComposer, runPluginCommand } from "../rail-parts";
-import { isDiscussPick, runDiscuss } from "../discuss";
+import { runIfDiscuss } from "../discuss";
 import { leaveMarks, pinnedNumber } from "../app-shared";
 import { setComponentTokens } from "../../../../Web/src/component-tokens";
 
@@ -564,7 +564,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           const menu: PluginMenu | undefined = action.menu === "message/context" || action.menu === "message/preview" ? action.menu : undefined;
           const current = store.getView().plugins;
           // The app's own /discuss (not a plugin's): the project-bot test is made again where it runs (`runDiscuss`).
-          if (isDiscussPick(via, action.id)) { if (chat) void runDiscuss(client, store, chat.botId, onError); return; }
+          if (runIfDiscuss(via, action.id, chat?.botId, client, store, onError)) return;
           if (!via || typeof action.id !== "string" || !offered(current, action.id, via, menu)) return;
           // A reply's menu passes its bot and message; a result page's preview card also which of the reply's cards.
           const args = menu && chat && typeof action.messageID === "string"

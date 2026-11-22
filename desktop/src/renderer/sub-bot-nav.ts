@@ -28,6 +28,8 @@ export interface SubBotRow {
   schedule: string | null;
   /** How its routines stand, in the panel's dot words ("Scheduled", "Failing", "Not confirmed") and colour; null: it has none worth a dot. */
   routine: { word: string; tone: Tone } | null;
+  /** A /discuss room (`BotView.ephemeral`): its breadcrumb menu says "Leave", not "Archive". Absent for any other sub bot. */
+  ephemeral?: true;
 }
 
 export type SubBotSection = { title: "Needs you" | "Pinned" | "Active" | "Scheduled" | "Idle"; rows: SubBotRow[] };
@@ -70,6 +72,11 @@ function routineStanding(routines: readonly RoutineView[], coming: boolean): { w
 
 /** One row of the menu, from the sub bot, what waits on you, and its routines (read from its own routines.cron). */
 export function subBotRow(bot: BotView, waiting: WaitingView, now: number, routines: readonly RoutineView[] = []): SubBotRow {
+  const row = plainRow(bot, waiting, now, routines);
+  return bot.ephemeral ? { ...row, ephemeral: true } : row;
+}
+
+function plainRow(bot: BotView, waiting: WaitingView, now: number, routines: readonly RoutineView[]): SubBotRow {
   const asks = waiting.items.filter((item) => item.botId === bot.id);
   const needs = bot.approvals + asks.length;
   const dot: SubBotDot = bot.problem ? "error" : needs > 0 ? "asks" : bot.unread > 0 ? "new" : bot.working || bot.subagents > 0 ? "working" : "idle";
