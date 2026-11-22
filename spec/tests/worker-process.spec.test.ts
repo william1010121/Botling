@@ -2,12 +2,14 @@
 // through spec/driver/worker-process-driver.ts and its adapter: seeded random walks over the reference's enabled
 // actions (runs, steers, results, the keep-alive, background work starting, ending and turning 6 hours old, the
 // process exiting with or without leftovers, tree checks answering, late ones of earlier processes too, stops, the
-// app's close; Monitors starting, ending and running past their cap, reports kept for them, wake turns, the grace,
+// app's close; Monitors and background commands starting, ending and running past their cap (the oldest first),
+// reports kept for them, wake turns, the grace,
 // failed turns, API errors that pass and the retry); after every step the app's view must equal the reference's and
 // the model's properties must hold. The reference explored like TLC breaks the properties only with the model's bugs.
 // SPEC_BUG=worker-sleep (before 95fcab3a), worker-bg (no background rule), worker-stale (before ebfa0da4),
 // worker-cutoff (before 0ea2a290), worker-monexit (no report at the process's end), worker-droperr or worker-rehold
-// (before monitor-fix2) turns on the reference's bug: the walks must go red.
+// (before monitor-fix2), worker-bgwake (a command held no report, before 2026-11-22) turns on the reference's bug: the
+// walks must go red.
 import { describe, expect, it } from "vitest";
 import { workerProcessDriver } from "../../desktop/spec-adapters/worker-process-adapter";
 import type { WorkerProcessSession } from "../driver/worker-process-driver";
@@ -68,13 +70,14 @@ function reached(s: State, n: State, a: Action): string[] {
   if (a.type === "OlderChecked" && s.run === "held") out.push("late check of an earlier process, run held");
   if (a.type === "Stop" && s.run === "held") out.push("held run stopped");
   if (s.hold === "none" && n.hold !== "none") out.push("report kept for a Monitor");
+  if (s.hold === "none" && n.hold !== "none" && !n.work.includes("mon")) out.push("report kept for a background command");
   if (a.type === "WakeTurn") out.push("wake turn");
   if (a.type === "Result" && a.ok && s.hold !== "none" && n.run === "idle") out.push("wake turn's result: the report of every turn");
   if (a.type === "Result" && !a.ok && s.hold !== "none") out.push("failed turn ends a run whose report is kept: its words with the error");
   if (a.type === "GraceFires" && n.hold === "none") out.push("grace runs out: the kept report goes");
   if (a.type === "MonExpire" && s.hold === "cap" && n.hold === "none") out.push("Monitor past its cap: the kept report goes");
   if (a.type === "MonExpire" && s.hold === "cap" && n.hold === "grace") out.push("Monitor past its cap during a turn: the grace");
-  if (a.type === "Result" && a.ok && s.capped && s.mon > 0) out.push("after a cap, the turn's result ends the run though a Monitor lives");
+  if (a.type === "Result" && a.ok && s.capped && s.work.length > 0) out.push("after a cap, the turn's result ends the run though background work lives");
   if (a.type === "ProcExit" && s.hold !== "none") out.push("process end sends the kept report");
   if ((a.type === "Stop" || a.type === "AppClose") && s.hold !== "none") out.push("kept report stopped or cut off");
   if (a.type === "ApiError" && n.retry && s.hold !== "none") out.push("API error under a kept report: its words carried over the retry");
@@ -93,7 +96,7 @@ async function play(cfg: Config, script: Action[]) {
   try {
     for (const a of script) {
       const next = step(state, cfg, a);
-      expect([...violations(next), ...stepViolations(state, next)], label(a)).toEqual([]);
+      expect([...violations(next, cfg), ...stepViolations(state, next)], label(a)).toEqual([]);
       await apply(session, a);
       state = next;
       expect(session.view(), label(a)).toEqual(view(state));
@@ -122,7 +125,7 @@ async function walk(cfg: Config, seed: number, length: number, seen: Set<string>
       const after = step(state, cfg, a);
       steps.push(label(a));
       const where = `seed ${seed}, step ${i + 1}: ${steps.join(" → ")}`;
-      expect([...violations(after), ...stepViolations(state, after)], `model properties broken at ${where}`).toEqual([]);
+      expect([...violations(after, cfg), ...stepViolations(state, after)], `model properties broken at ${where}`).toEqual([]);
       for (const what of reached(state, after, a)) seen.add(what);
       await apply(session, a);
       state = after;
@@ -143,12 +146,13 @@ describe("worker process model: conformance", () => {
     expect([...seen].sort()).toEqual([
       "API error under a kept report: its words carried over the retry", "API error: the run waits to try again",
       "Monitor past its cap during a turn: the grace", "Monitor past its cap: the kept report goes",
-      "a turn's result while a retry waits", "after a cap, the turn's result ends the run though a Monitor lives",
+      "a turn's result while a retry waits", "after a cap, the turn's result ends the run though background work lives",
       "background keeps the process awake", "background turns old", "every try failed: the words kept go with the error",
       "failed turn ends a run whose report is kept: its words with the error",
       "grace runs out: the kept report goes", "held run fails: leftovers", "held run stopped",
       "held words go into a new process", "input closed", "kept report stopped or cut off", "late check of an earlier process, run held",
-      "process end sends the kept report", "report kept for a Monitor", "run held for a closing process", "spawn refused: leftovers",
+      "process end sends the kept report", "report kept for a Monitor", "report kept for a background command",
+      "run held for a closing process", "spawn refused: leftovers",
       "steer in place of a retry", "steer joins held words", "the retry's wait is over", "wake turn",
       "wake turn's result: the report of every turn",
     ]);
@@ -177,7 +181,7 @@ describe("worker process model: conformance", () => {
   it("a report kept for a Monitor: the run stays at work; with the Monitor past its cap it goes; a failed turn is not kept", async () => {
     expect(await play(cfg, [act("Start"), act("MonStart"), act("Result", true)])).toMatchObject({ run: "working", hold: "cap", kept: 1, reports: 0 });
     expect(await play(cfg, [act("Start"), act("MonStart"), act("Result", true), act("MonExpire")]))
-      .toMatchObject({ run: "idle", hold: "none", outcome: "report", told: 1, mon: 0, old: 1, keep: true });
+      .toMatchObject({ run: "idle", hold: "none", outcome: "report", told: 1, work: [], old: 1, keep: true });
     expect(await play(cfg, [act("Start"), act("MonStart"), act("MonExpire"), act("Result", true)])).toMatchObject({ run: "idle", outcome: "report", told: 1 });
     expect(await play(cfg, [act("Start"), act("MonStart"), act("Result", false)])).toMatchObject({ run: "idle", hold: "none", outcome: "error", said: 0 });
   });
@@ -202,15 +206,30 @@ describe("worker process model: conformance", () => {
 
   it("TLC's counterexample for WorkerProcess_bug_rehold.cfg: after the oldest Monitor's cap, a newer Monitor keeps nothing", async () => {
     const capped = [act("Start"), act("MonStart"), act("Result", true), act("WakeTurn"), act("MonExpire"), act("MonStart")];
-    expect(await play(cfg, capped)).toMatchObject({ run: "working", hold: "grace", capped: true, turn: true, mon: 1, kept: 1 });
+    expect(await play(cfg, capped)).toMatchObject({ run: "working", hold: "grace", capped: true, turn: true, work: ["mon"], kept: 1 });
     expect(await play(cfg, [...capped, act("Result", true)])).toMatchObject({ run: "idle", hold: "none", outcome: "report", told: 2, reports: 1 });
     // Two Monitors from the start: the older one's cap during the wake turn lets the report go, the newer one lives on.
     const two = [act("Start"), act("MonStart"), act("MonStart"), act("Result", true), act("WakeTurn"), act("MonExpire")];
-    expect(await play(cfg, two)).toMatchObject({ run: "working", hold: "grace", capped: true, mon: 1, old: 1 });
-    expect(await play(cfg, [...two, act("Result", true)])).toMatchObject({ run: "idle", outcome: "report", told: 2, mon: 1 });
+    expect(await play(cfg, two)).toMatchObject({ run: "working", hold: "grace", capped: true, work: ["mon"], old: 1 });
+    expect(await play(cfg, [...two, act("Result", true)])).toMatchObject({ run: "idle", outcome: "report", told: 2, work: ["mon"] });
     // Not after an API retry either.
     expect(await play(cfg, [...two, act("ApiError"), act("RetryFires"), act("Result", true)]))
-      .toMatchObject({ run: "idle", outcome: "report", told: 2, capped: false, mon: 1 });
+      .toMatchObject({ run: "idle", outcome: "report", told: 2, capped: false, work: ["mon"] });
+  });
+
+  it("TLC's counterexample for WorkerProcess_bug_bgwake.cfg: a background command holds the report, the turn its end wakes is part of the same run", async () => {
+    const kept = [act("Start"), act("BgStart"), act("Result", true)];
+    expect(await play(cfg, kept)).toMatchObject({ run: "working", hold: "cap", work: ["cmd"], kept: 1, reports: 0 });
+    const woke = [...kept, act("BgEnd"), act("WakeTurn")];
+    expect(await play(cfg, woke)).toMatchObject({ run: "working", hold: "grace", turn: true, work: [], kept: 1, reports: 0 });
+    expect(await play(cfg, [...woke, act("Result", true)])).toMatchObject({ run: "idle", outcome: "report", told: 2, dropped: 0, reports: 1 });
+    // No wake turn: the grace lets the report go as it is; the command past its cap, or the process's end, too.
+    expect(await play(cfg, [...kept, act("BgEnd"), act("GraceFires")])).toMatchObject({ run: "idle", outcome: "report", told: 1, reports: 1 });
+    expect(await play(cfg, [...kept, act("MonExpire")])).toMatchObject({ run: "idle", outcome: "report", told: 1, work: [], old: 1 });
+    expect(await play(cfg, [...kept, act("ProcExit", false)])).toMatchObject({ run: "idle", outcome: "report", told: 1, dropped: 0 });
+    // The oldest work runs past its cap first, whatever its kind: a command older than a Monitor lets the report go.
+    expect(await play(cfg, [act("Start"), act("BgStart"), act("MonStart"), act("Result", true), act("MonExpire")]))
+      .toMatchObject({ run: "idle", outcome: "report", told: 1, work: ["mon"], old: 1 });
   });
 
   it("the app's close with a report kept: the run is interrupted, the report is not sent", async () => {
@@ -220,8 +239,9 @@ describe("worker process model: conformance", () => {
 });
 
 describe("worker process model: the reference explored like TLC", () => {
-  /** TLC's distinct states for WorkerProcess.tla with MaxWords = 3, MaxBg = 2, MaxWakes = 1 (2026-11-18, monitor-fix2). */
-  const STATES_3_2_1 = 22_383;
+  /** TLC's distinct states for WorkerProcess.tla with MaxWords = 3, MaxBg = 2, MaxWakes = 1 (2026-11-22, a command holds
+   * the report). */
+  const STATES_3_2_1 = 24_112;
 
   /** Every reachable state (breadth first); the first broken property with the path to it, or null. */
   function explore(cfg: Config): { states: number; broken: string | null } {
@@ -238,7 +258,7 @@ describe("worker process model: the reference explored like TLC", () => {
       const k = key(s);
       for (const a of actions(s, cfg)) {
         const n = step(s, cfg, a);
-        const broken = [...violations(n), ...stepViolations(s, n)];
+        const broken = [...violations(n, cfg), ...stepViolations(s, n)];
         if (broken.length) return { states: from.size, broken: `${broken.join(", ")} after ${path(k, a)}` };
         const nk = key(n);
         if (!from.has(nk)) { from.set(nk, { parent: k, a }); queue.push(n); }
@@ -256,6 +276,7 @@ describe("worker process model: the reference explored like TLC", () => {
   it.each([
     ["sleep", "NoWordLost", 0], ["bg", "NoSleepWithBackground", 1], ["stale", "HeldFailsOnlyForLeftovers", 1],
     ["cutoff", "TurnNotCutOff", 1], ["monexit", "KeptIsReported", 1], ["droperr", "DroppedOnlyCutOff", 1], ["rehold", "CapLetsGoOnce", 2],
+    ["bgwake", "ReportAfterBackground", 1],
   ] as [Bug, string, number][])(
     "with bug %s breaks %s", (bug, property, maxBg) => {
       expect(explore({ maxWords: 3, maxBg, maxWakes: 1, bug }).broken).toContain(property);

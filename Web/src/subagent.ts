@@ -53,6 +53,8 @@ export function waitingWhat(on: SubagentWaitingOn): string {
 export function waitingNote(on: SubagentWaitingOn): string {
   // Its own Monitor runs: the run is at work, no words wait for anything.
   if (on.kind === "monitorRunning") return t("subagent.monitorRunningNote");
+  // Its own background command runs and holds its report (claude-workers.ts `monitorChanged`): no words wait (`queued` 0).
+  if (on.kind === "command" && on.queued === 0) return t("subagent.commandRunningNote");
   return on.kind === "apiRetry" ? on.title : t("subagent.notDeliveredOn", { what: waitingWhat(on) });
 }
 

@@ -77,7 +77,7 @@ export function clearHold(proc: Proc) {
 }
 
 /** What a run's failure says of the good report it would have taken with it (the core puts the error first, then this). */
-export const earlierReportText = (text: string) => `Its earlier report, held back for its Monitor:\n\n${text}`;
+export const earlierReportText = (text: string) => `Its earlier report, held back for its background work (a Monitor or a background command) or an API retry:\n\n${text}`;
 
 /** No try waits any more (the run ended, was stopped, or other words go on with it). */
 export function clearApiRetry(proc: Proc) {

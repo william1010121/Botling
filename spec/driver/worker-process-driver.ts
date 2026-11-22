@@ -17,25 +17,26 @@ export interface WorkerProcessSession {
   apiError(): Promise<void>;
   /** The wait before trying again after such an error is over (the app's timer, if armed, fires). */
   retryFires(): Promise<void>;
-  /** While the run's report is kept for a Monitor, a turn begins in the process (a Monitor's event woke the model). */
+  /** While the run's report is kept for background work, a turn begins in the process (a Monitor's event or a
+   * command's end woke the model). */
   wakeTurn(): Promise<void>;
   /** The keep-alive timer runs out. */
   keepAliveFires(): Promise<void>;
-  /** The process leaves a command running in the background. */
+  /** The process leaves a command running in the background (it holds a report as a Monitor does). */
   bgStart(): Promise<void>;
-  /** A background command started less than 6 hours ago ends. */
+  /** The newest live background command (started less than the background cap and a minute ago) ends. */
   bgEnd(): Promise<void>;
-  /** Six hours pass: every background task running is old now (no Monitor is live by then). */
+  /** Six hours pass: every background task running is old now (no Monitor or command is live by then). */
   age(): Promise<void>;
   /** The process starts a Monitor (a Monitor tool call on a command, or a Monitor on a socket or MCP server). */
   monStart(): Promise<void>;
-  /** A live Monitor (started less than the background cap and a minute ago) ends. */
+  /** The newest live Monitor (started less than the background cap and a minute ago) ends. */
   monEnd(): Promise<void>;
-  /** A Monitor past the cap and a minute, started less than 6 hours ago, ends. */
+  /** A Monitor or a command past the cap and a minute, started less than 6 hours ago, ends. */
   oldEnd(): Promise<void>;
-  /** The oldest live Monitor runs past the cap and a minute (the app's timers due by then fire). */
+  /** The oldest live Monitor or command runs past the cap and a minute (the app's timers due by then fire). */
   monExpire(): Promise<void>;
-  /** The grace a kept report waits for a Monitor's wake turn runs out. */
+  /** The grace a kept report waits for the wake turn runs out. */
   graceFires(): Promise<void>;
   /** The process's leader exits; `tree`: children of it outlive it. */
   procExit(tree: boolean): Promise<void>;
