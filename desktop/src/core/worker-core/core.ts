@@ -101,6 +101,37 @@ export interface ReconcileResult { task_id: string; run: number; action: "acknow
 export { CLEANUP_FAILED_NOTE, UNRESOLVED_REPORT, workerRequestId } from "./lives";
 export const CHECKPOINT_OUTCOMES = ["complete", "waiting_user", "waiting_dependency", "blocked"] as const;
 const MAX_WORDS = 64_000;
+const MAX_EVIDENCE = 16_000;
+
+/** What a refused checkpoint field held, in a few words (the evidence text itself is never echoed). */
+function receivedKind(value: unknown): string {
+  if (value === undefined) return "nothing";
+  if (value === null) return "null";
+  if (Array.isArray(value)) return "a list";
+  return typeof value === "object" ? "an object" : `a ${typeof value}`;
+}
+
+/** Quoted with JSON.stringify (no raw line break) and cut short. */
+function quoteShort(value: unknown): string {
+  if (value === undefined) return "nothing";
+  let text: string;
+  try { text = JSON.stringify(value) ?? String(value); } catch { text = String(value); }
+  return text.length > 40 ? `${text.slice(0, 40)}…` : text;
+}
+
+/** The message for a refused app_task_checkpoint: names each wrong field. Only the text; which inputs pass is decided by the caller. */
+function checkpointRefusal(args: CheckpointArgs, outcome: string): string {
+  const parts = ["Checkpoint outcome and concrete evidence required."];
+  if (!(CHECKPOINT_OUTCOMES as readonly string[]).includes(outcome))
+    parts.push(`outcome must be exactly one of ${CHECKPOINT_OUTCOMES.map((o) => JSON.stringify(o)).join(", ")} (received ${quoteShort(args.outcome)}).`);
+  const evidence = args.evidence;
+  if (typeof evidence !== "string") parts.push(`evidence must be ONE string, not a list or object, and not empty (received ${receivedKind(evidence)}).`);
+  else if (!evidence.trim()) parts.push("evidence must not be empty: state the concrete check you made.");
+  else if (evidence.length > MAX_EVIDENCE) parts.push(`evidence is ${evidence.length} characters; the limit is ${MAX_EVIDENCE}. Shorten it.`);
+  const nested = (args as Record<string, unknown>).arguments;
+  if (typeof nested === "object" && nested !== null) parts.push('Put task_id, run, outcome and evidence at the top level, not inside an "arguments" object.');
+  return parts.join(" ");
+}
 
 const firstText = (...values: unknown[]) => values.find((value): value is string => typeof value === "string" && !!value.trim());
 
@@ -503,8 +534,8 @@ export class WorkerCore implements WorkerHost {
     const shown = during || r.report.state === "delivered" || r.report.state === "unresolved" || (r.report.state === "pending" && r.report.attempts > 0);
     if (r.status === "running" || r.cleanup === "pending" || !shown) throw new Error("No delivered report available for a checkpoint.");
     const outcome = String(args.outcome);
-    if (!(CHECKPOINT_OUTCOMES as readonly string[]).includes(outcome) || typeof args.evidence !== "string" || !args.evidence.trim() || args.evidence.length > 16_000)
-      throw new Error("Checkpoint outcome and concrete evidence required.");
+    if (!(CHECKPOINT_OUTCOMES as readonly string[]).includes(outcome) || typeof args.evidence !== "string" || !args.evidence.trim() || args.evidence.length > MAX_EVIDENCE)
+      throw new Error(checkpointRefusal(args, outcome));
     let dependency: string | undefined;
     if (outcome === "waiting_dependency") {
       const other = this.find(args.dependency_task_id);
