@@ -137,7 +137,8 @@ describe("the Bubble style", () => {
     window.ccb.setState(withSummaries({ ...stateOf(null), catchUp: unread }));
     expect(document.querySelector(".catchup-card")).not.toBeNull();
     expect(card()).toBeNull();
-    expect(tab()).toBeNull();
+    // It is not a board summary, so the board's switch has no summary to switch to: it is the one that asks for one.
+    expect(press().dataset.mode).toBe("idle");
     expect(folded()).toEqual(["b1", "b2", "b3"]);
   });
 });
