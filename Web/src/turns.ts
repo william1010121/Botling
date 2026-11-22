@@ -58,15 +58,17 @@ function headId(head: HTMLElement): string | null {
 const askers = new WeakMap<HTMLElement, () => boolean>();
 
 /**
- * What the page has for a board's switch: its ready summary, or one that is being written or failed (decorations.ts marks it `data-board-status`).
- * A board with none of these has the switch that asks for one only when something can make it (`canAsk`: Chat summaries turned off, no switch).
+ * What the page has for a board's switch: its ready summary, or one that is being written or failed (decorations.ts marks it `data-board-status`), and
+ * on a ready summary whether it is stale or being made again (the same mark). A board with none of these has the switch that asks for one only when
+ * something can make it (`canAsk`: Chat summaries turned off, no switch).
  */
 function tabInfo(rows: HTMLElement[], head: HTMLElement | null, canAsk: boolean): TabInfo | null {
   const summary = summaryOf(rows);
-  const noted = summary ? undefined : rows.find((row) => !!row.dataset.boardStatus);
+  const marked = summary ?? rows.find((row) => !!row.dataset.boardStatus);
   const id = head ? headId(head) : null;
-  if (!summary && !noted && !(canAsk && id && rows.some(isReply))) return null;
-  const status: BoardStatus | null = noted ? { status: noted.dataset.boardStatus === "failed" ? "failed" : "loading", run: Number(noted.dataset.boardRun ?? -1) } : null;
+  if (!marked && !(canAsk && id && rows.some(isReply))) return null;
+  const word = marked?.dataset.boardStatus;
+  const status: BoardStatus | null = word ? { status: word === "failed" ? "failed" : word === "stale" ? "stale" : "loading", run: Number(marked!.dataset.boardRun ?? -1) } : null;
   return {
     mode: summary ? (summary.dataset.boardMode === "original" ? "original" : "summary") : null, key: summary?.dataset.boardKey ?? "", head: id, status,
   };

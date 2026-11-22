@@ -45,6 +45,11 @@ body.chat-board .board-tab-button:focus-visible { outline: 2px solid var(--blue)
 body.chat-board .board-tab-button[data-mode="busy"] { cursor: progress; }
 body.chat-board .board-tab-spinner { animation: spin 0.9s linear infinite; }
 body.chat-board .board-tab-button[data-mode="failed"] { color: var(--error); }
+/* A summary the board outgrew (stale): a second button beside the toggle asks again; stale takes the orange text token (it has a light value), busy and failed are the toggle's. */
+body.chat-board .board-tab-redo { left: 42px; }
+body.chat-board .board-tab-redo[data-mode="stale"] { color: var(--orange-text); }
+/* The footer's "Summarize N replies" under a span's last reply (botling.catchup) is not wanted here: the board's own switch asks for a summary. */
+body.chat-board .interval-summary-trigger { display: none; }
 /* A row keeps its own height: a board that is too tall scrolls instead of squeezing its rows. */
 body.chat-board #messages > .board > * { flex: none; }
 body.chat-board #messages > .board > :is(.worker-waiting, .call-in-status) { padding-left: 6px; }

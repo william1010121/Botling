@@ -9,12 +9,12 @@ import { chatCssPath, readChatCss } from "./helpers/chat-css";
 // Web/src/chat.css is cut into Web/src/chat/NN-*.css (M7-S80). The page's stylesheet must not change by accident: the
 // hashes are of the stylesheet's bytes (raw, and with tokens.css put in as the app builds do), last taken for 3.2.0 (the card styles
 // since card-style-1b: a failed run keeps its picture with a notice, a card's new page waits behind the old one, and the Note's
-// card hand-over; then the spacing tokens, the figure grid and the Flat figure frame, card-grid-margins; then the notes board of 2026-11-22: the Flat style removed, the question row and the board in chat/07-notes-board.css, auto-fit grids, the flash on your own line; adjusted the same day: a chat style you choose, every board rule under body.chat-board, no sticky question row, no room under the newest board; then each board a `.board` container with a height cap, scrolling inside, an empty one `display: contents`; then a board's summary switch: `--messages-gap`, `.board-tab`, `.decoration-extra[hidden]`; the switch on the board's top-left edge, and on every board with a reply, 2026-11-22). They are a snapshot: an
+// card hand-over; then the spacing tokens, the figure grid and the Flat figure frame, card-grid-margins; then the notes board of 2026-11-22: the Flat style removed, the question row and the board in chat/07-notes-board.css, auto-fit grids, the flash on your own line; adjusted the same day: a chat style you choose, every board rule under body.chat-board, no sticky question row, no room under the newest board; then each board a `.board` container with a height cap, scrolling inside, an empty one `display: contents`; then a board's summary switch: `--messages-gap`, `.board-tab`, `.decoration-extra[hidden]`; the switch on the board's top-left edge, and on every board with a reply, 2026-11-22; then the second button of a stale summary and the footer's "Summarize N replies" hidden in the board style, 2026-11-22). They are a snapshot: an
 // edit to any chat CSS file changes them on purpose, and the same commit takes the new values from this test's failure
 // message. The cut itself (only imports in chat.css, one section per import, none over 800 lines) is the third test.
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
-const RAW_BEFORE = "1c79998bdb50e0d668c6ee73f947f4612a1c0982eadcf9ce30c393b8664257d6";
-const BUILT_BEFORE = "9abd832278c48384dafca44173252cef362f4b831f501b24ddbd5bc3fb50356e";
+const RAW_BEFORE = "86f97403b141b46f2ead7f35fdeb99079b3dc926d91175d47aa24e946f34dc50";
+const BUILT_BEFORE = "39719552e784c23e16bc1a2b6f39acb6b35dd5c1008f4b5ea40b28554b54d186";
 
 describe("chat.css cut into sections", () => {
   it("builds to the snapshot bytes (tokens.css put in, as the app builds do)", () => {

@@ -503,4 +503,5 @@ export const zhHant: Dictionary = {
   "board.summarize": "為這塊白板做摘要",
   "board.summarizing": "正在寫摘要…",
   "board.summarizeFailed": "摘要失敗了，按一下重試",
+  "board.stale": "白板有新的回覆，按一下重新摘要",
 };

@@ -2,7 +2,7 @@
 // its program part chose (catchup.ts), folding the lines it summarizes behind a card with a short summary
 // on top. The page places the card and folds the lines (Web/src/decorations.ts); this draws the card,
 // opens its sources (viewer.ts) and asks the program part to retry a failed one. Under the last reply of
-// each stretch between your messages it also puts "Summarize N replies" (hidden by the desktop's CSS).
+// each stretch between your messages it also puts "Summarize N replies" (hidden by this plugin's CSS, and in the notes board style by the page's own: the board's switch asks instead).
 import type { DecorationRenderer, DecorationContext, PlacedContext } from "../../../../Web/src/decorations";
 import { chatStyleOf } from "../../../../Web/src/chat-style";
 import type { ChatState, MessageView } from "../../../../Web/src/types";
@@ -148,9 +148,11 @@ export function catchUpRenderer(): DecorationRenderer {
     },
     // A board's summary that is not ready: being written (by any request), or failed after the user asked (the switch or the footer button). An
     // automatic failure stays quiet, as it always did. `attempt` grows with each run, so a retry is not answered by the failure it retried.
+    // A ready one: stale (its board grew), or the whole board being summarized again (or that failed): it stays the summary shown meanwhile.
     boardState(decoration) {
       const view = viewOf(decoration);
-      if (view.kind !== "interval" || boardReady(view)) return undefined;
+      if (view.kind !== "interval") return undefined;
+      if (boardReady(view)) return view.refresh ? { status: view.refresh.state, run: view.refresh.attempt } : view.stale ? { status: "stale", run: view.attempt ?? 0 } : undefined;
       const run = view.attempt ?? 0;
       if (view.state === "loading") return { status: "loading", run };
       return view.state === "failed" && view.requestedBy === "user" ? { status: "failed", run } : undefined;

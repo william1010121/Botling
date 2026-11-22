@@ -57,7 +57,8 @@ export interface DecorationRenderer {
   /**
    * For a decoration `boardSummary` called not ready: is it still being written (`loading`), or did it fail after you asked (`failed`)? `run` is a
    * number that grows with each try, so a press that retries is not answered by the failure it retried. `undefined`: nothing to show (a failure
-   * you did not ask for stays quiet). The board's switch shows it (busy, failed).
+   * you did not ask for stays quiet). The board's switch shows it (busy, failed). For one called ready: `stale` (the board grew after it was made:
+   * the switch gets a second button that asks again), or `loading` / `failed` while the new one is written or failed; the ready one stays shown.
    */
   boardState?(decoration: DecorationView, state: ChatState): BoardStatus | undefined;
   /**
@@ -202,8 +203,9 @@ export class DecorationLayer {
     // What the switch needs: your line before the board, and a summary not ready that is being written or failed. A press that asked for this
     // board's summary is answered here: a ready summary turns the board to it (even the newest, whose default is its rows).
     const head = summary === undefined ? null : headOf(decoration.fold ?? [], state);
-    const note = summary === false && renderer.boardState ? this.guard(decoration.plugin, () => renderer.boardState!(decoration, state)) : undefined;
-    if (summary === true && settleAsk(head, "ready")) setBoardMode(id, "summary");
+    const note = summary !== undefined && renderer.boardState ? this.guard(decoration.plugin, () => renderer.boardState!(decoration, state)) : undefined;
+    // (A ready summary that has a status is the old one of a board being summarized again: it does not answer the press, the new one does.)
+    if (summary === true && !note && settleAsk(head, "ready")) setBoardMode(id, "summary");
     else settleAsk(head, note);
     const mode = summary ? boardMode(id, inNewestBoard(decoration.fold ?? [], state)) : null;
     for (const folded of placed.folded) if (!now.has(folded)) folded.classList.remove("decoration-folded");

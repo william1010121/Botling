@@ -11,6 +11,10 @@ export interface CatchUpView {
   requestedBy?: string | null;
   /** Grows with each run of the summary (a retry is a newer one): the page tells a failure it retried from the new one. */
   attempt?: number;
+  /** A ready summary whose board grew after it was made (catchup.ts `grown`): the board's switch gets a second button that asks again. */
+  stale?: boolean;
+  /** The whole board is being summarized again, or that failed, while this summary is still the one shown. `attempt` is that run's. */
+  refresh?: { state: "loading" | "failed"; attempt: number };
   ids: string[];
   count: number;
   heads?: number | null;
