@@ -252,6 +252,7 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
   const board = readFileSync(join(__dirname, "../../../Web/src/chat/07-notes-board.css"), "utf8");
   /** The board's rules without its comments (they name the classes that are gone). */
   const bare = board.replace(/\/\*[\s\S]*?\*\//g, "");
+  const bareCss = css.replace(/\/\*[\s\S]*?\*\//g, "");
   const tokens = readFileSync(join(__dirname, "../../../Web/src/tokens.css"), "utf8");
   const pluginDir = join(__dirname, "../../builtin-plugins");
   const ON = "body.chat-board";
@@ -311,7 +312,7 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
 
   it("no blank room under the newest board: no reserve token, no tail rule, the board's last row has only the board's own padding", () => {
     expect(bare).not.toMatch(/board-reserve|board-tail/);
-    expect(css).not.toMatch(/board-reserve|board-tail/);
+    expect(bareCss).not.toMatch(/board-reserve|board-tail/);
     const last = rule(board, `${ON} #messages > .in-board.board-last`);
     expect(last).toContain("padding-bottom: var(--board-pad)");
     expect(last).not.toMatch(/calc/);
@@ -320,7 +321,7 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
   it("your line is not restyled: no sticky row, no `.turn-head` / `.pinned` / `.ask-face` rule, no opaque ground band behind it", () => {
     expect(bare).not.toMatch(/sticky|\.pinned|\.ask-face|\.ask-avatar|\.ask-name/);
     expect(bare).not.toMatch(/\.turn-head\b[^{]*\{/);
-    expect(css).not.toMatch(/\.turn-head|\.pinned/);
+    expect(bareCss).not.toMatch(/\.turn-head|\.pinned/);
   });
 
   it("the board never makes columns: notes are rows stacked in the flat list; below 480px the padding is smaller", () => {
@@ -336,7 +337,7 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
   });
 
   it("the rows' actions float over the note's corner by the board's padding, and the flash goes over the board's colour", () => {
-    expect(board).toMatch(/\.row\.note > \.message-actions, \.row\.note > \.reply-button \{\s*position: absolute/);
+    expect(board).toMatch(/\.row\.note > \.message-actions, body\.chat-board \.row\.note > \.reply-button \{\s*position: absolute/);
     expect(board).toContain("right: calc(var(--edge-x, 0px) + var(--chat-overlay-inset))");
     expect(rule(board, `${ON} #messages > .in-board.flash`)).toContain("var(--side)");
   });

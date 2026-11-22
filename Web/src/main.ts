@@ -17,7 +17,8 @@ import { watchFileDrops } from "./drops";
 import { setWindowVisible } from "./visible";
 import { animateSeenArrivals, setSeenHeads } from "./heads";
 import { redrawKeepingMedia } from "./media-keep";
-import { markLatest, markTurns, pinCurrentHead, rowInView } from "./turns";
+import { applyChatStyle } from "./chat-style";
+import { markLatest, markTurns } from "./turns";
 
 // Before anything listens for keys: an input method's Return never reaches a page handler.
 installImeGuard(window);
@@ -45,7 +46,7 @@ class Chat {
    * the key was made of, so an update that hands back the same message object (`patchState`)
    * skips making the key again.
    */
-  private readonly drawn = new Map<string, { key: string; element: HTMLElement; message: MessageView; mark: number; askName: string }>();
+  private readonly drawn = new Map<string, { key: string; element: HTMLElement; message: MessageView; mark: number; board: boolean }>();
   /**
    * The components as text, and a number that changes whenever that text does: a message that
    * draws components is redrawn when they change, by the number in its key. (Putting the text
@@ -58,8 +59,9 @@ class Chat {
   private componentsSeen: unknown = null;
   private typing = new Map<string, HTMLElement>();
   private thinkTimer: ReturnType<typeof setInterval> | null = null;
-  private pinFrame: number | null = null;
-  private remarkTurns = false;
+  private markFrame: number | null = null;
+  /** The notes board style is on (`chatStyle: "board"`): bylines on the replies, turn classes on the rows. */
+  private board = false;
   private workerWaiting: HTMLElement | null = null;
   /** Call-ins still out: who answers here or waits its turn, or where this bot answers. */
   private callInRows: HTMLElement[] = [];
@@ -165,6 +167,8 @@ class Chat {
     } else {
       document.documentElement.style.removeProperty("--chat-avatar-size");
     }
+    // The chat style (the board's look is CSS under body.chat-board; its byline and turn classes are drawn below).
+    this.board = applyChatStyle(document.body, state.chatStyle);
     const subagentID = state.subagent?.id ?? null;
     const switched = state.botID !== this.botID || subagentID !== this.subagentID;
     let animateArrivals = !switched && !redrawing;
@@ -284,12 +288,12 @@ class Chat {
       // The very message drawn last time, with the same components: nothing to do.
       const same = !!entry && entry.message === message && entry.mark === mark;
       // A stamp is part of the row it heads.
-      // (Your own line also draws the bot's name, for a narrow page: a rename draws it again.)
-      const key = same && (message.role !== "user" || entry!.askName === state.botName) ? entry!.key : JSON.stringify([message, mark < 0 ? null : mark, message.role === "user" ? state.botName : null]);
+      // (A bot's reply also draws its byline in the board style: choosing the style draws it again.)
+      const board = this.board && message.role === "bot" && !state.subagent;
+      const key = same && entry!.board === board ? entry!.key : JSON.stringify([message, mark < 0 ? null : mark, board ? "board" : null]);
       if (entry && entry.key === key) {
         entry.message = message;
         entry.mark = mark;
-        entry.askName = state.botName;
       } else {
         let element = this.render(message, state);
         if (animateArrivals) animateSeenArrivals(element, entry?.element);
@@ -298,7 +302,7 @@ class Chat {
           // the elements on screen (no reload, a playing one plays on, media-keep.ts).
           element = redrawKeepingMedia(entry.element, element, keepFrames);
         }
-        entry = { key, element, message, mark, askName: state.botName };
+        entry = { key, element, message, mark, board };
         this.drawn.set(message.id, entry);
       }
       let expected: Element | null = previous ? previous.nextElementSibling : this.list.firstElementChild;
@@ -409,9 +413,9 @@ class Chat {
     for (const row of this.typing.values()) row.style.display = this.historyLatest.hidden ? "" : "none";
     if (this.workerWaiting) this.workerWaiting.style.display = this.historyLatest.hidden ? "" : "none";
     for (const row of this.callInRows) row.style.display = this.historyLatest.hidden ? "" : "none";
-    // The notes board: which rows head a turn and which sit on its board (a subagent's view has no question rows). After the live
-    // rows are shown or hidden above: a hidden typing row must not take the board's last corners.
-    markTurns(this.list, !state.subagent);
+    // The notes board: which rows head a turn and which sit on its board (the Bubble style has none, nor has a subagent's view, which has no
+    // question rows). After the live rows are shown or hidden above: a hidden typing row must not take the board's last corners.
+    markTurns(this.list, this.board && !state.subagent);
     // Something you just sent always shows, even if you had scrolled up.
     if (switched || sentNow) {
       this.stuck = true;
@@ -424,7 +428,6 @@ class Chat {
       }
     }
     if (this.stuck) this.scrollToBottom();
-    pinCurrentHead(this.scroller, this.list);
     // The component frames now in view (or near it) are built; the rest once scrolled to.
     buildNear();
     if (!this.stuck) this.restoreReadingAnchor();
@@ -465,7 +468,10 @@ class Chat {
     this.places.delete(key);
     if (this.stuck) return;
     const box = this.scroller.getBoundingClientRect();
-    const element = rowInView(this.list, box, true);
+    const element = [...this.list.children].find((row) => {
+      const rect = row.getBoundingClientRect();
+      return !!(row as HTMLElement).dataset.id && rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom;
+    }) as HTMLElement | undefined;
     if (!element) return;
     this.places.set(key, { firstID: this.firstID, navigating: this.navigatingHistory, messageID: element.dataset.id!, top: element.getBoundingClientRect().top - box.top });
     // Only the last few chats are kept.
@@ -475,7 +481,10 @@ class Chat {
   /** Remember a visible row, rather than total height: content below it can resize too. */
   private rememberReadingAnchor(): void {
     const box = this.scroller.getBoundingClientRect();
-    const element = rowInView(this.list, box);
+    const element = [...this.list.children].find((row) => {
+      const rect = row.getBoundingClientRect();
+      return rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom;
+    });
     this.readingAnchor = element ? { element, top: element.getBoundingClientRect().top - box.top } : null;
   }
 
@@ -591,7 +600,7 @@ class Chat {
   }
 
   private render(message: MessageView, state: ChatState): HTMLElement {
-    const element = state.subagent ? subagentMessageElement(message) : messageElement(message, state.components, state.botID, state.botName);
+    const element = state.subagent ? subagentMessageElement(message) : messageElement(message, state.components, state.botID, this.board);
     if (!message.stamp) return element;
     const group = document.createElement("div");
     group.className = "stamped";
@@ -636,29 +645,23 @@ class Chat {
       if (!this.stuck && top < this.lastTop && top <= historyTopSlack) this.requestHistory();
       if (top > this.lastTop && distance <= historyTopSlack) this.requestHistory(true);
       this.lastTop = top;
-      this.pinSoon();
     }, { passive: true });
     const observer = new ResizeObserver(() => {
       if (this.stuck) this.scrollToBottom();
       else this.restoreReadingAnchor();
       // A row shown or folded away outside a state (a decoration's "show" press, a plugin's redraw) changes the list's size: mark again.
-      this.pinSoon(true);
+      this.remarkSoon();
     });
     observer.observe(this.list);
     observer.observe(this.scroller);
   }
 
-  /** Pins the current turn's question row once per frame (scrolling and resizing call it often); `remark`: puts the turn classes on again first. */
-  private pinSoon(remark = false): void {
-    if (remark) this.remarkTurns = true;
-    if (this.pinFrame !== null) return;
-    this.pinFrame = requestAnimationFrame(() => {
-      this.pinFrame = null;
-      if (this.remarkTurns) {
-        this.remarkTurns = false;
-        markTurns(this.list, !this.last?.subagent);
-      }
-      pinCurrentHead(this.scroller, this.list);
+  /** Puts the board's turn classes on again, once per frame (the list changes size often); nothing in the Bubble style. */
+  private remarkSoon(): void {
+    if (!this.board || this.markFrame !== null) return;
+    this.markFrame = requestAnimationFrame(() => {
+      this.markFrame = null;
+      markTurns(this.list, this.board && !this.last?.subagent);
     });
   }
 

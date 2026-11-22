@@ -7,7 +7,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { DoctorView, PluginsView, SettingsView } from "../contract";
 import { Client, RequestFailed } from "./client";
 import type { SettingsSection } from "./Settings";
-import { Icon } from "./icons";
+import { Icon, type IconName } from "./icons";
 import { SlotFrame } from "./Plugins";
 import { usePluginSettings } from "./settings-feed";
 import { chromeWords } from "./chrome-text";
@@ -15,14 +15,17 @@ import type { SettingsChange } from "../contract";
 
 /** One quick setting: its label on the left, its current value with ▾ on the right (a native menu opens on click), on a shared two-column grid. */
 export function QuickRow<V extends string>({ label, value, options, disabled, onChange }: {
-  label: string; value: V; options: readonly { value: V; label: string }[]; disabled?: boolean; onChange: (value: V) => void;
+  label: string; value: V; options: readonly { value: V; label: string; icon?: IconName }[]; disabled?: boolean; onChange: (value: V) => void;
 }) {
   const current = options.find((option) => option.value === value) ?? options[0]!;
   return (
     <label className="qs-row">
       <span className="qs-label">{label}</span>
       <span className="qs-value">
-        <span className="qs-current" aria-hidden="true">{current.label}</span>
+        {/* An option with an icon shows the icon (its name the tooltip) in the row; the menu that opens still lists the words. */}
+        {current.icon
+          ? <span className="qs-current" aria-hidden="true" title={current.label}><Icon name={current.icon} size={14} /></span>
+          : <span className="qs-current" aria-hidden="true">{current.label}</span>}
         <Icon name="chevronDown" size={11} className="qs-caret" />
         <select aria-label={label} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value as V)}>
           {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
@@ -111,6 +114,8 @@ export function SidebarSettings({ client, settings, plugins, doctor, compact = f
         {attention && <span className="doctor-dot" role="img" aria-label="Claude Code needs attention" style={{ position: "absolute", right: 2, top: 2, width: 7, height: 7, borderRadius: "50%", background: "var(--error)", pointerEvents: "none" }} />}
       </button>
       {open && <ShellOverlay revealImmediately><div ref={panel} id={id} className="sidebar-settings-popover quick-settings" role="dialog" aria-label="Quick settings" style={position}>
+        <QuickRow label={words.chatStyle} value={shown?.chatStyle ?? "bubble"} disabled={!shown || saving} onChange={(value) => void change({ key: "chatStyle", value })}
+          options={[{ value: "bubble", label: words.bubble, icon: "bubble" }, { value: "board", label: words.board, icon: "grid" }]} />
         <QuickRow label={words.appearance} value={shown?.appTheme ?? "dark"} disabled={!shown || saving} onChange={(value) => void change({ key: "appTheme", value })}
           options={[{ value: "dark", label: words.dark }, { value: "light", label: words.light }, { value: "system", label: words.system }]} />
         <QuickRow label={words.titleBar} value={shown?.titleBar ?? "auto"} disabled={!shown || saving} onChange={(value) => void change({ key: "titleBar", value })}

@@ -1,88 +1,66 @@
-/* The notes board (the chat's one look). Each turn opens with your question row (the bot's face on the left, your bubble on the right, one
-   horizontal midline) that sticks to the top while the turn's board scrolls under it. Under it, one very light board holds everything said
-   until your next line: each reply is a note on it (the bubble the chat has always drawn), headed by a byline (engine mark, face, name).
-   Two layers only, board then note: no frame on the board and no rule between notes.
-   The list stays flat; turns.ts puts `.turn-head`, `.in-board`, `.board-first`, `.board-last`, `.board-tail` and `.pinned` on #messages' children.
-   Colours are tokens (tokens.css): the board is `--side` (a step off `--ground`, light and dark), the note is `--bubble`. */
+/* The notes board, the chat's second style (quick settings → Chat style: Bubble, the look the chat has always had, is the default).
+   Under your line, which stays where it is (the right-hand bubble), one very light board holds everything said until your next line:
+   each reply is a note on it (the bubble the chat has always drawn), headed by a byline (engine mark, face, name).
+   Two layers only, board then note: no frame on the board, no rule between notes, nothing drawn under the newest board.
+   Every rule here is under `body.chat-board` (chat-style.ts), so the Bubble style is not touched by this file.
+   The list stays flat; turns.ts puts `.turn-head`, `.in-board`, `.board-first` and `.board-last` on #messages' children, and messages.ts
+   draws the byline over each reply only in this style. Colours are tokens (tokens.css): the board is `--side` (a step off `--ground`,
+   light and dark), the note is `--bubble`. */
 
 :root {
   --board-pad: 12px;
   --board-radius: 18px;
-  /* Room kept under the newest board (the board's own controls come later; nothing is drawn there now). */
-  --board-reserve: 90px;
 }
-@media (width < 480px) { :root { --board-pad: 10px; --board-reserve: 70px; } }
+@media (width < 480px) { :root { --board-pad: 10px; } }
 
-/* The rows are spaced by the board's padding and the question row's, not by a gap: a gap would cut stripes in the board. */
-#messages { gap: 0; }
-#messages > * + * { margin-top: 14px; }
-#messages > .in-board { margin-top: 0; }
-#messages > .turn-head { margin-top: 10px; }
-#messages > .turn-head:first-child { margin-top: 0; }
+/* The transcript and the input box grow wider than the bubbles' 640px: the board fills the page. */
+body.chat-board { --chat-max: 1100px; }
 
-/* ---- Question row: the bot's face and your bubble ---- */
-#messages > .turn-head {
-  margin-inline: calc(var(--chat-gutter) * -1); padding: 14px var(--chat-gutter) 12px; background: var(--ground); border-radius: 0;
-}
-.turn-head.row, .turn-head > .row.user { justify-content: flex-start; align-items: center; gap: 10px; }
-.turn-head .ask-face { display: flex; align-items: center; gap: 8px; flex: none; min-width: 0; order: -2; color: var(--muted); font-size: 13px; }
-.turn-head .ask-avatar { margin-top: 0; }
-.turn-head .ask-name { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The reply button keeps its place before the bubble; its auto margin sends both to the right edge. */
-.turn-head .reply-button { order: -1; margin-left: auto; }
-/* A very long question scrolls inside its bubble instead of covering the page while it is pinned. */
-.turn-head .user-bubble { max-height: min(30vh, 240px); overflow-y: auto; }
-#messages > .turn-head.pinned { position: sticky; top: 0; z-index: 6; box-shadow: 0 1px 0 var(--line); }
-/* Your line jumped to (a quote of it): the highlight goes over the row's opaque ground, which would otherwise hide `.row.flash`. */
-#messages > .turn-head.flash { background: linear-gradient(rgb(76 141 255 / 0.12), rgb(76 141 255 / 0.12)), var(--ground); }
-@media (width < 480px) {
-  /* Two lines: the face and the bot's name, then your bubble. */
-  .turn-head.row, .turn-head > .row.user { flex-wrap: wrap; row-gap: 8px; }
-  .turn-head .ask-face { flex: 1 0 100%; }
-  .turn-head .ask-name { display: inline; }
-  .turn-head .user-body { max-width: 85%; }
-}
+/* The rows are spaced by the board's padding, not by a gap: a gap would cut stripes in the board. */
+body.chat-board #messages { gap: 0; }
+body.chat-board #messages > * + * { margin-top: 14px; }
+body.chat-board #messages > .in-board { margin-top: 0; }
+body.chat-board #messages > * + .in-board.board-first { margin-top: 10px; }
 
-/* ---- The board: one band under the question, made of the rows that follow it ---- */
-#messages > .in-board {
+/* ---- The board: one band under your line, made of the rows that follow it ---- */
+body.chat-board #messages > .in-board {
   --edge-x: var(--board-pad); --edge-top: 5px;
   padding: 5px var(--board-pad); background: var(--side); border-radius: 0;
 }
-#messages > .in-board.board-first { --edge-top: var(--board-pad); padding-top: var(--board-pad); border-radius: var(--board-radius) var(--board-radius) 0 0; }
-#messages > .in-board.board-last { padding-bottom: var(--board-pad); border-radius: 0 0 var(--board-radius) var(--board-radius); }
-#messages > .in-board.board-first.board-last { border-radius: var(--board-radius); }
-#messages > .in-board.board-tail { padding-bottom: calc(var(--board-pad) + var(--board-reserve)); }
+body.chat-board #messages > .in-board.board-first { --edge-top: var(--board-pad); padding-top: var(--board-pad); border-radius: var(--board-radius) var(--board-radius) 0 0; }
+body.chat-board #messages > .in-board.board-last { padding-bottom: var(--board-pad); border-radius: 0 0 var(--board-radius) var(--board-radius); }
+body.chat-board #messages > .in-board.board-first.board-last { border-radius: var(--board-radius); }
 /* Jumped to (a quote, a task link): the highlight goes over the board's colour, not instead of it. */
-#messages > .in-board.flash { background: linear-gradient(rgb(76 141 255 / 0.12), rgb(76 141 255 / 0.12)), var(--side); }
+body.chat-board #messages > .in-board.flash { background: linear-gradient(rgb(76 141 255 / 0.12), rgb(76 141 255 / 0.12)), var(--side); }
 /* A timestamp wrapper is the band; the row in it is the note's row. */
-#messages > .stamped > .row { --edge-x: 0px; --edge-top: 0px; }
-#messages > .in-board.worker-waiting, #messages > .in-board.call-in-status { padding-left: calc(var(--board-pad) + 6px); }
+body.chat-board #messages > .stamped > .row { --edge-x: 0px; --edge-top: 0px; }
+body.chat-board #messages > .in-board.worker-waiting, body.chat-board #messages > .in-board.call-in-status { padding-left: calc(var(--board-pad) + 6px); }
 /* The working face (the typing row) stays, smaller, beside its dots. */
-#messages .row.typing > .avatar { width: 28px; height: 28px; margin-top: 6px; }
+body.chat-board #messages .row.typing > .avatar { width: 28px; height: 28px; margin-top: 6px; }
 
 /* ---- A note: a reply's bubble, as wide as the board; its face is in the byline ---- */
-.row.note { position: relative; align-items: stretch; }
-.row.note > .avatar { display: none; }
-#messages .row.note > :is(.speaker-column, .bot-column, .reaction-message-column, .bot-bubble) { flex: 1 1 auto; min-width: 0; max-width: none; }
+body.chat-board .row.note { position: relative; align-items: stretch; }
+body.chat-board .row.note > .avatar { display: none; }
+body.chat-board #messages .row.note > :is(.speaker-column, .bot-column, .reaction-message-column, .bot-bubble) { flex: 1 1 auto; min-width: 0; max-width: none; }
 /* The column (or the reactions' column) is the note when there is one; the bubble in it is just its words. */
-#messages .row.note > :is(.speaker-column, .bot-column, .reaction-message-column) { background: var(--bubble); border-radius: 18px; padding: 12px var(--chat-inset); }
-#messages .row.note > :is(.speaker-column, .bot-column, .reaction-message-column) > .bubble { background: transparent; padding: 0; border-radius: 0; max-width: none; }
+body.chat-board #messages .row.note > :is(.speaker-column, .bot-column, .reaction-message-column) { background: var(--bubble); border-radius: 18px; padding: 12px var(--chat-inset); }
+body.chat-board #messages .row.note > :is(.speaker-column, .bot-column, .reaction-message-column) > .bubble { background: transparent; padding: 0; border-radius: 0; max-width: none; }
 /* Plain text keeps a readable line; a figure, a table, a card grid and a code block take the whole note. */
-.row.note .markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 72ch; }
+body.chat-board .row.note .markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 72ch; }
 /* The reply's toolbar floats over the note's top-right corner (the board's padding is outside the note). */
-.row.note > .message-actions, .row.note > .reply-button {
+body.chat-board .row.note > .message-actions, body.chat-board .row.note > .reply-button {
   position: absolute; z-index: 4;
   top: calc(var(--edge-top, 0px) + var(--chat-overlay-inset)); right: calc(var(--edge-x, 0px) + var(--chat-overlay-inset));
 }
-.row.note > .message-actions { flex-direction: row; padding: 2px; border-radius: 9px; border: 1px solid transparent; }
-.row.note:hover > .message-actions, .row.note > .message-actions:focus-within {
+body.chat-board .row.note > .message-actions { flex-direction: row; padding: 2px; border-radius: 9px; border: 1px solid transparent; }
+body.chat-board .row.note:hover > .message-actions, body.chat-board .row.note > .message-actions:focus-within {
   background: var(--user-bubble); border-color: var(--strong-line); box-shadow: 0 6px 16px rgb(0 0 0 / calc(0.45 * var(--shade, 1)));
 }
 
 /* ---- The byline: engine mark, face, name ---- */
-.note-by { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0 0 2px; padding: 0; font-size: 12px; line-height: 18px; color: var(--faint); }
-.note-by .engine-mark { display: inline-flex; flex: none; }
-.note-by .note-face { margin: 0; }
-.note-by .note-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+body.chat-board .note-by { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0 0 2px; padding: 0; font-size: 12px; line-height: 18px; color: var(--faint); }
+body.chat-board .note-by .engine-mark { display: inline-flex; flex: none; }
+body.chat-board .note-by .note-face { margin: 0; }
+body.chat-board .note-by .note-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* "· Codex" stays in the text for readers and tests; the engine's mark says it. */
-.note-by .engine-text { display: none; }
+body.chat-board .note-by .engine-text { display: none; }

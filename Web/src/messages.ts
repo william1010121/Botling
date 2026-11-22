@@ -52,14 +52,14 @@ const replyIcon = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" s
 
 /**
  * One message, as the element that goes in the chat. `botId`: the bot whose chat it is in (a plugin's component is told it, `ComponentContext`).
- * `botName`: its name, which your own line's question row shows beside the bot's face on a narrow page.
+ * `board`: the chat is in the notes board style, where a bot's reply is a note with a byline (the Bubble style, the default, draws none).
  */
-export function messageElement(message: MessageView, components: Record<string, ComponentInfo>, botId: string | null = null, botName: string | null = null): HTMLElement {
+export function messageElement(message: MessageView, components: Record<string, ComponentInfo>, botId: string | null = null, board = false): HTMLElement {
   const row = document.createElement("div");
   row.className = `row ${message.role}`;
   row.dataset.id = message.id;
 
-  drawRole(row, message, components, botId, botName);
+  drawRole(row, message, components, botId);
   const tasks = row.querySelector<HTMLElement>(".task-chips");
   if (tasks || message.reactionEnabled || message.seen?.length) {
     let holder = row.querySelector<HTMLElement>(".user-body, .speaker-column, .bot-column");
@@ -82,8 +82,8 @@ export function messageElement(message: MessageView, components: Record<string, 
       holder.append(footer);
     }
   }
-  // A bot's reply is a note on the board: a line on top says who wrote it (engine mark, face, name).
-  if (message.role === "bot") addByline(row, message);
+  // In the board style a bot's reply is a note on the board: a line on top says who wrote it (engine mark, face, name).
+  if (board && message.role === "bot") addByline(row, message);
   for (const { plugin, handler } of extensions.afterRender) {
     extensions.guard(plugin, () => handler(row, { id: message.id, role: message.role, text: message.text }));
   }
@@ -167,7 +167,7 @@ export function seenMarks(seen: SeenView[]): HTMLElement {
 }
 
 /**
- * The byline of a note (notes board): the engine's mark (its name is the tooltip), the writer's small face and the name. It is the
+ * The byline of a note (notes board style): the engine's mark (its name is the tooltip), the writer's small face and the name. It is the
  * message's own `.speaker` line when it has one (a group chat, a bot with two heads: the text stays "garden · Codex", the engine's
  * words hidden behind its mark), else a `.note-by` line of its own at the top of the note (the column, or the bubble itself).
  */
@@ -223,13 +223,11 @@ function addByline(row: HTMLElement, message: MessageView): void {
   column.append(line, bubble);
 }
 
-function drawRole(row: HTMLElement, message: MessageView, components: Record<string, ComponentInfo>, botId: string | null, botName: string | null): void {
+function drawRole(row: HTMLElement, message: MessageView, components: Record<string, ComponentInfo>, botId: string | null): void {
   switch (message.role) {
     case "user":
       // The chat's background work never goes under your own line, only under the bot's.
       row.append(userBody(message), replyButton(message));
-      // The question row opens its turn with the face of the bot you asked (and, on a narrow page, its name).
-      if (message.avatar) row.prepend(askFace(message.avatar, botName));
       break;
     case "bot":
     case "notice": {
@@ -335,23 +333,6 @@ function feedbackRelay(message: MessageView, note: { about: string; words: strin
   column.append(card);
   if (message.attachments?.length) column.append(attachmentStrip(message.attachments));
   return column;
-}
-
-/** The bot's face at the head of a question row; its name (shown on a narrow page, tooltip always). */
-function askFace(src: string, name: string | null): HTMLElement {
-  const face = document.createElement("span");
-  face.className = "ask-face";
-  const image = avatar(src);
-  image.classList.add("ask-avatar");
-  face.append(image);
-  if (name) {
-    face.title = name;
-    const label = document.createElement("span");
-    label.className = "ask-name";
-    label.textContent = name;
-    face.append(label);
-  }
-  return face;
 }
 
 export function avatar(src: string | null): HTMLElement {
