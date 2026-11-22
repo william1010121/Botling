@@ -28,7 +28,7 @@ const ZOOMS = [1.2 ** -2, 1.2 ** -1.5, 1.2 ** -1, 1.2 ** -0.5, 1, 1.2 ** 0.5, 1.
 const TOGGLE = { width: 28, height: 24 };
 const FOLDED_STRIP_WIDTH = 56;
 
-const css = readStylesCss().replace(/\/\*[\s\S]*?\*\//g, "");
+const css = readStylesCss().replace(/\/\*[\s\S]*?\*\//g, "").replace(/@import[^;]*;/g, "");
 interface Rule { selector: string; order: number; body: string }
 const rules: Rule[] = [];
 for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {

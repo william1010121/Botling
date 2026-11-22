@@ -1,43 +1,42 @@
 // The page's zoom (View > Zoom In / Out, ⌘+ ⌘-) as the number `--ui-zoom` on the page root, for the few places that line up with something the
 // window draws natively and so does not zoom: the macOS traffic lights keep their size and place, while every CSS px of the page scales.
-// The sidebar toggle's position (styles/08-traffic-lights.css) divides its distance from the lights by this number. Without it the page
-// is at zoom 1 (the stylesheet falls back to 1), which is also what the Web build has.
+// The sidebar toggle's position (styles/08-traffic-lights.css) divides its distance from the lights by this number; those rules apply only
+// under the root's lights attribute, set on macOS (elsewhere the window has a native title bar and nothing covers the page).
+// The zoom is Electron's own number (the preload's webFrame.getZoomFactor(), window.botling.zoomFactor), not a guess from window sizes:
+// outerWidth / innerWidth only works while Chromium keeps outerWidth out of the zoom, and a docked DevTools breaks it.
 
 /** The custom property on the page root. */
 export const UI_ZOOM_PROPERTY = "--ui-zoom";
+/** The root attribute that says the window's traffic lights sit over the page (macOS, titleBarStyle hiddenInset). */
+export const TRAFFIC_LIGHTS_ATTRIBUTE = "data-traffic-lights";
+/** Chromium's zoom range (a factor of 0.25 to 5); anything else is not a zoom. */
+const MIN_ZOOM = 0.25;
+const MAX_ZOOM = 5;
 
-/** One zoom level is a factor of 1.2; Electron's zoomIn / zoomOut roles move the level by 0.5, so the zooms the menu makes are 1.2 ** (k / 2). */
-const STEP = 1.2 ** 0.5;
-/** Levels of Chromium's range (a factor of 0.25 to 5), in half steps. */
-const FIRST_STEP = -15;
-const LAST_STEP = 17;
-/** The widths are whole numbers, so the ratio is off by about 0.2% at the smallest window; a docked DevTools or any other width that is not a zoom step is further off. */
-const TOLERANCE = 0.005;
-
-/**
- * The page zoom from the window's width (`window.outerWidth`, in points: the window does not zoom) and the page's width (`window.innerWidth`,
- * in CSS px: it shrinks as the page zooms in). The window's content fills it (titleBarStyle hiddenInset), so the ratio is the zoom. A ratio
- * that is not one of the menu's zoom steps (a docked DevTools narrows the page; a missing or absurd width) reads as 1, the old behaviour.
- */
-export function uiZoomFrom(outerWidth: number, innerWidth: number): number {
-  if (!(outerWidth > 0) || !(innerWidth > 0) || !Number.isFinite(outerWidth) || !Number.isFinite(innerWidth)) return 1;
-  const ratio = outerWidth / innerWidth;
-  for (let step = FIRST_STEP; step <= LAST_STEP; step++) {
-    const zoom = STEP ** step;
-    if (Math.abs(ratio / zoom - 1) <= TOLERANCE) return Number(zoom.toFixed(4));
-  }
-  return 1;
+/** The zoom the bridge's `zoomFactor()` returns, to 4 places; 1 when there is no such function, it throws, or its value is not a zoom. */
+export function uiZoomFrom(read: unknown): number {
+  if (typeof read !== "function") return 1;
+  let zoom: unknown;
+  try { zoom = read(); } catch { return 1; }
+  if (typeof zoom !== "number" || !Number.isFinite(zoom) || zoom < MIN_ZOOM || zoom > MAX_ZOOM) return 1;
+  return Number(zoom.toFixed(4));
 }
 
-interface ZoomWindow { outerWidth: number; innerWidth: number; addEventListener(type: "resize", listener: () => void): void; removeEventListener(type: "resize", listener: () => void): void }
-interface ZoomRoot { style: { setProperty(name: string, value: string): void } }
+interface ZoomBridge { platform?: unknown; zoomFactor?: unknown }
+interface ZoomWindow { botling?: ZoomBridge; addEventListener(type: "resize", listener: () => void): void; removeEventListener(type: "resize", listener: () => void): void }
+interface ZoomRoot { style: { setProperty(name: string, value: string): void }; setAttribute(name: string, value: string): void }
 
-/** Sets `--ui-zoom` on `root` now and on every resize (a zoom step resizes the page in CSS px); returns the function that stops it. */
+/**
+ * Marks the root on macOS and sets `--ui-zoom` on it now and on every resize: a zoom step changes the page's width in CSS px, so Chromium
+ * fires resize, and a zoom the page gets after it loaded (Chromium keeps the zoom per origin) does too. Returns the function that stops it.
+ */
 export function followUiZoom(win: ZoomWindow, root: ZoomRoot): () => void {
-  const apply = () => { root.style.setProperty(UI_ZOOM_PROPERTY, String(uiZoomFrom(win.outerWidth, win.innerWidth))); };
+  const bridge = win.botling;
+  if (bridge?.platform === "darwin") root.setAttribute(TRAFFIC_LIGHTS_ATTRIBUTE, "");
+  const apply = () => { root.style.setProperty(UI_ZOOM_PROPERTY, String(uiZoomFrom(bridge?.zoomFactor))); };
   apply();
   win.addEventListener("resize", apply);
   return () => win.removeEventListener("resize", apply);
 }
 
-if (typeof document !== "undefined" && typeof window !== "undefined") followUiZoom(window, document.documentElement);
+if (typeof document !== "undefined" && typeof window !== "undefined") followUiZoom(window as unknown as ZoomWindow, document.documentElement);
