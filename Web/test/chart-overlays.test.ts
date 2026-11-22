@@ -4,6 +4,7 @@ import { sent } from "../src/bridge";
 import { canInjectCharts, resetChartOverlayState } from "../src/chart-overlays";
 import { frameBuilt } from "../src/components";
 import { setLanguage } from "../src/i18n";
+import { readChatCss } from "./helpers/chat-css";
 import { messageElement } from "../src/messages";
 import type { ChatState, ComponentInfo, DisplayView, MessageView } from "../src/types";
 
@@ -285,6 +286,99 @@ describe("in-place at interleaving, table collapse vs prose preservation, and au
     } finally {
       window.requestAnimationFrame = origRaf;
     }
+  });
+
+  describe("long-reply toggle with embedded charts", () => {
+    const table = ["Phase table for the first half of 2026:", "", "| Stage | What | Days |", "| --- | --- | --- |", "| S1 | core | 1.5 |", "| S2 | paging | 1 |", "| S3 | slash | 0.5 |", "| S4 | retry | 0.5 |"].join("\n");
+    const full = `${table}\n\nTotal is 3.5 days.`;
+    // jsdom has no layout: make every wrap tall, and run the queued measure callbacks.
+    const draw = (msg: MessageView) => {
+      const rafQueue: FrameRequestCallback[] = [];
+      const origRaf = window.requestAnimationFrame;
+      window.requestAnimationFrame = (cb) => { rafQueue.push(cb); return rafQueue.length; };
+      try {
+        const row = messageElement(msg, components);
+        document.body.append(row);
+        for (const wrap of row.querySelectorAll<HTMLElement>(".long-reply-wrap")) Object.defineProperty(wrap, "scrollHeight", { value: 600, configurable: true });
+        while (rafQueue.length) rafQueue.shift()!(0);
+        return row;
+      } finally {
+        window.requestAnimationFrame = origRaf;
+      }
+    };
+    // The stylesheet the page ships, in the document: the toggle's display and the clip are what the user sees.
+    const withChatCss = () => {
+      const style = document.createElement("style");
+      style.textContent = readChatCss().replace(/^@import[^\n]*\n/, "");
+      document.head.append(style);
+      return style;
+    };
+    const shown = (el: HTMLElement) => getComputedStyle(el).display !== "none";
+    const charted = (id: string) => message({
+      id, text: full,
+      chartOverlay: { status: "ready", charts: [chartDisplay({ id: "c1", at: table.length })] },
+    });
+
+    it("shows no fold toggle between the table and the chart, now or on a redraw", () => {
+      const style = withChatCss();
+      try {
+        const first = draw(charted("m-fold-1"));
+        const toggles = [...first.querySelectorAll<HTMLElement>(".long-reply-toggle")];
+        expect(toggles.length).toBeGreaterThan(0);
+        expect(toggles.some(shown)).toBe(false);
+        // A redraw of the same message (the force-open was used up on the first render): still none.
+        const again = draw(charted("m-fold-1"));
+        expect([...again.querySelectorAll<HTMLElement>(".long-reply-toggle")].some(shown)).toBe(false);
+        expect(again.querySelector(".long-reply.collapsed")).toBeNull();
+      } finally { style.remove(); }
+    });
+
+    it("gives the toggle back (and keeps pieces readable) when the charts are hidden", () => {
+      const style = withChatCss();
+      try {
+        const row = draw(charted("m-fold-2"));
+        const bubble = row.querySelector<HTMLElement>(".bubble")!;
+        const toggles = () => [...row.querySelectorAll<HTMLElement>(".long-reply-toggle")];
+        expect(toggles().some(shown)).toBe(false);
+        row.querySelector<HTMLButtonElement>(".chart-inject-button")!.click();
+        expect(bubble.classList.contains("charts-hidden")).toBe(true);
+        // Charts hidden: the reply is a plain long reply again, with its toggle (open, so it says collapse).
+        expect(toggles().every(shown)).toBe(true);
+        expect(toggles().every((toggle) => toggle.textContent === "Collapse")).toBe(true);
+        // A user who collapses it while charts are hidden, then shows the charts: no clip, no toggle.
+        toggles()[0]!.click();
+        expect(row.querySelector(".long-reply.collapsed")).not.toBeNull();
+        row.querySelector<HTMLButtonElement>(".chart-inject-button")!.click();
+        expect(bubble.classList.contains("charts-hidden")).toBe(false);
+        expect(toggles().some(shown)).toBe(false);
+        const wrap = row.querySelector<HTMLElement>(".long-reply.collapsed")!;
+        expect(getComputedStyle(wrap).maxHeight).not.toBe("var(--long-reply-fold)");
+        expect(getComputedStyle(wrap).overflow).not.toBe("hidden");
+      } finally { style.remove(); }
+    });
+
+    it("leaves a long reply without charts exactly as before: toggle under the folded piece, expand and collapse, state kept", () => {
+      const style = withChatCss();
+      try {
+        const plain = message({ id: "m-fold-plain", text: full });
+        const row = draw(plain);
+        const wrap = row.querySelector<HTMLElement>(".long-reply-wrap")!;
+        const toggle = row.querySelector<HTMLButtonElement>(".long-reply-toggle")!;
+        expect(wrap.classList.contains("collapsed")).toBe(true);
+        expect(shown(toggle)).toBe(true);
+        expect(toggle.textContent).toBe("Show the full reply");
+        toggle.click();
+        expect(wrap.classList.contains("collapsed")).toBe(false);
+        expect(toggle.textContent).toBe("Collapse");
+        expect(shown(toggle)).toBe(true);
+        // Redrawn: the opened piece stays open and keeps its toggle.
+        const again = draw(plain);
+        expect(again.querySelector(".long-reply-wrap")!.classList.contains("collapsed")).toBe(false);
+        expect(shown(again.querySelector<HTMLElement>(".long-reply-toggle")!)).toBe(true);
+        again.querySelector<HTMLButtonElement>(".long-reply-toggle")!.click();
+        expect(again.querySelector(".long-reply-wrap")!.classList.contains("collapsed")).toBe(true);
+      } finally { style.remove(); }
+    });
   });
 
   it("keeps prototype-key component names safe (CS-01) and renders legacy workerCards displays read-only without worker-card chrome", () => {
