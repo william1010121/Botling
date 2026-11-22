@@ -66,6 +66,12 @@ body.chat-board .row.note:hover > .message-actions, body.chat-board .row.note > 
   background: var(--user-bubble); border-color: var(--strong-line); box-shadow: 0 6px 16px rgb(0 0 0 / calc(0.45 * var(--shade, 1)));
 }
 
+/* The add-reaction pill ("☺ +", on hover) floats over its message's lower right corner, at its own width. Its footer is only as wide as what is in the
+   flow, and on your own line (a shrink-to-fit item of `.user-body`) that is nothing: the Bubble rule's `min(100%, 360px)` shrank the pill to its padding and
+   its buttons spilled out to the right of the row, over the page's scrollbar. Here the cap is a length (and the window), so it grows leftwards from the
+   edge it hangs on. */
+body.chat-board .message-footer > .reactions:not(.has-reactions) { max-width: min(360px, calc(100vw - 2 * var(--chat-inset))); }
+
 /* Jumped to (a quote, a task link): the highlight goes over the note's colour, which hides the row's own. */
 body.chat-board #messages .row.note.flash > :is(.speaker-column, .bot-column, .reaction-message-column) { background: linear-gradient(rgb(76 141 255 / 0.12), rgb(76 141 255 / 0.12)), var(--bubble); }
 
