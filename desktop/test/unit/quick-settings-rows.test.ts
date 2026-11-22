@@ -46,10 +46,17 @@ describe("QuickRow", () => {
     const current = host.querySelector<HTMLElement>(".qs-current")!;
     expect(current.querySelector("svg")).not.toBeNull();
     expect(current.textContent).toBe("");
-    expect(current.title).toBe("Board");
+    // The tooltip is on the select: it lies over the whole value (opacity 0), so a title on the icon under it would never be hovered.
+    expect(host.querySelector("select")!.title).toBe("Board");
+    expect(current.hasAttribute("title")).toBe(false);
     expect([...host.querySelectorAll("option")].map((option) => option.textContent)).toEqual(["Bubble", "Board"]);
     await choose(host.querySelector("select")!, "bubble");
     expect(onChange).toHaveBeenCalledWith("bubble");
+  });
+
+  it("a row without icons has no tooltip on its select (its words are shown)", async () => {
+    await act(async () => root.render(createElement(QuickRow, { label: "Appearance", value: "light", options: [{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }], onChange: vi.fn() })));
+    expect(host.querySelector("select")!.hasAttribute("title")).toBe(false);
   });
 });
 
@@ -64,12 +71,19 @@ describe("the quick settings popover", () => {
 
   it("has Chat style, Appearance and Title bar rows with their defaults (Chat style shows an icon, its name the tooltip), and the link to all settings", async () => {
     await open();
-    const rows = [...host.querySelectorAll(".qs-row")].map((row) => [row.querySelector(".qs-label")?.textContent, row.querySelector<HTMLElement>(".qs-current")?.title || row.querySelector(".qs-current")?.textContent]);
+    const rows = [...host.querySelectorAll(".qs-row")].map((row) => [row.querySelector(".qs-label")?.textContent, row.querySelector<HTMLElement>("select")?.title || row.querySelector(".qs-current")?.textContent]);
     expect(rows).toEqual([["Chat style", "Bubble"], ["Appearance", "Dark"], ["Title bar", "Auto-hide"]]);
     expect(host.querySelector(".qs-row .qs-current svg")).not.toBeNull();
     expect([...host.querySelectorAll('select[aria-label="Chat style"] option')].map((option) => option.getAttribute("value"))).toEqual(["bubble", "board"]);
     expect(host.querySelector(".all-settings")?.textContent).toContain("All settings");
     expect(host.querySelector(".qs-more")).toBeNull();
+  });
+
+  it("shows the saved chat style: Board when settings.json holds \"board\" (its icon, the select on it)", async () => {
+    await open(settingsView({ chatStyle: "board" }));
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Chat style"]')!;
+    expect(select.value).toBe("board");
+    expect(select.title).toBe("Board");
   });
 
   it("disables its rows while a change is being saved, so a second choice is not sent meanwhile", async () => {

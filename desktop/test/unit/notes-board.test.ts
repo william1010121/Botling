@@ -148,6 +148,11 @@ describe("the chat style setting on the page", () => {
     expect([{ chatStyle: "board" }, { chatStyle: "bubble" }, { chatStyle: "flat" }, {}, null, undefined, { chatStyle: "x" }].map(chatStyleSetting)).toEqual(["board", "bubble", "bubble", "bubble", "bubble", "bubble", "bubble"]);
   });
 
+  it("the chat frame passes the pref into the chat state (read as text: the frame needs a window to mount)", () => {
+    const frame = readFileSync(join(__dirname, "../../src/renderer/chat-frame/ChatFrame.tsx"), "utf8");
+    expect(frame).toMatch(/chatState\(bot, chat, new Date\(\), quoted, \{[\s\S]{0,400}chatStyle: chatStyleSetting\(current\.settings\)/);
+  });
+
   it("puts `chat-board` on the body for Board and takes it off again", () => {
     applyChatStyle(document.body, "board");
     expect(document.body.classList.contains("chat-board")).toBe(true);

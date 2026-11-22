@@ -173,6 +173,31 @@ describe("the chat style: Bubble is the default, Board is chosen", () => {
     expect(ids()).toEqual(["u1", "b1", "b2"]);
   });
 
+  it("the same message objects (an update that hands them back, patchState) are drawn again when the style changes; your line is kept", () => {
+    const messages = turn();
+    window.ccb.setState(state(messages, { chatStyle: null }));
+    const line = child("u1");
+    window.ccb.setState(state(messages, { chatStyle: "board" }));
+    expect(child("b1").querySelector(".note-by")).not.toBeNull();
+    // Your line draws nothing for the board: the same element stays.
+    expect(child("u1")).toBe(line);
+    window.ccb.setState(state(messages, { chatStyle: null }));
+    expect(list().querySelector(".note-by, .note")).toBeNull();
+    expect(child("u1")).toBe(line);
+  });
+
+  it("a re-mark queued in the board style that runs after Bubble was chosen puts no turn class back", () => {
+    const paints: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => paints.push(callback));
+    try {
+      window.ccb.setState(state(turn()));
+      for (const watcher of Sizes.all) watcher.fire();
+      window.ccb.setState(state(turn(), { chatStyle: null }));
+      for (const paint of paints.splice(0)) paint(0);
+      expect(list().querySelector(".turn-head, .in-board, .board-first, .board-last")).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("a reply that arrives in the Bubble style is drawn without a byline, and in Board with one", () => {
     window.ccb.setState(state(turn(), { chatStyle: null }));
     window.ccb.setState(state([...turn(), message("b3", "bot", { avatar: FACE, sourceEngine: "claude", sourceAuthor: "Garden" })], { chatStyle: null }));

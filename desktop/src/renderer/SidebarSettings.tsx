@@ -22,12 +22,13 @@ export function QuickRow<V extends string>({ label, value, options, disabled, on
     <label className="qs-row">
       <span className="qs-label">{label}</span>
       <span className="qs-value">
-        {/* An option with an icon shows the icon (its name the tooltip) in the row; the menu that opens still lists the words. */}
+        {/* An option with an icon shows the icon in the row; the menu that opens still lists the words. Its name is the tooltip of the
+            select, which lies over the whole value (opacity 0, 07-compact-chrome.css): a title on the icon itself is never hovered. */}
         {current.icon
-          ? <span className="qs-current" aria-hidden="true" title={current.label}><Icon name={current.icon} size={14} /></span>
+          ? <span className="qs-current" aria-hidden="true"><Icon name={current.icon} size={14} /></span>
           : <span className="qs-current" aria-hidden="true">{current.label}</span>}
         <Icon name="chevronDown" size={11} className="qs-caret" />
-        <select aria-label={label} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value as V)}>
+        <select aria-label={label} title={current.icon ? current.label : undefined} value={value} disabled={disabled} onChange={(event) => onChange(event.target.value as V)}>
           {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
         </select>
       </span>

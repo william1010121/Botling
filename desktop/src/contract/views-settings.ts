@@ -174,9 +174,9 @@ export const SettingsView = z.strictObject({
   appTheme: z.enum(["dark", "light", "system"]).default("dark"),
   /** How report pages (result previews) are drawn: dark, light, or "system": the app's look (appTheme). */
   reportTheme: z.enum(["dark", "light", "system"]).default("system"),
-  /** The title bar over the chat: "auto" folds it to a thin strip and shows the full bar on hover (default), "always" keeps the full bar. */
   /** The chat's look (quick settings, compact chrome): bubbles (the default) or the notes board. Stored here; the chat page draws it. */
   chatStyle: z.enum(["bubble", "board"]).default("bubble"),
+  /** The title bar over the chat: "auto" folds it to a thin strip and shows the full bar on hover (default), "always" keeps the full bar. */
   titleBar: z.enum(["auto", "always"]).default("auto"),
   /** The right panel is pinned as a column (the bot card's "pin as right panel"); false (default): no column, the bot card shows its contents. */
   rightPanelPinned: z.boolean().default(false),
