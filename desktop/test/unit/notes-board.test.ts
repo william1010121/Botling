@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import * as turns from "../../../Web/src/turns";
 import { groupBoards } from "../../../Web/src/turns";
-import { firstRow, isBoard, lastRow, nextRow, prevRow, rowsOf, unitId, unitOf } from "../../../Web/src/rows";
+import { firstRow, isBoard, isTab, lastRow, nextRow, prevRow, rowsOf, unitId, unitOf } from "../../../Web/src/rows";
 import { BoardFollow, boardTakesWheel } from "../../../Web/src/board-follow";
 import { applyChatStyle, chatStyleOf } from "../../../Web/src/chat-style";
 import { messageElement as drawMessage } from "../../../Web/src/messages";
@@ -193,7 +193,8 @@ const listOf = (html: string) => {
 /** A list drawn as ids: your lines and loose rows by id, each board as [its rows]. */
 const shape = (element: HTMLElement): string => {
   const name = (node: Element) => (node as HTMLElement).dataset.id ?? node.className.split(" ")[0]!;
-  return [...element.children].map((child) => (isBoard(child) ? `[${[...child.children].map(name).join(" ")}]` : name(child))).join(" ");
+  // (A board's switch, `.board-tab`, is the list's own child before every board with a reply: it is no row and has no id, board-summary.ts.)
+  return [...element.children].filter((child) => !isTab(child)).map((child) => (isBoard(child) ? `[${[...child.children].map(name).join(" ")}]` : name(child))).join(" ");
 };
 const byId = (element: HTMLElement, id: string) => element.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
 /** Every node a change took out of the page or put in it (a move counts, once, as both). */

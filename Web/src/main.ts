@@ -18,7 +18,7 @@ import { setWindowVisible } from "./visible";
 import { animateSeenArrivals, setSeenHeads } from "./heads";
 import { redrawKeepingMedia } from "./media-keep";
 import { applyChatStyle } from "./chat-style";
-import { BOARD_MODE_EVENT, groupBoards, markLatest } from "./turns";
+import { groupBoards, markLatest, watchBoards } from "./turns";
 import { firstRow, isBoard, lastRow, nextRow, prevRow, unitId } from "./rows";
 import { BoardFollow, boardTakesWheel, type BoardPlace } from "./board-follow";
 
@@ -102,7 +102,7 @@ class Chat {
     this.scroller = document.getElementById("scroller")!;
     this.list = document.getElementById("messages")!;
     this.boardFollow = new BoardFollow(this.list);
-    this.list.addEventListener(BOARD_MODE_EVENT, () => { this.plugins.decorations.redraw(); groupBoards(this.list, this.board && !this.last?.subagent); this.boardFollow.update(); });
+    watchBoards(this.list, () => { this.plugins.decorations.redraw(); groupBoards(this.list, this.board && !this.last?.subagent); this.boardFollow.update(); }, (head) => this.plugins.decorations.ask(head), () => this.plugins.decorations.canAsk());
     this.historyMore.type = "button";
     this.historyMore.className = "history-button history-more";
     this.historyMore.hidden = true;

@@ -501,6 +501,10 @@ export const en = {
   "plugins.askBuild": "Build a new plugin",
   "board.showFull": "Show the whole board",
   "board.showSummary": "Show the summary",
+  "board.summarize": "Make a summary of this board",
+  "board.summarizing": "Writing the summary…",
+  "board.summarizeFailed": "The summary failed. Press to try again",
+  "board.stale": "The board has new replies. Press to summarize it again",
 } as const satisfies Record<string, Word>;
 
 export type Key = keyof typeof en;

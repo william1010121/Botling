@@ -8,7 +8,7 @@
 // Elements carry `decoration-extra`, so the message loop steps over them; a folded row carries
 // `decoration-folded`. In the notes board style the rows sit in `.board` wrappers: the places are found through rows.ts (a decoration goes in
 // its message's board, next to it; turns.ts sorts out the rest on the next update). Nothing is drawn while you watch a subagent.
-import { BOARD_MODE_EVENT, boardMode, setBoardMode } from "./board-summary";
+import { BOARD_MODE_EVENT, boardMode, setBoardMode, settleAsk, type BoardStatus } from "./board-summary";
 import { chatStyleOf } from "./chat-style";
 import { findMessageRow } from "./message-navigation";
 import { nextRow, prevRow } from "./rows";
@@ -54,6 +54,18 @@ export interface DecorationRenderer {
    * edge goes between the two. Asked on every draw; never with the Bubble style or in a subagent's view.
    */
   boardSummary?(decoration: DecorationView, state: ChatState): boolean | undefined;
+  /**
+   * For a decoration `boardSummary` called not ready: is it still being written (`loading`), or did it fail after you asked (`failed`)? `run` is a
+   * number that grows with each try, so a press that retries is not answered by the failure it retried. `undefined`: nothing to show (a failure
+   * you did not ask for stays quiet). The board's switch shows it (busy, failed). For one called ready: `stale` (the board grew after it was made:
+   * the switch gets a second button that asks again), or `loading` / `failed` while the new one is written or failed; the ready one stays shown.
+   */
+  boardState?(decoration: DecorationView, state: ChatState): BoardStatus | undefined;
+  /**
+   * The switch of a board with no summary was pressed: asks for one for the board after your line `head`. Resolves true when it started (the summary
+   * then comes as a decoration), false when it did not; a rejection counts as false. Only a press calls it.
+   */
+  boardAsk?(head: string, state: ChatState): Promise<boolean>;
 }
 
 interface Placed {
@@ -66,6 +78,13 @@ interface Placed {
   folded: Set<HTMLElement>;
   /** The element is hidden by the page because it is a board summary whose board shows its own rows (or has no summary yet). */
   hid?: boolean;
+}
+
+/** Your line before these lines: the last user message above the first of them (null: none loaded). */
+function headOf(fold: readonly string[], state: ChatState): string | null {
+  const first = state.messages.findIndex((message) => fold.includes(message.id));
+  for (let i = first - 1; i >= 0; i--) if (state.messages[i]!.role === "user") return state.messages[i]!.id;
+  return null;
 }
 
 /** Is the newest board the one these lines are in: none of your lines comes after the last of them. */
@@ -135,6 +154,24 @@ export class DecorationLayer {
     if (this.last) this.update(this.last.state, this.last.row);
   }
 
+  /**
+   * A board's switch with no summary was pressed (turns.ts `watchBoards`): every renderer that can is asked to make one for the board after your
+   * line `head`. True when one started it. Never throws: a renderer that throws or rejects counts as not started.
+   */
+  ask(head: string): Promise<boolean> {
+    const state = this.last?.state;
+    if (!state) return Promise.resolve(false);
+    const asks = [...this.renderers].filter(([, renderer]) => renderer.boardAsk).map(([plugin, renderer]) =>
+      Promise.resolve(this.guard(plugin, () => renderer.boardAsk!(head, state))).then((started) => started === true, () => false));
+    return Promise.all(asks).then((started) => started.some(Boolean));
+  }
+
+  /** Whether any renderer can make a board's summary (`boardAsk`): with none (Chat summaries turned off), a board with no summary has no switch. */
+  canAsk(): boolean {
+    for (const renderer of this.renderers.values()) if (renderer.boardAsk) return true;
+    return false;
+  }
+
   /** The decoration whose element holds `element`, if any (a task's "Jump to chat" looks for it). */
   static holder(element: Element): HTMLElement | null {
     return element.closest<HTMLElement>(".decoration-extra");
@@ -163,6 +200,13 @@ export class DecorationLayer {
     // undefined: not one (the lines fold behind it as always); false: not ready (the rows stay, the element is away); true: ready.
     const summary = rows.length && chatStyleOf(state.chatStyle) === "board" && !state.subagent && renderer.boardSummary
       ? this.guard(decoration.plugin, () => renderer.boardSummary!(decoration, state)) : undefined;
+    // What the switch needs: your line before the board, and a summary not ready that is being written or failed. A press that asked for this
+    // board's summary is answered here: a ready summary turns the board to it (even the newest, whose default is its rows).
+    const head = summary === undefined ? null : headOf(decoration.fold ?? [], state);
+    const note = summary !== undefined && renderer.boardState ? this.guard(decoration.plugin, () => renderer.boardState!(decoration, state)) : undefined;
+    // A ready summary answers it: one with no status, or a stale one that is not the summary the press was to replace (settleAsk). The old one of a
+    // board being summarized again (`loading`, `failed`) does not: the new one does.
+    if (settleAsk(head, summary === true ? note ?? "ready" : note, summary === true ? id : "")) setBoardMode(id, "summary");
     const mode = summary ? boardMode(id, inNewestBoard(decoration.fold ?? [], state)) : null;
     for (const folded of placed.folded) if (!now.has(folded)) folded.classList.remove("decoration-folded");
     for (const line of decoration.fold ?? []) {
@@ -176,6 +220,10 @@ export class DecorationLayer {
       if (dataset.boardMode !== mode) dataset.boardMode = mode;
       if (dataset.boardKey !== id) dataset.boardKey = id;
     } else if (dataset.boardMode !== undefined) { delete dataset.boardMode; delete dataset.boardKey; }
+    if (note) {
+      if (dataset.boardStatus !== note.status) dataset.boardStatus = note.status;
+      if (dataset.boardRun !== String(note.run)) dataset.boardRun = String(note.run);
+    } else if (dataset.boardStatus !== undefined) { delete dataset.boardStatus; delete dataset.boardRun; }
     const { element } = placed;
     if (rows.length) { if (prevRow(rows[0]) !== element) rows[0].before(element); }
     else if (anchor) { if (nextRow(anchor) !== element) anchor.after(element); }
