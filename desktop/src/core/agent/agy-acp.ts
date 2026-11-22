@@ -22,6 +22,7 @@ import { AgyWorkers, agyWorkerHost } from "./agy-workers";
 import type { WorkerInfo, WorkerOwner, WorkerOwnerResult, WorkerSendResult } from "./workers";
 import type { CodexItem } from "./codex";
 import { AGY_LOCAL_TOOLS, AgyMcpBridge, verifyAgyFileHelper } from "./agy-mcp";
+import { agyWorkerEnabledTools } from "./agy-worker-policy";
 import { DEFAULT_SPEC_WRITERS, maySpecWrite } from "../spec-guard";
 import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type TerminateResult } from "../process/tree";
 
@@ -38,7 +39,8 @@ export function writeAgySkills(home: string, roots: readonly string[]) {
 export const ACP_VERSION = "1.4.3";
 export const ACP_SERVER_SHA = "1251927db3e21f3d693fd042d6890d82f65eb00587e97f1f3d8f0d798e7f0954";
 export const ACP_HARNESS_SHA = "9e8fdc6e20a3262ca0a771850ca4a8414ca839a642cc964ec5c547cc2c33c200";
-// Explicit inventory prevents new builtins, native delegation and browser agents from appearing.
+// Explicit inventory prevents new builtins, native delegation and browser agents from appearing. This is the head's; a worker
+// in Full permission gets the larger list of agy-worker-policy.ts (`sessionTools`).
 export const ACP_TOOLS = ["finish"];
 type Obj = Record<string, any>;
 const obj = (v: unknown): Obj => v && typeof v === "object" && !Array.isArray(v) ? v as Obj : {};
@@ -106,11 +108,19 @@ export class AgyAcpProtocol {
   start(): Promise<void> {
     return this.initialization ??= this.initialize().catch(error => { this.fail(error); throw error; });
   }
+  /**
+   * This session's builtin inventory (`enabledTools`). The head's stays `ACP_TOOLS`. A worker in Full permission gets the larger
+   * list; its native writes only when the spec guard would let it write spec/ anyway (the same test as the bridge's `specLocked`).
+   */
+  private sessionTools(): string[] {
+    if (this.config.worker !== true) return ACP_TOOLS;
+    return agyWorkerEnabledTools({ full: this.mode === "yolo", specLocked: !maySpecWrite(this.config.model, this.config.specWriters ?? DEFAULT_SPEC_WRITERS) });
+  }
   private async initialize() {
     const init = await this.call("initialize", { protocolVersion: 1, clientInfo: { name: "Botling", version: "2" }, clientCapabilities: {} }, 60_000);
     if (init.protocolVersion !== 1 || init.agentInfo?.name !== "antigravity-acp" || init.agentInfo?.version !== ACP_VERSION) throw new Error("Unverified ACP server version; no task submitted.");
     if (this.config.resume && init.agentCapabilities?.loadSession !== true) throw new Error("ACP cannot restore this conversation.");
-    const params: Obj = { cwd: this.config.cwd, mcpServers: await (this.transport.mcpServers ?? Promise.resolve([])), _meta: { antigravity: { enabledTools: ACP_TOOLS } } };
+    const params: Obj = { cwd: this.config.cwd, mcpServers: await (this.transport.mcpServers ?? Promise.resolve([])), _meta: { antigravity: { enabledTools: this.sessionTools() } } };
     if (this.config.systemPrompt) params._meta.antigravity.systemPrompt = { append: this.config.systemPrompt };
     if (this.config.resume) params.sessionId = this.config.sessionId;
     const session = await this.call(this.config.resume ? "session/load" : "session/new", params, 60_000);
