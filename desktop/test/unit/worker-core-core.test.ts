@@ -468,6 +468,55 @@ describe("delivery: policy checkpoint", () => {
     expect(core.hostedLive).toEqual([]);
   });
 
+  it("a refused checkpoint names the field that is wrong, and still opens with the old sentence", async () => {
+    const { core, store, id } = await ended();
+    core.beginReport(id, 1);
+    const head = "Checkpoint outcome and concrete evidence required.";
+    const msg = (extra: Record<string, unknown>): string => {
+      try { core.checkpoint({ task_id: id, run: 1, ...extra }); } catch (error) { expect(error).toBeInstanceOf(Error); return (error as Error).message; }
+      throw new Error("expected the checkpoint to be refused");
+    };
+    // outcome: missing, or not one of the four; the received value is quoted short
+    const missing = msg({ evidence: "x" });
+    expect(missing.startsWith(head)).toBe(true);
+    expect(missing).toContain('outcome must be exactly one of "complete", "waiting_user", "waiting_dependency", "blocked"');
+    expect(missing).toContain("received nothing");
+    expect(missing).not.toContain("evidence must");
+    const wrong = msg({ outcome: "accepted", evidence: "x" });
+    expect(wrong.startsWith(head)).toBe(true);
+    expect(wrong).toContain('outcome must be exactly one of "complete"');
+    expect(wrong).toContain('received "accepted"');
+    const long = msg({ outcome: `bad\n${"z".repeat(500)}`, evidence: "x" });
+    expect(long).toContain("\\n"); // quoted with JSON.stringify: no raw line break
+    expect(long).not.toContain("\n");
+    expect(long.length).toBeLessThan(400);
+    // evidence: a list or object, empty, too long
+    const list = msg({ outcome: "complete", evidence: ["checked the diff"] });
+    expect(list.startsWith(head)).toBe(true);
+    expect(list).toContain("evidence must be ONE string, not a list or object");
+    expect(list).toContain("received a list");
+    expect(list).not.toContain("outcome must");
+    expect(msg({ outcome: "complete", evidence: { a: 1 } })).toContain("received an object");
+    expect(msg({ outcome: "complete" })).toContain("received nothing");
+    expect(msg({ outcome: "complete", evidence: "   " })).toContain("evidence must not be empty");
+    const tooLong = msg({ outcome: "complete", evidence: "e".repeat(16_001) });
+    expect(tooLong.startsWith(head)).toBe(true);
+    expect(tooLong).toContain("16000");
+    expect(tooLong).not.toContain("e".repeat(50)); // the evidence itself is never echoed
+    // both wrong: one message names both
+    const both = msg({ outcome: "accepted", evidence: ["a"] });
+    expect(both).toContain("outcome must be exactly one of");
+    expect(both).toContain("evidence must be ONE string");
+    // a nested "arguments" object gets the top-level hint; without it there is none
+    const nested = msg({ outcome: "accepted", evidence: ["a"], arguments: { outcome: "complete", evidence: "x" } });
+    expect(nested).toContain('top level, not inside an "arguments" object');
+    expect(wrong).not.toContain("arguments");
+    expect(msg({ outcome: "accepted", evidence: "x", arguments: "text" })).not.toContain("arguments");
+    // nothing about which inputs pass changed: nothing was recorded, and the exact boundary still goes through
+    expect(store.get(id).report.state).not.toBe("acknowledged");
+    expect(core.checkpoint({ task_id: id, run: 1, outcome: "complete", evidence: "e".repeat(16_000) })).toMatchObject({ outcome: "complete" });
+  });
+
   it("an uncertain hand-over stays uncertain until reconciled; a follow-up before the report was shown is refused", async () => {
     const { core, port, store, id } = await ended();
     await expect(core.message({ task_id: id, run: 1, message: "more" })).rejects.toThrow(/must be acknowledged/);
