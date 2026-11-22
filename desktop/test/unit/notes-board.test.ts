@@ -669,7 +669,7 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
     expect(board).toMatch(/\.row\.note > :is\(\.speaker-column, \.bot-column, \.reaction-message-column\) \{ background: var\(--bubble\)/);
     const bandRules = [...board.matchAll(/#messages > \.board[^{]*\{[^}]*\}/g)].map((match) => match[0]);
     expect(bandRules.length).toBeGreaterThan(0);
-    for (const text of bandRules) expect(text, text).not.toMatch(/border(?!-radius)|outline|box-shadow/);
+    for (const text of bandRules) expect(text, text).not.toMatch(/border(?!-radius|-box)|outline|box-shadow/);
     expect(board).not.toMatch(/border-(top|bottom)\s*:/);
   });
 
