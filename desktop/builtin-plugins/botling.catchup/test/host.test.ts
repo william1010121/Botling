@@ -200,6 +200,19 @@ describe("botling.catchup's program part", () => {
     expect(again.execs()).toBe(1);
   });
 
+  it("probe (review of 2026-11-22): in the Bubble style with 'summarize between your messages' on, a board long only by its words costs nothing (that rule is the board style's)", async () => {
+    const dir = tempDir("catchup-host");
+    const messages = [line(1, "user"), line(2, "bot", "x".repeat(2_400)), line(3, "user")];
+    const fake = fakeApi(dir, { messages, unread: 0 }, { "botling.catchup.interval": true });
+    await activate(fake.api);
+    fake.emit("messagePosted", { botId: "main", role: "user", text: "user 3", id: id(3) });
+    await until(() => fake.reads.length >= 1);
+    // The read's answer is handled in microtasks; a summary started there reads the chat again to draw it (redraw) before the next task runs.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fake.reads).toHaveLength(1);
+    expect(fake.drawn).toEqual([]);
+  });
+
   it("M25/M8: catch-up host always uses v2 summary instructions regardless of legacy promptLayout settings or missing appDataDir", async () => {
     const cases: { label: string; settingsRaw?: string; noAppDataDir?: boolean }[] = [
       { label: "empty-settings", settingsRaw: JSON.stringify({}) },

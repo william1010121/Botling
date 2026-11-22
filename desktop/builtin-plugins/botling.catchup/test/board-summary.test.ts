@@ -199,6 +199,13 @@ describe("probes (review of 2026-11-22)", () => {
     expect(styleCalls()).toHaveLength(1);
   });
 
+  it("the summary's holder carries the board head class only in the board style (the CSS that takes the card's spacing off)", () => {
+    window.ccb.setState(stateOf(interval()));
+    expect(holder()!.classList.contains("catchup-board-head")).toBe(true);
+    window.ccb.setState(stateOf(interval(), { chatStyle: "bubble" }));
+    expect(holder()!.classList.contains("catchup-board-head")).toBe(false);
+  });
+
   it("a call that failed (the program part was restarting) is made again with the next state", async () => {
     window.ccb.setState(stateOf(null, { chatStyle: "bubble" }));
     sent.length = 0;
