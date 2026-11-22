@@ -107,8 +107,11 @@ export interface ConversationsDeps {
   timing?: typeof GROUP_TIMING;
 }
 
-/** A bot @ (`BotMention`): the reply that did it, whom it named, the words for it. */
-interface BotMention { message: string; recipient: string; body: string; depth?: number }
+/**
+ * A bot @ (`BotMention`): the reply that did it, whom it named, the words for it. `receipt`: the chat gets "Sent to @Name."
+ * when the callee's turn begins (not when the name was written short: that @ already has its own "Sent to … (written as …)").
+ */
+interface BotMention { message: string; recipient: string; body: string; depth?: number; receipt?: boolean }
 
 /** A call-in not answered yet: whom, since when (ms), the words a bot's @ gave it, and whether its turn has come. */
 interface PendingCallIn { member: Member; since: number; body: string | null; state: "queued" | "answering" }
@@ -471,7 +474,7 @@ export class Conversations {
       chat.appNotice(`Sent to @${recipient.name} (written as @${written}).`);
       this.tell(chat.id, callInNameCorrected(written, recipient.name));
     }
-    this.startCallIn(chat, [recipient], record.id, null, { message: record.id, recipient: recipient.id, body, depth: depth + 1 });
+    this.startCallIn(chat, [recipient], record.id, null, { message: record.id, recipient: recipient.id, body, depth: depth + 1, receipt: !written });
     route(recipient.id, body, "queued");
   }
 
@@ -506,6 +509,15 @@ export class Conversations {
       const remote = !bot && isRemoteMember(member) ? member : null;
       // Not answered (`why`): a bot that asked is handed a turn saying so, like an answer; otherwise told with the notice below.
       let began = false;
+      // The ask reached the callee (its turn is starting): a card's delivery is told, and a bot's @ is acknowledged in the sender's
+      // chat, once. A notice only: the sender's bot is not woken (the callee's answer wakes it, as before). Not for a bot on
+      // another machine: there `onBegin` only means the ask was queued for it, not that its machine took it.
+      const onBegin = () => {
+        const first = !began;
+        began = true;
+        delivery?.began();
+        if (first && caller?.receipt && !remote) chat.appNotice(`Sent to @${member.name}.`);
+      };
       const notHeard = (action: "Start" | "GiveUp" | "NoAnswer", why: string) => {
         if (delivery && !began) delivery.failed();
         if (!this.wakeUnheard(chat, member.name, why, caller)) unheard.push(`${member.name} (${why})`);
@@ -532,7 +544,7 @@ export class Conversations {
             by: caller ? "bot" : "user",
             depth: caller?.depth ?? 1,
             speakerName: this.speakerName,
-            onBegin: () => { began = true; delivery?.began(); },
+            onBegin,
           });
         } else {
           const prompt = caller
@@ -540,7 +552,7 @@ export class Conversations {
             : callInPrompt({ member, host, chat: chat.lines(), transcript: before, newest, ask, speakerName: this.speakerName, mentionNote: (text) => this.mentionNote(text) }) + "\n" + callInWorkNote();
           // A card's answer does not wait for a busy bot: it goes into the bot's own chat instead (`delivery.busy`).
           answer = await bot!.groupTurn(prompt, delivery ? 0 : this.timing.busyNamed, this.timing.answerNamed, {
-            callIn: chat.id, ...(caller ? { asked: caller.body } : { asked: asked || `@${member.name}`, by: "user" as const }), onBegin: () => { began = true; delivery?.began(); },
+            callIn: chat.id, ...(caller ? { asked: caller.body } : { asked: asked || `@${member.name}`, by: "user" as const }), onBegin,
           });
         }
       } catch (error) {
