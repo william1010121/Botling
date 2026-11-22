@@ -266,3 +266,24 @@ describe("the preload gives the app page its zoom factor (webFrame.getZoomFactor
     expect("zoomFactor" in state.exposed!).toBe(false);
   });
 });
+
+describe("the app page starts following the zoom as soon as it loads", () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.resetModules(); });
+  it("main.tsx imports ui-zoom before the app renders", () => {
+    const main = readFileSync(join(__dirname, "../../src/renderer/main.tsx"), "utf8");
+    expect(main.indexOf('import "./ui-zoom";')).toBeGreaterThanOrEqual(0);
+    expect(main.indexOf('import "./ui-zoom";')).toBeLessThan(main.indexOf("createRoot("));
+  });
+  it("importing the module marks the page root and sets --ui-zoom from window.botling", async () => {
+    vi.resetModules();
+    const props = new Map<string, string>();
+    const attributes = new Map<string, string>();
+    const listeners: string[] = [];
+    vi.stubGlobal("window", { botling: { platform: "darwin", zoomFactor: () => 1 / 1.2 }, addEventListener: (type: string) => { listeners.push(type); }, removeEventListener: () => undefined });
+    vi.stubGlobal("document", { documentElement: { style: { setProperty: (name: string, value: string) => { props.set(name, value); } }, setAttribute: (name: string, value: string) => { attributes.set(name, value); } } });
+    await import("../../src/renderer/ui-zoom");
+    expect(attributes.get(TRAFFIC_LIGHTS_ATTRIBUTE)).toBe("");
+    expect(props.get(UI_ZOOM_PROPERTY)).toBe("0.8333");
+    expect(listeners).toEqual(["resize"]);
+  });
+});
