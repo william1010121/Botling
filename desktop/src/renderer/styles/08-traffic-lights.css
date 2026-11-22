@@ -1,0 +1,17 @@
+/* The sidebar toggle clear of the macOS traffic lights. The lights are drawn by the window (titleBarStyle hiddenInset, no trafficLightPosition, so
+   the platform's default place): they keep their size and place when the page is zoomed, while every CSS px scales. The lights' geometry is in
+   window points (measured on macOS 26: three 14 pt discs from x 12 with a 23 pt pitch, so the green one ends at x 72; the discs span y 12 to 26)
+   and --ui-zoom (src/renderer/ui-zoom.ts, 1 when absent) turns points into the page's CSS px. Opened, the toggle sits right of the lights; folded,
+   the strip is 56 wide and the lights are 72 wide, so it sits under them. test/unit/traffic-light-gap.test.ts pins the gaps at every zoom. */
+:root {
+  --traffic-end: 72px;
+  --traffic-bottom: 26px;
+  --traffic-gap: 10px;
+  --rail-toggle-left: calc((var(--traffic-end) + var(--traffic-gap)) / var(--ui-zoom, 1));
+  --rail-toggle-below: calc((var(--traffic-bottom) + var(--traffic-gap)) / var(--ui-zoom, 1));
+}
+.rail-toggle { left: var(--rail-toggle-left); }
+.rail-strip .rail-toggle { left: 14px; top: var(--rail-toggle-below); }
+.rail-strip .rail-top { height: calc(var(--rail-toggle-below) + 30px); }
+/* The search field that opens beside the toggle keeps its 6 px from it. */
+.rail-top .rail-search:focus-within, .rail-top .rail-search.has-query { left: calc(var(--rail-toggle-left) + 34px); }

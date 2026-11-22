@@ -1,5 +1,6 @@
 import "./theme";
 import "./input-trace-shell";
+import "./ui-zoom";
 import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { Client, type Bridge } from "./client";
