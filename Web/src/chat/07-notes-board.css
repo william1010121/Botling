@@ -2,39 +2,34 @@
    Under your line, which stays where it is (the right-hand bubble), one very light board holds everything said until your next line:
    each reply is a note on it (the bubble the chat has always drawn), headed by a byline (engine mark, face, name).
    Two layers only, board then note: no frame on the board, no rule between notes, nothing drawn under the newest board.
-   Every rule here is under `body.chat-board` (chat-style.ts), so the Bubble style is not touched by this file.
-   The list stays flat; turns.ts puts `.turn-head`, `.in-board`, `.board-first` and `.board-last` on #messages' children, and messages.ts
-   draws the byline over each reply only in this style. Colours are tokens (tokens.css): the board is `--side` (a step off `--ground`,
-   light and dark), the note is `--bubble`. */
+   The board is a container: turns.ts wraps each turn's rows in one `.board` (a child of #messages, after your line), with a height cap,
+   `--board-max`, and a scroll of its own: a long turn scrolls inside its board, the page goes on past it (board-follow.ts keeps the newest board
+   on its bottom while a reply streams). Your line is not in it. Every rule here is under `body.chat-board` (chat-style.ts), so the Bubble style
+   is not touched by this file; messages.ts draws the byline over each reply only in this style. Colours are tokens (tokens.css): the board is
+   `--side` (a step off `--ground`, light and dark), the note is `--bubble`. */
 
 :root {
   --board-pad: 12px;
   --board-radius: 18px;
+  /* The tallest a board grows before it scrolls inside: most of a screen, never more than 640px. */
+  --board-max: min(70vh, 640px);
 }
 @media (width < 480px) { :root { --board-pad: 10px; } }
 
 /* The transcript and the input box grow wider than the bubbles' 640px: the board fills the page. */
 body.chat-board { --chat-max: 1100px; }
 
-/* The rows are spaced by the board's padding, not by a gap: a gap would cut stripes in the board. */
-body.chat-board #messages { gap: 0; }
-body.chat-board #messages > * + * { margin-top: 14px; }
-body.chat-board #messages > .in-board { margin-top: 0; }
-body.chat-board #messages > * + .in-board.board-first { margin-top: 10px; }
-
-/* ---- The board: one band under your line, made of the rows that follow it ---- */
-body.chat-board #messages > .in-board {
-  --edge-x: var(--board-pad); --edge-top: 5px;
-  padding: 5px var(--board-pad); background: var(--side); border-radius: 0;
+/* ---- The board: one container under your line, holding the rows that follow it ---- */
+body.chat-board #messages > .board {
+  display: flex; flex-direction: column; gap: 10px; flex: none; box-sizing: border-box;
+  max-height: var(--board-max); overflow-x: hidden; overflow-y: auto; scrollbar-width: thin;
+  padding: var(--board-pad); background: var(--side); border-radius: var(--board-radius);
 }
-body.chat-board #messages > .in-board.board-first { --edge-top: var(--board-pad); padding-top: var(--board-pad); border-radius: var(--board-radius) var(--board-radius) 0 0; }
-body.chat-board #messages > .in-board.board-last { padding-bottom: var(--board-pad); border-radius: 0 0 var(--board-radius) var(--board-radius); }
-body.chat-board #messages > .in-board.board-first.board-last { border-radius: var(--board-radius); }
-/* Jumped to (a quote, a task link): the highlight goes over the board's colour, not instead of it. */
-body.chat-board #messages > .in-board.flash { background: linear-gradient(rgb(76 141 255 / 0.12), rgb(76 141 255 / 0.12)), var(--side); }
-/* A timestamp wrapper is the band; the row in it is the note's row. */
-body.chat-board #messages > .stamped > .row { --edge-x: 0px; --edge-top: 0px; }
-body.chat-board #messages > .in-board.worker-waiting, body.chat-board #messages > .in-board.call-in-status { padding-left: calc(var(--board-pad) + 6px); }
+/* A turn whose rows are all folded away or hidden has nothing to show: no padding, no band. */
+body.chat-board #messages > .board.board-empty { display: none; }
+/* A row keeps its own height: a board that is too tall scrolls instead of squeezing its rows. */
+body.chat-board #messages > .board > * { flex: none; }
+body.chat-board #messages > .board > :is(.worker-waiting, .call-in-status) { padding-left: 6px; }
 /* The working face (the typing row) stays, smaller, beside its dots. */
 body.chat-board #messages .row.typing > .avatar { width: 28px; height: 28px; margin-top: 6px; }
 
@@ -47,15 +42,18 @@ body.chat-board #messages .row.note > :is(.speaker-column, .bot-column, .reactio
 body.chat-board #messages .row.note > :is(.speaker-column, .bot-column, .reaction-message-column) > .bubble { background: transparent; padding: 0; border-radius: 0; max-width: none; }
 /* Plain text keeps a readable line; a figure, a table, a card grid and a code block take the whole note. */
 body.chat-board .row.note .markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 72ch; }
-/* The reply's toolbar floats over the note's top-right corner (the board's padding is outside the note). */
+/* The reply's toolbar floats over the note's top-right corner (a note is its row: the board's padding is outside it). */
 body.chat-board .row.note > .message-actions, body.chat-board .row.note > .reply-button {
   position: absolute; z-index: 4;
-  top: calc(var(--edge-top, 0px) + var(--chat-overlay-inset)); right: calc(var(--edge-x, 0px) + var(--chat-overlay-inset));
+  top: var(--chat-overlay-inset); right: var(--chat-overlay-inset);
 }
 body.chat-board .row.note > .message-actions { flex-direction: row; padding: 2px; border-radius: 9px; border: 1px solid transparent; }
 body.chat-board .row.note:hover > .message-actions, body.chat-board .row.note > .message-actions:focus-within {
   background: var(--user-bubble); border-color: var(--strong-line); box-shadow: 0 6px 16px rgb(0 0 0 / calc(0.45 * var(--shade, 1)));
 }
+
+/* Jumped to (a quote, a task link): the highlight goes over the note's colour, which hides the row's own. */
+body.chat-board #messages .row.note.flash > :is(.speaker-column, .bot-column, .reaction-message-column) { background: linear-gradient(rgb(76 141 255 / 0.12), rgb(76 141 255 / 0.12)), var(--bubble); }
 
 /* ---- The byline: engine mark, face, name ---- */
 body.chat-board .note-by { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0 0 2px; padding: 0; font-size: 12px; line-height: 18px; color: var(--faint); }

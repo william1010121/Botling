@@ -1,4 +1,5 @@
 import { t } from "./i18n";
+import { lastRow, prevRow } from "./rows";
 import type { ChatState, SubagentHeaderView } from "./types";
 
 type Speed = NonNullable<SubagentHeaderView["tokenSpeed"]>;
@@ -44,7 +45,7 @@ export function showMainSpeed(state: ChatState, root: ParentNode = document): vo
   if (!speed) return;
   // The latest bot row, found from the end (the list can hold thousands of rows).
   let row: HTMLElement | null = null;
-  for (let node = root.lastElementChild; node && !row; node = node.previousElementSibling) {
+  for (let node = lastRow(root); node && !row; node = prevRow(node)) {
     row = node.matches(".row.bot") ? (node as HTMLElement) : node.querySelector<HTMLElement>(":scope > .row.bot");
   }
   if (!row) return;

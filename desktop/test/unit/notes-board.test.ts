@@ -718,7 +718,7 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
     expect(board).toContain("right: var(--chat-overlay-inset)");
     expect(board).toContain("top: var(--chat-overlay-inset)");
     expect(bare).not.toMatch(/--edge-x|--edge-top/);
-    expect(rule(board, `${ON} .board .row.note.flash > :is(.speaker-column, .bot-column, .reaction-message-column)`)).toContain("var(--bubble)");
+    expect(rule(board, `${ON} #messages .row.note.flash > :is(.speaker-column, .bot-column, .reaction-message-column)`)).toContain("var(--bubble)");
   });
 
   it("a note's own face is not drawn beside it (the byline carries the face), and the rows of a board are spaced by the board's gap", () => {
@@ -731,6 +731,8 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
 
   it("a stamp's wrapper and the live rows sit on the board like any row: the worker-waiting and call-in lines are inset a little", () => {
     expect(bare).toMatch(/\.board > :is\(\.worker-waiting, \.call-in-status\) \{[^}]*padding-left: 6px/);
+    // A row is never squeezed by the cap: it keeps its height and the board scrolls.
+    expect(rule(board, `${ON} #messages > .board > *`)).toContain("flex: none");
     expect(bare).not.toMatch(/\.stamped > \.row \{/);
   });
 

@@ -46,8 +46,8 @@ const MAX_BARS = 12;
 const KEYS = 3;
 /** More cards than this: the first rows, then one 「還有 N 件」 row (a tap shows the rest). */
 export const MAX_ROWS = 4;
-/** A press on one of these in the chat's list is the chat's own business; on the list or a message row itself (the blank space) it leaves the open card. */
-const BLANK = "#scroller, #messages, #messages .row, #messages .stamped";
+/** A press on one of these in the chat's list is the chat's own business; on the list, a notes board's own space or a message row itself (the blank space) it leaves the open card. */
+const BLANK = "#scroller, #messages, #messages .board, #messages .row, #messages .stamped";
 const OWN_THINGS = "a, button, input, textarea, select, summary, [contenteditable], .bubble, .message-footer, .decoration-extra";
 
 export function barsOf(pin: PinView): { done: number; total: number } | null {

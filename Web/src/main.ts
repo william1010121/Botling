@@ -18,7 +18,9 @@ import { setWindowVisible } from "./visible";
 import { animateSeenArrivals, setSeenHeads } from "./heads";
 import { redrawKeepingMedia } from "./media-keep";
 import { applyChatStyle } from "./chat-style";
-import { markLatest, markTurns } from "./turns";
+import { groupBoards, markLatest } from "./turns";
+import { firstRow, lastRow, nextRow, putLast, unitId } from "./rows";
+import { BoardFollow, boardTakesWheel } from "./board-follow";
 
 // Before anything listens for keys: an input method's Return never reaches a page handler.
 installImeGuard(window);
@@ -60,8 +62,10 @@ class Chat {
   private typing = new Map<string, HTMLElement>();
   private thinkTimer: ReturnType<typeof setInterval> | null = null;
   private markFrame: number | null = null;
-  /** The notes board style is on (`chatStyle: "board"`): bylines on the replies, turn classes on the rows. */
+  /** The notes board style is on (`chatStyle: "board"`): bylines on the replies, each turn's rows in a `.board` container. */
   private board = false;
+  /** Keeps the newest board on its bottom while a reply streams (board-follow.ts). */
+  private readonly boardFollow: BoardFollow;
   private workerWaiting: HTMLElement | null = null;
   /** Call-ins still out: who answers here or waits its turn, or where this bot answers. */
   private callInRows: HTMLElement[] = [];
@@ -96,6 +100,7 @@ class Chat {
   constructor() {
     this.scroller = document.getElementById("scroller")!;
     this.list = document.getElementById("messages")!;
+    this.boardFollow = new BoardFollow(this.list);
     this.historyMore.type = "button";
     this.historyMore.className = "history-button history-more";
     this.historyMore.hidden = true;
@@ -305,9 +310,10 @@ class Chat {
         entry = { key, element, message, mark, board };
         this.drawn.set(message.id, entry);
       }
-      let expected: Element | null = previous ? previous.nextElementSibling : this.list.firstElementChild;
+      // (The rows are walked through the board wrappers of the board style: rows.ts.)
+      let expected: Element | null = previous ? nextRow(previous) : firstRow(this.list);
       // What plugins draw among the messages sits between them: step over it.
-      while (expected && expected !== entry.element && expected.classList.contains("decoration-extra")) expected = expected.nextElementSibling;
+      while (expected && expected !== entry.element && expected.classList.contains("decoration-extra")) expected = nextRow(expected);
       if (expected !== entry.element) {
         if (previous) previous.after(entry.element);
         else this.list.prepend(entry.element);
@@ -355,11 +361,14 @@ class Chat {
       if (label) label.textContent = run.label;
     }
     // Preserve the nodes and their order when an unrelated run updates.
-    let nextRow: HTMLElement | null = null;
+    let following: HTMLElement | null = null;
     for (const run of [...runs].reverse()) {
       const row = this.typing.get(run.id)!;
-      if (row.parentElement !== this.list || row.nextElementSibling !== nextRow) this.list.insertBefore(row, nextRow);
-      nextRow = row;
+      if (!row.isConnected || (following ? nextRow(row) !== following : lastRow(this.list) !== row)) {
+        if (following) following.before(row);
+        else putLast(this.list, row);
+      }
+      following = row;
     }
     // Each row keeps its own thinking clock. Retry text belongs only to its run.
     if (this.thinkTimer) { clearInterval(this.thinkTimer); this.thinkTimer = null; }
@@ -382,7 +391,7 @@ class Chat {
         this.workerWaiting.setAttribute("role", "status");
       }
       this.workerWaiting.textContent = t("messages.waitingForWorkers");
-      if (this.list.lastElementChild !== this.workerWaiting) this.list.append(this.workerWaiting);
+      putLast(this.list, this.workerWaiting);
     } else {
       this.workerWaiting?.remove();
       this.workerWaiting = null;
@@ -403,7 +412,7 @@ class Chat {
       }
       row.textContent = text;
     });
-    for (const row of this.callInRows) if (row.parentElement !== this.list || row !== this.list.lastElementChild) this.list.append(row);
+    for (const row of this.callInRows) putLast(this.list, row);
 
     this.showSubagentHeader(state);
     showMainSpeed(state, this.list);
@@ -413,15 +422,16 @@ class Chat {
     for (const row of this.typing.values()) row.style.display = this.historyLatest.hidden ? "" : "none";
     if (this.workerWaiting) this.workerWaiting.style.display = this.historyLatest.hidden ? "" : "none";
     for (const row of this.callInRows) row.style.display = this.historyLatest.hidden ? "" : "none";
-    // The notes board: which rows head a turn and which sit on its board (the Bubble style has none, nor has a subagent's view, which has no
-    // question rows). After the live rows are shown or hidden above: a hidden typing row must not take the board's last corners.
-    markTurns(this.list, this.board && !state.subagent);
+    // The notes board: each turn's rows go in one `.board` under your line (the Bubble style has none, nor has a subagent's view, which has no
+    // question rows). After the live rows are shown or hidden above: a board with nothing shown is marked empty.
+    groupBoards(this.list, this.board && !state.subagent);
+    this.boardFollow.update();
     // Something you just sent always shows, even if you had scrolled up.
     if (switched || sentNow) {
       this.stuck = true;
       this.readingAnchor = null;
       // Back in a chat you left scrolled up (a project bot after its sub bot): the same line at the same place.
-      const kept = place ? [...this.list.children].find((row) => (row as HTMLElement).dataset.id === place.messageID) : undefined;
+      const kept = place ? [...this.list.children].find((unit) => unitId(unit as HTMLElement) === place.messageID) : undefined;
       if (kept) {
         this.stuck = false;
         this.readingAnchor = { element: kept, top: place!.top };
@@ -468,12 +478,13 @@ class Chat {
     this.places.delete(key);
     if (this.stuck) return;
     const box = this.scroller.getBoundingClientRect();
-    const element = [...this.list.children].find((row) => {
-      const rect = row.getBoundingClientRect();
-      return !!(row as HTMLElement).dataset.id && rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom;
+    // By unit (a line of yours or a whole board): a row inside a board moves when you scroll the board, the board does not.
+    const element = [...this.list.children].find((unit) => {
+      const rect = unit.getBoundingClientRect();
+      return !!unitId(unit as HTMLElement) && rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom;
     }) as HTMLElement | undefined;
     if (!element) return;
-    this.places.set(key, { firstID: this.firstID, navigating: this.navigatingHistory, messageID: element.dataset.id!, top: element.getBoundingClientRect().top - box.top });
+    this.places.set(key, { firstID: this.firstID, navigating: this.navigatingHistory, messageID: unitId(element)!, top: element.getBoundingClientRect().top - box.top });
     // Only the last few chats are kept.
     if (this.places.size > 20) this.places.delete(this.places.keys().next().value!);
   }
@@ -625,6 +636,8 @@ class Chat {
     const readBack = () => { this.stuck = false; this.readingAnchor = null; };
     this.scroller.addEventListener("wheel", (event) => {
       this.readingAnchor = null;
+      // A board that can scroll that way takes the turn itself (and the page goes on following the bottom); at its edge the page's.
+      if (boardTakesWheel(event)) return;
       if (event.deltaY < 0) { readBack(); this.requestHistory(); }
       else if (event.deltaY > 0) this.requestHistory(true);
     }, { passive: true });
@@ -656,12 +669,13 @@ class Chat {
     observer.observe(this.scroller);
   }
 
-  /** Puts the board's turn classes on again, once per frame (the list changes size often); nothing in the Bubble style. */
+  /** Sorts the rows into their boards again, once per frame (the list changes size often); nothing in the Bubble style. */
   private remarkSoon(): void {
     if (!this.board || this.markFrame !== null) return;
     this.markFrame = requestAnimationFrame(() => {
       this.markFrame = null;
-      markTurns(this.list, this.board && !this.last?.subagent);
+      groupBoards(this.list, this.board && !this.last?.subagent);
+      this.boardFollow.update();
     });
   }
 
