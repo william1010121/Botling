@@ -347,13 +347,39 @@ describe("in-place at interleaving, table collapse vs prose preservation, and au
         expect(toggles().every((toggle) => toggle.textContent === "Collapse")).toBe(true);
         // A user who collapses it while charts are hidden, then shows the charts: no clip, no toggle.
         toggles()[0]!.click();
-        expect(row.querySelector(".long-reply.collapsed")).not.toBeNull();
+        const folded = row.querySelector<HTMLElement>(".long-reply.collapsed")!;
+        expect(folded).not.toBeNull();
+        // Charts hidden: the fold clips again, so the clip rule for shown charts must not reach it.
+        expect(getComputedStyle(folded).maxHeight).toBe("var(--long-reply-fold)");
+        expect(getComputedStyle(folded).overflow).toBe("hidden");
         row.querySelector<HTMLButtonElement>(".chart-inject-button")!.click();
         expect(bubble.classList.contains("charts-hidden")).toBe(false);
         expect(toggles().some(shown)).toBe(false);
         const wrap = row.querySelector<HTMLElement>(".long-reply.collapsed")!;
         expect(getComputedStyle(wrap).maxHeight).not.toBe("var(--long-reply-fold)");
         expect(getComputedStyle(wrap).overflow).not.toBe("hidden");
+      } finally { style.remove(); }
+    });
+
+    it("hides the fade under a folded piece only while the charts are shown (the ::after rule, which jsdom cannot compute)", () => {
+      const style = withChatCss();
+      try {
+        // Read the rule from the stylesheet in the document when jsdom parsed it, else from the CSS text itself.
+        const selectors: { selector: string; display: string }[] = [];
+        for (const rule of [...(style.sheet?.cssRules ?? [])]) {
+          const styleRule = rule as CSSStyleRule;
+          if (styleRule.selectorText?.includes(".long-reply.collapsed::after") && styleRule.selectorText.includes(":has(.chart-overlay-slot)")) {
+            selectors.push({ selector: styleRule.selectorText, display: styleRule.style.display });
+          }
+        }
+        if (!selectors.length) {
+          const css = readChatCss();
+          const match = [...css.matchAll(/^([^{}\n]*:has\(\.chart-overlay-slot\)[^{}\n]*\.long-reply\.collapsed::after)\s*\{([^}]*)\}/gm)];
+          for (const [, selector, body] of match) selectors.push({ selector: selector!, display: /(^|;|\s)display:\s*none\b/.test(body!) ? "none" : "" });
+        }
+        expect(selectors).toHaveLength(1);
+        expect(selectors[0]!.selector.trim()).toBe(".bubble:not(.charts-hidden):has(.chart-overlay-slot) .long-reply.collapsed::after");
+        expect(selectors[0]!.display).toBe("none");
       } finally { style.remove(); }
     });
 
