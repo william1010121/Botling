@@ -361,7 +361,8 @@ export class BotHead {
     this.tidyStart();
     this.updated();
     this.log("idle: tidying its notes, then going to sleep");
-    if (tidyMs > 0) {
+    // A /discuss room is thrown away: no memory to tidy.
+    if (tidyMs > 0 && !this.profile.ephemeral) {
       const reply = await this.maintenance(this.prompts().tidy, tidyMs, head);
       if (reply !== null && !isPlainOK(reply)) this.log(`its tidy reply was not a plain OK: ${reply.slice(0, 200)}`);
     }

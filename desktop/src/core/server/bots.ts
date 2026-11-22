@@ -289,7 +289,7 @@ export class CoreBots {
 
   /** The note a project bot wakes with when it has sub bots: who, and the progress file to read instead of waking them. */
   subBotNote(profile: BotProfile): string {
-    return subBotBriefing(this.profiles.filter((sub) => sub.parent === profile.id && !this.removed.has(sub.id)).map((sub) => {
+    return subBotBriefing(this.profiles.filter((sub) => sub.parent === profile.id && !sub.ephemeral && !this.removed.has(sub.id)).map((sub) => {
       const file = progressFile(profile.folder, sub.handoff ?? sub.id);
       let status: string | null = null;
       try { status = progressStatus(readFileSync(file, "utf8")); } catch { /* not written yet */ }
@@ -416,9 +416,10 @@ export class CoreBots {
     }
     this.options.emit({ v: PROTOCOL_VERSION, epoch: this.epoch, seq: this.nextSeq(), event: { type: "bot.removed", botId: id } });
     this.plugins.event("botRemoved", { botId: id });
-    this.briefAwakeMainBot();
+    // A /discuss room is no project or bot of the list the main bot is told about.
+    if (!profile.ephemeral) this.briefAwakeMainBot();
     this.refreshWaiting();
-    if (!quiet) main?.appNotice(profile.role === "bot"
+    if (!quiet && !profile.ephemeral) main?.appNotice(profile.role === "bot"
       ? `Removed the bot "${profile.name}". Its folder stays at ${profile.folder}.`
       : `Removed the project "${profile.name}" from Botling. Its folder stays at ${profile.folder}, with its notes in .bot/.`);
     this.log(`removed ${profile.role === "bot" ? "the bot" : "the project"} ${profile.name} (${profile.folder} kept)`);

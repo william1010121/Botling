@@ -15,6 +15,7 @@ import { subBotClosedNotice } from "../agent-relay";
 import { Bot } from "../bot";
 import { type Engine } from "../heads";
 import { projectProfile, type BotProfile } from "../store/workspace";
+import { DISCUSSION_NAME, DISCUSSION_TEXT, deleteDiscussionFiles } from "../discussion";
 import { handoffFile, progressFile, progressStatus, runHandoff, fallbackHandoff, subBotFirstMessage, subBotDirectFirstMessage, directSubBotEngine, SUB_BOT_WAIT_MS, safeToken, subBotEngine, wrapUpMessage } from "../sub-bots";
 
 export class CoreSubBots {
@@ -121,7 +122,7 @@ export class CoreSubBots {
   async removeSubBotRequested(bot: Bot, request: { name: string }): Promise<void> {
     const refuse = (why: string) => { bot.appNotice(`No sub bot was removed: ${why}`); bot.queueNote(noSubBotRemoved(why)); };
     const wanted = request.name.trim().toLowerCase();
-    const sub = this.profiles.find((profile) => profile.parent === bot.id && !this.removed.has(profile.id) && profile.name.trim().toLowerCase() === wanted);
+    const sub = this.profiles.find((profile) => profile.parent === bot.id && !profile.ephemeral && !this.removed.has(profile.id) && profile.name.trim().toLowerCase() === wanted);
     if (!sub) return refuse(`you have no sub bot named "${request.name}".`);
     try { await this.host.closeSubBot(sub.id); this.log(`sub bot ${sub.name} removed by ${bot.profile.name}`); }
     catch (error) { refuse((error as Error).message); }
@@ -201,11 +202,13 @@ export class CoreSubBots {
    * "Close sub bot": the agents it owns go back to the bot that runs them (or, when that bot is gone, are only listed as stopped),
    * the ones it runs itself are stopped, then it is removed. Its project bot's chat says which went where.
    */
-  async closeSubBot(id: string): Promise<ResultOf<"subbot.close">> {
+  async closeSubBot(id: string, options: { deleteFiles?: boolean } = {}): Promise<ResultOf<"subbot.close">> {
     this.checkBot(id);
     const profile = this.profiles.find((candidate) => candidate.id === id);
     if (!profile || this.removed.has(id)) throw new ContractError("not_found", "No such bot.");
     if (!profile.parent) throw new ContractError("bad_request", "Only a sub bot can be closed.");
+    // Deleting files is for a /discuss room only; refused before anything is closed (a sub bot's files are its project's work).
+    if (options.deleteFiles && !profile.ephemeral) throw new ContractError("bad_request", "Only a discussion room can have its files deleted.");
     const parentId = profile.parent;
     const returned: { title: string; to: string }[] = [];
     const stopped: { title: string; why: string }[] = [];
@@ -227,15 +230,41 @@ export class CoreSubBots {
     }
     await this.removeBot(id, { quiet: true });
     const parent = this.removed.has(parentId) ? undefined : this.bots.get(parentId);
-    const words = subBotClosedNotice({ name: profile.name, returned, stopped });
-    parent?.appNotice(words, undefined, undefined, { sourceID: id });
-    parent?.queueNote(appNote(words));
+    // A room leaves no word in its project bot's chat or context; the sub bot is stopped now, so nothing writes into the files below.
+    if (!profile.ephemeral) {
+      const words = subBotClosedNotice({ name: profile.name, returned, stopped });
+      parent?.appNotice(words, undefined, undefined, { sourceID: id });
+      parent?.queueNote(appNote(words));
+    }
     parent?.refresh();
-    return { closed: true, parentBotId: parentId, returned: returned.length, stopped: stopped.length };
+    const result = { closed: true, parentBotId: parentId, returned: returned.length, stopped: stopped.length };
+    if (!options.deleteFiles) return result;
+    const filesDeleted = deleteDiscussionFiles(profile.folder, id);
+    if (!filesDeleted) this.log(`discussion ${profile.name}: some of its files could not be deleted`);
+    return { ...result, filesDeleted };
+  }
+
+  /**
+   * /discuss (`subbot.discuss`): a throw-away sub bot under the project bot `botId`, on its engine, with no first message and no word to the
+   * project bot (it is left out of its wake note, its @ names and its idle tidy). Refused for the main bot, Maintainer and a sub bot.
+   */
+  discussSubBot(botId: string): ResultOf<"subbot.discuss"> {
+    this.checkBot(botId);
+    const profile = this.profiles.find((candidate) => candidate.id === botId);
+    const parent = this.bots.get(botId);
+    if (!profile || !parent || this.removed.has(botId)) throw new ContractError("not_found", "No such bot.");
+    if (profile.role === "main" || profile.id === this.maintainerId) throw new ContractError("forbidden", "A discussion room belongs to a project bot, not the main bot or Maintainer.");
+    if (profile.parent) throw new ContractError("bad_request", "A sub bot cannot have a discussion room; ask in its project bot.");
+    // Only a project (role "manager"): a bot of its own is not one. Its folder must be there: `makeSubBot` would make it again.
+    if (profile.role !== "manager") throw new ContractError("bad_request", "A discussion room belongs to a project bot, not a bot of its own.");
+    if (profile.problem) throw new ContractError("conflict", `This project cannot start a discussion: ${profile.problem}`);
+    const subId = this.makeSubBot(profile, DISCUSSION_NAME, DISCUSSION_TEXT, undefined, parent.engine, { instructions: DISCUSSION_TEXT, ephemeral: true });
+    this.log(`discussion room made under ${profile.name}`);
+    return { subBotId: subId };
   }
 
   /** Makes the hidden sub bot: a Bot of its own (head, chat.json, subagents.json) under `parent`, in the same folder, no worktree. */
-  makeSubBot(parent: BotProfile, rawName: string, job: string, handoff: string | undefined, engine?: Engine, extras: { plugin?: string; delegation?: "onRequest"; instructions?: string } = {}): string {
+  makeSubBot(parent: BotProfile, rawName: string, job: string, handoff: string | undefined, engine?: Engine, extras: { plugin?: string; delegation?: "onRequest"; instructions?: string; ephemeral?: boolean } = {}): string {
     const taken = new Set(this.profiles.filter((profile) => profile.parent === parent.id).map((profile) => profile.name.toLowerCase()));
     let name = botName(rawName) || "Sub bot";
     for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${botName(rawName) || "Sub bot"} ${n}`;
@@ -246,7 +275,7 @@ export class CoreSubBots {
     if (engine) this.singleEngine(id, engine);
     const instructionsFile = this.writeInstructions(parent.folder, id, true, extras.instructions);
     const row = { id, name, folder: parent.folder, avatar: parent.avatar, job, parent: parent.id, createdAt: Date.now(), ...(handoff ? { handoff } : {}),
-      ...(extras.plugin ? { plugin: extras.plugin } : {}), ...(extras.delegation ? { delegation: extras.delegation } : {}), ...(instructionsFile ? { instructionsFile } : {}) };
+      ...(extras.plugin ? { plugin: extras.plugin } : {}), ...(extras.delegation ? { delegation: extras.delegation } : {}), ...(instructionsFile ? { instructionsFile } : {}), ...(extras.ephemeral ? { ephemeral: true } : {}) };
     saveProjectRow(this.options.dataDir, row);
     this.attach(projectProfile(this.options.dataDir, { ...row, folder: folderURLText(parent.folder) }));
     // The project bot's subagent list gains the row.
@@ -257,7 +286,7 @@ export class CoreSubBots {
   /** A sub bot's reply showed: when its progress file says it is done, its project bot hears of it once. */
   subBotReplied(bot: Bot) {
     const sub = bot.profile;
-    if (!sub.parent || this.subBotsReported.has(sub.id)) return;
+    if (!sub.parent || sub.ephemeral || this.subBotsReported.has(sub.id)) return;
     let status: string | null = null;
     try { status = progressStatus(readFileSync(progressFile(sub.folder, sub.handoff ?? sub.id), "utf8")); } catch { return; }
     if (!status?.startsWith("done")) return;

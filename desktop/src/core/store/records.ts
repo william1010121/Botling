@@ -168,6 +168,8 @@ export interface ProjectRecord {
   delegation?: string;
   /** A file of instructions a plugin gave the bot, longer than a job (`BotProfile.instructionsFile`). */
   instructionsFile?: string;
+  /** A sub bot made by /discuss: a throw-away room (`BotProfile.ephemeral`). */
+  ephemeral?: boolean;
   [key: string]: unknown;
 }
 

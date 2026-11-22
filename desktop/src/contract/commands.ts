@@ -255,8 +255,14 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("agent.stop"), botId, subagentId: z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/) }),
   /** "New sub bot with these…": several agents shown in `botId`'s rows move to one new sub bot together (all or none). */
   z.strictObject({ type: z.literal("agent.group"), botId, subagentIds: z.array(z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/)).min(1).max(20), name: z.string().min(1).max(400), note: z.string().max(4_000).optional() }),
-  /** Closes a sub bot: the agents it owns go back to their host (or are stopped when that is gone), then it is removed. */
-  z.strictObject({ type: z.literal("subbot.close"), botId }),
+  /**
+   * Closes a sub bot: the agents it owns go back to their host (or are stopped when that is gone), then it is removed.
+   * `deleteFiles: true` is only for a /discuss room (its view has `ephemeral`): its memory.md, note.md, routines, artifacts, attachments,
+   * instructions and progress/handoff files are deleted, its archive/ and chat archive stay. For any other sub bot it is refused (bad_request), nothing closed.
+   */
+  z.strictObject({ type: z.literal("subbot.close"), botId, deleteFiles: z.boolean().optional() }),
+  /** /discuss: a throw-away sub bot (a room named "Discuss", on the project bot's engine) under the project bot `botId`; no first message, nothing said to the project bot. Only for a project bot: refused for the main bot, Maintainer, a sub bot and a bot of its own, and for a project whose folder is missing. */
+  z.strictObject({ type: z.literal("subbot.discuss"), botId }),
   /** "New bot": a bot of its own with a name and a job; it sets up its own routines (`createBot`, setUp). */
   z.strictObject({ type: z.literal("bots.create"), name: z.string().min(1).max(400), job: z.string().min(1).max(4_000) }),
   /** Removes a bot of its own or a project from the left column and stops it. Its folders stay on disk. */

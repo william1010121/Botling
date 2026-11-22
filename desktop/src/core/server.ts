@@ -334,8 +334,8 @@ export class Core {
         const profile = this.profiles.find((candidate) => candidate.id === id);
         return profile && !profile.parent && !this.removed.has(id) ? [{ id, name: profile.role === "main" ? "Main bot" : profile.name }] : [];
       }),
-      // A project bot's own sub bots answer @ in its chat (its reply's or yours), nowhere else.
-      subBots: () => this.profiles.flatMap((profile) => (profile.parent && !this.removed.has(profile.id) ? [{ id: profile.id, name: profile.name, parent: profile.parent }] : [])),
+      // A project bot's own sub bots answer @ in its chat (its reply's or yours), nowhere else; a /discuss room never does.
+      subBots: () => this.profiles.flatMap((profile) => (profile.parent && !profile.ephemeral && !this.removed.has(profile.id) ? [{ id: profile.id, name: profile.name, parent: profile.parent }] : [])),
       bot: (id) => (this.removed.has(id) ? null : this.bots.get(id) ?? null),
       mainBotId: this.mainBotId,
       mentionNote: (text) => this.components.library.mentionNote(text),
@@ -579,6 +579,7 @@ export class Core {
   agentTag(...a: Parameters<CoreAgents["agentTag"]>) { return this.coreAgents.agentTag(...a); }
 
   closeSubBot(...a: Parameters<CoreSubBots["closeSubBot"]>) { return this.coreSubBots.closeSubBot(...a); }
+  discussSubBot(...a: Parameters<CoreSubBots["discussSubBot"]>) { return this.coreSubBots.discussSubBot(...a); }
 
   makeSubBot(...a: Parameters<CoreSubBots["makeSubBot"]>) { return this.coreSubBots.makeSubBot(...a); }
 

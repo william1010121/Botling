@@ -49,6 +49,7 @@ export class CoreCommands {
   private checkBot(...a: Parameters<Core["checkBot"]>) { return this.host.checkBot(...a); }
   private checkWorkspaceSoon(...a: Parameters<Core["checkWorkspaceSoon"]>) { return this.host.checkWorkspaceSoon(...a); }
   private closeSubBot(...a: Parameters<Core["closeSubBot"]>) { return this.host.closeSubBot(...a); }
+  private discussSubBot(...a: Parameters<Core["discussSubBot"]>) { return this.host.discussSubBot(...a); }
   private componentInfos(...a: Parameters<Core["componentInfos"]>) { return this.host.componentInfos(...a); }
   private get components() { return this.host.components; }
   private componentsTick(...a: Parameters<Core["componentsTick"]>) { return this.host.componentsTick(...a); }
@@ -320,7 +321,8 @@ export class CoreCommands {
       case "agent.stop": return this.agentStopCommand(cmd.botId, cmd.subagentId);
       case "card.redo": throw new ContractError("not_found", "There is no card for that worker.");
       case "agent.group": return this.groupAgents(cmd.botId, cmd.subagentIds, { kind: "newSubBot", name: cmd.name, ...(cmd.note ? { note: cmd.note } : {}) });
-      case "subbot.close": return this.closeSubBot(cmd.botId);
+      case "subbot.close": return this.closeSubBot(cmd.botId, { deleteFiles: cmd.deleteFiles === true });
+      case "subbot.discuss": return this.discussSubBot(cmd.botId);
       case "chat.shown": {
         if (cmd.botId) this.checkBot(cmd.botId);
         // The main window says what it shows; plugins watching the workspace hear it (kind "current").
