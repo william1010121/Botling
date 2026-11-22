@@ -4,7 +4,9 @@
 //
 // What the renderer calls (contract/commands.ts, results.ts, views-settings.ts):
 //   { type: "subbot.discuss", botId: <project bot id> }  ->  { subBotId }   the new room's id; the caller then selects it
-//        (`store.select`, as it does after `subbot.close`). Refused: main bot / Maintainer (forbidden), a sub bot (bad_request), unknown id (not_found).
+//        (`store.select`, as it does after `subbot.close`). Only a project bot (role "manager", not Maintainer) can have one. Refused: main bot / Maintainer
+//        (forbidden), a sub bot or a room, or a bot of its own (role "bot", no parent) (bad_request), a project whose folder is missing (`problem`: conflict,
+//        nothing is made, the folder is not created again), unknown id (not_found).
 //   BotView.ephemeral === true marks a room (absent otherwise); it also has `parent` and shows in its project bot's subagentRows like any sub bot.
 //        The core keeps it out of every core-side name list (@ resolution, the project bot's wake note); the renderer's own @ menu must filter `ephemeral` too.
 //   { type: "subbot.close", botId: <room id>, deleteFiles?: boolean }  ->  { closed, parentBotId, returned, stopped, filesDeleted? }

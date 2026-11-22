@@ -125,6 +125,24 @@ describe("subbot.discuss: the room that is made", () => {
     } finally { await core.shutdown(); }
   });
 
+  it("is refused for a bot of its own and for a project whose folder is gone, and nothing is made or created", async () => {
+    const h = fixture();
+    const OWN = "A1B2C3D4-0000-4000-8000-0000000000E1", GONE = "A1B2C3D4-0000-4000-8000-0000000000E2";
+    const gone = join(tempDir("discuss-gone"), "no-such-folder");
+    saveProjectRow(h.dir, { id: OWN, name: "Helper", folder: h.folder, avatar: "square", job: "helps" });
+    saveProjectRow(h.dir, { id: GONE, name: "Lost", folder: gone, avatar: "circle" });
+    const core = await activated(h.open());
+    try {
+      const before = (core as any).profiles.length;
+      await expect(handle(core, { type: "subbot.discuss", botId: OWN })).rejects.toMatchObject({ code: "bad_request" });
+      expect(profileOf(core, GONE).problem).toBeTruthy();
+      await expect(handle(core, { type: "subbot.discuss", botId: GONE })).rejects.toMatchObject({ code: "conflict" });
+      expect((core as any).profiles).toHaveLength(before);
+      expect(existsSync(gone)).toBe(false);
+      expect(existsSync(join(h.folder, ".bot", "sub-bots"))).toBe(false);
+    } finally { await core.shutdown(); }
+  });
+
   it("keeps its flag across a restart: the profile, the view and the row", async () => {
     const h = fixture();
     const first = await activated(h.open());
@@ -378,6 +396,18 @@ describe("subbot.close with deleteFiles: order", () => {
       await handle(core, { type: "subbot.close", botId: subBotId, deleteFiles: true });
       expect(existsSync(join(notesOf(h.folder, subBotId), "memory.md"))).toBe(false);
     } finally { vi.restoreAllMocks(); await core.shutdown(); }
+  });
+});
+
+describe("saveProjectRow", () => {
+  it("keeps the ephemeral flag only on a sub bot's row", () => {
+    const dir = tempDir("discuss-save");
+    const folder = tempDir("discuss-save-project");
+    saveProjectRow(dir, { id: PROJECT, name: "botling", folder, avatar: "triangle", ephemeral: true });
+    saveProjectRow(dir, { id: SUB, name: "Room", folder, avatar: "triangle", job: "j", parent: PROJECT, createdAt: 1, ephemeral: true });
+    const rows = JSON.parse(readFileSync(Layout.projectsFile(dir), "utf8"));
+    expect(rows.find((row: any) => row.id === PROJECT).ephemeral).toBeUndefined();
+    expect(rows.find((row: any) => row.id === SUB).ephemeral).toBe(true);
   });
 });
 

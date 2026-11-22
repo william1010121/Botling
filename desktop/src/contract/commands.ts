@@ -261,7 +261,7 @@ const BASE_COMMANDS = [
    * instructions and progress/handoff files are deleted, its archive/ and chat archive stay. For any other sub bot it is refused (bad_request), nothing closed.
    */
   z.strictObject({ type: z.literal("subbot.close"), botId, deleteFiles: z.boolean().optional() }),
-  /** /discuss: a throw-away sub bot (a room named "Discuss", on the project bot's engine) under the project bot `botId`; no first message, nothing said to the project bot. Refused for the main bot, Maintainer and a sub bot. */
+  /** /discuss: a throw-away sub bot (a room named "Discuss", on the project bot's engine) under the project bot `botId`; no first message, nothing said to the project bot. Only for a project bot: refused for the main bot, Maintainer, a sub bot and a bot of its own, and for a project whose folder is missing. */
   z.strictObject({ type: z.literal("subbot.discuss"), botId }),
   /** "New bot": a bot of its own with a name and a job; it sets up its own routines (`createBot`, setUp). */
   z.strictObject({ type: z.literal("bots.create"), name: z.string().min(1).max(400), job: z.string().min(1).max(4_000) }),

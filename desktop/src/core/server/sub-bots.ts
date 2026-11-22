@@ -255,6 +255,9 @@ export class CoreSubBots {
     if (!profile || !parent || this.removed.has(botId)) throw new ContractError("not_found", "No such bot.");
     if (profile.role === "main" || profile.id === this.maintainerId) throw new ContractError("forbidden", "A discussion room belongs to a project bot, not the main bot or Maintainer.");
     if (profile.parent) throw new ContractError("bad_request", "A sub bot cannot have a discussion room; ask in its project bot.");
+    // Only a project (role "manager"): a bot of its own is not one. Its folder must be there: `makeSubBot` would make it again.
+    if (profile.role !== "manager") throw new ContractError("bad_request", "A discussion room belongs to a project bot, not a bot of its own.");
+    if (profile.problem) throw new ContractError("conflict", `This project cannot start a discussion: ${profile.problem}`);
     const subId = this.makeSubBot(profile, DISCUSSION_NAME, DISCUSSION_TEXT, undefined, parent.engine, { instructions: DISCUSSION_TEXT, ephemeral: true });
     this.log(`discussion room made under ${profile.name}`);
     return { subBotId: subId };
