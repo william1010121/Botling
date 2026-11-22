@@ -11,6 +11,7 @@ import {
   GROUP_TIMING, botAnswerNote, botFollowUpNote, botFollowUpMissedNote, botUnansweredNote, botCallInPrompt, botCallInWorkNote, callInWorkNote, botMentionCandidates, callInNote, callInPrompt, firstLineOf, heardSinceLastTurn,
   isPass, mentionBody, mentioned, quoteName, transcriptBefore, type Member,
 } from "./groups";
+import { botName } from "./projects";
 import { parseReply, type BotRequest } from "./reply";
 import { specTrace } from "./spec-trace";
 import { newId, toSwiftDate, type ChatRecord } from "./store/records";
@@ -128,9 +129,9 @@ const MAX_FOLLOW_DEPTH = 2;
 const LISTED_NAMES = 8;
 /** How many names the note for an @ that matches no bot lists (more: only how many more): the bot has no @ menu, so it needs them all. */
 const LISTED_ALL_NAMES = 80;
-/** "@a, @b": the names a refused @ offers, at most `cap` of them. */
+/** "@a, @b": the names a refused @ offers, at most `cap` of them; a peer's name as one clean line (L-004). */
 const listNames = (members: Member[], cap = LISTED_NAMES) => {
-  const names = members.map((member) => `@${member.name}`);
+  const names = members.map((member) => `@${isRemoteMember(member) ? botName(member.name) : member.name}`);
   return names.length <= cap ? names.join(", ") : `${names.slice(0, cap).join(", ")} and ${names.length - cap} more`;
 };
 /** A name with the separators (space - _ . /) left out, in lower case: "Life Bot", "life-bot" and "LifeBot" all give "lifebot". */
@@ -307,9 +308,12 @@ export class Conversations {
       const lower = name.toLowerCase();
       return lower.startsWith(key) || lower.split(/[-_ /.]+/).includes(key) || ([...joined].length >= 2 && bare(lower) === joined);
     };
+    // A local bot wins a clash with a peer bot of the same name (resolveMention, calledIn): that peer is reached by "@Name (machine)" only.
+    const localNames = new Set([...this.deps.members(), ...this.kinOf(chatId)].map((member) => member.name.toLowerCase()));
     const found = this.mentionAliases(chatId)
       .filter((alias) => (alias.full || alias.own) && close(alias.name))
-      .flatMap((alias) => callable.filter((member) => member.id === alias.member.id && member.id !== chatId));
+      .flatMap((alias) => callable.filter((member) => member.id === alias.member.id && member.id !== chatId))
+      .filter((member) => !isRemoteMember(member) || !localNames.has(member.name.toLowerCase()));
     return [...new Map(found.map((member) => [member.id, member])).values()];
   }
 
