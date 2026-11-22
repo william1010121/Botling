@@ -13,7 +13,7 @@
 // A row already drawn is never moved when it can stay: the wrapper that holds most of a run is reused, rows go in by position, and only a
 // row that is out of place moves (a moved component frame loads again). In the Bubble style, and in a subagent's view, nothing is wrapped.
 
-import { BOARD_ASK_EVENT, BOARD_MODE_EVENT, failAsk, syncTab, type BoardStatus, type TabInfo } from "./board-summary";
+import { ASK_LIMIT_MS, askWaiting, BOARD_ASK_EVENT, BOARD_MODE_EVENT, failAsk, syncTab, type BoardStatus, type TabInfo } from "./board-summary";
 import { isBoard, isTab, rowsOf } from "./rows";
 
 /**
@@ -54,12 +54,18 @@ function headId(head: HTMLElement): string | null {
   return (head.classList.contains("row") ? head : head.querySelector<HTMLElement>(":scope > .row.user"))?.dataset.id ?? null;
 }
 
-/** What the page has for a board's switch: its ready summary, or one that is being written or failed (decorations.ts marks it `data-board-status`). */
-function tabInfo(rows: HTMLElement[], head: HTMLElement | null): TabInfo | null {
+/** Whether anything in the page can make a summary (a renderer with `boardAsk`), by list (`watchBoards`); a list with none said: yes. */
+const askers = new WeakMap<HTMLElement, () => boolean>();
+
+/**
+ * What the page has for a board's switch: its ready summary, or one that is being written or failed (decorations.ts marks it `data-board-status`).
+ * A board with none of these has the switch that asks for one only when something can make it (`canAsk`: Chat summaries turned off, no switch).
+ */
+function tabInfo(rows: HTMLElement[], head: HTMLElement | null, canAsk: boolean): TabInfo | null {
   const summary = summaryOf(rows);
   const noted = summary ? undefined : rows.find((row) => !!row.dataset.boardStatus);
   const id = head ? headId(head) : null;
-  if (!summary && !noted && !(id && rows.some(isReply))) return null;
+  if (!summary && !noted && !(canAsk && id && rows.some(isReply))) return null;
   const status: BoardStatus | null = noted ? { status: noted.dataset.boardStatus === "failed" ? "failed" : "loading", run: Number(noted.dataset.boardRun ?? -1) } : null;
   return {
     mode: summary ? (summary.dataset.boardMode === "original" ? "original" : "summary") : null, key: summary?.dataset.boardKey ?? "", head: id, status,
@@ -69,15 +75,18 @@ function tabInfo(rows: HTMLElement[], head: HTMLElement | null): TabInfo | null 
 /**
  * The page's side of the switches (one call from main.ts, which is at the 800-line cap): a press that changes the mode makes the page draw and sort
  * again (`sort`); a press on a switch with no summary asks the plugins for one (`ask`, decorations.ts) and sorts again when that did not start, so the
- * switch shows failed.
+ * switch shows failed, and once more at the limit (`ASK_LIMIT_MS`) when it is still waiting then, so a press never answered shows failed by itself.
+ * `canAsk`: whether any plugin can make a summary (decorations.ts `canAsk`); with none, a board with no summary has no switch.
  */
-export function watchBoards(list: HTMLElement, sort: () => void, ask: (head: string) => Promise<boolean>): void {
+export function watchBoards(list: HTMLElement, sort: () => void, ask: (head: string) => Promise<boolean>, canAsk: () => boolean): void {
+  askers.set(list, canAsk);
   list.addEventListener(BOARD_MODE_EVENT, sort);
   list.addEventListener(BOARD_ASK_EVENT, (event) => {
     const head = (event as CustomEvent<{ head?: string }>).detail?.head;
     if (!head) return;
     const failed = () => { failAsk(head); sort(); };
     ask(head).then((started) => { if (!started) failed(); }, failed);
+    setTimeout(() => { if (askWaiting(head)) sort(); }, ASK_LIMIT_MS + 1000);
   });
 }
 
@@ -139,11 +148,12 @@ export function groupBoards(list: HTMLElement, on = true): void {
   // The list holds your lines and the boards, in order; a board that holds nothing any more goes.
   // A board with a reply (or a summary) has its switch just before it (a zero-height item: the gap before the board is as without it, chat/07-notes-board.css).
   const wanted: HTMLElement[] = [];
+  const canAsk = askers.get(list)?.() ?? true;
   let before: HTMLElement | null = null;
   for (const unit of units) {
     if (!Array.isArray(unit)) { wanted.push(unit); before = unit; continue; }
     const board = boardOf.get(unit)!;
-    const info = tabInfo(unit, before);
+    const info = tabInfo(unit, before, canAsk);
     if (info) {
       const tab = syncTab(list.ownerDocument, tabs.get(board) ?? null, info, unit.every(isHidden));
       tabs.set(board, tab);

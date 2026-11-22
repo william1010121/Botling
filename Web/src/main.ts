@@ -102,7 +102,7 @@ class Chat {
     this.scroller = document.getElementById("scroller")!;
     this.list = document.getElementById("messages")!;
     this.boardFollow = new BoardFollow(this.list);
-    watchBoards(this.list, () => { this.plugins.decorations.redraw(); groupBoards(this.list, this.board && !this.last?.subagent); this.boardFollow.update(); }, (head) => this.plugins.decorations.ask(head));
+    watchBoards(this.list, () => { this.plugins.decorations.redraw(); groupBoards(this.list, this.board && !this.last?.subagent); this.boardFollow.update(); }, (head) => this.plugins.decorations.ask(head), () => this.plugins.decorations.canAsk());
     this.historyMore.type = "button";
     this.historyMore.className = "history-button history-more";
     this.historyMore.hidden = true;

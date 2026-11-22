@@ -165,6 +165,12 @@ export class DecorationLayer {
     return Promise.all(asks).then((started) => started.some(Boolean));
   }
 
+  /** Whether any renderer can make a board's summary (`boardAsk`): with none (Chat summaries turned off), a board with no summary has no switch. */
+  canAsk(): boolean {
+    for (const renderer of this.renderers.values()) if (renderer.boardAsk) return true;
+    return false;
+  }
+
   /** The decoration whose element holds `element`, if any (a task's "Jump to chat" looks for it). */
   static holder(element: Element): HTMLElement | null {
     return element.closest<HTMLElement>(".decoration-extra");

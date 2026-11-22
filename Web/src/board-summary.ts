@@ -39,8 +39,11 @@ export const ASK_LIMIT_MS = 120_000;
 /** What a plugin says about a board summary that is not ready: still being written, or failed (`run` grows with each try, so an old failure is not the answer to a new press). */
 export interface BoardStatus { status: "loading" | "failed"; run: number }
 
-/** Asks in flight by your line before the board: `from` is the run of the failure the press retried (-1: none). */
-const asking = new Map<string, { from: number; at: number }>();
+/**
+ * Asks in flight by your line before the board: `from` is the run of the failure the press retried (-1: none); `written` once the page saw the summary
+ * being written for it (a summary that was being written and then is gone, with no failure, was dropped by the plugin: the press is over).
+ */
+const asking = new Map<string, { from: number; at: number; written: boolean }>();
 /** Asks that failed to start (the plugin refused or the call failed); a decoration's own failure is its status. */
 const failedAsks = new Set<string>();
 
@@ -53,8 +56,13 @@ export function resetBoardAsks(): void {
 function startAsk(head: string, from: number): boolean {
   if (asking.has(head)) return false;
   failedAsks.delete(head);
-  asking.set(head, { from, at: Date.now() });
+  asking.set(head, { from, at: Date.now(), written: false });
   return true;
+}
+
+/** Is a press on the board of `head` still waiting for its summary (the limit's timer, turns.ts `watchBoards`, sorts again only then). */
+export function askWaiting(head: string): boolean {
+  return asking.has(head);
 }
 
 /** The ask could not start. */
@@ -71,6 +79,7 @@ export function settleAsk(head: string | null, seen: "ready" | BoardStatus | und
   if (!head || !entry || !seen) return false;
   if (seen === "ready") { asking.delete(head); failedAsks.delete(head); return true; }
   if (seen.status === "failed" && seen.run > entry.from) asking.delete(head);
+  else if (seen.status === "loading") entry.written = true;
   return false;
 }
 
@@ -90,6 +99,8 @@ function tabMode(info: TabInfo): TabMode {
   if (info.mode) return info.mode;
   const entry = info.head ? asking.get(info.head) : undefined;
   if (entry && Date.now() - entry.at > ASK_LIMIT_MS) failAsk(info.head!);
+  // The summary was being written and is gone with no failure (your next line found the board changed, the plugin dropped it): idle again.
+  else if (entry && entry.written && !info.status) asking.delete(info.head!);
   else if (entry) return "busy";
   if (info.status?.status === "loading") return "busy";
   if (info.status?.status === "failed" || (info.head && failedAsks.has(info.head))) return "failed";

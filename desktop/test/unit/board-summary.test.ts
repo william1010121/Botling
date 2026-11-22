@@ -68,8 +68,8 @@ const refresh = (decorations: DecorationView[] = current, extra: Partial<ChatSta
 };
 const rowsHtml = IDS.map((id) => `<div class="row ${id.startsWith("u") ? "user" : "bot"}" data-id="${id}"></div>`).join("");
 
-/** A fresh list and layer (the page just opened), whose renderer says `answer` for `boardSummary` (null: it has none). */
-function build(answer: boolean | null = true) {
+/** A fresh list and layer (the page just opened), whose renderer says `answer` for `boardSummary` (null: it has none); `canAsk` false: it has no `boardAsk`. */
+function build(answer: boolean | null = true, canAsk = true) {
   document.getElementById("deco")?.remove();
   list = document.createElement("div");
   list.id = "deco";
@@ -93,11 +93,11 @@ function build(answer: boolean | null = true) {
   if (answer !== null) {
     renderer.boardSummary = () => { asked++; return ready; };
     renderer.boardState = () => status;
-    renderer.boardAsk = (head, st) => { asks.push([head, st.botID]); return askAnswer(); };
+    if (canAsk) renderer.boardAsk = (head, st) => { asks.push([head, st.botID]); return askAnswer(); };
   }
   layer.register("p", renderer);
   // The page redraws the decorations and sorts the boards again when the switch is pressed (main.ts: `watchBoards`); the test wires the same.
-  watchBoards(list, () => refresh(), (head) => layer.ask(head));
+  watchBoards(list, () => refresh(), (head) => layer.ask(head), () => layer.canAsk());
   groupBoards(list, true);
 }
 
@@ -584,12 +584,28 @@ describe("a failed ask", () => {
     expect(buttonOf("a")!.dataset.mode).toBe("failed");
   });
 
-  it("nothing in the page can ask (no renderer with `boardAsk`): pressing ends in failed, not in a spinner that never stops", async () => {
+  it("nothing in the page can ask (no renderer with `boardAsk`, e.g. Chat summaries turned off): a board with no summary has no switch, not one that can only fail", () => {
     build(null);
     refresh([]);
+    expect(tabs()).toHaveLength(0);
+    // A ready summary still has its switch (summary and rows), even when nothing can make a new one; the board without one has none.
+    build(true, false);
+    refresh([past()]);
+    expect(tabs()).toHaveLength(1);
+    expect(buttonOf("a")!.dataset.mode).toBe("summary");
+    expect(tabOf("d")?.classList.contains("board-tab") ?? false).toBe(false);
+    // The page that can ask (the same renderer with `boardAsk`) has both.
+    build(true, true);
+    refresh([past()]);
+    expect(tabs()).toHaveLength(2);
+  });
+
+  it("the renderer that could ask goes away after the switch was drawn: the press is not answered by a spinner for good, and the switch goes", async () => {
+    refresh([]);
+    layer.register("p", { draw: () => {} });
     buttonOf("a")!.click();
     await settle();
-    expect(buttonOf("a")!.dataset.mode).toBe("failed");
+    expect(tabs()).toHaveLength(0);
   });
 
   it("pressing a failed switch asks again (one more ask, busy again) and the answer then is the new one", async () => {
@@ -629,6 +645,70 @@ describe("a failed ask", () => {
     ready = false;
     refresh([past()]);
     expect(buttonOf("a")!.dataset.mode).toBe("idle");
+  });
+
+  it("a press that is never answered turns failed at the limit by itself: no later state of the chat is needed to show it", async () => {
+    vi.useFakeTimers();
+    try {
+      refresh([]);
+      buttonOf("a")!.click();
+      await Promise.resolve();
+      vi.advanceTimersByTime(ASK_LIMIT_MS - 1000);
+      expect(buttonOf("a")!.dataset.mode).toBe("busy");
+      vi.advanceTimersByTime(2000);
+      expect(buttonOf("a")!.dataset.mode).toBe("failed");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a press answered before the limit: the limit's timer then draws nothing again (it sorts only for an ask still waiting)", async () => {
+    vi.useFakeTimers();
+    try {
+      refresh([]);
+      buttonOf("a")!.click();
+      await Promise.resolve();
+      refresh([past()]);
+      expect(buttonOf("a")!.dataset.mode).toBe("summary");
+      const before = asked;
+      vi.advanceTimersByTime(ASK_LIMIT_MS + 2000);
+      expect(asked).toBe(before);
+      expect(buttonOf("a")!.dataset.mode).toBe("summary");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a summary being written for your press that then goes away (the plugin dropped it: your next line found the board changed) is idle again, not busy and then failed", () => {
+    vi.useFakeTimers();
+    try {
+      refresh([]);
+      buttonOf("a")!.click();
+      status = { status: "loading", run: 2 };
+      ready = false;
+      refresh([past()]);
+      expect(buttonOf("a")!.dataset.mode).toBe("busy");
+      // The decoration is gone (no summary, nothing being written): the press has nothing left to wait for.
+      status = undefined;
+      refresh([]);
+      expect(buttonOf("a")!.dataset.mode).toBe("idle");
+      vi.advanceTimersByTime(ASK_LIMIT_MS + 2000);
+      refresh([], { working: true });
+      expect(buttonOf("a")!.dataset.mode).toBe("idle");
+      // A new press asks again.
+      buttonOf("a")!.click();
+      expect(asks).toHaveLength(2);
+      expect(buttonOf("a")!.dataset.mode).toBe("busy");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("before anything is being written (the plugin has not drawn its first state yet) the press stays busy: only a summary that was written and went away ends it", () => {
+    refresh([]);
+    buttonOf("a")!.click();
+    refresh([], { working: true });
+    expect(buttonOf("a")!.dataset.mode).toBe("busy");
   });
 
   it("a press that is never answered (no summary, no failure) is a failure after the limit, not a spinner for good", () => {

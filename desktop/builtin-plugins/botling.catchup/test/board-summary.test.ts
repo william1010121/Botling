@@ -268,6 +268,19 @@ describe("every board has the switch, and pressing one with no summary asks the 
     expect(intervalCalls()).toHaveLength(1);
   });
 
+  it("a summary being written for the press that the program part then drops (your next line found the board changed, a short board): idle again, not a spinner that turns failed", async () => {
+    window.ccb.setState(stateOf(null, {}, true));
+    press().click();
+    window.ccb.hostReply(intervalCalls()[0]!.callID as number, true, { started: true });
+    await settle();
+    window.ccb.setState(stateOf(interval({ state: "loading", requestedBy: "user", automatic: false, attempt: 3 }), {}, true));
+    expect(press().dataset.mode).toBe("busy");
+    // Your next line: the board is closed, its stale summary dropped (no decoration for it any more).
+    window.ccb.setState(stateOf(null));
+    expect(tabs()[0]!.dataset.mode).toBe("idle");
+    expect(tabs()[0]!.hasAttribute("aria-busy")).toBe(false);
+  });
+
   it("the program part said it did not start (nothing to summarize, or the call failed): the switch is failed with a tooltip; pressing it asks again", async () => {
     window.ccb.setState(stateOf(null, {}, true));
     press().click();
