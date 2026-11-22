@@ -1211,3 +1211,66 @@ describe("probes (review of 2026-11-22)", () => {
     expect(boardMode(key(400), false)).toBe("original");
   });
 });
+
+// Probes for the survivors of the mutation batch (run 20261122-232447-70478-b54b1986). NOT RUN: the budget was spent by the batch.
+describe("probes (mutation batch of the stale summary)", () => {
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  it("B3: a late `false` from an ask whose summary already came marks nothing: the board is idle, not failed, when the summary goes away", async () => {
+    let answer!: (started: boolean) => void;
+    askAnswer = () => new Promise<boolean>((resolve) => { answer = resolve; });
+    refresh([]);
+    buttonOf("a")!.click();
+    ready = true;
+    refresh([past()]);
+    answer(false);
+    await settle();
+    ready = false;
+    refresh([]);
+    expect(buttonOf("a")!.dataset.mode).toBe("idle");
+  });
+
+  it("T2: a board that holds only an app notice has a switch (a notice is a reply)", () => {
+    list.innerHTML = '<div class="row user" data-id="u"></div><div class="row notice" data-id="n"></div>';
+    groupBoards(list, true);
+    expect(list.querySelectorAll(".board-tab")).toHaveLength(1);
+  });
+
+  it("T8: an ask that rejects marks the press failed (watchBoards on its own)", async () => {
+    const own = document.createElement("div");
+    own.innerHTML = rowsHtml;
+    document.body.append(own);
+    try {
+      watchBoards(own, () => groupBoards(own, true), () => Promise.reject(new Error("program part restarting")), () => true);
+      groupBoards(own, true);
+      own.querySelector<HTMLButtonElement>(".board-tab button")!.click();
+      await settle();
+      expect(own.querySelector<HTMLButtonElement>(".board-tab button")!.dataset.mode).toBe("failed");
+    } finally {
+      own.remove();
+    }
+  });
+
+  it("T11: a list nothing was told about (no watchBoards) has the switch on every board with a reply", () => {
+    const bare = document.createElement("div");
+    bare.innerHTML = rowsHtml;
+    document.body.append(bare);
+    try {
+      groupBoards(bare, true);
+      expect(bare.querySelectorAll(".board-tab")).toHaveLength(2);
+    } finally {
+      bare.remove();
+    }
+  });
+
+  it("D4: your line before a board is the last user line above its first folded row, not the row just above it (a first reply that is not folded)", () => {
+    refresh([]);
+    buttonOf("a")!.click();
+    ready = true;
+    refresh([{ plugin: "p", key: "kp", fold: ["b", "c"], data: "Summary of b c" }]);
+    ready = false;
+    refresh([]);
+    // The press was answered by the summary (your line u), so nothing is waiting any more.
+    expect(buttonOf("a")!.dataset.mode).toBe("idle");
+  });
+});

@@ -443,3 +443,15 @@ describe("the footer's \"Summarize N replies\" button in the notes board style",
     expect((sent as unknown as Record<string, unknown>[]).filter((message) => message.method === "interval")).toHaveLength(1);
   });
 });
+
+// Probe for a survivor of the mutation batch (run 20261122-232447-70478-b54b1986), NOT RUN: the budget was spent by the batch.
+describe("probes (mutation batch of the stale summary)", () => {
+  it("G3: an answer without `started: true` is not a start: the switch is failed", async () => {
+    window.ccb.setState(stateOf(null, {}, true));
+    press().click();
+    const call = (sent as unknown as Record<string, unknown>[]).filter((message) => message.type === "hostCall" && message.method === "interval").at(-1)!;
+    window.ccb.hostReply(call.callID as number, true, {});
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(press().dataset.mode).toBe("failed");
+  });
+});

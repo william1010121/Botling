@@ -714,3 +714,73 @@ describe("a board that grew after its summary (stale): asked again", () => {
     expect(shown(catchUps, chat(late))[0]!.refresh).toBeUndefined();
   });
 });
+
+// Probes for the survivors of the mutation batch (run 20261122-232447-70478-b54b1986, 92 mutants, 15 survived). NOT RUN: the test budget was spent by
+// the batch itself; the next run that includes this file shows whether they pass.
+describe("probes (mutation batch of the stale summary)", () => {
+  const gate = () => {
+    let release!: (bullets: string[]) => void;
+    const promise = new Promise<string[]>((resolve) => { release = resolve; });
+    return { promise, release };
+  };
+  const folds = (catchUps: CatchUps, c: CatchUpChat) => catchUps.decorations(c).map((d) => d.fold);
+
+  it("N6: the automatic summary of a long board (a repeated close event) replaces a ready one that was asked for on the closed board: one view, no `refresh`", async () => {
+    const first = gate(), second = gate();
+    const answers = [first, second];
+    const { catchUps, summarizer } = setup({ summarizer: () => answers.shift()!.promise });
+    const closed = [user(0), bot(1), bot(2), user(3)];
+    catchUps.interval(chat(closed), id(0));
+    first.release(["old"]);
+    await settled(catchUps, chat(closed));
+    const late = chat([user(0), bot(1), bot(2), bot(9), user(3)]);
+    catchUps.boardClosed(late, id(3));
+    expect(summarizer).toHaveBeenCalledTimes(2);
+    const views = catchUps.decorations(late);
+    expect(views).toHaveLength(1);
+    expect(views[0]!.fold).toEqual([id(1), id(2), id(9)]);
+    expect(views[0]!.data.state).toBe("loading");
+    expect((views[0]!.data as { refresh?: unknown }).refresh).toBeUndefined();
+  });
+
+  it("N8: a refresh that a newer range replaced and that answers late does not take the old summary away", async () => {
+    const first = gate(), second = gate(), third = gate();
+    const answers = [first, second, third];
+    const { catchUps } = setup({ summarizer: () => answers.shift()!.promise });
+    const open = [user(0), bot(1)];
+    catchUps.interval(chat(open), id(0));
+    first.release(["old"]);
+    await settled(catchUps, chat(open));
+    catchUps.interval(chat([...open, bot(2)]), id(0));
+    const twice = chat([...open, bot(2), bot(3)]);
+    catchUps.interval(twice, id(0));
+    second.release(["for the range that was replaced"]);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const now = catchUps.decorations(twice);
+    expect(now).toHaveLength(1);
+    expect(now[0]!.fold).toEqual([id(1)]);
+    expect(now[0]!.data).toMatchObject({ state: "ready", bullets: ["old"], refresh: { state: "loading" } });
+    third.release(["whole"]);
+    await until(() => catchUps.decorations(twice)[0]?.data.bullets[0] === "whole");
+    expect(catchUps.decorations(twice)).toHaveLength(1);
+  });
+
+  it("C1: your line closing one board does not settle (drop) the asked-for summary of an older board whose close was never told", async () => {
+    const { catchUps } = setup();
+    const a = [user(0), bot(1), bot(2)];
+    catchUps.interval(chat(a), id(0));
+    await settled(catchUps, chat(a));
+    const later = chat([user(0), bot(1), bot(2), user(3), bot(4), bot(5), bot(6), user(7)]);
+    catchUps.boardClosed(later, id(7));
+    expect(folds(catchUps, later)).toContainEqual([id(1), id(2)]);
+  });
+
+  it("C14: a closed board with no reply (a tool line only) is not restored, even when something is cached under its range", () => {
+    const { catchUps, cache, views } = setup();
+    const tool: ChatRecord = { id: id(1), role: "tool", text: "ran it", date: 800_000_001 };
+    const records = [user(0), tool, user(2)];
+    cache.store(rangeKey(foldable(intervalAfter(records, id(0))), "en"), ["x"], "m", "user");
+    catchUps.restoreBoards(chat(records));
+    expect(views(chat(records))).toEqual([]);
+  });
+});
