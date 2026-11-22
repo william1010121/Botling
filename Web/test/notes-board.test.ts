@@ -92,6 +92,13 @@ describe("the chat page draws the board from the flat list", () => {
     expect(child("u1").querySelector(".ask-name")?.textContent).toBe("Orchard");
   });
 
+  it("a rename draws your line again even when the update hands back the very same message objects (patchState)", () => {
+    const same = turn();
+    window.ccb.setState(state(same));
+    window.ccb.setState(state(same, { botName: "Orchard" }));
+    expect(child("u1").querySelector(".ask-name")?.textContent).toBe("Orchard");
+  });
+
   it("the new-since divider and the quote jump find their rows by data-id as before", () => {
     window.ccb.setState(state([...turn(), message("new-since:x", "divider", { text: "New while you were away" }), message("b9", "bot")]));
     expect(child("new-since:x").classList.contains("in-board")).toBe(true);

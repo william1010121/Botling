@@ -10,6 +10,8 @@ import { describe, expect, it } from "vitest";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { markTurns, pinCurrentHead, rowInView } from "../../../Web/src/turns";
 import { messageElement } from "../../../Web/src/messages";
+import { showMainSpeed } from "../../../Web/src/subagent-speed";
+import type { ChatState } from "../../../Web/src/types";
 import type { MessageView } from "../../../Web/src/types";
 
 const message = (id: string, role: MessageView["role"], extra: Partial<MessageView> = {}): MessageView => ({
@@ -89,6 +91,20 @@ describe("the byline over a reply", () => {
   });
 });
 
+describe("the head's speed on a note", () => {
+  it("goes beside the name in the note's byline: no second header line is made above it", () => {
+    const list = document.createElement("div");
+    list.append(messageElement(message("b", "bot", { avatar: FACE, sourceEngine: "claude", sourceAuthor: "Garden" }), {}));
+    showMainSpeed({ tokenSpeed: { tokPerSec: 12.34, estimated: false } } as ChatState, list);
+    const line = list.querySelector<HTMLElement>(".note-by")!;
+    expect(line.querySelector(".speaker-speed")?.textContent).toContain("12.3");
+    expect(list.querySelector(".speed-only")).toBeNull();
+    expect(list.querySelectorAll(".speaker-speed")).toHaveLength(1);
+    showMainSpeed({ tokenSpeed: null } as ChatState, list);
+    expect(list.querySelector(".speaker-speed")).toBeNull();
+  });
+});
+
 describe("the question row", () => {
   it("opens with the bot's face (and, for a narrow page, its name) before your bubble, in one row", () => {
     const row = messageElement(message("u", "user", { avatar: FACE }), {}, "board", "Garden");
@@ -140,6 +156,12 @@ describe("markTurns: which rows head a turn and which sit on its board", () => {
     const element = list('<div class="row user"></div><div class="row bot decoration-folded"></div><div class="row bot" id="shown"></div><div class="row bot typing" style="display: none"></div>');
     markTurns(element);
     expect(marks(element)).toEqual(["turn-head", "", "in-board board-first board-last board-tail", ""]);
+  });
+
+  it("a child with the hidden attribute is not counted either", () => {
+    const element = list('<div class="row user"></div><div class="row bot"></div><div class="decoration-extra" hidden></div>');
+    markTurns(element);
+    expect(marks(element)).toEqual(["turn-head", "in-board board-first board-last board-tail", ""]);
   });
 
   it("is off in a subagent's view (no question rows): every class is taken off", () => {
@@ -319,6 +341,17 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
     const headFlash = rule(board, "#messages > .turn-head.flash");
     expect(headFlash).toContain("var(--ground)");
     expect(headFlash).toContain("rgb(76 141 255 / 0.12)");
+  });
+
+  it("a very long question scrolls inside its bubble (capped at min(30vh, 240px)) instead of covering the page while pinned", () => {
+    const bubble = rule(board, ".turn-head .user-bubble");
+    expect(bubble).toContain("max-height: min(30vh, 240px)");
+    expect(bubble).toContain("overflow-y: auto");
+  });
+
+  it("a note's own face is not drawn beside it (the byline carries the face), and the board's rows join with no gap between them", () => {
+    expect(rule(board, ".row.note > .avatar")).toContain("display: none");
+    expect(rule(board, "#messages > .in-board")).toContain("margin-top: 0");
   });
 
   it("the byline's engine words are hidden behind the mark, never replaced by Cl / Cx / Ag", () => {
