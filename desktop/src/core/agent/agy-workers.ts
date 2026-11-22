@@ -13,6 +13,7 @@ import type {HeadHandlers} from './head';
 import type {StreamItem} from './stream';
 import type {CodexItem} from './codex';
 import type {AgyConfig} from './agy';
+import {agyWorkerBypass} from './agy-worker-policy';
 import {groupAlive,processStartTime} from '../process/kill-tree';
 import {endTree,type TerminateResult} from '../process/tree';
 import {movedTaskError,type ProcessIdentity,type WorkerHost,type WorkerInfo,type WorkerOwner,type WorkerOwnerResult,type WorkerSendResult} from './workers';
@@ -104,7 +105,8 @@ export class AgyAcpAdapter implements WorkerAdapter {
     if(carried?.length)words=`${CARRIED_NOTE}\n${carried.join('\n\n')}\n\n${words}`;
     this.lastEffort=chosen.effort;this.lastModel=chosen.model;
     const notify=this.notify;
-    const config:AgyConfig={...this.config,worker:true,workerEngine,model:chosen.model,effort:chosen.effort,
+    // Its mode is read now, not taken from the coordinator's start: a change in Settings reaches the next worker (agy-worker-policy.ts).
+    const config:AgyConfig={...this.config,worker:true,workerEngine,model:chosen.model,effort:chosen.effort,bypassPermissions:agyWorkerBypass(this.config),
       // Its one app tool: a note to its owner, only from this run while it is under way.
       ...(notify?{workerNotify:(args:Record<string,unknown>)=>{if(!current())throw new Error("This worker's run is not under way: say it in your final report instead.");return notify(record.id,args);}}:{}),
       processStarted:pid=>{

@@ -12,6 +12,7 @@ import { normalizeOverrides } from "../contract/shortcuts";
 import { savedLanguage } from "./prompts";
 import { changeEngineDefaults, EFFORTS_BY_ENGINE, engineDefaultsFor, seedBotChoices } from "./engine-defaults";
 import { specWriters } from "./spec-guard";
+import { AGY_WORKERS_FULL_BY_DEFAULT } from "./agent/agy-worker-policy";
 import { claudeModelOrNull } from "../contract/claude-model";
 
 export const LANGUAGES = ["en", "zh-Hant"] as const;
@@ -266,6 +267,8 @@ export function launchSettings(raw: RawSettings) {
   // 1.x's `autoApprove` (AppSettings.autoApprovesSafeActions), on unless turned off; settings.json comes over from 1.x as it is.
   return { subagentHourCache: settingsView(raw).subagentHourCache, defaultPrimaryEngine: engineDefaultsFor(raw).primary, autoMode: bool(raw.autoApprove, true),
     claudeBypassPermissions: bool(raw.claudeBypassPermissions, false), codexBypassPermissions: bool(raw.codexBypassPermissions, false), agyBypassPermissions: bool(raw.agyBypassPermissions, false),
+    // Antigravity's app-managed workers: the user's explicit choice above when there is one, else AGY_WORKERS_FULL_BY_DEFAULT; a value that is not a boolean is approval.
+    agyWorkerBypassPermissions: raw.agyBypassPermissions === undefined || raw.agyBypassPermissions === null ? AGY_WORKERS_FULL_BY_DEFAULT : raw.agyBypassPermissions === true,
     // Hidden (debugging only): "native" gives Claude heads their own Agent tool back instead of app-managed workers.
     claudeWorkers: claudeWorkersMode(raw), claudeWorkerLimit: claudeWorkerLimit(raw),
     // Which models' app-managed workers may write spec/ (spec-guard.ts); bot heads are not restricted.

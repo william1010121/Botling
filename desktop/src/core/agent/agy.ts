@@ -5,6 +5,8 @@ export interface AgyConfig {
   command: string;
   /** Explicit Antigravity-only user selection, captured for this head. */
   bypassPermissions?: boolean;
+  /** The mode its app-managed workers start in, asked as each one starts (agy-worker-policy.ts `agyWorkerBypass`); absent: the head's own. */
+  workerBypassPermissions?: () => boolean;
   /** App-owned ACP profile; never the global CLI configuration. */
   acpHome?: string;
   transport?: "acp";
