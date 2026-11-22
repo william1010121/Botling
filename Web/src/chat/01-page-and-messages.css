@@ -10,8 +10,8 @@
   --chat-gutter: 24px;
   --chat-inset: 16px;
   --chat-overlay-inset: 6px;
-  /* How wide the transcript and the input box grow (the notes board fills it: chat/07-notes-board.css). */
-  --chat-max: 1100px;
+  /* How wide the transcript and the input box grow: 640px for the bubbles; the notes board style widens it (chat/07-notes-board.css). */
+  --chat-max: 640px;
   color-scheme: dark;
 }
 /* Dark unless the page sets data-theme="light" (Botling 2 does, from its App appearance setting); tokens.css has both sets. */

@@ -340,6 +340,8 @@ export interface ChatState {
   tokenSpeed?: { tokPerSec: number; estimated: boolean; engine?: string } | null;
   /** Message avatar size; absent keeps the responsive CSS defaults. */
   chatAvatarSize?: number | null;
+  /** "board": the notes board (chat-style.ts); absent, null or "bubble": the usual look. */
+  chatStyle?: "bubble" | "board" | null;
   botID: string;
   botName: string;
   messages: MessageView[];

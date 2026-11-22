@@ -6,8 +6,10 @@
 // - `after`: the element goes just after that message, nothing hidden;
 // - `under`: the element goes inside that message's own column, last, under its words (a message that has none gets one).
 // Elements carry `decoration-extra`, so the message loop steps over them; a folded row carries
-// `decoration-folded`. Nothing is drawn while you watch a subagent.
+// `decoration-folded`. In the notes board style the rows sit in `.board` wrappers: the places are found through rows.ts (a decoration goes in
+// its message's board, next to it; turns.ts sorts out the rest on the next update). Nothing is drawn while you watch a subagent.
 import { findMessageRow } from "./message-navigation";
+import { nextRow, prevRow } from "./rows";
 import type { ChatState, DecorationView } from "./types";
 
 type Dispose = () => void;
@@ -143,8 +145,8 @@ export class DecorationLayer {
     for (const id of decoration.fold ?? []) row(id)?.classList.toggle("decoration-folded", !placed.revealed.has(id));
     placed.folded = now;
     const { element } = placed;
-    if (rows.length) { if (rows[0].previousElementSibling !== element) rows[0].before(element); }
-    else if (anchor) { if (anchor.nextElementSibling !== element) anchor.after(element); }
+    if (rows.length) { if (prevRow(rows[0]) !== element) rows[0].before(element); }
+    else if (anchor) { if (nextRow(anchor) !== element) anchor.after(element); }
     else {
       const column = columnOf(under!, placed);
       if (column.lastElementChild !== element) column.append(element);

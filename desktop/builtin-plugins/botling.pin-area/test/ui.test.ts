@@ -393,6 +393,18 @@ describe("keys, and a press on the chat's empty space", () => {
     }
   });
 
+  it("a press on a notes board's own space (the container the board style puts around a turn's rows) is blank space too", () => {
+    const scroller = chat();
+    const board = document.createElement("div");
+    board.className = "board";
+    scroller.querySelector("#messages")!.append(board);
+    stub();
+    expect(panel()).not.toBeNull();
+    press(board);
+    expect(panel()).toBeNull();
+    expect(chip).toHaveBeenLastCalledWith(null);
+  });
+
   it("a press on what is in the chat (a bubble, its words, a link, a button of a message) or outside the chat (the input box, the page, the card, the rows) leaves the card open", () => {
     const scroller = chat();
     const outside = document.createElement("textarea");

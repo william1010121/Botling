@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The ☀ quick settings popover's rows (compact chrome, part A): Appearance and Title bar are value+▾ rows that send
+// The ☀ quick settings popover's rows (compact chrome, part A): Chat style, Appearance and Title bar are value+▾ rows that send
 // `settings.set`; "More switches…" opens the rest. jsdom only: no window, no focus taken.
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -39,6 +39,25 @@ describe("QuickRow", () => {
     await choose(host.querySelector("select")!, "dark");
     expect(onChange).toHaveBeenCalledWith("dark");
   });
+
+  it("an option with an icon shows the icon (its name is the tooltip) instead of its words; the menu still lists the words (UI-01)", async () => {
+    const onChange = vi.fn();
+    await act(async () => root.render(createElement(QuickRow, { label: "Chat style", value: "board", options: [{ value: "bubble", label: "Bubble", icon: "bubble" }, { value: "board", label: "Board", icon: "grid" }], onChange })));
+    const current = host.querySelector<HTMLElement>(".qs-current")!;
+    expect(current.querySelector("svg")).not.toBeNull();
+    expect(current.textContent).toBe("");
+    // The tooltip is on the select: it lies over the whole value (opacity 0), so a title on the icon under it would never be hovered.
+    expect(host.querySelector("select")!.title).toBe("Board");
+    expect(current.hasAttribute("title")).toBe(false);
+    expect([...host.querySelectorAll("option")].map((option) => option.textContent)).toEqual(["Bubble", "Board"]);
+    await choose(host.querySelector("select")!, "bubble");
+    expect(onChange).toHaveBeenCalledWith("bubble");
+  });
+
+  it("a row without icons has no tooltip on its select (its words are shown)", async () => {
+    await act(async () => root.render(createElement(QuickRow, { label: "Appearance", value: "light", options: [{ value: "dark", label: "Dark" }, { value: "light", label: "Light" }], onChange: vi.fn() })));
+    expect(host.querySelector("select")!.hasAttribute("title")).toBe(false);
+  });
 });
 
 describe("the quick settings popover", () => {
@@ -50,13 +69,21 @@ describe("the quick settings popover", () => {
     return request;
   }
 
-  it("has Appearance and Title bar rows with their defaults (no Chat style row: the chat has one look), and the link to all settings", async () => {
+  it("has Chat style, Appearance and Title bar rows with their defaults (Chat style shows an icon, its name the tooltip), and the link to all settings", async () => {
     await open();
-    const rows = [...host.querySelectorAll(".qs-row")].map((row) => [row.querySelector(".qs-label")?.textContent, row.querySelector(".qs-current")?.textContent]);
-    expect(rows).toEqual([["Appearance", "Dark"], ["Title bar", "Auto-hide"]]);
-    expect(host.querySelector('select[aria-label="Chat style"]')).toBeNull();
+    const rows = [...host.querySelectorAll(".qs-row")].map((row) => [row.querySelector(".qs-label")?.textContent, row.querySelector<HTMLElement>("select")?.title || row.querySelector(".qs-current")?.textContent]);
+    expect(rows).toEqual([["Chat style", "Bubble"], ["Appearance", "Dark"], ["Title bar", "Auto-hide"]]);
+    expect(host.querySelector(".qs-row .qs-current svg")).not.toBeNull();
+    expect([...host.querySelectorAll('select[aria-label="Chat style"] option')].map((option) => option.getAttribute("value"))).toEqual(["bubble", "board"]);
     expect(host.querySelector(".all-settings")?.textContent).toContain("All settings");
     expect(host.querySelector(".qs-more")).toBeNull();
+  });
+
+  it("shows the saved chat style: Board when settings.json holds \"board\" (its icon, the select on it)", async () => {
+    await open(settingsView({ chatStyle: "board" }));
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Chat style"]')!;
+    expect(select.value).toBe("board");
+    expect(select.title).toBe("Board");
   });
 
   it("disables its rows while a change is being saved, so a second choice is not sent meanwhile", async () => {
@@ -67,22 +94,24 @@ describe("the quick settings popover", () => {
     await act(async () => root.render(createElement(SidebarSettings, { client, settings, plugins: null, settingsOpen: false, onOpen: vi.fn() })));
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Quick settings"]')!.click());
     await choose(host.querySelector<HTMLSelectElement>('select[aria-label="Title bar"]')!, "always");
-    for (const label of ["Appearance", "Title bar"]) expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!.disabled).toBe(true);
+    for (const label of ["Chat style", "Appearance", "Title bar"]) expect(host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!.disabled).toBe(true);
     await act(async () => { finish({ ...settings, titleBar: "always" }); });
-    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Appearance"]')!.disabled).toBe(false);
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Chat style"]')!.disabled).toBe(false);
   });
 
   it("puts the keyboard focus on the first row's menu when it opens", async () => {
     await open();
-    expect(document.activeElement).toBe(host.querySelector('select[aria-label="Appearance"]'));
+    expect(document.activeElement).toBe(host.querySelector('select[aria-label="Chat style"]'));
   });
 
-  it("sends each choice as settings.set: appTheme, titleBar", async () => {
+  it("sends each choice as settings.set: chatStyle, appTheme, titleBar", async () => {
     const request = await open();
     const selects = [...host.querySelectorAll<HTMLSelectElement>(".qs-row select")];
-    await choose(selects[0]!, "light");
+    await choose(selects[0]!, "board");
+    expect(request).toHaveBeenLastCalledWith({ type: "settings.set", change: { key: "chatStyle", value: "board" } });
+    await choose(selects[1]!, "light");
     expect(request).toHaveBeenLastCalledWith({ type: "settings.set", change: { key: "appTheme", value: "light" } });
-    await choose(selects[1]!, "always");
+    await choose(selects[2]!, "always");
     expect(request).toHaveBeenLastCalledWith({ type: "settings.set", change: { key: "titleBar", value: "always" } });
   });
 

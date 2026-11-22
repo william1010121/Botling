@@ -65,6 +65,7 @@ export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES
     appTheme: oneOf(["dark", "light", "system"] as const, raw.appTheme) ?? "dark",
     // Report pages follow the app's look unless one is chosen (an old "dark" chosen before this was left out: it follows the app, dark by default).
     reportTheme: oneOf(["dark", "light", "system"] as const, raw.reportTheme) ?? "system",
+    chatStyle: oneOf(["bubble", "board"] as const, raw.chatStyle) ?? "bubble",
     titleBar: oneOf(["auto", "always"] as const, raw.titleBar) ?? "auto",
     rightPanelPinned: bool(raw.rightPanelPinned, false),
     subagentModel: claudeModelOrNull(raw.subagentModelDefault),
@@ -189,14 +190,15 @@ function botColors(value: unknown): Record<string, { avatar: string; color: stri
 /** One change from the Settings page, as 1.x's setters make it (`Workspace+Settings`). */
 export function applySetting(raw: RawSettings, change: SettingsChange): RawSettings {
   const next: RawSettings = { ...raw };
-  // The old Bubble/Flat chat style is gone (the chat is one look, the notes board): a leftover `chatStyle` is dropped on the next save.
-  delete next.chatStyle;
+  // The old Flat style is gone: a leftover `chatStyle` that is not "board" (it reads as Bubble) is dropped on the next save.
+  if (next.chatStyle !== "board") delete next.chatStyle;
   const set = (key: string, value: unknown) => { if (value === null || value === undefined) delete next[key]; else next[key] = value; };
   switch (change.key) {
     case "agyAcpPath": set("agyAcpPath", change.value?.trim() || null); break;
     case "language": set("languageChoice", change.value); break;
     case "botLook": set("botLookChoice", change.value); break;
     case "chatAvatarSize": set("chatAvatarSizeChoice", change.value === null ? null : Math.min(96, Math.max(32, Math.round(change.value)))); break;
+    case "chatStyle": set("chatStyle", change.value === "bubble" ? null : change.value); break;
     case "appTheme": set("appTheme", change.value === "dark" ? null : change.value); break;
     case "reportTheme": set("reportTheme", change.value === "system" ? null : change.value); break;
     case "titleBar": set("titleBar", change.value === "auto" ? null : change.value); break;

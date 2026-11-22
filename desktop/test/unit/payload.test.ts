@@ -70,9 +70,8 @@ describe("chat state for the Web/src page", () => {
     expect(state.live).toEqual([expect.objectContaining({ title: "Run rm -rf build", status: null, count: null })]);
     expect(state.messages[1]).toMatchObject({ interrupted: true, avatar: expect.stringMatching(/^data:image\/svg\+xml;base64,/) });
     expect(state.messages[2]).toMatchObject({ open: true, choices: [{ action: "allowOnce", recommended: true }, { action: "deny" }] });
-    // Your own line carries the bot's face: the notes board's question row opens each turn with it (the bot you asked).
-    expect(state.messages[0]).toMatchObject({ avatar: state.messages[1]!.avatar, choices: null, attachments: null, openable: false });
-    expect(state.messages[0]!.avatar).toMatch(/^data:image\/svg\+xml;base64,/);
+    // Your own line has no face (the notes board's sticky question row with the bot's face is gone).
+    expect(state.messages[0]).toMatchObject({ avatar: null, choices: null, attachments: null, openable: false });
     expect(extras).toEqual({ botId: "B", running: true, states: { r1: "stopped" } });
 
     const answered = chatState(bot, { botId: "B", messages: [{ ...messages[2]!, chosen: 0 }, { ...messages[3]!, text: "Done" }], running: { turnId: "t2", messageId: "r2" }, live }).state;

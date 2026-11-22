@@ -1,15 +1,17 @@
-// The notes board (chat layout): each turn opens with your question row (the bot's face and your bubble) and everything said
-// after it, by anyone, until your next line, sits on one board under it. The list stays flat (every row is still a direct
-// child of #messages, so incremental drawing, `data-id` lookups, decorations and plugins are untouched): this file only puts
-// classes on the children, and the stylesheet (chat/07-notes-board.css) draws the board from them.
+// The notes board (the chat's second style, `chatStyle: "board"`): your line stays where it is (the right-hand bubble) and everything said
+// after it, by anyone, until your next line, sits in one `.board` container under it: a height cap and a scroll of its own
+// (chat/07-notes-board.css). `groupBoards` is the one step that wraps and unwraps; it runs after every state and is idempotent (a second
+// pass changes nothing). Everything else walks the rows through rows.ts, so incremental drawing, `data-id` lookups, decorations and plugins
+// see the same rows in the same order, with or without the wrappers.
 //
-//   .turn-head   your line (a `.row.user`, or the `.stamped` wrapper holding it): the question row; the current turn's one is
-//                `.pinned` (sticky at the top of the page) while its board scrolls under it
-//   .in-board    everything after it up to your next line (rows, decorations, the typing bubble, call-in lines)
-//   .board-first / .board-last / .board-tail    the board's first and last child (rounded corners), and the last child of the
-//                newest board (where a little room is kept below)
+//   your line   a `.row.user`, or the `.stamped` wrapper holding one: a child of the list, never inside a board (nothing is drawn for it)
+//   .board      a div, a child of the list, holding every row after your line up to your next line (replies, decorations, the typing
+//               bubble, call-in lines); `.board-empty` when none of them is shown (folded away, hidden): it takes no room
 //
-// A row folded away (decoration-folded, display: none) is not counted: the corners go on what is shown.
+// A row already drawn is never moved when it can stay: the wrapper that holds most of a run is reused, rows go in by position, and only a
+// row that is out of place moves (a moved component frame loads again). In the Bubble style, and in a subagent's view, nothing is wrapped.
+
+import { isBoard, rowsOf } from "./rows";
 
 /**
  * Marks the newest message's row `latest`: its read marks stay in sight when the others show theirs only on hover.
@@ -21,8 +23,6 @@ export function markLatest(list: HTMLElement, id: string | null): void {
   for (const row of list.querySelectorAll<HTMLElement>(".row")) if (row.dataset.id === id) row.classList.add("latest");
 }
 
-const CLASSES = ["turn-head", "in-board", "board-first", "board-last", "board-tail"] as const;
-
 /** Your own line: a user row, or the timestamp wrapper that holds one. */
 function isHead(element: HTMLElement): boolean {
   return element.classList.contains("row") ? element.classList.contains("user") : element.classList.contains("stamped") && !!element.querySelector(":scope > .row.user");
@@ -33,64 +33,67 @@ function isHidden(element: HTMLElement): boolean {
   return element.hidden || element.style.display === "none" || element.classList.contains("decoration-folded");
 }
 
+/** Takes every board off: its rows go back into the list, in place. */
+function unwrap(list: HTMLElement): void {
+  for (const board of [...list.children].filter(isBoard)) board.replaceWith(...board.childNodes);
+}
+
 /**
- * Puts the turn classes on the list's children. `on` false (a subagent's view, which has no question rows): clears them.
- * Only classes that change are touched, so calling it after every state costs no DOM change when nothing moved.
+ * Wraps each run of rows after your lines in a `.board`, and keeps your lines in the list. `on` false (the Bubble style, or a subagent's view,
+ * which has no question rows): takes the boards off. Only what is out of place moves, so calling it after every state costs no DOM change when
+ * nothing moved.
  */
-export function markTurns(list: HTMLElement, on = true): void {
-  const want = new Map<HTMLElement, Set<string>>();
-  let board: HTMLElement[] = [];
-  const close = () => {
-    if (board.length) { want.get(board[0]!)!.add("board-first"); want.get(board[board.length - 1]!)!.add("board-last"); }
-    board = [];
-  };
-  let lastShown: HTMLElement | null = null;
-  const children = [...list.children] as HTMLElement[];
-  for (const element of children) {
-    const classes = new Set<string>();
-    want.set(element, classes);
-    if (!on || isHidden(element)) continue;
-    lastShown = element;
-    if (isHead(element)) {
-      close();
-      classes.add("turn-head");
-    } else {
-      classes.add("in-board");
-      board.push(element);
+export function groupBoards(list: HTMLElement, on = true): void {
+  if (!on) { unwrap(list); return; }
+  // What should be there: your lines, and between them the runs of everything else.
+  const units: Array<HTMLElement | HTMLElement[]> = [];
+  let run: HTMLElement[] | null = null;
+  for (const row of rowsOf(list)) {
+    if (isHead(row)) { units.push(row); run = null; } else if (run) run.push(row);
+    else { run = [row]; units.push(run); }
+  }
+  const runs = units.filter((unit): unit is HTMLElement[] => Array.isArray(unit));
+  // A run keeps the board that holds most of its rows (the first one, on a tie): the boards already there are not made again.
+  const held: Array<{ run: HTMLElement[]; board: HTMLElement; count: number }> = [];
+  for (const rows of runs) {
+    const counts = new Map<HTMLElement, number>();
+    for (const row of rows) {
+      const parent = row.parentElement;
+      if (parent && isBoard(parent) && parent.parentElement === list) counts.set(parent, (counts.get(parent) ?? 0) + 1);
+    }
+    for (const [board, count] of counts) held.push({ run: rows, board, count });
+  }
+  held.sort((a, b) => b.count - a.count);
+  const boardOf = new Map<HTMLElement[], HTMLElement>();
+  const taken = new Set<HTMLElement>();
+  for (const { run: rows, board } of held) {
+    if (boardOf.has(rows) || taken.has(board)) continue;
+    boardOf.set(rows, board);
+    taken.add(board);
+  }
+  for (const rows of runs) {
+    if (!boardOf.has(rows)) boardOf.set(rows, Object.assign(list.ownerDocument.createElement("div"), { className: "board" }));
+  }
+  // Each board holds its run, in order. What else is in it (your line put in at its end, a row of another run) is left for the list below to move out.
+  for (const rows of runs) {
+    const board = boardOf.get(rows)!;
+    const mine = new Set(rows);
+    let at = board.firstElementChild;
+    for (const row of rows) {
+      while (at && at !== row && !mine.has(at as HTMLElement)) at = at.nextElementSibling;
+      if (at === row) at = at.nextElementSibling;
+      else board.insertBefore(row, at);
     }
   }
-  close();
-  if (lastShown && want.get(lastShown)!.has("board-last")) want.get(lastShown)!.add("board-tail");
-  for (const element of children) for (const name of CLASSES) element.classList.toggle(name, want.get(element)!.has(name));
-}
-
-/**
- * Pins the current turn's question row: the last one whose top has reached the page's top (or is about to be covered by the pinned one,
- * so the next question takes over as it arrives, not after it has slid under). Only that one is `.pinned` (sticky), so an earlier
- * question never shows from behind a later one that is shorter. Nothing is pinned while the first question is still in view.
- */
-export function pinCurrentHead(scroller: HTMLElement, list: HTMLElement): void {
-  const top = scroller.getBoundingClientRect().top;
-  const heads = [...list.querySelectorAll<HTMLElement>(":scope > .turn-head")];
-  let current: HTMLElement | null = null;
-  for (const head of heads) {
-    const reach = current ? current.offsetHeight : 0;
-    if (head.getBoundingClientRect().top <= top + reach + 1) current = head;
-    else break;
+  // The list holds your lines and the boards, in order; a board that holds nothing any more goes.
+  const wanted = units.map((unit) => (Array.isArray(unit) ? boardOf.get(unit)! : unit));
+  const keep = new Set<Element>(wanted);
+  let at = list.firstElementChild;
+  for (const unit of wanted) {
+    while (at && at !== unit && !keep.has(at)) at = at.nextElementSibling;
+    if (at === unit) at = at.nextElementSibling;
+    else list.insertBefore(unit, at);
   }
-  for (const head of heads) head.classList.toggle("pinned", head === current);
-}
-
-/**
- * The first of the list's children in view in `box` (the scroller's box), the row the reading place is kept by. Never the pinned
- * question row: its sticky box stays at the top whatever the scroll, so it cannot tell how far the page moved (a page of older lines
- * put in above would jump, and a chat you come back to would open at the turn's start instead of where you were).
- * `withId`: only a message's own row (one with `data-id`).
- */
-export function rowInView(list: HTMLElement, box: { top: number; bottom: number }, withId = false): HTMLElement | undefined {
-  return ([...list.children] as HTMLElement[]).find((row) => {
-    if (row.classList.contains("pinned") || (withId && !row.dataset.id)) return false;
-    const rect = row.getBoundingClientRect();
-    return rect.height > 0 && rect.bottom > box.top && rect.top < box.bottom;
-  });
+  for (const child of [...list.children]) if (!keep.has(child)) child.remove();
+  for (const [rows, board] of boardOf) board.classList.toggle("board-empty", rows.every(isHidden));
 }

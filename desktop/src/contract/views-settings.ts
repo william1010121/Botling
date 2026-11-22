@@ -174,6 +174,8 @@ export const SettingsView = z.strictObject({
   appTheme: z.enum(["dark", "light", "system"]).default("dark"),
   /** How report pages (result previews) are drawn: dark, light, or "system": the app's look (appTheme). */
   reportTheme: z.enum(["dark", "light", "system"]).default("system"),
+  /** The chat's look (quick settings, compact chrome): bubbles (the default) or the notes board. Stored here; the chat page draws it. */
+  chatStyle: z.enum(["bubble", "board"]).default("bubble"),
   /** The title bar over the chat: "auto" folds it to a thin strip and shows the full bar on hover (default), "always" keeps the full bar. */
   titleBar: z.enum(["auto", "always"]).default("auto"),
   /** The right panel is pinned as a column (the bot card's "pin as right panel"); false (default): no column, the bot card shows its contents. */
@@ -243,6 +245,7 @@ export const SettingsChange = z.discriminatedUnion("key", [
   z.strictObject({ key: z.literal("chatAvatarSize"), value: z.number().int().min(32).max(96).nullable() }),
   z.strictObject({ key: z.literal("appTheme"), value: z.enum(["dark", "light", "system"]) }),
   z.strictObject({ key: z.literal("reportTheme"), value: z.enum(["dark", "light", "system"]) }),
+  z.strictObject({ key: z.literal("chatStyle"), value: z.enum(["bubble", "board"]) }),
   z.strictObject({ key: z.literal("titleBar"), value: z.enum(["auto", "always"]) }),
   z.strictObject({ key: z.literal("rightPanelPinned"), value: z.boolean() }),
   z.strictObject({ key: z.literal("subagentModel"), value: BotModel.nullable() }),
