@@ -2,7 +2,7 @@
 // A board's summary (user, 2026-11-22: 「統整改成對每一塊板各做一次。每塊板各有自己一句摘要，板本身是完整、單純的板…白板右上角邊界上面。那邊可以切換」).
 // The page side of it, in the notes board style: a plugin's decoration can be the summary of the board it sits in (`boardSummary` on its
 // renderer). A past board with a ready summary shows the summary and folds its rows; the newest shows its rows (the board as it is, the 70vh cap
-// and its own scroll untouched); a switch on the board's top-right edge (`.board-tab`, a list child before its board) goes between the two, and the
+// and its own scroll untouched); a switch on the board's top-left edge (`.board-tab`, a list child before its board) goes between the two, and the
 // choice is kept by summary. A summary that is not ready, the Bubble style, a subagent's view and a renderer with no `boardSummary` are as before.
 // jsdom only: no window, no focus taken. The plugin's own cases (what its card draws, when its program part summarizes) are in
 // builtin-plugins/botling.catchup/test.
@@ -397,12 +397,13 @@ describe("the stylesheet", () => {
     expect(board).toMatch(/body\.chat-board #messages > \.board-tab\[hidden\] \{ display: none; \}/);
   });
 
-  it("the button hangs over the board's top edge at its right, and every rule of it is under `body.chat-board`", () => {
+  it("the button hangs over the board's top edge at its left (user, 2026-11-22: 「放到左邊」), and every rule of it is under `body.chat-board`", () => {
     const button = board.match(/\n(body\.chat-board \.board-tab-button) \{([^}]*)\}/);
     expect(button, "a rule for the button").not.toBeNull();
     expect(button![2]).toMatch(/position: absolute/);
     expect(button![2]).toMatch(/top: -\d+px/);
-    expect(button![2]).toMatch(/right: \d+px/);
+    expect(button![2]).toMatch(/(?:^|[;\s])left: \d+px/);
+    expect(button![2]).not.toMatch(/(?:^|[;\s])right:/);
     for (const selector of board.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g)) {
       for (const part of selector[1]!.split(",")) if (part.includes("board-tab")) expect(part.trim().startsWith(ON), part).toBe(true);
     }

@@ -1,6 +1,6 @@
 // A board's summary in the notes board style (chat/07-notes-board.css). A plugin's decoration can be the summary of the board it sits in (its
 // renderer's `boardSummary`, decorations.ts). A past board with a ready summary shows the summary instead of its rows; the newest board shows its
-// rows; a switch on the board's top-right edge goes between the two. Where the choice is kept, and the switch itself, are here.
+// rows; a switch on the board's top-left edge goes between the two. Where the choice is kept, and the switch itself, are here.
 //
 // The choice is kept by summary (chat, plugin and decoration key), in memory for as long as the page runs: it must not jump when the chat is
 // drawn again (a reply streaming, an older page put in front) or opened again. It is never written to a message and never asks a model.
