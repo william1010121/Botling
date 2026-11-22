@@ -23,7 +23,7 @@ export function setBoardMode(key: string, mode: BoardMode): void {
   while (chosen.size > LIMIT) chosen.delete(chosen.keys().next().value as string);
 }
 
-/** Sent from the switch (a bubbling event on the list): the page draws the decorations and sorts the boards again. */
+/** Sent from the switch (a bubbling event on the list): the page (main.ts, one line: it is at the 800-line cap) draws the decorations again with the new mode, then sorts the boards and their switches. */
 export const BOARD_MODE_EVENT = "ccb-board-mode";
 
 const SVG = "http://www.w3.org/2000/svg";

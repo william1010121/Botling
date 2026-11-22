@@ -13,6 +13,8 @@
 // row that is out of place moves (a moved component frame loads again). In the Bubble style, and in a subagent's view, nothing is wrapped.
 
 import { syncTab } from "./board-summary";
+/** The switch's event (board-summary.ts), for the page (main.ts) to hear it without one more import line (main.ts is at the 800-line cap). */
+export { BOARD_MODE_EVENT } from "./board-summary";
 import { isBoard, isTab, rowsOf } from "./rows";
 
 /**
