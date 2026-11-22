@@ -1,11 +1,14 @@
-// The notes board on the page (a chat style, `chatStyle: "board"`; the default is Bubble, drawn as it always was): the list stays flat
-// (every row a direct child of #messages, found by data-id), and `turns.ts` puts the board's classes on those children after each state.
-// Your line stays in place (no sticky question row). The row-level cases (byline, markTurns, the stylesheet) are in
-// desktop/test/unit/notes-board.test.ts; this file runs the whole page (main.ts) through `ccb.setState`.
+// The notes board on the page (a chat style, `chatStyle: "board"`; the default is Bubble, drawn as it always was). Each turn's rows are wrapped in
+// one `.board` container (a height cap, scrolling inside it); your line stays outside it, in place, the right-hand bubble. Rows are found by
+// data-id anywhere in the list, and `turns.ts` (`groupBoards`) is the one step that wraps and unwraps after each state. The row-level cases
+// (byline, rows.ts, groupBoards, BoardFollow, the stylesheet) are in desktop/test/unit/notes-board.test.ts; this file runs the whole page
+// (main.ts) through `ccb.setState`.
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { sent } from "../src/bridge";
+import { DecorationLayer, type DecorationRenderer } from "../src/decorations";
 import { jumpTo } from "../src/messages";
-import type { ChatState, MessageView } from "../src/types";
+import { groupBoards } from "../src/turns";
+import type { ChatState, DecorationView, MessageView } from "../src/types";
 
 /** The page's size watchers, kept so a test can say "the list changed size". */
 class Sizes {
@@ -31,13 +34,34 @@ const state = (messages: MessageView[], extra: Partial<ChatState> = {}): ChatSta
 });
 
 const list = () => document.getElementById("messages")!;
+const scroller = () => document.getElementById("scroller")!;
 const child = (id: string) => list().querySelector<HTMLElement>(`[data-id="${id}"]`)!;
-const classes = (id: string) => ["turn-head", "in-board", "board-first", "board-last", "board-tail"].filter((name) => child(id).classList.contains(name)).join(" ");
+const boards = () => [...list().querySelectorAll<HTMLElement>(".board")];
+/** The list as ids: your lines (and anything else in the list itself) by id, each board as [its rows]. */
+const shape = () => [...list().children].map((node) => {
+  const name = (el: Element) => (el as HTMLElement).dataset.id ?? el.className.split(" ").filter((word) => word !== "row")[0] ?? "row";
+  return node.classList.contains("board") ? `[${[...node.children].map(name).join(" ")}]` : name(node);
+}).join(" ");
 const turn = () => [
   message("u1", "user", { avatar: FACE }),
   message("b1", "bot", { avatar: FACE, sourceEngine: "claude", sourceAuthor: "Garden" }),
   message("b2", "bot", { avatar: FACE, sourceEngine: "codex", sourceAuthor: "Garden" }),
 ];
+/** Every node a change took out of the list or put in it, and every attribute it changed (a move counts as both). */
+const watchList = () => {
+  const watch = new MutationObserver(() => {});
+  watch.observe(list(), { childList: true, attributes: true, subtree: true });
+  return { done: () => { const records = watch.takeRecords(); watch.disconnect(); return records; } };
+};
+const touchedIds = (records: MutationRecord[]) => [...new Set(records.flatMap((record) => [...record.addedNodes, ...record.removedNodes]).map((node) => (node as HTMLElement).dataset?.id ?? "?"))].sort();
+/** The numbers a browser has for a scroller and jsdom does not (all zero). */
+const box = (element: HTMLElement, height: number, shown: number) => {
+  const sizes = { height, shown, top: 0, writes: [] as number[] };
+  Object.defineProperty(element, "scrollHeight", { configurable: true, get: () => sizes.height });
+  Object.defineProperty(element, "clientHeight", { configurable: true, get: () => sizes.shown });
+  Object.defineProperty(element, "scrollTop", { configurable: true, get: () => sizes.top, set: (value: number) => { sizes.writes.push(value); sizes.top = Math.max(0, Math.min(value, sizes.height - sizes.shown)); } });
+  return sizes;
+};
 
 beforeAll(async () => {
   document.body.innerHTML = '<main id="scroller"><div id="messages"></div></main><div id="composer-slot"></div>';
@@ -45,44 +69,71 @@ beforeAll(async () => {
 });
 beforeEach(() => { chat++; sent.length = 0; });
 
-describe("the chat page draws the board from the flat list", () => {
-  it("every row is still a direct child of #messages, found by data-id; the question row and the board are classes on them", () => {
+describe("the chat page draws each turn's rows in one board", () => {
+  it("your lines are children of the list in place; the rows after each are in one `.board` under it; every row is found by data-id", () => {
     window.ccb.setState(state([...turn(), message("u2", "user", { avatar: FACE }), message("b3", "bot", { avatar: FACE })]));
-    expect([...list().children].map((row) => (row as HTMLElement).dataset.id)).toEqual(["u1", "b1", "b2", "u2", "b3"]);
-    expect(["u1", "b1", "b2", "u2", "b3"].map(classes)).toEqual(["turn-head", "in-board board-first", "in-board board-last", "turn-head", "in-board board-first board-last"]);
+    expect(shape()).toBe("u1 [b1 b2] u2 [b3]");
+    expect(boards().every((board) => board.parentElement === list())).toBe(true);
+    expect(["u1", "u2"].every((id) => child(id).parentElement === list())).toBe(true);
     expect(child("b2").querySelector(".engine-mark")?.getAttribute("title")).toBe("Codex");
+    expect(list().querySelector(".turn-head, .in-board, .board-first, .board-last")).toBeNull();
   });
 
-  it("a reply that comes before your next line goes on the same board; the rows already drawn are the same elements", () => {
+  it("a reply that comes before your next line goes into the same board and is the only thing that moves: the rows already drawn are the same elements, in the same board", () => {
     window.ccb.setState(state(turn()));
     const before = ["u1", "b1", "b2"].map(child);
+    const board = boards()[0]!;
+    const watch = watchList();
     window.ccb.setState(state([...turn(), message("w1", "bot", { avatar: FACE, sourceEngine: "claude", sourceAuthor: "worker-1" })]));
     expect(["u1", "b1", "b2"].map(child)).toEqual(before);
-    expect(["u1", "b1", "b2", "w1"].map(classes)).toEqual(["turn-head", "in-board board-first", "in-board", "in-board board-last"]);
-    // Your next line starts a new question row; the earlier board closes where it is.
+    expect(boards()).toEqual([board]);
+    expect(shape()).toBe("u1 [b1 b2 w1]");
+    expect(touchedIds(watch.done())).toEqual(["w1"]);
+    // Your next line is a new head after the board; the earlier board closes where it is, and the answer after it is a board of its own.
     window.ccb.setState(state([...turn(), message("w1", "bot"), message("u2", "user", { avatar: FACE })]));
-    expect(["u1", "w1", "u2"].map(classes)).toEqual(["turn-head", "in-board board-last", "turn-head"]);
+    expect(shape()).toBe("u1 [b1 b2 w1] u2");
+    expect(boards()[0]).toBe(board);
     window.ccb.setState(state([...turn(), message("w1", "bot"), message("u2", "user", { avatar: FACE }), message("b4", "bot")]));
-    expect(classes("b4")).toBe("in-board board-first board-last");
-    expect(classes("w1")).toBe("in-board board-last");
+    expect(shape()).toBe("u1 [b1 b2 w1] u2 [b4]");
+    expect(boards()[0]).toBe(board);
   });
 
-  it("the typing bubble, while the bot works, is on the newest board; the board's last note is the last one again when it stops", () => {
+  it("the same state again changes nothing in the list: no node moved, no attribute touched (a moved frame would load again)", () => {
+    const messages = [...turn(), message("u2", "user", { avatar: FACE }), message("b3", "bot", { avatar: FACE })];
+    window.ccb.setState(state(messages));
+    const watch = watchList();
+    window.ccb.setState(state(messages));
+    window.ccb.setState(state([...messages]));
+    expect(watch.done()).toHaveLength(0);
+  });
+
+  it("the typing bubble, while the bot works, is a row of the newest board; it goes when the bot stops, and the board stays", () => {
     window.ccb.setState(state(turn(), { working: true, avatar: FACE }));
     const typing = list().querySelector<HTMLElement>(".row.typing")!;
     expect(typing).not.toBeNull();
-    expect(typing.classList.contains("in-board")).toBe(true);
-    expect(typing.classList.contains("board-last")).toBe(true);
-    expect(child("b2").classList.contains("board-last")).toBe(false);
+    expect(typing.parentElement).toBe(boards()[0]);
+    expect(shape()).toBe("u1 [b1 b2 bot]");
+    // Your line, answered by nothing yet: the working bubble is a board of its own under it.
+    window.ccb.setState(state([...turn(), message("u2", "user")], { working: true, avatar: FACE }));
+    expect(shape()).toBe("u1 [b1 b2] u2 [bot]");
     window.ccb.setState(state(turn(), { working: false }));
-    expect(classes("b2")).toBe("in-board board-last");
+    expect(list().querySelector(".typing")).toBeNull();
+    expect(shape()).toBe("u1 [b1 b2]");
   });
 
-  it("a subagent's view has no question rows, so it has no board either", () => {
+  it("the worker-waiting line and a call-in line are rows of the newest board", () => {
+    window.ccb.setState(state(turn(), { waitingForWorkers: true }));
+    expect(shape()).toBe("u1 [b1 b2 worker-waiting]");
+    window.ccb.setState(state(turn(), { callIns: [{ name: "Orchard", state: "queued" }] } as Partial<ChatState>));
+    expect(shape()).toBe("u1 [b1 b2 call-in-status]");
+  });
+
+  it("a subagent's view has no question rows, so it has no board either: the rows are flat", () => {
     window.ccb.setState(state(turn()));
-    expect(child("b1").classList.contains("in-board")).toBe(true);
+    expect(boards()).toHaveLength(1);
     window.ccb.setState(state(turn(), { botID: `sub-${chat}`, subagent: { id: "S", title: "check", owner: "Garden", status: "running", type: null } }));
-    expect(list().querySelector(".turn-head, .in-board")).toBeNull();
+    expect(list().querySelector(".board")).toBeNull();
+    expect([...list().children].map((row) => (row as HTMLElement).dataset.id)).toEqual(["u1", "b1", "b2"]);
   });
 
   it("your line is the plain bubble in its place in the list: no face, no name, nothing pinned or stuck, whatever the scroll", () => {
@@ -99,47 +150,63 @@ describe("the chat page draws the board from the flat list", () => {
     expect(child("u1")).toBe(line);
   });
 
-  it("the new-since divider and the quote jump find their rows by data-id as before", () => {
+  it("the new-since divider and the quote jump find their rows by data-id as before, inside a board; the jump scrolls the row into view (the board and the page) and flashes it", () => {
     window.ccb.setState(state([...turn(), message("new-since:x", "divider", { text: "New while you were away" }), message("b9", "bot")]));
-    expect(child("new-since:x").classList.contains("in-board")).toBe(true);
+    expect(child("new-since:x").parentElement).toBe(boards()[0]);
     expect(child("new-since:x").querySelector(".label")?.textContent).toBe("New while you were away");
     child("b2").scrollIntoView = vi.fn();
     window.ccb.jumpTo(`board-${chat}`, "b2");
-    expect(child("b2").scrollIntoView).toHaveBeenCalled();
+    expect(child("b2").scrollIntoView).toHaveBeenCalledWith({ behavior: "smooth", block: "center" });
     expect(child("b2").classList.contains("flash")).toBe(true);
   });
 
-  it("a row shown or folded away outside a state (a decoration's show press) is marked again once the list changes size", () => {
+  it("a row shown or folded away outside a state (a decoration's show press) is looked at again once the list changes size: a board with nothing shown takes no room", () => {
     const paints: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => paints.push(callback));
     try {
       window.ccb.setState(state(turn()));
-      // Folded away with no new state: nothing changes until the page sees the size change.
+      const board = boards()[0]!;
+      const paint = () => { for (const watcher of Sizes.all) watcher.fire(); for (const run of paints.splice(0)) run(0); };
       child("b1").classList.add("decoration-folded");
-      for (const watcher of Sizes.all) watcher.fire();
-      for (const paint of paints.splice(0)) paint(0);
-      expect(["b1", "b2"].map(classes)).toEqual(["", "in-board board-first board-last"]);
-      // Shown again in place: back on the board, with its corner.
+      paint();
+      expect(board.classList.contains("board-empty")).toBe(false);
+      child("b2").classList.add("decoration-folded");
+      paint();
+      expect(board.classList.contains("board-empty")).toBe(true);
+      // Shown again in place: the same board, back on the page.
       child("b1").classList.remove("decoration-folded");
-      for (const watcher of Sizes.all) watcher.fire();
-      for (const paint of paints.splice(0)) paint(0);
-      expect(["b1", "b2"].map(classes)).toEqual(["in-board board-first", "in-board board-last"]);
+      child("b2").classList.remove("decoration-folded");
+      paint();
+      expect(board.classList.contains("board-empty")).toBe(false);
+      expect(boards()).toEqual([board]);
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it("an older window hides the typing row: the board's last corner goes on the last row shown, not on the hidden typing row", () => {
+  it("something a plugin put between your line and its board, or at the list's end, lands in the board once the list changes size", () => {
+    const paints: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => paints.push(callback));
+    try {
+      window.ccb.setState(state([...turn(), message("u2", "user", { avatar: FACE }), message("b3", "bot")]));
+      const extra = Object.assign(document.createElement("div"), { className: "decoration-extra" });
+      child("u2").before(extra);
+      for (const watcher of Sizes.all) watcher.fire();
+      for (const run of paints.splice(0)) run(0);
+      expect(shape()).toBe("u1 [b1 b2 decoration-extra] u2 [b3]");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("an older window hides the typing row: it stays where it is in the board (hidden), and the board with rows shown is still a board", () => {
     const previous = HTMLElement.prototype.scrollIntoView;
     HTMLElement.prototype.scrollIntoView = vi.fn();
     try {
       const many = [message("u0", "user", { avatar: FACE }), ...Array.from({ length: 159 }, (_, i) => message(`m${i + 1}`, "bot"))];
       window.ccb.setState(state(many, { working: true, avatar: FACE }));
       const typing = list().querySelector<HTMLElement>(".row.typing")!;
-      expect(typing.classList.contains("board-last")).toBe(true);
+      expect(typing.parentElement).toBe(boards().at(-1));
       jumpTo("m20");
       expect(typing.style.display).toBe("none");
-      expect(typing.classList.contains("board-last")).toBe(false);
-      const shown = [...list().children].filter((row) => (row as HTMLElement).style.display !== "none");
-      expect(shown.at(-1)!.classList.contains("board-last")).toBe(true);
+      expect(typing.parentElement?.classList.contains("board")).toBe(true);
+      expect(typing.parentElement?.classList.contains("board-empty")).toBe(false);
     } finally { HTMLElement.prototype.scrollIntoView = previous; }
   });
 });
@@ -147,30 +214,34 @@ describe("the chat page draws the board from the flat list", () => {
 describe("the chat style: Bubble is the default, Board is chosen", () => {
   const bubbleRows = () => [...list().children].map((row) => (row as HTMLElement).className);
 
-  it("with no chatStyle (or an unknown one) the chat is Bubble: no body class, no turn classes, no byline, the face beside the bubble", () => {
+  it("with no chatStyle (or an unknown one) the chat is Bubble: no body class, no board, no byline, the face beside the bubble; the list is flat, as it always was", () => {
     for (const style of [undefined, null, "flat" as never]) {
       window.ccb.setState(state(turn(), { chatStyle: style }));
       expect(document.body.classList.contains("chat-board"), String(style)).toBe(false);
-      expect(list().querySelector(".turn-head, .in-board, .board-first, .board-last, .note, .note-by, .engine-mark")).toBeNull();
+      expect(list().querySelector(".board, .board-empty, .note, .note-by, .engine-mark")).toBeNull();
+      expect([...list().children].map((row) => (row as HTMLElement).dataset.id)).toEqual(["u1", "b1", "b2"]);
       expect(child("b1").querySelector(":scope > .avatar")).not.toBeNull();
       expect(child("u1").querySelector("img")).toBeNull();
     }
   });
 
-  it("choosing Board puts the board and the bylines on, and choosing Bubble again takes them off: the rows keep their order and ids", () => {
-    const ids = () => [...list().children].map((row) => (row as HTMLElement).dataset.id);
+  it("choosing Board wraps the rows and puts the bylines on, and choosing Bubble again unwraps them: the rows keep their order and ids, nothing is left on them", () => {
+    const ids = () => [...list().querySelectorAll(".row")].map((row) => (row as HTMLElement).dataset.id);
     window.ccb.setState(state(turn(), { chatStyle: null }));
     const plain = bubbleRows();
     window.ccb.setState(state(turn(), { chatStyle: "board" }));
     expect(document.body.classList.contains("chat-board")).toBe(true);
-    expect(["u1", "b1", "b2"].map(classes)).toEqual(["turn-head", "in-board board-first", "in-board board-last"]);
+    expect(shape()).toBe("u1 [b1 b2]");
     expect(child("b1").querySelector(".note-by .engine-mark")).not.toBeNull();
     expect(ids()).toEqual(["u1", "b1", "b2"]);
     window.ccb.setState(state(turn(), { chatStyle: "bubble" }));
     expect(document.body.classList.contains("chat-board")).toBe(false);
     expect(bubbleRows()).toEqual(plain);
-    expect(list().querySelector(".note-by, .note")).toBeNull();
+    expect(list().querySelector(".note-by, .note, .board, .board-empty")).toBeNull();
     expect(ids()).toEqual(["u1", "b1", "b2"]);
+    // And back again: wrapped as before.
+    window.ccb.setState(state(turn(), { chatStyle: "board" }));
+    expect(shape()).toBe("u1 [b1 b2]");
   });
 
   it("the same message objects (an update that hands them back, patchState) are drawn again when the style changes; your line is kept", () => {
@@ -181,12 +252,13 @@ describe("the chat style: Bubble is the default, Board is chosen", () => {
     expect(child("b1").querySelector(".note-by")).not.toBeNull();
     // Your line draws nothing for the board: the same element stays.
     expect(child("u1")).toBe(line);
+    expect(shape()).toBe("u1 [b1 b2]");
     window.ccb.setState(state(messages, { chatStyle: null }));
     expect(list().querySelector(".note-by, .note")).toBeNull();
     expect(child("u1")).toBe(line);
   });
 
-  it("a re-mark queued in the board style that runs after Bubble was chosen puts no turn class back", () => {
+  it("a re-mark queued in the board style that runs after Bubble was chosen wraps nothing", () => {
     const paints: FrameRequestCallback[] = [];
     vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => paints.push(callback));
     try {
@@ -194,15 +266,160 @@ describe("the chat style: Bubble is the default, Board is chosen", () => {
       for (const watcher of Sizes.all) watcher.fire();
       window.ccb.setState(state(turn(), { chatStyle: null }));
       for (const paint of paints.splice(0)) paint(0);
-      expect(list().querySelector(".turn-head, .in-board, .board-first, .board-last")).toBeNull();
+      expect(list().querySelector(".board, .board-empty")).toBeNull();
     } finally { vi.unstubAllGlobals(); }
   });
 
-  it("a reply that arrives in the Bubble style is drawn without a byline, and in Board with one", () => {
+  it("a reply that arrives in the Bubble style is drawn without a byline, and in Board with one (in the board)", () => {
     window.ccb.setState(state(turn(), { chatStyle: null }));
     window.ccb.setState(state([...turn(), message("b3", "bot", { avatar: FACE, sourceEngine: "claude", sourceAuthor: "Garden" })], { chatStyle: null }));
     expect(child("b3").querySelector(".note-by")).toBeNull();
     window.ccb.setState(state([...turn(), message("b3", "bot", { avatar: FACE, sourceEngine: "claude", sourceAuthor: "Garden" })], { chatStyle: "board" }));
     expect(child("b3").querySelector(".note-by")).not.toBeNull();
+    expect(child("b3").parentElement).toBe(boards()[0]);
+  });
+});
+
+describe("the newest board follows its bottom on the page", () => {
+  it("while a reply streams the newest board stays on its bottom; scrolled up inside it, it stays where you are; the next turn's board starts on its bottom again", () => {
+    window.ccb.setState(state(turn()));
+    const board = boards()[0]!;
+    const sizes = box(board, 500, 300);
+    window.ccb.setState(state([...turn(), message("w1", "bot")]));
+    expect(boards()[0]).toBe(board);
+    expect(board.scrollTop).toBe(200);
+    sizes.height = 800;
+    window.ccb.setState(state([...turn(), message("w1", "bot"), message("w2", "bot")]));
+    expect(board.scrollTop).toBe(500);
+    // Scrolled up inside it: left alone while the reply goes on.
+    board.scrollTop = 100;
+    board.dispatchEvent(new Event("scroll"));
+    sizes.height = 1100;
+    window.ccb.setState(state([...turn(), message("w1", "bot"), message("w2", "bot"), message("w3", "bot")]));
+    expect(board.scrollTop).toBe(100);
+    // Your next line, and its answer: that board is the newest and follows.
+    window.ccb.setState(state([...turn(), message("w1", "bot"), message("w2", "bot"), message("w3", "bot"), message("u2", "user"), message("n1", "bot")]));
+    const next = boards()[1]!;
+    const nextSizes = box(next, 700, 300);
+    window.ccb.setState(state([...turn(), message("w1", "bot"), message("w2", "bot"), message("w3", "bot"), message("u2", "user"), message("n1", "bot"), message("n2", "bot")]));
+    expect(next.scrollTop).toBe(400);
+    expect(nextSizes.top).toBe(400);
+    expect(board.scrollTop).toBe(100);
+  });
+
+  it("a row's size changing (a card's frame, an image) while the board follows keeps it on the bottom, with no new state", () => {
+    window.ccb.setState(state(turn()));
+    const board = boards()[0]!;
+    const sizes = box(board, 400, 300);
+    window.ccb.setState(state([...turn(), message("w1", "bot")]));
+    expect(board.scrollTop).toBe(100);
+    sizes.height = 650;
+    for (const watcher of Sizes.all) watcher.fire();
+    expect(board.scrollTop).toBe(350);
+  });
+
+  it("the page's own follow is not touched: a wheel up over a board that can scroll up is the board's, the page keeps following the bottom; a wheel up anywhere else stops it", () => {
+    window.ccb.setState(state(turn()));
+    const page = box(scroller(), 3000, 600);
+    const board = boards()[0]!;
+    const inner = box(board, 900, 300);
+    inner.top = 300;
+    const turnedUp = () => child("b1").dispatchEvent(new WheelEvent("wheel", { deltaY: -40, bubbles: true }));
+    page.writes.length = 0;
+    turnedUp();
+    window.ccb.setState(state([...turn(), message("w1", "bot")]));
+    expect(page.writes.length).toBeGreaterThan(0);
+    // At the board's top the wheel is the page's: it reads back, and the next update leaves the page where it is.
+    inner.top = 0;
+    turnedUp();
+    page.writes.length = 0;
+    window.ccb.setState(state([...turn(), message("w1", "bot"), message("w2", "bot")]));
+    expect(page.writes).toHaveLength(0);
+  });
+});
+
+describe("decorations among a board's rows", () => {
+  const rowsHtml = '<div class="row user" data-id="u"></div><div class="row bot" data-id="a"></div><div class="row bot" data-id="b"></div><div class="row bot" data-id="c"></div>'
+    + '<div class="row user" data-id="u2"></div><div class="row bot" data-id="d"></div>';
+  const byId = (id: string) => document.querySelector<HTMLElement>(`#deco [data-id="${id}"]`)!;
+  const row = (id: string) => document.querySelector<HTMLElement>(`#deco [data-id="${id}"]`);
+  const decoShape = () => {
+    const root = document.getElementById("deco")!;
+    const name = (el: Element) => (el as HTMLElement).dataset.id ?? `[${(el as HTMLElement).dataset.key}]`;
+    return [...root.children].map((node) => (node.classList.contains("board") ? `{${[...node.children].map(name).join(" ")}}` : name(node))).join(" ");
+  };
+  const decoState = (decorations: DecorationView[]): ChatState => state([], { botID: "deco", decorations });
+  const drawer = (): DecorationRenderer => ({ draw: (root, decoration) => { root.textContent = String(decoration.data); } });
+  const layer = () => {
+    const out = new DecorationLayer();
+    out.register("p", drawer());
+    return out;
+  };
+  beforeEach(() => {
+    document.getElementById("deco")?.remove();
+    const root = document.createElement("div");
+    root.id = "deco";
+    root.innerHTML = rowsHtml;
+    document.body.append(root);
+    groupBoards(root);
+  });
+  const watch = () => {
+    const observer = new MutationObserver(() => {});
+    observer.observe(document.getElementById("deco")!, { childList: true, attributes: true, subtree: true });
+    return () => { const records = observer.takeRecords(); observer.disconnect(); return records.length; };
+  };
+
+  it("a decoration after a row goes right after it, in its board; the next draw moves nothing, and the board keeps it", () => {
+    const decorations = layer();
+    expect(decoShape()).toBe("u {a b c} u2 {d}");
+    decorations.update(decoState([{ plugin: "p", key: "k", after: "b", data: "Card" }]), row);
+    expect(decoShape()).toBe("u {a b [k] c} u2 {d}");
+    groupBoards(document.getElementById("deco")!);
+    expect(decoShape()).toBe("u {a b [k] c} u2 {d}");
+    const changes = watch();
+    decorations.update(decoState([{ plugin: "p", key: "k", after: "b", data: "Card" }]), row);
+    groupBoards(document.getElementById("deco")!);
+    expect(changes()).toBe(0);
+  });
+
+  it("a decoration after the last row of a board stays in that board (not between the board and your next line)", () => {
+    const decorations = layer();
+    decorations.update(decoState([{ plugin: "p", key: "k", after: "c", data: "Card" }]), row);
+    expect(decoShape()).toBe("u {a b c [k]} u2 {d}");
+    const changes = watch();
+    decorations.update(decoState([{ plugin: "p", key: "k", after: "c", data: "Card" }]), row);
+    expect(changes()).toBe(0);
+  });
+
+  it("a folding decoration goes before the first of its lines, whatever order they are listed in, and folds them in the board; the next draw moves nothing", () => {
+    const decorations = layer();
+    decorations.update(decoState([{ plugin: "p", key: "k", fold: ["c", "b"], data: "Summary" }]), row);
+    expect(decoShape()).toBe("u {a [k] b c} u2 {d}");
+    expect(["a", "b", "c", "d"].filter((id) => byId(id).classList.contains("decoration-folded"))).toEqual(["b", "c"]);
+    groupBoards(document.getElementById("deco")!);
+    expect(decoShape()).toBe("u {a [k] b c} u2 {d}");
+    const changes = watch();
+    decorations.update(decoState([{ plugin: "p", key: "k", fold: ["c", "b"], data: "Summary" }]), row);
+    groupBoards(document.getElementById("deco")!);
+    expect(changes()).toBe(0);
+  });
+
+  it("a decoration folding lines of two boards goes before the first of them, and goes when the decoration does", () => {
+    const decorations = layer();
+    decorations.update(decoState([{ plugin: "p", key: "k", fold: ["d", "b"], data: "Summary" }]), row);
+    expect(decoShape()).toBe("u {a [k] b c} u2 {d}");
+    decorations.update(decoState([]), row);
+    expect(decoShape()).toBe("u {a b c} u2 {d}");
+    expect(document.querySelector(".decoration-folded")).toBeNull();
+  });
+
+  it("a decoration on the first row of a board goes inside the board, before it: found in place on the next draw", () => {
+    const decorations = layer();
+    decorations.update(decoState([{ plugin: "p", key: "k", fold: ["a"], data: "Summary" }]), row);
+    expect(decoShape()).toBe("u {[k] a b c} u2 {d}");
+    const changes = watch();
+    decorations.update(decoState([{ plugin: "p", key: "k", fold: ["a"], data: "Summary" }]), row);
+    groupBoards(document.getElementById("deco")!);
+    expect(changes()).toBe(0);
   });
 });

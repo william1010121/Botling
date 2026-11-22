@@ -4,13 +4,18 @@
 // was (the right-hand bubble: no sticky question row, no face moved to a top row); the board is under it and has no blank room below the
 // newest one; each reply is a note headed by a byline (engine mark, face, name). The list stays flat, so incremental drawing and every
 // `data-id` lookup are as before: `turns.ts` only puts classes on #messages' children. jsdom only: no window, no focus taken.
-// The page-level cases (a state through `ccb.setState`) are in Web/test/notes-board.test.ts.
+// Then the board became a container (user, 2026-11-22: "真的包一層容器做整塊板捲動"): each turn's rows are wrapped in one `.board` (a height cap,
+// scrolling inside); your line stays outside it, in place. `rows.ts` walks the rows through the wrappers, `groupBoards` (turns.ts) is the one
+// step that wraps and unwraps, `board-follow.ts` keeps the newest board on its bottom. Their cases are here; the page-level cases (a state through
+// `ccb.setState`) are in Web/test/notes-board.test.ts.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import * as turns from "../../../Web/src/turns";
-import { markTurns } from "../../../Web/src/turns";
+import { groupBoards } from "../../../Web/src/turns";
+import { firstRow, isBoard, lastRow, nextRow, prevRow, rowsOf, unitId, unitOf } from "../../../Web/src/rows";
+import { BoardFollow, boardTakesWheel } from "../../../Web/src/board-follow";
 import { applyChatStyle, chatStyleOf } from "../../../Web/src/chat-style";
 import { messageElement as drawMessage } from "../../../Web/src/messages";
 import { showMainSpeed } from "../../../Web/src/subagent-speed";
@@ -179,76 +184,416 @@ describe("your line stays where it was: no sticky question row", () => {
   });
 });
 
-describe("markTurns: which rows head a turn and which sit on its board", () => {
-  const list = (html: string) => {
-    const element = document.createElement("div");
-    element.id = "messages";
-    element.innerHTML = html;
-    return element;
-  };
-  const NAMES = ["turn-head", "in-board", "board-first", "board-last", "board-tail"];
-  const marks = (element: HTMLElement) => [...element.children].map((child) => NAMES.filter((name) => child.classList.contains(name)).join(" "));
+const listOf = (html: string) => {
+  const element = document.createElement("div");
+  element.id = "messages";
+  element.innerHTML = html;
+  return element;
+};
+/** A list drawn as ids: your lines and loose rows by id, each board as [its rows]. */
+const shape = (element: HTMLElement): string => {
+  const name = (node: Element) => (node as HTMLElement).dataset.id ?? node.className.split(" ")[0]!;
+  return [...element.children].map((child) => (isBoard(child) ? `[${[...child.children].map(name).join(" ")}]` : name(child))).join(" ");
+};
+const byId = (element: HTMLElement, id: string) => element.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
+/** Every node a change took out of the page or put in it (a move counts, once, as both). */
+const touched = (watch: MutationObserver): string[] => [...new Set(watch.takeRecords().flatMap((record) => [...record.addedNodes, ...record.removedNodes]).map((node) => (node as HTMLElement).dataset?.id ?? "?"))].sort();
+const watchChanges = (element: HTMLElement) => {
+  const watch = new MutationObserver(() => {});
+  watch.observe(element, { childList: true, attributes: true, subtree: true });
+  return watch;
+};
+const U = (id: string) => `<div class="row user" data-id="${id}"></div>`;
+const B = (id: string, extra = "") => `<div class="row bot${extra}" data-id="${id}"></div>`;
+/** Loose rows made from html, to put into a list by hand (the way the draw does). */
+const made = (...html: string[]): HTMLElement[] => html.map((text) => listOf(text).firstElementChild as HTMLElement);
 
-  it("your line heads a turn; the rows after it, whoever wrote them, are its board; the board's first and last row are marked", () => {
-    const element = list('<div class="row user" data-id="u1"></div><div class="row bot" data-id="b1"></div><div class="row bot" data-id="b2"></div><div class="row notice" data-id="n"></div>'
-      + '<div class="row user" data-id="u2"></div><div class="row bot" data-id="b3"></div>');
-    markTurns(element);
-    expect(marks(element)).toEqual(["turn-head", "in-board board-first", "in-board", "in-board board-last", "turn-head", "in-board board-first board-last"]);
+describe("rows.ts: the rows of a list, through the board wrappers", () => {
+  const element = listOf(`${U("u1")}<div class="board">${B("a")}${B("b")}</div><div class="board board-empty"></div>${U("u2")}<div class="board">${B("c")}</div>`);
+  const id = (row: Element | null) => (row as HTMLElement | null)?.dataset.id ?? null;
+
+  it("steps from a row to the next one and back, into a board, out of it and over an empty one", () => {
+    const ids = ["u1", "a", "b", "u2", "c"];
+    for (const [index, name] of ids.entries()) {
+      expect(id(nextRow(byId(element, name))), `next of ${name}`).toBe(ids[index + 1] ?? null);
+      expect(id(prevRow(byId(element, name))), `prev of ${name}`).toBe(ids[index - 1] ?? null);
+    }
   });
 
-  it("the newest board has no `board-tail` (the blank room under it is gone): the last row has only the board's own last corner", () => {
-    const element = list('<div class="row user"></div><div class="row bot"></div>');
-    markTurns(element);
-    expect(element.querySelector(".board-tail")).toBeNull();
-    expect(marks(element)).toEqual(["turn-head", "in-board board-first board-last"]);
+  it("finds the first and the last row of a list (a board that holds nothing is skipped), and lists them all", () => {
+    expect(id(firstRow(element))).toBe("u1");
+    expect(id(lastRow(element))).toBe("c");
+    expect(rowsOf(element).map(id)).toEqual(["u1", "a", "b", "u2", "c"]);
+    const trailing = listOf(`${U("u")}<div class="board">${B("x")}</div><div class="board board-empty"></div>`);
+    expect(id(lastRow(trailing))).toBe("x");
+    const onlyEmpty = listOf('<div class="board"></div>');
+    expect(firstRow(onlyEmpty)).toBeNull();
+    expect(lastRow(onlyEmpty)).toBeNull();
+    expect(firstRow(listOf(""))).toBeNull();
   });
 
-  it("a stamped line is a head when it holds your row, and a note when it holds a reply; a decoration and the live rows are on the board", () => {
-    const element = list('<div class="stamped" data-x="1"><div class="stamp">Today</div><div class="row user" data-id="u"></div></div><div class="row bot" data-id="b"></div>'
-      + '<div class="decoration-extra"></div><div class="stamped"><div class="stamp">Later</div><div class="row bot" data-id="c"></div></div><div class="row bot typing"></div><div class="call-in-status"></div>');
-    markTurns(element);
-    expect(marks(element)).toEqual(["turn-head", "in-board board-first", "in-board", "in-board", "in-board", "in-board board-last"]);
+  it("is the plain sibling walk when nothing is wrapped (the Bubble style: the same rows in the same order)", () => {
+    const flat = listOf(`${U("u")}${B("a")}${B("b")}`);
+    expect(rowsOf(flat).map(id)).toEqual(["u", "a", "b"]);
+    expect(id(nextRow(byId(flat, "u")))).toBe("a");
+    expect(id(prevRow(byId(flat, "b")))).toBe("a");
+    expect(nextRow(byId(flat, "b"))).toBeNull();
+    expect(prevRow(byId(flat, "u"))).toBeNull();
   });
 
-  it("rows before your first line (a window that starts inside a turn) are a board without a head", () => {
-    const element = list('<div class="row bot"></div><div class="row bot"></div><div class="row user"></div>');
-    markTurns(element);
-    expect(marks(element)).toEqual(["in-board board-first", "in-board board-last", "turn-head"]);
+  it("names a board by its class and nothing else; a row that is not a wrapper is not one", () => {
+    expect(isBoard(element.querySelector(".board"))).toBe(true);
+    expect(isBoard(byId(element, "a"))).toBe(false);
+    expect(isBoard(null)).toBe(false);
   });
 
-  it("a row folded away or hidden is not counted: the corners go on what is shown", () => {
-    const element = list('<div class="row user"></div><div class="row bot decoration-folded"></div><div class="row bot" id="shown"></div><div class="row bot typing" style="display: none"></div>');
-    markTurns(element);
-    expect(marks(element)).toEqual(["turn-head", "", "in-board board-first board-last", ""]);
+  it("the unit of a row is the child of the list that holds it (the board, or the row itself); a unit's id is its first row with one", () => {
+    expect(unitOf(element, byId(element, "b"))).toBe(element.querySelector(".board"));
+    expect(unitOf(element, byId(element, "u2"))).toBe(byId(element, "u2"));
+    expect(unitOf(element, document.createElement("div"))).toBeNull();
+    const inner = byId(element, "a").appendChild(document.createElement("span"));
+    expect(unitOf(element, inner)).toBe(element.querySelector(".board"));
+    expect(unitId(element.querySelector(".board")!)).toBe("a");
+    expect(unitId(byId(element, "u1"))).toBe("u1");
+    const stamped = listOf(`<div class="stamped"><div class="stamp"></div>${U("s")}</div>`);
+    expect(unitId(stamped.firstElementChild as HTMLElement)).toBe("s");
+    expect(unitId(listOf('<div class="board-empty"></div>').firstElementChild as HTMLElement)).toBeNull();
+  });
+});
+
+describe("groupBoards: your line stays in the list, the rows after it go into one `.board`", () => {
+  it("wraps each run of rows after a line of yours; the board is a direct child of the list, your lines stay where they were", () => {
+    const element = listOf(`${U("u1")}${B("b1")}${B("b2")}<div class="row notice" data-id="n"></div>${U("u2")}${B("b3")}`);
+    const heads = [byId(element, "u1"), byId(element, "u2")];
+    groupBoards(element);
+    expect(shape(element)).toBe("u1 [b1 b2 n] u2 [b3]");
+    expect([byId(element, "u1"), byId(element, "u2")]).toEqual(heads);
+    expect(heads.every((head) => head.parentElement === element)).toBe(true);
+    expect([...element.querySelectorAll(".board")].every((board) => board.parentElement === element)).toBe(true);
   });
 
-  it("a child with the hidden attribute is not counted either", () => {
-    const element = list('<div class="row user"></div><div class="row bot"></div><div class="decoration-extra" hidden></div>');
-    markTurns(element);
-    expect(marks(element)).toEqual(["turn-head", "in-board board-first board-last", ""]);
+  it("a stamped line is a head when it holds your row, and a note when it holds a reply; decorations, the live rows and call-ins are on the board", () => {
+    const element = listOf(`<div class="stamped" data-id="h"><div class="stamp">Today</div>${U("u")}</div>${B("b")}<div class="decoration-extra" data-id="d"></div>`
+      + `<div class="stamped" data-id="s"><div class="stamp">Later</div>${B("c")}</div><div class="row bot typing" data-id="t"></div><div class="call-in-status" data-id="k"></div>`);
+    groupBoards(element);
+    expect(shape(element)).toBe("h [b d s t k]");
   });
 
-  it("is off in a subagent's view and in the Bubble style (no board): every class is taken off", () => {
-    const element = list('<div class="row user"></div><div class="row bot"></div>');
-    markTurns(element);
-    markTurns(element, false);
-    expect(marks(element)).toEqual(["", ""]);
+  it("rows before your first line (a window that starts inside a turn) are a board without a line", () => {
+    const element = listOf(`${B("a")}${B("b")}${U("u")}`);
+    groupBoards(element);
+    expect(shape(element)).toBe("[a b] u");
   });
 
-  it("changes nothing when nothing moved (no DOM mutation on a second pass), and follows a new row", () => {
-    const element = list('<div class="row user"></div><div class="row bot" id="a"></div>');
-    markTurns(element);
-    const seen: MutationRecord[] = [];
-    const watch = new MutationObserver((records) => seen.push(...records));
-    watch.observe(element, { attributes: true, subtree: true });
-    markTurns(element);
-    seen.push(...watch.takeRecords());
-    expect(seen).toHaveLength(0);
-    element.insertAdjacentHTML("beforeend", '<div class="row bot" id="b"></div>');
-    markTurns(element);
-    expect(element.querySelector("#a")!.className).toBe("row bot in-board board-first");
-    expect(element.querySelector("#b")!.className).toBe("row bot in-board board-last");
+  it("two lines of yours in a row have no board between them; the newest board is the last child of the list, with nothing after it", () => {
+    const element = listOf(`${U("u1")}${U("u2")}${B("b")}`);
+    groupBoards(element);
+    expect(shape(element)).toBe("u1 u2 [b]");
+    expect(element.lastElementChild!.classList.contains("board")).toBe(true);
+  });
+
+  it("a row folded away or hidden stays in its board; a board with nothing shown is `board-empty` (and is a board again when one shows)", () => {
+    const element = listOf(`${U("u")}${B("f", " decoration-folded")}<div class="row bot typing" data-id="t" style="display: none"></div><div class="decoration-extra" data-id="h" hidden></div>`);
+    groupBoards(element);
+    expect(shape(element)).toBe("u [f t h]");
+    const board = element.querySelector<HTMLElement>(".board")!;
+    expect(board.classList.contains("board-empty")).toBe(true);
+    byId(element, "f").classList.remove("decoration-folded");
+    groupBoards(element);
+    expect(element.querySelector(".board")).toBe(board);
+    expect(board.classList.contains("board-empty")).toBe(false);
+    byId(element, "f").hidden = true;
+    groupBoards(element);
+    expect(board.classList.contains("board-empty")).toBe(true);
+  });
+
+  it("is off in a subagent's view and in the Bubble style: the rows come out of their boards, in order, the same elements, no class left", () => {
+    const element = listOf(`${U("u1")}${B("a")}${B("b", " decoration-folded")}${U("u2")}${B("c")}`);
+    groupBoards(element);
+    const rows = rowsOf(element);
+    groupBoards(element, false);
+    expect(shape(element)).toBe("u1 a b u2 c");
+    expect(rowsOf(element)).toEqual(rows);
+    expect(element.querySelector(".board, .board-empty")).toBeNull();
+    expect(element.querySelector(".in-board, .turn-head, .board-first, .board-last")).toBeNull();
+    // Off is off every time: nothing to do, and nothing changes.
+    const watch = watchChanges(element);
+    groupBoards(element, false);
+    expect(touched(watch)).toEqual([]);
+    // Back on: the same rows are wrapped again.
+    groupBoards(element);
+    expect(shape(element)).toBe("u1 [a b] u2 [c]");
+    expect(rowsOf(element)).toEqual(rows);
     watch.disconnect();
+  });
+
+  it("changes nothing when nothing moved: no node added or removed, no attribute touched on a second pass", () => {
+    const element = listOf(`${U("u1")}${B("a")}${B("b", " decoration-folded")}${U("u2")}${B("c")}<div class="row bot typing" data-id="t"></div>`);
+    groupBoards(element);
+    const watch = watchChanges(element);
+    groupBoards(element);
+    groupBoards(element, true);
+    expect(touched(watch)).toEqual([]);
+    expect(watch.takeRecords()).toHaveLength(0);
+    watch.disconnect();
+  });
+
+  it("a row that arrives joins its board and is the only thing that moves: the board, and the rows already in it, stay (a moved frame reloads)", () => {
+    const element = listOf(`${U("u1")}${B("a")}${B("b")}`);
+    groupBoards(element);
+    const board = element.querySelector(".board")!;
+    const watch = watchChanges(element);
+    element.append(...made(B("c")));
+    groupBoards(element);
+    expect(shape(element)).toBe("u1 [a b c]");
+    expect(element.querySelector(".board")).toBe(board);
+    expect(touched(watch)).toEqual(["c"]);
+    watch.disconnect();
+  });
+
+  it("a line of yours put in at the end of a board (the draw puts a new row right after the one before it) is lifted out; the rows before it stay", () => {
+    const element = listOf(`${U("u1")}${B("a")}${B("b")}`);
+    groupBoards(element);
+    const board = element.querySelector(".board")!;
+    const watch = watchChanges(element);
+    byId(element, "b").after(...made(U("u2")));
+    groupBoards(element);
+    expect(shape(element)).toBe("u1 [a b] u2");
+    expect(element.querySelector(".board")).toBe(board);
+    expect(touched(watch)).toEqual(["u2"]);
+    // The typing row that comes next is a board of its own, after your line.
+    element.append(Object.assign(document.createElement("div"), { className: "row bot typing" }));
+    groupBoards(element);
+    expect(shape(element)).toBe("u1 [a b] u2 [row]");
+    watch.disconnect();
+  });
+
+  it("older rows put in front keep the board that was there: only the new rows move, and rows that join its turn go into the same board", () => {
+    const element = listOf(`${U("u2")}${B("c")}${B("d")}`);
+    groupBoards(element);
+    const board = element.querySelector(".board")!;
+    const watch = watchChanges(element);
+    element.prepend(...made(U("u1"), B("x"), B("y")));
+    groupBoards(element);
+    expect(shape(element)).toBe("u1 [x y] u2 [c d]");
+    expect(element.querySelectorAll(".board")[1]).toBe(board);
+    // (The board for u1's answer is new: the "?" is that wrapper, which has no id.)
+    expect(touched(watch)).toEqual(["?", "u1", "x", "y"]);
+    expect([...board.children].map((row) => (row as HTMLElement).dataset.id)).toEqual(["c", "d"]);
+    watch.disconnect();
+    // A window that opened inside a turn: the older rows are the same turn as the board that is there.
+    const inside = listOf(`${B("c")}${B("d")}${U("u")}${B("e")}`);
+    groupBoards(inside);
+    const first = inside.querySelector(".board")!;
+    const again = watchChanges(inside);
+    inside.prepend(...made(B("x"), B("y")));
+    groupBoards(inside);
+    expect(shape(inside)).toBe("[x y c d] u [e]");
+    expect(inside.querySelector(".board")).toBe(first);
+    expect(touched(again)).toEqual(["x", "y"]);
+    again.disconnect();
+  });
+
+  it("a board whose rows are all gone goes too; your line taken out lets the two boards around it be one", () => {
+    const element = listOf(`${U("u1")}${B("a")}${U("u2")}${B("b")}`);
+    groupBoards(element);
+    byId(element, "a").remove();
+    groupBoards(element);
+    expect(shape(element)).toBe("u1 u2 [b]");
+    expect(element.querySelectorAll(".board")).toHaveLength(1);
+    const merge = listOf(`${U("u1")}${B("a")}${U("u2")}${B("b")}`);
+    groupBoards(merge);
+    byId(merge, "u2").remove();
+    groupBoards(merge);
+    expect(shape(merge)).toBe("u1 [a b]");
+    expect(merge.querySelectorAll(".board")).toHaveLength(1);
+  });
+
+  it("a decoration put just after a row, or before the first row of a board, is a row of that board (and stays one on the next pass)", () => {
+    const element = listOf(`${U("u1")}${B("a")}${B("b")}${U("u2")}${B("c")}`);
+    groupBoards(element);
+    byId(element, "a").after(Object.assign(document.createElement("div"), { className: "decoration-extra" }));
+    byId(element, "c").before(Object.assign(document.createElement("div"), { className: "decoration-extra" }));
+    groupBoards(element);
+    expect(shape(element)).toBe("u1 [a decoration-extra b] u2 [decoration-extra c]");
+    const watch = watchChanges(element);
+    groupBoards(element);
+    expect(touched(watch)).toEqual([]);
+    watch.disconnect();
+  });
+
+  it("leaves no empty wrapper behind", () => {
+    const element = listOf(`<div class="board"></div>${U("u")}<div class="board"></div>${B("a")}<div class="board"></div>`);
+    groupBoards(element);
+    expect(shape(element)).toBe("u [a]");
+    expect(element.querySelectorAll(".board")).toHaveLength(1);
+  });
+});
+
+describe("the head's speed finds the latest reply through the boards", () => {
+  it("goes beside the name of the last bot row of the list, in a board too: found from the end, not from the list's last child", () => {
+    const list = listOf("");
+    list.append(messageElement(message("u", "user"), {}), messageElement(message("b", "bot", { avatar: FACE, sourceEngine: "claude", sourceAuthor: "Garden" }), {}), Object.assign(document.createElement("div"), { className: "call-in-status" }));
+    groupBoards(list);
+    expect(shape(list)).toBe("u [b call-in-status]");
+    showMainSpeed({ tokenSpeed: { tokPerSec: 12.34, estimated: false } } as ChatState, list);
+    expect(list.querySelector(".board .note-by .speaker-speed")?.textContent).toContain("12.3");
+    expect(list.querySelectorAll(".speaker-speed")).toHaveLength(1);
+    showMainSpeed({ tokenSpeed: null } as ChatState, list);
+    expect(list.querySelector(".speaker-speed")).toBeNull();
+  });
+
+  it("a stamped note in a board is found too", () => {
+    const list = listOf(`${U("u")}<div class="stamped"><div class="stamp">Later</div>${B("b")}</div>`);
+    groupBoards(list);
+    byId(list, "b").innerHTML = '<div class="bot-column"><div class="bubble"></div></div>';
+    showMainSpeed({ tokenSpeed: { tokPerSec: 5, estimated: false } } as ChatState, list);
+    expect(list.querySelector(".board .speaker-speed")?.textContent).toContain("5.0");
+    showMainSpeed({ tokenSpeed: null } as ChatState, list);
+  });
+});
+
+describe("BoardFollow: the newest board stays on its bottom while a reply streams, unless you scrolled up inside it", () => {
+  /** Gives an element the numbers a browser has and jsdom does not (all zero): the content's height, the visible height, a scrollTop that stays in range. */
+  const box = (element: HTMLElement, height: number, shown: number) => {
+    const state = { height, shown, top: 0 };
+    Object.defineProperty(element, "scrollHeight", { configurable: true, get: () => state.height });
+    Object.defineProperty(element, "clientHeight", { configurable: true, get: () => state.shown });
+    Object.defineProperty(element, "scrollTop", { configurable: true, get: () => state.top, set: (value: number) => { state.top = Math.max(0, Math.min(value, state.height - state.shown)); } });
+    return state;
+  };
+  const scrolled = (element: HTMLElement) => element.dispatchEvent(new Event("scroll"));
+  const watchers: Array<() => void> = [];
+  beforeEach(() => {
+    watchers.length = 0;
+    vi.stubGlobal("ResizeObserver", class { constructor(callback: () => void) { watchers.push(callback); } observe() {} unobserve() {} disconnect() {} });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const resized = () => { for (const callback of watchers) callback(); };
+  const setup = (html: string) => {
+    const element = listOf(html);
+    document.body.append(element);
+    const follow = new BoardFollow(element);
+    groupBoards(element);
+    return { element, follow, boards: [...element.querySelectorAll<HTMLElement>(".board")] };
+  };
+
+  it("starts on its bottom and goes with it as it grows (the content or a row's size changing)", () => {
+    const { follow, boards } = setup(`${U("u")}${B("a")}`);
+    const state = box(boards[0]!, 500, 300);
+    follow.update();
+    expect(boards[0]!.scrollTop).toBe(200);
+    state.height = 800;
+    resized();
+    expect(boards[0]!.scrollTop).toBe(500);
+    state.height = 900;
+    follow.update();
+    expect(boards[0]!.scrollTop).toBe(600);
+  });
+
+  it("scrolling up 80px or more from the bottom stops it; a smaller step does not; back to the very bottom starts it again", () => {
+    const { follow, boards } = setup(`${U("u")}${B("a")}`);
+    const state = box(boards[0]!, 800, 300);
+    follow.update();
+    expect(follow.stuck(boards[0]!)).toBe(true);
+    boards[0]!.scrollTop = 470;
+    scrolled(boards[0]!);
+    expect(follow.stuck(boards[0]!)).toBe(true);
+    boards[0]!.scrollTop = 100;
+    scrolled(boards[0]!);
+    expect(follow.stuck(boards[0]!)).toBe(false);
+    state.height = 1000;
+    resized();
+    follow.update();
+    expect(boards[0]!.scrollTop).toBe(100);
+    boards[0]!.scrollTop = 700;
+    scrolled(boards[0]!);
+    expect(follow.stuck(boards[0]!)).toBe(true);
+    state.height = 1200;
+    resized();
+    expect(boards[0]!.scrollTop).toBe(900);
+  });
+
+  it("follows only the newest board: an older one is left where it is, and a list that ends with your line (nothing answered yet) has none", () => {
+    const { element, follow, boards } = setup(`${U("u1")}${B("a")}${U("u2")}${B("b")}`);
+    const older = box(boards[0]!, 800, 300);
+    const newer = box(boards[1]!, 800, 300);
+    follow.update();
+    expect(boards[0]!.scrollTop).toBe(0);
+    expect(boards[1]!.scrollTop).toBe(500);
+    older.height = 1000;
+    newer.height = 1000;
+    resized();
+    expect(boards[0]!.scrollTop).toBe(0);
+    expect(boards[1]!.scrollTop).toBe(700);
+    element.append(...made(U("u3")));
+    groupBoards(element);
+    newer.height = 1200;
+    resized();
+    follow.update();
+    expect(boards[1]!.scrollTop).toBe(700);
+  });
+
+  it("each board has its own state: a new newest board starts on its bottom even if the one before it was scrolled up", () => {
+    const { element, follow, boards } = setup(`${U("u1")}${B("a")}`);
+    box(boards[0]!, 800, 300);
+    follow.update();
+    boards[0]!.scrollTop = 0;
+    scrolled(boards[0]!);
+    expect(follow.stuck(boards[0]!)).toBe(false);
+    element.append(...made(U("u2"), B("b")));
+    groupBoards(element);
+    const next = element.querySelectorAll<HTMLElement>(".board")[1]!;
+    box(next, 600, 300);
+    follow.update();
+    expect(next.scrollTop).toBe(300);
+    expect(follow.stuck(next)).toBe(true);
+    expect(follow.stuck(boards[0]!)).toBe(false);
+    expect(boards[0]!.scrollTop).toBe(0);
+  });
+
+  it("the scrolling of anything that is not a board (the page, a table in a note) is not its business", () => {
+    const { element, follow, boards } = setup(`${U("u")}${B("a")}`);
+    box(boards[0]!, 800, 300);
+    follow.update();
+    scrolled(byId(element, "a"));
+    scrolled(element);
+    expect(follow.stuck(boards[0]!)).toBe(true);
+    expect(boards[0]!.scrollTop).toBe(500);
+  });
+
+  it("a wheel over a board that can still scroll that way is the board's own; at its edge, or over no board, it is the page's", () => {
+    const { element, boards } = setup(`${U("u")}${B("a")}`);
+    const state = box(boards[0]!, 800, 300);
+    const row = byId(element, "a");
+    const wheel = (target: EventTarget | null, deltaY: number) => boardTakesWheel({ target, deltaY } as unknown as WheelEvent);
+    state.top = 200;
+    expect(wheel(row, -40)).toBe(true);
+    expect(wheel(row, 40)).toBe(true);
+    state.top = 0;
+    expect(wheel(row, -40)).toBe(false);
+    expect(wheel(row, 40)).toBe(true);
+    state.top = 500;
+    expect(wheel(row, 40)).toBe(false);
+    expect(wheel(row, -40)).toBe(true);
+    expect(wheel(byId(element, "u"), -40)).toBe(false);
+    expect(wheel(document, -40)).toBe(false);
+    expect(wheel(null, 40)).toBe(false);
+    // A board with no room to scroll (shorter than its cap) takes nothing.
+    state.height = 300;
+    state.top = 0;
+    expect(wheel(row, 40)).toBe(false);
+    expect(wheel(row, -40)).toBe(false);
+  });
+
+  it("does nothing, and throws nothing, where a page has no size watcher or no board", () => {
+    vi.stubGlobal("ResizeObserver", undefined);
+    const element = listOf(U("u"));
+    const follow = new BoardFollow(element);
+    expect(() => follow.update()).not.toThrow();
+    element.append(...made(B("a")));
+    groupBoards(element);
+    expect(() => follow.update()).not.toThrow();
   });
 });
 
@@ -308,28 +653,55 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
   it("the board is two layers of existing tokens, light and dark: the board `--side`, the note `--bubble`, no border and no rule between notes", () => {
     expect(tokens.match(/--side:/g)).toHaveLength(2);
     expect(tokens.match(/--bubble:/g)).toHaveLength(2);
-    expect(rule(board, `${ON} #messages > .in-board`)).toContain("background: var(--side)");
+    expect(rule(board, `${ON} #messages > .board`)).toContain("background: var(--side)");
+    expect(rule(board, `${ON} #messages > .board`)).toContain("border-radius: var(--board-radius)");
     expect(board).toMatch(/\.row\.note > :is\(\.speaker-column, \.bot-column, \.reaction-message-column\) \{ background: var\(--bubble\)/);
-    const bandRules = [...board.matchAll(/#messages > \.in-board[^{]*\{[^}]*\}/g)].map((match) => match[0]);
+    const bandRules = [...board.matchAll(/#messages > \.board[^{]*\{[^}]*\}/g)].map((match) => match[0]);
+    expect(bandRules.length).toBeGreaterThan(0);
     for (const text of bandRules) expect(text, text).not.toMatch(/border(?!-radius)|outline|box-shadow/);
     expect(board).not.toMatch(/border-(top|bottom)\s*:/);
   });
 
-  it("no blank room under the newest board: no reserve token, no tail rule, the board's last row has only the board's own padding", () => {
+  it("each board is a container with one height cap, `--board-max` (one token, 70vh up to 640px), and scrolls inside: the page's own scroll is not used for it", () => {
+    expect(board).toMatch(/:root \{[^}]*--board-max: min\(70vh, 640px\);/);
+    const band = rule(board, `${ON} #messages > .board`);
+    expect(band).toContain("max-height: var(--board-max)");
+    expect(band).toMatch(/overflow-y: auto/);
+    // Wide content is the note's own business (a table scrolls in its card); the board never grows a bar sideways.
+    expect(band).toMatch(/overflow-x: hidden/);
+    // It keeps its natural height under the cap (a flex column in the list must not squeeze it) and its rows stack inside it.
+    expect(band).toMatch(/flex: none/);
+    expect(band).toMatch(/display: flex/);
+    expect(band).toMatch(/flex-direction: column/);
+    expect(band).toMatch(/box-sizing: border-box/);
+    // The cap is the token and no other number: no second max-height in the file.
+    expect([...bare.matchAll(/max-height\s*:\s*([^;}]*)/g)].map((match) => match[1]!.trim())).toEqual(["var(--board-max)"]);
+  });
+
+  it("a board with nothing shown (every row folded or hidden) takes no room", () => {
+    expect(rule(board, `${ON} #messages > .board.board-empty`)).toContain("display: none");
+  });
+
+  it("the old classes are gone from the board's rules and from the page's CSS: no `.in-board`, `.board-first`, `.board-last`, `.turn-head`, `.board-tail`", () => {
+    for (const text of [bare, bareCss]) expect(text).not.toMatch(/in-board|board-first|board-last|turn-head|board-tail/);
+  });
+
+  it("no blank room under the newest board: no reserve token, no tail rule, the board has only its own padding all round", () => {
     expect(bare).not.toMatch(/board-reserve|board-tail/);
     expect(bareCss).not.toMatch(/board-reserve|board-tail/);
-    const last = rule(board, `${ON} #messages > .in-board.board-last`);
-    expect(last).toContain("padding-bottom: var(--board-pad)");
-    expect(last).not.toMatch(/calc/);
+    const band = rule(board, `${ON} #messages > .board`);
+    expect(band).toContain("padding: var(--board-pad)");
+    expect(band).not.toMatch(/calc/);
+    expect(band).not.toMatch(/margin-bottom|padding-bottom/);
   });
 
-  it("your line is not restyled: no sticky row, no `.turn-head` / `.pinned` / `.ask-face` rule, no opaque ground band behind it", () => {
+  it("your line is not restyled: no sticky row, no `.pinned` / `.ask-face` rule, no opaque ground band behind it (it is not in a board)", () => {
     expect(bare).not.toMatch(/sticky|\.pinned|\.ask-face|\.ask-avatar|\.ask-name/);
-    expect(bare).not.toMatch(/\.turn-head\b[^{]*\{/);
-    expect(bareCss).not.toMatch(/\.turn-head|\.pinned/);
+    expect(bareCss).not.toMatch(/\.pinned/);
+    expect(bare).not.toMatch(/\.row\.user/);
   });
 
-  it("the board never makes columns: notes are rows stacked in the flat list; below 480px the padding is smaller", () => {
+  it("the board never makes columns: notes are rows stacked in the board; below 480px the padding is smaller", () => {
     expect(board).not.toMatch(/grid-template-columns|column-count/);
     expect(board).toMatch(/@media \(width < 480px\) \{ :root \{ --board-pad: 10px; \} \}/);
   });
@@ -341,15 +713,25 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
     for (const wide of ["table", "pre", "figure", "grid"]) expect(text).not.toContain(wide);
   });
 
-  it("the rows' actions float over the note's corner by the board's padding, and the flash goes over the board's colour", () => {
+  it("the rows' actions float over the note's own corner (a note is its row now: the board's padding is outside it), and the flash goes over the note's colour", () => {
     expect(board).toMatch(/\.row\.note > \.message-actions, body\.chat-board \.row\.note > \.reply-button \{\s*position: absolute/);
-    expect(board).toContain("right: calc(var(--edge-x, 0px) + var(--chat-overlay-inset))");
-    expect(rule(board, `${ON} #messages > .in-board.flash`)).toContain("var(--side)");
+    expect(board).toContain("right: var(--chat-overlay-inset)");
+    expect(board).toContain("top: var(--chat-overlay-inset)");
+    expect(bare).not.toMatch(/--edge-x|--edge-top/);
+    expect(rule(board, `${ON} .board .row.note.flash > :is(.speaker-column, .bot-column, .reaction-message-column)`)).toContain("var(--bubble)");
   });
 
-  it("a note's own face is not drawn beside it (the byline carries the face), and the board's rows join with no gap between them", () => {
+  it("a note's own face is not drawn beside it (the byline carries the face), and the rows of a board are spaced by the board's gap", () => {
     expect(rule(board, `${ON} .row.note > .avatar`)).toContain("display: none");
-    expect(rule(board, `${ON} #messages > .in-board`)).toContain("margin-top: 0");
+    expect(rule(board, `${ON} #messages > .board`)).toMatch(/gap: 10px/);
+    // The list's own gap (the Bubble style's 14px) is not cancelled: a board is one item of it.
+    expect(bare).not.toMatch(/#messages \{ gap: 0/);
+    expect(bare).not.toMatch(/#messages > \* \+ \*/);
+  });
+
+  it("a stamp's wrapper and the live rows sit on the board like any row: the worker-waiting and call-in lines are inset a little", () => {
+    expect(bare).toMatch(/\.board > :is\(\.worker-waiting, \.call-in-status\) \{[^}]*padding-left: 6px/);
+    expect(bare).not.toMatch(/\.stamped > \.row \{/);
   });
 
   it("the byline's engine words are hidden behind the mark, never replaced by Cl / Cx / Ag", () => {
