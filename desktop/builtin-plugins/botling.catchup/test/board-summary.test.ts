@@ -331,21 +331,22 @@ describe("every board has the switch, and pressing one with no summary asks the 
 // board is summarized again, or when that failed); the page shows a second button beside the toggle, and a press on it is the `interval` call.
 describe("a stale summary: asked again from a second button", () => {
   const intervalCalls = () => (sent as unknown as Record<string, unknown>[]).filter((message) => message.type === "hostCall" && message.method === "interval");
-  const buttons = () => [...document.querySelectorAll<HTMLButtonElement>("#messages > .board-tab button")];
   const redo = () => document.querySelector<HTMLButtonElement>("#messages > .board-tab button.board-tab-redo");
   const asked = { requestedBy: "user", automatic: false, attempt: 3 } as const;
 
   it("a ready summary with `stale` has the toggle and a second button; a fresh one has only the toggle", () => {
+    // The past board's own switch (the newest board has its own, idle, one).
+    const own = () => [...tab()!.querySelectorAll<HTMLButtonElement>("button")];
     window.ccb.setState(stateOf(interval({ ...asked })));
-    expect(buttons()).toHaveLength(1);
+    expect(own()).toHaveLength(1);
     window.ccb.setState(stateOf(interval({ ...asked, stale: true })));
-    expect(buttons().map((button) => button.dataset.mode)).toEqual(["summary", "stale"]);
+    expect(own().map((button) => button.dataset.mode)).toEqual(["summary", "stale"]);
     expect(redo()!.querySelector("svg")).not.toBeNull();
     expect(redo()!.textContent!.trim()).toBe("");
     expect(redo()!.title).toBeTruthy();
     expect(folded()).toEqual(["b1", "b2", "b3"]);
     window.ccb.setState(stateOf(interval({ ...asked, stale: false })));
-    expect(buttons()).toHaveLength(1);
+    expect(own()).toHaveLength(1);
   });
 
   it("pressing it calls `interval` with the chat and your line before the board, once, and goes busy; the old summary stays; no model is asked by drawing or toggling", () => {

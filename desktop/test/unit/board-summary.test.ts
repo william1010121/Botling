@@ -1070,6 +1070,22 @@ describe("a stale summary: a second button asks again, the toggle is untouched",
       expect(list.querySelector(".board-tab-redo")).toBeNull();
     });
 
+    it("a summary not ready (being written, or failed) has the one button, as before: the second is only beside a ready summary", () => {
+      ready = false;
+      status = { status: "loading", run: 3 };
+      refresh([past()]);
+      expect(buttonOf("a")!.dataset.mode).toBe("busy");
+      expect(tabOf("a")!.querySelectorAll("button")).toHaveLength(1);
+      status = { status: "failed", run: 4 };
+      refresh([past()]);
+      expect(buttonOf("a")!.dataset.mode).toBe("failed");
+      expect(tabOf("a")!.querySelectorAll("button")).toHaveLength(1);
+      status = undefined;
+      refresh([]);
+      expect(buttonOf("a")!.dataset.mode).toBe("idle");
+      expect(tabOf("a")!.querySelectorAll("button")).toHaveLength(1);
+    });
+
     it("a summary the renderer says nothing about (no `boardSummary`) has no second button", () => {
       build(null);
       status = { status: "stale", run: 1 };

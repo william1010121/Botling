@@ -669,6 +669,9 @@ describe("a board that grew after its summary (stale): asked again", () => {
       catchUps.interval(chat(grown), id(0));
       const closed = [...grown, user(3)];
       catchUps.boardClosed(chat(closed), id(3));
+      // The old one is gone, so the refresh is the one view (written, no `refresh` mark on anything).
+      expect(shown(catchUps, chat(closed))).toMatchObject([{ fold: [id(1), id(2)], state: "loading" }]);
+      expect(shown(catchUps, chat(closed))[0]!.refresh).toBeUndefined();
       second.release(["late but right"]);
       await until(() => shown(catchUps, chat(closed))[0]?.bullets[0] === "late but right");
       expect(shown(catchUps, chat(closed))).toHaveLength(1);
