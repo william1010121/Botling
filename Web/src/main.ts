@@ -18,6 +18,7 @@ import { setWindowVisible } from "./visible";
 import { animateSeenArrivals, setSeenHeads } from "./heads";
 import { redrawKeepingMedia } from "./media-keep";
 import { applyChatStyle } from "./chat-style";
+import { BOARD_MODE_EVENT } from "./board-summary";
 import { groupBoards, markLatest } from "./turns";
 import { firstRow, isBoard, lastRow, nextRow, prevRow, unitId } from "./rows";
 import { BoardFollow, boardTakesWheel, type BoardPlace } from "./board-follow";
@@ -102,6 +103,12 @@ class Chat {
     this.scroller = document.getElementById("scroller")!;
     this.list = document.getElementById("messages")!;
     this.boardFollow = new BoardFollow(this.list);
+    // A board's switch (board-summary.ts) was pressed: the decorations are placed again with the new mode and the boards sorted (the switch itself).
+    this.list.addEventListener(BOARD_MODE_EVENT, () => {
+      this.plugins.decorations.redraw();
+      groupBoards(this.list, this.board && !this.last?.subagent);
+      this.boardFollow.update();
+    });
     this.historyMore.type = "button";
     this.historyMore.className = "history-button history-more";
     this.historyMore.hidden = true;

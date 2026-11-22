@@ -64,10 +64,10 @@
           "title": "Summarize unread messages",
           "options": [],
           "secret": false,
-          "value": true,
+          "value": false,
           "set": true,
           "hidden": true,
-          "default": true
+          "default": false
         },
         {
           "key": "botling.catchup.interval",

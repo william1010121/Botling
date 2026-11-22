@@ -118,7 +118,7 @@
     "key": "botling.catchup.unread",
     "setting": {
       "type": "boolean",
-      "default": true,
+      "default": false,
       "title": "Summarize unread messages",
       "hidden": true
     }

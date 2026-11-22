@@ -498,4 +498,6 @@ export const zhHant: Dictionary = {
   "plugins.updatedToast": "{name} 已更新，不用重開。",
   "plugins.depsOff": "依賴看板用不了：「Plugin dependencies」外掛關著。",
   "plugins.askBuild": "做一個新外掛",
+  "board.showFull": "顯示整塊白板",
+  "board.showSummary": "顯示摘要",
 };

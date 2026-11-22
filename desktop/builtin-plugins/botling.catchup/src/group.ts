@@ -4,6 +4,7 @@
 // opens its sources (viewer.ts) and asks the program part to retry a failed one. Under the last reply of
 // each stretch between your messages it also puts "Summarize N replies" (hidden by the desktop's CSS).
 import type { DecorationRenderer, DecorationContext, PlacedContext } from "../../../../Web/src/decorations";
+import { chatStyleOf } from "../../../../Web/src/chat-style";
 import type { ChatState, MessageView } from "../../../../Web/src/types";
 import { escapeHTML } from "../../../../Web/src/util";
 import { sourceLinks, clickableSourceURL, type SourceLink } from "./links";
@@ -65,17 +66,21 @@ export class CatchUpGroup {
     summaryViewer.sync(this.owner,state,view);
     const avatars = [...new Set(state.messages.filter((m) => view.ids.includes(m.id) && m.avatar).map((m) => m.avatar!))].slice(0, 3);
     const links = sourceLinks(state.messages.filter((m) => view.ids.includes(m.id)));
-    const drawKey = JSON.stringify([view, open, expanded, avatars, links, source, state.lang, state.avatar]);
+    // In the notes board style an interval summary is the summary of its board (Web/src/board-summary.ts): a short block with the bullets, shown
+    // in place of the board's rows; the old card (its divider, its one line, its shelf of cards) is the Bubble style's.
+    const board = this.interval && boardStyle(state);
+    const drawKey = JSON.stringify([view, open, expanded, avatars, links, source, state.lang, state.avatar, board]);
     if (drawKey !== this.drawnKey) {
       const focused = this.head.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.action : undefined;
       this.drawnKey = drawKey;
-      this.head.innerHTML = headHTML(view, open, avatars, links, source, this.interval, expanded);
+      this.head.innerHTML = board ? (boardReady(view) ? boardHTML(view, links, source) : "") : headHTML(view, open, avatars, links, source, this.interval, expanded);
       this.head.querySelector(".catchup-shelf-slot")?.replaceWith(this.shelf.element);
       if (focused) this.head.querySelector<HTMLElement>(`[data-action="${focused}"]`)?.focus({ preventScroll: true });
     }
-    this.shelf.update(view, context);
+    if (board) this.shelf.clear(); else this.shelf.update(view, context);
     this.head.classList.toggle("open", open);
     this.head.classList.toggle("interval-summary-head", this.interval);
+    this.head.classList.toggle("catchup-board-head", board);
   }
 
   /** The summary went away. */
@@ -134,7 +139,13 @@ export class CatchUpGroup {
 export function catchUpRenderer(): DecorationRenderer {
   const groups = new Map<HTMLElement, CatchUpGroup>();
   const triggers = new Map<string, HTMLButtonElement>();
+  // The style last told to the program part (it summarizes boards only in the notes board style, and only the page knows the style).
+  let told: boolean | null = false;
   return {
+    boardSummary(decoration, state) {
+      const view = viewOf(decoration);
+      return view.kind === "interval" ? boardStyle(state) && boardReady(view) : undefined;
+    },
     draw(root, decoration, context) {
       const view = viewOf(decoration);
       let group = groups.get(root);
@@ -146,9 +157,20 @@ export function catchUpRenderer(): DecorationRenderer {
     },
     update(context) {
       drawTriggers(context, triggers);
+      const board = boardStyle(context.state);
+      if (told !== board) {
+        told = board;
+        void page.call("style", { botId: context.state.botID, board }).catch(() => { told = null; });
+      }
     },
   };
 }
+
+/** The chat is in the notes board style. */
+const boardStyle = (state: ChatState): boolean => chatStyleOf(state.chatStyle) === "board" && !state.subagent;
+
+/** A summary a board can show: ready, with something in it (one still writing or failed leaves the board as it is). */
+const boardReady = (view: CatchUpView): boolean => view.state === "ready" && view.bullets.length > 0;
 
 const lines = `<svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h9"/></svg>`;
 
@@ -266,6 +288,16 @@ function headHTML(view: CatchUpView, open: boolean, avatars: string[], links: So
     + `<button type="button" class="catchup-button" data-action="toggle" aria-expanded="${open}" aria-haspopup="dialog">${escapeHTML(t("catchup.show", { n }))}↗</button></div>`
     + (view.state === "ready" ? `<div class="catchup-by">${escapeHTML(summaryBy(view))}</div>` : "")
     + `</div></section>`;
+}
+
+/** The summary of one board: a short block (a sparkle, its title and reply count, the bullets, the links, who wrote it); no card chrome, no scroll. */
+function boardHTML(view: CatchUpView, links: SourceLink[], source: MessageView[]): string {
+  return `<section class="catchup-board-summary" aria-label="${escapeHTML(t("catchup.label"))}">`
+    + `<div class="catchup-top">${sparkle}<span class="catchup-title">${escapeHTML(t("board.title"))}</span><span class="catchup-meta">${escapeHTML(t("interval.replies", { n: view.count }))}</span></div>`
+    + `<ul class="catchup-bullets">${bulletsHTML(view, source)}</ul>`
+    + linksHTML(links)
+    + `<div class="catchup-by">${escapeHTML(summaryBy(view))}</div>`
+    + `</section>`;
 }
 
 function linksHTML(links: SourceLink[]): string {

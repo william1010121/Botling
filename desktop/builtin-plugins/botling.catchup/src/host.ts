@@ -42,26 +42,47 @@ export async function activate(api: BotlingApi) {
     });
   };
 
+  // Whether the chat page is in the notes board style: only the page knows it (it says so with `style`, web.ts). Boards are summarized only then.
+  let boardStyle = false;
+
   const catchUps = new CatchUps({
     cache: new CatchUpCache(summariesFile(api)),
     summarizer: engineSummarizer({ codex: viaCli("codex", codexSummarizer), claude: viaCli("claude", claudeSummarizer) }),
     settings,
     language: () => appLanguage(api.settings.app("language")),
     changed: redraw,
+    boardStyle: () => boardStyle,
   });
 
   // You came back to a chat: more than the threshold of unread replies fold into a summary (`arrive(at:)`).
   api.subscriptions.push(api.events.on("chatRead", ({ botId, unread, through }) => {
     const now = settings();
+    // The notes board style: the summaries made for this chat's boards come back from the cache (no model call).
+    if (boardStyle) void read(botId).then((data) => catchUps.restoreBoards(catchUpChat(data, through)), () => {});
     // A chat with no more unread lines than the threshold has no more replies than it either.
     if (!now.catchUpEnabled || unread <= now.catchUpThreshold) return;
     void read(botId).then((data) => catchUps.arrive({ ...catchUpChat(data, through), unread }), () => {});
   }));
-  // Your line closes an interval: it may be summarized by itself (`summarizeClosedInterval`).
+  // Your line closes an interval: it may be summarized by itself (`summarizeClosedInterval`); in the notes board style, the board it closes is,
+  // when it is long.
   api.subscriptions.push(api.events.on("messagePosted", ({ botId, role, id }) => {
-    if (role !== "user" || !settings().intervalSummaryEnabled) return;
-    void read(botId).then((data) => catchUps.closedInterval(catchUpChat(data, id), id), () => {});
+    if (role !== "user" || !(settings().intervalSummaryEnabled || boardStyle)) return;
+    void read(botId).then((data) => {
+      const chat = catchUpChat(data, id);
+      catchUps.closedInterval(chat, id);
+      catchUps.boardClosed(chat, id);
+    }, () => {});
   }));
+
+  // The page says which style the chat is in (when it opens and when the choice changes); summaries of boards need the board style.
+  api.ui.expose("style", async (params) => {
+    const { botId, board } = (params && typeof params === "object" ? params : {}) as { botId?: unknown; board?: unknown };
+    boardStyle = board === true;
+    if (boardStyle && typeof botId === "string") {
+      try { catchUps.restoreBoards(catchUpChat(await read(botId))); } catch { /* the bot went away */ }
+    }
+    return { board: boardStyle };
+  });
 
   // The card's Retry, and the footer's "Summarize N replies".
   api.ui.expose("retry", async (params) => {
