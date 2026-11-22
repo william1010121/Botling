@@ -61,7 +61,7 @@ describe("Claude's app-managed workers", () => {
     expect(worker!.cwd).toBe(head!.cwd);
     expect(flag(worker!.args, "--allowedTools")!.split(",").filter((tool) => tool.startsWith("mcp__botling__"))).toEqual(["mcp__botling__app_notify_owner", "mcp__botling__app_browser_tabs", "mcp__botling__app_browser_open", "mcp__botling__app_browser_requests", "mcp__botling__app_browser_extract", "mcp__botling__app_note_outline", "mcp__botling__app_note_read", "mcp__botling__app_note_search"]);
     expect(flag(worker!.args, "--disallowedTools")!.split(",")).toEqual(expect.arrayContaining(["Agent", "Task", "SendMessage"]));
-    expect(flag(worker!.args, "--append-system-prompt")).toContain("app-managed worker");
+    expect(flag(worker!.args, "--append-system-prompt")).toContain("app-managed Claude worker");
     // Its report: the app's message to the bot, which answers it in a turn of its own.
     const report = await until(() => c.of("turn.finished").map((e) => e.event as { text: string }).find((e) => e.text.includes("app_task_result")), { what: "the report turn" });
     expect(report.text).toContain(`task_id="${taskId}"`);
