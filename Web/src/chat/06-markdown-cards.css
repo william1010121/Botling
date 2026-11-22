@@ -130,6 +130,11 @@
 .chart-overlay-slot[hidden], .bubble.charts-hidden .chart-overlay-slot { display: none; }
 .chart-overlay-slot > .component { margin-top: 0; }
 .bubble:not(.charts-hidden) .md-source-collapsed { display: none; }
+/* A reply with its charts shown is read whole, as a chart's reply is opened by design: no fold toggle between its parts
+   (it sat between a table and its chart), and no clip left by an earlier collapse. Hiding the charts gives both back. */
+.bubble:not(.charts-hidden):has(.chart-overlay-slot) .long-reply-toggle { display: none; }
+.bubble:not(.charts-hidden):has(.chart-overlay-slot) .long-reply.collapsed { max-height: none; overflow: visible; }
+.bubble:not(.charts-hidden):has(.chart-overlay-slot) .long-reply.collapsed::after { display: none; }
 
 .chart-overlay-bar {
   display: flex; align-items: center; justify-content: flex-end; gap: 6px;
