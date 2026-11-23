@@ -4,7 +4,7 @@ Every night a worker looks back at the day's commits and reviews and writes down
 mistake is not made a fourth time. The procedure is in [`lessons-retro.md`](lessons-retro.md). Hard rules that came
 out of this file are in [`code-standards.md`](code-standards.md).
 
-Last run: 2026-11-23T03:01+0800 (main at `a9fa7c57a`; commits on main and all `bot/*` branches since 2026-11-22T03:01; no review files changed in the window; the chat archive was not read).
+Last run: 2026-11-24T03:02+0800 (main at `ebcf99b59`; commits on main and all `bot/*` branches since 2026-11-23T03:01; no review files changed in the window and none of the hinted discuss, traffic-gap, at-name-space, board-manual-summary review files were found in `.bot/artifacts/`; the chat archive was not read).
 
 ## What goes in
 
@@ -215,6 +215,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-21 | thin-check | (no review file; commit messages) review batches again left mutants alive: compact chrome 10 of 63 survived (B3, B7, C4, C11, A8-A13, S3), compact chat and card-grid survivors needed probe commits, the long-output sentence had no test (VW1), and the rail-foot test's stylesheet reader skipped adjacent rules so its assertion could not fail; the chrome probes were "written by reading the code; not run" | probes `e9b692e80`, `42887b780`, `fc45371f5`, `a4d70be35`, `967dfcf12`
   - 2026-11-22 | thin-check | (no review file; commit messages) review batches again left mutants alive: notes board 6 of 51 (hidden child, rename redraw, byline speed, question height cap, avatar, row gap), board-summary 2 real survivors of 65 (G11, H7; 11 of 13 equivalent) and unprotected guards, board-manual-summary 15 of 92 survivors; the board-adjust container, at-name-match (E4) and board-manual-summary (B2) needed probes, some "not run, budget spent" | probes `a328b6869`, `55da2e0b3`, `a494cab8e`, `d17963dbd`, `f20bf8605`, `c87ccf11c`, `5e31cbddb`, merges `763a660c3`, `c46544e70`, `5891db974`
   - 2026-11-23 | thin-check | (no review file; commit messages) the /discuss review found the P5 survivor (`saveProjectRow` keeps `ephemeral` on a sub row only) and survivors in the survivor-probe round; the chart-fold CSS had mutants alive (clip rule without `:not(.charts-hidden)`, the `::after` rule removed or losing its `:not`) | `b662a0e78`, `f169ee039`, `5596a199a`, merges `0fd6c1a6d`, `1b08bf993`
+  - 2026-11-23 | thin-check | (no review file; commit messages) checkpoint-msg review: 6 of 29 mutants survived the implementer's tests (Q2 Q3 K2 K4 N1 N5: null and number kinds, the 40-character cut, the arguments hint) and agy-worker-full review: 2 of 43 survived (C2 head exclusion only for `worker:false`, C6 default spec writers); each was killed only by a review probe | probes `92c071b66`, `d1a96927b`, merges `81ddfa59f`, `68b8504bf`
 
 ## L-011 · Run both sides' related tests on the merged tree before merging, and sweep a cause across all tests
 - Rule: before review, merge the base (main or the open batch) into the branch; the related tests of both sides
