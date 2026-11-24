@@ -22,6 +22,7 @@ import { CoreT3Services } from "../../src/core/server/t3-services";
 import { Bot } from "../../src/core/bot";
 import { ProcessLedger } from "../../src/core/process/ledger";
 import { SPEC_DENIED } from "../../src/core/spec-guard";
+import { WorkerCore } from "../../src/core/worker-core";
 import type { CodexItem } from "../../src/core/agent/codex";
 import type { AgyConfig } from "../../src/core/agent/agy";
 
@@ -586,6 +587,7 @@ describe("T3AgyWorkerAdapter wired to UnifiedMcpAggregator", () => {
     const { runtime, records } = createMockRuntime();
     const events: CodexItem[] = [];
     const reports: Array<{ id: string; text: string; run: number }> = [];
+    const notes: string[] = [];
 
     const config: AgyConfig = {
       command: "/Users/x/.local/bin/agy",
@@ -612,7 +614,7 @@ describe("T3AgyWorkerAdapter wired to UnifiedMcpAggregator", () => {
       (i) => events.push(i),
       (id, text, run) => reports.push({ id, text, run }),
       () => { throw new Error("legacy factory must not be called"); },
-      undefined,
+      (opts) => new WorkerCore({ ...opts, note: (_n, text) => { notes.push(text); return true; } }),
       adapter,
     );
     managers.push(workers);
@@ -667,6 +669,7 @@ describe("T3AgyWorkerAdapter wired to UnifiedMcpAggregator", () => {
     });
     expect(notifyRes.status).toBe(200);
     expect(notifyRes.body.result.isError).not.toBe(true);
+    expect(notes.some((n) => n.includes("milestone 1"))).toBe(true);
 
     // Approval card exact canonical input check: tampered input refused, exact input accepted.
     rec1.emit({
@@ -716,13 +719,16 @@ describe("Feature flag routing (engineBackend.agy) and lazy CoreT3Services", () 
     });
 
     let backend: "legacy" | "t3" = "legacy";
-    const makeBot = () =>
-      new Bot({
+    const makeBot = (label: string) => {
+      const storeDir = join(dataDir, `bot-store-${label}`);
+      mkdirSync(storeDir, { recursive: true });
+      writeFileSync(join(storeDir, "bot.json"), JSON.stringify({ engine: "agy", heads: { engines: ["agy"] } }));
+      return new Bot({
         profile: {
-          id: "bot-agy-flag",
+          id: `bot-agy-flag-${label}`,
           name: "AgyBot",
           folder,
-          storeDir: join(dataDir, "bot-store"),
+          storeDir,
           memoryPath: ".bot/memory.md",
           avatar: "triangle",
           role: "manager",
@@ -752,9 +758,10 @@ describe("Feature flag routing (engineBackend.agy) and lazy CoreT3Services", () 
         launch: () => ({ subagentHourCache: false, engineBackends: { claude: "legacy", codex: "legacy", agy: backend } }),
         t3Services: () => services,
       });
+    };
 
     // Default "legacy" -> instantiates AgyAcpHead, NEVER starts CoreT3Services!
-    const botLegacy = makeBot();
+    const botLegacy = makeBot("legacy");
     const headLegacy = botLegacy.ensureHead();
     expect(headLegacy).toBeInstanceOf(AgyAcpHead);
     expect(isAgyHead(headLegacy)).toBe(true);
@@ -764,7 +771,7 @@ describe("Feature flag routing (engineBackend.agy) and lazy CoreT3Services", () 
 
     // Flip to "t3" -> instantiates T3AgyHead!
     backend = "t3";
-    const botT3 = makeBot();
+    const botT3 = makeBot("t3");
     const headT3 = botT3.ensureHead();
     expect(headT3).toBeInstanceOf(T3AgyHead);
     expect(isAgyHead(headT3)).toBe(true);

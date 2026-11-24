@@ -259,7 +259,10 @@ export class T3AgyWorkerAdapter implements WorkerAdapter {
         onBuiltInToolCall: toolRuntime.handler,
         externalServers: buildAgyExternalServerSpecs(this.config),
         requireApprovalFor: (toolName, source) => source !== "builtin" || !isAutoAllowedBotlingTool(toolName),
-        checkApproval: (req) => (req.hasSingleUseGrant || fullActive() ? "allow" : "deny"),
+        checkApproval: (req) =>
+          (req.source === "builtin" && isAutoAllowedBotlingTool(req.toolName)) || req.hasSingleUseGrant || fullActive()
+            ? "allow"
+            : "deny",
       });
       live.mcpSession = mcpSession;
 

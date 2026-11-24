@@ -269,6 +269,7 @@ export class T3AgyHead {
       requireApprovalFor: (toolName, source) => source !== "builtin" || !isAutoAllowedBotlingTool(toolName),
       checkApproval: async (req) => {
         if (this.stopped) return "deny";
+        if (req.source === "builtin" && isAutoAllowedBotlingTool(req.toolName)) return "allow";
         if (req.hasSingleUseGrant || this.fullPermissionActive) return "allow";
         return (await this.requestLocalApproval(req.toolName, req.args)) ? "allow" : "deny";
       },
