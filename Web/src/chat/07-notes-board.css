@@ -63,8 +63,6 @@ body.chat-board #messages .row.note > :is(.speaker-column, .bot-column, .reactio
 /* The column (or the reactions' column) is the note when there is one; the bubble in it is just its words. */
 body.chat-board #messages .row.note > :is(.speaker-column, .bot-column, .reaction-message-column) { background: var(--bubble); border-radius: 18px; padding: 12px var(--chat-inset); }
 body.chat-board #messages .row.note > :is(.speaker-column, .bot-column, .reaction-message-column) > .bubble { background: transparent; padding: 0; border-radius: 0; max-width: none; }
-/* Plain text keeps a readable line; a figure, a table, a card grid and a code block take the whole note. */
-body.chat-board .row.note .markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 72ch; }
 /* The reply's toolbar floats over the note's top-right corner (a note is its row: the board's padding is outside it). */
 body.chat-board .row.note > .message-actions, body.chat-board .row.note > .reply-button {
   position: absolute; z-index: 4;
