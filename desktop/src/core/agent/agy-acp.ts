@@ -8,7 +8,7 @@ import { registerAgyPermissions, updateAgyPermissions, forgetAgyPermissions } fr
 // ACP is a separate transport. The legacy headless path in agy.ts stays blocked.
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync, realpathSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, isAbsolute } from "node:path";
 import type { AgyConfig } from "./agy";
 import type { HeadHandlers } from "./head";
@@ -26,15 +26,62 @@ import { agyWorkerEnabledTools } from "./agy-worker-policy";
 import { DEFAULT_SPEC_WRITERS, maySpecWrite } from "../spec-guard";
 import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type TerminateResult } from "../process/tree";
 
+function copySkillTree(src: string, dest: string, visited: Set<string>) {
+  let real: string;
+  try { real = realpathSync.native(src); } catch { return; }
+  if (visited.has(real)) return;
+  visited.add(real);
+  try {
+    mkdirSync(dest, { recursive: true, mode: 0o700 });
+    for (const entry of readdirSync(src, { withFileTypes: true })) {
+      if (entry.name.startsWith(".")) continue;
+      const from = join(src, entry.name);
+      const to = join(dest, entry.name);
+      let st;
+      try { st = statSync(from); } catch { continue; }
+      if (st.isDirectory()) copySkillTree(from, to, visited);
+      else if (st.isFile()) writeFileSync(to, readFileSync(from), { mode: (st.mode & 0o100) ? 0o700 : 0o600 });
+    }
+  } finally {
+    visited.delete(real);
+  }
+}
+
 /**
- * The plugins' skills for an app-owned profile (engine-skills.ts): `<home>/config/skills.json`, the global customization
- * root's skills config (GEMINI_HOME is `home`), with one entry per skill folder, each scanned one level deep. No folders:
- * the file is removed, so a plugin turned off leaves nothing behind. Only this file: the user's own ~/.gemini is never read.
+ * The plugins' skills for an app-owned profile (engine-skills.ts): `<home>/config/skills/<skill>`, where ACP 1.4.3's
+ * `resolve_skills_paths` scans one level deep and `make_safe_view_file` checks realpath containment inside `GEMINI_HOME`
+ * (so each skill folder is materialized as real files rather than an escaping symlink, and any legacy `skills.json` is
+ * removed). Rebuilt at every head and worker start; no skills: the folder is removed so nothing stale stays behind.
  */
 export function writeAgySkills(home: string, roots: readonly string[]) {
-  const file = join(home, "config/skills.json");
-  if (!roots.length) { rmSync(file, { force: true }); return; }
-  writeFileSync(file, `${JSON.stringify({ entries: roots.map((path) => ({ path })) }, null, 2)}\n`, { mode: 0o600 });
+  const configDir = join(home, "config");
+  const skillsDir = join(configDir, "skills");
+  rmSync(join(configDir, "skills.json"), { force: true });
+  if (!roots.length) { rmSync(skillsDir, { recursive: true, force: true }); return; }
+  mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  const staging = join(configDir, `.skills-staging-${randomUUID()}`);
+  const seen = new Set<string>();
+  try {
+    for (const root of roots) {
+      let entries;
+      try { entries = readdirSync(root, { withFileTypes: true }); } catch { continue; }
+      for (const entry of entries) {
+        if (entry.name.startsWith(".") || seen.has(entry.name)) continue;
+        const skillSrc = join(root, entry.name);
+        try {
+          if (!statSync(skillSrc).isDirectory()) continue;
+          if (!statSync(join(skillSrc, "SKILL.md")).isFile()) continue;
+        } catch { continue; }
+        seen.add(entry.name);
+        if (seen.size === 1) mkdirSync(staging, { mode: 0o700 });
+        copySkillTree(skillSrc, join(staging, entry.name), new Set<string>());
+      }
+    }
+    rmSync(skillsDir, { recursive: true, force: true });
+    if (seen.size > 0) renameSync(staging, skillsDir);
+  } finally {
+    rmSync(staging, { recursive: true, force: true });
+  }
 }
 export const ACP_VERSION = "1.4.3";
 export const ACP_SERVER_SHA = "1251927db3e21f3d693fd042d6890d82f65eb00587e97f1f3d8f0d798e7f0954";

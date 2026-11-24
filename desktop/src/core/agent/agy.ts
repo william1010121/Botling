@@ -40,8 +40,8 @@ export interface AgyConfig {
   workerChoice?: () => { model?: string | null; effort?: string | null };
   systemPrompt?: string;
   /**
-   * Plugins' skill folders (engine-skills.ts): written as the profile's `config/skills.json`, so this head and its workers
-   * (which inherit them) load the skills natively. None: no skills.json.
+   * Plugins' skill folders (engine-skills.ts): materialized into the profile's `config/skills/<skill>`, so this head and its workers
+   * (which inherit them) discover and read the skills natively. None: no `config/skills` folder.
    */
   skillRoots?: string[];
   /** Separate execution instructions; never inherit the coordinator policy. */

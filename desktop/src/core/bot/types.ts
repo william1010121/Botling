@@ -35,7 +35,7 @@ export interface SessionStart {
   pluginEnv?: Record<string, string>;
   /** The plugins' MCP tools, used without asking (`pluginTools`). */
   pluginTools?: string[];
-  /** The plugins' skill folders, for Codex (`skills/extraRoots/set`) and Antigravity (`skills.json`); Claude has them in pluginDirs. */
+  /** The plugins' skill folders, for Codex (`skills/extraRoots/set`) and Antigravity (`config/skills/`); Claude has them in pluginDirs. */
   skillRoots?: string[];
   /** The plugins' own MCP servers by name, for `--mcp-config` of a head with the engine layer (engine-layer.ts `pluginMcpServers`). */
   pluginMcp?: Record<string, unknown>;

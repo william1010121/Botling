@@ -3,7 +3,7 @@
 // browser site tools & 3-step visual-tool screenshot procedure, /design mockups, <need-folder> and project-to-plugin steps
 // so they do not sit in every turn of Maintainer's system prompt.
 // Materialized atomically under `<data>/maintainer-skills/botling-maintainer/SKILL.md` and wired ONLY into Maintainer's
-// `agentWiring` (Claude `--plugin-dir`, Codex `skillRoots`, Antigravity `skills.json`), so regular bots never receive it.
+// `agentWiring` (Claude `--plugin-dir`, Codex `skillRoots`, Antigravity `config/skills/`), so regular bots never receive it.
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./durable/atomic";
@@ -117,7 +117,7 @@ For **any visual tool** (a browser site tool, or a component copying a page's lo
 /**
  * Ensures `<dataDir>/maintainer-skills/botling-maintainer/SKILL.md` exists and matches `MAINTAINER_SKILL_TEXT`,
  * writing atomically only when missing or outdated. Returns `<dataDir>/maintainer-skills` (the skill root for
- * `claudeSkillFolders`, Codex `skillRoots`, and Antigravity `skills.json`), or null if writing fails.
+ * `claudeSkillFolders`, Codex `skillRoots`, and Antigravity `config/skills/`), or null if writing fails.
  */
 export function ensureMaintainerSkill(dataDir: string): string | null {
   const root = join(dataDir, "maintainer-skills");

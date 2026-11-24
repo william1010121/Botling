@@ -69,7 +69,7 @@ export function claudeWiring(contributions: AgentContributions, skillDirs: reado
 
 /**
  * The skill folders for engines that are pointed at folders of skills (Codex's `skills/extraRoots/set`, Antigravity's
- * `skills.json`): every plugin's, its Claude part's too, each through `place` (the path that stays the same while a shipped
+ * `config/skills/`): every plugin's, its Claude part's too, each through `place` (the path that stays the same while a shipped
  * plugin's override comes or goes, server.ts), without repeats.
  */
 export function skillRootsWiring(contributions: AgentContributions, place: (plugin: string, root: string) => string = (_plugin, root) => root): string[] {
