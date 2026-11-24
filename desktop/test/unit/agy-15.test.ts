@@ -91,16 +91,56 @@ describe("ACP 1.5.x runtime detection, spawn args, verification, and helper reso
     expect(resolveAgyFileHelper(agyBin, fakeHome)).toBe(sibling);
   });
 
-  it("auto-detects ~/.local/bin/agy on darwin arm64 only when unset (respecting explicit empty env override)", () => {
-    const fakeHome = temp("agy-15-detect-");
-    mkdirSync(join(fakeHome, ".local", "bin"), { recursive: true });
-    const agyBin = join(fakeHome, ".local", "bin", "agy");
-    writeFileSync(agyBin, "bin");
-    if (process.platform === "darwin" && process.arch === "arm64") {
-      expect(agyRuntimeChoice({}, { HOME: fakeHome }).effective).toBe(agyBin);
+  it("auto-detects ~/.local/bin/agy when unset and auto-upgrades legacy managed 1.4.3 paths on darwin arm64", () => {
+    const realPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    const realArch = Object.getOwnPropertyDescriptor(process, "arch")!;
+    const setHost = (platform: string, arch: string) => {
+      Object.defineProperty(process, "platform", { value: platform });
+      Object.defineProperty(process, "arch", { value: arch });
+    };
+    try {
+      setHost("darwin", "arm64");
+      const fakeHome = temp("agy-15-detect-");
+      const agyBin = join(fakeHome, ".local", "bin", "agy");
+      const legacy14 = join(fakeHome, "Library/Application Support/Botling/runtimes/antigravity/1.4.3/agy_acp_server.par");
+      const legacy14V3 = join(fakeHome, "Library/Application Support/Botling 3/runtimes/antigravity/1.4.3/agy_acp_server.par");
+
+      // When ~/.local/bin/agy is absent, legacy managed 1.4.3 falls back cleanly.
+      expect(agyRuntimeChoice({}, { HOME: fakeHome })).toEqual({ saved: null, override: null, effective: null });
+      expect(agyRuntimeChoice({ agyAcpPath: legacy14 }, { HOME: fakeHome })).toEqual({
+        saved: legacy14, override: null, effective: legacy14,
+      });
+
+      // When ~/.local/bin/agy is present: blank and legacy managed 1.4.3 auto-upgrade.
+      mkdirSync(join(fakeHome, ".local", "bin"), { recursive: true });
+      writeFileSync(agyBin, "bin");
+      expect(agyRuntimeChoice({}, { HOME: fakeHome })).toEqual({ saved: null, override: null, effective: agyBin });
+      expect(agyRuntimeChoice({ agyAcpPath: legacy14 }, { HOME: fakeHome })).toEqual({
+        saved: legacy14, override: null, effective: agyBin,
+      });
+      expect(agyRuntimeChoice({ agyAcpPath: legacy14V3 }, { HOME: fakeHome })).toEqual({
+        saved: legacy14V3, override: null, effective: agyBin,
+      });
+
+      // Explicit custom non-legacy saved paths are preserved even when ~/.local/bin/agy exists.
+      expect(agyRuntimeChoice({ agyAcpPath: "/custom/agy_acp_server.par" }, { HOME: fakeHome }).effective).toBe("/custom/agy_acp_server.par");
+      expect(agyRuntimeChoice({ agyAcpPath: "/custom/path/agy" }, { HOME: fakeHome }).effective).toBe("/custom/path/agy");
+      expect(agyRuntimeChoice({ agyAcpPath: join(fakeHome, "custom/1.4.3/agy_acp_server.par") }, { HOME: fakeHome }).effective).toBe(join(fakeHome, "custom/1.4.3/agy_acp_server.par"));
+
+      // BOTLING_AGY_ACP_PATH override always wins; explicit empty string disables auto-detection.
+      expect(agyRuntimeChoice({ agyAcpPath: legacy14 }, { HOME: fakeHome, BOTLING_AGY_ACP_PATH: "/override/agy" })).toEqual({
+        saved: legacy14, override: "/override/agy", effective: "/override/agy",
+      });
+      expect(agyRuntimeChoice({}, { HOME: fakeHome, BOTLING_AGY_ACP_PATH: "" }).effective).toBeNull();
+      expect(agyRuntimeChoice({ agyAcpPath: legacy14 }, { HOME: fakeHome, BOTLING_AGY_ACP_PATH: "" }).effective).toBe(legacy14);
+
+      // Non-darwin/arm64 host never auto-upgrades.
+      setHost("linux", "x64");
+      expect(agyRuntimeChoice({ agyAcpPath: legacy14 }, { HOME: fakeHome }).effective).toBe(legacy14);
+    } finally {
+      Object.defineProperty(process, "platform", realPlatform);
+      Object.defineProperty(process, "arch", realArch);
     }
-    expect(agyRuntimeChoice({}, { HOME: fakeHome, BOTLING_AGY_ACP_PATH: "" }).effective).toBeNull();
-    expect(agyRuntimeChoice({ agyAcpPath: "/custom/agy_acp_server.par" }, { HOME: fakeHome }).effective).toBe("/custom/agy_acp_server.par");
   });
 });
 

@@ -57,3 +57,28 @@ it('keeps a rejected draft visible, saves a corrected path, and explains the env
   expect(calls.filter(c=>c.type==='settings.set')).toHaveLength(3);
  } finally {await act(async()=>root.unmount());host.remove();(globalThis as any).IS_REACT_ACT_ENVIRONMENT=false;}
 });
+
+it("describes ACP 1.5.x auto-detection and surfaces auto-upgrade from legacy managed 1.4.3", async () => {
+ const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
+ (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+ const legacy14 = "/Users/x/Library/Application Support/Botling/runtimes/antigravity/1.4.3/agy_acp_server.par";
+ const agy15 = "/Users/x/.local/bin/agy";
+ const client = {
+  request: async (cmd: any) => {
+   if (cmd.type === "codex.models") return { models: [] };
+   if (cmd.type === "doctor.run") return { checks: [], isRunning: false, checkedAt: null, includedLatest: false, needsAttention: false };
+   if (cmd.type === "agy.runtime.check") return { saved: legacy14, override: null, effective: agy15, valid: true, message: "Official ACP 1.5.x runtime and Botling helper verified." };
+   return {};
+  },
+  onEvent: () => () => {},
+ } as unknown as Client;
+ try {
+  await act(async () => root.render(createElement(SettingsSheet, { client, settings: settingsView({ agyAcpPath: legacy14 }), bot: null, plugins: null, initialSection: "setup", onClose() {} })));
+  const input = host.querySelector<HTMLInputElement>("input[aria-label=\"Official ACP runtime path\"]")!;
+  expect(input.placeholder).toContain("~/.local/bin/agy");
+  expect(host.textContent).toContain("ACP 1.5.x");
+  expect(host.textContent).toContain("~/.local/bin/agy");
+  expect(host.textContent).toContain(`Active path: ${agy15}`);
+  expect(host.textContent).toContain("Auto-upgraded from legacy managed ACP 1.4.3");
+ } finally { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; }
+});

@@ -314,16 +314,17 @@ function AntigravityRuntime({ client, settings, change }: { client: Client; sett
     } catch (failure) { setError(why(failure)); }
     finally { setBusy(false); }
   };
-  return <Group title="Antigravity runtime" note="Official ACP 1.4.3 for macOS arm64. Requires agy_acp_server.par, localharness_external and the verified Botling file helper in the same folder, outside your projects. Antigravity above can install it locally and set this path for you. This path editor does not download or launch files.">
+  return <Group title="Antigravity runtime" note="Official ACP 1.5.x (~/.local/bin/agy, auto-detected when blank or on a legacy managed 1.4.3 path) or ACP 1.4.3 (agy_acp_server.par with localharness_external) for macOS arm64, paired with the verified Botling file helper outside your projects. This path editor does not download or launch files.">
     <Row label="Official ACP runtime path">
-      <input aria-label="Official ACP runtime path" type="text" value={path} disabled={busy} placeholder="/absolute/path/agy_acp_server.par" onChange={event => { setPath(event.target.value); setStatus(null); }} />
+      <input aria-label="Official ACP runtime path" type="text" value={path} disabled={busy} placeholder="Auto-detect ~/.local/bin/agy (or enter path to agy / agy_acp_server.par)" onChange={event => { setPath(event.target.value); setStatus(null); }} />
     </Row>
-    <p className="settings-hint">Takes effect on the next Antigravity launch. BOTLING_AGY_ACP_PATH takes priority over this saved path. Clear the field and save to remove the saved choice.</p>
+    <p className="settings-hint">Leave blank to auto-detect ~/.local/bin/agy. Takes effect on the next Antigravity launch. BOTLING_AGY_ACP_PATH takes priority over this saved path. Clear the field and save to remove the saved choice.</p>
     <div className="settings-actions agy-runtime-actions">
       <button type="button" className="settings-done" disabled={busy} onClick={() => void run(true)}>{busy ? "Verifying…" : "Save and verify"}</button>
       <button type="button" disabled={busy} onClick={() => void run(false)}>Check active runtime</button>
     </div>
     {status?.override && <p className="settings-hint">Environment override active: {status.override}. To use the saved path, remove BOTLING_AGY_ACP_PATH and restart the app.</p>}
+    {!status?.override && status?.saved && status?.effective && status.effective !== status.saved && <p className="settings-hint">Auto-upgraded from legacy managed ACP 1.4.3 to {status.effective}. Clear the field and save to rely on auto-detection.</p>}
     {status?.effective && <p className="settings-hint">Active path: {status.effective}</p>}
     {status?.message && <p className={status.valid ? "settings-hint" : "settings-problem"} role={status.valid ? "status" : "alert"}>{status.message}</p>}
     {error && <p className="settings-problem" role="alert">{error}</p>}

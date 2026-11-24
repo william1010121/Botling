@@ -1,22 +1,37 @@
 import { accessSync, constants, existsSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, normalize } from 'node:path';
 import { verifyAcpRuntime } from './agent/agy-acp';
 import { verifyAgyFileHelper } from './agent/agy-mcp';
 import { isAgy15Command, resolveAgyFileHelper } from './agent/agy-worker-policy';
 import type { RawSettings } from './settings';
 
 const location = 'Settings → Engines and subagents → Antigravity';
+/** True when `saved` points to Botling's legacy managed ACP 1.4.3 runtime path under `home`. */
+export function isLegacyManagedAgy14Path(saved: string, home: string): boolean {
+  const normalized = normalize(saved);
+  const appSupport = normalize(join(home, 'Library', 'Application Support'));
+  if (!normalized.startsWith(appSupport + '/')) return false;
+  return /^Botling(?: [^/]+)?\/runtimes\/antigravity\/1\.4\.3\/agy_acp_server\.par$/.test(normalized.slice(appSupport.length + 1));
+}
+
 export function agyRuntimeChoice(raw: RawSettings, env: NodeJS.ProcessEnv = process.env) {
   const saved = typeof raw.agyAcpPath === 'string' ? raw.agyAcpPath.trim() || null : null;
   // Preserve the explicit nonempty environment override, including invalid values: never silently fall back.
   const override = env.BOTLING_AGY_ACP_PATH || null;
   let detected: string | null = null;
-  // Auto-detect Google's standalone ACP 1.5.x binary (~/.local/bin/agy) when no path is configured and env override is unset.
-  if (!override && !saved && env.BOTLING_AGY_ACP_PATH === undefined && env.HOME && process.platform === 'darwin' && process.arch === 'arm64') {
+  // Auto-detect Google's standalone ACP 1.5.x binary (~/.local/bin/agy) when env override is unset and saved is empty or legacy managed 1.4.3.
+  if (
+    !override &&
+    env.BOTLING_AGY_ACP_PATH === undefined &&
+    env.HOME &&
+    process.platform === 'darwin' &&
+    process.arch === 'arm64' &&
+    (!saved || isLegacyManagedAgy14Path(saved, env.HOME))
+  ) {
     const candidate = join(env.HOME, '.local', 'bin', 'agy');
     if (existsSync(candidate)) detected = candidate;
   }
-  return { saved, override, effective: override ?? saved ?? detected };
+  return { saved, override, effective: override ?? detected ?? saved };
 }
 
 /** Only inspect pinned bytes/signatures/access. Never execute a runtime or perform OAuth. */
