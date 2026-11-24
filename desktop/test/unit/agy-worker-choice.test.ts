@@ -16,7 +16,8 @@ it('uses the workers\' choice, and the head\'s model or effort for what is left 
   expect(agyWorkerModelEffort({...head,workerChoice:()=>({model:null,effort:'high'})})).toEqual({model:'gemini-head',effort:'high'});
   expect(agyWorkerModelEffort({...head,workerChoice:()=>({model:'  gemini-pro ',effort:null})})).toEqual({model:'gemini-pro',effort:'medium'});
   // A blank model, or a level Antigravity does not take, is no choice.
-  expect(agyWorkerModelEffort({...head,workerChoice:()=>({model:'   ',effort:'xhigh'})})).toEqual({model:'gemini-head',effort:'medium'});
+  expect(agyWorkerModelEffort({...head,workerChoice:()=>({model:'   ',effort:'xhigh'})})).toEqual({model:'gemini-head',effort:'xhigh'});
+  expect(agyWorkerModelEffort({...head,workerChoice:()=>({model:'   ',effort:'max'})})).toEqual({model:'gemini-head',effort:'medium'});
   expect(agyWorkerModelEffort({model:undefined,effort:undefined,workerChoice:()=>({})})).toEqual({model:null,effort:null});
   // A choice that cannot be read is none.
   expect(agyWorkerModelEffort({...head,workerChoice:()=>{throw Error('bot gone');}})).toEqual({model:'gemini-head',effort:'medium'});

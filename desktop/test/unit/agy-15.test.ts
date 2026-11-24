@@ -1,0 +1,338 @@
+// Antigravity ACP 1.5.x compatibility (Botling 3.1-A): single Go binary `agy acp`, thought_level (incl. xhigh,
+// skipped cleanly on Orchestrator models), client-side Full permission without removed mode=yolo, PreToolUse
+// policy hooks + permission gate, mcp_botling_* grant normalization, per-handoff model/effort overrides, and
+// model discovery.
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { AgyAcpProtocol, verifyAcpRuntime, type AcpVerifyDeps } from "../../src/core/agent/agy-acp";
+import { AgyMcpBridge } from "../../src/core/agent/agy-mcp";
+import { AgyWorkers, type AgyWorkerHead } from "../../src/core/agent/agy-workers";
+import {
+  agy15AllowedTools,
+  agySpawnArgs,
+  buildAgy15PolicyHooks,
+  denyToolsMatcher,
+  extractBotlingToolName,
+  isAgy15Command,
+  isSupportedAcpServer,
+  resolveAgyFileHelper,
+} from "../../src/core/agent/agy-worker-policy";
+import { discoverModels } from "../../src/core/agent/model-discovery";
+import { agyRuntimeChoice } from "../../src/core/agy-runtime-settings";
+import { ensureAgyFileHelper } from "../../src/core/agy-runtime-install";
+import type { AgyConfig } from "../../src/core/agent/agy";
+
+const dirs: string[] = [];
+const clients: AgyAcpProtocol[] = [];
+const managers: AgyWorkers[] = [];
+const bridges: AgyMcpBridge[] = [];
+const temp = (prefix: string) => { const d = mkdtempSync(join(tmpdir(), prefix)); dirs.push(d); return d; };
+const tick = async () => { for (let i = 0; i < 15; i++) await Promise.resolve(); };
+
+afterEach(async () => {
+  clients.splice(0).forEach((c) => c.close());
+  for (const m of managers.splice(0)) await m.close();
+  for (const b of bridges.splice(0)) await b.close();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+describe("ACP 1.5.x runtime detection, spawn args, verification, and helper resolution", () => {
+  it("classifies 1.4.3 and 1.5.x server agentInfo and rejects unknown runtimes", () => {
+    expect(isAgy15Command("/Users/x/.local/bin/agy")).toBe(true);
+    expect(isAgy15Command("/opt/rt/agy_acp_server.par")).toBe(false);
+    expect(isSupportedAcpServer({ name: "antigravity-acp", version: "1.4.3" })).toBe("1.4");
+    expect(isSupportedAcpServer({ name: "Antigravity ACP Server", version: "1.5.16" })).toBe("1.5");
+    expect(isSupportedAcpServer({ name: "Antigravity ACP Server", version: "1.5.20-beta" })).toBe("1.5");
+    expect(isSupportedAcpServer({ name: "Antigravity ACP Server", version: "1.4.3" })).toBeNull();
+    expect(isSupportedAcpServer({ name: "other", version: "1.5.16" })).toBeNull();
+    expect(isSupportedAcpServer(null)).toBeNull();
+  });
+
+  it("builds acp subcommand arguments only for 1.5.x and includes addDirs", () => {
+    expect(agySpawnArgs("/rt/agy_acp_server.par", "/home/p", ["/extra"])).toEqual([]);
+    expect(agySpawnArgs("/Users/x/.local/bin/agy", "/home/p", ["/extra1", "/extra2"])).toEqual([
+      "acp", "--gemini-dir", "/home/p", "--app-data-dir", "antigravity-acp",
+      "--add-dir", "/extra1", "--add-dir", "/extra2",
+    ]);
+  });
+
+  it("verifies 1.5.x agy via strict codesign + Google LLC team check without requiring localharness_external", () => {
+    const calls = { codesign: 0, sig15: 0, hash: 0 };
+    let valid15 = true;
+    const deps: AcpVerifyDeps = {
+      platform: "darwin", arch: "arm64", memo: new Map(),
+      identity: () => "dev1:ino9:100:1:1",
+      hash: () => { calls.hash++; return "unused"; },
+      codesign: () => { calls.codesign++; },
+      verify15Signature: () => { calls.sig15++; if (!valid15) throw new Error("not signed by Google LLC"); },
+    };
+    verifyAcpRuntime("/Users/x/.local/bin/agy", deps);
+    verifyAcpRuntime("/Users/x/.local/bin/agy", deps); // memoized
+    expect(calls).toEqual({ codesign: 1, sig15: 1, hash: 0 });
+    deps.memo.clear();
+    valid15 = false;
+    expect(() => verifyAcpRuntime("/Users/x/.local/bin/agy", deps)).toThrow("Google LLC");
+  });
+
+  it("resolves standalone helper from managed dir and materializes it cleanly", () => {
+    const fakeHome = temp("agy-15-home-");
+    const agyBin = join(fakeHome, ".local", "bin", "agy");
+    mkdirSync(join(fakeHome, ".local", "bin"), { recursive: true });
+    writeFileSync(agyBin, "bin");
+    const helperDir = join(fakeHome, "Library/Application Support/Botling/runtimes/antigravity/helper");
+    const helperPath = ensureAgyFileHelper({ destination: helperDir, assertLocal: () => {}, helper: () => Buffer.from("HELPER") });
+    expect(readFileSync(helperPath, "utf8")).toBe("HELPER");
+    expect(resolveAgyFileHelper(agyBin, fakeHome)).toBe(helperPath);
+    // Sibling takes precedence if present.
+    const sibling = join(fakeHome, ".local", "bin", "botling-agy-file-helper");
+    writeFileSync(sibling, "SIB");
+    expect(resolveAgyFileHelper(agyBin, fakeHome)).toBe(sibling);
+  });
+
+  it("auto-detects ~/.local/bin/agy on darwin arm64 only when unset (respecting explicit empty env override)", () => {
+    const fakeHome = temp("agy-15-detect-");
+    mkdirSync(join(fakeHome, ".local", "bin"), { recursive: true });
+    const agyBin = join(fakeHome, ".local", "bin", "agy");
+    writeFileSync(agyBin, "bin");
+    if (process.platform === "darwin" && process.arch === "arm64") {
+      expect(agyRuntimeChoice({}, { HOME: fakeHome }).effective).toBe(agyBin);
+    }
+    expect(agyRuntimeChoice({}, { HOME: fakeHome, BOTLING_AGY_ACP_PATH: "" }).effective).toBeNull();
+    expect(agyRuntimeChoice({ agyAcpPath: "/custom/agy_acp_server.par" }, { HOME: fakeHome }).effective).toBe("/custom/agy_acp_server.par");
+  });
+});
+
+describe("ACP 1.5.x PreToolUse policy hooks and tool-name normalization", () => {
+  it("normalizes ACP 1.4.3 and 1.5.x Botling MCP tool names", () => {
+    expect(extractBotlingToolName("mcp_botling_read_file")).toBe("read_file");
+    expect(extractBotlingToolName("", "Run mcp_botling_write_file")).toBe("write_file");
+    expect(extractBotlingToolName("botling_run_command")).toBe("run_command");
+    expect(extractBotlingToolName("read_file", "File a.txt")).toBe("");
+  });
+
+  it("generates RE2-safe default-deny PreToolUse hooks for Head and Worker boundaries", () => {
+    const headHooks = buildAgy15PolicyHooks({ worker: false, full: true, specLocked: true }) as any;
+    const headMatcher = headHooks["botling-policy"].PreToolUse[0].matcher as string;
+    expect(headMatcher).not.toContain("(?!"); // Go RE2 forbids negative lookahead
+    const headRe = new RegExp(headMatcher);
+    expect(headRe.test("mcp_botling_app_handoff")).toBe(false);
+    expect(headRe.test("mcp_botling_read_file")).toBe(false);
+    expect(headRe.test("finish")).toBe(false);
+    for (const blocked of ["read_file", "write_file", "edit_file", "run_command", "invoke_subagent", "define_subagent", "manage_subagents", "send_message", "swarm", "schedule", "run_workflow", "ask_question", "future_builtin_tool"]) {
+      expect(headRe.test(blocked), `head should deny ${blocked}`).toBe(true);
+    }
+
+    const lockedWorkerRe = new RegExp((buildAgy15PolicyHooks({ worker: true, full: true, specLocked: true }) as any)["botling-policy"].PreToolUse[0].matcher);
+    expect(lockedWorkerRe.test("read_file")).toBe(false);
+    expect(lockedWorkerRe.test("search_web")).toBe(false);
+    expect(lockedWorkerRe.test("mcp_botling_run_command")).toBe(false);
+    expect(lockedWorkerRe.test("write_file")).toBe(true);
+    expect(lockedWorkerRe.test("edit_file")).toBe(true);
+    expect(lockedWorkerRe.test("run_command")).toBe(true);
+    expect(lockedWorkerRe.test("invoke_subagent")).toBe(true);
+    expect(lockedWorkerRe.test("swarm")).toBe(true);
+
+    const openWorkerRe = new RegExp((buildAgy15PolicyHooks({ worker: true, full: true, specLocked: false }) as any)["botling-policy"].PreToolUse[0].matcher);
+    expect(openWorkerRe.test("write_file")).toBe(false);
+    expect(openWorkerRe.test("edit_file")).toBe(false);
+    expect(openWorkerRe.test("run_command")).toBe(true);
+    expect(openWorkerRe.test("invoke_subagent")).toBe(true);
+
+    expect(agy15AllowedTools({ worker: true, full: false, specLocked: false })).toEqual(["finish"]);
+    expect(new RegExp(denyToolsMatcher(["finish"], ["mcp_botling_"])).test("mcp_other_tool")).toBe(true);
+  });
+
+  it("AgyMcpBridge.grant accepts mcp_botling_* titles and strips ACP 1.5.x toolSummary/toolAction metadata", async () => {
+    const cwd = temp("agy-15-bridge-");
+    mkdirSync(join(cwd, "private-profile"));
+    writeFileSync(join(cwd, "hello.txt"), "ok");
+    const bridge = new AgyMcpBridge(cwd, join(cwd, "private-profile"), undefined, undefined, undefined, () => false);
+    bridges.push(bridge);
+    bridge.grant("mcp_botling_run_command", { command: "echo hi", toolSummary: "Echo hi", toolAction: "Running echo" });
+    // Grant key matches normalized { command: "echo hi" } without toolSummary/toolAction.
+    expect((bridge as any).grants.size).toBe(1);
+    expect([...(bridge as any).grants.keys()][0]).toBe('run_command:{"command":"echo hi"}');
+  });
+});
+
+describe("AgyAcpProtocol on ACP 1.5.x", () => {
+  function harness15(configExtra: Partial<AgyConfig> = {}) {
+    const frames: any[] = [], items: any[] = [], errors: Error[] = [];
+    const client = new AgyAcpProtocol(
+      { command: "/Users/x/.local/bin/agy", cwd: "/owned", sessionId: "old", resume: false, ...configExtra },
+      (m) => frames.push(m),
+      (i) => items.push(i),
+      (e) => errors.push(e),
+      { localToolEvents: true },
+    );
+    clients.push(client);
+    const reply = (result: any) => client.receive({ jsonrpc: "2.0", id: frames.findLast((f) => f.method && f.id).id, result });
+    const replyErr = (code: number, message: string) => client.receive({ jsonrpc: "2.0", id: frames.findLast((f) => f.method && f.id).id, error: { code, message } });
+    return { client, frames, items, errors, reply, replyErr };
+  }
+
+  it("supports thought_level=xhigh, skips thought_level on Orchestrator without -32602, and keeps wireMode=default under bypassPermissions", async () => {
+    // Case 1: Gemini 4 Neon with xhigh + Full permission
+    const h1 = harness15({ model: "gemini-4-neon-xhigh", effort: "xhigh", bypassPermissions: true });
+    const done1 = h1.client.send("hi", "u1");
+    h1.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" }, agentCapabilities: { loadSession: true } });
+    await tick();
+    const sessionNew = h1.frames.at(-1);
+    expect(sessionNew.method).toBe("session/new");
+    expect(sessionNew.params._meta.disableBuiltInTools).toBe(true);
+    h1.reply({
+      sessionId: "s1",
+      models: { currentModelId: "gemini-4-neon-high", availableModels: [{ modelId: "gemini-4-neon-xhigh" }, { modelId: "gemini-pro-orchestrator-neon" }] },
+      configOptions: [
+        { id: "model", currentValue: "gemini-4-neon" },
+        { id: "thought_level", currentValue: "high", options: [{ value: "low" }, { value: "medium" }, { value: "high" }, { value: "xhigh" }] },
+        { id: "mode", currentValue: "default" },
+      ],
+    });
+    await tick();
+    // Must request wire mode "default", NEVER removed "yolo"
+    expect(h1.frames.at(-1)).toMatchObject({ method: "session/set_config_option", params: { configId: "mode", value: "default" } });
+    h1.reply({ configOptions: [{ id: "model", currentValue: "gemini-4-neon" }, { id: "thought_level", currentValue: "high", options: [{ value: "low" }, { value: "medium" }, { value: "high" }, { value: "xhigh" }] }, { id: "mode", currentValue: "default" }] });
+    await tick();
+    expect(h1.frames.at(-1)).toMatchObject({ method: "session/set_model", params: { modelId: "gemini-4-neon-xhigh" } });
+    h1.reply({});
+    await tick();
+    expect(h1.frames.at(-1)).toMatchObject({ method: "session/set_config_option", params: { configId: "thought_level", value: "xhigh" } });
+    h1.reply({ configOptions: [{ id: "model", currentValue: "gemini-4-neon" }, { id: "thought_level", currentValue: "xhigh" }, { id: "mode", currentValue: "default" }] });
+    await tick();
+    // Second verifyMode + per-turn verifyMode
+    h1.reply({ configOptions: [{ id: "mode", currentValue: "default" }] });
+    await tick();
+    h1.reply({ configOptions: [{ id: "mode", currentValue: "default" }] });
+    await tick();
+    expect(h1.client.fullPermissionActive).toBe(true);
+    expect(h1.frames.at(-1).method).toBe("session/prompt");
+    // While turn is active: native run_command is auto-denied; Botling app_handoff and read_file are auto-allowed.
+    h1.client.receive({ jsonrpc: "2.0", id: 201, method: "session/request_permission", params: { sessionId: "s1", toolCall: { name: "run_command", title: "echo hi", rawInput: {} }, options: [{ kind: "allow_once", optionId: "allow" }, { kind: "reject_once", optionId: "deny" }] } });
+    expect(h1.frames.at(-1)).toMatchObject({ id: 201, result: { outcome: { outcome: "selected", optionId: "deny" } } });
+    h1.client.receive({ jsonrpc: "2.0", id: 202, method: "session/request_permission", params: { sessionId: "s1", toolCall: { name: "mcp_botling_read_file", title: "Run mcp_botling_read_file", rawInput: { path: "a" } }, options: [{ kind: "allow_once", optionId: "allow" }, { kind: "reject_once", optionId: "deny" }] } });
+    expect(h1.frames.at(-1)).toMatchObject({ id: 202, result: { outcome: { outcome: "selected", optionId: "allow" } } });
+    h1.client.receive({ jsonrpc: "2.0", id: h1.frames.findLast((f) => f.method === "session/prompt").id, result: { stopReason: "end_turn" } });
+    expect(await done1).toBe(true);
+    expect(h1.errors).toEqual([]);
+    // Hot-switch model to Orchestrator + effort xhigh
+    expect(h1.client.canApplySettings({ model: "gemini-pro-orchestrator-neon", effort: "xhigh" })).toBe(true);
+
+    // Case 2: Orchestrator model omits thought_level via config_option_update -> skips set_config_option(thought_level) cleanly
+    const h2 = harness15({ model: "gemini-pro-orchestrator-neon", effort: "high" });
+    const done2 = h2.client.send("hi", "u2");
+    h2.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" }, agentCapabilities: { loadSession: true } });
+    await tick();
+    h2.reply({
+      sessionId: "s2",
+      models: { currentModelId: "gemini-4-neon-high", availableModels: [{ modelId: "gemini-pro-orchestrator-neon" }] },
+      configOptions: [{ id: "model", currentValue: "gemini-4-neon" }, { id: "thought_level", currentValue: "high" }, { id: "mode", currentValue: "default" }],
+    });
+    await tick();
+    h2.reply({ configOptions: [{ id: "model", currentValue: "gemini-4-neon" }, { id: "thought_level", currentValue: "high" }, { id: "mode", currentValue: "default" }] });
+    await tick();
+    // session/set_model to Orchestrator triggers config_option_update without thought_level
+    h2.client.receive({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "s2", update: { sessionUpdate: "config_option_update", configOptions: [{ id: "model", currentValue: "gemini-pro-orchestrator-neon" }, { id: "mode", currentValue: "default" }] } } });
+    h2.reply({});
+    await tick();
+    // Next call must be verifyMode (NOT thought_level!)
+    expect(h2.frames.at(-1)).toMatchObject({ method: "session/set_config_option", params: { configId: "mode", value: "default" } });
+    h2.reply({ configOptions: [{ id: "mode", currentValue: "default" }] });
+    await tick();
+    h2.reply({ configOptions: [{ id: "mode", currentValue: "default" }] });
+    await tick();
+    expect(h2.frames.some((f) => f.params?.configId === "thought_level")).toBe(false);
+    expect(h2.frames.at(-1).method).toBe("session/prompt");
+    h2.client.receive({ jsonrpc: "2.0", id: h2.frames.at(-1).id, result: { stopReason: "end_turn" } });
+    expect(await done2).toBe(true);
+    expect(h2.errors).toEqual([]);
+  });
+
+  it("tolerates -32602 race when thought_level is rejected before config_option_update arrives", async () => {
+    const h = harness15({ model: "gemini-pro-orchestrator-neon", effort: "high" });
+    const done = h.client.send("hi", "u3");
+    h.reply({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" }, agentCapabilities: { loadSession: true } });
+    await tick();
+    h.reply({
+      sessionId: "s3",
+      models: { currentModelId: "gemini-4-neon-high", availableModels: [{ modelId: "gemini-pro-orchestrator-neon" }] },
+      configOptions: [{ id: "thought_level", currentValue: "high" }, { id: "mode", currentValue: "default" }],
+    });
+    await tick();
+    h.reply({ configOptions: [{ id: "thought_level", currentValue: "high" }, { id: "mode", currentValue: "default" }] });
+    await tick();
+    h.reply({}); // set_model without prior config_option_update
+    await tick();
+    expect(h.frames.at(-1)).toMatchObject({ method: "session/set_config_option", params: { configId: "thought_level", value: "high" } });
+    h.replyErr(-32602, 'Thinking level "high" is not offered for model "Orchestrator (Neon)"');
+    await tick();
+    expect(h.frames.at(-1)).toMatchObject({ method: "session/set_config_option", params: { configId: "mode", value: "default" } });
+    h.reply({ configOptions: [{ id: "mode", currentValue: "default" }] });
+    await tick();
+    h.reply({ configOptions: [{ id: "mode", currentValue: "default" }] });
+    await tick();
+    h.client.receive({ jsonrpc: "2.0", id: h.frames.at(-1).id, result: { stopReason: "end_turn" } });
+    expect(await done).toBe(true);
+    expect(h.errors).toEqual([]);
+  });
+});
+
+describe("AgyWorkers per-handoff model and effort overrides", () => {
+  it("applies optional model and effort (including xhigh) per handoff and keeps them across follow-ups", async () => {
+    const home = temp("agy-15-handoff-");
+    const starts: AgyConfig[] = [];
+    const handlers: any[] = [];
+    const events: any[] = [];
+    const m = new AgyWorkers(
+      { command: "/Users/x/.local/bin/agy", cwd: home, acpHome: home, sessionId: "owner", resume: false, systemPrompt: "coord", workerInstructions: "worker", model: "gemini-4-neon-high", effort: "medium" },
+      (e) => events.push(e),
+      () => {},
+      (config, h) => {
+        starts.push(config);
+        handlers.push(h);
+        const head: AgyWorkerHead = { start() {}, send() {}, answer() {}, async terminate() { return { killed: [], forced: false }; } };
+        return head;
+      },
+    );
+    managers.push(m);
+
+    const a = await m.tool("app_handoff", { instructions: "deep work", model: "gemini-pro-orchestrator-neon", effort: "xhigh" });
+    expect(starts[0]).toMatchObject({ worker: true, model: "gemini-pro-orchestrator-neon", effort: "xhigh" });
+    expect(events.find((e) => e.kind === "subagentRuntime" && e.id === a.task_id)).toMatchObject({ model: "gemini-pro-orchestrator-neon", runtime: { engine: "agy", reasoningEffort: "xhigh" } });
+    await expect(m.tool("app_handoff", { instructions: "bad effort", effort: "max" })).rejects.toThrow("Unsupported Antigravity worker effort");
+
+    // Follow-up preserves the handoff's chosen model/effort override.
+    handlers[0].onItem({ kind: "init", sessionId: "11111111-2222-4333-8444-555555555555" });
+    handlers[0].onItem({ kind: "result", ok: true, text: "done", error: "", subtype: "end_turn" });
+    await new Promise((r) => setImmediate(r));
+    m.beginReport(a.task_id, 1);
+    await m.tool("app_task_checkpoint", { task_id: a.task_id, run: 1, outcome: "blocked", evidence: "need follow-up" });
+    await m.tool("app_send_message", { task_id: a.task_id, run: 1, message: "continue" });
+    expect(starts[1]).toMatchObject({ resume: true, model: "gemini-pro-orchestrator-neon", effort: "xhigh" });
+  });
+});
+
+describe("Model discovery with ACP 1.5.x", () => {
+  it("accepts Antigravity ACP Server 1.5.x and sends _meta.disableBuiltInTools", async () => {
+    const dir = temp("agy-15-discover-");
+    const script = join(dir, "fake-15.cjs");
+    const log = join(dir, "reqs.jsonl");
+    writeFileSync(script, `
+const fs = require("fs");
+require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line);
+  fs.appendFileSync(${JSON.stringify(log)}, line + "\\n");
+  const send = (result) => console.log(JSON.stringify({ jsonrpc: "2.0", id: m.id, result }));
+  if (m.method === "initialize") send({ protocolVersion: 1, agentInfo: { name: "Antigravity ACP Server", version: "1.5.16" } });
+  if (m.method === "session/new") send({ sessionId: "s", models: { currentModelId: "gemini-4-neon-high", availableModels: [{ modelId: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" }, { modelId: "gemini-pro-orchestrator-neon", name: "Orchestrator (Neon)" }] } });
+});
+`);
+    const res = await discoverModels("agy", { file: process.execPath, prefixArgs: [script] });
+    expect(res.status).toBe("ready");
+    expect(res.models.map((m) => m.id)).toEqual(["gemini-4-neon-high", "gemini-pro-orchestrator-neon"]);
+    const reqs = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    expect(reqs[1].params._meta.disableBuiltInTools).toBe(true);
+  });
+});

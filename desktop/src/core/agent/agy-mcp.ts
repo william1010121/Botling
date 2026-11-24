@@ -13,6 +13,7 @@ import { inSpec, shellWritesSpec, specRoots, SPEC_DENIED } from '../spec-guard';
 import { appTools, workerAppTools } from '../app-tools/registry';
 import { isBotTool, type BotToolName } from '../bot-tools';
 import { shippedHelperSha } from './agy-helper-trust';
+import { extractBotlingToolName } from './agy-worker-policy';
 
 export function verifyAgyFileHelper(path: string | undefined, workspace: string) {
   if(!path || !isAbsolute(path) || realpathSync(path)!==resolve(path))throw new Error('Canonical verified file helper path required.');
@@ -103,12 +104,23 @@ export class AgyMcpBridge {
   /** Called only from an explicit allow-once answer to ACP's matching tool card. */
   grant(title: string, args: Args) {
     if (this.stopped) return;
-    const name = title.startsWith('botling_') ? title.slice('botling_'.length) : '';
-    if (!this.tools.some(t=>t.name===name)) return;
+    const name = extractBotlingToolName(title);
+    const tool = this.tools.find(t=>t.name===name);
+    if (!tool) return;
+    // ACP 1.5.x attaches synthetic UI metadata (toolSummary/toolAction) to rawInput but strips it before tools/call.
+    const props = (tool.inputSchema as { properties?: Record<string, unknown> }).properties ?? {};
+    const stripMeta = (input: Args): Args => {
+      let cleaned: Args | undefined;
+      for (const meta of ['toolSummary', 'toolAction']) {
+        if (meta in input && !(meta in props)) { cleaned ??= { ...input }; delete cleaned[meta]; }
+      }
+      return cleaned ?? input;
+    };
+    args = stripMeta(args);
     const nested = args.arguments;
     if (nested && typeof nested === 'object' && !Array.isArray(nested)) {
       let actual: Args;
-      try { actual = normalizeFileArgs(name, nested as Args); args = normalizeFileArgs(name, args); } catch { return; }
+      try { actual = normalizeFileArgs(name, stripMeta(nested as Args)); args = normalizeFileArgs(name, args); } catch { return; }
       if (Object.keys(actual).some(key => key in args && canonical(args[key]) !== canonical(actual[key]))) return;
       args = actual;
     }

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { childEnvironment } from './runner';
 import { resolveExecutable } from '../process/executable';
 import { processTreeAdapter } from '../process/tree';
-import { ACP_VERSION } from './agy-acp';
+import { agySpawnArgs, isAgy15Command, isSupportedAcpServer } from './agy-worker-policy';
 import type { ModelDiscovery, ModelEngine, DiscoveredModel } from '../../contract/model-discovery';
 
 type Obj = Record<string, any>;
@@ -43,9 +43,10 @@ export async function discoverModels(engine: ModelEngine, command: DiscoveryComm
     if (engine === 'claude') args = ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--strict-mcp-config', '--tools', '', '--settings', '{"disableAllHooks":true}'];
     else if (engine === 'codex') args = ['app-server'];
     else {
-      args = [];
       // A disposable profile: never alter a bot conversation or global hooks/trust settings.
       const home = join(scratch, 'profile');
+      const is15 = isAgy15Command(command.file);
+      args = is15 ? agySpawnArgs(command.file, home) : [];
       mkdirSync(join(home, 'antigravity-acp'), { recursive: true, mode: 0o700 });
       mkdirSync(join(home, 'config'), { recursive: true, mode: 0o700 });
       writeFileSync(join(home, 'antigravity-acp/settings.json'), '{"auth":{"type":"oauth-personal"}}', { mode: 0o600 });
@@ -54,6 +55,7 @@ export async function discoverModels(engine: ModelEngine, command: DiscoveryComm
       // Match ACP's existing runtime auth environment. Never send an authenticate request.
       for (const key of Object.keys(env)) if (!['HOME','USER','PATH','TMPDIR','LANG'].includes(key)) delete env[key];
       env.GEMINI_HOME = home;
+      if (is15) env.AGY_CLI_DISABLE_AUTO_UPDATE = '1';
     }
     const proc = processTreeAdapter().spawn(resolveExecutable(command.file, env), [...(command.prefixArgs ?? []), ...args], { env, cwd: engine === 'agy' ? scratch : command.cwd ?? scratch });
     const child = proc.child;
@@ -98,7 +100,7 @@ export async function discoverModels(engine: ModelEngine, command: DiscoveryComm
             if (m.method && m.id !== undefined) { send({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'Discovery client has no action capabilities.' } }); continue; }
             if (m.id === 1) {
               if (engine === 'codex') { send({ jsonrpc: '2.0', method: 'initialized' }); rpc(2, 'account/read', { refreshToken: false }); }
-              else if (m.result?.protocolVersion === 1 && m.result?.agentInfo?.name === 'antigravity-acp' && m.result?.agentInfo?.version === ACP_VERSION) rpc(3, 'session/new', { cwd: scratch, mcpServers: [], _meta: { antigravity: { enabledTools: [] } } });
+              else if (m.result?.protocolVersion === 1 && isSupportedAcpServer(m.result?.agentInfo) !== null) rpc(3, 'session/new', { cwd: scratch, mcpServers: [], _meta: { disableBuiltInTools: true, antigravity: { enabledTools: [] } } });
               else fail('unsupported', 'The ACP runtime did not confirm its supported version.');
             } else if (engine === 'codex' && m.id === 2) {
               if (!m.result?.account && m.result?.requiresOpenaiAuth === true) fail('signed-out', 'Codex requires sign-in. Sign in through Codex, then retry.');

@@ -1,3 +1,8 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join } from "node:path";
+
 // What an app-managed Antigravity WORKER may do. The head (main chat) is not governed here: it keeps `ACP_TOOLS` (agy-acp.ts) and
 // its own `agyBypassPermissions` choice. Everything that decides a worker's permission mode and native tool inventory is in
 // this file, so going back is one constant each.
@@ -53,4 +58,167 @@ export function agyWorkerEnabledTools(options: { full: boolean; specLocked: bool
 export function agyWorkerBypass(config: { bypassPermissions?: boolean; workerBypassPermissions?: () => boolean }): boolean {
   if (!config.workerBypassPermissions) return config.bypassPermissions === true;
   try { return config.workerBypassPermissions() === true; } catch { return false; }
+}
+
+/** Built-in read/search/web/image tools allowed for an ACP 1.5.x worker in Full permission (adds 1.5.x `read_file`). */
+export const AGY_15_WORKER_NATIVE_READ_TOOLS: readonly string[] = ["read_file", ...AGY_WORKER_NATIVE_TOOLS];
+
+/** Built-in write tools allowed for an ACP 1.5.x worker in Full permission when not spec-locked (adds 1.5.x `write_file`). */
+export const AGY_15_WORKER_NATIVE_WRITE_TOOLS: readonly string[] = ["write_file", ...AGY_WORKER_NATIVE_WRITE_TOOLS];
+
+/**
+ * Exact built-in tool names allowed under ACP 1.5.x for a session (head or worker).
+ * Default-deny: native shell (`run_command`), native subagents/swarm (`invoke_subagent`, `define_subagent`,
+ * `manage_subagents`, `send_message`, `swarm`), workflows, schedules and interactive prompts are NEVER included.
+ */
+export function agy15AllowedTools(options: { worker: boolean; full: boolean; specLocked: boolean }): string[] {
+  const base = ["finish"];
+  if (!options.worker || !AGY_WORKER_NATIVE_TOOLS_ENABLED || !options.full) return base;
+  return [...base, ...AGY_15_WORKER_NATIVE_READ_TOOLS, ...(options.specLocked ? [] : AGY_15_WORKER_NATIVE_WRITE_TOOLS)];
+}
+
+/** Extract the Botling MCP tool name from ACP 1.4.3 (`botling_*`) or 1.5.x (`mcp_botling_*`, `Run mcp_botling_*`). */
+export function extractBotlingToolName(name: string, title = ""): string {
+  for (const raw of [name, title]) {
+    if (!raw) continue;
+    if (raw.startsWith("mcp_botling_")) return raw.slice("mcp_botling_".length);
+    if (raw.startsWith("Run mcp_botling_")) return raw.slice("Run mcp_botling_".length);
+    if (raw.startsWith("botling_")) return raw.slice("botling_".length);
+  }
+  return "";
+}
+
+const escapeRegexChar = (ch: string) => ch.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
+
+/**
+ * Build a pure RE2-compatible regex matching every tool name NOT in `exact` and NOT starting with any of `prefixes`.
+ * Used in ACP 1.5.x `PreToolUse` hook matchers so unauthorized built-ins (including any future built-in tools) are
+ * hard-denied before execution without shell argument parsing or injection surface.
+ */
+export function denyToolsMatcher(exact: readonly string[], prefixes: readonly string[]): string {
+  interface Node { end: boolean; prefix: boolean; children: Map<string, Node> }
+  const node = (): Node => ({ end: false, prefix: false, children: new Map() });
+  const root = node();
+  const insert = (str: string, kind: "end" | "prefix") => {
+    let cur = root;
+    for (const ch of str) {
+      let next = cur.children.get(ch);
+      if (!next) { next = node(); cur.children.set(ch, next); }
+      cur = next;
+    }
+    cur[kind] = true;
+  };
+  for (const s of exact) insert(s, "end");
+  for (const p of prefixes) insert(p, "prefix");
+  const build = (cur: Node): string | null => {
+    if (cur.prefix) return null;
+    const parts: string[] = [];
+    if (!cur.end) parts.push("$");
+    const keys = [...cur.children.keys()].sort();
+    if (keys.length === 0) {
+      parts.push(".+");
+    } else {
+      parts.push(`[^${keys.map(escapeRegexChar).join("")}].*`);
+      for (const ch of keys) {
+        const sub = build(cur.children.get(ch)!);
+        if (sub !== null) parts.push(`${escapeRegexChar(ch)}(?:${sub})`);
+      }
+    }
+    return parts.join("|");
+  };
+  const body = build(root);
+  return body === null ? "^$" : `^(?:${body})$`;
+}
+
+/**
+ * Profile `config/hooks.json` written for ACP 1.5.x sessions. Enforces Botling's strict Head (no local built-ins)
+ * and Worker (allowlisted read/write only in Full permission; never shell/subagent/swarm/specLocked writes) policy
+ * via `PreToolUse` before any tool can execute.
+ */
+export function buildAgy15PolicyHooks(options: { worker: boolean; full: boolean; specLocked: boolean }): Record<string, unknown> {
+  const allowed = agy15AllowedTools(options);
+  const reason = options.worker
+    ? "Blocked by Botling worker policy: use Botling MCP tools (no native shell, subagents, or unauthorized writes)."
+    : "Blocked by Botling coordinator policy: use only Botling MCP tools; built-in local tools and native subagents are disabled.";
+  const payload = JSON.stringify({ decision: "deny", reason });
+  return {
+    "botling-policy": {
+      PreToolUse: [
+        {
+          matcher: denyToolsMatcher(allowed, ["mcp_botling_"]),
+          hooks: [
+            {
+              type: "command",
+              command: `printf '%s\\n' '${payload.replace(/'/g, "'\\''")}'`,
+              timeout: 5,
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+export const ACP_VERSION_14 = "1.4.3";
+export const AGY_15_TEAM_ID = "EQHXZ8M8AV";
+
+/** True when `command` targets the Antigravity 1.5.x single Go binary (`agy`) rather than legacy 1.4.3 `agy_acp_server.par`. */
+export const isAgy15Command = (command: string): boolean => basename(command) === "agy";
+
+/** Classify a verified ACP `initialize` `agentInfo` as `"1.4"`, `"1.5"`, or `null` (unverified). */
+export function isSupportedAcpServer(agentInfo: unknown): "1.4" | "1.5" | null {
+  if (!agentInfo || typeof agentInfo !== "object") return null;
+  const info = agentInfo as { name?: unknown; version?: unknown };
+  if (info.name === "antigravity-acp" && info.version === ACP_VERSION_14) return "1.4";
+  if (info.name === "Antigravity ACP Server" && typeof info.version === "string" && /^1\.5\.\d+/.test(info.version)) return "1.5";
+  return null;
+}
+
+/** CLI arguments for launching the ACP server: `agy acp --gemini-dir ... --app-data-dir antigravity-acp` for 1.5.x, `[]` for 1.4.3. */
+export function agySpawnArgs(command: string, home: string, addDirs: readonly string[] = []): string[] {
+  if (!isAgy15Command(command)) return [];
+  return ["acp", "--gemini-dir", home, "--app-data-dir", "antigravity-acp", ...addDirs.flatMap((dir) => ["--add-dir", dir])];
+}
+
+/**
+ * Locate `botling-agy-file-helper` for an Antigravity runtime.
+ * Prefers a sibling next to `command` (1.4.3 managed dir or custom bundle); for a standalone 1.5.x `agy` binary
+ * (such as `~/.local/bin/agy`), also checks Botling's managed runtime directories.
+ */
+export function resolveAgyFileHelper(command: string, homeDir = homedir()): string {
+  const sibling = join(dirname(command), "botling-agy-file-helper");
+  if (existsSync(sibling)) return sibling;
+  if (isAgy15Command(command)) {
+    const base = join(homeDir, "Library/Application Support/Botling/runtimes/antigravity");
+    for (const candidate of [join(base, "helper", "botling-agy-file-helper"), join(base, "1.4.3", "botling-agy-file-helper")]) {
+      if (existsSync(candidate)) return candidate;
+    }
+  }
+  return sibling;
+}
+
+/** Verify that an ACP 1.5.x `agy` binary is signed by Google LLC (`TeamIdentifier=EQHXZ8M8AV`, `Identifier=cli`). Never executes the binary. */
+export function verifyAgy15Signature(path: string) {
+  const res = spawnSync("/usr/bin/codesign", ["-dv", "--verbose=2", path], { encoding: "utf8", timeout: 10_000 });
+  const info = `${res.stdout ?? ""}\n${res.stderr ?? ""}`;
+  if (res.status !== 0 || !info.includes(`TeamIdentifier=${AGY_15_TEAM_ID}`) || !info.includes("Identifier=cli")) {
+    throw new Error("ACP 1.5.x binary is not signed by Google LLC; no process started.");
+  }
+}
+
+/**
+ * Client-side permission disposition for ACP 1.5.x (where wire mode stays "default" because mode=yolo was removed).
+ * Returns "allow" (auto-approve), "deny" (hard-block unauthorized native tool), or "ask" (show single-action user card).
+ */
+export function agy15PermissionAction(params: {
+  toolName: string; botlingName: string; autoApp: boolean; isLocalBridge: boolean;
+  worker: boolean; full: boolean; fullPermissionActive: boolean; specLocked: boolean;
+}): "allow" | "deny" | "ask" {
+  if (params.botlingName) {
+    if (params.autoApp || (params.fullPermissionActive && params.isLocalBridge)) return "allow";
+    return "ask";
+  }
+  const allowed = agy15AllowedTools({ worker: params.worker, full: params.full, specLocked: params.specLocked });
+  if (!params.toolName || !allowed.includes(params.toolName)) return "deny";
+  return params.worker && params.fullPermissionActive ? "allow" : "ask";
 }

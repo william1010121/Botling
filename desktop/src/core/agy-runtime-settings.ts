@@ -1,7 +1,8 @@
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { verifyAcpRuntime } from './agent/agy-acp';
 import { verifyAgyFileHelper } from './agent/agy-mcp';
+import { isAgy15Command, resolveAgyFileHelper } from './agent/agy-worker-policy';
 import type { RawSettings } from './settings';
 
 const location = 'Settings → Engines and subagents → Antigravity';
@@ -9,7 +10,13 @@ export function agyRuntimeChoice(raw: RawSettings, env: NodeJS.ProcessEnv = proc
   const saved = typeof raw.agyAcpPath === 'string' ? raw.agyAcpPath.trim() || null : null;
   // Preserve the explicit nonempty environment override, including invalid values: never silently fall back.
   const override = env.BOTLING_AGY_ACP_PATH || null;
-  return { saved, override, effective: override ?? saved };
+  let detected: string | null = null;
+  // Auto-detect Google's standalone ACP 1.5.x binary (~/.local/bin/agy) when no path is configured and env override is unset.
+  if (!override && !saved && env.BOTLING_AGY_ACP_PATH === undefined && env.HOME && process.platform === 'darwin' && process.arch === 'arm64') {
+    const candidate = join(env.HOME, '.local', 'bin', 'agy');
+    if (existsSync(candidate)) detected = candidate;
+  }
+  return { saved, override, effective: override ?? saved ?? detected };
 }
 
 /** Only inspect pinned bytes/signatures/access. Never execute a runtime or perform OAuth. */
@@ -17,18 +24,18 @@ export function validateAgyRuntimePath(command: string, workspace: string) {
   try {
     verifyAcpRuntime(command);
     accessSync(command, constants.X_OK);
-    accessSync(join(dirname(command), 'localharness_external'), constants.X_OK);
-    const helper = join(dirname(command), 'botling-agy-file-helper');
+    if (!isAgy15Command(command)) accessSync(join(dirname(command), 'localharness_external'), constants.X_OK);
+    const helper = resolveAgyFileHelper(command);
     verifyAgyFileHelper(helper, workspace);
     accessSync(helper, constants.X_OK);
   } catch (error) {
-    throw new Error(`Antigravity runtime validation failed: ${(error as Error).message}. Open ${location} and select the official macOS arm64 ACP 1.4.3 agy_acp_server.par with localharness_external and the verified Botling file helper in the same folder, outside the project. Legacy CLI remains disabled.`);
+    throw new Error(`Antigravity runtime validation failed: ${(error as Error).message}. Open ${location} and select the official macOS arm64 ACP 1.5.x agy binary (or ACP 1.4.3 agy_acp_server.par with localharness_external) and the verified Botling file helper outside the project. Legacy CLI remains disabled.`);
   }
 }
 
 export function resolveAgyRuntime(raw: RawSettings, workspace: string, env: NodeJS.ProcessEnv = process.env) {
   const { effective, override } = agyRuntimeChoice(raw, env);
-  if (!effective) throw new Error(`Antigravity runtime is not configured. Open Settings → Doctor to install locally, or ${location} to save the official ACP 1.4.3 runtime path. Legacy CLI remains disabled.`);
+  if (!effective) throw new Error(`Antigravity runtime is not configured. Open Settings → Doctor to install locally, or ${location} to save the official ACP runtime path. Legacy CLI remains disabled.`);
   try { validateAgyRuntimePath(effective, workspace); }
   catch (error) { throw new Error(`${(error as Error).message}${override ? ' BOTLING_AGY_ACP_PATH overrides the saved setting; correct or remove that environment variable and restart the app.' : ''}`); }
   return effective;
@@ -36,9 +43,10 @@ export function resolveAgyRuntime(raw: RawSettings, workspace: string, env: Node
 
 export function agyRuntimeStatus(raw: RawSettings, workspace: string) {
   const choice = agyRuntimeChoice(raw);
-  if (process.platform !== "darwin" || process.arch !== "arm64") return { ...choice, valid: false, message: "Antigravity ACP 1.4.3 requires macOS arm64. Automatic local installation is unavailable on this host." };
+  if (process.platform !== "darwin" || process.arch !== "arm64") return { ...choice, valid: false, message: "Antigravity ACP requires macOS arm64. Automatic local installation is unavailable on this host." };
   try {
-    resolveAgyRuntime(raw, workspace);
-    return { ...choice, valid: true, message: 'Official ACP 1.4.3 runtime and Botling helper verified. Project location is checked again at launch; Google sign-in and connection have not been tested.' };
+    const effective = resolveAgyRuntime(raw, workspace);
+    const label = isAgy15Command(effective) ? 'ACP 1.5.x' : 'ACP 1.4.3';
+    return { ...choice, valid: true, message: `Official ${label} runtime and Botling helper verified. Project location is checked again at launch; Google sign-in and connection have not been tested.` };
   } catch (error) { return { ...choice, valid: false, message: (error as Error).message }; }
 }

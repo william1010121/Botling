@@ -249,7 +249,7 @@ describe("Settings' model, effort and permission choices", () => {
     try {
       await tab(host, "Antigravity");
       expect(host.textContent).toContain("Workers: Preview");
-      expect(radios(host, "Antigravity workers effort").map((radio) => radio.textContent)).toEqual(["Same", "Low", "Medium", "High"]);
+      expect(radios(host, "Antigravity workers effort").map((radio) => radio.textContent)).toEqual(["Same", "Low", "Medium", "High", "Extra high"]);
       await pick(host, "Antigravity workers effort", "Low");
       expect(sent.at(-1)).toMatchObject({ type: "settings.set", change: { key: "agyWorkerEffort", value: "low" } });
       await pick(host, "Antigravity workers effort", "Same");
@@ -414,7 +414,7 @@ describe("Settings' model, effort and permission choices", () => {
     try {
       const section = host.querySelector('section[aria-label="Antigravity"]')!;
       expect(section.textContent).toContain("Workers: Preview");
-      expect(options(select(host, "Antigravity workers' effort"))).toEqual(["", "low", "medium", "high"]);
+      expect(options(select(host, "Antigravity workers' effort"))).toEqual(["", "low", "medium", "high", "xhigh"]);
       // The app gives workers High; this bot has none, so it is its own choice against that default.
       expect(select(host, "Antigravity workers' effort").closest(".settings-row")!.textContent).toContain("Own · app default: High");
       await choose(select(host, "Antigravity workers' effort"), "low");

@@ -27,6 +27,8 @@ describe("app tools, byte for byte", () => {
     const handoff = AGY_APP_TOOLS.find((tool) => tool.name === "app_handoff")!;
     expect(handoff.description).not.toMatch(/codex/i);
     expect((handoff.inputSchema as any).properties.engine.enum).toEqual(["agy"]);
+    expect((handoff.inputSchema as any).properties.model).toEqual({ type: "string" });
+    expect((handoff.inputSchema as any).properties.effort).toEqual({ type: "string", enum: ["low", "medium", "high", "xhigh"] });
     const cwd = mkdtempSync(join(tmpdir(), "botling-app-tools-"));
     dirs.push(cwd);
     mkdirSync(join(cwd, "private-profile"));

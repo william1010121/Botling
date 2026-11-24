@@ -43,7 +43,7 @@ interface AgyRun {handle:RunHandle;head?:AgyWorkerHead;approvals:Map<string,Reco
 /** Heads the words a run ended before reading, at the start of the worker's next run. */
 const CARRIED_NOTE=NOTE_AGY_CARRIED;
 
-const AGY_WORKER_EFFORTS=['low','medium','high'];
+const AGY_WORKER_EFFORTS=['low','medium','high','xhigh'];
 /**
  * The model and effort an Antigravity worker starts with: the bot's choice for its workers (`workerChoice`), else the
  * head's own (as before there was a choice). An effort Antigravity does not take falls back to the head's. A Codex
@@ -89,11 +89,25 @@ export class AgyAcpAdapter implements WorkerAdapter {
   prepare(request:HandoffRequest){
     const engine=request.args.engine??'agy';
     if(engine!=='agy'&&engine!=='codex')throw new Error('Unsupported worker engine; Claude is forbidden.');
-    return {engine:engine as 'agy'|'codex'};
+    const rawModel=typeof request.args.model==='string'?request.args.model.trim():'';
+    const rawEffort=typeof request.args.effort==='string'?request.args.effort.trim():'';
+    if(rawEffort&&!AGY_WORKER_EFFORTS.includes(rawEffort))throw new Error(`Unsupported Antigravity worker effort: ${rawEffort}. Choose low, medium, high, or xhigh.`);
+    const engineData:{model?:string;effort?:string}={};
+    if(rawModel)engineData.model=rawModel;
+    if(rawEffort)engineData.effort=rawEffort;
+    return {engine:engine as 'agy'|'codex',...(Object.keys(engineData).length?{engineData}:{})};
+  }
+  private handoffOverride(record?:Readonly<WorkerLedgerRecord>):{model:string|null;effort:string|null}{
+    const data=record?.engineData;
+    const model=typeof data?.model==='string'&&data.model.trim()?data.model.trim():null;
+    const effort=typeof data?.effort==='string'&&AGY_WORKER_EFFORTS.includes(data.effort)?data.effort:null;
+    return {model,effort};
   }
   start(record:Readonly<WorkerLedgerRecord>,words:string,handle:RunHandle){
     const workerEngine=record.engine==='codex'?'codex':'agy';
-    const chosen=agyWorkerModelEffort(this.config,workerEngine);
+    const base=agyWorkerModelEffort(this.config,workerEngine);
+    const over=this.handoffOverride(record);
+    const chosen={model:over.model??base.model,effort:over.effort??base.effort};
     const live:AgyRun={handle,approvals:new Map(),sawText:false,ended:false,offered:new Map(),model:chosen.model,effort:chosen.effort};
     this.runs.set(record.id,live);
     const current=()=>this.runs.get(record.id)===live&&!live.ended;
@@ -225,11 +239,13 @@ export class AgyAcpAdapter implements WorkerAdapter {
   }
   /** Whether it still holds a head of this worker that it could not end. */
   holds(id:string):boolean {return !!this.runs.get(id)?.head&&!!this.runs.get(id)?.ended;}
-  /** The model and effort a worker runs with: its run's, else the last one started, else what the next would start with. */
+  /** The model and effort a worker runs with: its run's, else its handoff override over the default, else the last one started. */
   runtime(record?:Readonly<WorkerLedgerRecord>){
     const live=record&&this.runs.get(record.id);
-    const next=live?live:this.lastEffort!==undefined?{model:this.lastModel??null,effort:this.lastEffort}:agyWorkerModelEffort(this.config);
-    return {reasoningEffort:next.effort,model:next.model};
+    if(live)return {reasoningEffort:live.effort,model:live.model};
+    const over=this.handoffOverride(record);
+    const fallback=this.lastEffort!==undefined?{model:this.lastModel??null,effort:this.lastEffort}:agyWorkerModelEffort(this.config,record?.engine==='codex'?'codex':'agy');
+    return {reasoningEffort:over.effort??fallback.effort,model:over.model??fallback.model};
   }
   async close(){
     const results=await Promise.allSettled([...this.runs.values()].map(async live=>{live.ended=true;await live.head?.terminate();live.head=undefined;}));

@@ -71,7 +71,7 @@ it('keeps a bot\'s own Antigravity workers\' model and effort and Codex workers\
   expect(JSON.parse(readFileSync(file,'utf8'))).toMatchObject({agyWorkerModel:'gemini-flash',agyWorkerEffort:'low',codexWorkers:{model:'gpt-6-sol',fast:true}});
   await bot.shutdown({tidy:false});bot=make();
   expect(bot.settingsView()).toMatchObject({agyWorkerModel:'gemini-flash',agyWorkerEffort:'low',codexWorkers:{model:'gpt-6-sol',effort:null,fast:true}});
-  expect(()=>bot.configure({agyWorkerEffort:'xhigh'})).toThrow('Antigravity has no xhigh effort');
+  expect(()=>bot.configure({agyWorkerEffort:'max'})).toThrow('Antigravity has no max effort');
   // The app's default reaching every bot (Settings → Models & workers) writes the same keys.
   bot.applyEngineDefaults({agyWorkerEffort:'high'});
   expect(bot.settingsView()).toMatchObject({agyWorkerEffort:'high'});

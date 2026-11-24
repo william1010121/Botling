@@ -21,8 +21,9 @@ import { createAgyWorkerHead } from "./agy-worker-router";
 import { AgyWorkers, agyWorkerHost } from "./agy-workers";
 import type { WorkerInfo, WorkerOwner, WorkerOwnerResult, WorkerSendResult } from "./workers";
 import type { CodexItem } from "./codex";
-import { AGY_LOCAL_TOOLS, AgyMcpBridge, verifyAgyFileHelper } from "./agy-mcp";
-import { agyWorkerEnabledTools } from "./agy-worker-policy";
+import { AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS, AgyMcpBridge, verifyAgyFileHelper } from "./agy-mcp";
+import { agy15PermissionAction, agySpawnArgs, agyWorkerEnabledTools, buildAgy15PolicyHooks, extractBotlingToolName, isAgy15Command, isSupportedAcpServer, resolveAgyFileHelper, verifyAgy15Signature } from "./agy-worker-policy";
+import { isBotTool } from "../bot-tools";
 import { DEFAULT_SPEC_WRITERS, maySpecWrite } from "../spec-guard";
 import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type TerminateResult } from "../process/tree";
 
@@ -83,6 +84,7 @@ export function writeAgySkills(home: string, roots: readonly string[]) {
     rmSync(staging, { recursive: true, force: true });
   }
 }
+export { isAgy15Command, isSupportedAcpServer, agySpawnArgs, resolveAgyFileHelper };
 export const ACP_VERSION = "1.4.3";
 export const ACP_SERVER_SHA = "1251927db3e21f3d693fd042d6890d82f65eb00587e97f1f3d8f0d798e7f0954";
 export const ACP_HARNESS_SHA = "9e8fdc6e20a3262ca0a771850ca4a8414ca839a642cc964ec5c547cc2c33c200";
@@ -127,7 +129,11 @@ export class AgyAcpProtocol {
   private turnLive?: { id: string; startMs: number; calls: AgyCall[]; tokens: number; segments: number[]; sent: number };
   private confirmed = false;
   private submitting = false;
+  private acpVersion: "1.4" | "1.5" = "1.4";
+  private configOptions: Obj[] = [];
   private readonly mode: "default" | "yolo";
+  /** ACP 1.5.x removed mode=yolo; keep ACP on "default" and enforce Full permission client-side. */
+  private get wireMode(): "default" | "yolo" { return this.acpVersion === "1.5" ? "default" : this.mode; }
   get initialized() { return this.ready; }
   /** An approval card of this turn is open (its tool call is still at work). */
   get approving() { return this.approvals.size > 0; }
@@ -163,16 +169,40 @@ export class AgyAcpProtocol {
     if (this.config.worker !== true) return ACP_TOOLS;
     return agyWorkerEnabledTools({ full: this.mode === "yolo", specLocked: !maySpecWrite(this.config.model, this.config.specWriters ?? DEFAULT_SPEC_WRITERS) });
   }
+  private recordConfigOptions(options: unknown) { if (Array.isArray(options)) this.configOptions = options.map(obj); }
+  private effortConfigOption(): Obj | undefined { return this.configOptions.find((o) => o.id === "thought_level" || o.id === "thinking_level"); }
+  private allowedEfforts(): readonly string[] { return this.acpVersion === "1.5" ? ["low", "medium", "high", "xhigh"] : ["low", "medium", "high"]; }
+  private async applyEffort(effort: string, strict: boolean): Promise<boolean> {
+    if (!this.allowedEfforts().includes(effort)) { if (strict) throw new Error(`ACP supports ${this.acpVersion === "1.5" ? "low, medium, high or xhigh" : "low, medium or high"} reasoning effort.`); return false; }
+    const is15 = this.acpVersion === "1.5";
+    const opt = is15 ? this.effortConfigOption() : undefined;
+    // Models like Orchestrator omit thought_level from configOptions: skip cleanly without sending -32602.
+    if (is15 && ((this.configOptions.length > 0 && !opt) || (opt && Array.isArray(opt.options) && opt.options.length > 0 && !opt.options.some((o: Obj) => o?.value === effort)))) return true;
+    const configId = is15 ? (str(opt?.id) || "thought_level") : "thinking_level";
+    let result: Obj;
+    try { result = await this.call("session/set_config_option", { sessionId: this.sessionId, configId, value: effort }); }
+    catch (error) { if (is15 && (error as Error).message.includes("(-32602)")) return true; if (strict) throw error; return false; }
+    this.recordConfigOptions(result.configOptions);
+    const confirmed = is15 ? this.effortConfigOption() : result.configOptions?.find((o: Obj) => o.id === "thinking_level");
+    if (is15 && !confirmed) return true;
+    if (confirmed?.currentValue !== effort) { if (strict) throw new Error("ACP did not confirm reasoning effort."); return false; }
+    return true;
+  }
   private async initialize() {
     const init = await this.call("initialize", { protocolVersion: 1, clientInfo: { name: "Botling", version: "2" }, clientCapabilities: {} }, 60_000);
-    if (init.protocolVersion !== 1 || init.agentInfo?.name !== "antigravity-acp" || init.agentInfo?.version !== ACP_VERSION) throw new Error("Unverified ACP server version; no task submitted.");
+    const version = init.protocolVersion === 1 ? isSupportedAcpServer(init.agentInfo) : null;
+    if (!version) throw new Error("Unverified ACP server version; no task submitted.");
+    this.acpVersion = version;
     if (this.config.resume && init.agentCapabilities?.loadSession !== true) throw new Error("ACP cannot restore this conversation.");
-    const params: Obj = { cwd: this.config.cwd, mcpServers: await (this.transport.mcpServers ?? Promise.resolve([])), _meta: { antigravity: { enabledTools: this.sessionTools() } } };
-    if (this.config.systemPrompt) params._meta.antigravity.systemPrompt = { append: this.config.systemPrompt };
+    const meta: Obj = { antigravity: { enabledTools: this.sessionTools() } };
+    if (version === "1.5") meta.disableBuiltInTools = this.config.worker !== true || this.mode !== "yolo";
+    if (this.config.systemPrompt) meta.antigravity.systemPrompt = { append: this.config.systemPrompt };
+    const params: Obj = { cwd: this.config.cwd, mcpServers: await (this.transport.mcpServers ?? Promise.resolve([])), _meta: meta };
     if (this.config.resume) params.sessionId = this.config.sessionId;
     const session = await this.call(this.config.resume ? "session/load" : "session/new", params, 60_000);
     this.sessionId = this.config.resume ? this.config.sessionId : str(session.sessionId);
     if (!this.sessionId || (session.sessionId && session.sessionId !== this.sessionId)) throw new Error("ACP returned an invalid conversation identity.");
+    this.recordConfigOptions(session.configOptions);
     await this.verifyMode();
     const advertised = session.models?.availableModels;
     this.models = Array.isArray(advertised) ? advertised.map((o: Obj) => str(o?.modelId)).filter(Boolean) : [];
@@ -183,11 +213,7 @@ export class AgyAcpProtocol {
     }
     // The model it runs on: the one set, else Antigravity's default it started on (a worker's row shows it).
     this.startedModel = this.config.model || str(session.models?.currentModelId) || null;
-    if (this.config.effort) {
-      if (!["low", "medium", "high"].includes(this.config.effort)) throw new Error("ACP supports low, medium or high reasoning effort.");
-      const result = await this.call("session/set_config_option", { sessionId: this.sessionId, configId: "thinking_level", value: this.config.effort });
-      if (!result.configOptions?.some((o: Obj) => o.id === "thinking_level" && o.currentValue === this.config.effort)) throw new Error("ACP did not confirm reasoning effort.");
-    }
+    if (this.config.effort) await this.applyEffort(this.config.effort, true);
     await this.verifyMode();
     if (this.closed) throw new Error("ACP cancelled during startup.");
     this.ready = true;
@@ -201,9 +227,11 @@ export class AgyAcpProtocol {
     this.transport.revoke?.();
     this.transport.onPolicy?.("negotiating", `Confirming ${this.mode === "yolo" ? "Full permission" : "approval"} mode with Antigravity.`);
     try {
-      const result = await this.call("session/set_config_option", { sessionId: this.sessionId, configId: "mode", value: this.mode });
+      const expected = this.wireMode;
+      const result = await this.call("session/set_config_option", { sessionId: this.sessionId, configId: "mode", value: expected });
+      this.recordConfigOptions(result.configOptions);
       const modes = result.configOptions?.filter((o: Obj) => o.id === "mode");
-      if (this.closed || modes?.length !== 1 || modes[0].currentValue !== this.mode) throw new Error("Mode not confirmed");
+      if (this.closed || modes?.length !== 1 || modes[0].currentValue !== expected) throw new Error("Mode not confirmed");
       this.confirmed = true;
       this.transport.onPolicy?.("ready", `${this.mode === "yolo" ? "Full permission" : "Approval mode"} confirmed. Tools are available only during this session's active turn.`);
     } catch {
@@ -219,7 +247,7 @@ export class AgyAcpProtocol {
   canApplySettings(target: HotSettings): boolean {
     const change = settingsChange(target, this.config);
     if (!this.ready || this.closed || this.busy || this.settingsPending) return false;
-    return !("model" in change && (!change.model || !this.models.includes(change.model))) && !("effort" in change && (!change.effort || !["low", "medium", "high"].includes(change.effort)));
+    return !("model" in change && (!change.model || !this.models.includes(change.model))) && !("effort" in change && (!change.effort || !this.allowedEfforts().includes(change.effort)));
   }
   applySettings(target: HotSettings): Promise<boolean> {
     if (!this.canApplySettings(target)) return Promise.resolve(false);
@@ -230,8 +258,7 @@ export class AgyAcpProtocol {
         this.config.model = change.model;
       }
       if (change.effort) {
-        const result = await this.call("session/set_config_option", { sessionId: this.sessionId, configId: "thinking_level", value: change.effort });
-        if (!result.configOptions?.some((o: Obj) => o.id === "thinking_level" && o.currentValue === change.effort)) return false;
+        if (!await this.applyEffort(change.effort, false)) return false;
         this.config.effort = change.effort;
       }
       return !this.closed;
@@ -320,11 +347,13 @@ export class AgyAcpProtocol {
       const p = obj(message.params), u = obj(p.update);
       // The model's full window (`size`), kept for workspace.agyUsage; not `used`. Wanted at any time, also between turns.
       if (u.sessionUpdate === "usage_update") { if (this.sessionId && p.sessionId === this.sessionId) recordAgyWindow(this.sessionId, u.size); return; }
+      // Track config_option_update even during startup (e.g. session/set_model to Orchestrator removes thought_level).
+      if (u.sessionUpdate === "config_option_update" && this.sessionId && p.sessionId === this.sessionId) this.recordConfigOptions(u.configOptions);
       // load replays old text before returning; do not render it as this turn's output.
       if (!this.ready) return;
       if (p.sessionId !== this.sessionId) throw new Error("ACP update for another session.");
-      if (u.sessionUpdate === "current_mode_update" && u.currentModeId !== this.mode) throw new Error("ACP changed approval mode unexpectedly.");
-      if (u.sessionUpdate === "config_option_update" && u.configOptions?.some((o: Obj) => o.id === "mode" && o.currentValue !== this.mode)) throw new Error("ACP changed approval policy unexpectedly.");
+      if (u.sessionUpdate === "current_mode_update" && u.currentModeId !== this.wireMode) throw new Error("ACP changed approval mode unexpectedly.");
+      if (u.sessionUpdate === "config_option_update" && u.configOptions?.some((o: Obj) => o.id === "mode" && o.currentValue !== this.wireMode)) throw new Error("ACP changed approval policy unexpectedly.");
       if (u.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") {
         const text = str(u.content.text); this.text += text; this.emit({ kind: "delta", text });
       }
@@ -335,7 +364,7 @@ export class AgyAcpProtocol {
           if (this.turnClock.toolOpened(id, at)) this.liveSpeed(at);
           if (["completed", "failed"].includes(u.status)) this.turnClock.toolClosed(id, at);
         }
-        if (this.transport.localToolEvents && AGY_LOCAL_TOOLS.some(tool => u.title === `botling_${tool.name}`)) this.bridgeTools.add(id);
+        if (this.transport.localToolEvents && AGY_LOCAL_TOOLS.some(tool => extractBotlingToolName(str(u.name), str(u.title)) === tool.name)) this.bridgeTools.add(id);
         if (this.bridgeTools.has(id)) {
           // Keep ACP's conservative turn/permission failure semantics, but never
           // overwrite bridge-owned execution cards with its mirrored results.
@@ -390,13 +419,18 @@ export class AgyAcpProtocol {
       if (this.busy && p.sessionId === this.sessionId && (!this.turnFailure || this.turnFailure === "tool_failed")) this.turnFailure = "permission_denied";
       this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "cancelled" } } }); return;
     }
+    const tool = obj(p.toolCall), toolName = str(tool.name), toolTitle = str(tool.title), bName = extractBotlingToolName(toolName, toolTitle);
+    // ACP 1.5.x runs on wireMode "default" (mode=yolo removed): enforce Botling's policy and Full permission client-side.
+    if (this.acpVersion === "1.5") {
+      const action = agy15PermissionAction({ toolName, botlingName: bName, autoApp: !!bName && (AGY_AUTO_ALLOWED_TOOLS.has(bName) || isBotTool(bName) || bName === "app_routines" || bName === "app_notify_owner"), isLocalBridge: !!bName && AGY_LOCAL_TOOLS.some((t) => t.name === bName), worker: this.config.worker === true, full: this.mode === "yolo", fullPermissionActive: this.fullPermissionActive, specLocked: !maySpecWrite(this.config.model, this.config.specWriters ?? DEFAULT_SPEC_WRITERS) });
+      if (action !== "ask") { this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: action === "allow" ? allow.optionId : deny.optionId } } }); return; }
+    }
     const requestId = `acp:${String(message.id)}`;
     if (this.approvals.has(requestId)) throw new Error("Duplicate ACP approval.");
-    const tool = obj(p.toolCall);
     // The approval waits inside its tool's span; a tool announced only by its approval opens here.
     if (str(tool.toolCallId)) { const at = Date.now(); if (this.turnClock?.toolOpened(str(tool.toolCallId), at)) this.liveSpeed(at); }
-    this.approvals.set(requestId, { id: message.id, allow: allow.optionId, deny: deny.optionId, title: str(tool.title), input: obj(tool.rawInput) });
-    this.emit({ kind: "permission", requestId, tool: str(tool.kind) || "Antigravity tool", summary: str(tool.title) + "\n" + json(tool.rawInput), input: obj(tool.rawInput) });
+    this.approvals.set(requestId, { id: message.id, allow: allow.optionId, deny: deny.optionId, title: bName ? `botling_${bName}` : toolTitle, input: obj(tool.rawInput) });
+    this.emit({ kind: "permission", requestId, tool: str(tool.kind) || "Antigravity tool", summary: (bName ? `botling_${bName}` : toolTitle) + "\n" + json(tool.rawInput), input: obj(tool.rawInput) });
   }
   answer(requestId: string, allow: boolean) {
     const pending = this.approvals.get(requestId); if (!pending || this.closed) return;
@@ -440,6 +474,8 @@ export interface AcpVerifyDeps {
   hash(path: string): string;
   /** Throws unless `codesign --verify --strict` accepts the file (about 0.1 to 0.25 s each, the loop stuck meanwhile). */
   codesign(path: string): void;
+  /** Throws unless an ACP 1.5.x `agy` binary is signed by Google LLC (`TeamIdentifier=EQHXZ8M8AV`). */
+  verify15Signature?(path: string): void;
   memo: Map<string, string>;
 }
 /** Exact (bigint) so a 64-bit inode or a timestamp to the nanosecond is not rounded to a double; the file is followed through a link, as the read and the spawn are. */
@@ -452,6 +488,7 @@ const realAcpDeps: AcpVerifyDeps = {
   identity: fileIdentity,
   hash: (path) => createHash("sha256").update(readFileSync(path)).digest("hex"),
   codesign: (path) => { execFileSync("/usr/bin/codesign", ["--verify", "--strict", path], { stdio: "ignore", timeout: 10_000 }); },
+  verify15Signature: verifyAgy15Signature,
 };
 
 /**
@@ -466,7 +503,16 @@ const realAcpDeps: AcpVerifyDeps = {
  * had to match (a file that passed as the harness does not pass as the server).
  */
 export function verifyAcpRuntime(command: string, deps: AcpVerifyDeps = realAcpDeps) {
-  if (deps.platform !== "darwin" || deps.arch !== "arm64" || !isAbsolute(command)) throw new Error("Verified ACP 1.4.3 runtime required (macOS arm64). Legacy agy CLI remains disabled.");
+  if (deps.platform !== "darwin" || deps.arch !== "arm64" || !isAbsolute(command)) throw new Error("Verified ACP runtime required (macOS arm64). Legacy agy CLI remains disabled.");
+  if (isAgy15Command(command)) {
+    const seen = `${deps.identity(command)}|agy-1.5`;
+    if (deps.memo.get(command) === seen) return;
+    deps.memo.delete(command);
+    deps.codesign(command);
+    (deps.verify15Signature ?? realAcpDeps.verify15Signature!)(command);
+    deps.memo.set(command, seen);
+    return;
+  }
   for (const [path, digest] of [[command, ACP_SERVER_SHA], [join(dirname(command), "localharness_external"), ACP_HARNESS_SHA]] as const) {
     const seen = `${deps.identity(path)}|${digest}`;
     if (deps.memo.get(path) === seen) continue;
@@ -535,13 +581,18 @@ export class AgyAcpHead {
       void this.terminate(500).catch(() => updateAgyPermissions(this,{state:"error",message:"Permission revoked, but process cleanup failed. Stop the remaining process before continuing."}));
     });
     try { verifyAcpRuntime(this.config.command); } catch (error) { updateAgyPermissions(this, {state:"error",message:(error as Error).message}); throw error; }
-    verifyAgyFileHelper(join(dirname(this.config.command), "botling-agy-file-helper"), this.config.cwd);
+    const helperPath = resolveAgyFileHelper(this.config.command);
+    verifyAgyFileHelper(helperPath, this.config.cwd);
     if (!this.config.acpHome || !isAbsolute(this.config.acpHome)) throw new Error("ACP requires a private Botling profile.");
     const home = this.config.acpHome;
+    const is15 = isAgy15Command(this.config.command);
     mkdirSync(join(home, "antigravity-acp"), { recursive: true, mode: 0o700 });
     const cwd = realpathSync(this.config.cwd);
     mkdirSync(join(home, "config"), { recursive: true, mode: 0o700 });
-    writeFileSync(join(home, "config/hooks.json"), "{}", { mode: 0o600 });
+    const hooksJson = is15
+      ? JSON.stringify(buildAgy15PolicyHooks({ worker: this.config.worker === true, full: this.config.bypassPermissions === true, specLocked: !maySpecWrite(this.config.model, this.config.specWriters ?? DEFAULT_SPEC_WRITERS) }))
+      : "{}";
+    writeFileSync(join(home, "config/hooks.json"), hooksJson, { mode: 0o600 });
     writeFileSync(join(home, "config/mcp_config.json"), "{}", { mode: 0o600 });
     writeAgySkills(home, this.config.skillRoots ?? []);
     // App-owned profile only. Never import the user's CLI/global hooks, policies, or allow caches.
@@ -549,11 +600,11 @@ export class AgyAcpHead {
     writeFileSync(join(home, "antigravity-acp/trusted_workspaces.json"), JSON.stringify({ trusted: [], untrusted: [cwd] }), { mode: 0o600 });
     // The sign-in as a file in this profile (not the Keychain), so Botling can read the quota (agy-quota-api.ts).
     const signIn = agySignInEnv(home);
-    const env: NodeJS.ProcessEnv = { ...signIn.env, GEMINI_HOME: home };
+    const env: NodeJS.ProcessEnv = { ...signIn.env, GEMINI_HOME: home, ...(is15 ? { AGY_CLI_DISABLE_AUTO_UPDATE: "1" } : {}) };
     for (const key of ["HOME", "USER", "PATH", "TMPDIR", "LANG"]) if (process.env[key]) env[key] = process.env[key];
-    const mcpServers = this.connectTools(cwd, home);
+    const mcpServers = this.connectTools(cwd, home, helperPath);
     void mcpServers.catch(() => {});
-    this.process = (this.tree ?? processTreeAdapter()).spawn(this.config.command, [], { cwd, env });
+    this.process = (this.tree ?? processTreeAdapter()).spawn(this.config.command, agySpawnArgs(this.config.command, home, this.config.addDirs), { cwd, env });
     const child = this.process.child; this.running = true;
     this.protocol = new AgyAcpProtocol(this.config, value => { if (child.stdin.writable) child.stdin.write(JSON.stringify(value) + "\n"); }, item => this.protocolItem(item), error => {
       this.failure = error.message; this.stopped = true; void this.workers?.close(); void this.bridge?.close(); void this.process?.terminate({ graceMs: 500 });
@@ -600,11 +651,11 @@ export class AgyAcpHead {
     if (item.kind === "init") { this.config.sessionId = item.sessionId; updateAgyPermissions(this, {sessionId:item.sessionId}); }
     this.handlers.onItem(item);
   }
-  private connectTools(cwd:string, home:string) {
+  private connectTools(cwd:string, home:string, helperPath = resolveAgyFileHelper(this.config.command)) {
     if (!this.config.worker && agyWorkerRuntimeEnabled()) this.workers = new AgyWorkers(this.config, this.wiring.sink ?? this.handlers.onItem,
       (taskId, text, taskRun) => { this.queue.push({text, uuid:randomUUID(), images:[], taskId, taskRun}); void this.drain(); },
       (config, handlers) => createAgyWorkerHead(config, handlers, (c,h) => new AgyAcpHead(c,h,this.tree)), this.wiring.core);
-    this.bridge = new AgyMcpBridge(cwd, home, this.workers ? (name,args) => this.workers!.tool(name,args) : undefined, this.config.processStarted, join(dirname(this.config.command), "botling-agy-file-helper"), () => this.protocol?.fullPermissionActive === true, item => this.handlers.onItem(item), this.config.addDirs,
+    this.bridge = new AgyMcpBridge(cwd, home, this.workers ? (name,args) => this.workers!.tool(name,args) : undefined, this.config.processStarted, helperPath, () => this.protocol?.fullPermissionActive === true, item => this.handlers.onItem(item), this.config.addDirs,
       () => this.config.worker === true && !maySpecWrite(this.config.model, this.config.specWriters ?? DEFAULT_SPEC_WRITERS),
       this.config.worker === true ? this.config.workerNotify : undefined,
       this.config.browser ? (name, args) => this.config.browser!(name, args, this.config.worker === true ? "worker" : "coordinator") : undefined, this.config.worker === true ? undefined : this.config.routines);

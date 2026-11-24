@@ -5,5 +5,5 @@ export const EFFORT_LEVELS: readonly EffortLevel[] = ["low", "medium", "high", "
 export const EFFORTS_BY_ENGINE: Record<"claude" | "codex" | "agy", readonly EffortLevel[]> = {
   claude: EFFORT_LEVELS,
   codex: ["low", "medium", "high", "xhigh"],
-  agy: ["low", "medium", "high"],
+  agy: ["low", "medium", "high", "xhigh"],
 };

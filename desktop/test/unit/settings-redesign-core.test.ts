@@ -21,7 +21,8 @@ describe("Antigravity workers' defaults", () => {
 
   it("only take Antigravity's effort levels", () => {
     // Another level is refused: the setting stays as it was.
-    expect(applySetting({ agyWorkerEffortDefault: "low" }, { key: "agyWorkerEffort", value: "xhigh" }).agyWorkerEffortDefault).toBe("low");
+    expect(applySetting({ agyWorkerEffortDefault: "low" }, { key: "agyWorkerEffort", value: "xhigh" }).agyWorkerEffortDefault).toBe("xhigh");
+    expect(applySetting({ agyWorkerEffortDefault: "low" }, { key: "agyWorkerEffort", value: "max" }).agyWorkerEffortDefault).toBe("low");
     expect(settingsView({ agyWorkerEffortDefault: "max" }).agyWorkerEffort).toBeNull();
     expect(settingsView({ agyWorkerModelDefault: 42 }).agyWorkerModel).toBeNull();
   });

@@ -42,7 +42,7 @@ function make(settings: Record<string, unknown>) {
 it('offers each engine only the efforts it supports', () => {
   expect(EFFORTS_BY_ENGINE.claude).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
   expect(EFFORTS_BY_ENGINE.codex).toEqual(['low', 'medium', 'high', 'xhigh']);
-  expect(EFFORTS_BY_ENGINE.agy).toEqual(['low', 'medium', 'high']);
+  expect(EFFORTS_BY_ENGINE.agy).toEqual(['low', 'medium', 'high', 'xhigh']);
 });
 
 it('resolves an engine own effort, else the legacy one, else none', () => {
@@ -52,7 +52,8 @@ it('resolves an engine own effort, else the legacy one, else none', () => {
   expect(effortFor({}, 'claude')).toBeNull();
   // A level the engine does not support is not used (Antigravity has no "max").
   expect(effortFor({ effort: 'max' }, 'agy')).toBeNull();
-  expect(effortFor({ efforts: { agy: 'xhigh' }, effort: 'medium' }, 'agy')).toBe('medium');
+  expect(effortFor({ efforts: { agy: 'xhigh' }, effort: 'medium' }, 'agy')).toBe('xhigh');
+  expect(effortFor({ efforts: { agy: 'max' }, effort: 'medium' }, 'agy')).toBe('medium');
   expect(effortFor({ efforts: 'nonsense' }, 'claude')).toBeNull();
 });
 

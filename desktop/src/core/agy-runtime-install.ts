@@ -128,3 +128,22 @@ export class AgyRuntimeInstaller {
     }
   }
 }
+
+/** Managed destination for the standalone Botling file helper used alongside an external ACP 1.5.x `agy` binary. */
+export const agyHelperDestination = () => join(homedir(), 'Library/Application Support/Botling/runtimes/antigravity/helper');
+
+/** Materialize or refresh the shipped `botling-agy-file-helper` in a local Botling folder outside the workspace. */
+export function ensureAgyFileHelper(options: { destination?: string; assertLocal?: (folder: string) => void; helper?: () => Buffer } = {}): string {
+  const destination = options.destination ?? agyHelperDestination();
+  (options.assertLocal ?? assertLocalDestination)(destination);
+  const bytes = (options.helper ?? packagedHelper)();
+  mkdirSync(destination, { recursive: true, mode: 0o700 });
+  const target = join(destination, 'botling-agy-file-helper');
+  if (existsSync(target)) {
+    try { if (lstatSync(target).isFile() && readFileSync(target).equals(bytes)) return target; } catch { /* rewrite below */ }
+  }
+  const next = `${target}.new-${randomUUID()}`;
+  try { writeFileSync(next, bytes, { mode: 0o700, flag: 'wx' }); renameSync(next, target); }
+  finally { rmSync(next, { force: true }); }
+  return target;
+}

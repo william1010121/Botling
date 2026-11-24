@@ -68,7 +68,7 @@
  },
  {
   "name": "app_handoff",
-  "description": "Assign an authorized task to an app-managed Antigravity (agy) worker; engine identity cannot change on resume. Returns task_id immediately. A correlated app_task_result arrives later. Does not grant tool permissions.",
+  "description": "Assign an authorized task to an app-managed Antigravity (agy) worker; engine identity cannot change on resume. Optional model overrides the worker's model (e.g. gemini-pro-orchestrator-neon); optional effort overrides its thinking effort (low, medium, high, xhigh; skipped when the chosen model has no thinking level). Returns task_id immediately. A correlated app_task_result arrives later. Does not grant tool permissions.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -86,6 +86,18 @@
      "type": "string",
      "enum": [
       "agy"
+     ]
+    },
+    "model": {
+     "type": "string"
+    },
+    "effort": {
+     "type": "string",
+     "enum": [
+      "low",
+      "medium",
+      "high",
+      "xhigh"
      ]
     }
    },
