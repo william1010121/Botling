@@ -1,5 +1,6 @@
 import type { BotToolRunner } from "../bot-tools";
 import type { OrchestrationRules } from "../orchestration/default-rules";
+import type { ExternalServerSpec } from "./mcp-aggregator/types";
 export const AGY_EXECUTION_BLOCKED = "Antigravity execution is blocked: the CLI has no verified pre-task policy barrier. No process or task was started. Choose another engine until a safe transport is available.";
 export interface AgyConfig {
   command: string;
@@ -48,4 +49,10 @@ export interface AgyConfig {
   workerInstructions?: string;
   /** Typed worker prompt builder (M6): composes worker systemPrompt per run without launch-time patching. */
   workerInstructionsFor?: (options: { rules?: OrchestrationRules }) => string;
+  /** Enabled plugin MCP servers (engine-layer.ts) exposed via UnifiedMcpAggregator under engineBackend.agy === "t3". */
+  pluginMcp?: Record<string, unknown>;
+  /** Opted-in per-bot external MCP servers (external-mcp.ts) exposed via UnifiedMcpAggregator under engineBackend.agy === "t3". */
+  externalMcp?: Record<string, unknown>;
+  /** Structured external MCP server specs (optional explicit specs for UnifiedMcpAggregator). */
+  externalMcpSpecs?: readonly ExternalServerSpec[];
 }

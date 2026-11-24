@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 import { ContractError } from "../../contract";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
 import { AgyAcpHead } from "../agent/agy-acp";
+import { T3AgyHead, createFallbackT3Services } from "../agent/t3-bridge/agy-head";
 import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS, type ClaudeWorkers } from "../agent/claude-workers";
 import { CodexHead, type CodexItem } from "../agent/codex";
 import { ClaudeHead, type HeadExit } from "../agent/head";
@@ -201,10 +202,16 @@ export class BotHead {
     if (this.engine === "agy") {
       if (!this.options.agyConfig) throw new Error("Antigravity is not available here.");
       const config = this.options.agyConfig(this.profile, { command: "agy", cwd: tree?.cwd ?? this.profile.folder, ...(tree ? { addDirs: tree.addDirs } : {}), sessionId: start.sessionId, resume: start.resume,
-        bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, ...(launch.specWriters ? { specWriters: launch.specWriters } : {}), model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold) && !this.draining && !this.shuttingDown, });
+        bypassPermissions: launch.agyBypassPermissions === true, workerBypassPermissions: () => { const now = this.options.launch?.(); return now?.agyWorkerBypassPermissions ?? now?.agyBypassPermissions === true; }, ...(launch.specWriters ? { specWriters: launch.specWriters } : {}), model: this.settingsView().agyModel, effort: start.effort, workerChoice: () => { const choices = this.owner.choices(); return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort }; }, systemPrompt: prompts.system, workerInstructions: prompts.codexWorkerSystem, ...(this.options.agyWorkerInstructions ? { workerInstructionsFor: ({ rules }: { rules?: import("../orchestration/default-rules").OrchestrationRules }) => this.options.agyWorkerInstructions!(rules) } : {}), skillRoots: start.skillRoots ?? [], ...(start.pluginMcp ? { pluginMcp: start.pluginMcp } : {}), ...(start.externalMcp ? { externalMcp: start.externalMcp } : {}), processStarted: pid => this.options.ledger.record(pid), browser: (name, args, caller) => this.botTool(name, args, caller), routines: (args) => this.routinesTool(args), canStartReport: () => !this.turn && (!this.queue.length || !!this.settingsHold) && !this.draining && !this.shuttingDown, });
       if (config.transport !== "acp") throw new ContractError("conflict", AGY_EXECUTION_BLOCKED);
-      head = new AgyAcpHead(config, { onItem: item => this.onItem(head, item), onExit: exit => this.onExit(head, exit) }, undefined,
-        { core: this.workerCore, sink: (item) => this.onWorkerOutput(item) });
+      if (launch.engineBackends?.agy === "t3") {
+        const services = this.options.t3Services?.() ?? createFallbackT3Services(this.options.ledger);
+        head = new T3AgyHead(config, { onItem: item => this.onItem(head, item), onExit: exit => this.onExit(head, exit) }, services,
+          { core: this.workerCore, sink: (item) => this.onWorkerOutput(item) });
+      } else {
+        head = new AgyAcpHead(config, { onItem: item => this.onItem(head, item), onExit: exit => this.onExit(head, exit) }, undefined,
+          { core: this.workerCore, sink: (item) => this.onWorkerOutput(item) });
+      }
     } else if (this.engine === "codex") {
       if (!this.options.codexConfig) throw new Error("Codex is not available here.");
       const base = this.options.codexConfig(this.profile, { ...start, workerInstructions: prompts.codexWorkerSystem, ...(this.options.codexWorkerInstructions ? { workerInstructionsFor: ({ specLocked }) => this.options.codexWorkerInstructions!(specLocked) } : {}), codexModel: this.heads.codexModel, routinesFile: this.routineStorePath });

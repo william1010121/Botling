@@ -10,7 +10,7 @@
 // Not moved (still in `Bot`): `redrawQueued` (the decisions card). `begin` is `launch` here (M7-S60) and stays in `Bot` as its delegate,
 // because a test patches `begin` on the instance and `routeTurn` must reach that patch.
 import { ContractError, type Event, type ResultOf } from "../../contract";
-import { AgyAcpHead } from "../agent/agy-acp";
+import { isAgyHead } from "../agent/t3-bridge/agy-head";
 import { CodexHead } from "../agent/codex";
 import type { CommandState } from "../agent/stream";
 import type { Bot, Status } from "../bot";
@@ -296,7 +296,7 @@ export class TurnControl {
     // A plugin's message is never read into a turn under way (M7-O05): that turn is checked as whoever made it, and the plugin's words would ride in it.
     if (next.origin !== "user" || next.plugin || current.origin === "tidy" || current.conducted || !current.open || !current.sent) return false;
     if (current.head !== this.head || !this.head?.running || this.draining || this.ignoreResults || this.ending.has(this.head)) return false;
-    if (this.head instanceof AgyAcpHead) return false;
+    if (isAgyHead(this.head)) return false;
     if (this.head instanceof CodexHead) return true;
     // claude reads a line on its stdin at its next step, so an open approval (answered by its card, never by words) or a
     // foreground subagent does not stop the user's own turn from taking it. Work the user did not start keeps those
@@ -313,7 +313,7 @@ export class TurnControl {
    */
   private offerInsert(current: Turn, next: Turn): boolean {
     const head = this.head;
-    if (!(head instanceof AgyAcpHead) || typeof head.offerInsert !== "function") return false;
+    if (!isAgyHead(head) || typeof head.offerInsert !== "function") return false;
     if (next.origin !== "user" || next.plugin || current.origin === "tidy" || current.conducted || !current.open || !current.sent) return false;
     if (current.head !== head || !head.running || this.draining || this.ignoreResults || this.ending.has(head)) return false;
     // Behind a message that waits for the next turn it would jump the order.
@@ -350,7 +350,7 @@ export class TurnControl {
     if (this.inserting.get(id) !== turn) return;
     this.inserting.delete(id);
     const head = this.head;
-    if (head instanceof AgyAcpHead && typeof head.withdrawInsert === "function") head.withdrawInsert(id);
+    if (isAgyHead(head) && typeof head.withdrawInsert === "function") head.withdrawInsert(id);
   }
 
   /** Steers `next` into `current`: the reply now answers your latest words, and shows after them. */

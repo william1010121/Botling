@@ -522,8 +522,6 @@ export class Core {
 
   peerBots(...a: Parameters<CorePeerInbox["peerBots"]>) { return this.corePeerInbox.peerBots(...a); }
 
-
-
   briefAwakeMainBot(...a: Parameters<CorePeerInbox["briefAwakeMainBot"]>) { return this.corePeerInbox.briefAwakeMainBot(...a); }
 
   makeBot(...a: Parameters<CoreBots["makeBot"]>) { return this.coreBots.makeBot(...a); }
@@ -610,8 +608,6 @@ export class Core {
   closeCopiesOf(...a: Parameters<CoreCopies["closeCopiesOf"]>) { return this.coreCopies.closeCopiesOf(...a); }
 
   deliverInboxes(...a: Parameters<CorePeerInbox["deliverInboxes"]>) { return this.corePeerInbox.deliverInboxes(...a); }
-
-
 
   /**
    * What waits on you (`refreshWaiting`): each bot's latest open question in its own chat, else its
@@ -784,6 +780,7 @@ export class Core {
     const results = await Promise.allSettled(participants.map(stop => Promise.resolve().then(stop)));
     try { this.options.remoteWorkers?.close(); } catch (error) { this.log(`remote workers: ${(error as Error).message}`); }
     try { noteService().close(); } catch (error) { this.log(`notes: ${(error as Error).message}`); }
+    if (this.madeBots?.hasT3) await this.madeBots.closeT3()?.catch((error) => this.log(`t3 services: ${(error as Error).message}`));
     const failures = results.flatMap(result => result.status === "rejected" ? [result.reason] : []);
     if (this.restarting) results.forEach((result, i) => specTrace("restart", "Settle", { part: bots[i]?.[0] ?? "plugins", ok: result.status === "fulfilled" }));
     // Each bot's continuation rests on its own shutdown: one that failed is held back (with why), the others resume.
