@@ -848,11 +848,54 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
     expect(board).toMatch(/@media \(width < 480px\) \{ :root \{ --board-pad: 10px; \} \}/);
   });
 
-  it("notes fill the board; plain text keeps 72ch while a figure, a table and a grid use the full width", () => {
+  it("notes fill the board and reply prose uses the full note width (no narrow max-width cap like 72ch on paragraphs, lists, headings or blockquotes)", () => {
     expect(board).toMatch(/\.row\.note > :is\(\.speaker-column, \.bot-column, \.reaction-message-column, \.bot-bubble\) \{[^}]*max-width: none/);
-    const text = board.match(/\.row\.note \.markdown > :is\(([^)]*)\) \{ max-width: 72ch; \}/)?.[1] ?? "";
-    expect(text).toContain("p");
-    for (const wide of ["table", "pre", "figure", "grid"]) expect(text).not.toContain(wide);
+    expect(board).toMatch(/\.row\.note > :is\(\.speaker-column, \.bot-column, \.reaction-message-column\) > \.bubble \{[^}]*max-width: none/);
+    // User report 2026-11-24: capping `.row.note .markdown > :is(p, ul, ol, blockquote, h1..h6)` at `72ch` left the right
+    // half of a wide desktop note empty while the note card and `<hr>` stretched full width. Check every rule in chat.css
+    // and desktop frame.css against a real board note DOM so no narrow max-width cap can squeeze prose back to half width.
+    const frameCss = readFileSync(join(__dirname, "../../src/renderer/chat-frame/frame.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const combined = `${bareCss}\n${frameCss}`;
+    const narrowRules: { selector: string; value: string }[] = [];
+    for (const match of combined.matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
+      const cap = match[2]!.match(/(?:^|[;\s])max-width\s*:\s*([^;]+)/i)?.[1]?.trim();
+      if (!cap || cap === "none" || cap === "100%") continue;
+      let depth = 0;
+      let part = "";
+      for (const char of match[1]!) {
+        if (char === "(") depth++;
+        if (char === ")") depth--;
+        if (char === "," && depth === 0) { if (part.trim()) narrowRules.push({ selector: part.trim(), value: cap }); part = ""; }
+        else part += char;
+      }
+      if (part.trim()) narrowRules.push({ selector: part.trim(), value: cap });
+    }
+    const previousClass = document.body.className;
+    const host = document.createElement("div");
+    host.id = "messages";
+    host.innerHTML = `<div class="board"><div class="row bot note"><div class="bot-column"><div class="bubble bot-bubble"><div class="markdown">`
+      + `<p>body</p><ul><li>item</li></ul><ol><li>step</li></ol><blockquote><p>quote</p></blockquote>`
+      + `<h1>h1</h1><h2>h2</h2><h3>h3</h3><h4>h4</h4><h5>h5</h5><h6>h6</h6><hr>`
+      + `</div></div></div></div></div>`;
+    document.body.className = "chat-board";
+    document.body.append(host);
+    try {
+      const markdown = host.querySelector<HTMLElement>(".markdown")!;
+      const targets = [markdown, ...markdown.querySelectorAll<HTMLElement>("p, ul, ol, li, blockquote, h1, h2, h3, h4, h5, h6")];
+      const hits: string[] = [];
+      for (const { selector, value } of narrowRules) {
+        for (const el of targets) {
+          let matched = false;
+          try { matched = el.matches(selector); } catch { matched = selector.includes(".markdown"); }
+          if (matched) { hits.push(`${selector} { max-width: ${value} } -> <${el.tagName.toLowerCase()}>`); break; }
+        }
+      }
+      expect(hits).toEqual([]);
+      expect(bare).not.toMatch(/\.markdown[^{]*\{[^}]*max-width\s*:/);
+    } finally {
+      host.remove();
+      document.body.className = previousClass;
+    }
   });
 
   it("the rows' actions float over the note's own corner (a note is its row now: the board's padding is outside it), and the flash goes over the note's colour", () => {
