@@ -55,6 +55,14 @@ export function buildMainV3({ root = here, outfile = join(root, "out/main-v3/mai
   });
 }
 
+/** Copies the vendored single-file ESM t3-providers bundle once into out/t3/t3-providers.mjs (Botling 4 Phase 1B-1). */
+export function placeT3Bundle(root, out) {
+  const src = join(root, "vendor", "t3", "t3-providers.mjs");
+  if (!existsSync(src)) throw new Error(`Missing vendored t3 bundle: ${src}`);
+  mkdirSync(join(out, "t3"), { recursive: true });
+  cpSync(src, join(out, "t3", "t3-providers.mjs"));
+}
+
 async function buildAll() {
 const out = join(here, "out");
 if (process.argv.includes("--watch")) throw new Error("Use npm run renderer:watch; the full build is not a process watcher");
@@ -100,6 +108,8 @@ writeFileSync(join(out, "core", "characters.json"), JSON.stringify(readCharacter
 cpSync(join(out, "core", "characters.json"), join(out, "server", "characters.json"));
 // The Antigravity file helper (data, see packageAgyHelper) goes beside every bundle that reads it: server and, for the packaged app's `--botlingd`, main-v3.
 placeAgyHelper(out);
+// Single copy of the prebundled t3-providers ESM runtime, shared across core, server, and main-v3.
+placeT3Bundle(here, out);
 // The report command (reports/cli.ts), its guide and its licence notices are botling.report's (builtin-plugins/botling.report/build.json).
 console.log("built out/");
 }

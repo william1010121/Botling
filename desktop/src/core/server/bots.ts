@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { writeFileAtomic } from "../durable/atomic";
-import { chartInjectorModel, launchSettings, readSettings, seedEngineDefaults } from "../settings";
+import { chartInjectorModel, engineBackendStamp, launchSettings, readSettings, seedEngineDefaults } from "../settings";
 import { HANDED_OUT, botName, firstLine, folderURLText, nextAvatar, prepareNotesFolder, removeProjectRow, saveProjectRow, updateProjectRow } from "../projects";
 import { ContractError, PROTOCOL_VERSION, rowPromptPreview, type SubagentRowView } from "../../contract";
 import { Bot } from "../bot";
@@ -144,12 +144,16 @@ export class CoreBots {
       pluginTags: (bot, tags) => this.plugins.replyTags(this.botInfo(bot), tags),
       plugins: () => this.agentWiring(profile),
       // The special skills (special-skills.ts) are in the stamp: a change restarts this bot's head once it is free.
-      pluginStamp: () => [
-        ...agentStamp(this.plugins.registry),
-        ...commonSkillsStamp(join(this.options.dataDir, "common-skills")),
-        ...specialSkillsStamp(this.specialSkills(profile)),
-        ...externalMcpStamp(readSettings(Layout.settings(this.options.dataDir)), profile, { pluginMcp: pluginMcpServers(agentContributions(this.plugins.registry).claude) }),
-      ],
+      pluginStamp: () => {
+        const raw = readSettings(Layout.settings(this.options.dataDir));
+        return [
+          ...agentStamp(this.plugins.registry),
+          ...commonSkillsStamp(join(this.options.dataDir, "common-skills")),
+          ...engineBackendStamp(raw, [bot.engine, ...bot.headsSettings.engines]),
+          ...specialSkillsStamp(this.specialSkills(profile)),
+          ...externalMcpStamp(raw, profile, { pluginMcp: pluginMcpServers(agentContributions(this.plugins.registry).claude) }),
+        ];
+      },
       launch: () => launchSettings(readSettings(Layout.settings(this.options.dataDir))),
       // (Asked while the bots are made, before the conversations exist.)
       guest: () => this.conversations?.speakers.get(profile.id) ?? null,

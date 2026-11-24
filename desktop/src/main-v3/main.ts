@@ -11,6 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { shotCommand, shotWrapperDirs } from "../core/shot-command";
 import { scrubEnvironment } from "../main/packaged";
+import type { ClaudeHistoryCliOptions } from "../core/agent/t3-bridge/claude-history";
 import type { ServerCliOptions } from "../server/main";
 import { electronUtilityOf, isPackagedElectron, loadElectron, type ElectronMainLike } from "../server/packaged-electron";
 import type { SystemQuitListener } from "../server/shell-bridge";
@@ -19,6 +20,11 @@ export type { SystemQuitListener };
 
 export function botlingdArgs(argv: readonly string[]): string[] | null {
   const at = argv.indexOf("--botlingd");
+  return at >= 0 ? argv.slice(at + 1) : null;
+}
+
+export function claudeHistoryArgs(argv: readonly string[]): string[] | null {
+  const at = argv.findIndex((arg) => arg === "__claude-history" || arg === "--__claude-history");
   return at >= 0 ? argv.slice(at + 1) : null;
 }
 
@@ -86,6 +92,7 @@ export interface MainV3Deps {
   root?: string;
   outDir?: string;
   execPath?: string;
+  runClaudeHistoryCli?: (argv: readonly string[], options: ClaudeHistoryCliOptions) => Promise<number>;
   runServerCli?: (argv: string[], options: ServerCliOptions) => Promise<void>;
   loadWindowMain?: () => void;
   exit?: (code: number) => void;
@@ -93,6 +100,36 @@ export interface MainV3Deps {
 
 export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
   const argv = deps.argv ?? process.argv;
+  const claudeHistory = claudeHistoryArgs(argv);
+  if (claudeHistory !== null) {
+    const platform = deps.platform ?? process.platform;
+    const env = deps.env ?? process.env;
+    const electron = deps.electron ?? loadElectron();
+    const app = electron?.app;
+    if (platform === "darwin") {
+      if (!app?.isReady?.()) app?.setActivationPolicy?.("prohibited");
+      app?.dock?.hide?.();
+    }
+    const packaged = isPackagedElectron(electron);
+    scrubEnvironment(env, packaged);
+    const outDir = deps.outDir ?? join(__dirname, "..");
+    const runClaudeHistoryCli = deps.runClaudeHistoryCli ?? (
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      (require("../core/agent/t3-bridge/claude-history") as {
+        runClaudeHistoryCli: NonNullable<MainV3Deps["runClaudeHistoryCli"]>;
+      }).runClaudeHistoryCli
+    );
+    const exit = deps.exit ?? ((c: number) => process.exit(c));
+    try {
+      const code = await runClaudeHistoryCli(claudeHistory, { outDir });
+      exit(code);
+    } catch (error) {
+      process.stderr.write(`claude-history: ${(error instanceof Error ? error.message : String(error)).replace(/[\r\n]+/g, " ")}\n`);
+      exit(1);
+    }
+    return;
+  }
+
   const botlingd = botlingdArgs(argv);
   if (botlingd !== null) {
     const platform = deps.platform ?? process.platform;

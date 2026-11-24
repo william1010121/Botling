@@ -139,6 +139,9 @@ jobs:
       - name: Product file size gate
         run: npm run check:lines
         if: ${{ !cancelled() }}
+      - name: Effect-4 / t3-bridge boundary gate
+        run: npm run check:t3-boundary
+        if: ${{ !cancelled() }}
       # npm run typecheck is incremental (.cache/tsc); the build info stores content hashes, so a cache from an older
       # commit is safe and only the changed files are checked again.
       - uses: actions/cache@v4
