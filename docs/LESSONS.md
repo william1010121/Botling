@@ -4,7 +4,7 @@ Every night a worker looks back at the day's commits and reviews and writes down
 mistake is not made a fourth time. The procedure is in [`lessons-retro.md`](lessons-retro.md). Hard rules that came
 out of this file are in [`code-standards.md`](code-standards.md).
 
-Last run: 2026-11-24T03:02+0800 (main at `ebcf99b59`; commits on main and all `bot/*` branches since 2026-11-23T03:01; no review files changed in the window and none of the hinted discuss, traffic-gap, at-name-space, board-manual-summary review files were found in `.bot/artifacts/`; the chat archive was not read).
+Last run: 2026-11-25T03:09+0800 (main at `4dc683911`; 16 commits on main after `de82c6294` and all `bot/*` branches since 2026-11-24T03:02+0800, plus 27 logs in `.bot/remote-test-logs/20261124-*.log` and `20261125-*.log`; no review files changed in `.bot/artifacts/` during the window; the chat archive was not read).
 
 ## What goes in
 
@@ -226,7 +226,7 @@ Three kinds of mistakes, one category per evidence line:
   Maintainer ids are made, tests on main failed; the first fix repaired two of them, five more with the same cause
   failed until a second fix, and a later merge (`be8be56b`) was blamed in the meantime.
 - Tags: merge, test
-- Status: promoted → CS-04 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19; days 9 with 2026-11-20, 2026-11-21, 2026-11-22 and 2026-11-23; mechanical guard proposed in the 2026-11-19 report, seen again on every day since, the coordinator has not decided yet)
+- Status: promoted → CS-04 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19; days 10 with 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23 and 2026-11-24; mechanical guard proposed in the 2026-11-19 report, seen again on every day since, the coordinator has not decided yet)
 - Evidence:
   - 2026-11-15 | bad-merge | `fix-main-tests-review.md` (tests failing on main since M5-04g `ff352ce8` and M5-13a) | fix `8f296801`, merge `5159a781`
   - 2026-11-15 | bad-merge | (no review file; commit message) five more botlingd tests failing on main since `ff352ce8`, first blamed on M5-18a `be8be56b` | fix `fad57516`, merge `4dbe4909`
@@ -243,6 +243,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-22 | bad-merge | (no review file; commit messages) a test was stale since PR 2a (`claude-workers-core` expected the old worker prompt wording) | fix `2e5794e69`
   - 2026-11-22 | bad-merge | (no review file; commit messages) the sources changed but the tests that read them were not swept: the chat CSS snapshot hashes (`chat-css-split`, CS-04) for the board switch and the quick settings golden still had the Chat style row, and the callin conformance adapter counted the new receipt as a model notice | fixes `a494cab8e`, `3f5b4abc0`, `85f82e5ee`
   - 2026-11-23 | bad-merge | (no review file; commit message) the /discuss final confirmation after the merges found two stale assertions (a project bot's folder is made at head start; the wake message no longer carries a component list since `6f466bf39`) | fix `a9fa7c57a`, merges `1b08bf993`, `355f1a423`
+  - 2026-11-24 | bad-merge | (no review file; remote-test logs `.bot/remote-test-logs/20261124-161548-54115-3026cc80.log`, `.bot/remote-test-logs/20261124-161756-58682-3026cc80.log`) `test:changed` on `3026cc80c` surfaced two test files still broken on main since `22a2529df` (merge `71d66e078`, 2026-11-21): `codex-session-characterization.test.ts` (3 tests pinned the old 3720/3708-char worker prompt after `v2-workers.ts` grew by 60 chars) and `parity-checklist.test.ts` (test 5 still expected `preview.src` on a linked artifacts report after `linkedCards` stopped setting `src`); still unfixed at `4dc683911`
 
 ## L-012 · A fix commit gets its own probe tests and a fresh mutation check
 - Rule: each fix in a review round comes with the probe that failed before it, and the fix round's single
@@ -552,6 +553,20 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-22 | rework | (no review file; commit messages) a worker's background command ended the turn as completed and the wake turn went to nobody; the live row said "not delivered yet" for a command | fixes `52b31cefc`, `a473b01fa`, merge `4381b1fc7`
   - 2026-11-22 | rework | (no review file; commit messages) board-manual-summary review: a dropped summary left the press busy then "failed", the 120 s limit was never read without a sort, a stale-on-arrival summary answered nothing | fixes `83d36d0ff`, `1ea86b791`, merge `5891db974`
 
+## L-032 · Verify an external CLI's file-discovery and path-containment contract against the real binary, not only unit tests of our own writer
+- Rule: when Botling writes config, skill or profile files for an external runtime or CLI (Claude, Codex, Antigravity
+  ACP), verify the exact layout, filename and symlink/containment rules against the real binary (or its pinned source)
+  and record that probe in the card note; unit tests that only assert what our own writer emitted do not prove the
+  runtime reads it.
+- Why: `writeAgySkills` (`8154bf918`) wrote `<GEMINI_HOME>/config/skills.json` and unit tests passed for 19 days while
+  Antigravity ACP 1.4.3 never read `skills.json` at all — its `resolve_skills_paths` scans
+  `<GEMINI_HOME>/config/skills/<skill>` one level deep and `make_safe_view_file` rejects symlinks whose realpath escapes
+  `GEMINI_HOME`, so every plugin skill was silently missing on Antigravity heads and workers.
+- Tags: fs, test
+- Status: open · days 1 of 3 (2026-11-24)
+- Evidence:
+  - 2026-11-24 | thin-check | (no review file; commit messages, remote-test log `.bot/remote-test-logs/20261124-153635-95581-9a835720.log`) `writeAgySkills` (`8154bf918`) wrote `config/skills.json` instead of materialized real files under `<GEMINI_HOME>/config/skills/<skill>`, and unit tests only asserted `skills.json`; all plugin skills were undiscovered by ACP 1.4.3 until materialized | test `9a835720e`, fix `3bce0d238`
+
 ## Watch list (seen once, not a lesson yet)
 
 - Plugin names matched by prefix: a `write` plugin `my` could run `my.plugin`'s commands
@@ -583,3 +598,5 @@ Three kinds of mistakes, one category per evidence line:
 - A new kind of entity must be checked against every list that enumerates entities: the /discuss room was an `agent.targets` candidate, took `agent.move`, appeared in the @ names and briefed the main bot when closed (2026-11-23, fixes `3da89cbfe`, `20804add6`, `f169ee039`). Becomes a lesson if a second new entity kind (an ephemeral or hidden bot) leaks into a list.
 - A fix that depends on a value Chromium or Electron derives indirectly: `outerWidth / innerWidth` for the page zoom broke with a docked DevTools and was replaced by `webFrame.getZoomFactor()`; the traffic-light rules were also not limited to macOS (2026-11-22, fix `41371eb90`). Becomes a lesson if a second platform or environment value is derived from another number.
 - A mutation batch that stops at the tree check because the worktree holds an untracked `node_modules` link (2026-11-22, `0d67831ae`). Becomes a lesson if a second harness setup failure of this kind voids a batch.
+- Auto-detection or a new default tested only with blank settings misses existing persisted legacy values (and stale Settings copy): `agyRuntimeChoice` in `3026cc80c` auto-detected `~/.local/bin/agy` only when `agyAcpPath` was empty, leaving users with a saved managed 1.4.3 path stuck on 1.4.3 and Settings copy still naming 1.4.3 only (2026-11-24, fix `062444c94`). Becomes a lesson if a second settings auto-detect or default misses persisted legacy values.
+- A gate API whose callback runs even when its companion predicate returns `false` trips callers that assume the predicate gates the callback: `UnifiedMcpAggregator` (`4270b0c96`) called `checkApproval` whenever supplied even when `requireApprovalFor` returned `false`, so `T3AgyHead` and `T3AgyWorkerAdapter` (`b4a9eb8b0`) hung or denied auto-allowed built-in Botling MCP tools on their first remote-test run (`.bot/remote-test-logs/20261125-025623-81273-b4a9eb8b.log`, 2026-11-25, fix `4dc683911`). Becomes a lesson if a second two-callback gate API splits allow/deny rules across callers.
