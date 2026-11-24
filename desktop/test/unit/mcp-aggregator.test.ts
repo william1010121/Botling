@@ -604,8 +604,9 @@ describe("UnifiedMcpAggregator scopes, specLocked, approvals, CS-01, and namespa
       cwd: repo,
       specLocked: () => locked,
       builtInTools: [
-        ...appTools("agy"),
         ...workerAppTools("agy"),
+        appTools("agy").find((t) => t.name === "app_handoff")!,
+        appTools("agy").find((t) => t.name === "app_note_edit")!,
         { name: "write_file", description: "Write", inputSchema: { type: "object", properties: { path: { type: "string" }, content: { type: "string" } } } },
         { name: "run_command", description: "Run", inputSchema: { type: "object", properties: { command: { type: "string" } } } },
       ],
@@ -664,6 +665,14 @@ describe("UnifiedMcpAggregator scopes, specLocked, approvals, CS-01, and namespa
     });
     expect(specAliasWrite.json?.result?.isError).toBe(true);
     expect((specAliasWrite.json?.result?.content as Array<{ text: string }>)[0]!.text).toBe(SPEC_DENIED);
+
+    const conflictPathWrite = await rpcCall(workerSession.url, workerSession.token, {
+      jsonrpc: "2.0",
+      id: 220,
+      method: "tools/call",
+      params: { name: "write_file", arguments: { path: "src/a.ts", filePath: "spec/a.ts", content: "bad" } },
+    });
+    expect(conflictPathWrite.json?.error?.code).toBe(-32602);
 
     const specShell = await rpcCall(workerSession.url, workerSession.token, {
       jsonrpc: "2.0",
@@ -767,6 +776,56 @@ describe("UnifiedMcpAggregator scopes, specLocked, approvals, CS-01, and namespa
       params: { name: "echo_tool", arguments: {} },
     });
     expect(thrownDeny.json?.error?.code).toBe(-32003);
+
+    // CS-02: specLocked flipping true during checkApproval await must refuse SPEC_DENIED without executing handler.
+    let dynamicLock = false;
+    let midAwaitWrites = 0;
+    let resumeMidApproval: ((d: "allow" | "deny") => void) | null = null;
+    let enteredMidApproval = false;
+    const midLockSession = await aggregator.registerSession({
+      scope: "worker",
+      cwd: repo,
+      specLocked: () => dynamicLock,
+      builtInTools: [{ name: "write_file", description: "Write", inputSchema: { type: "object", properties: { path: { type: "string" } } } }],
+      checkApproval: () =>
+        new Promise((resolve) => {
+          enteredMidApproval = true;
+          resumeMidApproval = resolve;
+        }),
+      onBuiltInToolCall: async () => {
+        midAwaitWrites += 1;
+        return "written";
+      },
+    });
+    const pendingMidSpec = rpcCall(midLockSession.url, midLockSession.token, {
+      jsonrpc: "2.0",
+      id: 35,
+      method: "tools/call",
+      params: { name: "write_file", arguments: { path: "spec/models/race.tla", content: "x" } },
+    });
+    await until(() => enteredMidApproval, { what: "mid-await specLocked approval entry" });
+    dynamicLock = true;
+    resumeMidApproval!("allow");
+    const midSpecRes = await pendingMidSpec;
+    expect(midSpecRes.json?.result?.isError).toBe(true);
+    expect((midSpecRes.json?.result?.content as Array<{ text: string }>)[0]!.text).toBe(SPEC_DENIED);
+    expect(midAwaitWrites).toBe(0);
+
+    // specLocked without cwd fails closed on write_file (L-009).
+    const noCwdLocked = await aggregator.registerSession({
+      scope: "worker",
+      specLocked: true,
+      builtInTools: [{ name: "write_file", description: "Write", inputSchema: { type: "object", properties: { path: { type: "string" } } } }],
+      onBuiltInToolCall: async () => "should-not-run",
+    });
+    const noCwdRes = await rpcCall(noCwdLocked.url, noCwdLocked.token, {
+      jsonrpc: "2.0",
+      id: 36,
+      method: "tools/call",
+      params: { name: "write_file", arguments: { path: "anything.txt", content: "x" } },
+    });
+    expect(noCwdRes.json?.result?.isError).toBe(true);
+    expect((noCwdRes.json?.result?.content as Array<{ text: string }>)[0]!.text).toBe(SPEC_DENIED);
 
     // Prototype keys as sessionId fail closed.
     for (const badId of ["constructor", "__proto__", "toString"]) {
