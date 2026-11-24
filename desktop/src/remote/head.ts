@@ -54,7 +54,7 @@ export class RemoteClaudeHead implements ClaudeWorkerHead {
       this.begun = true;
       // The app computer's own settings (and the environment made from them: tokens) and its plugin servers stay on it; the machine reads its own
       // (remote/agent/server.ts `machineConfig`, which replaced `env` anyway).
-      this.session.begin({ config: { ...this.options.config, userSettings: null, pluginMcp: null, env: {} }, words: text, uuid });
+      this.session.begin({ config: { ...this.options.config, userSettings: null, pluginMcp: null, externalMcp: null, env: {} }, words: text, uuid });
       return;
     }
     this.session.send(text, uuid);

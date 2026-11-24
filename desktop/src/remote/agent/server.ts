@@ -462,7 +462,7 @@ export function machineConfig(spec: RunSpec, claude: { command?: string; args?: 
     // This computer's own layer is its own: the app computer's settings and plugin MCP servers never come here (the app strips them before it
     // sends), and with the layer on this machine's own ~/.claude/settings.json is read here (its deny rules, env, credential helpers), as the
     // layer's --setting-sources no longer reads it.
-    userSettings: c.engineLayer ? carried.settings : null, pluginMcp: null,
+    userSettings: c.engineLayer ? carried.settings : null, pluginMcp: null, externalMcp: null,
     autoMode: false, bypassPermissions: false, allowRules: [],
   };
 }

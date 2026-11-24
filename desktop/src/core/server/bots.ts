@@ -18,7 +18,9 @@ import { isOpenQuestion } from "../store/records";
 import { Layout, projectProfile, type BotProfile } from "../store/workspace";
 import { progressFile, progressStatus, subBotBriefing } from "../sub-bots";
 import { type BotInfo } from "../plugins";
-import { agentStamp } from "../plugins/agent-contributions";
+import { agentContributions, agentStamp } from "../plugins/agent-contributions";
+import { pluginMcpServers } from "../agent/engine-layer";
+import { externalMcpStamp } from "../agent/external-mcp";
 import { specialSkillsStamp } from "../special-skills";
 import { commonSkillsStamp } from "../plugins/engine-skills";
 import { siteToolsFolder } from "../site-tools-guard";
@@ -142,7 +144,12 @@ export class CoreBots {
       pluginTags: (bot, tags) => this.plugins.replyTags(this.botInfo(bot), tags),
       plugins: () => this.agentWiring(profile),
       // The special skills (special-skills.ts) are in the stamp: a change restarts this bot's head once it is free.
-      pluginStamp: () => [...agentStamp(this.plugins.registry), ...commonSkillsStamp(join(this.options.dataDir, "common-skills")), ...specialSkillsStamp(this.specialSkills(profile))],
+      pluginStamp: () => [
+        ...agentStamp(this.plugins.registry),
+        ...commonSkillsStamp(join(this.options.dataDir, "common-skills")),
+        ...specialSkillsStamp(this.specialSkills(profile)),
+        ...externalMcpStamp(readSettings(Layout.settings(this.options.dataDir)), profile, { pluginMcp: pluginMcpServers(agentContributions(this.plugins.registry).claude) }),
+      ],
       launch: () => launchSettings(readSettings(Layout.settings(this.options.dataDir))),
       // (Asked while the bots are made, before the conversations exist.)
       guest: () => this.conversations?.speakers.get(profile.id) ?? null,

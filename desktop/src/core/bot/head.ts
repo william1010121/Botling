@@ -254,7 +254,7 @@ export class BotHead {
     const choices = this.owner.choices();
     const launch = this.options.launch?.() ?? { subagentHourCache: false };
     return {
-      sessionId: this.session.sessionId, resume, systemPrompt: prompts.system, pluginDirs: plugins.dirs, pluginEnv: plugins.env, pluginTools: plugins.tools ?? [], skillRoots: plugins.skillRoots ?? [], pluginMcp: plugins.mcpServers ?? {},
+      sessionId: this.session.sessionId, resume, systemPrompt: prompts.system, pluginDirs: plugins.dirs, pluginEnv: plugins.env, pluginTools: plugins.tools ?? [], skillRoots: plugins.skillRoots ?? [], pluginMcp: plugins.mcpServers ?? {}, externalMcp: plugins.externalMcp ?? {},
       model: choices.model, effort: choices.efforts[this.engine], subagentModel: choices.subagentModel,
       subagentHourCache: launch.subagentHourCache, codexWorkers: choices.codexWorkers,
       addDirs: this.owner.options.addDirs?.() ?? [],

@@ -6,6 +6,7 @@ import type { BotSettingsView, BotView, MachinesView, SettingsView } from "../co
 import type { Client } from "./client";
 import { ModelPicker, useModelDiscovery } from "./ModelPicker";
 import { BotSkills } from "./BotSkills";
+import { BotExternalMcp } from "./BotExternalMcp";
 import { Group, Row, SelectSetting, Toggle, claudeCustom, effortOptions, why } from "./settings-controls";
 import { choiceLabel, defaultsChange, sameAsHead, engineChoices, ENGINE_NAMES, FIELD_LABELS, type ChoiceRow, type ConfigureChange, type EngineId } from "./bot-defaults";
 
@@ -113,6 +114,7 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
       })}
       {view.engines.includes("claude") && <WorkerMachine view={view} machines={machines} onChange={(workerMachine) => configure({ workerMachine })} />}
       {view.engines.includes("claude") && <BotSkills client={client} botId={bot.id} lang={(settings ?? appSettings)?.effectiveLanguage ?? null} onProblem={onProblem} onOpenSkills={onOpenSkills} />}
+      {view.engines.includes("claude") && <BotExternalMcp client={client} botId={bot.id} lang={(settings ?? appSettings)?.effectiveLanguage ?? null} onProblem={onProblem} />}
       {onOpenAppSettings && <p className="settings-note"><button type="button" className="settings-link" onClick={onOpenAppSettings}>Change app defaults in Settings → Models &amp; workers</button></p>}
     </>
   );

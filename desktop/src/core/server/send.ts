@@ -23,6 +23,7 @@ import { ensureMaintainerSkill, MAINTAINER_SKILLS_PLUGIN } from "../maintainer-s
 import { agentContributions, claudeWiring, skillRootsWiring } from "../plugins/agent-contributions";
 import { claudeSkillFolders, COMMON_SKILLS_PLUGIN, commonSkillsRoot, placedSkillRoot } from "../plugins/engine-skills";
 import { pluginMcpServers } from "../agent/engine-layer";
+import { resolveActiveExternalMcp } from "../agent/external-mcp";
 import { specialSkillDirs, specialSkillsOf, type SpecialSkillsBot } from "../special-skills";
 
 export class CoreSend {
@@ -264,7 +265,7 @@ export class CoreSend {
    * tools, and the skill folders Codex and Antigravity are pointed at. Skill folders go through `skillPlace`.
    * Maintainer's `botling-maintainer` skill is wired ONLY when `profile` is Maintainer, so regular bots never receive it (M5 / B14).
    */
-  agentWiring(profile?: SpecialSkillsBot | null): { dirs: string[]; env: Record<string, string>; tools: string[]; skillRoots: string[]; mcpServers: Record<string, unknown> } {
+  agentWiring(profile?: SpecialSkillsBot | null): { dirs: string[]; env: Record<string, string>; tools: string[]; skillRoots: string[]; mcpServers: Record<string, unknown>; externalMcp: Record<string, unknown> } {
     const contributions = agentContributions(this.plugins.registry);
     const place = (plugin: string, root: string) => this.skillPlace(plugin, root);
     // The common skill folder (`<data>/common-skills`, engine-skills.ts) is one more root for every engine, when it holds a skill.
@@ -280,11 +281,16 @@ export class CoreSend {
     const wiring = claudeWiring(contributions, claudeSkillFolders(own, join(this.options.dataDir, "plugin-skills", "claude")));
     // The bot's special skills (special-skills.ts) are the last --plugin-dir, so the dirs before them are the same as for a bot without any. Claude only: the other engines' roots are shared by every bot.
     const special = profile ? this.specialSkillsReady(profile).dirs : [];
+    const mcpServers = pluginMcpServers(contributions.claude);
+    const externalMcp = profile && typeof this.settingsFile === "function"
+      ? resolveActiveExternalMcp(this.settingsFile(), profile, { pluginMcp: mcpServers }).servers
+      : {};
     return {
       ...wiring,
       dirs: [...wiring.dirs, ...special],
       skillRoots: [...new Set([...skillRootsWiring(contributions, place), ...(common ? [common] : []), ...(maintainer ? [maintainer] : [])])],
-      mcpServers: pluginMcpServers(contributions.claude),
+      mcpServers,
+      externalMcp,
     };
   }
 

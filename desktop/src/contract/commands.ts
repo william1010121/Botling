@@ -4,6 +4,7 @@ import { ContractId, CARD_SAVE_LIMIT, FILE_DATA_LIMIT } from "./editor-card";
 import { BotId, Engine, AnswerTarget, MESSAGE_TEXT_LIMIT, UploadedFile, QUESTION_OPTIONS_MAX, QUESTION_OPTION_INDEX } from "./views";
 import { MachineView, SettingsChange, PluginName, Effort, ModelId } from "./views-settings";
 import { SkillName } from "./skills";
+import { ExternalMcpHash, ExternalMcpName, ExternalMcpSource } from "./external-mcp";
 
 const id = ContractId;
 const AgentMoveTo = z.discriminatedUnion("kind", [
@@ -486,6 +487,9 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("skills.setBot"), botId, skill: SkillName, on: z.boolean() }),
   z.strictObject({ type: z.literal("skills.common"), skill: SkillName, op: z.enum(["add", "remove", "undo"]) }),
   z.strictObject({ type: z.literal("skills.apply"), mode: z.enum(["now", "whenIdle", "cancel"]), seen: z.array(botId).max(500).optional() }),
+  /** Bot settings → External MCP (Botling 3 per-bot opt-in): discover safe metadata and toggle per bot. */
+  z.strictObject({ type: z.literal("externalMcp.view"), botId }),
+  z.strictObject({ type: z.literal("externalMcp.setBot"), botId, name: ExternalMcpName, source: ExternalMcpSource, on: z.boolean(), configHash: ExternalMcpHash.optional() }),
   /** "Restart bot": each head starts again in the same session before the bot's next message, told the app's current instructions (asleep: the next wake). */
   z.strictObject({ type: z.literal("bot.restart"), botId }),
   /** Changes a bot's model, effort, subagents' model or Codex model (null: the default); a running head keeps its own until it next wakes. */

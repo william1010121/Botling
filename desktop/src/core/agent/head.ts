@@ -4,6 +4,7 @@ import { claudeAutoRiskSettings } from "./auto-risk-policy";
 import { specGuardDecision } from "../spec-guard";
 import { siteToolsGuardDecision } from "../site-tools-guard";
 import { APP_WORKERS_OFF_TOOLS, ARTIFACT_TOOL, ENGINE_OFF_TOOLS } from "./engine-layer";
+import { safeExternalMcpForLaunch } from "./external-mcp";
 import { claudeHotEffortEnabled, settingsChange, type HotSettings } from "./hot-settings";
 // A bot's head: one long-lived `claude -p --input-format stream-json` process (as the Swift app's
 // `ClaudeAgentProcess`). Messages go in as JSON lines on stdin; replies, tool calls and permission
@@ -61,6 +62,8 @@ export interface HeadConfig {
   userSettings?: Record<string, unknown> | null;
   /** With `engineLayer`: MCP servers of the enabled plugins' Claude parts, by name, for `--mcp-config` (`strict` drops their own). */
   pluginMcp?: Record<string, unknown> | null;
+  /** With `engineLayer`: per-bot opted-in external MCP servers (external-mcp.ts), merged into `--mcp-config` without auto-allowing tools. */
+  externalMcp?: Record<string, unknown> | null;
   /**
    * Development and live tests: no MCP servers, no CLAUDE.md/hooks/plugins (`--safe-mode`), no
    * session written to ~/.claude, and only `harmlessTools` (default none) exist at all.
@@ -172,8 +175,9 @@ export function headArguments(config: HeadConfig): string[] {
   if (layer) args.push("--strict-mcp-config", "--setting-sources", "project,local");
   if (!config.harmless && !lean) for (const dir of config.pluginDirs ?? []) args.push("--plugin-dir", dir);
   if (!config.harmless) for (const dir of config.addDirs ?? []) args.push("--add-dir", dir);
-  // With the layer `--strict-mcp-config` drops plugin servers too: they come here, beside the app's own (an sdk server the CLI asks this process about).
-  const servers = { ...(layer ? config.pluginMcp ?? {} : {}), ...(app ? { [app.server]: { type: "sdk", name: app.server } } : {}) };
+  // With the layer `--strict-mcp-config` drops plugin servers too: they come here, beside opted-in external servers and the app's own (sdk) server.
+  const external = layer ? safeExternalMcpForLaunch(config.externalMcp, config.pluginMcp, app?.server) : {};
+  const servers = { ...external, ...(layer ? config.pluginMcp ?? {} : {}), ...(app ? { [app.server]: { type: "sdk", name: app.server } } : {}) };
   if (app || (layer && Object.keys(servers).length)) args.push("--mcp-config", JSON.stringify({ mcpServers: servers }));
   if (config.harmless) {
     args.push("--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--tools", (config.harmlessTools ?? []).join(","));

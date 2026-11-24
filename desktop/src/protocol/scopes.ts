@@ -149,6 +149,8 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "skills.setBot": admin,
   "skills.common": admin,
   "skills.apply": admin,
+  "externalMcp.view": admin,
+  "externalMcp.setBot": admin,
   "machines.add": admin,
   "machines.pair": admin,
   "machines.approve": admin,

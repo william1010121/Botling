@@ -216,14 +216,14 @@ function engineText(ctx: PromptContext): string {
   const mode = ctx.flags.nativeSubagents
     ? "Native subagents are on (Agent tool)."
     : "The Agent tool is off: your workers are the app's (app_handoff).";
-  return `You run in Claude Code inside Botling. ${mode} Where Claude Code's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never to publish finished work unasked. ${page}`;
+  return `You run in Claude Code inside Botling. ${mode} Where Claude Code's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never to publish finished work unasked. ${page} External MCPs (~/.claude.json, .mcp.json) are isolated by default; never advise \`claude mcp add\`—enable them per bot in its settings panel or request a plugin.`;
 }
 
 function codexEngineText(ctx: PromptContext): string {
   const claudePeer = ctx.input.heads?.handoffs && (ctx.input.heads.engines ?? ["claude"]).includes("claude")
     ? " When the user explicitly asks to publish a result on claude.ai, hand it to Claude with <handoff to=\"claude\">what to publish and the local file's full path</handoff>."
     : "";
-  return `You run on the Codex CLI inside Botling as a coordinator: shell, web search and native subagents are off, so your workers are the app's (app_handoff). Where Codex's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never unasked. Results stay local: a page is ${LOCAL_PAGE_SPEC}.${claudePeer}`;
+  return `You run on the Codex CLI inside Botling as a coordinator: shell, web search and native subagents are off, so your workers are the app's (app_handoff). Where Codex's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never unasked. Results stay local: a page is ${LOCAL_PAGE_SPEC}.${claudePeer} External MCPs are isolated by default; never advise \`claude mcp add\`—use a Claude head's settings panel or request a plugin.`;
 }
 
 function agyEngineText(ctx: PromptContext): string {
@@ -232,7 +232,7 @@ function agyEngineText(ctx: PromptContext): string {
       ? "You run on Antigravity inside Botling as a coordinator: use only the exposed app-managed worker tools for execution; native subagents are unavailable, and peer handoffs use the <handoff> protocol in <work>."
       : "You run on Antigravity inside Botling as a coordinator: use only the exposed app-managed worker tools for execution; native subagents and peer handoff tags are unavailable.")
     : "You run on Antigravity inside Botling in direct MCP mode: use the botling MCP tools for files and commands; app-managed workers, native subagents, workflows, global plugins and component/plugin commands are unavailable. Do not substitute another engine silently.";
-  return `${mode} In-turn steering of this head is unsupported; messages arriving while you work are queued. Where Antigravity's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never unasked. Results stay local: a page is ${LOCAL_PAGE_SPEC}.`;
+  return `${mode} In-turn steering of this head is unsupported; messages arriving while you work are queued. Where Antigravity's own guidance differs from this text, this text applies: replies follow <reply>, and a page is made only when the user asked or agreed (invariant 6), never unasked. Results stay local: a page is ${LOCAL_PAGE_SPEC}. External MCPs (~/.gemini, ~/.claude.json) are isolated; never advise \`claude mcp add\`—use a Claude head's settings or a plugin.`;
 }
 
 // ---------------------------------------------------------------- bot

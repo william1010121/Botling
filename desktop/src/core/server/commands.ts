@@ -25,9 +25,21 @@ import { Layout } from "../store/workspace";
 import { type ShownChat } from "../workspace";
 import { MACHINE_NAME } from "../../remote/machines";
 import { machineNameFrom } from "../../remote/relay/wire";
+import { ExternalMcpService } from "../external-mcp-service";
+import { agentContributions } from "../plugins/agent-contributions";
+import { pluginMcpServers } from "../agent/engine-layer";
 
 export class CoreCommands {
   constructor(private readonly host: Core) {}
+  private madeExternalMcp?: ExternalMcpService;
+  private get externalMcp(): ExternalMcpService {
+    return (this.madeExternalMcp ??= new ExternalMcpService({
+      settingsFile: Layout.settings(this.options.dataDir),
+      bots: () => [...this.bots.values()].map((bot) => ({ id: bot.profile.id, folder: bot.profile.folder })),
+      pluginMcp: () => pluginMcpServers(agentContributions(this.plugins.registry).claude),
+      changed: (botId) => { this.bots.get(botId)?.reloadPlugins(); },
+    }));
+  }
 
   // The bridge: everything this class borrows from `Core`.
   private activate(...a: Parameters<Core["activate"]>) { return this.host.activate(...a); }
@@ -260,6 +272,8 @@ export class CoreCommands {
       case "skills.setBot": this.checkBot(cmd.botId); return this.host.skills.setBot(cmd.botId, cmd.skill, cmd.on);
       case "skills.common": return this.host.skills.common(cmd.skill, cmd.op);
       case "skills.apply": return this.host.skills.apply(cmd.mode, cmd.seen);
+      case "externalMcp.view": this.checkBot(cmd.botId); return this.externalMcp.view(cmd.botId);
+      case "externalMcp.setBot": this.checkBot(cmd.botId); return this.externalMcp.setBot(cmd.botId, cmd.name, cmd.source, cmd.on, cmd.configHash);
       case "bot.configure": {
         const { type: _type, botId, ...change } = cmd;
         return this.bot(botId).configure(change);
