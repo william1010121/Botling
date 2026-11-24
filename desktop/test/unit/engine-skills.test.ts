@@ -1,9 +1,9 @@
 // Plugins' skills for every engine (plugins/engine-skills.ts): Claude gets a small plugin folder per skill folder (--plugin-dir),
-// Antigravity a skills.json in its app-owned profile, Codex the folders over the app-server (codex.test.ts); every one is pointed
-// at the plugin's own files through the stable <data>/plugin-guides/<plugin> link, never at a copy.
+// Antigravity materialized skill folders in `<GEMINI_HOME>/config/skills/<name>` (where ACP 1.4.3 scans and allows view_file),
+// Codex the folders over the app-server (codex.test.ts); Claude and Codex point through the stable <data>/plugin-guides/<plugin> link.
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, sep } from "node:path";
 import { tempDir } from "../helpers";
 import { claudePluginName, claudeSkillFolders, placedSkillRoot } from "../../src/core/plugins/engine-skills";
 import { writeAgySkills } from "../../src/core/agent/agy-acp";
@@ -71,14 +71,88 @@ describe("claudeSkillFolders", () => {
 });
 
 describe("writeAgySkills", () => {
-  it("writes the profile's skills.json with one entry per folder, and removes it when there are none", () => {
+  it("materializes skill folders into <home>/config/skills/<name> as real files inside GEMINI_HOME, removes legacy skills.json, and cleans up when empty", () => {
     const home = tempDir("agy-skills-home");
     mkdirSync(join(home, "config"), { recursive: true });
-    writeAgySkills(home, ["/data/plugin-guides/botling.report/skills"]);
-    const file = join(home, "config", "skills.json");
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ entries: [{ path: "/data/plugin-guides/botling.report/skills" }] });
-    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600); // Windows has no POSIX modes
+    const legacy = join(home, "config", "skills.json");
+    writeFileSync(legacy, "{\"entries\":[]}\n");
+
+    const shipped = report(tempDir("agy-skills-shipped"), "shipped");
+    const externalSkill = join(tempDir("agy-skills-ext"), "ego-browser");
+    mkdirSync(join(externalSkill, "references"), { recursive: true });
+    mkdirSync(join(externalSkill, "scripts"), { recursive: true });
+    writeFileSync(join(externalSkill, "SKILL.md"), "---\nname: ego-browser\ndescription: Browser automation\n---\n");
+    writeFileSync(join(externalSkill, "references", "guide.md"), "guide");
+    const srcScript = join(externalSkill, "scripts", "run.sh");
+    writeFileSync(srcScript, "#!/bin/sh\necho ok\n");
+    if (process.platform !== "win32") chmodSync(srcScript, 0o755);
+
+    const commonRoot = tempDir("agy-skills-common");
+    symlinkSync(externalSkill, join(commonRoot, "ego-browser"), "dir");
+
+    writeAgySkills(home, [join(shipped, "skills"), commonRoot]);
+
+    const skillsDir = join(home, "config", "skills");
+    expect(existsSync(legacy)).toBe(false);
+    expect(readFileSync(join(skillsDir, "report", "SKILL.md"), "utf8")).toContain("shipped");
+    expect(readFileSync(join(skillsDir, "report", "report-blocks.md"), "utf8")).toBe("shipped");
+    expect(readFileSync(join(skillsDir, "ego-browser", "SKILL.md"), "utf8")).toContain("ego-browser");
+    expect(readFileSync(join(skillsDir, "ego-browser", "references", "guide.md"), "utf8")).toBe("guide");
+    expect(readFileSync(join(skillsDir, "ego-browser", "scripts", "run.sh"), "utf8")).toContain("echo ok");
+
+    // ACP 1.4.3 make_safe_view_file checks realpath containment inside <GEMINI_HOME>/config/skills; symlinks escaping home would fail.
+    const realRoot = realpathSync.native(skillsDir);
+    for (const rel of ["report", "ego-browser", join("ego-browser", "SKILL.md"), join("ego-browser", "references", "guide.md")]) {
+      const target = join(skillsDir, rel);
+      expect(lstatSync(target).isSymbolicLink()).toBe(false);
+      expect(realpathSync.native(target).startsWith(realRoot + sep)).toBe(true);
+    }
+    if (process.platform !== "win32") {
+      expect(statSync(skillsDir).mode & 0o777).toBe(0o700);
+      expect(statSync(join(skillsDir, "ego-browser", "SKILL.md")).mode & 0o777).toBe(0o600);
+      expect(statSync(join(skillsDir, "ego-browser", "scripts", "run.sh")).mode & 0o777).toBe(0o700);
+    }
+
+    // Re-running with a smaller root set drops removed skills rather than leaving stale copies behind.
+    writeAgySkills(home, [join(shipped, "skills")]);
+    expect(existsSync(join(skillsDir, "report", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(skillsDir, "ego-browser"))).toBe(false);
+
+    // Clearing all roots removes <home>/config/skills completely.
     writeAgySkills(home, []);
-    expect(existsSync(file)).toBe(false);
+    expect(existsSync(skillsDir)).toBe(false);
+  });
+
+  it("skips missing roots, hidden entries, non-skill folders, broken symlinks, and symlink loops while keeping first-root precedence", () => {
+    const home = tempDir("agy-skills-edge");
+    const root1 = tempDir("agy-skills-r1");
+    const root2 = tempDir("agy-skills-r2");
+
+    mkdirSync(join(root1, ".hidden"), { recursive: true });
+    writeFileSync(join(root1, ".hidden", "SKILL.md"), "---\nname: hidden\ndescription: skip\n---\n");
+    mkdirSync(join(root1, "not-a-skill"), { recursive: true });
+    writeFileSync(join(root1, "not-a-skill", "README.md"), "nope");
+    writeFileSync(join(root1, "README.md"), "plain file");
+    symlinkSync(join(root1, "missing-target"), join(root1, "broken"), "dir");
+
+    mkdirSync(join(root1, "dup"), { recursive: true });
+    writeFileSync(join(root1, "dup", "SKILL.md"), "---\nname: dup\ndescription: from-root1\n---\n");
+    mkdirSync(join(root2, "dup"), { recursive: true });
+    writeFileSync(join(root2, "dup", "SKILL.md"), "---\nname: dup\ndescription: from-root2\n---\n");
+
+    mkdirSync(join(root1, "looped", "sub"), { recursive: true });
+    writeFileSync(join(root1, "looped", "SKILL.md"), "---\nname: looped\ndescription: loop-safe\n---\n");
+    symlinkSync(join(root1, "looped"), join(root1, "looped", "sub", "back"), "dir");
+
+    writeAgySkills(home, [join(home, "does-not-exist"), root1, root2]);
+
+    const skillsDir = join(home, "config", "skills");
+    expect(existsSync(join(skillsDir, ".hidden"))).toBe(false);
+    expect(existsSync(join(skillsDir, "not-a-skill"))).toBe(false);
+    expect(existsSync(join(skillsDir, "README.md"))).toBe(false);
+    expect(existsSync(join(skillsDir, "broken"))).toBe(false);
+    expect(readFileSync(join(skillsDir, "dup", "SKILL.md"), "utf8")).toContain("from-root1");
+    expect(readFileSync(join(skillsDir, "looped", "SKILL.md"), "utf8")).toContain("loop-safe");
+    expect(existsSync(join(skillsDir, "looped", "sub", "back"))).toBe(false);
   });
 });

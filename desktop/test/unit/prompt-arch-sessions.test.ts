@@ -3,11 +3,11 @@
 //   - Codex: new session sends skills/extraRoots/set before thread/start with v2 developerInstructions once (MANAGED_TOOL_SIGNATURE unchanged); resumed session after legacy -> v2
 //     sends skills/extraRoots/set, thread/resume, and thread/inject_items refreshing developer instructions with v2 once and no legacy delegation policy.
 //   - Antigravity: new session (session/new) and resumed session (session/load) after legacy -> v2 carry _meta.antigravity.systemPrompt.append = v2 once (no legacy text);
-//     writeAgySkills writes only Botling's skillRoots into <GEMINI_HOME>/config/skills.json (no unrelated user skills) and deletes it when empty.
+//     writeAgySkills materializes only Botling's skillRoots into <GEMINI_HOME>/config/skills/<name> (where ACP 1.4.3 discovers them, no unrelated user skills) and deletes it when empty.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { join, sep } from "node:path";
 
 const fixture = vi.hoisted(() => {
   const heads: any[] = [];
@@ -217,7 +217,7 @@ describe("Antigravity session: new + resumed v2 delivery and isolated disk skill
     }
   });
 
-  it("writes only Botling's skillRoots into the isolated GEMINI_HOME skills.json (no unrelated user skills) and cleans up when empty", () => {
+  it("materializes only Botling's skillRoots into the isolated GEMINI_HOME config/skills (no unrelated user skills) and cleans up when empty", () => {
     const home = tempDir("agy-m7-skills");
     mkdirSync(join(home, "config"), { recursive: true });
     const roots = [
@@ -230,13 +230,19 @@ describe("Antigravity session: new + resumed v2 delivery and isolated disk skill
     expect(existsSync(join(roots[1]!, "report", "SKILL.md"))).toBe(true);
 
     writeAgySkills(home, roots);
-    const file = join(home, "config", "skills.json");
-    const parsed = JSON.parse(readFileSync(file, "utf8"));
-    expect(parsed).toEqual({ entries: roots.map((path) => ({ path })) });
-    if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
+    const skillsDir = join(home, "config", "skills");
+    expect(existsSync(join(home, "config", "skills.json"))).toBe(false);
+    const realRoot = realpathSync.native(skillsDir);
+    for (const name of ["app-actions", "note", "report"]) {
+      const skillFile = join(skillsDir, name, "SKILL.md");
+      expect(existsSync(skillFile)).toBe(true);
+      expect(lstatSync(skillFile).isSymbolicLink()).toBe(false);
+      expect(realpathSync.native(skillFile).startsWith(realRoot + sep)).toBe(true);
+      if (process.platform !== "win32") expect(statSync(skillFile).mode & 0o777).toBe(0o600);
+    }
 
-    // Clearing skill roots removes skills.json rather than leaving stale entries.
+    // Clearing skill roots removes config/skills rather than leaving stale entries.
     writeAgySkills(home, []);
-    expect(existsSync(file)).toBe(false);
+    expect(existsSync(skillsDir)).toBe(false);
   });
 });
