@@ -80,7 +80,8 @@ for await (const line of input) {
       const errors = mode === "reject-mcp" || mode === "resume-reject" || mode === "resume-timeout" ? { botling: "unavailable" } : {};
       answer(msg.request_id, { added: ["botling"], removed: [], errors });
     } else if (req.subtype === "interrupt") {
-      answer(msg.request_id, {});
+      if (mode !== "mcp-views") answer(msg.request_id, {});
+      if (mode === "swap-wire" || mode === "swap-queue") result("");
       if (mode === "hold") appendFileSync(join(process.cwd(), "interrupt-received"), "interrupt\n");
       if (mode === "late-native") {
         out({ type: "command_lifecycle", command_uuid: user.uuid, state: "started" });
@@ -100,11 +101,18 @@ for await (const line of input) {
           statuses.push(late.status);
         }
         appendFileSync(join(process.cwd(), "late-http-status"), `${statuses.join(",")}\n`);
+        answer(msg.request_id, {});
       }
     }
   } else if (msg.type === "user") {
     appendFileSync(join(process.cwd(), "input-received"), "user\n");
     user = msg;
+    if (mode === "resume-silent-delivered" && resumed) process.exit(1);
+    if (mode?.startsWith("swap-queue") && user.message.content.includes("Steer the original turn")) {
+      out({ type: "command_lifecycle", command_uuid: user.uuid, state: "queued" });
+      appendFileSync(join(process.cwd(), "steered"), JSON.stringify({ uuid: user.uuid, priority: user.priority }) + "\n");
+      continue;
+    }
     if (mode === "late-native" && user.message.content === "queue before interrupt") {
       out({ type: "command_lifecycle", command_uuid: user.uuid, state: "queued" });
       continue;
@@ -116,6 +124,20 @@ for await (const line of input) {
     }
     out({ type: "system", subtype: "init", session_id: sessionId });
     out({ type: "command_lifecycle", command_uuid: user.uuid, state: "started" });
+    if (mode?.startsWith("swap-queue")) {
+      if (user.message.content.includes("Run the queued turn")) {
+        appendFileSync(join(process.cwd(), "fresh-launch"), JSON.stringify({ resumed, sessionId, pid: process.pid }) + "\n");
+        result("queued turn completed");
+      }
+      continue;
+    }
+    if (mode === "swap-wire") {
+      if (user.message.content === "next prompt") {
+        appendFileSync(join(process.cwd(), "fresh-launch"), JSON.stringify({ resumed, sessionId, pid: process.pid, priority: user.priority }) + "\n");
+        readPermission("fresh-swap");
+      }
+      continue;
+    }
     if (mode === "late-native") continue;
     if (mode?.startsWith("resume-")) {
       result("fallback fixture complete");
@@ -227,6 +249,12 @@ for await (const line of input) {
   } else if (msg.type === "control_response") {
     const id = msg.response.request_id;
     assert.equal(msg.response.subtype, "success");
+    if (mode === "swap-wire") {
+      assert.equal(id, "fresh-swap");
+      assert.equal(msg.response.response.behavior, "allow");
+      result("fresh swap complete");
+      continue;
+    }
     if (mode === "late-native") {
       appendFileSync(join(process.cwd(), "approval-decision"), JSON.stringify({ id, behavior: msg.response.response.behavior }) + "\n");
       if (id === "before-started") {

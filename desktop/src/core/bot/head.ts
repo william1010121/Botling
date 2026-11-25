@@ -241,6 +241,7 @@ export class BotHead {
       const claudeConfig = { ...config, ...siteTools, ...(appMcp ? { appMcp } : {}), ...(workers ? { agentGuard: CLAUDE_AGENT_GUARD } : {}) };
       const handlers: HeadHandlers = {
         onProcessStarted: pid => this.options.ledger.record(pid),
+        onTransportRetired: pid => this.host.headEvents.onClaudeTransportRetired(head, pid),
         onItem: (item) => this.onItem(head, item), onExit: (exit) => this.onExit(head, exit),
         ...(appMcp ? { onAppTool: async (name: string, args: Record<string, unknown>) => name === "app_routines" ? this.routinesTool(args)
           : isBotTool(name) ? this.botTool(name, args, "coordinator") : workers ? workers.tool(name, args) : Promise.reject(new Error(`Unknown app tool ${name}.`)) } : {}),

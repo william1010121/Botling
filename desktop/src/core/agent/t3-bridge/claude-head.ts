@@ -30,6 +30,22 @@ interface PermissionDecision {
   message?: string;
 }
 
+interface ClaudeTransport {
+  sessionId: string;
+  resume: boolean;
+  input: Readable;
+  query?: ClaudeSdkQuery;
+  process?: ManagedProcess;
+  setupComplete: boolean;
+  printed: boolean;
+  resumeConfirmed: boolean;
+  missingResume?: "result" | "stderr";
+  retired: boolean;
+  interruptEnded?: () => void;
+}
+
+const INTERRUPT_DRAIN_MS = 750;
+
 function within<T>(pending: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Claude control request timed out.")), ms);
@@ -42,12 +58,9 @@ export class T3ClaudeHead {
   running = false;
   private finishing = false;
   private stopped = false;
-  private printed = false;
-  private setupComplete = false;
-  private resumeConfirmed = false;
-  private missingResume: "result" | "stderr" | undefined;
-  private process?: ManagedProcess;
-  private query?: ClaudeSdkQuery;
+  private transport?: ClaudeTransport;
+  private nativeSessionId?: string;
+  private sentPrompt = false;
   private readonly mcpViews = new Map<string, RegisteredMcpSession>();
   private interruptWork = Promise.resolve();
   private ready?: Promise<void>;
@@ -59,7 +72,6 @@ export class T3ClaudeHead {
   private approvals = new Map<string, (value: PermissionDecision) => void>();
   private foregroundAgents = new Set<string>();
   private speed = new ClaudeRequestTracker();
-  private input = new Readable({ objectMode: true, read() {} });
   private exitedResolve!: () => void;
   readonly exited = new Promise<void>(resolve => { this.exitedResolve = resolve; });
 
@@ -70,8 +82,8 @@ export class T3ClaudeHead {
     private worker = false,
   ) {}
 
-  get pid() { return this.process?.pid ?? -1; }
-  gone(): boolean | undefined { return this.process ? this.process.gone?.() : !this.running; }
+  get pid() { return this.transport?.process?.pid ?? -1; }
+  gone(): boolean | undefined { return this.transport?.process?.gone?.() ?? !this.running; }
 
   start() {
     if (this.ready || this.stopped) return;
@@ -84,15 +96,32 @@ export class T3ClaudeHead {
     if (this.stopped || this.finishing) return;
     if (!this.config.harmless) await this.registerMcpViews();
     if (this.stopped || this.finishing) return;
+    await this.openTransport(t3);
+  }
 
-    const query = this.query = this.openQuery(t3);
-    // The SDK owns the control channel. Keep user messages out until the CLI
-    // acknowledges the registered hooks and the loopback MCP endpoints.
-    void this.consume(query).catch(() => {});
-    await within(query.initializationResult(), POLICY_INIT_TIMEOUT_MS);
-    if (this.stopped || this.finishing) return;
-    await this.bindMcpViews(query);
-    if (!this.stopped && !this.finishing) this.setupComplete = true;
+  private current(transport: ClaudeTransport) {
+    return transport === this.transport && !transport.retired && !this.stopped;
+  }
+
+  private async openTransport(t3: T3ProvidersModule) {
+    const transport: ClaudeTransport = {
+      sessionId: this.nativeSessionId ?? this.config.sessionId,
+      resume: this.config.resume || this.sentPrompt || !!this.nativeSessionId,
+      input: new Readable({ objectMode: true, read() {} }),
+      setupComplete: false, printed: false, resumeConfirmed: false, retired: false,
+    };
+    this.transport = transport;
+    try {
+      const query = transport.query = this.openQuery(t3, transport);
+      // Keep prompts out until this CLI acknowledges its hooks and MCP registrations.
+      void this.consume(transport, query);
+      await within(query.initializationResult(), POLICY_INIT_TIMEOUT_MS);
+      if (!this.current(transport)) return;
+      await this.bindMcpViews(query);
+      if (this.current(transport)) transport.setupComplete = true;
+    } catch {
+      if (this.current(transport)) await this.fail();
+    }
   }
 
   private async registerMcpViews() {
@@ -169,21 +198,24 @@ export class T3ClaudeHead {
     if (Object.keys(result.errors).length) throw new Error("Claude MCP setup failed.");
   }
 
-  private openQuery(t3: T3ProvidersModule) {
+  private openQuery(t3: T3ProvidersModule, transport: ClaudeTransport) {
     const config = this.config;
     const env = claudeEnvironment(config.env);
     const { allowed, disallowed } = claudeToolPolicy(config);
     const native = t3.makeClaudeQueryOptions({
-      nativeThreadId: config.sessionId,
-      resume: config.resume,
+      nativeThreadId: transport.sessionId,
+      resume: transport.resume,
       cwd: config.cwd,
       modelSelection: { instanceId: t3.CLAUDE_DEFAULT_INSTANCE_ID, model: config.model || "default" },
       disableDefaultInstructions: true,
       sessionSystemPromptAppend: config.harmless ? undefined : config.systemPrompt,
       extraHooks: claudePreToolUseHooks(config).map(hook => ({
         ...hook,
-        async evaluate(input: unknown) {
-          try { return hook.evaluate(input); }
+        evaluate: async (input: unknown) => {
+          try {
+            if (!this.current(transport)) throw new Error("Claude query retired.");
+            return hook.evaluate(input);
+          }
           catch {
             return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Botling could not check its tool policy." } };
           }
@@ -194,14 +226,17 @@ export class T3ClaudeHead {
     const layered = engineLayerOn(config);
     const settings = claudeLaunchSettings(config);
     return t3.withoutClaudeCanUseToolShadowedWarning(() => t3.openClaudeSdkQuery({
-      prompt: this.input as AsyncIterable<ClaudeSdkUserMessage>,
+      prompt: transport.input as AsyncIterable<ClaudeSdkUserMessage>,
       options: {
         cwd: config.cwd, env, pathToClaudeCodeExecutable: resolveExecutable(config.command, env),
-        ...(config.resume ? { resume: config.sessionId } : { sessionId: config.sessionId }),
-        ...(config.resume && config.forkSession ? { forkSession: true } : {}),
+        ...(transport.resume ? { resume: transport.sessionId } : { sessionId: transport.sessionId }),
+        ...(transport.resume && config.forkSession && !this.nativeSessionId ? { forkSession: true } : {}),
         permissionMode: mode,
         ...(mode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
-        ...(config.askPermission !== false ? { canUseTool: this.canUseTool.bind(this) } : {}),
+        ...(config.askPermission !== false ? {
+          canUseTool: (tool: string, input: Record<string, unknown>, request: ClaudeSdkPermissionContext) =>
+            this.canUseTool(transport, tool, input, request),
+        } : {}),
         allowedTools: allowed, disallowedTools: disallowed,
         tools: config.harmless ? config.harmlessTools ?? [] : config.tools,
         includePartialMessages: true,
@@ -216,15 +251,15 @@ export class T3ClaudeHead {
         strictMcpConfig: true,
         extraArgs: config.harmless ? { "safe-mode": null } : config.lean ? { "disable-slash-commands": null } : {},
         spawnClaudeCodeProcess: (options: { command: string; args: string[]; cwd?: string; env: NodeJS.ProcessEnv; signal: AbortSignal }) => {
-          if (this.stopped || this.finishing) throw new Error("Claude session closed during startup.");
+          if (!this.current(transport) || this.finishing) throw new Error("Claude session closed during startup.");
           const { command, args, cwd, env, signal } = options;
-          const process = this.process = processTreeAdapter().spawn(command, [...(config.prefixArgs ?? []), ...args], { cwd, env });
+          const process = transport.process = processTreeAdapter().spawn(command, [...(config.prefixArgs ?? []), ...args], { cwd, env });
           const stopTree = () => { void process.terminate({ graceMs: 0 }).catch(() => {}); };
           if (signal.aborted) stopTree();
           else signal.addEventListener("abort", stopTree, { once: true });
           process.child.once("close", () => signal.removeEventListener("abort", stopTree));
-          this.watchResumeDiagnostic(process.child.stderr);
-          process.child.stdout = process.child.stdout.pipe(this.limitOutput());
+          this.watchResumeDiagnostic(transport, process.child.stderr);
+          process.child.stdout = process.child.stdout.pipe(this.limitOutput(transport));
           process.child.stdin.on("error", () => {});
           if (process.pid > 0) this.handlers.onProcessStarted?.(process.pid);
           return process.child;
@@ -234,7 +269,7 @@ export class T3ClaudeHead {
   }
 
   /** Cap the byte stream before handing it to the SDK's NDJSON parser. */
-  private limitOutput() {
+  private limitOutput(transport: ClaudeTransport) {
     let pending = 0;
     return new Transform({
       transform: (chunk: Buffer, _encoding, done) => {
@@ -244,7 +279,8 @@ export class T3ClaudeHead {
           const end = newline < 0 ? chunk.length : newline;
           pending += end - start;
           if (pending > MAX_CLI_LINE_CHARS) {
-            void this.close(CLI_LINE_TOO_LONG, 0).catch(() => {});
+            if (this.current(transport)) void this.close(CLI_LINE_TOO_LONG, 0).catch(() => {});
+            else transport.interruptEnded?.();
             return done();
           }
           if (newline < 0) break;
@@ -256,50 +292,57 @@ export class T3ClaudeHead {
     });
   }
 
-  private async consume(query: ClaudeSdkQuery) {
+  private async consume(transport: ClaudeTransport, query: ClaudeSdkQuery) {
     try {
       for await (const message of query) {
-        if (this.stopped) break;
-        if (this.isMissingResumeResult(message)) {
-          this.missingResume = "result";
+        if (!this.current(transport)) {
+          if (this.stopped) break;
+          if (isPlainObject(message) && message.type === "result") transport.interruptEnded?.();
+          continue;
+        }
+        if (this.isMissingResumeResult(transport, message)) {
+          transport.missingResume = "result";
           await this.fail();
           break;
         }
-        this.printed = true;
+        transport.printed = true;
         trackClaudeForegroundAgents(this.foregroundAgents, message);
         for (const request of this.speed.observe(message, Date.now())) this.handlers.onItem({ kind: "request", request });
         for (const item of parseClaudeMessage(message)) {
-          this.trackCommand(item);
+          if (!this.current(transport)) break;
+          this.trackCommand(transport, item);
           this.handlers.onItem(item);
         }
       }
-      if (!this.stopped) await this.close(this.finishing ? "" : "Claude SDK stream closed.");
+      if (this.current(transport)) await this.close(this.finishing ? "" : "Claude SDK stream closed.");
     } catch {
-      if (!this.stopped) await this.fail();
+      if (this.current(transport)) await this.fail();
+    } finally {
+      transport.interruptEnded?.();
     }
   }
 
-  private missingResumeDiagnostic() {
-    return `No conversation found with session ID: ${this.config.sessionId}`;
+  private missingResumeDiagnostic(transport: ClaudeTransport) {
+    return `No conversation found with session ID: ${transport.sessionId}`;
   }
 
-  private isMissingResumeResult(message: unknown) {
-    if (!this.config.resume || this.resumeConfirmed || !isPlainObject(message)) return false;
+  private isMissingResumeResult(transport: ClaudeTransport, message: unknown) {
+    if (!transport.resume || transport.resumeConfirmed || !isPlainObject(message)) return false;
     return message.type === "result" && message.subtype === "error_during_execution" && message.is_error === true
-      && message.num_turns === 0 && message.session_id === this.config.sessionId
-      && Array.isArray(message.errors) && message.errors.length === 1 && message.errors[0] === this.missingResumeDiagnostic();
+      && message.num_turns === 0 && message.session_id === transport.sessionId
+      && Array.isArray(message.errors) && message.errors.length === 1 && message.errors[0] === this.missingResumeDiagnostic(transport);
   }
 
-  private watchResumeDiagnostic(stderr: Readable) {
+  private watchResumeDiagnostic(transport: ClaudeTransport, stderr: Readable) {
     // Stderr may contain secrets. Keep only a bounded line prefix and retain a match flag.
-    if (!this.config.resume) { stderr.resume(); return; }
-    const expected = this.missingResumeDiagnostic();
+    if (!transport.resume) { stderr.resume(); return; }
+    const expected = this.missingResumeDiagnostic(transport);
     let pending = "";
     const check = () => {
-      if (!this.resumeConfirmed && pending.replace(/\r$/, "") === expected) this.missingResume ??= "stderr";
+      if (!transport.resumeConfirmed && pending.replace(/\r$/, "") === expected) transport.missingResume ??= "stderr";
     };
     stderr.setEncoding("utf8").on("data", (chunk: string) => {
-      if (this.resumeConfirmed || this.missingResume) return;
+      if (transport.resumeConfirmed || transport.missingResume) return;
       for (const [index, line] of chunk.split("\n").entries()) {
         if (index) { check(); pending = ""; }
         pending = (pending + line).slice(0, expected.length + 2);
@@ -313,13 +356,16 @@ export class T3ClaudeHead {
     command?.abort.abort();
   }
 
-  private trackCommand(item: StreamItem) {
-    if (item.kind === "init") this.resumeConfirmed = true;
+  private trackCommand(transport: ClaudeTransport, item: StreamItem) {
+    if (item.kind === "init") {
+      transport.resumeConfirmed = true;
+      if (/^[0-9a-f-]{36}$/i.test(item.sessionId)) this.nativeSessionId = item.sessionId;
+    }
     if (item.kind === "result") this.endActiveCommand();
     if (item.kind !== "command") return;
     // Only a native start for a prompt we sent since the last interrupt opens approval authority.
     if (item.state === "started" && this.sentCommands.delete(item.id)) {
-      this.resumeConfirmed = true;
+      transport.resumeConfirmed = true;
       this.endActiveCommand();
       this.activeCommand = { id: item.id, abort: new AbortController() };
     } else if (commandEnded(item.state)) {
@@ -348,16 +394,16 @@ export class T3ClaudeHead {
     });
   }
 
-  private async canUseTool(tool: string, input: Record<string, unknown>, request: ClaudeSdkPermissionContext) {
+  private async canUseTool(transport: ClaudeTransport, tool: string, input: Record<string, unknown>, request: ClaudeSdkPermissionContext) {
     const command = this.activeCommand;
-    if (!command) return { behavior: "deny", message: "No active Claude command." };
+    if (!command || !this.current(transport)) return { behavior: "deny", message: "No active Claude command." };
     const signal = AbortSignal.any([command.abort.signal, request.signal]);
     const decision = await this.ask(request.requestId, tool, input, {
       ...(request.defaultToNo || request.suppressAlwaysAllowRule ? { noAlways: true } : {}),
       ...(request.defaultToNo && request.decisionReason ? { safetyCheck: cleanSingleLine(request.decisionReason, 1_000) } : {}),
     }, request.description, signal);
     // answer() can settle the card just before the command is invalidated in the same tick.
-    return decision.allow && command === this.activeCommand && !signal.aborted && !this.stopped
+    return decision.allow && command === this.activeCommand && !signal.aborted && this.current(transport)
       ? { behavior: "allow", updatedInput: input }
       : { behavior: "deny", message: decision.message ?? "The user did not allow this." };
   }
@@ -368,21 +414,39 @@ export class T3ClaudeHead {
       type: "user", message: { role: "user", content: claudeUserContent(text, images) },
       parent_tool_use_id: null, uuid: uuid.toLowerCase(), ...(options.now ? { priority: "now" } : {}),
     };
-    const current = () => !this.stopped && !this.finishing && generation === this.generation;
+    const deliverable = () => {
+      if (this.stopped || this.finishing) return false;
+      if (generation === this.generation) return true;
+      this.handlers.onItem({ kind: "command", id: message.uuid, state: "cancelled" });
+      return false;
+    };
     this.outgoing = this.outgoing.then(async () => {
       await this.ready;
       await this.interruptWork;
-      if (!this.query || !current()) return;
+      if (!deliverable()) return;
+      if (!this.transport) {
+        if (this.sentPrompt && (this.config.harmless || this.config.persistSession === false)) {
+          await this.close("Claude could not resume a conversation without session persistence.");
+          return;
+        }
+        const t3 = await loadT3Providers();
+        if (!deliverable()) return;
+        await this.openTransport(t3);
+      }
+      if (!deliverable()) return;
+      const transport = this.transport;
+      if (!transport?.query || !transport.setupComplete || !this.current(transport)) return;
       if (options.now && this.foregroundAgents.size) {
-        const query = this.query;
+        const query = transport.query;
         const moves = [...this.foregroundAgents].map(id => within(query.backgroundTasks(id), 2_000));
         this.foregroundAgents.clear();
         await Promise.allSettled(moves);
       }
-      if (!current()) return;
+      if (!deliverable() || !this.current(transport)) return;
       this.speed.boundary(null, Date.now());
       this.sentCommands.add(message.uuid);
-      this.input.push(message);
+      this.sentPrompt = true;
+      transport.input.push(message);
     }).catch(() => this.fail());
   }
 
@@ -391,6 +455,10 @@ export class T3ClaudeHead {
   }
 
   allow(rules: string[]) {
+    if (!this.transport || this.transport.retired) {
+      this.config.allowRules = rules;
+      return;
+    }
     void this.control(query => query.applyFlagSettings(claudePermissionSettings(this.config, rules)), 5_000)
       .then(applied => { if (applied) this.config.allowRules = rules; });
   }
@@ -400,8 +468,14 @@ export class T3ClaudeHead {
   }
 
   async applySettings(target: HotSettings, timeoutMs = 5_000) {
+    await this.ready;
+    await this.interruptWork;
     if (!this.canApplySettings(target)) return false;
     const change = settingsChange(target, this.config);
+    if (!this.transport) {
+      Object.assign(this.config, change);
+      return true;
+    }
     if ("model" in change) {
       if (!await this.control(query => query.setModel(change.model ?? undefined), timeoutMs)) return false;
       this.config.model = change.model;
@@ -416,40 +490,60 @@ export class T3ClaudeHead {
   private async control(run: (query: ClaudeSdkQuery) => Promise<unknown>, timeoutMs: number) {
     try {
       await this.ready;
-      if (this.stopped || this.finishing || !this.query) return false;
-      await within(run(this.query), timeoutMs);
-      return !this.stopped;
+      const transport = this.transport;
+      if (!transport?.query || !this.current(transport) || this.finishing) return false;
+      await within(run(transport.query), timeoutMs);
+      return this.current(transport);
     } catch { return false; }
   }
 
   interrupt() {
-    const generation = ++this.generation;
-    this.sentCommands.clear();
-    this.endActiveCommand();
-    const rotate = this.setupComplete && !this.stopped && this.mcpViews.size > 0;
-    // Requests that reach HTTP after the interrupt must carry new credentials, even
-    // when they did not send an explicit epoch header. In-flight calls are aborted too.
-    if (rotate) {
+    this.generation++;
+    const transport = this.transport;
+    if (transport && this.current(transport) && !this.finishing) {
+      transport.retired = true;
+      const cancelled = [...this.sentCommands];
+      if (this.activeCommand) cancelled.push(this.activeCommand.id);
+      this.sentCommands.clear();
+      // Only a replacement query may receive these credentials.
       for (const session of this.mcpViews.values()) if (!session.revoked) session.bumpEpoch({ rotateToken: true });
+      this.interruptWork = this.retire(transport, cancelled).catch(() => this.fail());
     }
-    this.interruptWork = this.interruptWork.then(async () => {
-      if (!await this.control(query => query.interrupt(), 5_000)) {
-        if (rotate && !this.stopped && !this.finishing) await this.fail();
-        return;
-      }
-      if (rotate && !this.stopped && !this.finishing && generation === this.generation && this.query) {
-        await this.bindMcpViews(this.query);
-      }
-    }).catch(() => this.fail());
+    this.endActiveCommand();
     this.cancelApprovals();
     return `interrupt-${randomUUID()}`;
+  }
+
+  private async retire(transport: ClaudeTransport, cancelled: string[]) {
+    // Give the old CLI a chance to record the interruption before ending its tree.
+    const query = transport.query;
+    if (query && transport.setupComplete) {
+      const ended = new Promise<void>(resolve => { transport.interruptEnded = resolve; });
+      const ack = Promise.resolve().then(() => query.interrupt());
+      await within(cancelled.length ? Promise.all([ack, ended]) : ack, INTERRUPT_DRAIN_MS).catch(() => {});
+    }
+    transport.interruptEnded = undefined;
+    const result = await this.endTransport(transport, 0);
+    if (result?.alive || transport.process?.gone?.() === false) throw new Error("The interrupted Claude process is still running.");
+    if (this.stopped || this.transport !== transport) return;
+    this.transport = undefined;
+    this.foregroundAgents.clear();
+    this.speed = new ClaudeRequestTracker();
+    for (const id of cancelled) this.handlers.onItem({ kind: "command", id, state: "cancelled" });
+    this.handlers.onTransportRetired?.(transport.process?.pid ?? -1);
+  }
+
+  private endTransport(transport: ClaudeTransport, graceMs: number) {
+    transport.input.push(null);
+    try { transport.query?.close(); } catch { /* still end the owned process tree */ }
+    return transport.process?.terminate({ graceMs });
   }
 
   finish() {
     if (this.stopped || this.finishing) return;
     this.finishing = true;
-    if (!this.setupComplete) { void this.close("").catch(() => {}); return; }
-    this.input.push(null);
+    if (!this.transport?.setupComplete || this.transport.retired) { void this.close("").catch(() => {}); return; }
+    this.transport.input.push(null);
   }
 
   private cancelApprovals() {
@@ -472,21 +566,21 @@ export class T3ClaudeHead {
       this.endActiveCommand();
       this.cancelApprovals();
       this.stoppedSignal.abort();
-      this.input.push(null);
-      try { this.query?.close(); } catch { /* still end the owned process tree and revoke MCP */ }
-      const process = this.process;
+      const transport = this.transport;
+      const process = transport?.process;
       const [ended] = await Promise.allSettled([
-        process?.terminate({ graceMs }),
+        transport && this.endTransport(transport, graceMs),
         Promise.allSettled([...this.mcpViews.values()].map(session => session.revoke())).finally(() => this.services.disposeOwned?.()),
       ]);
       this.running = false;
       this.exitedResolve();
-      const resumeMissing = !this.finishing && !this.resumeConfirmed
-        && (this.missingResume === "result" || (this.missingResume === "stderr" && (process?.child.exitCode ?? 0) > 0));
+      const resumeMissing = !this.finishing && transport && !transport.retired && !transport.resumeConfirmed
+        && (transport.missingResume === "result" || (transport.missingResume === "stderr" && (process?.child.exitCode ?? 0) > 0));
       this.handlers.onExit({
         code: process?.child.exitCode ?? null, signal: process?.child.signalCode ?? null,
-        stderr: resumeMissing ? "Claude could not find the saved conversation." : stderr, expected: this.finishing, silent: !this.printed,
-        ...(resumeMissing ? { resumeMissing: true as const } : !this.setupComplete && !this.finishing ? { setupFailed: true as const } : {}),
+        stderr: resumeMissing ? "Claude could not find the saved conversation." : stderr, expected: this.finishing, silent: !transport?.printed,
+        ...(transport?.retired ? { interruptedTransport: true as const } : {}),
+        ...(resumeMissing ? { resumeMissing: true as const } : !transport?.setupComplete && !this.finishing ? { setupFailed: true as const } : {}),
       });
       if (ended.status === "rejected") throw ended.reason;
       return ended.value ?? { killed: [], forced: false };
@@ -496,8 +590,9 @@ export class T3ClaudeHead {
 
   terminate(graceMs?: number) {
     this.finishing = true;
-    if (this.closing && !this.running && this.process?.gone?.() === false) {
-      return this.process.terminate({ graceMs });
+    const process = this.transport?.process;
+    if (this.closing && !this.running && process?.gone?.() === false) {
+      return process.terminate({ graceMs });
     }
     return this.close("", graceMs);
   }

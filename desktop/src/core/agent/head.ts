@@ -260,6 +260,8 @@ export interface HeadExit {
   setupFailed?: true;
   /** Claude identified the requested provider conversation as missing. */
   resumeMissing?: true;
+  /** The head ended while retiring an interrupted T3 query. Its saved session is still the next resume target. */
+  interruptedTransport?: true;
 }
 
 export interface HeadHandlers {
@@ -267,6 +269,8 @@ export interface HeadHandlers {
   onExit(exit: HeadExit): void;
   /** A transport may spawn after start() returns. */
   onProcessStarted?(pid: number): void;
+  /** The T3 Claude query's tree is gone and the head can resume on its next prompt. */
+  onTransportRetired?(pid: number): void;
   /** An app tool call (`HeadConfig.appMcp`): its result (JSON-able), or a thrown error the model reads. */
   onAppTool?(name: string, args: Record<string, unknown>): Promise<unknown>;
 }

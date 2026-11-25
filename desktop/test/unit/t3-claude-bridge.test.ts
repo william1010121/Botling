@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { setTimeout as realDelay } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import { T3ClaudeHead } from "../../src/core/agent/t3-bridge/claude-head";
+import * as t3Loader from "../../src/core/agent/t3-bridge/loader";
+import type { ClaudeSdkPermissionContext } from "../../vendor/t3/t3-providers";
 import { UnifiedMcpAggregator, type ExternalMcpProxyPoolOptions } from "../../src/core/agent/mcp-aggregator";
 import { CLI_LINE_TOO_LONG } from "../../src/core/agent/runner";
 import { canonicalExternalMcpHash, resolveActiveExternalMcp } from "../../src/core/agent/external-mcp";
@@ -47,7 +49,8 @@ async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "byp
   const head = new T3ClaudeHead(config, {
     onItem(item) {
       items.push(item);
-      if (mode !== "hold" && item.kind === "permission") head.answer(item.requestId, mode === "late-native", item.input, "Test denial.");
+      if (item.kind !== "permission" || mode === "hold" || item.requestId === "fresh-swap") return;
+      head.answer(item.requestId, mode === "late-native" || mode === "swap-wire", item.input, "Test denial.");
     },
     onExit(value) { exit = value; },
     onProcessStarted(value) { pid = value; },
@@ -151,6 +154,44 @@ it("denies native callbacks outside the active command, and allows a request in 
   } finally { await run.close(); }
 });
 
+it("rejects the retired SDK callback even after the next native command starts", async () => {
+  type Permission = (name: string, input: Record<string, unknown>, request: ClaudeSdkPermissionContext) => Promise<{ behavior: string }>;
+  const callbacks: Permission[] = [];
+  const provider = await t3Loader.loadT3Providers();
+  const loader = vi.spyOn(t3Loader, "loadT3Providers").mockResolvedValue({
+    ...provider,
+    openClaudeSdkQuery(input) {
+      callbacks.push(input.options.canUseTool as Permission);
+      return provider.openClaudeSdkQuery(input);
+    },
+  });
+  const run = await start("swap-wire");
+  try {
+    await until(() => run.items.some(item => item.kind === "command" && item.id === run.messageId && item.state === "started"), { what: "original command started" });
+    const oldPid = run.pid;
+    run.head.interrupt();
+    const next = randomUUID();
+    run.head.send("next prompt", next, [], { now: true });
+    const fresh = await until(() => run.items.find(item => item.kind === "permission" && item.requestId === "fresh-swap"), { what: "fresh native permission" });
+    const decision = await callbacks[0]("Read", { file_path: "fixture.md" }, {
+      requestId: "late-from-retired-query", signal: new AbortController().signal,
+    });
+    expect(decision.behavior).toBe("deny");
+    expect(callbacks).toHaveLength(2);
+    expect(run.pid).not.toBe(oldPid);
+    expect(alive(oldPid)).toBe(false);
+    expect(JSON.parse(readFileSync(join(run.cwd, "fresh-launch"), "utf8"))).toEqual({ resumed: run.id, sessionId: run.id, pid: run.pid, priority: "now" });
+    expect(run.items.filter(item => item.kind === "permission").map(item => item.requestId)).toEqual(["fresh-swap"]);
+    expect(run.exit).toBeUndefined();
+    run.head.answer(fresh.requestId, true, fresh.input);
+    await until(() => run.items.some(item => item.kind === "result" && item.text === "fresh swap complete"), { what: "fresh tool permitted with its own authority" });
+    expect(run.items).toContainEqual({ kind: "command", id: next, state: "completed" });
+  } finally {
+    loader.mockRestore();
+    await run.close();
+  }
+});
+
 it("revokes the old HTTP connection before a late request and refreshes for the next prompt", async () => {
   const run = await start("late-http");
   try {
@@ -180,16 +221,12 @@ it("stops the tree before the SDK parses an over-limit stdout line", async () =>
   } finally { await run.close(); }
 });
 
-it.each([
-  "resume-reject", "resume-timeout", "resume-wrong-session", "resume-unrelated-stderr", "resume-missing-stderr", "resume-missing-result",
-])("handles existing Claude session after %s", async mode => {
-  const cwd = tempDir("claude-resume-setup");
+function startBot(cwd: string, mode: string, interruptGraceMs: number) {
   const profile = mainProfile(cwd);
   const events: Event[] = [];
-  const sessionId = randomUUID();
-  const ledger = new ProcessLedger(join(cwd, "processes.json"));
+  const ledgerFile = join(cwd, "processes.json");
   const bot = new Bot({
-    profile, deferStartup: true, ledger,
+    profile, deferStartup: true, ledger: new ProcessLedger(ledgerFile),
     headConfig: (_profile, config) => ({
       ...config, command: process.execPath, prefixArgs: [fixture], cwd, engineLayer: true,
       env: { T3_CLAUDE_TEST_MODE: mode }, allowedTools: [],
@@ -197,8 +234,17 @@ it.each([
     launch: () => ({ subagentHourCache: false, engineBackends: { claude: "t3", codex: "legacy", agy: "legacy" } }),
     prompts: (engine, heads) => botPrompts({ profile, engine, heads }),
     emit: event => { events.push(event); }, log() {},
-    idleMs: 60_000, approvalTimeoutMs: 10_000, interruptGraceMs: 500,
+    idleMs: 60_000, approvalTimeoutMs: 10_000, interruptGraceMs,
   });
+  return { bot, events, ledgerFile };
+}
+
+it.each([
+  "resume-reject", "resume-timeout", "resume-wrong-session", "resume-unrelated-stderr", "resume-silent-delivered", "resume-missing-stderr", "resume-missing-result",
+])("handles existing Claude session after %s", async mode => {
+  const cwd = tempDir("claude-resume-setup");
+  const sessionId = randomUUID();
+  const { bot, events } = startBot(cwd, mode, 500);
   bot.headRun.sessionResumed(sessionId);
   bot.session.promptHash = bot.restarts.promptHash();
   bot.store.saveHead(bot.session);
@@ -225,13 +271,46 @@ it.each([
       expect(finished).toMatchObject({ status: "failed" });
       expect(bot.session).toMatchObject({ sessionId, started: true });
       expect(attempts).toEqual([{ resumed: sessionId, sessionId }]);
-      expect(existsSync(promptReceipt)).toBe(false);
+      if (mode === "resume-silent-delivered") expect(readFileSync(promptReceipt, "utf8")).toBe("user\n");
+      else expect(existsSync(promptReceipt)).toBe(false);
     }
     expect(bot.store.loadHead()).toMatchObject({ sessionId: bot.session.sessionId, started: true });
   } finally {
     vi.useRealTimers();
     await bot.shutdown({ tidy: false });
   }
+});
+
+it.each([
+  { mode: "swap-queue", grace: 2_000, sameHead: true },
+  { mode: "swap-queue-timeout", grace: 50, sameHead: false },
+])("preserves the session and waiting turns across $mode", async ({ mode, grace, sameHead }) => {
+  const cwd = tempDir("claude-swap-queue");
+  const { bot, events, ledgerFile } = startBot(cwd, mode, grace);
+  try {
+    const first = bot.send("Hold the original turn");
+    await until(() => bot.session.started && bot.head?.pid && bot.head.pid > 0, { what: "first bot session started" });
+    const oldHead = bot.head;
+    const oldPid = oldHead?.pid ?? -1;
+    const sessionId = bot.session.sessionId;
+    bot.send("Steer the original turn");
+    const steerReceipt = join(cwd, "steered");
+    await until(() => existsSync(steerReceipt) && readFileSync(steerReceipt, "utf8").endsWith("\n"), { what: "original CLI received the steer" });
+    expect(JSON.parse(readFileSync(steerReceipt, "utf8"))).toMatchObject({ priority: "now" });
+    const queued = bot.deliverTo("claude", "Run the queued turn", null, { origin: "app" });
+    expect(bot.queue.some(turn => turn.id === queued.id)).toBe(true);
+    expect(await bot.stop(first.turnId)).toMatchObject({ stopped: true });
+    const finished = await until(() => events.find(event => event.type === "turn.finished" && event.turnId === queued.id), { what: "queued turn completes" });
+    expect(finished).toMatchObject({ status: "done", text: "queued turn completed" });
+    expect(events.find(event => event.type === "turn.finished" && event.turnId === first.turnId)).toMatchObject({ status: "stopped" });
+    expect(bot.head === oldHead).toBe(sameHead);
+    expect(bot.session.sessionId).toBe(sessionId);
+    expect(bot.steered.size).toBe(0);
+    expect(alive(oldPid)).toBe(false);
+    expect(JSON.parse(readFileSync(join(cwd, "fresh-launch"), "utf8"))).toEqual({ resumed: sessionId, sessionId, pid: bot.head?.pid });
+    expect(readFileSync(join(cwd, "input-received"), "utf8")).toBe("user\nuser\nuser\n");
+    expect(JSON.parse(readFileSync(ledgerFile, "utf8")).map((entry: { pgid: number }) => entry.pgid)).toEqual([bot.head?.pid]);
+  } finally { await bot.shutdown({ tidy: false }); }
 });
 
 it.each([
