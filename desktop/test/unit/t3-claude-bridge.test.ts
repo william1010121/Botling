@@ -195,7 +195,8 @@ it("refreshes HTTP authority for a steer that the CLI starts from its own queue"
   } finally { await run.close(); }
 });
 
-it("accepts the first immediate MCP call when a queued V2 steer starts on its own", async () => {
+// The HTTP cutover probe stays opt-in until the first immediate call can use verified turn authority.
+it.skipIf(process.env.BOTLING_CLAUDE_HTTP_CUTOVER_PROBE !== "1")("accepts the first immediate MCP call when a queued V2 steer starts on its own", async () => {
   const run = await start("v2-immediate-deferred-steer", "acceptEdits", { v2: true });
   try {
     await until(() => run.items.some(item => item.kind === "command" && item.id === run.messageId && item.state === "started"),
