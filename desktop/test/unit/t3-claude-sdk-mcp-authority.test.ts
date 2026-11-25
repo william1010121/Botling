@@ -109,3 +109,39 @@ it.each(["system", "loop_wakeup", "schedule_wakeup", "poll_event"])("revokes the
   expect(run.turns.consume(tool, issued, run.extra())).toBeUndefined();
   expect(run.issue()).toMatchObject({ permissionDecision: "deny" });
 });
+
+it("binds a native approval once to the raw command, request, and tool-use ID", () => {
+  const run = setup();
+  const { turns, requested, session } = run;
+  function observeApproval(requestId: string, useId: string) {
+    turns.observe({
+      type: "control_request", request_id: requestId,
+      request: { subtype: "can_use_tool", tool_name: "Read", tool_use_id: useId, input: { file_path: "fixture.md" } },
+    });
+  }
+  turns.offer(requested);
+  run.started(requested);
+  run.bind();
+  observeApproval("early", "toolu_early");
+  run.init();
+  expect(turns.takeNativeApproval("early", "Read", "toolu_early")).toBeUndefined();
+  expect(turns.takeNativeApproval("missing", "Read", "toolu_missing")).toBeUndefined();
+
+  observeApproval("prior", "toolu_prior");
+  observeApproval("unseen-by-sdk", "toolu_unseen");
+  expect(turns.takeNativeApproval("prior", "Write", "toolu_prior")).toBeUndefined();
+  expect(turns.takeNativeApproval("prior", "Read", "toolu_mismatch")).toBeUndefined();
+  expect(turns.takeNativeApproval("prior", "Read", undefined)).toBeUndefined();
+  expect(turns.takeNativeApproval("prior", "Read", "toolu_prior")?.id).toBe(requested);
+  observeApproval("prior", "toolu_prior");
+  expect(turns.takeNativeApproval("prior", "Read", "toolu_prior")).toBeUndefined();
+
+  turns.observe({ type: "result", session_id: session });
+  const next = randomUUID();
+  turns.offer(next);
+  run.started(next);
+  run.bind(randomUUID(), "sdk");
+  observeApproval("next", "toolu_next");
+  expect(turns.takeNativeApproval("unseen-by-sdk", "Read", "toolu_unseen")).toBeUndefined();
+  expect(turns.takeNativeApproval("next", "Read", "toolu_next")?.id).toBe(next);
+});

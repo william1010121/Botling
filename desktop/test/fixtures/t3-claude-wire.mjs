@@ -27,6 +27,7 @@ let promptHook;
 let immediateMcp;
 const deferredSteer = mode === "v2-deferred-steer" || mode === "v2-immediate-deferred-steer";
 const v2Authority = mode === "v2-root-authority" || deferredSteer || mode === "v2-monitor-unverified";
+const approvalProjection = mode === "sdk-approval-projection" || mode === "native-approval-projection";
 const hookProbes = new Map();
 const hookReplies = new Map();
 function mcpRequest(view, method, params) {
@@ -85,7 +86,7 @@ for await (const line of input) {
         continue;
       }
       hooks = req.hooks?.PreToolUse;
-      if (mode === "sdk-approval-projection") promptHook = req.hooks.UserPromptSubmit[0].hookCallbackIds[0];
+      if (approvalProjection) promptHook = req.hooks.UserPromptSubmit[0].hookCallbackIds[0];
       answer(msg.request_id, {}, mode === "reject-init" ? "error" : "success");
     } else if (req.subtype === "mcp_set_servers") {
       const expected = mode === "mcp-views" ? JSON.parse(process.env.T3_CLAUDE_TEST_VIEWS)
@@ -155,7 +156,7 @@ for await (const line of input) {
     }
   } else if (msg.type === "user") {
     appendFileSync(join(process.cwd(), "input-received"), "user\n");
-    if (mode === "sdk-approval-projection") {
+    if (approvalProjection) {
       if (!user) {
         out({ type: "system", subtype: "init", session_id: sessionId });
         approvalPrompt("first", msg);
@@ -403,11 +404,13 @@ for await (const line of input) {
   } else if (msg.type === "control_response") {
     const id = msg.response.request_id;
     assert.equal(msg.response.subtype, "success");
-    if (mode === "sdk-approval-projection") {
+    if (approvalProjection) {
       if (id === "prompt-first" || id === "prompt-next") {
         const label = id === "prompt-first" ? "first" : "next";
-        request(`decision-${label}`, { subtype: "can_use_tool", tool_name: "mcp__botling__app_notify_owner",
-          tool_use_id: `toolu_${label}`, input: { label },
+        const ordinary = mode === "native-approval-projection";
+        request(`decision-${label}`, {
+          subtype: "can_use_tool", tool_name: ordinary ? "Read" : "mcp__botling__app_notify_owner",
+          tool_use_id: `toolu_${label}`, input: ordinary ? { file_path: `${label}.md` } : { label },
         });
       } else if (id === "decision-first" || id === "decision-next") {
         const behavior = msg.response.response.behavior;

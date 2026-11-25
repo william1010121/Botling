@@ -27,10 +27,12 @@ interface Command {
   readonly id: string;
   readonly session: string;
   readonly abort: AbortController;
-  readonly projection: PromiseWithResolvers<void>;
+  readonly projected: Promise<void>;
+  readonly project: () => void;
   prompt?: string;
   readonly used: Set<string>;
   readonly receipts: Map<string, { tool: string; toolUseId: string; args: string }>;
+  readonly nativeApprovals: Map<string, { tool: string; toolUseId: string; used: boolean }>;
 }
 
 /** One query's authority. The raw CLI stream advances it before the SDK dispatches control callbacks. */
@@ -50,6 +52,10 @@ export class ClaudeSdkMcpTurns {
 
   observe(message: unknown) {
     if (this.revoked || !isPlainObject(message) || typeof message.type !== "string") return;
+    if (message.type === "control_request") {
+      this.observeNativeApproval(message);
+      return;
+    }
     const init = message.type === "system" && message.subtype === "init";
     const lifecycle = message.type === "command_lifecycle";
     const output = turnOutput.has(message.type);
@@ -73,9 +79,11 @@ export class ClaudeSdkMcpTurns {
     if (message.state === "started") {
       this.end();
       if (this.offered.delete(id)) {
+        let project!: () => void;
+        const projected = new Promise<void>(resolve => { project = resolve; });
         this.active = {
-          id, session, abort: new AbortController(), projection: Promise.withResolvers<void>(),
-          used: new Set(), receipts: new Map(),
+          id, session, abort: new AbortController(), project, projected,
+          used: new Set(), receipts: new Map(), nativeApprovals: new Map(),
         };
       }
     } else if ((COMMAND_STATES as readonly unknown[]).includes(message.state) && commandEnded(message.state as CommandState)) {
@@ -111,7 +119,25 @@ export class ClaudeSdkMcpTurns {
   }
 
   commandProjected(id: string) {
-    if (this.active?.id === id) this.active.projection.resolve();
+    if (this.active?.id === id) this.active.project();
+  }
+
+  private observeNativeApproval(message: Record<string, unknown>) {
+    const command = this.command();
+    const id = message.request_id;
+    const request = message.request;
+    if (!command || typeof id !== "string" || !id || !isPlainObject(request) ||
+        request.subtype !== "can_use_tool" || typeof request.tool_name !== "string" ||
+        typeof request.tool_use_id !== "string" || !request.tool_use_id || command.nativeApprovals.has(id)) return;
+    command.nativeApprovals.set(id, { tool: request.tool_name, toolUseId: request.tool_use_id, used: false });
+  }
+
+  takeNativeApproval(id: string, tool: string, toolUseId: string | undefined) {
+    const command = this.command();
+    const request = command?.nativeApprovals.get(id);
+    if (!request || request.used || request.tool !== tool || request.toolUseId !== toolUseId) return undefined;
+    request.used = true;
+    return command;
   }
 
   issue(tool: string, input: unknown, hookUseId: unknown) {
@@ -163,8 +189,9 @@ export class ClaudeSdkMcpTurns {
     this.active = undefined;
     if (!command) return;
     command.receipts.clear();
+    command.nativeApprovals.clear();
     command.abort.abort();
-    command.projection.resolve();
+    command.project();
     this.onBoundary();
   }
 }

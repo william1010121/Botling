@@ -52,7 +52,7 @@ async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "byp
   const head = new T3ClaudeHead(config, {
     onItem(item) {
       items.push(item);
-      if (item.kind !== "permission" || ["hold", "swap-wire", "mcp-result", "v2-steer-race", "sdk-approval-projection"].includes(mode)) return;
+      if (item.kind !== "permission" || ["hold", "swap-wire", "mcp-result", "v2-steer-race", "sdk-approval-projection", "native-approval-projection"].includes(mode)) return;
       head.answer(item.requestId, mode === "late-native", item.input, "Test denial.");
     },
     onExit(value) { exit = value; },
@@ -70,11 +70,18 @@ async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "byp
   };
 }
 
-it.each([false, true])("projects the next SDK approval in command order (cancel first: %s)", async cancelNext => {
+it.each([
+  ["sdk-approval-projection", "mcp__botling__app_notify_owner", false],
+  ["sdk-approval-projection", "mcp__botling__app_notify_owner", true],
+  ["native-approval-projection", "Read", false],
+  ["native-approval-projection", "Read", true],
+] as const)("projects %s approvals in command order for %s (cancel before publish: %s)", async (mode, expectedTool, cancelNext) => {
   const provider = await t3Loader.loadT3Providers();
   let releaseResult!: () => void;
   const holdResult = new Promise<void>(resolve => { releaseResult = resolve; });
   let held = false;
+  const withLabel = (args: Record<string, unknown>, label: string) =>
+    expectedTool === "Read" ? args.file_path === `${label}.md` : args.label === label;
   let receivedNextApproval = false;
   const nextRequest = new AbortController();
   const loader = vi.spyOn(t3Loader, "loadT3Providers").mockResolvedValue({
@@ -87,7 +94,7 @@ it.each([false, true])("projects the next SDK approval in command order (cancel 
         options: {
           ...input.options,
           canUseTool(tool: string, args: Record<string, unknown>, context: ClaudeSdkPermissionContext) {
-            if (args.label !== "next") return canUseTool(tool, args, context);
+            if (!withLabel(args, "next")) return canUseTool(tool, args, context);
             receivedNextApproval = true;
             return canUseTool(tool, args, { ...context, signal: AbortSignal.any([context.signal, nextRequest.signal]) });
           },
@@ -108,9 +115,9 @@ it.each([false, true])("projects the next SDK approval in command order (cancel 
     },
   });
   vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
-  const run = await start("sdk-approval-projection", "acceptEdits", { v2: true });
+  const run = await start(mode, "acceptEdits", { v2: true });
   const card = (label: string) => run.items.find((item): item is Extract<StreamItem, { kind: "permission" }> =>
-    item.kind === "permission" && item.input.label === label);
+    item.kind === "permission" && item.tool === expectedTool && withLabel(item.input, label));
   try {
     const first = await until(() => card("first"), { what: "prior SDK approval" });
     const nextCommand = randomUUID();

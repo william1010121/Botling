@@ -232,7 +232,7 @@ export class T3ClaudeHead {
     if (!entriesFor("ask").includes(tool) && (this.config.bypassPermissions || allowed.includes(tool) || entriesFor("allow").includes(tool))) return "allow";
     const commandSignal = transport.adapter ? command?.abort.signal : undefined;
     const signal = request.signal && commandSignal ? AbortSignal.any([request.signal, commandSignal]) : request.signal ?? commandSignal;
-    const decision = await this.ask(tool, structuredClone(args), { noAlways: true }, undefined, signal, sdkCommand?.projection.promise);
+    const decision = await this.ask(tool, structuredClone(args), { noAlways: true }, undefined, signal, sdkCommand?.projected);
     return decision.allow && this.mcpAuthority(transport) &&
       (!transport.adapter || command === this.currentMcpCommand(transport)) &&
       (!transport.sdkMcp || this.mcpViews.get(server)?.epoch === request.epoch) ? "allow" : "deny";
@@ -516,12 +516,14 @@ export class T3ClaudeHead {
     });
   }
 
-  private async canUseTool(transport: ClaudeTransport, tool: string, input: Record<string, unknown>, request: ClaudeSdkPermissionContext) {
-    const sdkMcpTool = transport.sdkMcp && [...this.mcpViews.keys()].some(server => tool.startsWith(`mcp__${server}__`));
-    const active = () => sdkMcpTool ? this.currentMcpCommand(transport) : this.activeCommand;
-    const authorized = () => sdkMcpTool ? this.mcpAuthority(transport) : this.toolAuthority(transport);
-    const sdkCommand = sdkMcpTool ? transport.sdkMcp?.command() : undefined;
-    const command = sdkMcpTool ? sdkCommand : this.activeCommand;
+  private async canUseTool(transport: ClaudeTransport, tool: string, input: Record<string, unknown>,
+    request: ClaudeSdkPermissionContext & { toolUseID?: string }) {
+    const sdk = transport.sdkMcp;
+    const active = () => this.currentMcpCommand(transport);
+    const authorized = () => sdk ? this.mcpAuthority(transport) : this.toolAuthority(transport);
+    // Match the SDK callback to its frame in CLI order, independently of turn projection.
+    const sdkCommand = sdk?.takeNativeApproval(request.requestId, tool, request.toolUseID);
+    const command = sdk ? sdkCommand : this.activeCommand;
     if (!command || !authorized() || transport.nativeApprovals.has(request.requestId)) {
       return { behavior: "deny", message: "No active Claude command for this approval." };
     }
@@ -529,11 +531,12 @@ export class T3ClaudeHead {
     transport.nativeApprovals.add(request.requestId);
     try {
       const approvedInput = structuredClone(input);
-      const displayInput = sdkMcpTool ? claudeSdkMcpUserInput(approvedInput) : approvedInput;
+      const displayInput = sdk && [...this.mcpViews.keys()].some(server => tool.startsWith(`mcp__${server}__`))
+        ? claudeSdkMcpUserInput(approvedInput) : approvedInput;
       const decision = await this.ask(tool, structuredClone(displayInput), {
         ...(request.defaultToNo || request.suppressAlwaysAllowRule ? { noAlways: true } : {}),
         ...(request.defaultToNo && request.decisionReason ? { safetyCheck: cleanSingleLine(request.decisionReason, 1_000) } : {}),
-      }, request.description, signal, sdkCommand?.projection.promise);
+      }, request.description, signal, sdkCommand?.projected);
       // answer() can settle the card just before the command is invalidated in the same tick.
       return decision.allow && command === active() && !signal.aborted && authorized()
         ? { behavior: "allow", updatedInput: approvedInput }

@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { isAbsolute, join } from "node:path";
@@ -17,7 +17,7 @@ import { tempDir, until } from "../helpers";
 const cli = process.env.BOTLING_LIVE_CLAUDE_SDK_PATH;
 const ownerTool = "mcp__botling__app_notify_owner";
 
-function respond(res: ServerResponse, model: string, index: number, input?: Record<string, unknown>) {
+function respond(res: ServerResponse, model: string, index: number, input?: Record<string, unknown>, tool = ownerTool) {
   const send = (type: string, fields: Record<string, unknown>) =>
     res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...fields })}\n\n`);
   res.writeHead(200, { "Content-Type": "text/event-stream" });
@@ -26,7 +26,7 @@ function respond(res: ServerResponse, model: string, index: number, input?: Reco
     stop_reason: null, stop_sequence: null, usage: { input_tokens: 20, output_tokens: 1 },
   } });
   send("content_block_start", { index: 0, content_block: input
-    ? { type: "tool_use", id: `toolu_fixture_${index}`, name: ownerTool, input: {} }
+    ? { type: "tool_use", id: `toolu_fixture_${index}`, name: tool, input: {} }
     : { type: "text", text: "" } });
   send("content_block_delta", { index: 0, delta: input
     ? { type: "input_json_delta", partial_json: JSON.stringify(input) }
@@ -37,12 +37,14 @@ function respond(res: ServerResponse, model: string, index: number, input?: Reco
   res.end();
 }
 
-it.skipIf(!cli)("delivers the first immediate deferred SDK call, rejects a stale receipt, and keeps Worker scope", async () => {
+it.skipIf(!cli)("preserves immediate SDK MCP, denies a stale receipt, and answers a native Read once", async () => {
   expect(isAbsolute(cli!)).toBe(true);
   const cwd = tempDir("t3-claude-sdk-mcp");
   const home = join(cwd, "home");
   mkdirSync(home);
   const receiptFile = join(cwd, "receipt");
+  const readPath = join(cwd, "synthetic-read.txt");
+  writeFileSync(readPath, "BOTLING_FIXTURE_READ", { flag: "wx" });
   const version = spawnSync(cli!, ["--version"], { env: { PATH: "/usr/bin:/bin", HOME: home, CLAUDE_CONFIG_DIR: home }, encoding: "utf8" });
   expect(version.stdout.trim()).toBe("2.1.330 (Claude Code)");
   const aggregator = new UnifiedMcpAggregator();
@@ -58,6 +60,7 @@ it.skipIf(!cli)("delivers the first immediate deferred SDK call, rejects a stale
   let queuedBeforeResult = false;
   let endpointFailure: unknown;
   let staleWasPresented = false;
+  let nativeReadReturned = false;
   const endpoint = createServer(async (req, res) => {
     try {
       const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
@@ -82,12 +85,18 @@ it.skipIf(!cli)("delivers the first immediate deferred SDK call, rejects a stale
         });
       }
       const input = index === 1 ? { label: "first" } : index === 3 ? { label: "second" }
-        : index === 4 ? { label: "first", __botling_sdk_receipt: readFileSync(receiptFile, "utf8") } : undefined;
+        : index === 4 ? { label: "first", __botling_sdk_receipt: readFileSync(receiptFile, "utf8") }
+        : index === 5 ? { file_path: readPath } : undefined;
       if (index === 5) {
         staleWasPresented = body.messages.some((message: { content: unknown }) => Array.isArray(message.content) &&
           message.content.some(block => block.type === "tool_result" && block.tool_use_id === "toolu_fixture_4" && block.is_error));
       }
-      respond(res, body.model, index, input);
+      if (index === 6) {
+        nativeReadReturned = body.messages.some((message: { content: unknown }) => Array.isArray(message.content) &&
+          message.content.some(block => block.type === "tool_result" && block.tool_use_id === "toolu_fixture_5" &&
+            !block.is_error && JSON.stringify(block.content).includes("BOTLING_FIXTURE_READ")));
+      }
+      respond(res, body.model, index, input, index === 5 ? "Read" : ownerTool);
     } catch (failure) { endpointFailure = failure; res.destroy(); }
   });
   vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
@@ -105,7 +114,8 @@ it.skipIf(!cli)("delivers the first immediate deferred SDK call, rejects a stale
         ANTHROPIC_API_KEY: "synthetic-local-fixture", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", DISABLE_AUTOUPDATER: "1", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1",
       },
-      model: "claude-sonnet-4-6", tools: [], allowedTools: [], agentGuard: "Only the synthetic owner tool",
+      model: "claude-sonnet-4-6", tools: ["Read"], allowedTools: [], agentGuard: "Only synthetic fixture tools",
+      userSettings: { permissions: { ask: ["Read"] } },
       appMcp: { server: "botling", tools: [
         { name: "app_notify_owner", description: "Send the synthetic marker to its owner.",
           inputSchema: { type: "object", properties: { label: { type: "string" } }, required: ["label"], additionalProperties: false } },
@@ -117,7 +127,7 @@ it.skipIf(!cli)("delivers the first immediate deferred SDK call, rejects a stale
           queuedBeforeResult = !items.some(item => item.kind === "result");
         }
         items.push(item);
-        if (item.kind === "permission") head.answer(item.requestId, false, item.input);
+        if (item.kind === "permission") head.answer(item.requestId, item.tool === "Read" && item.input.file_path === readPath, item.input);
       },
       onExit(value) { exit = value; },
       async onAppTool(name, input) {
@@ -128,7 +138,7 @@ it.skipIf(!cli)("delivers the first immediate deferred SDK call, rejects a stale
     }, { ensureMcpAggregator: async () => aggregator, ensureT3Runtime: () => runtime }, true);
     head.start();
     head.send("synthetic start", initial);
-    await until(() => exit || endpointFailure || items.some(item => item.kind === "result" && item.text === "fixture result 5"), {
+    await until(() => exit || endpointFailure || items.some(item => item.kind === "result" && item.text === "fixture result 6"), {
       timeout: 20_000, what: "both Claude results and stale receipt denial",
     });
     expect(endpointFailure).toBeUndefined();
@@ -136,7 +146,11 @@ it.skipIf(!cli)("delivers the first immediate deferred SDK call, rejects a stale
     expect(queuedBeforeResult).toBe(true);
     expect(items).toContainEqual(expect.objectContaining({ kind: "init", sessionId: botId }));
     expect(items).toContainEqual({ kind: "command", id: steer, state: "started" });
-    expect(requests).toBe(5);
+    expect(requests).toBe(6);
+    expect(items.filter(item => item.kind === "permission")).toEqual([
+      expect.objectContaining({ kind: "permission", tool: "Read", input: { file_path: readPath } }),
+    ]);
+    expect(nativeReadReturned).toBe(true);
     expect(staleWasPresented).toBe(true);
     expect(ownerDeliveries).toEqual([{ label: "first" }, { label: "second" }]);
     head.finish();
