@@ -225,6 +225,7 @@ export declare function claudeMcpQueryOverrides(input: {
 };
 export declare function claudeQueryEnvironment(...args: ReadonlyArray<unknown>): NodeJS.ProcessEnv;
 export declare const layerClaudeQueryRunner: unknown;
+export declare const layerClaudePortDiscovery: unknown;
 export declare function makeClaudeAdapterV2(options: ClaudeAdapterV2Options): unknown;
 export declare function makeClaudeQueryOptions(input: Record<string, unknown>): Record<string, unknown>;
 export declare function withoutClaudeCanUseToolShadowedWarning<A>(run: () => A): A;

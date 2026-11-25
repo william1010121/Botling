@@ -25,7 +25,7 @@ import { alive, tempDir, until } from "../helpers";
 const fixture = join(__dirname, "../fixtures/t3-claude-wire.mjs");
 
 async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "bypassPermissions" = "acceptEdits",
-  options: { config?: Partial<HeadConfig>; poolOptions?: ExternalMcpProxyPoolOptions; v2?: boolean } = {}) {
+  options: { config?: Partial<HeadConfig>; poolOptions?: ExternalMcpProxyPoolOptions; v2?: boolean; image?: boolean } = {}) {
   const aggregator = new UnifiedMcpAggregator({ poolOptions: options.poolOptions });
   await aggregator.start();
   const cwd = tempDir("t3-claude-wire");
@@ -62,13 +62,109 @@ async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "byp
     ensureMcpAggregator: async () => aggregator,
     ...(runtime ? { ensureT3Runtime: () => runtime } : {}),
   }, true);
+  const image = join(cwd, "test.png");
+  if (options.image) writeFileSync(image, "fixture image bytes", { flag: "wx" });
   head.start();
-  head.send("native wire", messageId, [], { now: true });
+  head.send("native wire", messageId, options.image ? [image] : [], { now: true });
   return {
     head, config, id, messageId, items, calls, cwd, get pid() { return pid; }, get exit() { return exit; },
     async close() { try { await head.terminate(); } finally { await Promise.all([aggregator.close(), runtime?.dispose()]); } },
   };
 }
+
+it.each([false, true])("opens, offers and controls formal Claude without a host SDK query (resume: %s)", async resume => {
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+  const provider = await t3Loader.loadT3Providers();
+  const hostOpen = vi.fn(() => { throw new Error("The host must not open a formal SDK query."); });
+  const Effect = provider.Effect as Record<string, (...args: any[]) => any>;
+  const nativeEvents: string[] = [];
+  const loader = vi.spyOn(t3Loader, "loadT3Providers").mockResolvedValue({
+    ...provider, openClaudeSdkQuery: hostOpen,
+    ProviderEventLoggers: {
+      ...provider.ProviderEventLoggers,
+      NoOpProviderEventLoggers: { native: {
+        write: (record: { event?: { payload?: { type?: string } } }) => Effect.sync(() => {
+          const kind = record.event?.payload?.type;
+          if (kind) nativeEvents.push(kind);
+        }),
+      } },
+    },
+  });
+  try {
+    const run = await start("native-runner", "acceptEdits", {
+      v2: true, image: true, config: { harmless: true, resume, effort: "low", env: { T3_CLAUDE_TEST_MODE: "native-runner" } },
+    });
+    try {
+      await until(() => run.exit || run.items.some(item => item.kind === "result"), { what: "formal Claude result" });
+      expect(hostOpen).not.toHaveBeenCalled();
+      expect(run.exit).toBeUndefined();
+      expect(run.items.filter(item => item.kind === "result")).toEqual([
+        expect.objectContaining({ text: "native runner result" }),
+      ]);
+      const { pid } = run;
+      expect(await run.head.applySettings({ model: "sonnet" })).toBe(true);
+      expect(await run.head.applySettings({ model: null })).toBe(false);
+      run.head.allow(["Read"]);
+      await until(() => nativeEvents.includes("query.apply_flag_settings"), { what: "acknowledged native flag request" });
+      expect(readFileSync(join(run.cwd, "native-controls"), "utf8").trim().split("\n").map(line => JSON.parse(line)))
+        .toEqual([expect.objectContaining({ subtype: "set_model", model: "sonnet" }),
+          expect.objectContaining({ subtype: "apply_flag_settings" })]);
+      expect(readFileSync(join(run.cwd, "native-launch"), "utf8")).toBe(JSON.stringify({
+        ...(resume ? { resumed: run.id } : {}), sessionId: run.id, model: "haiku", effort: "low",
+      }) + "\n");
+      expect(JSON.parse(readFileSync(join(run.cwd, "native-prompts"), "utf8"))).toMatchObject({
+        uuid: run.messageId, priority: "now", message: { content: [
+          { type: "text", text: "native wire" },
+          { type: "image", source: { type: "base64", media_type: "image/png",
+            data: Buffer.from("fixture image bytes").toString("base64") } },
+        ] },
+      });
+      await run.head.terminate();
+      expect(alive(pid)).toBe(false);
+      expect(nativeEvents.filter(event => event.startsWith("query.") || event === "prompt.offer")).toEqual([
+        "query.open", "prompt.offer", "query.set_model", "query.apply_flag_settings", "query.close",
+      ]);
+      expect(nativeEvents.filter(event => event === "result")).toHaveLength(1);
+    } finally { await run.close(); }
+  } finally {
+    loader.mockRestore();
+    vi.unstubAllEnvs();
+  }
+});
+
+it.each(["hold-init", "reject-init", "reject-registration", "wrong-init"] as const)(
+  "keeps the first prompt out of a blocked native runner (%s)", async blocked => {
+    vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+    const mode = `native-runner-${blocked}`;
+    const run = await start(mode, "acceptEdits", { v2: true, config: {
+      harmless: true, env: { T3_CLAUDE_TEST_MODE: mode },
+    } });
+    try {
+      await until(() => existsSync(join(run.cwd, "native-initialize")), { what: "native initialize request received" });
+      const { pid } = run;
+      if (blocked === "hold-init") {
+        run.head.interrupt();
+        await until(() => run.head.pid === -1, { what: "stopped generation released" });
+        expect(alive(pid)).toBe(false);
+        expect(existsSync(join(run.cwd, "native-prompts"))).toBe(false);
+        run.config.env!.T3_CLAUDE_TEST_MODE = "native-runner";
+        const next = randomUUID();
+        run.head.send("next after first-prompt Stop", next);
+        await until(() => run.items.some(item => item.kind === "result"), { what: "new generation result" });
+        expect(run.pid).not.toBe(pid);
+        expect(run.items).toContainEqual({ kind: "command", id: run.messageId, state: "cancelled" });
+        expect(JSON.parse(readFileSync(join(run.cwd, "native-prompts"), "utf8"))).toMatchObject({ uuid: next });
+        expect(readFileSync(join(run.cwd, "native-launch"), "utf8").trim().split("\n")).toHaveLength(2);
+      } else {
+        await run.head.exited;
+        expect(run.exit).toMatchObject({ setupFailed: true });
+        expect(existsSync(join(run.cwd, "native-prompts"))).toBe(false);
+        expect(alive(pid)).toBe(false);
+        expect(readFileSync(join(run.cwd, "native-launch"), "utf8").trim().split("\n")).toHaveLength(1);
+      }
+    } finally { await run.close(); vi.unstubAllEnvs(); }
+  },
+);
 
 it.each([
   ["sdk-approval-projection", "mcp__botling__app_notify_owner", false],
@@ -84,35 +180,49 @@ it.each([
     expectedTool === "Read" ? args.file_path === `${label}.md` : args.label === label;
   let receivedNextApproval = false;
   const nextRequest = new AbortController();
+  const Effect = provider.Effect as Record<string, (...args: any[]) => any>;
+  const Stream = provider.Stream as Record<string, (...args: any[]) => any>;
   const loader = vi.spyOn(t3Loader, "loadT3Providers").mockResolvedValue({
     ...provider,
-    openClaudeSdkQuery(input) {
-      const canUseTool = input.options.canUseTool;
-      if (typeof canUseTool !== "function") throw new Error("The fixture requires native approvals.");
-      const query = provider.openClaudeSdkQuery({
-        ...input,
-        options: {
-          ...input.options,
-          canUseTool(tool: string, args: Record<string, unknown>, context: ClaudeSdkPermissionContext) {
-            if (!withLabel(args, "next")) return canUseTool(tool, args, context);
-            receivedNextApproval = true;
-            return canUseTool(tool, args, { ...context, signal: AbortSignal.any([context.signal, nextRequest.signal]) });
+    makeClaudeAdapterV2(adapterOptions) {
+      const runner = adapterOptions.queryRunner as { open: (request: Record<string, unknown>) => unknown };
+      return provider.makeClaudeAdapterV2({
+        ...adapterOptions,
+        queryRunner: {
+          ...runner,
+          open(request: Record<string, unknown>) {
+            const effect = runner.open(request);
+            return Effect.map(effect, (query: Record<string, unknown>) => ({
+              ...query,
+              messages: Stream.tap(query.messages, (frame: Record<string, unknown>) => Effect.promise(async () => {
+                if (frame.result !== "prior approval result") return;
+                held = true;
+                await holdResult;
+              })),
+            }));
           },
         },
       });
-      const messages = query[Symbol.asyncIterator].bind(query);
-      query[Symbol.asyncIterator] = async function* () {
-        const iterator = messages();
-        for await (const frame of { [Symbol.asyncIterator]: () => iterator }) {
-          if (typeof frame === "object" && frame !== null && "result" in frame && frame.result === "prior approval result") {
-            held = true;
-            await holdResult;
-          }
-          yield frame;
-        }
-      };
-      return query;
     },
+  });
+  // Only alter the callback's signal, on the host's real spawn options.
+  const original = T3BridgeRuntime.prototype.openClaudeSession;
+  const runtimeSpy = vi.spyOn(T3BridgeRuntime.prototype, "openClaudeSession").mockImplementation(function (this: T3BridgeRuntime, input) {
+    if (!input.native) return original.call(this, input);
+    const native = input.native;
+    return original.call(this, { ...input, native: {
+      ...native,
+      options() {
+        const options = native.options();
+        const canUseTool = options.canUseTool;
+        if (typeof canUseTool !== "function") throw new Error("The fixture requires native approvals.");
+        return { ...options, canUseTool(tool: string, args: Record<string, unknown>, context: ClaudeSdkPermissionContext) {
+          if (!withLabel(args, "next")) return canUseTool(tool, args, context);
+          receivedNextApproval = true;
+          return canUseTool(tool, args, { ...context, signal: AbortSignal.any([context.signal, nextRequest.signal]) });
+        } };
+      },
+    } });
   });
   vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
   const run = await start(mode, "acceptEdits", { v2: true });
@@ -154,7 +264,7 @@ it.each([
     expect(run.exit).toBeUndefined();
   } finally {
     releaseResult();
-    try { await run.close(); } finally { loader.mockRestore(); vi.unstubAllEnvs(); }
+    try { await run.close(); } finally { runtimeSpy.mockRestore(); loader.mockRestore(); vi.unstubAllEnvs(); }
   }
 });
 

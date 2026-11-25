@@ -1,27 +1,30 @@
 // Claude's kit SDK transport, with Botling's existing native turn and approval bookkeeping.
 import { randomUUID } from "node:crypto";
 import { PassThrough, Readable } from "node:stream";
-import { resolveExecutable } from "../../process/executable";
-import { processTreeAdapter, type TerminateResult } from "../../process/tree";
+import type { TerminateResult } from "../../process/tree";
 import { ClaudeRequestTracker } from "../../token-speed";
 import { maySpecWrite } from "../../spec-guard";
 import { ruleMatches } from "../../permission-rules";
 import { isUUID } from "../../store/records";
 import {
-  POLICY_INIT_TIMEOUT_MS, claudeLaunchSettings, claudePermissionMode, claudePermissionSettings, claudePreToolUseHooks,
+  POLICY_INIT_TIMEOUT_MS, claudeLaunchSettings, claudePermissionSettings,
   claudeToolPolicy, claudeUserContent, engineLayerOn, trackClaudeForegroundAgents,
   type HeadConfig, type HeadHandlers,
 } from "../head";
 import { claudeHotEffortEnabled, settingsChange, type HotSettings } from "../hot-settings";
 import { safeExternalMcpForLaunch } from "../external-mcp";
 import { canonicalJson, cleanSingleLine, isPlainObject, type RegisteredMcpSession, type RegisterSessionSpec, type ToolApprovalRequest, type UnifiedMcpAggregator } from "../mcp-aggregator";
-import { CLI_LINE_TOO_LONG, claudeEnvironment } from "../runner";
+import { CLI_LINE_TOO_LONG } from "../runner";
 import { commandEnded, parseClaudeMessage, permissionSummary, type StreamItem } from "../stream";
 import { buildAgyExternalServerSpecs } from "./agy-mcp-wiring";
 import { loadT3Providers, type T3ProvidersModule } from "./loader";
+import type { T3ClaudeSession } from "./claude-session";
 import type { T3BridgeRuntime } from "./runtime";
-import { limitClaudeOutput, tryEndClaudeTransport, within, type ClaudeTransport } from "./claude-transport";
-import { ClaudeSdkMcpTurns, claudeSdkMcpServers, claudeSdkMcpUserInput } from "./claude-sdk-mcp";
+import {
+  assertClaudeNativeReady, bindClaudeHttpViews, ClaudeNativeSetup, claudeTransportOptions, isMissingResumeResult,
+  matchesSession, nativeProcessLive, tryEndClaudeTransport, within, type ClaudeTransport,
+} from "./claude-transport";
+import { ClaudeSdkMcpTurns, claudeSdkMcpUserInput } from "./claude-sdk-mcp";
 import type { ClaudeSdkPermissionContext, ClaudeSdkQuery, ClaudeSdkUserMessage } from "../../../../vendor/t3/t3-providers";
 
 interface ClaudeServices {
@@ -41,7 +44,6 @@ interface PendingApproval {
 }
 
 const INTERRUPT_DRAIN_MS = 750;
-const TURN_OUTPUT = new Set(["assistant", "user", "stream_event", "result"]);
 
 export class T3ClaudeHead {
   running = false;
@@ -107,10 +109,15 @@ export class T3ClaudeHead {
 
   private async openTransport(t3: T3ProvidersModule) {
     const resume = this.config.resume || this.sentPrompt || !!this.nativeSessionId;
+    const fork = resume && !!this.config.forkSession && !this.nativeSessionId;
+    // The existing SDK opt-in gates the native-runner candidate. HTTP and the hosted fork retain their transport.
+    const nativeRuntime = this.sdkMcpOptIn && !fork ? this.services.ensureT3Runtime?.() : undefined;
     const transport: ClaudeTransport = {
       sessionId: this.nativeSessionId ?? this.config.sessionId,
-      resume, fork: resume && !!this.config.forkSession && !this.nativeSessionId,
-      input: new Readable({ objectMode: true, read() {} }),
+      resume, fork,
+      ...(nativeRuntime
+        ? { native: { setup: new ClaudeNativeSetup(), verified: false, pendingResults: new Map<string, () => void>() } }
+        : { input: new Readable({ objectMode: true, read() {} }) }),
       setupComplete: false, printed: false, sessionConfirmed: false, resumeStarted: false,
       nativeApprovals: new Set(), retired: false,
     };
@@ -127,12 +134,53 @@ export class T3ClaudeHead {
           },
         );
       }
-      const query = transport.query = this.openQuery(t3, transport);
+      if (nativeRuntime && transport.native) {
+        if (!isUUID(transport.sessionId)) throw new Error("Invalid Claude session ID.");
+        const session = await nativeRuntime.openClaudeSession({
+          cwd: this.config.cwd, nativeSessionId: transport.sessionId,
+          model: this.config.model || "default", resume,
+          native: {
+            options: () => this.queryOptions(t3, transport),
+            ready: statuses => {
+              if (!this.current(transport) || this.finishing) throw new Error("Claude query retired.");
+              assertClaudeNativeReady(transport, statuses, this.mcpViews);
+              transport.setupComplete = true;
+            },
+            prepareFrame: message => {
+              const expected = transport.sessionId;
+              return isPlainObject(message) && typeof message.session_id === "string"
+                && message.session_id !== expected && message.session_id.toLowerCase() === expected.toLowerCase()
+                ? { ...message, session_id: expected } : message;
+            },
+            streamEnded: () => {
+              transport.interruptEnded?.();
+              if (this.current(transport)) void this.close("Claude SDK stream closed.").catch(() => {});
+            },
+          },
+          onFrame: message => {
+            const frame = this.readFrame(transport, message);
+            if (!frame) return;
+            this.dispatch(transport, frame.items);
+            if (isPlainObject(message) && message.type === "result" && typeof message.uuid === "string") {
+              const pending = transport.native?.pendingResults;
+              pending?.get(message.uuid)?.();
+              pending?.delete(message.uuid);
+            }
+          },
+        });
+        if (!this.current(transport)) { await session.close(); return; }
+        transport.native.session = session;
+        return;
+      }
+      const query = transport.query = t3.withoutClaudeCanUseToolShadowedWarning(() => t3.openClaudeSdkQuery({
+        prompt: transport.input as AsyncIterable<ClaudeSdkUserMessage>,
+        options: this.queryOptions(t3, transport),
+      }));
       // Keep prompts out until this CLI acknowledges its hooks and MCP registrations.
       void this.consume(transport, query);
       await within(query.initializationResult(), POLICY_INIT_TIMEOUT_MS);
       if (!this.current(transport)) return;
-      if (!transport.sdkMcp) await this.bindMcpViews(query);
+      if (!transport.sdkMcp) await bindClaudeHttpViews(query, this.mcpViews);
       if (!this.current(transport)) return;
       const runtime = this.services.ensureT3Runtime?.();
       if (runtime) {
@@ -242,100 +290,21 @@ export class T3ClaudeHead {
     return transport.sdkMcp ? transport.sdkMcp.command() : this.activeCommand;
   }
 
-  private async bindMcpViews(query: ClaudeSdkQuery) {
-    if (!this.mcpViews.size) return;
-    // Send new credentials on the control channel. argv and inherited env never carry them.
-    const servers = Object.fromEntries([...this.mcpViews].map(([name, session]) => [name, {
-      type: "http" as const, url: session.url, headers: { Authorization: `Bearer ${session.token}` },
-    }]));
-    const result = await within(query.setMcpServers(servers), POLICY_INIT_TIMEOUT_MS);
-    if (Object.keys(result.errors).length) throw new Error("Claude MCP setup failed.");
-  }
-
-  private openQuery(t3: T3ProvidersModule, transport: ClaudeTransport) {
-    const config = this.config;
-    const env = claudeEnvironment(config.env);
-    const { allowed, disallowed } = claudeToolPolicy(config);
-    const native = t3.makeClaudeQueryOptions({
-      nativeThreadId: transport.sessionId,
-      resume: transport.resume,
-      cwd: config.cwd,
-      modelSelection: { instanceId: t3.CLAUDE_DEFAULT_INSTANCE_ID, model: config.model || "default" },
-      disableDefaultInstructions: true,
-      sessionSystemPromptAppend: config.harmless ? undefined : config.systemPrompt,
-      extraHooks: claudePreToolUseHooks(config).map(hook => ({
-        ...hook,
-        evaluate: async (input: unknown) => {
-          try {
-            if (!this.current(transport)) throw new Error("Claude query retired.");
-            return hook.evaluate(input);
-          }
-          catch {
-            return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "Botling could not check its tool policy." } };
-          }
-        },
-      })),
-    });
-    const mode = claudePermissionMode(config);
-    const layered = engineLayerOn(config);
-    const settings = claudeLaunchSettings(config);
-    const authority = transport.sdkMcp;
-    const sdkMcp = authority
-      ? claudeSdkMcpServers(t3, this.mcpViews, authority, () => this.current(transport) && transport.setupComplete)
-      : undefined;
-    const baseHooks = isPlainObject(native.hooks) ? native.hooks : {};
-    const hooks = sdkMcp && authority ? {
-      ...baseHooks,
-      UserPromptSubmit: [{ hooks: [async (input: unknown) => authority.bindPrompt(input)] }],
-      PreToolUse: [...(Array.isArray(baseHooks.PreToolUse) ? baseHooks.PreToolUse : []), ...sdkMcp.hooks],
-    } : native.hooks;
-    return t3.withoutClaudeCanUseToolShadowedWarning(() => t3.openClaudeSdkQuery({
-      prompt: transport.input as AsyncIterable<ClaudeSdkUserMessage>,
-      options: {
-        cwd: config.cwd, env, pathToClaudeCodeExecutable: resolveExecutable(config.command, env),
-        ...(transport.resume ? { resume: transport.sessionId } : { sessionId: transport.sessionId }),
-        ...(transport.fork ? { forkSession: true } : {}),
-        permissionMode: mode,
-        ...(mode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
-        ...(config.askPermission !== false ? {
-          canUseTool: (tool: string, input: Record<string, unknown>, request: ClaudeSdkPermissionContext) =>
-            this.canUseTool(transport, tool, input, request),
-        } : {}),
-        allowedTools: allowed, disallowedTools: disallowed,
-        tools: config.harmless ? config.harmlessTools ?? [] : config.tools,
-        includePartialMessages: true,
-        persistSession: !config.harmless && config.persistSession !== false,
-        ...(config.model ? { model: config.model } : {}),
-        ...(config.effort ? { effort: config.effort } : {}),
-        ...(Object.keys(settings).length ? { settings } : {}),
-        hooks, systemPrompt: native.systemPrompt,
-        ...(sdkMcp ? { mcpServers: sdkMcp.servers } : {}),
-        settingSources: config.harmless ? [] : config.lean ? ["project"] : layered ? ["project", "local"] : ["user", "project", "local"],
-        plugins: config.harmless || config.lean ? [] : (config.pluginDirs ?? []).map(path => ({ type: "local", path })),
-        additionalDirectories: config.harmless ? [] : config.addDirs,
-        strictMcpConfig: true,
-        extraArgs: config.harmless ? { "safe-mode": null } : config.lean ? { "disable-slash-commands": null } : {},
-        spawnClaudeCodeProcess: (options: { command: string; args: string[]; cwd?: string; env: NodeJS.ProcessEnv; signal: AbortSignal }) => {
-          if (!this.current(transport) || this.finishing) throw new Error("Claude session closed during startup.");
-          const { command, args, cwd, env, signal } = options;
-          const process = transport.process = processTreeAdapter().spawn(command, [...(config.prefixArgs ?? []), ...args], { cwd, env });
-          const stopTree = () => {
-            if (!transport.termination) this.endTransport(transport, 0, false);
-          };
-          if (signal.aborted) stopTree();
-          else signal.addEventListener("abort", stopTree, { once: true });
-          process.child.once("close", () => signal.removeEventListener("abort", stopTree));
-          this.watchResumeDiagnostic(transport, process.child.stderr);
-          process.child.stdout = process.child.stdout.pipe(limitClaudeOutput(transport.sdkMcp, () => {
-            if (this.current(transport)) void this.close(CLI_LINE_TOO_LONG, 0).catch(() => {});
-            else transport.interruptEnded?.();
-          }));
-          process.child.stdin.on("error", () => {});
-          if (process.pid > 0) this.handlers.onProcessStarted?.(process.pid);
-          return process.child;
-        },
+  private queryOptions(t3: T3ProvidersModule, transport: ClaudeTransport) {
+    return claudeTransportOptions(t3, this.config, transport, this.mcpViews, {
+      current: () => this.current(transport),
+      finishing: () => this.finishing,
+      canUseTool: (tool, input, request) => this.canUseTool(transport, tool, input, request),
+      onFailure: () => { void this.fail(); },
+      onIdentityMismatch: () => { void this.close(transport.resume
+        ? "Claude did not verify the resumed conversation." : "Claude did not verify the conversation.").catch(() => {}); },
+      onAbort: () => { if (!transport.termination) this.endTransport(transport, 0, false); },
+      onOverflow: () => {
+        if (this.current(transport)) void this.close(CLI_LINE_TOO_LONG, 0).catch(() => {});
+        else transport.interruptEnded?.();
       },
-    }));
+      onProcessStarted: pid => this.handlers.onProcessStarted?.(pid),
+    });
   }
 
   private async consume(transport: ClaudeTransport, query: ClaudeSdkQuery) {
@@ -346,33 +315,14 @@ export class T3ClaudeHead {
           if (isPlainObject(message) && message.type === "result") transport.interruptEnded?.();
           continue;
         }
-        if (this.isMissingResumeResult(transport, message)) {
-          transport.missingResume = "result";
-          await this.fail();
-          break;
-        }
-        const expectedId = transport.fork && !transport.sessionConfirmed
-          ? undefined : this.nativeSessionId ?? transport.sessionId;
-        if (!this.matchesSession(transport, message, expectedId)) {
-          transport.resumeMismatch = true;
-          await this.close(transport.resume ? "Claude did not verify the resumed conversation." : "Claude did not verify the conversation.");
-          break;
-        }
-        transport.printed = true;
-        trackClaudeForegroundAgents(this.foregroundAgents, message);
-        const items = this.speed.observe(message, Date.now()).map((request): StreamItem => ({ kind: "request", request }));
-        for (const item of parseClaudeMessage(message)) {
-          // The CLI may normalize UUID casing. Keep the ID that Botling stored.
-          if (item.kind === "init" && expectedId) item.sessionId = expectedId;
-          this.trackCommand(transport, item);
-          items.push(item);
-        }
-        if (!this.current(transport)) break;
+        const frame = this.readFrame(transport, message);
+        if (!frame) break;
+        const { items, expectedId } = frame;
         const adapter = transport.adapter;
         const frames = adapter?.started ? adapter.frames : undefined;
         if (adapter && items.some(item => item.kind === "result")) {
           // HTTP rebinds at the boundary. SDK MCP has already retired the old command on the raw stream.
-          const bound = transport.sdkMcp ? Promise.resolve() : this.bindMcpViews(query);
+          const bound = transport.sdkMcp ? Promise.resolve() : bindClaudeHttpViews(query, this.mcpViews);
           const projected = bound.then(() => this.projectFrame(transport, frames, message, items, expectedId));
           transport.resultBoundary = { bound, projected };
           await projected;
@@ -388,6 +338,31 @@ export class T3ClaudeHead {
     } finally {
       transport.interruptEnded?.();
     }
+  }
+
+  private readFrame(transport: ClaudeTransport, message: unknown) {
+    if (!this.current(transport)) return;
+    if (isMissingResumeResult(transport, message)) {
+      transport.missingResume = "result";
+      void this.fail();
+      return;
+    }
+    const expectedId = transport.fork && !transport.sessionConfirmed
+      ? undefined : this.nativeSessionId ?? transport.sessionId;
+    if (!matchesSession(transport, message, expectedId)) {
+      transport.resumeMismatch = true;
+      void this.close(transport.resume ? "Claude did not verify the resumed conversation." : "Claude did not verify the conversation.").catch(() => {});
+      return;
+    }
+    transport.printed = true;
+    trackClaudeForegroundAgents(this.foregroundAgents, message);
+    const items = this.speed.observe(message, Date.now()).map((request): StreamItem => ({ kind: "request", request }));
+    for (const item of parseClaudeMessage(message)) {
+      if (item.kind === "init" && expectedId) item.sessionId = expectedId;
+      this.trackCommand(transport, item);
+      items.push(item);
+    }
+    return { items, expectedId };
   }
 
   private async projectFrame(transport: ClaudeTransport, frames: PassThrough | undefined, message: unknown, items: StreamItem[], expectedId?: string) {
@@ -414,42 +389,6 @@ export class T3ClaudeHead {
       this.handlers.onItem(item);
       if (item.kind === "command" && item.state === "started") transport.sdkMcp?.commandProjected(item.id);
     }
-  }
-
-  private matchesSession(transport: ClaudeTransport, message: unknown, expectedId: string | undefined) {
-    if (!isPlainObject(message) || typeof message.type !== "string") return true;
-    const init = message.type === "system" && message.subtype === "init";
-    if (!init && !TURN_OUTPUT.has(message.type)) return true;
-    if (!init && !transport.sessionConfirmed) return false;
-    return isUUID(message.session_id) && (expectedId === undefined || message.session_id.toLowerCase() === expectedId.toLowerCase());
-  }
-
-  private missingResumeDiagnostic(transport: ClaudeTransport) {
-    return `No conversation found with session ID: ${transport.sessionId}`;
-  }
-
-  private isMissingResumeResult(transport: ClaudeTransport, message: unknown) {
-    if (!transport.resume || transport.sessionConfirmed || transport.resumeStarted || !isPlainObject(message)) return false;
-    return message.type === "result" && message.subtype === "error_during_execution" && message.is_error === true
-      && message.num_turns === 0 && message.session_id === transport.sessionId
-      && Array.isArray(message.errors) && message.errors.length === 1 && message.errors[0] === this.missingResumeDiagnostic(transport);
-  }
-
-  private watchResumeDiagnostic(transport: ClaudeTransport, stderr: Readable) {
-    // Stderr may contain secrets. Keep only a bounded line prefix and retain a match flag.
-    if (!transport.resume) { stderr.resume(); return; }
-    const expected = this.missingResumeDiagnostic(transport);
-    let pending = "";
-    const check = () => {
-      if (!transport.sessionConfirmed && pending.replace(/\r$/, "") === expected) transport.missingResume ??= "stderr";
-    };
-    stderr.setEncoding("utf8").on("data", (chunk: string) => {
-      if (transport.sessionConfirmed || transport.missingResume) return;
-      for (const [index, line] of chunk.split("\n").entries()) {
-        if (index) { check(); pending = ""; }
-        pending = (pending + line).slice(0, expected.length + 2);
-      }
-    }).once("end", check);
   }
 
   private endActiveCommand() {
@@ -573,25 +512,63 @@ export class T3ClaudeHead {
       }
       if (!deliverable()) return;
       const transport = this.transport;
-      if (!transport?.query || !transport.setupComplete || !this.current(transport)) return;
-      if (options.now && this.foregroundAgents.size) {
-        const query = transport.query;
+      if (!transport || !this.current(transport)) return;
+      const native = transport.native?.session;
+      const query = native?.native ?? transport.query;
+      if (!query || (!native && !transport.setupComplete)) return;
+      if (transport.setupComplete && options.now && this.foregroundAgents.size) {
         const moves = [...this.foregroundAgents].map(id => within(query.backgroundTasks(id), 2_000));
         this.foregroundAgents.clear();
         await Promise.allSettled(moves);
       }
       if (!deliverable() || !this.current(transport)) return;
-      if (transport.adapter) await this.sendAdapter(transport, transport.adapter, message, deliverable);
+      if (native) await this.sendNative(transport, native, message, deliverable);
+      else if (transport.adapter) await this.sendAdapter(transport, transport.adapter, message, deliverable);
       else this.offerPrompt(transport, message);
     }).catch(() => this.fail());
   }
 
-  private offerPrompt(transport: ClaudeTransport, message: ClaudeSdkUserMessage) {
+  private recordOffer(transport: ClaudeTransport, message: ClaudeSdkUserMessage) {
     this.speed.boundary(null, Date.now());
     this.sentCommands.add(message.uuid);
     transport.sdkMcp?.offer(message.uuid);
     this.sentPrompt = true;
-    transport.input.push(message);
+  }
+
+  private offerPrompt(transport: ClaudeTransport, message: ClaudeSdkUserMessage) {
+    this.recordOffer(transport, message);
+    transport.input!.push(message);
+  }
+
+  private async sendNative(transport: ClaudeTransport, session: T3ClaudeSession,
+    message: ClaudeSdkUserMessage, deliverable: () => boolean) {
+    const native = transport.native!;
+    while (true) {
+      const boundary = native.lastResult;
+      await boundary;
+      if (!deliverable() || !this.current(transport)) return;
+      if (boundary !== native.lastResult) continue;
+      let offered = false;
+      try {
+        await session.send(message, (prompt, steering) => {
+          if (!this.current(transport) || this.finishing || !transport.setupComplete
+            || !nativeProcessLive(transport)
+            || [...this.mcpViews.values()].some(view => view.revoked)) {
+            throw new Error("Claude transport retired.");
+          }
+          if (steering && boundary !== native.lastResult) throw new Error("Claude steer crossed a result.");
+          this.recordOffer(transport, prompt);
+          offered = true;
+        });
+        return;
+      } catch (error) {
+        if (!this.current(transport) || this.finishing) {
+          if (!offered) deliverable();
+          return;
+        }
+        if (offered || boundary === native.lastResult) throw error;
+      }
+    }
   }
 
   private async sendAdapter(transport: ClaudeTransport, adapter: NonNullable<ClaudeTransport["adapter"]>,
@@ -649,7 +626,10 @@ export class T3ClaudeHead {
   }
 
   canApplySettings(target: HotSettings) {
-    return this.running && !this.stopped && !this.finishing && !("effort" in settingsChange(target, this.config) && !claudeHotEffortEnabled());
+    const change = settingsChange(target, this.config);
+    return this.running && !this.stopped && !this.finishing
+      && !(this.transport?.native && change.model === null)
+      && !("effort" in change && !claudeHotEffortEnabled());
   }
 
   async applySettings(target: HotSettings, timeoutMs = 5_000) {
@@ -672,12 +652,13 @@ export class T3ClaudeHead {
     return !this.stopped;
   }
 
-  private async control(run: (query: ClaudeSdkQuery) => Promise<unknown>, timeoutMs: number) {
+  private async control(run: (query: Pick<ClaudeSdkQuery, "setModel" | "applyFlagSettings">) => Promise<unknown>, timeoutMs: number) {
     try {
       await this.ready;
       const transport = this.transport;
-      if (!transport?.query || !this.current(transport) || this.finishing) return false;
-      await within(run(transport.query), timeoutMs);
+      const query = transport?.native?.session?.native ?? transport?.query;
+      if (!transport || !query || !transport.setupComplete || !this.current(transport) || this.finishing) return false;
+      await within(run(query), timeoutMs);
       return this.current(transport);
     } catch { return false; }
   }
@@ -702,7 +683,7 @@ export class T3ClaudeHead {
 
   private async retire(transport: ClaudeTransport, cancelled: string[]) {
     // Give the old CLI a chance to record the interruption before ending its tree.
-    const query = transport.query;
+    const query = transport.native?.session?.native ?? transport.query;
     if (query && transport.setupComplete) {
       const ended = new Promise<void>(resolve => { transport.interruptEnded = resolve; });
       const ack = Promise.resolve().then(() => query.interrupt());
@@ -710,7 +691,7 @@ export class T3ClaudeHead {
     }
     transport.interruptEnded = undefined;
     if (this.stopped) return;
-    await this.endTransport(transport, 0).confirmed;
+    await Promise.all([this.endTransport(transport, 0).confirmed, transport.native?.session?.close()]);
     await transport.adapter?.session.close();
     if (this.stopped || this.transport !== transport) return;
     this.transport = undefined;
@@ -726,9 +707,12 @@ export class T3ClaudeHead {
       let confirm!: () => void;
       const confirmed = new Promise<void>(resolve => { confirm = resolve; });
       transport.termination = { confirmed, confirm, finished: false };
+      const results = transport.native?.pendingResults;
+      for (const complete of results?.values() ?? []) complete();
+      results?.clear();
       transport.frame?.complete();
       transport.adapter?.frames.end();
-      transport.input.push(null);
+      transport.input?.push(null);
       if (closeQuery) {
         try { transport.query?.close(); } catch { /* still end the owned process tree */ }
       }
@@ -743,7 +727,8 @@ export class T3ClaudeHead {
   finish() {
     if (this.stopped || this.finishing) return;
     this.finishing = true;
-    if (!this.transport?.setupComplete || this.transport.retired) { void this.close("").catch(() => {}); return; }
+    // The Kit runner exposes explicit close only. Drain via EOF on the hosted path.
+    if (!this.transport?.input || !this.transport.setupComplete || this.transport.retired) { void this.close("").catch(() => {}); return; }
     this.transport.input.push(null);
   }
 
@@ -772,6 +757,7 @@ export class T3ClaudeHead {
         ending?.confirmed,
         Promise.allSettled([
           transport?.adapter?.session.close(),
+          transport?.native?.session?.close(),
           ...[...this.mcpViews.values()].map(session => session.revoke()),
         ]).finally(() => this.services.disposeOwned?.()),
       ]);

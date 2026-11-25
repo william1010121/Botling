@@ -7,6 +7,7 @@ import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { isAbsolute, join } from "node:path";
 import { expect, it, vi } from "vitest";
+import * as hotSettings from "../../src/core/agent/hot-settings";
 import type { HeadExit } from "../../src/core/agent/head";
 import { UnifiedMcpAggregator } from "../../src/core/agent/mcp-aggregator";
 import type { StreamItem } from "../../src/core/agent/stream";
@@ -163,5 +164,101 @@ it.skipIf(!cli)("preserves immediate SDK MCP, denies a stale receipt, and answer
     await Promise.all([aggregator.close(), runtime.dispose()]);
     rmSync(cwd, { recursive: true, force: true });
     vi.unstubAllEnvs();
+  }
+}, 35_000);
+
+it.skipIf(!cli).each([false, true])("uses the pinned CLI and Kit runner with SDK registration required = %s", async requireSdk => {
+  const cwd = tempDir("t3-claude-native-runner");
+  const home = join(cwd, "home");
+  mkdirSync(home);
+  const version = spawnSync(cli!, ["--version"], { env: { PATH: "/usr/bin:/bin", HOME: home, CLAUDE_CONFIG_DIR: home }, encoding: "utf8" });
+  expect(version.stdout.trim()).toBe("2.1.330 (Claude Code)");
+  const controls = join(cwd, "controls");
+  const runtime = new T3BridgeRuntime({ stateDir: join(cwd, "t3") });
+  const aggregator = new UnifiedMcpAggregator();
+  const items: StreamItem[] = [];
+  const requests: { model: string; output_config?: { effort?: string } }[] = [];
+  let exit: HeadExit | undefined;
+  let head: T3ClaudeHead | undefined;
+  const endpoint = createServer(async (req, res) => {
+    const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    if (path === "/v1/messages/count_tokens") {
+      res.writeHead(200, { "Content-Type": "application/json" }).end('{"input_tokens":20}');
+      return;
+    }
+    if (path !== "/v1/messages") { res.writeHead(404).end(); return; }
+    let content = "";
+    for await (const chunk of req) content += chunk;
+    const body = JSON.parse(content);
+    requests.push(body);
+    respond(res, body.model, requests.length);
+  });
+  const effort = vi.spyOn(hotSettings, "claudeHotEffortEnabled").mockReturnValue(true);
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+  try {
+    endpoint.listen(0, "127.0.0.1");
+    await once(endpoint, "listening");
+    await aggregator.start();
+    const sessionId = randomUUID();
+    head = new T3ClaudeHead({
+      command: process.execPath, prefixArgs: [join(__dirname, "../fixtures/claude-sdk-mcp-tap.mjs")],
+      cwd, sessionId, resume: false, engineLayer: true, persistSession: false,
+      harmless: !requireSdk, allowedTools: [], model: "claude-haiku-4-5", effort: "low",
+      env: {
+        HOME: home, PATH: "/usr/bin:/bin", CLAUDE_CONFIG_DIR: home,
+        CLAUDE_SDK_FIXTURE_CLI: cli!, CLAUDE_SDK_FIXTURE_CONTROLS: controls,
+        ANTHROPIC_BASE_URL: `http://127.0.0.1:${(endpoint.address() as AddressInfo).port}`,
+        ANTHROPIC_API_KEY: "synthetic-local-fixture", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", DISABLE_AUTOUPDATER: "1", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1",
+      },
+      appMcp: { server: "botling", tools: [
+        { name: "app_notify_owner", description: "Synthetic fixture marker.", inputSchema: { type: "object" } },
+      ] },
+    }, {
+      onItem(item) { items.push(item); },
+      onExit(value) { exit = value; },
+      async onAppTool() { throw new Error("The fixture must not call an app tool."); },
+    }, { ensureMcpAggregator: async () => aggregator, ensureT3Runtime: () => runtime }, true);
+    head.start();
+    head.send("synthetic first", randomUUID());
+    await until(() => exit || items.some(item => item.kind === "result" && item.text === "fixture result 1"), { what: "Kit runner startup decision" });
+    if (requireSdk) {
+      // Pinned CLI registers the SDK server but leaves it pending in the dynamic transport.
+      expect(JSON.parse(readFileSync(controls, "utf8").trim())).toContainEqual({
+        name: "botling", status: "pending", transport: "sdk", scope: "dynamic", source: "sdk",
+      });
+      expect(exit).toMatchObject({ setupFailed: true });
+      expect(requests).toEqual([]);
+      expect(head.gone()).toBe(true);
+      return;
+    }
+    expect(exit).toBeUndefined();
+    const pid = head.pid;
+    const modelApplied = await head.applySettings({ model: "sonnet" });
+    const effortApplied = await head.applySettings({ effort: "high" });
+    expect({ modelApplied, effortApplied, controls: readFileSync(controls, "utf8").trim().split("\n").map(line => JSON.parse(line)) }).toEqual({
+      modelApplied: true, effortApplied: true,
+      controls: [[], { operation: "set_model", response: "success" }, { operation: "apply_flag_settings", response: "success" }],
+    });
+    head.send("synthetic next", randomUUID());
+    await until(() => exit || items.some(item => item.kind === "result" && item.text === "fixture result 2"), { what: "result after acknowledged controls" });
+    expect(exit).toBeUndefined();
+    expect(head.pid).toBe(pid);
+    expect(requests.map(request => request.model)).toEqual([
+      "claude-haiku-4-5", "claude-sonnet-5-5",
+    ]);
+    const ids = items.flatMap(item => item.kind === "init" ? [item.sessionId] : []);
+    expect([...new Set(ids)]).toEqual([sessionId]);
+    head.finish();
+    await head.exited;
+    expect(head.gone()).toBe(true);
+  } finally {
+    effort.mockRestore();
+    vi.unstubAllEnvs();
+    await head?.terminate();
+    endpoint.closeAllConnections();
+    await new Promise<void>(resolve => endpoint.close(() => resolve()));
+    await Promise.all([aggregator.close(), runtime.dispose()]);
+    rmSync(cwd, { recursive: true, force: true });
   }
 }, 35_000);

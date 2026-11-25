@@ -13,6 +13,12 @@ function flag(name) {
   return inline ? inline.slice(name.length + 1) : index >= 0 ? process.argv[index + 1] : undefined;
 }
 const resumed = flag("--resume");
+const formal = mode?.startsWith("native-runner");
+if (formal) {
+  assert.ok(process.env.T3CODE_THREAD_ID, "the native runner attributes its own CLI");
+  assert.notEqual(!!resumed, !!flag("--session-id"));
+  appendFileSync(join(process.cwd(), "native-launch"), JSON.stringify({ resumed, sessionId: resumed ?? flag("--session-id"), model: flag("--model"), effort: flag("--effort") }) + "\n");
+}
 const sessionId = resumed ?? flag("--session-id");
 if (mode?.startsWith("resume-")) appendFileSync(join(process.cwd(), "setup-attempts"), JSON.stringify({ resumed, sessionId }) + "\n");
 if (process.env.T3_CLAUDE_TEST_PERMISSION_MODE) assert.equal(flag("--permission-mode"), process.env.T3_CLAUDE_TEST_PERMISSION_MODE);
@@ -85,9 +91,26 @@ for await (const line of input) {
         }
         continue;
       }
+      if (formal) appendFileSync(join(process.cwd(), "native-initialize"), "initialize\n");
+      if (mode === "native-runner-hold-init") continue;
+      if (mode === "native-runner-wrong-init") out({ type: "system", subtype: "init", session_id: randomUUID() });
       hooks = req.hooks?.PreToolUse;
       if (approvalProjection) promptHook = req.hooks.UserPromptSubmit[0].hookCallbackIds[0];
-      answer(msg.request_id, {}, mode === "reject-init" ? "error" : "success");
+      answer(msg.request_id, {}, ["reject-init", "native-runner-reject-init"].includes(mode) ? "error" : "success");
+    } else if ((formal || approvalProjection) && req.subtype === "mcp_status") {
+      answer(msg.request_id, { mcpServers: approvalProjection
+        ? [{ name: "botling", status: "connected", transport: "sdk", scope: "dynamic", source: "sdk" }] : [] });
+    } else if ((formal || approvalProjection) && req.subtype === "mcp_set_servers") {
+      assert.deepEqual(req.servers, approvalProjection ? { botling: { type: "sdk", name: "botling" } } : {});
+      answer(msg.request_id, {
+        added: approvalProjection ? ["botling"] : [], removed: [],
+        errors: mode === "native-runner-reject-registration" ? { fixture: "unavailable" } : {},
+      });
+    } else if (formal && req.subtype === "rename_session") {
+      assert.fail("the hosted blank title cannot rename a resumed session");
+    } else if (formal && ["set_model", "apply_flag_settings"].includes(req.subtype)) {
+      appendFileSync(join(process.cwd(), "native-controls"), JSON.stringify(req) + "\n");
+      answer(msg.request_id, {});
     } else if (req.subtype === "mcp_set_servers") {
       const expected = mode === "mcp-views" ? JSON.parse(process.env.T3_CLAUDE_TEST_VIEWS)
         : ["mcp-deny", "mcp-result"].includes(mode) ? ["botling", "approved"] : ["botling"];
@@ -156,6 +179,14 @@ for await (const line of input) {
     }
   } else if (msg.type === "user") {
     appendFileSync(join(process.cwd(), "input-received"), "user\n");
+    if (formal) {
+      appendFileSync(join(process.cwd(), "native-prompts"), JSON.stringify(msg) + "\n");
+      if (!user) out({ type: "system", subtype: "init", session_id: sessionId });
+      user = msg;
+      out({ type: "command_lifecycle", command_uuid: msg.uuid, state: "started", session_id: sessionId });
+      result("native runner result");
+      continue;
+    }
     if (approvalProjection) {
       if (!user) {
         out({ type: "system", subtype: "init", session_id: sessionId });

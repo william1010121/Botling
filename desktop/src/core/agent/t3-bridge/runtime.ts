@@ -240,13 +240,13 @@ export class T3BridgeRuntime {
 
   async openClaudeSession(input: T3ClaudeSessionInput): Promise<T3ClaudeSession> {
     const { t3, managed, attachmentsDir } = await this.ensureLoaded();
-    const session = await openClaudeSession(t3, effect => managed.runPromise(effect), attachmentsDir, input);
+    const session = await openClaudeSession(t3, (effect, options) => managed.runPromise(effect, options), attachmentsDir, input);
     if (this.disposed) {
       await session.close();
       throw new Error("T3BridgeRuntime is disposed.");
     }
     const tracked: T3ClaudeSession = {
-      send: session.send,
+      ...session,
       close: async () => {
         this.activeSessions.delete(tracked);
         await session.close();

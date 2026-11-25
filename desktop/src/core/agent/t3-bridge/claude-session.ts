@@ -1,21 +1,53 @@
 import { randomUUID } from "node:crypto";
 import type { ClaudeSdkUserMessage } from "../../../../vendor/t3/t3-providers";
+import { POLICY_INIT_TIMEOUT_MS } from "../head";
 import type { T3ProvidersModule } from "./loader";
 
-export interface T3ClaudeSessionInput {
+interface ClaudeSessionIdentity {
   readonly cwd: string;
   readonly nativeSessionId: string;
   readonly model: string;
   readonly resume: boolean;
-  readonly messages: AsyncIterable<unknown>;
   readonly onFrame: (message: unknown) => void;
 }
 
-type OfferPrompt = (message: ClaudeSdkUserMessage, steering: boolean) => Promise<void>;
+interface NativeLaunch {
+  readonly options: () => Record<string, unknown>;
+  readonly ready: (statuses: unknown) => void;
+  readonly prepareFrame: (message: unknown) => unknown;
+  readonly streamEnded: () => void;
+}
+
+export type T3ClaudeSessionInput = ClaudeSessionIdentity & (
+  | { readonly messages: AsyncIterable<unknown>; readonly native?: undefined }
+  | { readonly native: NativeLaunch }
+);
+
+type OfferPrompt = (message: ClaudeSdkUserMessage, steering: boolean) => void | Promise<void>;
+
+interface NativeClaudeQuery {
+  readonly messages: unknown;
+  readonly offer: (message: ClaudeSdkUserMessage, queued?: () => void) => unknown;
+  readonly close: unknown;
+  readonly renameSession: (title: string) => unknown;
+  readonly interrupt: unknown;
+  readonly mcpServerStatus: unknown;
+  readonly setModel: (model: string) => unknown;
+  readonly applyFlagSettings: (settings: Record<string, unknown>) => unknown;
+  readonly backgroundTasks: (toolUseId: string) => unknown;
+}
+
+interface NativeClaudeControls {
+  interrupt(): Promise<void>;
+  setModel(model?: string): Promise<void>;
+  applyFlagSettings(settings: Record<string, unknown>): Promise<void>;
+  backgroundTasks(toolUseId: string): Promise<boolean>;
+}
 
 export interface T3ClaudeSession {
   readonly send: (message: ClaudeSdkUserMessage, offer: OfferPrompt) => Promise<void>;
   readonly close: () => Promise<void>;
+  readonly native?: NativeClaudeControls;
 }
 
 // Effect values stay inside the dynamically loaded, bundled runtime boundary.
@@ -23,7 +55,7 @@ type Services = Record<string, any>;
 
 export async function openClaudeSession(
   t3: T3ProvidersModule,
-  run: (effect: unknown) => Promise<any>,
+  run: (effect: unknown, options?: { signal: AbortSignal }) => Promise<any>,
   attachmentsDir: string,
   input: T3ClaudeSessionInput,
 ): Promise<T3ClaudeSession> {
@@ -42,13 +74,32 @@ export async function openClaudeSession(
   let runId: string | undefined;
   let frameObserved = false;
   let ordinal = 0;
-  let closed = false;
+  const native = input.native;
+  const abort = new AbortController();
+  let opening = false;
+  let active: NativeClaudeQuery | undefined;
+  let queryClose: Promise<void> | undefined;
+  let sending: Promise<void> | undefined;
+  let closing: Promise<void> | undefined;
+  const closeQuery = (query: NativeClaudeQuery) => queryClose ??= run(query.close);
   const scope = await run(Scope.make());
-  const close = async () => {
-    if (closed) return;
-    closed = true;
-    await run(Scope.close(scope, Exit.void));
+  const close = () => {
+    abort.abort();
+    return closing ??= (async () => {
+      if (native && sending) await sending.catch(() => {});
+      try {
+        if (active) await closeQuery(active);
+      } finally {
+        await run(Scope.close(scope, Exit.void));
+      }
+    })();
   };
+  async function control<T>(op: (query: NativeClaudeQuery) => unknown): Promise<T> {
+    return run(Effect.suspend(() => {
+      if (abort.signal.aborted || !active || queryClose) throw new Error("Claude query is closed.");
+      return op(active);
+    }));
+  }
   try {
     const { session, providerThread, appThread } = await run(Effect.gen(function* () {
       const fs = yield* (t3.FileSystem as Services).FileSystem;
@@ -58,7 +109,7 @@ export async function openClaudeSession(
       const now = yield* (t3.DateTime as Services).now;
       let attached = false;
       const unsupported = () => Effect.fail(new Error("Claude operation is owned by the host transport."));
-      const query = {
+      const hostedQuery = input.native ? undefined : {
         messages: Stream.fromAsyncIterable(input.messages, (cause: unknown) => cause),
         offer: (message: ClaudeSdkUserMessage, queued?: () => void) => Effect.tryPromise({
           try: async () => {
@@ -85,6 +136,63 @@ export async function openClaudeSession(
         listPermissionRules: unsupported(),
         backgroundTasks: unsupported,
       };
+      let queryRunner;
+      if (native) {
+        const Layer = t3.Layer as Services;
+        const runner = (yield* Effect.provide(
+          t3.ClaudeAgentSdkQueryRunner,
+          Layer.provide(t3.layerClaudeQueryRunner, t3.layerClaudePortDiscovery),
+        )) as { open(options: Record<string, unknown>): unknown };
+        queryRunner = {
+          ...runner,
+          allocateSessionId: Effect.succeed(input.nativeSessionId),
+          open: (request: Record<string, unknown>) => Effect.uninterruptibleMask((restore: (effect: unknown) => any) =>
+            Effect.gen(function* () {
+              abort.signal.throwIfAborted();
+              if (opening) throw new Error("Claude query generation was already opened.");
+              opening = true;
+              // The adapter chooses when to open. The host launch policy supplies the exact options
+              // and the real runner creates the query, registers its servers and owns the prompt queue.
+              const query = (yield* restore(Effect.timeout(
+                runner.open({ ...request, options: native.options() }), POLICY_INIT_TIMEOUT_MS,
+              ))) as NativeClaudeQuery;
+              active = query;
+              const statuses: unknown = yield* restore(Effect.timeout(query.mcpServerStatus, POLICY_INIT_TIMEOUT_MS));
+              abort.signal.throwIfAborted();
+              native.ready(statuses);
+              return {
+                ...query,
+                messages: Stream.ensuring(
+                  Stream.map(query.messages, native.prepareFrame),
+                  Effect.sync(native.streamEnded),
+                ),
+                close: Effect.promise(() => closeQuery(query)),
+                // The projected thread uses an empty placeholder title. Preserve the native title on resume.
+                renameSession: (title: string) => title === "" ? Effect.void : query.renameSession(title),
+                offer: (message: ClaudeSdkUserMessage, queued?: () => void) => Effect.suspend(() => {
+                  abort.signal.throwIfAborted();
+                  if (queryClose || prompt?.message !== message) throw new Error("Claude prompt lost its query.");
+                  prompt.offer(message, prompt.steering);
+                  return query.offer(message, queued);
+                }),
+              };
+            }),
+          ),
+        };
+      } else {
+        queryRunner = {
+          allocateSessionId: Effect.succeed(input.nativeSessionId),
+          open: () => Effect.sync(() => {
+            if (attached) throw new Error("Claude host transport was already attached.");
+            attached = true;
+            return hostedQuery;
+          }),
+          forkSession: unsupported,
+          subagentLaunchToolUseId: () => Effect.succeed(null),
+          subagentModel: () => Effect.succeed(null),
+          assertComplete: Effect.void,
+        };
+      }
       const adapter = yield* t3.makeClaudeAdapterV2({
         instanceId,
         settings: (t3.Schema as Services).decodeSync(t3.ClaudeSettings)({}),
@@ -93,18 +201,7 @@ export async function openClaudeSession(
         fileSystem: fs,
         path, random, idAllocator,
         disableDefaultInstructions: true,
-        queryRunner: {
-          allocateSessionId: Effect.succeed(input.nativeSessionId),
-          open: () => Effect.sync(() => {
-            if (attached) throw new Error("Claude host transport was already attached.");
-            attached = true;
-            return query;
-          }),
-          forkSession: unsupported,
-          subagentLaunchToolUseId: () => Effect.succeed(null),
-          subagentModel: () => Effect.succeed(null),
-          assertComplete: Effect.void,
-        },
+        queryRunner,
         hostedPrompt: id => {
           if (prompt?.message.uuid !== id) throw new Error("Missing hosted Claude prompt.");
           return prompt.message;
@@ -142,29 +239,42 @@ export async function openClaudeSession(
     }));
     return {
       async send(message, offer) {
-        if (closed || prompt) throw new Error("Claude host transport is unavailable.");
+        if (abort.signal.aborted || prompt) throw new Error("Claude host transport is unavailable.");
         const target = turnId && runId ? { turnId, runId } : undefined;
         prompt = { message, offer, steering: !!target };
         const turnMessage = { messageId: message.uuid, text: "", attachments: [], createdBy: "user", creationSource: "server" };
         try {
           if (target) {
-            await run(session.steerTurn({ threadId, runId: target.runId, providerThread, providerTurnId: target.turnId, message: turnMessage }));
+            sending = run(session.steerTurn({
+              threadId, runId: target.runId, providerThread, providerTurnId: target.turnId, message: turnMessage,
+            }), native ? { signal: abort.signal } : undefined);
+            await sending;
             return;
           }
           runId = randomUUID();
           frameObserved = false;
           ordinal++;
-          await run(session.startTurn({
+          sending = run(session.startTurn({
             appThread, threadId, providerThread, runId, rootNodeId: randomUUID(),
             runOrdinal: ordinal, providerTurnOrdinal: ordinal, attemptId: randomUUID(),
             nativeThreadHasTurns: input.resume || ordinal > 1,
             runtimePolicy, modelSelection, message: turnMessage,
-          }));
+          }), native ? { signal: abort.signal } : undefined);
+          await sending;
         } finally {
+          sending = undefined;
           prompt = undefined;
         }
       },
       close,
+      ...(native ? { native: {
+        interrupt: () => control<void>(query => query.interrupt),
+        setModel: (model?: string) => model === undefined
+          ? Promise.reject(new Error("The native runner requires a model ID."))
+          : control<void>(query => query.setModel(model)),
+        applyFlagSettings: (settings: Record<string, unknown>) => control<void>(query => query.applyFlagSettings(settings)),
+        backgroundTasks: (id: string) => control<boolean>(query => query.backgroundTasks(id)),
+      } } : {}),
     };
   } catch (error) {
     await close().catch(() => {});
