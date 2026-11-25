@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { T3ClaudeHead } from "../../src/core/agent/t3-bridge/claude-head";
@@ -88,12 +88,27 @@ it("interrupts a run, denies its unanswered approval and ends the process tree",
   try {
     await until(() => run.items.some(item => item.kind === "permission"), { what: "pending native approval" });
     run.head.interrupt();
-    await until(() => existsSync(join(run.cwd, "approval-denied")) &&
+    await until(() => existsSync(join(run.cwd, "approval-decision")) &&
       existsSync(join(run.cwd, "interrupt-received")), { what: "denial and interrupt receipt" });
+    expect(readFileSync(join(run.cwd, "approval-decision"), "utf8")).toBe('{"behavior":"deny"}\n');
     expect(run.items).toContainEqual({ kind: "permissionCancelled", requestId: "waiting-permission" });
   } finally {
     await run.close();
     expect(run.head.gone()).toBe(true);
+  }
+});
+
+it("denies a native Allow when the user interrupts before the SDK receives it", async () => {
+  const run = await start("hold");
+  try {
+    const approval = await until(() => run.items.find(item => item.kind === "permission"), { what: "pending native approval" });
+    run.head.answer(approval.requestId, true, approval.input);
+    run.head.interrupt();
+    const receipt = join(run.cwd, "approval-decision");
+    await until(() => existsSync(receipt) && readFileSync(receipt, "utf8").endsWith("\n"), { what: "SDK permission decision" });
+    expect(JSON.parse(readFileSync(receipt, "utf8"))).toEqual({ behavior: "deny" });
+  } finally {
+    await run.close();
   }
 });
 

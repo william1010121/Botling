@@ -98,8 +98,7 @@ for await (const line of input) {
     assert.equal(msg.response.subtype, "success");
     if (mode === "hold") {
       assert.equal(id, "waiting-permission");
-      assert.equal(msg.response.response.behavior, "deny");
-      appendFileSync(join(process.cwd(), "approval-denied"), "deny\n");
+      appendFileSync(join(process.cwd(), "approval-decision"), JSON.stringify({ behavior: msg.response.response.behavior }) + "\n");
       continue;
     }
     hookReplies.set(id, msg.response.response);

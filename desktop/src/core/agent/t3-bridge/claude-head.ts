@@ -223,11 +223,13 @@ export class T3ClaudeHead {
   }
 
   private async canUseTool(tool: string, input: Record<string, unknown>, request: ClaudeSdkPermissionContext) {
+    // answer() can settle the card before an interrupt invalidates it in the same tick.
+    const generation = this.generation;
     const decision = await this.ask(request.requestId, tool, input, {
       ...(request.defaultToNo || request.suppressAlwaysAllowRule ? { noAlways: true } : {}),
       ...(request.defaultToNo && request.decisionReason ? { safetyCheck: cleanSingleLine(request.decisionReason, 1_000) } : {}),
     }, request.description, request.signal);
-    return decision.allow && !request.signal.aborted && !this.stopped
+    return decision.allow && generation === this.generation && !request.signal.aborted && !this.stopped
       ? { behavior: "allow", updatedInput: input }
       : { behavior: "deny", message: decision.message ?? "The user did not allow this." };
   }
