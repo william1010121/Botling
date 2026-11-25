@@ -52,7 +52,9 @@ it.skipIf(!cli).each([false, true])("uses initial SDK instances for owner, defer
   const controls = join(cwd, "controls");
   const setup = join(cwd, "setup");
   const readPath = join(cwd, "synthetic-read.txt");
+  const stoppedReadPath = join(cwd, "synthetic-stopped-read.txt");
   writeFileSync(readPath, "BOTLING_FIXTURE_READ", { flag: "wx" });
+  writeFileSync(stoppedReadPath, "BOTLING_FIXTURE_STOPPED_READ", { flag: "wx" });
   const version = spawnSync(cli!, ["--version"], { env: { PATH: "/usr/bin:/bin", HOME: home, CLAUDE_CONFIG_DIR: home }, encoding: "utf8" });
   expect(version.stdout.trim()).toBe("2.1.330 (Claude Code)");
   const botId = randomUUID();
@@ -96,6 +98,7 @@ it.skipIf(!cli).each([false, true])("uses initial SDK instances for owner, defer
   let staleWasPresented = false;
   let nativeReadReturned = false;
   let proxyReturned = false;
+  let stoppedReadDenied = false;
   let pendingRead: Extract<StreamItem, { kind: "permission" }> | undefined;
   const endpoint = createServer(async (req, res) => {
     try {
@@ -128,7 +131,8 @@ it.skipIf(!cli).each([false, true])("uses initial SDK instances for owner, defer
       }
       const input = index === 1 ? { label: "first" } : index === 3 ? { label: "second" }
         : index === 4 ? { label: "first", __botling_sdk_receipt: readFileSync(receiptFile, "utf8") }
-        : index === 5 || index === 8 ? { file_path: readPath } : index === 6 ? { label: "proxy" } : undefined;
+        : index === 5 ? { file_path: readPath } : index === 8 ? { file_path: stoppedReadPath }
+          : index === 6 ? { label: "proxy" } : undefined;
       if (index === 5) {
         staleWasPresented = body.messages.some((message: { content: unknown }) => Array.isArray(message.content) &&
           message.content.some(block => block.type === "tool_result" && block.tool_use_id === "toolu_fixture_4" && block.is_error));
@@ -142,6 +146,14 @@ it.skipIf(!cli).each([false, true])("uses initial SDK instances for owner, defer
         proxyReturned = body.messages.some((message: { content: unknown }) => Array.isArray(message.content) &&
           message.content.some(block => block.type === "tool_result" && block.tool_use_id === "toolu_fixture_6" &&
             !block.is_error && JSON.stringify(block.content).includes("fixture proxy result")));
+      }
+      if (index === 9) {
+        // The CLI can report the denied approval to the model before the process tree exits.
+        const results = body.messages.flatMap((message: { content: unknown }) => Array.isArray(message.content)
+          ? message.content.filter(block => block.type === "tool_result" && block.tool_use_id === "toolu_fixture_8") : []);
+        expect(results).toEqual([expect.objectContaining({ is_error: true })]);
+        expect(JSON.stringify(results)).not.toContain("BOTLING_FIXTURE_STOPPED_READ");
+        stoppedReadDenied = true;
       }
       respond(res, body.model, index, input, index === 5 || index === 8 ? "Read" : index === 6 ? externalTool : appTool);
     } catch (failure) { endpointFailure = failure; res.destroy(); }
@@ -216,10 +228,12 @@ it.skipIf(!cli).each([false, true])("uses initial SDK instances for owner, defer
     ]);
     head.send("hold native permission for Stop", randomUUID());
     const stoppedRead = await until(() => pendingRead, { what: "second native Read awaiting approval" });
+    expect(stoppedRead.input).toEqual({ file_path: stoppedReadPath });
     await head.terminate();
     head.answer(stoppedRead.requestId, true, stoppedRead.input);
     expect(items).toContainEqual({ kind: "permissionCancelled", requestId: stoppedRead.requestId });
-    expect(requests).toBe(8);
+    expect(endpointFailure).toBeUndefined();
+    expect(requests).toBe(stoppedReadDenied ? 9 : 8);
     expect(pids).toHaveLength(1);
     expect(head.gone()).toBe(true);
   } finally {
