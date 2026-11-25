@@ -205,6 +205,53 @@ afterEach(async () => {
 });
 
 describe("UnifiedMcpAggregator HTTP security & authentication", () => {
+  it("keeps local-only views off HTTP and rechecks a native cancellation after approval", async () => {
+    const aggregator = new UnifiedMcpAggregator({ maxBodyBytes: 256 });
+    cleanups.push(() => aggregator.close());
+    await aggregator.start();
+    let approve!: (decision: "allow") => void;
+    let approvalStarted!: () => void;
+    const requested = new Promise<void>(resolve => { approvalStarted = resolve; });
+    const decision = new Promise<"allow">(resolve => { approve = resolve; });
+    const approvedSignal = new AbortController();
+    const calls: string[] = [];
+    const session = await aggregator.registerSession({
+      scope: "worker", localOnly: true, allowPathToken: true,
+      builtInTools: [
+        { name: "app_notify_owner", description: "Owner only.", inputSchema: { type: "object" } },
+        { name: "app_handoff", description: "Coordinator only.", inputSchema: { type: "object" } },
+      ],
+      checkApproval: ({ signal }) => {
+        if (signal !== approvedSignal.signal) return "allow";
+        approvalStarted();
+        return decision;
+      },
+      onBuiltInToolCall: async name => { calls.push(name); return "delivered"; },
+    });
+    const rpc = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+    expect((await rpcCall(session.url, session.token, rpc)).status).toBe(401);
+    expect((await rpcCall(`${session.url}/${session.token}`, session.token, rpc)).status).toBe(404);
+    const epoch = session.epoch;
+    const pending = session.callTool("app_notify_owner", {}, epoch, approvedSignal.signal);
+    await requested;
+    approvedSignal.abort();
+    approve("allow");
+    await expect(pending).resolves.toBeUndefined();
+    expect(calls).toEqual([]);
+    const next = new AbortController().signal;
+    await expect(session.callTool("app_handoff", {}, epoch, next)).resolves.toBeUndefined();
+    await expect(session.callTool("app_notify_owner", { text: "字".repeat(100) }, epoch, next)).resolves.toBeUndefined();
+    session.bumpEpoch();
+    await expect(session.callTool("app_notify_owner", {}, epoch, next)).resolves.toBeUndefined();
+    await expect(session.callTool("app_notify_owner", {}, session.epoch, next)).resolves.toEqual({
+      content: [{ type: "text", text: "delivered" }],
+      isError: false,
+    });
+    await session.revoke();
+    await expect(session.callTool("app_notify_owner", {}, session.epoch, next)).resolves.toBeUndefined();
+    expect(calls).toEqual(["app_notify_owner"]);
+  });
+
   it("keeps native names limited to a single authorized upstream with no built-in tools", async () => {
     const aggregator = new UnifiedMcpAggregator();
     cleanups.push(() => aggregator.close());

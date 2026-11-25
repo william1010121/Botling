@@ -22,7 +22,10 @@ const answer = (id, response, subtype = "success") => out({
   type: "control_response", response: { request_id: id, subtype, ...(subtype === "success" ? { response } : { error: "test rejected setup" }) },
 });
 const request = (id, body) => out({ type: "control_request", request_id: id, request: body });
-let hooks, server, views = {}, user;
+let hooks, server, previousServer, views = {}, user;
+let immediateMcp;
+const deferredSteer = mode === "v2-deferred-steer" || mode === "v2-immediate-deferred-steer";
+const v2Authority = mode === "v2-root-authority" || deferredSteer || mode === "v2-monitor-unverified";
 const hookProbes = new Map();
 const hookReplies = new Map();
 function mcpRequest(view, method, params) {
@@ -38,12 +41,17 @@ function result(text, id = sessionId) {
   out({ type: "command_lifecycle", command_uuid: user.uuid, state: "completed" });
   turnFrame("result", id, text);
 }
-function turnFrame(kind, id, text) {
+function turnFrame(kind, id, text, extra = {}) {
   const frame = { type: kind, uuid: randomUUID(), session_id: id, parent_tool_use_id: null };
   if (kind === "assistant") out({ ...frame, message: { content: [{ type: "text", text }] } });
   if (kind === "user") out({ ...frame, message: { content: [{ type: "tool_result", tool_use_id: "test-tool", content: text }] } });
   if (kind === "stream_event") out({ ...frame, event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
-  if (kind === "result") out({ ...frame, subtype: "success", result: text, is_error: false });
+  if (kind === "result") out({
+    ...frame, subtype: "success", result: text, is_error: false, num_turns: 1,
+    duration_ms: 1, duration_api_ms: 1, total_cost_usd: 0,
+    usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 },
+    modelUsage: {}, permission_denials: [], ...extra,
+  });
 }
 function readPermission(id) {
   request(id, { subtype: "can_use_tool", tool_name: "Read", tool_use_id: id, input: { file_path: "fixture.md" } });
@@ -76,6 +84,7 @@ for await (const line of input) {
         : ["mcp-deny", "mcp-result"].includes(mode) ? ["botling", "approved"] : ["botling"];
       assert.deepEqual(Object.keys(req.servers).sort(), expected.sort());
       views = req.servers;
+      if (v2Authority) previousServer = server;
       server = views.botling;
       for (const view of Object.values(views)) {
         assert.equal(view.type, "http");
@@ -87,9 +96,33 @@ for await (const line of input) {
       }
       const errors = mode === "reject-mcp" || mode === "resume-reject" || mode === "resume-timeout" ? { botling: "unavailable" } : {};
       answer(msg.request_id, { added: ["botling"], removed: [], errors });
+      if (immediateMcp) {
+        const startedCall = await immediateMcp;
+        immediateMcp = undefined;
+        const late = await mcpRequest(previousServer, "tools/call", { name: "app_notify_owner", arguments: { message: "old" } });
+        await late.arrayBuffer();
+        appendFileSync(join(process.cwd(), "immediate-mcp"), JSON.stringify({ startedCall, oldStatus: late.status }) + "\n");
+        result("deferred steer");
+      }
+      if (mode === "v2-monitor-unverified" && previousServer && user.message.content === "native wire") {
+        // A progress wake can arrive as bare turn frames without a task/run correlation.
+        out({ type: "system", subtype: "init", session_id: sessionId });
+        turnFrame("stream_event", sessionId, "uncorrelated monitor progress");
+      }
+    } else if (req.subtype === "set_model" && mode === "v2-deferred-steer") {
+      answer(msg.request_id, {});
+      readPermission("v2-mcp-started");
+    } else if (req.subtype === "set_model" && mode === "v2-steer-race") {
+      answer(msg.request_id, {});
+      readPermission("v2-complete-original");
+    } else if (req.subtype === "set_model" && mode === "v2-monitor-unverified") {
+      answer(msg.request_id, {});
+      const probe = await mcp("tools/call", { name: "app_notify_owner", arguments: { message: "unverified wake" } });
+      appendFileSync(join(process.cwd(), "unverified-wake-status"), `${probe.error?.code ?? 0}\n`);
     } else if (req.subtype === "interrupt") {
       if (mode !== "mcp-views") answer(msg.request_id, {});
       if (mode === "swap-wire" || mode === "swap-queue") result("");
+      if (mode === "v2-steer-race") result("interrupted wire");
       if (mode === "hold") appendFileSync(join(process.cwd(), "interrupt-received"), "interrupt\n");
       if (mode === "late-native") {
         out({ type: "command_lifecycle", command_uuid: user.uuid, state: "started" });
@@ -114,6 +147,26 @@ for await (const line of input) {
     }
   } else if (msg.type === "user") {
     appendFileSync(join(process.cwd(), "input-received"), "user\n");
+    if (deferredSteer && msg.message.content === "deferred steer") {
+      assert.equal(msg.priority, "now");
+      const original = user;
+      user = msg;
+      out({ type: "command_lifecycle", command_uuid: msg.uuid, state: "queued" });
+      out({ type: "command_lifecycle", command_uuid: original.uuid, state: "completed" });
+      turnFrame("result", sessionId, "original completed", { user_message_uuid: original.uuid });
+      // This start comes from the CLI queue. It does not wait for another user message or MCP control.
+      out({ type: "command_lifecycle", command_uuid: msg.uuid, state: "started" });
+      if (mode === "v2-immediate-deferred-steer") {
+        // Capture the CLI's current HTTP configuration right at dispatch, before the
+        // control loop can handle any rebind. No inbound control triggers this call.
+        immediateMcp = mcpRequest(server, "tools/call", { name: "app_notify_owner", arguments: { message: "deferred steer" } })
+          .then(async response => {
+            const reply = await response.json();
+            return { status: response.status, delivered: reply.result?.content?.[0]?.text === "worker tool ok" };
+          });
+      }
+      continue;
+    }
     user = msg;
     if (mode === "mcp-result" && user.message.content === "finish the turn") { result("original turn ended"); continue; }
     if (mode === "resume-silent-delivered" && resumed) process.exit(1);
@@ -162,6 +215,26 @@ for await (const line of input) {
     }
     out({ type: "system", subtype: "init", session_id: reportedId });
     out({ type: "command_lifecycle", command_uuid: user.uuid, state: "started" });
+    if (mode === "v2-steer-race") {
+      if (user.message.content !== "native wire") {
+        if (user.message.content === "replacement V2 turn") {
+          appendFileSync(join(process.cwd(), "fresh-launch"), JSON.stringify({ resumed, sessionId, pid: process.pid }) + "\n");
+        }
+        result(user.message.content);
+      }
+      continue;
+    }
+    if (deferredSteer) continue;
+    if (v2Authority) {
+      if (mode === "v2-monitor-unverified") {
+        out({ type: "assistant", uuid: randomUUID(), session_id: sessionId, parent_tool_use_id: null,
+          message: { id: "msg_monitor_fixture", content: [{ type: "tool_use", name: "Monitor", id: "monitor-fixture", input: {} }] } });
+        out({ type: "system", subtype: "task_started", session_id: sessionId, task_id: "monitor-task", task_type: "monitor_mcp",
+          tool_use_id: "monitor-fixture", is_backgrounded: true, description: "fixture monitor" });
+      }
+      readPermission("v2-mcp-started");
+      continue;
+    }
     if (outputProbe && resumed) {
       turnFrame(outputProbe[2], outputProbe[1] === "missing" ? undefined : randomUUID(), "unverified turn output");
       continue;
@@ -320,6 +393,22 @@ for await (const line of input) {
       assert.equal(id, "fresh-after-init");
       const reply = await mcp("tools/call", { name: "app_notify_owner" });
       result(reply.error ? "post-init MCP rejected" : "post-init MCP allowed");
+      continue;
+    }
+    if (mode === "v2-steer-race" && id === "v2-complete-original") {
+      if (msg.response.response.behavior === "allow") result("original completed");
+      continue;
+    }
+    if (v2Authority) {
+      assert.equal(id, "v2-mcp-started");
+      if (previousServer) {
+        const late = await mcpRequest(previousServer, "tools/call", { name: "app_notify_owner", arguments: { message: "old" } });
+        await late.arrayBuffer();
+        appendFileSync(join(process.cwd(), "previous-bearer-status"), `${late.status}\n`);
+      }
+      const reply = await mcp("tools/call", { name: "app_notify_owner", arguments: { message: user.message.content } });
+      assert.ok(reply.result?.content.length);
+      result(user.message.content);
       continue;
     }
     if (mode === "resume-mcp-before-init") {

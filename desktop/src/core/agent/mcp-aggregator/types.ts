@@ -118,6 +118,7 @@ export interface ToolApprovalRequest {
   readonly args: Readonly<Record<string, unknown>>;
   readonly canonicalArgs: string;
   readonly hasSingleUseGrant: boolean;
+  readonly signal?: AbortSignal;
 }
 
 export type ToolApprovalCheck = (
@@ -139,6 +140,8 @@ export interface RegisterSessionSpec {
     | ((toolName: string, source: "builtin" | "plugin" | "external") => boolean);
   readonly checkApproval?: ToolApprovalCheck;
   readonly allowPathToken?: boolean;
+  /** A host-invoked view has no HTTP capability in either URL or headers. */
+  readonly localOnly?: boolean;
 }
 
 export interface RegisteredMcpSession {
@@ -151,6 +154,7 @@ export interface RegisteredMcpSession {
   readonly frozenToolsJson: string;
   readonly revoked: boolean;
   grantOnce(toolName: string, args: Record<string, unknown>, ttlMs?: number): void;
+  callTool(toolName: string, args: Record<string, unknown>, epoch: number, signal: AbortSignal): Promise<McpToolCallResult | undefined>;
   bumpEpoch(options?: { rotateToken?: boolean }): { epoch: number; token: string };
   revoke(): Promise<void>;
 }

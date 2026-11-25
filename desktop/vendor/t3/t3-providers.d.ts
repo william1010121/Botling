@@ -38,6 +38,8 @@ export interface ClaudeAdapterV2Options {
   readonly mcpServerName?: string;
   readonly extraHooks?: ReadonlyArray<ClaudeExtraPreToolUseHook>;
   readonly sdkSettings?: string | Record<string, unknown>;
+  readonly hostedPrompt?: (messageId: string) => ClaudeSdkUserMessage;
+  readonly onHostedFrame?: (message: unknown, activeTurnId: string | null) => void;
   readonly [key: string]: unknown;
 }
 
@@ -193,6 +195,17 @@ export declare function openClaudeSdkQuery(input: {
   prompt: AsyncIterable<ClaudeSdkUserMessage>;
   options: Record<string, unknown>;
 }): ClaudeSdkQuery;
+export interface ClaudeSdkMcpServer {
+  readonly type: "sdk";
+  readonly name: string;
+  readonly instance: { readonly server: {
+    registerCapabilities(capabilities: { tools: { listChanged: boolean } }): void;
+    setRequestHandler(
+      schema: unknown, handler: (request: unknown, extra: unknown) => unknown,
+    ): void;
+  } };
+}
+export declare function createClaudeSdkMcpServer(options: { name: string }): ClaudeSdkMcpServer;
 export declare const CLAUDE_DEFAULT_INSTANCE_ID: string;
 export declare const CLAUDE_PROVIDER: string;
 export declare const CLAUDE_READ_ONLY_ALLOWED_TOOLS: ReadonlyArray<string>;

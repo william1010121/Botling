@@ -1,8 +1,8 @@
 // Claude's kit SDK transport, with Botling's existing native turn and approval bookkeeping.
 import { randomUUID } from "node:crypto";
-import { Readable, Transform } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { resolveExecutable } from "../../process/executable";
-import { endTree, processTreeAdapter, type ManagedProcess, type TerminateResult } from "../../process/tree";
+import { processTreeAdapter, type TerminateResult } from "../../process/tree";
 import { ClaudeRequestTracker } from "../../token-speed";
 import { maySpecWrite } from "../../spec-guard";
 import { ruleMatches } from "../../permission-rules";
@@ -15,14 +15,18 @@ import {
 import { claudeHotEffortEnabled, settingsChange, type HotSettings } from "../hot-settings";
 import { safeExternalMcpForLaunch } from "../external-mcp";
 import { canonicalJson, cleanSingleLine, isPlainObject, type RegisteredMcpSession, type RegisterSessionSpec, type ToolApprovalRequest, type UnifiedMcpAggregator } from "../mcp-aggregator";
-import { CLI_LINE_TOO_LONG, MAX_CLI_LINE_CHARS, claudeEnvironment } from "../runner";
+import { CLI_LINE_TOO_LONG, claudeEnvironment } from "../runner";
 import { commandEnded, parseClaudeMessage, permissionSummary, type StreamItem } from "../stream";
 import { buildAgyExternalServerSpecs } from "./agy-mcp-wiring";
 import { loadT3Providers, type T3ProvidersModule } from "./loader";
+import type { T3BridgeRuntime } from "./runtime";
+import { limitClaudeOutput, tryEndClaudeTransport, within, type ClaudeTransport } from "./claude-transport";
+import { ClaudeSdkMcpTurns, claudeSdkMcpServers, claudeSdkMcpUserInput } from "./claude-sdk-mcp";
 import type { ClaudeSdkPermissionContext, ClaudeSdkQuery, ClaudeSdkUserMessage } from "../../../../vendor/t3/t3-providers";
 
 interface ClaudeServices {
   ensureMcpAggregator(): Promise<UnifiedMcpAggregator>;
+  ensureT3Runtime?(): T3BridgeRuntime;
   disposeOwned?(): Promise<void>;
 }
 
@@ -36,43 +40,8 @@ interface PendingApproval {
   settle(value: PermissionDecision): void;
 }
 
-interface ClaudeTransport {
-  sessionId: string;
-  resume: boolean;
-  fork: boolean;
-  input: Readable;
-  query?: ClaudeSdkQuery;
-  process?: ManagedProcess;
-  setupComplete: boolean;
-  printed: boolean;
-  sessionConfirmed: boolean;
-  resumeStarted: boolean;
-  resumeMismatch?: boolean;
-  missingResume?: "result" | "stderr";
-  nativeApprovals: Set<string>;
-  retired: boolean;
-  interruptEnded?: () => void;
-  termination?: TransportTermination;
-}
-
-interface TransportTermination {
-  confirmed: Promise<void>;
-  confirm: () => void;
-  finished: boolean;
-  attempt?: Promise<TerminateResult>;
-  probe?: ReturnType<typeof setInterval>;
-}
-
 const INTERRUPT_DRAIN_MS = 750;
 const TURN_OUTPUT = new Set(["assistant", "user", "stream_event", "result"]);
-
-function within<T>(pending: Promise<T>, ms: number): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Claude control request timed out.")), ms);
-    timer.unref();
-    void pending.then(resolve, reject).finally(() => clearTimeout(timer));
-  });
-}
 
 export class T3ClaudeHead {
   running = false;
@@ -89,6 +58,8 @@ export class T3ClaudeHead {
   private outgoing = Promise.resolve();
   private generation = 0;
   private readonly sentCommands = new Set<string>();
+  // Keep HTTP as the default until SDK MCP and native Monitor wake have passed parity review.
+  private readonly sdkMcpOptIn = process.env.BOTLING_CLAUDE_V2_SDK_MCP === "1";
   private activeCommand?: { id: string; abort: AbortController };
   private approvals = new Map<string, PendingApproval>();
   private foregroundAgents = new Set<string>();
@@ -128,6 +99,12 @@ export class T3ClaudeHead {
     return !!transport && this.current(transport) && transport.setupComplete && transport.sessionConfirmed;
   }
 
+  private mcpAuthority(transport: ClaudeTransport | undefined): transport is ClaudeTransport {
+    if (!transport || !this.current(transport) || !transport.setupComplete) return false;
+    return transport.sdkMcp ? !!transport.sdkMcp.command()
+      : this.toolAuthority(transport) && (!transport.adapter || !!this.activeCommand);
+  }
+
   private async openTransport(t3: T3ProvidersModule) {
     const resume = this.config.resume || this.sentPrompt || !!this.nativeSessionId;
     const transport: ClaudeTransport = {
@@ -139,12 +116,45 @@ export class T3ClaudeHead {
     };
     this.transport = transport;
     try {
+      if (this.sdkMcpOptIn && !this.config.harmless) {
+        if (!this.services.ensureT3Runtime) throw new Error("Claude SDK MCP requires the V2 adapter.");
+        transport.sdkMcp = new ClaudeSdkMcpTurns(
+          transport.fork ? undefined : transport.sessionId.toLowerCase(),
+          () => {
+            for (const session of this.mcpViews.values()) {
+              if (!session.revoked) session.bumpEpoch();
+            }
+          },
+        );
+      }
       const query = transport.query = this.openQuery(t3, transport);
       // Keep prompts out until this CLI acknowledges its hooks and MCP registrations.
       void this.consume(transport, query);
       await within(query.initializationResult(), POLICY_INIT_TIMEOUT_MS);
       if (!this.current(transport)) return;
-      await this.bindMcpViews(query);
+      if (!transport.sdkMcp) await this.bindMcpViews(query);
+      if (!this.current(transport)) return;
+      const runtime = this.services.ensureT3Runtime?.();
+      if (runtime) {
+        const frames = new PassThrough({ objectMode: true });
+        const session = await runtime.openClaudeSession({
+          cwd: this.config.cwd, nativeSessionId: transport.sessionId,
+          model: this.config.model || "default", resume: transport.resume,
+          messages: frames,
+          onFrame: message => {
+            const frame = transport.frame;
+            if (!frame || frame.message !== message) return;
+            frame.complete();
+            this.dispatch(transport, frame.items);
+          },
+        });
+        if (!this.current(transport)) {
+          frames.destroy();
+          await session.close();
+          return;
+        }
+        transport.adapter = { session, frames, started: false };
+      }
       if (this.current(transport)) transport.setupComplete = true;
     } catch {
       if (this.current(transport)) await this.fail();
@@ -158,10 +168,11 @@ export class T3ClaudeHead {
     const layered = engineLayerOn(config);
     const pluginMcp = layered ? config.pluginMcp : null;
     const app = config.appMcp;
-    const common: Pick<RegisterSessionSpec, "scope" | "cwd" | "specLocked"> = {
+    const common: Pick<RegisterSessionSpec, "scope" | "cwd" | "specLocked" | "localOnly"> = {
       scope: config.lean ? "lean" : this.worker ? "worker" : "head",
       cwd: config.cwd,
       specLocked: () => !!config.specGuard && !maySpecWrite(config.model, config.specGuard.writers),
+      localOnly: this.sdkMcpOptIn,
     };
     const register = async (name: string, spec: RegisterSessionSpec) => {
       const session = await aggregator.registerSession(spec);
@@ -174,7 +185,11 @@ export class T3ClaudeHead {
       builtInTools: app?.tools ?? [],
       checkApproval: request => this.approveMcpTool(appServer, request),
       onBuiltInToolCall: async (name, args, ctx) => {
-        if (!this.toolAuthority(this.transport) || ctx.signal.aborted || !this.handlers.onAppTool) throw new Error("Claude app tool is unavailable.");
+        const transport = this.transport;
+        if (!this.mcpAuthority(transport) || ctx.signal.aborted || !this.handlers.onAppTool ||
+            (transport.sdkMcp && this.mcpViews.get(appServer)?.epoch !== ctx.epoch)) {
+          throw new Error("Claude app tool is unavailable.");
+        }
         return this.handlers.onAppTool(name, args);
       },
     });
@@ -197,7 +212,9 @@ export class T3ClaudeHead {
 
   private async approveMcpTool(server: string, request: ToolApprovalRequest): Promise<"allow" | "deny"> {
     const transport = this.transport;
-    if (!this.toolAuthority(transport)) return "deny";
+    if (!this.mcpAuthority(transport)) return "deny";
+    const command = this.currentMcpCommand(transport);
+    if (transport.sdkMcp && this.mcpViews.get(server)?.epoch !== request.epoch) return "deny";
     const tool = `mcp__${server}__${request.toolName}`;
     const args = { ...request.args };
     const call = { tool, input: args };
@@ -212,8 +229,16 @@ export class T3ClaudeHead {
     if (disallowed.some(matches) || entriesFor("deny").some(entry => typeof entry === "string" && matches(entry))) return "deny";
     if (request.source === "builtin" || request.hasSingleUseGrant) return "allow";
     if (!entriesFor("ask").includes(tool) && (this.config.bypassPermissions || allowed.includes(tool) || entriesFor("allow").includes(tool))) return "allow";
-    const decision = await this.ask(tool, structuredClone(args), { noAlways: true });
-    return decision.allow && this.toolAuthority(transport) ? "allow" : "deny";
+    const commandSignal = transport.adapter ? command?.abort.signal : undefined;
+    const signal = request.signal && commandSignal ? AbortSignal.any([request.signal, commandSignal]) : request.signal ?? commandSignal;
+    const decision = await this.ask(tool, structuredClone(args), { noAlways: true }, undefined, signal);
+    return decision.allow && this.mcpAuthority(transport) &&
+      (!transport.adapter || command === this.currentMcpCommand(transport)) &&
+      (!transport.sdkMcp || this.mcpViews.get(server)?.epoch === request.epoch) ? "allow" : "deny";
+  }
+
+  private currentMcpCommand(transport: ClaudeTransport) {
+    return transport.sdkMcp ? transport.sdkMcp.command() : this.activeCommand;
   }
 
   private async bindMcpViews(query: ClaudeSdkQuery) {
@@ -253,6 +278,16 @@ export class T3ClaudeHead {
     const mode = claudePermissionMode(config);
     const layered = engineLayerOn(config);
     const settings = claudeLaunchSettings(config);
+    const authority = transport.sdkMcp;
+    const sdkMcp = authority
+      ? claudeSdkMcpServers(t3, this.mcpViews, authority, () => this.current(transport) && transport.setupComplete)
+      : undefined;
+    const baseHooks = isPlainObject(native.hooks) ? native.hooks : {};
+    const hooks = sdkMcp && authority ? {
+      ...baseHooks,
+      UserPromptSubmit: [{ hooks: [async (input: unknown) => authority.bindPrompt(input)] }],
+      PreToolUse: [...(Array.isArray(baseHooks.PreToolUse) ? baseHooks.PreToolUse : []), ...sdkMcp.hooks],
+    } : native.hooks;
     return t3.withoutClaudeCanUseToolShadowedWarning(() => t3.openClaudeSdkQuery({
       prompt: transport.input as AsyncIterable<ClaudeSdkUserMessage>,
       options: {
@@ -272,7 +307,8 @@ export class T3ClaudeHead {
         ...(config.model ? { model: config.model } : {}),
         ...(config.effort ? { effort: config.effort } : {}),
         ...(Object.keys(settings).length ? { settings } : {}),
-        hooks: native.hooks, systemPrompt: native.systemPrompt,
+        hooks, systemPrompt: native.systemPrompt,
+        ...(sdkMcp ? { mcpServers: sdkMcp.servers } : {}),
         settingSources: config.harmless ? [] : config.lean ? ["project"] : layered ? ["project", "local"] : ["user", "project", "local"],
         plugins: config.harmless || config.lean ? [] : (config.pluginDirs ?? []).map(path => ({ type: "local", path })),
         additionalDirectories: config.harmless ? [] : config.addDirs,
@@ -289,37 +325,16 @@ export class T3ClaudeHead {
           else signal.addEventListener("abort", stopTree, { once: true });
           process.child.once("close", () => signal.removeEventListener("abort", stopTree));
           this.watchResumeDiagnostic(transport, process.child.stderr);
-          process.child.stdout = process.child.stdout.pipe(this.limitOutput(transport));
+          process.child.stdout = process.child.stdout.pipe(limitClaudeOutput(transport.sdkMcp, () => {
+            if (this.current(transport)) void this.close(CLI_LINE_TOO_LONG, 0).catch(() => {});
+            else transport.interruptEnded?.();
+          }));
           process.child.stdin.on("error", () => {});
           if (process.pid > 0) this.handlers.onProcessStarted?.(process.pid);
           return process.child;
         },
       },
     }));
-  }
-
-  /** Cap the byte stream before handing it to the SDK's NDJSON parser. */
-  private limitOutput(transport: ClaudeTransport) {
-    let pending = 0;
-    return new Transform({
-      transform: (chunk: Buffer, _encoding, done) => {
-        let start = 0;
-        while (start < chunk.length) {
-          const newline = chunk.indexOf(0x0a, start);
-          const end = newline < 0 ? chunk.length : newline;
-          pending += end - start;
-          if (pending > MAX_CLI_LINE_CHARS) {
-            if (this.current(transport)) void this.close(CLI_LINE_TOO_LONG, 0).catch(() => {});
-            else transport.interruptEnded?.();
-            return done();
-          }
-          if (newline < 0) break;
-          pending = 0;
-          start = newline + 1;
-        }
-        done(null, chunk);
-      },
-    });
   }
 
   private async consume(transport: ClaudeTransport, query: ClaudeSdkQuery) {
@@ -344,13 +359,26 @@ export class T3ClaudeHead {
         }
         transport.printed = true;
         trackClaudeForegroundAgents(this.foregroundAgents, message);
-        for (const request of this.speed.observe(message, Date.now())) this.handlers.onItem({ kind: "request", request });
+        const items = this.speed.observe(message, Date.now()).map((request): StreamItem => ({ kind: "request", request }));
         for (const item of parseClaudeMessage(message)) {
-          if (!this.current(transport)) break;
           // The CLI may normalize UUID casing. Keep the ID that Botling stored.
           if (item.kind === "init" && expectedId) item.sessionId = expectedId;
           this.trackCommand(transport, item);
-          this.handlers.onItem(item);
+          items.push(item);
+        }
+        if (!this.current(transport)) break;
+        const adapter = transport.adapter;
+        const frames = adapter?.started ? adapter.frames : undefined;
+        if (adapter && items.some(item => item.kind === "result")) {
+          // HTTP rebinds at the boundary. SDK MCP has already retired the old command on the raw stream.
+          const bound = transport.sdkMcp ? Promise.resolve() : this.bindMcpViews(query);
+          const projected = bound.then(() => this.projectFrame(transport, frames, message, items, expectedId));
+          transport.resultBoundary = { bound, projected };
+          await projected;
+        } else if (frames) {
+          await this.projectFrame(transport, frames, message, items, expectedId);
+        } else {
+          this.dispatch(transport, items);
         }
       }
       if (this.current(transport)) await this.close(this.finishing ? "" : "Claude SDK stream closed.");
@@ -358,6 +386,31 @@ export class T3ClaudeHead {
       if (this.current(transport)) await this.fail();
     } finally {
       transport.interruptEnded?.();
+    }
+  }
+
+  private async projectFrame(transport: ClaudeTransport, frames: PassThrough | undefined, message: unknown, items: StreamItem[], expectedId?: string) {
+    if (!this.current(transport)) return;
+    if (!frames) {
+      this.dispatch(transport, items);
+      return;
+    }
+    const frame = expectedId && isPlainObject(message) && typeof message.session_id === "string"
+      && message.session_id !== expectedId && message.session_id.toLowerCase() === expectedId.toLowerCase()
+      ? { ...message, session_id: expectedId } : message;
+    const applied = new Promise<void>(complete => { transport.frame = { message: frame, items, complete }; });
+    frames.write(frame);
+    try {
+      await within(applied, POLICY_INIT_TIMEOUT_MS);
+    } finally {
+      transport.frame = undefined;
+    }
+  }
+
+  private dispatch(transport: ClaudeTransport, items: StreamItem[]) {
+    for (const item of items) {
+      if (!this.current(transport)) break;
+      this.handlers.onItem(item);
     }
   }
 
@@ -410,7 +463,11 @@ export class T3ClaudeHead {
     }
     if (item.kind === "result") {
       this.endActiveCommand();
-      for (const session of this.mcpViews.values()) if (!session.revoked) session.bumpEpoch();
+      if (!transport.sdkMcp) {
+        for (const session of this.mcpViews.values()) {
+          if (!session.revoked) session.bumpEpoch({ rotateToken: !!transport.adapter });
+        }
+      }
       this.cancelApprovals();
     }
     if (item.kind !== "command") return;
@@ -449,20 +506,24 @@ export class T3ClaudeHead {
   }
 
   private async canUseTool(transport: ClaudeTransport, tool: string, input: Record<string, unknown>, request: ClaudeSdkPermissionContext) {
-    const command = this.activeCommand;
-    if (!command || !this.toolAuthority(transport) || transport.nativeApprovals.has(request.requestId)) {
+    const sdkMcpTool = transport.sdkMcp && [...this.mcpViews.keys()].some(server => tool.startsWith(`mcp__${server}__`));
+    const active = () => sdkMcpTool ? this.currentMcpCommand(transport) : this.activeCommand;
+    const authorized = () => sdkMcpTool ? this.mcpAuthority(transport) : this.toolAuthority(transport);
+    const command = active();
+    if (!command || !authorized() || transport.nativeApprovals.has(request.requestId)) {
       return { behavior: "deny", message: "No active Claude command for this approval." };
     }
     const signal = AbortSignal.any([command.abort.signal, request.signal]);
     transport.nativeApprovals.add(request.requestId);
     try {
       const approvedInput = structuredClone(input);
-      const decision = await this.ask(tool, structuredClone(approvedInput), {
+      const displayInput = sdkMcpTool ? claudeSdkMcpUserInput(approvedInput) : approvedInput;
+      const decision = await this.ask(tool, structuredClone(displayInput), {
         ...(request.defaultToNo || request.suppressAlwaysAllowRule ? { noAlways: true } : {}),
         ...(request.defaultToNo && request.decisionReason ? { safetyCheck: cleanSingleLine(request.decisionReason, 1_000) } : {}),
       }, request.description, signal);
       // answer() can settle the card just before the command is invalidated in the same tick.
-      return decision.allow && command === this.activeCommand && !signal.aborted && this.toolAuthority(transport)
+      return decision.allow && command === active() && !signal.aborted && authorized()
         ? { behavior: "allow", updatedInput: approvedInput }
         : { behavior: "deny", message: decision.message ?? "The user did not allow this." };
     } finally {
@@ -505,11 +566,54 @@ export class T3ClaudeHead {
         await Promise.allSettled(moves);
       }
       if (!deliverable() || !this.current(transport)) return;
-      this.speed.boundary(null, Date.now());
-      this.sentCommands.add(message.uuid);
-      this.sentPrompt = true;
-      transport.input.push(message);
+      if (transport.adapter) await this.sendAdapter(transport, transport.adapter, message, deliverable);
+      else this.offerPrompt(transport, message);
     }).catch(() => this.fail());
+  }
+
+  private offerPrompt(transport: ClaudeTransport, message: ClaudeSdkUserMessage) {
+    this.speed.boundary(null, Date.now());
+    this.sentCommands.add(message.uuid);
+    transport.sdkMcp?.offer(message.uuid);
+    this.sentPrompt = true;
+    transport.input.push(message);
+  }
+
+  private async sendAdapter(transport: ClaudeTransport, adapter: NonNullable<ClaudeTransport["adapter"]>,
+    message: ClaudeSdkUserMessage, deliverable: () => boolean) {
+    while (true) {
+      const boundary = transport.resultBoundary;
+      let offered = false;
+      try {
+        if (boundary) await boundary.projected;
+        if (!deliverable() || !this.current(transport)) return;
+        if (boundary !== transport.resultBoundary) continue;
+        await adapter.session.send(message, async (prompt, steering) => {
+          // A start may overlap a native result while the adapter is preparing the prompt.
+          // Wait only for MCP here. The adapter may hold its frame lock during offer.
+          let currentBoundary: ClaudeResultBoundary | undefined;
+          do {
+            currentBoundary = transport.resultBoundary;
+            if (!this.current(transport) || this.finishing) throw new Error("Claude transport retired.");
+            if (steering && currentBoundary !== boundary) throw new Error("Claude steer crossed a result.");
+            if (currentBoundary && currentBoundary !== boundary) await currentBoundary.bound;
+          } while (currentBoundary !== transport.resultBoundary);
+          if (!this.current(transport) || this.finishing) throw new Error("Claude transport retired.");
+          adapter.started = true;
+          this.offerPrompt(transport, prompt);
+          offered = true;
+        });
+        return;
+      } catch (error) {
+        if (!this.current(transport) || this.finishing) {
+          if (!offered) deliverable();
+          return;
+        }
+        // The adapter may already have rejected a stale steer, or the result may have
+        // won at the final offer. Re-enter with the same UUID only if nothing went out.
+        if (offered || boundary === transport.resultBoundary) throw error;
+      }
+    }
   }
 
   answer(requestId: string, allow: boolean, input: Record<string, unknown>, message?: string) {
@@ -568,6 +672,7 @@ export class T3ClaudeHead {
     const transport = this.transport;
     if (transport && this.current(transport) && !this.finishing) {
       transport.retired = true;
+      transport.sdkMcp?.revoke();
       const cancelled = [...this.sentCommands];
       if (this.activeCommand) cancelled.push(this.activeCommand.id);
       this.sentCommands.clear();
@@ -591,6 +696,7 @@ export class T3ClaudeHead {
     transport.interruptEnded = undefined;
     if (this.stopped) return;
     await this.endTransport(transport, 0).confirmed;
+    await transport.adapter?.session.close();
     if (this.stopped || this.transport !== transport) return;
     this.transport = undefined;
     this.foregroundAgents.clear();
@@ -601,9 +707,12 @@ export class T3ClaudeHead {
 
   private endTransport(transport: ClaudeTransport, graceMs: number, closeQuery = true) {
     if (!transport.termination) {
+      transport.sdkMcp?.revoke();
       let confirm!: () => void;
       const confirmed = new Promise<void>(resolve => { confirm = resolve; });
       transport.termination = { confirmed, confirm, finished: false };
+      transport.frame?.complete();
+      transport.adapter?.frames.end();
       transport.input.push(null);
       if (closeQuery) {
         try { transport.query?.close(); } catch { /* still end the owned process tree */ }
@@ -612,32 +721,8 @@ export class T3ClaudeHead {
     const state = transport.termination;
     state.attempt ??= state.finished
       ? Promise.resolve({ killed: [], forced: false })
-      : this.tryEndTransport(transport, state, graceMs);
+      : tryEndClaudeTransport(transport, state, graceMs);
     return { confirmed: state.confirmed, attempt: state.attempt };
-  }
-
-  private async tryEndTransport(transport: ClaudeTransport, state: TransportTermination, graceMs: number): Promise<TerminateResult> {
-    const process = transport.process;
-    const terminate = () => Promise.resolve().then(() => process?.terminate({ graceMs }) ?? { killed: [], forced: false });
-    const gone = () => {
-      try { return process ? process.gone?.() : true; }
-      catch { return false; }
-    };
-    const confirm = () => {
-      if (state.finished) return;
-      state.finished = true;
-      clearInterval(state.probe);
-      state.confirm();
-    };
-    const attempt = terminate();
-    const result = await attempt.catch(() => ({ killed: [], forced: false, alive: true }));
-    if (await endTree({ terminate, gone }, graceMs, attempt)) confirm();
-    if (state.finished) return { killed: result.killed, forced: result.forced };
-
-    // A child can close before the last process in its group exits. Keep tracking the tree until it is gone.
-    state.probe ??= setInterval(() => { if (gone() === true) confirm(); }, 250).unref();
-    state.attempt = undefined;
-    return { ...result, alive: true };
   }
 
   finish() {
@@ -670,7 +755,10 @@ export class T3ClaudeHead {
       const process = transport?.process;
       await Promise.allSettled([
         ending?.confirmed,
-        Promise.allSettled([...this.mcpViews.values()].map(session => session.revoke())).finally(() => this.services.disposeOwned?.()),
+        Promise.allSettled([
+          transport?.adapter?.session.close(),
+          ...[...this.mcpViews.values()].map(session => session.revoke()),
+        ]).finally(() => this.services.disposeOwned?.()),
       ]);
       this.running = false;
       this.exitedResolve();

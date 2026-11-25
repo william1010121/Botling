@@ -14,6 +14,7 @@ import { PROTO_KEYS } from "../mcp-aggregator/canonical";
 import { openCodexSession, type T3CodexSession, type T3CodexSessionInput } from "./codex-session";
 import { loadT3Providers, type T3ProvidersModule } from "./loader";
 import type { T3ProviderEvent } from "./agy-events";
+import { openClaudeSession, type T3ClaudeSession, type T3ClaudeSessionInput } from "./claude-session";
 
 export interface T3AntigravitySessionInput {
   readonly instanceId: string;
@@ -111,6 +112,7 @@ type AnyRec = Record<string, any>;
 
 interface LoadedRuntime {
   readonly t3: T3ProvidersModule;
+  readonly attachmentsDir: string;
   readonly managed: {
     readonly runPromise: (effect: unknown, options?: { signal: AbortSignal }) => Promise<any>;
     readonly dispose: () => Promise<void>;
@@ -185,7 +187,7 @@ export class T3BridgeRuntime {
       const idLayer = Layer.provide(IdAllocator.layer, baseServices);
       const fullLayer = Layer.mergeAll(baseServices, idLayer);
       const managed = ManagedRuntime.make(fullLayer);
-      return { t3, managed };
+      return { t3, managed, attachmentsDir };
     })().catch((err) => {
       this.loaded = null;
       throw err;
@@ -234,6 +236,24 @@ export class T3BridgeRuntime {
     } finally {
       this.openingCodex.delete(abort);
     }
+  }
+
+  async openClaudeSession(input: T3ClaudeSessionInput): Promise<T3ClaudeSession> {
+    const { t3, managed, attachmentsDir } = await this.ensureLoaded();
+    const session = await openClaudeSession(t3, effect => managed.runPromise(effect), attachmentsDir, input);
+    if (this.disposed) {
+      await session.close();
+      throw new Error("T3BridgeRuntime is disposed.");
+    }
+    const tracked: T3ClaudeSession = {
+      send: session.send,
+      close: async () => {
+        this.activeSessions.delete(tracked);
+        await session.close();
+      },
+    };
+    this.activeSessions.add(tracked);
+    return tracked;
   }
 
   /** Creates an Antigravity usage probe with macOS Keychain access strictly disabled (`readKeyringSecret: undefined`). */

@@ -1,9 +1,9 @@
 {
   "repo": "william1010121/t3-agent-kit",
-  "branch": "feat/botling-codex-orphan-stop",
-  "commit": "105e68fb4558315c2a08662bd168b77b86b5d784",
+  "branch": "feat/botling-v4-combined",
+  "commit": "d81451cee06a41d4a2e2b72530a9a73a79ee97c1",
   "upstreamCommit": "c198f73b3766090e02cace1a8b14f439f9fc63b6",
-  "mjsSha256": "ea4243342c1b2037f935b483fe999a40df5a7fa8b4ec79ab7a2d14ca6bd773c8",
-  "dtsSha256": "175b49d7910919c5f0833057c7addca486f526aa4b5685fd430f26738675f46f",
-  "mjsBytes": 4931817
+  "mjsSha256": "d69bda06f7f3a10f33cfb3dcbfb36cefe51fee36f007d374e0cd5a7341cbf7f7",
+  "dtsSha256": "fe83d077ed904c7b72990e2f8564881d53f579707570fbdd9ffed4801d90e6e0",
+  "mjsBytes": 5007924
 }

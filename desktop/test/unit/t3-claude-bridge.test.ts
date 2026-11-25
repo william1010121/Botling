@@ -5,7 +5,8 @@ import { setTimeout as realDelay } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import { T3ClaudeHead } from "../../src/core/agent/t3-bridge/claude-head";
 import * as t3Loader from "../../src/core/agent/t3-bridge/loader";
-import type { ClaudeSdkPermissionContext } from "../../vendor/t3/t3-providers";
+import { T3BridgeRuntime } from "../../src/core/agent/t3-bridge/runtime";
+import type { ClaudeSdkPermissionContext, ClaudeSdkUserMessage } from "../../vendor/t3/t3-providers";
 import { UnifiedMcpAggregator, type ExternalMcpProxyPoolOptions } from "../../src/core/agent/mcp-aggregator";
 import { CLI_LINE_TOO_LONG } from "../../src/core/agent/runner";
 import { canonicalExternalMcpHash, resolveActiveExternalMcp } from "../../src/core/agent/external-mcp";
@@ -24,10 +25,11 @@ import { alive, tempDir, until } from "../helpers";
 const fixture = join(__dirname, "../fixtures/t3-claude-wire.mjs");
 
 async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "bypassPermissions" = "acceptEdits",
-  options: { config?: Partial<HeadConfig>; poolOptions?: ExternalMcpProxyPoolOptions } = {}) {
+  options: { config?: Partial<HeadConfig>; poolOptions?: ExternalMcpProxyPoolOptions; v2?: boolean } = {}) {
   const aggregator = new UnifiedMcpAggregator({ poolOptions: options.poolOptions });
   await aggregator.start();
   const cwd = tempDir("t3-claude-wire");
+  const runtime = options.v2 ? new T3BridgeRuntime({ stateDir: join(cwd, "t3") }) : undefined;
   mkdirSync(join(cwd, "spec"));
   mkdirSync(join(cwd, "site-tools"));
   const id = randomUUID(), messageId = randomUUID();
@@ -50,20 +52,211 @@ async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "byp
   const head = new T3ClaudeHead(config, {
     onItem(item) {
       items.push(item);
-      if (item.kind !== "permission" || ["hold", "swap-wire", "mcp-result"].includes(mode)) return;
+      if (item.kind !== "permission" || ["hold", "swap-wire", "mcp-result", "v2-steer-race"].includes(mode)) return;
       head.answer(item.requestId, mode === "late-native", item.input, "Test denial.");
     },
     onExit(value) { exit = value; },
     onProcessStarted(value) { pid = value; },
     async onAppTool(name) { calls.push(name); return "worker tool ok"; },
-  }, { ensureMcpAggregator: async () => aggregator }, true);
+  }, {
+    ensureMcpAggregator: async () => aggregator,
+    ...(runtime ? { ensureT3Runtime: () => runtime } : {}),
+  }, true);
   head.start();
   head.send("native wire", messageId, [], { now: true });
   return {
     head, config, id, messageId, items, calls, cwd, get pid() { return pid; }, get exit() { return exit; },
-    async close() { try { await head.terminate(); } finally { await aggregator.close(); } },
+    async close() { try { await head.terminate(); } finally { await Promise.all([aggregator.close(), runtime?.dispose()]); } },
   };
 }
+
+it("rejects the previous raw SDK bearer after the next V2 turn starts", async () => {
+  const run = await start("v2-root-authority", "acceptEdits", { v2: true });
+  try {
+    await until(() => run.exit || run.items.some(item => item.kind === "result" && item.text === "native wire"), { what: "first hosted V2 result" });
+    expect(run.exit).toBeUndefined();
+    const next = randomUUID();
+    run.head.send("next V2 turn", next);
+    await until(() => run.exit || run.items.some(item => item.kind === "result" && item.text === "next V2 turn"), { what: "next hosted V2 result" });
+    expect(run.exit).toBeUndefined();
+    expect(run.items).toContainEqual({ kind: "command", id: next, state: "started" });
+    expect(readFileSync(join(run.cwd, "previous-bearer-status"), "utf8")).toBe("401\n");
+    expect(run.calls).toEqual(["app_notify_owner", "app_notify_owner"]);
+  } finally { await run.close(); }
+});
+
+it("refreshes HTTP authority for a steer that the CLI starts from its own queue", async () => {
+  const run = await start("v2-deferred-steer", "acceptEdits", { v2: true });
+  try {
+    await until(() => run.items.some(item => item.kind === "command" && item.id === run.messageId && item.state === "started"),
+      { what: "original V2 command start" });
+    const steer = randomUUID();
+    run.head.send("deferred steer", steer, [], { now: true });
+    await until(() => run.exit || run.items.some(item => item.kind === "command" && item.id === steer && item.state === "started"),
+      { what: "autonomous deferred command start" });
+    expect(await run.head.applySettings({ model: "sonnet" })).toBe(true);
+    await until(() => run.exit || run.items.some(item => item.kind === "result" && item.text === "deferred steer"),
+      { what: "deferred V2 command uses the new view" });
+    expect(run.exit).toBeUndefined();
+    expect(run.items.flatMap(item => item.kind === "command" && item.id === steer ? [item.state] : []))
+      .toEqual(["queued", "started", "completed"]);
+    expect(run.items.filter(item => item.kind === "result").map(item => item.text)).toEqual(["original completed", "deferred steer"]);
+    expect(readFileSync(join(run.cwd, "previous-bearer-status"), "utf8")).toBe("401\n");
+    expect(readFileSync(join(run.cwd, "input-received"), "utf8")).toBe("user\nuser\n");
+    expect(run.calls).toEqual(["app_notify_owner"]);
+  } finally { await run.close(); }
+});
+
+it("accepts the first immediate MCP call when a queued V2 steer starts on its own", async () => {
+  const run = await start("v2-immediate-deferred-steer", "acceptEdits", { v2: true });
+  try {
+    await until(() => run.items.some(item => item.kind === "command" && item.id === run.messageId && item.state === "started"),
+      { what: "original V2 command start" });
+    const steer = randomUUID();
+    run.head.send("deferred steer", steer, [], { now: true });
+    await until(() => run.exit || run.items.some(item => item.kind === "result" && item.text === "deferred steer"),
+      { what: "CLI's immediate MCP decision and stale bearer probe" });
+    expect(run.exit).toBeUndefined();
+    expect(run.items.flatMap(item => item.kind === "command" && item.id === steer ? [item.state] : []))
+      .toEqual(["queued", "started", "completed"]);
+    expect(readFileSync(join(run.cwd, "input-received"), "utf8")).toBe("user\nuser\n");
+    expect(JSON.parse(readFileSync(join(run.cwd, "immediate-mcp"), "utf8"))).toEqual({
+      startedCall: { status: 200, delivered: true }, oldStatus: 401,
+    });
+    expect(run.calls).toEqual(["app_notify_owner"]);
+  } finally { await run.close(); }
+});
+
+it("does not grant an idle Monitor progress wake the rebound V2 bearer", async () => {
+  const run = await start("v2-monitor-unverified", "acceptEdits", { v2: true });
+  try {
+    await until(() => run.exit || run.items.some(item => item.kind === "delta" && item.text === "uncorrelated monitor progress"),
+      { what: "uncorrelated Monitor progress projected" });
+    expect(await run.head.applySettings({ model: "sonnet" })).toBe(true);
+    const probe = join(run.cwd, "unverified-wake-status");
+    const status = await until(() => run.exit || (existsSync(probe) && readFileSync(probe, "utf8").trim()),
+      { what: "uncorrelated Monitor wake MCP decision" });
+    expect(status).toBe("-32003");
+    expect(run.items).toContainEqual({ kind: "backgroundStarted", id: "monitor-fixture", description: "fixture monitor", monitor: true });
+    expect(run.calls).toEqual(["app_notify_owner"]);
+    expect(run.head.running).toBe(true);
+  } finally { await run.close(); }
+});
+
+// Delay the real adapter at a chosen point while the real SDK stream keeps flowing.
+async function holdV2Steer(stage: "entry" | "offer") {
+  const provider = await t3Loader.loadT3Providers();
+  const Effect = provider.Effect as Record<string, (...args: any[]) => any>;
+  const attempts: ("start" | "steer")[] = [];
+  let entered = false;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const hold = (effect: unknown) => Effect.andThen(Effect.promise(() => {
+    entered = true;
+    return gate;
+  }), effect);
+  const loader = vi.spyOn(t3Loader, "loadT3Providers").mockResolvedValue({
+    ...provider,
+    makeClaudeAdapterV2(options) {
+      let runnerOptions = options;
+      if (stage === "offer") {
+        const runner = options.queryRunner as { open: (...args: any[]) => unknown };
+        runnerOptions = {
+          ...options,
+          queryRunner: {
+            ...runner,
+            open: (...args: any[]) => Effect.map(runner.open(...args), (query: Record<string, any>) => ({
+              ...query,
+              offer: (message: ClaudeSdkUserMessage, queued?: () => void) => {
+                const offer = query.offer(message, queued);
+                return message.message.content === "racing steer" ? hold(offer) : offer;
+              },
+            })),
+          },
+        };
+      }
+      return Effect.map(provider.makeClaudeAdapterV2(runnerOptions), (adapter: Record<string, any>) => ({
+        ...adapter,
+        openSession: (...args: any[]) => Effect.map(adapter.openSession(...args), (session: Record<string, any>) => ({
+          ...session,
+          startTurn(input: unknown) {
+            attempts.push("start");
+            return session.startTurn(input);
+          },
+          steerTurn(input: unknown) {
+            attempts.push("steer");
+            const steer = session.steerTurn(input);
+            return stage === "entry" ? hold(steer) : steer;
+          },
+        })),
+      }));
+    },
+  });
+  return { attempts, get entered() { return entered; }, release, restore: () => loader.mockRestore() };
+}
+
+it.each(["entry", "offer"] as const)("sends a steer once on the same Head when completion wins at %s", async stage => {
+  const gate = await holdV2Steer(stage);
+  const run = await start("v2-steer-race", "acceptEdits", { v2: true });
+  try {
+    await until(() => run.items.some(item => item.kind === "command" && item.id === run.messageId && item.state === "started"),
+      { what: "original command projected before requesting approval" });
+    expect(await run.head.applySettings({ model: "sonnet" })).toBe(true);
+    const original = await until(() => run.items.find(item => item.kind === "permission"), { what: "original V2 completion gate" });
+    const pid = run.pid;
+    const steer = randomUUID();
+    run.head.send("racing steer", steer, [], { now: true });
+    await until(() => gate.entered, { what: "V2 steer entered the adapter" });
+    run.head.answer(original.requestId, true, original.input);
+    await until(() => run.items.some(item => item.kind === "result" && item.text === "original completed"),
+      { what: "original result projected before resuming the steer" });
+    gate.release();
+    await until(() => run.exit || run.items.some(item => item.kind === "result" && item.text === "racing steer"),
+      { what: "follow-up turn completed" });
+    expect(run.exit).toBeUndefined();
+    expect(run.pid).toBe(pid);
+    expect(gate.attempts).toEqual(["start", "steer", "start"]);
+    expect(run.items.flatMap(item => item.kind === "command" && item.id === steer ? [item.state] : [])).toEqual(["started", "completed"]);
+    expect(readFileSync(join(run.cwd, "input-received"), "utf8")).toBe("user\nuser\n");
+  } finally {
+    gate.release();
+    gate.restore();
+    await run.close();
+  }
+});
+
+it("cancels an unoffered V2 steer on retirement and keeps the Head usable", async () => {
+  const gate = await holdV2Steer("offer");
+  const run = await start("v2-steer-race", "acceptEdits", { v2: true });
+  try {
+    await until(() => run.items.some(item => item.kind === "command" && item.id === run.messageId && item.state === "started"),
+      { what: "original V2 command start" });
+    const pid = run.pid;
+    const steer = randomUUID();
+    run.head.send("racing steer", steer, [], { now: true });
+    await until(() => gate.entered, { what: "steer reached the old transport offer" });
+    run.head.interrupt();
+    gate.release();
+    const next = randomUUID();
+    run.head.send("replacement V2 turn", next);
+    await until(() => run.exit || run.items.some(item => item.kind === "result" && item.text === "replacement V2 turn"),
+      { what: "replacement transport completed a fresh command" });
+    expect(run.exit).toBeUndefined();
+    expect(run.pid).not.toBe(pid);
+    expect(alive(pid)).toBe(false);
+    expect(run.items.filter(item => item.kind === "command" && item.id === steer)).toEqual([{ kind: "command", id: steer, state: "cancelled" }]);
+    expect(run.items.filter(item => item.kind === "init")).toEqual([
+      { kind: "init", sessionId: run.id }, { kind: "init", sessionId: run.id },
+    ]);
+    expect(JSON.parse(readFileSync(join(run.cwd, "fresh-launch"), "utf8"))).toEqual({ resumed: run.id, sessionId: run.id, pid: run.pid });
+    expect(run.items.flatMap(item => item.kind === "command" && item.id === next ? [item.state] : [])).toEqual(["started", "completed"]);
+    expect(readFileSync(join(run.cwd, "input-received"), "utf8")).toBe("user\nuser\n");
+  } finally {
+    gate.release();
+    gate.restore();
+    await run.close();
+  }
+});
 
 it.each(["acceptEdits", "auto", "bypassPermissions"] as const)(
   "registers and enforces all four SDK hooks in %s, preserving approvals, UUID, wake events and worker HTTP tools",

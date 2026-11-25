@@ -72,6 +72,13 @@ type FrozenToolRoute =
   | { readonly source: "builtin"; readonly toolName: string }
   | { readonly source: "plugin" | "external"; readonly lease: PooledServerLease; readonly upstreamToolName: string };
 
+interface ToolCallReply {
+  readonly signal?: AbortSignal;
+  result(result: McpToolCallResult): void;
+  error(code: number, message: string): void;
+  stale(status: number, message: string): void;
+}
+
 interface SessionState {
   readonly sessionId: string;
   readonly scope: SessionScope;
@@ -81,6 +88,7 @@ interface SessionState {
   readonly requireApprovalFor?: RegisterSessionSpec["requireApprovalFor"];
   readonly checkApproval?: ToolApprovalCheck;
   readonly allowPathToken: boolean;
+  readonly localOnly: boolean;
   readonly tools: readonly McpToolDefinition[];
   readonly frozenToolsJson: string;
   readonly toolMap: ReadonlyMap<string, FrozenToolRoute>;
@@ -272,6 +280,7 @@ export class UnifiedMcpAggregator {
       requireApprovalFor: spec.requireApprovalFor,
       checkApproval: spec.checkApproval,
       allowPathToken: spec.allowPathToken === true,
+      localOnly: spec.localOnly === true,
       tools: frozenTools,
       frozenToolsJson,
       toolMap,
@@ -310,6 +319,20 @@ export class UnifiedMcpAggregator {
       },
       bumpEpoch: (options) => this.bumpSessionEpoch(sessionId, options),
       revoke: () => this.revokeSession(sessionId),
+      callTool: async (name, args, epoch, signal) => {
+        if (!state.localOnly || signal.aborted) return undefined;
+        const params = { name, arguments: args };
+        const bytes = Buffer.byteLength(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }));
+        if (bytes > this.maxBodyBytes) return undefined;
+        let reply: McpToolCallResult | undefined;
+        await this.handleToolsCall(state, epoch, params, {
+          signal,
+          result: result => { reply = result; },
+          error() {},
+          stale() {},
+        });
+        return reply;
+      },
     };
 
     this.sessions.set(sessionId, state);
@@ -378,13 +401,13 @@ export class UnifiedMcpAggregator {
     return this.closingPromise;
   }
 
-  private rejectIfStale(session: SessionState, requestEpoch: number, res: ServerResponse): boolean {
+  private rejectIfStale(session: SessionState, requestEpoch: number, stale: ToolCallReply["stale"]): boolean {
     if (this.closed || session.revoked) {
-      sendJson(res, 401, { error: "Session revoked." });
+      stale(401, "Session revoked.");
       return true;
     }
     if (session.epoch !== requestEpoch) {
-      sendJson(res, 403, { error: "Session epoch expired." });
+      stale(403, "Session epoch expired.");
       return true;
     }
     return false;
@@ -399,7 +422,7 @@ export class UnifiedMcpAggregator {
       const exactEqual =
         providedBuf.byteLength === session.tokenBuf.byteLength &&
         timingSafeEqual(providedBuf, session.tokenBuf);
-      if (digestEqual && exactEqual && !session.revoked && (!requirePathTokenOptIn || session.allowPathToken)) {
+      if (digestEqual && exactEqual && !session.revoked && !session.localOnly && (!requirePathTokenOptIn || session.allowPathToken)) {
         matched = session;
       }
     }
@@ -476,7 +499,8 @@ export class UnifiedMcpAggregator {
     }
 
     // CS-02: re-check session authority & epoch after body read await.
-    if (this.rejectIfStale(session, requestEpoch, res)) return;
+    const stale = (status: number, message: string) => sendJson(res, status, { error: message });
+    if (this.rejectIfStale(session, requestEpoch, stale)) return;
 
     let parsed: unknown;
     try {
@@ -521,29 +545,34 @@ export class UnifiedMcpAggregator {
       sendRpcError(res, id, -32601, "Unsupported MCP method.");
       return;
     }
-    await this.handleToolsCall(session, requestEpoch, id, parsed.params ?? {}, res);
+    await this.handleToolsCall(session, requestEpoch, parsed.params ?? {}, {
+      stale,
+      result: result => sendJson(res, 200, { jsonrpc: "2.0", id, result }),
+      error: (code, message) => sendRpcError(res, id, code, message),
+    });
   }
 
   private async handleToolsCall(
     session: SessionState,
     requestEpoch: number,
-    id: unknown,
     params: unknown,
-    res: ServerResponse,
+    reply: ToolCallReply,
   ): Promise<void> {
+    const stale = () => reply.signal?.aborted || this.rejectIfStale(session, requestEpoch, reply.stale);
+    if (stale()) return;
     if (!isPlainObject(params) || typeof params.name !== "string") {
-      sendRpcError(res, id, -32602, "Invalid tools/call params.");
+      reply.error(-32602, "Invalid tools/call params.");
       return;
     }
     if (params.arguments !== undefined && !isPlainObject(params.arguments)) {
-      sendRpcError(res, id, -32602, "Tool arguments must be an object.");
+      reply.error(-32602, "Tool arguments must be an object.");
       return;
     }
 
     const toolName = params.name;
     const route = session.toolMap.get(toolName);
     if (!route) {
-      sendRpcError(res, id, -32602, "Tool not allowed in this session.");
+      reply.error(-32602, "Tool not allowed in this session.");
       return;
     }
 
@@ -551,16 +580,12 @@ export class UnifiedMcpAggregator {
     try {
       normalizedArgs = normalizeFileArgs(toolName, (params.arguments as Record<string, unknown> | undefined) ?? {});
     } catch (err: unknown) {
-      sendRpcError(res, id, -32602, cleanSingleLine(err instanceof Error ? err.message : "Invalid tool arguments."));
+      reply.error(-32602, cleanSingleLine(err instanceof Error ? err.message : "Invalid tool arguments."));
       return;
     }
 
     if (evaluateSpecLocked(session.scope, session.specLocked) && violatesSpecGuard(toolName, normalizedArgs, session.cwd)) {
-      sendJson(res, 200, {
-        jsonrpc: "2.0",
-        id,
-        result: { isError: true, content: [{ type: "text", text: SPEC_DENIED }] },
-      });
+      reply.result({ isError: true, content: [{ type: "text", text: SPEC_DENIED }] });
       return;
     }
 
@@ -582,39 +607,37 @@ export class UnifiedMcpAggregator {
             args: normalizedArgs,
             canonicalArgs,
             hasSingleUseGrant: hasGrantBefore,
+            ...(reply.signal ? { signal: reply.signal } : {}),
           });
           decision = rawDecision === "allow" ? "allow" : "deny";
         } catch {
           decision = "deny";
         }
         // CS-02: re-check session active, epoch, and specLocked after approval await!
-        if (this.rejectIfStale(session, requestEpoch, res)) return;
+        if (stale()) return;
         if (evaluateSpecLocked(session.scope, session.specLocked) && violatesSpecGuard(toolName, normalizedArgs, session.cwd)) {
-          sendJson(res, 200, {
-            jsonrpc: "2.0",
-            id,
-            result: { isError: true, content: [{ type: "text", text: SPEC_DENIED }] },
-          });
+          reply.result({ isError: true, content: [{ type: "text", text: SPEC_DENIED }] });
           return;
         }
         if (decision !== "allow") {
-          sendRpcError(res, id, -32003, "Tool call not approved.");
+          reply.error(-32003, "Tool call not approved.");
           return;
         }
         if (requiresGrant && hasGrantBefore) this.consumeGrant(session, grantKey);
       } else if (requiresGrant && !this.consumeGrant(session, grantKey)) {
-        sendRpcError(res, id, -32003, "Tool call not approved.");
+        reply.error(-32003, "Tool call not approved.");
         return;
       }
     }
 
     const controller = new AbortController();
+    const signal = reply.signal ? AbortSignal.any([reply.signal, controller.signal]) : controller.signal;
     session.inFlightControllers.add(controller);
     try {
       let result: McpToolCallResult;
       if (route.source === "builtin") {
         if (!session.onBuiltInToolCall) {
-          sendRpcError(res, id, -32000, "No built-in tool handler configured.");
+          reply.error(-32000, "No built-in tool handler configured.");
           return;
         }
         try {
@@ -623,32 +646,32 @@ export class UnifiedMcpAggregator {
             scope: session.scope,
             epoch: requestEpoch,
             specLocked: evaluateSpecLocked(session.scope, session.specLocked),
-            signal: controller.signal,
+            signal,
           });
           result = formatBuiltInResult(raw);
         } catch (err: unknown) {
-          if (this.rejectIfStale(session, requestEpoch, res)) return;
+          if (stale()) return;
           const msg = err instanceof Error ? err.message : String(err);
           result = { isError: true, content: [{ type: "text", text: redactSecrets(msg) }] };
         }
       } else {
         try {
           result = await this.proxyPool.callTool(route.lease, route.upstreamToolName, normalizedArgs, {
-            signal: controller.signal,
+            signal,
           });
         } catch (err: unknown) {
-          if (this.rejectIfStale(session, requestEpoch, res)) return;
+          if (stale()) return;
           if (err instanceof McpProxyError) {
-            sendRpcError(res, id, err.code, err.message);
+            reply.error(err.code, err.message);
             return;
           }
-          sendRpcError(res, id, -32000, redactSecrets(err instanceof Error ? err.message : String(err)));
+          reply.error(-32000, redactSecrets(err instanceof Error ? err.message : String(err)));
           return;
         }
       }
 
-      if (this.rejectIfStale(session, requestEpoch, res)) return;
-      sendJson(res, 200, { jsonrpc: "2.0", id, result });
+      if (stale()) return;
+      reply.result(result);
     } finally {
       session.inFlightControllers.delete(controller);
     }

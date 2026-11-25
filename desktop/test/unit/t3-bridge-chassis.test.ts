@@ -62,8 +62,8 @@ describe("Phase 1B-1 vendored t3 bundle, MANIFEST, sync script, and build plumbi
       mjsBytes: number;
     };
     expect(manifest.repo).toBe("william1010121/t3-agent-kit");
-    expect(manifest.branch).toBe("feat/botling-codex-orphan-stop");
-    expect(manifest.commit).toBe("105e68fb4558315c2a08662bd168b77b86b5d784");
+    expect(manifest.branch).toBe("feat/botling-v4-combined");
+    expect(manifest.commit).toBe("d81451cee06a41d4a2e2b72530a9a73a79ee97c1");
     expect(manifest.upstreamCommit).toBe("c198f73b3766090e02cace1a8b14f439f9fc63b6");
     expect(manifest.mjsSha256).toBe(sha256File(mjsPath));
     expect(manifest.dtsSha256).toBe(sha256File(dtsPath));
@@ -323,6 +323,7 @@ describe("Phase 1B-1 t3-bridge/loader.ts", () => {
 
     const mod: T3ProvidersModule = await firstPromise;
     expect(typeof mod.openClaudeSdkQuery).toBe("function");
+    expect(typeof mod.createClaudeSdkMcpServer).toBe("function");
     expect(typeof mod.makeClaudeAdapterV2).toBe("function");
     expect(typeof mod.makeCodexAdapterV2).toBe("function");
     expect(typeof mod.makeAntigravityAdapterV2).toBe("function");

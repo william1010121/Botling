@@ -1,0 +1,200 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { isUUID } from "../../store/records";
+import { canonicalJson, isPlainObject, type RegisteredMcpSession } from "../mcp-aggregator";
+import { COMMAND_STATES, commandEnded, type CommandState } from "../stream";
+import type { T3ProvidersModule } from "./loader";
+
+const RECEIPT = "__botling_sdk_receipt";
+// Observed on Claude Code 2.1.330 with Agent SDK 0.3.321. The SDK types do not promise this key.
+const NATIVE_TOOL_USE_ID = "claudecode/toolUseId";
+const turnOutput = new Set(["assistant", "user", "stream_event", "result"]);
+const denied = { isError: true, content: [{ type: "text", text: "Claude MCP call has no current turn authority." }] };
+const listRequest = z.object({ method: z.literal("tools/list") });
+const callRequest = z.object({
+  method: z.literal("tools/call"),
+  params: z.looseObject({ name: z.string(), arguments: z.record(z.string(), z.unknown()).optional() }),
+});
+
+export function claudeSdkMcpUserInput(args: Record<string, unknown>) {
+  if (!Object.hasOwn(args, RECEIPT)) return args;
+  const input = { ...args };
+  delete input[RECEIPT];
+  return input;
+}
+
+interface Command {
+  readonly id: string;
+  readonly session: string;
+  readonly abort: AbortController;
+  prompt?: string;
+  readonly used: Set<string>;
+  readonly receipts: Map<string, { tool: string; toolUseId: string; args: string }>;
+}
+
+/** One query's authority. The raw CLI stream advances it before the SDK dispatches control callbacks. */
+export class ClaudeSdkMcpTurns {
+  private readonly offered = new Set<string>();
+  private readonly prompts = new Set<string>();
+  private verifiedSession?: string;
+  private active?: Command;
+  private revoked = false;
+
+  constructor(
+    private readonly requestedSession: string | undefined,
+    private readonly onBoundary: () => void,
+  ) {}
+
+  offer(id: string) { if (!this.revoked) this.offered.add(id); }
+
+  observe(message: unknown) {
+    if (this.revoked || !isPlainObject(message) || typeof message.type !== "string") return;
+    const init = message.type === "system" && message.subtype === "init";
+    const lifecycle = message.type === "command_lifecycle";
+    const output = turnOutput.has(message.type);
+    if (!init && !lifecycle && !output) return;
+    const session = isUUID(message.session_id) ? message.session_id.toLowerCase() : undefined;
+    const expected = this.verifiedSession ?? this.requestedSession;
+    if (!session || (expected && expected !== session) || (output && !this.verifiedSession)) {
+      this.revoke();
+      return;
+    }
+    if (init) {
+      if (this.active && this.active.session !== session) {
+        this.revoke();
+        return;
+      }
+      this.verifiedSession = session;
+    }
+    if (message.type === "result") this.end();
+    if (!lifecycle || !isUUID(message.command_uuid)) return;
+    const id = message.command_uuid.toLowerCase();
+    if (message.state === "started") {
+      this.end();
+      if (this.offered.delete(id)) {
+        this.active = { id, session, abort: new AbortController(), used: new Set(), receipts: new Map() };
+      }
+    } else if ((COMMAND_STATES as readonly unknown[]).includes(message.state) && commandEnded(message.state as CommandState)) {
+      this.offered.delete(id);
+      if (this.active?.id === id) this.end();
+    }
+  }
+
+  /** UserPromptSubmit runs before the CLI's init on a fresh query. Bind only; do not grant a call. */
+  bindPrompt(input: unknown) {
+    const command = this.active;
+    if (!command || !isPlainObject(input) || input.hook_event_name !== "UserPromptSubmit" ||
+        !this.sameSession(input.session_id, command) || !isUUID(input.prompt_id)) return {};
+    if (input.source !== undefined && input.source !== "sdk" && input.source !== "user") {
+      this.end();
+      return {};
+    }
+    const prompt = input.prompt_id.toLowerCase();
+    if (command.prompt === prompt) return {};
+    if (command.prompt || this.prompts.has(prompt)) {
+      this.end();
+      return {};
+    }
+    this.prompts.add(prompt);
+    command.prompt = prompt;
+    return {};
+  }
+
+  command() {
+    const current = this.active;
+    return current?.prompt && this.verifiedSession === current.session && !current.abort.signal.aborted
+      ? current : undefined;
+  }
+
+  issue(tool: string, input: unknown, hookUseId: unknown) {
+    const reject = { hookSpecificOutput: {
+      hookEventName: "PreToolUse", permissionDecision: "deny",
+      permissionDecisionReason: "Botling could not bind this MCP call to a verified Claude prompt.",
+    } };
+    const command = this.command();
+    if (!command || !isPlainObject(input) || input.hook_event_name !== "PreToolUse" ||
+        input.tool_name !== tool || !this.sameSession(input.session_id, command) ||
+        !isUUID(input.prompt_id) || input.prompt_id.toLowerCase() !== command.prompt ||
+        Object.hasOwn(input, "agent_id") ||
+        typeof hookUseId !== "string" || hookUseId.length === 0 || input.tool_use_id !== hookUseId ||
+        !isPlainObject(input.tool_input) || Object.hasOwn(input.tool_input, RECEIPT) ||
+        command.used.has(hookUseId)) return reject;
+    const receipt = randomUUID();
+    command.used.add(hookUseId);
+    command.receipts.set(receipt, { tool, toolUseId: hookUseId, args: canonicalJson(input.tool_input) });
+    return { hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: { ...input.tool_input, [RECEIPT]: receipt } } };
+  }
+
+  consume(tool: string, args: Record<string, unknown>, extra: unknown) {
+    const command = this.command();
+    if (!command || !Object.hasOwn(args, RECEIPT) || !isPlainObject(extra) ||
+        !isPlainObject(extra._meta) || !Object.hasOwn(extra._meta, NATIVE_TOOL_USE_ID) ||
+        !(extra.signal instanceof AbortSignal) || extra.signal.aborted) return undefined;
+    const { [RECEIPT]: receipt, ...input } = args;
+    const nativeId = extra._meta[NATIVE_TOOL_USE_ID];
+    if (!isUUID(receipt) || typeof nativeId !== "string") return undefined;
+    const issued = command.receipts.get(receipt);
+    if (!issued || issued.tool !== tool || issued.toolUseId !== nativeId || issued.args !== canonicalJson(input)) return undefined;
+    command.receipts.delete(receipt);
+    return { command, input, signal: AbortSignal.any([command.abort.signal, extra.signal]) };
+  }
+
+  revoke() {
+    this.revoked = true;
+    this.offered.clear();
+    this.prompts.clear();
+    this.end();
+  }
+
+  private sameSession(session: unknown, command: Command) {
+    return isUUID(session) && session.toLowerCase() === command.session;
+  }
+
+  private end() {
+    const command = this.active;
+    this.active = undefined;
+    if (!command) return;
+    command.receipts.clear();
+    command.abort.abort();
+    this.onBoundary();
+  }
+}
+
+export function claudeSdkMcpServers(
+  t3: T3ProvidersModule,
+  views: Map<string, RegisteredMcpSession>,
+  turns: ClaudeSdkMcpTurns,
+  current: () => boolean,
+) {
+  const hooks = [];
+  const servers = new Map<string, ReturnType<T3ProvidersModule["createClaudeSdkMcpServer"]>>();
+  for (const [server, view] of views) {
+    const config = t3.createClaudeSdkMcpServer({ name: server });
+    const mcp = config.instance.server;
+    const toolNames = new Set(view.tools.map(tool => tool.name));
+    mcp.registerCapabilities({ tools: { listChanged: false } });
+    mcp.setRequestHandler(listRequest, () => ({ tools: view.revoked ? [] : view.tools }));
+    mcp.setRequestHandler(callRequest, async (request, extra) => {
+      try {
+        const parsed = callRequest.parse(request);
+        const { name, arguments: args } = parsed.params;
+        if (!current() || view.revoked || !toolNames.has(name) || !args) return denied;
+        const call = turns.consume(`mcp__${server}__${name}`, args, extra);
+        if (!call || call.signal.aborted) return denied;
+        // Local-only views share the aggregator's scope, approvals, spec checks and upstream trust.
+        const result = await view.callTool(name, call.input, view.epoch, call.signal);
+        if (!current() || turns.command() !== call.command || call.signal.aborted) return denied;
+        return result ?? denied;
+      } catch { return denied; }
+    });
+    for (const tool of view.tools) {
+      const name = `mcp__${server}__${tool.name}`;
+      hooks.push({
+        matcher: `^${name.replace(/[.*+?^$${}()|[\]\\]/g, "\\$&")}$`,
+        hooks: [async (input: unknown, toolUseId: unknown) => current() ? turns.issue(name, input, toolUseId) : {}],
+      });
+    }
+    servers.set(server, config);
+  }
+  return { servers: Object.fromEntries(servers), hooks };
+}
