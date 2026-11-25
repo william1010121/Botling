@@ -34,9 +34,16 @@ function mcpRequest(view, method, params) {
 async function mcp(method, params, view = server) {
   return (await mcpRequest(view, method, params)).json();
 }
-function result(text) {
+function result(text, id = sessionId) {
   out({ type: "command_lifecycle", command_uuid: user.uuid, state: "completed" });
-  out({ type: "result", subtype: "success", result: text, is_error: false, uuid: randomUUID(), session_id: sessionId });
+  turnFrame("result", id, text);
+}
+function turnFrame(kind, id, text) {
+  const frame = { type: kind, uuid: randomUUID(), session_id: id, parent_tool_use_id: null };
+  if (kind === "assistant") out({ ...frame, message: { content: [{ type: "text", text }] } });
+  if (kind === "user") out({ ...frame, message: { content: [{ type: "tool_result", tool_use_id: "test-tool", content: text }] } });
+  if (kind === "stream_event") out({ ...frame, event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+  if (kind === "result") out({ ...frame, subtype: "success", result: text, is_error: false });
 }
 function readPermission(id) {
   request(id, { subtype: "can_use_tool", tool_name: "Read", tool_use_id: id, input: { file_path: "fixture.md" } });
@@ -110,7 +117,11 @@ for await (const line of input) {
     user = msg;
     if (mode === "mcp-result" && user.message.content === "finish the turn") { result("original turn ended"); continue; }
     if (mode === "resume-silent-delivered" && resumed) process.exit(1);
-    if (mode === "resume-output-before-init" && resumed) { result("unverified result"); continue; }
+    const outputProbe = /^resume-output-(before-init|drift|missing)-(assistant|user|stream_event|result)$/.exec(mode ?? "");
+    if (outputProbe && resumed && outputProbe[1] === "before-init") {
+      turnFrame(outputProbe[2], resumed, "unverified turn output");
+      continue;
+    }
     if (mode?.startsWith("swap-queue") && user.message.content.includes("Steer the original turn")) {
       out({ type: "command_lifecycle", command_uuid: user.uuid, state: "queued" });
       appendFileSync(join(process.cwd(), "steered"), JSON.stringify({ uuid: user.uuid, priority: user.priority }) + "\n");
@@ -128,13 +139,24 @@ for await (const line of input) {
     let reportedId = sessionId;
     if (resumed && mode === "resume-drift") reportedId = randomUUID();
     if (resumed && mode === "resume-invalid-init") reportedId = null;
-    if (resumed && mode === "resume-normalized-id") reportedId = resumed.toLowerCase();
+    if (resumed && ["resume-normalized-id", "resume-normalized-output"].includes(mode)) reportedId = resumed.toLowerCase();
     if (mode === "resume-mcp-before-init" && resumed) {
       const reply = await mcp("tools/call", { name: "app_notify_owner" });
       appendFileSync(join(process.cwd(), "before-init"), `${reply.error?.code ?? 0}\n`);
     }
     out({ type: "system", subtype: "init", session_id: reportedId });
     out({ type: "command_lifecycle", command_uuid: user.uuid, state: "started" });
+    if (outputProbe && resumed) {
+      turnFrame(outputProbe[2], outputProbe[1] === "missing" ? undefined : randomUUID(), "unverified turn output");
+      continue;
+    }
+    if (mode === "resume-normalized-output" && resumed) {
+      turnFrame("assistant", reportedId, "case-normalized assistant");
+      turnFrame("user", reportedId, "case-normalized tool result");
+      turnFrame("stream_event", reportedId, "case-normalized delta");
+      result("fallback fixture complete", reportedId);
+      continue;
+    }
     if (mode?.startsWith("swap-queue")) {
       if (user.message.content.includes("Run the queued turn")) {
         appendFileSync(join(process.cwd(), "fresh-launch"), JSON.stringify({ resumed, sessionId, pid: process.pid }) + "\n");

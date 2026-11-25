@@ -252,6 +252,38 @@ it("preserves the stored spelling of a resumed UUID", async () => {
   } finally { await bot.shutdown({ tidy: false }); }
 });
 
+it("delivers each turn frame when the CLI normalizes the case of the session UUID", async () => {
+  const sessionId = "ABFE14BD-C53D-489F-8996-9F179F9E1234";
+  const run = await start("resume-normalized-output", "acceptEdits", { config: { sessionId, resume: true } });
+  try {
+    await until(() => run.items.some(item => item.kind === "result"), { what: "case-normalized SDK result" });
+    expect(run.items).toEqual(expect.arrayContaining([
+      { kind: "init", sessionId },
+      { kind: "assistantText", text: "case-normalized assistant" },
+      expect.objectContaining({ kind: "toolResult", output: "case-normalized tool result" }),
+      { kind: "delta", text: "case-normalized delta" },
+      expect.objectContaining({ kind: "result", text: "fallback fixture complete" }),
+    ]));
+  } finally { await run.close(); }
+});
+
+const sessionOutput = [
+  { type: "assistant", item: "assistantText" }, { type: "user", item: "toolResult" },
+  { type: "stream_event", item: "delta" }, { type: "result", item: "result" },
+] as const;
+it.each(["before-init", "drift", "missing"].flatMap(stage => sessionOutput.map(frame => ({ stage, ...frame }))))(
+  "refuses $type with $stage session identity", async ({ stage, type, item }) => {
+    const run = await start(`resume-output-${stage}-${type}`, "acceptEdits", { config: { resume: true } });
+    try {
+      const exit = await until(() => run.exit, { what: `closed after ${stage} ${type}` });
+      expect(exit).toMatchObject({ expected: false, stderr: "Claude did not verify the resumed conversation." });
+      expect(exit.resumeMissing).toBeUndefined();
+      expect(run.items.some(frame => frame.kind === item)).toBe(false);
+      expect(run.items.some(frame => frame.kind === "init")).toBe(stage !== "before-init");
+    } finally { await run.close(); }
+  },
+);
+
 it("cancels a pending HTTP tool approval when the turn ends", async () => {
   const calls: string[] = [];
   const run = await start("mcp-result", "acceptEdits", {
@@ -312,7 +344,7 @@ function startBot(cwd: string, mode: string, interruptGraceMs: number) {
 
 it.each([
   "resume-reject", "resume-timeout", "resume-wrong-session", "resume-unrelated-stderr", "resume-silent-delivered", "resume-missing-stderr", "resume-missing-result",
-  "resume-drift", "resume-invalid-init", "resume-output-before-init",
+  "resume-drift", "resume-invalid-init",
 ])("handles existing Claude session after %s", async mode => {
   const cwd = tempDir("claude-resume-setup");
   const sessionId = randomUUID();
@@ -343,7 +375,7 @@ it.each([
       expect(finished).toMatchObject({ status: "failed" });
       expect(bot.session).toMatchObject({ sessionId, started: true });
       expect(attempts).toEqual([{ resumed: sessionId, sessionId }]);
-      if (["resume-silent-delivered", "resume-drift", "resume-invalid-init", "resume-output-before-init"].includes(mode)) expect(readFileSync(promptReceipt, "utf8")).toBe("user\n");
+      if (["resume-silent-delivered", "resume-drift", "resume-invalid-init"].includes(mode)) expect(readFileSync(promptReceipt, "utf8")).toBe("user\n");
       else expect(existsSync(promptReceipt)).toBe(false);
     }
     expect(bot.store.loadHead()).toMatchObject({ sessionId: bot.session.sessionId, started: true });

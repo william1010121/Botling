@@ -45,7 +45,7 @@ interface ClaudeTransport {
   process?: ManagedProcess;
   setupComplete: boolean;
   printed: boolean;
-  resumeConfirmed: boolean;
+  sessionConfirmed: boolean;
   resumeStarted: boolean;
   resumeMismatch?: boolean;
   missingResume?: "result" | "stderr";
@@ -125,7 +125,7 @@ export class T3ClaudeHead {
   }
 
   private toolAuthority(transport: ClaudeTransport | undefined): transport is ClaudeTransport {
-    return !!transport && this.current(transport) && transport.setupComplete && (!transport.resume || transport.resumeConfirmed);
+    return !!transport && this.current(transport) && transport.setupComplete && transport.sessionConfirmed;
   }
 
   private async openTransport(t3: T3ProvidersModule) {
@@ -134,7 +134,7 @@ export class T3ClaudeHead {
       sessionId: this.nativeSessionId ?? this.config.sessionId,
       resume, fork: resume && !!this.config.forkSession && !this.nativeSessionId,
       input: new Readable({ objectMode: true, read() {} }),
-      setupComplete: false, printed: false, resumeConfirmed: false, resumeStarted: false,
+      setupComplete: false, printed: false, sessionConfirmed: false, resumeStarted: false,
       nativeApprovals: new Set(), retired: false,
     };
     this.transport = transport;
@@ -335,11 +335,11 @@ export class T3ClaudeHead {
           await this.fail();
           break;
         }
-        const resumeId = transport.resume && (!transport.fork || transport.resumeConfirmed)
-          ? this.nativeSessionId ?? transport.sessionId : undefined;
-        if (transport.resume && !this.matchesResume(transport, message, resumeId)) {
+        const expectedId = transport.fork && !transport.sessionConfirmed
+          ? undefined : this.nativeSessionId ?? transport.sessionId;
+        if (!this.matchesSession(transport, message, expectedId)) {
           transport.resumeMismatch = true;
-          await this.close("Claude did not verify the resumed conversation.");
+          await this.close(transport.resume ? "Claude did not verify the resumed conversation." : "Claude did not verify the conversation.");
           break;
         }
         transport.printed = true;
@@ -347,8 +347,8 @@ export class T3ClaudeHead {
         for (const request of this.speed.observe(message, Date.now())) this.handlers.onItem({ kind: "request", request });
         for (const item of parseClaudeMessage(message)) {
           if (!this.current(transport)) break;
-          // The CLI may normalize UUID casing. Keep the ID that Botling stored for this resume.
-          if (item.kind === "init" && resumeId) item.sessionId = resumeId;
+          // The CLI may normalize UUID casing. Keep the ID that Botling stored.
+          if (item.kind === "init" && expectedId) item.sessionId = expectedId;
           this.trackCommand(transport, item);
           this.handlers.onItem(item);
         }
@@ -361,13 +361,12 @@ export class T3ClaudeHead {
     }
   }
 
-  private matchesResume(transport: ClaudeTransport, message: unknown, expectedId: string | undefined) {
-    if (!isPlainObject(message)) return true;
-    if (message.type === "system" && message.subtype === "init") {
-      return isUUID(message.session_id) && (expectedId === undefined || message.session_id.toLowerCase() === expectedId.toLowerCase());
-    }
-    // Setup diagnostics and queue notifications may precede init. Turn output needs a confirmed resume.
-    return transport.resumeConfirmed || typeof message.type !== "string" || !TURN_OUTPUT.has(message.type);
+  private matchesSession(transport: ClaudeTransport, message: unknown, expectedId: string | undefined) {
+    if (!isPlainObject(message) || typeof message.type !== "string") return true;
+    const init = message.type === "system" && message.subtype === "init";
+    if (!init && !TURN_OUTPUT.has(message.type)) return true;
+    if (!init && !transport.sessionConfirmed) return false;
+    return isUUID(message.session_id) && (expectedId === undefined || message.session_id.toLowerCase() === expectedId.toLowerCase());
   }
 
   private missingResumeDiagnostic(transport: ClaudeTransport) {
@@ -375,7 +374,7 @@ export class T3ClaudeHead {
   }
 
   private isMissingResumeResult(transport: ClaudeTransport, message: unknown) {
-    if (!transport.resume || transport.resumeConfirmed || transport.resumeStarted || !isPlainObject(message)) return false;
+    if (!transport.resume || transport.sessionConfirmed || transport.resumeStarted || !isPlainObject(message)) return false;
     return message.type === "result" && message.subtype === "error_during_execution" && message.is_error === true
       && message.num_turns === 0 && message.session_id === transport.sessionId
       && Array.isArray(message.errors) && message.errors.length === 1 && message.errors[0] === this.missingResumeDiagnostic(transport);
@@ -387,10 +386,10 @@ export class T3ClaudeHead {
     const expected = this.missingResumeDiagnostic(transport);
     let pending = "";
     const check = () => {
-      if (!transport.resumeConfirmed && pending.replace(/\r$/, "") === expected) transport.missingResume ??= "stderr";
+      if (!transport.sessionConfirmed && pending.replace(/\r$/, "") === expected) transport.missingResume ??= "stderr";
     };
     stderr.setEncoding("utf8").on("data", (chunk: string) => {
-      if (transport.resumeConfirmed || transport.missingResume) return;
+      if (transport.sessionConfirmed || transport.missingResume) return;
       for (const [index, line] of chunk.split("\n").entries()) {
         if (index) { check(); pending = ""; }
         pending = (pending + line).slice(0, expected.length + 2);
@@ -406,7 +405,7 @@ export class T3ClaudeHead {
 
   private trackCommand(transport: ClaudeTransport, item: StreamItem) {
     if (item.kind === "init") {
-      transport.resumeConfirmed = true;
+      transport.sessionConfirmed = true;
       if (isUUID(item.sessionId)) this.nativeSessionId = item.sessionId;
     }
     if (item.kind === "result") {
@@ -675,7 +674,7 @@ export class T3ClaudeHead {
       ]);
       this.running = false;
       this.exitedResolve();
-      const resumeMissing = !this.finishing && transport && !transport.retired && !transport.resumeConfirmed && !transport.resumeStarted && !transport.resumeMismatch
+      const resumeMissing = !this.finishing && transport && !transport.retired && !transport.sessionConfirmed && !transport.resumeStarted && !transport.resumeMismatch
         && (transport.missingResume === "result" || (transport.missingResume === "stderr" && (process?.child.exitCode ?? 0) > 0));
       this.handlers.onExit({
         code: process?.child.exitCode ?? null, signal: process?.child.signalCode ?? null,
