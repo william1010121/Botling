@@ -1,7 +1,7 @@
 // The data folder of the Botling 3 window: <appData>/Botling 3 when packaged, <desktop>/.data-v3 in dev;
 // never 2.x's packaged folders or `<desktop>/.data`.
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { packagedDataDir } from "../main/main-environment";
 
 export const REFUSE_2X_DATA_DIR = "Botling 3 will not open the Botling 2 data folder; set BOTLING_DATA_DIR to another folder.";
@@ -61,4 +61,37 @@ export function applyV3Guard(options: {
   options.env.BOTLING_DATA_DIR = chosen.dataDir;
   options.env.BOTLING_UPDATE_CHANNEL = "v3";
   return chosen.dataDir;
+}
+
+export const V4_CANDIDATE_APP_ID = "io.github.william1010121.Botling4Candidate";
+
+export function applyV4CandidateGuard(options: {
+  root: string;
+  env: Record<string, string | undefined>;
+  appData: string;
+}): string {
+  const { env, appData, root } = options;
+  const override = env.BOTLING_V4_CANDIDATE_DIR;
+  if (override && !isAbsolute(override)) throw new Error("The Botling 4 candidate folder must be absolute.");
+  const dataDir = resolve(override || join(appData, "Botling 4 Candidate"));
+  const serverDir = join(dataDir, "server");
+  const forbidden = [
+    resolve(root, ".data"), resolve(root, ".data-v3"), resolve(appData, "Botling 3"),
+    resolve(packagedDataDir(appData, false)), resolve(packagedDataDir(appData, true)),
+  ];
+  const overlaps = (path: string, other: string) => {
+    const a = samePathKey(path), b = samePathKey(other);
+    return a === b || a.startsWith(b + sep) || b.startsWith(a + sep);
+  };
+  for (const chosen of [dataDir, serverDir, join(dataDir, "electron"), join(dataDir, "daemon-electron")]) {
+    if (forbidden.some(dir => overlaps(chosen, dir)) || insideOnDisk(chosen, forbidden)) {
+      throw new Error("The Botling 4 candidate needs a separate data folder.");
+    }
+  }
+  env.BOTLING_DATA_DIR = dataDir;
+  env.BOTLING_APP_DATA_DIR = dataDir;
+  env.BOTLING_SERVER_DATA_DIR = serverDir;
+  delete env.BOTLING_SERVER_SOCKET;
+  delete env.BOTLING_UPDATE_CHANNEL;
+  return dataDir;
 }

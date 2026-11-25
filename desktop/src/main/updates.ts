@@ -73,6 +73,7 @@ export function updateChannel(env: Record<string, string | undefined>, v3Window:
 export interface UpdaterOptions {
   current: string;
   channel?: string;
+  checksDisabled?: boolean;
   updater: UpdaterLike;
   /** Whether Settings has the check on (asked each time: the core keeps settings.json). */
   enabled: () => Promise<boolean>;
@@ -139,6 +140,7 @@ export class Updater {
 
   /** Checks when on and due (or always when `manual`); one check at a time. */
   async check(manual: boolean): Promise<UpdateView> {
+    if (this.options.checksDisabled) return this.view(false);
     const enabled = await this.options.enabled();
     if (!manual && !enabled) return this.view(false);
     const saved = this.options.load();
