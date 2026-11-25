@@ -50,8 +50,8 @@ async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "byp
   const head = new T3ClaudeHead(config, {
     onItem(item) {
       items.push(item);
-      if (item.kind !== "permission" || mode === "hold" || item.requestId === "fresh-swap") return;
-      head.answer(item.requestId, mode === "late-native" || mode === "swap-wire", item.input, "Test denial.");
+      if (item.kind !== "permission" || ["hold", "swap-wire", "mcp-result"].includes(mode)) return;
+      head.answer(item.requestId, mode === "late-native", item.input, "Test denial.");
     },
     onExit(value) { exit = value; },
     onProcessStarted(value) { pid = value; },
@@ -77,7 +77,7 @@ it.each(["acceptEdits", "auto", "bypassPermissions"] as const)(
         { kind: "init", sessionId: run.id },
         { kind: "command", id: run.messageId, state: "started" },
         { kind: "command", id: run.messageId, state: "completed" },
-        expect.objectContaining({ kind: "permission", requestId: "permission-1", noAlways: true }),
+        expect.objectContaining({ kind: "permission", tool: "Read", noAlways: true }),
         expect.objectContaining({ kind: "backgroundStarted", id: "bash-1" }),
         expect.objectContaining({ kind: "subagentEnded", id: "bash-1" }),
         expect.objectContaining({ kind: "result", text: "wire complete", ok: true }),
@@ -104,12 +104,12 @@ it.each(["reject-init", "reject-mcp"])("never sends a queued prompt when Claude 
 it("interrupts a run, denies its unanswered approval and ends the process tree", async () => {
   const run = await start("hold");
   try {
-    await until(() => run.items.some(item => item.kind === "permission"), { what: "pending native approval" });
+    const approval = await until(() => run.items.find(item => item.kind === "permission"), { what: "pending native approval" });
     run.head.interrupt();
     await until(() => existsSync(join(run.cwd, "approval-decision")) &&
       existsSync(join(run.cwd, "interrupt-received")), { what: "denial and interrupt receipt" });
     expect(readFileSync(join(run.cwd, "approval-decision"), "utf8")).toBe('{"behavior":"deny"}\n');
-    expect(run.items).toContainEqual({ kind: "permissionCancelled", requestId: "waiting-permission" });
+    expect(run.items).toContainEqual({ kind: "permissionCancelled", requestId: approval.requestId });
   } finally {
     await run.close();
     expect(run.head.gone()).toBe(true);
@@ -128,6 +128,18 @@ it("denies a native Allow when the user interrupts before the SDK receives it", 
   } finally {
     await run.close();
   }
+});
+
+it("denies a native Allow with arguments changed after opening the card", async () => {
+  const run = await start("hold");
+  try {
+    const approval = await until(() => run.items.find(item => item.kind === "permission"), { what: "pending native approval" });
+    approval.input.file_path = "other.md";
+    run.head.answer(approval.requestId, true, approval.input);
+    const receipt = join(run.cwd, "approval-decision");
+    await until(() => existsSync(receipt) && readFileSync(receipt, "utf8").endsWith("\n"), { what: "SDK permission decision" });
+    expect(JSON.parse(readFileSync(receipt, "utf8"))).toEqual({ behavior: "deny" });
+  } finally { await run.close(); }
 });
 
 it("denies native callbacks outside the active command, and allows a request in the next started turn", async () => {
@@ -150,7 +162,7 @@ it("denies native callbacks outside the active command, and allows a request in 
     expect(await reply("before-started")).toMatchObject({ behavior: "deny" });
     expect(await reply("fresh-started")).toMatchObject({ behavior: "allow" });
     expect(await reply("after-completed")).toMatchObject({ behavior: "deny" });
-    expect(run.items.filter(item => item.kind === "permission").map(item => item.requestId)).toEqual(["fresh-started"]);
+    expect(run.items.filter(item => item.kind === "permission")).toHaveLength(1);
     expect(run.items).toContainEqual({ kind: "command", id: next, state: "completed" });
   } finally { await run.close(); }
 });
@@ -168,12 +180,15 @@ it("rejects the retired SDK callback even after the next native command starts",
   });
   const run = await start("swap-wire");
   try {
-    await until(() => run.items.some(item => item.kind === "command" && item.id === run.messageId && item.state === "started"), { what: "original command started" });
+    const original = await until(() => run.items.find(item => item.kind === "permission"), { what: "original native approval" });
     const oldPid = run.pid;
     run.head.interrupt();
     const next = randomUUID();
     run.head.send("next prompt", next, [], { now: true });
-    const fresh = await until(() => run.items.find(item => item.kind === "permission" && item.requestId === "fresh-swap"), { what: "fresh native permission" });
+    const fresh = await until(() => run.items.find(item => item.kind === "permission" && item !== original), { what: "fresh native permission" });
+    expect(fresh.requestId).not.toBe(original.requestId);
+    expect(run.items).toContainEqual({ kind: "permissionCancelled", requestId: original.requestId });
+    run.head.answer(original.requestId, false, original.input);
     const decision = await callbacks[0]("Read", { file_path: "fixture.md" }, {
       requestId: "late-from-retired-query", signal: new AbortController().signal,
     });
@@ -182,7 +197,7 @@ it("rejects the retired SDK callback even after the next native command starts",
     expect(run.pid).not.toBe(oldPid);
     expect(alive(oldPid)).toBe(false);
     expect(JSON.parse(readFileSync(join(run.cwd, "fresh-launch"), "utf8"))).toEqual({ resumed: run.id, sessionId: run.id, pid: run.pid, priority: "now" });
-    expect(run.items.filter(item => item.kind === "permission").map(item => item.requestId)).toEqual(["fresh-swap"]);
+    expect(run.items.filter(item => item.kind === "permission")).toEqual([original, fresh]);
     expect(run.exit).toBeUndefined();
     run.head.answer(fresh.requestId, true, fresh.input);
     await until(() => run.items.some(item => item.kind === "result" && item.text === "fresh swap complete"), { what: "fresh tool permitted with its own authority" });
@@ -205,6 +220,41 @@ it("revokes the old HTTP connection before a late request and refreshes for the 
     run.head.send("fresh", randomUUID());
     await until(() => run.items.some(item => item.kind === "result" && item.text === "fresh authority"), { what: "tool call on new authority" });
     expect(run.calls).toEqual(["app_notify_owner"]);
+  } finally { await run.close(); }
+});
+
+it("requires a matching resume init before dispatching a tool", async () => {
+  const run = await start("resume-mcp-before-init", "acceptEdits", { config: { resume: true } });
+  try {
+    await until(() => run.items.some(item => item.kind === "result" && item.text === "post-init MCP allowed"), { what: "MCP dispatch after confirmed resume" });
+    expect(readFileSync(join(run.cwd, "before-init"), "utf8")).toBe("-32003\n");
+    expect(run.calls).toEqual(["app_notify_owner"]);
+  } finally { await run.close(); }
+});
+
+it("cancels a pending HTTP tool approval when the turn ends", async () => {
+  const calls: string[] = [];
+  const run = await start("mcp-result", "acceptEdits", {
+    config: { externalMcp: { approved: { command: "approved-fixture" } } },
+    poolOptions: {
+      clientFactory: () => ({
+        transport: "stdio", pid: null, alive: true,
+        async initialize() {},
+        async listTools() { return [{ name: "external_tool", description: "Pending tool", inputSchema: { type: "object" } }]; },
+        async callTool(name) { calls.push(name); return { content: [{ type: "text", text: name }] }; },
+        async close() {},
+        onUnexpectedExit() { return () => {}; },
+      }),
+    },
+  });
+  try {
+    const approval = await until(() => run.items.find(item => item.kind === "permission"), { what: "HTTP approval card" });
+    run.head.send("finish the turn", randomUUID());
+    const receipt = join(run.cwd, "mcp-result-status");
+    await until(() => existsSync(receipt) && readFileSync(receipt, "utf8").endsWith("\n"), { what: "HTTP rejection after result" });
+    expect(readFileSync(receipt, "utf8")).toBe("403\n");
+    expect(run.items).toContainEqual({ kind: "permissionCancelled", requestId: approval.requestId });
+    expect(calls).toEqual([]);
   } finally { await run.close(); }
 });
 
@@ -242,6 +292,7 @@ function startBot(cwd: string, mode: string, interruptGraceMs: number) {
 
 it.each([
   "resume-reject", "resume-timeout", "resume-wrong-session", "resume-unrelated-stderr", "resume-silent-delivered", "resume-missing-stderr", "resume-missing-result",
+  "resume-drift", "resume-invalid-init",
 ])("handles existing Claude session after %s", async mode => {
   const cwd = tempDir("claude-resume-setup");
   const sessionId = randomUUID();
@@ -272,7 +323,7 @@ it.each([
       expect(finished).toMatchObject({ status: "failed" });
       expect(bot.session).toMatchObject({ sessionId, started: true });
       expect(attempts).toEqual([{ resumed: sessionId, sessionId }]);
-      if (mode === "resume-silent-delivered") expect(readFileSync(promptReceipt, "utf8")).toBe("user\n");
+      if (["resume-silent-delivered", "resume-drift", "resume-invalid-init"].includes(mode)) expect(readFileSync(promptReceipt, "utf8")).toBe("user\n");
       else expect(existsSync(promptReceipt)).toBe(false);
     }
     expect(bot.store.loadHead()).toMatchObject({ sessionId: bot.session.sessionId, started: true });

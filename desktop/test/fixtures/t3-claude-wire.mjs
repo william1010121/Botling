@@ -65,7 +65,8 @@ for await (const line of input) {
       hooks = req.hooks?.PreToolUse;
       answer(msg.request_id, {}, mode === "reject-init" ? "error" : "success");
     } else if (req.subtype === "mcp_set_servers") {
-      const expected = mode === "mcp-views" ? JSON.parse(process.env.T3_CLAUDE_TEST_VIEWS) : mode === "mcp-deny" ? ["botling", "approved"] : ["botling"];
+      const expected = mode === "mcp-views" ? JSON.parse(process.env.T3_CLAUDE_TEST_VIEWS)
+        : ["mcp-deny", "mcp-result"].includes(mode) ? ["botling", "approved"] : ["botling"];
       assert.deepEqual(Object.keys(req.servers).sort(), expected.sort());
       views = req.servers;
       server = views.botling;
@@ -107,6 +108,7 @@ for await (const line of input) {
   } else if (msg.type === "user") {
     appendFileSync(join(process.cwd(), "input-received"), "user\n");
     user = msg;
+    if (mode === "mcp-result" && user.message.content === "finish the turn") { result("original turn ended"); continue; }
     if (mode === "resume-silent-delivered" && resumed) process.exit(1);
     if (mode?.startsWith("swap-queue") && user.message.content.includes("Steer the original turn")) {
       out({ type: "command_lifecycle", command_uuid: user.uuid, state: "queued" });
@@ -122,7 +124,12 @@ for await (const line of input) {
       readPermission("before-started");
       continue;
     }
-    out({ type: "system", subtype: "init", session_id: sessionId });
+    const reportedId = resumed && mode === "resume-drift" ? randomUUID() : resumed && mode === "resume-invalid-init" ? null : sessionId;
+    if (mode === "resume-mcp-before-init" && resumed) {
+      const reply = await mcp("tools/call", { name: "app_notify_owner" });
+      appendFileSync(join(process.cwd(), "before-init"), `${reply.error?.code ?? 0}\n`);
+    }
+    out({ type: "system", subtype: "init", session_id: reportedId });
     out({ type: "command_lifecycle", command_uuid: user.uuid, state: "started" });
     if (mode?.startsWith("swap-queue")) {
       if (user.message.content.includes("Run the queued turn")) {
@@ -134,11 +141,22 @@ for await (const line of input) {
     if (mode === "swap-wire") {
       if (user.message.content === "next prompt") {
         appendFileSync(join(process.cwd(), "fresh-launch"), JSON.stringify({ resumed, sessionId, pid: process.pid, priority: user.priority }) + "\n");
-        readPermission("fresh-swap");
       }
+      readPermission("reused-approval-id");
       continue;
     }
     if (mode === "late-native") continue;
+    if (mode === "resume-mcp-before-init") {
+      readPermission("after-init");
+      continue;
+    }
+    if (mode === "mcp-result") {
+      void mcpRequest(views.approved, "tools/call", { name: "external_tool" }).then(async response => {
+        await response.arrayBuffer();
+        appendFileSync(join(process.cwd(), "mcp-result-status"), `${response.status}\n`);
+      });
+      continue;
+    }
     if (mode?.startsWith("resume-")) {
       result("fallback fixture complete");
       continue;
@@ -249,10 +267,17 @@ for await (const line of input) {
   } else if (msg.type === "control_response") {
     const id = msg.response.request_id;
     assert.equal(msg.response.subtype, "success");
+    if (mode === "resume-mcp-before-init") {
+      const reply = await mcp("tools/call", { name: "app_notify_owner" });
+      result(reply.error ? "post-init MCP rejected" : "post-init MCP allowed");
+      continue;
+    }
     if (mode === "swap-wire") {
-      assert.equal(id, "fresh-swap");
-      assert.equal(msg.response.response.behavior, "allow");
-      result("fresh swap complete");
+      assert.equal(id, "reused-approval-id");
+      if (resumed) {
+        assert.equal(msg.response.response.behavior, "allow");
+        result("fresh swap complete");
+      }
       continue;
     }
     if (mode === "late-native") {
