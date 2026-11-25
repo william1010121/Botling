@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { isUUID } from "../../store/records";
 import { canonicalJson, isPlainObject, type RegisteredMcpSession } from "../mcp-aggregator";
-import { COMMAND_STATES, commandEnded, type CommandState } from "../stream";
+import { COMMAND_STATES, commandEnded, type CommandState, type StreamItem } from "../stream";
 import type { T3ProvidersModule } from "./loader";
 
 const RECEIPT = "__botling_sdk_receipt";
@@ -23,6 +23,12 @@ export function claudeSdkMcpUserInput(args: Record<string, unknown>) {
   return input;
 }
 
+// Claude Worker projection only. Undefined means legacy, false means no attempt, null means a native wake.
+export const claudeWorkerTerminal: unique symbol = Symbol("Claude Worker terminal");
+export type ClaudeWorkerResult = Extract<StreamItem, { kind: "result" }> & {
+  [claudeWorkerTerminal]?: string | null | false;
+};
+
 interface Command {
   readonly id: string;
   readonly session: string;
@@ -41,6 +47,9 @@ export class ClaudeSdkMcpTurns {
   // A consumed UUID remains reserved until this query is revoked.
   private readonly lifecycle = new Map<string, { id: string; state: CommandState } | null>();
   private started?: string;
+  // Completion and result can arrive in either order. This receipt does not grant tool authority.
+  private resultCommand?: string;
+  private readonly results = new Map<string, string | null | false | true>();
   private readonly prompts = new Set<string>();
   private verifiedSession?: string;
   private active?: Command;
@@ -50,6 +59,7 @@ export class ClaudeSdkMcpTurns {
     private readonly requestedSession: string | undefined,
     private readonly onBoundary: () => void,
     private readonly verifyLifecycle = false,
+    private readonly workerResults = false,
   ) {}
 
   get isRevoked() { return this.revoked; }
@@ -96,6 +106,47 @@ export class ClaudeSdkMcpTurns {
     return true;
   }
 
+  private observeResult(message: Record<string, unknown>) {
+    if (!isUUID(message.uuid)) return;
+    const id = message.uuid.toLowerCase();
+    if (this.results.has(id)) return;
+    const echo = Array.isArray(message.user_message_uuids) ? message.user_message_uuids
+      : typeof message.user_message_uuid === "string" ? [message.user_message_uuid] : [];
+    const origin = isPlainObject(message.origin) ? message.origin : undefined;
+    const command = this.resultCommand;
+    if (command && (echo.length
+      ? echo.some(value => isUUID(value) && value.toLowerCase() === command)
+      : message.resume_reason === undefined && (!origin || origin.kind === "human"))) {
+      this.results.set(id, command);
+      this.resultCommand = undefined;
+      this.end();
+    } else {
+      // A background notification without its own model turn cannot replace a held report.
+      const wake = !command && !echo.length && message.resume_reason === undefined
+        && origin?.kind === "task-notification" && origin.subkind === undefined
+        && ((typeof message.num_turns === "number" && message.num_turns > 0) || message.is_error === true);
+      this.results.set(id, wake ? null : false);
+    }
+  }
+
+  allowsWorkerResult(uuid: unknown) {
+    if (!this.workerResults || this.revoked) return true;
+    if (!isUUID(uuid)) return false;
+    const receipt = this.results.get(uuid.toLowerCase());
+    return receipt !== undefined && receipt !== true;
+  }
+
+  takeWorkerResult(uuid: unknown) {
+    // Keep current-session diagnostics after revocation. They carry no report authority.
+    if (this.revoked) return false;
+    if (!isUUID(uuid)) return;
+    const id = uuid.toLowerCase();
+    const result = this.results.get(id);
+    if (result === undefined || result === true) return;
+    this.results.set(id, true);
+    return result;
+  }
+
   observe(message: unknown) {
     if (this.revoked || !isPlainObject(message) || typeof message.type !== "string") return;
     if (message.type === "control_request") {
@@ -119,13 +170,17 @@ export class ClaudeSdkMcpTurns {
       }
       this.verifiedSession = session;
     }
-    if (message.type === "result") this.end();
+    if (message.type === "result") {
+      if (this.workerResults) this.observeResult(message);
+      else this.end();
+    }
     if (!lifecycle || !isUUID(message.command_uuid)) return;
     const id = message.command_uuid.toLowerCase();
     if (this.verifyLifecycle && !this.admitLifecycle(message, id)) return;
     if (message.state === "started") {
       this.end();
       if (this.verifyLifecycle || this.offered.delete(id)) {
+        if (this.workerResults) this.resultCommand = id;
         let project!: () => void;
         const projected = new Promise<void>(resolve => { project = resolve; });
         this.active = {
@@ -135,6 +190,7 @@ export class ClaudeSdkMcpTurns {
       }
     } else if ((COMMAND_STATES as readonly unknown[]).includes(message.state) && commandEnded(message.state as CommandState)) {
       this.offered.delete(id);
+      if (message.state === "cancelled" && this.resultCommand === id) this.resultCommand = undefined;
       if (this.active?.id === id) this.end();
     }
   }
@@ -224,6 +280,8 @@ export class ClaudeSdkMcpTurns {
     this.revoked = true;
     this.offered.clear();
     this.lifecycle.clear();
+    this.results.clear();
+    this.resultCommand = undefined;
     this.prompts.clear();
     this.end();
   }

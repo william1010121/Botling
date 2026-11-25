@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { setTimeout as realDelay } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
 import { T3ClaudeHead } from "../../src/core/agent/t3-bridge/claude-head";
+import { claudeWorkerTerminal } from "../../src/core/agent/t3-bridge/claude-sdk-mcp";
 import * as t3Loader from "../../src/core/agent/t3-bridge/loader";
 import { T3BridgeRuntime } from "../../src/core/agent/t3-bridge/runtime";
 import type { ClaudeSdkPermissionContext, ClaudeSdkUserMessage } from "../../vendor/t3/t3-providers";
@@ -174,7 +175,8 @@ it("does not project lifecycle after a foreign session revoked native authority"
   const mode = "native-runner-revoked";
   const run = await start(mode, "acceptEdits", { v2: true, config: { harmless: true, env: { T3_CLAUDE_TEST_MODE: mode } } });
   try {
-    await until(() => run.items.some(item => item.kind === "result"), { what: "valid session result after revoked lifecycle" });
+    const result = await until(() => run.items.find(item => item.kind === "result"), { what: "valid session result after revoked lifecycle" });
+    expect(result).toMatchObject({ [claudeWorkerTerminal]: false });
     expect(run.items.filter(item => item.kind === "command")).toEqual([]);
   } finally { await run.close(); vi.unstubAllEnvs(); }
 });

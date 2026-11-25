@@ -326,12 +326,14 @@ posixTest.each(["hosted", "kit"] as const)("holds a real worker queue until the 
   } finally { run.release(); await workers.close(); clock.mockRestore(); await run.dispose("worker-finish"); }
 }, 15_000);
 
-posixTest("explicit Worker Stop clears its active card without delivering a report or replaying the run", async () => {
+posixTest("explicit Worker Stop clears the active card and the resumed run ignores the orphan result", async () => {
   const run = await fixture("kit");
+  vi.stubEnv("CLAUDE_FINISH_RESUME_ORPHAN", "1");
   const heads: ReturnType<typeof run.head>[] = [];
   const reports: { text: string; run: number }[] = [];
   const cards: { requestId: string; input: Record<string, unknown> }[] = [];
   const cancelled: string[] = [];
+  const resumedResults: string[] = [];
   const workers = new ClaudeWorkers({
     file: join(run.cwd, "workers.json"), cwd: () => run.cwd, home: run.cwd, base: () => run.config,
     ownerSessionId: () => "fixture-owner", subagentModel: () => null,
@@ -339,7 +341,10 @@ posixTest("explicit Worker Stop clears its active card without delivering a repo
     if (item.kind === "permission") cards.push({ requestId: item.requestId, input: item.input });
     if (item.kind === "permissionCancelled") cancelled.push(item.requestId);
   }, (_id, text, number) => { reports.push({ text, run: number }); return true; }, (settings, handlers) => {
-    const head = run.head(settings, handlers, true);
+    const head = run.head(settings, { ...handlers, onItem(item) {
+      if (settings.resume && item.kind === "result") resumedResults.push(item.text);
+      handlers.onItem(item);
+    } }, true);
     heads.push(head);
     return head;
   });
@@ -368,9 +373,71 @@ posixTest("explicit Worker Stop clears its active card without delivering a repo
     expect(heads).toHaveLength(2);
     expect(heads[1]!.config).toMatchObject({ resume: true, sessionId: heads[0]!.config.sessionId });
     expect(reports).toEqual([{ run: 2, text: expect.stringContaining("resumed report") }]);
+    expect(resumedResults).toEqual(["", "other command's result", "cancelled prior attempt", "resumed report"]);
     expect(run.events().filter(event => event.event === "prompt").map(event => event.content)).toEqual(["hold active approval", "new run after stop"]);
+    expect(await workers.sendToWorker(handoff.task_id, "kept-alive follow-up")).toMatchObject({ ok: true, how: "newRun", run: 3 });
+    await until(() => reports[1], { what: "a duplicate final cannot stall the next offer", timeout: 3000 });
+    expect(heads).toHaveLength(2);
+    expect(reports).toEqual([
+      { run: 2, text: expect.stringContaining("resumed report") },
+      { run: 3, text: expect.stringContaining("kept-alive report") },
+    ]);
+    expect(resumedResults).toEqual(["", "other command's result", "cancelled prior attempt", "resumed report", "kept-alive report"]);
   } finally { run.release(); await workers.close(); await run.dispose("worker-stop"); }
 }, 15_000);
+
+posixTest.each([
+  ["empty", "ended without a report"],
+  ["error", "error_during_execution"],
+  ["startup-failure", "process ended before its report"],
+] as const)("settles the Worker once on %s through the native route", async (resultCase, expected) => {
+  const run = await fixture("kit");
+  const reports: string[] = [];
+  const projected: string[] = [];
+  const workers = new ClaudeWorkers({
+    file: join(run.cwd, "workers.json"), cwd: () => run.cwd, home: run.cwd,
+    base: () => ({ ...run.config, env: { CLAUDE_FINISH_WORKER_RESULT: resultCase } }),
+    ownerSessionId: () => "fixture-owner", subagentModel: () => null,
+  }, () => {}, (_id, text) => { reports.push(text); return true; }, (settings, handlers) => run.head(settings, {
+    ...handlers, onItem(item) {
+      if (item.kind === "command") projected.push(item.state);
+      handlers.onItem(item);
+    },
+  }, true));
+  try {
+    const handoff = await workers.tool("app_handoff", { instructions: "one attempt" }) as { task_id: string };
+    await until(() => reports[0], { what: "owner received terminal outcome" });
+    expect(projected).toEqual(resultCase === "startup-failure" ? [] : ["queued", "started", "completed"]);
+    expect(reports).toEqual([expect.stringContaining(expected)]);
+    expect(reports[0]).toContain('status="failed"');
+    expect(reports[0]).not.toContain("unbound setup result");
+    expect(workers.core.get(handoff.task_id)?.run).toBe(1);
+  } finally { await workers.close(); await run.dispose(resultCase); }
+});
+
+posixTest("includes a witnessed native background wake in the same held Worker report", async () => {
+  const run = await fixture("kit");
+  const reports: string[] = [];
+  let held = false;
+  const workers = new ClaudeWorkers({
+    file: join(run.cwd, "workers.json"), cwd: () => run.cwd, home: run.cwd,
+    base: () => ({ ...run.config, env: { CLAUDE_FINISH_WORKER_RESULT: "background-wake" } }),
+    ownerSessionId: () => "fixture-owner", subagentModel: () => null,
+  }, () => {}, (_id, text) => { reports.push(text); return true; }, (settings, handlers) => run.head(settings, {
+    ...handlers, onItem(item) {
+      handlers.onItem(item);
+      if (item.kind === "result" && item.text === "held worker report") held = true;
+    },
+  }, true));
+  try {
+    await workers.tool("app_handoff", { instructions: "one run with a background wake" });
+    await until(() => held, { what: "first result projected into the Worker hold" });
+    expect(reports).toEqual([]);
+    writeFileSync(join(run.cwd, "release-initial"), "fixture done", { flag: "wx" });
+    await until(() => reports[0], { what: "owner received the report after the native wake" });
+    expect(reports).toEqual([expect.stringContaining("held worker report\n\nbackground worker report")]);
+  } finally { await workers.close(); await run.dispose("worker-wake"); }
+});
 
 posixTest.each([false, true])("ends the public input queue and still receives SDK drain output (initial SDK MCP: %s)", async sdkMcp => {
   const run = await fixture("kit");

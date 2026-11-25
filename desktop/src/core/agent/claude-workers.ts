@@ -28,6 +28,7 @@ import type { CodexItem } from "./codex";
 import { ARTIFACT_TOOL, isHaikuModel } from "./engine-layer";
 import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
+import { claudeWorkerTerminal, type ClaudeWorkerResult } from "./t3-bridge/claude-sdk-mcp";
 import type { WaitingOn } from "../worker-core/events";
 import { DEFAULT_SPEC_WRITERS } from "../spec-guard";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
@@ -199,6 +200,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   readonly engine = "claude" as const;
   readonly steersRunning = true;
   private procs = new Map<string, Proc>();
+  private readonly commands = new WeakMap<RunHandle, Set<string>>();
   private closed = false;
   /** app_notify_owner from a worker's process (its core's `notifyOwner`, set by the facade once the core exists). */
   notify?: (id: string, args: Record<string, unknown>) => unknown;
@@ -293,13 +295,12 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       proc.stream.newRun();
       proc.queued.clear();
       run.emit({ type: "session", conversationId: sessionId });
-      proc.head.send(words, randomUUID());
+      this.offer(proc.head, run, words);
       return;
     }
     this.spawn(proc, r, words, run, sessionId);
   }
 
-  /** Composes the worker's v2 system prompt. */
   private workerSystemPrompt(agentDefinition: string | null, shotCommand: string | null): string {
     return composeClaudeWorker({
       rules: this.options.rules?.(),
@@ -337,7 +338,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       // A worker a plugin started (M7-O03a, review F3/F4): never spec/ whatever its model, never the bot's skip-the-cards modes, and none of the "always allow" rules the user gave the bot (M7-O04).
       ...(r.engineData.pluginStarted === true ? { bypassPermissions: false, autoMode: false, askPermission: true, allowRules: [] } : {}),
     };
-    // A kept-alive process carries later runs too: its items belong to whichever run is under way.
     const machine = nonEmpty(r.engineData.machine);
     const remote = machine ? this.options.remote?.() : null;
     if (machine && !remote) throw new Error("This worker runs on another machine, and workers on other machines are not available here.");
@@ -347,7 +347,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
         if (proc.head !== head || proc.run !== run) return;
         reportWorkerProcess(pid, run, this.options);
       },
-      // Its app tools: a note to its owner, from the run under way in this process, and the browser tools.
       onAppTool: async (name, args) => {
         if (isBotTool(name)) {
           if (!this.options.browser) throw new Error("That tool is not available here.");
@@ -367,7 +366,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     proc.queued.clear();
     run.emit({ type: "session", conversationId: sessionId });
     if (head.pid > 0) reportWorkerProcess(head.pid, run, this.options);
-    head.send(words, randomUUID());
+    this.offer(head, run, words);
   }
 
   steer(r: Readonly<WorkerLedgerRecord>, words: string): boolean {
@@ -378,12 +377,18 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       return true;
     }
     if (!proc?.run || !proc.head?.running || proc.finishing === proc.head) return false;
-    // Words while it waits to try again after an API error: they go on with the turn in its place.
     if (proc.apiRetry) { clearApiRetry(proc); proc.run.emit({ type: "waitingOn", on: null }); }
-    const uuid = randomUUID();
-    proc.queued.add(uuid);
-    proc.head.send(words, uuid);
+    this.offer(proc.head, proc.run, words, proc.queued);
     return true;
+  }
+
+  private offer(head: ClaudeWorkerHead, run: RunHandle, text: string, queued?: Set<string>) {
+    const uuid = randomUUID();
+    const commands = this.commands.get(run) ?? new Set<string>();
+    commands.add(uuid);
+    this.commands.set(run, commands);
+    queued?.add(uuid);
+    head.send(text, uuid);
   }
 
   /**
@@ -442,14 +447,12 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     hold.timer.unref?.();
   }
 
-  /** What a held run waits for: the background work its finishing process still runs (the oldest first), else its end. */
   private waitingOn(proc: Proc): WaitingOn {
     const queued = proc.held?.words.length ?? 0;
     const task = [...proc.background.values()].sort((a, b) => a.since - b.since)[0];
     return task ? { ...task, queued } : { kind: "process", title: "", since: proc.finishingSince ?? proc.held?.since ?? Date.now(), queued };
   }
 
-  /** After a run: the process stays a while for a quick follow-up, then its input is closed (it sleeps). Not while it has background work running. */
   private keepAlive(proc: Proc, head: ClaudeWorkerHead) {
     proc.keepAlive = setTimeout(() => {
       proc.keepAlive = undefined;
@@ -466,7 +469,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   private onItem(id: string, head: ClaudeWorkerHead, item: StreamItem) {
     const proc = this.procs.get(id);
     if (!proc || proc.head !== head || this.closed) return;
-    // What it leaves running in the background, between runs too (it keeps the process awake; a held run names it).
     if (item.kind === "toolUse" && item.tool === "Monitor" && !item.parent) (proc.monitorCalls ??= new Set()).add(item.id);
     if (item.kind === "backgroundStarted") {
       const monitor = item.monitor || proc.monitorCalls?.has(item.id) === true;
@@ -481,11 +483,9 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
         if (gone?.kind === "monitor" || gone?.kind === "command") this.monitorChanged(proc);
       }
     }
-    // A turn begins while a report waits for a Monitor (its wake turn): its result, not a timer, ends the run.
     if (proc.monitorHold && (item.kind === "init" || item.kind === "delta" || item.kind === "textBlock" || item.kind === "assistantText" || item.kind === "toolUse" || item.kind === "toolResult")) proc.monitorHold.turn = true;
     const run = proc.run;
     if (item.kind === "init") {
-      // Its session exists now (later runs resume it); claude may name it differently.
       const data = proc.record?.engineData;
       if (!run || !item.sessionId || !UUID.test(item.sessionId)) return;
       if (data?.sessionStarted !== true || data.sessionId !== item.sessionId) run.setEngineData({ sessionStarted: true, sessionId: item.sessionId });
@@ -508,7 +508,10 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
         // Before the result it was read into the turn under way (no init, no result of its own): nothing more to wait for.
         if (proc.pendingResult) { clearTimeout(proc.settle); proc.settle = undefined; proc.pendingResult = undefined; }
         return;
-      case "result":
+      case "result": {
+        const terminal = (item as ClaudeWorkerResult)[claudeWorkerTerminal];
+        if (terminal === false || (terminal === null && !proc.monitorHold?.turn) ||
+          (typeof terminal === "string" && !this.commands.get(run)?.delete(terminal))) return;
         if (proc.queued.size) {
           // A follow-up sent during this turn was either read into it or gets a turn of its own right after.
           proc.pendingResult = item;
@@ -524,11 +527,11 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
         }
         this.end(proc, run, item);
         return;
+      }
       default: return;
     }
   }
 
-  /** The run's turn is over: the core classifies it. The process stays a while for a quick follow-up, then sleeps. */
   private end(proc: Proc, run: RunHandle, result: Extract<StreamItem, { kind: "result" }>, release = false) {
     if (proc.run !== run) return;
     const head = proc.head;
@@ -563,7 +566,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
           proc.apiRetry = undefined;
           if (proc.run !== run || proc.head !== head || !head.running || this.closed) return;
           run.emit({ type: "waitingOn", on: null });
-          head.send(API_RETRY_NOTE, randomUUID());
+          this.offer(head, run, API_RETRY_NOTE);
         }, delay);
         proc.apiRetry.unref?.();
         return;
@@ -589,11 +592,9 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     proc.finishing = undefined;
     proc.background.clear();
     proc.monitorCalls?.clear();
-    // Its leader exited; the tree it led is kept until it is confirmed gone (children may outlive it). A held run then
-    // goes into a new process on the same session, with every word that waited.
+    // Hold the next run until the entire previous tree is gone.
     void endTree(head, 1_500).then((gone) => {
-      // Only the check of the process the session is on acts: an earlier process's check answering late (a new
-      // process took the session since, and may be closing now) leaves the run held for that one alone.
+      // An earlier tree can finish its check after the session has moved to a new tree.
       const latest = proc.tree === head;
       if (gone && latest) proc.tree = undefined;
       const held = proc.held;
@@ -616,7 +617,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       if (result && run) { this.end(proc, run, result); return; }
     }
     if (!run || this.closed) return;
-    // Its process ended while its report waited for a Monitor: the report is good, the Monitor ended with the process.
     if (proc.monitorHold) { this.end(proc, run, proc.monitorHold.result, true); return; }
     proc.run = undefined;
     const carried = proc.carried;

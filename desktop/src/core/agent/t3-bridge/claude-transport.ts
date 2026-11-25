@@ -8,7 +8,7 @@ import { claudeEnvironment, MAX_CLI_LINE_CHARS } from "../runner";
 import type { StreamItem } from "../stream";
 import { isPlainObject, type RegisteredMcpSession } from "../mcp-aggregator";
 import type { T3ClaudeSession } from "./claude-session";
-import { claudeSdkMcpServers, type ClaudeSdkMcpTurns } from "./claude-sdk-mcp";
+import { claudeSdkMcpServers, claudeWorkerTerminal, type ClaudeSdkMcpTurns } from "./claude-sdk-mcp";
 import type { T3ProvidersModule } from "./loader";
 import type { ClaudeSdkPermissionContext, ClaudeSdkQuery } from "../../../../vendor/t3/t3-providers";
 
@@ -395,10 +395,26 @@ function observeNativeFrame(transport: ClaudeTransport, native: NonNullable<Clau
   }
   if (message.type === "result") {
     transport.interruptEnded?.();
-    if (host.current() && typeof message.uuid === "string" && !native.pendingResults.has(message.uuid)) {
+    const id = typeof message.uuid === "string" ? message.uuid.toLowerCase() : undefined;
+    if (host.current() && id && native.turns.allowsWorkerResult(message.uuid) && !native.pendingResults.has(id)) {
       let complete!: () => void;
       native.lastResult = new Promise<void>(resolve => { complete = resolve; });
-      native.pendingResults.set(message.uuid, complete);
+      native.pendingResults.set(id, complete);
     }
   }
+}
+
+/** Undefined keeps legacy results unchanged. A spent raw receipt cannot project again. */
+export function projectClaudeWorkerResult(turns: ClaudeSdkMcpTurns | undefined, message: unknown) {
+  if (!turns || !isPlainObject(message) || message.type !== "result") return;
+  const command = turns.takeWorkerResult(message.uuid);
+  return command === undefined ? false : { [claudeWorkerTerminal]: command };
+}
+
+export function completeNativeResult(transport: ClaudeTransport, message: unknown) {
+  if (!isPlainObject(message) || message.type !== "result" || typeof message.uuid !== "string") return;
+  const pending = transport.native?.pendingResults;
+  const id = message.uuid.toLowerCase();
+  pending?.get(id)?.();
+  pending?.delete(id);
 }

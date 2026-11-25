@@ -49,8 +49,9 @@ async function main() {
     is_backgrounded: true, description: "synthetic descendant", ...(subtype === "task_notification" ? { status: "completed" } : {}) });
   const delta = text => ({ parent_tool_use_id: null, event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
   const approval = id => ({ request_id: id, request: { subtype: "can_use_tool", tool_name: "Read", tool_use_id: id, input: { file_path: "synthetic-only" } } });
-  const result = text => send("result", { subtype: "success", result: text, is_error: false, num_turns: 1,
-    duration_ms: 1, duration_api_ms: 1, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: {}, permission_denials: [] });
+  const resultFields = (text, fields) => ({ subtype: "success", result: text, is_error: false, num_turns: 1,
+    duration_ms: 1, duration_api_ms: 1, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: {}, permission_denials: [], ...fields });
+  const result = (text, fields) => send("result", resultFields(text, fields));
   const ack = (id, response) => send("control_response", { response: { type: "control_response", subtype: "success", request_id: id, response } });
   record("leader-open", { session, resumed: !!resumed });
   let leafDone;
@@ -89,12 +90,55 @@ async function main() {
     } else if (message.type === "user") {
       const content = message.message.content;
       record("prompt", { content });
+      const orphan = resumed && process.env.CLAUDE_FINISH_RESUME_ORPHAN === "1" && content === "new run after stop";
+      const orphanId = randomUUID();
+      if (orphan) {
+        send("system", { subtype: "init" });
+        result("", { uuid: orphanId });
+      }
+      const resultCase = process.env.CLAUDE_FINISH_WORKER_RESULT;
+      if (resultCase === "startup-failure") {
+        send("system", { subtype: "init" });
+        result("unbound setup result");
+        process.exitCode = 17;
+        input.close();
+        process.stdin.destroy();
+        return;
+      }
       life(message, "queued");
       life(message, "started");
-      send("system", { subtype: "init" });
-      if (resumed) {
+      if (!orphan) send("system", { subtype: "init" });
+      if (resultCase === "empty" || resultCase === "error") {
         life(message, "completed");
-        result("resumed report");
+        if (resultCase === "empty") result("");
+        else result(undefined, { subtype: "error_during_execution", is_error: true, errors: ["synthetic active attempt failure"],
+          user_message_uuid: message.uuid });
+        continue;
+      }
+      if (resultCase === "background-wake") {
+        task("task_started");
+        result("held worker report");
+        await waitForFile("release-initial");
+        task("task_notification");
+        send("stream_event", delta("background wake output"));
+        result("", { origin: { kind: "task-notification" }, num_turns: 0 });
+        result("background worker report", { origin: { kind: "task-notification" } });
+        life(message, "completed");
+        continue;
+      }
+      if (resumed) {
+        if (orphan) {
+          result("replayed native frame", { uuid: orphanId.toUpperCase() });
+          result("other command's result", { user_message_uuid: randomUUID() });
+          result("cancelled prior attempt", { resume_reason: "interrupted_turn" });
+          const finalId = randomUUID();
+          process.stdout.write(frame("result", resultFields("resumed report", { uuid: finalId, user_message_uuids: [message.uuid] }))
+            + frame("result", resultFields("replayed final", { uuid: finalId.toUpperCase() })));
+          life(message, "completed");
+        } else {
+          life(message, "completed");
+          result(content === "kept-alive follow-up" ? "kept-alive report" : "resumed report");
+        }
         continue;
       }
       const leaf = spawn(process.execPath, [fileURLToPath(import.meta.url), "--drain-leaf"], { cwd, stdio: "ignore" });

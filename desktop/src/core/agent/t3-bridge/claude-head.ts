@@ -21,10 +21,10 @@ import { loadT3Providers, type T3ProvidersModule } from "./loader";
 import type { T3ClaudeSession } from "./claude-session";
 import type { T3BridgeRuntime } from "./runtime";
 import {
-  assertClaudeNativeReady, bindClaudeHttpViews, ClaudeNativeSetup, claudeTransportOptions, isMissingResumeResult,
-  matchesSession, nativeProcessLive, tryEndClaudeTransport, waitForClaudeTransportExit, within, type ClaudeTransport,
+  assertClaudeNativeReady, bindClaudeHttpViews, ClaudeNativeSetup, claudeTransportOptions, completeNativeResult,
+  isMissingResumeResult, matchesSession, nativeProcessLive, projectClaudeWorkerResult, tryEndClaudeTransport, waitForClaudeTransportExit, within, type ClaudeTransport,
 } from "./claude-transport";
-import { ClaudeSdkMcpTurns, claudeSdkMcpUserInput } from "./claude-sdk-mcp";
+import { claudeWorkerTerminal, ClaudeSdkMcpTurns, claudeSdkMcpUserInput } from "./claude-sdk-mcp";
 import type { ClaudeSdkPermissionContext, ClaudeSdkQuery, ClaudeSdkUserMessage } from "../../../../vendor/t3/t3-providers";
 
 interface ClaudeServices {
@@ -118,7 +118,7 @@ export class T3ClaudeHead {
         if (!useSdkMcp) return;
         for (const session of this.mcpViews.values()) if (!session.revoked) session.bumpEpoch();
       },
-      !!nativeRuntime,
+      !!nativeRuntime, !!nativeRuntime && this.worker,
     ) : undefined;
     const transport: ClaudeTransport = {
       sessionId, resume, fork, sdkMcp: useSdkMcp ? turns : undefined,
@@ -146,6 +146,7 @@ export class T3ClaudeHead {
             prepareFrame: message => {
               if (isPlainObject(message) && message.type === "command_lifecycle"
                 && (!this.current(transport) || !turns?.allowsLifecycle(message))) return;
+              if (isPlainObject(message) && message.type === "result" && !turns?.allowsWorkerResult(message.uuid)) return;
               const expected = transport.sessionId;
               return isPlainObject(message) && typeof message.session_id === "string"
                 && message.session_id !== expected && message.session_id.toLowerCase() === expected.toLowerCase()
@@ -155,13 +156,8 @@ export class T3ClaudeHead {
           },
           onFrame: message => {
             const frame = this.readFrame(transport, message);
-            if (!frame) return;
-            this.dispatch(transport, frame.items);
-            if (isPlainObject(message) && message.type === "result" && typeof message.uuid === "string") {
-              const pending = transport.native?.pendingResults;
-              pending?.get(message.uuid)?.();
-              pending?.delete(message.uuid);
-            }
+            if (frame) this.dispatch(transport, frame.items);
+            completeNativeResult(transport, message);
           },
         });
         if (!this.current(transport)) { await session.close(); return; }
@@ -354,12 +350,15 @@ export class T3ClaudeHead {
       void this.close(transport.resume ? "Claude did not verify the resumed conversation." : "Claude did not verify the conversation.").catch(() => {});
       return;
     }
+    const terminal = projectClaudeWorkerResult(this.worker ? transport.native?.turns : undefined, message);
+    if (terminal === false) return;
     transport.printed = true;
     trackClaudeForegroundAgents(this.foregroundAgents, message);
     const items = this.speed.observe(message, Date.now()).map((request): StreamItem => ({ kind: "request", request }));
     for (const item of parseClaudeMessage(message)) {
       if (item.kind === "init" && expectedId) item.sessionId = expectedId;
-      this.trackCommand(transport, item);
+      if (terminal && item.kind === "result") Object.assign(item, terminal);
+      if (!terminal || item.kind !== "result" || terminal[claudeWorkerTerminal] !== false) this.trackCommand(transport, item);
       items.push(item);
     }
     return { items, expectedId };
