@@ -10,7 +10,9 @@ const mode = process.env.T3_CODEX_WIRE_MODE;
 const threadId = mode === "empty-thread-id" ? "" : "ce3bed06-708b-4e13-9e37-f809bacb9c0e";
 const model = "gpt-6-luna";
 const cwd = process.cwd();
-const goalStop = mode === "goal-stop" || mode === "goal-stop-no-reply";
+const orphanGoal = mode === "goal-stop-orphan";
+const goalStop = orphanGoal || mode === "goal-stop" || mode === "goal-stop-no-reply";
+const followOnTurnId = "fixture-goal-follow-on";
 const worker = mode === "worker" || goalStop || mode?.startsWith("stale-");
 const auto = mode === "auto";
 const approvalPolicy = worker ? "never" : auto ? "on-request" : "untrusted";
@@ -129,8 +131,9 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (goal?.status === "paused") assert.deepEqual(params, { threadId, status: "active" });
     if (goal?.status === "active") {
       assert.deepEqual(params, { threadId, status: "paused" });
-      writeFileSync(join(cwd, "goal-pause-seen"), "", { flag: "wx" });
-      if (mode === "goal-stop-no-reply") continue;
+      const seen = turn?.id === followOnTurnId ? "follow-on-pause-seen" : "goal-pause-seen";
+      writeFileSync(join(cwd, seen), "", { flag: "wx" });
+      if (orphanGoal || mode === "goal-stop-no-reply") continue;
     }
     goal = { threadId, objective: "Fixture objective", status: params.status, createdAt: 1, updatedAt: 2, timeUsedSeconds: 0, tokensUsed: 0 };
     send({ id, result: { goal } });
@@ -192,11 +195,18 @@ for await (const line of createInterface({ input: process.stdin })) {
       } });
     }
   } else if (method === "turn/interrupt") {
-    if (goalStop) writeFileSync(join(cwd, "goal-interrupt-seen"), "", { flag: "wx" });
+    if (goalStop) {
+      const seen = turn.id === followOnTurnId ? "follow-on-interrupt-seen" : "goal-interrupt-seen";
+      writeFileSync(join(cwd, seen), params.turnId, { flag: "wx" });
+    }
     assert.equal(params.threadId, threadId);
     assert.equal(params.turnId, turn.id);
     send({ id, result: {} });
     finish("interrupted");
+    if (orphanGoal && turn.id !== followOnTurnId) {
+      turn = { ...turn, id: followOnTurnId, startedAt: 3 };
+      send({ method: "turn/started", params: { threadId, turn } });
+    }
   } else {
     assert.fail("Unexpected method in the Codex wire fixture.");
   }

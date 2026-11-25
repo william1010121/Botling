@@ -150,7 +150,7 @@ it.each(["/goal Fixture objective", "/goal clear"])("refuses %s after the Worker
   }
 });
 
-it.each(["goal-stop", "goal-stop-no-reply"])("interrupts a revoked Worker even when goal pause never answers (%s)", async mode => {
+it.each(["goal-stop", "goal-stop-no-reply", "goal-stop-orphan"])("interrupts a revoked Worker even when goal pause never answers (%s)", async mode => {
   const cwd = tempDir("t3-codex-goal-stop");
   const peer = await wire(cwd, mode, { scope: "worker" });
   const record = workerRecord();
@@ -164,8 +164,16 @@ it.each(["goal-stop", "goal-stop-no-reply"])("interrupts a revoked Worker even w
     expect(session.interrupt()).toBe(stopping);
     const outcome = stopping.then(value => ({ value }), error => ({ error }));
     await until(() => existsSync(join(cwd, "goal-pause-seen")), { what: "native goal pause sent" });
-    await until(() => existsSync(join(cwd, "goal-interrupt-seen")), { timeout: 3_000, what: "native interrupt after goal pause" });
+    const original = join(cwd, "goal-interrupt-seen");
+    await until(() => existsSync(original), { timeout: 3_000, what: "native interrupt after goal pause" });
+    expect(readFileSync(original, "utf8")).toBe("fixture-turn-1");
     expect(await outcome).toEqual({ value: true });
+    if (mode === "goal-stop-orphan") {
+      await until(() => existsSync(join(cwd, "follow-on-pause-seen")), { what: "orphan follow-on pause sent" });
+      const followOn = join(cwd, "follow-on-interrupt-seen");
+      await until(() => existsSync(followOn), { timeout: 3_000, what: "orphan follow-on native interrupt after its pause" });
+      expect(readFileSync(followOn, "utf8")).toBe("fixture-goal-follow-on");
+    }
     expect((await terminal(peer.events, 1)).status).toBe("interrupted");
     expect(alive(peer.pids[0])).toBe(true);
   } finally {
