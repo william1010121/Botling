@@ -29,6 +29,36 @@ function setup() {
   return { turns, session, requested, prompt, ended, started, bind, init, issue, extra };
 }
 
+it("reserves a consumed lifecycle UUID across commands until retirement", () => {
+  const session = randomUUID();
+  const turns = new ClaudeSdkMcpTurns(session, vi.fn(), true);
+  const command = randomUUID();
+  const queued = { type: "command_lifecycle", session_id: session, command_uuid: command, state: "queued",
+    uuid: "01234567-89ab-4cde-8fab-0123456789ab" };
+  turns.offer(command);
+  turns.observe(queued);
+  expect(turns.takeLifecycle(queued)).toBe(true);
+  const alias = { ...queued, state: "started", uuid: queued.uuid.toUpperCase() };
+  turns.observe(alias);
+  expect(turns.takeLifecycle(alias)).toBe(false);
+
+  for (const state of ["started", "completed"]) {
+    const event = { ...queued, state, uuid: randomUUID() };
+    turns.observe(event);
+    expect(turns.takeLifecycle(event)).toBe(true);
+    expect(turns.takeLifecycle(event)).toBe(false);
+  }
+
+  const next = { ...queued, command_uuid: randomUUID() };
+  turns.offer(next.command_uuid);
+  turns.observe(next);
+  expect(turns.takeLifecycle(next)).toBe(false);
+  turns.revoke();
+  const late = { ...next, uuid: randomUUID() };
+  turns.observe(late);
+  expect(turns.takeLifecycle(late)).toBe(false);
+});
+
 it("requires a verified init, prompt hook and matching one-shot native tool metadata", () => {
   const run = setup();
   const { turns, issue, requested, extra } = run;

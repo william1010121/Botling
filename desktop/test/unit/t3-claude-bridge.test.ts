@@ -146,6 +146,29 @@ it("projects only legitimate command lifecycle events from the formal Claude run
   } finally { await run.close(); vi.unstubAllEnvs(); }
 });
 
+it("keeps a consumed lifecycle UUID out of the formal queue on replay", async () => {
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+  const run = await start("native-runner-lifecycle-replay", "acceptEdits", { v2: true });
+  const commands = () => run.items.filter(item => item.kind === "command");
+  const queued = { kind: "command", id: run.messageId, state: "queued" };
+  try {
+    await until(() => commands().some(item => item.state === "queued"), { what: "queued projected before UUID replay" });
+    expect(await run.head.applySettings({ model: "sonnet" })).toBe(true);
+    await until(() => run.items.some(item => item.kind === "delta" && item.text === "replay received"),
+      { what: "projection reached the frame following the replays" });
+    expect(commands()).toEqual([queued]);
+
+    expect(await run.head.applySettings({ model: "haiku" })).toBe(true);
+    await until(() => run.items.some(item => item.kind === "result" && item.text === "fresh lifecycle result"),
+      { what: "fresh UUID started and completed" });
+    expect(commands()).toEqual([
+      queued,
+      { kind: "command", id: run.messageId, state: "started" },
+      { kind: "command", id: run.messageId, state: "completed" },
+    ]);
+  } finally { await run.close(); vi.unstubAllEnvs(); }
+});
+
 it("does not project lifecycle after a foreign session revoked native authority", async () => {
   vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
   const mode = "native-runner-revoked";
@@ -164,7 +187,7 @@ it("drops lifecycle from a retiring query before the next native generation star
     await until(() => run.items.some(item => item.kind === "command" && item.state === "queued"), { what: "original command queued" });
     const oldPid = run.pid;
     run.head.interrupt();
-    run.config.env!.T3_CLAUDE_TEST_MODE = "native-runner-sdk";
+    run.config.env!.T3_CLAUDE_TEST_MODE = "native-runner-replay-replacement";
     const next = randomUUID();
     run.head.send("new generation", next);
     await until(() => run.items.some(item => item.kind === "result" && item.text === "native runner result"),

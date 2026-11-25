@@ -37,7 +37,9 @@ const approvalProjection = mode === "sdk-approval-projection" || mode === "nativ
 const initialSdk = approvalProjection || [
   "native-runner-retired", "native-runner-sdk", "native-runner-pending", "native-runner-wrong-source",
   "native-runner-hold-init", "native-runner-reject-init", "native-runner-wrong-init", "native-runner-foreign-before-offer",
+  "native-runner-lifecycle-replay", "native-runner-replay-replacement",
 ].includes(mode);
+const queuedEventId = "01234567-89ab-4cde-8fab-0123456789ab";
 const hookProbes = new Map();
 const hookReplies = new Map();
 function mcpRequest(view, method, params) {
@@ -49,8 +51,8 @@ function mcpRequest(view, method, params) {
 async function mcp(method, params, view = server) {
   return (await mcpRequest(view, method, params)).json();
 }
-function lifecycle(command, state, nativeSession = sessionId) {
-  out({ type: "command_lifecycle", command_uuid: command, state, uuid: randomUUID(), session_id: nativeSession });
+function lifecycle(command, state, nativeSession = sessionId, uuid = randomUUID()) {
+  out({ type: "command_lifecycle", command_uuid: command, state, uuid, session_id: nativeSession });
 }
 function result(text, id = sessionId) {
   if (formal) lifecycle(user.uuid, "completed");
@@ -122,6 +124,19 @@ for await (const line of input) {
       assert.fail("the hosted blank title cannot rename a resumed session");
     } else if (formal && ["set_model", "apply_flag_settings"].includes(req.subtype)) {
       appendFileSync(join(process.cwd(), "native-controls"), JSON.stringify(req) + "\n");
+      if (mode === "native-runner-lifecycle-replay" && req.subtype === "set_model") {
+        if (req.model === "sonnet") {
+          lifecycle(user.uuid, "queued", sessionId, queuedEventId);
+          lifecycle(user.uuid, "started", sessionId, queuedEventId);
+          turnFrame("stream_event", sessionId, "replay received");
+        } else {
+          const fresh = randomUUID();
+          lifecycle(user.uuid, "started", sessionId, fresh);
+          lifecycle(user.uuid, "started", sessionId, fresh);
+          lifecycle(user.uuid, "started");
+          result("fresh lifecycle result");
+        }
+      }
       answer(msg.request_id, {});
     } else if (req.subtype === "mcp_set_servers") {
       const expected = mode === "mcp-views" ? JSON.parse(process.env.T3_CLAUDE_TEST_VIEWS)
@@ -168,7 +183,7 @@ for await (const line of input) {
       if (mode === "swap-wire" || mode === "swap-queue") result("");
       if (mode === "v2-steer-race") result("interrupted wire");
       if (mode === "native-runner-retired") {
-        lifecycle(user.uuid, "started");
+        lifecycle(user.uuid, "started", sessionId, queuedEventId);
         result("retired generation");
       }
       if (mode === "hold") appendFileSync(join(process.cwd(), "interrupt-received"), "interrupt\n");
@@ -207,11 +222,11 @@ for await (const line of input) {
         lifecycle(msg.uuid, "completed");
       }
       if (mode === "native-runner-revoked") lifecycle(msg.uuid, "started", randomUUID());
-      if (mode === "native-runner-retired") {
-        lifecycle(msg.uuid, "queued");
+      if (mode === "native-runner-retired" || mode === "native-runner-lifecycle-replay") {
+        lifecycle(msg.uuid, "queued", sessionId, queuedEventId);
         continue;
       }
-      lifecycle(msg.uuid, "started");
+      lifecycle(msg.uuid, "started", sessionId, mode === "native-runner-replay-replacement" ? queuedEventId : undefined);
       if (noisy) lifecycle(msg.uuid, "started");
       result("native runner result");
       continue;
