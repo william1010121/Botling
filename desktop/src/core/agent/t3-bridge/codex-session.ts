@@ -18,6 +18,7 @@ export interface T3CodexSessionInput {
   readonly instructions: string;
   readonly resumeNativeThreadId?: string;
   readonly policy?: { readonly scope: "head" | "worker"; readonly autoMode: boolean; readonly bypassPermissions: boolean; readonly writableRoots?: readonly string[] };
+  readonly workerCurrent?: () => boolean;
   readonly workerCommandApproval?: (request: Readonly<CodexCommandApproval>) => "accept" | "decline" | undefined;
   readonly mcpSession: Pick<RegisteredMcpSession, "url" | "token" | "scope" | "revoke">;
   readonly onEvent: (event: T3ProviderEvent) => void;
@@ -47,7 +48,16 @@ interface ActiveTurn {
   stopping?: Promise<boolean>;
 }
 
+const APPROVAL_KINDS = new Set(["command", "file-change", "file-read", "permission"]);
+
+class CodexWorkerAuthorityError extends Error {
+  constructor() {
+    super("Codex worker run is no longer active.");
+  }
+}
+
 function nativeSteerRefused(error: unknown): boolean {
+  if ((error as { cause?: unknown } | undefined)?.cause instanceof CodexWorkerAuthorityError) return true;
   const refused = error as { _tag?: string; cause?: { _tag?: string; method?: string; operation?: string } } | undefined;
   return refused?._tag === "ProviderAdapterSteerRunError"
     && refused.cause?._tag === "CodexAppServerRequestError"
@@ -73,6 +83,14 @@ export async function openCodexSession(
   const threadId = randomUUID();
   const modelSelection = { instanceId, model: input.model };
   const policy = input.policy;
+  const worker = policy?.scope === "worker";
+  function hasWorkerAuthority() {
+    try {
+      return !worker || input.workerCurrent?.() === true;
+    } catch {
+      return false;
+    }
+  }
   const runtimeMode = policy === undefined ? "approval-required"
     : policy.bypassPermissions ? "full-access" : policy.autoMode ? "auto" : "auto-accept-edits";
   const approvalPolicy = !policy ? "untrusted" : policy.bypassPermissions ? "never" : "on-request";
@@ -148,7 +166,7 @@ export async function openCodexSession(
     }
     if (active && event.type === "runtime_request.updated" && event.runtimeRequest?.providerTurnId === active.id) {
       const request = event.runtimeRequest;
-      if (request?.id && request.status === "pending" && (request.kind === "command" || request.kind === "file-change" || request.kind === "permission")) {
+      if (request?.id && request.status === "pending" && request.kind && APPROVAL_KINDS.has(request.kind)) {
         if (!active.approvals.has(request.id)) active.approvals.set(request.id, event);
       }
     }
@@ -162,6 +180,7 @@ export async function openCodexSession(
   }
   try {
     if (input.mcpSession.scope !== (policy?.scope ?? "head")) throw new Error("Codex MCP scope does not match the session.");
+    if (!hasWorkerAuthority()) throw new CodexWorkerAuthorityError();
     scope = await run(Scope.make());
     const { session, providerThread, appThread } = await run(Effect.gen(function* () {
       const mcpSessions = yield* (t3.McpProviderSessions as Services).McpProviderSessions;
@@ -187,7 +206,7 @@ export async function openCodexSession(
           if (Number.isSafeInteger(pid) && pid > 0) input.onProcessPid?.(pid);
           const layer = yield* Layer.build((t3.CodexClient as Services).layerChildProcess(handle));
           const client = yield* Effect.service((t3.CodexClient as Services).CodexAppServerClient).pipe(Effect.provide(layer));
-          const decide = policy?.scope === "worker" ? input.workerCommandApproval : undefined;
+          const decide = worker ? input.workerCommandApproval : undefined;
           const launchPosture = { approvalPolicy, approvalsReviewer, sandbox };
           const confirmed = (result: { approvalPolicy?: unknown; approvalsReviewer?: unknown; sandbox?: { type?: unknown } } | null) => {
             const sandboxType = policy?.bypassPermissions ? "dangerFullAccess" : policy ? "workspaceWrite" : "readOnly";
@@ -199,29 +218,47 @@ export async function openCodexSession(
           return {
             ...client,
             request(method: string, params: Record<string, unknown>) {
-              return method === "thread/start"
-                ? client.request(method, { ...params, ...launchPosture }).pipe(Effect.flatMap(confirmed))
-                : client.request(method, params);
+              if (method === "thread/start") {
+                return Effect.suspend(() => hasWorkerAuthority()
+                  ? client.request(method, { ...params, ...launchPosture }).pipe(Effect.flatMap(confirmed))
+                  : Effect.fail(new CodexWorkerAuthorityError()));
+              }
+              if (worker && (method === "turn/start" || method === "turn/steer")) {
+                return Effect.suspend(() => hasWorkerAuthority()
+                  ? client.request(method, params)
+                  : Effect.fail(new CodexWorkerAuthorityError()));
+              }
+              return client.request(method, params);
             },
             raw: {
               ...client.raw,
               request(method: string, params: Record<string, unknown>) {
                 return method === "thread/resume"
-                  ? client.raw.request(method, { ...params, ...launchPosture }).pipe(Effect.flatMap(confirmed))
+                  ? Effect.suspend(() => hasWorkerAuthority()
+                    ? client.raw.request(method, { ...params, ...launchPosture }).pipe(Effect.flatMap(confirmed))
+                    : Effect.fail(new CodexWorkerAuthorityError()))
                   : client.raw.request(method, params);
               },
             },
-            handleServerRequest(method: string, handleRequest: (payload: unknown) => unknown) {
-              if (method !== "item/commandExecution/requestApproval") return client.handleServerRequest(method, handleRequest);
+            handleServerRequest(method: string, handleRequest: (payload: unknown) => any) {
+              const command = method === "item/commandExecution/requestApproval";
+              const permissions = method === "item/permissions/requestApproval";
+              if (!command && !permissions && method !== "item/fileChange/requestApproval") {
+                return client.handleServerRequest(method, handleRequest);
+              }
+              const declined = permissions ? { permissions: {}, scope: "turn" } : { decision: "decline" };
               return client.handleServerRequest(method, (request: CodexCommandApproval) => Effect.suspend(() => {
-                if (!nativeThreadId || request.threadId !== nativeThreadId || !active?.nativeId || request.turnId !== active.nativeId || active.stopping) {
-                  return Effect.succeed({ decision: "decline" });
-                }
+                const turn = active;
+                const current = () => !closing && active === turn && !!nativeThreadId && request.threadId === nativeThreadId
+                  && !!turn?.nativeId && request.turnId === turn.nativeId && !turn.stopping && hasWorkerAuthority();
+                if (!current()) return Effect.succeed(declined);
                 try {
-                  const decision = decide?.(request);
-                  return decision === undefined ? handleRequest(request) : Effect.succeed({ decision });
+                  const decision = command ? decide?.(request) : undefined;
+                  const response = decision === undefined ? handleRequest(request) : Effect.succeed({ decision });
+                  // The native handler can wait for a human decision while the Worker run is replaced.
+                  return response.pipe(Effect.map((result: unknown) => current() ? result : declined));
                 } catch {
-                  return Effect.succeed({ decision: "decline" });
+                  return Effect.succeed(declined);
                 }
               }));
             },
@@ -289,6 +326,7 @@ export async function openCodexSession(
       nativeThreadId: confirmedThreadId,
       async startTurn(text, messageId) {
         if (closing) throw new Error("Codex transport is closed.");
+        if (!hasWorkerAuthority()) throw new CodexWorkerAuthorityError();
         if (active) throw new Error("Codex already has an active turn.");
         let readyResolve!: () => void;
         const ready = new Promise<void>(resolve => { readyResolve = resolve; });
@@ -298,12 +336,13 @@ export async function openCodexSession(
         };
         active = turn;
         try {
-          await run(session.startTurn({
+          await run(Effect.suspend(() => closing || active !== turn || !hasWorkerAuthority()
+            ? Effect.fail(new CodexWorkerAuthorityError()) : session.startTurn({
             appThread, threadId, providerThread, runId: turn.runId, rootNodeId: randomUUID(),
             runOrdinal: turn.ordinal, providerTurnOrdinal: turn.ordinal, attemptId: turn.attemptId,
             nativeThreadHasTurns: input.resumeNativeThreadId !== undefined || turn.ordinal > 1,
             runtimePolicy, modelSelection, message: message(text, messageId),
-          }));
+          })));
         } catch (error) {
           turn.readyResolve();
           if (active === turn) active = undefined;
@@ -312,10 +351,10 @@ export async function openCodexSession(
       },
       async steer(text, messageId) {
         const turn = active;
-        if (!turn) return false;
+        if (!turn || !hasWorkerAuthority()) return false;
         await turn.ready;
         return run(Effect.suspend(() => {
-          if (closing || active !== turn || !turn.id || turn.stopping) return Effect.succeed(false);
+          if (closing || active !== turn || !turn.id || turn.stopping || !hasWorkerAuthority()) return Effect.succeed(false);
           return session.steerTurn({ threadId, providerThread, providerTurnId: turn.id, runId: turn.runId, message: message(text, messageId) })
             .pipe(Effect.as(true), Effect.catch((error: unknown) => nativeSteerRefused(error) ? Effect.succeed(false) : Effect.fail(error)));
         }));
@@ -341,7 +380,9 @@ export async function openCodexSession(
         return run(Effect.suspend(() => {
           if (closing || !turn || active !== turn || turn.stopping || !turn.approvals.get(requestId)) return Effect.succeed(false);
           turn.approvals.set(requestId, null);
-          return session.respondToRuntimeRequest({ requestId, decision: allow ? "accept" : "decline" }).pipe(Effect.as(true));
+          const authorized = hasWorkerAuthority();
+          return session.respondToRuntimeRequest({ requestId, decision: allow && authorized ? "accept" : "decline" })
+            .pipe(Effect.map(() => authorized && hasWorkerAuthority()));
         }));
       },
       async verifyRestart(nativeTurnId) {

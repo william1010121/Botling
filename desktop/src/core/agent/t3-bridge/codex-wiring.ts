@@ -5,7 +5,7 @@ import type { WorkerLedgerRecord } from "../../worker-core";
 import type { T3CodexSessionInput } from "./codex-session";
 import type { T3BridgeRuntime } from "./runtime";
 
-type SessionInput = Omit<T3CodexSessionInput, "resumeNativeThreadId" | "policy" | "workerCommandApproval">;
+type SessionInput = Omit<T3CodexSessionInput, "resumeNativeThreadId" | "policy" | "workerCommandApproval" | "workerCurrent">;
 type Policy = Omit<NonNullable<T3CodexSessionInput["policy"]>, "scope">;
 
 export async function openCodexHeadTransport(
@@ -48,9 +48,14 @@ export async function openCodexWorkerTransport(
   signal?: AbortSignal,
 ) {
   function live() {
-    const record = run.current();
-    return record?.id === run.taskId && record.run === run.number && record.status === "running" && !record.cleanup
-      ? record : undefined;
+    try {
+      const record = run.current();
+      return record?.id === run.taskId && record.run === run.number && record.engine === "codex"
+        && record.status === "running" && !record.cleanup
+        ? record : undefined;
+    } catch {
+      return undefined;
+    }
   }
   const initial = live();
   if (!initial) {
@@ -61,6 +66,7 @@ export async function openCodexWorkerTransport(
     ...input,
     policy: { ...policy, scope: "worker" },
     ...(initial.conversationId ? { resumeNativeThreadId: initial.conversationId } : {}),
+    workerCurrent: () => !!live(),
     workerCommandApproval(request) {
       const record = live();
       if (!record) return "decline";

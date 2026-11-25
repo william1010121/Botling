@@ -1,15 +1,16 @@
 // Minimal app-server peer for the vendored Codex V2 adapter. It never executes commands.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { setTimeout } from "node:timers/promises";
 
 const mode = process.env.T3_CODEX_WIRE_MODE;
 const threadId = mode === "empty-thread-id" ? "" : "ce3bed06-708b-4e13-9e37-f809bacb9c0e";
 const model = "gpt-6-luna";
 const cwd = process.cwd();
-const worker = mode === "worker";
+const worker = mode === "worker" || mode?.startsWith("stale-");
 const auto = mode === "auto";
 const approvalPolicy = worker ? "never" : auto ? "on-request" : "untrusted";
 const approvalsReviewer = auto ? "auto_review" : "user";
@@ -23,6 +24,14 @@ let turns = 0;
 let turn;
 let server;
 const send = frame => process.stdout.write(JSON.stringify(frame) + "\n");
+async function gate(name) {
+  writeFileSync(join(cwd, `${name}-seen`), "", { flag: "wx" });
+  const deadline = Date.now() + 5_000;
+  while (!existsSync(join(cwd, `${name}-release`))) {
+    assert.ok(Date.now() < deadline, `Timed out waiting on ${name}`);
+    await setTimeout(10);
+  }
+}
 if (process.env.T3_CODEX_WIRE_DESCENDANT === "1") {
   const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
   await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
@@ -57,6 +66,12 @@ for await (const line of createInterface({ input: process.stdin })) {
       finish("completed");
     } else if (id === "stop-pending") {
       assert.deepEqual(result, { decision: "decline" });
+    } else if (id === "file-read") {
+      assert.deepEqual(result, { permissions: { fileSystem: { read: [join(cwd, "read-me")] } }, scope: "turn" });
+      finish("completed");
+    } else if (id === "stale-answer") {
+      assert.deepEqual(result, { decision: "decline" });
+      finish("completed");
     } else {
       assert.fail("Unexpected response in the Codex wire fixture.");
     }
@@ -71,6 +86,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "initialized") {
     continue;
   } else if (method === "config/read") {
+    if (mode === "stale-start" && server) await gate("turn-config");
     send({ id, result: { config: {}, origins: {} } });
   } else if (method === "thread/start" || method === "thread/resume") {
     assert.equal(params.approvalPolicy, approvalPolicy);
@@ -104,6 +120,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       items: [{ id: "saved-message", type: "agentMessage", phase: "final_answer", text: "Saved result." }],
     }] } } });
   } else if (method === "turn/start") {
+    if (mode === "stale-start") writeFileSync(join(cwd, "unexpected-start"), "");
     assert.notEqual(mode, "restart");
     assert.equal(params.threadId, threadId);
     assert.equal(params.approvalPolicy, approvalPolicy);
@@ -113,9 +130,10 @@ for await (const line of createInterface({ input: process.stdin })) {
     turn = { id: `fixture-turn-${++turns}`, items: [], itemsView: "notLoaded", status: "inProgress",
       error: null, startedAt: 1, completedAt: null, durationMs: null };
     const turnId = turn.id;
+    if (mode === "stale-steer") await gate("native-turn-start");
     send({ id, result: { turn } });
     send({ method: "turn/started", params: { threadId, turn } });
-    if ((["interactive", "late-steer"].includes(mode) && turns === 1) || mode === "crash" || worker) continue;
+    if ((["interactive", "late-steer"].includes(mode) && turns === 1) || mode === "crash" || mode === "file-read" || worker) continue;
     const response = await fetch(server.url, {
       method: "POST", headers: { ...server.http_headers, "Content-Type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "app_routines", arguments: {} } }),
@@ -127,6 +145,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     send({ method: "item/completed", params: { item, threadId, turnId, completedAtMs: 2 } });
     finish("completed", item);
   } else if (method === "turn/steer") {
+    if (mode === "stale-steer") writeFileSync(join(cwd, "unexpected-steer"), "");
     assert.equal(params.threadId, threadId);
     assert.equal(params.expectedTurnId, turn.id);
     assert.equal(params.input[0]?.text, "Steer the fixture.");
@@ -137,8 +156,15 @@ for await (const line of createInterface({ input: process.stdin })) {
       continue;
     }
     send({ id, result: { turnId: turn.id } });
-    if (worker && turns === 1) requestApproval("accept-once", process.env.T3_CODEX_WIRE_COMMAND);
-    if (worker && turns === 2) requestApproval("stop-pending", process.env.T3_CODEX_WIRE_COMMAND);
+    if (mode === "worker" && turns === 1) requestApproval("accept-once", process.env.T3_CODEX_WIRE_COMMAND);
+    if (mode === "worker" && turns === 2) requestApproval("stop-pending", process.env.T3_CODEX_WIRE_COMMAND);
+    if (mode === "stale-answer") requestApproval("stale-answer", "echo manual approval");
+    if (mode === "file-read") {
+      send({ id: "file-read", method: "item/permissions/requestApproval", params: {
+        threadId, turnId: turn.id, itemId: "file-read", environmentId: "local", cwd, startedAtMs: 1,
+        permissions: { fileSystem: { read: [join(cwd, "read-me")] } }, reason: "Read fixture file",
+      } });
+    }
   } else if (method === "turn/interrupt") {
     assert.equal(params.threadId, threadId);
     assert.equal(params.turnId, turn.id);

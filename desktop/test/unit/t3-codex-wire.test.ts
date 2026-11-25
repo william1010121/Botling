@@ -47,6 +47,89 @@ async function wire(cwd: string, mode: string, options: { command?: string; scop
   return { runtime, input, events, failures, pids, close };
 }
 
+function workerRecord(): WorkerLedgerRecord {
+  return {
+    v: 3, id: randomUUID(), engine: "codex", adapter: "codex-thread", name: "Fixture", instructions: "Fixture",
+    type: null, ownerSessionId: randomUUID(), run: 1, status: "running", report: { state: "none", attempts: 0 },
+    conversationId: nativeThreadId, processes: [], createdAt: 0, runStartedAt: 0, endedAt: null, engineData: {},
+  };
+}
+
+async function pendingApproval(events: T3ProviderEvent[], kind: string) {
+  const pending = await until(() => {
+    const request = events.find(event => event.type === "runtime_request.updated"
+      && event.runtimeRequest?.status === "pending" && event.runtimeRequest.kind === kind)?.runtimeRequest;
+    return request?.id || undefined;
+  }, { what: `pending ${kind} approval` });
+  return pending;
+}
+
+it("answers a native file-read request for this turn exactly once and lets the turn finish", async () => {
+  const cwd = tempDir("t3-codex-read");
+  const peer = await wire(cwd, "file-read");
+  try {
+    const session = await peer.runtime.openCodexSession(await peer.input());
+    await session.startTurn("Run the fixture.", randomUUID());
+    await expect(session.steer("Steer the fixture.", randomUUID())).resolves.toBe(true);
+    const id = await pendingApproval(peer.events, "file-read");
+    await expect(session.answer(id, true)).resolves.toBe(true);
+    await expect(session.answer(id, true)).resolves.toBe(false);
+    expect((await terminal(peer.events, 1)).status).toBe("completed");
+  } finally {
+    await peer.close();
+  }
+});
+
+it.each(["stale-start", "stale-steer", "stale-answer"] as const)("refuses Worker authority that expires during %s", async mode => {
+  const cwd = tempDir("t3-codex-stale");
+  const peer = await wire(cwd, mode, { scope: "worker" });
+  const record = workerRecord();
+  let live = true;
+  let duringAnswer = false;
+  try {
+    const session = await openCodexWorkerTransport(peer.runtime, await peer.input(), { autoMode: false, bypassPermissions: true }, {
+      taskId: record.id, number: record.run,
+      current() {
+        const current = live ? record : undefined;
+        if (duringAnswer) live = false;
+        return current;
+      },
+      records: () => [record],
+    });
+    const start = session.startTurn("Run the fixture.", randomUUID());
+    if (mode === "stale-start") {
+      const rejected = expect(start).rejects.toThrow();
+      await until(() => existsSync(join(cwd, "turn-config-seen")), { what: "worker native start preflight" });
+      record.run++;
+      writeFileSync(join(cwd, "turn-config-release"), "", { flag: "wx" });
+      await rejected;
+      expect(existsSync(join(cwd, "unexpected-start"))).toBe(false);
+    } else if (mode === "stale-steer") {
+      await until(() => existsSync(join(cwd, "native-turn-start-seen")), { what: "worker native turn request" });
+      const steering = session.steer("Steer the fixture.", randomUUID());
+      record.status = "stopped";
+      writeFileSync(join(cwd, "native-turn-start-release"), "", { flag: "wx" });
+      await start;
+      await expect(steering).resolves.toBe(false);
+      expect(existsSync(join(cwd, "unexpected-steer"))).toBe(false);
+      await expect(session.interrupt()).resolves.toBe(true);
+      expect((await terminal(peer.events, 1)).status).toBe("interrupted");
+    } else {
+      await start;
+      await session.steer("Steer the fixture.", randomUUID());
+      const id = await pendingApproval(peer.events, "command");
+      duringAnswer = true;
+      await expect(session.answer(id, true)).resolves.toBe(false);
+      expect((await terminal(peer.events, 1)).status).toBe("completed");
+      await expect(session.answer(id, true)).resolves.toBe(false);
+    }
+    await expect(session.startTurn("Run the fixture.", randomUUID())).rejects.toThrow();
+    await expect(session.steer("Steer the fixture.", randomUUID())).resolves.toBe(false);
+  } finally {
+    await peer.close();
+  }
+});
+
 it("opens a Codex V2 thread with scoped HTTP MCP and reaps the app-server", async () => {
   const cwd = tempDir("t3-codex");
   const codexHome = join(cwd, "profile");
@@ -286,11 +369,8 @@ it.skipIf(process.platform !== "darwin")("uses the worker's current isolated_git
   const headCwd = join(cwd, "head");
   mkdirSync(headCwd);
   const head = await wire(headCwd, "interactive");
-  const record: WorkerLedgerRecord = {
-    v: 3, id: randomUUID(), engine: "codex", adapter: "codex-thread", name: "Fixture", instructions: "Fixture",
-    type: null, ownerSessionId: randomUUID(), run: 1, status: "running", report: { state: "none", attempts: 0 },
-    conversationId: nativeThreadId, processes: [], createdAt: 0, runStartedAt: 0, endedAt: null, engineData: { isolatedGit: grant },
-  };
+  const record = workerRecord();
+  record.engineData.isolatedGit = grant;
   isolatedGitOwners.set(worktree, record.id);
   try {
     const session = await openCodexWorkerTransport(worker.runtime, await worker.input(), { autoMode: false, bypassPermissions: true }, {
