@@ -49,6 +49,23 @@ interface ActiveTurn {
 }
 
 const APPROVAL_KINDS = new Set(["command", "file-change", "file-read", "permission"]);
+const COMMAND_APPROVAL = "item/commandExecution/requestApproval";
+
+interface NativeRequest {
+  readonly method: string;
+  readonly params?: unknown;
+}
+
+type NativeWrite =
+  | { readonly kind: "request"; readonly method: string; readonly params: unknown; readonly cleanup: boolean }
+  | { readonly kind: "notification" }
+  | { readonly kind: "response"; readonly request: NativeRequest | undefined };
+
+function approvalDenial(method: string) {
+  if (method === "item/permissions/requestApproval") return { permissions: {}, scope: "turn" };
+  if (method === COMMAND_APPROVAL || method === "item/fileChange/requestApproval") return { decision: "decline" };
+  return undefined;
+}
 
 class CodexWorkerAuthorityError extends Error {
   constructor() {
@@ -62,7 +79,7 @@ function nativeSteerRefused(error: unknown): boolean {
   return refused?._tag === "ProviderAdapterSteerRunError"
     && refused.cause?._tag === "CodexAppServerRequestError"
     && refused.cause.method === "turn/steer"
-    && refused.cause.operation === "receive-response";
+    && (refused.cause.operation === "receive-response" || refused.cause.operation === "authorize-write");
 }
 
 // The bundled Effect services must stay behind the Promise-based runtime boundary.
@@ -204,9 +221,32 @@ export async function openCodexSession(
           const handle = yield* spawner.spawn(command);
           pid = Number(handle.pid);
           if (Number.isSafeInteger(pid) && pid > 0) input.onProcessPid?.(pid);
-          const layer = yield* Layer.build((t3.CodexClient as Services).layerChildProcess(handle));
-          const client = yield* Effect.service((t3.CodexClient as Services).CodexAppServerClient).pipe(Effect.provide(layer));
           const decide = worker ? input.workerCommandApproval : undefined;
+          const automaticApprovals = new WeakMap<NativeRequest, CodexCommandApproval>();
+          const isCurrentApproval = (request: CodexCommandApproval, turn: ActiveTurn | undefined) =>
+            !closing && active === turn && !!nativeThreadId && request.threadId === nativeThreadId
+            && !!turn?.nativeId && request.turnId === turn.nativeId && !turn.stopping && hasWorkerAuthority();
+          const writePolicy = worker ? {
+            isAllowed(frame: NativeWrite) {
+              if (closing) return false;
+              if (frame.kind === "request") {
+                const params = frame.params as { threadId?: unknown; status?: unknown; objective?: unknown; tokenBudget?: unknown } | undefined;
+                const ownedThread = !!nativeThreadId && params?.threadId === nativeThreadId;
+                if (ownedThread && frame.method === "turn/interrupt") return true;
+                if (ownedThread && frame.cleanup && frame.method === "thread/goal/set"
+                  && params?.status === "paused" && params.objective === undefined && params.tokenBudget === undefined) return true;
+              }
+              if (!hasWorkerAuthority()) return false;
+              if (frame.kind !== "response" || !frame.request || !approvalDenial(frame.request.method)) return true;
+              const request = frame.request.params as CodexCommandApproval | null | undefined;
+              if (!request || !isCurrentApproval(request, active)) return false;
+              const automatic = automaticApprovals.get(frame.request);
+              return !automatic || decide?.(automatic) === "accept";
+            },
+            rejectedResponse(request: NativeRequest) { return approvalDenial(request.method); },
+          } : undefined;
+          const layer = yield* Layer.build((t3.CodexClient as Services).layerChildProcess(handle, { writePolicy }));
+          const client = yield* Effect.service((t3.CodexClient as Services).CodexAppServerClient).pipe(Effect.provide(layer));
           const launchPosture = { approvalPolicy, approvalsReviewer, sandbox };
           const confirmed = (result: { approvalPolicy?: unknown; approvalsReviewer?: unknown; sandbox?: { type?: unknown } } | null) => {
             const sandboxType = policy?.bypassPermissions ? "dangerFullAccess" : policy ? "workspaceWrite" : "readOnly";
@@ -217,7 +257,7 @@ export async function openCodexSession(
           };
           return {
             ...client,
-            request(method: string, params: Record<string, unknown>) {
+            request(method: string, params: Record<string, unknown>, requestOptions?: { cleanup?: boolean }) {
               if (method === "thread/start") {
                 return Effect.suspend(() => hasWorkerAuthority()
                   ? client.request(method, { ...params, ...launchPosture }).pipe(Effect.flatMap(confirmed))
@@ -228,7 +268,7 @@ export async function openCodexSession(
                   ? client.request(method, params)
                   : Effect.fail(new CodexWorkerAuthorityError()));
               }
-              return client.request(method, params);
+              return client.request(method, params, requestOptions);
             },
             raw: {
               ...client.raw,
@@ -241,22 +281,17 @@ export async function openCodexSession(
               },
             },
             handleServerRequest(method: string, handleRequest: (payload: unknown) => any) {
-              const command = method === "item/commandExecution/requestApproval";
-              const permissions = method === "item/permissions/requestApproval";
-              if (!command && !permissions && method !== "item/fileChange/requestApproval") {
-                return client.handleServerRequest(method, handleRequest);
-              }
-              const declined = permissions ? { permissions: {}, scope: "turn" } : { decision: "decline" };
-              return client.handleServerRequest(method, (request: CodexCommandApproval) => Effect.suspend(() => {
+              const declined = approvalDenial(method);
+              if (!declined) return client.handleServerRequest(method, handleRequest);
+              return client.handleServerRequest(method, (request: CodexCommandApproval, rawRequest: NativeRequest) => Effect.suspend(() => {
                 const turn = active;
-                const current = () => !closing && active === turn && !!nativeThreadId && request.threadId === nativeThreadId
-                  && !!turn?.nativeId && request.turnId === turn.nativeId && !turn.stopping && hasWorkerAuthority();
-                if (!current()) return Effect.succeed(declined);
+                if (!isCurrentApproval(request, turn)) return Effect.succeed(declined);
                 try {
-                  const decision = command ? decide?.(request) : undefined;
+                  const decision = method === COMMAND_APPROVAL ? decide?.(request) : undefined;
+                  if (decision === "accept") automaticApprovals.set(rawRequest, request);
                   const response = decision === undefined ? handleRequest(request) : Effect.succeed({ decision });
                   // The native handler can wait for a human decision while the Worker run is replaced.
-                  return response.pipe(Effect.map((result: unknown) => current() ? result : declined));
+                  return response.pipe(Effect.map((result: unknown) => isCurrentApproval(request, turn) ? result : declined));
                 } catch {
                   return Effect.succeed(declined);
                 }

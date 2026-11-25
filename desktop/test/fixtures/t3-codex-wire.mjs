@@ -10,7 +10,7 @@ const mode = process.env.T3_CODEX_WIRE_MODE;
 const threadId = mode === "empty-thread-id" ? "" : "ce3bed06-708b-4e13-9e37-f809bacb9c0e";
 const model = "gpt-6-luna";
 const cwd = process.cwd();
-const worker = mode === "worker" || mode?.startsWith("stale-");
+const worker = mode === "worker" || mode === "goal-stop" || mode?.startsWith("stale-");
 const auto = mode === "auto";
 const approvalPolicy = worker ? "never" : auto ? "on-request" : "untrusted";
 const approvalsReviewer = auto ? "auto_review" : "user";
@@ -23,6 +23,7 @@ const thread = {
 let turns = 0;
 let turn;
 let server;
+let goal;
 const send = frame => process.stdout.write(JSON.stringify(frame) + "\n");
 async function gate(name) {
   writeFileSync(join(cwd, `${name}-seen`), "", { flag: "wx" });
@@ -109,6 +110,28 @@ for await (const line of createInterface({ input: process.stdin })) {
       activePermissionProfile: { id: ":workspace", extends: null }, reasoningEffort: null,
       multiAgentMode: "explicitRequestOnly", disabledPluginIds: [],
     } });
+  } else if (method === "thread/goal/get") {
+    assert.ok(mode === "stale-goal" || mode === "goal-stop");
+    assert.equal(params.threadId, threadId);
+    if (mode === "stale-goal") await gate("goal-read");
+    send({ id, result: { goal: goal ?? null } });
+  } else if (method === "thread/goal/set" || method === "thread/goal/clear") {
+    assert.equal(params.threadId, threadId);
+    if (mode === "stale-goal") {
+      writeFileSync(join(cwd, "unexpected-goal-write"), method, { flag: "wx" });
+      send({ id, error: { code: -32603, message: "Stale native goal mutation reached the fixture." } });
+      continue;
+    }
+    assert.equal(mode, "goal-stop");
+    assert.equal(method, "thread/goal/set");
+    if (!goal) assert.deepEqual(params, { threadId, objective: "Fixture objective", status: "paused" });
+    if (goal?.status === "paused") assert.deepEqual(params, { threadId, status: "active" });
+    if (goal?.status === "active") {
+      assert.deepEqual(params, { threadId, status: "paused" });
+      writeFileSync(join(cwd, "goal-paused"), "", { flag: "wx" });
+    }
+    goal = { threadId, objective: "Fixture objective", status: params.status, createdAt: 1, updatedAt: 2, timeUsedSeconds: 0, tokensUsed: 0 };
+    send({ id, result: { goal } });
   } else if (method === "thread/name/set") {
     send({ id, result: {} });
   } else if (method === "thread/read") {
@@ -126,7 +149,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(params.approvalPolicy, approvalPolicy);
     assert.equal(params.approvalsReviewer, approvalsReviewer);
     assert.equal(params.sandboxPolicy?.type, sandbox.type);
-    assert.equal(params.input[0]?.text, mode === "late-steer" && turns === 1 ? "Steer the fixture." : "Run the fixture.");
+    if (mode === "goal-stop") assert.equal(goal?.status, "paused");
+    else assert.equal(params.input[0]?.text, mode === "late-steer" && turns === 1 ? "Steer the fixture." : "Run the fixture.");
     turn = { id: `fixture-turn-${++turns}`, items: [], itemsView: "notLoaded", status: "inProgress",
       error: null, startedAt: 1, completedAt: null, durationMs: null };
     const turnId = turn.id;

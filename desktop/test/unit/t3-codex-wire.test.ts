@@ -130,6 +130,45 @@ it.each(["stale-start", "stale-steer", "stale-answer"] as const)("refuses Worker
   }
 });
 
+it.each(["/goal Fixture objective", "/goal clear"])("refuses %s after the Worker run expires during native goal read", async command => {
+  const cwd = tempDir("t3-codex-stale-goal");
+  const peer = await wire(cwd, "stale-goal", { scope: "worker" });
+  const record = workerRecord();
+  try {
+    const session = await openCodexWorkerTransport(peer.runtime, await peer.input(), { autoMode: false, bypassPermissions: true }, {
+      taskId: record.id, number: record.run, current: () => record, records: () => [record],
+    });
+    const rejected = expect(session.startTurn(command, randomUUID())).rejects.toThrow();
+    await until(() => existsSync(join(cwd, "goal-read-seen")), { what: "native goal read held" });
+    record.run++;
+    writeFileSync(join(cwd, "goal-read-release"), "", { flag: "wx" });
+    await rejected;
+    expect(existsSync(join(cwd, "unexpected-goal-write"))).toBe(false);
+    expect(alive(peer.pids[0])).toBe(true);
+  } finally {
+    await peer.close();
+  }
+});
+
+it("pauses the active goal and interrupts its native turn as cleanup for a revoked Worker", async () => {
+  const cwd = tempDir("t3-codex-goal-stop");
+  const peer = await wire(cwd, "goal-stop", { scope: "worker" });
+  const record = workerRecord();
+  try {
+    const session = await openCodexWorkerTransport(peer.runtime, await peer.input(), { autoMode: false, bypassPermissions: true }, {
+      taskId: record.id, number: record.run, current: () => record, records: () => [record],
+    });
+    await session.startTurn("/goal Fixture objective", randomUUID());
+    record.status = "stopped";
+    await expect(session.interrupt()).resolves.toBe(true);
+    expect((await terminal(peer.events, 1)).status).toBe("interrupted");
+    expect(existsSync(join(cwd, "goal-paused"))).toBe(true);
+    expect(alive(peer.pids[0])).toBe(true);
+  } finally {
+    await peer.close();
+  }
+});
+
 it("opens a Codex V2 thread with scoped HTTP MCP and reaps the app-server", async () => {
   const cwd = tempDir("t3-codex");
   const codexHome = join(cwd, "profile");
