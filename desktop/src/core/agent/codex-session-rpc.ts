@@ -6,6 +6,7 @@ import { appNote } from "../prompt-arch/notes";
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { RESTART_NOTE } from '../restart-continuation';
 import { codexAutoRiskConfig } from "./auto-risk-policy";
+import { codexRestartEvidence } from "./codex-restart-evidence";
 import { type CodexItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
 import { type CodexThreadAdapter, reviewerOf } from "./codex-thread";
 import { randomUUID } from "node:crypto";
@@ -278,17 +279,14 @@ export class CodexSessionRpc {
       case "restartCoordinatorRead": {
         this.restartCoordinatorPending=false;
         if(this.stopped)return [];
-        const turns=result?.thread?.turns;
-        const turn=Array.isArray(turns)?turns.find((t:any)=>t.id===call.turn):null;
-        const uncertain=turn?.status==="interrupted" && (!Array.isArray(turn.items) || turn.items.some((i:any)=>
-          !["agentMessage","reasoning","plan","contextCompaction"].includes(i.type) && !["completed","failed","declined"].includes(i.status)));
-        if(error || result?.thread?.id!==this.threadId || !turn || turns.at(-1)?.id!==call.turn || uncertain || !["completed","interrupted"].includes(turn.status)){
+        const evidence = codexRestartEvidence(result?.thread, this.threadId, call.turn);
+        if(error || evidence.state === "unconfirmed"){
           this.inbox.shift();
           return [this.result(false,"Restart continuation paused: the original coordinator turn outcome is unconfirmed. No prompt was replayed."),...this.next()];
         }
-        if(turn.status==="completed"){
+        if(evidence.state === "completed"){
           this.inbox.shift();
-          const report=Array.isArray(turn.items)?turn.items.findLast((i:any)=>i.type==="agentMessage"&&i.phase!=="commentary")?.text:null;
+          const report = evidence.said.findLast(item => item.phase !== "commentary")?.text;
           return [this.result(!!report,report||"The original turn completed without a recoverable final report; it was not replayed."),...this.next()];
         }
         return this.inbox.length?this.startTurn(this.inbox.shift()!):this.next();
@@ -298,16 +296,12 @@ export class CodexSessionRpc {
         this.restartPending.delete(call.task);
         const worker = this.core.get(call.task);
         if (!worker || !record || worker.status !== "interrupted" || this.stopped) return this.pendingChanged();
-        const turns=result?.thread?.turns;
-        const turn=Array.isArray(turns)?turns.find((t:any)=>t.id===call.turn):null;
-        const unresolvedItems = turn?.status === "interrupted" && (!Array.isArray(turn.items) || turn.items.some((item:any) =>
-          !["agentMessage", "reasoning", "plan", "contextCompaction"].includes(item.type)
-          && !["completed", "failed", "declined"].includes(item.status)));
-        if(error || result?.thread?.id!==worker.conversationId || !turn || turns.at(-1)?.id!==call.turn || unresolvedItems || !["completed","interrupted"].includes(turn.status)){
+        const evidence = codexRestartEvidence(result?.thread, worker.conversationId, call.turn);
+        if(error || evidence.state === "unconfirmed"){
           return [this.item({kind:"subagentEnded",id:worker.id,status:"interrupted",summary:"Restart recovery could not confirm the original worker turn outcome. No task was replayed; reconcile this task and thread."}),...this.pendingChanged()];
         }
-        if(turn.status==="completed"){
-          this.threads.adopt(worker.id,(turn.items??[]).filter((i:any)=>i.type==="agentMessage").map((i:any)=>({text:i.text??"",phase:i.phase??null})),call.turn);
+        if(evidence.state === "completed"){
+          this.threads.adopt(worker.id, evidence.said, call.turn);
           return [...this.restartRun(worker.id,ADOPTED_RUN),...this.pendingChanged()];
         }
         this.threads.continueAfterRestart(worker.id);

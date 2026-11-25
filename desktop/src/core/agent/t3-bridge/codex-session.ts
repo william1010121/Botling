@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { COORDINATOR_CONFIG } from "../codex-types";
+import { groupAlive } from "../../process/kill-tree";
+import { codexAutoRiskConfig } from "../auto-risk-policy";
+import type { CodexCommandApproval } from "../codex-approval-policy";
+import { codexRestartEvidence, type CodexRestartEvidence } from "../codex-restart-evidence";
+import { COORDINATOR_CONFIG, writableRootsConfig } from "../codex-types";
+import type { RegisteredMcpSession } from "../mcp-aggregator";
 import type { T3ProviderEvent } from "./agy-events";
 import type { T3ProvidersModule } from "./loader";
 
@@ -11,15 +16,43 @@ export interface T3CodexSessionInput {
   readonly codexHome: string;
   readonly model: string;
   readonly instructions: string;
-  readonly mcpSession: { readonly endpoint: string; readonly authorizationHeader: string };
+  readonly resumeNativeThreadId?: string;
+  readonly policy?: { readonly scope: "head" | "worker"; readonly autoMode: boolean; readonly bypassPermissions: boolean; readonly writableRoots?: readonly string[] };
+  readonly workerCommandApproval?: (request: Readonly<CodexCommandApproval>) => "accept" | "decline" | undefined;
+  readonly mcpSession: Pick<RegisteredMcpSession, "url" | "token" | "scope" | "revoke">;
   readonly onEvent: (event: T3ProviderEvent) => void;
   readonly onProcessPid?: (pid: number) => void;
+  readonly onTransportFailure?: (reason: string) => void;
 }
 
 export interface T3CodexSession {
   readonly nativeThreadId: string;
   readonly startTurn: (text: string, messageId: string) => Promise<void>;
+  readonly steer: (text: string, messageId: string) => Promise<boolean>;
+  readonly interrupt: () => Promise<boolean>;
+  readonly answer: (requestId: string, allow: boolean) => Promise<boolean>;
+  readonly verifyRestart: (nativeTurnId: string) => Promise<CodexRestartEvidence>;
   readonly close: () => Promise<void>;
+}
+
+interface ActiveTurn {
+  readonly ordinal: number;
+  readonly runId: string;
+  readonly attemptId: string;
+  readonly ready: Promise<void>;
+  readonly readyResolve: () => void;
+  readonly approvals: Map<string, T3ProviderEvent | null>;
+  id?: string;
+  nativeId?: string;
+  stopping?: Promise<boolean>;
+}
+
+function nativeSteerRefused(error: unknown): boolean {
+  const refused = error as { _tag?: string; cause?: { _tag?: string; method?: string; operation?: string } } | undefined;
+  return refused?._tag === "ProviderAdapterSteerRunError"
+    && refused.cause?._tag === "CodexAppServerRequestError"
+    && refused.cause.method === "turn/steer"
+    && refused.cause.operation === "receive-response";
 }
 
 // The bundled Effect services must stay behind the Promise-based runtime boundary.
@@ -39,20 +72,105 @@ export async function openCodexSession(
   const instanceId = t3.CODEX_DEFAULT_INSTANCE_ID;
   const threadId = randomUUID();
   const modelSelection = { instanceId, model: input.model };
+  const policy = input.policy;
+  const runtimeMode = policy === undefined ? "approval-required"
+    : policy.bypassPermissions ? "full-access" : policy.autoMode ? "auto" : "auto-accept-edits";
+  const approvalPolicy = !policy ? "untrusted" : policy.bypassPermissions ? "never" : "on-request";
+  const approvalsReviewer = policy?.autoMode && !policy.bypassPermissions ? "auto_review" : "user";
+  const sandbox = !policy ? "read-only" : policy.bypassPermissions ? "danger-full-access" : "workspace-write";
   const runtimePolicy = (t3.ProviderAdapter as Services).ProviderAdapterV2RuntimePolicy.make({
-    runtimeMode: "approval-required", interactionMode: "default", cwd: input.cwd,
+    runtimeMode, interactionMode: "default", cwd: input.cwd,
+    ...(policy?.bypassPermissions ? { approvalPolicy: "never" } : {}),
+    ...(policy?.writableRoots?.length ? { workspace: { folders: [], extraRoots: [...policy.writableRoots] } } : {}),
   });
-  const scope = await run(Scope.make());
+  const threadConfig = {
+    ...(policy?.scope === "worker" ? { "features.multi_agent": false, "agents.enabled": false } : COORDINATOR_CONFIG),
+    ...writableRootsConfig(policy?.writableRoots),
+    ...(policy ? {
+      approval_policy: policy.bypassPermissions ? "never" : "on-request",
+      approvals_reviewer: policy.autoMode && !policy.bypassPermissions ? "auto_review" : "user",
+      sandbox_mode: policy.bypassPermissions ? "danger-full-access" : "workspace-write",
+      ...codexAutoRiskConfig(policy.autoMode, policy.bypassPermissions),
+    } : {}),
+  };
+  let scope: unknown;
+  let pid: number | undefined;
+  let nativeThreadId: string | undefined;
+  let active: ActiveTurn | undefined;
   let closing: Promise<void> | undefined;
-  const close = () => closing ??= run(Scope.close(scope, Exit.void));
+  const close = () => {
+    if (closing) return closing;
+    const turn = active;
+    active = undefined;
+    closing = Promise.resolve().then(async () => {
+      try { await input.mcpSession.revoke(); }
+      finally { if (scope) await run(Scope.close(scope, Exit.void)); }
+      if (pid && groupAlive(pid)) throw new Error("Codex process cleanup could not be confirmed.");
+    });
+    if (turn) {
+      turn.readyResolve();
+      cancelApprovals(turn);
+    }
+    return closing;
+  };
+  let retired = false;
+  function cancelApprovals(turn: ActiveTurn) {
+    for (const [requestId, event] of turn.approvals) {
+      if (!event) continue;
+      turn.approvals.set(requestId, null);
+      input.onEvent({ ...event, runtimeRequest: { ...event.runtimeRequest, status: "cancelled" } });
+    }
+  }
+  function transportFailed(providerThreadId: string) {
+    if (closing || retired) return;
+    retired = true;
+    const turn = active;
+    const reason = "Codex app-server connection ended.";
+    const closed = close();
+    if (turn) {
+      input.onEvent({
+        type: "turn.terminal", driver: "codex", providerThreadId, providerTurnId: turn.id, runOrdinal: turn.ordinal,
+        status: "failed", failure: { message: reason }, threadDisposition: "retired",
+      });
+    }
+    void closed.then(
+      () => input.onTransportFailure?.(reason),
+      () => input.onTransportFailure?.("Codex app-server connection ended and process cleanup could not be confirmed."),
+    );
+  }
+  function providerEvent(event: T3ProviderEvent, providerThreadId: string | undefined) {
+    if (closing) return;
+    if (active && event.type === "provider_turn.updated" && event.providerTurn?.runAttemptId === active.attemptId) {
+      active.id = event.providerTurn.id;
+      const ref = event.providerTurn.nativeTurnRef as { nativeId?: string } | undefined;
+      active.nativeId = ref?.nativeId;
+      active.readyResolve();
+    }
+    if (active && event.type === "runtime_request.updated" && event.runtimeRequest?.providerTurnId === active.id) {
+      const request = event.runtimeRequest;
+      if (request?.id && request.status === "pending" && (request.kind === "command" || request.kind === "file-change" || request.kind === "permission")) {
+        if (!active.approvals.has(request.id)) active.approvals.set(request.id, event);
+      }
+    }
+    if (active && event.type === "turn.terminal" && event.providerThreadId === providerThreadId && event.runOrdinal === active.ordinal) {
+      const turn = active;
+      active = undefined;
+      turn.readyResolve();
+      cancelApprovals(turn);
+    }
+    input.onEvent(event);
+  }
   try {
+    if (input.mcpSession.scope !== (policy?.scope ?? "head")) throw new Error("Codex MCP scope does not match the session.");
+    scope = await run(Scope.make());
     const { session, providerThread, appThread } = await run(Effect.gen(function* () {
       const mcpSessions = yield* (t3.McpProviderSessions as Services).McpProviderSessions;
       const { paths } = yield* (t3.ProviderHost as Services).ProviderHost;
       const providerSessionId = randomUUID();
       yield* Scope.addFinalizer(scope, mcpSessions.clear(threadId));
       yield* mcpSessions.set({
-        ...input.mcpSession, serverName: "botling", environmentId: "botling", threadId,
+        endpoint: input.mcpSession.url, authorizationHeader: `Bearer ${input.mcpSession.token}`,
+        serverName: "botling", environmentId: "botling", threadId,
         providerSessionId, providerInstanceId: instanceId, browserToolsAvailable: false,
       });
       const context = yield* Effect.context();
@@ -65,12 +183,52 @@ export async function openCodexSession(
             cwd: input.cwd, env: { ...input.environment, CODEX_HOME: input.codexHome }, extendEnv: false, threadId,
           });
           const handle = yield* spawner.spawn(command);
-          const pid = Number(handle.pid);
+          pid = Number(handle.pid);
           if (Number.isSafeInteger(pid) && pid > 0) input.onProcessPid?.(pid);
           const layer = yield* Layer.build((t3.CodexClient as Services).layerChildProcess(handle));
-          return yield* Effect.service((t3.CodexClient as Services).CodexAppServerClient).pipe(Effect.provide(layer));
+          const client = yield* Effect.service((t3.CodexClient as Services).CodexAppServerClient).pipe(Effect.provide(layer));
+          const decide = policy?.scope === "worker" ? input.workerCommandApproval : undefined;
+          const launchPosture = { approvalPolicy, approvalsReviewer, sandbox };
+          const confirmed = (result: { approvalPolicy?: unknown; approvalsReviewer?: unknown; sandbox?: { type?: unknown } } | null) => {
+            const sandboxType = policy?.bypassPermissions ? "dangerFullAccess" : policy ? "workspaceWrite" : "readOnly";
+            if (result?.approvalPolicy !== approvalPolicy || result.approvalsReviewer !== approvalsReviewer || result.sandbox?.type !== sandboxType) {
+              return Effect.fail(new Error("Codex did not confirm the requested thread permissions."));
+            }
+            return Effect.succeed(result);
+          };
+          return {
+            ...client,
+            request(method: string, params: Record<string, unknown>) {
+              return method === "thread/start"
+                ? client.request(method, { ...params, ...launchPosture }).pipe(Effect.flatMap(confirmed))
+                : client.request(method, params);
+            },
+            raw: {
+              ...client.raw,
+              request(method: string, params: Record<string, unknown>) {
+                return method === "thread/resume"
+                  ? client.raw.request(method, { ...params, ...launchPosture }).pipe(Effect.flatMap(confirmed))
+                  : client.raw.request(method, params);
+              },
+            },
+            handleServerRequest(method: string, handleRequest: (payload: unknown) => unknown) {
+              if (method !== "item/commandExecution/requestApproval") return client.handleServerRequest(method, handleRequest);
+              return client.handleServerRequest(method, (request: CodexCommandApproval) => Effect.suspend(() => {
+                if (!nativeThreadId || request.threadId !== nativeThreadId || !active?.nativeId || request.turnId !== active.nativeId || active.stopping) {
+                  return Effect.succeed({ decision: "decline" });
+                }
+                try {
+                  const decision = decide?.(request);
+                  return decision === undefined ? handleRequest(request) : Effect.succeed({ decision });
+                } catch {
+                  return Effect.succeed({ decision: "decline" });
+                }
+              }));
+            },
+          };
         }),
       };
+      const idAllocator = yield* (t3.IdAllocator as Services).IdAllocatorV2;
       const adapter = yield* t3.makeCodexAdapterV2({
         instanceId,
         settings: (t3.Schema as Services).decodeSync(t3.CodexSettings)({ binaryPath: input.command, homePath: input.codexHome }),
@@ -78,24 +236,40 @@ export async function openCodexSession(
         clientFactory,
         digest: yield* (t3.Digest as Services).Digest,
         fileSystem: yield* (t3.FileSystem as Services).FileSystem,
-        idAllocator: yield* (t3.IdAllocator as Services).IdAllocatorV2,
+        idAllocator,
         serverConfig: paths,
         disableDefaultInstructions: true,
         developerInstructions: input.instructions,
         mcpServerName: "botling",
         disableCodexDirectMcp: true,
-        extraThreadConfig: COORDINATOR_CONFIG,
+        extraThreadConfig: threadConfig,
       }) as any;
       const session = yield* Scope.provide(scope)(adapter.openSession({
         threadId, providerSessionId, modelSelection, runtimePolicy,
       }));
-      yield* Scope.provide(scope)(Effect.forkScoped(Stream.runForEach(session.events, (event: T3ProviderEvent) =>
-        Effect.sync(() => input.onEvent(event)))));
-      const providerThread = yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
       const now = yield* (t3.DateTime as Services).now;
+      const existing = input.resumeNativeThreadId;
+      const providerThread = existing === undefined
+        ? yield* session.ensureThread({ threadId, modelSelection, runtimePolicy })
+        : yield* session.resumeThread({
+          threadId, modelSelection, runtimePolicy,
+          providerThread: {
+            id: idAllocator.derive.providerThread({ driver: "codex", nativeThreadId: existing }),
+            driver: "codex", providerInstanceId: instanceId, providerSessionId, appThreadId: threadId, ownerNodeId: null,
+            nativeThreadRef: { driver: "codex", nativeId: existing, strength: "strong" },
+            nativeConversationHeadRef: null, status: "idle", firstRunOrdinal: null, lastRunOrdinal: null,
+            handoffIds: [], forkedFrom: null, createdAt: now, updatedAt: now,
+          },
+        });
+      const watch = Stream.runForEach(session.events, (event: T3ProviderEvent) =>
+        Effect.sync(() => providerEvent(event, providerThread.id)));
+      yield* Scope.provide(scope)(Effect.forkScoped(watch.pipe(
+        Effect.andThen(Effect.sync(() => transportFailed(providerThread.id))),
+        Effect.catchCause(() => Effect.sync(() => transportFailed(providerThread.id))),
+      )));
       const appThread = {
         id: threadId, projectId: threadId, title: "",
-        providerInstanceId: instanceId, modelSelection, runtimeMode: "approval-required",
+        providerInstanceId: instanceId, modelSelection, runtimeMode,
         interactionMode: "default", branch: null, worktreePath: null, activeProviderThreadId: providerThread.id,
         lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
         forkedFrom: null, createdBy: "user", creationSource: "server", createdAt: now, updatedAt: now,
@@ -103,19 +277,85 @@ export async function openCodexSession(
       };
       return { session, providerThread, appThread };
     }), { signal });
-    const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+    nativeThreadId = providerThread.nativeThreadRef?.nativeId;
     if (typeof nativeThreadId !== "string" || !nativeThreadId) throw new Error("Codex returned an invalid thread identity.");
+    if (input.resumeNativeThreadId !== undefined && input.resumeNativeThreadId !== nativeThreadId) {
+      throw new Error("Codex resumed a different thread.");
+    }
+    const confirmedThreadId = nativeThreadId;
     let ordinal = 0;
+    const message = (text: string, messageId: string) => ({ messageId, text, attachments: [], createdBy: "user", creationSource: "server" });
     return {
-      nativeThreadId,
+      nativeThreadId: confirmedThreadId,
       async startTurn(text, messageId) {
         if (closing) throw new Error("Codex transport is closed.");
-        const next = ++ordinal;
-        await run(session.startTurn({
-          appThread, threadId, providerThread, runId: randomUUID(), rootNodeId: randomUUID(),
-          runOrdinal: next, providerTurnOrdinal: next, attemptId: randomUUID(), nativeThreadHasTurns: next > 1,
-          runtimePolicy, modelSelection, message: { messageId, text, attachments: [], createdBy: "user", creationSource: "server" },
+        if (active) throw new Error("Codex already has an active turn.");
+        let readyResolve!: () => void;
+        const ready = new Promise<void>(resolve => { readyResolve = resolve; });
+        const turn: ActiveTurn = {
+          ordinal: ++ordinal, runId: randomUUID(), attemptId: randomUUID(),
+          ready, readyResolve, approvals: new Map(),
+        };
+        active = turn;
+        try {
+          await run(session.startTurn({
+            appThread, threadId, providerThread, runId: turn.runId, rootNodeId: randomUUID(),
+            runOrdinal: turn.ordinal, providerTurnOrdinal: turn.ordinal, attemptId: turn.attemptId,
+            nativeThreadHasTurns: input.resumeNativeThreadId !== undefined || turn.ordinal > 1,
+            runtimePolicy, modelSelection, message: message(text, messageId),
+          }));
+        } catch (error) {
+          turn.readyResolve();
+          if (active === turn) active = undefined;
+          throw error;
+        }
+      },
+      async steer(text, messageId) {
+        const turn = active;
+        if (!turn) return false;
+        await turn.ready;
+        return run(Effect.suspend(() => {
+          if (closing || active !== turn || !turn.id || turn.stopping) return Effect.succeed(false);
+          return session.steerTurn({ threadId, providerThread, providerTurnId: turn.id, runId: turn.runId, message: message(text, messageId) })
+            .pipe(Effect.as(true), Effect.catch((error: unknown) => nativeSteerRefused(error) ? Effect.succeed(false) : Effect.fail(error)));
         }));
+      },
+      interrupt() {
+        const turn = active;
+        if (!turn) return Promise.resolve(false);
+        return turn.stopping ??= turn.ready.then(() => run(Effect.gen(function* () {
+          if (closing || active !== turn || !turn.id) return false;
+          const requestIds = [...turn.approvals].filter(([, event]) => event).map(([requestId]) => requestId);
+          cancelApprovals(turn);
+          for (const requestId of requestIds) {
+            if (closing || active !== turn) return false;
+            yield* session.respondToRuntimeRequest({ requestId, decision: "decline" }).pipe(Effect.ignore);
+          }
+          if (closing || active !== turn) return false;
+          yield* session.interruptTurn({ providerThread, providerTurnId: turn.id });
+          return true;
+        })));
+      },
+      answer(requestId, allow) {
+        const turn = active;
+        return run(Effect.suspend(() => {
+          if (closing || !turn || active !== turn || turn.stopping || !turn.approvals.get(requestId)) return Effect.succeed(false);
+          turn.approvals.set(requestId, null);
+          return session.respondToRuntimeRequest({ requestId, decision: allow ? "accept" : "decline" }).pipe(Effect.as(true));
+        }));
+      },
+      async verifyRestart(nativeTurnId) {
+        if (closing || active || input.resumeNativeThreadId === undefined) return { state: "unconfirmed" };
+        const observedOrdinal = ordinal;
+        try {
+          const snapshot = await run(session.readThreadSnapshot({ providerThread }));
+          if (closing || ordinal !== observedOrdinal || snapshot.providerThread?.nativeThreadRef?.nativeId !== confirmedThreadId) {
+            return { state: "unconfirmed" };
+          }
+          return codexRestartEvidence(snapshot.providerPayload, confirmedThreadId, nativeTurnId);
+        } catch {
+          return { state: "unconfirmed" };
+        }
       },
       close,
     };

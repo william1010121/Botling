@@ -1,55 +1,121 @@
 // Minimal app-server peer for the vendored Codex V2 adapter. It never executes commands.
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const mode = process.env.T3_CODEX_WIRE_MODE;
 const threadId = mode === "empty-thread-id" ? "" : "ce3bed06-708b-4e13-9e37-f809bacb9c0e";
-const turnId = "79b5da08-c9f8-40de-abba-f4fc386aa1de";
 const model = "gpt-6-luna";
 const cwd = process.cwd();
-const sandbox = { type: "readOnly", networkAccess: false };
+const worker = mode === "worker";
+const auto = mode === "auto";
+const approvalPolicy = worker ? "never" : auto ? "on-request" : "untrusted";
+const approvalsReviewer = auto ? "auto_review" : "user";
+const sandbox = { type: worker ? "dangerFullAccess" : auto ? "workspaceWrite" : "readOnly" };
 const thread = {
   id: threadId, sessionId: threadId, preview: "", ephemeral: false, modelProvider: "openai", model,
   createdAt: 1, updatedAt: 1, status: { type: "idle" }, path: null, cwd, cliVersion: "0.156.1",
   source: "vscode", turns: [], projectId: null, forkedFromId: null, parentThreadId: null, name: null,
 };
-const turn = { id: turnId, items: [], itemsView: "notLoaded", status: "inProgress", error: null, startedAt: 1, completedAt: null, durationMs: null };
+let turns = 0;
+let turn;
 let server;
 const send = frame => process.stdout.write(JSON.stringify(frame) + "\n");
+if (process.env.T3_CODEX_WIRE_DESCENDANT === "1") {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  await new Promise((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
+  writeFileSync(join(cwd, "descendant-pid"), String(child.pid), { flag: "wx" });
+}
+function finish(status, item) {
+  send({ method: "turn/completed", params: {
+    threadId, turn: { ...turn, items: item ? [item] : [], itemsView: "summary", status, completedAt: 2, durationMs: 1_000 },
+  } });
+}
+function requestApproval(id, command, overrides = {}) {
+  send({ id, method: "item/commandExecution/requestApproval", params: {
+    threadId, turnId: turn.id, itemId: id, environmentId: "local", command, cwd, startedAtMs: 1, ...overrides,
+  } });
+}
 
 assert.equal(process.argv[2], "app-server");
 for await (const line of createInterface({ input: process.stdin })) {
-  const { method, id, params } = JSON.parse(line);
+  const { method, id, params, result } = JSON.parse(line);
+  if (method === undefined) {
+    if (id === "accept-once") {
+      assert.deepEqual(result, { decision: "accept" });
+      requestApproval("wrong-turn", process.env.T3_CODEX_WIRE_COMMAND, { turnId: "stale-turn" });
+    } else if (id === "wrong-turn") {
+      assert.deepEqual(result, { decision: "decline" });
+      requestApproval("wrong-thread", process.env.T3_CODEX_WIRE_COMMAND, { threadId: "other-thread" });
+    } else if (id === "wrong-thread") {
+      assert.deepEqual(result, { decision: "decline" });
+      requestApproval("manual", "echo manual approval");
+    } else if (id === "manual") {
+      assert.deepEqual(result, { decision: "decline" });
+      finish("completed");
+    } else if (id === "stop-pending") {
+      assert.deepEqual(result, { decision: "decline" });
+    } else {
+      assert.fail("Unexpected response in the Codex wire fixture.");
+    }
+    continue;
+  }
   if (method === "initialize") {
-    if (mode === "hold-initialize") continue;
+    if (mode === "hold-initialize") {
+      writeFileSync(join(cwd, "initialize-seen"), "", { flag: "wx" });
+      continue;
+    }
     send({ id, result: { userAgent: "fixture/0.156.1", codexHome: process.env.CODEX_HOME, platformFamily: "unix", platformOs: process.platform } });
   } else if (method === "initialized") {
     continue;
   } else if (method === "config/read") {
     send({ id, result: { config: {}, origins: {} } });
-  } else if (method === "thread/start") {
+  } else if (method === "thread/start" || method === "thread/resume") {
+    assert.equal(params.approvalPolicy, approvalPolicy);
+    assert.equal(params.approvalsReviewer, approvalsReviewer);
+    assert.equal(params.sandbox, worker ? "danger-full-access" : auto ? "workspace-write" : "read-only");
+    if (method === "thread/resume") assert.equal(params.threadId, threadId);
     assert.equal(Object.hasOwn(params, "dynamicTools"), false);
     assert.deepEqual(Object.keys(params.config).filter(key => key.startsWith("mcp_servers.")), ["mcp_servers.botling"]);
     assert.equal(params.config["features.multi_agent"], false);
-    assert.equal(params.config["features.shell_tool"], false);
+    assert.equal(params.config["features.shell_tool"], worker ? undefined : false);
+    if (auto) assert.match(params.config["auto_review.extra_policy"], /Botling critical risk \(block\)/);
     assert.equal(params.developerInstructions, "Fixture instructions.");
     server = params.config["mcp_servers.botling"];
     assert.equal(new URL(server.url).hostname, "127.0.0.1");
     send({ id, result: {
-      thread, model, modelProvider: "openai", serviceTier: null, cwd, runtimeWorkspaceRoots: [cwd],
-      instructionSources: [], approvalPolicy: "untrusted", approvalsReviewer: "user", sandbox,
+      thread: method === "thread/resume" && mode === "wrong-resume" ? { ...thread, id: "replacement" } : thread,
+      model, modelProvider: "openai", serviceTier: null, cwd, runtimeWorkspaceRoots: [cwd],
+      instructionSources: [], approvalPolicy: mode === "unsafe-posture" ? "never" : approvalPolicy, approvalsReviewer,
+      sandbox: mode === "unsafe-posture" ? { type: "dangerFullAccess" } : sandbox,
       activePermissionProfile: { id: ":workspace", extends: null }, reasoningEffort: null,
       multiAgentMode: "explicitRequestOnly", disabledPluginIds: [],
     } });
   } else if (method === "thread/name/set") {
     send({ id, result: {} });
-  } else if (method === "turn/start") {
+  } else if (method === "thread/read") {
+    assert.equal(mode, "restart");
     assert.equal(params.threadId, threadId);
-    assert.equal(params.approvalPolicy, "untrusted");
-    assert.equal(params.sandboxPolicy?.type, "readOnly");
-    assert.equal(params.input[0]?.text, "Run the fixture.");
+    assert.equal(params.includeTurns, true);
+    send({ id, result: { thread: { ...thread, turns: [{
+      id: "saved-turn", itemsView: "summary", status: "completed", error: null, startedAt: 1, completedAt: 2, durationMs: 1_000,
+      items: [{ id: "saved-message", type: "agentMessage", phase: "final_answer", text: "Saved result." }],
+    }] } } });
+  } else if (method === "turn/start") {
+    assert.notEqual(mode, "restart");
+    assert.equal(params.threadId, threadId);
+    assert.equal(params.approvalPolicy, approvalPolicy);
+    assert.equal(params.approvalsReviewer, approvalsReviewer);
+    assert.equal(params.sandboxPolicy?.type, sandbox.type);
+    assert.equal(params.input[0]?.text, mode === "late-steer" && turns === 1 ? "Steer the fixture." : "Run the fixture.");
+    turn = { id: `fixture-turn-${++turns}`, items: [], itemsView: "notLoaded", status: "inProgress",
+      error: null, startedAt: 1, completedAt: null, durationMs: null };
+    const turnId = turn.id;
     send({ id, result: { turn } });
     send({ method: "turn/started", params: { threadId, turn } });
+    if ((["interactive", "late-steer"].includes(mode) && turns === 1) || mode === "crash" || worker) continue;
     const response = await fetch(server.url, {
       method: "POST", headers: { ...server.http_headers, "Content-Type": "application/json" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "app_routines", arguments: {} } }),
@@ -59,9 +125,25 @@ for await (const line of createInterface({ input: process.stdin })) {
     const item = { type: "agentMessage", id: "fixture-message", text, phase: "final_answer", memoryCitation: null, delivery: null, questions: null };
     send({ method: "item/started", params: { item: { ...item, text: "" }, threadId, turnId, startedAtMs: 1 } });
     send({ method: "item/completed", params: { item, threadId, turnId, completedAtMs: 2 } });
-    send({ method: "turn/completed", params: {
-      threadId, turn: { ...turn, items: [item], itemsView: "summary", status: "completed", completedAt: 2, durationMs: 1_000 },
-    } });
+    finish("completed", item);
+  } else if (method === "turn/steer") {
+    assert.equal(params.threadId, threadId);
+    assert.equal(params.expectedTurnId, turn.id);
+    assert.equal(params.input[0]?.text, "Steer the fixture.");
+    if (mode === "crash") process.exit(41);
+    if (mode === "late-steer") {
+      finish("completed");
+      send({ id, error: { code: -32600, message: "No active turn to steer" } });
+      continue;
+    }
+    send({ id, result: { turnId: turn.id } });
+    if (worker && turns === 1) requestApproval("accept-once", process.env.T3_CODEX_WIRE_COMMAND);
+    if (worker && turns === 2) requestApproval("stop-pending", process.env.T3_CODEX_WIRE_COMMAND);
+  } else if (method === "turn/interrupt") {
+    assert.equal(params.threadId, threadId);
+    assert.equal(params.turnId, turn.id);
+    send({ id, result: {} });
+    finish("interrupted");
   } else {
     assert.fail("Unexpected method in the Codex wire fixture.");
   }

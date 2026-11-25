@@ -194,14 +194,25 @@ export class T3BridgeRuntime {
     return this.loaded;
   }
 
-  async openCodexSession(input: T3CodexSessionInput): Promise<T3CodexSession> {
-    const { t3, managed } = await this.ensureLoaded();
-    if (this.disposed) throw new Error("T3BridgeRuntime is disposed.");
+  async openCodexSession(input: T3CodexSessionInput, signal?: AbortSignal): Promise<T3CodexSession> {
+    let loaded: LoadedRuntime;
+    try {
+      signal?.throwIfAborted();
+      loaded = await this.ensureLoaded();
+      if (this.disposed) throw new Error("T3BridgeRuntime is disposed.");
+      signal?.throwIfAborted();
+    } catch (error) {
+      await input.mcpSession.revoke();
+      throw error;
+    }
+    const { t3, managed } = loaded;
     const abort = new AbortController();
-    const opening = openCodexSession(t3, (effect, options) => managed.runPromise(effect, options), input, abort.signal)
+    const openingSignal = signal ? AbortSignal.any([signal, abort.signal]) : abort.signal;
+    const opening = openCodexSession(t3, (effect, options) => managed.runPromise(effect, options), input, openingSignal)
       .then(async session => {
-        if (this.disposed) {
+        if (this.disposed || openingSignal.aborted) {
           await session.close();
+          openingSignal.throwIfAborted();
           throw new Error("T3BridgeRuntime is disposed.");
         }
         const tracked: T3CodexSession = {
