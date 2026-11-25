@@ -14,6 +14,7 @@ import { headArguments, POLICY_INIT_TIMEOUT_MS, type HeadConfig, type HeadExit }
 import { Bot } from "../../src/core/bot";
 import { botPrompts } from "../../src/core/prompts";
 import { ProcessLedger } from "../../src/core/process/ledger";
+import * as processTree from "../../src/core/process/tree";
 import { mainProfile } from "../../src/core/store/workspace";
 import type { Event } from "../../src/contract";
 import type { StreamItem } from "../../src/core/agent/stream";
@@ -311,6 +312,85 @@ it.each([
     expect(readFileSync(join(cwd, "input-received"), "utf8")).toBe("user\nuser\nuser\n");
     expect(JSON.parse(readFileSync(ledgerFile, "utf8")).map((entry: { pgid: number }) => entry.pgid)).toEqual([bot.head?.pid]);
   } finally { await bot.shutdown({ tidy: false }); }
+});
+
+it.each([
+  { mode: "swap-queue", grace: 2_000, failure: "alive" },
+  { mode: "swap-queue", grace: 2_000, failure: "reject" },
+  { mode: "swap-queue-timeout", grace: 50, failure: "alive" },
+  { mode: "swap-queue-timeout", grace: 50, failure: "reject" },
+])("holds the queue and PID during $mode when termination returns $failure", async ({ mode, grace, failure }) => {
+  const cwd = tempDir("claude-unconfirmed-tree");
+  const { bot, events, ledgerFile } = startBot(cwd, mode, grace);
+  const adapter = processTree.processTreeAdapter();
+  const spawned: processTree.ManagedProcess[] = [];
+  let permitExit = false;
+  let terminationAttempts = 0;
+  let checkedUnconfirmed = false;
+  const controlled = vi.spyOn(processTree, "processTreeAdapter").mockReturnValue({
+    ...adapter,
+    spawn(...args) {
+      const child = adapter.spawn(...args);
+      spawned.push(child);
+      if (spawned.length !== 1) return child;
+      return {
+        ...child,
+        gone() {
+          if (permitExit) return child.gone?.() ?? false;
+          if (terminationAttempts) checkedUnconfirmed = true;
+          return false;
+        },
+        async terminate(options) {
+          if (permitExit) return child.terminate(options);
+          terminationAttempts++;
+          if (failure === "reject") throw new Error("fixture termination refused");
+          return { killed: [], forced: true, alive: true };
+        },
+      };
+    },
+  });
+  const forget = vi.spyOn(ProcessLedger.prototype, "forget");
+  let stopped: ReturnType<Bot["stop"]> | undefined;
+  try {
+    const first = bot.send("Hold the original turn");
+    await until(() => bot.session.started && bot.head?.pid === spawned[0]?.pid, { what: "original process ready" });
+    const oldHead = bot.head;
+    const oldPid = oldHead!.pid;
+    const sessionId = bot.session.sessionId;
+    const queued = bot.deliverTo("claude", "Run the queued turn", null, { origin: "app" });
+    let stopReturned = false;
+    stopped = bot.stop(first.turnId);
+    void stopped.then(() => { stopReturned = true; }, () => { stopReturned = true; });
+    await until(() => terminationAttempts > 0 && (checkedUnconfirmed || stopReturned || bot.head !== oldHead), {
+      what: "termination tried without confirmation",
+    });
+    if (mode === "swap-queue-timeout") expect(await stopped).toMatchObject({ stopped: true });
+    expect(bot.head === oldHead).toBe(true);
+    expect(bot.draining?.head === oldHead).toBe(true);
+    expect(oldHead!.running).toBe(true);
+    expect(forget.mock.calls.filter(([pid]) => pid === oldPid)).toHaveLength(0);
+    expect(JSON.parse(readFileSync(ledgerFile, "utf8")).map((entry: { pgid: number }) => entry.pgid)).toEqual([oldPid]);
+    expect(spawned.map(child => child.pid)).toEqual([oldPid]);
+    expect(readFileSync(join(cwd, "input-received"), "utf8")).toBe("user\n");
+    permitExit = true;
+    await spawned[0].terminate({ graceMs: 0 });
+    expect(await stopped).toMatchObject({ stopped: true });
+    const finished = await until(() => events.find(event => event.type === "turn.finished" && event.turnId === queued.id), { what: "queued turn after confirmed exit" });
+    expect(finished).toMatchObject({ status: "done", text: "queued turn completed" });
+    expect(forget.mock.calls.filter(([pid]) => pid === oldPid)).toHaveLength(1);
+    expect(bot.draining).toBeNull();
+    expect(spawned).toHaveLength(2);
+    expect(JSON.parse(readFileSync(ledgerFile, "utf8")).map((entry: { pgid: number }) => entry.pgid)).toEqual([spawned[1].pid]);
+    expect(bot.session.sessionId).toBe(sessionId);
+    expect(readFileSync(join(cwd, "input-received"), "utf8")).toBe("user\nuser\n");
+    expect(JSON.parse(readFileSync(join(cwd, "fresh-launch"), "utf8"))).toEqual({ resumed: sessionId, sessionId, pid: spawned[1].pid });
+  } finally {
+    permitExit = true;
+    await Promise.allSettled(spawned.map(child => child.terminate({ graceMs: 0 })));
+    await stopped?.catch(() => {});
+    try { await bot.shutdown({ tidy: false }); }
+    finally { forget.mockRestore(); controlled.mockRestore(); }
+  }
 });
 
 it.each([

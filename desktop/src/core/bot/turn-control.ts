@@ -11,6 +11,7 @@
 // because a test patches `begin` on the instance and `routeTurn` must reach that patch.
 import { ContractError, type Event, type ResultOf } from "../../contract";
 import { isAgyHead } from "../agent/t3-bridge/agy-head";
+import { T3ClaudeHead } from "../agent/t3-bridge/claude-head";
 import { CodexHead } from "../agent/codex";
 import type { CommandState } from "../agent/stream";
 import type { Bot, Status } from "../bot";
@@ -622,6 +623,11 @@ export class TurnControl {
     // once the process is gone (onExit), never to the process being ended.
     this.headEnding(head);
     const result = await head.terminate(1_500);
+    if (head instanceof T3ClaudeHead && result.alive) {
+      this.log(`turn ${turnId} stopped; waiting for the Claude process tree to exit`);
+      void promise.then(() => this.next());
+      return { stopped: true, killed: result.killed, forced: result.forced };
+    }
     this.endDrain(draining);
     resolve();
     this.log(`turn ${turnId} stopped; claude did not end it in time, so its tree was ended: ${result.killed.join(",")} forced=${result.forced}`);

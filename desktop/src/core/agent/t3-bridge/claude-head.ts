@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { Readable, Transform } from "node:stream";
 import { resolveExecutable } from "../../process/executable";
-import { processTreeAdapter, type ManagedProcess, type TerminateResult } from "../../process/tree";
+import { endTree, processTreeAdapter, type ManagedProcess, type TerminateResult } from "../../process/tree";
 import { ClaudeRequestTracker } from "../../token-speed";
 import { maySpecWrite } from "../../spec-guard";
 import { ruleMatches } from "../../permission-rules";
@@ -42,6 +42,15 @@ interface ClaudeTransport {
   missingResume?: "result" | "stderr";
   retired: boolean;
   interruptEnded?: () => void;
+  termination?: TransportTermination;
+}
+
+interface TransportTermination {
+  confirmed: Promise<void>;
+  confirm: () => void;
+  finished: boolean;
+  attempt?: Promise<TerminateResult>;
+  probe?: ReturnType<typeof setInterval>;
 }
 
 const INTERRUPT_DRAIN_MS = 750;
@@ -64,6 +73,7 @@ export class T3ClaudeHead {
   private readonly mcpViews = new Map<string, RegisteredMcpSession>();
   private interruptWork = Promise.resolve();
   private ready?: Promise<void>;
+  private closing?: Promise<void>;
   private readonly stoppedSignal = new AbortController();
   private outgoing = Promise.resolve();
   private generation = 0;
@@ -254,7 +264,9 @@ export class T3ClaudeHead {
           if (!this.current(transport) || this.finishing) throw new Error("Claude session closed during startup.");
           const { command, args, cwd, env, signal } = options;
           const process = transport.process = processTreeAdapter().spawn(command, [...(config.prefixArgs ?? []), ...args], { cwd, env });
-          const stopTree = () => { void process.terminate({ graceMs: 0 }).catch(() => {}); };
+          const stopTree = () => {
+            if (!transport.termination) this.endTransport(transport, 0, false);
+          };
           if (signal.aborted) stopTree();
           else signal.addEventListener("abort", stopTree, { once: true });
           process.child.once("close", () => signal.removeEventListener("abort", stopTree));
@@ -523,8 +535,8 @@ export class T3ClaudeHead {
       await within(cancelled.length ? Promise.all([ack, ended]) : ack, INTERRUPT_DRAIN_MS).catch(() => {});
     }
     transport.interruptEnded = undefined;
-    const result = await this.endTransport(transport, 0);
-    if (result?.alive || transport.process?.gone?.() === false) throw new Error("The interrupted Claude process is still running.");
+    if (this.stopped) return;
+    await this.endTransport(transport, 0).confirmed;
     if (this.stopped || this.transport !== transport) return;
     this.transport = undefined;
     this.foregroundAgents.clear();
@@ -533,10 +545,45 @@ export class T3ClaudeHead {
     this.handlers.onTransportRetired?.(transport.process?.pid ?? -1);
   }
 
-  private endTransport(transport: ClaudeTransport, graceMs: number) {
-    transport.input.push(null);
-    try { transport.query?.close(); } catch { /* still end the owned process tree */ }
-    return transport.process?.terminate({ graceMs });
+  private endTransport(transport: ClaudeTransport, graceMs: number, closeQuery = true) {
+    if (!transport.termination) {
+      let confirm!: () => void;
+      const confirmed = new Promise<void>(resolve => { confirm = resolve; });
+      transport.termination = { confirmed, confirm, finished: false };
+      transport.input.push(null);
+      if (closeQuery) {
+        try { transport.query?.close(); } catch { /* still end the owned process tree */ }
+      }
+    }
+    const state = transport.termination;
+    state.attempt ??= state.finished
+      ? Promise.resolve({ killed: [], forced: false })
+      : this.tryEndTransport(transport, state, graceMs);
+    return { confirmed: state.confirmed, attempt: state.attempt };
+  }
+
+  private async tryEndTransport(transport: ClaudeTransport, state: TransportTermination, graceMs: number): Promise<TerminateResult> {
+    const process = transport.process;
+    const terminate = () => Promise.resolve().then(() => process?.terminate({ graceMs }) ?? { killed: [], forced: false });
+    const gone = () => {
+      try { return process ? process.gone?.() : true; }
+      catch { return false; }
+    };
+    const confirm = () => {
+      if (state.finished) return;
+      state.finished = true;
+      clearInterval(state.probe);
+      state.confirm();
+    };
+    const attempt = terminate();
+    const result = await attempt.catch(() => ({ killed: [], forced: false, alive: true }));
+    if (await endTree({ terminate, gone }, graceMs, attempt)) confirm();
+    if (state.finished) return { killed: result.killed, forced: result.forced };
+
+    // A child can close before the last process in its group exits. Keep tracking the tree until it is gone.
+    state.probe ??= setInterval(() => { if (gone() === true) confirm(); }, 250).unref();
+    state.attempt = undefined;
+    return { ...result, alive: true };
   }
 
   finish() {
@@ -557,19 +604,18 @@ export class T3ClaudeHead {
     await this.close("Claude t3 startup or transport failed.").catch(() => {});
   }
 
-  private closing?: Promise<TerminateResult>;
-  private close(stderr: string, graceMs = 1_500): Promise<TerminateResult> {
-    if (this.closing) return this.closing;
+  private async close(stderr: string, graceMs = 1_500): Promise<TerminateResult> {
     this.stopped = true;
-    this.closing = Promise.resolve().then(async () => {
+    const transport = this.transport;
+    const ending = transport && this.endTransport(transport, graceMs);
+    this.closing ??= Promise.resolve().then(async () => {
       this.sentCommands.clear();
       this.endActiveCommand();
       this.cancelApprovals();
       this.stoppedSignal.abort();
-      const transport = this.transport;
       const process = transport?.process;
-      const [ended] = await Promise.allSettled([
-        transport && this.endTransport(transport, graceMs),
+      await Promise.allSettled([
+        ending?.confirmed,
         Promise.allSettled([...this.mcpViews.values()].map(session => session.revoke())).finally(() => this.services.disposeOwned?.()),
       ]);
       this.running = false;
@@ -582,18 +628,16 @@ export class T3ClaudeHead {
         ...(transport?.retired ? { interruptedTransport: true as const } : {}),
         ...(resumeMissing ? { resumeMissing: true as const } : !transport?.setupComplete && !this.finishing ? { setupFailed: true as const } : {}),
       });
-      if (ended.status === "rejected") throw ended.reason;
-      return ended.value ?? { killed: [], forced: false };
     });
-    return this.closing;
+    // A stop can report its signalling result while the head is still attached and waiting for exit.
+    const result = await ending?.attempt ?? { killed: [], forced: false };
+    if (result.alive) void this.closing.catch(() => {});
+    else await this.closing;
+    return result;
   }
 
   terminate(graceMs?: number) {
     this.finishing = true;
-    const process = this.transport?.process;
-    if (this.closing && !this.running && process?.gone?.() === false) {
-      return process.terminate({ graceMs });
-    }
     return this.close("", graceMs);
   }
 }
