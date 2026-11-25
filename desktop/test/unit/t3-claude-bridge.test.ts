@@ -237,6 +237,37 @@ it("requires a matching resume init before dispatching a tool", async () => {
   } finally { await run.close(); }
 });
 
+it("denies HTTP and native tools for a started fresh command until its session is verified", async () => {
+  const run = await start("fresh-mcp-before-init", "acceptEdits", { config: { resume: false } });
+  try {
+    await until(() => run.exit || run.items.some(item => item.kind === "result"), { what: "fresh post-init MCP result" });
+    const [mcpCode, nativeResponse] = readFileSync(join(run.cwd, "before-init"), "utf8").trim().split("\n");
+    expect(mcpCode).toBe("-32003");
+    expect(JSON.parse(nativeResponse!)).toMatchObject({ behavior: "deny", message: "No active Claude command for this approval." });
+    const permission = run.items.filter(item => item.kind === "permission");
+    expect(permission).toEqual([expect.objectContaining({ kind: "permission", tool: "Read" })]);
+    expect(run.items).toContainEqual({ kind: "command", id: run.messageId, state: "started" });
+    expect(run.items).toContainEqual({ kind: "init", sessionId: run.id });
+    expect(run.items).toContainEqual(expect.objectContaining({ kind: "result", text: "post-init MCP allowed", ok: true }));
+    expect(run.calls).toEqual(["app_notify_owner"]);
+  } finally { await run.close(); }
+});
+
+it.each([
+  { mode: "fresh-wrong-init-id", verifiedInit: false },
+  { mode: "fresh-output-drift", verifiedInit: true },
+])("closes a fresh session with $mode before projecting wrong-UUID frames", async ({ mode, verifiedInit }) => {
+  const run = await start(mode, "acceptEdits", { config: { resume: false } });
+  try {
+    const exit = await until(() => run.exit, { what: "closed after a wrong UUID in a fresh session" });
+    expect(exit).toMatchObject({ expected: false, stderr: "Claude did not verify the conversation." });
+    expect(exit.resumeMissing).toBeUndefined();
+    expect(run.items.filter(item => item.kind === "init")).toEqual(verifiedInit ? [{ kind: "init", sessionId: run.id }] : []);
+    expect(run.items.some(item => item.kind === "result")).toBe(false);
+    expect(run.calls).toEqual([]);
+  } finally { await run.close(); }
+});
+
 it("preserves the stored spelling of a resumed UUID", async () => {
   const cwd = tempDir("claude-resume-id");
   const sessionId = "ABFE14BD-C53D-489F-8996-9F179F9E1234";

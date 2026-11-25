@@ -117,6 +117,22 @@ for await (const line of input) {
     user = msg;
     if (mode === "mcp-result" && user.message.content === "finish the turn") { result("original turn ended"); continue; }
     if (mode === "resume-silent-delivered" && resumed) process.exit(1);
+    if (mode === "fresh-wrong-init-id" || mode === "fresh-output-drift") {
+      assert.equal(resumed, undefined);
+      const wrongId = randomUUID();
+      out({ type: "system", subtype: "init", session_id: mode === "fresh-wrong-init-id" ? wrongId : sessionId });
+      turnFrame("result", wrongId, "unverified fresh output");
+      continue;
+    }
+    if (mode === "fresh-mcp-before-init") {
+      assert.equal(resumed, undefined);
+      // A started host command alone must not authorize tools before init.
+      out({ type: "command_lifecycle", command_uuid: user.uuid, state: "started" });
+      const reply = await mcp("tools/call", { name: "app_notify_owner" });
+      appendFileSync(join(process.cwd(), "before-init"), `${reply.error?.code ?? 0}\n`);
+      readPermission("fresh-before-init");
+      continue;
+    }
     const outputProbe = /^resume-output-(before-init|drift|missing)-(assistant|user|stream_event|result)$/.exec(mode ?? "");
     if (outputProbe && resumed && outputProbe[1] === "before-init") {
       turnFrame(outputProbe[2], resumed, "unverified turn output");
@@ -293,6 +309,19 @@ for await (const line of input) {
   } else if (msg.type === "control_response") {
     const id = msg.response.request_id;
     assert.equal(msg.response.subtype, "success");
+    if (mode === "fresh-mcp-before-init" && id === "fresh-before-init") {
+      const { behavior, message } = msg.response.response;
+      appendFileSync(join(process.cwd(), "before-init"), `${JSON.stringify({ behavior, message })}\n`);
+      out({ type: "system", subtype: "init", session_id: sessionId });
+      readPermission("fresh-after-init");
+      continue;
+    }
+    if (mode === "fresh-mcp-before-init") {
+      assert.equal(id, "fresh-after-init");
+      const reply = await mcp("tools/call", { name: "app_notify_owner" });
+      result(reply.error ? "post-init MCP rejected" : "post-init MCP allowed");
+      continue;
+    }
     if (mode === "resume-mcp-before-init") {
       const reply = await mcp("tools/call", { name: "app_notify_owner" });
       result(reply.error ? "post-init MCP rejected" : "post-init MCP allowed");
