@@ -70,15 +70,29 @@ async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "byp
   };
 }
 
-it("keeps the next SDK approval when a held prior result is projected", async () => {
+it.each([false, true])("projects the next SDK approval in command order (cancel first: %s)", async cancelNext => {
   const provider = await t3Loader.loadT3Providers();
   let releaseResult!: () => void;
   const holdResult = new Promise<void>(resolve => { releaseResult = resolve; });
   let held = false;
+  let receivedNextApproval = false;
+  const nextRequest = new AbortController();
   const loader = vi.spyOn(t3Loader, "loadT3Providers").mockResolvedValue({
     ...provider,
     openClaudeSdkQuery(input) {
-      const query = provider.openClaudeSdkQuery(input);
+      const canUseTool = input.options.canUseTool;
+      if (typeof canUseTool !== "function") throw new Error("The fixture requires native approvals.");
+      const query = provider.openClaudeSdkQuery({
+        ...input,
+        options: {
+          ...input.options,
+          canUseTool(tool: string, args: Record<string, unknown>, context: ClaudeSdkPermissionContext) {
+            if (args.label !== "next") return canUseTool(tool, args, context);
+            receivedNextApproval = true;
+            return canUseTool(tool, args, { ...context, signal: AbortSignal.any([context.signal, nextRequest.signal]) });
+          },
+        },
+      });
       const messages = query[Symbol.asyncIterator].bind(query);
       query[Symbol.asyncIterator] = async function* () {
         const iterator = messages();
@@ -99,25 +113,37 @@ it("keeps the next SDK approval when a held prior result is projected", async ()
     item.kind === "permission" && item.input.label === label);
   try {
     const first = await until(() => card("first"), { what: "prior SDK approval" });
-    run.head.send("deferred approval", randomUUID(), [], { now: true });
-    const next = await until(() => held && card("next"), { what: "next SDK approval while prior result is held" });
+    const nextCommand = randomUUID();
+    run.head.send("deferred approval", nextCommand, [], { now: true });
+    await until(() => held && receivedNextApproval, { what: "next raw SDK approval while prior result is held" });
+    expect(card("next")).toBeUndefined();
     expect(run.items.filter(item => item.kind === "permissionCancelled")).toEqual([
       { kind: "permissionCancelled", requestId: first.requestId },
     ]);
     run.head.answer(first.requestId, true, first.input);
+    if (cancelNext) nextRequest.abort();
     releaseResult();
-    await until(() => run.items.some(item => item.kind === "result" && item.text === "prior approval result"), {
-      what: "prior result projection",
-    });
-    expect(run.items.filter(item => item.kind === "permissionCancelled")).toEqual([
-      { kind: "permissionCancelled", requestId: first.requestId },
-    ]);
-    run.head.answer(next.requestId, true, next.input);
+    if (!cancelNext) {
+      const next = await until(() => card("next"), { what: "next SDK approval after prior result projection" });
+      const priorResult = run.items.findIndex(item => item.kind === "result" && item.text === "prior approval result");
+      const nextStart = run.items.findIndex(item => item.kind === "command" && item.state === "started" && item.id === nextCommand);
+      expect(priorResult).toBeGreaterThanOrEqual(0);
+      expect(nextStart).toBeGreaterThan(priorResult);
+      expect(run.items.indexOf(next)).toBeGreaterThan(nextStart);
+      run.head.answer(next.requestId, true, next.input);
+    }
     await until(() => run.items.some(item => item.kind === "result" && item.text === "next approval result"), {
       what: "next native approval completed",
     });
+    if (cancelNext) expect(card("next")).toBeUndefined();
+    expect(run.items.filter(item => item.kind === "permissionCancelled")).toEqual([
+      { kind: "permissionCancelled", requestId: first.requestId },
+    ]);
     const decisions = readFileSync(join(run.cwd, "approval-decision"), "utf8").trim().split("\n").map(line => JSON.parse(line));
-    expect(decisions).toEqual([{ id: "decision-first", behavior: "deny" }, { id: "decision-next", behavior: "allow" }]);
+    expect(decisions).toEqual([
+      { id: "decision-first", behavior: "deny" },
+      { id: "decision-next", behavior: cancelNext ? "deny" : "allow" },
+    ]);
     expect(run.exit).toBeUndefined();
   } finally {
     releaseResult();

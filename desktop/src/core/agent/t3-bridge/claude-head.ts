@@ -213,8 +213,9 @@ export class T3ClaudeHead {
   private async approveMcpTool(server: string, request: ToolApprovalRequest): Promise<"allow" | "deny"> {
     const transport = this.transport;
     if (!this.mcpAuthority(transport)) return "deny";
-    const command = this.currentMcpCommand(transport);
-    if (transport.sdkMcp && this.mcpViews.get(server)?.epoch !== request.epoch) return "deny";
+    const sdkCommand = transport.sdkMcp?.command();
+    const command = transport.sdkMcp ? sdkCommand : this.activeCommand;
+    if (transport.sdkMcp && (!sdkCommand || this.mcpViews.get(server)?.epoch !== request.epoch)) return "deny";
     const tool = `mcp__${server}__${request.toolName}`;
     const args = { ...request.args };
     const call = { tool, input: args };
@@ -231,7 +232,7 @@ export class T3ClaudeHead {
     if (!entriesFor("ask").includes(tool) && (this.config.bypassPermissions || allowed.includes(tool) || entriesFor("allow").includes(tool))) return "allow";
     const commandSignal = transport.adapter ? command?.abort.signal : undefined;
     const signal = request.signal && commandSignal ? AbortSignal.any([request.signal, commandSignal]) : request.signal ?? commandSignal;
-    const decision = await this.ask(tool, structuredClone(args), { noAlways: true }, undefined, signal);
+    const decision = await this.ask(tool, structuredClone(args), { noAlways: true }, undefined, signal, sdkCommand?.projection.promise);
     return decision.allow && this.mcpAuthority(transport) &&
       (!transport.adapter || command === this.currentMcpCommand(transport)) &&
       (!transport.sdkMcp || this.mcpViews.get(server)?.epoch === request.epoch) ? "allow" : "deny";
@@ -411,6 +412,7 @@ export class T3ClaudeHead {
     for (const item of items) {
       if (!this.current(transport)) break;
       this.handlers.onItem(item);
+      if (item.kind === "command" && item.state === "started") transport.sdkMcp?.commandProjected(item.id);
     }
   }
 
@@ -486,7 +488,7 @@ export class T3ClaudeHead {
 
   private ask(tool: string, input: Record<string, unknown>,
     extra: Pick<Extract<StreamItem, { kind: "permission" }>, "noAlways" | "safetyCheck">, description?: string,
-    signal = this.stoppedSignal.signal): Promise<PermissionDecision> {
+    signal = this.stoppedSignal.signal, projected?: Promise<void>): Promise<PermissionDecision> {
     if (this.stopped || signal.aborted) return Promise.resolve({ allow: false });
     // The SDK may reuse its control request IDs. Each card gets its own one-time ID and input snapshot.
     const requestId = `claude-${randomUUID()}`;
@@ -498,12 +500,19 @@ export class T3ClaudeHead {
         resolve(value);
       };
       const cancel = () => {
+        const shown = this.approvals.has(requestId);
         settle({ allow: false });
-        this.handlers.onItem({ kind: "permissionCancelled", requestId });
+        if (shown) this.handlers.onItem({ kind: "permissionCancelled", requestId });
       };
-      this.approvals.set(requestId, { canonicalInput, settle });
+      const publish = () => {
+        if (this.stopped || signal.aborted) return settle({ allow: false });
+        this.approvals.set(requestId, { canonicalInput, settle });
+        this.handlers.onItem({ kind: "permission", requestId, tool, input, summary: permissionSummary(tool, input, description), ...extra });
+      };
       signal.addEventListener("abort", cancel, { once: true });
-      this.handlers.onItem({ kind: "permission", requestId, tool, input, summary: permissionSummary(tool, input, description), ...extra });
+      // Bot and WorkerCore see the previous result before a card for the next command.
+      if (projected) void projected.then(publish).catch(() => settle({ allow: false }));
+      else publish();
     });
   }
 
@@ -511,7 +520,8 @@ export class T3ClaudeHead {
     const sdkMcpTool = transport.sdkMcp && [...this.mcpViews.keys()].some(server => tool.startsWith(`mcp__${server}__`));
     const active = () => sdkMcpTool ? this.currentMcpCommand(transport) : this.activeCommand;
     const authorized = () => sdkMcpTool ? this.mcpAuthority(transport) : this.toolAuthority(transport);
-    const command = active();
+    const sdkCommand = sdkMcpTool ? transport.sdkMcp?.command() : undefined;
+    const command = sdkMcpTool ? sdkCommand : this.activeCommand;
     if (!command || !authorized() || transport.nativeApprovals.has(request.requestId)) {
       return { behavior: "deny", message: "No active Claude command for this approval." };
     }
@@ -523,7 +533,7 @@ export class T3ClaudeHead {
       const decision = await this.ask(tool, structuredClone(displayInput), {
         ...(request.defaultToNo || request.suppressAlwaysAllowRule ? { noAlways: true } : {}),
         ...(request.defaultToNo && request.decisionReason ? { safetyCheck: cleanSingleLine(request.decisionReason, 1_000) } : {}),
-      }, request.description, signal);
+      }, request.description, signal, sdkCommand?.projection.promise);
       // answer() can settle the card just before the command is invalidated in the same tick.
       return decision.allow && command === active() && !signal.aborted && authorized()
         ? { behavior: "allow", updatedInput: approvedInput }

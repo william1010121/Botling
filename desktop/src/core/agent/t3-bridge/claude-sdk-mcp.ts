@@ -27,6 +27,7 @@ interface Command {
   readonly id: string;
   readonly session: string;
   readonly abort: AbortController;
+  readonly projection: PromiseWithResolvers<void>;
   prompt?: string;
   readonly used: Set<string>;
   readonly receipts: Map<string, { tool: string; toolUseId: string; args: string }>;
@@ -72,7 +73,10 @@ export class ClaudeSdkMcpTurns {
     if (message.state === "started") {
       this.end();
       if (this.offered.delete(id)) {
-        this.active = { id, session, abort: new AbortController(), used: new Set(), receipts: new Map() };
+        this.active = {
+          id, session, abort: new AbortController(), projection: Promise.withResolvers<void>(),
+          used: new Set(), receipts: new Map(),
+        };
       }
     } else if ((COMMAND_STATES as readonly unknown[]).includes(message.state) && commandEnded(message.state as CommandState)) {
       this.offered.delete(id);
@@ -104,6 +108,10 @@ export class ClaudeSdkMcpTurns {
     const current = this.active;
     return current?.prompt && this.verifiedSession === current.session && !current.abort.signal.aborted
       ? current : undefined;
+  }
+
+  commandProjected(id: string) {
+    if (this.active?.id === id) this.active.projection.resolve();
   }
 
   issue(tool: string, input: unknown, hookUseId: unknown) {
@@ -156,6 +164,7 @@ export class ClaudeSdkMcpTurns {
     if (!command) return;
     command.receipts.clear();
     command.abort.abort();
+    command.projection.resolve();
     this.onBoundary();
   }
 }
