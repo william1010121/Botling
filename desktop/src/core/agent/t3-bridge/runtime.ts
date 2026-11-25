@@ -11,6 +11,7 @@ import { imageMediaType } from "../../attachments";
 import { ACP_TOOLS } from "../agy-acp";
 import { agyWorkerEnabledTools } from "../agy-worker-policy";
 import { PROTO_KEYS } from "../mcp-aggregator/canonical";
+import { openCodexSession, type T3CodexSession, type T3CodexSessionInput } from "./codex-session";
 import { loadT3Providers, type T3ProvidersModule } from "./loader";
 import type { T3ProviderEvent } from "./agy-events";
 
@@ -111,7 +112,7 @@ type AnyRec = Record<string, any>;
 interface LoadedRuntime {
   readonly t3: T3ProvidersModule;
   readonly managed: {
-    readonly runPromise: (effect: unknown) => Promise<any>;
+    readonly runPromise: (effect: unknown, options?: { signal: AbortSignal }) => Promise<any>;
     readonly dispose: () => Promise<void>;
   };
 }
@@ -119,8 +120,10 @@ interface LoadedRuntime {
 export class T3BridgeRuntime {
   private readonly options: T3BridgeRuntimeOptions;
   private loaded: Promise<LoadedRuntime> | null = null;
-  private activeSessions = new Set<T3AntigravitySession>();
+  private activeSessions = new Set<{ close(): Promise<void> }>();
+  private openingCodex = new Map<AbortController, Promise<T3CodexSession>>();
   private disposed = false;
+  private disposal: Promise<void> | undefined;
 
   constructor(options: T3BridgeRuntimeOptions = {}) {
     this.options = options;
@@ -189,6 +192,37 @@ export class T3BridgeRuntime {
     });
 
     return this.loaded;
+  }
+
+  async openCodexSession(input: T3CodexSessionInput): Promise<T3CodexSession> {
+    const { t3, managed } = await this.ensureLoaded();
+    if (this.disposed) throw new Error("T3BridgeRuntime is disposed.");
+    const abort = new AbortController();
+    const opening = openCodexSession(t3, (effect, options) => managed.runPromise(effect, options), input, abort.signal)
+      .then(async session => {
+        if (this.disposed) {
+          await session.close();
+          throw new Error("T3BridgeRuntime is disposed.");
+        }
+        const tracked: T3CodexSession = {
+          ...session,
+          close: async () => {
+            try {
+              await session.close();
+            } finally {
+              this.activeSessions.delete(tracked);
+            }
+          },
+        };
+        this.activeSessions.add(tracked);
+        return tracked;
+      });
+    this.openingCodex.set(abort, opening);
+    try {
+      return await opening;
+    } finally {
+      this.openingCodex.delete(abort);
+    }
   }
 
   /** Creates an Antigravity usage probe with macOS Keychain access strictly disabled (`readKeyringSecret: undefined`). */
@@ -531,11 +565,17 @@ export class T3BridgeRuntime {
     return wrapped;
   }
 
-  async dispose(): Promise<void> {
+  dispose(): Promise<void> {
     this.disposed = true;
+    return this.disposal ??= Promise.resolve().then(() => this.closeResources());
+  }
+
+  private async closeResources(): Promise<void> {
+    const opening = [...this.openingCodex.values()];
+    for (const abort of this.openingCodex.keys()) abort.abort();
     const sessions = [...this.activeSessions];
     this.activeSessions.clear();
-    await Promise.allSettled(sessions.map((s) => s.close()));
+    await Promise.allSettled([...opening, ...sessions.map((s) => s.close())]);
     const loadedPromise = this.loaded;
     this.loaded = null;
     if (loadedPromise) {
