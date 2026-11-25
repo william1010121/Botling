@@ -115,6 +115,20 @@ async function main() {
           user_message_uuid: message.uuid });
         continue;
       }
+      if (resultCase === "missing-terminal" || resultCase === "delayed-terminal") {
+        life(message, "completed");
+        result("unbound terminal", { origin: { kind: "human" } });
+        await waitForFile("release-result");
+        if (resultCase === "delayed-terminal") {
+          result("correlated late terminal", { user_message_uuid: message.uuid });
+          continue;
+        }
+        record("leader-exiting-without-terminal");
+        process.exitCode = 17;
+        input.close();
+        process.stdin.destroy();
+        return;
+      }
       if (resultCase === "background-wake") {
         task("task_started");
         result("held worker report", { user_message_uuid: message.uuid });
@@ -140,7 +154,9 @@ async function main() {
           }
           if (unknown === "success" || unknown === "error") await waitForFile("release-result");
           const finalId = randomUUID();
-          process.stdout.write(frame("result", resultFields("resumed report", { uuid: finalId, user_message_uuids: [message.uuid] }))
+          const echoed = unknown === "upper-list" || unknown === "upper-single" ? message.uuid.toUpperCase() : message.uuid;
+          const correlation = unknown === "upper-single" ? { user_message_uuid: echoed } : { user_message_uuids: [echoed] };
+          process.stdout.write(frame("result", resultFields("resumed report", { uuid: finalId, ...correlation }))
             + frame("result", resultFields("replayed final", { uuid: finalId.toUpperCase() })));
           life(message, "completed");
         } else {

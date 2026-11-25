@@ -42,6 +42,12 @@ interface Command {
   readonly nativeApprovals: Map<string, { tool: string; toolUseId: string; used: boolean }>;
 }
 
+interface ResultCommand {
+  readonly id: string;
+  echoed: boolean;
+  taken: boolean;
+}
+
 /** One query's authority. The raw CLI stream advances it before the SDK dispatches control callbacks. */
 export class ClaudeSdkMcpTurns {
   private readonly offered = new Map<string, "offered" | "queued" | "started">();
@@ -49,8 +55,8 @@ export class ClaudeSdkMcpTurns {
   private readonly lifecycle = new Map<string, { id: string; state: CommandState } | null>();
   private started?: string;
   // Completion and result can arrive in either order. This receipt does not grant tool authority.
-  private resultCommand?: string;
-  private readonly results = new Map<string, string | null | false | true>();
+  private resultCommand?: ResultCommand;
+  private readonly results = new Map<string, ResultCommand | null | false | true>();
   private readonly prompts = new Set<string>();
   private verifiedSession?: string;
   private active?: Command;
@@ -115,12 +121,15 @@ export class ClaudeSdkMcpTurns {
       : typeof message.user_message_uuid === "string" ? [message.user_message_uuid] : [];
     const command = this.resultCommand;
     if (command && message.resume_reason === undefined &&
-      echo.some(value => isUUID(value) && value.toLowerCase() === command)) {
+      echo.some(value => isUUID(value) && value.toLowerCase() === command.id)) {
       this.results.set(id, command);
-      this.resultCommand = undefined;
-      this.end();
+      if (!command.echoed) {
+        command.echoed = true;
+        // Raw output must revoke tool receipts before SDK callbacks. Kit still decides result ownership.
+        this.end();
+      }
     } else {
-      this.results.set(id, command ? false : null);
+      this.results.set(id, command && !command.echoed ? false : null);
     }
   }
 
@@ -128,7 +137,8 @@ export class ClaudeSdkMcpTurns {
     if (this.revoked || !isUUID(terminal.resultUuid)) return false;
     const receipt = this.results.get(terminal.resultUuid.toLowerCase());
     if (terminal.kind === "wake") return receipt === null;
-    return "promptUuids" in terminal && typeof receipt === "string" && terminal.promptUuids.some(uuid => uuid.toLowerCase() === receipt);
+    return "promptUuids" in terminal && !!receipt && receipt !== true && !receipt.taken &&
+      terminal.promptUuids.some(uuid => isUUID(uuid) && uuid.toLowerCase() === receipt.id);
   }
 
   allowsWorkerResult(uuid: unknown) {
@@ -149,7 +159,10 @@ export class ClaudeSdkMcpTurns {
     this.results.set(id, true);
     if (!terminal || !admitted) return false;
     if (terminal.kind === "wake") return null;
-    return terminal.kind === "terminal" ? result : false;
+    if (!result || terminal.kind === "steer-abort") return false;
+    result.taken = true;
+    if (this.resultCommand === result) this.resultCommand = undefined;
+    return terminal.kind === "terminal" ? result.id : false;
   }
 
   observe(message: unknown) {
@@ -185,7 +198,7 @@ export class ClaudeSdkMcpTurns {
     if (message.state === "started") {
       this.end();
       if (this.verifyLifecycle || this.offered.delete(id)) {
-        if (this.workerResults) this.resultCommand = id;
+        if (this.workerResults) this.resultCommand = { id, echoed: false, taken: false };
         let project!: () => void;
         const projected = new Promise<void>(resolve => { project = resolve; });
         this.active = {
@@ -195,7 +208,7 @@ export class ClaudeSdkMcpTurns {
       }
     } else if ((COMMAND_STATES as readonly unknown[]).includes(message.state) && commandEnded(message.state as CommandState)) {
       this.offered.delete(id);
-      if (message.state === "cancelled" && this.resultCommand === id) this.resultCommand = undefined;
+      if (message.state === "cancelled" && this.resultCommand?.id === id) this.resultCommand = undefined;
       if (this.active?.id === id) this.end();
     }
   }

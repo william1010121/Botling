@@ -326,7 +326,7 @@ posixTest.each(["hosted", "kit"] as const)("holds a real worker queue until the 
   } finally { run.release(); await workers.close(); clock.mockRestore(); await run.dispose("worker-finish"); }
 }, 15_000);
 
-posixTest.each(["none", "success", "error"] as const)("explicit Worker Stop ignores orphan and unattached results in the resumed run (unknown after start: %s)", async unknownAfterStart => {
+posixTest.each(["none", "success", "error", "upper-list", "upper-single"] as const)("explicit Worker Stop correlates the resumed run (%s)", async unknownAfterStart => {
   const run = await fixture("kit");
   vi.stubEnv("CLAUDE_FINISH_RESUME_ORPHAN", "1");
   vi.stubEnv("CLAUDE_FINISH_UNKNOWN_RESULT", unknownAfterStart);
@@ -370,7 +370,7 @@ posixTest.each(["none", "success", "error"] as const)("explicit Worker Stop igno
     expect(run.events().some(event => event.event === "permission-decision" && event.behavior === "allow")).toBe(false);
 
     expect(await workers.sendToWorker(handoff.task_id, "new run after stop")).toMatchObject({ ok: true, how: "newRun", run: 2 });
-    if (unknownAfterStart !== "none") {
+    if (unknownAfterStart === "success" || unknownAfterStart === "error") {
       await until(() => resumedResults.find(item => unknownAfterStart === "success"
         ? item.text === "unattached result from A" : !item.ok), { what: "unattached result projected as a diagnostic" });
       expect(reports).toEqual([]);
@@ -378,7 +378,7 @@ posixTest.each(["none", "success", "error"] as const)("explicit Worker Stop igno
       expect(run.events().filter(event => event.event === "prompt").map(event => event.content)).toEqual(["hold active approval", "new run after stop"]);
       writeFileSync(join(run.cwd, "release-result"), "genuine result can arrive", { flag: "wx" });
     }
-    await until(() => reports[0], { what: "fresh worker run reported" });
+    await until(() => reports[0], { what: "fresh worker run reported after its matching echo", timeout: 2400 });
     expect(heads).toHaveLength(2);
     expect(heads[1]!.config).toMatchObject({ resume: true, sessionId: heads[0]!.config.sessionId });
     expect(reports).toEqual([{ run: 2, text: expect.stringContaining("resumed report") }]);
@@ -423,6 +423,54 @@ posixTest.each([
     expect(reports[0]).toContain('status="failed"');
     expect(reports[0]).not.toContain("unbound setup result");
     expect(workers.core.get(handoff.task_id)?.run).toBe(1);
+  } finally { await workers.close(); await run.dispose(resultCase); }
+});
+
+posixTest.each(["exit", "stop", "late-result"] as const)("completed without a correlated result keeps the Worker owned until %s", async outcome => {
+  const run = await fixture("kit");
+  const resultCase = outcome === "late-result" ? "delayed-terminal" : "missing-terminal";
+  const items: StreamItem[] = [];
+  const reports: { text: string; pidGone: boolean }[] = [];
+  const heads: ReturnType<typeof run.head>[] = [];
+  const workers = new ClaudeWorkers({
+    file: join(run.cwd, "workers.json"), cwd: () => run.cwd, home: run.cwd,
+    base: () => ({ ...run.config, env: { CLAUDE_FINISH_WORKER_RESULT: resultCase } }),
+    ownerSessionId: () => "fixture-owner", subagentModel: () => null,
+  }, () => {}, (_id, text) => {
+    reports.push({ text, pidGone: !groupAlive(heads[0]!.pid) });
+    return true;
+  }, (settings, handlers) => {
+    const head = run.head(settings, {
+      ...handlers, onItem(item) {
+        items.push(item);
+        handlers.onItem(item);
+      },
+    }, true);
+    heads.push(head);
+    return head;
+  });
+  try {
+    const handoff = await workers.tool("app_handoff", { instructions: "one attempt without an immediate echo" }) as { task_id: string };
+    await until(() => items.some(item => item.kind === "result" && item.text === "unbound terminal"), { what: "unattached diagnostic" });
+    expect(items.flatMap(item => item.kind === "command" ? [item.state] : [])).toEqual(["queued", "started", "completed"]);
+    expect(workers.core.get(handoff.task_id)).toMatchObject({ run: 1, status: "running" });
+    expect(heads[0]!.gone()).toBe(false);
+    expect(groupAlive(heads[0]!.pid)).toBe(true);
+    expect(reports).toEqual([]);
+    if (outcome === "stop") {
+      expect(await workers.stopWorker(handoff.task_id)).toBe(true);
+      expect(heads[0]!.gone()).toBe(true);
+      expect(reports).toEqual([]);
+    } else {
+      writeFileSync(join(run.cwd, "release-result"), outcome, { flag: "wx" });
+      await until(() => reports[0], { what: `outcome after ${outcome}` });
+      expect(reports).toEqual(outcome === "exit"
+        ? [{ text: expect.stringContaining("process ended before its report (exit 17)"), pidGone: true }]
+        : [{ text: expect.stringContaining("correlated late terminal"), pidGone: false }]);
+      expect(reports[0]!.text).not.toContain("unbound terminal");
+    }
+    expect(heads).toHaveLength(1);
+    expect(run.events().filter(event => event.event === "prompt")).toHaveLength(1);
   } finally { await workers.close(); await run.dispose(resultCase); }
 });
 

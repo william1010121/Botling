@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { ClaudeSdkMcpTurns } from "../../src/core/agent/t3-bridge/claude-sdk-mcp";
+import type { ClaudeHostedTerminalDisposition } from "../../vendor/t3/t3-providers";
 
 const tool = "mcp__botling__app_notify_owner";
 const toolUseId = "toolu_fixture_approved";
@@ -57,6 +58,53 @@ it("reserves a consumed lifecycle UUID across commands until retirement", () => 
   const late = { ...next, uuid: randomUUID() };
   turns.observe(late);
   expect(turns.takeLifecycle(late)).toBe(false);
+});
+
+it("revokes raw tool authority but reserves Worker settlement for the typed Kit terminal", () => {
+  const session = randomUUID();
+  const command = randomUUID();
+  const prompt = randomUUID();
+  const ended = vi.fn();
+  const turns = new ClaudeSdkMcpTurns(session, ended, true, true);
+  turns.observe({ type: "system", subtype: "init", session_id: session });
+  turns.offer(command);
+  turns.observe({ type: "command_lifecycle", session_id: session, uuid: randomUUID(), command_uuid: command, state: "started" });
+  turns.bindPrompt({ hook_event_name: "UserPromptSubmit", session_id: session, prompt_id: prompt, source: "sdk" });
+  const authority = turns.command();
+  expect(authority).toBeDefined();
+
+  const makeDisposition = (kind: "terminal" | "steer-abort", resultUuid: string) => ({
+    kind, resultUuid, attemptId: "fixture", promptUuids: [command],
+  }) satisfies ClaudeHostedTerminalDisposition;
+  const rawResult = (uuid: string, echoed?: string) => turns.observe({
+    type: "result", session_id: session, uuid, user_message_uuid: echoed,
+  });
+
+  const unknown = randomUUID();
+  rawResult(unknown);
+  expect(turns.admitsWorkerTerminal(makeDisposition("terminal", unknown))).toBe(false);
+  expect(turns.takeWorkerResult(unknown, { kind: "unknown", resultUuid: unknown })).toBe(false);
+  expect(authority?.abort.signal.aborted).toBe(false);
+
+  const diagnostic = randomUUID();
+  rawResult(diagnostic, command.toUpperCase());
+  expect(authority?.abort.signal.aborted).toBe(true);
+  expect(ended).toHaveBeenCalledTimes(1);
+  expect(turns.takeWorkerResult(diagnostic, { kind: "diagnostic", resultUuid: diagnostic })).toBe(false);
+  rawResult(diagnostic.toUpperCase(), command);
+  expect(turns.allowsWorkerResult(diagnostic)).toBe(false);
+
+  const abort = randomUUID();
+  const terminal = randomUUID();
+  const duplicate = randomUUID();
+  rawResult(abort, command);
+  rawResult(terminal, command);
+  rawResult(duplicate, command);
+  expect(turns.takeWorkerResult(abort, makeDisposition("steer-abort", abort))).toBe(false);
+  expect(turns.takeWorkerResult(terminal.toUpperCase(), makeDisposition("terminal", terminal))).toBe(command);
+  expect(turns.admitsWorkerTerminal(makeDisposition("terminal", duplicate))).toBe(false);
+  expect(turns.takeWorkerResult(duplicate, makeDisposition("terminal", duplicate))).toBe(false);
+  expect(turns.takeWorkerResult(terminal, makeDisposition("terminal", terminal))).toBeUndefined();
 });
 
 it("requires a verified init, prompt hook and matching one-shot native tool metadata", () => {
