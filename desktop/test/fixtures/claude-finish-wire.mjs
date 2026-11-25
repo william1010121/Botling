@@ -1,0 +1,119 @@
+// Synthetic SDK stdio peer. Its background child stays in the real owned process group.
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { appendFileSync, existsSync, watch } from "node:fs";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+
+const cwd = process.cwd();
+const record = (event, fields = {}) => appendFileSync(join(cwd, "lifecycle.jsonl"), JSON.stringify({ event, pid: process.pid, ...fields }) + "\n");
+function waitForFile(name) {
+  return new Promise(resolve => {
+    const ready = () => {
+      if (!existsSync(join(cwd, name))) return;
+      watcher.close();
+      resolve();
+    };
+    const watcher = watch(cwd, ready);
+    ready();
+  });
+}
+if (process.argv[2] === "--drain-leaf") {
+  const finish = () => {
+    if (!existsSync(join(cwd, "release-background"))) return;
+    record("leaf-released");
+    watcher.close();
+    process.exit(0);
+  };
+  const watcher = watch(cwd, finish);
+  process.on("SIGTERM", () => record("leaf-sigterm"));
+  record("leaf-ready");
+  finish();
+} else {
+  await main();
+}
+
+async function main() {
+  const flag = name => {
+    const i = process.argv.indexOf(name);
+    return i === -1 ? process.argv.find(arg => arg.startsWith(`${name}=`))?.slice(name.length + 1) : process.argv[i + 1];
+  };
+  const resumed = flag("--resume");
+  const session = resumed ?? flag("--session-id");
+  const send = (type, fields) => process.stdout.write(frame(type, fields));
+  const frame = (type, fields) => JSON.stringify({ type, uuid: randomUUID(), session_id: session, ...fields }) + "\n";
+  const life = (message, state) => send("command_lifecycle", { command_uuid: message.uuid, state });
+  const task = subtype => send("system", { subtype, task_id: "drain-task", tool_use_id: "drain-task", task_type: "local_bash",
+    is_backgrounded: true, description: "synthetic descendant", ...(subtype === "task_notification" ? { status: "completed" } : {}) });
+  const delta = text => ({ parent_tool_use_id: null, event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+  const approval = id => ({ request_id: id, request: { subtype: "can_use_tool", tool_name: "Read", tool_use_id: id, input: { file_path: "synthetic-only" } } });
+  const result = text => send("result", { subtype: "success", result: text, is_error: false, num_turns: 1,
+    duration_ms: 1, duration_api_ms: 1, total_cost_usd: 0, usage: { input_tokens: 0, output_tokens: 0 }, modelUsage: {}, permission_denials: [] });
+  const ack = (id, response) => send("control_response", { response: { type: "control_response", subtype: "success", request_id: id, response } });
+  record("leader-open", { session, resumed: !!resumed });
+  let leafDone;
+  let promptHook;
+  let stopping = false;
+  process.on("SIGTERM", () => {
+    if (stopping) return;
+    stopping = true;
+    record("leader-sigterm");
+    process.stdout.write(frame("stream_event", delta("aborted output")) + frame("control_request", approval("late-read")), () => process.exit(0));
+  });
+
+  const input = createInterface({ input: process.stdin });
+  for await (const line of input) {
+    const message = JSON.parse(line);
+    if (message.type === "control_response") {
+      const response = message.response;
+      if (response?.request_id === "prompt-hook") send("control_request", approval("active-read"));
+      if (response?.request_id === "active-read" || response?.request_id === "late-read") {
+        record("permission-decision", { id: response.request_id, behavior: response.response?.behavior ?? response.subtype });
+      }
+    } else if (message.type === "control_request") {
+      const operation = message.request.subtype;
+      if (operation === "initialize") {
+        promptHook = message.request.hooks?.UserPromptSubmit?.[0]?.hookCallbackIds?.[0];
+        record("initialize", { sdk: message.request.sdkMcpServers ?? [] });
+      }
+      const response = operation === "mcp_set_servers" ? { added: [], removed: [], errors: {} }
+        : operation === "mcp_status" ? { mcpServers: promptHook ? [{ name: "botling", status: "connected", transport: "sdk", scope: "dynamic", source: "sdk" }] : [] }
+          : {};
+      ack(message.request_id, response);
+    } else if (message.type === "user") {
+      const content = message.message.content;
+      record("prompt", { content });
+      life(message, "queued");
+      life(message, "started");
+      send("system", { subtype: "init" });
+      if (resumed) {
+        life(message, "completed");
+        result("resumed report");
+        continue;
+      }
+      const leaf = spawn(process.execPath, [fileURLToPath(import.meta.url), "--drain-leaf"], { cwd, stdio: "ignore" });
+      leafDone = once(leaf, "exit");
+      task("task_started");
+      if (String(content).includes("hold active approval")) {
+        if (promptHook) send("control_request", { request_id: "prompt-hook", request: { subtype: "hook_callback", callback_id: promptHook,
+          input: { hook_event_name: "UserPromptSubmit", session_id: session, prompt_id: randomUUID(), prompt: content, source: "sdk" } } });
+        else send("control_request", approval("active-read"));
+        continue;
+      }
+      if (process.env.CLAUDE_FINISH_HOLD_INITIAL === "1") await waitForFile("release-initial");
+      life(message, "completed");
+      result("initial report");
+    }
+  }
+  if (stopping) return;
+  record("stdin-eof");
+  if (leafDone) {
+    await leafDone;
+    record("leader-drained");
+    task("task_notification");
+    send("stream_event", delta("drained output"));
+    result("drained final");
+  }
+}
