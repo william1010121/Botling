@@ -115,7 +115,8 @@ it.skipIf(!liveClaude)("Claude t3 resumes after interrupting a real pending nati
     head.interrupt();
     const next = randomUUID();
     head.send(prompt, next);
-    const fresh = await until(() => items.find(item => item.kind === "permission" && item.requestId !== first.requestId),
+    const fresh = await until(() => items.find((item): item is Extract<StreamItem, { kind: "permission" }> =>
+      item.kind === "permission" && item.requestId !== first.requestId),
       { timeout: 60_000, what: "native permission in resumed query" });
     expect(items).toContainEqual({ kind: "permissionCancelled", requestId: first.requestId });
     expect(alive(oldPid)).toBe(false);

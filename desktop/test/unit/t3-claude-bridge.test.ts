@@ -185,7 +185,8 @@ it("rejects the retired SDK callback even after the next native command starts",
     run.head.interrupt();
     const next = randomUUID();
     run.head.send("next prompt", next, [], { now: true });
-    const fresh = await until(() => run.items.find(item => item.kind === "permission" && item !== original), { what: "fresh native permission" });
+    const fresh = await until(() => run.items.find((item): item is Extract<StreamItem, { kind: "permission" }> =>
+      item.kind === "permission" && item !== original), { what: "fresh native permission" });
     expect(fresh.requestId).not.toBe(original.requestId);
     expect(run.items).toContainEqual({ kind: "permissionCancelled", requestId: original.requestId });
     run.head.answer(original.requestId, false, original.input);
@@ -434,6 +435,7 @@ it.each([
     expect(JSON.parse(readFileSync(steerReceipt, "utf8"))).toMatchObject({ priority: "now" });
     const queued = bot.deliverTo("claude", "Run the queued turn", null, { origin: "app" });
     expect(bot.queue.some(turn => turn.id === queued.id)).toBe(true);
+    if (first.turnId === null) throw new Error("Expected a turn ID for the original prompt.");
     expect(await bot.stop(first.turnId)).toMatchObject({ stopped: true });
     const finished = await until(() => events.find(event => event.type === "turn.finished" && event.turnId === queued.id), { what: "queued turn completes" });
     expect(finished).toMatchObject({ status: "done", text: "queued turn completed" });
@@ -493,6 +495,7 @@ it.each([
     const sessionId = bot.session.sessionId;
     const queued = bot.deliverTo("claude", "Run the queued turn", null, { origin: "app" });
     let stopReturned = false;
+    if (first.turnId === null) throw new Error("Expected a turn ID for the original prompt.");
     stopped = bot.stop(first.turnId);
     void stopped.then(() => { stopReturned = true; }, () => { stopReturned = true; });
     await until(() => terminationAttempts > 0 && (checkedUnconfirmed || stopReturned || bot.head !== oldHead), {

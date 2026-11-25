@@ -179,8 +179,8 @@ export class T3ClaudeHead {
       },
     });
     const upstreams = buildAgyExternalServerSpecs({
-      cwd: config.cwd, pluginMcp,
-      externalMcp: layered ? safeExternalMcpForLaunch(config.externalMcp, pluginMcp, appServer) : null,
+      cwd: config.cwd, pluginMcp: pluginMcp ?? undefined,
+      externalMcp: layered ? safeExternalMcpForLaunch(config.externalMcp, pluginMcp, appServer) ?? undefined : undefined,
     });
     for (const upstream of upstreams) {
       if (this.stopped || this.finishing) return;
