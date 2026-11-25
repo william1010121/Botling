@@ -11,7 +11,7 @@
 // running cost turned into spend. The bot injects its member's core (`core`: the member's worker ledger, importing
 // claude-workers.json once, and its projections); the core's items go to the bot's `emit` (its one worker entry).
 import { randomUUID } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { processStartTime } from "../process/kill-tree";
@@ -23,7 +23,7 @@ import {
 import { appTools, workerAppTools } from "../app-tools/registry";
 import { isBotTool, type BotToolRunner } from "../bot-tools";
 import { ClaudeStreamEvents } from "./claude-worker-events";
-import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, clearApiRetry, clearHold, earlierReportText, monitorWakeGraceMs, nonEmpty, type Proc } from "./claude-worker-proc";
+import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, clearApiRetry, clearHold, earlierReportText, existingWorkerDirs, monitorWakeGraceMs, nonEmpty, reportWorkerProcess, type Proc } from "./claude-worker-proc";
 import type { CodexItem } from "./codex";
 import { ARTIFACT_TOOL, isHaikuModel } from "./engine-layer";
 import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
@@ -310,11 +310,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     }).text;
   }
 
-  /** The folders that are there now (an unmounted drive's folder is skipped, so claude never gets a --add-dir that is missing). */
-  private existingDirs(dirs: readonly string[]): string[] {
-    return dirs.filter((dir) => { try { return statSync(dir).isDirectory(); } catch { return false; } });
-  }
-
   /** A new process for the run (`--resume` once its session exists), sent the run's first words. */
   private spawn(proc: Proc, r: Readonly<WorkerLedgerRecord>, words: string, run: RunHandle, sessionId: string) {
     // Never two processes on one session: an earlier tree must be gone first (a leader that exited may leave children).
@@ -324,7 +319,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const def = r.type ? this.definition(r.type) : null;
     if (def && "error" in def) throw new Error(def.error);
     const siteToolsFolder = this.options.siteToolsFolder?.();
-    const extra = nonEmpty(r.engineData.machine) ? [] : this.existingDirs(this.options.extraDirs?.() ?? []);
+    const extra = nonEmpty(r.engineData.machine) ? [] : existingWorkerDirs(this.options.extraDirs?.() ?? []);
     // With the engine layer (head.ts `engineLayer`, inherited from the bot's head config) a worker has no Artifact tool, unless its handoff
     // designated it (`artifact: true`, a haiku worker: `prepare`). The tool leaves `--allowedTools` and, in headArguments, is disallowed.
     // Checked again here (the model may have changed since the handoff): only a haiku worker keeps it.
@@ -348,6 +343,10 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     if (machine && !remote) throw new Error("This worker runs on another machine, and workers on other machines are not available here.");
     const handlers: HeadHandlers = {
       onItem: (item) => this.onItem(r.id, head, item), onExit: (exit) => this.onExit(r.id, head, exit),
+      onProcessStarted: pid => {
+        if (proc.head !== head || proc.run !== run) return;
+        reportWorkerProcess(pid, run, this.options);
+      },
       // Its app tools: a note to its owner, from the run under way in this process, and the browser tools.
       onAppTool: async (name, args) => {
         if (isBotTool(name)) {
@@ -367,10 +366,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     proc.stream.newProcess();
     proc.queued.clear();
     run.emit({ type: "session", conversationId: sessionId });
-    if (head.pid > 0) {
-      try { this.options.processStarted?.(head.pid); } catch { /* the ledger is best effort here; the core records its identity */ }
-      run.emit({ type: "process", pid: head.pid });
-    }
+    if (head.pid > 0) reportWorkerProcess(head.pid, run, this.options);
     head.send(words, randomUUID());
   }
 

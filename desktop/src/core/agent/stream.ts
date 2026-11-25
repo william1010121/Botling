@@ -192,6 +192,10 @@ export function parseLine(line: string): StreamItem[] {
   } catch {
     return []; // A warning on stdout: ignored, as the Swift side does.
   }
+  return parseClaudeMessage(message);
+}
+
+export function parseClaudeMessage(message: any): StreamItem[] {
   if (!message || typeof message !== "object") return [];
   switch (message.type) {
     case "system":

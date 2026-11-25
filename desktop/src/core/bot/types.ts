@@ -1,6 +1,7 @@
 // The types and constants of one bot in the core (moved out of bot.ts, M7-S15): what a session starts with, the options a Bot takes, the turn under way, approvals and denials.
 import type { FetchRequest } from "../bot-tools";
 import type { AgyAcpHead } from "../agent/agy-acp";
+import type { T3ClaudeHead } from "../agent/t3-bridge/claude-head";
 import type { T3AgyHead, T3AgyHeadServices } from "../agent/t3-bridge/agy-head";
 import type { AgyConfig } from "../agent/agy";
 import type { AgentPort } from "../agent-registry";
@@ -213,7 +214,7 @@ export interface DeferredTurn {
 }
 
 export type Origin = "user" | "app" | "background" | "tidy";
-export type AgentHead = ClaudeHead | CodexHead | AgyAcpHead | T3AgyHead;
+export type AgentHead = ClaudeHead | T3ClaudeHead | CodexHead | AgyAcpHead | T3AgyHead;
 
 export interface Turn {
   id: string;

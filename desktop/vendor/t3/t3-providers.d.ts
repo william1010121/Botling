@@ -163,6 +163,36 @@ export declare const SelectionTransition: Record<string, unknown>;
 export declare const ProviderEventLoggers: Record<string, unknown>;
 
 // Provider Claude
+export interface ClaudeSdkUserMessage {
+  type: "user";
+  message: { role: "user"; content: string | Record<string, unknown>[] };
+  parent_tool_use_id: null;
+  uuid: string;
+  priority?: "now";
+}
+export interface ClaudeSdkPermissionContext {
+  signal: AbortSignal;
+  requestId: string;
+  description?: string;
+  decisionReason?: string;
+  defaultToNo?: boolean;
+  suppressAlwaysAllowRule?: boolean;
+}
+export interface ClaudeSdkQuery extends AsyncIterable<unknown> {
+  initializationResult(): Promise<unknown>;
+  setMcpServers(servers: Record<string, { type: "http"; url: string; headers: Record<string, string> }>): Promise<{
+    errors: Record<string, string>;
+  }>;
+  backgroundTasks(toolUseId: string): Promise<boolean>;
+  interrupt(): Promise<unknown>;
+  setModel(model?: string): Promise<void>;
+  applyFlagSettings(settings: Record<string, unknown>): Promise<void>;
+  close(): void;
+}
+export declare function openClaudeSdkQuery(input: {
+  prompt: AsyncIterable<ClaudeSdkUserMessage>;
+  options: Record<string, unknown>;
+}): ClaudeSdkQuery;
 export declare const CLAUDE_DEFAULT_INSTANCE_ID: string;
 export declare const CLAUDE_PROVIDER: string;
 export declare const CLAUDE_READ_ONLY_ALLOWED_TOOLS: ReadonlyArray<string>;

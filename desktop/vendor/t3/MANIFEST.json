@@ -1,9 +1,9 @@
 {
   "repo": "william1010121/t3-agent-kit",
-  "branch": "feat/botling-4-phase1",
-  "commit": "d0973701aafff479e6d792917cd1c02b202816f8",
+  "branch": "feat/botling-4-claude-bridge",
+  "commit": "1ebb935d93c1bc6d60f42ce666cf54bd5b2def24",
   "upstreamCommit": "c198f73b3766090e02cace1a8b14f439f9fc63b6",
-  "mjsSha256": "3910f3a51df6da639ec497d8fdd4c1004bcf14a096d0545e822932506c05f5c3",
-  "dtsSha256": "115b401b150cd5e2a170d3768668698a00e1a0e75d3527c8d6c5508800e78455",
-  "mjsBytes": 4930900
+  "mjsSha256": "66dd75f5b62028cd8b1031354ba7620d5f1d9aa167b044878850969dcbbe071d",
+  "dtsSha256": "175b49d7910919c5f0833057c7addca486f526aa4b5685fd430f26738675f46f",
+  "mjsBytes": 4930927
 }

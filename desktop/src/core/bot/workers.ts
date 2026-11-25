@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { type SubagentRowView, type Event } from "../../contract";
 import { ClaudeHead } from "../agent/head";
+import { createFallbackT3Services } from "../agent/t3-bridge/agy-head";
+import { T3ClaudeHead } from "../agent/t3-bridge/claude-head";
 import type { CodexItem } from "../agent/codex";
 import type { StreamItem } from "../agent/stream";
 import { isWorkerHost, isWorkerType, type WorkerHost, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
@@ -286,7 +288,10 @@ export class BotWorkers {
       siteToolsFolder: () => this.options.siteToolsFolder,
       browser: (name, args, caller) => this.botTool(name, args, caller),
       remote: () => this.options.remoteWorkers?.() ?? null,
-    }, (item) => this.onWorkerOutput(item), (id, text) => this.workerReport(text, id), (config, handlers) => new ClaudeHead(config, handlers));
+    }, (item) => this.onWorkerOutput(item), (id, text) => this.workerReport(text, id), (config, handlers) => {
+      if (this.options.launch?.().engineBackends?.claude !== "t3") return new ClaudeHead(config, handlers);
+      return new T3ClaudeHead(config, handlers, this.options.t3Services?.() ?? createFallbackT3Services(this.options.ledger), true);
+    });
     this.syncWorkerOwners();
     return this.claudeWorkerHost;
   }

@@ -1,5 +1,5 @@
-// A Claude worker's process state (`Proc`) and the two helpers that let go of what it keeps back. Moved out of
-// claude-workers.ts as it was (the file's size gate); nothing here runs by itself.
+// A Claude worker's process state and helpers for launch, reporting and keeping work alive.
+import { statSync } from "node:fs";
 import { BACKGROUND_WAIT_CAP_MS } from "./background-cap";
 import type { RunHandle, WorkerLedgerRecord } from "../worker-core";
 import type { HeadConfig } from "./head";
@@ -92,3 +92,13 @@ export const MONITOR_HOLD_MS = BACKGROUND_WAIT_CAP_MS + 60_000;
 export const monitorWakeGraceMs = () => { const ms = Number(process.env.BOTLING_MONITOR_GRACE_MS); return Number.isFinite(ms) && ms > 0 ? ms : 30_000; };
 
 export const nonEmpty = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
+
+/** A missing or unmounted extra directory must not be passed to Claude. */
+export function existingWorkerDirs(dirs: readonly string[]): string[] {
+  return dirs.filter(dir => { try { return statSync(dir).isDirectory(); } catch { return false; } });
+}
+
+export function reportWorkerProcess(pid: number, run: RunHandle, options: { processStarted?(pid: number): void }) {
+  try { options.processStarted?.(pid); } catch { /* the worker core still records the process's identity */ }
+  run.emit({ type: "process", pid });
+}

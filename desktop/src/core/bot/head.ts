@@ -14,7 +14,8 @@ import { AgyAcpHead } from "../agent/agy-acp";
 import { T3AgyHead, createFallbackT3Services } from "../agent/t3-bridge/agy-head";
 import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS, type ClaudeWorkers } from "../agent/claude-workers";
 import { CodexHead, type CodexItem } from "../agent/codex";
-import { ClaudeHead, type HeadExit } from "../agent/head";
+import { T3ClaudeHead } from "../agent/t3-bridge/claude-head";
+import { ClaudeHead, type HeadExit, type HeadHandlers } from "../agent/head";
 import type { HotSettings } from "../agent/hot-settings";
 import type { Bot } from "../bot";
 import { isBotTool, type BotToolName, type ToolCaller } from "../bot-tools";
@@ -237,11 +238,16 @@ export class BotHead {
       const siteTools = this.options.siteToolsFolder ? { siteToolsGuard: { folder: this.options.siteToolsFolder } } : {};
       // app_routines comes on the same server, also for the native fallback (which gets only that tool).
       const appMcp = config.harmless ? null : { server: CLAUDE_APP_SERVER, tools: workers ? CLAUDE_APP_TOOLS : CLAUDE_ROUTINE_TOOLS };
-      head = new ClaudeHead({ ...config, ...siteTools, ...(appMcp ? { appMcp } : {}), ...(workers ? { agentGuard: CLAUDE_AGENT_GUARD } : {}) }, {
+      const claudeConfig = { ...config, ...siteTools, ...(appMcp ? { appMcp } : {}), ...(workers ? { agentGuard: CLAUDE_AGENT_GUARD } : {}) };
+      const handlers: HeadHandlers = {
+        onProcessStarted: pid => this.options.ledger.record(pid),
         onItem: (item) => this.onItem(head, item), onExit: (exit) => this.onExit(head, exit),
         ...(appMcp ? { onAppTool: async (name: string, args: Record<string, unknown>) => name === "app_routines" ? this.routinesTool(args)
           : isBotTool(name) ? this.botTool(name, args, "coordinator") : workers ? workers.tool(name, args) : Promise.reject(new Error(`Unknown app tool ${name}.`)) } : {}),
-      });
+      };
+      head = launch.engineBackends?.claude === "t3"
+        ? new T3ClaudeHead(claudeConfig, handlers, this.options.t3Services?.() ?? createFallbackT3Services(this.options.ledger))
+        : new ClaudeHead(claudeConfig, handlers);
     }
     head.start();
     this.attach(head);
