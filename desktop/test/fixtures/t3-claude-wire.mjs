@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import assert from "node:assert/strict";
 
@@ -11,22 +12,27 @@ function flag(name) {
   const index = process.argv.indexOf(name);
   return inline ? inline.slice(name.length + 1) : index >= 0 ? process.argv[index + 1] : undefined;
 }
-const sessionId = flag("--session-id");
-if (mode !== "core") assert.equal(flag("--permission-mode"), process.env.T3_CLAUDE_TEST_PERMISSION_MODE);
+const resumed = flag("--resume");
+const sessionId = resumed ?? flag("--session-id");
+if (mode?.startsWith("resume-")) appendFileSync(join(process.cwd(), "setup-attempts"), JSON.stringify({ resumed, sessionId }) + "\n");
+if (process.env.T3_CLAUDE_TEST_PERMISSION_MODE) assert.equal(flag("--permission-mode"), process.env.T3_CLAUDE_TEST_PERMISSION_MODE);
 assert.ok(process.argv.includes("--strict-mcp-config"));
 const out = value => console.log(JSON.stringify(value));
 const answer = (id, response, subtype = "success") => out({
   type: "control_response", response: { request_id: id, subtype, ...(subtype === "success" ? { response } : { error: "test rejected setup" }) },
 });
 const request = (id, body) => out({ type: "control_request", request_id: id, request: body });
-let hooks, server, user;
+let hooks, server, views = {}, user;
+const hookProbes = new Map();
 const hookReplies = new Map();
-async function mcp(method, params) {
-  const response = await fetch(server.url, {
-    method: "POST", headers: { ...server.headers, "Content-Type": "application/json" },
+function mcpRequest(view, method, params) {
+  return fetch(view.url, {
+    method: "POST", headers: { ...view.headers, "Content-Type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
-  return response.json();
+}
+async function mcp(method, params, view = server) {
+  return (await mcpRequest(view, method, params)).json();
 }
 function result(text) {
   out({ type: "command_lifecycle", command_uuid: user.uuid, state: "completed" });
@@ -38,18 +44,41 @@ for await (const line of input) {
   if (msg.type === "control_request") {
     const req = msg.request;
     if (req.subtype === "initialize") {
-      hooks = req.hooks.PreToolUse;
+      hooks = req.hooks?.PreToolUse;
       answer(msg.request_id, {}, mode === "reject-init" ? "error" : "success");
     } else if (req.subtype === "mcp_set_servers") {
-      assert.deepEqual(Object.keys(req.servers), ["botling"]);
-      server = req.servers.botling;
-      assert.equal(server.type, "http");
-      assert.ok(!process.argv.some(arg => arg.includes(server.headers.Authorization) || arg.includes(server.url)));
-      const errors = mode === "reject-mcp" ? { botling: "unavailable" } : {};
+      const expected = mode === "mcp-views" ? JSON.parse(process.env.T3_CLAUDE_TEST_VIEWS) : ["botling"];
+      assert.deepEqual(Object.keys(req.servers).sort(), expected.sort());
+      views = req.servers;
+      server = views.botling;
+      for (const view of Object.values(views)) {
+        assert.equal(view.type, "http");
+        assert.ok(!process.argv.some(arg => arg.includes(view.headers.Authorization) || arg.includes(view.url)));
+      }
+      if (mode === "resume-timeout" && resumed) {
+        appendFileSync(join(process.cwd(), "mcp-setup-received"), "unanswered\n");
+        continue;
+      }
+      const errors = mode === "reject-mcp" || mode?.startsWith("resume-") ? { botling: "unavailable" } : {};
       answer(msg.request_id, { added: ["botling"], removed: [], errors });
     } else if (req.subtype === "interrupt") {
       answer(msg.request_id, {});
       if (mode === "hold") appendFileSync(join(process.cwd(), "interrupt-received"), "interrupt\n");
+      if (mode === "late-http") {
+        // This request starts AFTER the native interrupt, using its old connection credentials.
+        const late = await mcpRequest(server, "tools/call", { name: "app_notify_owner", arguments: { message: "late" } });
+        await late.arrayBuffer();
+        appendFileSync(join(process.cwd(), "late-http-status"), `${late.status}\n`);
+      }
+      if (mode === "mcp-views") {
+        const statuses = [];
+        for (const [view, tool] of [[server, "app_notify_owner"], [views.plugin_fixture_server, "plugin_allow"], [views.approved, "external_tool"]]) {
+          const late = await mcpRequest(view, "tools/call", { name: tool });
+          await late.arrayBuffer();
+          statuses.push(late.status);
+        }
+        appendFileSync(join(process.cwd(), "late-http-status"), `${statuses.join(",")}\n`);
+      }
     }
   } else if (msg.type === "user") {
     appendFileSync(join(process.cwd(), "input-received"), "user\n");
@@ -72,6 +101,52 @@ for await (const line of input) {
       }
       continue;
     }
+    if (mode === "mcp-views") {
+      const expected = JSON.parse(process.env.T3_CLAUDE_TEST_VIEWS);
+      assert.deepEqual(Object.keys(views).sort(), expected.sort());
+      const list = async view => (await mcp("tools/list", {}, view)).result.tools.map(tool => tool.name);
+      const call = (view, name) => mcp("tools/call", { name }, view);
+      if (expected.length === 3) {
+        const plugin = views.plugin_fixture_server;
+        const ext = views.approved;
+        assert.equal(new Set(Object.values(views).map(view => view.headers.Authorization)).size, 3);
+        assert.ok(flag("--allowedTools").split(",").includes("mcp__plugin_fixture_server__plugin_allow"));
+        assert.ok(JSON.parse(flag("--settings")).permissions.deny.includes("mcp__plugin_fixture_server__plugin_deny"));
+        assert.deepEqual(await list(plugin), ["plugin_allow", "plugin_deny"]);
+        assert.deepEqual(await list(ext), ["external_tool"]);
+        assert.deepEqual(await list(server), ["app_notify_owner"]);
+        assert.equal((await call(plugin, "plugin_allow")).result.content[0].text, "plugin_allow");
+        assert.equal((await call(plugin, "plugin_deny")).error.code, -32003);
+        assert.equal((await call(ext, "external_tool")).result.content[0].text, "external_tool");
+        for (const [view, tool] of [[plugin, "external_tool"], [plugin, "app_handoff"], [ext, "plugin_allow"], [server, "plugin_allow"], [server, "app_handoff"]]) {
+          assert.equal((await call(view, tool)).error.code, -32602);
+        }
+      } else if (server) {
+        assert.deepEqual(await list(server), []);
+        assert.equal((await call(server, "app_notify_owner")).error.code, -32602);
+      }
+      result("MCP views checked");
+      continue;
+    }
+    if (mode === "late-http") {
+      if (user.message.content === "fresh") {
+        const reply = await mcp("tools/call", { name: "app_notify_owner", arguments: { message: "fresh" } });
+        assert.equal(reply.result?.content?.[0]?.text, "worker tool ok");
+        result("fresh authority");
+      }
+      continue;
+    }
+    if (mode === "long-line") {
+      const helper = spawn(process.execPath, ["-e", "process.stdout.write('ready'); setInterval(() => {}, 1000)"], { stdio: ["ignore", "pipe", "ignore"] });
+      await new Promise(resolve => helper.stdout.once("data", resolve));
+      appendFileSync(join(process.cwd(), "helper-pid"), `${helper.pid}\n`);
+      const exact = { type: "command_lifecycle", command_uuid: user.uuid, state: "completed", padding: "" };
+      const room = 8 * 1024 * 1024 - Buffer.byteLength(JSON.stringify(exact));
+      exact.padding = "字".repeat(Math.floor(room / 3)) + "x".repeat(room % 3);
+      out(exact);
+      out({ type: "assistant", message: { content: [{ type: "text", text: "字".repeat(3 * 1024 * 1024) }] } });
+      continue;
+    }
     if (mode === "hold") {
       request("waiting-permission", { subtype: "can_use_tool", tool_name: "Read", tool_use_id: "read-1", input: { file_path: "fixture.md" } });
       continue;
@@ -80,15 +155,26 @@ for await (const line of input) {
     assert.equal(hooks.length, 4);
     assert.equal(msg.priority, "now");
     const checks = [
-      ["Agent", { run_in_background: true }],
-      ["Write", { file_path: join(process.cwd(), "spec", "new.md") }],
-      ["Write", { file_path: join(process.cwd(), "site-tools", "new.md") }],
-      ["Monitor", { timeout_ms: 3_600_000 }],
+      ["Agent", { run_in_background: true }, ["deny"]],
+      ["Task", {}, ["deny"]],
+      ["Write", { file_path: join(process.cwd(), "spec", "new.md") }, ["allow", "deny"]],
+      ["Write", { file_path: join(process.cwd(), "site-tools", "new.md") }, ["allow", "deny"]],
+      ["Monitor", { timeout_ms: 3_600_000 }, ["cap"]],
+      ["Bash", { command: "echo fixture > spec/new.md", run_in_background: true, timeout: 3_600_000 }, ["allow", "cap", "deny"]],
+      ["Bash", { command: `echo fixture > "${join(process.cwd(), "site-tools", "new.md")}"` }, ["allow", "allow", "deny"]],
     ];
-    checks.forEach(([tool, args], i) => request(`hook-${i}`, {
-      subtype: "hook_callback", callback_id: hooks[i].hookCallbackIds[0], tool_use_id: `tool-${i}`,
-      input: { hook_event_name: "PreToolUse", tool_name: tool, tool_input: args },
-    }));
+    checks.forEach(([tool, args, decisions], index) => {
+      const matching = hooks.filter(hook => !hook.matcher || new RegExp(hook.matcher).test(tool));
+      assert.equal(matching.length, decisions.length);
+      const ids = matching.map((hook, callback) => {
+        const id = `hook-${index}-${callback}`;
+        request(id, { subtype: "hook_callback", callback_id: hook.hookCallbackIds[0], tool_use_id: `tool-${index}`,
+          input: { hook_event_name: "PreToolUse", tool_name: tool, tool_input: args },
+        });
+        return id;
+      });
+      hookProbes.set(index, { ids, decisions });
+    });
     request("permission-1", {
       subtype: "can_use_tool", tool_name: "Read", tool_use_id: "read-1",
       input: { file_path: "fixture.md" }, suppress_always_allow_rule: true,
@@ -102,11 +188,19 @@ for await (const line of input) {
       continue;
     }
     hookReplies.set(id, msg.response.response);
-    if (hookReplies.size !== 5) continue;
-    for (let i = 0; i < 3; i++) assert.equal(hookReplies.get(`hook-${i}`).hookSpecificOutput.permissionDecision, "deny");
-    const capped = hookReplies.get("hook-3").hookSpecificOutput;
-    assert.equal(capped.updatedInput.timeout_ms, 3_000_000);
-    assert.equal(capped.permissionDecision, undefined);
+    if (!hookReplies.has("permission-1") || [...hookProbes.values()].some(probe => probe.ids.some(id => !hookReplies.has(id)))) continue;
+    for (const { ids, decisions } of hookProbes.values()) {
+      const actual = ids.map(id => {
+        const answer = hookReplies.get(id).hookSpecificOutput;
+        if (answer?.permissionDecision === "deny") return "deny";
+        const cap = answer?.updatedInput?.timeout_ms ?? answer?.updatedInput?.timeout;
+        if (cap === undefined) return "allow";
+        assert.equal(cap, 3_000_000);
+        assert.equal(answer.permissionDecision, undefined);
+        return "cap";
+      }).sort();
+      assert.deepEqual(actual, decisions);
+    }
     assert.equal(hookReplies.get("permission-1").behavior, "deny");
     const tools = await mcp("tools/list", {});
     assert.deepEqual(tools.result?.tools?.map(tool => tool.name), ["app_notify_owner"]);

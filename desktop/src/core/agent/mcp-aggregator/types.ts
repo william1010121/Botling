@@ -132,6 +132,8 @@ export interface RegisterSessionSpec {
   readonly builtInTools?: readonly McpToolDefinition[];
   readonly onBuiltInToolCall?: BuiltInToolHandler;
   readonly externalServers?: readonly ExternalServerSpec[];
+  /** Expose exactly one upstream's native tool names in its own authenticated view. */
+  readonly nativeToolNames?: true;
   readonly requireApprovalFor?:
     | ReadonlySet<string>
     | ((toolName: string, source: "builtin" | "plugin" | "external") => boolean);

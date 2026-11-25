@@ -1,17 +1,28 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { setTimeout as realDelay } from "node:timers/promises";
+import { expect, it, vi } from "vitest";
 import { T3ClaudeHead } from "../../src/core/agent/t3-bridge/claude-head";
-import { UnifiedMcpAggregator } from "../../src/core/agent/mcp-aggregator";
+import { UnifiedMcpAggregator, type ExternalMcpProxyPoolOptions } from "../../src/core/agent/mcp-aggregator";
+import { CLI_LINE_TOO_LONG } from "../../src/core/agent/runner";
+import { canonicalExternalMcpHash, resolveActiveExternalMcp } from "../../src/core/agent/external-mcp";
+import { pluginMcpServers } from "../../src/core/agent/engine-layer";
+import { headArguments, POLICY_INIT_TIMEOUT_MS, type HeadConfig, type HeadExit } from "../../src/core/agent/head";
+import { Bot } from "../../src/core/bot";
+import { botPrompts } from "../../src/core/prompts";
+import { ProcessLedger } from "../../src/core/process/ledger";
+import { mainProfile } from "../../src/core/store/workspace";
+import type { Event } from "../../src/contract";
 import type { StreamItem } from "../../src/core/agent/stream";
 import { CoreHarness, MAIN } from "../core-harness";
-import { tempDir, until } from "../helpers";
+import { alive, tempDir, until } from "../helpers";
 
 const fixture = join(__dirname, "../fixtures/t3-claude-wire.mjs");
 
-async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "bypassPermissions" = "acceptEdits") {
-  const aggregator = new UnifiedMcpAggregator();
+async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "bypassPermissions" = "acceptEdits",
+  options: { config?: Partial<HeadConfig>; poolOptions?: ExternalMcpProxyPoolOptions } = {}) {
+  const aggregator = new UnifiedMcpAggregator({ poolOptions: options.poolOptions });
   await aggregator.start();
   const cwd = tempDir("t3-claude-wire");
   mkdirSync(join(cwd, "spec"));
@@ -20,7 +31,8 @@ async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "byp
   const items: StreamItem[] = [];
   const calls: string[] = [];
   let pid = -1;
-  const head = new T3ClaudeHead({
+  let exit: HeadExit | undefined;
+  const config: HeadConfig = {
     command: process.execPath, prefixArgs: [fixture],
     env: { T3_CLAUDE_TEST_MODE: mode, T3_CLAUDE_TEST_PERMISSION_MODE: permissionMode }, cwd, sessionId: id, resume: false, engineLayer: true,
     autoMode: permissionMode === "auto", bypassPermissions: permissionMode === "bypassPermissions",
@@ -30,19 +42,21 @@ async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "byp
       { name: "app_notify_owner", description: "Report to the owner.", inputSchema: { type: "object" } },
       { name: "app_handoff", description: "Coordinator only.", inputSchema: { type: "object" } },
     ] },
-  }, {
+    ...options.config,
+  };
+  const head = new T3ClaudeHead(config, {
     onItem(item) {
       items.push(item);
       if (mode !== "hold" && item.kind === "permission") head.answer(item.requestId, false, item.input, "Test denial.");
     },
-    onExit() {},
+    onExit(value) { exit = value; },
     onProcessStarted(value) { pid = value; },
     async onAppTool(name) { calls.push(name); return "worker tool ok"; },
   }, { ensureMcpAggregator: async () => aggregator }, true);
   head.start();
   head.send("native wire", messageId, [], { now: true });
   return {
-    head, id, messageId, items, calls, cwd, get pid() { return pid; },
+    head, config, id, messageId, items, calls, cwd, get pid() { return pid; }, get exit() { return exit; },
     async close() { try { await head.terminate(); } finally { await aggregator.close(); } },
   };
 }
@@ -110,6 +124,151 @@ it("denies a native Allow when the user interrupts before the SDK receives it", 
   } finally {
     await run.close();
   }
+});
+
+it("revokes the old HTTP connection before a late request and refreshes for the next prompt", async () => {
+  const run = await start("late-http");
+  try {
+    await until(() => run.items.some(item => item.kind === "init"), { what: "old SDK connection" });
+    run.head.interrupt();
+    const receipt = join(run.cwd, "late-http-status");
+    await until(() => existsSync(receipt) && readFileSync(receipt, "utf8").endsWith("\n"), { what: "late HTTP response" });
+    expect(readFileSync(receipt, "utf8")).toBe("401\n");
+    expect(run.calls).toEqual([]);
+    run.head.send("fresh", randomUUID());
+    await until(() => run.items.some(item => item.kind === "result" && item.text === "fresh authority"), { what: "tool call on new authority" });
+    expect(run.calls).toEqual(["app_notify_owner"]);
+  } finally { await run.close(); }
+});
+
+it("stops the tree before the SDK parses an over-limit stdout line", async () => {
+  const run = await start("long-line");
+  const pidFile = join(run.cwd, "helper-pid");
+  try {
+    await until(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"), { what: "child helper with stdout probe" });
+    await until(() => run.exit, { what: "line-cap exit", timeout: 3_000 });
+    expect(run.exit?.stderr).toBe(CLI_LINE_TOO_LONG);
+    expect(run.items).toContainEqual({ kind: "command", id: run.messageId, state: "completed" });
+    expect(run.items.some(item => item.kind === "assistantText")).toBe(false);
+    expect(run.head.gone()).toBe(true);
+    expect(alive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+  } finally { await run.close(); }
+});
+
+it.each(["resume-reject", "resume-timeout"])("retains an existing Claude session after %s", async mode => {
+  const cwd = tempDir("claude-resume-setup");
+  const profile = mainProfile(cwd);
+  const events: Event[] = [];
+  const sessionId = randomUUID();
+  const ledger = new ProcessLedger(join(cwd, "processes.json"));
+  const bot = new Bot({
+    profile, deferStartup: true, ledger,
+    headConfig: (_profile, config) => ({
+      ...config, command: process.execPath, prefixArgs: [fixture], cwd, engineLayer: true,
+      env: { T3_CLAUDE_TEST_MODE: mode }, allowedTools: [],
+    }),
+    launch: () => ({ subagentHourCache: false, engineBackends: { claude: "t3", codex: "legacy", agy: "legacy" } }),
+    prompts: (engine, heads) => botPrompts({ profile, engine, heads }),
+    emit: event => { events.push(event); }, log() {},
+    idleMs: 60_000, approvalTimeoutMs: 10_000, interruptGraceMs: 500,
+  });
+  bot.headRun.sessionResumed(sessionId);
+  bot.session.promptHash = bot.restarts.promptHash();
+  bot.store.saveHead(bot.session);
+  if (mode === "resume-timeout") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const { turnId } = bot.send("resume without replay");
+    if (mode === "resume-timeout") {
+      const gate = join(cwd, "mcp-setup-received");
+      const deadline = Date.now() + 10_000;
+      while (!existsSync(gate) && Date.now() < deadline) await realDelay(10);
+      expect(existsSync(gate)).toBe(true);
+      vi.advanceTimersByTime(POLICY_INIT_TIMEOUT_MS);
+      vi.useRealTimers();
+    }
+    const failed = await until(() => events.find(event => event.type === "turn.finished" && event.turnId === turnId), { what: "reported setup failure" });
+    expect(failed).toMatchObject({ status: "failed" });
+    expect(bot.session).toMatchObject({ sessionId, started: true });
+    expect(bot.store.loadHead()).toMatchObject({ sessionId, started: true });
+    expect(readFileSync(join(cwd, "setup-attempts"), "utf8").trim().split("\n").map(line => JSON.parse(line))).toEqual([{ resumed: sessionId, sessionId }]);
+    expect(existsSync(join(cwd, "input-received"))).toBe(false);
+  } finally {
+    vi.useRealTimers();
+    await bot.shutdown({ tidy: false });
+  }
+});
+
+it.each([
+  { scope: "worker", mode: "acceptEdits" },
+  { scope: "worker", mode: "bypassPermissions" },
+  { scope: "lean", mode: "bypassPermissions" },
+  { scope: "harmless", mode: "acceptEdits" },
+] as const)("limits Claude $scope MCP ($mode) to its original trusted server views", async ({ scope, mode }) => {
+  const configDir = tempDir("claude-mcp-trust");
+  const approved = { command: "approved-fixture" };
+  const untrusted = { command: "untrusted-fixture" };
+  writeFileSync(join(configDir, ".mcp.json"), JSON.stringify({ mcpServers: { approved, untrusted, not_enabled: approved } }));
+  const pluginDir = join(configDir, "enabled-plugin");
+  mkdirSync(pluginDir);
+  writeFileSync(join(pluginDir, ".mcp.json"), JSON.stringify({ mcpServers: { server: { command: "plugin-fixture" } } }));
+  const pluginMcp = pluginMcpServers([{ plugin: "fixture", dir: pluginDir }]);
+  const id = randomUUID();
+  const external = resolveActiveExternalMcp({
+    botExternalMcp: {
+      [id]: [
+        { name: "approved", source: "project", configHash: canonicalExternalMcpHash(approved) },
+        { name: "untrusted", source: "project", configHash: canonicalExternalMcpHash(approved) },
+      ],
+      [randomUUID()]: [{ name: "not_enabled", source: "project", configHash: canonicalExternalMcpHash(approved) }],
+    },
+  }, { id, folder: configDir }, { pluginMcp, claudeJsonFile: join(configDir, "missing-user-mcp.json") }).servers;
+  expect(Object.keys(external)).toEqual(["approved"]);
+  const calls: string[] = [];
+  const opened: string[] = [];
+  const expected = scope === "worker" ? ["botling", "plugin_fixture_server", "approved"] : scope === "lean" ? ["botling"] : [];
+  const run = await start("mcp-views", mode, {
+    config: {
+      env: {
+        T3_CLAUDE_TEST_MODE: "mcp-views", T3_CLAUDE_TEST_PERMISSION_MODE: scope === "harmless" ? "default" : mode,
+        T3_CLAUDE_TEST_VIEWS: JSON.stringify(expected),
+      },
+      lean: scope === "lean", harmless: scope === "harmless",
+      pluginMcp, externalMcp: external,
+      allowedTools: ["mcp__plugin_fixture_server__plugin_allow", "mcp__approved__external_tool"],
+      userSettings: { permissions: { deny: ["mcp__plugin_fixture_server__plugin_deny"] } },
+    },
+    poolOptions: {
+      clientFactory(spec) {
+        opened.push(spec.serverName);
+        const names = spec.source === "plugin" ? ["plugin_allow", "plugin_deny", "app_handoff"] : ["external_tool"];
+        return {
+          transport: "stdio", pid: null, alive: true,
+          async initialize() {},
+          async listTools() { return names.map(name => ({ name, description: name, inputSchema: { type: "object" } })); },
+          async callTool(name) { calls.push(name); return { content: [{ type: "text", text: name }] }; },
+          async close() {},
+          onUnexpectedExit() { return () => {}; },
+        };
+      },
+    },
+  });
+  try {
+    const legacyArgs = headArguments(run.config);
+    const mcpArg = legacyArgs.indexOf("--mcp-config");
+    const legacyServers = mcpArg < 0 ? [] : Object.keys(JSON.parse(legacyArgs[mcpArg + 1]).mcpServers);
+    expect(legacyServers.sort()).toEqual([...expected].sort());
+    await until(() => !run.head.running || run.items.some(item => item.kind === "result"), { what: "checked SDK MCP views" });
+    expect(run.items).toContainEqual(expect.objectContaining({ kind: "result", ok: true, text: "MCP views checked" }));
+    expect(run.items.some(item => item.kind === "permission")).toBe(false);
+    expect(opened).toEqual(scope === "worker" ? ["plugin_fixture_server", "approved"] : []);
+    expect(calls).toEqual(scope === "worker" ? ["plugin_allow", "external_tool"] : []);
+    if (scope === "worker") {
+      run.head.interrupt();
+      const receipt = join(run.cwd, "late-http-status");
+      await until(() => existsSync(receipt) && readFileSync(receipt, "utf8").endsWith("\n"), { what: "retired per-server credentials" });
+      expect(readFileSync(receipt, "utf8")).toBe("401,401,401\n");
+    }
+  } finally { await run.close(); }
 });
 
 it("routes the built core's Claude coordinator and its local worker through t3 when selected", async () => {

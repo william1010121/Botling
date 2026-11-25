@@ -205,6 +205,22 @@ afterEach(async () => {
 });
 
 describe("UnifiedMcpAggregator HTTP security & authentication", () => {
+  it("keeps native names limited to a single authorized upstream with no built-in tools", async () => {
+    const aggregator = new UnifiedMcpAggregator();
+    cleanups.push(() => aggregator.close());
+    await aggregator.start();
+    const server = { source: "project", name: "example", config: { command: "fixture" } } as const;
+    const native = { scope: "head", nativeToolNames: true } as const;
+    const error = "A native-name MCP view must serve exactly one upstream and no built-in tools.";
+    await expect(aggregator.registerSession(native)).rejects.toThrow(error);
+    await expect(aggregator.registerSession({ ...native, externalServers: [server, { ...server, name: "another" }] })).rejects.toThrow(error);
+    await expect(aggregator.registerSession({
+      ...native, externalServers: [server],
+      builtInTools: [{ name: "echo_tool", description: "Echo", inputSchema: { type: "object" } }],
+    })).rejects.toThrow(error);
+    await expect(aggregator.registerSession({ ...native, scope: "worker", externalServers: [server] })).rejects.toThrow(error);
+  });
+
   it("binds strictly to 127.0.0.1, rejects Origin headers (403), bad method (405), bad path (404), bad auth (401), bad content-type (415), and bad JSON (400)", async () => {
     const aggregator = new UnifiedMcpAggregator();
     cleanups.push(() => aggregator.close());

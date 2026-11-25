@@ -256,6 +256,8 @@ export interface HeadExit {
   expected: boolean;
   /** It printed nothing at all before exiting (a resume of an unknown session, a bad flag). */
   silent: boolean;
+  /** Startup policy or transport failed before any queued prompt could be sent. */
+  setupFailed?: true;
 }
 
 export interface HeadHandlers {

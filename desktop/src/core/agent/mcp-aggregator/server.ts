@@ -209,6 +209,10 @@ export class UnifiedMcpAggregator {
           ? (spec.externalServers ?? []).filter((s) => s.allowInWorker === true)
           : [...(spec.externalServers ?? [])];
 
+    if (spec.nativeToolNames && (eligibleServers.length !== 1 || spec.builtInTools?.length)) {
+      throw new McpValidationError("A native-name MCP view must serve exactly one upstream and no built-in tools.");
+    }
+
     const seenPrefixes = new Set<string>();
     for (const srv of eligibleServers) {
       const normalized = normalizeExternalServerSpec(srv);
@@ -226,7 +230,8 @@ export class UnifiedMcpAggregator {
         const lease = await this.proxyPool.acquire(srv);
         leases.push(lease);
         for (const upstreamTool of lease.tools) {
-          const fullName = `${lease.toolPrefix}__${upstreamTool.name}`;
+          if (spec.nativeToolNames && !isToolAllowedInScope(upstreamTool.name, spec.scope)) continue;
+          const fullName = spec.nativeToolNames ? upstreamTool.name : `${lease.toolPrefix}__${upstreamTool.name}`;
           if (toolMap.has(fullName)) {
             throw new McpValidationError(`Duplicate MCP tool name "${fullName}".`);
           }

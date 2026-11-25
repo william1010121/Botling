@@ -1,6 +1,6 @@
 // Claude's kit SDK transport, with Botling's existing native turn and approval bookkeeping.
 import { randomUUID } from "node:crypto";
-import { Readable } from "node:stream";
+import { Readable, Transform } from "node:stream";
 import { resolveExecutable } from "../../process/executable";
 import { processTreeAdapter, type ManagedProcess, type TerminateResult } from "../../process/tree";
 import { ClaudeRequestTracker } from "../../token-speed";
@@ -12,8 +12,8 @@ import {
 } from "../head";
 import { claudeHotEffortEnabled, settingsChange, type HotSettings } from "../hot-settings";
 import { safeExternalMcpForLaunch } from "../external-mcp";
-import { cleanSingleLine, type RegisteredMcpSession, type UnifiedMcpAggregator } from "../mcp-aggregator";
-import { claudeEnvironment } from "../runner";
+import { cleanSingleLine, isPlainObject, type RegisteredMcpSession, type RegisterSessionSpec, type UnifiedMcpAggregator } from "../mcp-aggregator";
+import { CLI_LINE_TOO_LONG, MAX_CLI_LINE_CHARS, claudeEnvironment } from "../runner";
 import { parseClaudeMessage, permissionSummary, type StreamItem } from "../stream";
 import { buildAgyExternalServerSpecs } from "./agy-mcp-wiring";
 import { loadT3Providers, type T3ProvidersModule } from "./loader";
@@ -42,9 +42,11 @@ export class T3ClaudeHead {
   private finishing = false;
   private stopped = false;
   private printed = false;
+  private setupComplete = false;
   private process?: ManagedProcess;
   private query?: ClaudeSdkQuery;
-  private mcp?: RegisteredMcpSession;
+  private readonly mcpViews = new Map<string, RegisteredMcpSession>();
+  private interruptWork = Promise.resolve();
   private ready?: Promise<void>;
   private readonly stoppedSignal = new AbortController();
   private outgoing = Promise.resolve();
@@ -75,52 +77,88 @@ export class T3ClaudeHead {
   private async open() {
     const t3 = await loadT3Providers();
     if (this.stopped || this.finishing) return;
-    if (!this.config.harmless) {
-      const aggregator = await this.services.ensureMcpAggregator();
-      if (this.stopped || this.finishing) return;
-      const app = this.config.appMcp;
-      const layered = engineLayerOn(this.config);
-      const pluginMcp = layered ? this.config.pluginMcp : null;
-      const mcp = await aggregator.registerSession({
-        scope: this.config.lean ? "lean" : this.worker ? "worker" : "head",
-        cwd: this.config.cwd,
-        specLocked: () => !!this.config.specGuard && !maySpecWrite(this.config.model, this.config.specGuard.writers),
-        builtInTools: app?.tools ?? [],
-        onBuiltInToolCall: async (name, args, ctx) => {
-          if (this.stopped || ctx.signal.aborted || !this.handlers.onAppTool) throw new Error("Claude app tool is unavailable.");
-          return this.handlers.onAppTool(name, args);
-        },
-        externalServers: buildAgyExternalServerSpecs({
-          cwd: this.config.cwd, pluginMcp,
-          externalMcp: layered ? safeExternalMcpForLaunch(this.config.externalMcp, pluginMcp, app?.server) : null,
-        }),
-        requireApprovalFor: (_name, source) => source !== "builtin",
-        checkApproval: async (request) => {
-          if (this.stopped) return "deny";
-          if (request.source === "builtin" || request.hasSingleUseGrant || this.config.bypassPermissions) return "allow";
-          const tool = `mcp__${app?.server ?? "botling"}__${request.toolName}`;
-          const decision = await this.ask(`claude-mcp-${randomUUID()}`, tool, { ...request.args }, { noAlways: true });
-          return decision.allow && !this.stopped ? "allow" : "deny";
-        },
-      });
-      if (this.stopped || this.finishing) { await mcp.revoke(); return; }
-      this.mcp = mcp;
-    }
+    if (!this.config.harmless) await this.registerMcpViews();
+    if (this.stopped || this.finishing) return;
 
     const query = this.query = this.openQuery(t3);
     // The SDK owns the control channel. Keep user messages out until the CLI
-    // acknowledges the registered hooks and the loopback MCP endpoint.
+    // acknowledges the registered hooks and the loopback MCP endpoints.
     void this.consume(query).catch(() => {});
     await within(query.initializationResult(), POLICY_INIT_TIMEOUT_MS);
     if (this.stopped || this.finishing) return;
-    if (this.mcp) {
-      const name = this.config.appMcp?.server ?? "botling";
-      // SDK launch arguments are visible in ps. Supply the token over stdin.
-      const result = await within(query.setMcpServers({
-        [name]: { type: "http", url: this.mcp.url, headers: { Authorization: `Bearer ${this.mcp.token}` } },
-      }), POLICY_INIT_TIMEOUT_MS);
-      if (Object.keys(result.errors).length) throw new Error("Claude MCP setup failed.");
+    await this.bindMcpViews(query);
+    if (!this.stopped && !this.finishing) this.setupComplete = true;
+  }
+
+  private async registerMcpViews() {
+    const aggregator = await this.services.ensureMcpAggregator();
+    if (this.stopped || this.finishing) return;
+    const config = this.config;
+    const layered = engineLayerOn(config);
+    const pluginMcp = layered ? config.pluginMcp : null;
+    const app = config.appMcp;
+    const common: Pick<RegisterSessionSpec, "scope" | "cwd" | "specLocked"> = {
+      scope: config.lean ? "lean" : this.worker ? "worker" : "head",
+      cwd: config.cwd,
+      specLocked: () => !!config.specGuard && !maySpecWrite(config.model, config.specGuard.writers),
+    };
+    const register = async (name: string, spec: RegisterSessionSpec) => {
+      const session = await aggregator.registerSession(spec);
+      if (this.stopped || this.finishing) await session.revoke();
+      else this.mcpViews.set(name, session);
+    };
+    const appServer = app?.server ?? "botling";
+    await register(appServer, {
+      ...common,
+      builtInTools: app?.tools ?? [],
+      onBuiltInToolCall: async (name, args, ctx) => {
+        if (this.stopped || ctx.signal.aborted || !this.handlers.onAppTool) throw new Error("Claude app tool is unavailable.");
+        return this.handlers.onAppTool(name, args);
+      },
+    });
+    const upstreams = buildAgyExternalServerSpecs({
+      cwd: config.cwd, pluginMcp,
+      externalMcp: layered ? safeExternalMcpForLaunch(config.externalMcp, pluginMcp, appServer) : null,
+    });
+    for (const upstream of upstreams) {
+      if (this.stopped || this.finishing) return;
+      await register(upstream.name, {
+        ...common,
+        // Only the launch lists already filtered by Claude's plugin and per-bot trust policies reach this loop.
+        externalServers: [{ ...upstream, allowInWorker: this.worker }],
+        nativeToolNames: true,
+        requireApprovalFor: (_tool, source) => source !== "builtin",
+        checkApproval: async request => {
+          if (this.stopped) return "deny";
+          const tool = `mcp__${upstream.name}__${request.toolName}`;
+          return this.approveMcpTool(tool, { ...request.args }, request.hasSingleUseGrant);
+        },
+      });
     }
+  }
+
+  private async approveMcpTool(tool: string, args: Record<string, unknown>, hasGrant: boolean): Promise<"allow" | "deny"> {
+    const settings = claudeLaunchSettings(this.config).permissions;
+    const rules = isPlainObject(settings) ? settings : {};
+    const hasRule = (kind: "allow" | "ask" | "deny") => {
+      const entries = Object.hasOwn(rules, kind) ? rules[kind] : undefined;
+      return Array.isArray(entries) && entries.includes(tool);
+    };
+    const { allowed, disallowed } = claudeToolPolicy(this.config);
+    if (disallowed.includes(tool) || hasRule("deny")) return "deny";
+    if (hasGrant || (!hasRule("ask") && (this.config.bypassPermissions || allowed.includes(tool) || hasRule("allow")))) return "allow";
+    const decision = await this.ask(`claude-mcp-${randomUUID()}`, tool, args, { noAlways: true });
+    return decision.allow && !this.stopped ? "allow" : "deny";
+  }
+
+  private async bindMcpViews(query: ClaudeSdkQuery) {
+    if (!this.mcpViews.size) return;
+    // Send new credentials on the control channel. argv and inherited env never carry them.
+    const servers = Object.fromEntries([...this.mcpViews].map(([name, session]) => [name, {
+      type: "http" as const, url: session.url, headers: { Authorization: `Bearer ${session.token}` },
+    }]));
+    const result = await within(query.setMcpServers(servers), POLICY_INIT_TIMEOUT_MS);
+    if (Object.keys(result.errors).length) throw new Error("Claude MCP setup failed.");
   }
 
   private openQuery(t3: T3ProvidersModule) {
@@ -179,12 +217,36 @@ export class T3ClaudeHead {
           process.child.once("close", () => signal.removeEventListener("abort", stopTree));
           // Drain stderr without surfacing SDK or transport data (it may contain credentials).
           process.child.stderr.resume();
+          process.child.stdout = process.child.stdout.pipe(this.limitOutput());
           process.child.stdin.on("error", () => {});
           if (process.pid > 0) this.handlers.onProcessStarted?.(process.pid);
           return process.child;
         },
       },
     }));
+  }
+
+  /** Cap the byte stream before handing it to the SDK's NDJSON parser. */
+  private limitOutput() {
+    let pending = 0;
+    return new Transform({
+      transform: (chunk: Buffer, _encoding, done) => {
+        let start = 0;
+        while (start < chunk.length) {
+          const newline = chunk.indexOf(0x0a, start);
+          const end = newline < 0 ? chunk.length : newline;
+          pending += end - start;
+          if (pending > MAX_CLI_LINE_CHARS) {
+            void this.close(CLI_LINE_TOO_LONG, 0).catch(() => {});
+            return done();
+          }
+          if (newline < 0) break;
+          pending = 0;
+          start = newline + 1;
+        }
+        done(null, chunk);
+      },
+    });
   }
 
   private async consume(query: ClaudeSdkQuery) {
@@ -243,6 +305,7 @@ export class T3ClaudeHead {
     const current = () => !this.stopped && !this.finishing && generation === this.generation;
     this.outgoing = this.outgoing.then(async () => {
       await this.ready;
+      await this.interruptWork;
       if (!this.query || !current()) return;
       if (options.now && this.foregroundAgents.size) {
         const query = this.query;
@@ -261,7 +324,8 @@ export class T3ClaudeHead {
   }
 
   allow(rules: string[]) {
-    void this.control(query => query.applyFlagSettings(claudePermissionSettings(this.config, rules)), 5_000);
+    void this.control(query => query.applyFlagSettings(claudePermissionSettings(this.config, rules)), 5_000)
+      .then(applied => { if (applied) this.config.allowRules = rules; });
   }
 
   canApplySettings(target: HotSettings) {
@@ -292,17 +356,30 @@ export class T3ClaudeHead {
   }
 
   interrupt() {
-    this.generation++;
-    if (this.mcp && !this.mcp.revoked) this.mcp.bumpEpoch();
+    const generation = ++this.generation;
+    const rotate = this.setupComplete && !this.stopped && this.mcpViews.size > 0;
+    // Requests that reach HTTP after the interrupt must carry new credentials, even
+    // when they did not send an explicit epoch header. In-flight calls are aborted too.
+    if (rotate) {
+      for (const session of this.mcpViews.values()) if (!session.revoked) session.bumpEpoch({ rotateToken: true });
+    }
+    this.interruptWork = this.interruptWork.then(async () => {
+      if (!await this.control(query => query.interrupt(), 5_000)) {
+        if (rotate && !this.stopped && !this.finishing) await this.fail();
+        return;
+      }
+      if (rotate && !this.stopped && !this.finishing && generation === this.generation && this.query) {
+        await this.bindMcpViews(this.query);
+      }
+    }).catch(() => this.fail());
     this.cancelApprovals();
-    void this.control(query => query.interrupt(), 5_000);
     return `interrupt-${randomUUID()}`;
   }
 
   finish() {
     if (this.stopped || this.finishing) return;
     this.finishing = true;
-    if (!this.query) { void this.close("").catch(() => {}); return; }
+    if (!this.setupComplete) { void this.close("").catch(() => {}); return; }
     this.input.push(null);
   }
 
@@ -329,13 +406,14 @@ export class T3ClaudeHead {
       const process = this.process;
       const [ended] = await Promise.allSettled([
         process?.terminate({ graceMs }),
-        this.mcp?.revoke().finally(() => this.services.disposeOwned?.()) ?? this.services.disposeOwned?.(),
+        Promise.allSettled([...this.mcpViews.values()].map(session => session.revoke())).finally(() => this.services.disposeOwned?.()),
       ]);
       this.running = false;
       this.exitedResolve();
       this.handlers.onExit({
         code: process?.child.exitCode ?? null, signal: process?.child.signalCode ?? null,
         stderr, expected: this.finishing, silent: !this.printed,
+        ...(!this.setupComplete && !this.finishing ? { setupFailed: true as const } : {}),
       });
       if (ended.status === "rejected") throw ended.reason;
       return ended.value ?? { killed: [], forced: false };
