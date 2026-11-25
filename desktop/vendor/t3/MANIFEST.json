@@ -1,9 +1,9 @@
 {
   "repo": "william1010121/t3-agent-kit",
-  "branch": "feat/botling-codex-writer",
-  "commit": "206d34ebfe02e1aa13b1c8a8f777e4ab7981590c",
+  "branch": "feat/botling-codex-stop",
+  "commit": "64ff6eb6872615fdf3c37d0e541a185b833ff9e2",
   "upstreamCommit": "c198f73b3766090e02cace1a8b14f439f9fc63b6",
-  "mjsSha256": "1c0b36b0f415dd556e5b5c415f5fa2cd72d0da912a81e481235cfa8768d7b11c",
+  "mjsSha256": "5bb6c5f2ead8ea989df4a3a323f3ee2d0c5bfa3569bd999fc147d93fbda7407f",
   "dtsSha256": "175b49d7910919c5f0833057c7addca486f526aa4b5685fd430f26738675f46f",
-  "mjsBytes": 4932021
+  "mjsBytes": 4932087
 }

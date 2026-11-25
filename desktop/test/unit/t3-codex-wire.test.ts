@@ -150,9 +150,9 @@ it.each(["/goal Fixture objective", "/goal clear"])("refuses %s after the Worker
   }
 });
 
-it("pauses the active goal and interrupts its native turn as cleanup for a revoked Worker", async () => {
+it.each(["goal-stop", "goal-stop-no-reply"])("interrupts a revoked Worker even when goal pause never answers (%s)", async mode => {
   const cwd = tempDir("t3-codex-goal-stop");
-  const peer = await wire(cwd, "goal-stop", { scope: "worker" });
+  const peer = await wire(cwd, mode, { scope: "worker" });
   const record = workerRecord();
   try {
     const session = await openCodexWorkerTransport(peer.runtime, await peer.input(), { autoMode: false, bypassPermissions: true }, {
@@ -160,14 +160,18 @@ it("pauses the active goal and interrupts its native turn as cleanup for a revok
     });
     await session.startTurn("/goal Fixture objective", randomUUID());
     record.status = "stopped";
-    await expect(session.interrupt()).resolves.toBe(true);
+    const stopping = session.interrupt();
+    expect(session.interrupt()).toBe(stopping);
+    const outcome = stopping.then(value => ({ value }), error => ({ error }));
+    await until(() => existsSync(join(cwd, "goal-pause-seen")), { what: "native goal pause sent" });
+    await until(() => existsSync(join(cwd, "goal-interrupt-seen")), { timeout: 3_000, what: "native interrupt after goal pause" });
+    expect(await outcome).toEqual({ value: true });
     expect((await terminal(peer.events, 1)).status).toBe("interrupted");
-    expect(existsSync(join(cwd, "goal-paused"))).toBe(true);
     expect(alive(peer.pids[0])).toBe(true);
   } finally {
     await peer.close();
   }
-});
+}, 10_000);
 
 it("opens a Codex V2 thread with scoped HTTP MCP and reaps the app-server", async () => {
   const cwd = tempDir("t3-codex");

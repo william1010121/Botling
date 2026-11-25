@@ -31,6 +31,7 @@ export interface T3CodexSession {
   readonly startTurn: (text: string, messageId: string) => Promise<void>;
   readonly steer: (text: string, messageId: string) => Promise<boolean>;
   readonly interrupt: () => Promise<boolean>;
+  /** Acknowledges the local decision. A later loss of authority can still make the writer send a decline. */
   readonly answer: (requestId: string, allow: boolean) => Promise<boolean>;
   readonly verifyRestart: (nativeTurnId: string) => Promise<CodexRestartEvidence>;
   readonly close: () => Promise<void>;
