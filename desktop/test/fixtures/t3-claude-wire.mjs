@@ -34,7 +34,10 @@ let immediateMcp;
 const deferredSteer = mode === "v2-deferred-steer" || mode === "v2-immediate-deferred-steer";
 const v2Authority = mode === "v2-root-authority" || deferredSteer || mode === "v2-monitor-unverified";
 const approvalProjection = mode === "sdk-approval-projection" || mode === "native-approval-projection";
-const initialSdk = approvalProjection || ["native-runner-retired", "native-runner-sdk", "native-runner-pending", "native-runner-wrong-source"].includes(mode);
+const initialSdk = approvalProjection || [
+  "native-runner-retired", "native-runner-sdk", "native-runner-pending", "native-runner-wrong-source",
+  "native-runner-hold-init", "native-runner-reject-init", "native-runner-wrong-init", "native-runner-foreign-before-offer",
+].includes(mode);
 const hookProbes = new Map();
 const hookReplies = new Map();
 function mcpRequest(view, method, params) {
@@ -97,11 +100,11 @@ for await (const line of input) {
         continue;
       }
       if (formal) appendFileSync(join(process.cwd(), "native-initialize"), "initialize\n");
+      if (initialSdk) assert.deepEqual(req.sdkMcpServers, ["botling"]);
       if (mode === "native-runner-hold-init") continue;
       if (mode === "native-runner-wrong-init") out({ type: "system", subtype: "init", session_id: randomUUID() });
       if (mode === "native-runner-foreign-before-offer") lifecycle(randomUUID(), "started", randomUUID());
       hooks = req.hooks?.PreToolUse;
-      if (initialSdk) assert.deepEqual(req.sdkMcpServers, ["botling"]);
       if (approvalProjection) promptHook = req.hooks.UserPromptSubmit[0].hookCallbackIds[0];
       answer(msg.request_id, {}, ["reject-init", "native-runner-reject-init"].includes(mode) ? "error" : "success");
     } else if ((formal || approvalProjection) && req.subtype === "mcp_status") {

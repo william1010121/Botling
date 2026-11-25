@@ -206,7 +206,7 @@ it.each(["hold-init", "reject-init", "reject-registration", "wrong-init", "forei
     vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
     const mode = `native-runner-${blocked}`;
     const run = await start(mode, "acceptEdits", { v2: true, config: {
-      harmless: blocked !== "pending" && blocked !== "wrong-source", env: { T3_CLAUDE_TEST_MODE: mode },
+      harmless: blocked === "reject-registration", env: { T3_CLAUDE_TEST_MODE: mode },
     } });
     try {
       await until(() => existsSync(join(run.cwd, "native-initialize")), { what: "native initialize request received" });
@@ -216,7 +216,7 @@ it.each(["hold-init", "reject-init", "reject-registration", "wrong-init", "forei
         await until(() => run.head.pid === -1, { what: "stopped generation released" });
         expect(alive(pid)).toBe(false);
         expect(existsSync(join(run.cwd, "native-prompts"))).toBe(false);
-        run.config.env!.T3_CLAUDE_TEST_MODE = "native-runner";
+        run.config.env!.T3_CLAUDE_TEST_MODE = "native-runner-sdk";
         const next = randomUUID();
         run.head.send("next after first-prompt Stop", next);
         await until(() => run.items.some(item => item.kind === "result"), { what: "new generation result" });
@@ -234,6 +234,26 @@ it.each(["hold-init", "reject-init", "reject-registration", "wrong-init", "forei
     } finally { await run.close(); vi.unstubAllEnvs(); }
   },
 );
+
+it("times out initial SDK setup without offering the first prompt", async () => {
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const mode = "native-runner-hold-init";
+  const run = await start(mode, "acceptEdits", { v2: true });
+  try {
+    const initialize = join(run.cwd, "native-initialize");
+    const deadline = Date.now() + 3_000;
+    while (!existsSync(initialize) && Date.now() < deadline) await realDelay(10);
+    expect(existsSync(initialize)).toBe(true);
+    const { pid } = run;
+    await vi.advanceTimersByTimeAsync(POLICY_INIT_TIMEOUT_MS);
+    vi.useRealTimers();
+    await run.head.exited;
+    expect(run.exit).toMatchObject({ setupFailed: true });
+    expect(alive(pid)).toBe(false);
+    expect(existsSync(join(run.cwd, "native-prompts"))).toBe(false);
+  } finally { vi.useRealTimers(); await run.close(); vi.unstubAllEnvs(); }
+});
 
 it.each([
   ["sdk-approval-projection", "mcp__botling__app_notify_owner", false],
