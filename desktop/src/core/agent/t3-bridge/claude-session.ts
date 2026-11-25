@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ClaudeSdkUserMessage } from "../../../../vendor/t3/t3-providers";
+import type { ClaudeHostedTerminalDisposition, ClaudeSdkUserMessage } from "../../../../vendor/t3/t3-providers";
 import { POLICY_INIT_TIMEOUT_MS } from "../head";
 import type { T3ProvidersModule } from "./loader";
 
@@ -8,12 +8,13 @@ interface ClaudeSessionIdentity {
   readonly nativeSessionId: string;
   readonly model: string;
   readonly resume: boolean;
-  readonly onFrame: (message: unknown) => void;
+  readonly onFrame: (message: unknown, terminal?: ClaudeHostedTerminalDisposition) => void;
 }
 
 interface NativeLaunch {
   readonly options: () => Record<string, unknown>;
   readonly ready: (statuses: unknown) => void;
+  readonly admitTerminal?: (terminal: ClaudeHostedTerminalDisposition) => boolean;
   readonly prepareFrame: (message: unknown) => unknown;
   readonly streamEnded: (clean: boolean) => void;
 }
@@ -74,9 +75,11 @@ export async function openClaudeSession(
   let prompt: { message: ClaudeSdkUserMessage; offer: OfferPrompt; steering: boolean } | undefined;
   let turnId: string | null = null;
   let runId: string | undefined;
+  let attemptId: string | undefined;
   let frameObserved = false;
   let ordinal = 0;
   const native = input.native;
+  const admitTerminal = native?.admitTerminal;
   const abort = new AbortController();
   let opening = false;
   let active: NativeClaudeQuery | undefined;
@@ -209,10 +212,13 @@ export async function openClaudeSession(
           if (prompt?.message.uuid !== id) throw new Error("Missing hosted Claude prompt.");
           return prompt.message;
         },
-        onHostedFrame: (message, activeId) => {
+        ...(admitTerminal ? { admitHostedTerminal: (terminal: ClaudeHostedTerminalDisposition) =>
+          (!("attemptId" in terminal) || terminal.attemptId === attemptId) && !abort.signal.aborted && admitTerminal(terminal)
+        } : {}),
+        onHostedFrame: (message, activeId, terminal: ClaudeHostedTerminalDisposition | undefined) => {
           frameObserved = true;
           turnId = activeId;
-          input.onFrame(message);
+          input.onFrame(message, terminal);
         },
       }) as any;
       const session = yield* Scope.provide(scope)(adapter.openSession({
@@ -255,11 +261,12 @@ export async function openClaudeSession(
             return;
           }
           runId = randomUUID();
+          attemptId = randomUUID();
           frameObserved = false;
           ordinal++;
           sending = run(session.startTurn({
             appThread, threadId, providerThread, runId, rootNodeId: randomUUID(),
-            runOrdinal: ordinal, providerTurnOrdinal: ordinal, attemptId: randomUUID(),
+            runOrdinal: ordinal, providerTurnOrdinal: ordinal, attemptId,
             nativeThreadHasTurns: input.resume || ordinal > 1,
             runtimePolicy, modelSelection, message: turnMessage,
           }), native ? { signal: abort.signal } : undefined);

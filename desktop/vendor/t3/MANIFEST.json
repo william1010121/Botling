@@ -1,9 +1,9 @@
 {
   "repo": "william1010121/t3-agent-kit",
-  "branch": "local/claude-finish-replay",
-  "commit": "e977c71ebc94828e7bdb271325416a957ff2f3ef",
+  "branch": "local/claude-terminal-disposition",
+  "commit": "24a8dfec28d754e1110f97094c414932880cb60a",
   "upstreamCommit": "c198f73b3766090e02cace1a8b14f439f9fc63b6",
-  "mjsSha256": "fc8b7eeee2d4dd1f6d0854bbc11513d07534c820998f08235ee4788956c0ed96",
-  "dtsSha256": "04f0f77a449160a83f3f0286fba4f1739bb79f5e1b7a888c23c68f6562c4b083",
-  "mjsBytes": 5008372
+  "mjsSha256": "3b2de09c2ea2abd90170ba64a3ab5ceaac7ea4d093f9aa0b95d6e4f66195bdd7",
+  "dtsSha256": "3b730d81ef4e4dbb6499eb88f3d1d810e8ae0ff303efa322418cdd4133438d0c",
+  "mjsBytes": 5009595
 }

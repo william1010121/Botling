@@ -4,6 +4,7 @@ import { isUUID } from "../../store/records";
 import { canonicalJson, isPlainObject, type RegisteredMcpSession } from "../mcp-aggregator";
 import { COMMAND_STATES, commandEnded, type CommandState, type StreamItem } from "../stream";
 import type { T3ProvidersModule } from "./loader";
+import type { ClaudeHostedTerminalDisposition } from "../../../../vendor/t3/t3-providers";
 
 const RECEIPT = "__botling_sdk_receipt";
 // Observed on Claude Code 2.1.330 with Agent SDK 0.3.321. The SDK types do not promise this key.
@@ -112,21 +113,22 @@ export class ClaudeSdkMcpTurns {
     if (this.results.has(id)) return;
     const echo = Array.isArray(message.user_message_uuids) ? message.user_message_uuids
       : typeof message.user_message_uuid === "string" ? [message.user_message_uuid] : [];
-    const origin = isPlainObject(message.origin) ? message.origin : undefined;
     const command = this.resultCommand;
-    if (command && (echo.length
-      ? echo.some(value => isUUID(value) && value.toLowerCase() === command)
-      : message.resume_reason === undefined && (!origin || origin.kind === "human"))) {
+    if (command && message.resume_reason === undefined &&
+      echo.some(value => isUUID(value) && value.toLowerCase() === command)) {
       this.results.set(id, command);
       this.resultCommand = undefined;
       this.end();
     } else {
-      // A background notification without its own model turn cannot replace a held report.
-      const wake = !command && !echo.length && message.resume_reason === undefined
-        && origin?.kind === "task-notification" && origin.subkind === undefined
-        && ((typeof message.num_turns === "number" && message.num_turns > 0) || message.is_error === true);
-      this.results.set(id, wake ? null : false);
+      this.results.set(id, command ? false : null);
     }
+  }
+
+  admitsWorkerTerminal(terminal: ClaudeHostedTerminalDisposition) {
+    if (this.revoked || !isUUID(terminal.resultUuid)) return false;
+    const receipt = this.results.get(terminal.resultUuid.toLowerCase());
+    if (terminal.kind === "wake") return receipt === null;
+    return "promptUuids" in terminal && typeof receipt === "string" && terminal.promptUuids.some(uuid => uuid.toLowerCase() === receipt);
   }
 
   allowsWorkerResult(uuid: unknown) {
@@ -136,15 +138,18 @@ export class ClaudeSdkMcpTurns {
     return receipt !== undefined && receipt !== true;
   }
 
-  takeWorkerResult(uuid: unknown) {
+  takeWorkerResult(uuid: unknown, terminal: ClaudeHostedTerminalDisposition | undefined) {
     // Keep current-session diagnostics after revocation. They carry no report authority.
     if (this.revoked) return false;
     if (!isUUID(uuid)) return;
     const id = uuid.toLowerCase();
     const result = this.results.get(id);
     if (result === undefined || result === true) return;
+    const admitted = terminal && terminal.resultUuid.toLowerCase() === id && this.admitsWorkerTerminal(terminal);
     this.results.set(id, true);
-    return result;
+    if (!terminal || !admitted) return false;
+    if (terminal.kind === "wake") return null;
+    return terminal.kind === "terminal" ? result : false;
   }
 
   observe(message: unknown) {

@@ -22,6 +22,10 @@ export interface ClaudeExtraPreToolUseHook {
   readonly evaluate: (input: unknown) => Promise<Record<string, unknown>>;
 }
 
+export type ClaudeHostedTerminalDisposition =
+  | { readonly kind: "terminal" | "steer-abort" | "interrupted"; readonly resultUuid: string; readonly attemptId: string; readonly promptUuids: ReadonlyArray<string> }
+  | { readonly kind: "wake" | "diagnostic" | "unknown"; readonly resultUuid: string };
+
 export interface ClaudeAdapterV2Options {
   readonly instanceId: string;
   readonly settings: Record<string, unknown>;
@@ -39,7 +43,8 @@ export interface ClaudeAdapterV2Options {
   readonly extraHooks?: ReadonlyArray<ClaudeExtraPreToolUseHook>;
   readonly sdkSettings?: string | Record<string, unknown>;
   readonly hostedPrompt?: (messageId: string) => ClaudeSdkUserMessage;
-  readonly onHostedFrame?: (message: unknown, activeTurnId: string | null) => void;
+  readonly admitHostedTerminal?: (terminal: ClaudeHostedTerminalDisposition) => boolean;
+  readonly onHostedFrame?: (message: unknown, activeTurnId: string | null, terminal?: ClaudeHostedTerminalDisposition) => void;
   readonly [key: string]: unknown;
 }
 

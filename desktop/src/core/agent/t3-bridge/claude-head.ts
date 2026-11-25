@@ -25,7 +25,7 @@ import {
   isMissingResumeResult, matchesSession, nativeProcessLive, projectClaudeWorkerResult, tryEndClaudeTransport, waitForClaudeTransportExit, within, type ClaudeTransport,
 } from "./claude-transport";
 import { claudeWorkerTerminal, ClaudeSdkMcpTurns, claudeSdkMcpUserInput } from "./claude-sdk-mcp";
-import type { ClaudeSdkPermissionContext, ClaudeSdkQuery, ClaudeSdkUserMessage } from "../../../../vendor/t3/t3-providers";
+import type { ClaudeHostedTerminalDisposition, ClaudeSdkPermissionContext, ClaudeSdkQuery, ClaudeSdkUserMessage } from "../../../../vendor/t3/t3-providers";
 
 interface ClaudeServices {
   ensureMcpAggregator(): Promise<UnifiedMcpAggregator>;
@@ -108,7 +108,6 @@ export class T3ClaudeHead {
   private async openTransport(t3: T3ProvidersModule) {
     const resume = this.config.resume || this.sentPrompt || !!this.nativeSessionId;
     const fork = resume && !!this.config.forkSession && !this.nativeSessionId;
-    // The existing SDK opt-in gates the native-runner candidate. HTTP and the hosted fork retain their transport.
     const nativeRuntime = this.sdkMcpOptIn && !fork ? this.services.ensureT3Runtime?.() : undefined;
     const sessionId = this.nativeSessionId ?? this.config.sessionId;
     const useSdkMcp = this.sdkMcpOptIn && !this.config.harmless;
@@ -143,6 +142,8 @@ export class T3ClaudeHead {
               assertClaudeNativeReady(transport, statuses, this.mcpViews);
               transport.setupComplete = true;
             },
+            ...(this.worker ? { admitTerminal: (terminal: ClaudeHostedTerminalDisposition) =>
+              this.current(transport) && !!turns?.admitsWorkerTerminal(terminal) } : {}),
             prepareFrame: message => {
               if (isPlainObject(message) && message.type === "command_lifecycle"
                 && (!this.current(transport) || !turns?.allowsLifecycle(message))) return;
@@ -154,8 +155,8 @@ export class T3ClaudeHead {
             },
             streamEnded: clean => { void this.nativeStreamEnded(transport, clean).catch(() => {}); },
           },
-          onFrame: message => {
-            const frame = this.readFrame(transport, message);
+          onFrame: (message, terminal) => {
+            const frame = this.readFrame(transport, message, terminal);
             if (frame) this.dispatch(transport, frame.items);
             completeNativeResult(transport, message);
           },
@@ -334,7 +335,7 @@ export class T3ClaudeHead {
     }
   }
 
-  private readFrame(transport: ClaudeTransport, message: unknown) {
+  private readFrame(transport: ClaudeTransport, message: unknown, disposition?: ClaudeHostedTerminalDisposition) {
     if (!this.current(transport)) return;
     if (transport.native && isPlainObject(message) && message.type === "command_lifecycle"
       && !transport.native.turns.takeLifecycle(message)) return;
@@ -350,7 +351,7 @@ export class T3ClaudeHead {
       void this.close(transport.resume ? "Claude did not verify the resumed conversation." : "Claude did not verify the conversation.").catch(() => {});
       return;
     }
-    const terminal = projectClaudeWorkerResult(this.worker ? transport.native?.turns : undefined, message);
+    const terminal = projectClaudeWorkerResult(this.worker ? transport.native?.turns : undefined, message, disposition);
     if (terminal === false) return;
     transport.printed = true;
     trackClaudeForegroundAgents(this.foregroundAgents, message);

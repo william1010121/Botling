@@ -110,14 +110,14 @@ async function main() {
       if (!orphan) send("system", { subtype: "init" });
       if (resultCase === "empty" || resultCase === "error") {
         life(message, "completed");
-        if (resultCase === "empty") result("");
+        if (resultCase === "empty") result("", { user_message_uuid: message.uuid });
         else result(undefined, { subtype: "error_during_execution", is_error: true, errors: ["synthetic active attempt failure"],
           user_message_uuid: message.uuid });
         continue;
       }
       if (resultCase === "background-wake") {
         task("task_started");
-        result("held worker report");
+        result("held worker report", { user_message_uuid: message.uuid });
         await waitForFile("release-initial");
         task("task_notification");
         send("stream_event", delta("background wake output"));
@@ -131,13 +131,21 @@ async function main() {
           result("replayed native frame", { uuid: orphanId.toUpperCase() });
           result("other command's result", { user_message_uuid: randomUUID() });
           result("cancelled prior attempt", { resume_reason: "interrupted_turn" });
+          const unknown = process.env.CLAUDE_FINISH_UNKNOWN_RESULT;
+          if (unknown === "success") {
+            result("unattached result from A", { origin: { kind: "human" }, result_index: 0 });
+          } else if (unknown === "error") {
+            result(undefined, { subtype: "error_during_execution", is_error: true, result_index: 0,
+              errors: ["synthetic unattached error"] });
+          }
+          if (unknown === "success" || unknown === "error") await waitForFile("release-result");
           const finalId = randomUUID();
           process.stdout.write(frame("result", resultFields("resumed report", { uuid: finalId, user_message_uuids: [message.uuid] }))
             + frame("result", resultFields("replayed final", { uuid: finalId.toUpperCase() })));
           life(message, "completed");
         } else {
           life(message, "completed");
-          result(content === "kept-alive follow-up" ? "kept-alive report" : "resumed report");
+          result(content === "kept-alive follow-up" ? "kept-alive report" : "resumed report", { user_message_uuid: message.uuid });
         }
         continue;
       }
@@ -153,7 +161,7 @@ async function main() {
       }
       if (process.env.CLAUDE_FINISH_HOLD_INITIAL === "1") await waitForFile("release-initial");
       life(message, "completed");
-      result("initial report");
+      result("initial report", { user_message_uuid: message.uuid });
     }
   }
   if (stopping) return;

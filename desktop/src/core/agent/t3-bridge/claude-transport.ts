@@ -10,7 +10,7 @@ import { isPlainObject, type RegisteredMcpSession } from "../mcp-aggregator";
 import type { T3ClaudeSession } from "./claude-session";
 import { claudeSdkMcpServers, claudeWorkerTerminal, type ClaudeSdkMcpTurns } from "./claude-sdk-mcp";
 import type { T3ProvidersModule } from "./loader";
-import type { ClaudeSdkPermissionContext, ClaudeSdkQuery } from "../../../../vendor/t3/t3-providers";
+import type { ClaudeHostedTerminalDisposition, ClaudeSdkPermissionContext, ClaudeSdkQuery } from "../../../../vendor/t3/t3-providers";
 
 const TURN_OUTPUT = new Set(["assistant", "user", "stream_event", "result"]);
 
@@ -405,9 +405,10 @@ function observeNativeFrame(transport: ClaudeTransport, native: NonNullable<Clau
 }
 
 /** Undefined keeps legacy results unchanged. A spent raw receipt cannot project again. */
-export function projectClaudeWorkerResult(turns: ClaudeSdkMcpTurns | undefined, message: unknown) {
+export function projectClaudeWorkerResult(turns: ClaudeSdkMcpTurns | undefined, message: unknown,
+  terminal: ClaudeHostedTerminalDisposition | undefined) {
   if (!turns || !isPlainObject(message) || message.type !== "result") return;
-  const command = turns.takeWorkerResult(message.uuid);
+  const command = turns.takeWorkerResult(message.uuid, terminal);
   return command === undefined ? false : { [claudeWorkerTerminal]: command };
 }
 

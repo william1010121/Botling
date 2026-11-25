@@ -326,14 +326,15 @@ posixTest.each(["hosted", "kit"] as const)("holds a real worker queue until the 
   } finally { run.release(); await workers.close(); clock.mockRestore(); await run.dispose("worker-finish"); }
 }, 15_000);
 
-posixTest("explicit Worker Stop clears the active card and the resumed run ignores the orphan result", async () => {
+posixTest.each(["none", "success", "error"] as const)("explicit Worker Stop ignores orphan and unattached results in the resumed run (unknown after start: %s)", async unknownAfterStart => {
   const run = await fixture("kit");
   vi.stubEnv("CLAUDE_FINISH_RESUME_ORPHAN", "1");
+  vi.stubEnv("CLAUDE_FINISH_UNKNOWN_RESULT", unknownAfterStart);
   const heads: ReturnType<typeof run.head>[] = [];
   const reports: { text: string; run: number }[] = [];
   const cards: { requestId: string; input: Record<string, unknown> }[] = [];
   const cancelled: string[] = [];
-  const resumedResults: string[] = [];
+  const resumedResults: { text: string; ok: boolean }[] = [];
   const workers = new ClaudeWorkers({
     file: join(run.cwd, "workers.json"), cwd: () => run.cwd, home: run.cwd, base: () => run.config,
     ownerSessionId: () => "fixture-owner", subagentModel: () => null,
@@ -342,7 +343,7 @@ posixTest("explicit Worker Stop clears the active card and the resumed run ignor
     if (item.kind === "permissionCancelled") cancelled.push(item.requestId);
   }, (_id, text, number) => { reports.push({ text, run: number }); return true; }, (settings, handlers) => {
     const head = run.head(settings, { ...handlers, onItem(item) {
-      if (settings.resume && item.kind === "result") resumedResults.push(item.text);
+      if (settings.resume && item.kind === "result") resumedResults.push({ text: item.text, ok: item.ok });
       handlers.onItem(item);
     } }, true);
     heads.push(head);
@@ -369,11 +370,21 @@ posixTest("explicit Worker Stop clears the active card and the resumed run ignor
     expect(run.events().some(event => event.event === "permission-decision" && event.behavior === "allow")).toBe(false);
 
     expect(await workers.sendToWorker(handoff.task_id, "new run after stop")).toMatchObject({ ok: true, how: "newRun", run: 2 });
+    if (unknownAfterStart !== "none") {
+      await until(() => resumedResults.find(item => unknownAfterStart === "success"
+        ? item.text === "unattached result from A" : !item.ok), { what: "unattached result projected as a diagnostic" });
+      expect(reports).toEqual([]);
+      expect(workers.core.get(handoff.task_id)?.status).toBe("running");
+      expect(run.events().filter(event => event.event === "prompt").map(event => event.content)).toEqual(["hold active approval", "new run after stop"]);
+      writeFileSync(join(run.cwd, "release-result"), "genuine result can arrive", { flag: "wx" });
+    }
     await until(() => reports[0], { what: "fresh worker run reported" });
     expect(heads).toHaveLength(2);
     expect(heads[1]!.config).toMatchObject({ resume: true, sessionId: heads[0]!.config.sessionId });
     expect(reports).toEqual([{ run: 2, text: expect.stringContaining("resumed report") }]);
-    expect(resumedResults).toEqual(["", "other command's result", "cancelled prior attempt", "resumed report"]);
+    const expected = ["", "other command's result", "cancelled prior attempt",
+      ...(unknownAfterStart === "success" ? ["unattached result from A"] : unknownAfterStart === "error" ? [""] : []), "resumed report"];
+    expect(resumedResults.map(item => item.text)).toEqual(expected);
     expect(run.events().filter(event => event.event === "prompt").map(event => event.content)).toEqual(["hold active approval", "new run after stop"]);
     expect(await workers.sendToWorker(handoff.task_id, "kept-alive follow-up")).toMatchObject({ ok: true, how: "newRun", run: 3 });
     await until(() => reports[1], { what: "a duplicate final cannot stall the next offer", timeout: 3000 });
@@ -382,7 +393,7 @@ posixTest("explicit Worker Stop clears the active card and the resumed run ignor
       { run: 2, text: expect.stringContaining("resumed report") },
       { run: 3, text: expect.stringContaining("kept-alive report") },
     ]);
-    expect(resumedResults).toEqual(["", "other command's result", "cancelled prior attempt", "resumed report", "kept-alive report"]);
+    expect(resumedResults.map(item => item.text)).toEqual([...expected, "kept-alive report"]);
   } finally { run.release(); await workers.close(); await run.dispose("worker-stop"); }
 }, 15_000);
 
