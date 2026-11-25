@@ -23,6 +23,7 @@ const answer = (id, response, subtype = "success") => out({
 });
 const request = (id, body) => out({ type: "control_request", request_id: id, request: body });
 let hooks, server, previousServer, views = {}, user;
+let promptHook;
 let immediateMcp;
 const deferredSteer = mode === "v2-deferred-steer" || mode === "v2-immediate-deferred-steer";
 const v2Authority = mode === "v2-root-authority" || deferredSteer || mode === "v2-monitor-unverified";
@@ -56,6 +57,12 @@ function turnFrame(kind, id, text, extra = {}) {
 function readPermission(id) {
   request(id, { subtype: "can_use_tool", tool_name: "Read", tool_use_id: id, input: { file_path: "fixture.md" } });
 }
+function approvalPrompt(label, message) {
+  out({ type: "command_lifecycle", command_uuid: message.uuid, state: "started", session_id: sessionId });
+  request(`prompt-${label}`, { subtype: "hook_callback", callback_id: promptHook,
+    input: { hook_event_name: "UserPromptSubmit", session_id: sessionId, prompt_id: randomUUID(), prompt: label, source: "sdk" },
+  });
+}
 const input = createInterface({ input: process.stdin });
 for await (const line of input) {
   const msg = JSON.parse(line);
@@ -78,6 +85,7 @@ for await (const line of input) {
         continue;
       }
       hooks = req.hooks?.PreToolUse;
+      if (mode === "sdk-approval-projection") promptHook = req.hooks.UserPromptSubmit[0].hookCallbackIds[0];
       answer(msg.request_id, {}, mode === "reject-init" ? "error" : "success");
     } else if (req.subtype === "mcp_set_servers") {
       const expected = mode === "mcp-views" ? JSON.parse(process.env.T3_CLAUDE_TEST_VIEWS)
@@ -147,6 +155,19 @@ for await (const line of input) {
     }
   } else if (msg.type === "user") {
     appendFileSync(join(process.cwd(), "input-received"), "user\n");
+    if (mode === "sdk-approval-projection") {
+      if (!user) {
+        out({ type: "system", subtype: "init", session_id: sessionId });
+        approvalPrompt("first", msg);
+      } else {
+        assert.equal(msg.priority, "now");
+        out({ type: "command_lifecycle", command_uuid: msg.uuid, state: "queued", session_id: sessionId });
+        turnFrame("result", sessionId, "prior approval result", { user_message_uuid: user.uuid });
+        approvalPrompt("next", msg);
+      }
+      user = msg;
+      continue;
+    }
     if (deferredSteer && msg.message.content === "deferred steer") {
       assert.equal(msg.priority, "now");
       const original = user;
@@ -382,6 +403,22 @@ for await (const line of input) {
   } else if (msg.type === "control_response") {
     const id = msg.response.request_id;
     assert.equal(msg.response.subtype, "success");
+    if (mode === "sdk-approval-projection") {
+      if (id === "prompt-first" || id === "prompt-next") {
+        const label = id === "prompt-first" ? "first" : "next";
+        request(`decision-${label}`, { subtype: "can_use_tool", tool_name: "mcp__botling__app_notify_owner",
+          tool_use_id: `toolu_${label}`, input: { label },
+        });
+      } else if (id === "decision-first" || id === "decision-next") {
+        const behavior = msg.response.response.behavior;
+        appendFileSync(join(process.cwd(), "approval-decision"), JSON.stringify({ id, behavior }) + "\n");
+        if (id === "decision-next") {
+          out({ type: "command_lifecycle", command_uuid: user.uuid, state: "completed", session_id: sessionId });
+          turnFrame("result", sessionId, "next approval result");
+        }
+      }
+      continue;
+    }
     if (mode === "fresh-mcp-before-init" && id === "fresh-before-init") {
       const { behavior, message } = msg.response.response;
       appendFileSync(join(process.cwd(), "before-init"), `${JSON.stringify({ behavior, message })}\n`);

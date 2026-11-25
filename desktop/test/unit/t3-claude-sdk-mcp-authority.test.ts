@@ -94,3 +94,18 @@ it("does not bind a native wake or a command from a mismatched session", () => {
   run.bind();
   expect(run.issue()).toMatchObject({ permissionDecision: "deny" });
 });
+
+it.each(["system", "loop_wakeup", "schedule_wakeup", "poll_event"])("revokes the current host command when the prompt hook source is %s", source => {
+  const run = setup();
+  run.init();
+  run.turns.offer(run.requested);
+  run.started(run.requested);
+  run.bind(run.prompt, "user");
+  const issued = run.issue().updatedInput!;
+  const held = run.turns.command();
+  expect(held).toBeDefined();
+  run.bind(run.prompt, source);
+  expect(held?.abort.signal.aborted).toBe(true);
+  expect(run.turns.consume(tool, issued, run.extra())).toBeUndefined();
+  expect(run.issue()).toMatchObject({ permissionDecision: "deny" });
+});

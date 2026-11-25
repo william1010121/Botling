@@ -52,7 +52,7 @@ async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "byp
   const head = new T3ClaudeHead(config, {
     onItem(item) {
       items.push(item);
-      if (item.kind !== "permission" || ["hold", "swap-wire", "mcp-result", "v2-steer-race"].includes(mode)) return;
+      if (item.kind !== "permission" || ["hold", "swap-wire", "mcp-result", "v2-steer-race", "sdk-approval-projection"].includes(mode)) return;
       head.answer(item.requestId, mode === "late-native", item.input, "Test denial.");
     },
     onExit(value) { exit = value; },
@@ -69,6 +69,61 @@ async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "byp
     async close() { try { await head.terminate(); } finally { await Promise.all([aggregator.close(), runtime?.dispose()]); } },
   };
 }
+
+it("keeps the next SDK approval when a held prior result is projected", async () => {
+  const provider = await t3Loader.loadT3Providers();
+  let releaseResult!: () => void;
+  const holdResult = new Promise<void>(resolve => { releaseResult = resolve; });
+  let held = false;
+  const loader = vi.spyOn(t3Loader, "loadT3Providers").mockResolvedValue({
+    ...provider,
+    openClaudeSdkQuery(input) {
+      const query = provider.openClaudeSdkQuery(input);
+      const messages = query[Symbol.asyncIterator].bind(query);
+      query[Symbol.asyncIterator] = async function* () {
+        const iterator = messages();
+        for await (const frame of { [Symbol.asyncIterator]: () => iterator }) {
+          if (typeof frame === "object" && frame !== null && "result" in frame && frame.result === "prior approval result") {
+            held = true;
+            await holdResult;
+          }
+          yield frame;
+        }
+      };
+      return query;
+    },
+  });
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+  const run = await start("sdk-approval-projection", "acceptEdits", { v2: true });
+  const card = (label: string) => run.items.find((item): item is Extract<StreamItem, { kind: "permission" }> =>
+    item.kind === "permission" && item.input.label === label);
+  try {
+    const first = await until(() => card("first"), { what: "prior SDK approval" });
+    run.head.send("deferred approval", randomUUID(), [], { now: true });
+    const next = await until(() => held && card("next"), { what: "next SDK approval while prior result is held" });
+    expect(run.items.filter(item => item.kind === "permissionCancelled")).toEqual([
+      { kind: "permissionCancelled", requestId: first.requestId },
+    ]);
+    run.head.answer(first.requestId, true, first.input);
+    releaseResult();
+    await until(() => run.items.some(item => item.kind === "result" && item.text === "prior approval result"), {
+      what: "prior result projection",
+    });
+    expect(run.items.filter(item => item.kind === "permissionCancelled")).toEqual([
+      { kind: "permissionCancelled", requestId: first.requestId },
+    ]);
+    run.head.answer(next.requestId, true, next.input);
+    await until(() => run.items.some(item => item.kind === "result" && item.text === "next approval result"), {
+      what: "next native approval completed",
+    });
+    const decisions = readFileSync(join(run.cwd, "approval-decision"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    expect(decisions).toEqual([{ id: "decision-first", behavior: "deny" }, { id: "decision-next", behavior: "allow" }]);
+    expect(run.exit).toBeUndefined();
+  } finally {
+    releaseResult();
+    try { await run.close(); } finally { loader.mockRestore(); vi.unstubAllEnvs(); }
+  }
+});
 
 it("rejects the previous raw SDK bearer after the next V2 turn starts", async () => {
   const run = await start("v2-root-authority", "acceptEdits", { v2: true });

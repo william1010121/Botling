@@ -463,12 +463,14 @@ export class T3ClaudeHead {
     }
     if (item.kind === "result") {
       this.endActiveCommand();
+      // SDK MCP approvals follow the raw command's abort signal. Projection can lag
+      // behind the next start, whose approvals must stay live.
       if (!transport.sdkMcp) {
         for (const session of this.mcpViews.values()) {
           if (!session.revoked) session.bumpEpoch({ rotateToken: !!transport.adapter });
         }
+        this.cancelApprovals();
       }
-      this.cancelApprovals();
     }
     if (item.kind !== "command") return;
     // Only a native start for a prompt we sent since the last interrupt opens approval authority.
