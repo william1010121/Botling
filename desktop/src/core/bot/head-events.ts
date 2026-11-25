@@ -576,7 +576,7 @@ export class HeadEvents {
     let failedTurn = false;
     if (turn?.open && turn.head === head) {
       // A resume of a session claude (or Antigravity: its conversation is not found) no longer has: start a new session and send the message again, once.
-      if (!exit.setupFailed && !this.restartRecovery && (this.engine !== "agy" || isAgyConversationGone(exit.stderr)) && exit.silent && this.session.started && !turn.retried && !exit.expected && (turn.origin !== "tidy" || (turn.guest && this.engine === "agy")) && turn.origin !== "background") {
+      if (!exit.setupFailed && !this.restartRecovery && (this.engine !== "agy" || isAgyConversationGone(exit.stderr)) && (exit.resumeMissing || exit.silent) && this.session.started && !turn.retried && !exit.expected && (turn.origin !== "tidy" || (turn.guest && this.engine === "agy")) && turn.origin !== "background") {
         this.log(`resuming session ${this.session.sessionId} failed (${why}: ${exit.stderr.slice(0, 200)}); starting a new session`);
         this.newSession();
         this.store.saveHead(this.session);

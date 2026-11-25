@@ -38,16 +38,34 @@ function result(text) {
   out({ type: "command_lifecycle", command_uuid: user.uuid, state: "completed" });
   out({ type: "result", subtype: "success", result: text, is_error: false, uuid: randomUUID(), session_id: sessionId });
 }
+function readPermission(id) {
+  request(id, { subtype: "can_use_tool", tool_name: "Read", tool_use_id: id, input: { file_path: "fixture.md" } });
+}
 const input = createInterface({ input: process.stdin });
 for await (const line of input) {
   const msg = JSON.parse(line);
   if (msg.type === "control_request") {
     const req = msg.request;
     if (req.subtype === "initialize") {
+      if (resumed && ["resume-missing-stderr", "resume-missing-result", "resume-wrong-session", "resume-unrelated-stderr"].includes(mode)) {
+        const missingId = mode === "resume-wrong-session" ? randomUUID() : resumed;
+        const diagnostic = `No conversation found with session ID: ${missingId}`;
+        const result = {
+          type: "result", subtype: "error_during_execution", is_error: true, num_turns: 0, session_id: resumed, errors: [diagnostic],
+        };
+        if (mode === "resume-missing-result") {
+          out({ type: "system", subtype: "status", status: null, session_id: resumed });
+          process.stdout.write(JSON.stringify(result) + "\n", () => process.exit(1));
+        } else {
+          const prefix = mode === "resume-unrelated-stderr" ? "unrelated provider error: " : "";
+          process.stderr.write(prefix + diagnostic + "\n", () => process.exit(1));
+        }
+        continue;
+      }
       hooks = req.hooks?.PreToolUse;
       answer(msg.request_id, {}, mode === "reject-init" ? "error" : "success");
     } else if (req.subtype === "mcp_set_servers") {
-      const expected = mode === "mcp-views" ? JSON.parse(process.env.T3_CLAUDE_TEST_VIEWS) : ["botling"];
+      const expected = mode === "mcp-views" ? JSON.parse(process.env.T3_CLAUDE_TEST_VIEWS) : mode === "mcp-deny" ? ["botling", "approved"] : ["botling"];
       assert.deepEqual(Object.keys(req.servers).sort(), expected.sort());
       views = req.servers;
       server = views.botling;
@@ -59,11 +77,15 @@ for await (const line of input) {
         appendFileSync(join(process.cwd(), "mcp-setup-received"), "unanswered\n");
         continue;
       }
-      const errors = mode === "reject-mcp" || mode?.startsWith("resume-") ? { botling: "unavailable" } : {};
+      const errors = mode === "reject-mcp" || mode === "resume-reject" || mode === "resume-timeout" ? { botling: "unavailable" } : {};
       answer(msg.request_id, { added: ["botling"], removed: [], errors });
     } else if (req.subtype === "interrupt") {
       answer(msg.request_id, {});
       if (mode === "hold") appendFileSync(join(process.cwd(), "interrupt-received"), "interrupt\n");
+      if (mode === "late-native") {
+        out({ type: "command_lifecycle", command_uuid: user.uuid, state: "started" });
+        readPermission("late-interrupted");
+      }
       if (mode === "late-http") {
         // This request starts AFTER the native interrupt, using its old connection credentials.
         const late = await mcpRequest(server, "tools/call", { name: "app_notify_owner", arguments: { message: "late" } });
@@ -83,8 +105,31 @@ for await (const line of input) {
   } else if (msg.type === "user") {
     appendFileSync(join(process.cwd(), "input-received"), "user\n");
     user = msg;
+    if (mode === "late-native" && user.message.content === "queue before interrupt") {
+      out({ type: "command_lifecycle", command_uuid: user.uuid, state: "queued" });
+      continue;
+    }
+    if (mode === "late-native" && user.message.content === "next prompt") {
+      out({ type: "command_lifecycle", command_uuid: user.uuid, state: "queued" });
+      readPermission("before-started");
+      continue;
+    }
     out({ type: "system", subtype: "init", session_id: sessionId });
     out({ type: "command_lifecycle", command_uuid: user.uuid, state: "started" });
+    if (mode === "late-native") continue;
+    if (mode?.startsWith("resume-")) {
+      result("fallback fixture complete");
+      continue;
+    }
+    if (mode === "mcp-deny") {
+      const codes = [];
+      for (const [view, name] of [[server, "app_notify_owner"], [server, "app_secondary_probe"], [views.approved, "external_tool"], [views.approved, "external_secondary"]]) {
+        const reply = await mcp("tools/call", { name }, view);
+        codes.push(reply.error?.code ?? 0);
+      }
+      result(JSON.stringify(codes));
+      continue;
+    }
     if (mode === "core") {
       const body = user.message.content;
       if (body.includes("Start the fixture worker.")) {
@@ -182,6 +227,17 @@ for await (const line of input) {
   } else if (msg.type === "control_response") {
     const id = msg.response.request_id;
     assert.equal(msg.response.subtype, "success");
+    if (mode === "late-native") {
+      appendFileSync(join(process.cwd(), "approval-decision"), JSON.stringify({ id, behavior: msg.response.response.behavior }) + "\n");
+      if (id === "before-started") {
+        out({ type: "command_lifecycle", command_uuid: user.uuid, state: "started" });
+        readPermission("fresh-started");
+      } else if (id === "fresh-started") {
+        result("new native turn complete");
+        readPermission("after-completed");
+      }
+      continue;
+    }
     if (mode === "hold") {
       assert.equal(id, "waiting-permission");
       appendFileSync(join(process.cwd(), "approval-decision"), JSON.stringify({ behavior: msg.response.response.behavior }) + "\n");

@@ -47,7 +47,7 @@ async function start(mode: string, permissionMode: "acceptEdits" | "auto" | "byp
   const head = new T3ClaudeHead(config, {
     onItem(item) {
       items.push(item);
-      if (mode !== "hold" && item.kind === "permission") head.answer(item.requestId, false, item.input, "Test denial.");
+      if (mode !== "hold" && item.kind === "permission") head.answer(item.requestId, mode === "late-native", item.input, "Test denial.");
     },
     onExit(value) { exit = value; },
     onProcessStarted(value) { pid = value; },
@@ -126,6 +126,31 @@ it("denies a native Allow when the user interrupts before the SDK receives it", 
   }
 });
 
+it("denies native callbacks outside the active command, and allows a request in the next started turn", async () => {
+  const run = await start("late-native");
+  const receipt = join(run.cwd, "approval-decision");
+  const reply = async (id: string) => until(() => {
+    if (!existsSync(receipt)) return;
+    const lines = readFileSync(receipt, "utf8").split("\n").slice(0, -1);
+    return lines.map(line => JSON.parse(line)).find(entry => entry.id === id);
+  }, { what: `SDK response for ${id}` });
+  try {
+    await until(() => run.items.some(item => item.kind === "command" && item.id === run.messageId && item.state === "started"), { what: "first native command start" });
+    const queued = randomUUID();
+    run.head.send("queue before interrupt", queued);
+    await until(() => run.items.some(item => item.kind === "command" && item.id === queued && item.state === "queued"), { what: "second command queued by Claude" });
+    run.head.interrupt();
+    expect(await reply("late-interrupted")).toMatchObject({ behavior: "deny" });
+    const next = randomUUID();
+    run.head.send("next prompt", next);
+    expect(await reply("before-started")).toMatchObject({ behavior: "deny" });
+    expect(await reply("fresh-started")).toMatchObject({ behavior: "allow" });
+    expect(await reply("after-completed")).toMatchObject({ behavior: "deny" });
+    expect(run.items.filter(item => item.kind === "permission").map(item => item.requestId)).toEqual(["fresh-started"]);
+    expect(run.items).toContainEqual({ kind: "command", id: next, state: "completed" });
+  } finally { await run.close(); }
+});
+
 it("revokes the old HTTP connection before a late request and refreshes for the next prompt", async () => {
   const run = await start("late-http");
   try {
@@ -155,7 +180,9 @@ it("stops the tree before the SDK parses an over-limit stdout line", async () =>
   } finally { await run.close(); }
 });
 
-it.each(["resume-reject", "resume-timeout"])("retains an existing Claude session after %s", async mode => {
+it.each([
+  "resume-reject", "resume-timeout", "resume-wrong-session", "resume-unrelated-stderr", "resume-missing-stderr", "resume-missing-result",
+])("handles existing Claude session after %s", async mode => {
   const cwd = tempDir("claude-resume-setup");
   const profile = mainProfile(cwd);
   const events: Event[] = [];
@@ -186,16 +213,61 @@ it.each(["resume-reject", "resume-timeout"])("retains an existing Claude session
       vi.advanceTimersByTime(POLICY_INIT_TIMEOUT_MS);
       vi.useRealTimers();
     }
-    const failed = await until(() => events.find(event => event.type === "turn.finished" && event.turnId === turnId), { what: "reported setup failure" });
-    expect(failed).toMatchObject({ status: "failed" });
-    expect(bot.session).toMatchObject({ sessionId, started: true });
-    expect(bot.store.loadHead()).toMatchObject({ sessionId, started: true });
-    expect(readFileSync(join(cwd, "setup-attempts"), "utf8").trim().split("\n").map(line => JSON.parse(line))).toEqual([{ resumed: sessionId, sessionId }]);
-    expect(existsSync(join(cwd, "input-received"))).toBe(false);
+    const finished = await until(() => events.find(event => event.type === "turn.finished" && event.turnId === turnId), { what: "reported resume outcome" });
+    const attempts = readFileSync(join(cwd, "setup-attempts"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const promptReceipt = join(cwd, "input-received");
+    if (mode.startsWith("resume-missing-")) {
+      expect(finished).toMatchObject({ status: "done", text: "fallback fixture complete" });
+      expect(bot.session.sessionId).not.toBe(sessionId);
+      expect(attempts).toEqual([{ resumed: sessionId, sessionId }, { sessionId: bot.session.sessionId }]);
+      expect(readFileSync(promptReceipt, "utf8")).toBe("user\n");
+    } else {
+      expect(finished).toMatchObject({ status: "failed" });
+      expect(bot.session).toMatchObject({ sessionId, started: true });
+      expect(attempts).toEqual([{ resumed: sessionId, sessionId }]);
+      expect(existsSync(promptReceipt)).toBe(false);
+    }
+    expect(bot.store.loadHead()).toMatchObject({ sessionId: bot.session.sessionId, started: true });
   } finally {
     vi.useRealTimers();
     await bot.shutdown({ tidy: false });
   }
+});
+
+it.each([
+  { selector: "exact", deny: ["mcp__botling__app_notify_owner", "mcp__approved__external_tool"], codes: [-32003, 0, -32003, 0] },
+  { selector: "server", deny: ["mcp__botling", "mcp__approved"], codes: [-32003, -32003, -32003, -32003] },
+  { selector: "server wildcard", deny: ["mcp__botling__*", "mcp__approved__*"], codes: [-32003, -32003, -32003, -32003] },
+])("enforces $selector HTTP MCP deny ahead of explicit allow and bypass", async ({ deny, codes }) => {
+  const appNames = ["app_notify_owner", "app_secondary_probe"];
+  const externalNames = ["external_tool", "external_secondary"];
+  const tool = (name: string) => ({ name, description: name, inputSchema: { type: "object" } });
+  const calls: string[] = [];
+  const run = await start("mcp-deny", "bypassPermissions", {
+    config: {
+      appMcp: { server: "botling", tools: appNames.map(tool) },
+      externalMcp: { approved: { command: "approved-fixture" } },
+      allowedTools: externalNames.map(name => `mcp__approved__${name}`),
+      userSettings: { permissions: { deny } },
+    },
+    poolOptions: {
+      clientFactory: () => ({
+        transport: "stdio", pid: null, alive: true,
+        async initialize() {},
+        async listTools() { return externalNames.map(tool); },
+        async callTool(name) { calls.push(name); return { content: [{ type: "text", text: name }] }; },
+        async close() {},
+        onUnexpectedExit() { return () => {}; },
+      }),
+    },
+  });
+  try {
+    const result = await until(() => run.items.find(item => item.kind === "result"), { what: "direct HTTP MCP decisions" });
+    expect(JSON.parse(result.text)).toEqual(codes);
+    expect(run.calls).toEqual(appNames.filter((_, index) => codes[index] === 0));
+    expect(calls).toEqual(externalNames.filter((_, index) => codes[index + appNames.length] === 0));
+    expect(run.items.some(item => item.kind === "permission")).toBe(false);
+  } finally { await run.close(); }
 });
 
 it.each([

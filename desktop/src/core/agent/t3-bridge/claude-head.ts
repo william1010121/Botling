@@ -5,6 +5,7 @@ import { resolveExecutable } from "../../process/executable";
 import { processTreeAdapter, type ManagedProcess, type TerminateResult } from "../../process/tree";
 import { ClaudeRequestTracker } from "../../token-speed";
 import { maySpecWrite } from "../../spec-guard";
+import { ruleMatches } from "../../permission-rules";
 import {
   POLICY_INIT_TIMEOUT_MS, claudeLaunchSettings, claudePermissionMode, claudePermissionSettings, claudePreToolUseHooks,
   claudeToolPolicy, claudeUserContent, engineLayerOn, trackClaudeForegroundAgents,
@@ -12,9 +13,9 @@ import {
 } from "../head";
 import { claudeHotEffortEnabled, settingsChange, type HotSettings } from "../hot-settings";
 import { safeExternalMcpForLaunch } from "../external-mcp";
-import { cleanSingleLine, isPlainObject, type RegisteredMcpSession, type RegisterSessionSpec, type UnifiedMcpAggregator } from "../mcp-aggregator";
+import { cleanSingleLine, isPlainObject, type RegisteredMcpSession, type RegisterSessionSpec, type ToolApprovalRequest, type UnifiedMcpAggregator } from "../mcp-aggregator";
 import { CLI_LINE_TOO_LONG, MAX_CLI_LINE_CHARS, claudeEnvironment } from "../runner";
-import { parseClaudeMessage, permissionSummary, type StreamItem } from "../stream";
+import { commandEnded, parseClaudeMessage, permissionSummary, type StreamItem } from "../stream";
 import { buildAgyExternalServerSpecs } from "./agy-mcp-wiring";
 import { loadT3Providers, type T3ProvidersModule } from "./loader";
 import type { ClaudeSdkPermissionContext, ClaudeSdkQuery, ClaudeSdkUserMessage } from "../../../../vendor/t3/t3-providers";
@@ -43,6 +44,8 @@ export class T3ClaudeHead {
   private stopped = false;
   private printed = false;
   private setupComplete = false;
+  private resumeConfirmed = false;
+  private missingResume: "result" | "stderr" | undefined;
   private process?: ManagedProcess;
   private query?: ClaudeSdkQuery;
   private readonly mcpViews = new Map<string, RegisteredMcpSession>();
@@ -51,6 +54,8 @@ export class T3ClaudeHead {
   private readonly stoppedSignal = new AbortController();
   private outgoing = Promise.resolve();
   private generation = 0;
+  private readonly sentCommands = new Set<string>();
+  private activeCommand?: { id: string; abort: AbortController };
   private approvals = new Map<string, (value: PermissionDecision) => void>();
   private foregroundAgents = new Set<string>();
   private speed = new ClaudeRequestTracker();
@@ -111,6 +116,7 @@ export class T3ClaudeHead {
     await register(appServer, {
       ...common,
       builtInTools: app?.tools ?? [],
+      checkApproval: request => this.approveMcpTool(appServer, request),
       onBuiltInToolCall: async (name, args, ctx) => {
         if (this.stopped || ctx.signal.aborted || !this.handlers.onAppTool) throw new Error("Claude app tool is unavailable.");
         return this.handlers.onAppTool(name, args);
@@ -128,25 +134,27 @@ export class T3ClaudeHead {
         externalServers: [{ ...upstream, allowInWorker: this.worker }],
         nativeToolNames: true,
         requireApprovalFor: (_tool, source) => source !== "builtin",
-        checkApproval: async request => {
-          if (this.stopped) return "deny";
-          const tool = `mcp__${upstream.name}__${request.toolName}`;
-          return this.approveMcpTool(tool, { ...request.args }, request.hasSingleUseGrant);
-        },
+        checkApproval: request => this.approveMcpTool(upstream.name, request),
       });
     }
   }
 
-  private async approveMcpTool(tool: string, args: Record<string, unknown>, hasGrant: boolean): Promise<"allow" | "deny"> {
+  private async approveMcpTool(server: string, request: ToolApprovalRequest): Promise<"allow" | "deny"> {
+    if (this.stopped) return "deny";
+    const tool = `mcp__${server}__${request.toolName}`;
+    const args = { ...request.args };
+    const call = { tool, input: args };
+    const matches = (entry: string) => ruleMatches(entry, call, this.config.cwd);
     const settings = claudeLaunchSettings(this.config).permissions;
     const rules = isPlainObject(settings) ? settings : {};
-    const hasRule = (kind: "allow" | "ask" | "deny") => {
+    const entriesFor = (kind: "allow" | "ask" | "deny"): unknown[] => {
       const entries = Object.hasOwn(rules, kind) ? rules[kind] : undefined;
-      return Array.isArray(entries) && entries.includes(tool);
+      return Array.isArray(entries) ? entries : [];
     };
     const { allowed, disallowed } = claudeToolPolicy(this.config);
-    if (disallowed.includes(tool) || hasRule("deny")) return "deny";
-    if (hasGrant || (!hasRule("ask") && (this.config.bypassPermissions || allowed.includes(tool) || hasRule("allow")))) return "allow";
+    if (disallowed.some(matches) || entriesFor("deny").some(entry => typeof entry === "string" && matches(entry))) return "deny";
+    if (request.source === "builtin" || request.hasSingleUseGrant) return "allow";
+    if (!entriesFor("ask").includes(tool) && (this.config.bypassPermissions || allowed.includes(tool) || entriesFor("allow").includes(tool))) return "allow";
     const decision = await this.ask(`claude-mcp-${randomUUID()}`, tool, args, { noAlways: true });
     return decision.allow && !this.stopped ? "allow" : "deny";
   }
@@ -215,8 +223,7 @@ export class T3ClaudeHead {
           if (signal.aborted) stopTree();
           else signal.addEventListener("abort", stopTree, { once: true });
           process.child.once("close", () => signal.removeEventListener("abort", stopTree));
-          // Drain stderr without surfacing SDK or transport data (it may contain credentials).
-          process.child.stderr.resume();
+          this.watchResumeDiagnostic(process.child.stderr);
           process.child.stdout = process.child.stdout.pipe(this.limitOutput());
           process.child.stdin.on("error", () => {});
           if (process.pid > 0) this.handlers.onProcessStarted?.(process.pid);
@@ -253,14 +260,71 @@ export class T3ClaudeHead {
     try {
       for await (const message of query) {
         if (this.stopped) break;
+        if (this.isMissingResumeResult(message)) {
+          this.missingResume = "result";
+          await this.fail();
+          break;
+        }
         this.printed = true;
         trackClaudeForegroundAgents(this.foregroundAgents, message);
         for (const request of this.speed.observe(message, Date.now())) this.handlers.onItem({ kind: "request", request });
-        for (const item of parseClaudeMessage(message)) this.handlers.onItem(item);
+        for (const item of parseClaudeMessage(message)) {
+          this.trackCommand(item);
+          this.handlers.onItem(item);
+        }
       }
       if (!this.stopped) await this.close(this.finishing ? "" : "Claude SDK stream closed.");
     } catch {
       if (!this.stopped) await this.fail();
+    }
+  }
+
+  private missingResumeDiagnostic() {
+    return `No conversation found with session ID: ${this.config.sessionId}`;
+  }
+
+  private isMissingResumeResult(message: unknown) {
+    if (!this.config.resume || this.resumeConfirmed || !isPlainObject(message)) return false;
+    return message.type === "result" && message.subtype === "error_during_execution" && message.is_error === true
+      && message.num_turns === 0 && message.session_id === this.config.sessionId
+      && Array.isArray(message.errors) && message.errors.length === 1 && message.errors[0] === this.missingResumeDiagnostic();
+  }
+
+  private watchResumeDiagnostic(stderr: Readable) {
+    // Stderr may contain secrets. Keep only a bounded line prefix and retain a match flag.
+    if (!this.config.resume) { stderr.resume(); return; }
+    const expected = this.missingResumeDiagnostic();
+    let pending = "";
+    const check = () => {
+      if (!this.resumeConfirmed && pending.replace(/\r$/, "") === expected) this.missingResume ??= "stderr";
+    };
+    stderr.setEncoding("utf8").on("data", (chunk: string) => {
+      if (this.resumeConfirmed || this.missingResume) return;
+      for (const [index, line] of chunk.split("\n").entries()) {
+        if (index) { check(); pending = ""; }
+        pending = (pending + line).slice(0, expected.length + 2);
+      }
+    }).once("end", check);
+  }
+
+  private endActiveCommand() {
+    const command = this.activeCommand;
+    this.activeCommand = undefined;
+    command?.abort.abort();
+  }
+
+  private trackCommand(item: StreamItem) {
+    if (item.kind === "init") this.resumeConfirmed = true;
+    if (item.kind === "result") this.endActiveCommand();
+    if (item.kind !== "command") return;
+    // Only a native start for a prompt we sent since the last interrupt opens approval authority.
+    if (item.state === "started" && this.sentCommands.delete(item.id)) {
+      this.resumeConfirmed = true;
+      this.endActiveCommand();
+      this.activeCommand = { id: item.id, abort: new AbortController() };
+    } else if (commandEnded(item.state)) {
+      this.sentCommands.delete(item.id);
+      if (this.activeCommand?.id === item.id) this.endActiveCommand();
     }
   }
 
@@ -285,13 +349,15 @@ export class T3ClaudeHead {
   }
 
   private async canUseTool(tool: string, input: Record<string, unknown>, request: ClaudeSdkPermissionContext) {
-    // answer() can settle the card before an interrupt invalidates it in the same tick.
-    const generation = this.generation;
+    const command = this.activeCommand;
+    if (!command) return { behavior: "deny", message: "No active Claude command." };
+    const signal = AbortSignal.any([command.abort.signal, request.signal]);
     const decision = await this.ask(request.requestId, tool, input, {
       ...(request.defaultToNo || request.suppressAlwaysAllowRule ? { noAlways: true } : {}),
       ...(request.defaultToNo && request.decisionReason ? { safetyCheck: cleanSingleLine(request.decisionReason, 1_000) } : {}),
-    }, request.description, request.signal);
-    return decision.allow && generation === this.generation && !request.signal.aborted && !this.stopped
+    }, request.description, signal);
+    // answer() can settle the card just before the command is invalidated in the same tick.
+    return decision.allow && command === this.activeCommand && !signal.aborted && !this.stopped
       ? { behavior: "allow", updatedInput: input }
       : { behavior: "deny", message: decision.message ?? "The user did not allow this." };
   }
@@ -315,6 +381,7 @@ export class T3ClaudeHead {
       }
       if (!current()) return;
       this.speed.boundary(null, Date.now());
+      this.sentCommands.add(message.uuid);
       this.input.push(message);
     }).catch(() => this.fail());
   }
@@ -357,6 +424,8 @@ export class T3ClaudeHead {
 
   interrupt() {
     const generation = ++this.generation;
+    this.sentCommands.clear();
+    this.endActiveCommand();
     const rotate = this.setupComplete && !this.stopped && this.mcpViews.size > 0;
     // Requests that reach HTTP after the interrupt must carry new credentials, even
     // when they did not send an explicit epoch header. In-flight calls are aborted too.
@@ -399,6 +468,8 @@ export class T3ClaudeHead {
     if (this.closing) return this.closing;
     this.stopped = true;
     this.closing = Promise.resolve().then(async () => {
+      this.sentCommands.clear();
+      this.endActiveCommand();
       this.cancelApprovals();
       this.stoppedSignal.abort();
       this.input.push(null);
@@ -410,10 +481,12 @@ export class T3ClaudeHead {
       ]);
       this.running = false;
       this.exitedResolve();
+      const resumeMissing = !this.finishing && !this.resumeConfirmed
+        && (this.missingResume === "result" || (this.missingResume === "stderr" && (process?.child.exitCode ?? 0) > 0));
       this.handlers.onExit({
         code: process?.child.exitCode ?? null, signal: process?.child.signalCode ?? null,
-        stderr, expected: this.finishing, silent: !this.printed,
-        ...(!this.setupComplete && !this.finishing ? { setupFailed: true as const } : {}),
+        stderr: resumeMissing ? "Claude could not find the saved conversation." : stderr, expected: this.finishing, silent: !this.printed,
+        ...(resumeMissing ? { resumeMissing: true as const } : !this.setupComplete && !this.finishing ? { setupFailed: true as const } : {}),
       });
       if (ended.status === "rejected") throw ended.reason;
       return ended.value ?? { killed: [], forced: false };

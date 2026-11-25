@@ -1,20 +1,29 @@
 // Opt-in. Real Claude + vendored SDK + loopback HTTP MCP + a disposable conversation.
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { T3ClaudeHead } from "../../src/core/agent/t3-bridge/claude-head";
-import type { HeadConfig } from "../../src/core/agent/head";
+import type { HeadConfig, HeadExit } from "../../src/core/agent/head";
 import { UnifiedMcpAggregator } from "../../src/core/agent/mcp-aggregator";
 import type { StreamItem } from "../../src/core/agent/stream";
 import { tempDir, until } from "../helpers";
 
-async function runHead(aggregator: UnifiedMcpAggregator, config: HeadConfig, messages: string[], expected: string, calls: string[]) {
+const liveClaude = process.env.BOTLING_LIVE_CLAUDE === "1";
+const command = process.env.BOTLING_CLAUDE_PATH ?? "claude";
+
+async function runHead(aggregator: UnifiedMcpAggregator, config: HeadConfig, messages: string[], expected: string, calls: string[], allowRead?: string) {
   const items: StreamItem[] = [];
+  const approvedReads: string[] = [];
   let exited = false;
   const head = new T3ClaudeHead(config, {
     onItem(item) {
       items.push(item);
-      if (item.kind === "permission") head.answer(item.requestId, false, item.input);
+      if (item.kind === "permission") {
+        const allow = !!allowRead && item.tool === "Read" && item.input.file_path === allowRead;
+        if (allow) approvedReads.push(allowRead);
+        head.answer(item.requestId, allow, item.input);
+      }
     },
     onExit() { exited = true; },
     async onAppTool(name) { calls.push(name); return expected; },
@@ -39,13 +48,14 @@ async function runHead(aggregator: UnifiedMcpAggregator, config: HeadConfig, mes
     head.finish();
     await until(() => exited, { timeout: 10_000, what: "Claude t3 graceful exit" });
     expect(head.gone()).toBe(true);
+    return approvedReads;
   } finally { await head.terminate(); }
 }
 
-it.skipIf(process.env.BOTLING_LIVE_CLAUDE !== "1")("Claude t3 resumes the same native conversation and refreshes HTTP authority after interrupt", async () => {
+it.skipIf(!liveClaude)("Claude t3 resumes the same native conversation and refreshes HTTP authority after interrupt", async () => {
   const cwd = tempDir("t3-claude-live");
   const config: HeadConfig = {
-    command: process.env.BOTLING_CLAUDE_PATH ?? "claude", cwd, sessionId: randomUUID(), resume: false,
+    command, cwd, sessionId: randomUUID(), resume: false,
     model: "haiku", engineLayer: true, persistSession: true, allowedTools: [], tools: [],
     agentGuard: "Botling bridge smoke", specGuard: { writers: [] }, siteToolsGuard: { folder: join(cwd, "site-tools") },
     appMcp: { server: "botling", tools: [{
@@ -64,3 +74,42 @@ it.skipIf(process.env.BOTLING_LIVE_CLAUDE !== "1")("Claude t3 resumes the same n
     expect(calls).toEqual(["app_routines", "app_routines"]);
   } finally { await aggregator.close(); }
 }, 205_000);
+
+it.skipIf(!liveClaude)("Claude t3 authorizes a real native SDK callback inside a started command", async () => {
+  const cwd = tempDir("t3-claude-real-permission");
+  const file = join(cwd, "permission-smoke.txt");
+  const marker = `PERMISSION_${randomUUID().slice(0, 8)}`;
+  writeFileSync(file, marker);
+  const aggregator = new UnifiedMcpAggregator();
+  await aggregator.start();
+  try {
+    const approvals = await runHead(aggregator, {
+      command, cwd, sessionId: randomUUID(), resume: false, model: "haiku", engineLayer: true, persistSession: false,
+      allowedTools: [], tools: ["Read"], userSettings: { permissions: { ask: ["Read"] } },
+    }, [`Use Read on ${JSON.stringify(file)}, then reply with only its contents.`], marker, [], file);
+    expect(approvals).toEqual([file]);
+  } finally { await aggregator.close(); }
+}, 80_000);
+
+it.skipIf(!liveClaude)("Claude t3 classifies the real CLI's missing resume", async () => {
+  const cwd = tempDir("t3-claude-real-missing");
+  const aggregator = new UnifiedMcpAggregator();
+  await aggregator.start();
+  let exit: HeadExit | undefined;
+  const head = new T3ClaudeHead({
+    command, cwd, sessionId: randomUUID(), resume: true, model: "haiku", engineLayer: true, allowedTools: [], tools: [],
+  }, {
+    onItem() {},
+    onExit(value) { exit = value; },
+  }, { ensureMcpAggregator: async () => aggregator });
+  try {
+    head.start();
+    head.send("Missing session smoke", randomUUID());
+    await until(() => exit, { timeout: 15_000, what: "real CLI missing resume exit" });
+    expect(exit).toMatchObject({ resumeMissing: true, expected: false });
+    expect(exit?.setupFailed).toBeUndefined();
+  } finally {
+    try { await head.terminate(); }
+    finally { await aggregator.close(); }
+  }
+}, 25_000);

@@ -258,6 +258,8 @@ export interface HeadExit {
   silent: boolean;
   /** Startup policy or transport failed before any queued prompt could be sent. */
   setupFailed?: true;
+  /** Claude identified the requested provider conversation as missing. */
+  resumeMissing?: true;
 }
 
 export interface HeadHandlers {
