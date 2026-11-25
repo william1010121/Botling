@@ -27,6 +27,7 @@ export interface ClaudeTransport {
   native?: {
     session?: T3ClaudeSession;
     setup: ClaudeNativeSetup;
+    turns: ClaudeSdkMcpTurns;
     verified: boolean;
     lastResult?: Promise<void>;
     pendingResults: Map<string, () => void>;
@@ -49,13 +50,17 @@ export interface ClaudeTransport {
   termination?: TransportTermination;
 }
 
-/** Observe the pinned SDK's actual initialize and dynamic registration replies before offer. */
+/** Correlate startup ACKs on the wire. Initial SDK instances must never be registered a second time. */
 export class ClaudeNativeSetup {
   private readonly requests = new Map<string, "initialize" | "mcp_set_servers">();
   private initialized = false;
   private registered = false;
 
-  get acknowledged() { return this.initialized && this.registered; }
+  private dynamicSent = false;
+
+  constructor(private readonly initialSdk: boolean) {}
+
+  get acknowledged() { return this.initialized && (this.initialSdk ? !this.dynamicSent : this.registered); }
 
   observeInput(stdin: Writable, pending: () => boolean) {
     const write = stdin.write;
@@ -70,6 +75,7 @@ export class ClaudeNativeSetup {
             if (!isPlainObject(frame) || frame.type !== "control_request" || typeof frame.request_id !== "string"
               || !isPlainObject(frame.request)) continue;
             const subtype = frame.request.subtype;
+            if (subtype === "mcp_set_servers") this.dynamicSent = true;
             if (subtype === "initialize" || subtype === "mcp_set_servers") this.requests.set(frame.request_id, subtype);
           } catch { /* Missing acknowledgements keep setup closed. */ }
         }
@@ -234,7 +240,8 @@ export function claudeTransportOptions(t3: T3ProvidersModule, config: HeadConfig
     ...(config.effort ? { effort: config.effort } : {}),
     ...(Object.keys(settings).length ? { settings } : {}),
     hooks, systemPrompt: native.systemPrompt,
-    ...(sdkMcp || transport.native ? { mcpServers: sdkMcp?.servers ?? {} } : {}),
+    ...(transport.native && sdkMcp ? { initialSdkMcpServers: sdkMcp.servers }
+      : sdkMcp || transport.native ? { mcpServers: sdkMcp?.servers ?? {} } : {}),
     settingSources: config.harmless ? [] : config.lean ? ["project"] : layered ? ["project", "local"] : ["user", "project", "local"],
     plugins: config.harmless || config.lean ? [] : (config.pluginDirs ?? []).map(path => ({ type: "local", path })),
     additionalDirectories: config.harmless ? [] : config.addDirs,
@@ -321,7 +328,7 @@ export async function bindClaudeHttpViews(query: ClaudeSdkQuery, views: Map<stri
 
 export function assertClaudeNativeReady(transport: ClaudeTransport, statuses: unknown, views: Map<string, RegisteredMcpSession>) {
   if (!nativeProcessLive(transport)
-    || !Array.isArray(statuses) || !transport.native?.setup.acknowledged) {
+    || !Array.isArray(statuses) || !transport.native?.setup.acknowledged || transport.native.turns.isRevoked) {
     throw new Error("Claude query did not acknowledge setup.");
   }
   if (transport.sdkMcp) {
@@ -342,9 +349,9 @@ export function nativeProcessLive(transport: ClaudeTransport) {
 }
 
 function observeNativeFrame(transport: ClaudeTransport, native: NonNullable<ClaudeTransport["native"]>, host: ClaudeLaunchHooks, message: unknown) {
-  transport.sdkMcp?.observe(message);
+  native.turns.observe(message);
   if (!isPlainObject(message)) {
-    transport.sdkMcp?.revoke();
+    native.turns.revoke();
     if (host.current()) host.onFailure();
     return;
   }

@@ -112,28 +112,27 @@ export class T3ClaudeHead {
     const fork = resume && !!this.config.forkSession && !this.nativeSessionId;
     // The existing SDK opt-in gates the native-runner candidate. HTTP and the hosted fork retain their transport.
     const nativeRuntime = this.sdkMcpOptIn && !fork ? this.services.ensureT3Runtime?.() : undefined;
+    const sessionId = this.nativeSessionId ?? this.config.sessionId;
+    const useSdkMcp = this.sdkMcpOptIn && !this.config.harmless;
+    const turns = nativeRuntime || useSdkMcp ? new ClaudeSdkMcpTurns(
+      fork ? undefined : sessionId.toLowerCase(),
+      () => {
+        if (!useSdkMcp) return;
+        for (const session of this.mcpViews.values()) if (!session.revoked) session.bumpEpoch();
+      },
+      !!nativeRuntime,
+    ) : undefined;
     const transport: ClaudeTransport = {
-      sessionId: this.nativeSessionId ?? this.config.sessionId,
-      resume, fork,
-      ...(nativeRuntime
-        ? { native: { setup: new ClaudeNativeSetup(), verified: false, pendingResults: new Map<string, () => void>() } }
+      sessionId, resume, fork, sdkMcp: useSdkMcp ? turns : undefined,
+      ...(nativeRuntime && turns
+        ? { native: { setup: new ClaudeNativeSetup(useSdkMcp), turns, verified: false, pendingResults: new Map<string, () => void>() } }
         : { input: new Readable({ objectMode: true, read() {} }) }),
       setupComplete: false, printed: false, sessionConfirmed: false, resumeStarted: false,
       nativeApprovals: new Set(), retired: false,
     };
     this.transport = transport;
     try {
-      if (this.sdkMcpOptIn && !this.config.harmless) {
-        if (!this.services.ensureT3Runtime) throw new Error("Claude SDK MCP requires the V2 adapter.");
-        transport.sdkMcp = new ClaudeSdkMcpTurns(
-          transport.fork ? undefined : transport.sessionId.toLowerCase(),
-          () => {
-            for (const session of this.mcpViews.values()) {
-              if (!session.revoked) session.bumpEpoch();
-            }
-          },
-        );
-      }
+      if (useSdkMcp && !this.services.ensureT3Runtime) throw new Error("Claude SDK MCP requires the V2 adapter.");
       if (nativeRuntime && transport.native) {
         if (!isUUID(transport.sessionId)) throw new Error("Invalid Claude session ID.");
         const session = await nativeRuntime.openClaudeSession({
@@ -147,6 +146,8 @@ export class T3ClaudeHead {
               transport.setupComplete = true;
             },
             prepareFrame: message => {
+              if (isPlainObject(message) && message.type === "command_lifecycle"
+                && (!this.current(transport) || !turns?.allowsLifecycle(message))) return;
               const expected = transport.sessionId;
               return isPlainObject(message) && typeof message.session_id === "string"
                 && message.session_id !== expected && message.session_id.toLowerCase() === expected.toLowerCase()
@@ -342,6 +343,8 @@ export class T3ClaudeHead {
 
   private readFrame(transport: ClaudeTransport, message: unknown) {
     if (!this.current(transport)) return;
+    if (transport.native && isPlainObject(message) && message.type === "command_lifecycle"
+      && !transport.native.turns.takeLifecycle(message)) return;
     if (isMissingResumeResult(transport, message)) {
       transport.missingResume = "result";
       void this.fail();
@@ -531,7 +534,7 @@ export class T3ClaudeHead {
   private recordOffer(transport: ClaudeTransport, message: ClaudeSdkUserMessage) {
     this.speed.boundary(null, Date.now());
     this.sentCommands.add(message.uuid);
-    transport.sdkMcp?.offer(message.uuid);
+    (transport.native?.turns ?? transport.sdkMcp)?.offer(message.uuid);
     this.sentPrompt = true;
   }
 
@@ -551,7 +554,7 @@ export class T3ClaudeHead {
       let offered = false;
       try {
         await session.send(message, (prompt, steering) => {
-          if (!this.current(transport) || this.finishing || !transport.setupComplete
+          if (!this.current(transport) || this.finishing || !transport.setupComplete || native.turns.isRevoked
             || !nativeProcessLive(transport)
             || [...this.mcpViews.values()].some(view => view.revoked)) {
             throw new Error("Claude transport retired.");
@@ -668,7 +671,7 @@ export class T3ClaudeHead {
     const transport = this.transport;
     if (transport && this.current(transport) && !this.finishing) {
       transport.retired = true;
-      transport.sdkMcp?.revoke();
+      (transport.native?.turns ?? transport.sdkMcp)?.revoke();
       const cancelled = [...this.sentCommands];
       if (this.activeCommand) cancelled.push(this.activeCommand.id);
       this.sentCommands.clear();
@@ -703,7 +706,7 @@ export class T3ClaudeHead {
 
   private endTransport(transport: ClaudeTransport, graceMs: number, closeQuery = true) {
     if (!transport.termination) {
-      transport.sdkMcp?.revoke();
+      (transport.native?.turns ?? transport.sdkMcp)?.revoke();
       let confirm!: () => void;
       const confirmed = new Promise<void>(resolve => { confirm = resolve; });
       transport.termination = { confirmed, confirm, finished: false };

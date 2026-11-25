@@ -1,9 +1,9 @@
 {
   "repo": "william1010121/t3-agent-kit",
-  "branch": "local/botling-claude-port-discovery",
-  "commit": "b799991b926ae52892d8233df156ec8295c50bed",
+  "branch": "local/claude-initial-sdk-mcp",
+  "commit": "a3f9a9ec0a5e5ef571dc341b29c839d1a438783c",
   "upstreamCommit": "c198f73b3766090e02cace1a8b14f439f9fc63b6",
-  "mjsSha256": "d3c3d39be24f5cf17ddd20c6fc06948580fbc65017332ffa6fbdf140a7841516",
+  "mjsSha256": "69cb74d881027b46bb957d716a9d5973fd4f2d7912400cb39da35dca5ac4efac",
   "dtsSha256": "04f0f77a449160a83f3f0286fba4f1739bb79f5e1b7a888c23c68f6562c4b083",
-  "mjsBytes": 5007956
+  "mjsBytes": 5008282
 }

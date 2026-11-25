@@ -34,6 +34,7 @@ let immediateMcp;
 const deferredSteer = mode === "v2-deferred-steer" || mode === "v2-immediate-deferred-steer";
 const v2Authority = mode === "v2-root-authority" || deferredSteer || mode === "v2-monitor-unverified";
 const approvalProjection = mode === "sdk-approval-projection" || mode === "native-approval-projection";
+const initialSdk = approvalProjection || ["native-runner-retired", "native-runner-sdk", "native-runner-pending", "native-runner-wrong-source"].includes(mode);
 const hookProbes = new Map();
 const hookReplies = new Map();
 function mcpRequest(view, method, params) {
@@ -45,8 +46,12 @@ function mcpRequest(view, method, params) {
 async function mcp(method, params, view = server) {
   return (await mcpRequest(view, method, params)).json();
 }
+function lifecycle(command, state, nativeSession = sessionId) {
+  out({ type: "command_lifecycle", command_uuid: command, state, uuid: randomUUID(), session_id: nativeSession });
+}
 function result(text, id = sessionId) {
-  out({ type: "command_lifecycle", command_uuid: user.uuid, state: "completed" });
+  if (formal) lifecycle(user.uuid, "completed");
+  else out({ type: "command_lifecycle", command_uuid: user.uuid, state: "completed" });
   turnFrame("result", id, text);
 }
 function turnFrame(kind, id, text, extra = {}) {
@@ -65,7 +70,7 @@ function readPermission(id) {
   request(id, { subtype: "can_use_tool", tool_name: "Read", tool_use_id: id, input: { file_path: "fixture.md" } });
 }
 function approvalPrompt(label, message) {
-  out({ type: "command_lifecycle", command_uuid: message.uuid, state: "started", session_id: sessionId });
+  lifecycle(message.uuid, "started");
   request(`prompt-${label}`, { subtype: "hook_callback", callback_id: promptHook,
     input: { hook_event_name: "UserPromptSubmit", session_id: sessionId, prompt_id: randomUUID(), prompt: label, source: "sdk" },
   });
@@ -94,16 +99,20 @@ for await (const line of input) {
       if (formal) appendFileSync(join(process.cwd(), "native-initialize"), "initialize\n");
       if (mode === "native-runner-hold-init") continue;
       if (mode === "native-runner-wrong-init") out({ type: "system", subtype: "init", session_id: randomUUID() });
+      if (mode === "native-runner-foreign-before-offer") lifecycle(randomUUID(), "started", randomUUID());
       hooks = req.hooks?.PreToolUse;
+      if (initialSdk) assert.deepEqual(req.sdkMcpServers, ["botling"]);
       if (approvalProjection) promptHook = req.hooks.UserPromptSubmit[0].hookCallbackIds[0];
       answer(msg.request_id, {}, ["reject-init", "native-runner-reject-init"].includes(mode) ? "error" : "success");
     } else if ((formal || approvalProjection) && req.subtype === "mcp_status") {
-      answer(msg.request_id, { mcpServers: approvalProjection
-        ? [{ name: "botling", status: "connected", transport: "sdk", scope: "dynamic", source: "sdk" }] : [] });
+      answer(msg.request_id, { mcpServers: initialSdk
+        ? [{ name: "botling", status: mode === "native-runner-pending" ? "pending" : "connected",
+          transport: "sdk", scope: "dynamic", source: mode === "native-runner-wrong-source" ? "project" : "sdk" }] : [] });
     } else if ((formal || approvalProjection) && req.subtype === "mcp_set_servers") {
-      assert.deepEqual(req.servers, approvalProjection ? { botling: { type: "sdk", name: "botling" } } : {});
+      assert.ok(!initialSdk, "initial SDK servers must not be dynamically registered");
+      assert.deepEqual(req.servers, {});
       answer(msg.request_id, {
-        added: approvalProjection ? ["botling"] : [], removed: [],
+        added: [], removed: [],
         errors: mode === "native-runner-reject-registration" ? { fixture: "unavailable" } : {},
       });
     } else if (formal && req.subtype === "rename_session") {
@@ -155,6 +164,10 @@ for await (const line of input) {
       if (mode !== "mcp-views") answer(msg.request_id, {});
       if (mode === "swap-wire" || mode === "swap-queue") result("");
       if (mode === "v2-steer-race") result("interrupted wire");
+      if (mode === "native-runner-retired") {
+        lifecycle(user.uuid, "started");
+        result("retired generation");
+      }
       if (mode === "hold") appendFileSync(join(process.cwd(), "interrupt-received"), "interrupt\n");
       if (mode === "late-native") {
         out({ type: "command_lifecycle", command_uuid: user.uuid, state: "started" });
@@ -183,7 +196,20 @@ for await (const line of input) {
       appendFileSync(join(process.cwd(), "native-prompts"), JSON.stringify(msg) + "\n");
       if (!user) out({ type: "system", subtype: "init", session_id: sessionId });
       user = msg;
-      out({ type: "command_lifecycle", command_uuid: msg.uuid, state: "started", session_id: sessionId });
+      const noisy = mode === "native-runner-lifecycle";
+      if (noisy) {
+        const foreign = randomUUID();
+        lifecycle(foreign, "started");
+        lifecycle(foreign, "completed");
+        lifecycle(msg.uuid, "completed");
+      }
+      if (mode === "native-runner-revoked") lifecycle(msg.uuid, "started", randomUUID());
+      if (mode === "native-runner-retired") {
+        lifecycle(msg.uuid, "queued");
+        continue;
+      }
+      lifecycle(msg.uuid, "started");
+      if (noisy) lifecycle(msg.uuid, "started");
       result("native runner result");
       continue;
     }
@@ -193,7 +219,7 @@ for await (const line of input) {
         approvalPrompt("first", msg);
       } else {
         assert.equal(msg.priority, "now");
-        out({ type: "command_lifecycle", command_uuid: msg.uuid, state: "queued", session_id: sessionId });
+        lifecycle(msg.uuid, "queued");
         turnFrame("result", sessionId, "prior approval result", { user_message_uuid: user.uuid });
         approvalPrompt("next", msg);
       }
@@ -447,7 +473,7 @@ for await (const line of input) {
         const behavior = msg.response.response.behavior;
         appendFileSync(join(process.cwd(), "approval-decision"), JSON.stringify({ id, behavior }) + "\n");
         if (id === "decision-next") {
-          out({ type: "command_lifecycle", command_uuid: user.uuid, state: "completed", session_id: sessionId });
+          lifecycle(user.uuid, "completed");
           turnFrame("result", sessionId, "next approval result");
         }
       }

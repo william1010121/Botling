@@ -132,12 +132,81 @@ it.each([false, true])("opens, offers and controls formal Claude without a host 
   }
 });
 
-it.each(["hold-init", "reject-init", "reject-registration", "wrong-init"] as const)(
+it("projects only legitimate command lifecycle events from the formal Claude runner", async () => {
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+  const run = await start("native-runner-lifecycle", "acceptEdits", { v2: true, config: {
+    harmless: true, env: { T3_CLAUDE_TEST_MODE: "native-runner-lifecycle" },
+  } });
+  try {
+    await until(() => run.items.some(item => item.kind === "result"), { what: "result after foreign and duplicate lifecycle frames" });
+    expect(run.items.filter(item => item.kind === "command")).toEqual([
+      { kind: "command", id: run.messageId, state: "started" },
+      { kind: "command", id: run.messageId, state: "completed" },
+    ]);
+  } finally { await run.close(); vi.unstubAllEnvs(); }
+});
+
+it("does not project lifecycle after a foreign session revoked native authority", async () => {
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+  const mode = "native-runner-revoked";
+  const run = await start(mode, "acceptEdits", { v2: true, config: { harmless: true, env: { T3_CLAUDE_TEST_MODE: mode } } });
+  try {
+    await until(() => run.items.some(item => item.kind === "result"), { what: "valid session result after revoked lifecycle" });
+    expect(run.items.filter(item => item.kind === "command")).toEqual([]);
+  } finally { await run.close(); vi.unstubAllEnvs(); }
+});
+
+it("drops lifecycle from a retiring query before the next native generation starts", async () => {
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+  const mode = "native-runner-retired";
+  const run = await start(mode, "acceptEdits", { v2: true, config: { env: { T3_CLAUDE_TEST_MODE: mode } } });
+  try {
+    await until(() => run.items.some(item => item.kind === "command" && item.state === "queued"), { what: "original command queued" });
+    const oldPid = run.pid;
+    run.head.interrupt();
+    run.config.env!.T3_CLAUDE_TEST_MODE = "native-runner-sdk";
+    const next = randomUUID();
+    run.head.send("new generation", next);
+    await until(() => run.items.some(item => item.kind === "result" && item.text === "native runner result"),
+      { what: "replacement generation finished" });
+    expect(alive(oldPid)).toBe(false);
+    expect(run.pid).not.toBe(oldPid);
+    expect(run.items.filter(item => item.kind === "command")).toEqual([
+      { kind: "command", id: run.messageId, state: "queued" },
+      { kind: "command", id: run.messageId, state: "cancelled" },
+      { kind: "command", id: next, state: "started" },
+      { kind: "command", id: next, state: "completed" },
+    ]);
+    expect(run.items.filter(item => item.kind === "result")).toEqual([
+      expect.objectContaining({ text: "native runner result" }),
+    ]);
+  } finally { await run.close(); vi.unstubAllEnvs(); }
+});
+
+it("rejects mixed registration modes before spawning or offering", async () => {
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+  const original = T3BridgeRuntime.prototype.openClaudeSession;
+  const runtimeSpy = vi.spyOn(T3BridgeRuntime.prototype, "openClaudeSession").mockImplementation(function (this: T3BridgeRuntime, input) {
+    if (!input.native) return original.call(this, input);
+    const native = input.native;
+    return original.call(this, { ...input, native: { ...native, options: () => ({ ...native.options(), mcpServers: {} }) } });
+  });
+  const mode = "native-runner-sdk";
+  const run = await start(mode, "acceptEdits", { v2: true, config: { env: { T3_CLAUDE_TEST_MODE: mode } } });
+  try {
+    await run.head.exited;
+    expect(run.exit).toMatchObject({ setupFailed: true });
+    expect(run.pid).toBe(-1);
+    expect(existsSync(join(run.cwd, "native-launch"))).toBe(false);
+  } finally { await run.close(); runtimeSpy.mockRestore(); vi.unstubAllEnvs(); }
+});
+
+it.each(["hold-init", "reject-init", "reject-registration", "wrong-init", "foreign-before-offer", "pending", "wrong-source"] as const)(
   "keeps the first prompt out of a blocked native runner (%s)", async blocked => {
     vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
     const mode = `native-runner-${blocked}`;
     const run = await start(mode, "acceptEdits", { v2: true, config: {
-      harmless: true, env: { T3_CLAUDE_TEST_MODE: mode },
+      harmless: blocked !== "pending" && blocked !== "wrong-source", env: { T3_CLAUDE_TEST_MODE: mode },
     } });
     try {
       await until(() => existsSync(join(run.cwd, "native-initialize")), { what: "native initialize request received" });
@@ -252,7 +321,9 @@ it.each([
     await until(() => run.items.some(item => item.kind === "result" && item.text === "next approval result"), {
       what: "next native approval completed",
     });
-    if (cancelNext) expect(card("next")).toBeUndefined();
+    expect(run.items.filter(item => item.kind === "permission" && item.tool === expectedTool && withLabel(item.input, "next")))
+      .toHaveLength(cancelNext ? 0 : 1);
+    expect(run.items.filter(item => item.kind === "command" && item.state === "started" && item.id === nextCommand)).toHaveLength(1);
     expect(run.items.filter(item => item.kind === "permissionCancelled")).toEqual([
       { kind: "permissionCancelled", requestId: first.requestId },
     ]);

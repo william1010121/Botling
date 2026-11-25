@@ -37,7 +37,9 @@ interface Command {
 
 /** One query's authority. The raw CLI stream advances it before the SDK dispatches control callbacks. */
 export class ClaudeSdkMcpTurns {
-  private readonly offered = new Set<string>();
+  private readonly offered = new Map<string, "offered" | "queued" | "started">();
+  private readonly lifecycle = new Map<string, { id: string; state: CommandState }>();
+  private started?: string;
   private readonly prompts = new Set<string>();
   private verifiedSession?: string;
   private active?: Command;
@@ -46,9 +48,47 @@ export class ClaudeSdkMcpTurns {
   constructor(
     private readonly requestedSession: string | undefined,
     private readonly onBoundary: () => void,
+    private readonly verifyLifecycle = false,
   ) {}
 
-  offer(id: string) { if (!this.revoked) this.offered.add(id); }
+  get isRevoked() { return this.revoked; }
+
+  offer(id: string) { if (!this.revoked) this.offered.set(id, "offered"); }
+
+  allowsLifecycle(message: Record<string, unknown>) {
+    const uuid = message.uuid;
+    if (this.revoked || !isUUID(uuid) || !isUUID(message.command_uuid) ||
+      !isUUID(message.session_id) || message.session_id.toLowerCase() !== this.requestedSession) return false;
+    const event = this.lifecycle.get(uuid);
+    return !!event && event.id === message.command_uuid.toLowerCase() && event.state === message.state;
+  }
+
+  /** Match the exact raw event once even if its command result already arrived before projection. */
+  takeLifecycle(message: Record<string, unknown>) {
+    return this.allowsLifecycle(message) && isUUID(message.uuid) && this.lifecycle.delete(message.uuid);
+  }
+
+  private admitLifecycle(message: Record<string, unknown>, id: string) {
+    const uuid = message.uuid;
+    const state = message.state as CommandState;
+    const phase = this.offered.get(id);
+    if (!isUUID(uuid) || this.lifecycle.has(uuid) || !phase ||
+      !(COMMAND_STATES as readonly unknown[]).includes(state)) return false;
+    if (state === "queued") {
+      if (phase !== "offered") return false;
+      this.offered.set(id, "queued");
+    } else if (state === "started") {
+      if (phase === "started") return false;
+      if (this.started) this.offered.delete(this.started);
+      this.started = id;
+      this.offered.set(id, "started");
+    } else if (state === "completed" && phase === "offered") {
+      // A command absorbed into the running turn can complete from queued without a separate start.
+      return false;
+    }
+    this.lifecycle.set(uuid, { id, state });
+    return true;
+  }
 
   observe(message: unknown) {
     if (this.revoked || !isPlainObject(message) || typeof message.type !== "string") return;
@@ -76,9 +116,10 @@ export class ClaudeSdkMcpTurns {
     if (message.type === "result") this.end();
     if (!lifecycle || !isUUID(message.command_uuid)) return;
     const id = message.command_uuid.toLowerCase();
+    if (this.verifyLifecycle && !this.admitLifecycle(message, id)) return;
     if (message.state === "started") {
       this.end();
-      if (this.offered.delete(id)) {
+      if (this.verifyLifecycle || this.offered.delete(id)) {
         let project!: () => void;
         const projected = new Promise<void>(resolve => { project = resolve; });
         this.active = {
@@ -176,6 +217,7 @@ export class ClaudeSdkMcpTurns {
   revoke() {
     this.revoked = true;
     this.offered.clear();
+    this.lifecycle.clear();
     this.prompts.clear();
     this.end();
   }

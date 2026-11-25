@@ -15,11 +15,16 @@ if (api.origin !== `http://127.0.0.1:${api.port}` || env.ANTHROPIC_API_KEY !== "
 const cli = spawn(process.env.CLAUDE_SDK_FIXTURE_CLI, process.argv.slice(2), { env });
 const controlsFile = process.env.CLAUDE_SDK_FIXTURE_CONTROLS;
 const controls = new Map();
+const setupFile = process.env.CLAUDE_SDK_FIXTURE_BOOT;
 if (controlsFile) {
   const requests = createInterface({ input: process.stdin });
   requests.on("line", line => {
     const frame = JSON.parse(line);
     const operation = frame.request?.subtype;
+    if (setupFile && frame.type === "control_request" && ["initialize", "mcp_set_servers"].includes(operation)) {
+      const names = operation === "initialize" ? frame.request.sdkMcpServers ?? [] : Object.keys(frame.request.servers);
+      appendFileSync(setupFile, JSON.stringify({ operation, names: [...names].sort() }) + "\n");
+    }
     if (frame.type === "control_request" && ["set_model", "apply_flag_settings"].includes(operation)) {
       controls.set(frame.request_id, operation);
     }

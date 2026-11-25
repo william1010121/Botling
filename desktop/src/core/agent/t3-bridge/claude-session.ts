@@ -163,7 +163,7 @@ export async function openClaudeSession(
               return {
                 ...query,
                 messages: Stream.ensuring(
-                  Stream.map(query.messages, native.prepareFrame),
+                  Stream.filter(Stream.map(query.messages, native.prepareFrame), (message: unknown) => message !== undefined),
                   Effect.sync(native.streamEnded),
                 ),
                 close: Effect.promise(() => closeQuery(query)),
