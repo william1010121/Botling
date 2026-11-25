@@ -16,15 +16,14 @@ import { processTreeAdapter, type ManagedProcess } from "../../src/core/process/
 import type { ClaudeSdkUserMessage } from "../../vendor/t3/t3-providers";
 import { alive, tempDir, until } from "../helpers";
 
-type Route = "legacy" | "hosted" | "hosted-app-mcp" | "kit";
+type Route = "legacy" | "hosted" | "hosted-app-mcp" | "kit" | "kit-no-mcp";
 type WireEvent = { event: string; pid: number; session?: string; resumed?: boolean; content?: string; behavior?: string };
 const wire = join(__dirname, "../fixtures/claude-finish-wire.mjs");
-const requireParity = process.env.CLAUDE_FINISH_REQUIRE_EOF === "1";
 const traceEnabled = process.env.CLAUDE_FINISH_FIXTURE_TRACE === "1";
 const posixTest = it.skipIf(process.platform === "win32");
 
 async function fixture(route: Route) {
-  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", route === "kit" ? "1" : "0");
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", route.startsWith("kit") ? "1" : "0");
   const cwd = tempDir("claude-finish");
   const logfile = join(cwd, "lifecycle.jsonl");
   const gate = join(cwd, "release-background");
@@ -55,13 +54,14 @@ async function fixture(route: Route) {
   };
 }
 
-posixTest.each(["legacy", "hosted", "hosted-app-mcp", "kit"] as const)("diagnoses finish with a real owned background group (%s)", async route => {
+posixTest.each(["legacy", "hosted", "hosted-app-mcp", "kit", "kit-no-mcp"] as const)("finishes with a real owned background group (%s)", async route => {
   const run = await fixture(route);
   const ledgerPath = join(run.cwd, "processes.json");
   const ledger = new ProcessLedger(ledgerPath);
   const items: StreamItem[] = [];
   const exits: HeadExit[] = [];
-  const head = run.head(route === "hosted" ? { ...run.config, harmless: true, appMcp: null } : run.config, {
+  const config = route === "hosted" || route === "kit-no-mcp" ? { ...run.config, harmless: true, appMcp: null } : run.config;
+  const head = run.head(config, {
     onItem: item => items.push(item), onProcessStarted: pid => ledger.record(pid),
     onExit: exit => { ledger.forget(head.pid); exits.push(exit); },
   });
@@ -74,12 +74,11 @@ posixTest.each(["legacy", "hosted", "hosted-app-mcp", "kit"] as const)("diagnose
     const leader = head.pid;
     expect(groupMembers(leader)).toContain(leaf.pid);
     expect(items).toContainEqual(expect.objectContaining({ kind: "backgroundStarted", id: "drain-task" }));
+    if (route.startsWith("kit")) head.send("steer racing finish", randomUUID(), [], { now: true });
     head.finish();
     head.finish();
-    const term = await until(() => run.events().find(event => ["stdin-eof", "leader-sigterm"].includes(event.event)), { what: "wire EOF or SIGTERM" });
-    const drain = route !== "kit" || requireParity;
-    expect(term.event).toBe(drain ? "stdin-eof" : "leader-sigterm");
-    if (!drain) await until(() => !alive(leader) && run.observed("leaf-sigterm"), { what: "leader exits while group still lives" });
+    await until(() => run.observed("stdin-eof"), { what: "wire EOF" });
+    if (route.startsWith("kit")) head.send("steer after EOF", randomUUID(), [], { now: true });
     expect(head.gone()).toBe(false);
     expect(groupAlive(leader)).toBe(true);
     expect(exits).toEqual([]);
@@ -93,14 +92,130 @@ posixTest.each(["legacy", "hosted", "hosted-app-mcp", "kit"] as const)("diagnose
     expect(JSON.parse(readFileSync(ledgerPath, "utf8"))).toEqual([]);
     const projectedResults = items.filter(item => item.kind === "result").map(item => item.text);
     if (traceEnabled) console.info(JSON.stringify({ route, projectedResults, exits }));
-    expect(projectedResults).toEqual(drain && route !== "hosted-app-mcp" ? ["initial report", "drained final"] : ["initial report"]);
+    expect(projectedResults).toEqual(route !== "hosted-app-mcp" ? ["initial report", "drained final"] : ["initial report"]);
     expect(exits[0]!.stderr).toBe(route === "hosted-app-mcp" ? "Claude t3 startup or transport failed." : "");
-    expect(items.some(item => item.kind === "subagentEnded" && item.id === "drain-task")).toBe(drain);
-    expect(items.some(item => item.kind === "delta" && item.text === "drained output")).toBe(drain);
+    expect(items.filter(item => item.kind === "subagentEnded" && item.id === "drain-task")).toHaveLength(1);
+    expect(items.filter(item => item.kind === "delta" && item.text === "drained output")).toHaveLength(1);
     expect(items.some(item => item.kind === "permission" || item.kind === "delta" && item.text === "aborted output")).toBe(false);
-    expect(!!run.observed("leader-drained")).toBe(drain);
-    expect(!!run.observed("leaf-sigterm")).toBe(!drain);
+    expect(run.observed("leader-drained")).toBeDefined();
+    expect(run.observed("leader-sigterm")).toBeUndefined();
+    expect(run.observed("leaf-sigterm")).toBeUndefined();
+    expect(run.events().filter(event => event.event === "stdin-eof")).toHaveLength(1);
+    expect(run.events().filter(event => event.event === "prompt").map(event => event.content)).toEqual(["initial fixture"]);
   } finally { run.release(); await head.terminate(); await run.dispose("head-finish"); }
+}, 15_000);
+
+posixTest.each([false, true])("keeps an unoffered Kit prompt off the wire when finish races opening (spawned: %s)", async spawned => {
+  const run = await fixture("kit");
+  const exits: HeadExit[] = [];
+  const head = run.head({ ...run.config, env: { CLAUDE_FINISH_HOLD_BOOT: "1" } }, {
+    onItem() {}, onExit: exit => exits.push(exit),
+  });
+  try {
+    head.start();
+    head.send("must never be offered", randomUUID());
+    if (spawned) await until(() => run.observed("initialize"), { what: "the SDK query spawned but has no startup ACK" });
+    head.finish();
+    head.finish();
+    head.send("must never steer", randomUUID(), [], { now: true });
+    await head.exited;
+    expect(run.events().filter(event => event.event === "leader-open")).toHaveLength(spawned ? 1 : 0);
+    expect(run.observed("prompt")).toBeUndefined();
+    expect(run.observed("stdin-eof")).toBeUndefined();
+    expect(head.gone()).toBe(true);
+    expect(exits).toEqual([expect.objectContaining({ expected: true })]);
+  } finally { await head.terminate(); await run.dispose("head-open-finish-race"); }
+}, 15_000);
+
+posixTest.each([
+  { name: "Stop wins before EOF", crashes: false, expectEof: false },
+  { name: "Stop interrupts after EOF", crashes: false, expectEof: true },
+  { name: "stream fails after EOF", crashes: true, expectEof: true },
+])("retains the owned group when $name", async ({ crashes, expectEof }) => {
+  const run = await fixture("kit");
+  const items: StreamItem[] = [];
+  const exits: HeadExit[] = [];
+  const head = run.head({ ...run.config, env: crashes ? { CLAUDE_FINISH_LEADER_FIRST: "1", CLAUDE_FINISH_DRAIN_FAILURE: "1" } : {} }, {
+    onItem: item => items.push(item), onExit: exit => exits.push(exit),
+  });
+  try {
+    head.start();
+    head.send("initial fixture", randomUUID());
+    await until(() => items.some(item => item.kind === "result" && item.text === "initial report"), { what: "initial result" });
+    const leaf = await until(() => run.observed("leaf-ready"), { what: "same-group child ready" });
+    const leader = head.pid;
+    head.finish();
+    if (expectEof) await until(() => run.observed("stdin-eof"), { what: "EOF reached the live process" });
+    const stopped = crashes ? undefined : head.terminate(5_000);
+    await until(() => !alive(leader) && run.observed("leaf-sigterm"), { what: "abort signalled the owned descendant after EOF" });
+    expect(head.gone()).toBe(false);
+    expect(groupMembers(leader)).toContain(leaf.pid);
+    expect(exits).toEqual([]);
+    run.release();
+    await stopped;
+    await head.exited;
+    expect(head.gone()).toBe(true);
+    expect(alive(leaf.pid)).toBe(false);
+    expect(exits).toEqual([expect.objectContaining({ expected: !crashes, ...(crashes ? { code: 17 } : {}) })]);
+    expect(run.events().filter(event => event.event === "stdin-eof")).toHaveLength(expectEof ? 1 : 0);
+    expect(items.filter(item => item.kind === "result").map(item => item.text)).toEqual(["initial report"]);
+  } finally { run.release(); await head.terminate(); await run.dispose("head-abort-drain"); }
+}, 15_000);
+
+posixTest("escalates a Stop that interrupts a hung Kit drain using the existing grace period", async () => {
+  const run = await fixture("kit");
+  const items: StreamItem[] = [];
+  const exits: HeadExit[] = [];
+  const head = run.head(run.config, { onItem: item => items.push(item), onExit: exit => exits.push(exit) });
+  try {
+    head.start();
+    head.send("initial fixture", randomUUID());
+    await until(() => items.some(item => item.kind === "result"), { what: "initial result" });
+    const leaf = await until(() => run.observed("leaf-ready"), { what: "the same-group child is blocking drain" });
+    const leader = head.pid;
+    head.finish();
+    await until(() => run.observed("stdin-eof"), { what: "the child is still hung after EOF" });
+    const stopped = head.terminate();
+    await until(() => run.observed("leaf-sigterm"), { what: "the Stop started with polite termination" });
+    expect(head.gone()).toBe(false);
+    expect(exits).toEqual([]);
+    // The fixture holds the gate throughout Stop. Only process-group escalation can end it.
+    expect(await stopped).toMatchObject({ forced: true });
+    await head.exited;
+    expect(alive(leaf.pid)).toBe(false);
+    expect(groupAlive(leader)).toBe(false);
+    expect(exits).toEqual([expect.objectContaining({ expected: true })]);
+    expect(run.observed("leaf-released")).toBeUndefined();
+    expect(run.observed("leader-drained")).toBeUndefined();
+  } finally { run.release(); await head.terminate(); await run.dispose("head-stop-bound"); }
+}, 15_000);
+
+posixTest("finishes without granting an approval that was pending at EOF", async () => {
+  const run = await fixture("kit");
+  const items: StreamItem[] = [];
+  const exits: HeadExit[] = [];
+  const head = run.head({ ...run.config, env: { CLAUDE_FINISH_APPROVAL_RESULT: "1" } }, { onItem: item => items.push(item), onExit: exit => exits.push(exit) });
+  try {
+    head.start();
+    head.send("hold active approval", randomUUID());
+    const card = await until(() => items.find(item => item.kind === "permission"), { what: "a live pending Read" });
+    await until(() => run.observed("leaf-ready"), { what: "same-group child ready" });
+    head.finish();
+    head.answer(card.requestId, true, card.input);
+    await until(() => run.observed("stdin-eof"), { what: "wire EOF with the approval cancelled" });
+    expect(exits).toEqual([]);
+    run.release();
+    await head.exited;
+    expect(exits).toEqual([expect.objectContaining({ code: 0, expected: true })]);
+    expect(items.filter(item => item.kind === "permission" || item.kind === "permissionCancelled")).toEqual([
+      card, { kind: "permissionCancelled", requestId: card.requestId },
+    ]);
+    expect(run.events().filter(event => event.event === "permission-decision")).toEqual([
+      expect.objectContaining({ behavior: "deny" }),
+    ]);
+    expect(items.filter(item => item.kind === "result").map(item => item.text)).toEqual(["first command settled", "drained final"]);
+    expect(run.observed("leaf-sigterm")).toBeUndefined();
+  } finally { run.release(); await head.terminate(); await run.dispose("head-finish-approval"); }
 }, 15_000);
 
 posixTest("uses explicit Kit Stop to revoke a pending approval before the real group is gone", async () => {
@@ -148,7 +263,7 @@ posixTest.each(["hosted", "kit"] as const)("holds a real worker queue until the 
   const clock = vi.spyOn(Date, "now").mockImplementation(() => realNow() + age);
   const workers = new ClaudeWorkers({
     file: join(run.cwd, "workers.json"), cwd: () => run.cwd, home: run.cwd,
-    base: () => ({ ...run.config, env: { CLAUDE_FINISH_HOLD_INITIAL: "1" } }),
+    base: () => ({ ...run.config, env: { CLAUDE_FINISH_HOLD_INITIAL: "1", CLAUDE_FINISH_LEADER_FIRST: route === "kit" ? "1" : "0" } }),
     ownerSessionId: () => "fixture-owner", subagentModel: () => null, keepAliveMs: 25,
     processStarted(pid) { processStarts.push({ pid, oldGroupAlive: heads.length > 1 && groupAlive(heads[0]!.pid) }); },
   }, item => {
@@ -175,8 +290,14 @@ posixTest.each(["hosted", "kit"] as const)("holds a real worker queue until the 
     writeFileSync(join(run.cwd, "release-initial"), "fixture done", { flag: "wx" });
     await until(() => reports[0], { what: "initial worker report" });
     await until(() => finishInvoked, { what: "worker keep-alive called finish" });
-    if (route === "kit") await until(() => !alive(leader) && run.observed("leaf-sigterm"), { what: "worker leader exited before its child" });
-    else await until(() => run.observed("stdin-eof"), { what: "worker received stdin EOF" });
+    await until(() => run.observed("stdin-eof"), { what: "worker received stdin EOF" });
+    if (route === "kit") {
+      await until(() => !alive(leader) && childItems.some(item => item.kind === "result" && item.text === "drained final"), {
+        what: "the real leader exited and projected its drain final while its child is still alive",
+      });
+      expect(groupMembers(leader)).toContain(leaf.pid);
+      expect(run.observed("leaf-sigterm")).toBeUndefined();
+    }
     expect(await workers.sendToWorker(handoff.task_id, "held run")).toMatchObject({ ok: true, how: "newRun", run: 2 });
     expect(await workers.sendToWorker(handoff.task_id, "held steer")).toMatchObject({ ok: true, how: "steered", run: 2 });
     expect(heads).toHaveLength(1);
@@ -198,6 +319,10 @@ posixTest.each(["hosted", "kit"] as const)("holds a real worker queue until the 
     expect(reports[1]!.text).toContain("resumed report");
     expect(reports.some(item => item.text.includes("drained final") || item.text.includes("aborted output"))).toBe(false);
     expect(leakedOutput).toEqual([]);
+    if (route === "kit") {
+      expect(childItems.filter(item => item.kind === "result" && item.text === "drained final")).toHaveLength(1);
+      expect(run.observed("leaf-sigterm")).toBeUndefined();
+    }
   } finally { run.release(); await workers.close(); clock.mockRestore(); await run.dispose("worker-finish"); }
 }, 15_000);
 

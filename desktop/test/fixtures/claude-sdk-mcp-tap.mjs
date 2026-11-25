@@ -16,6 +16,10 @@ const cli = spawn(process.env.CLAUDE_SDK_FIXTURE_CLI, process.argv.slice(2), { e
 const controlsFile = process.env.CLAUDE_SDK_FIXTURE_CONTROLS;
 const controls = new Map();
 const setupFile = process.env.CLAUDE_SDK_FIXTURE_BOOT;
+const lifecycleFile = process.env.CLAUDE_SDK_FIXTURE_LIFECYCLE;
+const record = (event, fields = {}) => {
+  if (lifecycleFile) appendFileSync(lifecycleFile, JSON.stringify({ event, pid: cli.pid, ...fields }) + "\n");
+};
 if (controlsFile) {
   const requests = createInterface({ input: process.stdin });
   requests.on("line", line => {
@@ -30,6 +34,7 @@ if (controlsFile) {
     }
     cli.stdin.write(line + "\n");
   });
+  process.stdin.once("end", () => record("stdin-eof"));
   requests.once("close", () => cli.stdin.end());
 } else process.stdin.pipe(cli.stdin);
 cli.stdin.on("error", () => {});
@@ -58,5 +63,9 @@ lines.on("line", line => {
   }
 });
 cli.stdout.pipe(process.stdout, { end: false });
-cli.on("exit", code => { process.exitCode = code ?? 1; process.stdin.destroy(); });
+cli.on("exit", (code, signal) => {
+  record("cli-exit", { code, signal });
+  process.exitCode = code ?? 1;
+  process.stdin.destroy();
+});
 cli.on("error", () => { process.exitCode = 2; process.stdin.destroy(); });

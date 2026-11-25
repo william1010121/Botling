@@ -457,7 +457,7 @@ it("does not grant an idle Monitor progress wake the rebound V2 bearer", async (
 });
 
 // Delay the real adapter at a chosen point while the real SDK stream keeps flowing.
-async function holdV2Steer(stage: "entry" | "offer") {
+async function holdV2Steer(stage: "entry" | "offer", content = "racing steer") {
   const provider = await t3Loader.loadT3Providers();
   const Effect = provider.Effect as Record<string, (...args: any[]) => any>;
   const attempts: ("start" | "steer")[] = [];
@@ -482,7 +482,7 @@ async function holdV2Steer(stage: "entry" | "offer") {
               ...query,
               offer: (message: ClaudeSdkUserMessage, queued?: () => void) => {
                 const offer = query.offer(message, queued);
-                return message.message.content === "racing steer" ? hold(offer) : offer;
+                return message.message.content === content ? hold(offer) : offer;
               },
             })),
           },
@@ -507,6 +507,32 @@ async function holdV2Steer(stage: "entry" | "offer") {
   });
   return { attempts, get entered() { return entered; }, release, restore: () => loader.mockRestore() };
 }
+
+it("finishes an opened native query before admitting its gated first offer", async () => {
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+  const gate = await holdV2Steer("offer", "native wire");
+  const run = await start("native-runner", "acceptEdits", {
+    v2: true, config: { harmless: true, env: { T3_CLAUDE_TEST_MODE: "native-runner" } },
+  });
+  try {
+    await until(() => gate.entered, { what: "the real runner reached the first offer" });
+    const pid = run.pid;
+    expect(pid).toBeGreaterThan(0);
+    run.head.finish();
+    gate.release();
+    await run.head.exited;
+    expect(run.exit).toMatchObject({ expected: true, silent: true });
+    expect(alive(pid)).toBe(false);
+    expect(existsSync(join(run.cwd, "native-prompts"))).toBe(false);
+    expect(run.items).toEqual([]);
+    expect(gate.attempts).toEqual(["start"]);
+  } finally {
+    gate.release();
+    gate.restore();
+    vi.unstubAllEnvs();
+    await run.close();
+  }
+});
 
 it.each(["entry", "offer"] as const)("sends a steer once on the same Head when completion wins at %s", async stage => {
   const gate = await holdV2Steer(stage);

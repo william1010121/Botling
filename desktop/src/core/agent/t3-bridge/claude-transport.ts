@@ -29,6 +29,7 @@ export interface ClaudeTransport {
     setup: ClaudeNativeSetup;
     turns: ClaudeSdkMcpTurns;
     verified: boolean;
+    offered?: true;
     lastResult?: Promise<void>;
     pendingResults: Map<string, () => void>;
   };
@@ -151,19 +152,39 @@ export function limitClaudeOutput(observe: ((message: unknown) => void) | undefi
   });
 }
 
+function transportGone(transport: ClaudeTransport) {
+  try { return transport.process ? transport.process.gone?.() : true; }
+  catch { return false; }
+}
+
+/** The SDK stream ended, but releasing the ledger still requires the group to exit. */
+export function waitForClaudeTransportExit(transport: ClaudeTransport, signal: AbortSignal) {
+  if (transportGone(transport) || signal.aborted) return Promise.resolve();
+  return new Promise<void>(resolve => {
+    const done = () => {
+      clearInterval(probe);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const probe = setInterval(() => { if (transportGone(transport)) done(); }, 250).unref();
+    signal.addEventListener("abort", done, { once: true });
+  });
+}
+
 export async function tryEndClaudeTransport(transport: ClaudeTransport, state: TransportTermination, graceMs: number): Promise<TerminateResult> {
   const process = transport.process;
   const terminate = () => Promise.resolve().then(() => process?.terminate({ graceMs }) ?? { killed: [], forced: false });
-  const gone = () => {
-    try { return process ? process.gone?.() : true; }
-    catch { return false; }
-  };
+  const gone = () => transportGone(transport);
   const confirm = () => {
     if (state.finished) return;
     state.finished = true;
     clearInterval(state.probe);
     state.confirm();
   };
+  if (gone()) {
+    confirm();
+    return { killed: [], forced: false };
+  }
   const attempt = terminate();
   const result = await attempt.catch(() => ({ killed: [], forced: false, alive: true }));
   if (await endTree({ terminate, gone }, graceMs, attempt)) confirm();
@@ -189,6 +210,7 @@ export function claudeTransportOptions(t3: T3ProvidersModule, config: HeadConfig
   views: Map<string, RegisteredMcpSession>, host: ClaudeLaunchHooks) {
   const env = claudeEnvironment(config.env);
   const { allowed, disallowed } = claudeToolPolicy(config);
+  const toolAuthority = () => host.current() && (!transport.native || !host.finishing());
   const native = t3.makeClaudeQueryOptions({
     nativeThreadId: transport.sessionId,
     resume: transport.resume,
@@ -200,7 +222,7 @@ export function claudeTransportOptions(t3: T3ProvidersModule, config: HeadConfig
       ...hook,
       evaluate: async (input: unknown) => {
         try {
-          if (!host.current()) throw new Error("Claude query retired.");
+          if (!toolAuthority()) throw new Error("Claude tool authority ended.");
           return hook.evaluate(input);
         }
         catch {
@@ -214,12 +236,12 @@ export function claudeTransportOptions(t3: T3ProvidersModule, config: HeadConfig
   const settings = claudeLaunchSettings(config);
   const authority = transport.sdkMcp;
   const sdkMcp = authority
-    ? claudeSdkMcpServers(t3, views, authority, () => host.current() && transport.setupComplete)
+    ? claudeSdkMcpServers(t3, views, authority, () => toolAuthority() && transport.setupComplete)
     : undefined;
   const baseHooks = isPlainObject(native.hooks) ? native.hooks : {};
   const hooks = sdkMcp && authority ? {
     ...baseHooks,
-    UserPromptSubmit: [{ hooks: [async (input: unknown) => authority.bindPrompt(input)] }],
+    UserPromptSubmit: [{ hooks: [async (input: unknown) => toolAuthority() ? authority.bindPrompt(input) : {}] }],
     PreToolUse: [...(Array.isArray(baseHooks.PreToolUse) ? baseHooks.PreToolUse : []), ...sdkMcp.hooks],
   } : native.hooks;
   return {

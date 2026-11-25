@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { isAbsolute, join } from "node:path";
@@ -343,6 +343,24 @@ it.skipIf(!cli).each([false, true])("uses the pinned CLI and Kit runner with SDK
   const requests: { model: string; output_config?: { effort?: string } }[] = [];
   let exit: HeadExit | undefined;
   let head: T3ClaudeHead | undefined;
+  const lifecycle = join(cwd, "lifecycle");
+  let inputEnded = false;
+  const openSession = runtime.openClaudeSession.bind(runtime);
+  const open = vi.spyOn(runtime, "openClaudeSession").mockImplementation(async input => {
+    const session = await openSession(input);
+    if (session.native) {
+      const finishInput = session.native.finishInput;
+      vi.spyOn(session.native, "finishInput").mockImplementation(async () => {
+        await finishInput();
+        inputEnded = true;
+      });
+    }
+    return session;
+  });
+  let releaseModel!: () => void;
+  const modelGate = new Promise<void>(resolve => { releaseModel = resolve; });
+  const readLifecycle = () => existsSync(lifecycle)
+    ? readFileSync(lifecycle, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
   const endpoint = createServer(async (req, res) => {
     const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
     if (path === "/v1/messages/count_tokens") {
@@ -354,7 +372,9 @@ it.skipIf(!cli).each([false, true])("uses the pinned CLI and Kit runner with SDK
     for await (const chunk of req) content += chunk;
     const body = JSON.parse(content);
     requests.push(body);
-    respond(res, body.model, requests.length);
+    const index = requests.length;
+    if (requireSdk && index === 1) await modelGate;
+    respond(res, body.model, index);
   });
   const effort = vi.spyOn(hotSettings, "claudeHotEffortEnabled").mockReturnValue(true);
   vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
@@ -369,7 +389,7 @@ it.skipIf(!cli).each([false, true])("uses the pinned CLI and Kit runner with SDK
       harmless: !requireSdk, allowedTools: [], model: "claude-haiku-4-5", effort: "low",
       env: {
         HOME: home, PATH: "/usr/bin:/bin", CLAUDE_CONFIG_DIR: home,
-        CLAUDE_SDK_FIXTURE_CLI: cli!, CLAUDE_SDK_FIXTURE_CONTROLS: controls,
+        CLAUDE_SDK_FIXTURE_CLI: cli!, CLAUDE_SDK_FIXTURE_CONTROLS: controls, CLAUDE_SDK_FIXTURE_LIFECYCLE: lifecycle,
         ANTHROPIC_BASE_URL: `http://127.0.0.1:${(endpoint.address() as AddressInfo).port}`,
         ANTHROPIC_API_KEY: "synthetic-local-fixture", CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", DISABLE_AUTOUPDATER: "1", DISABLE_TELEMETRY: "1", DISABLE_ERROR_REPORTING: "1",
@@ -384,39 +404,53 @@ it.skipIf(!cli).each([false, true])("uses the pinned CLI and Kit runner with SDK
     }, { ensureMcpAggregator: async () => aggregator, ensureT3Runtime: () => runtime }, true);
     head.start();
     head.send("synthetic first", randomUUID());
+    if (requireSdk) {
+      await until(() => requests[0], { what: "the CLI's first model request is in flight" });
+      head.finish();
+      await until(() => inputEnded, { what: "Kit finished the input queue while the first model request was held" });
+      // The SDK waits for the first result before it ends the CLI wire.
+      expect(readLifecycle()).toEqual([]);
+      expect(exit).toBeUndefined();
+      releaseModel();
+    }
     await until(() => exit || items.some(item => item.kind === "result" && item.text === "fixture result 1"), { what: "Kit runner startup decision" });
     if (requireSdk) {
       expect(JSON.parse(readFileSync(controls, "utf8").trim())).toEqual([
         { name: "botling", status: "connected", transport: "sdk", scope: "dynamic", source: "sdk" },
       ]);
-      expect(exit).toBeUndefined();
       expect(requests).toHaveLength(1);
-      head.finish();
-      await head.exited;
-      expect(head.gone()).toBe(true);
-      return;
+      expect(items.filter(item => item.kind === "result").map(item => item.text)).toEqual(["fixture result 1"]);
+    } else {
+      expect(exit).toBeUndefined();
+      const pid = head.pid;
+      const modelApplied = await head.applySettings({ model: "sonnet" });
+      const effortApplied = await head.applySettings({ effort: "high" });
+      expect({ modelApplied, effortApplied, controls: readFileSync(controls, "utf8").trim().split("\n").map(line => JSON.parse(line)) }).toEqual({
+        modelApplied: true, effortApplied: true,
+        controls: [[], { operation: "set_model", response: "success" }, { operation: "apply_flag_settings", response: "success" }],
+      });
+      head.send("synthetic next", randomUUID());
+      await until(() => exit || items.some(item => item.kind === "result" && item.text === "fixture result 2"), { what: "result after acknowledged controls" });
+      expect(exit).toBeUndefined();
+      expect(head.pid).toBe(pid);
+      expect(requests.map(request => request.model)).toEqual([
+        "claude-haiku-4-5", "claude-sonnet-5-5",
+      ]);
+      const ids = items.flatMap(item => item.kind === "init" ? [item.sessionId] : []);
+      expect([...new Set(ids)]).toEqual([sessionId]);
     }
-    expect(exit).toBeUndefined();
-    const pid = head.pid;
-    const modelApplied = await head.applySettings({ model: "sonnet" });
-    const effortApplied = await head.applySettings({ effort: "high" });
-    expect({ modelApplied, effortApplied, controls: readFileSync(controls, "utf8").trim().split("\n").map(line => JSON.parse(line)) }).toEqual({
-      modelApplied: true, effortApplied: true,
-      controls: [[], { operation: "set_model", response: "success" }, { operation: "apply_flag_settings", response: "success" }],
-    });
-    head.send("synthetic next", randomUUID());
-    await until(() => exit || items.some(item => item.kind === "result" && item.text === "fixture result 2"), { what: "result after acknowledged controls" });
-    expect(exit).toBeUndefined();
-    expect(head.pid).toBe(pid);
-    expect(requests.map(request => request.model)).toEqual([
-      "claude-haiku-4-5", "claude-sonnet-5-5",
-    ]);
-    const ids = items.flatMap(item => item.kind === "init" ? [item.sessionId] : []);
-    expect([...new Set(ids)]).toEqual([sessionId]);
     head.finish();
     await head.exited;
     expect(head.gone()).toBe(true);
+    expect(exit).toMatchObject({ code: 0, signal: null, stderr: "", expected: true });
+    const events = readLifecycle();
+    expect(events).toEqual([
+      { event: "stdin-eof", pid: expect.any(Number) },
+      { event: "cli-exit", pid: events[0]?.pid, code: 0, signal: null },
+    ]);
   } finally {
+    releaseModel();
+    open.mockRestore();
     effort.mockRestore();
     vi.unstubAllEnvs();
     await head?.terminate();

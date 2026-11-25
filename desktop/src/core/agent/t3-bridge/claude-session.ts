@@ -15,7 +15,7 @@ interface NativeLaunch {
   readonly options: () => Record<string, unknown>;
   readonly ready: (statuses: unknown) => void;
   readonly prepareFrame: (message: unknown) => unknown;
-  readonly streamEnded: () => void;
+  readonly streamEnded: (clean: boolean) => void;
 }
 
 export type T3ClaudeSessionInput = ClaudeSessionIdentity & (
@@ -28,6 +28,7 @@ type OfferPrompt = (message: ClaudeSdkUserMessage, steering: boolean) => void | 
 interface NativeClaudeQuery {
   readonly messages: unknown;
   readonly offer: (message: ClaudeSdkUserMessage, queued?: () => void) => unknown;
+  readonly finishInput: unknown;
   readonly close: unknown;
   readonly renameSession: (title: string) => unknown;
   readonly interrupt: unknown;
@@ -38,6 +39,7 @@ interface NativeClaudeQuery {
 }
 
 interface NativeClaudeControls {
+  finishInput(): Promise<void>;
   interrupt(): Promise<void>;
   setModel(model?: string): Promise<void>;
   applyFlagSettings(settings: Record<string, unknown>): Promise<void>;
@@ -122,6 +124,7 @@ export async function openClaudeSession(
         // The host already applied the SDK launch, title and permission settings and owns process exit.
         renameSession: () => Effect.void,
         mcpServerStatus: Effect.succeed([]),
+        finishInput: unsupported(),
         close: Effect.void,
         stopTask: unsupported,
         interrupt: unsupported(),
@@ -162,9 +165,9 @@ export async function openClaudeSession(
               native.ready(statuses);
               return {
                 ...query,
-                messages: Stream.ensuring(
+                messages: Stream.onExit(
                   Stream.filter(Stream.map(query.messages, native.prepareFrame), (message: unknown) => message !== undefined),
-                  Effect.sync(native.streamEnded),
+                  (exit: unknown) => Effect.sync(() => native.streamEnded(Exit.isSuccess(exit))),
                 ),
                 close: Effect.promise(() => closeQuery(query)),
                 // The projected thread uses an empty placeholder title. Preserve the native title on resume.
@@ -268,6 +271,11 @@ export async function openClaudeSession(
       },
       close,
       ...(native ? { native: {
+        finishInput: async () => {
+          // An offer that already crossed the authority check must reach the queue before EOF.
+          await sending?.catch(() => {});
+          await control<void>(query => query.finishInput);
+        },
         interrupt: () => control<void>(query => query.interrupt),
         setModel: (model?: string) => model === undefined
           ? Promise.reject(new Error("The native runner requires a model ID."))

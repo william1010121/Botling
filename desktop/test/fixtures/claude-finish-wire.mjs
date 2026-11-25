@@ -71,12 +71,16 @@ async function main() {
       if (response?.request_id === "prompt-hook") send("control_request", approval("active-read"));
       if (response?.request_id === "active-read" || response?.request_id === "late-read") {
         record("permission-decision", { id: response.request_id, behavior: response.response?.behavior ?? response.subtype });
+        if (response.request_id === "active-read" && process.env.CLAUDE_FINISH_APPROVAL_RESULT === "1") {
+          result("first command settled");
+        }
       }
     } else if (message.type === "control_request") {
       const operation = message.request.subtype;
       if (operation === "initialize") {
         promptHook = message.request.hooks?.UserPromptSubmit?.[0]?.hookCallbackIds?.[0];
         record("initialize", { sdk: message.request.sdkMcpServers ?? [] });
+        if (process.env.CLAUDE_FINISH_HOLD_BOOT === "1") await waitForFile("release-boot");
       }
       const response = operation === "mcp_set_servers" ? { added: [], removed: [], errors: {} }
         : operation === "mcp_status" ? { mcpServers: promptHook ? [{ name: "botling", status: "connected", transport: "sdk", scope: "dynamic", source: "sdk" }] : [] }
@@ -95,6 +99,7 @@ async function main() {
       }
       const leaf = spawn(process.execPath, [fileURLToPath(import.meta.url), "--drain-leaf"], { cwd, stdio: "ignore" });
       leafDone = once(leaf, "exit");
+      if (process.env.CLAUDE_FINISH_LEADER_FIRST === "1") leaf.unref();
       task("task_started");
       if (String(content).includes("hold active approval")) {
         if (promptHook) send("control_request", { request_id: "prompt-hook", request: { subtype: "hook_callback", callback_id: promptHook,
@@ -110,7 +115,12 @@ async function main() {
   if (stopping) return;
   record("stdin-eof");
   if (leafDone) {
-    await leafDone;
+    if (process.env.CLAUDE_FINISH_DRAIN_FAILURE === "1") {
+      record("leader-failed");
+      process.exitCode = 17;
+      return;
+    }
+    if (process.env.CLAUDE_FINISH_LEADER_FIRST !== "1") await leafDone;
     record("leader-drained");
     task("task_notification");
     send("stream_event", delta("drained output"));

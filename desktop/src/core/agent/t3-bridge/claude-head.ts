@@ -22,7 +22,7 @@ import type { T3ClaudeSession } from "./claude-session";
 import type { T3BridgeRuntime } from "./runtime";
 import {
   assertClaudeNativeReady, bindClaudeHttpViews, ClaudeNativeSetup, claudeTransportOptions, isMissingResumeResult,
-  matchesSession, nativeProcessLive, tryEndClaudeTransport, within, type ClaudeTransport,
+  matchesSession, nativeProcessLive, tryEndClaudeTransport, waitForClaudeTransportExit, within, type ClaudeTransport,
 } from "./claude-transport";
 import { ClaudeSdkMcpTurns, claudeSdkMcpUserInput } from "./claude-sdk-mcp";
 import type { ClaudeSdkPermissionContext, ClaudeSdkQuery, ClaudeSdkUserMessage } from "../../../../vendor/t3/t3-providers";
@@ -44,7 +44,6 @@ interface PendingApproval {
 }
 
 const INTERRUPT_DRAIN_MS = 750;
-
 export class T3ClaudeHead {
   running = false;
   private finishing = false;
@@ -78,7 +77,6 @@ export class T3ClaudeHead {
 
   get pid() { return this.transport?.process?.pid ?? -1; }
   gone(): boolean | undefined { return this.transport?.process?.gone?.() ?? !this.running; }
-
   start() {
     if (this.ready || this.stopped) return;
     this.running = true;
@@ -98,11 +96,11 @@ export class T3ClaudeHead {
   }
 
   private toolAuthority(transport: ClaudeTransport | undefined): transport is ClaudeTransport {
-    return !!transport && this.current(transport) && transport.setupComplete && transport.sessionConfirmed;
+    return !!transport && this.current(transport) && transport.setupComplete && transport.sessionConfirmed && !(transport.native && this.finishing);
   }
 
   private mcpAuthority(transport: ClaudeTransport | undefined): transport is ClaudeTransport {
-    if (!transport || !this.current(transport) || !transport.setupComplete) return false;
+    if (!transport || !this.current(transport) || !transport.setupComplete || (transport.native && this.finishing)) return false;
     return transport.sdkMcp ? !!transport.sdkMcp.command()
       : this.toolAuthority(transport) && (!transport.adapter || !!this.activeCommand);
   }
@@ -153,10 +151,7 @@ export class T3ClaudeHead {
                 && message.session_id !== expected && message.session_id.toLowerCase() === expected.toLowerCase()
                 ? { ...message, session_id: expected } : message;
             },
-            streamEnded: () => {
-              transport.interruptEnded?.();
-              if (this.current(transport)) void this.close("Claude SDK stream closed.").catch(() => {});
-            },
+            streamEnded: clean => { void this.nativeStreamEnded(transport, clean).catch(() => {}); },
           },
           onFrame: message => {
             const frame = this.readFrame(transport, message);
@@ -299,7 +294,9 @@ export class T3ClaudeHead {
       onFailure: () => { void this.fail(); },
       onIdentityMismatch: () => { void this.close(transport.resume
         ? "Claude did not verify the resumed conversation." : "Claude did not verify the conversation.").catch(() => {}); },
-      onAbort: () => { if (!transport.termination) this.endTransport(transport, 0, false); },
+      onAbort: () => {
+        if (!transport.termination && !(transport.native?.offered && this.finishing)) this.endTransport(transport, 0, false);
+      },
       onOverflow: () => {
         if (this.current(transport)) void this.close(CLI_LINE_TOO_LONG, 0).catch(() => {});
         else transport.interruptEnded?.();
@@ -447,7 +444,7 @@ export class T3ClaudeHead {
         if (shown) this.handlers.onItem({ kind: "permissionCancelled", requestId });
       };
       const publish = () => {
-        if (this.stopped || signal.aborted) return settle({ allow: false });
+        if (this.stopped || signal.aborted || (this.finishing && this.transport?.native)) return settle({ allow: false });
         this.approvals.set(requestId, { canonicalInput, settle });
         this.handlers.onItem({ kind: "permission", requestId, tool, input, summary: permissionSummary(tool, input, description), ...extra });
       };
@@ -561,6 +558,7 @@ export class T3ClaudeHead {
           }
           if (steering && boundary !== native.lastResult) throw new Error("Claude steer crossed a result.");
           this.recordOffer(transport, prompt);
+          native.offered = true;
           offered = true;
         });
         return;
@@ -727,12 +725,24 @@ export class T3ClaudeHead {
     return { confirmed: state.confirmed, attempt: state.attempt };
   }
 
+  private async nativeStreamEnded(transport: ClaudeTransport, clean: boolean) {
+    transport.interruptEnded?.();
+    if (clean && this.finishing && this.current(transport)) await waitForClaudeTransportExit(transport, this.stoppedSignal.signal);
+    if (this.current(transport)) await this.close(clean && this.finishing && transport.process?.child.exitCode === 0 ? "" : "Claude SDK stream closed.");
+  }
+
   finish() {
     if (this.stopped || this.finishing) return;
     this.finishing = true;
-    // The Kit runner exposes explicit close only. Drain via EOF on the hosted path.
-    if (!this.transport?.input || !this.transport.setupComplete || this.transport.retired) { void this.close("").catch(() => {}); return; }
-    this.transport.input.push(null);
+    const transport = this.transport;
+    const controls = transport?.native?.offered && transport.native.session?.native;
+    if (!transport?.setupComplete || transport.retired) return void this.close("").catch(() => {});
+    if (controls) {
+      for (const view of this.mcpViews.values()) if (!view.revoked) view.bumpEpoch();
+      this.cancelApprovals();
+      void controls.finishInput().catch(() => { if (this.current(transport)) void this.fail(); });
+    } else if (transport.input) transport.input.push(null);
+    else void this.close("").catch(() => {});
   }
 
   private cancelApprovals() {
@@ -750,6 +760,8 @@ export class T3ClaudeHead {
     this.stopped = true;
     const transport = this.transport;
     const ending = transport && this.endTransport(transport, graceMs);
+    const nativeClose = transport?.native?.session?.close();
+    const expected = this.finishing && (!transport?.native?.offered || !stderr);
     this.closing ??= Promise.resolve().then(async () => {
       this.sentCommands.clear();
       this.endActiveCommand();
@@ -760,7 +772,7 @@ export class T3ClaudeHead {
         ending?.confirmed,
         Promise.allSettled([
           transport?.adapter?.session.close(),
-          transport?.native?.session?.close(),
+          nativeClose,
           ...[...this.mcpViews.values()].map(session => session.revoke()),
         ]).finally(() => this.services.disposeOwned?.()),
       ]);
@@ -770,7 +782,7 @@ export class T3ClaudeHead {
         && (transport.missingResume === "result" || (transport.missingResume === "stderr" && (process?.child.exitCode ?? 0) > 0));
       this.handlers.onExit({
         code: process?.child.exitCode ?? null, signal: process?.child.signalCode ?? null,
-        stderr: resumeMissing ? "Claude could not find the saved conversation." : stderr, expected: this.finishing, silent: !transport?.printed,
+        stderr: resumeMissing ? "Claude could not find the saved conversation." : stderr, expected, silent: !transport?.printed,
         ...(transport?.retired ? { interruptedTransport: true as const } : {}),
         ...(resumeMissing ? { resumeMissing: true as const } : !transport?.setupComplete && !this.finishing ? { setupFailed: true as const } : {}),
       });
@@ -781,7 +793,6 @@ export class T3ClaudeHead {
     else await this.closing;
     return result;
   }
-
   terminate(graceMs?: number) {
     this.finishing = true;
     return this.close("", graceMs);
