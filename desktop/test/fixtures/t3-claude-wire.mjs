@@ -110,6 +110,7 @@ for await (const line of input) {
     user = msg;
     if (mode === "mcp-result" && user.message.content === "finish the turn") { result("original turn ended"); continue; }
     if (mode === "resume-silent-delivered" && resumed) process.exit(1);
+    if (mode === "resume-output-before-init" && resumed) { result("unverified result"); continue; }
     if (mode?.startsWith("swap-queue") && user.message.content.includes("Steer the original turn")) {
       out({ type: "command_lifecycle", command_uuid: user.uuid, state: "queued" });
       appendFileSync(join(process.cwd(), "steered"), JSON.stringify({ uuid: user.uuid, priority: user.priority }) + "\n");
@@ -124,7 +125,10 @@ for await (const line of input) {
       readPermission("before-started");
       continue;
     }
-    const reportedId = resumed && mode === "resume-drift" ? randomUUID() : resumed && mode === "resume-invalid-init" ? null : sessionId;
+    let reportedId = sessionId;
+    if (resumed && mode === "resume-drift") reportedId = randomUUID();
+    if (resumed && mode === "resume-invalid-init") reportedId = null;
+    if (resumed && mode === "resume-normalized-id") reportedId = resumed.toLowerCase();
     if (mode === "resume-mcp-before-init" && resumed) {
       const reply = await mcp("tools/call", { name: "app_notify_owner" });
       appendFileSync(join(process.cwd(), "before-init"), `${reply.error?.code ?? 0}\n`);
@@ -283,6 +287,7 @@ for await (const line of input) {
     if (mode === "late-native") {
       appendFileSync(join(process.cwd(), "approval-decision"), JSON.stringify({ id, behavior: msg.response.response.behavior }) + "\n");
       if (id === "before-started") {
+        out({ type: "system", subtype: "init", session_id: sessionId });
         out({ type: "command_lifecycle", command_uuid: user.uuid, state: "started" });
         readPermission("fresh-started");
       } else if (id === "fresh-started") {

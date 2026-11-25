@@ -64,6 +64,7 @@ interface TransportTermination {
 }
 
 const INTERRUPT_DRAIN_MS = 750;
+const TURN_OUTPUT = new Set(["assistant", "user", "stream_event", "result"]);
 
 function within<T>(pending: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -334,20 +335,20 @@ export class T3ClaudeHead {
           await this.fail();
           break;
         }
-        if (transport.resume && isPlainObject(message) && message.type === "system" && message.subtype === "init") {
-          const expected = this.nativeSessionId ?? transport.sessionId;
-          const sessionId = message.session_id;
-          if (!isUUID(sessionId) || ((!transport.fork || transport.resumeConfirmed) && sessionId.toLowerCase() !== expected.toLowerCase())) {
-            transport.resumeMismatch = true;
-            await this.close("Claude resumed a different or invalid conversation.");
-            break;
-          }
+        const resumeId = transport.resume && (!transport.fork || transport.resumeConfirmed)
+          ? this.nativeSessionId ?? transport.sessionId : undefined;
+        if (transport.resume && !this.matchesResume(transport, message, resumeId)) {
+          transport.resumeMismatch = true;
+          await this.close("Claude did not verify the resumed conversation.");
+          break;
         }
         transport.printed = true;
         trackClaudeForegroundAgents(this.foregroundAgents, message);
         for (const request of this.speed.observe(message, Date.now())) this.handlers.onItem({ kind: "request", request });
         for (const item of parseClaudeMessage(message)) {
           if (!this.current(transport)) break;
+          // The CLI may normalize UUID casing. Keep the ID that Botling stored for this resume.
+          if (item.kind === "init" && resumeId) item.sessionId = resumeId;
           this.trackCommand(transport, item);
           this.handlers.onItem(item);
         }
@@ -358,6 +359,15 @@ export class T3ClaudeHead {
     } finally {
       transport.interruptEnded?.();
     }
+  }
+
+  private matchesResume(transport: ClaudeTransport, message: unknown, expectedId: string | undefined) {
+    if (!isPlainObject(message)) return true;
+    if (message.type === "system" && message.subtype === "init") {
+      return isUUID(message.session_id) && (expectedId === undefined || message.session_id.toLowerCase() === expectedId.toLowerCase());
+    }
+    // Setup diagnostics and queue notifications may precede init. Turn output needs a confirmed resume.
+    return transport.resumeConfirmed || typeof message.type !== "string" || !TURN_OUTPUT.has(message.type);
   }
 
   private missingResumeDiagnostic(transport: ClaudeTransport) {

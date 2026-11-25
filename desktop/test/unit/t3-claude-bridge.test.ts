@@ -189,6 +189,11 @@ it("rejects the retired SDK callback even after the next native command starts",
     expect(fresh.requestId).not.toBe(original.requestId);
     expect(run.items).toContainEqual({ kind: "permissionCancelled", requestId: original.requestId });
     run.head.answer(original.requestId, false, original.input);
+    const duplicate = callbacks[1]("Read", fresh.input, {
+      requestId: "reused-approval-id", signal: new AbortController().signal,
+    });
+    expect(run.items.filter(item => item.kind === "permission")).toEqual([original, fresh]);
+    expect(await duplicate).toMatchObject({ behavior: "deny" });
     const decision = await callbacks[0]("Read", { file_path: "fixture.md" }, {
       requestId: "late-from-retired-query", signal: new AbortController().signal,
     });
@@ -230,6 +235,21 @@ it("requires a matching resume init before dispatching a tool", async () => {
     expect(readFileSync(join(run.cwd, "before-init"), "utf8")).toBe("-32003\n");
     expect(run.calls).toEqual(["app_notify_owner"]);
   } finally { await run.close(); }
+});
+
+it("preserves the stored spelling of a resumed UUID", async () => {
+  const cwd = tempDir("claude-resume-id");
+  const sessionId = "ABFE14BD-C53D-489F-8996-9F179F9E1234";
+  const { bot, events } = startBot(cwd, "resume-normalized-id", 500);
+  bot.headRun.sessionResumed(sessionId);
+  bot.session.promptHash = bot.restarts.promptHash();
+  bot.store.saveHead(bot.session);
+  try {
+    const { turnId } = bot.send("resume the saved UUID");
+    const finished = await until(() => events.find(event => event.type === "turn.finished" && event.turnId === turnId), { what: "resumed result" });
+    expect(finished).toMatchObject({ status: "done", text: "fallback fixture complete" });
+    expect(bot.store.loadHead()).toMatchObject({ sessionId, started: true });
+  } finally { await bot.shutdown({ tidy: false }); }
 });
 
 it("cancels a pending HTTP tool approval when the turn ends", async () => {
@@ -292,7 +312,7 @@ function startBot(cwd: string, mode: string, interruptGraceMs: number) {
 
 it.each([
   "resume-reject", "resume-timeout", "resume-wrong-session", "resume-unrelated-stderr", "resume-silent-delivered", "resume-missing-stderr", "resume-missing-result",
-  "resume-drift", "resume-invalid-init",
+  "resume-drift", "resume-invalid-init", "resume-output-before-init",
 ])("handles existing Claude session after %s", async mode => {
   const cwd = tempDir("claude-resume-setup");
   const sessionId = randomUUID();
@@ -323,7 +343,7 @@ it.each([
       expect(finished).toMatchObject({ status: "failed" });
       expect(bot.session).toMatchObject({ sessionId, started: true });
       expect(attempts).toEqual([{ resumed: sessionId, sessionId }]);
-      if (["resume-silent-delivered", "resume-drift", "resume-invalid-init"].includes(mode)) expect(readFileSync(promptReceipt, "utf8")).toBe("user\n");
+      if (["resume-silent-delivered", "resume-drift", "resume-invalid-init", "resume-output-before-init"].includes(mode)) expect(readFileSync(promptReceipt, "utf8")).toBe("user\n");
       else expect(existsSync(promptReceipt)).toBe(false);
     }
     expect(bot.store.loadHead()).toMatchObject({ sessionId: bot.session.sessionId, started: true });
