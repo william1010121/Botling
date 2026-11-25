@@ -1,7 +1,7 @@
 {
   "repo": "william1010121/t3-agent-kit",
-  "branch": "local/claude-finish-input",
-  "commit": "a7ed88fc6cddba505d115c3e232980af2c56996a",
+  "branch": "local/claude-finish-replay",
+  "commit": "e977c71ebc94828e7bdb271325416a957ff2f3ef",
   "upstreamCommit": "c198f73b3766090e02cace1a8b14f439f9fc63b6",
   "mjsSha256": "fc8b7eeee2d4dd1f6d0854bbc11513d07534c820998f08235ee4788956c0ed96",
   "dtsSha256": "04f0f77a449160a83f3f0286fba4f1739bb79f5e1b7a888c23c68f6562c4b083",
