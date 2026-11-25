@@ -10,7 +10,8 @@ import { alive, tempDir, until } from "../helpers";
 
 const fixture = join(__dirname, "../fixtures/t3-agy-wire.mjs");
 
-it.each([
+// The ACP runtime launches the fixture directly via its POSIX shebang.
+it.skipIf(process.platform === "win32").each([
   { model: "gemini-4-neon-high", worker: false },
   { model: "gemini-pro-orchestrator-neon", worker: true },
 ])("drives $model through the vendored ACP transport and Botling policy", async ({ model, worker }) => {
