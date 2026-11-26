@@ -248,7 +248,7 @@ export class PluginHostClient {
   }
 
   /** Resolves once the host runs `plugin`, it is no longer meant to, or `timeout` ms went by. */
-  private async whenLoaded(plugin: string, timeout: number) {
+  async whenLoaded(plugin: string, timeout: number) {
     const deadline = Date.now() + timeout;
     while (Date.now() < deadline && !this.stopping && this.specs.some((spec) => spec.name === plugin) && !(this.running && this.loaded.has(plugin))) {
       await new Promise((resolve) => setTimeout(resolve, 20));

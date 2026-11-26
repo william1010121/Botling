@@ -41,7 +41,6 @@ import { directoryDefaults } from "./main-environment";
 import { StartupMarks } from "../startup-marks";
 import { checkReport } from "../core/plugins/check-report";
 import { INSPECT_FLAG, inspectReport } from "../core/plugins/inspect-report";
-import { appCommandScript } from "../core/plugins/app-command";
 import { ServerClient as CoreClient } from "../main-v3/server-client";
 import { readLockHolder } from "../core/store/data-dir-lock";
 import { copyDoctorFix } from "./doctor-copy";
@@ -52,7 +51,6 @@ import { linkDragTarget } from "./link-drag";
 import { attachmentFile, attachmentLine, attachmentTarget, cardImageToken } from "../contract/attachment-url";
 import { execFile } from "node:child_process";
 import { openWorkerFile } from "./worker-file";
-import { createRequire } from "node:module";
 import {
   MAIN_COMMANDS, PROTOCOL_VERSION, RENDERER_COMMANDS, errorResponse, okResponse, parseInbound,
   type Command, type EventEnvelope, type ResponseEnvelope, type UpdateView,
@@ -87,21 +85,6 @@ if (inspectAt >= 0) {
   if (report.stdout) writeSync(1, report.stdout);
   if (report.stderr) writeSync(2, report.stderr);
   process.exit(report.code);
-}
-// `--render-report <spec.json> <…/artifacts/page.html> [--slides] [--force] | --check <spec.json>`: the report
-// command bots run (desktop/reports/cli.ts, bundled to the plugin's report.cjs), then exit; synchronous,
-// no window, no data folder.
-// The command is botling.report's (`contributes.agentCommands`), found in the plugins shipped with the app, or in
-// <data dir>/plugin-overrides/botling.report when that folder has one (a rebuilt renderer, used from the next call on, and its guide,
-// which the core links bots to: app-command.ts).
-// A bot runs this with the core's environment, where BOTLING_DATA_DIR is <data dir>/core and BOTLING_APP_DATA_DIR the data dir.
-const reportAt = process.argv.indexOf("--render-report");
-if (reportAt >= 0) {
-  const overrides = join(resolve(process.env.BOTLING_APP_DATA_DIR || process.env.BOTLING_DATA_DIR || (app.isPackaged ? join(app.getPath("appData"), "Botling 3") : join(root, ".data-v3"))), "plugin-overrides");
-  const script = appCommandScript(app.isPackaged ? join(process.resourcesPath, "builtin-plugins") : join(root, "out", "builtin-plugins"), "--render-report", overrides);
-  if (!script) { writeSync(2, "--render-report: the botling.report plugin is not in this build.\n"); process.exit(1); }
-  const { runCli } = createRequire(__filename)(script) as { runCli(args: string[]): number };
-  process.exit(runCli(process.argv.slice(reportAt + 1)));
 }
 /** `--component-shot` (Phase 5a): draw one component and exit; no core, no data folder of the app's. */
 const shotMode = isShotRequested(process.argv);

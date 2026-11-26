@@ -36,7 +36,7 @@ function readPluginSnapshot(dir: string): { codeHash: string; files: SnapshotFil
  * and `api.plugin.dir` read only the bytes that were hashed.
  */
 /** The copy is the same user's files: reuse it only as a real folder, with no links, holding exactly these bytes. */
-function snapshotIntact(dest: string, codeHash: string): boolean {
+export function snapshotIntact(dest: string, codeHash: string): boolean {
   try {
     return !lstatSync(dest).isSymbolicLink() && readPluginSnapshot(dest).codeHash === codeHash;
   } catch { return false; /* missing or corrupt snapshot */ }

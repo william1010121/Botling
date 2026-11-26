@@ -31,6 +31,9 @@ interface Message {
 
 type Activate = (api: BotlingApi) => void | Dispose | Promise<void | Dispose>;
 
+type RunReportCli = (args: string[], io: { stdout(text: string): void; stderr(text: string): void }) => number;
+type ImportedPlugin = { activate: Activate; runCli?: RunReportCli };
+
 export interface HostOptions {
   /** How long one async disposer may take at unload before it counts as failed (default 5 s). */
   undoTimeoutMs?: number;
@@ -56,6 +59,7 @@ class HostKernel extends Kernel {
 }
 
 export class Host {
+  private readonly reportRenderers = new WeakMap<Loaded, RunReportCli>();
   private readonly plugins = new Map<string, Loaded>();
   /** Each loaded plugin's kernel generation (which instance its registrations belong to). */
   private readonly generations = new WeakMap<Loaded, number>();
@@ -77,7 +81,7 @@ export class Host {
   /** What ends the host after the shutdown answer is written (`main` exits once stdout is flushed). */
   onShutdown: () => void = () => {};
 
-  constructor(private readonly write: (message: Message) => void, private readonly importer: (spec: HostPluginSpec) => Promise<Activate> = importPlugin, private readonly options: HostOptions = {}) {
+  constructor(private readonly write: (message: Message) => void, private readonly importer: (spec: HostPluginSpec) => Promise<Activate | ImportedPlugin> = importPlugin, private readonly options: HostOptions = {}) {
     this.kernel = new HostKernel((name, generation) => {
       const plugin = this.plugins.get(name);
       if (plugin && this.generations.get(plugin) === generation) this.plugins.delete(name);
@@ -155,6 +159,17 @@ export class Host {
         const owner = [...this.plugins.values()].find((plugin) => plugin.commands.has(params.id));
         if (!owner) throw new Error(`No command "${params.id}".`);
         return this.runAsync(owner.spec.name, () => owner.commands.get(params.id)!(...(params.args ?? [])));
+      }
+      case "report.render": {
+        const plugin = this.plugins.get("botling.report");
+        const render = plugin && this.reportRenderers.get(plugin);
+        if (!render || this.plugins.size !== 1 || !Array.isArray(params.args) || !params.args.every((v: unknown) => typeof v === "string")) {
+          throw new Error("Report renderer unavailable.");
+        }
+        let stdout = "", stderr = "";
+        const code = render(params.args, { stdout: text => { stdout += text; }, stderr: text => { stderr += text; } });
+        if (code !== 0 && code !== 1) throw new Error("Invalid report exit code.");
+        return { code, stdout, stderr };
       }
       case "web": {
         const plugin = this.plugins.get(params.plugin);
@@ -290,7 +305,8 @@ export class Host {
    * `instance.generation` is the kernel generation it started, once it did (its caller tells its own failure by it).
    */
   private async load(spec: HostPluginSpec, ticket: number, instance: { generation?: number }): Promise<"waiting" | void> {
-    const activate = await this.importer(spec);
+    const imported = await this.importer(spec);
+    const activate = typeof imported === "function" ? imported : imported.activate;
     // Still unloading (an async disposer of the code it replaces), or loaded by a call that overlapped: gone first. Each
     // wait may end with another sync's instance there, so it is looked at again; once a newer sync started, it decides.
     for (;;) {
@@ -318,6 +334,7 @@ export class Host {
     for (const service of this.kernel.declaration(spec.name)?.provides?.services ?? []) this.kernel.provide(spec.name, service, spec.name);
     for (const slot of this.kernel.declaration(spec.name)?.provides?.slots ?? []) this.kernel.provideSlot(spec.name, slot);
     this.kernel.activate(spec.name);
+    if (spec.name === "botling.report" && typeof imported !== "function" && imported.runCli) this.reportRenderers.set(plugin, imported.runCli);
   }
 
   /**
@@ -433,13 +450,17 @@ export class Host {
   }
 }
 
-async function importPlugin(spec: HostPluginSpec): Promise<Activate> {
+async function importPlugin(spec: HostPluginSpec): Promise<ImportedPlugin> {
   // The fingerprint in the URL makes an edited plugin load fresh instead of from Node's cache.
   const url = `${pathToFileURL(spec.main).href}?v=${encodeURIComponent(spec.fingerprint)}`;
-  const module = (await import(url)) as { activate?: Activate; default?: { activate?: Activate } };
+  const module = (await import(url)) as { activate?: Activate; runCli?: RunReportCli; default?: Partial<ImportedPlugin> };
   const activate = module.activate ?? module.default?.activate;
   if (typeof activate !== "function") throw new Error("The program part does not export activate(api).");
-  return activate;
+  if (spec.name === "botling.report") {
+    const runCli = module.runCli ?? module.default?.runCli;
+    if (typeof runCli === "function") return { activate, runCli };
+  }
+  return { activate };
 }
 
 /** The most the host waits for stdout to drain before it exits on shutdown, in ms. */

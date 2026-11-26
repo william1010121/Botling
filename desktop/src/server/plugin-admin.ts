@@ -109,7 +109,7 @@ export class PluginAdmin {
   }
 
   /** The `admin.handle` entry for plugin admin ops. */
-  async handle(op: AdminOp): Promise<unknown> {
+  async handle(op: Exclude<AdminOp, { op: "report.render" }>): Promise<unknown> {
     if (op.op === "plugins.list") return { plugins: this.list() };
     if (op.op === "plugins.revoke") return this.grant(op.plugin, "none");
     return this.grant(op.plugin, op.tier);

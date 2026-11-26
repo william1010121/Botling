@@ -45,7 +45,7 @@ import { requested } from "./requests";
 import { PluginWorkers } from "../orchestration/plugin-workers";
 import { writeFileAtomic } from "../durable/atomic";
 import { isRegularFile, type BotInfo, type LineContentRef, type MessageDecoration, type PluginStatusItem, type PluginsOptions, type SnapshotFile } from "./types";
-import { materializeSnapshot, pruneSnapshots, readPluginSnapshot, SERVER_PART_HELD_NOTICE } from "./snapshot";
+import { materializeSnapshot, snapshotIntact, pruneSnapshots, readPluginSnapshot, SERVER_PART_HELD_NOTICE } from "./snapshot";
 import type { PluginEventName } from "./request-params";
 import type { StartedBy } from "../worker-core/started-by";
 
@@ -243,6 +243,20 @@ export class Plugins {
     } catch {
       return false;
     }
+  }
+
+  /** Only the authenticated local report operation calls this. Its approval is read from the live server row. */
+  async renderReportCli(args: string[], approvedRevision: () => string | null): Promise<unknown> {
+    const name = "botling.report";
+    const revision = approvedRevision();
+    const client = this.hosts.get(name);
+    if (!revision || !/^[0-9a-f]{64}$/.test(revision) || !client) throw new Error("Report renderer unavailable.");
+    const dir = join(this.snapshotRoot, revision);
+    await client.whenLoaded(name, client.timing.load);
+    if (this.hosts.get(name) !== client || !client.runs(name) || this.hostMeta.get(name)?.dir !== dir
+      || !this.registry.acceptsMigratedInstall(name, revision) || !snapshotIntact(dir, revision)
+      || approvedRevision() !== revision) throw new Error("Report renderer unavailable.");
+    return client.request("report.render", { args }, name, client.timing.call);
   }
 
   private sync() {
