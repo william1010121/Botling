@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ClaudeWorkers, loadAgentDefinition, type RemoteWorkerHost } from "../../src/core/agent/claude-workers";
+import { ClaudeWorkers, loadAgentDefinition } from "../../src/core/agent/claude-workers";
 import { composeClaudeWorker } from "../../src/core/prompt-arch";
 import { BACKGROUND_WAIT_CAP_MS } from "../../src/core/agent/background-cap";
 import { claudeHarness } from "../claude-workers-fake";
@@ -1186,21 +1186,6 @@ describe("workerExtraDirs: a worktree folder outside the project stays a working
     now = [two];
     await h.workers.tool("app_handoff", { name: "B", instructions: "go" });
     expect(h.heads.map((head) => head.config.addDirs)).toEqual([[one], [two]]);
-  });
-
-  it("gives a worker on another machine none (the folder is a path on this one)", async () => {
-    const work = mkdtempSync(join(tmpdir(), "botling-work-dir-"));
-    const configs: HeadConfig[] = [];
-    const remote: RemoteWorkerHost = {
-      resolve: (name) => ({ id: "m1", name }),
-      head: (_machine, _worker, _cwd, config) => { configs.push(config); return { pid: -1, running: false, start() {}, send() {}, answer() {}, finish() {}, terminate: async () => ({ killed: [], forced: false }) }; },
-    };
-    const h = harness(undefined, { extraDirs: () => [work], remote: () => remote });
-    await h.workers.tool("app_handoff", { name: "Far", instructions: "go", machine: "box" });
-    expect(configs).toHaveLength(1);
-    expect(configs[0]!.addDirs).toBeUndefined();
-    await h.workers.tool("app_handoff", { name: "Near", instructions: "go" });
-    expect(h.heads[0]!.config.addDirs).toEqual([work]);
   });
 
   it("adds nothing when no folder is set, and the head's folders stay as they were", async () => {

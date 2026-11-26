@@ -13,8 +13,7 @@ import { markLatest } from "../../../Web/src/turns";
 import { setComposerHost, type ComposerHost, type ModelCatalog, type ModelChange, type ModelPreferences } from "../../../Web/src/composer-host";
 import { SessionSettings, effortLevels, sessionRows } from "../../../Web/src/session-settings";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
-import { COMPOSER_MODEL_KEYS, composerModelChange, machineChoices } from "../../src/renderer/chat-frame/composer-model-keys";
-import { editorMessageAllowed } from "../../src/editor-host-wire";
+import { COMPOSER_MODEL_KEYS, composerModelChange } from "../../src/renderer/chat-frame/composer-model-keys";
 import { Composer } from "../../../Web/src/composer";
 import type { ChatState } from "../../../Web/src/types";
 import type { BotView } from "../../src/contract";
@@ -174,7 +173,7 @@ describe("reactions and read marks only on hover", () => {
 /** A bot's settings as bot.settings answers, and a host that records what the ⚙ popover writes. */
 const settings = (extra: Partial<ModelPreferences> = {}): ModelPreferences => ({
   botId: "B", engines: ["claude", "codex"], primaryEffective: "claude", model: "opus", codexModel: null, agyModel: null, effort: "medium",
-  efforts: { claude: "medium", codex: null, agy: null }, subagentModel: "sonnet", subagentEffort: "high", codexWorkers: null, workerMachine: null, ...extra,
+  efforts: { claude: "medium", codex: null, agy: null }, subagentModel: "sonnet", subagentEffort: "high", codexWorkers: null, ...extra,
 });
 const catalog = (efforts: string[] | null = ["low", "medium", "high"]): ModelCatalog => ({ status: "ready", message: "", models: [
   { id: "opus", name: "Opus 5.5", isDefault: true, efforts }, { id: "sonnet", name: "Sonnet 5.5", isDefault: false, efforts }, { id: "default", name: "Default (recommended)", isDefault: false, efforts },
@@ -186,7 +185,6 @@ function host(overrides: Partial<ComposerHost> = {}, current = settings()) {
     modelSettings: async () => current,
     modelCatalog: async () => catalog(),
     configureModels: async (_bot, change) => { writes.push(change); current = { ...current, ...(change as Partial<ModelPreferences>) }; return current; },
-    machines: async () => ({ enabled: true, machines: [{ name: "mylinux", trust: "trusted" }, { name: "stale", trust: "asked" }] }),
     openBotSettings: () => { opened.push("full"); },
     send: async () => {},
     ...overrides,
@@ -228,7 +226,7 @@ describe("the ⚙ popover", () => {
     expect(panel().querySelector(".session-title")?.textContent).toBe("This bot · botling");
     const selects = [...panel().querySelectorAll<HTMLSelectElement>(".session-grid > .session-select")];
     expect(selects.map((s) => [s.dataset.field, s.value])).toEqual([
-      ["claude.head.model", "opus"], ["claude.head.effort", "medium"], ["claude.workers.model", "sonnet"], ["claude.workers.effort", "high"], ["workerMachine", ""]]);
+      ["claude.head.model", "opus"], ["claude.head.effort", "medium"], ["claude.workers.model", "sonnet"], ["claude.workers.effort", "high"]]);
     expect([...panel().querySelectorAll<HTMLOptionElement>('[data-field="claude.head.model"] option')].map((o) => o.textContent)).toEqual(["Default", "Opus 5.5", "Sonnet 5.5"]);
     // No skills, no session-versus-default switch.
     expect(panel().textContent).not.toMatch(/skill/i);
@@ -245,9 +243,7 @@ describe("the ⚙ popover", () => {
     await flush();
     pick(panel().querySelector('[data-field="claude.workers.effort"]')!, "low");
     await flush();
-    pick(panel().querySelector('[data-field="workerMachine"]')!, "mylinux");
-    await flush();
-    expect(writes).toEqual([{ model: "sonnet" }, { efforts: { claude: "high" } }, { subagentModel: null }, { subagentEffort: "low" }, { workerMachine: "mylinux" }]);
+    expect(writes).toEqual([{ model: "sonnet" }, { efforts: { claude: "high" } }, { subagentModel: null }, { subagentEffort: "low" }]);
   });
 
   it("a second change waits while one is being saved (and the send button is held)", async () => {
@@ -285,15 +281,6 @@ describe("the ⚙ popover", () => {
     expect(writes).toEqual([{ codexWorkers: { model: "gpt-x", effort: "high", fast: true } }]);
   });
 
-  it("offers a machine only when one is approved (or already set); a set one that is gone stays listed", async () => {
-    const none = await popover({ machines: async () => ({ enabled: true, machines: [{ name: "asked-only", trust: "asked" }] }) });
-    expect(none.panel().querySelector('[data-field="workerMachine"]')).toBeNull();
-    document.body.innerHTML = "";
-    const gone = await popover({}, settings({ workerMachine: "old-box" }));
-    expect([...gone.panel().querySelectorAll<HTMLOptionElement>('[data-field="workerMachine"] option')].map((o) => o.textContent)).toEqual(["This computer", "mylinux", "old-box (not available)"]);
-    expect(gone.panel().querySelector<HTMLSelectElement>('[data-field="workerMachine"]')!.value).toBe("old-box");
-  });
-
   it("'Full settings…' opens the bot's settings page and closes the popover", async () => {
     const { panel, opened } = await popover();
     panel().querySelector<HTMLButtonElement>(".session-full")!.click();
@@ -323,11 +310,10 @@ describe("the ⚙ popover", () => {
   });
 
   it("the chat page's relay lets exactly these fields through, and the full-settings command is routed", () => {
-    expect([...COMPOSER_MODEL_KEYS].sort()).toEqual(["agyModel", "agyWorkerEffort", "agyWorkerModel", "codexModel", "codexWorkers", "effort", "efforts", "model", "subagentEffort", "subagentModel", "workerMachine"]);
+    expect([...COMPOSER_MODEL_KEYS].sort()).toEqual(["agyModel", "agyWorkerEffort", "agyWorkerModel", "codexModel", "codexWorkers", "effort", "efforts", "model", "subagentEffort", "subagentModel"]);
     const frame = readFileSync(join(__dirname, "../../src/renderer/chat-frame/ChatFrame.tsx"), "utf8");
     expect(frame).toContain('"botSettings"');
     expect(frame).toContain("const change = composerModelChange(action.value);\n              if (!change) throw new Error('Invalid model setting');");
-    expect(frame).toContain("return machineChoices(await client.request({type:'machines.view'}));");
     expect(readFileSync(join(__dirname, "../../src/renderer/App.tsx"), "utf8")).toContain('(event as CustomEvent).detail === "botSettings"');
   });
 
@@ -344,22 +330,6 @@ describe("review probes (bot/compact-ui-chat)", () => {
     expect(composerModelChange({ subagentModel: "sonnet", efforts: { claude: "high" } })).toEqual({ subagentModel: "sonnet", efforts: { claude: "high" } });
     for (const bad of [{ primary: "codex" }, { model: "opus", primary: "codex" }, JSON.parse('{"__proto__":{"model":"x"}}'), JSON.parse('{"constructor":1}'), { toString: 1 }, {}, [], ["model"], null, undefined, "model", 3])
       expect(composerModelChange(bad), JSON.stringify(bad)).toBeNull();
-  });
-
-  it("the page learns each machine's name and trust only, and the native wire lets exactly that through", () => {
-    const full = { enabled: true, relay: { url: "wss://relay", state: "online" as const }, machines: [{ id: "m1", name: "mylinux", via: "ssh" as const, trust: "trusted" as const, host: "mylinux.lan", fingerprint: "SHA256:abc", known: true, waiting: false, connected: false, info: null, workers: 0 }] };
-    const slim = machineChoices(full);
-    expect(slim).toEqual({ enabled: true, machines: [{ name: "mylinux", trust: "trusted" }] });
-    const packet = (value: unknown) => ({ botling: "composerModelsResult", requestID: 7, value });
-    expect(editorMessageAllowed("down", packet(slim))).toBe(true);
-    expect(editorMessageAllowed("down", packet({ enabled: false, machines: [] }))).toBe(true);
-    expect(editorMessageAllowed("down", packet(full))).toBe(false);
-    expect(editorMessageAllowed("down", packet({ ...slim, relay: null }))).toBe(false);
-    expect(editorMessageAllowed("down", packet({ enabled: "yes", machines: [] }))).toBe(false);
-    expect(editorMessageAllowed("down", packet({ enabled: true, machines: [{ name: "x", trust: "owner" }] }))).toBe(false);
-    expect(editorMessageAllowed("down", packet({ enabled: true, machines: [{ name: "x", trust: "trusted", host: "x.lan" }] }))).toBe(false);
-    expect(editorMessageAllowed("down", packet({ enabled: true, machines: [{ name: "x".repeat(65), trust: "trusted" }] }))).toBe(false);
-    expect(editorMessageAllowed("down", packet({ enabled: true, machines: Array.from({ length: 101 }, (_, i) => ({ name: `m${i}`, trust: "trusted" })) }))).toBe(false);
   });
 
   it("while a ⚙ change is being saved, neither the send button nor Return sends", async () => {
@@ -429,13 +399,6 @@ describe("review probes (bot/compact-ui-chat)", () => {
     expect([...select.options].map((o) => o.textContent)).toEqual(["Default", "Opus 5.5", "Sonnet 5.5", "opus-old (saved)"]);
   });
 
-  it("a saved machine name in another case is the listed machine, not 'not available'", async () => {
-    const { panel } = await popover({}, settings({ workerMachine: "MyLinux" }));
-    const select = panel().querySelector<HTMLSelectElement>('[data-field="workerMachine"]')!;
-    expect([...select.options].map((o) => o.textContent)).toEqual(["This computer", "mylinux"]);
-    expect(select.value).toBe("mylinux");
-  });
-
   it("a late catalog or save answer for one bot is not drawn in another bot's popover", async () => {
     const catalogB: ((value: ModelCatalog) => void)[] = [];
     let saveB: (value: ModelPreferences) => void = () => {};
@@ -466,21 +429,11 @@ describe("review probes (bot/compact-ui-chat)", () => {
     expect(model.value).toBe("");
   });
 
-  it("machines turned off in this app (enabled false) offer no machine row, even with an approved one", async () => {
-    const { panel } = await popover({ machines: async () => ({ enabled: false, machines: [{ name: "mylinux", trust: "trusted" }] }) });
-    expect(panel().querySelector('[data-field="workerMachine"]')).toBeNull();
-  });
-
   it("an answered question draws no Other line even when the caller passes a words handler", () => {
     const list = fallbackChoices([option("Now"), option("Later")], 0, null, () => {}, () => {});
     expect(list.querySelector(".question-other")).toBeNull();
     expect(fallbackChoices([option("Now")], null, "typed", () => {}, () => {}).querySelector(".question-other")).toBeNull();
     expect(fallbackChoices([option("Now")], null, null, () => {}, () => {}).querySelector(".question-other")).not.toBeNull();
-  });
-
-  it("a bot without a Claude head gets no machine row, even with approved machines", async () => {
-    const { panel } = await popover({}, settings({ engines: ["codex"], primaryEffective: "codex" }));
-    expect(panel().querySelector('[data-field="workerMachine"]')).toBeNull();
   });
 
   it("an empty reactions list is not 'has-reactions'", () => {

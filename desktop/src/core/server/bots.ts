@@ -127,7 +127,6 @@ export class CoreBots {
         : profile.id === this.maintainerId ? () => [siteToolsFolder(options.dataDir, options.app?.dataDir), ...this.maintainer.approvedFolders()] : undefined,
       // Every other bot's Claude head and workers are refused writes into the site tools folder (site-tools-guard.ts).
       siteToolsFolder: profile.id === this.maintainerId ? undefined : siteToolsFolder(options.dataDir, options.app?.dataDir),
-      remoteWorkers: () => options.remoteWorkers ?? null,
       subBotRows: profile.role === "main" || profile.id === this.maintainerId ? undefined : () => this.subBotRows(profile.id),
       components: this.components,
       ...(options.engineCli ? { engineCli: options.engineCli } : {}),

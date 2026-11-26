@@ -6,7 +6,7 @@
  */
 export const COMPOSER_MODEL_KEYS: readonly string[] = [
   "model", "codexModel", "agyModel", "effort",
-  "subagentModel", "subagentEffort", "codexWorkers", "agyWorkerModel", "agyWorkerEffort", "workerMachine", "efforts",
+  "subagentModel", "subagentEffort", "codexWorkers", "agyWorkerModel", "agyWorkerEffort", "efforts",
 ];
 
 /**
@@ -20,9 +20,3 @@ export function composerModelChange(value: unknown): Record<string, unknown> | n
   return value as Record<string, unknown>;
 }
 
-/** What the ⚙ popover may know of Settings › Machines: each machine's name and trust (no ssh alias, fingerprint or relay URL). */
-export interface MachineChoicesView { enabled: boolean; machines: { name: string; trust: string }[] }
-
-export function machineChoices(view: { enabled: boolean; machines: { name: string; trust: string }[] }): MachineChoicesView {
-  return { enabled: view.enabled, machines: view.machines.map((machine) => ({ name: machine.name, trust: machine.trust })) };
-}

@@ -138,7 +138,7 @@ describe("2026-11-16 trust model: grantAllows (pure)", () => {
 
   it("revert of review F3 (user: 全部放行): an installed plugin sends admin acts undeclared; only plugins.* and the three user approvals need the manifest", () => {
     const r = row({ grants: { [H1]: grant("write") } });
-    for (const type of ["machines.approve", "machines.pair", "machines.revoke", "bot.restart"]) {
+    for (const type of ["skills.view", "skills.apply", "externalMcp.setBot", "bot.restart"]) {
       expect(grantAllows(r, via(), { type, botId: BOT } as unknown as Command, NAME), type).toEqual({ ok: true });
     }
     for (const type of ["component.approve", "plugins.approve", "link.authorize", "plugins.storeInstall"]) {

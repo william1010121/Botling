@@ -137,21 +137,12 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "callin.cancel": server,
 
   // The roster and 2.x pairing (machines, skills, external MCP): only the desktop window on its own server (§4.3).
-  "machines.view": admin,
-  "machines.hosts": admin,
   "skills.view": admin,
   "skills.setBot": admin,
   "skills.common": admin,
   "skills.apply": admin,
   "externalMcp.view": admin,
   "externalMcp.setBot": admin,
-  "machines.add": admin,
-  "machines.pair": admin,
-  "machines.approve": admin,
-  "machines.decline": admin,
-  "machines.revoke": admin,
-  "machines.remove": admin,
-  "machines.check": admin,
 
   // This machine itself: local files and paths (bytes go by the content path, §9A, or fetch, §16), settings files,
   // diagnostics with paths, installs and updates, and the desktop app's main process (windows, dialogs, Finder).

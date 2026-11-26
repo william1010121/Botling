@@ -16,7 +16,7 @@ import { Client, RequestFailed } from "../client";
 import { DELIVERY_UNCONFIRMED } from "../delivery";
 import { WorkspaceStore } from "../store";
 import { chatState, chatStyleSetting, subagentState } from "../payload";
-import { composerModelChange, machineChoices } from "./composer-model-keys";
+import { composerModelChange } from "./composer-model-keys";
 import { chatPlugins, useChatSlotsVersion } from "../chat-slot";
 import { chatLinkOffered, keybindingsOf, offered, type PluginMenu } from "../plugin-commands";
 import { ChatStateChannel } from "../chat-state-channel";
@@ -311,8 +311,6 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
             if (action.operation === 'settings') return client.request({type:'bot.settings',botId});
             if (action.operation === 'catalog' && ['claude','codex','agy'].includes(String(action.value)))
               return client.request({type:'engine.models',botId,engine:action.value as 'claude'|'codex'|'agy'});
-            // Names and trust only: the page (and the plugins in it) need no ssh alias, fingerprint or relay URL.
-            if (action.operation === 'machines') return machineChoices(await client.request({type:'machines.view'}));
             if (action.operation === 'save') {
               const change = composerModelChange(action.value);
               if (!change) throw new Error('Invalid model setting');

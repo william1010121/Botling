@@ -32,7 +32,7 @@ const built = parseFeManifest(JSON.parse(feBuildManifestFile(desktop).toString("
 const shipped = built.plugins.find((entry) => entry.name === SETTINGS_PLUGIN)!;
 // Only this plugin's entry: the build ships other in-page plugins too (botling.bot-panel, …), and these tests are about this one.
 const manifest = { ...built, plugins: [shipped] };
-const golden = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "settings-nav-golden.json"), "utf8")) as { all: unknown; machines: unknown; none: unknown };
+const golden = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "settings-nav-golden.json"), "utf8")) as { all: unknown; updates: unknown; none: unknown };
 const fixture = (): PluginsView => JSON.parse(readFileSync(join(desktop, "test", "fixtures", "kernel-goldens", "plugins-list.json"), "utf8")) as PluginsView;
 
 // M7-06a: the build ships a second plugin (botling.chat); these tests are about the settings plugin, so their hosts run only that one.
@@ -85,9 +85,9 @@ describe("the settings plugin as the FE build ships it", () => {
   it("registers the core pages in the slot, one registration each, in today's order", async () => {
     await host().start();
     expect(pageIds()).toEqual(allPageIds);
-    expect(allPageIds).toHaveLength(12);
+    expect(allPageIds).toHaveLength(11);
     expect(coreEntries().every(({ entry }) => entry.kind === "settings-page")).toBe(true);
-    expect(rendererKernel.allContributions().filter(({ plugin, slot }) => plugin === SETTINGS_PLUGIN && slot === SECTION)).toHaveLength(12);
+    expect(rendererKernel.allContributions().filter(({ plugin, slot }) => plugin === SETTINGS_PLUGIN && slot === SECTION)).toHaveLength(11);
     // Nothing core in quick settings.
     expect(rendererKernel.entries(QUICK)).toEqual([]);
     expect(registeredCoreGroups().map((group) => group.title)).toEqual(SETTINGS_GROUPS.map((group) => group.title));
@@ -95,14 +95,14 @@ describe("the settings plugin as the FE build ships it", () => {
 });
 
 describe("settingsNav over the slot", () => {
-  it("returns exactly what it did before the pages moved (the golden of the old code) for '' and 'machines'", async () => {
+  it("returns exactly what it did before the pages moved (the golden of the old code) for '' and 'updates'", async () => {
     await host().start();
     const { groups, unavailable } = coreSettings(rendererKernel);
     expect(unavailable).toBe(false);
     expect(groups).toEqual(SETTINGS_GROUPS);
     const view = fixture();
     expect(settingsNav(view.settingsSections ?? [], "", groups)).toEqual(golden.all);
-    expect(settingsNav(view.settingsSections ?? [], "machines", groups)).toEqual(golden.machines);
+    expect(settingsNav(view.settingsSections ?? [], "updates", groups)).toEqual(golden.updates);
     expect(settingsNav([], "", groups)).toEqual(golden.none);
     // The plugin pages are indented under Plugins, the legacy ids still resolve (settings-redesign-ui-model.test.ts, unedited).
     const titles = settingsNav(view.settingsSections ?? [], "", groups).find((group) => group.title === "Connect")!.pages.map((page) => page.title);
@@ -116,10 +116,10 @@ describe("settingsNav over the slot", () => {
     const dropped = rendererKernel.allContributions<{ page?: { id: string } }>().length;
     expect(dropped).toBeGreaterThan(0);
     // Take one registration back: the page is gone from what the slot gives (and from the nav drawn from it).
-    const some = rendererKernel.entries<{ page: { id: string } }>(SECTION).find(({ entry }) => entry.page?.id === "machines")!;
+    const some = rendererKernel.entries<{ page: { id: string } }>(SECTION).find(({ entry }) => entry.page?.id === "updates")!;
     await some.registration.dispose();
     const ids = settingsNav([], "", registeredCoreGroups()).flatMap((group) => group.pages.map((page) => page.id));
-    expect(ids).toEqual(allPageIds.filter((id) => id !== "machines"));
+    expect(ids).toEqual(allPageIds.filter((id) => id !== "updates"));
   });
 
   it("takes a core page only from the settings plugin: another plugin's {kind: settings-page} entry is not a page", async () => {
@@ -154,9 +154,9 @@ describe("plugins' pages in the same slot", () => {
     expect(pluginFeed.rows(QUICK)).toEqual(view.quickSettings);
     // Core pages first, then each plugin's own registration: the order of the slot is registration order.
     const owners = rendererKernel.entries(SECTION).map(({ plugin }) => plugin);
-    expect(owners.slice(0, 12)).toEqual(Array(12).fill(SETTINGS_PLUGIN));
-    expect(new Set(owners.slice(12))).toEqual(new Set(view.settingsSections!.map((row) => row.plugin)));
-    expect(rendererKernel.entries(SECTION)).toHaveLength(12 + view.settingsSections!.length);
+    expect(owners.slice(0, 11)).toEqual(Array(11).fill(SETTINGS_PLUGIN));
+    expect(new Set(owners.slice(11))).toEqual(new Set(view.settingsSections!.map((row) => row.plugin)));
+    expect(rendererKernel.entries(SECTION)).toHaveLength(11 + view.settingsSections!.length);
   });
 
   it("are there when the plugin list comes after the settings plugin loaded", async () => {
@@ -191,8 +191,8 @@ describe("plugins' pages in the same slot", () => {
     expect(coreSettings(rendererKernel).unavailable).toBe(false);
     expect(pageIds()).toEqual(allPageIds);
     expect(rows()).toEqual(view.settingsSections);
-    expect(rendererKernel.entries(SECTION).map(({ plugin }) => plugin).slice(0, 12)).toEqual(Array(12).fill(SETTINGS_PLUGIN));
-    expect(rendererKernel.entries(SECTION)).toHaveLength(12 + view.settingsSections!.length);
+    expect(rendererKernel.entries(SECTION).map(({ plugin }) => plugin).slice(0, 11)).toEqual(Array(11).fill(SETTINGS_PLUGIN));
+    expect(rendererKernel.entries(SECTION)).toHaveLength(11 + view.settingsSections!.length);
   });
 
   it("a name from the card: the same list through the new slot name", async () => {

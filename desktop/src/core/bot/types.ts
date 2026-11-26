@@ -18,7 +18,6 @@ import type { BotStore } from "../store/bot-store";
 import type { BackgroundTask } from "../background-tasks";
 import type { ChatRecord, StepRecord } from "../store/records";
 import type { BotProfile } from "../store/workspace";
-import type { RemoteWorkerHost } from "../agent/claude-workers";
 import type { Bot, Status } from "../bot";
 import type { WorkerCoreOptions } from "../worker-core/core";
 import type { OrchestrationRules } from "../orchestration/default-rules";
@@ -147,8 +146,6 @@ export interface BotOptions {
   addDirs?: () => string[];
   /** The browser's site tools folder, which only Maintainer writes: this bot's Claude head and workers are refused writes there (site-tools-guard.ts). */
   siteToolsFolder?: string;
-  /** Workers on other machines (app_handoff's `machine`); absent or null: refused. */
-  remoteWorkers?: () => RemoteWorkerHost | null;
   /** App-managed worktree (a plugin's `sessions.folder`, plugins/session-folders.ts): where its session starts instead of the project folder, and what else it may use there. */
   worktree?: () => { cwd: string; addDirs: string[] } | null;
   /** Another bot answering in its chat right now (a call-in's speaker). */

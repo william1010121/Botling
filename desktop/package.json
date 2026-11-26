@@ -31,7 +31,6 @@
     "test:record": "node build.mjs && vitest run --config test/record/vitest.config.mts",
     "dist:mac": "node scripts/package.mjs --mac",
     "dist:dir": "node scripts/package.mjs --dir",
-    "dist:agent": "node scripts/agent-release.mjs dist/agent",
     "test:packaged": "playwright test -c playwright.packaged.config.ts",
     "release:check": "node scripts/release-check.mjs",
     "test:release": "node --test scripts/release-check.test.mjs",

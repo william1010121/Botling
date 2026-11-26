@@ -276,14 +276,12 @@ export class BotWorkers {
       coordinatorName: () => this.profile.name,
       subagentModel: () => this.owner.choices().subagentModel,
       subagentEffort: () => this.owner.choices().subagentEffort,
-      defaultMachine: () => this.owner.choices().workerMachine,
       pluginDirs: () => this.options.plugins?.().dirs ?? [],
       processStarted: (pid) => this.options.ledger.record(pid),
       maxRunning: () => this.options.launch?.().claudeWorkerLimit ?? DEFAULT_CLAUDE_WORKER_LIMIT,
       extraDirs: () => this.options.launch?.().workerExtraDirs ?? [],
       siteToolsFolder: () => this.options.siteToolsFolder,
       browser: (name, args, caller) => this.botTool(name, args, caller),
-      remote: () => this.options.remoteWorkers?.() ?? null,
     }, (item) => this.onWorkerOutput(item), (id, text) => this.workerReport(text, id), (config, handlers) => new ClaudeHead(config, handlers));
     this.syncWorkerOwners();
     return this.claudeWorkerHost;

@@ -52,16 +52,6 @@ export interface ClaudeWorkerHead {
   gone?(): boolean | undefined;
 }
 
-/** Workers on other machines (src/remote/service.ts): app_handoff's `machine` names one; its worker's process runs there. */
-export interface RemoteWorkerHost {
-  /** The trusted machine a name means, or why not (nothing is started). */
-  resolve(name: string): { id: string; name: string } | { error: string };
-  /** The worker's process on that machine, as a head (its connection, approvals and branch are the host's). */
-  head(machineId: string, worker: { id: string; name: string }, cwd: string, config: HeadConfig, handlers: HeadHandlers): ClaudeWorkerHead;
-  /** What its worker row shows (null: not a remote worker). */
-  status?(workerId: string): { machine: string; conn: string } | null;
-}
-
 export interface ClaudeWorkersOptions {
   /** claude-workers.json: imported once into the member's ledger; the journal itself when no core is injected. */
   file: string;
@@ -83,8 +73,6 @@ export interface ClaudeWorkersOptions {
   subagentModel(): string | null;
   /** The bot's subagent effort (null: the coordinator's effort). */
   subagentEffort?(): string | null;
-  /** The machine its workers run on when app_handoff names none (the bot's `workerMachine`); null: here. */
-  defaultMachine?(): string | null;
   /** Plugin folders whose agents/ count as definitions. */
   pluginDirs?(): string[];
   processStarted?(pid: number): void;
@@ -94,15 +82,13 @@ export interface ClaudeWorkersOptions {
   settleMs?: number;
   /** How many workers may be at work in their own processes at once (settings.json `claudeWorkerLimit`); more wait for a slot. */
   maxRunning?(): number;
-  /** Folders every worker here may also use (`--add-dir`; settings.json `workerExtraDirs`), so a `cd` into a worktree outside the project sticks. Only folders that exist are added; none for a worker on another machine. */
+  /** Folders every worker here may also use (`--add-dir`; settings.json `workerExtraDirs`), so a `cd` into a worktree outside the project sticks. Only folders that exist are added. */
   extraDirs?(): readonly string[];
   /** The site tools folder these workers may not write (site-tools-guard.ts); none for Maintainer's. */
   siteToolsFolder?(): string | null | undefined;
   /** The bot tools (core/bot-tools.ts: the browser pane, the Note), answered by this bot; absent: they answer that they are not available. */
   browser?: BotToolRunner;
   home?: string;
-  /** Workers on other machines; absent or null: app_handoff's `machine` is refused. */
-  remote?(): RemoteWorkerHost | null;
   /** The core's log lines (a run's verdict, a failed delivery). */
   log?(line: string): void;
 }
@@ -118,7 +104,7 @@ export const workerLimit = (wanted = DEFAULT_CLAUDE_WORKER_LIMIT) =>
 
 
 /** What the Claude adapter needs of the bot (ClaudeWorkersOptions without the journal and the coordinator). */
-export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "settleMs" | "home" | "extraDirs" | "siteToolsFolder" | "browser" | "remote" | "defaultMachine" | "shotCommand" | "coordinatorName">;
+export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "settleMs" | "home" | "extraDirs" | "siteToolsFolder" | "browser" | "shotCommand" | "coordinatorName">;
 
 /**
  * The Claude engine adapter (shared-core spec 4.1, the Claude row of 4.2): one `claude` process per worker, its
@@ -154,36 +140,15 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const wanted = typeof request.args.effort === "string" && request.args.effort.trim() ? request.args.effort.trim() : null;
     const effort = claudeEffort(wanted) ?? (wanted ? null : definition?.effort ?? null);
     const ignored = [...(wanted && !claudeEffort(wanted) ? [wanted] : []), ...(!wanted && definition?.effortIgnored ? [definition.effortIgnored] : [])];
-    const machine = this.machine(request.args.machine) ?? this.defaultMachine(request.args.machine);
     // `artifact: true` designates a worker that keeps the Artifact tool when workers have none (engine layer). Only a haiku one: the model is
     // the handoff's, else its definition's, else the bot's subagent model (what `model()` would pick), and nothing else is substituted.
     const artifact = request.args.artifact === true;
     if (artifact && !isHaikuModel(request.model ?? definition?.model ?? this.options.subagentModel())) throw new Error('artifact: true is only for a haiku worker: also give model: "haiku". Nothing was started.');
-    return { engineData: { ...(request.args[PLUGIN_STARTED] === true ? { pluginStarted: true } : {}), ...(artifact ? { artifact: true } : {}), sessionId: randomUUID(), sessionStarted: false, model: request.model ?? definition?.model ?? null, effort, ...(ignored.length ? { effortIgnored: ignored } : {}), ...(machine ? { machine: machine.id, machineName: machine.name } : {}) } };
-  }
-
-  /** app_handoff's `machine`: a trusted machine, or the refusal (nothing started). */
-  private machine(value: unknown): { id: string; name: string } | null {
-    const name = typeof value === "string" ? value.trim() : "";
-    if (!name || name === "local" || name === "this") return null;
-    const remote = this.options.remote?.();
-    if (!remote) throw new Error("Workers on other machines are not available here. Nothing was started.");
-    const found = remote.resolve(name);
-    if ("error" in found) throw new Error(found.error);
-    return found;
-  }
-
-  /** No `machine` given: the bot's default machine (its settings), if it has one; a default that cannot be used is refused. */
-  private defaultMachine(given: unknown): { id: string; name: string } | null {
-    if (typeof given === "string" && given.trim()) return null;
-    const name = this.options.defaultMachine?.()?.trim();
-    if (!name) return null;
-    try { return this.machine(name); }
-    catch (error) { throw new Error(`This bot's workers run on ${name} by default (its settings), but: ${(error as Error).message} Pass machine "local" to run it here.`); }
+    return { engineData: { ...(request.args[PLUGIN_STARTED] === true ? { pluginStarted: true } : {}), ...(artifact ? { artifact: true } : {}), sessionId: randomUUID(), sessionStarted: false, model: request.model ?? definition?.model ?? null, effort, ...(ignored.length ? { effortIgnored: ignored } : {}) } };
   }
 
   /** A run into its kept-alive process takes no slot. */
-  needsSlot(r: Readonly<WorkerLedgerRecord>) { return !nonEmpty(r.engineData.machine) && !this.procs.get(r.id)?.head?.running; }
+  needsSlot(r: Readonly<WorkerLedgerRecord>) { return !this.procs.get(r.id)?.head?.running; }
 
   runtime(r: Readonly<WorkerLedgerRecord>) {
     const proc = this.procs.get(r.id);
@@ -227,9 +192,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const base = this.options.base();
     if (!base) throw new Error("Workers cannot start now: this bot's Claude head is unavailable.");
     const config = claudeWorkerLaunch(this.options, r, base, sessionId);
-    const machine = nonEmpty(r.engineData.machine);
-    const remote = machine ? this.options.remote?.() : null;
-    if (machine && !remote) throw new Error("This worker runs on another machine, and workers on other machines are not available here.");
     const handlers: HeadHandlers = {
       onItem: (item) => this.onItem(r.id, head, item), onExit: (exit) => this.onExit(r.id, head, exit),
       onAppTool: async (name, args) => {
@@ -242,7 +204,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
         return this.notify(r.id, args);
       },
     };
-    const head: ClaudeWorkerHead = machine ? remote!.head(machine, { id: r.id, name: r.name }, config.cwd, config, handlers) : this.factory(config, handlers);
+    const head: ClaudeWorkerHead = this.factory(config, handlers);
     head.start();
     Object.assign(proc, { head, tree: head, run, record: r, effort: config.effort ?? null, model: config.model ?? null, opening: { run: run.run, base }, pendingResult: undefined, carried: undefined, capped: undefined, finishing: undefined, finishingSince: undefined });
     proc.background.clear();

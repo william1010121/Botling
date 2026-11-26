@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { ContractId, CARD_SAVE_LIMIT, FILE_DATA_LIMIT } from "./editor-card";
 import { BotId, Engine, AnswerTarget, MESSAGE_TEXT_LIMIT, QUESTION_OPTIONS_MAX, QUESTION_OPTION_INDEX } from "./views";
-import { MachineView, SettingsChange, PluginName, Effort, ModelId } from "./views-settings";
+import { SettingsChange, PluginName, Effort, ModelId } from "./views-settings";
 import { SkillName } from "./skills";
 import { ExternalMcpHash, ExternalMcpName, ExternalMcpSource } from "./external-mcp";
 
@@ -82,15 +82,6 @@ export const PluginView = z.strictObject({
   })).max(20).optional(),
 });
 export type PluginView = z.infer<typeof PluginView>;
-export const MachinesView = z.strictObject({
-  /** False: workers on other machines are not available in this app (a test or probe run). */
-  enabled: z.boolean(),
-  relay: z.strictObject({ url: z.string().max(300).nullable(), state: z.enum(["off", "connecting", "online", "offline"]) }),
-  machines: z.array(MachineView).max(100),
-});
-export type MachinesView = z.infer<typeof MachinesView>;
-export const MachinePairView = z.strictObject({ command: z.string().max(4_000), expiresAt: z.number() });
-export type MachinePairView = z.infer<typeof MachinePairView>;
 
 /** A plugin's web part for the chat page (1.x's `WebPluginSpec`). */
 export const WebPluginSpecView = z.strictObject({
@@ -449,17 +440,6 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("chat.reloadPage") }),
   /** A bot's own choices (bot.json). */
   z.strictObject({ type: z.literal("bot.settings"), botId }),
-  /** Settings › Machines: the list; ~/.ssh/config's hosts; add an ssh host (its key is read, to approve next); a relay
-   * install line (a one-time secret); approve (ssh: its key; relay: the code it shows); decline; revoke; remove; check. */
-  z.strictObject({ type: z.literal("machines.view") }),
-  z.strictObject({ type: z.literal("machines.hosts") }),
-  z.strictObject({ type: z.literal("machines.add"), host: z.string().min(1).max(255), name: z.string().max(64).optional() }),
-  z.strictObject({ type: z.literal("machines.pair") }),
-  z.strictObject({ type: z.literal("machines.approve"), id: z.string().min(1).max(64), code: z.string().max(40).optional() }),
-  z.strictObject({ type: z.literal("machines.decline"), id: z.string().min(1).max(64) }),
-  z.strictObject({ type: z.literal("machines.revoke"), id: z.string().min(1).max(64) }),
-  z.strictObject({ type: z.literal("machines.remove"), id: z.string().min(1).max(64) }),
-  z.strictObject({ type: z.literal("machines.check"), id: z.string().min(1).max(64) }),
   /**
    * Settings → Skills. `skills.view`: every skill, each bot's special ones, the shared set and its pending edits. `skills.setBot`: give a bot a
    * special skill or take it away (settings.json `botSkills`, at most 12 each; read by its head's next start). `skills.common`: edit the shared
@@ -482,8 +462,6 @@ const BASE_COMMANDS = [
     subagentModel: ModelId.nullable().optional(), subagentEffort: Effort.nullable().optional(), codexModel: ModelId.nullable().optional(), agyModel: ModelId.nullable().optional(),
     /** Its Antigravity workers' model and effort (null: the same as its Antigravity head). */
     agyWorkerModel: ModelId.nullable().optional(), agyWorkerEffort: Effort.nullable().optional(),
-    /** Where its Claude workers run when app_handoff names no machine (a machine's name; null: here). */
-    workerMachine: z.string().max(64).nullable().optional(),
     /** Its Codex workers' model, effort and Fast mode (null: ~/.codex/config.toml's); used from a Codex head's next wake. */
     codexWorkers: z.strictObject({ model: ModelId.nullable(), effort: Effort.nullable(), fast: z.boolean().nullable() }).nullable().optional(),
     /** The bot's own primary engine (null: follow the app's default). */

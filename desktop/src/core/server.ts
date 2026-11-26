@@ -218,8 +218,6 @@ export class Core {
     marks.lap("storage, ledger, leftovers");
     this.importOnce();
     marks.lap("import once");
-    // A remote worker's connection came or went: the worker rows that show it are drawn again (only those that changed).
-    options.remoteWorkers?.onChange(() => { for (const bot of this.bots.values()) bot.subagentRowBook.workerRowsChanged(); });
     // Maintainer (1.x's built-in project): the plugin library is its folder, with the app's files in it.
     // 1.x's key is componentEditorModel (2.0 before Phase 4a read componentEditor: both are honoured).
     // After the import (1.x's settings and library), before the component library first looks: a preview card
@@ -714,10 +712,6 @@ export class Core {
 
   onChange(...a: Parameters<CoreEvents["onChange"]>) { return this.coreEvents.onChange(...a); }
 
-  machinesView(...a: Parameters<CoreEvents["machinesView"]>) { return this.coreEvents.machinesView(...a); }
-
-  machinesOr(...a: Parameters<CoreEvents["machinesOr"]>) { return this.coreEvents.machinesOr(...a); }
-
   receive(...a: Parameters<CoreEvents["receive"]>) { return this.coreEvents.receive(...a); }
 
   calledInPick(...a: Parameters<CoreCopies["calledInPick"]>) { return this.coreCopies.calledInPick(...a); }
@@ -769,7 +763,6 @@ export class Core {
     const participants = bots.map(([, bot]) => () => bot.shutdown({ tidy }));
     participants.push(() => this.plugins.shutdown());
     const results = await Promise.allSettled(participants.map(stop => Promise.resolve().then(stop)));
-    try { this.options.remoteWorkers?.close(); } catch (error) { this.log(`remote workers: ${(error as Error).message}`); }
     try { noteService().close(); } catch (error) { this.log(`notes: ${(error as Error).message}`); }
     const failures = results.flatMap(result => result.status === "rejected" ? [result.reason] : []);
     if (this.restarting) results.forEach((result, i) => specTrace("restart", "Settle", { part: bots[i]?.[0] ?? "plugins", ok: result.status === "fulfilled" }));

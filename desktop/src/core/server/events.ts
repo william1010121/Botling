@@ -1,7 +1,7 @@
 // M7-S66: `CoreEvents` cut out of `Core` (core/server.ts). The core's event fan-out (`event`), the inbound `receive`, the phone bridge and relay, and the machines view. Same bridge convention as `CoreWatch` (core/server/watch.ts, in its header): a block of one-line
 // forwarders to `host` first, then the members as they were in `Core`, byte for byte (a member that `Core` or another collaborator calls lost its `private`).
 import type { Core } from "../server";
-import { ContractError, PROTOCOL_VERSION, errorResponse, okResponse, parseInbound, type Event, type MachinesView } from "../../contract";
+import { ContractError, PROTOCOL_VERSION, errorResponse, okResponse, parseInbound, type Event } from "../../contract";
 import { isDetached } from "../agent-registry";
 
 export class CoreEvents {
@@ -76,16 +76,6 @@ export class CoreEvents {
   onChange(listener: (change: { botId?: string }) => void): () => void {
     this.changeListeners.add(listener);
     return () => { this.changeListeners.delete(listener); };
-  }
-
-  /** Settings › Machines (remote/service.ts); off when this app runs no remote workers (tests, probes). */
-  machinesView(): MachinesView {
-    return this.options.remoteWorkers?.view() ?? { enabled: false, relay: { url: null, state: "off" }, machines: [] };
-  }
-  machinesOr() {
-    const remote = this.options.remoteWorkers;
-    if (!remote) throw new ContractError("conflict", "Workers on other machines are not available here.");
-    return remote;
   }
 
   /** Handles one message from main. Exactly one response per request id, cancelled or not. */

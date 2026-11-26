@@ -105,7 +105,7 @@ export function claudeWorkerLaunch(options: ClaudeAdapterOptions, r: Readonly<Wo
   const def = r.type ? loadAgentDefinition(r.type, options.cwd(), { home: options.home, pluginDirs: options.pluginDirs?.() ?? [] }) : null;
   if (def && "error" in def) throw new Error(def.error);
   const siteToolsFolder = options.siteToolsFolder?.();
-  const extra = nonEmpty(r.engineData.machine) ? [] : existingWorkerDirs(options.extraDirs?.() ?? []);
+  const extra = existingWorkerDirs(options.extraDirs?.() ?? []);
   // With the engine layer (head.ts `engineLayer`, inherited from the bot's head config) a worker has no Artifact tool, unless its handoff
   // designated it (`artifact: true`, a haiku worker: `prepare`). The tool leaves `--allowedTools` and, in headArguments, is disallowed.
   // Checked again here (the model may have changed since the handoff): only a haiku worker keeps it.

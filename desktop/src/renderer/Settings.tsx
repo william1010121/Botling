@@ -1,6 +1,5 @@
 import { DoctorSection } from "./Doctor";
 import { ShellOverlay } from "./ShellOverlay";
-import { MachinesSettings } from "./MachinesSettings";
 import { SkillsSettings } from "./SkillsSettings";
 import { UpdateActions } from "./Updates";
 // The Settings window as a sheet over the app, in four groups (settings-pages.ts): App (General, Appearance,
@@ -113,7 +112,6 @@ export function SettingsSheet({ client, settings, bot, bots = [], plugins, initi
               onShowMain={onOpenBot && bots.find((one) => one.role === "main") ? () => { onOpenBot(bots.find((one) => one.role === "main")!.id); onClose(); } : undefined} />}
             {current?.plugin && <SlotFrame key={current.id} client={client} plugin={current.plugin} view={current.view ?? current.id} title={current.title} fontSize={15} />}
             {shown && current?.id === "skills" && <SkillsSettings client={client} lang={shown.effectiveLanguage} />}
-            {shown && current?.id === "machines" && <MachinesSettings client={client} lang={shown.effectiveLanguage} />}
             {shown && current?.id === "updates" && <Updates client={client} settings={shown} change={change} />}
             {shown && current?.id === "developer" && <Developer settings={shown} change={change} bots={bots} />}
           </div>

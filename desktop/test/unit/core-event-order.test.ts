@@ -68,21 +68,4 @@ describe("Core.event", () => {
     expect(a.seq).toBe(45);
   });
 
-  it("mobileView/machinesView/attachMobile/attachRelay go through the owner", () => {
-    const core = open([], []) as any;
-    expect(core.mobileDesk).toBeNull(); expect(core.relay).toBeNull();
-    expect(() => core.mobileOr()).toThrow("The phone connection is not set up.");
-    const desk = { view: () => ({ enabled: true, routes: [], devices: [] }) };
-    core.attachMobile(desk);
-    expect(core.mobileDesk).toBe(desk);
-    expect(core.mobileView()).toEqual({ enabled: true, routes: [], devices: [] });
-    const relay = { devices: () => [{ id: "d", label: "L", pairedAt: 1, expiresAt: 2, botIds: ["x"] }], view: () => ({ state: "off" }) };
-    core.attachRelay(relay);
-    expect(core.relay).toBe(relay);
-    const view = core.mobileView();
-    expect(view.devices).toEqual([{ id: "d", label: "L", pairedAt: 1, expiresAt: 2, botIds: ["x"], via: "relay" }]);
-    expect(view.relay).toEqual({ state: "off" });
-    expect(core.machinesView()).toEqual({ enabled: false, relay: { url: null, state: "off" }, machines: [] });
-    expect(() => core.machinesOr()).toThrow("Workers on other machines are not available here.");
-  });
 });

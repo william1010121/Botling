@@ -24,7 +24,6 @@ import type { EngineCli } from "./plugins";
 import { childEnvironment } from "./agent/runner";
 import { resolveExecutable } from "./process/executable";
 import { ROUTINE_TICK_MS } from "./routines";
-import { RemoteWorkers } from "../remote/service";
 
 type Env = Record<string, string | undefined>;
 
@@ -226,9 +225,6 @@ export function coreProcessOptions(parts: CoreProcessParts): CoreOptions {
     ...(real && env.BOTLING_APP_VERSION ? { pluginCatalog: { autoRefresh: true } } : {}),
     dataDir,
     deferStartup: env.BOTLING_UPDATE_PENDING === "1",
-    // Workers on other machines (multi-machine phase 1): the real agent only (the fake agent's tests keep them off).
-    remoteWorkers: real || env.BOTLING_REMOTE_WORKERS === "1"
-      ? new RemoteWorkers({ dataDir, bundle: join(outDir, "agent", "botling-agent.cjs"), log: (line) => log(`remote: ${line}`) }) : null,
     headConfig: headConfigFor(env, dataDir),
     agyConfig: (profile, config) => {
       const command = resolveAgyRuntime(readSettings(Layout.settings(dataDir)), config.cwd);

@@ -113,7 +113,6 @@ interface Row {
 }
 const UNKNOWN = "nope-plugin";
 const NO_PLUGIN: [string, string] = ["not_found", `No plugin "${UNKNOWN}".`];
-const NO_REMOTE: [string, string] = ["conflict", "Workers on other machines are not available here."];
 const GONE_AGENT: [string, string] = ["not_found", "No such agent."];
 const STORE = { url: "https://raw.githubusercontent.com/william1010121/botling-plugins/main/index.json", official: true, fetchedAt: null, fromCache: false, error: null, offline: false, loading: false, appVersion: null, entries: [], updates: 0 };
 const keys = (value: object) => Object.keys(value).sort();
@@ -124,7 +123,7 @@ const SETTINGS_KEYS = [
   "subagentHourCache", "subagentModel", "titleBar", "updateCheck",
 ];
 const settingsPick = (result: any) => ({ keys: keys(result), botLook: result.botLook, language: result.language, effectiveLanguage: result.effectiveLanguage, appTheme: result.appTheme, claudeWorkerLimit: result.claudeWorkerLimit });
-const botState = { botId: "<uuid>", engines: ["claude"], primary: null, primaryEffective: "claude", model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null, workerMachine: null };
+const botState = { botId: "<uuid>", engines: ["claude"], primary: null, primaryEffective: "claude", model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null };
 
 const rows: Row[] = [
   { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated"] },
@@ -174,15 +173,6 @@ const rows: Row[] = [
     ok: { keys: SETTINGS_KEYS, botLook: "cute", language: null, effectiveLanguage: "en", appTheme: "light", claudeWorkerLimit: 4 } },
   { type: "engineDefaults.applyAll", cmd: () => ({ type: "engineDefaults.applyAll", confirmed: true }), ok: { applied: 4, failed: [] }, events: ["heads.updated", "heads.updated", "heads.updated", "heads.updated"] },
   { type: "bot.settings", cmd: () => ({ type: "bot.settings", botId: MAIN }), ok: botState, events: [] },
-  { type: "machines.view", cmd: () => ({ type: "machines.view" }), ok: { enabled: false, relay: { url: null, state: "off" }, machines: [] }, events: [] },
-  { type: "machines.hosts", cmd: () => ({ type: "machines.hosts" }), err: NO_REMOTE, events: [] },
-  { type: "machines.add", cmd: () => ({ type: "machines.add", host: "box" }), err: NO_REMOTE, events: [] },
-  { type: "machines.pair", cmd: () => ({ type: "machines.pair" }), err: NO_REMOTE, events: [] },
-  { type: "machines.approve", cmd: () => ({ type: "machines.approve", id: "m1" }), err: NO_REMOTE, events: [] },
-  { type: "machines.decline", cmd: () => ({ type: "machines.decline", id: "m1" }), err: NO_REMOTE, events: [] },
-  { type: "machines.revoke", cmd: () => ({ type: "machines.revoke", id: "m1" }), err: NO_REMOTE, events: [] },
-  { type: "machines.remove", cmd: () => ({ type: "machines.remove", id: "m1" }), err: NO_REMOTE, events: [] },
-  { type: "machines.check", cmd: () => ({ type: "machines.check", id: "m1" }), err: NO_REMOTE, events: [] },
   // Settings → Skills: what is read from the host's own skill folders is left out; the shape, the cap and the refusals are the point.
   { type: "skills.view", cmd: () => ({ type: "skills.view" }), pick: (r) => ({ keys: keys(r), max: r.max, pending: r.pending, lastApplied: r.lastApplied }), events: [],
     ok: { keys: ["bots", "common", "lastApplied", "max", "pending", "running", "skills"], max: 12, pending: { add: [], remove: [], whenIdle: false }, lastApplied: null } },

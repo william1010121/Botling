@@ -39,15 +39,11 @@ export class BotSubagentRows {
       const out = agents?.movedOut(bot.engine);
       return bot.subagents.rows(bot.engine).filter((row) => !out?.has(row.id)).map((row) => ({ row, bot }));
     });
-    const remote = this.options.remoteWorkers?.() ?? null;
-    const remoteStatus = (id: string) => { try { return remote?.status?.(id) ?? null; } catch { return null; } };
     const own: SubagentRowView[] = rows.slice(-100).map(({ row, bot }) => {
       const info = agents?.rowInfo?.(bot.engine, row.id);
-      const machine = row.head === "claude" ? remoteStatus(row.id) : null;
       return {
         ...row,
         waitingForNetwork: bot.outage?.subagents.includes(row.id) ?? false,
-        ...(machine ? { machine: { name: machine.machine.slice(0, 64), connected: machine.conn === "up" } } : {}),
         ...(info?.agentId ? { agentId: info.agentId } : {}),
         ...(info?.movable ? { movable: info.movable } : {}),
       };
@@ -64,9 +60,6 @@ export class BotSubagentRows {
     primary.recordsBook.lastRows = text;
     primary.updated();
   }
-
-  /** Its workers' rows may show something new (a remote worker's connection): told only if they changed. */
-  workerRowsChanged() { if (!this.options.primary) this.rowsChanged(); }
 
   /** Every question in its chat still waiting for you. */
   openQuestions(): { id: string; text: string; sourceID?: string }[] {

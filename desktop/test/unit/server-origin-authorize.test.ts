@@ -63,7 +63,7 @@ describe("M5-04b: slotAuthorize for server origins", () => {
     change: { key: "language", value: "en" },
   };
   const readCmd: Command = { type: "chat.snapshot", botId: BOT };
-  const adminCmd = { type: "machines.pair" } as unknown as Command;
+  const adminCmd = { type: "skills.apply" } as unknown as Command;
 
   it("1. allows a valid server origin for reply commands stated as reply, and refuses mismatched stated scope", () => {
     const { roster } = fakeRoster();
@@ -128,7 +128,7 @@ describe("M5-04b: slotAuthorize for server origins", () => {
     });
     expect(authorize(tx, { slot: slot(PEER), cmd: adminCmd, scope: "read" })).toEqual({
       reason: "scope",
-      detail: "machines.pair is not allowed from another server (admin)",
+      detail: "skills.apply is not allowed from another server (admin)",
     });
   });
 

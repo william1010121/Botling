@@ -33,7 +33,7 @@ const TARGET = `bot:${BOT}` as const;
 
 const send = (text: string): Command => ({ type: "chat.send", botId: BOT, text });
 const choose: Command = { type: "chat.choose", botId: BOT, messageId: CARD, index: 0 };
-const adminCmd: Command = { type: "machines.view" };
+const adminCmd: Command = { type: "skills.view" };
 const machineCmd: Command = { type: "settings.set", change: { key: "developerMode", value: true } };
 const callinCancel: Command = { type: "callin.cancel", botId: BOT, callId: "6A0B0000-0000-4000-8000-0000000000D1" };
 

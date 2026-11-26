@@ -13,8 +13,6 @@ import { APP_WORKERS_OFF_TOOLS, ENGINE_LAYER_DEFAULT, ENGINE_OFF_TOOLS, engineLa
 import { CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS } from "../../src/core/agent/claude-workers";
 import { appTools } from "../../src/core/app-tools/registry";
 import { COMMON_SKILLS_PLUGIN, claudeSkillFolders, commonSkillsRoot } from "../../src/core/plugins/engine-skills";
-import { machineConfig } from "../../src/remote/agent/server";
-import { RemoteClaudeHead } from "../../src/remote/head";
 import { CoreSend } from "../../src/core/server/send";
 import { BotHead } from "../../src/core/bot/head";
 import { coreProcessOptions } from "../../src/core/core-process";
@@ -401,50 +399,6 @@ describe("the common skill folder (<data>/common-skills)", () => {
     expect(folder).toBe(join(dir, "plugin-skills", "claude", COMMON_SKILLS_PLUGIN));
     expect(JSON.parse(readFileSync(join(folder!, ".claude-plugin", "plugin.json"), "utf8")).name).toBe("botling-common");
     expect(readFileSync(join(folder!, "skills", "ego", "SKILL.md"), "utf8")).toContain("name: ego");
-  });
-});
-
-describe("a worker on another machine", () => {
-  const withConfigDir = <T>(dir: string, run: () => T): T => {
-    const before = process.env.CLAUDE_CONFIG_DIR;
-    process.env.CLAUDE_CONFIG_DIR = dir;
-    try { return run(); } finally { if (before === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = before; }
-  };
-  const sent = { ...base, engineLayer: true, keepArtifact: false, userSettings: { autoCompactWindow: 1, permissions: { allow: ["Bash(ls:*)"] } }, pluginMcp: { p: {} }, env: { MAC_TOKEN: "mac" } } as HeadConfig;
-  it("keeps the layer's flags and reads this machine's own settings file (its deny rules, env, credential helpers), not the app computer's", () => {
-    const own = temp();
-    writeFileSync(join(own, "settings.json"), JSON.stringify({ autoCompactWindow: 9, apiKeyHelper: "/own/key", env: { HTTPS_PROXY: "http://own:1" }, permissions: { deny: ["Read(.env)"] }, hooks: { Stop: [] } }));
-    const config = withConfigDir(own, () => machineConfig({ cwd: "/work", config: sent } as never));
-    expect(config).toMatchObject({ engineLayer: true, keepArtifact: false, pluginMcp: null, userSettings: { autoCompactWindow: 9, apiKeyHelper: "/own/key", permissions: { deny: ["Read(.env)"] } }, env: { HTTPS_PROXY: "http://own:1" } });
-    // Nothing of the Mac's own file or environment, whatever it sent.
-    expect(JSON.stringify(config)).not.toContain("MAC_TOKEN");
-    expect(config.userSettings).not.toHaveProperty("env");
-    const args = headArguments({ ...config, ...app });
-    expect(flag(args, "--setting-sources")).toBe("project,local");
-    expect(JSON.parse(flag(args, "--settings")!)).toEqual({ autoCompactWindow: 9, apiKeyHelper: "/own/key", permissions: { deny: ["Read(.env)"] } });
-    expect(JSON.stringify(args)).not.toContain("own:1");
-    expect(JSON.parse(flag(args, "--mcp-config")!)).toEqual({ mcpServers: { botling: { type: "sdk", name: "botling" } } });
-  });
-  it("without its own settings file there is nothing carried; without the layer it reads none", () => {
-    const empty = temp();
-    expect(withConfigDir(empty, () => machineConfig({ cwd: "/work", config: sent } as never))).toMatchObject({ userSettings: {}, env: {}, pluginMcp: null });
-    const own = temp();
-    writeFileSync(join(own, "settings.json"), JSON.stringify({ autoCompactWindow: 9, env: { X: "1" } }));
-    const plain = withConfigDir(own, () => machineConfig({ cwd: "/work", config: { ...sent, engineLayer: undefined } } as never));
-    expect(plain).toMatchObject({ userSettings: null, env: {}, pluginMcp: null });
-  });
-  it("the app computer strips its own settings, plugin servers and env before it sends the run (RemoteClaudeHead)", () => {
-    const begun: any[] = [];
-    const session = { begin: (spec: unknown) => { begun.push(spec); }, send() {}, answer() {}, finish() {}, cancel() {} };
-    const head = new RemoteClaudeHead({ config: sent, handlers: {} as never, session: () => session as never });
-    head.start();
-    head.send("Do it", "u1");
-    expect(begun).toHaveLength(1);
-    expect(begun[0].config).toMatchObject({ engineLayer: true, keepArtifact: false, userSettings: null, pluginMcp: null, env: {} });
-    expect(JSON.stringify(begun[0])).not.toContain("MAC_TOKEN");
-    // The caller's own config is not changed.
-    expect(sent.userSettings).toBeTruthy();
-    expect(sent.env).toEqual({ MAC_TOKEN: "mac" });
   });
 });
 

@@ -22,8 +22,6 @@ import { storageItems } from "../storage";
 import { usageView } from "../usage";
 import { Layout } from "../store/workspace";
 import { type ShownChat } from "../workspace";
-import { MACHINE_NAME } from "../../remote/machines";
-import { machineNameFrom } from "../../remote/relay/wire";
 import { ExternalMcpService } from "../external-mcp-service";
 import { agentContributions } from "../plugins/agent-contributions";
 import { pluginMcpServers } from "../agent/engine-layer";
@@ -74,8 +72,6 @@ export class CoreCommands {
   private get imported() { return this.host.imported; }
   private language(...a: Parameters<Core["language"]>) { return this.host.language(...a); }
   private log(...a: Parameters<Core["log"]>) { return this.host.log(...a); }
-  private machinesOr(...a: Parameters<Core["machinesOr"]>) { return this.host.machinesOr(...a); }
-  private machinesView(...a: Parameters<Core["machinesView"]>) { return this.host.machinesView(...a); }
   private mainBot(...a: Parameters<Core["mainBot"]>) { return this.host.mainBot(...a); }
   private get maintainer() { return this.host.maintainer; }
   private makeBot(...a: Parameters<Core["makeBot"]>) { return this.host.makeBot(...a); }
@@ -204,36 +200,6 @@ export class CoreCommands {
       case "settings.set": return this.changeSetting(cmd.change);
       case "engineDefaults.applyAll": return this.applyEngineDefaultsToAll();
       case "bot.settings": return this.bot(cmd.botId).settingsView();
-      case "machines.view": return this.machinesView();
-      case "machines.hosts": return { hosts: this.machinesOr().sshHosts().slice(0, 500) };
-      case "machines.add": {
-        const name = cmd.name?.trim() || undefined;
-        if (name && !MACHINE_NAME.test(name)) throw new ContractError("bad_request", "A machine's name is letters, digits, and . _ @ - (up to 64).");
-        await this.machinesOr().addSsh(cmd.host.trim(), name ?? machineNameFrom(cmd.host.trim()));
-        return this.machinesView();
-      }
-      case "machines.pair": {
-        const { command, expiresAt } = await this.machinesOr().pairRelay();
-        return { command, expiresAt };
-      }
-      case "machines.approve": {
-        const remote = this.machinesOr();
-        const machine = remote.machines.get(cmd.id);
-        if (!machine) throw new ContractError("not_found", "No such machine.");
-        if (machine.via === "relay") {
-          if (!cmd.code?.trim()) throw new ContractError("bad_request", "Type the code the machine shows.");
-          await remote.approveRelay(cmd.id, cmd.code);
-        } else await remote.approveSsh(cmd.id);
-        return this.machinesView();
-      }
-      case "machines.decline": await this.machinesOr().decline(cmd.id); return this.machinesView();
-      case "machines.revoke": this.machinesOr().revoke(cmd.id); return this.machinesView();
-      case "machines.remove": this.machinesOr().remove(cmd.id); return this.machinesView();
-      case "machines.check": {
-        // What the check found (or why it failed) is in the machine's info.
-        try { await this.machinesOr().check(cmd.id); } catch (error) { if (!this.machinesOr().machines.get(cmd.id)?.info?.error) throw error; }
-        return this.machinesView();
-      }
       case "skills.view": return this.host.skills.view();
       case "skills.setBot": this.checkBot(cmd.botId); return this.host.skills.setBot(cmd.botId, cmd.skill, cmd.on);
       case "skills.common": return this.host.skills.common(cmd.skill, cmd.op);

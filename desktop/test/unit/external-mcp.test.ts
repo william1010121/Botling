@@ -26,8 +26,6 @@ import { BotHead } from "../../src/core/bot/head";
 import { coreProcessOptions } from "../../src/core/core-process";
 import { botPrompts, desktopPrompts } from "../../src/core/prompts";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
-import { machineConfig } from "../../src/remote/agent/server";
-import { RemoteClaudeHead } from "../../src/remote/head";
 import { claudeHarness } from "../claude-workers-fake";
 import { tempDir } from "../helpers";
 
@@ -308,7 +306,7 @@ describe("per-bot persistence, hash-verified fail-closed trust, and collision gu
   });
 });
 
-describe("injection, --strict-mcp-config isolation, workers, remote stripping, and permissions", () => {
+describe("injection, --strict-mcp-config isolation, workers, and permissions", () => {
   it("injects only opted-in external MCP into --mcp-config without auto-allowing tools or breaking botling/pluginMcp", () => {
     const ext = {
       tampermonkey: { command: "npx", args: ["-y", "tm"] },
@@ -346,7 +344,7 @@ describe("injection, --strict-mcp-config isolation, workers, remote stripping, a
     expect(safeExternalMcpForLaunch({ constructor: { command: "x" }, bad: "str", ok: { command: "node" } }, {}, "botling")).toEqual({ ok: { command: "node" } });
   });
 
-  it("flows through CoreSend.agentWiring -> BotHead.sessionStart -> coreProcessOptions -> local ClaudeWorkers, and strips for RemoteClaudeHead / machineConfig", async () => {
+  it("flows through CoreSend.agentWiring -> BotHead.sessionStart -> coreProcessOptions -> local ClaudeWorkers", async () => {
     const dir = temp(), home = join(dir, "home"), dataDir = join(dir, "data"), cwdA = join(dir, "botA"), cwdB = join(dir, "botB");
     for (const d of [home, dataDir, cwdA, cwdB]) mkdirSync(d, { recursive: true });
     const tmCfg = { command: "npx", args: ["-y", "tm"], env: { SECRET_KEY: "do-not-ship-remote" } };
@@ -388,20 +386,6 @@ describe("injection, --strict-mcp-config isolation, workers, remote stripping, a
       expect(h.heads[0]!.config.externalMcp).toEqual({ tampermonkey: tmCfg });
       expect(JSON.parse(flag(headArguments(h.heads[0]!.config), "--mcp-config")!).mcpServers.tampermonkey).toEqual(tmCfg);
 
-      // RemoteClaudeHead strips externalMcp BEFORE sending over wire!
-      const begun: Array<{ config: HeadConfig }> = [];
-      const remoteSession = { begin: (spec: { config: HeadConfig }) => { begun.push(spec); }, send() {}, answer() {}, finish() {}, cancel() {} };
-      const remote = new RemoteClaudeHead({ config: headCfgA, handlers: {} as never, session: () => remoteSession as never });
-      remote.start();
-      remote.send("Do it", "u1");
-      expect(begun).toHaveLength(1);
-      expect(begun[0]!.config.externalMcp).toBeNull();
-      expect(JSON.stringify(begun[0])).not.toContain("do-not-ship-remote");
-
-      // Remote machineConfig also strips externalMcp defense-in-depth.
-      const onRemote = machineConfig({ cwd: "/work", config: headCfgA } as never);
-      expect(onRemote.externalMcp).toBeNull();
-      expect(JSON.stringify(onRemote)).not.toContain("do-not-ship-remote");
     } finally {
       if (prevConfigDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = prevConfigDir;

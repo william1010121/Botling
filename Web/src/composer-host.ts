@@ -16,17 +16,14 @@ export interface ModelPreferences {
   /** The ⚙ popover's extra fields (the bot's own settings, as the bot settings page reads them). */
   primaryEffective?: ModelEngine; efforts?: Partial<Record<ModelEngine, string | null>>;
   subagentModel?: string | null; subagentEffort?: string | null; codexWorkers?: CodexWorkerSettings | null;
-  agyWorkerModel?: string | null; agyWorkerEffort?: string | null; workerMachine?: string | null;
+  agyWorkerModel?: string | null; agyWorkerEffort?: string | null;
 }
-export type ModelChange = Partial<Pick<ModelPreferences, 'model' | 'codexModel' | 'agyModel' | 'effort' | 'subagentModel' | 'subagentEffort' | 'codexWorkers' | 'agyWorkerModel' | 'agyWorkerEffort' | 'workerMachine' | 'efforts'>>;
-/** The approved machines Claude workers can run on (Settings › Machines). */
-export interface MachineChoices { enabled: boolean; machines: { name: string; trust: string }[] }
+export type ModelChange = Partial<Pick<ModelPreferences, 'model' | 'codexModel' | 'agyModel' | 'effort' | 'subagentModel' | 'subagentEffort' | 'codexWorkers' | 'agyWorkerModel' | 'agyWorkerEffort' | 'efforts'>>;
 export interface ModelCatalog { status: string; message: string; models: {id: string; name: string; isDefault: boolean; efforts: string[] | null}[] }
 export interface ComposerHost {
   modelSettings?(botID: string): Promise<ModelPreferences>;
   modelCatalog?(botID: string, engine: ModelEngine): Promise<ModelCatalog>;
   configureModels?(botID: string, change: ModelChange): Promise<ModelPreferences>;
-  machines?(botID: string): Promise<MachineChoices>;
   /** Opens this bot's full settings page in the app ("Full settings…" in the ⚙ popover). */
   openBotSettings?(): void;
   searchFiles?(botID: string, query: string): Promise<{files: ProjectFile[]; limited: boolean}>;

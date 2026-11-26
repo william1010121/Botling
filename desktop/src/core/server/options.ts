@@ -39,8 +39,6 @@ export function oneLine(text: string): string {
 }
 
 export interface CoreOptions {
-  /** Workers on other machines (src/remote/service.ts): app_handoff's `machine`; absent: refused. */
-  remoteWorkers?: import("../../remote/service").RemoteWorkers | null;
   quotaRetriever?: import("../quota").QuotaRetriever;
   /** Read-only CLI self-check; production starts it offline after activation. */
   doctor?: Doctor;

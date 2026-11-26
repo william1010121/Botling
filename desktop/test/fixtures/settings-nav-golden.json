@@ -121,11 +121,6 @@
      "plugin": "zed.tools",
      "view": "zed.tools.settings",
      "indent": true
-    },
-    {
-     "id": "machines",
-     "title": "Machines",
-     "terms": "machines remote workers other computer server ssh host relay pair pairing code fingerprint install agent revoke linux 機器 遠端 配對 撤銷"
     }
    ]
   },
@@ -145,14 +140,14 @@
    ]
   }
  ],
- "machines": [
+ "updates": [
   {
-   "title": "Connect",
+   "title": "Advanced",
    "pages": [
     {
-     "id": "machines",
-     "title": "Machines",
-     "terms": "machines remote workers other computer server ssh host relay pair pairing code fingerprint install agent revoke linux 機器 遠端 配對 撤銷"
+     "id": "updates",
+     "title": "Updates",
+     "terms": "updates version release github check new"
     }
    ]
   }
@@ -215,11 +210,6 @@
      "id": "plugins",
      "title": "Plugins",
      "terms": "plugins extensions settings secrets commands panels"
-    },
-    {
-     "id": "machines",
-     "title": "Machines",
-     "terms": "machines remote workers other computer server ssh host relay pair pairing code fingerprint install agent revoke linux 機器 遠端 配對 撤銷"
     }
    ]
   },

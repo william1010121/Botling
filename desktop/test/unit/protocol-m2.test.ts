@@ -271,7 +271,7 @@ describe("protocol M2: scopes", () => {
       checked++;
     }
     expect(checked).toBeGreaterThan(40);
-    for (const type of ["machines.pair", "machines.add", "files.pick", "updates.restart", "settings.get", "project.files", "attachment.file", "agy.runtime.install"] as CommandType[]) {
+    for (const type of ["plugins.secret", "skills.apply", "files.pick", "updates.restart", "settings.get", "project.files", "attachment.file", "agy.runtime.install"] as CommandType[]) {
       expect(remoteCmdRefusal({ type } as Command, everything), type).not.toBeNull();
     }
     // A sample with real arguments where the contract has an easy one, to be sure no argument changes the answer.

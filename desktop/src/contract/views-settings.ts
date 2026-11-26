@@ -366,32 +366,6 @@ export const BotSettingsView = z.strictObject({
   /** Its Antigravity workers' model and effort (bot.json `agyWorkerModel`, `agyWorkerEffort`); null: the same as its Antigravity head. */
   agyWorkerModel: z.string().max(200).nullable().optional(),
   agyWorkerEffort: Effort.nullable().optional(),
-  /** Where its Claude workers run when app_handoff names no machine (bot.json `workerMachine`, Settings › Machines); null: here. */
-  workerMachine: z.string().max(64).nullable().optional(),
 });
 export type BotSettingsView = z.infer<typeof BotSettingsView>;
 
-/**
- * Settings › Machines (remote/service.ts): the machines Claude workers can run on, how each is reached (an ssh host
- * from ~/.ssh/config, or the relay), its trust, and what its last check found. An ssh machine waits for its host key
- * to be approved; a relay machine for the code it shows. The relay install line holds a one-time secret, so it is only
- * in `MachinePairView`.
- */
-export const MachineView = z.strictObject({
-  id: z.string().max(64), name: z.string().max(64), via: z.enum(["ssh", "relay"]), trust: z.enum(["asked", "trusted", "revoked"]),
-  /** ssh: the alias. */
-  host: z.string().max(255).nullable(),
-  /** ssh: the host key's ("SHA256:…"); relay: the agent key's (shown on the machine too). */
-  fingerprint: z.string().max(120).nullable(),
-  /** ssh: the key was already in ~/.ssh/known_hosts. */
-  known: z.boolean(),
-  /** relay: it is waiting for its code here now. */
-  waiting: z.boolean(),
-  /** relay: its agent is connected to the relay. */
-  connected: z.boolean(),
-  info: z.strictObject({ node: z.string().max(100).nullable(), git: z.string().max(200).nullable(), claude: z.string().max(200).nullable(), platform: z.string().max(100).nullable(),
-    at: z.number(), error: z.string().max(2_000).nullable() }).nullable(),
-  /** Workers on it now (running or reconnecting). */
-  workers: z.number().int().nonnegative(),
-});
-export type MachineView = z.infer<typeof MachineView>;

@@ -3,7 +3,7 @@
 // There is no session-only backend: every change is written to the bot's own settings, with the calls the bot settings page
 // makes (`bot.configure`, through `composerHost.configureModels`), which is why the title says "This bot". "Full settings…"
 // opens that page. No skills here, and the engines' own pickers in the "Answer with" row stay as they are.
-import { composerHost, type MachineChoices, type ModelCatalog, type ModelChange, type ModelEngine, type ModelPreferences } from "./composer-host";
+import { composerHost, type ModelCatalog, type ModelChange, type ModelEngine, type ModelPreferences } from "./composer-host";
 import { t } from "./i18n";
 import { ENGINE_ICONS, ENGINE_NAMES } from "./engine-icons";
 
@@ -50,7 +50,6 @@ export class SessionSettings {
   private name = "";
   private settings: ModelPreferences | null = null;
   private catalogs: Partial<Record<ModelEngine, ModelCatalog>> = {};
-  private machines: MachineChoices | null = null;
   private error = "";
   private loading = false;
   private othersOpen = false;
@@ -100,7 +99,6 @@ export class SessionSettings {
     this.name = name;
     this.settings = null;
     this.catalogs = {};
-    this.machines = null;
     this.error = "";
     const panel = document.createElement("div");
     panel.className = "session-popover";
@@ -130,13 +128,11 @@ export class SessionSettings {
       if (epoch !== this.generation) return;
       this.settings = settings;
       this.draw();
-      const [catalogs, machines] = await Promise.all([
-        Promise.all(settings.engines.map(async (engine) => [engine, await composerHost!.modelCatalog!(bot, engine).catch((): ModelCatalog => ({ status: "error", message: "", models: [] }))] as const)),
-        composerHost!.machines ? composerHost!.machines(bot).catch(() => null) : Promise.resolve(null),
-      ]);
+      const catalogs = await Promise.all(
+        settings.engines.map(async (engine) => [engine, await composerHost!.modelCatalog!(bot, engine).catch((): ModelCatalog => ({ status: "error", message: "", models: [] }))] as const),
+      );
       if (epoch !== this.generation) return;
       this.catalogs = Object.fromEntries(catalogs);
-      this.machines = machines;
     } catch (error) {
       if (epoch === this.generation) this.error = error instanceof Error ? error.message : String(error);
     } finally {
@@ -233,22 +229,6 @@ export class SessionSettings {
       const grid = document.createElement("div");
       grid.className = "session-grid";
       grid.append(...this.rowElement(head, busy), ...this.rowElement(workers, busy));
-      // Where its Claude workers run: only a bot with a Claude head, and only when there is a machine to choose (or one is set).
-      const trusted = this.machines?.enabled ? this.machines.machines.filter((machine) => machine.trust === "trusted") : [];
-      const current = settings.workerMachine ?? null;
-      if (settings.engines.includes("claude") && (trusted.length || current)) {
-        const label = document.createElement("div");
-        label.className = "session-label";
-        label.dataset.side = "machine";
-        label.textContent = t("session.runsOn");
-        const options = [{ value: "", label: t("session.thisComputer") }, ...trusted.map((machine) => ({ value: machine.name, label: machine.name }))];
-        // Names match whatever their case (as the core resolves them); the select shows the listed spelling.
-        const listed = current ? options.find((option) => option.value.toLowerCase() === current.toLowerCase()) : undefined;
-        if (current && !listed) options.push({ value: current, label: t("session.notAvailable", { name: current }) });
-        const select = this.select(t("session.runsOn"), listed?.value ?? current ?? "", options, (value) => void this.save({ workerMachine: value || null }), busy || this.loading);
-        select.dataset.field = "workerMachine";
-        grid.append(label, select);
-      }
       panel.append(grid);
       if (others.length) {
         const more = document.createElement("div");

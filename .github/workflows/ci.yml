@@ -146,7 +146,4 @@ jobs:
         if: ${{ !cancelled() }}
       - run: npm run test:reports
         if: ${{ !cancelled() }}
-      - name: Build the botling-agent release assets (never published here)
-        if: ${{ !cancelled() }}
-        run: npm run build && npm run dist:agent && sh -n dist/agent/botling-agent-install.sh && cat dist/agent/SHA256SUMS-agent.txt
 

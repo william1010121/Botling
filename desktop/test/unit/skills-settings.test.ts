@@ -28,7 +28,7 @@ describe("skills commands", () => {
   it("are renderer-only, admin-scoped, and only skills.view is a read", () => {
     for (const type of TYPES) {
       expect(RENDERER_COMMANDS.has(type)).toBe(true); expect(MAIN_COMMANDS.has(type)).toBe(false);
-      expect(COMMAND_SCOPES[type]).toBe(COMMAND_SCOPES["machines.view"]);
+      expect(COMMAND_SCOPES[type]).toBe("admin");
       expect(COMMAND_ROUTES[type]).toBeTruthy();
     }
     expect(READ_COMMANDS.has("skills.view")).toBe(true);
