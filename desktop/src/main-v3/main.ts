@@ -151,7 +151,8 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
     const builtIns = app.isPackaged ? join(process.resourcesPath, "builtin-plugins") : join(root, "out", "builtin-plugins");
     const { runReportCommand } = require("./report-cli") as typeof import("./report-cli");
     const code = await runReportCommand(argv.slice(reportAt + 1), builtIns, process.env, undefined, join(root, "out"));
-    process.exit(code);
+    // Electron can return from process.exit while it schedules quit. Never fall through to the window.
+    return process.exit(code);
   }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   require("./content-install");
