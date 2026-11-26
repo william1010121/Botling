@@ -12,6 +12,7 @@ export interface HeldTag {
   body: string;
   /** When it was held (epoch ms). */
   at: number;
+  revision?: string;
 }
 
 /** The most one plugin may have held, the longest body kept, and how long a held tag waits for its plugin. */
@@ -33,8 +34,9 @@ export class PendingTags {
         if (!Array.isArray(list)) continue;
         const kept = list.flatMap((entry): HeldTag[] => {
           if (!isObject(entry) || !isObject(entry.bot) || typeof entry.bot.id !== "string" || typeof entry.tag !== "string" || typeof entry.body !== "string") return [];
+          if (entry.revision !== undefined && typeof entry.revision !== "string") return [];
           const attributes = isObject(entry.attributes) ? Object.fromEntries(Object.entries(entry.attributes).filter((pair): pair is [string, string] => typeof pair[1] === "string")) : {};
-          return [{ bot: entry.bot as unknown as HeldTag["bot"], tag: entry.tag, attributes, body: entry.body.slice(0, HELD_BODY_MAX), at: typeof entry.at === "number" ? entry.at : 0 }];
+          return [{ ...(typeof entry.revision === "string" ? { revision: entry.revision } : {}), bot: entry.bot as unknown as HeldTag["bot"], tag: entry.tag, attributes, body: entry.body.slice(0, HELD_BODY_MAX), at: typeof entry.at === "number" ? entry.at : 0 }];
         });
         if (kept.length) this.held[plugin] = kept.slice(-HELD_MOST);
       }
@@ -42,9 +44,9 @@ export class PendingTags {
   }
 
   /** Holds a tag for `plugin`; it replaces the one held for the same tag and bot (the last one counts). */
-  hold(plugin: string, bot: HeldTag["bot"], tag: { tag: string; attributes: Record<string, string>; body: string }) {
+  hold(plugin: string, bot: HeldTag["bot"], tag: { revision?: string; tag: string; attributes: Record<string, string>; body: string }) {
     const list = (this.held[plugin] ?? []).filter((entry) => !(entry.tag === tag.tag && entry.bot.id === bot.id));
-    list.push({ bot, tag: tag.tag, attributes: tag.attributes, body: tag.body.slice(0, HELD_BODY_MAX), at: this.now() });
+    list.push({ revision: tag.revision, bot, tag: tag.tag, attributes: tag.attributes, body: tag.body.slice(0, HELD_BODY_MAX), at: this.now() });
     this.held[plugin] = list.slice(-HELD_MOST);
     this.save();
   }

@@ -9,6 +9,7 @@ import { parseReply, setPluginTags } from "../../src/core/reply";
 import { Plugins, type PluginWorld } from "../../src/core/plugins";
 import type { HostCommand, HostHandlers } from "../../src/core/plugins/host-client";
 import { PendingTags, HELD_DAYS, HELD_MOST } from "../../src/core/plugins/pending-tags";
+import { folderHash, OFFICIAL } from "../../src/core/plugins/catalog";
 import { testSealer } from "../../src/core/plugins/secrets";
 
 afterEach(() => setPluginTags([]));
@@ -24,7 +25,7 @@ function plugin(dir: string, name: string, ccb: Record<string, unknown>, root = 
 const running: Plugins[] = [];
 afterEach(async () => { for (const plugins of running.splice(0)) await plugins.shutdown(); });
 
-interface Options { holdLoad?: boolean; ranOn?: Record<string, unknown>; builtIns?: string | null }
+interface Options { approvedWhiteboardRevision?: () => string | null; holdLoad?: boolean; ranOn?: Record<string, unknown>; builtIns?: string | null }
 /** Plugins over a fake host process; `holdLoad`: the host answers `load` only when `releaseLoad` is called. */
 async function setup(dir: string, options: Options = {}) {
   const asked: unknown[][] = [];
@@ -68,10 +69,13 @@ async function setup(dir: string, options: Options = {}) {
       };
     },
   };
-  const plugins = new Plugins({ dataDir: dir, world, node, hostScript: "host.mjs", sealer: testSealer("test-key"), builtIns: options.builtIns ?? null });
+  const name = "botling.whiteboard";
+  const separate = !!options.approvedWhiteboardRevision;
+  const plugins = new Plugins({ approvedWhiteboardRevision: options.approvedWhiteboardRevision, separateHosts: separate, dataDir: dir, world, node, hostScript: "host.mjs", sealer: testSealer("test-key"), builtIns: options.builtIns ?? null });
   running.push(plugins);
   await plugins.start();
-  if (!options.holdLoad) await until(() => plugins.host.running);
+  const host = separate ? plugins.hostFor(name) : plugins.host;
+  if (!options.holdLoad) await until(() => host.running);
   else await until(() => held);
   let nextId = 5000;
   const ask = async (method: string, params: unknown): Promise<any> => {
@@ -82,7 +86,7 @@ async function setup(dir: string, options: Options = {}) {
     if (answer.error) throw new Error(answer.error.message);
     return answer.result;
   };
-  return { plugins, sent, ask, asked, releaseLoad: async () => { held(); await until(() => plugins.host.running); } };
+  return { plugins, sent, ask, asked, releaseLoad: async () => { held(); await until(() => host.running); } };
 }
 
 const TAGS = { contributes: { replyTags: [{ tag: "deploy-status" }] } };
@@ -191,6 +195,63 @@ describe("a reply's tag is not lost while its plugin is not loaded", () => {
     plugins.replyTags(SITE, [{ tag: "deploy-status", attributes: {}, body: "" }]);
     expect(existsSync(join(dir, "plugin-pending-tags.json"))).toBe(false);
   });
+});
+
+it("binds a whiteboard reply and its persisted replay to the enabled, approved official snapshot", async () => {
+  const dir = tempDir("wb-official");
+  const name = "botling.whiteboard", slot = name + ".picture";
+  const folder = join(dir, "plugins", name), stateFile = join(dir, "plugins.json");
+  plugin(dir, name, { contributes: {
+    replyTags: [{ tag: "whiteboard" }],
+    promptSlots: [{ id: slot, slot: "actions.tags", roles: ["bot"], line: "Whiteboard fixture" }],
+  } });
+  const revision = folderHash(folder);
+  let approved: string | null = revision;
+  const source = `https://github.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/${"a".repeat(40)}/${name}`;
+  const record = (sourceUrl: string, hash: string, disabled: string[] = []) => writeFileSync(stateFile, JSON.stringify({
+    installed: { [name]: sourceUrl }, revisions: { [name]: hash }, disabled,
+  }));
+  record(source, revision);
+  const { plugins, sent, releaseLoad } = await setup(dir, { holdLoad: true, approvedWhiteboardRevision: () => approved });
+  const raw = 'Chat <whiteboard name="status">{"n":2}</whiteboard>';
+  const parsed = parseReply(raw);
+  expect(parsed.body).toBe("Chat");
+  const tags = parsed.pluginTags!;
+  expect(tags[0]?.revision).toBe(revision);
+  const available = () => plugins.promptSlots().some(entry => entry.id === slot);
+  expect(available()).toBe(true);
+  const refused = () => {
+    expect(parseReply(raw).body).toBe(raw);
+    expect(available()).toBe(false);
+    plugins.replyTags(SITE, tags);
+    expect(plugins.held.has(name)).toBe(false);
+    expect(hearing(sent)).toEqual([]);
+  };
+  approved = null;
+  refused();
+  approved = revision;
+  record(source + "-copy", revision);
+  refused();
+  record(source, "0".repeat(64));
+  refused();
+  record(source, revision, [name]);
+  refused();
+  record(source, revision);
+  const snapshotFile = join(dir, "plugin-snapshots", revision, "dist", "host.mjs");
+  const original = readFileSync(snapshotFile);
+  writeFileSync(snapshotFile, "altered");
+  refused();
+  writeFileSync(snapshotFile, original);
+  plugins.held.hold(name, { ...SITE, id: "legacy" }, { tag: "whiteboard", attributes: {}, body: "unversioned" });
+  plugins.held.hold(name, { ...SITE, id: "old" }, { ...tags[0]!, revision: "0".repeat(64) });
+  plugins.replyTags(SITE, tags);
+  expect(new PendingTags(join(dir, "plugin-pending-tags.json")).take(name).map(entry => entry.revision))
+    .toEqual([undefined, "0".repeat(64), revision]);
+  await releaseLoad();
+  plugins.replayHeld();
+  expect(hearing(sent)).toEqual([[name, SITE.id, { name: "status" }, '{"n":2}']]);
+  plugins.replyTags(SITE, [{ ...tags[0]!, revision: "0".repeat(64) }]);
+  expect(hearing(sent)).toHaveLength(1);
 });
 
 describe("PendingTags", () => {

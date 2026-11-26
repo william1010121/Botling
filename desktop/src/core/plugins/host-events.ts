@@ -51,6 +51,7 @@ export interface HostEventsHost {
   noteFile(botId: string): string;
   replayHeld(): void;
   replyTagOwners(): Map<string, string>;
+  whiteboardRevision(): string | null;
   shipped(name: string): boolean;
   studioPlugin(name: string): StudioWorld | null;
 }
@@ -116,11 +117,17 @@ export function shipped(this: HostEventsHost, name: string) {
   return this.registry.plugin(name)?.builtIn === true;
 }
 
+function whiteboardMatches(host: HostEventsHost, revision: string | undefined): boolean {
+  if (host.shipped("botling.whiteboard")) return revision === undefined;
+  return revision !== undefined && revision === host.whiteboardRevision();
+}
+
 /** Each tag enabled plugins declare (`replyTags`), with the plugin it goes to: the first by name when two declare it. */
 export function replyTagOwners(this: HostEventsHost): Map<string, string> {
   const owners = new Map<string, string>();
   for (const entry of ofKind(this.registry.contributions(), "replyTag")) {
-    if (HANDED_TAGS[entry.tag] !== undefined && !this.shipped(entry.plugin)) continue;
+    if (HANDED_TAGS[entry.tag] !== undefined && !this.shipped(entry.plugin)
+      && !(entry.tag === "whiteboard" && this.whiteboardRevision())) continue;
     if (!owners.has(entry.tag)) owners.set(entry.tag, entry.plugin);
   }
   return owners;
@@ -136,6 +143,7 @@ export function replyTags(this: HostEventsHost, bot: BotInfo, tags: PluginTag[])
   for (const tag of tags) {
     const plugin = owners.get(tag.tag);
     if (!plugin || !this.loaded(plugin)) continue;
+    if (tag.tag === "whiteboard" && !whiteboardMatches(this, tag.revision)) continue;
     const host = this.hostFor(plugin);
     if (host.runs(plugin) && !this.held.has(plugin)) host.replyTag(plugin, bot, tag);
     else this.held.hold(plugin, bot, tag);
@@ -150,6 +158,7 @@ export function replayHeld(this: HostEventsHost) {
     const host = this.hostFor(plugin);
     if (!this.held.has(plugin) || !this.loaded(plugin) || !host.runs(plugin)) continue;
     for (const entry of this.held.take(plugin)) {
+      if (entry.tag === "whiteboard" && !whiteboardMatches(this, entry.revision)) continue;
       if (this.replyTagOwners().get(entry.tag) === plugin) host.replyTag(plugin, entry.bot, { tag: entry.tag, attributes: entry.attributes, body: entry.body });
     }
   }
@@ -161,7 +170,8 @@ export function replayHeld(this: HostEventsHost) {
  */
 export function promptSlots(this: HostEventsHost) {
   return ofKind(this.registry.contributions(), "promptSlot")
-    .filter((entry) => !CORE_SLOT_ENTRIES.some((core) => core.id === entry.id) || this.shipped(entry.plugin))
+    .filter((entry) => !CORE_SLOT_ENTRIES.some((core) => core.id === entry.id) || this.shipped(entry.plugin)
+      || (entry.plugin === "botling.whiteboard" && entry.id === "botling.whiteboard.picture" && this.replyTagOwners().has("whiteboard")))
     // A line that names a command goes with a plugin shipped with the app only (it tells bots to run that command).
     .filter((entry) => entry.command === undefined || this.shipped(entry.plugin));
 }

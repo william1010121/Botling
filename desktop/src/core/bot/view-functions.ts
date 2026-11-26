@@ -57,7 +57,7 @@ export function streamingText(raw: string): string {
   // Tags in code are examples: they are looked for outside code only (code that is not closed yet counts as code).
   const outside = masked(raw);
   let cut = -1;
-  for (const name of [...BLOCK_TAGS, ...pluginTagNames()]) {
+  for (const name of [...BLOCK_TAGS, ...pluginTagNames(raw)]) {
     const opener = new RegExp(`<${name}(?=[\\s/>]|$)`, "g");
     let open = -1;
     for (const match of outside.matchAll(opener)) open = match.index!;

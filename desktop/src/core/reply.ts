@@ -55,7 +55,7 @@ export interface ReactionAction { messageId: string; emoji: string; present: boo
 export interface CompletionSignal { kind: "end" | "block"; evidence: string }
 
 /** A tag a plugin declared, as the bot wrote it (`<deploy-status env="prod">{"ok":true}</deploy-status>`). */
-export interface PluginTag { tag: string; attributes: Record<string, string>; body: string }
+export interface PluginTag { revision?: string; tag: string; attributes: Record<string, string>; body: string }
 
 export interface Parsed {
   /** Plugins' tags outside code, in order; absent when there are none. */
@@ -94,8 +94,13 @@ export const showTag = () => /<show((?:\s+[A-Za-z-]+\s*=\s*(?:"[^"]*"|'[^']*'))+
 /** The tags plugins declare now (set by the core when its plugins change); parseReply reads them by default. */
 let declaredTags: readonly string[] = [];
 const tagName = (tag: string) => /^[a-z][a-z0-9-]{0,39}$/.test(tag);
-export function setPluginTags(tags: readonly string[]) { declaredTags = [...new Set(tags)].filter(tagName); }
-export const pluginTagNames = (): readonly string[] => declaredTags;
+let externalWhiteboard: (() => string | null) | undefined;
+export function setPluginTags(tags: readonly string[], whiteboard?: () => string | null) {
+  declaredTags = [...new Set(tags)].filter(tagName);
+  externalWhiteboard = whiteboard;
+}
+export const pluginTagNames = (reply?: string): readonly string[] =>
+  (reply === undefined || reply.includes("<whiteboard")) && externalWhiteboard?.() ? [...declaredTags, "whiteboard"] : declaredTags;
 const declaredTag = (tags: readonly string[]) => new RegExp(`<(${tags.join("|")})((?:\\s+[A-Za-z-]+(?:\\s*=\\s*(?:"[^"]*"|'[^']*'))?)*)\\s*(?:\\/>|>\\s*([\\s\\S]*?)\\s*<\\/\\1>)`, "g");
 /**
  * Plugin tags whose body is also meant for the chat: only the tag itself leaves the reply, its words stay as plain text (`<pin-say>` of botling.pin-area: a card's
@@ -228,7 +233,9 @@ export function parseReply(reply: string, tags: readonly string[] = declaredTags
 
   // Plugins' tags: every one leaves the text and is handed on, in order.
   const pluginTags: PluginTag[] = [];
+  const revision = tags === declaredTags && reply.includes("<whiteboard") ? externalWhiteboard?.() : null;
   const own = tags.filter(tagName);
+  if (revision) own.push("whiteboard");
   if (own.length) for (const hit of hits(declaredTag(own), mask).reverse()) {
     const name = group(text, hit, 0);
     const body = group(text, hit, 2);
@@ -242,7 +249,7 @@ export function parseReply(reply: string, tags: readonly string[] = declaredTags
       else replace(hit.index, hit.length, "");
       continue;
     }
-    pluginTags.unshift({ tag: name, attributes: attributes(group(text, hit, 1)), body: body.slice(0, PLUGIN_TAG_BODY_MAX) });
+    pluginTags.unshift({ tag: name, attributes: attributes(group(text, hit, 1)), body: body.slice(0, PLUGIN_TAG_BODY_MAX), ...(name === "whiteboard" && revision ? { revision } : {}) });
     replace(hit.index, hit.length, "");
   }
 

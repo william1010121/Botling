@@ -150,11 +150,13 @@ function plainSignature(folder: string, base = folder): string[] | null {
   return lines.sort();
 }
 
-const reportInstall = z.object({
+const installRecord = (name: string) => z.object({
   disabled: z.array(z.string()).optional(),
-  installed: z.object({ "botling.report": z.string() }),
-  revisions: z.object({ "botling.report": z.string().regex(/^[0-9a-f]{64}$/) }),
+  installed: z.object({ [name]: z.string() }),
+  revisions: z.object({ [name]: z.string().regex(/^[0-9a-f]{64}$/) }),
 });
+
+const releaseInstalls = { "botling.report": installRecord("botling.report"), "botling.whiteboard": installRecord("botling.whiteboard") };
 
 function officialInstallSource(name: string, source: string): boolean {
   const prefix = `https://github.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/`;
@@ -395,14 +397,18 @@ export class PluginRegistry {
 
   /** Read enablement, installation source and revision from one persisted record at the point of use. */
   reportInstallMatches(revision: string): boolean {
-    const name = "botling.report", folder = join(this.library, name);
+    return this.releaseInstallMatches("botling.report", revision);
+  }
+
+  releaseInstallMatches(name: "botling.report" | "botling.whiteboard", revision: string): boolean {
+    const folder = join(this.library, name);
     try {
-      const state = reportInstall.parse(JSON.parse(readFileSync(this.stateFile, "utf8")));
+      const state = releaseInstalls[name].parse(JSON.parse(readFileSync(this.stateFile, "utf8")));
       const plugin = this.plugin(name);
       return !!plugin?.enabled && !plugin.builtIn && plugin.folder === folder
         && !(this.builtIns && lstatSync(join(this.builtIns, name), { throwIfNoEntry: false }))
         && !state.disabled?.includes(name) && state.revisions[name] === revision
-        && officialInstallSource(name, state.installed[name])
+        && officialInstallSource(name, state.installed[name] ?? "")
         && this.revisionVerified(name, folder, false, revision);
     } catch { return false; }
   }

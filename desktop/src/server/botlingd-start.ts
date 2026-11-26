@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { coreProcessOptions, plainHostNode } from "../core/core-process";
 import { PhaseMarks } from "../core/phase-marks";
 import { Core } from "../core/server";
-import { approvedReportRevision } from "./report-approval";
+import { approvedReportRevision, approvedReleaseRevision } from "./report-approval";
 import { type StreamId } from "../protocol";
 import { BOTLINGD_VERSION, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, SERVER_NAME, storeKeyOf } from "./botlingd-config";
 import { BotlingdEngine } from "./botlingd-engine";
@@ -111,6 +111,7 @@ export async function startCore(s: Ctx): Promise<Partial<Ctx>> {
     mainBotId: ids.main,
     maintainerId: ids.maintainer,
     mayRunServerPart: (name, codeHash) => mayRunPluginServerPart(() => hub.reader(), `srv:${serverId}`, name, codeHash),
+    approvedWhiteboardRevision: () => approvedReleaseRevision(hub.reader(), `srv:${serverId}`, "botling.whiteboard"),
     approvedReportRevision: () => approvedReportRevision(hub.reader(), `srv:${serverId}`),
     separateHosts: true,
     pluginWritten: (name, botId) => { pendingBotWrites.set(name, { botId, at: Date.now() }); void later.syncPlugins(); },

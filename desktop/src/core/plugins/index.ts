@@ -135,7 +135,7 @@ export class Plugins {
     };
     this.registry.onPluginWritten = (name) => world.pluginWritten?.(name);
     this.registry.onChanged = () => this.sync();
-    setPluginTags([...this.replyTagOwners().keys()]);
+    this.syncReplyTags();
   }
 
   /** Opens the sealed secrets, then starts the host for the plugins that are on. */
@@ -274,9 +274,28 @@ export class Plugins {
     return client.request("report.render", { args }, name, client.timing.call);
   }
 
+  whiteboardRevision(): string | null {
+    const name = "botling.whiteboard";
+    if (!this.loaded(name) || !this.hosts.has(name)) return null;
+    try {
+      const revision = this.options.approvedWhiteboardRevision?.();
+      if (!revision || !/^[0-9a-f]{64}$/.test(revision)) return null;
+      const dir = join(this.snapshotRoot, revision);
+      return this.hostMeta.get(name)?.dir === dir && this.registry.releaseInstallMatches(name, revision)
+        && this.registry.revisionVerified(name, dir, true, revision) ? revision : null;
+    } catch { return null; }
+  }
+
+  private syncReplyTags() {
+    const owners = this.replyTagOwners();
+    const external = !this.shipped("botling.whiteboard") && ofKind(this.registry.contributions(), "replyTag")
+      .some(entry => entry.plugin === "botling.whiteboard" && entry.tag === "whiteboard");
+    setPluginTags([...owners.keys()].filter(tag => !external || tag !== "whiteboard"), external ? () => this.whiteboardRevision() : undefined);
+  }
+
   private sync() {
     // Bots' replies lose the tags plugins declare from the start (the host may not run yet: they are dropped then).
-    setPluginTags([...this.replyTagOwners().keys()]);
+    this.syncReplyTags();
     if (!this.started) return;
     // Startup timing: what a sync spends where, written only when it took 100 ms or more.
     const marks = new PhaseMarks(this.options.phaseLog, "plugins sync", undefined, 100);

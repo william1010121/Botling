@@ -196,7 +196,7 @@ export class CoreSend {
       heads: heads && heads.engines.length > 1 ? { engines: heads.engines, handoffs: heads.handoffs, limits: heads.limits } : null,
       workingFolder: workingFolder !== profile.folder ? workingFolder : null,
       parentName: profile.parent ? this.profiles.find((candidate) => candidate.id === profile.parent)?.name ?? null : null,
-    }), { ...profile, specialSkills: engine === "claude" ? this.specialSkillsReady(profile).linked : [] }, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots()), rules, maintainer);
+    }), { ...profile, specialSkills: engine === "claude" ? this.specialSkillsReady(profile).linked : [] }, engine, claudeWorkersMode(this.settingsFile() ?? {}) === "app", withPluginSlots(this.promptSlots(), []), rules, maintainer);
   }
 
   /** The skills only this bot has (special-skills.ts; settings.json `botSkills`): the ones some source has. Reads only. */
@@ -239,7 +239,7 @@ export class CoreSend {
     return makeContext(input, {
       profile, engine,
       claudeWorkers: claudeWorkersMode(this.settingsFile() ?? {}) === "app",
-      slots: withPluginSlots(this.promptSlots()),
+      slots: withPluginSlots(this.promptSlots(), []),
       rules: activeRules,
     });
   }
