@@ -89,6 +89,19 @@ describe("the registry with built-in plugins", () => {
     expect(replaced.webSpecs().find((spec) => spec.name === "ccb-latex")!.builtIn).toBeUndefined();
   });
 
+  it.each(["botling.catchup", "botling.chat-extras"])("restores %s web assets when enabled again", (name) => {
+    const library = join(tempDir("chat-plugin-toggle"), "plugins");
+    const plugins = registry(library);
+    const original = plugins.webSpecs().find(spec => spec.name === name);
+    expect(original?.source).toContain("activate");
+    expect(original?.styles.length).toBeGreaterThan(0);
+    plugins.setEnabled(name, false);
+    const reopened = registry(library);
+    expect(reopened.webSpecs().some(spec => spec.name === name)).toBe(false);
+    reopened.setEnabled(name, true);
+    expect(reopened.webSpecs().find(spec => spec.name === name)).toEqual(original);
+  });
+
   it("runs botling.chat-extras' web part with its stylesheet, and the paste limits settings.json had", () => {
     const dir = tempDir("builtin-chat-extras");
     const plugins = registry(join(dir, "plugins"));

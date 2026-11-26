@@ -1,7 +1,6 @@
 // The chat frame (app://botling/chat.html): the Swift app's chat page from Web/src, unchanged,
 // fed with state by the app page. On top of it the desktop adds what the page does not have yet:
-// a Stop button in the input box. KaTeX is the built-in ccb-latex plugin and summaries the built-in
-// botling.catchup, which arrive with the other plugins' web parts (Botling Web bundles them).
+// a Stop button in the input box. The core supplies the enabled plugins' web parts.
 import "../theme";
 import { unpackChatAvatars } from "../chat-avatar-wire";
 import { observeTraceEditor } from "./input-trace-chat";
@@ -24,12 +23,8 @@ import { applyPatch } from "../../../../Web/src/patch";
 import { setComponentTokens } from "../../../../Web/src/component-tokens";
 import type { ChatState } from "../../../../Web/src/types";
 import { keepDraft, keptDrafts, pageDraftStore } from "./draft-keep";
-import chatExtras from "../../../builtin-plugins/botling.chat-extras/package.json";
-import catchup from "../../../builtin-plugins/botling.catchup/package.json";
 import board from "../../../builtin-plugins/botling.board/package.json";
 
-declare const __CHAT_EXTRAS_SOURCE__: string;
-declare const __CATCHUP_SOURCE__: string;
 declare const __BOARD_SOURCE__: string;
 
 observeTraceEditor();
@@ -199,23 +194,8 @@ installEscapeStop({
   words: () => t("composer.escapeAgain"),
 });
 
-// The legacy standalone page carries these web parts. Desktop receives current specs from the core.
-const defaults = (settings: Record<string, { default: unknown }>) => Object.fromEntries(Object.entries(settings).map(([key, setting]) => [key, setting.default]));
+// The legacy standalone page carries the board. Other web parts follow the registry.
 const standalone = WEB ? [{
-  name: chatExtras.name,
-  version: chatExtras.version,
-  source: __CHAT_EXTRAS_SOURCE__,
-  styles: [new URL("plugins/botling.chat-extras/chat-extras.css", location.href).toString()],
-  settings: defaults(chatExtras.ccb.contributes.settings),
-  commands: [],
-}, {
-  name: catchup.name,
-  version: catchup.version,
-  source: __CATCHUP_SOURCE__,
-  styles: catchup.ccb.styles.map((style) => new URL(`plugins/${catchup.name}/${style}`, location.href).toString()),
-  settings: defaults(catchup.ccb.contributes.settings),
-  commands: [],
-}, {
   name: board.name,
   version: board.version,
   source: __BOARD_SOURCE__,

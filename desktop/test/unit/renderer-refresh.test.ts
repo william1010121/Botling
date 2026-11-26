@@ -14,7 +14,7 @@ function fixture() {
   const root = join(repo, "desktop"), outdir = join(root, "out/renderer");
   const put = (path: string, body: string) => { const file = join(repo, path); mkdirSync(resolve(file, ".."), { recursive: true }); writeFileSync(file, body); };
   put("desktop/src/renderer/main.tsx", 'globalThis.shellVersion = "shell-one"; globalThis.mode = process.env.NODE_ENV;');
-  put("desktop/src/renderer/chat-frame/entry.ts", 'globalThis.chatVersion = "chat-one"; globalThis.extras = __CHAT_EXTRAS_SOURCE__; globalThis.board = __BOARD_SOURCE__;');
+  put("desktop/src/renderer/chat-frame/entry.ts", 'globalThis.chatVersion = "chat-one"; globalThis.board = __BOARD_SOURCE__;');
   put("desktop/src/renderer/index.html", '<div id="root"></div><script src="renderer.js"></script>');
   put("desktop/src/renderer/styles.css", '@import "../../../Web/src/tokens.css";\n.shell { color: red; }');
   put("desktop/src/renderer/ModelPicker.css", '.model-picker { color: red; }');
@@ -24,10 +24,6 @@ function fixture() {
   put("Web/src/chat.css", '@import "tokens.css";\n.chat { color: red; }');
   put("Web/src/tokens.css", ':root { --token: red; }');
   put("desktop/builtin-plugins/ccb-latex/src/web.ts", 'export const version = "latex-one";');
-  put("desktop/builtin-plugins/botling.chat-extras/src/web.ts", 'export const version = "extras-one";');
-  put("desktop/builtin-plugins/botling.chat-extras/src/chat-extras.css", '.image-gallery { display: grid; }');
-  put("desktop/builtin-plugins/botling.catchup/src/web.ts", 'export const version = "catchup-one";');
-  put("desktop/builtin-plugins/botling.catchup/catchup.css", '.catchup-head { color: red; }');
   put("desktop/builtin-plugins/botling.board/src/web.ts", 'export const version = "board-one";');
   put("desktop/builtin-plugins/botling.board/src/board.css", '.board-grid { display: grid; }');
   // A real build refuses a tree without exactly one MIN_FE_VERSION under desktop/src (M7-10c, fe-build-manifest.mjs): the scratch tree carries one like the real tree.
@@ -51,7 +47,6 @@ it("renderer-only publication keeps main/core/preload output and retains success
   expect(JSON.parse(f.read("fe-build-manifest.json")).shell.minFeVersion).toBe("9.9.9-fixture");
   // The desktop's chat page loads ccb-latex from out/builtin-plugins like any plugin; only Botling Web bundles it.
   expect(f.read("chat.js")).not.toContain("latex-one");
-  expect(f.read("chat.js")).not.toContain("extras-one");
   expect(f.read("chat.js")).not.toContain("board-one");
   expect(existsSync(join(f.outdir, "plugins"))).toBe(false);
   const original = f.read("renderer.js");
