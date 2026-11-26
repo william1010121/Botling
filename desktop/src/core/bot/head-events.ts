@@ -12,7 +12,6 @@ import { isAgyConversationGone } from "../agent/agy-acp";
 import type { CodexItem } from "../agent/codex";
 import { monitorTask, type CommandMonitor } from "../agent/monitors";
 import type { HeadExit } from "../agent/head";
-import { T3ClaudeHead } from "../agent/t3-bridge/claude-head";
 import { commandEnded, ReplyText, type CommandState, type StreamItem } from "../agent/stream";
 import type { ApprovalAnswerer, HostFacts } from "../agent-registry";
 import { backgroundOutputFile } from "../background-work";
@@ -551,19 +550,6 @@ export class HeadEvents {
     this.updated();
   }
 
-  onClaudeTransportRetired(head: AgentHead, pid: number) {
-    if (pid > 0) this.options.ledger.forget(pid);
-    if (head !== this.head) return;
-    this.host.headRun.sessionCost = { last: 0 };
-    this.turns.midTurnEnded(head);
-    this.turns.ignoreNone();
-    this.progress.retryingEnded();
-    if (this.subagents.stopRunning()) this.saveSubagents();
-    this.stopTasks(true);
-    if (!this.ending.has(head)) this.drained(head);
-    this.updated();
-  }
-
   onExit(head: AgentHead, exit: HeadExit) {
     if (head.pid > 0) this.options.ledger.forget(head.pid);
     this.drained(head);
@@ -587,11 +573,10 @@ export class HeadEvents {
     if (this.subagents.stopRunning()) this.saveSubagents();
     const why = `${exit.signal ?? exit.code}`;
     const turn = this.turn;
-    const missingSession = head instanceof T3ClaudeHead ? exit.resumeMissing === true : exit.silent;
     let failedTurn = false;
     if (turn?.open && turn.head === head) {
       // A resume of a session claude (or Antigravity: its conversation is not found) no longer has: start a new session and send the message again, once.
-      if (!exit.setupFailed && !this.restartRecovery && (this.engine !== "agy" || isAgyConversationGone(exit.stderr)) && missingSession && this.session.started && !turn.retried && !exit.expected && (turn.origin !== "tidy" || (turn.guest && this.engine === "agy")) && turn.origin !== "background") {
+      if (!this.restartRecovery && (this.engine !== "agy" || isAgyConversationGone(exit.stderr)) && exit.silent && this.session.started && !turn.retried && !exit.expected && (turn.origin !== "tidy" || (turn.guest && this.engine === "agy")) && turn.origin !== "background") {
         this.log(`resuming session ${this.session.sessionId} failed (${why}: ${exit.stderr.slice(0, 200)}); starting a new session`);
         this.newSession();
         this.store.saveHead(this.session);
@@ -608,15 +593,11 @@ export class HeadEvents {
     const deferred = this.turns.takeBack();
     if (deferred?.open) this.finishTurn(deferred, "failed", `The agent exited (${why}) before it began this message.`);
     // What it left running in the background went with its process (a Claude worker is its own: it goes on past a restart).
-    this.stopTasks(exit.interruptedTransport === true || (exit.expected && this.restarting === head));
+    this.stopTasks(exit.expected && this.restarting === head);
     this.log(`head exited (${why})${exit.expected ? "" : " unexpectedly"}`);
     if (exit.expected && this.restarting === head) {
       // Ended to start again before a message: the same session goes on (`--resume`).
       this.host.restartEnded();
-    } else if (exit.setupFailed || exit.interruptedTransport) {
-      // A startup failure says nothing about the saved provider conversation.
-      this.briefingDue();
-      this.store.saveHead(this.session);
     } else if ((this.restartRecovery && !(exit.expected && this.engine === "claude")) || (exit.expected && this.engine === "agy")) {
       // agy resumes by its actual conversation ID after cancel, sleep or shutdown.
       this.briefingDue();
@@ -633,8 +614,7 @@ export class HeadEvents {
         // Preserve identity across failed resumes, the next explicit message and app restart.
         this.store.saveSetting("agyRecovery", { sessionId: this.session.sessionId, state: "resume-required", reason: exit.stderr.slice(-1000) || why });
         this.briefingDue();
-      } else if (head instanceof T3ClaudeHead) this.briefingDue();
-      else this.newSession();
+      } else this.newSession();
       this.store.saveHead(this.session);
       if (lostToNetwork) {
         const shown = this.outage !== null;

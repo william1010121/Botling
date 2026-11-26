@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { writeFileAtomic } from "../durable/atomic";
-import { chartInjectorModel, engineBackendStamp, launchSettings, readSettings, seedEngineDefaults } from "../settings";
+import { chartInjectorModel, launchSettings, readSettings, seedEngineDefaults } from "../settings";
 import { HANDED_OUT, botName, firstLine, folderURLText, nextAvatar, prepareNotesFolder, removeProjectRow, saveProjectRow, updateProjectRow } from "../projects";
 import { ContractError, PROTOCOL_VERSION, rowPromptPreview, type SubagentRowView } from "../../contract";
 import { Bot } from "../bot";
@@ -26,7 +26,6 @@ import { commonSkillsStamp } from "../plugins/engine-skills";
 import { siteToolsFolder } from "../site-tools-guard";
 import type { CodexThreads } from "../agent/codex";
 import type { maintainerEditorBinding } from "../agent/component-editor";
-import { CoreT3Services } from "./t3-services";
 
 export class CoreBots {
   constructor(private readonly host: Core) {}
@@ -76,13 +75,6 @@ export class CoreBots {
   profiles: BotProfile[] = [];
 
   newBot!: (profile: BotProfile) => Bot;
-
-  private madeT3?: CoreT3Services;
-  get hasT3(): boolean { return Boolean(this.madeT3?.started); }
-  t3Services(): CoreT3Services {
-    return (this.madeT3 ??= this.options.t3Services ?? new CoreT3Services({ ledger: this.ledger, outDir: this.options.outDir, stateDir: join(this.options.dataDir, "t3-state") }));
-  }
-  closeT3(): Promise<void> | undefined { return this.madeT3?.close(); }
 
   /** Makes the `Bot` for a profile (`newBot` adds it to `bots`): what it is given from the core's options and the plugins, every callback reading the core when asked. */
   build(profile: BotProfile, threads: CodexThreads, editorBinding: ReturnType<typeof maintainerEditorBinding>): Bot {
@@ -152,18 +144,13 @@ export class CoreBots {
       pluginTags: (bot, tags) => this.plugins.replyTags(this.botInfo(bot), tags),
       plugins: () => this.agentWiring(profile),
       // The special skills (special-skills.ts) are in the stamp: a change restarts this bot's head once it is free.
-      pluginStamp: () => {
-        const raw = readSettings(Layout.settings(this.options.dataDir));
-        return [
-          ...agentStamp(this.plugins.registry),
-          ...commonSkillsStamp(join(this.options.dataDir, "common-skills")),
-          ...engineBackendStamp(raw, [bot.engine, ...bot.headsSettings.engines]),
-          ...specialSkillsStamp(this.specialSkills(profile)),
-          ...externalMcpStamp(raw, profile, { pluginMcp: pluginMcpServers(agentContributions(this.plugins.registry).claude) }),
-        ];
-      },
+      pluginStamp: () => [
+        ...agentStamp(this.plugins.registry),
+        ...commonSkillsStamp(join(this.options.dataDir, "common-skills")),
+        ...specialSkillsStamp(this.specialSkills(profile)),
+        ...externalMcpStamp(readSettings(Layout.settings(this.options.dataDir)), profile, { pluginMcp: pluginMcpServers(agentContributions(this.plugins.registry).claude) }),
+      ],
       launch: () => launchSettings(readSettings(Layout.settings(this.options.dataDir))),
-      t3Services: () => this.t3Services(),
       // (Asked while the bots are made, before the conversations exist.)
       guest: () => this.conversations?.speakers.get(profile.id) ?? null,
       callIns: () => this.conversations?.callIns(profile.id) ?? [],

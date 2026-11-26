@@ -73,7 +73,6 @@ export function updateChannel(env: Record<string, string | undefined>, v3Window:
 export interface UpdaterOptions {
   current: string;
   channel?: string;
-  checksDisabled?: boolean;
   updater: UpdaterLike;
   /** Whether Settings has the check on (asked each time: the core keeps settings.json). */
   enabled: () => Promise<boolean>;
@@ -129,19 +128,17 @@ export class Updater {
 
   /** The state as last known, without fetching. */
   view(enabled: boolean): UpdateView {
-    const disabled = this.options.checksDisabled === true;
-    const saved = disabled ? null : this.options.load();
+    const saved = this.options.load();
     const newer = saved?.newer && this.stillNewer(saved.newer) ? saved.newer : null;
     return {
-      current: this.options.current, enabled: !disabled && enabled, newer, checkedAt: saved?.checkedAt ?? null, error: this.error,
-      installError: this.options.unavailable(), readyVersion: this.ready,
-      downloadPercent: disabled ? null : this.percent,
+      current: this.options.current, enabled, newer, checkedAt: saved?.checkedAt ?? null, error: this.error,
+      installError: this.options.unavailable(), readyVersion: this.downloaded,
+      downloadPercent: this.percent,
     };
   }
 
   /** Checks when on and due (or always when `manual`); one check at a time. */
   async check(manual: boolean): Promise<UpdateView> {
-    if (this.options.checksDisabled) return this.view(false);
     const enabled = await this.options.enabled();
     if (!manual && !enabled) return this.view(false);
     const saved = this.options.load();
@@ -165,7 +162,6 @@ export class Updater {
 
   /** Downloads the newer release (electron-updater verifies it against the feed's checksum and the platform signature). */
   async download(): Promise<UpdateView> {
-    if (this.options.checksDisabled) throw new Error(this.options.unavailable() ?? "Updates are disabled.");
     const enabled = await this.options.enabled();
     const why = this.options.unavailable();
     if (why) throw new Error(why);
@@ -182,17 +178,16 @@ export class Updater {
   }
 
   /** The version downloaded and ready to install, or null. */
-  get ready(): string | null { return this.options.checksDisabled ? null : this.downloaded; }
+  get ready(): string | null { return this.downloaded; }
 
   /** Quits and installs the downloaded release (the caller has saved running work first). */
   restart() {
-    if (!this.ready) throw new Error("Nothing is downloaded yet.");
+    if (!this.downloaded) throw new Error("Nothing is downloaded yet.");
     this.options.updater.quitAndInstall(true, true);
   }
 
   /** The page to open for the newer release, or null. */
   releasePage(): string | null {
-    if (this.options.checksDisabled) return null;
     const newer = this.options.load()?.newer;
     return newer && this.stillNewer(newer) && newer.url.startsWith(RELEASE_PAGE) ? newer.url : null;
   }

@@ -1,7 +1,7 @@
-// Builds Botling 2 or 3 for distribution, or an unpacked local Botling 4 candidate.
+// Builds Botling 2.0 (or Botling 3 with --v3) for distribution:
 // `node scripts/package.mjs [--v3] [--mac|--win|--linux] [--dir]`
-// `node scripts/package.mjs --v4 --dir`
-// Bundles out/ and mobile/dist/ and invokes electron-builder. It never publishes.
+// (npm run dist:mac). Bundles out/ and mobile/dist/, then runs electron-builder with
+// electron-builder.config.cjs (or electron-builder.v3.config.cjs when --v3 is set). It never publishes.
 // Signing: uses CSC_LINK/CSC_NAME when given. On local macOS builds (not CI, and without
 // CSC_IDENTITY_AUTO_DISCOVERY=false), probes Keychain for a valid Developer ID Application certificate
 // for Team FR6FXUQLQH (override with BOTLING_SIGN_TEAM_ID); if none matches, disables auto-discovery and
@@ -27,11 +27,8 @@ const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const SECURITY_FIND_IDENTITY_TIMEOUT_MS = 5_000;
 
 export function resolveBuilderConfigPath(args = [], root = desktop) {
-  const allowed = new Set(["--v3", "--v4", "--mac", "--win", "--linux", "--dir"]);
-  if (args.some(arg => !allowed.has(arg))) throw new Error("Unrecognized packaging option.");
-  if (args.includes("--v3") && args.includes("--v4")) throw new Error("Choose one packaging profile.");
-  if (args.includes("--v4")) return join(root, "electron-builder.v4.config.cjs");
-  return join(root, args.includes("--v3") ? "electron-builder.v3.config.cjs" : "electron-builder.config.cjs");
+  const filename = args.includes("--v3") ? "electron-builder.v3.config.cjs" : "electron-builder.config.cjs";
+  return join(root, filename);
 }
 
 /** Parse `security find-identity -v -p codesigning` output and return the first valid
@@ -125,11 +122,6 @@ export function assertV3ReleaseVersion(args, env, packageVersion) {
 }
 
 export async function runPackage(args = process.argv.slice(2)) {
-  const configPath = resolveBuilderConfigPath(args);
-  const candidate = args.includes("--v4");
-  if (candidate && (!args.includes("--dir") || process.env.BOTLING_RELEASE_BUILD === "1")) {
-    throw new Error("The Botling 4 candidate requires a local --dir build.");
-  }
   assertV3ReleaseVersion(args, process.env, JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")).version);
   const workDrive = (() => {
     const dir = process.env.BOTLING_DEV_WORK_DIR?.trim() || "/Volumes/My-SSD/botling-work";
@@ -145,9 +137,7 @@ export async function runPackage(args = process.argv.slice(2)) {
   // Local macOS builds auto-detect a valid Developer ID Application certificate for Team FR6FXUQLQH
   // (override with BOTLING_SIGN_TEAM_ID) unless CSC_LINK/CSC_NAME is already set, CI is active, or
   // CSC_IDENTITY_AUTO_DISCOVERY=false. Without a match, keep auto-discovery off so unrelated certs are never used.
-  const signing = candidate
-    ? { detectedIdentity: null, envPatch: { CSC_IDENTITY_AUTO_DISCOVERY: "false" } }
-    : resolveMacSigningEnv(process.env);
+  const signing = resolveMacSigningEnv(process.env);
   Object.assign(process.env, signing.envPatch);
   if (signing.detectedIdentity) {
     console.log(`[package] signing with local certificate: ${signing.detectedIdentity}`);
@@ -167,7 +157,7 @@ export async function runPackage(args = process.argv.slice(2)) {
   if (args.includes("--win")) platforms.push(Platform.WINDOWS);
   if (args.includes("--linux")) platforms.push(Platform.LINUX);
   if (!platforms.length) platforms.push(Platform.current());
-  const config = (await import(pathToFileURL(configPath).href)).default;
+  const config = (await import(pathToFileURL(resolveBuilderConfigPath(args, desktop)).href)).default;
   // The config's targets (macOS: an arm64 zip and DMG), or with --dir only the unpacked app (for this machine's arch).
   const targets = new Map();
   for (const platform of platforms) {

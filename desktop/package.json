@@ -41,7 +41,6 @@
     "release:check": "node scripts/release-check.mjs",
     "test:release": "node --test scripts/release-check.test.mjs",
     "check:lines": "node scripts/check-lines.mjs",
-    "check:t3-boundary": "node scripts/check-t3-boundary.mjs",
     "check:move": "node scripts/check-move.mjs",
     "check:shell-version": "node scripts/check-shell-version.mjs"
   },

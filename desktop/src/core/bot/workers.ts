@@ -3,8 +3,6 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { type SubagentRowView, type Event } from "../../contract";
 import { ClaudeHead } from "../agent/head";
-import { createFallbackT3Services } from "../agent/t3-bridge/agy-head";
-import { T3ClaudeHead } from "../agent/t3-bridge/claude-head";
 import type { CodexItem } from "../agent/codex";
 import type { StreamItem } from "../agent/stream";
 import { isWorkerHost, isWorkerType, type WorkerHost, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
@@ -191,16 +189,15 @@ export class BotWorkers {
     return "ask";
   }
 
-  /** Ask a worker at work to wrap up. Native Claude may answer later with its steer outcome. */
-  askForHandoff(subagentId: string, text: string): boolean | Promise<WorkerSendResult> {
+  /** Sends a worker at work the wrap-up request (false: not sent: it is not at work, not a worker, or its engine cannot be steered). */
+  askForHandoff(subagentId: string, text: string): boolean {
     const holder = this.members.find((bot) => bot.subagents.find(subagentId));
     const found = holder?.subagents.find(subagentId);
     const host = found ? holder?.workerHostFor(found.id) : null;
     if (!host?.steersRunning || !found) return false;
     if (host.listWorkers().find((worker) => worker.id === found.id)?.state !== "running") return false;
     const sent = host.sendToWorker(found.id, text);
-    if (sent instanceof Promise) return sent;
-    return sent.ok && sent.how === "steered";
+    return !(sent instanceof Promise) && sent.ok && sent.how === "steered";
   }
 
   /**
@@ -289,10 +286,7 @@ export class BotWorkers {
       siteToolsFolder: () => this.options.siteToolsFolder,
       browser: (name, args, caller) => this.botTool(name, args, caller),
       remote: () => this.options.remoteWorkers?.() ?? null,
-    }, (item) => this.onWorkerOutput(item), (id, text) => this.workerReport(text, id), (config, handlers) => {
-      if (this.options.launch?.().engineBackends?.claude !== "t3") return new ClaudeHead(config, handlers);
-      return new T3ClaudeHead(config, handlers, this.options.t3Services?.() ?? createFallbackT3Services(this.options.ledger), true);
-    });
+    }, (item) => this.onWorkerOutput(item), (id, text) => this.workerReport(text, id), (config, handlers) => new ClaudeHead(config, handlers));
     this.syncWorkerOwners();
     return this.claudeWorkerHost;
   }

@@ -20,14 +20,11 @@ import {
 } from "../worker-core";
 import { isBotTool, type BotToolRunner } from "../bot-tools";
 import { ClaudeStreamEvents } from "./claude-worker-events";
-import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, clearApiRetry, clearHold, earlierReportText, monitorWakeGraceMs, nonEmpty, reportWorkerProcess, type Proc } from "./claude-worker-proc";
+import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, clearApiRetry, clearHold, earlierReportText, monitorWakeGraceMs, nonEmpty, type Proc } from "./claude-worker-proc";
 import type { CodexItem } from "./codex";
 import { isHaikuModel } from "./engine-layer";
 import type { HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
-import { claudeWorkerCompletion, claudeWorkerTerminal, type ClaudeWorkerCommand, type ClaudeWorkerResult } from "./t3-bridge/claude-sdk-mcp";
-import type { ClaudeWorkerSteer } from "./t3-bridge/claude-worker-steer";
-import type { WorkerSteerContext, WorkerSteerReceipt } from "../worker-core/adapter";
 import type { WaitingOn } from "../worker-core/events";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
 import type { OrchestrationRules } from "../orchestration/default-rules";
@@ -48,8 +45,6 @@ export interface ClaudeWorkerHead {
   readonly running: boolean;
   start(): void;
   send(text: string, uuid: string): void;
-  readonly confirmsWorkerSteer?: boolean;
-  sendWorkerSteer?(text: string, uuid: string, request: ClaudeWorkerSteer): Promise<WorkerSteerReceipt>;
   answer(requestId: string, allow: boolean, input: Record<string, unknown>, message?: string): void;
   finish(): void;
   terminate(graceMs?: number): Promise<TerminateResult>;
@@ -95,7 +90,7 @@ export interface ClaudeWorkersOptions {
   processStarted?(pid: number): void;
   /** How long a worker's process stays after a result for a quick follow-up (default 10 minutes). */
   keepAliveMs?: number;
-  /** Order tolerance for a Worker result and queued follow-up. Also bounds a native Worker's wait for a result after its command completed (default 1.5 s). */
+  /** How long a result waits for a queued follow-up's own turn to start (default 1.5 s). */
   settleMs?: number;
   /** How many workers may be at work in their own processes at once (settings.json `claudeWorkerLimit`); more wait for a slot. */
   maxRunning?(): number;
@@ -124,15 +119,6 @@ export const workerLimit = (wanted = DEFAULT_CLAUDE_WORKER_LIMIT) =>
   (Number.isSafeInteger(wanted) && wanted >= 1 ? Math.min(wanted, CLAUDE_WORKER_LIMIT_MAX) : DEFAULT_CLAUDE_WORKER_LIMIT);
 
 
-
-const WORKER_SETTLE_MS = 1_500;
-
-interface TerminalReconciliation {
-  command: string;
-  timer: ReturnType<typeof setTimeout>;
-  expired: boolean;
-}
-
 /** What the Claude adapter needs of the bot (ClaudeWorkersOptions without the journal and the coordinator). */
 export type ClaudeAdapterOptions = Pick<ClaudeWorkersOptions, "base" | "cwd" | "subagentModel" | "subagentEffort" | "rules" | "pluginDirs" | "processStarted" | "keepAliveMs" | "settleMs" | "home" | "specWriters" | "extraDirs" | "siteToolsFolder" | "browser" | "remote" | "defaultMachine" | "shotCommand" | "coordinatorName">;
 
@@ -145,9 +131,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   readonly engine = "claude" as const;
   readonly steersRunning = true;
   private procs = new Map<string, Proc>();
-  private readonly commands = new WeakMap<RunHandle, Set<string>>();
-  private readonly steerRuns = new WeakMap<RunHandle, AbortController>();
-  private readonly reconciliations = new WeakMap<RunHandle, TerminalReconciliation>();
   private closed = false;
   /** app_notify_owner from a worker's process (its core's `notifyOwner`, set by the facade once the core exists). */
   notify?: (id: string, args: Record<string, unknown>) => unknown;
@@ -233,7 +216,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       proc.stream.newRun();
       proc.queued.clear();
       run.emit({ type: "session", conversationId: sessionId });
-      this.offer(proc.head, run, words);
+      proc.head.send(words, randomUUID());
       return;
     }
     this.spawn(proc, r, words, run, sessionId);
@@ -251,10 +234,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     if (machine && !remote) throw new Error("This worker runs on another machine, and workers on other machines are not available here.");
     const handlers: HeadHandlers = {
       onItem: (item) => this.onItem(r.id, head, item), onExit: (exit) => this.onExit(r.id, head, exit),
-      onProcessStarted: pid => {
-        if (proc.head !== head || proc.run !== run) return;
-        reportWorkerProcess(pid, run, this.options);
-      },
       onAppTool: async (name, args) => {
         if (isBotTool(name)) {
           if (!this.options.browser) throw new Error("That tool is not available here.");
@@ -273,11 +252,14 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     proc.stream.newProcess();
     proc.queued.clear();
     run.emit({ type: "session", conversationId: sessionId });
-    if (head.pid > 0) reportWorkerProcess(head.pid, run, this.options);
-    this.offer(head, run, words);
+    if (head.pid > 0) {
+      try { this.options.processStarted?.(head.pid); } catch { /* the ledger is best effort here; the core records its identity */ }
+      run.emit({ type: "process", pid: head.pid });
+    }
+    head.send(words, randomUUID());
   }
 
-  steer(r: Readonly<WorkerLedgerRecord>, words: string, context?: WorkerSteerContext): boolean | Promise<WorkerSteerReceipt> {
+  steer(r: Readonly<WorkerLedgerRecord>, words: string): boolean {
     const proc = this.procs.get(r.id);
     if (proc?.held) {
       proc.held.words.push(words);
@@ -285,47 +267,12 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       return true;
     }
     if (!proc?.run || !proc.head?.running || proc.finishing === proc.head) return false;
-    const { run, head } = proc;
-    const cancelRetry = () => {
-      if (proc.apiRetry) { clearApiRetry(proc); run.emit({ type: "waitingOn", on: null }); }
-    };
-    if (head.confirmsWorkerSteer) {
-      if (!context || run !== context.run || !head.sendWorkerSteer) return false;
-      const scope = this.steerRuns.get(run) ?? new AbortController();
-      this.steerRuns.set(run, scope);
-      const uuid = randomUUID();
-      return head.sendWorkerSteer(words, uuid, {
-        signal: AbortSignal.any([scope.signal, context.authority]),
-        current: () => !this.closed && this.procs.get(r.id) === proc && proc.run === run
-          && proc.head === head && head.running && proc.finishing !== head && context.current(),
-        attempt: () => this.recordCommand(run, uuid, proc.queued),
-        queued: () => {
-          if (!context.queued()) return false;
-          cancelRetry();
-          return true;
-        },
-      });
-    }
-    cancelRetry();
-    this.offer(head, run, words, proc.queued);
-    return true;
-  }
-
-  private offer(head: ClaudeWorkerHead, run: RunHandle, text: string, queued?: Set<string>) {
+    // Words while it waits to try again after an API error: they go on with the turn in its place.
+    if (proc.apiRetry) { clearApiRetry(proc); proc.run.emit({ type: "waitingOn", on: null }); }
     const uuid = randomUUID();
-    this.recordCommand(run, uuid, queued);
-    head.send(text, uuid);
-  }
-
-  private recordCommand(run: RunHandle, uuid: string, queued?: Set<string>) {
-    const commands = this.commands.get(run) ?? new Set<string>();
-    commands.add(uuid);
-    this.commands.set(run, commands);
-    queued?.add(uuid);
-  }
-
-  private endSteering(run: RunHandle | undefined) {
-    if (run) this.steerRuns.get(run)?.abort();
+    proc.queued.add(uuid);
+    proc.head.send(words, uuid);
+    return true;
   }
 
   /**
@@ -373,8 +320,8 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     hold.timer = setTimeout(() => {
       const held = proc.monitorHold;
       if (proc.run !== run || !held) return;
-      if ((held.turn || this.reconciliations.has(run)) && proc.head?.running && !this.closed) {
-        // Keep this older report while a turn or native reconciliation is still pending.
+      if (held.turn && proc.head?.running && !this.closed) {
+        // The cap ran out under a turn: the grace, and that turn's result ends the run whatever Monitors live by then.
         if (held.on === "cap") proc.capped = true;
         this.armHold(proc, run, "grace", monitorWakeGraceMs());
         return;
@@ -401,41 +348,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       head.finish();
     }, this.options.keepAliveMs ?? 10 * 60_000);
     proc.keepAlive.unref?.();
-  }
-
-  private clearReconciliation(run: RunHandle | undefined, command?: string) {
-    if (!run) return;
-    const waiting = this.reconciliations.get(run);
-    if (!waiting || (command !== undefined && waiting.command !== command)) return;
-    clearTimeout(waiting.timer);
-    this.reconciliations.delete(run);
-    return waiting;
-  }
-
-  private reconcileTerminal(proc: Proc, head: ClaudeWorkerHead, run: RunHandle, item: ClaudeWorkerCommand) {
-    const pending = item[claudeWorkerCompletion];
-    if (!pending?.() || !this.commands.get(run)?.has(item.id)) return;
-    this.clearReconciliation(run);
-    // Native completion starts the existing Worker settlement grace. The SDK does not promise terminal delivery here.
-    const timer = setTimeout(() => {
-      const waiting = this.reconciliations.get(run);
-      if (waiting?.timer !== timer) return;
-      if (proc.run !== run || proc.head !== head || !pending()) {
-        this.clearReconciliation(run);
-        return;
-      }
-      waiting.expired = true;
-      proc.finishing = head;
-      proc.finishingSince = Date.now();
-      // Keep any earlier verified report for the failure. Its hold must not publish while the tree is retiring.
-      clearTimeout(proc.monitorHold?.timer);
-      clearTimeout(proc.settle);
-      proc.settle = undefined;
-      proc.pendingResult = undefined;
-      void head.terminate().catch(() => {});
-    }, this.options.settleMs ?? WORKER_SETTLE_MS);
-    timer.unref?.();
-    this.reconciliations.set(run, { command: item.id, timer, expired: false });
   }
 
   private onItem(id: string, head: ClaudeWorkerHead, item: StreamItem) {
@@ -474,21 +386,13 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     switch (item.kind) {
       case "command":
         // Its end with no "started": read into the turn under way, before that turn's result (nothing more to wait for).
-        if (commandEnded(item.state)) {
-          proc.queued.delete(item.id);
-          if (item.state === "completed") this.reconcileTerminal(proc, head, run, item);
-          return;
-        }
+        if (commandEnded(item.state)) { proc.queued.delete(item.id); return; }
         if (item.state !== "started" || !proc.queued.delete(item.id)) return;
         // "started" after the turn's result: a turn of its own (init follows), the run goes on until its result.
         // Before the result it was read into the turn under way (no init, no result of its own): nothing more to wait for.
         if (proc.pendingResult) { clearTimeout(proc.settle); proc.settle = undefined; proc.pendingResult = undefined; }
         return;
-      case "result": {
-        const terminal = (item as ClaudeWorkerResult)[claudeWorkerTerminal];
-        if (terminal === false || (terminal === null && !proc.monitorHold?.turn) ||
-          (typeof terminal === "string" && !this.commands.get(run)?.delete(terminal))) return;
-        if (typeof terminal === "string") this.clearReconciliation(run, terminal);
+      case "result":
         if (proc.queued.size) {
           // A follow-up sent during this turn was either read into it or gets a turn of its own right after.
           proc.pendingResult = item;
@@ -498,13 +402,12 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
             proc.pendingResult = undefined;
             proc.queued.clear();
             if (result) this.end(proc, run, result);
-          }, this.options.settleMs ?? WORKER_SETTLE_MS);
+          }, this.options.settleMs ?? 1_500);
           proc.settle.unref?.();
           return;
         }
         this.end(proc, run, item);
         return;
-      }
       default: return;
     }
   }
@@ -543,15 +446,13 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
           proc.apiRetry = undefined;
           if (proc.run !== run || proc.head !== head || !head.running || this.closed) return;
           run.emit({ type: "waitingOn", on: null });
-          this.offer(head, run, API_RETRY_NOTE);
+          head.send(API_RETRY_NOTE, randomUUID());
         }, delay);
         proc.apiRetry.unref?.();
         return;
       }
       error = apiGaveUpText(delays.length, error ?? "");
     }
-    this.clearReconciliation(run);
-    this.endSteering(run);
     proc.run = undefined;
     proc.carried = undefined;
     proc.capped = undefined;
@@ -588,14 +489,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     if (proc.keepAlive) { clearTimeout(proc.keepAlive); proc.keepAlive = undefined; }
     clearApiRetry(proc);
     const run = proc.run;
-    if (this.clearReconciliation(run)?.expired && run && !this.closed) {
-      // The native Head calls onExit only after the exact query and owned process tree have ended.
-      this.end(proc, run, {
-        kind: "result", ok: false, text: "", subtype: "claude_terminal_unconfirmed",
-        error: "Claude completed the command, but its terminal result could not be verified. The command may have run. Botling retired the process without replaying it.",
-      }, true);
-      return;
-    }
     if (proc.settle) {
       clearTimeout(proc.settle);
       proc.settle = undefined;
@@ -605,7 +498,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     }
     if (!run || this.closed) return;
     if (proc.monitorHold) { this.end(proc, run, proc.monitorHold.result, true); return; }
-    this.endSteering(run);
     proc.run = undefined;
     const carried = proc.carried;
     proc.carried = undefined;
@@ -620,8 +512,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   async stop(r: Readonly<WorkerLedgerRecord>) {
     const proc = this.procs.get(r.id);
     if (!proc) return { cleaned: true };
-    this.clearReconciliation(proc.run);
-    this.endSteering(proc.run);
     proc.run = undefined;
     proc.held = undefined;
     proc.carried = undefined;
@@ -676,8 +566,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   async close(): Promise<void> {
     this.closed = true;
     await Promise.allSettled([...this.procs.values()].map((proc) => {
-      this.clearReconciliation(proc.run);
-      this.endSteering(proc.run);
       if (proc.settle) clearTimeout(proc.settle);
       if (proc.keepAlive) clearTimeout(proc.keepAlive);
       clearApiRetry(proc);

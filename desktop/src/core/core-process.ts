@@ -226,7 +226,6 @@ export function coreProcessOptions(parts: CoreProcessParts): CoreOptions {
     // The plugin catalog's index, once a day, only in the real app (never with the fake agent tests use).
     ...(real && env.BOTLING_APP_VERSION ? { pluginCatalog: { autoRefresh: true } } : {}),
     dataDir,
-    outDir,
     deferStartup: env.BOTLING_UPDATE_PENDING === "1",
     // Workers on other machines (multi-machine phase 1): the real agent only (the fake agent's tests keep them off).
     remoteWorkers: real || env.BOTLING_REMOTE_WORKERS === "1"

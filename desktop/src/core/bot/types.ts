@@ -1,8 +1,6 @@
 // The types and constants of one bot in the core (moved out of bot.ts, M7-S15): what a session starts with, the options a Bot takes, the turn under way, approvals and denials.
 import type { FetchRequest } from "../bot-tools";
 import type { AgyAcpHead } from "../agent/agy-acp";
-import type { T3ClaudeHead } from "../agent/t3-bridge/claude-head";
-import type { T3AgyHead, T3AgyHeadServices } from "../agent/t3-bridge/agy-head";
 import type { AgyConfig } from "../agent/agy";
 import type { AgentPort } from "../agent-registry";
 import type { SubagentRowView, Event } from "../../contract";
@@ -172,7 +170,7 @@ export interface BotOptions {
   /** What a line shows besides itself for the component studio, through its seam (the plugins' `studioLineExtras`): the component it already is (Phase 5a). */
   lineExtras?: (bot: Bot, record: ChatRecord) => { component?: string };
   /** What settings.json says for new heads (the subagents' hour cache; the rest is each bot's own). */
-  launch?: () => { subagentHourCache: boolean; defaultPrimaryEngine?: Engine | null; autoMode?: boolean; claudeBypassPermissions?: boolean; codexBypassPermissions?: boolean; agyBypassPermissions?: boolean; agyWorkerBypassPermissions?: boolean; claudeWorkers?: "app" | "native"; claudeWorkerLimit?: number; specWriters?: readonly string[]; workerExtraDirs?: readonly string[]; engineBackends?: Record<"claude" | "codex" | "agy", "legacy" | "t3"> };
+  launch?: () => { subagentHourCache: boolean; defaultPrimaryEngine?: Engine | null; autoMode?: boolean; claudeBypassPermissions?: boolean; codexBypassPermissions?: boolean; agyBypassPermissions?: boolean; agyWorkerBypassPermissions?: boolean; claudeWorkers?: "app" | "native"; claudeWorkerLimit?: number; specWriters?: readonly string[]; workerExtraDirs?: readonly string[] };
   /** The app-wide agent registry (agents.json): agents it hosts for another owner, and agents it owns that run elsewhere. */
   agents?: AgentPort;
   /**
@@ -182,8 +180,6 @@ export interface BotOptions {
   deferTurn?: (turn: DeferredTurn) => boolean;
   /** Botling 3's server only (2.x leaves it unset: the files, `FileBotStore`): the store of the bot kept in `directory`. */
   botStore?: (directory: string) => BotStore;
-  /** Botling 4 lazy shared T3 services (UnifiedMcpAggregator + T3BridgeRuntime); never invoked on "legacy" engines. */
-  t3Services?: () => T3AgyHeadServices;
 }
 
 /** The ids a Botling 3 server chose for a turn before the core makes it (its intent was committed first). */
@@ -214,7 +210,7 @@ export interface DeferredTurn {
 }
 
 export type Origin = "user" | "app" | "background" | "tidy";
-export type AgentHead = ClaudeHead | T3ClaudeHead | CodexHead | AgyAcpHead | T3AgyHead;
+export type AgentHead = ClaudeHead | CodexHead | AgyAcpHead;
 
 export interface Turn {
   id: string;

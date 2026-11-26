@@ -10,7 +10,7 @@ describe("packaged environment", () => {
       BOTLING_TEST_FIRST_SNAPSHOT_MS: "100", BOTLING_TEST_UPDATE_FEED: "http://127.0.0.1/feed", FAKE_CLAUDE_INPUT: "/tmp/x", FAKE_CODEX_JUDGE: "1",
       BOTLING_MOCK_KEYCHAIN: "1", BOTLING_NO_EXTERNAL: "1", BOTLING_HIDDEN: "1", BOTLING_QUIET: "1", BOTLING_QUIT_ON_CLOSE: "1",
       BOTLING_HARMLESS: "1", BOTLING_HARMLESS_TOOLS: "Bash", BOTLING_PLUGIN_HOST: "node", BOTLING_PLAIN_SHELL: "1",
-      BOTLING_SHOT_COMMAND: "rm -rf ~", BOTLING_CHECK_COMMAND: "rm -rf ~", BOTLING_ENGINE_BACKEND: "t3", ELECTRON_RUN_AS_NODE: "1",
+      BOTLING_SHOT_COMMAND: "rm -rf ~", BOTLING_CHECK_COMMAND: "rm -rf ~", ELECTRON_RUN_AS_NODE: "1",
       // Kept: the user's own knobs.
       BOTLING_DATA_DIR: "/data", BOTLING_IMPORT_FROM: "", BOTLING_CLAUDE_PATH: "/bin/claude", BOTLING_CODEX_PATH: "/bin/codex",
       BOTLING_IDLE_MS: "1000", BOTLING_NODE_PATH: "/opt/node", PATH: "/usr/bin", HOME: "/Users/x",
@@ -24,7 +24,6 @@ describe("packaged environment", () => {
     expect(dropped).toContain("BOTLING_AGENT");
     expect(dropped).toContain("BOTLING_TEST_WEB_SITES");
     expect(dropped).toContain("FAKE_CLAUDE_INPUT");
-    expect(dropped).toContain("BOTLING_ENGINE_BACKEND");
     expect(dropped).not.toContain("BOTLING_DATA_DIR");
   });
 
@@ -35,7 +34,7 @@ describe("packaged environment", () => {
   });
 
   it("knows the test-only names", () => {
-    for (const key of ["BOTLING_TEST_ANYTHING", "FAKE_ANYTHING", "BOTLING_FAKE_CLI", "BOTLING_ENGINE_BACKEND"]) expect(isTestOnly(key), key).toBe(true);
+    for (const key of ["BOTLING_TEST_ANYTHING", "FAKE_ANYTHING", "BOTLING_FAKE_CLI"]) expect(isTestOnly(key), key).toBe(true);
     for (const key of ["BOTLING_HIDDEN", "BOTLING_DATA_DIR", "BOTLING_MODEL", "BOTLING_CODEX_EFFORT", "PATH"]) expect(isTestOnly(key), key).toBe(false);
   });
 });

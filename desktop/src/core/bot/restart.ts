@@ -12,7 +12,6 @@ import { nativeRestartContext } from "../claude-restart";
 import { claudeConfigFolder } from "../claude-files";
 import { CodexHead } from "../agent/codex";
 import { ClaudeHead } from "../agent/head";
-import { T3ClaudeHead } from "../agent/t3-bridge/claude-head";
 import { ownProcessWorker } from "../agent/workers";
 import type { Bot } from "../bot";
 import type { BotContext } from "./context";
@@ -338,7 +337,7 @@ export class BotRestart {
         prompt:child.prompt,description:child.description,type:child.type})):undefined;
       // Own-process Claude workers end as interrupted by the restart (their ledger says so); the coordinator is told their ids then.
       const claudeWorkers=bot.engine==="claude"?bot.subagents.running.filter(child=>ownProcessWorker(child.type)).map(child=>child.id):undefined;
-      const nativeConfig=bot.head instanceof ClaudeHead || bot.head instanceof T3ClaudeHead ? bot.head.config : undefined;
+      const nativeConfig=bot.head instanceof ClaudeHead?bot.head.config:undefined;
       const active = !!turn?.open && turn.origin !== "tidy";
       const queued=bot.queue.filter(t=>t.open&&!t.sent&&t.origin!=="tidy").map(t=>({words:t.words,userId:t.userId,origin:t.origin,turnId:t.id,messageId:t.messageId,handoffId:t.handoffId,conducted:t.conducted,...(t.plugin?{plugin:t.plugin}:{})}));
       if (!active && !queued.length && !bot.managedPending && !bot.subagents.running.length) return [];

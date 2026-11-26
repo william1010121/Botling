@@ -54,8 +54,8 @@ describe("a Botling 3 release page (the tag ends in the update channel)", () => 
 });
 
 describe("Updater", () => {
-  function make(enabled: boolean, opts: { newest?: UpdateInfoLike | null; unavailable?: string | null; current?: string; channel?: string; fail?: Error; checksDisabled?: boolean; saved?: { checkedAt: number; newer: ReturnType<typeof releaseView> } } = {}) {
-    let saved: { checkedAt: number; newer: ReturnType<typeof releaseView> | null } | null = opts.saved ?? null;
+  function make(enabled: boolean, opts: { newest?: UpdateInfoLike | null; unavailable?: string | null; current?: string; channel?: string; fail?: Error } = {}) {
+    let saved: { checkedAt: number; newer: any } | null = null;
     let now = 1_000_000;
     const calls = { check: 0, download: 0, install: [] as unknown[][] };
     let downloaded: ((info: UpdateInfoLike) => void) | null = null;
@@ -77,7 +77,7 @@ describe("Updater", () => {
       on: ((event: string, listener: never) => { if (event === "download-progress") progress = listener; else downloaded = listener; }) as UpdaterLike["on"],
     };
     const updater = new Updater({
-      current: opts.current ?? "2.0.0", channel: opts.channel, checksDisabled: opts.checksDisabled, updater: fake, enabled: async () => enabled, unavailable: () => opts.unavailable ?? null,
+      current: opts.current ?? "2.0.0", channel: opts.channel, updater: fake, enabled: async () => enabled, unavailable: () => opts.unavailable ?? null,
       load: () => saved, save: (state) => { saved = state; }, now: () => now,
     });
     return { updater, fake, calls, onDownload: (fn: () => void) => { midDownload = fn; }, tick: (ms: number) => { now += ms; } };
@@ -99,18 +99,6 @@ describe("Updater", () => {
     expect(updateChannel({ BOTLING_UPDATE_CHANNEL: "v3" }, false)).toBeUndefined();
     expect(updateChannel({ BOTLING_UPDATE_CHANNEL: "beta" }, true)).toBeUndefined();
     expect(updateChannel({}, true)).toBeUndefined();
-  });
-  it("a local candidate never checks or downloads updates even when asked explicitly", async () => {
-    const reason = "this local candidate has no update feed.";
-    const saved = { checkedAt: 500, newer: releaseView(info("4.1.0")) };
-    const { updater, calls } = make(true, { current: "4.0.0-alpha.1", checksDisabled: true, unavailable: reason, saved });
-    const disabled = { enabled: false, newer: null, checkedAt: null, installError: reason, readyVersion: null };
-    expect(updater.view(true)).toMatchObject(disabled);
-    expect(await updater.check(false)).toMatchObject(disabled);
-    expect(await updater.check(true)).toMatchObject(disabled);
-    expect(updater.releasePage()).toBeNull();
-    await expect(updater.download()).rejects.toThrow(reason);
-    expect(calls).toEqual({ check: 0, download: 0, install: [] });
   });
   it("off: looks only when asked (Check now)", async () => {
     const { updater, calls } = make(false);

@@ -274,9 +274,7 @@ export function launchSettings(raw: RawSettings) {
     // Which models' app-managed workers may write spec/ (spec-guard.ts); bot heads are not restricted.
     specWriters: specWriters(raw),
     // Extra folders every app-managed Claude worker may use (`--add-dir`), so a `cd` into a worktree there sticks (settings.json `workerExtraDirs`).
-    workerExtraDirs: workerExtraDirs(raw),
-    // Per-engine provider backend feature flag (Botling 4 Phase 1B-1: default "legacy" everywhere).
-    engineBackends: engineBackends(raw) };
+    workerExtraDirs: workerExtraDirs(raw) };
 }
 
 /**
@@ -354,92 +352,4 @@ export function seedEngineDefaults(raw: RawSettings, setSetting: (key: string, v
 /** A list of strings in settings.json (`ignoredWaiting`). */
 export function readSettingsList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
-}
-
-export type EngineBackend = "legacy" | "t3";
-export type EngineBackendKey = "claude" | "codex" | "agy";
-export type EngineBackends = Record<EngineBackendKey, EngineBackend>;
-export interface EngineBackendOptions {
-  env?: Record<string, string | undefined>;
-  packaged?: boolean;
-}
-
-const ENGINE_BACKEND_KEYS: readonly EngineBackendKey[] = ["claude", "codex", "agy"];
-const ENGINE_BACKEND_KEY_SET: ReadonlySet<string> = new Set(ENGINE_BACKEND_KEYS);
-
-function isEngineBackend(value: unknown): value is EngineBackend {
-  return value === "legacy" || value === "t3";
-}
-
-function isPackagedRuntime(): boolean {
-  return Boolean(process.versions.electron && !(process as { defaultApp?: boolean }).defaultApp);
-}
-
-function applyBackendSpec(target: EngineBackends, spec: unknown): void {
-  if (isEngineBackend(spec)) {
-    for (const key of ENGINE_BACKEND_KEYS) target[key] = spec;
-    return;
-  }
-  if (!spec || typeof spec !== "object" || Array.isArray(spec)) return;
-  const record = spec as Record<string, unknown>;
-  for (const key of ENGINE_BACKEND_KEYS) {
-    if (!Object.hasOwn(record, key)) continue;
-    const value = record[key];
-    if (isEngineBackend(value)) target[key] = value;
-  }
-}
-
-function applyBackendEnvOverride(target: EngineBackends, rawEnv: string | undefined): void {
-  if (typeof rawEnv !== "string") return;
-  const trimmed = rawEnv.trim();
-  if (!trimmed) return;
-  if (isEngineBackend(trimmed)) {
-    applyBackendSpec(target, trimmed);
-    return;
-  }
-  if (trimmed.startsWith("{")) {
-    try {
-      applyBackendSpec(target, JSON.parse(trimmed));
-    } catch {
-      // Fail closed on malformed JSON.
-    }
-    return;
-  }
-  for (const part of trimmed.split(",")) {
-    const eq = part.indexOf("=");
-    if (eq <= 0) continue;
-    const key = part.slice(0, eq).trim();
-    const value = part.slice(eq + 1).trim();
-    if (ENGINE_BACKEND_KEY_SET.has(key) && isEngineBackend(value)) {
-      target[key as EngineBackendKey] = value;
-    }
-  }
-}
-
-/**
- * Per-engine backend feature flag (`settings.json` `engineBackend`: global `"legacy" | "t3"` or
- * per-engine `{ claude?, codex?, agy? }`). Defaults to `"legacy"` on missing/invalid entries.
- * Honors `BOTLING_ENGINE_BACKEND` only when unpackaged.
- */
-export function engineBackends(raw: RawSettings, options: EngineBackendOptions = {}): EngineBackends {
-  const result: EngineBackends = { claude: "legacy", codex: "legacy", agy: "legacy" };
-  if (raw && typeof raw === "object" && Object.hasOwn(raw, "engineBackend")) {
-    applyBackendSpec(result, raw.engineBackend);
-  }
-  const packaged = options.packaged ?? isPackagedRuntime();
-  if (!packaged) {
-    const env = options.env ?? process.env;
-    applyBackendEnvOverride(result, env.BOTLING_ENGINE_BACKEND);
-  }
-  return result;
-}
-
-/** Stamp entries for a bot's active engine(s), included in `pluginStamp` so backend switches trigger a deferred head restart. */
-export function engineBackendStamp(
-  raw: RawSettings,
-  engines: readonly EngineBackendKey[],
-  options?: EngineBackendOptions,
-): string[] {
-  const backends = engineBackends(raw, options);
-  return [...new Set(engines)].sort().map((engine) => `engine-backend:${engine}=${backends[engine]}`);
 }

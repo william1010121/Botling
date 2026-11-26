@@ -1,7 +1,7 @@
 // The data folder of the Botling 3 window: <appData>/Botling 3 when packaged, <desktop>/.data-v3 in dev;
 // never 2.x's packaged folders or `<desktop>/.data`.
-import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import { dirname, join, resolve, sep } from "node:path";
 import { packagedDataDir } from "../main/main-environment";
 
 export const REFUSE_2X_DATA_DIR = "Botling 3 will not open the Botling 2 data folder; set BOTLING_DATA_DIR to another folder.";
@@ -61,78 +61,4 @@ export function applyV3Guard(options: {
   options.env.BOTLING_DATA_DIR = chosen.dataDir;
   options.env.BOTLING_UPDATE_CHANNEL = "v3";
   return chosen.dataDir;
-}
-
-export const V4_CANDIDATE_APP_ID = "io.github.william1010121.Botling4Candidate";
-
-/** Resolve the existing ancestor before comparing the path of a folder that will be created later. */
-function canonicalCandidatePath(path: string): string {
-  const tail: string[] = [];
-  let current = path;
-  for (;;) {
-    try {
-      lstatSync(current);
-      break;
-    } catch (error) {
-      const parent = dirname(current);
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT" || parent === current) throw error;
-      tail.unshift(basename(current));
-      current = parent;
-    }
-  }
-  // lstat stops at a dangling symlink. If realpath cannot resolve it, the guard refuses the path.
-  const real = realpathSync.native(current);
-  const dataVolume = "/System/Volumes/Data";
-  if (process.platform === "darwin" && real.startsWith(dataVolume + "/")) {
-    const short = real.slice(dataVolume.length);
-    if (existsSync(short)) {
-      const a = statSync(real), b = statSync(short);
-      if (a.dev === b.dev && a.ino === b.ino) return join(short, ...tail);
-    }
-  }
-  return join(real, ...tail);
-}
-
-function pathKeysOverlap(a: string, b: string): boolean {
-  const prefix = (path: string) => path.endsWith(sep) ? path : path + sep;
-  return a === b || a.startsWith(prefix(b)) || b.startsWith(prefix(a));
-}
-
-export function applyV4CandidateGuard(options: {
-  root: string;
-  env: Record<string, string | undefined>;
-  appData: string;
-}): string {
-  const { env, appData, root } = options;
-  const override = env.BOTLING_V4_CANDIDATE_DIR;
-  if (override && !isAbsolute(override)) throw new Error("The Botling 4 candidate folder must be absolute.");
-  const dataDir = resolve(override || join(appData, "Botling 4 Candidate"));
-  const serverDir = join(dataDir, "server");
-  const forbidden = [
-    resolve(root, ".data"), resolve(root, ".data-v3"), resolve(appData, "Botling 3"),
-    resolve(packagedDataDir(appData, false)), resolve(packagedDataDir(appData, true)),
-  ];
-  try {
-    const protectedSpellings = forbidden.map(samePathKey);
-    const protectedPaths = forbidden.map(dir => samePathKey(canonicalCandidatePath(dir)));
-    for (const chosen of [dataDir, serverDir, join(dataDir, "electron"), join(dataDir, "daemon-electron")]) {
-      const spelling = samePathKey(chosen);
-      const key = samePathKey(canonicalCandidatePath(chosen));
-      if (protectedSpellings.some(dir => pathKeysOverlap(spelling, dir)) ||
-          protectedPaths.some(dir => pathKeysOverlap(key, dir)) ||
-          insideOnDisk(chosen, forbidden)) {
-        throw new Error("Candidate data folder overlaps an existing profile.");
-      }
-    }
-  } catch {
-    throw new Error("The Botling 4 candidate needs a separate data folder.");
-  }
-  env.BOTLING_DATA_DIR = dataDir;
-  env.BOTLING_APP_DATA_DIR = dataDir;
-  env.BOTLING_SERVER_DATA_DIR = serverDir;
-  // A local candidate can co-run with a released daemon, even when its port is inherited.
-  env.BOTLING_SERVER_PORT = "0";
-  delete env.BOTLING_SERVER_SOCKET;
-  delete env.BOTLING_UPDATE_CHANNEL;
-  return dataDir;
 }

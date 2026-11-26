@@ -20,7 +20,7 @@ import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type 
 import { registerMemoryProbe } from "../memory-probes";
 import { CLI_LINE_TOO_LONG, claudeEnvironment, splitLines } from "./runner";
 import { cliStartError, resolveExecutable } from "../process/executable";
-import { parseClaudeMessage, type StreamItem } from "./stream";
+import { parseLine, type StreamItem } from "./stream";
 
 export interface HeadConfig {
   /** `claude`, or the fake CLI's interpreter for tests. */
@@ -135,75 +135,37 @@ export function claudeSessionPermissionConfig(session: { autoMode?: boolean; all
   return { autoMode: session.autoMode ?? false, allowRules: session.allowRules ?? [], bypassPermissions: session.claudeBypassPermissions === true };
 }
 
-export function claudePermissionMode(config: HeadConfig) {
-  return config.harmless ? "default" : config.bypassPermissions ? "bypassPermissions" : config.autoMode ? "auto" : "acceptEdits";
-}
-
-export function claudeToolPolicy(config: HeadConfig) {
-  // Bots ask in the chat; AskUserQuestion would arrive as a permission request with no way to answer it.
-  const guard = !!config.agentGuard && !config.harmless;
-  const layer = engineLayerOn(config);
-  const disallowed = [...new Set([...(config.askPermission !== false ? ["AskUserQuestion"] : []), ...(guard ? NATIVE_AGENT_TOOLS : []), ...(config.disallowedTools ?? []),
-    ...(layer ? [...ENGINE_OFF_TOOLS, ...(guard ? APP_WORKERS_OFF_TOOLS : []), ...(config.keepArtifact ? [] : [ARTIFACT_TOOL])] : [])])];
-  const app = config.appMcp && !config.harmless ? config.appMcp : null;
-  const allowed = config.harmless ? [] : [...new Set([...config.allowedTools, ...(app?.tools.map((tool) => `mcp__${app.server}__${tool.name}`) ?? [])])];
-  return { allowed, disallowed };
-}
-
-export function claudeLaunchSettings(config: HeadConfig): Record<string, unknown> {
-  if (config.harmless) return {};
-  const layer = engineLayerOn(config);
-  const carried = layer ? layerSettings(config) : {};
-  const rules = config.allowRules ?? [];
-  const permissions = rules.length ? { permissions: layer ? layerPermissions(config, rules) : { allow: rules } } : {};
-  return { ...carried, ...permissions, ...claudeAutoRiskSettings(config.autoMode, config.bypassPermissions) };
-}
-
-export function claudePermissionSettings(config: HeadConfig, rules: readonly string[]): Record<string, unknown> {
-  return {
-    permissions: engineLayerOn(config) ? layerPermissions(config, rules) : { allow: rules },
-    ...(!config.harmless ? claudeAutoRiskSettings(config.autoMode, config.bypassPermissions) : {}),
-  };
-}
-
-/** The same policy and tool matchers back the CLI control channel and the SDK. */
-export function claudePreToolUseHooks(config: HeadConfig) {
-  if (config.harmless) return [];
-  const hooks: { matcher: string; callbackId: string; evaluate: (input: unknown) => Record<string, unknown> }[] = [];
-  const agent = config.agentGuard;
-  if (agent) hooks.push({ matcher: "^(Agent|Task)$", callbackId: AGENT_GUARD_HOOK, evaluate: input => agentGuardDecision(input, agent) });
-  const spec = config.specGuard;
-  if (spec) hooks.push({ matcher: "^(Edit|Write|MultiEdit|NotebookEdit|Bash)$", callbackId: SPEC_GUARD_HOOK,
-    evaluate: input => specGuardDecision(input, { model: config.model, writers: spec.writers, cwd: config.cwd }) });
-  const site = config.siteToolsGuard;
-  if (site) hooks.push({ matcher: "^(Edit|Write|MultiEdit|NotebookEdit|Bash)$", callbackId: SITE_TOOLS_GUARD_HOOK,
-    evaluate: input => siteToolsGuardDecision(input, { folder: site.folder, cwd: config.cwd }) });
-  hooks.push({ matcher: "^(Bash|Monitor)$", callbackId: BACKGROUND_CAP_HOOK, evaluate: backgroundCapDecision });
-  return hooks;
-}
-
 /** claude's arguments for a long-lived head (cf. `ClaudeAgentProcess.arguments`). */
 export function headArguments(config: HeadConfig): string[] {
   const args = [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     config.resume ? "--resume" : "--session-id", config.sessionId,
-    "--permission-mode", claudePermissionMode(config),
+    "--permission-mode", config.harmless ? "default" : config.bypassPermissions ? "bypassPermissions" : config.autoMode ? "auto" : "acceptEdits",
   ];
   if (config.forkSession && config.resume) args.push("--fork-session");
   if (config.persistSession === false && !config.harmless) args.push("--no-session-persistence");
   // Approvals are asked on stdout and answered on stdin.
   if (config.askPermission !== false) args.push("--permission-prompt-tool", "stdio");
-  const { allowed, disallowed } = claudeToolPolicy(config);
+  // Bots ask in the chat; AskUserQuestion would arrive as a permission request with no way to answer it.
+  const guard = !!config.agentGuard && !config.harmless;
   const layer = engineLayerOn(config);
-  const app = config.appMcp && !config.harmless ? config.appMcp : null;
+  const disallowed = [...new Set([...(config.askPermission !== false ? ["AskUserQuestion"] : []), ...(guard ? NATIVE_AGENT_TOOLS : []), ...(config.disallowedTools ?? []),
+    ...(layer ? [...ENGINE_OFF_TOOLS, ...(guard ? APP_WORKERS_OFF_TOOLS : []), ...(config.keepArtifact ? [] : [ARTIFACT_TOOL])] : [])])];
   if (disallowed.length) args.push("--disallowedTools", disallowed.join(","));
+  const app = config.appMcp && !config.harmless ? config.appMcp : null;
+  const allowed = config.harmless ? [] : [...new Set([...config.allowedTools, ...(app?.tools.map((tool) => `mcp__${app.server}__${tool.name}`) ?? [])])];
   if (allowed.length) args.push("--allowedTools", allowed.join(","));
   if (config.tools && !config.harmless) args.push("--tools", config.tools.join(","));
   if (config.model) args.push("--model", config.model);
   if (config.effort) args.push("--effort", config.effort);
-  // In `--settings`, as a command may hold commas.
-  const settings = claudeLaunchSettings(config);
-  if (Object.keys(settings).length) args.push("--settings", JSON.stringify(settings));
+  // In `--settings`, as a command may hold commas (AgentProcess.swift's `settingsJSON`).
+  if (!config.harmless) {
+    const carried: Record<string, unknown> = layer ? layerSettings(config) : {};
+    const settings: Record<string, unknown> = { ...carried, ...JSON.parse(allowSettings(config.allowRules ?? [])), ...claudeAutoRiskSettings(config.autoMode, config.bypassPermissions) };
+    // The user's own permission rules and the app's allow rules are one list (the flag layer has one `permissions`).
+    if (layer && config.allowRules?.length) settings.permissions = layerPermissions(config, config.allowRules);
+    if (Object.keys(settings).length) args.push("--settings", JSON.stringify(settings));
+  }
   // The app's own instructions (Prompts.swift's). Not in harmless mode: they rely on Read/Write/Edit
   // (memory.md, routines), and a live run with no tools but these instructions wrote fake tool calls
   // as text for minutes instead of answering (Phase 2a).
@@ -224,7 +186,7 @@ export function headArguments(config: HeadConfig): string[] {
 }
 
 /** Whether the engine layer applies to this process (not in harmless mode, and a lean card process has its own, stricter flags). */
-export function engineLayerOn(config: HeadConfig): boolean { return !!config.engineLayer && !config.harmless && !config.lean; }
+function engineLayerOn(config: HeadConfig): boolean { return !!config.engineLayer && !config.harmless && !config.lean; }
 
 /** The `permissions` the engine layer sends: the user's own rules (allow, deny, ask) with `rules`, the app's allow rules, joined into its allow list. */
 function layerPermissions(config: HeadConfig, rules: readonly string[]): Record<string, unknown> {
@@ -256,48 +218,13 @@ export interface HeadExit {
   expected: boolean;
   /** It printed nothing at all before exiting (a resume of an unknown session, a bad flag). */
   silent: boolean;
-  /** Startup policy or transport failed before any queued prompt could be sent. */
-  setupFailed?: true;
-  /** Claude identified the requested provider conversation as missing. */
-  resumeMissing?: true;
-  /** The head ended while retiring an interrupted T3 query. Its saved session is still the next resume target. */
-  interruptedTransport?: true;
 }
 
 export interface HeadHandlers {
   onItem(item: StreamItem): void;
   onExit(exit: HeadExit): void;
-  /** A transport may spawn after start() returns. */
-  onProcessStarted?(pid: number): void;
-  /** The T3 Claude query's tree is gone and the head can resume on its next prompt. */
-  onTransportRetired?(pid: number): void;
   /** An app tool call (`HeadConfig.appMcp`): its result (JSON-able), or a thrown error the model reads. */
   onAppTool?(name: string, args: Record<string, unknown>): Promise<unknown>;
-}
-
-/** Its own Agent/Task calls (not a subagent's, not one in the background) from the call until its result, or the turn's end. */
-export function trackClaudeForegroundAgents(foregroundAgents: Set<string>, message: any) {
-  if (message?.type === "result") { foregroundAgents.clear(); return; }
-  if (message?.parent_tool_use_id) return;
-  const content = message?.message?.content;
-  if (!Array.isArray(content)) return;
-  for (const block of content) {
-    if (message.type === "assistant" && block?.type === "tool_use" && NATIVE_AGENT_TOOLS.includes(block.name) && typeof block.id === "string" && block.input?.run_in_background !== true) foregroundAgents.add(block.id);
-    if (message.type === "user" && block?.type === "tool_result" && typeof block.tool_use_id === "string") foregroundAgents.delete(block.tool_use_id);
-  }
-}
-
-export function claudeUserContent(text: string, images: readonly string[]): string | Record<string, unknown>[] {
-  const blocks: Record<string, unknown>[] = [];
-  for (const path of images) {
-    const mediaType = imageMediaType(path);
-    if (!mediaType) continue;
-    let data: Buffer;
-    try { data = readFileSync(path); } catch { continue; }
-    if (data.length > 4_500_000) continue;
-    blocks.push({ type: "image", source: { type: "base64", media_type: mediaType, data: data.toString("base64") } });
-  }
-  return blocks.length ? [{ type: "text", text }, ...blocks] : text;
 }
 
 export class ClaudeHead {
@@ -325,8 +252,6 @@ export class ClaudeHead {
   /** Control requests the app waits on (`set_model`, …): resolved with whether claude answered success. */
   private controls = new Map<string, { resolve(ok: boolean): void; timer: ReturnType<typeof setTimeout> }>();
 
-  private hooks: ReturnType<typeof claudePreToolUseHooks> = [];
-
   constructor(readonly config: HeadConfig, private handlers: HeadHandlers, private adapter: ProcessTreeAdapter = processTreeAdapter()) {}
 
   get pid() {
@@ -334,7 +259,6 @@ export class ClaudeHead {
   }
 
   start() {
-    this.hooks = claudePreToolUseHooks(this.config);
     const args = [...(this.config.prefixArgs ?? []), ...headArguments(this.config)];
     const env = claudeEnvironment(this.config.env);
     const managed = this.adapter.spawn(resolveExecutable(this.config.command, env), args, { cwd: this.config.cwd, env });
@@ -368,12 +292,19 @@ export class ClaudeHead {
     // The SDK control hook runs before execution, including auto/bypass mode.
     // Unsupported CLIs fail closed before any queued user input is sent.
     // The app's tools and the native-subagent guard register in the same initialize, before any input.
-    const app = !this.config.harmless ? this.config.appMcp : null;
-    const hooks = this.hooks.map(hook => ({ matcher: hook.matcher, hookCallbackIds: [hook.callbackId] }));
-    if (hooks.length || app) {
+    const guard = !this.config.harmless && !!this.config.agentGuard;
+    const app = !this.config.harmless && this.config.appMcp ? this.config.appMcp : null;
+    const spec = !this.config.harmless && !!this.config.specGuard;
+    const siteTools = !this.config.harmless && !!this.config.siteToolsGuard;
+    const bgCap = !this.config.harmless; // background waits stay within 50 minutes (background-cap.ts)
+    if (guard || app || spec || siteTools || bgCap) {
       this.monitorInit = `monitor-policy-${randomUUID()}`;
       this.monitorInitTimer = setTimeout(() => this.failMonitorPolicy(), POLICY_INIT_TIMEOUT_MS);
       this.monitorInitTimer.unref();
+      const hooks = [...(guard ? [{ matcher: "^(Agent|Task)$", hookCallbackIds: [AGENT_GUARD_HOOK] }] : []),
+        ...(spec ? [{ matcher: "^(Edit|Write|MultiEdit|NotebookEdit|Bash)$", hookCallbackIds: [SPEC_GUARD_HOOK] }] : []),
+        ...(siteTools ? [{ matcher: "^(Edit|Write|MultiEdit|NotebookEdit|Bash)$", hookCallbackIds: [SITE_TOOLS_GUARD_HOOK] }] : []),
+        ...(bgCap ? [{ matcher: "^(Bash|Monitor)$", hookCallbackIds: [BACKGROUND_CAP_HOOK] }] : [])];
       this.write({ type: "control_request", request_id: this.monitorInit, request: { subtype: "initialize",
         ...(hooks.length ? { hooks: { PreToolUse: hooks } } : {}), ...(app ? { sdkMcpServers: [app.server] } : {}) } });
     }
@@ -403,7 +334,7 @@ export class ClaudeHead {
 
   private line(line: string) {
     let message: any;
-    try { message = JSON.parse(line); } catch { return; }
+    try { message = JSON.parse(line); } catch { /* parseLine handles other input */ }
     if (this.monitorInit && message?.type === "control_response" && message.response?.request_id === this.monitorInit) {
       if (this.monitorPolicyFailed) return;
       if (message.response.subtype !== "success") { this.failMonitorPolicy(); return; }
@@ -419,18 +350,31 @@ export class ClaudeHead {
       control.resolve(message.response.subtype === "success");
       return;
     }
-    if (message?.type === "control_request" && message.request?.subtype === "hook_callback") {
-      const hook = this.hooks.find(candidate => candidate.callbackId === message.request.callback_id);
-      if (hook) {
-        this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id,
-          response: hook.evaluate(message.request.input) } });
-        return;
-      }
+    if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === AGENT_GUARD_HOOK) {
+      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id,
+        response: agentGuardDecision(message.request.input, this.config.agentGuard ?? "Native subagents are off here.") } });
+      return;
+    }
+    if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === SPEC_GUARD_HOOK) {
+      const guard = this.config.specGuard;
+      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id,
+        response: guard ? specGuardDecision(message.request.input, { model: this.config.model, writers: guard.writers, cwd: this.config.cwd }) : {} } });
+      return;
+    }
+    if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === SITE_TOOLS_GUARD_HOOK) {
+      const guard = this.config.siteToolsGuard;
+      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id,
+        response: guard ? siteToolsGuardDecision(message.request.input, { folder: guard.folder, cwd: this.config.cwd }) : {} } });
+      return;
+    }
+    if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === BACKGROUND_CAP_HOOK) {
+      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: backgroundCapDecision(message.request.input) } });
+      return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "mcp_message") { void this.appMcp(message); return; }
-    trackClaudeForegroundAgents(this.foregroundAgents, message);
+    this.trackForegroundAgents(message);
     for (const request of this.speed.observe(message, Date.now())) this.handlers.onItem({ kind: "request", request });
-    for (const item of parseClaudeMessage(message)) {
+    for (const item of parseLine(line)) {
       if (item.kind === "unsupportedRequest") {
         // A request the app does not handle gets an error at once, so claude does not wait.
         this.write({ type: "control_response", response: { subtype: "error", request_id: item.requestId, error: "Not supported by Botling." } });
@@ -471,6 +415,18 @@ export class ClaudeHead {
     }
   }
 
+  /** Its own Agent/Task calls (not a subagent's, not one in the background) from the call until its result, or the turn's end. */
+  private trackForegroundAgents(message: any) {
+    if (message?.type === "result") { this.foregroundAgents.clear(); return; }
+    if (message?.parent_tool_use_id) return;
+    const content = message?.message?.content;
+    if (!Array.isArray(content)) return;
+    for (const block of content) {
+      if (message.type === "assistant" && block?.type === "tool_use" && NATIVE_AGENT_TOOLS.includes(block.name) && typeof block.id === "string" && block.input?.run_in_background !== true) this.foregroundAgents.add(block.id);
+      if (message.type === "user" && block?.type === "tool_result" && typeof block.tool_use_id === "string") this.foregroundAgents.delete(block.tool_use_id);
+    }
+  }
+
   private write(value: unknown) {
     if (this.closed || !this.process) return;
     this.process.child.stdin.write(`${JSON.stringify(value)}\n`);
@@ -486,8 +442,17 @@ export class ClaudeHead {
    */
   send(text: string, uuid: string, images: string[] = [], options: { now?: boolean } = {}) {
     if (this.monitorPolicyFailed) return;
+    const blocks: Record<string, unknown>[] = [];
+    for (const path of images) {
+      const mediaType = imageMediaType(path);
+      if (!mediaType) continue;
+      let data: Buffer;
+      try { data = readFileSync(path); } catch { continue; }
+      if (data.length > 4_500_000) continue;
+      blocks.push({ type: "image", source: { type: "base64", media_type: mediaType, data: data.toString("base64") } });
+    }
     this.speed.boundary(null, Date.now());
-    const content = claudeUserContent(text, images);
+    const content = blocks.length ? [{ type: "text", text }, ...blocks] : text;
     const message = { type: "user", message: { role: "user", content }, uuid: uuid.toLowerCase(), ...(options.now ? { priority: "now" } : {}) };
     const outgoing: unknown[] = [];
     if (options.now) {
@@ -506,7 +471,7 @@ export class ClaudeHead {
 
   /** Lets these permission rules through from now on in the running session (`apply_flag_settings`, 1.x's `allow(rules:)`). */
   allow(rules: string[]) {
-    this.write({ type: "control_request", request_id: `allow-${randomUUID()}`, request: { subtype: "apply_flag_settings", settings: claudePermissionSettings(this.config, rules) } });
+    this.write({ type: "control_request", request_id: `allow-${randomUUID()}`, request: { subtype: "apply_flag_settings", settings: { permissions: engineLayerOn(this.config) ? layerPermissions(this.config, rules) : { allow: rules }, ...(!this.config.harmless ? claudeAutoRiskSettings(this.config.autoMode, this.config.bypassPermissions) : {}) } } });
   }
 
   /** A control request whose answer the app waits for: true when claude answers success (false: error, no answer in time, or it exited). */

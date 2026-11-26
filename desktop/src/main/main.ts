@@ -294,14 +294,11 @@ async function withInstallRequest<T>(action: () => Promise<T>): Promise<T> {
  * A development run and a Linux .deb cannot update themselves; they only see that a newer version exists.
  */
 const updatesFile = join(dataDir, "updates.json");
-const localCandidate = (globalThis as { __botlingV4Candidate?: boolean }).__botlingV4Candidate === true;
 const updater = new Updater({
   current: app.getVersion(),
-  checksDisabled: localCandidate,
   channel: updateChannel(process.env, (globalThis as { __botlingV3Window?: boolean }).__botlingV3Window === true),
   updater: autoUpdater,
-  unavailable: () => localCandidate ? "this local candidate has no update feed."
-    : !app.isPackaged ? "this is a development run, which does not update itself."
+  unavailable: () => !app.isPackaged ? "this is a development run, which does not update itself."
     : process.platform === "linux" && !process.env.APPIMAGE ? "this Linux package (.deb) cannot update itself; download the new version from the release page."
     : null,
   enabled: async () => ((await core.call({ type: "settings.get" })) as { updateCheck?: boolean }).updateCheck === true,

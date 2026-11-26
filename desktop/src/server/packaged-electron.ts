@@ -40,8 +40,6 @@ export interface ElectronUtilityContext {
 export interface ElectronMainLike {
   app?: {
     isPackaged?: boolean;
-    getPath?: (name: "appData") => string;
-    setPath?: (name: "userData" | "sessionData", path: string) => void;
     isReady?: () => boolean;
     whenReady?: () => Promise<void>;
     setActivationPolicy?: (policy: "regular" | "accessory" | "prohibited") => void;

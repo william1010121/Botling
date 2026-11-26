@@ -98,7 +98,3 @@ export function existingWorkerDirs(dirs: readonly string[]): string[] {
   return dirs.filter(dir => { try { return statSync(dir).isDirectory(); } catch { return false; } });
 }
 
-export function reportWorkerProcess(pid: number, run: RunHandle, options: { processStarted?(pid: number): void }) {
-  try { options.processStarted?.(pid); } catch { /* the worker core still records the process's identity */ }
-  run.emit({ type: "process", pid });
-}

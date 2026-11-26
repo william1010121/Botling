@@ -4,10 +4,9 @@ import { appNote } from "../prompt-arch/notes";
 import { CodexRequestTracker } from "../token-speed";
 import { composeCodexWorkerStandalone } from "../prompt-arch/compose";
 import { DEFAULT_SPEC_WRITERS, inSpec, maySpecWrite, shellWritesSpec } from "../spec-guard";
-import type { IsolatedGitOwnership } from "./isolated-git";
-import { allowWorkerIsolatedGit, isLocalCodexCommand } from "./codex-approval-policy";
+import { approveIsolatedGit, type IsolatedGitOwnership } from "./isolated-git";
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { codexEffort, writableRootsConfig, type CodexItem, type CodexConfig, type Approval, WORKER_TOOLS, message, json, codexToolStarted } from "./codex-types";
+import { codexEffort, writableRootsConfig, type CodexItem, type CodexConfig, type Approval, WORKER_TOOLS, isolatedGitOwners, message, json, codexToolStarted } from "./codex-types";
 import type { SubagentExecution } from "../subagents";
 import { randomUUID } from "node:crypto";
 import { codexTokens, minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
@@ -535,14 +534,20 @@ export class CodexThreadAdapter implements WorkerAdapter {
       case "item/commandExecution/requestApproval": {
         const turn = typeof params.turnId === "string" ? params.turnId : null;
         const current = this.current(w, turn);
-        const plain = isLocalCodexCommand(params);
+        const plain = params.environmentId === "local" && !params.networkApprovalContext && (params.kind === undefined || params.kind === "command") // never stdin to a running process
+          && (!Array.isArray(params.availableDecisions) || params.availableDecisions.includes("accept"));
         // A manual override covers one retry in its exact thread and working directory.
         if (current && plain && this.o.allowedRetry?.(JSON.stringify([params.threadId, params.cwd, params.command]))) {
           this.o.wire.write({ jsonrpc: "2.0", id: rpcId, result: { decision: "accept" } });
           return true;
         }
-        if (this.o.config.bypassPermissions === true && current && w.turnId && turn === w.turnId
-          && allowWorkerIsolatedGit(w.id, w.isolatedGit, this.o.records?.() ?? [], this.o.config.cwd, params)) {
+        const ownership = w.isolatedGit;
+        const exclusive = ownership && !(this.o.records?.() ?? []).some((r) => {
+          const other = r.engineData.isolatedGit as IsolatedGitOwnership | undefined;
+          return r.id !== w.id && !!other && (other.worktree === ownership.worktree || other.branch === ownership.branch);
+        });
+        if (this.o.config.bypassPermissions === true && current && w.turnId && turn === w.turnId && plain
+          && exclusive && isolatedGitOwners.get(ownership.worktree) === w.id && approveIsolatedGit(ownership, this.o.config.cwd, params)) {
           // One request only: never acceptForSession / execpolicy amendments / wider permissions.
           this.o.wire.write({ jsonrpc: "2.0", id: rpcId, result: { decision: "accept" } });
           return true;

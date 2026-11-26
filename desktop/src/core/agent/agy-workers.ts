@@ -258,19 +258,12 @@ export class AgyAcpAdapter implements WorkerAdapter {
  * (`report`, checkpoint policy: the head calls beginReport / finishReport around the turn that shows one).
  * Dormant until live validation (agy-capabilities.ts). No production gate is lifted by it.
  */
-export interface AgyWorkerAdapterLike extends WorkerAdapter {
-  notify?: (id: string, args: Record<string, unknown>) => unknown;
-  canSteer(id: string): boolean;
-  asks(id: string, run: number, nativeId: string, input: Record<string, unknown>): boolean;
-  holds(id: string): boolean;
-}
-
 export class AgyWorkers {
   private core:WorkerCore;
-  private adapter:AgyWorkerAdapterLike;
+  private adapter:AgyAcpAdapter;
   /** `core`: the member's (the bot's worker ledger and projections), which lists only this conversation's workers. */
-  constructor(config:AgyConfig,emit:(i:CodexItem)=>void,report:(id:string,text:string,run:number)=>void,factory:(c:AgyConfig,h:HeadHandlers)=>AgyWorkerHead,core?:WorkerCoreFactory,adapter?:AgyWorkerAdapterLike){
-    this.adapter=adapter??new AgyAcpAdapter(config,factory,{item:emit});
+  constructor(config:AgyConfig,emit:(i:CodexItem)=>void,report:(id:string,text:string,run:number)=>void,factory:(c:AgyConfig,h:HeadHandlers)=>AgyWorkerHead,core?:WorkerCoreFactory){
+    this.adapter=new AgyAcpAdapter(config,factory,{item:emit});
     const acpHome=config.acpHome!;
     // ACP names a new conversation at its start (config.sessionId changes once): the journal always carries the current one.
     const store:WorkerStore={

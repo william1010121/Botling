@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MemoryFeStorage } from "../../src/fe-link";
-import { botlingdArgs, claudeHistoryArgs, packagedAppId, runMainV3 } from "../../src/main-v3/main";
+import { botlingdArgs, packagedAppId, runMainV3 } from "../../src/main-v3/main";
 import { ServerClient, botlingdLaunchEnv, botlingdLaunchSpec, serverPaths } from "../../src/main-v3/server-client";
 import { botlingdEnv, testRoot } from "../botlingd-harness";
 import { FakeClock, flush } from "./fe-link-harness";
@@ -436,128 +436,5 @@ describe("M6-07c re-review H1: packaged botlingd names this build's own commands
     await run(false, env);
     expect(env.BOTLING_CHECK_COMMAND).toBe("dev --check");
     expect(env.BOTLING_APP_COMMAND).toBeUndefined();
-  });
-});
-
-describe("Botling 4 Phase 1B-1 main-v3 __claude-history interception", () => {
-  it("parses both __claude-history and --__claude-history arguments", () => {
-    expect(
-      claudeHistoryArgs([
-        "/Applications/Botling 3.app/Contents/MacOS/Botling 3",
-        "__claude-history",
-        "getSessionMessages",
-        "sess-1",
-        "{}",
-      ]),
-    ).toEqual(["getSessionMessages", "sess-1", "{}"]);
-    expect(
-      claudeHistoryArgs([
-        "/Applications/Botling 3.app/Contents/MacOS/Botling 3",
-        "--__claude-history",
-        "forkSession",
-        "sess-2",
-        '{"limit":5}',
-      ]),
-    ).toEqual(["forkSession", "sess-2", '{"limit":5}']);
-    expect(claudeHistoryArgs(["/Applications/Botling 3.app/Contents/MacOS/Botling 3", "--botlingd", "start"])).toBeNull();
-  });
-
-  it("intercepts __claude-history in packaged macOS mode with prohibited policy, dock hide, env scrub, and zero window/lock access", async () => {
-    for (const flag of ["__claude-history", "--__claude-history"] as const) {
-      const hideDock = vi.fn();
-      const setActivationPolicy = vi.fn();
-      const requestSingleInstanceLock = vi.fn(() => {
-        throw new Error("requestSingleInstanceLock must not be called on __claude-history");
-      });
-      const mockElectron: Record<string, unknown> = {
-        app: {
-          isPackaged: true,
-          isReady: () => false,
-          setActivationPolicy,
-          dock: { hide: hideDock },
-          requestSingleInstanceLock,
-        },
-      };
-      Object.defineProperty(mockElectron, "BrowserWindow", {
-        get() {
-          throw new Error("BrowserWindow must not be loaded on __claude-history");
-        },
-      });
-
-      const runClaudeHistoryCli = vi.fn(async () => 0);
-      const runServerCli = vi.fn(async () => {
-        throw new Error("runServerCli must not be called on __claude-history");
-      });
-      const loadWindowMain = vi.fn(() => {
-        throw new Error("loadWindowMain must not be called on __claude-history");
-      });
-      const exit = vi.fn();
-      const env: Record<string, string | undefined> = {
-        CLAUDE_CONFIG_DIR: "/tmp/custom-claude",
-        BOTLING_FAKE_CLI: "/tmp/fake.mjs",
-        BOTLING_ENGINE_BACKEND: "t3",
-        ELECTRON_RUN_AS_NODE: "1",
-      };
-
-      await runMainV3({
-        argv: ["/Applications/Botling 3.app/Contents/MacOS/Botling 3", flag, "getSessionMessages", "sess-1", "{}"],
-        platform: "darwin",
-        env,
-        electron: mockElectron as any,
-        outDir: "/app.asar/out",
-        runClaudeHistoryCli,
-        runServerCli,
-        loadWindowMain,
-        exit,
-      });
-
-      expect(setActivationPolicy).toHaveBeenCalledWith("prohibited");
-      expect(hideDock).toHaveBeenCalledTimes(1);
-      expect(requestSingleInstanceLock).not.toHaveBeenCalled();
-      expect(runServerCli).not.toHaveBeenCalled();
-      expect(loadWindowMain).not.toHaveBeenCalled();
-      expect(env.BOTLING_FAKE_CLI).toBeUndefined();
-      expect(env.BOTLING_ENGINE_BACKEND).toBeUndefined();
-      expect(env.ELECTRON_RUN_AS_NODE).toBeUndefined();
-      expect(env.CLAUDE_CONFIG_DIR).toBe("/tmp/custom-claude");
-      expect(runClaudeHistoryCli).toHaveBeenCalledWith(["getSessionMessages", "sess-1", "{}"], {
-        outDir: "/app.asar/out",
-      });
-      expect(exit).toHaveBeenCalledWith(0);
-    }
-  });
-
-  it("exits with code 1 when runClaudeHistoryCli fails or throws", async () => {
-    const exitFail = vi.fn();
-    await runMainV3({
-      argv: ["/app", "__claude-history", "badMethod", "sess-1", "{}"],
-      platform: "linux",
-      env: {},
-      electron: { app: { isPackaged: false } } as any,
-      outDir: "/repo/desktop/out",
-      runClaudeHistoryCli: vi.fn(async () => 1),
-      exit: exitFail,
-    });
-    expect(exitFail).toHaveBeenCalledWith(1);
-
-    const exitThrow = vi.fn();
-    const stderrSpy = vi.spyOn(process.stderr, "write").mockReturnValue(true);
-    try {
-      await runMainV3({
-        argv: ["/app", "__claude-history", "forkSession", "sess-1", "{}"],
-        platform: "linux",
-        env: {},
-        electron: { app: { isPackaged: false } } as any,
-        outDir: "/repo/desktop/out",
-        runClaudeHistoryCli: vi.fn(async () => {
-          throw new Error("unexpected boom");
-        }),
-        exit: exitThrow,
-      });
-      expect(exitThrow).toHaveBeenCalledWith(1);
-      expect(stderrSpy).toHaveBeenCalled();
-    } finally {
-      stderrSpy.mockRestore();
-    }
   });
 });

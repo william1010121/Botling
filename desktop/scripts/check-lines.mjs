@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const LIMIT = 800;
 const CODE_EXT = /\.(?:ts|tsx|mts|cts|js|mjs|cjs|css)$/;
-const NOT_PRODUCT_DIR = /(?:^|\/)(?:test|tests|__tests__|fixtures|spec|specs|docs|vendor|node_modules|out|dist|\.bot|\.cache)\//;
+const NOT_PRODUCT_DIR = /(?:^|\/)(?:test|tests|__tests__|fixtures|spec|specs|docs|node_modules|out|dist|\.bot|\.cache)\//;
 const TEST_FILE = /\.(?:test|spec)\.[a-z]+$/;
 
 /** True for code and CSS that is not a test, a fixture, a spec or a doc. `path` is repo-relative with `/`. */

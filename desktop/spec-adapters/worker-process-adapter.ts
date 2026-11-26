@@ -193,7 +193,6 @@ class Session implements WorkerProcessSession {
   async steer() {
     const words = this.word();
     this.current()!.words.push(words);
-    // This driver uses the synchronous fake Head. Native steers require a WorkerCore receipt context.
     await this.within(() => this.adapter.steer(this.record, words));
   }
   async result(ok: boolean) {

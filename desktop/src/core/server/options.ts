@@ -17,7 +17,6 @@ import type { GROUP_TIMING } from "../groups";
 import type { EngineCli, PluginWorld } from "../plugins";
 import type { HostCommand, HostTiming } from "../plugins/host-client";
 import type { Sealer } from "../plugins/secrets";
-import type { CoreT3Services } from "./t3-services";
 
 /** What the core asks of main (self-update.ts, plugins/app-seam.ts). */
 export type AppOp = "screenshot" | "quit" | "installRelease" | "browser";
@@ -48,10 +47,6 @@ export interface CoreOptions {
   /** The public plugin catalog: production checks its index once a day after activation (`autoRefresh`); tests give a fake fetch or none. */
   pluginCatalog?: { autoRefresh?: boolean; fetcher?: import("../plugins/catalog").Fetch };
   dataDir: string;
-  /** Build output root (e.g. desktop/out) for locating out/t3/t3-providers.mjs when a "t3" engine starts. */
-  outDir?: string;
-  /** Optional injected CoreT3Services (tests); created lazily when omitted. */
-  t3Services?: CoreT3Services;
   /** Update candidate: startup writes are snapshotted; external work waits for commit. */
   deferStartup?: boolean;
   /** How long a bot answering in another chat waits for a busy one and may take (tests shorten it; 1.x's `groupTiming`). */
