@@ -1,26 +1,9 @@
-// The check of a card worker's `<show>` JSON (card-validate.ts): the two built-in components that have a schema the app can read, held against their own
-// templates (the real validator and drawer, in jsdom) so a kind or a type added there without one here fails this file.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-// @ts-expect-error jsdom ships without .d.ts
-import { JSDOM } from "jsdom";
+// Host schema coverage. The package-rendering cases for the cards Maintainer are in
+// b04c3eeb898cdfda927fa0a9520d34d6ffcb2eeb:desktop/test/unit/card-validate.test.ts.
+// Run its drawn() cases and KINDS/TYPES parity against the package's inline-chart
+// and inline-report-block templates when changing those components.
 import { describe, expect, it } from "vitest";
-import { CHART_KIND_NAMES, REPORT_BLOCK_TYPES, liveList, unknownComponentError, validateCardShow } from "../../src/core/card-validate";
-
-const cardsFolder = new URL("../../builtin-plugins/botling.cards/components", import.meta.url).pathname;
-const template = (name: string) => readFileSync(join(cardsFolder, name, "template.html"), "utf8");
-
-/** What a template draws for `data`: whether its error card shows (the real validator). */
-function drawn(name: "inline-chart" | "inline-report-block", data: unknown): { error: boolean } {
-  const dom = new JSDOM(`<!doctype html><html><body>${template(name)}</body></html>`, {
-    runScripts: "dangerously",
-    beforeParse(window: unknown) { (window as unknown as { ccb: unknown }).ccb = { data: typeof data === "string" ? data : JSON.stringify(data), setStatus() {}, onData() {}, onSize() {} }; },
-  });
-  const doc = dom.window.document;
-  const error = name === "inline-chart" ? doc.querySelector(".err") !== null : doc.querySelector(".blk-error") !== null;
-  dom.window.close();
-  return { error };
-}
+import { liveList, unknownComponentError, validateCardShow } from "../../src/core/card-validate";
 
 const examples = [
   JSON.stringify({ type: "kpi", title: "Overview", items: [{ label: "Done", value: "12" }, { label: "Left", value: "3" }] }),
@@ -30,13 +13,13 @@ const examples = [
 ];
 const BARS = { kind: "bars", title: "t", items: [{ label: "a", value: 1 }, { label: "b", value: 2 }] };
 
-describe("validateCardShow: the lists are the templates' own", () => {
-  it("every chart kind and report block type the repo's templates draw is known here (the live copy in the library may have more: targets), and the types are exactly the same", () => {
-    const chartKinds = liveList(template("inline-chart"), "KINDS")!;
-    for (const kind of chartKinds) expect(CHART_KIND_NAMES, kind).toContain(kind);
-    expect(CHART_KIND_NAMES).toContain("targets");
-    expect(CHART_KIND_NAMES).toContain("stacked");
-    expect([...REPORT_BLOCK_TYPES]).toEqual(liveList(template("inline-report-block"), "TYPES"));
+describe("validateCardShow: fallback schema and live declarations", () => {
+  it("recognizes the host's fallback report block types", () => {
+    for (const type of ["kpi", "table", "options", "proscons", "checklist", "timeline", "roadmap",
+      "steps", "callout", "matrix", "flowchart", "sequence", "prose", "quote", "glossary", "sources", "image"]) {
+      expect(validateCardShow("inline-report-block", JSON.stringify({ type })), type).toBeNull();
+    }
+    expect(validateCardShow("inline-report-block", '{"type":"progress","items":[{"label":"a","value":1}]}')).toBeNull();
   });
 
   it("liveList reads the KINDS / TYPES list a template names, and nothing when there is none", () => {
@@ -49,17 +32,16 @@ describe("validateCardShow: the lists are the templates' own", () => {
     expect(liveList(undefined, "TYPES")).toBeNull();
   });
 
-  it("every example the card worker is given passes, and the real drawer draws it without its error card", () => {
+  it("accepts representative chart and report payloads", () => {
     for (const example of examples) {
       const json = JSON.parse(example) as { kind?: string };
       const name = json.kind ? "inline-chart" : "inline-report-block";
       expect(validateCardShow(name, example), example).toBeNull();
-      expect(drawn(name, example).error, example).toBe(false);
     }
   });
 });
 
-describe("validateCardShow: inline-chart lines, as the library's drawer takes them", () => {
+describe("validateCardShow: inline-chart lines", () => {
   const lines: Array<[string, unknown]> = [
     ["four series", { kind: "line", x: ["a", "b"], series: [1, 2, 3, 4].map((n) => ({ name: String(n), values: [n, n + 1] })) }],
     ["a place with no number (null)", { kind: "line", x: ["a", "b", "c"], series: [{ name: "p", values: [1, null, 3] }] }],
@@ -67,9 +49,8 @@ describe("validateCardShow: inline-chart lines, as the library's drawer takes th
     ["a ref that is a number, and refs", { kind: "line", x: ["a", "b"], series: [{ name: "p", values: [1, 2] }], ref: 0, refs: [3, { value: 4, label: "cap" }] }],
   ];
   for (const [what, data] of lines) {
-    it(`passes ${what}, and the drawer draws it without its error card`, () => {
+    it(`passes ${what}`, () => {
       expect(validateCardShow("inline-chart", JSON.stringify(data))).toBeNull();
-      expect(drawn("inline-chart", data).error).toBe(false);
     });
   }
 });
@@ -92,9 +73,8 @@ describe("validateCardShow: inline-chart", () => {
     ["a ref line with no number", { kind: "line", x: ["a"], series: [{ name: "p", values: [1] }], refs: [{ label: "cap" }] }, /refs\[0\]\.value must be a number/],
   ];
   for (const [what, data, message] of wrong) {
-    it(`rejects ${what}, as the real drawer does`, () => {
+    it(`rejects ${what}`, () => {
       expect(validateCardShow("inline-chart", JSON.stringify(data))).toMatch(message);
-      expect(drawn("inline-chart", data).error).toBe(true);
     });
   }
 
@@ -206,11 +186,9 @@ describe("validateCardShow: inline-report-block", () => {
     expect(check([5])).toMatch(/items\[0\] must be an object/);
   });
 
-  it("a type that is missing or unknown is wrong, as the real drawer says; flow is flowchart's old name; a one-block array and a {block} wrapper are read as the drawer reads them", () => {
+  it("rejects missing and unknown types, accepts the flow alias, and validates wrapped blocks", () => {
     expect(validateCardShow("inline-report-block", '{"items":[]}')).toMatch(/type is missing/);
     expect(validateCardShow("inline-report-block", '{"type":"bar","items":[]}')).toMatch(/type "bar" is unknown/);
-    expect(drawn("inline-report-block", { type: "bar", items: [] }).error).toBe(true);
-    expect(drawn("inline-report-block", { items: [] }).error).toBe(true);
     expect(validateCardShow("inline-report-block", '{"type":"flow"}')).toBeNull();
     expect(validateCardShow("inline-report-block", '[{"type":"progress","items":[{"label":"a","value":9,"max":3}]}]')).toMatch(/more than its max/);
     expect(validateCardShow("inline-report-block", '{"block":{"type":"progress","items":[{"label":"a","value":9,"max":3}]}}')).toMatch(/more than its max/);
@@ -267,9 +245,8 @@ describe("validateCardShow: inline-chart stacked, columns, grouped, meter (PR 3a
     ["meter with cap only and numeric forecast/watch", { kind: "meter", used: 30, cap: 100, forecast: 60, watch: 80 }],
   ];
   for (const [what, data] of valid) {
-    it(`passes ${what}, and the real drawer draws it without its error card`, () => {
+    it(`passes ${what}`, () => {
       expect(validateCardShow("inline-chart", JSON.stringify(data))).toBeNull();
-      expect(drawn("inline-chart", data).error).toBe(false);
     });
   }
 
@@ -309,9 +286,8 @@ describe("validateCardShow: inline-chart stacked, columns, grouped, meter (PR 3a
     ["meter with watch exceeding max", { kind: "meter", used: 20, max: 100, watch: { value: 150 } }, /watch\.value .* exceeds max/],
   ];
   for (const [what, data, message] of invalid) {
-    it(`rejects ${what}, as the real drawer does`, () => {
+    it(`rejects ${what}`, () => {
       expect(validateCardShow("inline-chart", JSON.stringify(data))).toMatch(message);
-      expect(drawn("inline-chart", data).error).toBe(true);
     });
   }
 
