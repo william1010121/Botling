@@ -116,7 +116,7 @@ Three kinds of mistakes, one category per evidence line:
   the origin's queue; a 64 KiB chunk with a long path did not fit the bulk lane; a 500 MiB limit was checked against a
   2 GiB constant.
 - Tags: wire
-- Status: open · days 3 of 3 (2026-11-15, 2026-11-18, 2026-11-27)
+- Status: proposed → CS-10 (days 3 of 3: 2026-11-15, 2026-11-18, 2026-11-27)
 - Evidence:
   - 2026-11-15 | rework | `M5-01-review.md` F1 (a schema-valid call-in can be larger than one frame) | fix `0d52c396`, merge `55c6cd6e`
   - 2026-11-15 | thin-check | `M5-07b-review.md` R3 (a 64 KiB chunk with a path over ~870 bytes does not fit the direct bulk lane; the wire test used a 4-byte payload) | fix `3ed7e622`

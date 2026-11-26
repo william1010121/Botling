@@ -48,6 +48,10 @@ Check: The reviewer reads every wait in the new test and names the event it wait
 Why: a batch of 27 checks reported all caught while its baseline already failed (2026-11-18); mutants judged without a rebuild of `out/` looked like survivors (2026-11-16); the compact chrome batch's copy had no built core `out/`, so its baseline failed (2026-11-21).
 Check: The review's batch script runs the selected tests once with no mutant first and stops when that fails; the reviewer reads the baseline line of the result, and a mutant whose only killer reads `out/` is reported "not evaluated" unless `npm run build` ran after applying it.
 
+## CS-10 · Exercise the largest schema-valid payload at a frame boundary   (from L-005, proposed 2026-11-27)
+Why: A legal call-in exceeded its frame and the chunk test used only four payload bytes (2026-11-15). A full-size feedback image blocked a queue (2026-11-18). The chat.send test exceeded the schema's character cap before reaching frame validation (2026-11-27).
+Check: For a changed framed payload limit, construct an input at the schema maximum, including expansion from escaping or encoding where applicable. Show that it passes schema validation and reaches the frame check, then assert the intended send, split or refusal.
+
 Format of a rule:
 
 ```markdown
