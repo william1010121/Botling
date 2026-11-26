@@ -123,6 +123,18 @@ require(${JSON.stringify(entry)});
       const run = await promisify(execFile)(match![1]!, match![2]!.split(" "), {cwd:root, env:botlingdEnv(data, env)});
       expect(JSON.parse(run.stdout).ok).toBe(true);
       expect(inProcess.core.plugins.agentCommands().some(c => c.plugin === name)).toBe(false);
+      const good = readFileSync(stateFile, "utf8");
+      for (const field of ["installed", "revisions"]) {
+        const missing = JSON.stringify({ ...JSON.parse(good), [field]: {} });
+        writeFileSync(stateFile, missing);
+        const shouldNotExist = join(root, "artifacts", field + ".html");
+        expect((await call(spec, shouldNotExist)).code).toBe(1);
+        expect(existsSync(shouldNotExist)).toBe(false);
+        expect(inProcess.core.agentWiring().dirs).not.toContain(placed);
+        expect(readFileSync(stateFile, "utf8")).toBe(missing);
+        expect(readRow().grants).toEqual(beforeCold);
+        writeFileSync(stateFile, good);
+      }
     } finally { await inProcess.stop(); }
     const override = join(root, "plugin-overrides", name);
     mkdirSync(override, { recursive: true });
@@ -171,7 +183,7 @@ it("moves the offered guide with the running official snapshot and removes it wh
   writeFileSync(join(skills, "report-blocks.md"), "first");
   writeFileSync(join(folder, "package.json"), JSON.stringify({ name, version:"1.0.0", engines: {ccb:"^2.0.0"}, ccb: {host:"host.mjs", contributes:{skills:"skills"}} }));
   writeFileSync(join(folder, "host.mjs"), "export function activate(){}; export function runCli(){return 0}");
-  const plugins = new Plugins({ dataDir: root, node: {command: process.execPath}, separateHosts: true,
+  const plugins = new Plugins({ dataDir: root, node: {command: process.execPath}, separateHosts: true, approvedReportRevision: () => folderHash(folder),
     hostScript: join(desktop, "out/host/host.mjs"), sealer: null, mayRunServerPart: () => true,
     world: { appSettings: () => ({}), log: () => {}, changed: () => {} } as unknown as PluginWorld });
   const source = `https://github.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/${"a".repeat(40)}/${name}`;

@@ -102,11 +102,11 @@ export class Plugins {
     this.snapshotRoot = join(dataDir, "plugin-snapshots");
     this.registry.reportSkillRoot = () => {
       const name = "botling.report";
-      const revision = this.registry.revisionOf(name);
-      if (!revision || !this.registry.reportEnabledOnDisk() || !this.hosts.get(name)?.runsReport() || !this.options.mayRunServerPart || !this.mayRunHash(name, revision)) return null;
+      const revision = this.options.approvedReportRevision?.();
+      if (!revision || !this.hosts.get(name)?.runsReport()) return null;
       const dir = join(this.snapshotRoot, revision);
-      if (this.hostMeta.get(name)?.dir !== dir || !this.registry.acceptsMigratedInstall(name, revision)
-        || !this.registry.revisionVerified(name, dir, true)) return null;
+      if (this.hostMeta.get(name)?.dir !== dir || !this.registry.reportInstallMatches(revision)
+        || !this.registry.revisionVerified(name, dir, true, revision)) return null;
       const root = join(dir, "skills");
       return isRegularFile(join(root, "report", "SKILL.md")) && isRegularFile(join(root, "report", "report-blocks.md")) ? root : null;
     };
@@ -207,7 +207,9 @@ export class Plugins {
     client.onRequest = (method, params) => this.requested(method, params, owner);
     // M5-18a: a restart after a crash runs only what may run now (a file the fingerprint does not cover may have changed).
     if (owner === "botling.report") client.beforeLoad = () => {
-      if (!this.registry.reportEnabledOnDisk()) throw new Error("Report renderer unavailable.");
+      const revision = this.options.approvedReportRevision?.();
+      if (!revision || this.hostMeta.get(owner)?.dir !== join(this.snapshotRoot, revision)
+        || !this.registry.reportInstallMatches(revision) || !snapshotIntact(join(this.snapshotRoot, revision), revision)) throw new Error("Report renderer unavailable.");
     };
     if (options.mayRunServerPart) client.beforeRestart = () => this.sync();
     return client;
@@ -259,16 +261,16 @@ export class Plugins {
   }
 
   /** Only the authenticated local report operation calls this. Its approval is read from the live server row. */
-  async renderReportCli(args: string[], approvedRevision: () => string | null): Promise<unknown> {
+  async renderReportCli(args: string[]): Promise<unknown> {
     const name = "botling.report";
-    const revision = approvedRevision();
+    const revision = this.options.approvedReportRevision?.();
     const client = this.hosts.get(name);
     if (!revision || !/^[0-9a-f]{64}$/.test(revision) || !client) throw new Error("Report renderer unavailable.");
     const dir = join(this.snapshotRoot, revision);
     await client.whenLoaded(name, client.timing.load);
     if (this.hosts.get(name) !== client || !client.runs(name) || this.hostMeta.get(name)?.dir !== dir
-      || !this.registry.reportEnabledOnDisk() || !this.registry.acceptsMigratedInstall(name, revision) || !snapshotIntact(dir, revision)
-      || approvedRevision() !== revision) throw new Error("Report renderer unavailable.");
+      || !this.registry.reportInstallMatches(revision) || !snapshotIntact(dir, revision)
+      || this.options.approvedReportRevision?.() !== revision) throw new Error("Report renderer unavailable.");
     return client.request("report.render", { args }, name, client.timing.call);
   }
 

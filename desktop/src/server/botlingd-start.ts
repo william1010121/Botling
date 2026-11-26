@@ -111,6 +111,7 @@ export async function startCore(s: Ctx): Promise<Partial<Ctx>> {
     mainBotId: ids.main,
     maintainerId: ids.maintainer,
     mayRunServerPart: (name, codeHash) => mayRunPluginServerPart(() => hub.reader(), `srv:${serverId}`, name, codeHash),
+    approvedReportRevision: () => approvedReportRevision(hub.reader(), `srv:${serverId}`),
     separateHosts: true,
     pluginWritten: (name, botId) => { pendingBotWrites.set(name, { botId, at: Date.now() }); void later.syncPlugins(); },
     content: {
@@ -248,7 +249,7 @@ export async function startSessions(s: Ctx): Promise<Partial<Ctx>> {
     log,
     admin: {
       handle: (op) => op.op === "report.render"
-        ? s.core.plugins.renderReportCli(op.args, () => approvedReportRevision(hub.reader(), feeds.ownStream))
+        ? s.core.plugins.renderReportCli(op.args)
         : pluginAdmin.handle(op),
     },
     tables: {

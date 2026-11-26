@@ -8,6 +8,7 @@
 // first, as 1.x's `builtIns` root: read-only, on until you turn them off, and a plugin of the same name in
 // the library replaces one when its version is the same or newer (versions.ts; an older library copy is ignored). Since Phase 4a web parts run in the chat page again (it has an origin of its
 // own), with 1.x's "last version that worked" to fall back on when a new one breaks.
+import { z } from "zod";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, join, normalize, relative, resolve, sep } from "node:path";
@@ -147,6 +148,18 @@ function plainSignature(folder: string, base = folder): string[] | null {
     lines.push(`${relative(base, path).split(sep).join("/")}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`);
   }
   return lines.sort();
+}
+
+const reportInstall = z.object({
+  disabled: z.array(z.string()).optional(),
+  installed: z.object({ "botling.report": z.string() }),
+  revisions: z.object({ "botling.report": z.string().regex(/^[0-9a-f]{64}$/) }),
+});
+
+function officialInstallSource(name: string, source: string): boolean {
+  const prefix = `https://github.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/`;
+  return source.startsWith(prefix) && /^[0-9a-f]{40}$/.test(source.slice(prefix.length, prefix.length + 40))
+    && source.slice(prefix.length + 40) === `/${name}`;
 }
 
 export class PluginRegistry {
@@ -380,14 +393,17 @@ export class PluginRegistry {
     return this.state.installed?.[name] ?? null;
   }
 
-  /** The report entry must fail closed on damaged persisted enablement, including edits during host startup. */
-  reportEnabledOnDisk(): boolean {
+  /** Read enablement, installation source and revision from one persisted record at the point of use. */
+  reportInstallMatches(revision: string): boolean {
+    const name = "botling.report", folder = join(this.library, name);
     try {
-      const state: unknown = JSON.parse(readFileSync(this.stateFile, "utf8"));
-      if (!state || typeof state !== "object" || Array.isArray(state)) return false;
-      if (!Object.hasOwn(state, "disabled")) return true; // Older profiles omit the field.
-      const value: unknown = (state as { disabled: unknown }).disabled;
-      return Array.isArray(value) && value.every(item => typeof item === "string") && !value.includes("botling.report");
+      const state = reportInstall.parse(JSON.parse(readFileSync(this.stateFile, "utf8")));
+      const plugin = this.plugin(name);
+      return !!plugin?.enabled && !plugin.builtIn && plugin.folder === folder
+        && !(this.builtIns && lstatSync(join(this.builtIns, name), { throwIfNoEntry: false }))
+        && !state.disabled?.includes(name) && state.revisions[name] === revision
+        && officialInstallSource(name, state.installed[name])
+        && this.revisionVerified(name, folder, false, revision);
     } catch { return false; }
   }
 
@@ -398,10 +414,7 @@ export class PluginRegistry {
     const plugin = this.plugin(name);
     if (!expectedRevision) return !plugin && !lstatSync(target, { throwIfNoEntry: false }) && !this.installedSource(name);
     if (!plugin?.enabled || plugin.builtIn || plugin.folder !== target || this.revisionOf(name) !== expectedRevision) return false;
-    const prefix = `https://github.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/`;
-    const source = this.installedSource(name) ?? "";
-    return source.startsWith(prefix) && /^[0-9a-f]{40}$/.test(source.slice(prefix.length, prefix.length + 40))
-      && source.slice(prefix.length + 40) === `/${name}` && this.revisionVerified(name, target);
+    return officialInstallSource(name, this.installedSource(name) ?? "") && this.revisionVerified(name, target);
   }
 
   /** An installed plugin was removed from the library: its record goes (its settings stay, for a later install). */
@@ -419,8 +432,7 @@ export class PluginRegistry {
    * (`revisions`) equals the folder's hash now. Fails closed (no record, unreadable folder, a link in it, any difference: false). The folder is
    * hashed again only when a file's dev:ino, size, mtime or ctime moved.
    */
-  revisionVerified(name: string, folder: string, snapshot = false): boolean {
-    const sha = this.revisionOf(name);
+  revisionVerified(name: string, folder: string, snapshot = false, sha = this.revisionOf(name)): boolean {
     if (!sha) return false;
     let signature: string;
     try {
