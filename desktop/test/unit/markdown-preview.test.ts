@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { cardData, isArtifactMarkdown, isArtifactPage, isArtifactResult, linkedCards, markdownTitle, previewFile, previewURL } from "../../src/core/page-preview";
-import { inlineKatexFonts, MARKDOWN_CSP, PAGE_CSS, markdownMediaSource, markdownPage, markdownResponse, renderMarkdownBody } from "../../src/main/markdown-page";
+import { inlineKatexFonts, MARKDOWN_CSP, PAGE_CSS, markdownMediaSource, markdownPage, markdownResponse, markdownStyles, renderMarkdownBody } from "../../src/main/markdown-page";
 import { reportPreviewURL } from "../../src/main/report-preview";
 
 const dir = mkdtempSync(join(tmpdir(), "md-preview-"));
@@ -137,6 +137,13 @@ describe("rendering it as the chat does", () => {
     expect(PAGE_CSS).toMatch(/ui-monospace/);
     expect(PAGE_CSS).toMatch(/\.page\.markdown pre \{[^}]*white-space: pre;[^}]*overflow-x: auto/);
     expect(markdownPage("words", "/p/artifacts/x.md")).toContain(PAGE_CSS);
+  });
+
+  it("serves the host's built KaTeX styles and embedded fonts", () => {
+    const { katexCSS } = markdownStyles("out/renderer")();
+    expect(katexCSS).toContain(".katex{");
+    expect(katexCSS).toContain("data:font/woff2;base64,");
+    expect(katexCSS).not.toContain("url(fonts/");
   });
 
   it("inlines KaTeX's woff2 fonts so the page loads nothing else", () => {

@@ -4,22 +4,13 @@
 // plugins' web parts, so this is no wall against them; it keeps it from running any other command.
 import type { PluginsView } from "../contract";
 import { chatLinkAddress, tabMatches } from "../browser-tab-menu";
-import { legacyKey, type PluginKeybinding } from "../contract/shortcuts";
-import latex from "../../builtin-plugins/ccb-latex/package.json";
+import type { PluginKeybinding } from "../contract/shortcuts";
 import design from "../../builtin-plugins/botling.design/package.json";
 
-/**
- * Without a plugins view (Botling Web: the phone is told nothing of plugins and runs none of them) the chat
- * page still has two first-party plugins, read from their own manifests: ccb-latex, whose web part Botling Web
- * bundles (its key runs there), and botling.design's /design. On the desktop the core's view has them.
- */
+/** Before the core supplies a plugins view, only the word-only /design shortcut is available. */
 const STANDALONE: PluginsView = {
-  plugins: [{
-    name: latex.name, title: latex.displayName, version: latex.version, description: latex.description, enabled: true, failure: null, installedFrom: null, builtIn: true,
-    permissions: latex.ccb.permissions, parts: ["web"], settings: [], panels: [], commands: latex.ccb.contributes.commands.map(({ id, title }) => ({ id, title, registered: false })),
-  }],
+  plugins: [],
   broken: [], host: { running: false, problem: null }, secretsProblem: null,
-  keybindings: latex.ccb.contributes.commands.flatMap(({ id, title, key }) => { const combo = legacyKey(key); return combo ? [{ command: id, key: combo, plugin: latex.name, title }] : []; }),
   slash: design.ccb.contributes.slash.map((entry) => ({ ...entry, plugin: design.name })),
 };
 export type BottomPanel = NonNullable<PluginsView["bottomPanels"]>[number];

@@ -115,7 +115,7 @@ const rendererDir = renderer.directory;
 const rendererNoStore = renderer.development;
 /** The chat's and KaTeX's stylesheets a Markdown result page is drawn with (read on first use). */
 const builtinPluginsDir = app.isPackaged ? join(process.resourcesPath, "builtin-plugins") : join(root, "out", "builtin-plugins");
-const markdownPageStyles = markdownStyles(rendererDir, builtinPluginsDir);
+const markdownPageStyles = markdownStyles(rendererDir);
 if (renderer.development) console.log(`[renderer] loading ${rendererDir}; Cmd+R reloads the shell, Alt+Cmd+R the chat page`);
 // Preloads re-run on each page reload; a developer build dir (--botling-preload-dir) can supply them.
 const preloadDir = preloadFiles(root, app.isPackaged, process.argv).directory;

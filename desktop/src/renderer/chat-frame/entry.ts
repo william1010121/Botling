@@ -24,12 +24,10 @@ import { applyPatch } from "../../../../Web/src/patch";
 import { setComponentTokens } from "../../../../Web/src/component-tokens";
 import type { ChatState } from "../../../../Web/src/types";
 import { keepDraft, keptDrafts, pageDraftStore } from "./draft-keep";
-import latex from "../../../builtin-plugins/ccb-latex/package.json";
 import chatExtras from "../../../builtin-plugins/botling.chat-extras/package.json";
 import catchup from "../../../builtin-plugins/botling.catchup/package.json";
 import board from "../../../builtin-plugins/botling.board/package.json";
 
-declare const __LATEX_SOURCE__: string;
 declare const __CHAT_EXTRAS_SOURCE__: string;
 declare const __CATCHUP_SOURCE__: string;
 declare const __BOARD_SOURCE__: string;
@@ -201,22 +199,9 @@ installEscapeStop({
   words: () => t("composer.escapeAgain"),
 });
 
-/**
- * Botling Web runs no plugins (the phone is told nothing of them), so its chat page keeps the built-in
- * web parts bundled in, as their manifests describe them, with their stylesheets (and ccb-latex's fonts)
- * beside chat.html, and their settings' defaults. ccb-latex's key (Mod+Shift+M) is the shell's to bind
- * (plugin-commands.ts). botling.catchup's draws the summaries the desktop wrote (its Retry needs the desktop). botling.board's draws the
- * pins the desktop keeps (a pin's command needs the desktop).
- */
+// The legacy standalone page carries these web parts. Desktop receives current specs from the core.
 const defaults = (settings: Record<string, { default: unknown }>) => Object.fromEntries(Object.entries(settings).map(([key, setting]) => [key, setting.default]));
 const standalone = WEB ? [{
-  name: latex.name,
-  version: latex.version,
-  source: __LATEX_SOURCE__,
-  styles: [new URL("plugins/ccb-latex/katex.min.css", location.href).toString()],
-  settings: defaults(latex.ccb.contributes.settings),
-  commands: latex.ccb.contributes.commands.map(({ id, title }) => ({ id, title })),
-}, {
   name: chatExtras.name,
   version: chatExtras.version,
   source: __CHAT_EXTRAS_SOURCE__,

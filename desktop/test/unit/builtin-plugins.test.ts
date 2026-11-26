@@ -215,11 +215,9 @@ describe("the / menu and keys with built-in plugins", () => {
     expect(runsInHost(plugins, "ccb-latex.insert")).toBe(false);
   });
 
-  it("without a plugins view (Botling Web runs no plugins) still offers /design and ccb-latex's key", () => {
+  it("offers /design while waiting for the plugin view, and binds plugin keys only once contributed", () => {
     expect(slashMenu(null)).toEqual(slashMenu(view()));
-    // (The Terminal's key is the desktop app's; the phone has no terminal.)
-    expect(keybindingsOf(null)).toEqual(keybindingsOf(view()).filter((binding) => binding.plugin !== "botling.terminal"));
-    expect(runsInHost(null, "ccb-latex.insert")).toBe(false);
+    expect(keybindingsOf(null)).toEqual([]);
   });
 });
 

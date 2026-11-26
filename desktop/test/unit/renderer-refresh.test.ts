@@ -14,7 +14,7 @@ function fixture() {
   const root = join(repo, "desktop"), outdir = join(root, "out/renderer");
   const put = (path: string, body: string) => { const file = join(repo, path); mkdirSync(resolve(file, ".."), { recursive: true }); writeFileSync(file, body); };
   put("desktop/src/renderer/main.tsx", 'globalThis.shellVersion = "shell-one"; globalThis.mode = process.env.NODE_ENV;');
-  put("desktop/src/renderer/chat-frame/entry.ts", 'globalThis.chatVersion = "chat-one"; globalThis.latex = __LATEX_SOURCE__; globalThis.extras = __CHAT_EXTRAS_SOURCE__; globalThis.board = __BOARD_SOURCE__;');
+  put("desktop/src/renderer/chat-frame/entry.ts", 'globalThis.chatVersion = "chat-one"; globalThis.extras = __CHAT_EXTRAS_SOURCE__; globalThis.board = __BOARD_SOURCE__;');
   put("desktop/src/renderer/index.html", '<div id="root"></div><script src="renderer.js"></script>');
   put("desktop/src/renderer/styles.css", '@import "../../../Web/src/tokens.css";\n.shell { color: red; }');
   put("desktop/src/renderer/ModelPicker.css", '.model-picker { color: red; }');
@@ -93,7 +93,7 @@ it("one watcher publishes TS, HTML, token CSS and chat changes, then recovers fr
   renameSync(join(f.root, "src/renderer/main.tsx.new"), join(f.root, "src/renderer/main.tsx"));
   f.put("desktop/src/renderer/index.html", '<main>updated html</main>');
   f.put("Web/src/tokens.css", ':root { --token: blue; }');
-  f.put("desktop/src/renderer/chat-frame/entry.ts", 'globalThis.chatVersion = "chat-two"; globalThis.latex = __LATEX_SOURCE__;');
+  f.put("desktop/src/renderer/chat-frame/entry.ts", 'globalThis.chatVersion = "chat-two";');
   await expect.poll(() => f.read("renderer.js")).toContain("shell-two");
   expect(f.read("renderer.js")).toContain("new-directory");
   expect(f.read("index.html")).toContain("updated html");

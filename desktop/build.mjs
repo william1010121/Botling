@@ -55,6 +55,15 @@ await Promise.all([
   // The first-party plugins (builtin-plugins/: ccb-latex, botling.cards, botling.design), shipped beside app.asar.
   buildBuiltinPlugins({ root: here, outdir: join(out, "builtin-plugins") }),
 ]);
+// Standalone Markdown pages embed KaTeX fonts under their existing no-network policy.
+const katexDist = join(here, "node_modules/katex/dist");
+const markdownKatex = join(out, "markdown/katex");
+mkdirSync(markdownKatex, { recursive: true });
+cpSync(join(katexDist, "katex.min.css"), join(markdownKatex, "katex.min.css"));
+cpSync(join(katexDist, "fonts"), join(markdownKatex, "fonts"), {
+  recursive: true, filter: path => path.endsWith("fonts") || path.endsWith(".woff2"),
+});
+cpSync(join(katexDist, "../LICENSE"), join(markdownKatex, "LICENSE"));
 packageAgyHelper(here);
 // The bots' Cute pictures beside the core, for plugins' `workspace.face` (src/core/faces.ts).
 writeFileSync(join(out, "core", "characters.json"), JSON.stringify(readCharacters(here)));

@@ -37,7 +37,7 @@ export async function buildRenderer({ root = desktopRoot, outdir = join(root, "o
     build({ ...browser, entryPoints: [join(root, "src/renderer/main.tsx")], outfile: join(outdir, "renderer.js"),
       jsx: "automatic", define: { ...feManifestDefine(feManifest), "process.env.NODE_ENV": JSON.stringify(development ? "development" : "production"), __CHARACTERS__: JSON.stringify(characters) } }),
     build({ ...browser, entryPoints: [join(root, "src/renderer/chat-frame/entry.ts")], outfile: join(outdir, "chat.js"),
-      define: { __LATEX_SOURCE__: '""', __CHAT_EXTRAS_SOURCE__: '""', __CATCHUP_SOURCE__: '""', __BOARD_SOURCE__: '""' } }),
+      define: { __CHAT_EXTRAS_SOURCE__: '""', __CATCHUP_SOURCE__: '""', __BOARD_SOURCE__: '""' } }),
   ]);
   // Read every input before publication. A syntax/missing-asset error keeps the last successful build.
   const files = new Map(bundles.flatMap(result => result.outputFiles.map(file => [file.path, file.contents])));

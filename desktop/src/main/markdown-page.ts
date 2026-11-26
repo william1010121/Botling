@@ -1,5 +1,5 @@
 // A Markdown result (`artifacts/x.md`) as the page a preview card's frame and its full-page window load: rendered by
-// the chat's own markdown (Web/src/markdown.ts, with ccb-latex's math) and styled by the chat's own stylesheet, so it
+// the chat's own markdown (Web/src/markdown.ts, with host-side KaTeX) and styled by the chat's own stylesheet, so it
 // reads like a long bot reply. Raw HTML in the file is shown as text (the chat's markdown never runs it) and the page
 // gets no scripts at all; pictures beside the file load from botling-card://preview like a result page's.
 import { readFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type MarkdownIt from "markdown-it";
 import { createMarkdown, mediaHTML } from "../../../Web/src/markdown";
 import { escapeHTML } from "../../../Web/src/util";
-import { mathPlugin } from "../../builtin-plugins/ccb-latex/src/math";
+import { mathPlugin } from "./markdown-math";
 import { markdownTitle, previewURL } from "../core/preview-url";
 
 /** What a Markdown page may load: its own inline styles, pictures beside it, KaTeX's inlined fonts. No scripts, frames, forms or network. */
@@ -120,13 +120,13 @@ export function inlineKatexFonts(css: string, fontsDir: string): string {
   });
 }
 
-/** The page's stylesheets, read once: the chat's (out/renderer/chat.css) and ccb-latex's KaTeX one. */
-export function markdownStyles(rendererDir: string, builtIns: string): () => { chatCSS: string; katexCSS: string } {
+/** The page's stylesheets, read once: the chat's (out/renderer/chat.css) and the host's bundled KaTeX stylesheet. */
+export function markdownStyles(rendererDir: string): () => { chatCSS: string; katexCSS: string } {
   let styles: { chatCSS: string; katexCSS: string } | null = null;
   return () => {
     if (styles) return styles;
     const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return ""; } };
-    const dist = join(builtIns, "ccb-latex", "dist");
+    const dist = join(rendererDir, "..", "markdown", "katex");
     styles = { chatCSS: read(join(rendererDir, "chat.css")), katexCSS: inlineKatexFonts(read(join(dist, "katex.min.css")), join(dist, "fonts")) };
     return styles;
   };

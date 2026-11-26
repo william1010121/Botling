@@ -224,8 +224,7 @@ describe("the / menu and menus from the plugin registry (M6)", () => {
     expect(offered(view, "zeta.wake", "menu", "message/context")).toBe(false);
     expect(offered(view, "zeta.other", "slash")).toBe(false);
     expect(offered(null, "zeta.open", "slash")).toBe(false);
-    // Without a plugins view (Botling Web) ccb-latex's key is still offered (its web part is bundled there).
-    expect(offered(null, "ccb-latex.insert", "key")).toBe(true);
+    expect(offered(null, "ccb-latex.insert", "key")).toBe(false);
     expect(keybindingsOf(view).map((binding) => binding.command)).toEqual(["zeta.run"]);
   });
   it("runs a command in the plugin host unless the chat page's web part registered it", () => {
@@ -235,7 +234,6 @@ describe("the / menu and menus from the plugin registry (M6)", () => {
     expect(runsInHost(view, "both.a")).toBe(true);
     expect(runsInHost(view, "both.b")).toBe(false);
     expect(runsInHost(view, "ccb-latex.insert")).toBe(false);
-    expect(runsInHost(null, "ccb-latex.insert")).toBe(false);
   });
 });
 
