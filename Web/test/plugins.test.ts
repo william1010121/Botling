@@ -1,23 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { activate as latex } from "../../desktop/builtin-plugins/ccb-latex/src/web";
 import { sent } from "../src/bridge";
-import { Composer } from "../src/composer";
+import type { Composer } from "../src/composer";
 import { messageElement } from "../src/messages";
-import { PluginHost, type CcbWeb, type PluginSpec } from "../src/plugins";
-import type { MessageView } from "../src/types";
-
-function message(overrides: Partial<MessageView>): MessageView {
-  return {
-    id: "m1", role: "bot", text: "", stamp: null, avatar: null,
-    choices: null, chosen: null, answer: null, open: false, display: null,
-    attachments: null, replyTo: null, replyPreview: null, openable: false,
-    ...overrides,
-  };
-}
-
-function spec(name: string, overrides: Partial<PluginSpec> = {}): PluginSpec {
-  return { name, version: "1.0.0", source: "", styles: [], settings: {}, commands: [], ...overrides };
-}
+import type { CcbWeb, PluginHost } from "../src/plugins";
+import { createPluginHost, message, spec } from "./helpers/plugin-host";
 
 let redraws = 0;
 let host: PluginHost;
@@ -26,38 +12,33 @@ let composer: Composer;
 beforeEach(() => {
   sent.length = 0;
   redraws = 0;
-  document.body.innerHTML = "";
-  const slot = document.createElement("div");
-  document.body.append(slot);
-  composer = new Composer(slot);
-  host = new PluginHost({
-    composer: {
-      element: composer.root,
-      view: composer.view,
-      getText: () => composer.text,
-      insert: (text) => composer.insert(text),
-      addExtension: (extension) => composer.addExtension(extension),
-      showPopover: (content) => composer.showPopover(content),
-      mentionSource: (source) => composer.addMentionSource(source),
-      chips: { add: (chip) => composer.addChip(chip), list: () => composer.chipsHere() },
-    },
-    redraw: () => { redraws += 1; },
-  });
-  composer.onKey = (event) => host.handleKey(event);
-  composer.onPaste = (event) => host.handlePaste(event);
+  ({ host, composer } = createPluginHost(() => { redraws += 1; }));
 });
 
 describe("plugin host", () => {
-  it("ccb-latex typesets bot replies and your own messages, and stops when unloaded", async () => {
-    await host.sync([spec("ccb-latex")], async () => latex);
-    expect(redraws).toBe(1);
-    expect(messageElement(message({ text: "See $x^2$" }), {}).querySelector(".katex")).not.toBeNull();
-    expect(messageElement(message({ role: "user", text: "Mine $y$" }), {}).querySelector(".user-bubble .katex")).not.toBeNull();
+  it("removes a plugin's markdown renderer and afterRender hook on unload", async () => {
+    const renderer = (ccb: CcbWeb) => {
+      ccb.messages.use((md) => {
+        md.renderer.rules.strong_open = () => '<strong class="fixture-strong">';
+      });
+      ccb.messages.afterRender((row, view) => {
+        if (view.role === "user") row.querySelector(".user-bubble")?.classList.add("fixture-user");
+      });
+    };
+    const bot = () => messageElement(message({ text: "**hello**" }), {});
+    const user = () => messageElement(message({ role: "user", text: "hello" }), {});
 
-    await host.sync([], async () => latex);
-    expect(host.isLoaded("ccb-latex")).toBe(false);
+    await host.sync([spec("renderer")], async () => renderer);
+    expect(host.isLoaded("renderer")).toBe(true);
+    expect(redraws).toBe(1);
+    expect(bot().querySelector(".fixture-strong")?.textContent).toBe("hello");
+    expect(user().querySelector(".user-bubble.fixture-user")?.textContent).toBe("hello");
+
+    await host.sync([]);
+    expect(host.isLoaded("renderer")).toBe(false);
     expect(redraws).toBe(2);
-    expect(messageElement(message({ text: "See $x^2$" }), {}).querySelector(".katex")).toBeNull();
+    expect(bot().querySelector(".fixture-strong")).toBeNull();
+    expect(user().querySelector(".fixture-user")).toBeNull();
   });
 
   it("a plugin that throws on load is reported, and the chat keeps working", async () => {
@@ -138,7 +119,7 @@ describe("plugin host", () => {
   it("runs a command its web part registered when a key asks for it, and tells plugins when settings change", async () => {
     const seen: unknown[] = [];
     let ran = 0;
-    const activate = async () => (ccb: Parameters<typeof latex>[0]) => {
+    const activate = async () => (ccb: CcbWeb) => {
       ccb.commands.register("tool.run", () => { ran += 1; });
       ccb.settings.onChange("tool.mode", (value) => seen.push(value));
     };
