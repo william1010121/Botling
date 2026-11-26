@@ -21,7 +21,7 @@ type SettingValues = Record<string, Setting["value"]>;
 
 /** Contributions consumed by the host's summary controls in these tests. */
 function plugins(values: SettingValues = {}): PluginsView {
-  const defaults: Pick<Setting, "key" | "type" | "title" | "default">[] = [
+  const defaults: Required<Pick<Setting, "key" | "type" | "title" | "default">>[] = [
     { key: "botling.catchup.model", type: "string", title: "Summary model", default: "gpt-6-luna" },
     { key: "botling.catchup.engine", type: "enum", title: "Summary model engine", default: "codex" },
     { key: "botling.catchup.unread", type: "boolean", title: "Summarize unread messages", default: false },
