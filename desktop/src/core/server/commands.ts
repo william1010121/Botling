@@ -119,8 +119,6 @@ export class CoreCommands {
         return this.snapshot(cmd.botId, cmd.haveComponents);
       }
       case "chat.send":
-        // Files named by their hash are uploads to a Botling 3 server (M2 step 12); the 2.x app has none.
-        if (cmd.files) throw new ContractError("bad_request", "Files named by their hash are taken only by the Botling 3 server.");
         return this.send(cmd.botId, cmd.text, { replyTo: cmd.replyTo, to: cmd.to });
       case "plugins.list": return this.plugins.view();
       case "plugins.enable": return this.plugins.setEnabled(cmd.name, cmd.enabled);

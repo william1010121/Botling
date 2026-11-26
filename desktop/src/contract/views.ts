@@ -220,17 +220,6 @@ export const WaitingView = z.strictObject({
 export type WaitingView = z.infer<typeof WaitingView>;
 export type PendingFileView = z.infer<typeof PendingFileView>;
 
-/** The largest file a page uploads (protocol v1 §9A.9, D40: 500 MB; protocol `CONTENT_PUT_LIMIT`). */
-export const UPLOAD_LIMIT = 500_000_000;
-/** A file a Botling 3 page uploaded, named by the SHA-256 of its bytes (`chat.send.files`, M2 step 12). */
-export const UploadedFile = z.strictObject({
-  id: z.string().regex(/^sha256:[0-9a-f]{64}$/),
-  name: z.string().min(1).max(255),
-  size: z.number().int().min(1).max(UPLOAD_LIMIT),
-  type: z.string().min(1).max(200),
-});
-export type UploadedFile = z.infer<typeof UploadedFile>;
-
 /** A component drawn in a line (`<show>`), with its command's run when its data comes from one (`ChatPayload.Display`). */
 export const DisplayView = z.strictObject({
   /** Optional stable identifier for Layer 2 injected chart overlays. */

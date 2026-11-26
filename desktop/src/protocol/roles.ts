@@ -32,8 +32,7 @@ const isJoin = (type: string) => type.startsWith("join.");
  * The role table, one row per message type. §5.4's rows as written, plus:
  * - M1's local-socket messages (`history.page`, `content.find`/`content.found`, `content.open`/`content.file`, `shell.*`);
  * - M2: `req`/`res` opened to remote front ends (a v1 addition, M2 brief Q2: what a remote `req` may name is the
- *   read allowlist in scopes.ts, checked by the remote session); uploads, so `content.chunk` also goes FE → server and
- *   `content.credit` server → FE; the URL ticket answer `content.granted` and the upload answer `content.stored`
+ *   read allowlist in scopes.ts, checked by the remote session); the URL ticket answer `content.granted`
  *   (server → FE); M2 step 9's `content.locate` / `content.located` (a remote page's lookup of a line's reference, with its
  *   ticket); the device pairing messages; and the local-only `admin` requests and `admin.event`.
  * - M3 (a second server): the table-stream batch `rows` (server → FE and server ↔ server), `prefs.ids` / `prefs.want`
@@ -73,8 +72,6 @@ const ROLE_ROWS = {
   // M3 step 10: also between servers (the attached server asks the owner which reference a line holds).
   "content.locate": rule(true, false, true),
   "content.located": rule(false, true, true),
-  "content.put": rule(true, false, false),
-  "content.stored": rule(false, true, false),
   "content.meta": rule(false, true, true),
   "content.chunk": rule(true, true, true),
   "content.gone": rule(false, true, true),
@@ -118,10 +115,6 @@ const ROLE_ROWS = {
   // Local socket only (M2): pairing and revoking from the desktop window or the CLI (§4.3).
   admin: rule(true, false, false, { localOnly: true }),
   "admin.event": rule(false, true, false, { localOnly: true }),
-  // Remote device only (§18.4, M4-22): a paired device sends its push subscription to its attached server.
-  "push.subscribe": rule(true, false, false, { remoteOnly: true }),
-  // Server ↔ server only (§18.4, Q-P3, M4-26): the root pushes replacement cluster VAPID keys over full peer sessions.
-  "vapid.key": rule(false, false, true),
   // Local socket only (M1).
   "content.find": rule(true, false, false, { localOnly: true }),
   "content.found": rule(false, true, false, { localOnly: true }),

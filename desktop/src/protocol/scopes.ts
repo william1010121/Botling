@@ -136,13 +136,7 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "callin.reply": server,
   "callin.cancel": server,
 
-  // The roster and 2.x pairing (phones, machines): only the desktop window on its own server (§4.3).
-  "mobile.view": admin,
-  "mobile.pair": admin,
-  "mobile.revoke": admin,
-  "mobile.relay": admin,
-  "mobile.cluster": admin,
-  "mobile.confirm": admin,
+  // The roster and 2.x pairing (machines, skills, external MCP): only the desktop window on its own server (§4.3).
   "machines.view": admin,
   "machines.hosts": admin,
   "skills.view": admin,

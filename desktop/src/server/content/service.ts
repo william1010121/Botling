@@ -47,18 +47,6 @@ export interface ContentServiceOptions {
   now?: () => number;
 }
 
-/** What the content service needs of the media jobs (src/server/media `MediaJobs`, M2 step 10). */
-export interface ContentMedia {
-  /** Inside the command that made `id` ready: queue its job. */
-  enqueue(db: Db, id: string, type: string): void;
-  /** After that command committed: run the queue. */
-  kick(): void;
-  /** A ready variant's file, or null (not made, evicted: the FE falls back to the original). */
-  openVariant(srcId: string, name: string): Promise<{ path: string; type: string; sig: StatSig } | null>;
-  /** M2 step 11: the variants a front end may pick from now (the original's bitrate/height/duration, ready variants). */
-  variantsOf?(source: { id: string; size: number; type: string }): ContentVariant[];
-}
-
 export interface NotedFile {
   /** `pending:<hex>` until hashed. */
   id: string;
@@ -130,7 +118,6 @@ export class ContentService {
   private reader: Db | null = null;
   private readonly inflight = new Set<Promise<unknown>>();
   private closed = false;
-  private media: ContentMedia | null = null;
 
   constructor(private readonly options: ContentServiceOptions) {
     this.ownHasher = !options.hasher;
@@ -138,8 +125,6 @@ export class ContentService {
   }
 
   get serverId(): string { return this.options.serverId; }
-  /** M2 step 10: the media jobs (variants). Before `recover`, so every content made ready has its job. */
-  attachMedia(media: ContentMedia | null): void { this.media = media; }
   get pinsDir(): string { return pinsDir(this.options.dataDir); }
   private realData: string | null = null;
   private realDataDir(): string {
@@ -292,7 +277,6 @@ export class ContentService {
       try { rmSync(done.drop, { force: true }); } catch { /* the next start sweeps it */ }
     }
     if (done.entries.length) this.options.onCommitted?.([...new Set(done.entries.map((entry) => entry.stream))]);
-    this.media?.kick();
     return done.entries;
   }
 
@@ -327,7 +311,6 @@ export class ContentService {
     // A front end may still hold the pending id (`content.find` answered it a moment ago): it keeps resolving.
     db.prepare("INSERT OR REPLACE INTO content_aliases (pending, id) VALUES (?, ?)").run(pendingId, id);
     const kept = readRow(db, id)!;
-    this.media?.enqueue(db, id, kept.type);
     const entries: Entry[] = [];
     const insertRef = db.prepare("INSERT OR IGNORE INTO content_refs (id, stream, seq) VALUES (?, ?, ?)");
     for (const name of names) {
@@ -408,15 +391,12 @@ export class ContentService {
     });
   }
 
-  /** M2 step 11: a ready content id's size and variants (no variants without media jobs or before its meta). */
+  /** M2 step 11: a ready content id's size and variants. */
   describe(id: string): { size: number; variants: ContentVariant[] } | null {
     if (!id.startsWith("sha256:")) return null;
-    const row = this.db().prepare("SELECT size, type FROM content WHERE id = ? AND state = 'ready'").get(id);
+    const row = this.db().prepare("SELECT size FROM content WHERE id = ? AND state = 'ready'").get(id);
     if (!row) return null;
-    const size = Number(row.size);
-    let variants: ContentVariant[] = [];
-    try { variants = this.media?.variantsOf?.({ id, size, type: String(row.type) }) ?? []; } catch { variants = []; }
-    return { size, variants };
+    return { size: Number(row.size), variants: [] };
   }
 
   /**
@@ -440,14 +420,7 @@ export class ContentService {
     if (!row) return gone("deleted");
     if (row.state === "changed") return gone("changed");
     if (row.state === "gone") return gone("deleted");
-    if (message.variant !== "original") {
-      // A variant (poster, preview, thumbnail; M2 step 10) under the source's proof of reference: a file the owner made
-      // from the hashed bytes, kept in its variants folder (served as a copy, after its own signature check).
-      if (row.state !== "ready" || !row.id.startsWith("sha256:")) return gone("deleted");
-      const variant = await this.media?.openVariant(row.id, message.variant);
-      if (!variant) return gone("deleted");
-      return { t: "content.file", req: message.req, id: message.id, path: variant.path, type: variant.type, pin: "copy", sig: variant.sig };
-    }
+    if (message.variant !== "original") return gone("deleted");
     let now: StatSig | null = null;
     try { now = statSig(row.path); } catch { now = null; }
     if (!sameSig(now, row.sig)) {

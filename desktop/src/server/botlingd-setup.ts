@@ -1,13 +1,10 @@
-// botlingd's test hooks and setup helpers (M7-S20): the corrupt-content and server-origin test hooks, the sole-server VAPID key
-// check and `outDirOf`. Moved out of `botlingd.ts` unchanged (`startOriginTestHook` is now exported); `botlingd.ts` re-exports
-// every name.
+// botlingd's test hooks and setup helpers (M7-S20): the corrupt-content and server-origin test hooks and `outDirOf`.
+// Moved out of `botlingd.ts` unchanged (`startOriginTestHook` is now exported); `botlingd.ts` re-exports every name.
 import { appendFileSync, existsSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Command } from "../contract";
 import type { Target } from "../protocol";
 import type { ServerOrigin } from "./forward";
-import { ensureVapidKeys, readVapidKeys, revokedServerIds } from "./identity";
-import type { RosterStore } from "./roster";
 
 /**
  * Test hook (M3 step 10): `BOTLING_SERVER_TEST_CORRUPT_CONTENT=sha256:<hex>` makes this server flip one byte in every
@@ -71,59 +68,6 @@ export function startOriginTestHook(dataDir: string, serverOrigin: ServerOrigin,
   const timer = setInterval(poll, 25);
   timer.unref();
   return () => { clearInterval(timer); off(); };
-}
-
-export interface VapidSyncState {
-  known: boolean;
-  warnedMissing: boolean;
-}
-
-/** True when this server belongs to a cluster and is the sole server member in the current roster view (M4-25 F4). */
-export function isSoleServerInRoster(roster: Pick<RosterStore, "clusterId" | "memberId" | "view">): boolean {
-  if (!roster.clusterId) return false;
-  const servers = roster.view.servers;
-  return servers.size === 1 && servers.has(roster.memberId);
-}
-
-/**
- * Ensures `vapid-keys.json` exists only when this server is the sole server in the cluster roster (M4-25 F4).
- * In a multi-server cluster, a missing or unreadable key file fails closed (logs once, leaves Web Push disabled)
- * instead of minting a divergent pair that would desync from peers.
- */
-export async function ensureSoleServerVapidKeys(
-  dataDir: string,
-  roster: Pick<RosterStore, "clusterId" | "memberId" | "view">,
-  log: (line: string) => void,
-  state: VapidSyncState,
-): Promise<boolean> {
-  if (!roster.clusterId) return false;
-  if (state.known) return true;
-  if (readVapidKeys(dataDir)) {
-    state.known = true;
-    state.warnedMissing = false;
-    return true;
-  }
-  const root = roster.view.root;
-  if (isSoleServerInRoster(roster) && !root) {
-    // No valid root chain: the gen is unknown, so do not mint a gen-1 pair (fail closed, retried on the next call).
-    if (!state.warnedMissing) {
-      state.warnedMissing = true;
-      log("vapid: the cluster root is not known yet; leaving Web Push disabled on this server");
-    }
-    return false;
-  }
-  if (isSoleServerInRoster(roster) && root) {
-    // Same (gen, covers) as the first server pairing (pairing/join.ts), so VapidKeySync does not rotate it again.
-    await ensureVapidKeys(dataDir, { gen: root.gen, covers: revokedServerIds(roster.view) });
-    state.known = true;
-    state.warnedMissing = false;
-    return true;
-  }
-  if (!state.warnedMissing) {
-    state.warnedMissing = true;
-    log("vapid: cluster vapid-keys.json is missing or invalid in a multi-server cluster; leaving Web Push disabled on this server");
-  }
-  return false;
 }
 
 /** Where the built server's out/ folder is: `<out>/server/main.cjs` → `<out>`. */

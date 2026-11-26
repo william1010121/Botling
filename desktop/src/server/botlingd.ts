@@ -23,7 +23,6 @@ import { PeerContent, PeerContentOwner } from "./content/peer-content";
 import { RemoteContent } from "./content/remote";
 import { FetchRequester } from "./fetch/requester";
 import { FetchSource } from "./fetch/source";
-import { MediaJobs } from "./media";
 import { BotExports } from "./exports";
 import { CoreEngine, IntentRuntime } from "./intents";
 import { LogHub, lostTailRewind } from "./log";
@@ -35,9 +34,7 @@ import { RosterStore } from "./roster";
 import { defaultPageDir, LISTEN_FILE, LISTEN_HOST, listenPort, loadRelayRoomKey, LoopbackListener, redact, RELAY_KEY_FILE, RelayConnector, relayTestOptions } from "./net";
 import { relayRoomOf } from "../session";
 import { PairingService, ServerJoin } from "./pairing";
-import { PushTriggers } from "./push";
 import { addressesValue, advertisedPort, PeerSessions, peerTimers, SessionRouter, type RelayAddress } from "./peer";
-import { VapidKeySync } from "./push";
 import { NO_SAFE_STORAGE, ShellBridge, answerSystemQuit } from "./shell-bridge";
 import { openServerStore, startBackgroundPrune, type BackgroundPrune, type ServerStore } from "./store";
 import { PeerChatMirror } from "./replica/peer-chat-mirror";
@@ -47,7 +44,7 @@ import { BOTLINGD_VERSION, clusterOrigins, DataDirInUseError, peerChatList, PEER
 import { originTestHookEnabled, startOriginTestHook } from "./botlingd-setup";
 import { MemorySentinel, memoryLimitBytes } from "./memory-sentinel";
 import { NETWORK_STOP_BUDGET_MS, PhaseClock, START_PHASE_LOG_MS, withinBudget } from "./phase-clock";
-import { openIdentity, startCore, startRuntime, startPush, startContent, startPairing, startForwarding, startSessions, startPeers } from "./botlingd-start";
+import { openIdentity, startCore, startRuntime, startSummaries, startContent, startPairing, startForwarding, startSessions, startPeers } from "./botlingd-start";
 import type { Later, StartContext } from "./botlingd-start-context";
 export {
   authorizeRoster, BOTLINGD_VERSION, clusterOrigins, DataDirInUseError, mayRunPluginServerPart, ownMachineName, pairingAddresses, pairingPageUrl,
@@ -56,10 +53,9 @@ export {
 } from "./botlingd-cluster";
 export type { BotlingdOptions } from "./botlingd-cluster";
 export {
-  ensureSoleServerVapidKeys, isSoleServerInRoster, originTestHookEnabled, outDirOf, TEST_CORRUPT_CONTENT_ENV, TEST_ORIGIN_HOOK_ALLOW_ENV,
+  originTestHookEnabled, outDirOf, TEST_CORRUPT_CONTENT_ENV, TEST_ORIGIN_HOOK_ALLOW_ENV,
   TEST_ORIGIN_HOOK_ENV, testCorruptContent,
 } from "./botlingd-setup";
-export type { VapidSyncState } from "./botlingd-setup";
 
 export { MIN_FE_VERSION } from "./botlingd-start";
 export { NO_SAFE_STORAGE };
@@ -106,8 +102,6 @@ export class Botlingd {
     readonly pairing: PairingService,
     /** M3 step 6: this server's summary rows (`srv:` table). */
     readonly summary: SummaryRows,
-    /** M4-24: Web Push triggers for owned bots needing the user. */
-    readonly pushTriggers: PushTriggers,
     /** M3 step 3: peer servers (KK sessions over `/v3/ws`, one per pair, the D47 exchange). */
     readonly peers: PeerSessions,
     /** M3 step 4: server pairing (join offers on this server, add-machine attempts from it). */
@@ -185,8 +179,6 @@ export class Botlingd {
     this.log(url ? `relay: ${redact(url)} (from Settings › Phone)` : "relay: off (from Settings › Phone)");
     await this.writeOwnProfile(this.advertise);
   }
-  /** M2 step 10: the media jobs (variants). */
-  media: MediaJobs | null = null;
   /** M3 step 10: peers' content read through this server (attached side), and this server's content read by peers. */
   peerContent: PeerContent | null = null;
   peerContentOwner: PeerContentOwner | null = null;
@@ -200,8 +192,6 @@ export class Botlingd {
   fetchRequester: FetchRequester | null = null;
   /** M5-04e: the read-only copies of peer bots' chats in the main bot's folder. */
   chatMirror: PeerChatMirror | null = null;
-  /** M4-26: cluster VAPID key rotation & distribution over full peer sessions after server revocation. */
-  vapidSync: VapidKeySync | null = null;
 
   get token(): string { return this.tokenValue; }
 
@@ -231,13 +221,13 @@ export class Botlingd {
     // What a closure made in an early phase reads from a later one (before then it is "not ready", as it was in one function).
     const later = {
       peerSessions: null, pluginRead: null, fetchRequester: null, syncPlugins: async () => undefined, origin: null, callInHost: null,
-      summary: null, pushTriggers: null, attachedDevices: () => new Set<string>(), copyChanged: () => {}, daemon: null,
+      summary: null, copyChanged: () => {}, daemon: null,
     } as Later<Botlingd>; // `peers` is set by startPeers
 
     let store: ServerStore | null = null;
     try {
       // Each phase that takes 100 ms or more says so in the log (an install waits for these one after another); the
-      // `timing:` lines of startCore, startRuntime and startPush and of the core itself say where a long one went.
+      // `timing:` lines of startCore, startRuntime and startSummaries and of the core itself say where a long one went.
       const clock = new PhaseClock(log, START_PHASE_LOG_MS);
       const began = Date.now();
       store = await clock.time("start", "open the store", () => openServerStore(paths.dataDir, {
@@ -253,8 +243,8 @@ export class Botlingd {
       Object.assign(s, await clock.time("start", "identity", () => openIdentity(s)));
       Object.assign(s, await clock.time("start", "core", () => startCore(s)));
       Object.assign(s, await clock.time("start", "runtime and recovery", () => startRuntime(s)));
-      Object.assign(s, await clock.time("start", "summary rows and push", () => startPush(s)));
-      Object.assign(s, await clock.time("start", "plugin rows, content and media", () => startContent(s)));
+      Object.assign(s, await clock.time("start", "summary rows", () => startSummaries(s)));
+      Object.assign(s, await clock.time("start", "plugin rows and content", () => startContent(s)));
       Object.assign(s, await clock.time("start", "pairing", () => startPairing(s)));
       Object.assign(s, await clock.time("start", "forwarding", () => startForwarding(s)));
       Object.assign(s, await clock.time("start", "sessions", () => startSessions(s)));
@@ -271,8 +261,8 @@ export class Botlingd {
 
   /** The `Botlingd` itself, with what the phases made: the token, the relay room maker, the chat mirror, the origin test hook. */
   private static async assembleDaemon(s: Ctx): Promise<Partial<Ctx>> {
-    const { env, paths, log, later, lock, store, serverId, identity, roster, clusterSetup, hub, live, exports, stores, core, runtime, content, shell, server, remote, pairing, summary, push, peers, serverJoin, feeds, peerTables, passThrough, peerLogs, passOwner, remoteContent, peerContent, peerContentOwner, chunkCache, serverOrigin, fetchSource, fetchRequester, vapidSync, media, pluginTimer, utilityHost, origin, relayAddress, relayRoom } = s;
-    const daemon = new Botlingd(paths, serverId, lock, store, hub, live, exports, stores, core, runtime, content, shell, server, log, roster, clusterSetup, remote, pairing, summary, push, peers, serverJoin, feeds, peerTables, passThrough, peerLogs, passOwner);
+    const { env, paths, log, later, lock, store, serverId, identity, roster, clusterSetup, hub, live, exports, stores, core, runtime, content, shell, server, remote, pairing, summary, peers, serverJoin, feeds, peerTables, passThrough, peerLogs, passOwner, remoteContent, peerContent, peerContentOwner, chunkCache, serverOrigin, fetchSource, fetchRequester, pluginTimer, utilityHost, origin, relayAddress, relayRoom } = s;
+    const daemon = new Botlingd(paths, serverId, lock, store, hub, live, exports, stores, core, runtime, content, shell, server, log, roster, clusterSetup, remote, pairing, summary, peers, serverJoin, feeds, peerTables, passThrough, peerLogs, passOwner);
     later.daemon = daemon;
     daemon.remoteContent = remoteContent;
     daemon.peerContent = peerContent;
@@ -282,7 +272,6 @@ export class Botlingd {
     if (originTestHookEnabled(env)) daemon.originHookStop = startOriginTestHook(paths.dataDir, serverOrigin, log);
     daemon.fetchSource = fetchSource;
     daemon.fetchRequester = fetchRequester;
-    daemon.vapidSync = vapidSync;
     // M5-04e: the main bot reads a peer bot's chat in `<main folder>/.bot/peers/<botId>/chat.md` (read-only; written only here).
     // Until M5-04i's `runMainBot` is merged every server runs it.
     const mainFolder = join(paths.dataDir, "main");
@@ -292,7 +281,6 @@ export class Botlingd {
       list: () => peerChatList(roster, hub.reader()),
       log: (line) => log(line),
     });
-    daemon.media = media;
     daemon.pluginTimer = pluginTimer;
     daemon.utilityHostShutdown = utilityHost?.shutdown ?? null;
     daemon.tailnetOrigins = origin ? [origin] : [];
@@ -310,13 +298,12 @@ export class Botlingd {
 
   /** Goes live: the Unix socket, the loopback listener, the relay room, the peer sessions, the call-in answers, the lock watch and the daily backups. */
   private static async listenAll(s: Ctx, began: number): Promise<void> {
-    const { options, env, paths, log, port, origin, later, store, serverId, hub, core, runtime, roster, server, peers, vapidSync, forwarder, serverOrigin, daemon } = s;
+    const { options, env, paths, log, port, origin, later, store, serverId, hub, core, runtime, roster, server, peers, forwarder, serverOrigin, daemon } = s;
     await server.listen();
     await daemon.listen(port, options.outDir, origin);
     await daemon.relay?.start();
     await daemon.writeOwnProfile(daemon.advertise);
     peers.start();
-    vapidSync.start();
     // M5-02b: a guest's answer to a call-in goes out as this server's own command (ServerOrigin checks it before it commits).
     // Bound only now (M5-03b review): `attach` answers the call-ins a crash interrupted at once, and before `peers.start()`
     // the directory knows no peer, so every such answer was refused and lost (marked sent, never queued). Until here an ask
@@ -425,7 +412,6 @@ export class Botlingd {
     await network("server pairing", () => this.join.close());
     await network("remote sessions", () => this.remote.close());
     await step("relay", () => this.relay?.closeAfterDrain(1_000));
-    this.vapidSync?.close();
     await network("peer sessions", () => this.peers.close());
     this.chatMirror?.stop();
     this.passThrough.close();
@@ -450,10 +436,7 @@ export class Botlingd {
     await step("events", () => this.runtime.scope.submit(() => undefined));
     await step("summary rows", () => this.summary.flush());
     this.summary.close();
-    this.pushTriggers.close();
-    await step("push triggers", () => this.pushTriggers.idle());
     await step("runtime", () => this.runtime.close());
-    await step("media jobs", () => this.media?.close());
     await step("content", () => this.content.close());
     await step("bot stores", () => this.stores.durable());
     await step("bot stores", () => this.stores.close());

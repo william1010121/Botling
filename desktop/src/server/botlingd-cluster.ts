@@ -14,7 +14,6 @@ import type { ServerOrigin } from "./forward";
 import { RELAY_URL_ENV, relayConnectOrigin } from "./net";
 import type { ElectronUtilityContext } from "./packaged-electron";
 import { peerAddresses, type RelayAddress } from "./peer";
-import type { PushTransport } from "./push";
 import { readRowBody } from "./replica";
 import type { MirrorBot } from "./replica/peer-chat-mirror";
 import type { RosterStore, RosterView } from "./roster";
@@ -343,13 +342,9 @@ export interface BotlingdOptions {
   lockWaitMs?: number;
   /** The prune of an oversized server.db (store/compaction.ts: the first one, then every `everyMs`) and its one-time VACUUM: `false` is off; tests lower the sizes and `delayMs`. */
   compaction?: (CompactionOptions & { delayMs?: number; everyMs?: number; batchEntries?: number; scanSpan?: number; reclaimPages?: number; maxReclaimPages?: number }) | false;
-  /** Packaged Electron run: launch child Node work (plugin host, pdf-text) via utilityProcess.fork. */
+  /** Packaged Electron run: launch child Node work (plugin host) via utilityProcess.fork. */
   packaged?: boolean;
   electronUtility?: ElectronUtilityContext;
-  /** Optional Web Push transport override (used by tests to point at a local fake push server). */
-  pushTransport?: PushTransport;
-  /** Optional per-bot push coalescing window override in ms (defaults to 60,000 ms). */
-  pushCoalesceMs?: number;
   /**
    * The memory sentinel (memory-sentinel.ts): `false` is off; tests give a low `limitBytes` and a fake `memoryUsage`.
    * `limitBytes` defaults to BOTLING_MEMORY_LIMIT_MB (3 GB).

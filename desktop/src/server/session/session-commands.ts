@@ -1,18 +1,17 @@
 // The command half of a session (M7-S91, moved unchanged out of session-core.ts): what the core does with the frames
 // that run work: `cmd` (one FIFO queue per origin, originEpoch and target, D58), `cancel` (D59), `req`, `slot.result`,
-// `content.*`, uploads and `admin`. `SessionCore` keeps the transport, the streams and the hello; this class borrows what
+// `content.*` and `admin`. `SessionCore` keeps the transport, the streams and the hello; this class borrows what
 // it needs from it through the `SessionLink` the core hands over, so the file imports nothing from session-core.ts.
 import { ContractError, type Command } from "../../contract";
 import { queueKey, type CmdBody, type Message, type MessageOf, type Scope, type SessionKind, Slot } from "../../protocol";
 import { cancelAnswer } from "../slots";
 import { routeOf } from "../intents";
 import type { LocalPeerReadSink } from "../content/local-peer-read";
-import type { SessionHost, SessionOptions } from "./session-types";
+import type { SessionHost } from "./session-types";
 
 /** What `SessionCommands` borrows from the session that owns it (the core builds this in its constructor). */
 export interface SessionLink {
   readonly host: SessionHost;
-  readonly options: SessionOptions;
   /** The session itself: the key the admin host and the peer reads know it by. */
   readonly self: object;
   kind(): SessionKind;
@@ -25,7 +24,6 @@ export interface SessionLink {
   unsettled(detail: string, slot?: Slot): void;
   cmdScope(body: CmdBody): { scope: Scope } | { reason: MessageOf<"bye">["reason"]; detail: string };
   reqRefusal(cmd: Command): { code: "bad_request" | "forbidden"; message: string } | null;
-  uploadRefusal(): string | null;
   cancelRefusal(message: MessageOf<"cancel">): boolean;
   writeChunk(message: MessageOf<"content.chunk">): boolean;
 }
@@ -33,7 +31,6 @@ export interface SessionLink {
 export class SessionCommands {
   // The bridge block: the names the moved bodies reach through `this`, one line each.
   private get host(): SessionHost { return this.session.host; }
-  private get options(): SessionOptions { return this.session.options; }
   private get self(): object { return this.session.self; }
   private get kind(): SessionKind { return this.session.kind(); }
   private get state(): "hello" | "open" | "closed" { return this.session.state(); }
@@ -45,17 +42,12 @@ export class SessionCommands {
   private unsettled(detail: string, slot?: Slot): void { this.session.unsettled(detail, slot); }
   private cmdScope(body: CmdBody) { return this.session.cmdScope(body); }
   private reqRefusal(cmd: Command) { return this.session.reqRefusal(cmd); }
-  private uploadRefusal(): string | null { return this.session.uploadRefusal(); }
   private cancelRefusal(message: MessageOf<"cancel">): boolean { return this.session.cancelRefusal(message); }
   private writeChunk(message: MessageOf<"content.chunk">): boolean { return this.session.writeChunk(message); }
 
   /** One promise chain per command queue (D58, `queueCmd`). */
   private readonly cmdChains = new Map<string, Promise<void>>();
   private adminEvents: (() => void) | null = null;
-  /** M2 step 12: this session's upload frames, handled one after another in the order they came (D58). */
-  private uploadChain: Promise<void> = Promise.resolve();
-  /** Who this session's uploads belong to (a session-unique key). */
-  private readonly uploadOwner = `s-${Math.random().toString(36).slice(2)}-${Date.now().toString(36)}`;
 
   constructor(private readonly session: SessionLink) {}
 
@@ -63,12 +55,6 @@ export class SessionCommands {
   adminClosed(): void {
     this.adminEvents?.();
     this.adminEvents = null;
-  }
-
-  /** On close: this session's upload frames settle, then the store drops what it held for them. */
-  uploadsEnded(): void {
-    const uploads = this.host.uploads;
-    if (uploads) void this.uploadChain.then(() => uploads.ended(this.uploadOwner)).catch(() => undefined);
   }
 
   /**
@@ -119,11 +105,6 @@ export class SessionCommands {
     const { scope } = stated;
     const reply = (message: Message) => { this.send(message, body.cmd.type); };
     const route = routeOf(body.cmd.type).kind;
-    // M2 step 12 (v1 §9A.9): a message with uploaded files is `held` until their bytes are in, then applied once. The
-    // wait keeps this queue's later slots behind it (they cannot apply before it anyway); other queues and the upload
-    // frames themselves go on. A session that ends meanwhile settles nothing: the front end re-sends the command and
-    // resumes the upload on its next session.
-    if (!(await this.awaitUploads(body))) return;
     try {
       // M3 step 9: a target a peer owns is committed into the forward queue, then `held` (never before the commit).
       const owner = this.peerOwner(body.slot.target);
@@ -145,48 +126,6 @@ export class SessionCommands {
       this.host.log(`session: cmd ${body.cmd.type} (slot ${body.slot.n}) not settled: ${errorText(error)}`);
       this.unsettled(`cmd ${body.cmd.type} (slot ${body.slot.n}) was not settled: ${errorText(error)}`, body.slot);
     }
-  }
-
-  /** False when the session ended while the command waited for its files (nothing settled; the outbox re-sends). */
-  private async awaitUploads(body: CmdBody): Promise<boolean> {
-    const files = body.cmd.type === "chat.send" ? body.cmd.files ?? [] : [];
-    const uploads = this.host.uploads;
-    if (!files.length || !uploads) return true;
-    const ids = files.map((file) => file.id);
-    if (ids.every((id) => uploads.complete(id))) return true;
-    // A copy of a slot already decided gets its stored outcome without waiting (its files may never come again).
-    let next = 1;
-    try { next = this.host.nextFor(body.slot.origin, body.slot.originEpoch)[body.slot.target] ?? 1; } catch { next = 1; }
-    if (body.slot.n < next) return true;
-    if (this.peerOwner(body.slot.target) !== null) return true;
-    this.send({ t: "held", slot: body.slot, at: this.host.serverId } as MessageOf<"held">, body.cmd.type);
-    const outcome = await uploads.whenComplete(ids, this.closedSignal, this.options.uploadIdleMs);
-    return outcome !== "closed" && this.state === "open";
-  }
-
-  /** Upload frames in arrival order; a frame the store cannot take is answered `content.gone{offline}`. */
-  queueUpload(message: MessageOf<"content.put"> | MessageOf<"content.chunk">): void {
-    this.uploadChain = this.uploadChain.then(() => this.upload(message)).catch((error) => this.host.log(`session: ${message.t} failed: ${errorText(error)}`));
-  }
-
-  private async upload(message: MessageOf<"content.put"> | MessageOf<"content.chunk">): Promise<void> {
-    if (this.state !== "open") return;
-    const uploads = this.host.uploads;
-    const refused = this.uploadRefusal();
-    if (!uploads || refused) {
-      if (message.t === "content.put") this.send({ t: "content.gone", req: message.req, id: message.id, reason: "denied" }, "content.put");
-      if (refused) this.host.log(`session: upload refused (${refused})`);
-      return;
-    }
-    let replies: Message[];
-    try {
-      replies = message.t === "content.put" ? await uploads.put(this.uploadOwner, message) : await uploads.chunk(this.uploadOwner, message);
-    } catch (error) {
-      this.host.log(`session: ${message.t} not kept: ${errorText(error)}`);
-      if (message.t === "content.put") replies = [{ t: "content.gone", req: message.req, id: message.id, reason: "offline" }];
-      else { replies = []; this.bye("unsettled", `an upload chunk could not be written: ${errorText(error)}`); }
-    }
-    for (const reply of replies) this.send(reply, message.t);
   }
 
   private async cancel(message: MessageOf<"cancel">, checked = false): Promise<void> {
@@ -230,10 +169,7 @@ export class SessionCommands {
     }
     if (cmd.type === "slot.result") { await this.slotResult(message.req, cmd.slot); return; }
     try {
-      // A `local` command (botlingd's phone pairing) goes to botlingd's own desk only on this machine's socket (a device
-      // was refused above: admin scope).
-      const phone = this.kind.local && routeOf(cmd.type).kind === "local" ? this.host.phone : undefined;
-      const result = phone?.handles(cmd.type) ? await phone.run(cmd) : await this.host.engine.run(cmd);
+      const result = await this.host.engine.run(cmd);
       this.sendRes({ t: "res", req: message.req, ok: true, result: result ?? null }, cmd.type);
     } catch (error) {
       const wire = error instanceof ContractError ? error.toWire() : { code: "internal" as const, message: errorText(error).slice(0, 2_000) };

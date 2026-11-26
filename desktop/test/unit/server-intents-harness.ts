@@ -4,7 +4,7 @@ import type { Command } from "../../src/contract";
 import type { CmdBody, Cursor, LogId } from "../../src/protocol";
 import type { CallInCrash } from "../../src/server/callin";
 import { effectCheckpointSink } from "../../src/server/effects";
-import { IntentRuntime, type UploadedFiles } from "../../src/server/intents";
+import { IntentRuntime } from "../../src/server/intents";
 import { LiveChannel } from "../../src/server/live";
 import type { ReceiveStatus } from "../../src/server/slots";
 import { readEntries } from "../../src/server/log";
@@ -47,12 +47,12 @@ export interface Harness {
   close(): void;
 }
 
-export async function harness(options: FakeTurnEngineOptions = {}, shared?: { db: Db; writer: Writer; slots: Map<string, number> }, extra: { uploads?: UploadedFiles; callInCrash?: CallInCrash } = {}): Promise<Harness> {
+export async function harness(options: FakeTurnEngineOptions = {}, shared?: { db: Db; writer: Writer; slots: Map<string, number> }, extra: { callInCrash?: CallInCrash } = {}): Promise<Harness> {
   const { db, writer } = shared ?? memoryStore();
   const engine = new FakeTurnEngine(options);
   const logs: string[] = [];
   const live = new LiveChannel({ sink: effectCheckpointSink(writer), checkpointIntervalMs: 5 });
-  const runtime = new IntentRuntime({ store: writer, engine, live, log: (line) => logs.push(line), ...(extra.uploads ? { uploads: extra.uploads } : {}), ...(extra.callInCrash ? { callInCrash: extra.callInCrash } : {}) });
+  const runtime = new IntentRuntime({ store: writer, engine, live, log: (line) => logs.push(line), ...(extra.callInCrash ? { callInCrash: extra.callInCrash } : {}) });
   await runtime.start();
   const serverId = String(db.prepare("SELECT value FROM meta WHERE key = 'serverId'").get()!.value);
   const serverStream = `srv:${serverId}`;

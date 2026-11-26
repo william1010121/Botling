@@ -105,7 +105,7 @@ describe("protocol M3: registries and the role table", () => {
     for (const type of ["prefs.have", "prefs.ids", "prefs.want", "prefs.rows", "roster.have", "roster.statements"]) {
       expect([type, may(type, "fe"), may(type, "server"), may(type, "peer")]).toEqual([type, false, false, true]);
     }
-    expect([may("peer", "peer"), may("content.ticket", "peer"), may("content.put", "peer"), may("req", "peer")]).toEqual([false, false, false, false]);
+    expect([may("peer", "peer"), may("content.ticket", "peer"), may("req", "peer")]).toEqual([false, false, false]);
   });
 });
 

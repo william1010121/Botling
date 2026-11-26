@@ -7,6 +7,5 @@ export { cloneFile, COPY_MAX_BYTES, pinFile, pinsDir, sameSig, statSig, sweepPin
 export { contentLineHook } from "./tap";
 export {
   ContentService, finishedLine,
-  type ContentAnswer, type ContentMedia, type ContentRequest, type ContentServiceOptions, type ContentStore, type NotedFile, type NotedLine,
+  type ContentAnswer, type ContentRequest, type ContentServiceOptions, type ContentStore, type NotedFile, type NotedLine,
 } from "./service";
-export { UPLOAD_IDLE_MS, UPLOAD_WINDOW, Uploads, type UploadReply, type UploadsOptions } from "./put";

@@ -22,7 +22,7 @@ import {
   type DeferredTurnRequest, type RecoveryReport, type Submitter, type TurnEngine,
 } from "../effects";
 import { routeOf } from "./commands";
-import { applyIntent, effectBasisReader, queueKeptTurn, type IntentDeps, type UploadedFiles } from "./handlers";
+import { applyIntent, effectBasisReader, queueKeptTurn, type IntentDeps } from "./handlers";
 import { LegacyApply } from "./legacy";
 import { dbSlotLog } from "./slot-log";
 
@@ -44,8 +44,6 @@ export interface IntentRuntimeOptions {
   audit?: Audit;
   /** The content index (src/server/content): a finished line's files are noted in its entry's transaction. */
   content?: ContentService | null;
-  /** M2 step 12: files a page uploaded (server/content/put.ts), checked by `chat.send` with `files`. */
-  uploads?: UploadedFiles | null;
   /** Extra event tap hooks (M3: the server's summary rows, src/server/replica). */
   tapHooks?: Pick<TapHooks, "eventSeen" | "eventStored">;
   /** Botling 3's server: called after a commit that changed a `plugin:` row's grants (`plugin.grant`). */
@@ -101,7 +99,7 @@ export class IntentRuntime {
       ...(options.mirrorBotUpdates ? { mirrorBotUpdates: true } : {}),
       ...(options.coalesceMs ? { coalesceMs: options.coalesceMs } : {}),
     });
-    this.deps = { scope: this.scope, engine: options.engine, worker: this.worker, now: this.now, log, uploads: options.uploads ?? null, pluginRowsChanged: options.pluginRowsChanged, pluginGranted: options.pluginGranted, callIns: this.callIns, callHost: this.callHost };
+    this.deps = { scope: this.scope, engine: options.engine, worker: this.worker, now: this.now, log, pluginRowsChanged: options.pluginRowsChanged, pluginGranted: options.pluginGranted, callIns: this.callIns, callHost: this.callHost };
     const slotLog = dbSlotLog(this.scope, log);
     this.slots = new SlotEngine({
       submit: (command) => this.scope.submit(command),

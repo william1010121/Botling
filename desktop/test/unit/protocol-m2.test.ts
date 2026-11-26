@@ -119,12 +119,11 @@ describe("protocol M2: wrong-role frames are refused", () => {
     }
   });
 
-  it("follows §5.4 for content, and opens uploads", () => {
+  it("follows §5.4 for content", () => {
     const may = (type: string, sender: Sender) => roleRefusal(type, sender, remote) === null;
     expect([may("content.get", "fe"), may("content.get", "server"), may("content.get", "peer")]).toEqual([true, false, true]);
     expect([may("content.meta", "fe"), may("content.meta", "server"), may("content.gone", "fe")]).toEqual([false, true, false]);
     expect([may("content.ticket", "fe"), may("content.ticket", "peer"), may("content.granted", "server"), may("content.granted", "fe")]).toEqual([true, false, true, false]);
-    expect([may("content.put", "fe"), may("content.put", "peer"), may("content.stored", "server"), may("content.stored", "fe")]).toEqual([true, false, true, false]);
     expect([may("content.chunk", "fe"), may("content.credit", "server")]).toEqual([true, true]);
     expect([may("roster.statements", "fe"), may("roster.statements", "server"), may("roster.statements", "peer")]).toEqual([false, false, true]);
   });
@@ -184,8 +183,6 @@ describe("protocol M2: malformed frames are refused", () => {
     ["a credit of zero", "fe", remote, { ...m2Samples["content.credit"].message, bytes: 0 }],
     ["a credit above the limit", "fe", remote, { ...m2Samples["content.credit"].message, bytes: 2 ** 40 }],
     ["a ticket that is too short", "server", remote, { ...m2Samples["content.granted"].message, ticket: "abc" }],
-    ["a put above 500 MB", "fe", remote, { ...m2Samples["content.put"].message, size: 500_000_001 }],
-    ["an empty put", "fe", remote, { ...m2Samples["content.put"].message, size: 0 }],
     ["a pair.hello with a short key", "fe", pairing, { ...m2Samples["pair.hello"].message, sign: "abc" }],
     ["a pair.hello with a 31-byte key", "fe", pairing, { ...m2Samples["pair.hello"].message, sign: toBase64Url(new Uint8Array(31)) }],
     ["a pair.hello with a non-canonical key", "fe", pairing, { ...m2Samples["pair.hello"].message, sign: `${key(1).slice(0, 42)}B` }],
@@ -274,7 +271,7 @@ describe("protocol M2: scopes", () => {
       checked++;
     }
     expect(checked).toBeGreaterThan(40);
-    for (const type of ["mobile.pair", "machines.add", "files.pick", "updates.restart", "settings.get", "project.files", "attachment.file", "agy.runtime.install"] as CommandType[]) {
+    for (const type of ["machines.pair", "machines.add", "files.pick", "updates.restart", "settings.get", "project.files", "attachment.file", "agy.runtime.install"] as CommandType[]) {
       expect(remoteCmdRefusal({ type } as Command, everything), type).not.toBeNull();
     }
     // A sample with real arguments where the contract has an easy one, to be sure no argument changes the answer.

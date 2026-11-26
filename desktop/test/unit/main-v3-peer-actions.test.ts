@@ -82,7 +82,7 @@ const NEEDS_THIS_MACHINE: Array<[string, Record<string, unknown>]> = [
 describe("peerActionRefusal", () => {
   it("machine and admin commands name the machine and the scope; server-only commands say who sends them; the rest goes", () => {
     expect(peerActionRefusal({ type: "project.files", botId: FAR, query: "a" } as Command, "Linux box")).toBe("project.files needs the desktop window on Linux box (machine)");
-    expect(peerActionRefusal({ type: "mobile.pair" } as Command, "Linux box")).toBe("mobile.pair needs the desktop window on Linux box (admin)");
+    expect(peerActionRefusal({ type: "machines.pair" } as unknown as Command, "Linux box")).toBe("machines.pair needs the desktop window on Linux box (admin)");
     expect(peerActionRefusal({ type: "callin.cancel" } as Command, "Linux box")).toBe("callin.cancel is only sent by another server");
     for (const [, cmd] of OWNER_DECIDES) expect(peerActionRefusal(cmd as unknown as Command, "Linux box")).toBeNull();
     // A machine-security setting is `machine` too; an ordinary one is the owner's to decide.
@@ -130,8 +130,8 @@ describe("the window on a peer's bot (M7-12b)", () => {
 
   it("a command with no bot is not about a peer: it goes to the attached server as before", async () => {
     const { ask, asked } = await rig();
-    expect(await ask({ type: "mobile.view" })).toMatchObject({ ok: true });
-    expect(asked("mobile.view")).toHaveLength(1);
+    expect(await ask({ type: "machines.view" })).toMatchObject({ ok: true });
+    expect(asked("machines.view")).toHaveLength(1);
   });
 
   it("window hints for a peer's bot still answer empty without being sent", async () => {

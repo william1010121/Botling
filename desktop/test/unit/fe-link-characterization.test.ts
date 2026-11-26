@@ -28,7 +28,6 @@ const H = (n: number) => n.toString(16).padStart(64, "0");
 
 const react = (messageId: string) => ({ type: "chat.react", botId: "b1", messageId, emoji: "👍", present: true }) as const;
 const DH = Buffer.alloc(32, 5).toString("base64url");
-const VAPID_KEY = Buffer.from([4, ...new Array(64).fill(3)]).toString("base64url");
 const VIA: Via = { plugin: "notes-helper", codeHash: "sha256:" + "ab".repeat(32) };
 
 interface Sess {
@@ -290,21 +289,6 @@ describe("hello and welcome", () => {
     alone.wire.open();
     alone.wire.deliver(welcome({ serverId: "lonely" }));
     expect(alone.link.servers()).toEqual([{ id: "lonely", name: "lonely", state: "live", since: null, self: true }]);
-  });
-
-  it("the cluster VAPID key of the welcome is kept with its id, and dropped when the next welcome has none", async () => {
-    const r = await rig();
-    expect(r.link.vapidPublicKey).toBeNull();
-    r.wire.open();
-    r.wire.deliver(welcome({ vapidPublicKey: VAPID_KEY, vapidId: { gen: 2, id: 5 } }));
-    expect(r.link.vapidPublicKey).toBe(VAPID_KEY);
-    expect(r.link.vapidId).toEqual({ gen: 2, id: 5 });
-    r.wire.drop();
-    r.clock.advance(250);
-    r.wire.open();
-    r.wire.deliver(welcome());
-    expect(r.link.vapidPublicKey).toBeNull();
-    expect(r.link.vapidId).toBeNull();
   });
 
   it("a frame other than welcome / ping / bye before the welcome ends the session with bye malformed, then it redials", async () => {
@@ -1343,64 +1327,27 @@ describe("requests and the content path (§9A, §11.1)", () => {
     await expect(gone).resolves.toMatchObject({ t: "content.gone", reason: "deleted" });
   });
 
-  it("content frames go to an upload listener, a read listener, or the listeners of the link, by req", async () => {
+  it("content frames go to a read listener or the listeners of the link, by req", async () => {
     const r = await rig();
     await attach(r);
-    const uploads: string[] = [];
     const reads: Array<string | null> = [];
-    const offUpload = r.link.onUpload("up1", (m) => uploads.push(m.t));
     r.link.onContent("rd1", (m) => reads.push(m ? m.t : null));
-    const stored = { t: "content.stored", req: "up1", id: "sha256:" + "a".repeat(64), have: 4 };
-    r.wire.deliver(stored as never);
-    r.wire.deliver({ t: "content.credit", req: "up1", bytes: 100 });
-    r.wire.deliver({ t: "content.gone", req: "up1", id: "pending:" + "2".repeat(32), reason: "denied" } as never);
-    expect(uploads).toEqual(["content.stored", "content.credit", "content.gone"]);
     r.wire.deliver({ t: "content.gone", req: "rd1", id: "pending:" + "2".repeat(32), reason: "offline" } as never);
     expect(reads).toEqual(["content.gone"]);
     // a content.meta with no reader waiting is a plain message event
     r.seen();
     r.wire.deliver({ t: "content.meta", req: "nobody", id: "sha256:" + "b".repeat(64), size: 1, type: "text/plain", chunkSize: 1024 * 1024, variants: [] } as never);
     expect(r.seen()).toEqual(["message content.meta"]);
-    offUpload();
-    r.wire.deliver(stored as never);
-    expect(uploads.length).toBe(3);
   });
 
-  it("postUpload / postContent / post: false without a session; text frames go out; a chunk needs the bulk lane", async () => {
+  it("postContent / post: false without a session; text frames go out", async () => {
     const r = await rig();
     expect(r.link.postContent({ t: "content.cancel", req: "x1" })).toBe(false);
     expect(r.link.post({ t: "shell.done", req: "s1", ok: true })).toBe(false);
-    expect(r.link.postUpload({ t: "content.put", req: "u1", id: "sha256:" + "a".repeat(64), size: 3, type: "text/plain", name: "a.txt" } as never)).toBe(false);
     await attach(r);
     expect(r.link.postContent({ t: "content.cancel", req: "x1" })).toBe(true);
     expect(r.link.post({ t: "shell.done", req: "s1", ok: true })).toBe(true);
-    expect(r.link.postUpload({ t: "content.put", req: "u1", id: "sha256:" + "a".repeat(64), size: 3, type: "text/plain", name: "a.txt" } as never)).toBe(true);
-    expect(r.wire.take()).toEqual(["content.cancel x1", "shell.done s1", "content.put u1"]);
-    expect(r.link.postUpload({ t: "content.chunk", req: "u1", offset: 0, bytes: new Uint8Array([1, 2, 3]) })).toBe(true);
-    expect(r.wire.last.bytes.length).toBe(1);
-    expect(r.wire.last.bytes[0]).toBeInstanceOf(Uint8Array);
-    // a transport with no binary frame
-    const wire = new Wire();
-    wire.withBytes = false;
-    const plain = await rig({ wire });
-    await attach(plain);
-    expect(plain.link.postUpload({ t: "content.chunk", req: "u1", offset: 0, bytes: new Uint8Array([1]) })).toBe(false);
-  });
-
-  it("sendPushSubscribe: false on a local session, false when unattached; a valid subscription goes out live on a remote one", async () => {
-    const key = Buffer.from([4, ...new Array(64).fill(7)]).toString("base64url");
-    const auth = Buffer.alloc(16, 9).toString("base64url");
-    const sub = { endpoint: "https://push.example.com/send/abc", keys: { p256dh: key, auth } };
-    const local = await rig();
-    await attach(local);
-    expect(local.link.sendPushSubscribe(sub)).toBe(false);
-
-    const remote = await rig({ wire: new Wire(false), local: false });
-    expect(remote.link.sendPushSubscribe(sub)).toBe(false); // not attached
-    await attach(remote);
-    expect(remote.link.sendPushSubscribe({ ...sub, endpoint: "http://insecure.example.com/x" })).toBe(false);
-    expect(remote.link.sendPushSubscribe(sub)).toBe(true);
-    expect(remote.wire.takeRaw()).toEqual([{ t: "push.subscribe", endpoint: sub.endpoint, keys: sub.keys }]);
+    expect(r.wire.take()).toEqual(["content.cancel x1", "shell.done s1"]);
   });
 });
 

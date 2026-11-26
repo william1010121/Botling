@@ -1,7 +1,7 @@
 // Commands: the request schemas (`Command`, `CommandType`) and the views the plugin and machine commands carry (moved out of index.ts, M7-S02c).
 import { z } from "zod";
 import { ContractId, CARD_SAVE_LIMIT, FILE_DATA_LIMIT } from "./editor-card";
-import { BotId, Engine, AnswerTarget, MESSAGE_TEXT_LIMIT, UploadedFile, QUESTION_OPTIONS_MAX, QUESTION_OPTION_INDEX } from "./views";
+import { BotId, Engine, AnswerTarget, MESSAGE_TEXT_LIMIT, QUESTION_OPTIONS_MAX, QUESTION_OPTION_INDEX } from "./views";
 import { MachineView, SettingsChange, PluginName, Effort, ModelId } from "./views-settings";
 import { SkillName } from "./skills";
 import { ExternalMcpHash, ExternalMcpName, ExternalMcpSource } from "./external-mcp";
@@ -203,12 +203,8 @@ const BASE_COMMANDS = [
   /** Read only the output of a stored background task (never a renderer-supplied path). */
   z.strictObject({ type: z.literal("task.output"), botId, messageId: id, taskId: z.string().min(1).max(200) }),
   /** A message; while a reply is being written it joins or follows that turn (as 1.x steers). `replyTo`: a line it answers. */
-  /**
-   * Your words and the files waiting in the input box (either may be empty, not both). `files`: Botling 3 only (M2 step
-   * 12, protocol v1 §9A.9): files a phone or browser page uploaded to the server by their hash (`content.put`); the
-   * server holds the command until their bytes are in. The 2.x core refuses a `chat.send` that carries them.
-   */
-  z.strictObject({ type: z.literal("chat.send"), botId, text: z.string().max(MESSAGE_TEXT_LIMIT), replyTo: id.optional(), to: AnswerTarget.optional(), files: z.array(UploadedFile).min(1).max(50).optional() }),
+  /** Your words and the files waiting in the input box (either may be empty, not both). */
+  z.strictObject({ type: z.literal("chat.send"), botId, text: z.string().max(MESSAGE_TEXT_LIMIT), replyTo: id.optional(), to: AnswerTarget.optional() }),
   /** Main only: the + button's file picker (main's dialog); what you pick waits in the input box. */
   z.strictObject({ type: z.literal("files.pick"), botId }),
   /** Main only (from its dialog): files to wait in the input box. Never from a page: a page names no paths. */
@@ -453,18 +449,6 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("chat.reloadPage") }),
   /** A bot's own choices (bot.json). */
   z.strictObject({ type: z.literal("bot.settings"), botId }),
-  /** The phone connection: its routes and paired phones; a one-time pairing link for the bots named; ending one phone's session. */
-  z.strictObject({ type: z.literal("mobile.view") }),
-  /** `botIds` omitted: the phone may use every bot, including bots added later. */
-  z.strictObject({ type: z.literal("mobile.pair"), botIds: z.array(botId).min(1).max(50).optional(), route: z.number().int().min(0).max(5).optional(), relay: z.boolean().optional() }),
-  z.strictObject({ type: z.literal("mobile.revoke"), deviceId: z.string().max(64) }),
-  /** Turns the phone relay on (its wss:// address) or off (null). */
-  z.strictObject({ type: z.literal("mobile.relay"), url: z.string().max(300).nullable() }),
-  /** Botling 3 only: the first pairing's cluster (no code: make it at once and return its recovery code, shown once; a code: the older type-back, now only told the cluster exists). */
-  z.strictObject({ type: z.literal("mobile.cluster"), code: z.string().max(64).optional() }),
-  /** Botling 3 only: the person compared the phone's 6-digit code with the window's (accept adds the phone). An accept
-   * names the code it was shown: a different phone that took the offer since (a new code) is not added. */
-  z.strictObject({ type: z.literal("mobile.confirm"), offer: z.string().min(1).max(64), accept: z.boolean(), code: z.string().regex(/^[0-9]{6}$/).optional() }),
   /** Settings › Machines: the list; ~/.ssh/config's hosts; add an ssh host (its key is read, to approve next); a relay
    * install line (a one-time secret); approve (ssh: its key; relay: the code it shows); decline; revoke; remove; check. */
   z.strictObject({ type: z.literal("machines.view") }),

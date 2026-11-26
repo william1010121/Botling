@@ -344,45 +344,6 @@ export const UsageView = z.strictObject({
 export type UsageView = z.infer<typeof UsageView>;
 /** A bot's own choices (bot.json): its heads, its model and effort, its subagents' model, Codex's model. */
 
-/** The phone connection (mobile-bridge/desk.ts): off until the bridge is configured, then its routes in the order a phone
- * tries them and the paired phones. A pairing link is a secret shown once, so it is only in `MobilePairView`.
- * `relay` (mobile-relay/): the end-to-end encrypted relay, its address (null: off) and whether Botling is connected to it;
- * phones paired through it are listed with `via: "relay"`. */
-export const MobileRouteView = z.strictObject({ kind: z.enum(["lan", "tailscale", "tunnel", "relay"]), origin: z.string().max(300) });
-export const MobileRelayView = z.strictObject({ url: z.string().max(300).nullable(), state: z.enum(["off", "connecting", "online", "offline"]) });
-/** Botling 3 only (botlingd's own pairing, server/pairing/phone-desk.ts; the 2.x core never sends it): whether the
- * cluster exists (made at once at the first pairing: the recovery code shown once in a dialog, never typed back), whether
- * BOTLING_SERVER_RELAY_URL fixes the relay, the pairings this window started (waiting for a scan, the 6-digit code to
- * compare, being added, paired or declined; never the link or its secret), and the paired phones (valid ones). */
-export const MobileV3Offer = z.strictObject({
-  offer: z.string().max(64), expiresAt: z.number(),
-  state: z.enum(["waiting", "compare", "adding", "paired", "declined"]),
-  code: z.string().regex(/^[0-9]{6}$/).optional(), device: z.string().max(100).optional(),
-  reason: z.enum(["code", "expired", "cancelled", "refused"]).optional(),
-});
-export const MobileV3View = z.strictObject({
-  cluster: z.enum(["none", "confirming", "ready"]), relayFixed: z.boolean(),
-  offers: z.array(MobileV3Offer).max(10),
-  devices: z.array(z.strictObject({ id: z.string().max(64), name: z.string().max(100), addedAt: z.number(), scope: z.array(z.string().max(16)).max(8) })).max(400),
-});
-export type MobileV3View = z.infer<typeof MobileV3View>;
-export const MobileDeskView = z.strictObject({
-  enabled: z.boolean(), routes: z.array(MobileRouteView).max(6),
-  devices: z.array(z.strictObject({ id: z.string().max(64), label: z.string().max(40), pairedAt: z.number(), expiresAt: z.number(), botIds: z.array(z.string().max(64)).max(200),
-    via: z.enum(["bridge", "relay"]).optional() })).max(400),
-  relay: MobileRelayView.optional(),
-  v3: MobileV3View.optional(),
-});
-export type MobileDeskView = z.infer<typeof MobileDeskView>;
-/** A pairing link (a secret, shown once). Botling 3 adds its offer id (to match the code to compare) and a note when
- * the link names only a placeholder address; its link is longer (an offer with keys, the secret and the cluster). */
-export const MobilePairView = z.strictObject({ url: z.string().max(4_000), expiresAt: z.number(), route: MobileRouteView, offer: z.string().max(64).optional(), note: z.string().max(500).optional() });
-export type MobilePairView = z.infer<typeof MobilePairView>;
-/** Botling 3's first pairing: `mobile.cluster` without a code shows a new recovery code once; with one, confirms it. */
-export const MobileClusterView = z.strictObject({ ok: z.boolean(), code: z.string().max(64).optional(), expiresAt: z.number().optional(), reason: z.string().max(40).optional() });
-export type MobileClusterView = z.infer<typeof MobileClusterView>;
-
-
 export const BotSettingsView = z.strictObject({
   botId: id,
   engines: z.array(z.enum(["claude", "codex", "agy"])).min(1).max(3),

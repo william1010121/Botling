@@ -18,7 +18,6 @@ const EXPECTED_START: string[] = [
   "interval 15000",
   "interval 20000",
   "interval 60000",
-  "files +uploads",
   "log recovery",
   // M7-09a (9d2c2160): the first read of the installed plugins (the machine row's digest, run by the summary reconcile)
   // keeps each plugin's web part as a content bundle, which creates the folder. Nothing before it needs the folder, and
@@ -30,10 +29,6 @@ const EXPECTED_START: string[] = [
   "log core",
   "interval 60000",
   "log content recovery",
-  "files +variants",
-  "log media jobs",
-  "log media note",
-  "log media note",
   "files +peer-chunks",
   "interval 1000",
   "files +botlingd.token",
@@ -45,8 +40,6 @@ const EXPECTED_START: string[] = [
   "interval 5000",
   "interval 3000",
   "log daily backups are off ",
-  "log note ",
-  "log note ",
   // store/compaction.ts: the one-time background prune of an oversized server.db starts PRUNE_DELAY_MS after listening.
   "timeout 60000",
   // memory-sentinel.ts: the memory look every 10 s, started last so nothing before it is moved.
@@ -161,8 +154,8 @@ describe("M7-S84: Botlingd start / stop order", () => {
     }
     expect(runs[0].start).toEqual(EXPECTED_START);
     expect(runs[0].stop).toEqual(EXPECTED_STOP);
-    // The startup phases say where the time went (core/phase-marks.ts): startCore, startRuntime, startPush and the core itself.
-    for (const label of ["startCore: new Core", "startRuntime: runtime.start", "startPush: seed and reconcile", "core construct: constructor total", "core activate: activate total"]) {
+    // The startup phases say where the time went (core/phase-marks.ts): startCore, startRuntime, startSummaries and the core itself.
+    for (const label of ["startCore: new Core", "startRuntime: runtime.start", "startSummaries: reconcile summary rows", "core construct: constructor total", "core activate: activate total"]) {
       expect(runs[0].timing.some((line) => line.startsWith(`timing: ${label}`)), label).toBe(true);
     }
   }, 120_000);

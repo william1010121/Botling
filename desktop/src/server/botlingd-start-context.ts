@@ -11,7 +11,6 @@ import type { ContentService } from "./content";
 import type { ChunkCache, PeerCacheBudget } from "./content/chunk-cache";
 import type { PeerContent, PeerContentOwner } from "./content/peer-content";
 import type { PluginContentRead } from "./content/plugin-read";
-import type { Uploads } from "./content/put";
 import type { RemoteContent } from "./content/remote";
 import type { BotExports } from "./exports";
 import type { FetchApproval } from "./fetch/approval";
@@ -23,20 +22,17 @@ import type { ClusterSetup, loadOrCreateServerIdentity } from "./identity";
 import type { CoreEngine, IntentRuntime } from "./intents";
 import type { LiveChannel } from "./live";
 import type { LogHub } from "./log";
-import type { MediaJobs } from "./media";
 import type { listenPort, LoopbackListener, RelayConnector } from "./net";
 import type { PairingService, ServerJoin } from "./pairing";
-import type { PhoneDesk } from "./pairing/phone-desk";
 import type { peerTimers, PeerSessions, RelayAddress } from "./peer";
 import type { PluginAdmin } from "./plugin-admin";
-import type { PushTriggers, VapidKeySync } from "./push";
 import type { PassThrough, PassThroughOwner, PeerLogCache, PeerTables, SummaryRows, TableFeeds } from "./replica";
 import type { PluginHashCache } from "./replica/plugin-rows";
 import type { Gossip, PrefsStore, RosterStore } from "./roster";
 import type { BotlingdPaths, RemoteSessions, SessionServer } from "./session";
 import type { ShellBridge } from "./shell-bridge";
 import type { ServerStore } from "./store";
-import type { createUtilityHostLauncher, createUtilityScriptRunner } from "./utility-process";
+import type { createUtilityHostLauncher } from "./utility-process";
 
 /**
  * Values that a closure made in an early phase of `Botlingd.start` reads after a later phase has made them. Before then a
@@ -68,9 +64,6 @@ export interface Later<D = StartDaemon> {
   callInHost: CallInHost | null;
   /** M3 step 6: the server's own summary rows in its srv: table (written from what the event tap stores). */
   summary: SummaryRows | null;
-  /** M4-24: Web Push triggers for owned bots needing the user (wired after remote sessions exist). */
-  pushTriggers: PushTriggers | null;
-  attachedDevices: () => Set<string>;
   /** fu-callin-outbox review: interrupted call-ins waiting for a host's server are answered when a copy fills (bound once the guest is attached). */
   copyChanged: () => void;
   /** The server itself, once it exists (the relay, the listener's port and the token are read through it). */
@@ -104,21 +97,17 @@ export interface StartContext<D = StartDaemon> {
   coreEngine: CoreEngine;
   shell: ShellBridge;
   utilityHost: ReturnType<typeof createUtilityHostLauncher> | null;
-  pdfTextRunner: ReturnType<typeof createUtilityScriptRunner> | undefined;
   core: Core;
   pendingBotWrites: Map<string, { botId: string; at: number }>;
   engine: BotlingdEngine;
   content: ContentService;
-  media: MediaJobs;
   feeds: TableFeeds;
   peerTables: PeerTables;
-  uploads: Uploads;
   runtime: IntentRuntime;
   pluginHashCache: PluginHashCache;
   readInstalledPlugins: () => ReturnType<PluginHashCache["read"]>;
   machineRow: (pluginsDigest: string | null) => unknown;
   summary: SummaryRows;
-  push: PushTriggers;
   deviceReadable: (member: string) => boolean;
   pluginTimer: NodeJS.Timeout;
   startedAt: number;
@@ -137,7 +126,6 @@ export interface StartContext<D = StartDaemon> {
   passThrough: PassThrough;
   passOwner: PassThroughOwner;
   pluginAdmin: PluginAdmin;
-  phone: PhoneDesk;
   server: SessionServer;
   chunkCache: ChunkCache;
   peerContent: PeerContent;
@@ -147,7 +135,6 @@ export interface StartContext<D = StartDaemon> {
   approval: FetchApproval;
   fetchSource: FetchSource;
   fetchRequester: FetchRequester;
-  vapidSync: VapidKeySync;
   peers: PeerSessions;
   daemon: D;
 }

@@ -16,7 +16,7 @@
 export { DoctorCheck, DoctorView } from "./doctor";
 export { CARD_SAVE_LIMIT, FILE_DATA_LIMIT } from "./editor-card";
 export * from "./views";
-export { AntigravityQuotaBucket, AntigravityQuotaView, BotSettingsView, BotView, ChatDecoration, HandoffView, HeadsView, HeldBotColor, ImportView, MachineView, MobileClusterView, MobileDeskView, MobilePairView, MobileRelayView, MobileRouteView, MobileV3Offer, MobileV3View, ReleaseView, RoutineView, RunningView, SettingsChange, SettingsView, UpdateView, UsageView } from "./views-settings";
+export { AntigravityQuotaBucket, AntigravityQuotaView, BotSettingsView, BotView, ChatDecoration, HandoffView, HeadsView, HeldBotColor, ImportView, MachineView, ReleaseView, RoutineView, RunningView, SettingsChange, SettingsView, UpdateView, UsageView } from "./views-settings";
 export type { RunView } from "./views-settings";
 export { SKILL_CATEGORIES, SkillCategory, SkillName, SkillSource, SkillView, SkillsBotView, SkillsView } from "./skills";
 export { ExternalMcpHash, ExternalMcpName, ExternalMcpServerView, ExternalMcpSource, ExternalMcpTransport, ExternalMcpTrustState, ExternalMcpView } from "./external-mcp";

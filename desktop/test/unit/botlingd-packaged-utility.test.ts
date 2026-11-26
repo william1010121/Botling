@@ -1,23 +1,14 @@
-// F2 regression tests: packaged botlingd must run plugin host and PDF text jobs via utilityProcess.fork,
+// F2 regression tests: packaged botlingd must run plugin host via utilityProcess.fork,
 // never by spawning process.execPath with ELECTRON_RUN_AS_NODE=1 (RunAsNode fuse is off), without launching Electron.
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { StreamId } from "../../src/protocol";
 import { Botlingd } from "../../src/server/botlingd";
-import { ContentService } from "../../src/server/content";
-import { ensureStream } from "../../src/server/log";
-import { MediaJobs, findTools } from "../../src/server/media";
-import { ToolError } from "../../src/server/media/run";
 import { isPackagedElectron } from "../../src/server/packaged-electron";
-import { runUtilityScript } from "../../src/server/utility-process";
-import { openServerStore } from "../../src/server/store";
 import { Host } from "../../../Web/host/src/host";
 import { testRoot } from "../botlingd-harness";
-import { makeTextPdf } from "../support/make-pdf";
 import { until } from "../helpers";
 
 interface RecordedSpawn {
@@ -175,21 +166,6 @@ function createFakeUtilityProcess() {
       setTimeout(() => {
         pid = ++nextPid;
         emitter.emit("spawn");
-        if (modulePath.endsWith("pdf-text.cjs")) {
-          const [, outFile] = args;
-          if (!outFile) {
-            stderr.write("pdf-text: missing output path\n");
-            finish(1);
-            return;
-          }
-          writeFileSync(outFile, JSON.stringify({
-            v: 1,
-            pages: 1,
-            outline: [],
-            text: ["Extracted via Electron utilityProcess\n"],
-          }));
-          finish(0);
-        }
       }, 5);
       return proc;
     },
@@ -228,10 +204,8 @@ afterEach(async () => {
 
 function setupOutDir(outDir: string): void {
   mkdirSync(join(outDir, "host"), { recursive: true });
-  mkdirSync(join(outDir, "server"), { recursive: true });
   writeFileSync(join(outDir, "host", "host-utility.mjs"), "// built utility host marker\n");
   writeFileSync(join(outDir, "host", "host.mjs"), "// built node host marker\n");
-  writeFileSync(join(outDir, "server", "pdf-text.cjs"), "// built pdf-text marker\n");
   const echoDir = join(outDir, "builtin-plugins", "echo");
   mkdirSync(echoDir, { recursive: true });
   writeFileSync(join(echoDir, "package.json"), JSON.stringify({
@@ -246,18 +220,8 @@ function setupOutDir(outDir: string): void {
   writeFileSync(join(echoDir, "host.mjs"), `export function activate(ccb) { ccb.commands.register("echo.ping", () => "pong-from-utility"); }\n`);
 }
 
-function readDbRows(dataDir: string, sql: string, ...params: Array<string | number>) {
-  const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
-  const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
-  try {
-    return db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
-  } finally {
-    db.close();
-  }
-}
-
 describe("F2: packaged botlingd never spawns process.execPath with ELECTRON_RUN_AS_NODE", () => {
-  it("runs both plugin host and PDF text jobs through utilityProcess.fork when packaged", async () => {
+  it("runs plugin host through utilityProcess.fork when packaged", async () => {
     setElectronVersion("35.0.0");
     const root = tempDir("botlingd-pkg-f2");
     const sockDir = mkdtempSync("/tmp/b3u-");
@@ -265,8 +229,6 @@ describe("F2: packaged botlingd never spawns process.execPath with ELECTRON_RUN_
     const dataDir = join(root, "data");
     const outDir = join(root, "out");
     setupOutDir(outDir);
-    const pdfFile = join(root, "sample.pdf");
-    makeTextPdf(pdfFile, 1, { figure: 0 });
 
     const fakeUtility = createFakeUtilityProcess();
     const daemon = await Botlingd.start({
@@ -294,29 +256,7 @@ describe("F2: packaged botlingd never spawns process.execPath with ELECTRON_RUN_
     expect(await daemon.core.plugins.host.command("echo.ping")).toBe("pong-from-utility");
     expect(fakeUtility.forks.some((f) => f.modulePath === join(outDir, "host", "host-utility.mjs"))).toBe(true);
 
-    // 2) PDF text job started via utilityProcess.fork(pdf-text.cjs), never runTool(process.execPath, { ELECTRON_RUN_AS_NODE: "1" }).
-    const stream = "bot:main" as StreamId;
-    await daemon.store.submit((db) => ensureStream(db, stream));
-    const text = `![sample](${pathToFileURL(pdfFile).href})`;
-    const message = { id: "m1", role: "bot", text, time: "2026-11-15T00:00:00.000Z", state: "done" };
-    const { ready } = await daemon.content.appendLine(stream, "main", { id: "m1", text }, [{ kind: "message.added", body: { botId: "main", message } }]);
-    await ready;
-    await daemon.media!.idle();
-
-    const textVariant = readDbRows(dataDir, "SELECT id, path, state FROM variants WHERE variant = 'text'")[0];
-    expect(textVariant?.state).toBe("ready");
-    expect(JSON.parse(readFileSync(String(textVariant!.path), "utf8"))).toMatchObject({
-      v: 1,
-      pages: 1,
-      text: ["Extracted via Electron utilityProcess\n"],
-    });
-    const pdfFork = fakeUtility.forks.find((f) => f.modulePath.endsWith("pdf-text.cjs"));
-    expect(pdfFork).toBeDefined();
-    expect(pdfFork!.args[0]).toContain(join(dataDir, "content", "pins"));
-    expect(pdfFork!.args[1]).toContain(join(dataDir, "variants", ".tmp"));
-    expect((pdfFork!.options.env as Record<string, string | undefined>)?.ELECTRON_RUN_AS_NODE).toBeUndefined();
-
-    // 3) Neither plugin host nor PDF text spawned process.execPath or ELECTRON_RUN_AS_NODE=1.
+    // 2) Plugin host never spawned process.execPath or ELECTRON_RUN_AS_NODE=1.
     const badSpawns = spawnState.calls.filter((call) =>
       call.env?.ELECTRON_RUN_AS_NODE === "1"
       || call.command === process.execPath
@@ -359,100 +299,9 @@ describe("F2: packaged botlingd never spawns process.execPath with ELECTRON_RUN_
     expect(fakeUtility.forks).toEqual([]);
   }, 30_000);
 
-  it("MediaJobs with packaged: true never falls back to process.execPath + ELECTRON_RUN_AS_NODE even without pdfTextRunner", async () => {
-    const root = tempDir("media-pkg-f2");
-    const dataDir = join(root, "data");
-    const pdfFile = join(root, "sample.pdf");
-    makeTextPdf(pdfFile, 1, { figure: 0 });
-    const fakeScript = join(root, "pdf-text.cjs");
-    writeFileSync(fakeScript, "// marker\n");
-
-    const store = await openServerStore(dataDir);
-    const stream = "bot:pdf" as StreamId;
-    await store.submit((db) => ensureStream(db, stream));
-    const content = new ContentService({ store, dataDir, serverId: store.meta("serverId")! });
-    const media = new MediaJobs({
-      store,
-      dataDir,
-      tools: findTools({ path: "/usr/bin:/bin:/usr/sbin:/sbin", platform: "linux" }),
-      pdfTextScript: fakeScript,
-      packaged: true,
-    } as any);
-    content.attachMedia(media);
-    try {
-      await content.recover();
-      await media.start();
-      const text = `![doc](${pathToFileURL(pdfFile).href})`;
-      const message = { id: "m1", role: "bot", text, time: "2026-11-15T00:00:00.000Z", state: "done" };
-      const { ready } = await content.appendLine(stream, "pdf", { id: "m1", text }, [{ kind: "message.added", body: { botId: "pdf", message } }]);
-      await ready;
-      await media.idle();
-
-      const badSpawns = spawnState.calls.filter((call) =>
-        call.env?.ELECTRON_RUN_AS_NODE === "1"
-        || call.command === process.execPath
-        || call.args.includes(process.execPath),
-      );
-      expect(badSpawns).toEqual([]);
-    } finally {
-      await media.close();
-      await content.close();
-      await store.close();
-    }
-  });
 });
 
-describe("F1 utility-process runner & F3 shared packaged helper", () => {
-  it("runUtilityScript rejects with ToolError on non-zero exit and timeout without passing ELECTRON_RUN_AS_NODE", async () => {
-    const seenEnvs: Array<Record<string, string>> = [];
-    const failingUtility = {
-      fork(_script: string, _args: string[] = [], options: Record<string, unknown> = {}) {
-        seenEnvs.push((options.env ?? {}) as Record<string, string>);
-        const emitter = new EventEmitter();
-        const stdout = new PassThrough();
-        const stderr = new PassThrough();
-        const proc = Object.assign(emitter, {
-          pid: 1234,
-          stdout,
-          stderr,
-          postMessage() {},
-          kill: () => true,
-        });
-        setTimeout(() => {
-          stderr.write("pdf-text: corrupt header\n");
-          stdout.end();
-          stderr.end();
-          emitter.emit("exit", 1);
-        }, 5);
-        return proc;
-      },
-    };
-    await expect(runUtilityScript(failingUtility as any, "/app.asar/out/server/pdf-text.cjs", ["a.pdf", "out.json"], { timeoutMs: 5_000 }))
-      .rejects.toBeInstanceOf(ToolError);
-    expect(seenEnvs[0]?.ELECTRON_RUN_AS_NODE).toBeUndefined();
-
-    const hangingUtility = {
-      fork() {
-        const emitter = new EventEmitter();
-        const stdout = new PassThrough();
-        const stderr = new PassThrough();
-        const proc = Object.assign(emitter, {
-          pid: 1235,
-          stdout,
-          stderr,
-          postMessage() {},
-          kill() {
-            setTimeout(() => { stdout.end(); stderr.end(); emitter.emit("exit", 1); }, 5);
-            return true;
-          },
-        });
-        return proc;
-      },
-    };
-    await expect(runUtilityScript(hangingUtility as any, "/app.asar/out/server/pdf-text.cjs", ["a.pdf", "out.json"], { timeoutMs: 25 }))
-      .rejects.toMatchObject({ name: "ToolError", run: { signal: "SIGKILL" } });
-  });
-
+describe("F3 shared packaged helper", () => {
   it("isPackagedElectron detects packaged Electron apps and rejects non-Electron / unpackaged contexts", () => {
     expect(isPackagedElectron(undefined)).toBe(false);
     expect(isPackagedElectron({ app: { isPackaged: false } })).toBe(false);

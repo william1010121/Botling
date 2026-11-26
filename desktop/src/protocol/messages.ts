@@ -7,10 +7,7 @@ import { BotId, Command, MessageView, WireError } from "../contract";
 import { ContentRef, ContentVariant, Entry } from "./entries";
 import { ContentTicket, EntryRef, PluginName, VariantName } from "./content-url";
 import { AdminEvent, AdminOp } from "./pairing";
-import { canonicalJson } from "./entries";
-import { utf8Bytes } from "./encoding";
-import { VapidKeyId, VapidPrivateKey, VapidPublicKey } from "./join";
-import { MemberId, PROFILE_VALUE_LIMIT, PublicKey, PushEndpoint, PushKeys, RevocationStatement, Signature, SignedStatement, StatementId } from "./roster";
+import { MemberId, PublicKey, RevocationStatement, Signature, SignedStatement, StatementId } from "./roster";
 import {
   ContentId, Cursor, EntryHash, LocalContentId, Id, LogId, OriginEpoch, Outcome, PROTOCOL_VERSION, Scope, Seq, ServerId, ServerState, Slot, StreamId, Target,
 } from "./ids";
@@ -102,10 +99,6 @@ export const Welcome = msg("welcome", {
   /** The owner's `next` for this front end's current epoch, per target this server owns (§11.4). */
   next: z.record(Target, z.number().int().min(1)),
   views: z.record(z.string().max(100), z.unknown()),
-  /** Current cluster Web Push VAPID public key (§18.4, M4-25 / M4-26), so devices learn rotated keys on attach. */
-  vapidPublicKey: VapidPublicKey.optional(),
-  /** Version `(gen, id)` of `vapidPublicKey` so devices only advance to newer keys (M4-26 review F3). */
-  vapidId: VapidKeyId.optional(),
 });
 
 // ---------------------------------------------------------------------------------------------
@@ -259,8 +252,6 @@ export const ContentGone = msg("content.gone", { req: ReqId, id: LocalContentId,
 export const CONTENT_FRAME_CHUNK_LIMIT = 128 * 1024;
 /** The largest credit one `content.credit` grants (the windows are 4 MiB direct, 1 MiB relay; §9A.4). */
 export const CONTENT_CREDIT_LIMIT = 64 * 1024 * 1024;
-/** The largest upload (§9A.9, D40: 500 MB). */
-export const CONTENT_PUT_LIMIT = 500_000_000;
 
 /** Read `length` bytes of a variant from `offset`; `entry` is the proof of reference checked on every get (§9A.7). */
 export const ContentGet = msg("content.get", {
@@ -324,12 +315,6 @@ export const ContentLocated = msg("content.located", {
    */
   variants: z.array(ContentVariant).max(20).optional(),
 });
-/** Start (or resume) an upload of the bytes whose hash is `id`; the server answers `content.stored` with what it has. */
-export const ContentPut = msg("content.put", {
-  req: ReqId, id: ContentId, size: z.number().int().min(1).max(CONTENT_PUT_LIMIT), type: z.string().min(1).max(200), name: z.string().min(1).max(1_000),
-});
-/** How many bytes of an upload the server holds; `have = size` once the bytes are in and their hash checked. */
-export const ContentStored = msg("content.stored", { req: ReqId, id: ContentId, have: Seq });
 
 // ---------------------------------------------------------------------------------------------
 // Pairing session (§4.4): after the `pair` handshake, before the device is in the roster
@@ -368,28 +353,6 @@ export const Admin = msg("admin", { req: ReqId, op: AdminOp });
 export const AdminEventMsg = msg("admin.event", { event: AdminEvent });
 
 // ---------------------------------------------------------------------------------------------
-// Web Push subscription (§18.4, M4-22): remote device -> attached server
-
-export const PushSubscribe = msg("push.subscribe", {
-  endpoint: PushEndpoint,
-  keys: PushKeys,
-}).refine((sub) => {
-  const json = canonicalJson({ endpoint: sub.endpoint, keys: sub.keys });
-  return json.length <= PROFILE_VALUE_LIMIT && utf8Bytes(json).length <= PROFILE_VALUE_LIMIT;
-}, { message: `push subscription exceeds ${PROFILE_VALUE_LIMIT} bytes` });
-
-/**
- * Replacement cluster VAPID key pair distributed by the revocation root over full peer sessions to valid servers after
- * a server revocation or root takeover (Q-P3, §18.4, M4-26). Each server keeps the key with the highest `(gen, id)`.
- */
-export const VapidKey = msg("vapid.key", {
-  gen: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-  id: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-  pub: VapidPublicKey,
-  priv: VapidPrivateKey,
-});
-
-// ---------------------------------------------------------------------------------------------
 // The server's requests of the attached window (local socket; the 2.x core's app ops)
 
 /** String arguments of a `shell.*` request. `shell.browser` carries the bot's browser request as JSON in `request` (≤ 64,000, as the 2.x app op). */
@@ -426,12 +389,10 @@ export const MESSAGES = {
   req: Req, res: Res, "res.part": ResPart,
   "content.find": ContentFind, "content.found": ContentFound, "content.open": ContentOpen, "content.file": ContentFile, "content.gone": ContentGone,
   "content.get": ContentGet, "content.meta": ContentMeta, "content.chunk": ContentChunk, "content.credit": ContentCredit, "content.cancel": ContentCancel,
-  "content.ticket": ContentTicketReq, "content.granted": ContentGranted, "content.locate": ContentLocate, "content.located": ContentLocated, "content.put": ContentPut, "content.stored": ContentStored,
+  "content.ticket": ContentTicketReq, "content.granted": ContentGranted, "content.locate": ContentLocate, "content.located": ContentLocated,
   "pair.hello": PairHello, "pair.added": PairAdded, "pair.ack": PairAck, "pair.declined": PairDeclined,
   "roster.have": RosterHave, "roster.ids": RosterIds, "roster.want": RosterWant, "roster.statements": RosterStatements, "roster.revocations": RosterRevocations,
   admin: Admin, "admin.event": AdminEventMsg,
-  "push.subscribe": PushSubscribe,
-  "vapid.key": VapidKey,
   "shell.screenshot": ShellScreenshot, "shell.browser": ShellBrowser, "shell.install": ShellInstall, "shell.quit": ShellQuit, "shell.seal": ShellSeal, "shell.open": ShellOpen, "shell.done": ShellDone,
   ping: Ping, bye: Bye,
 } as const;

@@ -23,9 +23,6 @@
 //                                                              same way
 //   req                                                      → the reads the shell allows, answered by the engine (`res`)
 //   content.find / content.open, shell.done                  → local socket only (the role table refuses them elsewhere)
-//   content.put / content.chunk                              → uploads (M2 step 12, server/content/put.ts), in order;
-//                                                              a `chat.send` naming uploaded files is `held` until
-//                                                              their bytes are in and checked, then applied once
 //   admin                                                    → local socket only: pairing, the cluster's recovery code,
 //                                                              devices (M2 step 5, server/pairing); the session then
 //                                                              hears `admin.event`s. Requests and answers are never
@@ -35,7 +32,7 @@
 // botlingd pings after 15 s of its own silence and drops a session it has not heard from for 45 s (§5.2; fe-link does
 // the same the other way).
 import type { Command, CommandType } from "../../contract";
-import { encodeFrame, encodeResFrames, encodeWireFrame, PROTOCOL_VERSION, toBase64Url, type Cursor, type ServerAddresses, type ServerState, type VapidKeyId, type WelcomeServer, type WireMessage, type CmdBody, type Message, type MessageOf, type Scope, type SessionKind, Slot, type StreamId } from "../../protocol";
+import { encodeFrame, encodeResFrames, encodeWireFrame, PROTOCOL_VERSION, toBase64Url, type Cursor, type ServerAddresses, type ServerState, type WelcomeServer, type WireMessage, type CmdBody, type Message, type MessageOf, type Scope, type SessionKind, Slot, type StreamId } from "../../protocol";
 import { DEAD_AFTER_MS, PING_AFTER_MS } from "../../session";
 import { routeOf } from "../intents";
 import { readStream, type LogReader } from "../log";
@@ -58,11 +55,11 @@ export const REQ_ALSO: ReadonlySet<CommandType> = new Set<CommandType>([
 ]);
 export function servedAsReq(type: CommandType): boolean {
   const kind = routeOf(type).kind;
-  return kind === "read" || kind === "local" || REQ_ALSO.has(type);
+  return kind === "read" || REQ_ALSO.has(type);
 }
 
 // Moved to session-types.ts (M7-S22); every name stays exported from here.
-export type { PhoneHost, ContentHandler, AdminHost, SessionHost, SessionRosterView, SessionRoster, SessionUploads, SessionPassThrough, SessionForward, SessionTables, SessionOptions } from "./session-types";
+export type { ContentHandler, AdminHost, SessionHost, SessionRosterView, SessionRoster, SessionPassThrough, SessionForward, SessionTables, SessionOptions } from "./session-types";
 export { ownTableFrame } from "./session-types";
 export { errorText } from "./session-commands";
 
@@ -97,7 +94,7 @@ export abstract class SessionCore {
   private relayOff: (() => void) | null = null;
   /** Settles when the session closes (a cancel waiting on a running handler stops waiting for this session). */
   private readonly closedSignal: Promise<void>;
-  /** The command half of this session (cmd, cancel, req, uploads, content, admin): session-commands.ts. */
+  /** The command half of this session (cmd, cancel, req, content, admin): session-commands.ts. */
   private readonly commands: SessionCommands;
 
   /** The session kind frames are encoded and decoded for (local socket or not). */
@@ -107,12 +104,12 @@ export abstract class SessionCore {
     this.gate = new LiveGate((frame) => this.send(frame, streamOf(frame)), { intervalMs: options.liveIntervalMs ?? 100, ...(options.liveClock ? { clock: options.liveClock } : {}) });
     this.closedSignal = new Promise<void>((resolve) => this.closedHandlers.push(resolve));
     this.commands = new SessionCommands({
-      host, options, self: this,
+      host, self: this,
       kind: () => this.kind, state: () => this.state, deviceId: () => this.deviceId, closedSignal: () => this.closedSignal,
       send: (message, what) => this.send(message, what), sendRes: (message, command) => this.sendRes(message, command),
       bye: (reason, detail, slot) => this.bye(reason, detail, slot), unsettled: (detail, slot) => this.unsettled(detail, slot),
       cmdScope: (body) => this.cmdScope(body), reqRefusal: (cmd) => this.reqRefusal(cmd),
-      uploadRefusal: () => this.uploadRefusal(), cancelRefusal: (message) => this.cancelRefusal(message),
+      cancelRefusal: (message) => this.cancelRefusal(message),
       writeChunk: (message) => this.writeChunk?.(message) ?? false,
     });
   }
@@ -232,7 +229,6 @@ export abstract class SessionCore {
       this.host.admin?.sessionClosed?.(this);
     }
     this.closing();
-    this.commands.uploadsEnded();
     this.destroyTransport();
     for (const handler of this.closedHandlers.splice(0)) handler();
   }
@@ -271,9 +267,7 @@ export abstract class SessionCore {
         if (!this.kind.local) { this.host.log(`session: ${message.t} is not served here`); return; }
         this.peerRead(message);
         return;
-      case "content.put": case "content.chunk": this.queueUpload(message); return;
       case "admin": void this.admin(message); return;
-      case "push.subscribe": if (this.kind.local) this.bye("role", "push.subscribe is only for a remote device session"); return;
       case "shell.done": this.host.shell.answer(this.shellWindow(), message); return;
       case "ping": return;
       case "bye": this.close(); return;
@@ -306,26 +300,9 @@ export abstract class SessionCore {
     this.reader = this.host.hub.attach((message) => { this.send(message, streamOf(message)); this.onLogFrame(message); });
     let next: Record<string, number> = {};
     try { next = this.host.nextFor(hello.deviceId, hello.originEpoch); } catch (error) { this.host.log(`session: next for ${hello.deviceId}: ${errorText(error)}`); }
-    let vapidPublicKey: string | null = null;
-    let vapidId: VapidKeyId | undefined;
-    if (!this.kind.local) {
-      try {
-        const key = this.host.vapidKey?.();
-        if (key) {
-          vapidPublicKey = key.publicKey;
-          vapidId = key.id;
-        } else {
-          vapidPublicKey = this.host.vapidPublicKey?.() ?? null;
-        }
-      } catch (error) {
-        this.host.log(`session: vapidKey: ${errorText(error)}`);
-      }
-    }
     this.send({
       t: "welcome", serverId: this.host.serverId, protocol: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION }, minFeVersion: this.host.minFeVersion,
       rosterDigest: null, servers: [this.selfServerEntry(), ...this.peerList()], next, views: {},
-      ...(vapidPublicKey ? { vapidPublicKey } : {}),
-      ...(vapidPublicKey && vapidId ? { vapidId } : {}),
     } as MessageOf<"welcome">);
     const tables = this.host.tables;
     if (tables) this.peerEvents = tables.onPeer((peer) => { this.send(this.peerMessage(peer)); });
@@ -482,14 +459,10 @@ export abstract class SessionCore {
   private queueCmd(body: CmdBody): void { this.commands.queueCmd(body); }
   protected cmd(body: CmdBody): Promise<void> { return this.commands.cmd(body); }
   private queueCancel(message: MessageOf<"cancel">): void { this.commands.queueCancel(message); }
-  private queueUpload(message: MessageOf<"content.put"> | MessageOf<"content.chunk">): void { this.commands.queueUpload(message); }
   private admin(message: MessageOf<"admin">): Promise<void> { return this.commands.admin(message); }
   private req(message: MessageOf<"req">): Promise<void> { return this.commands.req(message); }
   private peerRead(message: MessageOf<"content.get"> | MessageOf<"content.credit"> | MessageOf<"content.cancel">): void { this.commands.peerRead(message); }
   private content(message: MessageOf<"content.find"> | MessageOf<"content.open">): Promise<void> { return this.commands.content(message); }
-
-  /** Why this session may not upload (remote: a device without the `reply` scope), or null. */
-  protected uploadRefusal(): string | null { return null; }
 
   /** True when this cancel is not this session's to send (it was answered with a `bye`). */
   protected cancelRefusal(_message: MessageOf<"cancel">): boolean { return false; }

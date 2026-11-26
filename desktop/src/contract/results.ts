@@ -7,7 +7,7 @@ import type { ModelDiscovery } from "./model-discovery";
 import { PROTOCOL_VERSION, RequestId, BotId, Engine, StepView, SubagentView, MessageView, PendingFileView, ComponentInfoView, WaitingView } from "./views";
 import type { AgentTargetView, ApprovalAskView, MessageState } from "./views";
 import { BotView, ChatDecoration, HeadsView, RoutineView, SettingsView, PluginName } from "./views-settings";
-import type { BotSettingsView, ImportView, MobileClusterView, MobileDeskView, MobilePairView, RunView, RunningView, UpdateView, UsageView } from "./views-settings";
+import type { BotSettingsView, ImportView, RunView, RunningView, UpdateView, UsageView } from "./views-settings";
 import { Command, PluginStoreView, PluginsView } from "./commands";
 import type { SkillsView } from "./skills";
 import type { ExternalMcpView } from "./external-mcp";
@@ -20,7 +20,7 @@ export const RENDERER_COMMANDS = new Set<CommandType>([
   "component.command", "component.approve", "component.detail", "component.save", "component.report", "component.revert", "chat.feedback", "codex.models", "engine.models", "card.page",
   "plugins.list", "plugins.enable", "plugins.store", "plugins.storeInstall", "plugins.storeDismiss", "plugins.revert", "plugins.remove", "plugins.setting", "plugins.secret", "plugins.command", "plugins.tabCommand", "plugins.linkCommand", "plugins.panel", "plugins.call", "plugins.approvalAsk", "plugins.approve", "plugins.tileImages", "plugins.noteSnapshot", "plugins.openLink", "plugin.grant",
   "project.files", "project.preview", "plugins.web", "plugins.loaded", "plugins.failed", "plugins.notice", "files.pick", "files.data", "files.remove",
-  "settings.get", "settings.set", "engineDefaults.applyAll", "agy.runtime.check", "agy.runtime.install", "bot.settings", "bot.configure", "bot.restart", "mobile.view", "mobile.pair", "mobile.revoke", "mobile.relay", "mobile.cluster", "mobile.confirm", "machines.view", "machines.hosts", "machines.add", "machines.pair", "machines.approve", "machines.decline", "machines.revoke", "machines.remove", "machines.check", "skills.view", "skills.setBot", "skills.common", "skills.apply", "externalMcp.view", "externalMcp.setBot", "projects.pick", "waiting.list", "waiting.ignore",
+  "settings.get", "settings.set", "engineDefaults.applyAll", "agy.runtime.check", "agy.runtime.install", "bot.settings", "bot.configure", "bot.restart", "machines.view", "machines.hosts", "machines.add", "machines.pair", "machines.approve", "machines.decline", "machines.revoke", "machines.remove", "machines.check", "skills.view", "skills.setBot", "skills.common", "skills.apply", "externalMcp.view", "externalMcp.setBot", "projects.pick", "waiting.list", "waiting.ignore",
   "subagent.settle", "agent.targets", "agent.move", "agent.message", "agent.stop", "card.redo", "agent.group", "subbot.close", "subbot.discuss", "bots.create", "bots.remove", "results.list", "result.open", "link.open", "link.drag", "worker.file",
   "storage.list", "storage.add", "storage.pick", "storage.remove", "storage.open", "storage.drag",
   "updates.check", "updates.open", "updates.stage", "updates.restart", "usage.view", "doctor.view", "doctor.run", "doctor.copy", "chat.reloadPage",
@@ -199,12 +199,6 @@ export interface Results {
   "chat.reloadPage": { reloaded: boolean };
   "boot.commit": Record<string, never>;
   "bot.settings": BotSettingsView;
-  "mobile.view": MobileDeskView;
-  "mobile.pair": MobilePairView;
-  "mobile.revoke": MobileDeskView;
-  "mobile.relay": MobileDeskView;
-  "mobile.cluster": MobileClusterView;
-  "mobile.confirm": MobileDeskView;
   "machines.view": MachinesView;
   "machines.hosts": { hosts: string[] };
   "machines.add": MachinesView;

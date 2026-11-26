@@ -304,7 +304,7 @@ describe("a paired device over an in-memory transport", () => {
     const s = await server();
     const { device } = await paired(s, ["read", "reply", "approve", "manage"]);
     for (const cmd of [
-      { type: "plugins.list" }, { type: "settings.get" }, { type: "doctor.run", includeLatest: false }, { type: "chat.send", botId: BOT, text: "no" }, { type: "mobile.view" },
+      { type: "plugins.list" }, { type: "settings.get" }, { type: "doctor.run", includeLatest: false }, { type: "chat.send", botId: BOT, text: "no" }, { type: "machines.view" },
     ] as Command[]) {
       expect(REMOTE_READS.has(cmd.type)).toBe(false);
       const res = await device.req(cmd);
@@ -546,7 +546,7 @@ describe("the owner's slot check (slotAuthorize)", () => {
     expect(statedScope(bypass)).toBe("read");
     devices.set("admin-ish", { keys: { sign: "s", dh: "d" }, scope: ["read", "reply", "approve", "manage"] });
     expect(authorize(tx, { slot: slot("admin-ish"), cmd: bypass, scope: statedScope(bypass) })).toMatchObject({ reason: "scope" });
-    expect(authorize(tx, { slot: slot("admin-ish"), cmd: { type: "mobile.pair" } as unknown as Command, scope: "read" })).toMatchObject({ reason: "scope" });
+    expect(authorize(tx, { slot: slot("admin-ish"), cmd: { type: "machines.pair" } as unknown as Command, scope: "read" })).toMatchObject({ reason: "scope" });
   });
 });
 

@@ -1,7 +1,7 @@
 // Types a session shares with its host and its shells (M7-S22, moved unchanged out of session-core.ts): botlingd's parts
 // as a session reads them (`SessionHost` and the optional parts it hands over), and the session's options.
-import type { Command, CommandType } from "../../contract";
-import type { AdminEvent, AdminOp, CmdBody, Cursor, Message, MessageOf, ServerAddresses, ServerState, VapidKeyId, WireMessage } from "../../protocol";
+import type { Command } from "../../contract";
+import type { AdminEvent, AdminOp, CmdBody, Cursor, Message, MessageOf, ServerAddresses, ServerState, WireMessage } from "../../protocol";
 import type { TurnEngine } from "../effects";
 import type { IntentRuntime } from "../intents";
 import type { LogHub } from "../log";
@@ -11,12 +11,6 @@ import type { LiveChannel } from "../live";
 import type { RosterView } from "../roster";
 import type { ShellBridge } from "../shell-bridge";
 import type { LiveGateClock } from "./live-gate";
-
-/** botlingd's own answers to the `local` commands (Settings › Phone: server/pairing/phone-desk.ts), local sessions only. */
-export interface PhoneHost {
-  handles(type: CommandType): boolean;
-  run(cmd: Command): Promise<unknown>;
-}
 
 /** The content path's local part (step 13, src/server/content `ContentService.handle`). */
 export interface ContentHandler {
@@ -54,16 +48,12 @@ export interface SessionHost {
   log(text: string): void;
   /** Local `admin` requests (M2 step 5); without it they are answered with an error. */
   admin?: AdminHost;
-  /** The `local` commands (Settings › Phone in the Botling 3 window); without it the engine answers them as before. */
-  phone?: PhoneHost;
   /** M3 step 7: peer servers' states and their `srv:` tables from this server's copies (none on a lone server). */
   tables?: SessionTables;
   /** M3 step 9: commands and cancels for targets a peer owns go to the forward queue (none on a lone server). */
   forward?: SessionForward;
   /** M3 step 8: subscriptions to bots a peer owns pass through to that peer (none on a lone server). */
   passThrough?: SessionPassThrough;
-  /** M2 step 12: uploads (`content.put` + chunks); a `chat.send` naming files waits for their bytes (held). */
-  uploads?: SessionUploads;
   /** M4-01a: local socket reads of a peer's content (`content.get` / `.credit` / `.cancel`). */
   peerReads?: () => LocalPeerReads | null;
   /** M4-01a: local socket `content.find` fallback for a peer bot's line (`LOCAL_WINDOW`). */
@@ -71,10 +61,6 @@ export interface SessionHost {
   /** D70: roster + own DH key for filling `dh` and K12 Profile `addresses` on `welcome.servers` and `peer`. */
   roster?: SessionRoster;
   self?: { readonly dhPub: Uint8Array };
-  /** M4-26 (§18.4, Q-P3/F3): current cluster VAPID public key + `(gen, id)` read atomically for remote `welcome`. */
-  vapidKey?: () => { publicKey: string; id: VapidKeyId } | null;
-  /** M4-26 / M4-25 fallback when only `vapidPublicKey` is wired on a host. */
-  vapidPublicKey?: () => string | null;
 }
 
 /** Shared subset of `RosterView` used by session hosts and remote rosters. */
@@ -85,15 +71,6 @@ export interface SessionRoster {
   readonly clusterId?: string | null;
   readonly view?: SessionRosterView;
   profile?(member: string, field: "addresses"): string | null;
-}
-
-/** server/content/put.ts `Uploads` as a session uses it. */
-export interface SessionUploads {
-  complete(id: string): { path: string; size: number } | null;
-  whenComplete(ids: string[], closed: Promise<void>, idleMs?: number): Promise<"ready" | "closed" | "idle" | "refused">;
-  put(owner: string, message: MessageOf<"content.put">): Promise<Message[]>;
-  chunk(owner: string, message: MessageOf<"content.chunk">): Promise<Message[]>;
-  ended(owner: string): Promise<void>;
 }
 
 /**
@@ -160,8 +137,6 @@ export interface SessionOptions {
   maxBuffered?: number;
   liveIntervalMs?: number;
   liveClock?: LiveGateClock;
-  /** A held `chat.send` waits this long without a new byte of its files before its handler decides (UPLOAD_IDLE_MS). */
-  uploadIdleMs?: number;
   /** After a `bye`, the local socket gets this long to write what is queued (the `bye` last) before it is destroyed. */
   byeFlushMs?: number;
 }
