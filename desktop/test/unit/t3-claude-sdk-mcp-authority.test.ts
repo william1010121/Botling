@@ -15,7 +15,7 @@ function setup() {
   const prompt = randomUUID();
   const ended = vi.fn();
   const turns = new ClaudeSdkMcpTurns(session, ended);
-  const started = (id: string, nativeSession = session) => {
+  const started = (id: string, nativeSession: string = session) => {
     turns.observe({ type: "command_lifecycle", command_uuid: id, state: "started", session_id: nativeSession });
   };
   const bind = (promptId = prompt, source?: string) => turns.bindPrompt({
@@ -26,8 +26,13 @@ function setup() {
     hook_event_name: "PreToolUse", session_id: session, prompt_id: prompt, tool_name: tool,
     tool_use_id: toolUseId, tool_input: args, ...fields,
   }, id).hookSpecificOutput;
+  const issueApprovedInput = (...request: Parameters<typeof issue>) => {
+    const decision = issue(...request);
+    if (!("updatedInput" in decision)) throw new Error("Expected an approved SDK receipt.");
+    return decision.updatedInput;
+  };
   const extra = (_meta: Record<string, unknown> = { [metaKey]: toolUseId }) => ({ _meta, signal: new AbortController().signal });
-  return { turns, session, requested, prompt, ended, started, bind, init, issue, extra };
+  return { turns, session, requested, prompt, ended, started, bind, init, issue, issueApprovedInput, extra };
 }
 
 it("reserves a consumed lifecycle UUID across commands until retirement", () => {
@@ -109,7 +114,7 @@ it("revokes raw tool authority but reserves Worker settlement for the typed Kit 
 
 it("requires a verified init, prompt hook and matching one-shot native tool metadata", () => {
   const run = setup();
-  const { turns, issue, requested, extra } = run;
+  const { turns, issue, issueApprovedInput, requested, extra } = run;
   turns.offer(requested);
   run.started(requested);
   run.bind();
@@ -122,9 +127,7 @@ it("requires a verified init, prompt hook and matching one-shot native tool meta
     expect(issue(field)).toMatchObject({ permissionDecision: "deny" });
   }
   expect(issue({}, null)).toMatchObject({ permissionDecision: "deny" });
-  const decision = issue();
-  expect(decision).toHaveProperty("updatedInput");
-  const input = decision.updatedInput!;
+  const input = issueApprovedInput();
   expect(issue()).toMatchObject({ permissionDecision: "deny" });
   expect(turns.consume(tool, input, extra({}))).toBeUndefined();
   expect(turns.consume(tool, input, extra({ [metaKey]: "toolu_other" }))).toBeUndefined();
@@ -136,16 +139,16 @@ it("requires a verified init, prompt hook and matching one-shot native tool meta
 
 it("revokes issued and in-flight receipts at result, then admits the next autonomously started host command", () => {
   const run = setup();
-  const { turns, issue, requested, session, extra } = run;
+  const { turns, issue, issueApprovedInput, requested, session, extra } = run;
   const deferred = randomUUID(), deferredPrompt = randomUUID();
   turns.offer(requested);
   run.started(requested);
   run.bind();
   run.init();
-  const delivered = turns.consume(tool, issue().updatedInput!, extra());
+  const delivered = turns.consume(tool, issueApprovedInput(), extra());
   expect(delivered?.signal.aborted).toBe(false);
   const secondTool = "toolu_fixture_never_delivered";
-  const stale = issue({ tool_use_id: secondTool }, secondTool).updatedInput!;
+  const stale = issueApprovedInput({ tool_use_id: secondTool }, secondTool);
   turns.offer(deferred);
   turns.observe({ type: "command_lifecycle", command_uuid: deferred, state: "queued", session_id: session });
   turns.observe({ type: "result", session_id: session });
@@ -155,7 +158,7 @@ it("revokes issued and in-flight receipts at result, then admits the next autono
   expect(issue({ prompt_id: deferredPrompt })).toMatchObject({ permissionDecision: "deny" });
   run.bind(deferredPrompt, "sdk");
   expect(turns.consume(tool, stale, extra({ [metaKey]: secondTool }))).toBeUndefined();
-  expect(turns.consume(tool, issue({ prompt_id: deferredPrompt }).updatedInput!, extra())).toMatchObject({ input: args });
+  expect(turns.consume(tool, issueApprovedInput({ prompt_id: deferredPrompt }), extra())).toMatchObject({ input: args });
   turns.revoke();
   expect(turns.command()).toBeUndefined();
 });
@@ -179,7 +182,7 @@ it.each(["system", "loop_wakeup", "schedule_wakeup", "poll_event"])("revokes the
   run.turns.offer(run.requested);
   run.started(run.requested);
   run.bind(run.prompt, "user");
-  const issued = run.issue().updatedInput!;
+  const issued = run.issueApprovedInput();
   const held = run.turns.command();
   expect(held).toBeDefined();
   run.bind(run.prompt, source);

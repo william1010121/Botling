@@ -50,7 +50,8 @@ async function wire(cwd: string, mode: string, options: { command?: string; scop
 function workerRecord(): WorkerLedgerRecord {
   return {
     v: 3, id: randomUUID(), engine: "codex", adapter: "codex-thread", name: "Fixture", instructions: "Fixture",
-    type: null, ownerSessionId: randomUUID(), run: 1, status: "running", report: { state: "none", attempts: 0 },
+    type: null, ownerSessionId: randomUUID(), run: 1, status: "running",
+    report: { state: "none", text: null, status: null, attempts: 0 },
     conversationId: nativeThreadId, processes: [], createdAt: 0, runStartedAt: 0, endedAt: null, engineData: {},
   };
 }

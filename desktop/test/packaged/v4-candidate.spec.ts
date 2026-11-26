@@ -23,7 +23,7 @@ test("the local V4 candidate owns its metadata, bundle, and isolated server", as
   const pkg = JSON.parse(extractFile(asar, "package.json").toString());
   expect(pkg).toMatchObject({ appId, version, main: "out/main-v3/main.cjs", botlingV4Candidate: true });
   expect(existsSync(join(resources, "app-update.yml"))).toBe(false);
-  expect(listPackage(asar)).toContain("/out/t3/t3-providers.mjs");
+  expect(listPackage(asar, { isPack: false })).toContain("/out/t3/t3-providers.mjs");
   const plist = join(appBundle, "Contents", "Info.plist");
   const id = spawnSync("/usr/libexec/PlistBuddy", ["-c", "Print :CFBundleIdentifier", plist], { encoding: "utf8" });
   expect(id.status, id.stderr).toBe(0);

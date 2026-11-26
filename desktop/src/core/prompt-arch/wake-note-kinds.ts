@@ -1,0 +1,23 @@
+/** Kinds for the wake note builders in notes.ts. */
+export const WAKE_NOTE_KINDS = {
+  NOTE_AGY_WAKE: "wake",
+  NOTE_CODEX_WAKE: "wake",
+  claudeWake: "wake",
+  NOTE_COMPONENTS_SHELF: "wake.components",
+  componentMention: "wake.components",
+  componentsHeader: "wake.components",
+  componentsUpdated: "wake.components",
+  savedMemoryNote: "wake.memory",
+  messageIdNote: "wake.message-id",
+  NOTE_PROJECT_LIST_BOTS: "wake.projects",
+  NOTE_PROJECT_LIST_CHANGED: "wake.projects",
+  NOTE_PROJECT_LIST_PEERS: "wake.projects",
+  NOTE_PROJECT_LIST_QUESTION: "wake.projects",
+  projectListNote: "wake.projects",
+  reactionsChangedNote: "wake.reactions",
+  reactionsIntroNote: "wake.reactions",
+  historicalChatNote: "wake.recent-chat",
+  recentChatNote: "wake.recent-chat",
+  handingOver: "wake.subbots",
+  subBotsNote: "wake.subbots",
+} as const;

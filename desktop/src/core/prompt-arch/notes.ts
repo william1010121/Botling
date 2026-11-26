@@ -8,6 +8,8 @@
 //
 // The rules of a note (design §2.3): it never restates a system-text rule (it may point to one); a quote from another bot or the web is a payload.
 
+import { WAKE_NOTE_KINDS } from "./wake-note-kinds";
+
 /** The start of every note. */
 export const APP_LEAD = "(App: ";
 /** The start of the note that wakes a bot, and of the one before it falls asleep. */
@@ -788,26 +790,7 @@ export const NOTE_KINDS = {
   agyTidy: "tidy",
   claudeTidy: "tidy",
   codexTidy: "tidy",
-  NOTE_AGY_WAKE: "wake",
-  NOTE_CODEX_WAKE: "wake",
-  claudeWake: "wake",
-  NOTE_COMPONENTS_SHELF: "wake.components",
-  componentMention: "wake.components",
-  componentsHeader: "wake.components",
-  componentsUpdated: "wake.components",
-  savedMemoryNote: "wake.memory",
-  messageIdNote: "wake.message-id",
-  NOTE_PROJECT_LIST_BOTS: "wake.projects",
-  NOTE_PROJECT_LIST_CHANGED: "wake.projects",
-  NOTE_PROJECT_LIST_PEERS: "wake.projects",
-  NOTE_PROJECT_LIST_QUESTION: "wake.projects",
-  projectListNote: "wake.projects",
-  reactionsChangedNote: "wake.reactions",
-  reactionsIntroNote: "wake.reactions",
-  historicalChatNote: "wake.recent-chat",
-  recentChatNote: "wake.recent-chat",
-  handingOver: "wake.subbots",
-  subBotsNote: "wake.subbots",
+  ...WAKE_NOTE_KINDS,
   watchAlert: "watch-alert",
   NOTE_AGY_CARRIED: "worker-note.tail",
   NOTE_AGY_INSERT: "worker-note.tail",
