@@ -11,8 +11,6 @@
 // running cost turned into spend. The bot injects its member's core (`core`: the member's worker ledger, importing
 // claude-workers.json once, and its projections); the core's items go to the bot's `emit` (its one worker entry).
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { processStartTime } from "../process/kill-tree";
 import { endTree, type TerminateResult } from "../process/tree";
@@ -20,26 +18,29 @@ import {
   ClaudeLegacyStore, WorkerCore,
   type HandoffRequest, type StartedBy, type WorkerCoreFactory, type WorkerCoreOptions, type RecoverResult, type RunHandle, type WorkerAdapter, type WorkerLedgerRecord,
 } from "../worker-core";
-import { appTools, workerAppTools } from "../app-tools/registry";
 import { isBotTool, type BotToolRunner } from "../bot-tools";
 import { ClaudeStreamEvents } from "./claude-worker-events";
-import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, clearApiRetry, clearHold, earlierReportText, existingWorkerDirs, monitorWakeGraceMs, nonEmpty, reportWorkerProcess, type Proc } from "./claude-worker-proc";
+import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, clearApiRetry, clearHold, earlierReportText, monitorWakeGraceMs, nonEmpty, reportWorkerProcess, type Proc } from "./claude-worker-proc";
 import type { CodexItem } from "./codex";
-import { ARTIFACT_TOOL, isHaikuModel } from "./engine-layer";
-import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
+import { isHaikuModel } from "./engine-layer";
+import type { HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
 import { claudeWorkerCompletion, claudeWorkerTerminal, type ClaudeWorkerCommand, type ClaudeWorkerResult } from "./t3-bridge/claude-sdk-mcp";
-import type { ClaudeWorkerSteer } from "./t3-bridge/claude-head";
+import type { ClaudeWorkerSteer } from "./t3-bridge/claude-worker-steer";
 import type { WorkerSteerContext, WorkerSteerReceipt } from "../worker-core/adapter";
 import type { WaitingOn } from "../worker-core/events";
-import { DEFAULT_SPEC_WRITERS } from "../spec-guard";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
-import { composeClaudeWorker } from "../prompt-arch";
-import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../orchestration/default-rules";
+import type { OrchestrationRules } from "../orchestration/default-rules";
 import { ADMITTED, PLUGIN_STARTED } from "../orchestration/plugin-workers";
 import { API_RETRY_NOTE, apiGaveUpText, apiRetryDelays, apiRetryText } from "../api-retry";
-import { EFFORTS_BY_ENGINE, type EffortLevel } from "../../contract/efforts";
 import type { WorkerHost, WorkerInfo, WorkerOwner, WorkerOwnerResult, WorkerSendResult } from "./workers";
+
+import { claudeEffort, loadAgentDefinition, claudeWorkerEffort, claudeWorkerLaunch, claudeWorkerModel } from "./claude-worker-launch";
+
+export {
+  CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS, CLAUDE_WORKER_TOOLS, CLAUDE_AGENT_GUARD, CLAUDE_WORKER_GUARD,
+  CLAUDE_WORKER_POLICY, claudeWorkerPolicy, claudeEffort, loadAgentDefinition, type AgentDefinition,
+} from "./claude-worker-launch";
 
 /** What the adapter needs of a worker's process (ClaudeHead; a fake in tests). */
 export interface ClaudeWorkerHead {
@@ -64,74 +65,6 @@ export interface RemoteWorkerHost {
   head(machineId: string, worker: { id: string; name: string }, cwd: string, config: HeadConfig, handlers: HeadHandlers): ClaudeWorkerHead;
   /** What its worker row shows (null: not a remote worker). */
   status?(workerId: string): { machine: string; conn: string } | null;
-}
-
-/** The in-process MCP server Claude coordinators get (head.ts `appMcp`). */
-export const CLAUDE_APP_SERVER = "botling";
-export const CLAUDE_APP_TOOLS: AppToolSpec[] = appTools("claude");
-/** The same server for the hidden native-subagent fallback (no app workers): only app_routines and app_component_usage. */
-export const CLAUDE_ROUTINE_TOOLS: AppToolSpec[] = CLAUDE_APP_TOOLS.filter((tool) => tool.name === "app_routines" || tool.name === "app_component_usage");
-/** The same server inside a worker: only app_notify_owner (a note to the bot that started it). */
-export const CLAUDE_WORKER_TOOLS: AppToolSpec[] = workerAppTools("claude");
-
-/** The deny reason the coordinator reads if a native Agent/Task call still gets through (head.ts `agentGuard`). */
-export const CLAUDE_AGENT_GUARD = "Native subagents are off in Botling: the app runs every subagent as a worker of its own. Call the app_handoff tool instead (botling MCP server; load it with ToolSearch if it is deferred), with this call's prompt as instructions, its description as name, and its subagent_type. Do not retry Agent or Task.";
-/** The same guard inside a worker: workers do their task themselves. */
-export const CLAUDE_WORKER_GUARD = "You are an app-managed worker: you cannot start subagents or workers. Do this part yourself, or say in your report what should be handed to someone else.";
-
-/** What a worker is told about itself, before any agent definition's own prompt. */
-export const claudeWorkerPolicy = (rules?: OrchestrationRules, shotCommand: string | null = null): string => composeClaudeWorker({ rules, shotCommand }).text;
-export const CLAUDE_WORKER_POLICY = claudeWorkerPolicy();
-
-
-/** A `.claude/agents/<type>.md` definition, as far as a worker can reproduce it. */
-export interface AgentDefinition {
-  name: string; prompt: string; model: string | null; tools: string[] | null;
-  /** Its `effort:` (Claude's `--effort`); null: none, or one Claude does not take (`effortIgnored`). */
-  effort?: EffortLevel | null;
-  /** An `effort:` Claude does not take: not used, and the handoff says so. */
-  effortIgnored?: string;
-}
-
-/** Types Claude Code has built in (no file): a plain worker. */
-const BUILT_IN_TYPES = new Set(["general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide"]);
-/** The levels Claude's `--effort` takes (the composer's and Settings' own list). */
-const CLAUDE_EFFORTS = EFFORTS_BY_ENGINE.claude;
-/** `value` as a Claude effort level; null: none, or one Claude does not take. */
-export const claudeEffort = (value: unknown): EffortLevel | null => (CLAUDE_EFFORTS as readonly unknown[]).includes(value) ? value as EffortLevel : null;
-
-/**
- * The definition for `subagent_type`: the project's .claude/agents, then the user's, then the plugins' agents/ folders
- * (`plugin:name` or `name`). Null: none needed (no type, or a built-in one). An error: refused, never substituted.
- */
-export function loadAgentDefinition(type: string | null | undefined, cwd: string, { home = homedir(), pluginDirs = [] as string[] } = {}): AgentDefinition | { error: string } | null {
-  const wanted = type?.trim();
-  if (!wanted || BUILT_IN_TYPES.has(wanted)) return null;
-  if (!/^[A-Za-z0-9_.:-]{1,120}$/.test(wanted)) return { error: `Invalid subagent_type "${wanted}". Nothing was started.` };
-  const short = wanted.includes(":") ? wanted.slice(wanted.lastIndexOf(":") + 1) : wanted;
-  const files = [join(cwd, ".claude", "agents", `${short}.md`), join(home, ".claude", "agents", `${short}.md`), ...pluginDirs.map((dir) => join(dir, "agents", `${short}.md`))];
-  for (const file of files) {
-    let raw: string;
-    try { raw = readFileSync(file, "utf8"); } catch { continue; }
-    const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)([\s\S]*)$/.exec(raw);
-    const fields: Record<string, string> = {};
-    for (const line of match?.[1]!.split(/\r?\n/) ?? []) {
-      const at = line.indexOf(":");
-      if (at > 0 && !/^\s/.test(line)) fields[line.slice(0, at).trim()] = line.slice(at + 1).trim();
-    }
-    const prompt = (match ? match[2]! : raw).trim();
-    if (!prompt) return { error: `The agent definition ${file} has no instructions. Nothing was started.` };
-    for (const key of ["hooks", "mcpServers", "mcp_servers"]) {
-      if (key in fields) return { error: `The agent definition ${file} sets ${key}, which an app-managed worker cannot reproduce. Nothing was started; no other worker was substituted.` };
-    }
-    const model = fields.model && fields.model !== "inherit" ? fields.model : null;
-    if (model && !isClaudeModel(model)) return { error: `The agent definition ${file} names an unknown model "${model}". Nothing was started.` };
-    const tools = fields.tools ? fields.tools.split(",").map((tool) => tool.trim()).filter(Boolean) : null;
-    const wantedEffort = fields.effort && fields.effort !== "inherit" ? fields.effort : null;
-    const effort = claudeEffort(wantedEffort);
-    return { name: fields.name || short, prompt, model, tools: tools?.length ? tools : null, effort, ...(wantedEffort && !effort ? { effortIgnored: wantedEffort } : {}) };
-  }
-  return { error: `No agent definition named "${wanted}" in ${join(cwd, ".claude", "agents")}, ~/.claude/agents or the plugins. Nothing was started; use a type that exists or leave subagent_type out.` };
 }
 
 export interface ClaudeWorkersOptions {
@@ -231,15 +164,6 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     return loadAgentDefinition(type, this.options.cwd(), { home: this.options.home, pluginDirs: this.options.pluginDirs?.() ?? [] });
   }
 
-  private model(r: Readonly<WorkerLedgerRecord>, base: HeadConfig | null) {
-    return nonEmpty(r.engineData.model) ?? this.options.subagentModel() ?? base?.model ?? null;
-  }
-
-  /** Its `--effort`: the handoff's or its definition's, else the bot's subagent effort, else the coordinator's. */
-  private effort(r: Readonly<WorkerLedgerRecord>, base: HeadConfig | null) {
-    return claudeEffort(r.engineData.effort) ?? claudeEffort(this.options.subagentEffort?.()) ?? base?.effort ?? null;
-  }
-
   /** Its definition and model are checked before anything is recorded; its session id is chosen now (`--session-id`). */
   prepare(request: HandoffRequest) {
     const definition = this.definition(request.type);
@@ -284,8 +208,8 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const proc = this.procs.get(r.id);
     const base = proc?.opening?.run === r.run ? proc.opening.base : proc?.head?.running ? null : this.options.base();
     // A run into the kept-alive process goes on with the model and effort that process started with.
-    if (!base && proc?.head?.running) return { reasoningEffort: proc.effort ?? null, model: proc.model ?? this.model(r, null) };
-    return { reasoningEffort: this.effort(r, base), model: this.model(r, base) };
+    if (!base && proc?.head?.running) return { reasoningEffort: proc.effort ?? null, model: proc.model ?? claudeWorkerModel(this.options, r, null) };
+    return { reasoningEffort: claudeWorkerEffort(this.options, r, base), model: claudeWorkerModel(this.options, r, base) };
   }
 
   /** Sends a run's first words: into its kept-alive process, or a new one (`--resume` once its session exists). */
@@ -315,43 +239,13 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     this.spawn(proc, r, words, run, sessionId);
   }
 
-  private workerSystemPrompt(agentDefinition: string | null, shotCommand: string | null): string {
-    return composeClaudeWorker({
-      rules: this.options.rules?.(),
-      shotCommand,
-      coordinatorName: this.options.coordinatorName?.() ?? null,
-      workingFolder: this.options.cwd(),
-      agentDefinition,
-    }).text;
-  }
-
   /** A new process for the run (`--resume` once its session exists), sent the run's first words. */
   private spawn(proc: Proc, r: Readonly<WorkerLedgerRecord>, words: string, run: RunHandle, sessionId: string) {
     // Never two processes on one session: an earlier tree must be gone first (a leader that exited may leave children).
     if (proc.tree && proc.tree.gone?.() === false) throw new Error("This worker's earlier process is still ending; try again in a moment.");
     const base = this.options.base();
     if (!base) throw new Error("Workers cannot start now: this bot's Claude head is unavailable.");
-    const def = r.type ? this.definition(r.type) : null;
-    if (def && "error" in def) throw new Error(def.error);
-    const siteToolsFolder = this.options.siteToolsFolder?.();
-    const extra = nonEmpty(r.engineData.machine) ? [] : existingWorkerDirs(this.options.extraDirs?.() ?? []);
-    // With the engine layer (head.ts `engineLayer`, inherited from the bot's head config) a worker has no Artifact tool, unless its handoff
-    // designated it (`artifact: true`, a haiku worker: `prepare`). The tool leaves `--allowedTools` and, in headArguments, is disallowed.
-    // Checked again here (the model may have changed since the handoff): only a haiku worker keeps it.
-    const artifact = base.engineLayer === true && r.engineData.artifact === true && isHaikuModel(this.model(r, base));
-    const config: HeadConfig = {
-      ...base, ...(base.engineLayer ? { keepArtifact: artifact, allowedTools: artifact ? [...base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL), ARTIFACT_TOOL] : base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL) } : {}), cwd: this.options.cwd(), sessionId, resume: r.engineData.sessionStarted === true, forkSession: false, persistSession: true,
-      model: this.model(r, base), effort: this.effort(r, base), appMcp: { server: CLAUDE_APP_SERVER, tools: CLAUDE_WORKER_TOOLS }, agentGuard: CLAUDE_WORKER_GUARD,
-      specGuard: { writers: r.engineData.pluginStarted === true ? [] : this.options.specWriters?.() ?? DEFAULT_SPEC_WRITERS },
-      ...(siteToolsFolder ? { siteToolsGuard: { folder: siteToolsFolder } } : {}),
-      systemPrompt: this.workerSystemPrompt(def?.prompt ?? null, r.engineData.pluginStarted === true && (!def?.tools || def.tools.includes("Bash")) ? this.options.shotCommand?.() ?? null : null),
-      // Monitor is off for workers (2026-11-18, the user): a `tail -f` Monitor never exits, so the run sat at "Monitor running". Also under a definition's own tools list.
-      disallowedTools: [...new Set([...(base.disallowedTools ?? []), "SendMessage", "TaskStop", "Monitor"])],
-      ...(def?.tools ? { tools: def.tools } : {}),
-      ...(extra.length ? { addDirs: [...new Set([...(base.addDirs ?? []), ...extra])] } : {}),
-      // A worker a plugin started (M7-O03a, review F3/F4): never spec/ whatever its model, never the bot's skip-the-cards modes, and none of the "always allow" rules the user gave the bot (M7-O04).
-      ...(r.engineData.pluginStarted === true ? { bypassPermissions: false, autoMode: false, askPermission: true, allowRules: [] } : {}),
-    };
+    const config = claudeWorkerLaunch(this.options, r, base, sessionId);
     const machine = nonEmpty(r.engineData.machine);
     const remote = machine ? this.options.remote?.() : null;
     if (machine && !remote) throw new Error("This worker runs on another machine, and workers on other machines are not available here.");
@@ -383,7 +277,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     this.offer(head, run, words);
   }
 
-  steer(r: Readonly<WorkerLedgerRecord>, words: string, context: WorkerSteerContext): boolean | Promise<WorkerSteerReceipt> {
+  steer(r: Readonly<WorkerLedgerRecord>, words: string, context?: WorkerSteerContext): boolean | Promise<WorkerSteerReceipt> {
     const proc = this.procs.get(r.id);
     if (proc?.held) {
       proc.held.words.push(words);
@@ -395,17 +289,21 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const cancelRetry = () => {
       if (proc.apiRetry) { clearApiRetry(proc); run.emit({ type: "waitingOn", on: null }); }
     };
-    if (head.confirmsWorkerSteer && head.sendWorkerSteer) {
-      if (run !== context.run) return false;
+    if (head.confirmsWorkerSteer) {
+      if (!context || run !== context.run || !head.sendWorkerSteer) return false;
       const scope = this.steerRuns.get(run) ?? new AbortController();
       this.steerRuns.set(run, scope);
       const uuid = randomUUID();
       return head.sendWorkerSteer(words, uuid, {
-        signal: scope.signal,
+        signal: AbortSignal.any([scope.signal, context.authority]),
         current: () => !this.closed && this.procs.get(r.id) === proc && proc.run === run
           && proc.head === head && head.running && proc.finishing !== head && context.current(),
         attempt: () => this.recordCommand(run, uuid, proc.queued),
-        queued: () => { cancelRetry(); context.queued(); },
+        queued: () => {
+          if (!context.queued()) return false;
+          cancelRetry();
+          return true;
+        },
       });
     }
     cancelRetry();

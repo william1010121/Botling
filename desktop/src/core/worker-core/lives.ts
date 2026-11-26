@@ -29,6 +29,7 @@ export interface Live {
   run: number;
   pipeline: RunPipeline;
   handle: RunHandle;
+  steerAuthority?: AbortController;
   approvals: Map<string, Record<string, unknown>>;
   /** Approvals the user denied in this run (the report's note, decision D2). */
   denied: number;
@@ -45,6 +46,15 @@ export type Maybe<T> = T | Promise<T>;
 const then = <T, U>(value: Maybe<T>, next: (value: T) => Maybe<U>): Maybe<U> => (value instanceof Promise ? value.then(next) : next(value));
 /** Exported as `whenDone`: a module that exports a name `then` is a thenable and `import()` would call it. */
 export { then as whenDone };
+
+export function workerFailureMessage(error: unknown): string {
+  try {
+    const message = (error as { message?: unknown } | null)?.message;
+    return typeof message === "string" && message ? message : String(error);
+  } catch {
+    return "Worker adapter failed.";
+  }
+}
 
 export const noReport = (): WorkerLedgerRecord["report"] => ({ state: "none", text: null, status: null, attempts: 0 });
 
@@ -234,7 +244,7 @@ export class WorkerLives {
     const failed = (error: unknown): string | null => {
       live.starting = false;
       live.held = [];
-      const message = (error as Error)?.message || String(error);
+      const message = workerFailureMessage(error);
       if (live.done) return null;
       if (undo) { live.done = true; undo(); this.startWaiting(); return message; }
       // A run that waited for a slot was already shown at work: it fails like any run.

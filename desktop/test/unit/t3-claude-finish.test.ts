@@ -509,6 +509,8 @@ function reconciliationClock(settleMs: number) {
 posixTest.each([
   "expiry", "late", "stop", "stop-after-expiry", "superseded",
   "steer receipt expiry", "steer receipt offered", "steer receipt stop before offer", "steer receipt stop after offer", "steer receipt run ends before offer",
+  "steer receipt owner changes before offer", "steer receipt owner changes before ACK", "steer receipt owner changes after ACK",
+  "steer receipt query retires before ACK", "steer receipt query retires after ACK",
 ] as const)("reconciles only the current completed Worker command (%s)", async outcome => {
   const run = await fixture("kit");
   const settleMs = 37_123;
@@ -542,8 +544,12 @@ posixTest.each([
   const releaseOffer = Promise.withResolvers<void>();
   const queueAck = Promise.withResolvers<void>();
   let acknowledge: (() => void) | undefined;
-  const heldBeforeOffer = outcome === "steer receipt expiry" || outcome === "steer receipt stop before offer" || outcome === "steer receipt run ends before offer";
-  const heldAfterOffer = outcome === "steer receipt offered" || outcome === "steer receipt stop after offer";
+  const ownerChanges = outcome.startsWith("steer receipt owner changes");
+  const queryRetires = outcome.startsWith("steer receipt query retires");
+  const heldBeforeOffer = outcome === "steer receipt expiry" || outcome === "steer receipt stop before offer" || outcome === "steer receipt run ends before offer"
+    || outcome === "steer receipt owner changes before offer";
+  const heldAfterOffer = outcome === "steer receipt offered" || outcome === "steer receipt stop after offer"
+    || (ownerChanges && !heldBeforeOffer) || queryRetires;
   const steerWords = heldBeforeOffer ? "hold the steer before offer" : "hold the steer receipt after offer";
   const shown = () => projected.filter(item => item.kind === "subagentUser" && item.text === steerWords);
   const openSession = T3BridgeRuntime.prototype.openClaudeSession;
@@ -624,6 +630,62 @@ posixTest.each([
     if (receipt) {
       expect(shown()).toEqual([]);
       expect(answered).toBe(false);
+    }
+    if (ownerChanges) {
+      const owner = { botId: "next-owner", agentId: "moved-worker", name: "Next owner" };
+      const beforeHostResult = outcome === "steer receipt owner changes after ACK";
+      if (beforeHostResult) {
+        acknowledge!();
+        expect(shown()).toHaveLength(1); // Authority still exists at Kit's ACK.
+      }
+      expect(workers.setWorkerOwner(first.task_id, owner)).toEqual({ ok: true });
+      expect(workers.core.get(first.task_id)).toMatchObject({ run: 1, status: "running", owner });
+      if (beforeHostResult) {
+        // Even moving away and back before the promise settles cannot restore the old grant.
+        expect(workers.setWorkerOwner(first.task_id, null)).toEqual({ ok: true });
+      }
+      expect(await receipt).toEqual({ ok: false, reason: heldBeforeOffer
+        ? "Claude did not send this message because the worker changed owners."
+        : "Claude may have received this message. Its delivery could not be confirmed." });
+      acknowledge?.();
+      expect(shown()).toHaveLength(beforeHostResult ? 1 : 0);
+      if (beforeHostResult) expect(workers.setWorkerOwner(first.task_id, owner)).toEqual({ ok: true });
+      await expect(workers.tool("app_send_message", { task_id: first.task_id, run: 1, message: "the prior owner cannot send" })).rejects.toThrow(/now belongs/);
+      releaseOffer.resolve();
+      // The host route accepts an independent request from the current authority on the same run.
+      expect(await workers.sendToWorker(first.task_id, "start a newer attempt")).toMatchObject({ ok: true, how: "steered", run: 1 });
+      await until(() => prompts().includes("start a newer attempt"), { what: "the current owner's fresh prompt" });
+      wrote("release-follow-up");
+      await until(() => projected.some(item => item.kind === "workerReport"), { what: "the report routes to the current owner" });
+      expect(projected.filter(item => item.kind === "workerReport")).toHaveLength(1);
+      expect(workers.core.get(first.task_id)?.report.state).toBe("routed");
+      expect(reports).toEqual([]);
+      expect(prompts().filter(content => content === steerWords)).toHaveLength(heldBeforeOffer ? 0 : 1);
+      expect(prompts().filter(content => content === "start a newer attempt")).toHaveLength(1);
+      return;
+    }
+    if (queryRetires) {
+      const beforeHostResult = outcome === "steer receipt query retires after ACK";
+      if (beforeHostResult) {
+        acknowledge!();
+        expect(shown()).toHaveLength(1);
+      }
+      if (!(head instanceof T3ClaudeHead)) throw new Error("The fixture requires a native Head.");
+      head.interrupt();
+      expect(workers.core.get(first.task_id)).toMatchObject({ run: 1, status: "running" });
+      expect(await receipt).toEqual({ ok: false, reason: "Claude may have received this message. Its delivery could not be confirmed." });
+      acknowledge!();
+      expect(shown()).toHaveLength(beforeHostResult ? 1 : 0);
+      releaseOffer.resolve();
+      run.release();
+      expect(await workers.sendToWorker(first.task_id, "start a newer attempt")).toMatchObject({ ok: true, how: "steered", run: 1 });
+      await until(() => prompts().includes("start a newer attempt"), { what: "the replacement query sends a fresh prompt" });
+      wrote("release-follow-up");
+      await until(() => reports[0], { what: "the replacement query reports independently" });
+      expect(reports).toHaveLength(1);
+      expect(run.events().filter(event => event.event === "leader-open")).toHaveLength(2);
+      expect(prompts().filter(content => content === steerWords)).toHaveLength(1);
+      return;
     }
     if (outcome === "steer receipt offered") {
       acknowledge!();

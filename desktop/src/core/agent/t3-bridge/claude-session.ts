@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ClaudeHostedTerminalDisposition, ClaudeSdkUserMessage } from "../../../../vendor/t3/t3-providers";
 import { POLICY_INIT_TIMEOUT_MS } from "../head";
+import type { ClaudeTransport } from "./claude-transport";
 import type { T3ProvidersModule } from "./loader";
 
 interface ClaudeSessionIdentity {
@@ -25,6 +26,42 @@ export type T3ClaudeSessionInput = ClaudeSessionIdentity & (
 );
 
 type OfferPrompt = (message: ClaudeSdkUserMessage, steering: boolean) => void | Promise<void>;
+
+export async function sendHostedClaudePrompt(transport: ClaudeTransport, adapter: NonNullable<ClaudeTransport["adapter"]>,
+  message: ClaudeSdkUserMessage, deliverable: () => boolean, current: () => boolean,
+  offer: (message: ClaudeSdkUserMessage) => void) {
+  while (true) {
+    const boundary = transport.resultBoundary;
+    let offered = false;
+    try {
+      if (boundary) await boundary.projected;
+      if (!deliverable() || !current()) return;
+      if (boundary !== transport.resultBoundary) continue;
+      await adapter.session.send(message, async (prompt, steering) => {
+        // The adapter may hold its frame lock. Wait for MCP binding at the live result boundary.
+        let currentBoundary: ClaudeTransport["resultBoundary"];
+        do {
+          currentBoundary = transport.resultBoundary;
+          if (!current()) throw new Error("Claude transport retired.");
+          if (steering && currentBoundary !== boundary) throw new Error("Claude steer crossed a result.");
+          if (currentBoundary && currentBoundary !== boundary) await currentBoundary.bound;
+        } while (currentBoundary !== transport.resultBoundary);
+        if (!current()) throw new Error("Claude transport retired.");
+        adapter.started = true;
+        offer(prompt);
+        offered = true;
+      });
+      return;
+    } catch (error) {
+      if (!current()) {
+        if (!offered) deliverable();
+        return;
+      }
+      // Re-enter with the same UUID only if the result won and nothing was offered.
+      if (offered || boundary === transport.resultBoundary) throw error;
+    }
+  }
+}
 
 interface NativeClaudeQuery {
   readonly messages: unknown;

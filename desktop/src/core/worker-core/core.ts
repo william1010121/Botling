@@ -22,7 +22,7 @@ import type { HandoffArgs, HandoffRequest, RecoverResult, WorkerAdapter, WorkerS
 import { classifyRun, ENGINE_NAMES, INTERRUPTED_REPORT } from "./classify";
 import type { WorkerAdapterKind, WorkerEvent } from "./events";
 import type { WorkerLedgerRecord, WorkerStore } from "./ledger";
-import { noReport, specView, traceStep, whenDone as then, WorkerLives, type Live, type Maybe } from "./lives";
+import { noReport, specView, traceStep, whenDone as then, workerFailureMessage, WorkerLives, type Live, type Maybe } from "./lives";
 import type { LegacySources } from "./migrate";
 import { parseWorkerNote, wireStatus, workerNoteText, type AckPolicy, type WorkerNote, type WorkerReport } from "./report";
 import { reportOwed, workerState, type WorkerStatus } from "./status";
@@ -302,25 +302,31 @@ export class WorkerCore implements WorkerHost {
       }
       if (!adapter.steersRunning || !adapter.steer) return { ok: false, busy: true, reason: `This ${ENGINE_NAMES[r.engine]} worker is at work and takes no messages until it reports.` };
       if (!live || live.starting || live.done) return WorkerCore.BUSY;
-      const owner = r.owner;
+      const authority = (live.steerAuthority ??= new AbortController()).signal;
       const current = () => !this.closed && this.records.get(r.id) === r && r.status === "running"
-        && r.owner === owner && this.lives.get(r.id) === live && !live.done;
+        && !authority.aborted && this.lives.get(r.id) === live && !live.done;
       const project = () => {
         traceStep("Steer", r);
         this.onEvent(r.id, live, { type: "userText", text: words, from });
       };
-      const queued = () => { if (current()) project(); };
+      const queued = () => {
+        if (!current()) return false;
+        project();
+        return true;
+      };
       const accepted: WorkerSendResult = { ok: true, how: "steered", run: live.run };
       const uncertain: WorkerSendResult = { ok: false, reason: "Claude may have received this message. Its delivery could not be confirmed." };
-      const failed = (error: unknown) => this.options.log(`worker ${r.id}: steer failed: ${(error as Error).message}`);
+      const failed = (error: unknown) => this.options.log(`worker ${r.id}: steer failed: ${workerFailureMessage(error)}`);
       let steered: boolean | Promise<WorkerSteerReceipt>;
-      try { steered = adapter.steer(r, words, { run: live.handle, current, queued }); }
+      try { steered = adapter.steer(r, words, { run: live.handle, authority, current, queued }); }
       catch (error) { failed(error); return WorkerCore.BUSY; }
       if (steered instanceof Promise) {
-        return steered.then(({ status }): WorkerSendResult => {
-          if (status === "queued") return accepted;
-          if (status === "attempted") return uncertain;
-          return { ok: false, reason: "Claude did not send this message before the worker's turn ended." };
+        return steered.then((receipt): WorkerSendResult => {
+          if (receipt.status === "queued") return current() && receipt.current() ? accepted : uncertain;
+          if (receipt.status === "attempted") return uncertain;
+          return { ok: false, reason: authority.aborted
+            ? "Claude did not send this message because the worker changed owners."
+            : "Claude did not send this message before the worker's turn ended." };
         }, error => { failed(error); return uncertain; });
       }
       if (steered) project();
@@ -398,6 +404,11 @@ export class WorkerCore implements WorkerHost {
     const r = this.find(id);
     if (!r || this.closed) return { ok: false, reason: "No such worker." };
     if (owner && (r.report.state === "dispatching" || this.activeReports.has(r.id))) return { ok: false, reason: "Its report is being handed to its coordinator right now; try again in a moment." };
+    const live = this.lives.get(r.id);
+    if (live?.steerAuthority && (owner?.botId !== r.owner?.botId || owner?.agentId !== r.owner?.agentId)) {
+      live.steerAuthority.abort();
+      live.steerAuthority = undefined;
+    }
     if (owner) r.owner = { ...owner };
     else delete r.owner;
     // A report the coordinator has not settled goes to the owner instead.

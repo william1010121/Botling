@@ -6,7 +6,6 @@ import { ClaudeRequestTracker } from "../../token-speed";
 import { maySpecWrite } from "../../spec-guard";
 import { ruleMatches } from "../../permission-rules";
 import { isUUID } from "../../store/records";
-import type { WorkerSteerReceipt } from "../../worker-core/adapter";
 import {
   POLICY_INIT_TIMEOUT_MS, claudeLaunchSettings, claudePermissionSettings,
   claudeToolPolicy, claudeUserContent, engineLayerOn, trackClaudeForegroundAgents,
@@ -19,7 +18,8 @@ import { CLI_LINE_TOO_LONG } from "../runner";
 import { commandEnded, parseClaudeMessage, permissionSummary, type StreamItem } from "../stream";
 import { buildAgyExternalServerSpecs } from "./agy-mcp-wiring";
 import { loadT3Providers, type T3ProvidersModule } from "./loader";
-import type { T3ClaudeSession } from "./claude-session";
+import { sendHostedClaudePrompt, type T3ClaudeSession } from "./claude-session";
+import { trackClaudeWorkerSteer, type ClaudeWorkerSteer, type PendingWorkerSteer } from "./claude-worker-steer";
 import type { T3BridgeRuntime } from "./runtime";
 import {
   assertClaudeNativeReady, bindClaudeHttpViews, ClaudeNativeSetup, claudeTransportOptions, completeNativeResult,
@@ -42,20 +42,6 @@ interface PermissionDecision {
 interface PendingApproval {
   canonicalInput: string;
   settle(value: PermissionDecision): void;
-}
-
-export interface ClaudeWorkerSteer {
-  signal: AbortSignal;
-  current(): boolean;
-  attempt(): void;
-  queued(): void;
-}
-
-interface PendingWorkerSteer {
-  current(): boolean;
-  attempt(): void;
-  queued(): void;
-  finish(onlyUnoffered?: boolean): void;
 }
 
 const INTERRUPT_DRAIN_MS = 750;
@@ -515,30 +501,10 @@ export class T3ClaudeHead {
     return this.worker && this.sdkMcpOptIn && !!this.services.ensureT3Runtime && !this.config.forkSession;
   }
 
-  sendWorkerSteer(text: string, commandId: string, request: ClaudeWorkerSteer): Promise<WorkerSteerReceipt> {
-    const { promise, resolve } = Promise.withResolvers<WorkerSteerReceipt>();
-    let attempted = false;
-    const cancel = () => pending.finish();
-    const settle = (status: WorkerSteerReceipt["status"]) => {
-      if (!this.workerSteers.delete(pending)) return false;
-      request.signal.removeEventListener("abort", cancel);
-      resolve({ commandId, status });
-      return true;
-    };
-    const pending: PendingWorkerSteer = {
-      current: () => this.workerSteers.has(pending) && !request.signal.aborted && request.current(),
-      attempt: () => { attempted = true; request.attempt(); },
-      queued: () => { if (settle("queued")) request.queued(); },
-      finish: onlyUnoffered => {
-        if (!attempted || !onlyUnoffered) settle(attempted ? "attempted" : "unoffered");
-      },
-    };
-    this.workerSteers.add(pending);
-    if (request.signal.aborted || this.stopped || this.finishing || !this.confirmsWorkerSteer) cancel();
-    else {
-      request.signal.addEventListener("abort", cancel, { once: true });
-      this.enqueueSend(text, commandId, [], {}, pending);
-    }
+  sendWorkerSteer(text: string, commandId: string, request: ClaudeWorkerSteer) {
+    const { pending, promise } = trackClaudeWorkerSteer(commandId, request, this.workerSteers);
+    if (this.stopped || this.finishing || !this.confirmsWorkerSteer || !pending.current()) pending.finish();
+    else this.enqueueSend(text, commandId, [], {}, pending);
     return promise;
   }
 
@@ -580,9 +546,10 @@ export class T3ClaudeHead {
         await Promise.allSettled(moves);
       }
       if (!deliverable() || !this.current(transport)) return;
-      if (native) await this.sendNative(transport, native, message, deliverable, steer);
+      if (native) await this.sendNative(transport, native, message, deliverable, generation, steer);
       else if (steer) return;
-      else if (transport.adapter) await this.sendAdapter(transport, transport.adapter, message, deliverable);
+      else if (transport.adapter) await sendHostedClaudePrompt(transport, transport.adapter, message, deliverable,
+        () => this.current(transport) && !this.finishing, prompt => this.offerPrompt(transport, prompt));
       else this.offerPrompt(transport, message);
     }).catch(() => {
       if (!steer || deliverable()) return this.fail();
@@ -603,8 +570,10 @@ export class T3ClaudeHead {
   }
 
   private async sendNative(transport: ClaudeTransport, session: T3ClaudeSession,
-    message: ClaudeSdkUserMessage, deliverable: () => boolean, steer?: PendingWorkerSteer) {
+    message: ClaudeSdkUserMessage, deliverable: () => boolean, generation: number, steer?: PendingWorkerSteer) {
     const native = transport.native!;
+    const queryCurrent = () => this.current(transport) && !this.finishing && generation === this.generation
+      && native.session === session && !native.turns.isRevoked && nativeProcessLive(transport);
     while (true) {
       const boundary = native.lastResult;
       await boundary;
@@ -624,7 +593,7 @@ export class T3ClaudeHead {
           native.offered = true;
           offered = true;
           steer?.attempt();
-        }, steer?.queued);
+        }, steer && (() => steer.queued(queryCurrent)));
         return;
       } catch (error) {
         if (!this.current(transport) || this.finishing) {
@@ -632,43 +601,6 @@ export class T3ClaudeHead {
           return;
         }
         if (offered || boundary === native.lastResult) throw error;
-      }
-    }
-  }
-
-  private async sendAdapter(transport: ClaudeTransport, adapter: NonNullable<ClaudeTransport["adapter"]>,
-    message: ClaudeSdkUserMessage, deliverable: () => boolean) {
-    while (true) {
-      const boundary = transport.resultBoundary;
-      let offered = false;
-      try {
-        if (boundary) await boundary.projected;
-        if (!deliverable() || !this.current(transport)) return;
-        if (boundary !== transport.resultBoundary) continue;
-        await adapter.session.send(message, async (prompt, steering) => {
-          // A start may overlap a native result while the adapter is preparing the prompt.
-          // Wait only for MCP here. The adapter may hold its frame lock during offer.
-          let currentBoundary: ClaudeResultBoundary | undefined;
-          do {
-            currentBoundary = transport.resultBoundary;
-            if (!this.current(transport) || this.finishing) throw new Error("Claude transport retired.");
-            if (steering && currentBoundary !== boundary) throw new Error("Claude steer crossed a result.");
-            if (currentBoundary && currentBoundary !== boundary) await currentBoundary.bound;
-          } while (currentBoundary !== transport.resultBoundary);
-          if (!this.current(transport) || this.finishing) throw new Error("Claude transport retired.");
-          adapter.started = true;
-          this.offerPrompt(transport, prompt);
-          offered = true;
-        });
-        return;
-      } catch (error) {
-        if (!this.current(transport) || this.finishing) {
-          if (!offered) deliverable();
-          return;
-        }
-        // The adapter may already have rejected a stale steer, or the result may have
-        // won at the final offer. Re-enter with the same UUID only if nothing went out.
-        if (offered || boundary === transport.resultBoundary) throw error;
       }
     }
   }

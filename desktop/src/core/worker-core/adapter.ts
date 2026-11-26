@@ -31,15 +31,16 @@ export interface HandoffRequest { instructions: string; name: string; type: stri
 export type RecoverResult = { state: "clean" } | { state: "blocked"; reason: string };
 
 /** Delivery to the exact engine command. Once attempted, lack of confirmation leaves delivery uncertain. */
-export interface WorkerSteerReceipt {
-  commandId: string;
-  status: "unoffered" | "attempted" | "queued";
-}
+export type WorkerSteerReceipt = { commandId: string } & (
+  | { status: "unoffered" | "attempted" }
+  | { status: "queued"; current(): boolean }
+);
 
 export interface WorkerSteerContext {
   run: RunHandle;
+  authority: AbortSignal;
   current(): boolean;
-  queued(): void;
+  queued(): boolean;
 }
 
 export interface WorkerAdapter {

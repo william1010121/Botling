@@ -1,7 +1,7 @@
 // WorkerCore (shared-core spec 2.6, 3.3): the one state machine and report delivery, driven through a fake adapter
 // and a fake coordinator port, with an in-memory store. Every assertion reads only the shared output: the items the
 // core emits, the records it saves and the reports it hands over.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CodexItem } from "../../src/core/agent/codex";
 import { isWorkerHost } from "../../src/core/agent/workers";
 import {
@@ -41,7 +41,7 @@ class FakeAdapter implements WorkerAdapter {
     this.handles.set(record.id, run);
     return this.onStart?.(run, record);
   }
-  steer(_record: Readonly<WorkerLedgerRecord>, words: string) { this.steered.push(words); return this.steers; }
+  steer: NonNullable<WorkerAdapter["steer"]> = (_record, words) => { this.steered.push(words); return this.steers; };
   async stop(record: Readonly<WorkerLedgerRecord>) { this.stopped.push(record.id); return { cleaned: true }; }
   answer(_record: Readonly<WorkerLedgerRecord>, nativeId: string, allow: boolean, input: Record<string, unknown>) { this.answers.push({ nativeId, allow, input }); }
   recover() { return this.recovery; }
@@ -285,6 +285,18 @@ describe("stop, quit and restart", () => {
 });
 
 describe("follow-ups and steering", () => {
+  it.each([null, undefined])("answers a non-Error steer rejection (%s) without emitting a user line", async cause => {
+    const { core, adapter, items, logs } = setup();
+    const { task_id } = await core.handoff("claude-process", { instructions: "Go" });
+    vi.spyOn(adapter, "steer").mockRejectedValueOnce(cause).mockImplementationOnce(() => { throw cause; });
+    expect(await core.sendToWorker(task_id, "uncertain")).toEqual({
+      ok: false, reason: "Claude may have received this message. Its delivery could not be confirmed.",
+    });
+    expect(await core.sendToWorker(task_id, "refused")).toMatchObject({ ok: false, busy: true });
+    expect(items.some(item => item.kind === "subagentUser")).toBe(false);
+    expect(logs.filter(line => line.endsWith(`steer failed: ${String(cause)}`))).toHaveLength(2);
+    await core.close();
+  });
   it("a running worker of a steering engine takes words into its run: same run, one end", async () => {
     const { core, adapter, kinds } = setup();
     const { task_id: id } = await core.handoff("claude-process", { instructions: "Go" });
