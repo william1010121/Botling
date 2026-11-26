@@ -141,7 +141,7 @@ Three kinds of mistakes, one category per evidence line:
 - Why: a double tap sent two grants per machine; after the first fix, Done → Review re-ticked the old tier and sent
   a second grant at a different tier; a duplicate `slot conflict` notified the caller twice.
 - Tags: ui, wire
-- Status: open · days 3 of 3 (2026-11-15, 2026-11-16, 2026-11-26)
+- Status: proposed → CS-11 (days 3 of 3: 2026-11-15, 2026-11-16, 2026-11-26)
 - Evidence:
   - 2026-11-15 | rework | `M5-14b-review.md` F2, then re-review R1 (the F2 fix `291f0d84` still resent after Done → Review) | fix `b8f48dda`, merge `bb212ac7`
   - 2026-11-15 | rework | `M5-04a-review.md` re-review N1 (a duplicate slot conflict notifies twice; introduced by the F3 fix in `358dbdc6`) | fix in merge `e2f4ba62`

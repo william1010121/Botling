@@ -52,6 +52,10 @@ Check: The review's batch script runs the selected tests once with no mutant fir
 Why: A legal call-in exceeded its frame and the chunk test used only four payload bytes (2026-11-15). A full-size feedback image blocked a queue (2026-11-18). The chat.send test exceeded the schema's character cap before reaching frame validation (2026-11-27).
 Check: For a changed framed payload limit, construct an input at the schema maximum, including expansion from escaping or encoding where applicable. Show that it passes schema validation and reaches the frame check, then assert the intended send, split or refusal.
 
+## CS-11 · Replaying the same logical action produces its effect at most once   (from L-007, proposed 2026-11-27)
+Why: A duplicate slot reply notified its caller twice (2026-11-15). Reopening a grant dialog sent the same Allow twice (2026-11-16). A consumed lifecycle UUID could enter the command queue on replay (2026-11-26).
+Check: Exercise the changed handler twice with the same logical action, including across reopen or command advancement when that is a supported replay path. Count the resulting sends, notifications or queued commands.
+
 Format of a rule:
 
 ```markdown
