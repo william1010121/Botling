@@ -6,7 +6,7 @@
 //                                         from <old 8>][; asks more than code <old 8>: <what grew>; allow it again])
 //   plugins grant <name> --tier <tier>    grants the tier at the plugin's current code, with what it asks for
 import { RowKey } from "../protocol/table-rows";
-import type { AdminClient, CliIo } from "./pairing";
+import type { AdminClient, CliIo } from "./admin-client";
 import type { GrantTier, PluginGrantAnswer, PluginListRow } from "./plugin-admin";
 
 /** The tier words of M5-14b (`none` is "Not allowed"). */

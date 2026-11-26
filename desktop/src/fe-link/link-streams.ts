@@ -1,29 +1,23 @@
-// The stream half of FeLink (M7-S94, moved from link.ts): the session's ending and timers, the commands' send and
-// outcomes, the streams' batches, snaps and resets, the other servers' tables, the requests and the connection model. It
-// holds no state of its own yet: the fields stay on `FeLink` and are lent through `LinkHost` (the bridge below).
+// The stream half of FeLink (single-machine): session ending and timers, command send/outcomes, stream batches/snaps/resets,
+// own `plugin:` rows, requests and connection model.
 import { outcomeOf, slotKey } from "../protocol";
 import type { Entry, LogId, Message, MessageOf, Outcome, Slot, StreamId, Target } from "../protocol";
 import type { Rows } from "../protocol/table-rows";
 import { connReduce, writesSent, type ConnEvent } from "./connection-state";
-import { cleanServerAddresses, SETTLED_KEPT, TURN_END, UNSETTLED_STOP_AFTER } from "./link-types";
-import type { ContentAnswer, FeLinkEvent, LinkHost, LinkTimers, PendingRequest, RemoteContentAnswer, Session } from "./link-types";
+import { SETTLED_KEPT, TURN_END, UNSETTLED_STOP_AFTER, type ContentAnswer, type FeLinkEvent, type LinkHost, type LinkTimers, type PendingRequest, type Session } from "./link-types";
 import type { ResolveResult } from "./outbox";
 import type { OutboxItem, RetiredLog, StoredCursor } from "./storage";
 
 export class LinkStreams {
   constructor(private readonly host: LinkHost) {}
-  /** The inc an item's last copy was sent under (memory only: after a reload a `cmd.retry` item is sent once and learns it again). */
   private readonly sentUnder = new Map<string, LogId>();
-  /** The inc the copy a `cmd.retry` refused was sent under (`sentUnder` when the refusal arrives: one copy per session is out at a time). */
   private readonly refusedUnder = new Map<string, LogId>();
 
-  // The bridge: the names the moved bodies borrow from FeLink, one line each (`LinkHost`).
   private get options() { return this.host.options; }
   private get clock() { return this.host.clock; }
   private get writer() { return this.host.writer; }
   private get outbox() { return this.host.outbox; }
   private get cursors() { return this.host.cursors; }
-  private get tables() { return this.host.tables; }
   private get ownRows() { return this.host.ownRows; }
   private get receiver() { return this.host.receiver; }
   private get liveStale() { return this.host.liveStale; }
@@ -31,15 +25,11 @@ export class LinkStreams {
   private get listeners() { return this.host.listeners; }
   private get requests() { return this.host.requests; }
   private get resParts() { return this.host.resParts; }
-  private get contentReaders() { return this.host.contentReaders; }
   private get visibleAt() { return this.host.visibleAt; }
   private get cancelNoted() { return this.host.cancelNoted; }
   private get unsettledCounts() { return this.host.unsettledCounts; }
   private get unsettledStopped() { return this.host.unsettledStopped; }
-  private get serverViews() { return this.host.serverViews; }
-  private get staleStreams() { return this.host.staleStreams; }
   private get timers() { return this.host.timers; }
-  private get serverId() { return this.host.serverId; }
   private get stopped() { return this.host.stopped; }
   private get final() { return this.host.final; }
   private get local() { return this.host.local; }
@@ -49,7 +39,6 @@ export class LinkStreams {
   private set conn(value) { this.host.conn = value; }
   private get settledRecent() { return this.host.settledRecent; }
   private set settledRecent(value) { this.host.settledRecent = value; }
-  /** When the current outage began (a session ended, or the first dial failed); drives the fast local retry. */
   private outageSince: number | null = null;
   private get backoff() { return this.host.backoff; }
   private set backoff(value) { this.host.backoff = value; }
@@ -61,24 +50,15 @@ export class LinkStreams {
   private sendSub(session: Session, stream: StreamId) { return this.host.sendSub(session, stream); }
   private srvStream() { return this.host.srvStream(); }
   private streams() { return this.host.streams(); }
-  private ownerOf(target: Target | StreamId) { return this.host.ownerOf(target); }
   private dial() { return this.host.dial(); }
 
   canSend(): boolean {
     return !!this.session?.welcomed && writesSent(this.conn.state);
   }
 
-  /**
-   * The `inc` a command carries: its owner's `srv:` logId as this front end knows it (§11.1, §13.1). Null until every
-   * `srv:` table had its catch-up on this session (the outbox waits for all of them, §13.1 step 2 before 3), so the
-   * directory and the incarnations are current when anything is (re-)sent.
-   */
-  private incFor(target: Target): LogId | null {
+  private incFor(_target: Target): LogId | null {
     const srv = this.srvStream();
-    if (!srv || !this.tablesCaught()) return null;
-    const owner = this.ownerOf(target);
-    if (owner && owner !== this.serverId) return this.tables.get(`srv:${owner}`)?.logId ?? null;
-    return this.cursors.currentLogId(srv);
+    return srv ? this.cursors.currentLogId(srv) : null;
   }
 
   sendOutbox(session: Session): void {
@@ -100,7 +80,6 @@ export class LinkStreams {
   }
 
   onByeUnsettled(slot?: Slot): void {
-    // D67: skip backoff reset on the next welcome after an unsettled end (including slotless bye{unsettled}).
     this.lastByeUnsettled = true;
     if (!slot) return;
     const key = slotKey(slot);
@@ -119,14 +98,8 @@ export class LinkStreams {
     const key = slotKey(item.slot);
     if (session.sent.has(key) || session.closed || this.isQueueStopped(item.slot)) return;
     const inc = this.incFor(item.slot.target);
-    if (!inc) return; // the owner's srv: stream is not known yet: sent once its snap comes
-    // D49: wait for the owner's reset, but only while this front end is still on the inc the refused copy was sent under: an owner restored
-    // again before the first reset arrived is never shown on `retryInc`, and waiting for it would hold this item (and every one behind it) for ever.
-    // The inc at send time, not when the refusal arrives: a late refusal (a forwarded reply) can come after the stream already moved on.
-    // The refused copy's inc, not the last copy's: a copy sent under a newer inc and lost to a reconnect was never refused (re-check M7-11b).
+    if (!inc) return;
     if (item.retryInc && item.retryInc !== inc && this.refusedUnder.get(key) === inc) return;
-    // A copy the frame codec refuses (over the frame limit) can never be sent: waiting for it would hold this item and every one behind it
-    // for ever (the slots of a queue go in order). Set it aside as "not sent" (the same way `giveUp` does) so the queue goes on.
     if (this.unsendableBefore(item.slot) || this.behindHole(item)) return;
     const message = { t: "cmd", ...this.outbox.envelope(item, inc) } as Message;
     if (!this.send(session, message)) {
@@ -142,10 +115,8 @@ export class LinkStreams {
     if (item.cancel) this.send(session, { t: "cancel", slot: item.slot });
   }
 
-  /** Slots being set aside as unsendable (memory only: a restart finds the item again and sets it aside again). */
   private readonly settingAside = new Set<string>();
 
-  /** An earlier slot of the same queue is being set aside: this one goes out after it, with the `floor` past it. */
   private unsendableBefore(slot: Slot): boolean {
     for (const key of this.settingAside) {
       const other = this.outbox.get(key)?.slot;
@@ -154,31 +125,19 @@ export class LinkStreams {
     return false;
   }
 
-  /** Per queue, the highest slot set aside as unsendable in this run (memory only: a hole the owner never receives). */
   private readonly holes = new Map<string, number>();
 
-  /**
-   * A slot of this queue was set aside, and an unresolved earlier one is still out (sent, its outcome not back): a copy sent now would
-   * carry that earlier slot as its `floor`, the owner would not skip the hole and would hold the copy for the missing slot until a
-   * reconnect. It waits; `resolveSlot` and `skipped` send the outbox again once the earlier one resolves.
-   */
   private behindHole(item: OutboxItem): boolean {
     const hole = this.holes.get(`${item.slot.originEpoch}\u0000${item.slot.target}`);
     return hole !== undefined && item.slot.n > hole && this.outbox.floor(item) < hole;
   }
 
-  /** An item left `unresolved()`: copies that waited behind a hole can go out now. */
   private sendAfterHole(): void {
     const session = this.session;
     if (this.holes.size === 0 || !session || !this.canSend()) return;
     this.sendOutbox(session);
   }
 
-  /**
-   * `item`'s copy can never be encoded: it becomes "not sent" (persisted, so a restart does not try it again), and the queue's later
-   * items go out with a `floor` past it; the owner skips the slot (`cmd.skipped`, §11.3). Later items are not sent while it is being
-   * set aside (`unsendableBefore`), so none carries the old floor.
-   */
   private async setAside(item: OutboxItem, why: string): Promise<void> {
     const key = slotKey(item.slot);
     if (this.settingAside.has(key)) return;
@@ -207,12 +166,8 @@ export class LinkStreams {
     this.sendOutbox(session);
   }
 
-  // -------------------------------------------------------------------------------------------
-  // Streams
-
   onBatch(session: Session, batch: MessageOf<"batch">): void {
     if (!this.followed(batch.stream)) return;
-    this.freshFrom(batch.stream);
     const decision = this.cursors.onBatch(batch);
     switch (decision.kind) {
       case "drop": return;
@@ -263,7 +218,6 @@ export class LinkStreams {
 
   onSnap(session: Session, snap: MessageOf<"snap">): void {
     if (!this.followed(snap.stream)) return;
-    this.freshFrom(snap.stream);
     if (!this.cursors.onSnap(snap)) return;
     this.emit({ type: "snap", snap });
     this.persistCursor(snap.stream, { logId: snap.logId, seq: snap.seq, hash: snap.hash });
@@ -275,7 +229,6 @@ export class LinkStreams {
   }
 
   onReset(session: Session, reset: MessageOf<"reset">): void {
-    if (this.tables.has(reset.stream)) { this.onTableReset(session, reset); return; }
     if (!this.followed(reset.stream)) return;
     const added = this.cursors.onReset(reset);
     if (added === null) return;
@@ -284,84 +237,18 @@ export class LinkStreams {
     void this.outbox.markLost(reset.stream as Target, reset.retired).then((changed) => { if (changed?.length) this.emit({ type: "pending" }); }, (error) => this.emit({ type: "error", error }));
     this.reviveLost(reset.stream as Target, reset.retired);
     this.dropLive(reset.stream);
-    // A bot another server owns was reset by that server's restore: its words are the item's ("delivered, then lost
-    // when <P> was restored"), never "this machine's history was restored".
-    const peerBot = reset.stream.startsWith("bot:") ? this.tables.lastOwnerOfBot(reset.stream.slice(4)) : null;
-    if (!peerBot || peerBot === this.serverId) this.reduce({ type: "reset", ...(reset.restoredTo !== undefined ? { restoredTo: reset.restoredTo } : {}) });
+    this.reduce({ type: "reset", ...(reset.restoredTo !== undefined ? { restoredTo: reset.restoredTo } : {}) });
     this.emit({ type: "reset", reset });
-    // The owner's srv: stream moved: items told to retry under this inc go out now (D49).
     if (reset.stream === this.srvStream()) this.sendOutbox(session);
     this.updateCatching();
   }
 
-  // -------------------------------------------------------------------------------------------
-  // Other servers (M3 step 11)
-
-  onRows(session: Session, batch: Rows): void {
-    if (batch.stream === this.srvStream()) {
-      // M5-14e: the own table's rows (the server sends them after the log sub); not a peer table, so no resub or catch-up.
-      const own = this.ownRows.onRows(batch);
-      if (own) this.emit({ type: "servers", table: { stream: batch.stream, changed: own.changed, removed: own.removed } });
-      return;
-    }
-    const decision = this.tables.onRows(batch);
-    switch (decision.kind) {
-      case "wait": case "drop": return;
-      case "resub": this.send(session, { t: "sub", stream: batch.stream as StreamId, cursor: decision.cursor }); this.updateCatching(); return;
-      case "apply": {
-        this.emit({ type: "servers", table: { stream: batch.stream, changed: decision.changed, removed: decision.removed } });
-        // Every table caught up: the outbox goes out with each owner's current inc (§13.1).
-        this.sendOutbox(session);
-        this.updateCatching();
-        this.emit({ type: "pending" });
-      }
-    }
+  onRows(batch: Rows): void {
+    if (batch.stream !== this.srvStream()) return;
+    const own = this.ownRows.onRows(batch);
+    if (own) this.emit({ type: "servers", table: { stream: batch.stream, changed: own.changed, removed: own.removed } });
   }
 
-  private onTableReset(session: Session, reset: MessageOf<"reset">): void {
-    const taken = this.tables.onReset(reset);
-    if (!taken) return;
-    if (taken.added.length) {
-      void this.writer.run(() => ({ ops: [{ op: "retired", stream: reset.stream, retired: taken.added }], commit: () => undefined })).catch((error) => this.emit({ type: "error", error }));
-    }
-    void this.outbox.markLost(reset.stream as Target, reset.retired).then((changed) => { if (changed?.length) this.emit({ type: "pending" }); }, (error) => this.emit({ type: "error", error }));
-    this.reviveLost(reset.stream as Target, reset.retired);
-    this.emit({ type: "servers", table: { stream: reset.stream, changed: [], removed: taken.removed } });
-    this.emit({ type: "reset", reset });
-    this.updateCatching();
-    // The whole table of the new logId follows (`after: 0`); items wait for it.
-    void session;
-  }
-
-  onPeer(session: Session, peer: MessageOf<"peer">): void {
-    if (peer.serverId === this.serverId) return;
-    const known = this.serverViews.get(peer.serverId);
-    const dh = peer.dh ?? known?.dh;
-    const addresses = peer.state === "gone" ? undefined : (peer.addresses !== undefined ? cleanServerAddresses(peer.addresses) : known?.addresses);
-    this.serverViews.set(peer.serverId, {
-      id: peer.serverId, name: known?.name ?? peer.serverId, state: peer.state, since: peer.since, self: false,
-      ...(dh ? { dh } : {}),
-      ...(addresses ? { addresses } : {}),
-    });
-    if (peer.state === "live") {
-      for (const stream of [...this.staleStreams.keys()]) if (this.ownerOf(stream as StreamId) === peer.serverId) this.staleStreams.delete(stream);
-    }
-    const stream = `srv:${peer.serverId}`;
-    if (!this.tables.has(stream)) {
-      this.tables.add(stream);
-      this.send(session, { t: "sub", stream: stream as StreamId, cursor: this.tables.subCursor(stream, this.clock.now()) });
-      this.updateCatching();
-    }
-    this.emit({ type: "servers" });
-    this.emit({ type: "pending" });
-  }
-
-  /** A frame of the stream came from its owner (through the attached server): it is not stale any more. */
-  private freshFrom(stream: StreamId): void {
-    if (this.staleStreams.delete(stream)) this.emit({ type: "servers" });
-  }
-
-  /** Settled delivered items whose entry a reset took away come back as "delivered, then lost" (D50). */
   private reviveLost(target: Target, retired: RetiredLog[]): void {
     const settled = this.settledRecent.filter((item) => item.slot.target === target);
     if (!settled.length) return;
@@ -379,7 +266,6 @@ export class LinkStreams {
     const applied = this.receiver.apply(frame);
     if (applied === "resync") this.send(session, { t: "live.resync", stream: frame.stream });
     if (applied !== "applied") return;
-    this.freshFrom(frame.stream);
     this.liveStale.delete(frame.stream);
     this.emit({ type: "live", stream: frame.stream, view: this.receiver.view(frame.stream), stale: false });
   }
@@ -392,22 +278,18 @@ export class LinkStreams {
   }
 
   private followed(stream: StreamId): boolean {
-    return this.subs.has(stream) || stream === this.srvStream() || this.tables.has(stream);
+    return this.subs.has(stream) || stream === this.srvStream();
   }
 
   private persistCursor(stream: StreamId, cursor: StoredCursor | null): void {
     void this.writer.run(() => ({ ops: [{ op: "cursor", stream, cursor }], commit: () => undefined })).catch((error) => this.emit({ type: "error", error }));
   }
 
-  // -------------------------------------------------------------------------------------------
-  // Commands
-
   onResult(result: MessageOf<"cmd.result">): void {
-    if (this.cursors.isRetired(result.slot.target, result.logId)) return; // D50: never an outcome of a retired incarnation
+    if (this.cursors.isRetired(result.slot.target, result.logId)) return;
     void this.resolveSlot(result.slot, result.outcome, { logId: result.logId, seq: result.seq });
   }
 
-  /** D59: the owner committed the cancel; the slot's outcome (cancelled) follows as a `cmd.result` or log entry. */
   onCancelNoted(noted: MessageOf<"cancel.noted">): void {
     const key = slotKey(noted.slot);
     const item = this.outbox.get(key);
@@ -421,10 +303,7 @@ export class LinkStreams {
   onRetry(session: Session, retry: MessageOf<"cmd.retry">): void {
     const key = slotKey(retry.slot);
     const item = this.outbox.get(key);
-    if (!item || (item.state !== "waiting" && item.state !== "held")) return; // no longer held: ignore (§11.2)
-    // A forwarded refusal can reach a newer session than the one that sent the copy, so `sentUnder` may name a later copy: that is harmless.
-    // It holds because the attached server handles peer frames in order (D58) and the owner's `reset J` precedes its refusal under J, so the copy
-    // was sent under J (`retryInc === inc`: sent directly) or under an older inc (the stream moves to J first, then it is sent).
+    if (!item || (item.state !== "waiting" && item.state !== "held")) return;
     const refused = this.sentUnder.get(key);
     if (refused) this.refusedUnder.set(key, refused);
     void this.outbox.retry(retry.slot, retry.inc).then((updated) => {
@@ -461,7 +340,6 @@ export class LinkStreams {
     this.sendAfterHole();
   }
 
-  /** Delivered items whose entry the cursor now covers leave the outbox; all of them for a stream nobody follows. */
   private async settle(target: Target): Promise<void> {
     try {
       const gone = await this.outbox.settle(target, this.cursors.get(target), !this.followed(target));
@@ -474,9 +352,6 @@ export class LinkStreams {
     }
   }
 
-  // -------------------------------------------------------------------------------------------
-  // Requests
-
   nextReq(): string { return `r${++this.reqCounter}`; }
 
   ask(message: Message & { req: string }, kind: PendingRequest["kind"], stream?: string): Promise<unknown> {
@@ -488,14 +363,13 @@ export class LinkStreams {
     });
   }
 
-  onContentAnswer(message: ContentAnswer | RemoteContentAnswer): void {
+  onContentAnswer(message: ContentAnswer): void {
     const pending = this.requests.get(message.req);
     if (!pending || pending.kind !== "content") return;
     this.requests.delete(message.req);
     pending.resolve(message as never);
   }
 
-  /** A part of a `res` over the frame limit: the answer once its last part is in; parts no request waits for are dropped. */
   onResPart(part: MessageOf<"res.part">): void {
     const pending = this.requests.get(part.req);
     if (!pending || pending.kind !== "res") { this.resParts.drop(part.req); return; }
@@ -522,9 +396,6 @@ export class LinkStreams {
     }
   }
 
-  // -------------------------------------------------------------------------------------------
-  // Ending, reconnecting, timers
-
   endSession(session: Session, why: string): void {
     if (session.closed) return;
     try { session.socket?.close(); } catch { /* already gone */ }
@@ -538,12 +409,9 @@ export class LinkStreams {
     if (this.session === session) this.session = null;
     this.clearTimer("ping");
     this.clearTimer("dead");
-    this.clearTimer("absentTable");
     for (const [req, pending] of this.requests) { this.requests.delete(req); pending.reject(new Error("fe-link: the session ended")); }
-    for (const [req, reader] of [...this.contentReaders]) { this.contentReaders.delete(req); reader(null); }
     this.resParts.drop();
     this.cursors.detach();
-    this.tables.detach();
     this.ownRows.detach();
     for (const stream of this.subs) {
       const view = this.receiver.view(stream);
@@ -553,11 +421,7 @@ export class LinkStreams {
     if (this.stopped || this.final) return;
     this.armOffline();
     const maxMs = this.options.reconnectMaxMs ?? 5_000;
-    // A welcomed session that ended starts a new outage; a dial that failed during one does not.
     if (session.welcomed || this.outageSince === null) this.outageSince = this.clock.now();
-    // The local socket (opt-in): while the outage is young the server is most likely starting or restarting, so retry at
-    // `reconnectFastMs` at most (a refused unix connect costs nothing). After `reconnectFastWindowMs` the normal backoff
-    // applies, so a server that is really down is not dialed in a tight loop. A bye{unsettled} loop keeps escalating (D67).
     const fastMs = this.options.reconnectFastMs;
     const fast = fastMs !== undefined && this.local && !this.lastByeUnsettled
       && this.clock.now() - this.outageSince < (this.options.reconnectFastWindowMs ?? 60_000);
@@ -601,11 +465,8 @@ export class LinkStreams {
     this.reduce({ type: "catching", catching: this.catchingNow() });
   }
 
-  private tablesCaught(): boolean { return this.tables.allCaught(this.clock.now(), this.options.absentTableMs ?? 5_000); }
-
-  /** A snap or catch-up pages are due on a followed stream, or a peer's table has not had its catch-up yet. */
   catchingNow(): boolean {
-    return this.cursors.catching(this.streams()) || !this.tablesCaught();
+    return this.cursors.catching(this.streams());
   }
 
   reduce(event: ConnEvent): void {

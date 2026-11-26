@@ -17,12 +17,6 @@
 import { z } from "zod";
 import type { Command, CommandType, SettingsChange } from "../contract";
 
-/** What a device's roster `Add` may grant (§11.7). */
-export const DeviceScope = z.enum(["read", "reply", "approve", "manage"]);
-export type DeviceScope = z.infer<typeof DeviceScope>;
-/** The scope a new device gets unless the pairing says otherwise (§4.4). */
-export const DEFAULT_DEVICE_SCOPE: readonly DeviceScope[] = ["read", "reply", "approve"];
-
 /** The scope a command needs: a device scope, or one only the local desktop window has. */
 export const CommandScope = z.enum(["read", "reply", "approve", "manage", "admin", "machine", "server"]);
 export type CommandScope = z.infer<typeof CommandScope>;
@@ -192,38 +186,3 @@ export function commandScope(cmd: Command): CommandScope {
   return COMMAND_SCOPES[cmd.type];
 }
 
-/**
- * The reads a remote front end may send as `req` (M2 brief Q2): what the 2.x phone page read (`chat.snapshot`,
- * `chat.history`) and the chat views the 2.x renderer opens beside a chat. Each needs `read`. Everything else is refused
- * on a remote session; local-only reads stay local.
- */
-export const REMOTE_READS: ReadonlySet<CommandType> = new Set<CommandType>([
-  "chat.snapshot", "chat.history", "task.output", "subagent.view", "routines.list", "component.detail", "waiting.list",
-  "usage.view", "codex.models", "engine.models", "chat.read", "chat.shown",
-  // M7-04c: the result the owner kept for the session's own slot (N2). The origin check (`slotResult`) is what keeps it private.
-  "slot.result",
-  // M7-07d: a plugin frame's own source (`PanelFrame`/`MainTabFrame`/`SlotFrame` ask for it), so the Note tab and a settings block run on a page
-  // too. The adapter swaps its `source` for the bytes its row names (M7-09b `panelByRef`); it is plugin code, which the page may read through a
-  // content ticket anyway. `plugins.web` (every web part, ~2 MB) is NOT added: the page's row loader runs the plugins from their rows.
-  "plugins.panel",
-]);
-
-/** Why a remote session may not send this command as a `cmd`, or null when its scopes allow it. */
-export function remoteCmdRefusal(cmd: Command, granted: readonly DeviceScope[]): string | null {
-  const scope = commandScope(cmd);
-  if (scope === "admin" || scope === "machine") return `${cmd.type} needs the desktop window on this machine (${scope})`;
-  if (scope === "server") return `${cmd.type} is only sent by another server`;
-  if (scope === "read") return `${cmd.type} is a read: send it as a req`;
-  if (!granted.includes(scope)) return `${cmd.type} needs the ${scope} scope`;
-  return null;
-}
-
-/** Why a remote session may not send this command as a `req`, or null when it may. */
-export function remoteReqRefusal(cmd: Command, granted: readonly DeviceScope[]): string | null {
-  const scope = commandScope(cmd);
-  if (scope === "admin" || scope === "machine") return `${cmd.type} needs the desktop window on this machine (${scope})`;
-  if (scope === "server") return `${cmd.type} is only sent by another server`;
-  if (!REMOTE_READS.has(cmd.type)) return `${cmd.type} is not a read a remote front end may ask for`;
-  if (!granted.includes("read")) return `${cmd.type} needs the read scope`;
-  return null;
-}

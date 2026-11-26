@@ -2,14 +2,13 @@
 // notice words, the command sets and the small pure helpers (M7-S95: moved out of renderer-adapter.ts unchanged;
 // `renderer-adapter.ts` re-exports every name it exported before). Pure TypeScript: no Electron, no Node built-ins.
 import {
-  type BotView, type Command, type CommandType, type EventEnvelope as EventEnvelopeT, type MessageView, type ResultOf, type WireError,
+  type Command, type CommandType, type EventEnvelope as EventEnvelopeT, type MessageView, type ResultOf, type WireError,
 } from "../contract";
 import {
   slotKey, REFUSE_REASON_TEXT, ProtocolEntryEvent,
   type ConnectionState, type Cursor, type MessageOf, type Outcome, type Slot, type StreamId, type Target, type Via,
 } from "../protocol";
-import type { SummaryRow } from "../protocol/table-rows";
-import type { Clock, ConnModel, FeLinkEvent, OutboxItem, PendingView, ServerView, StoredCursor } from "../fe-link";
+import type { Clock, ConnModel, FeLinkEvent, OutboxItem, PendingView, StoredCursor } from "../fe-link";
 import type { ChatView } from "../renderer/store";
 import type { BundleFetcher } from "../renderer/shell/row-loader";
 
@@ -29,11 +28,8 @@ export interface LinkPort {
   cursor(stream: StreamId): StoredCursor | null;
   request(cmd: Command): Promise<unknown>;
   history(stream: StreamId, before: string, bytes?: number): Promise<MessageOf<"history.page">>;
-  /** M3 step 11 (FeLink has them; a one-server port may leave them out): every server, the directory, peers' tables. */
-  servers?(): ServerView[];
-  ownerOf?(target: Target | StreamId): string | null;
+  /** This server's own `plugin:` rows (used for `via` stamping and bundle references). */
   table?(serverId: string): { rows: ReadonlyMap<string, unknown> } | null;
-  staleSince?(stream: StreamId): number | null;
 }
 
 export type AdapterAnswer = { ok: true; result: unknown } | { ok: false; error: WireError };
@@ -137,36 +133,6 @@ export function noticeText(status: ConnModel): string | null {
   }
 }
 
-/**
- * The notice over a peer's bot while its machine is not live (M3 step 11, §13.3 "one machine stale"): "<machine>
- * offline · as of <time>" over the cached chat, and the messages held for it ("waiting for <machine>", held at the
- * attached server). Null while the owner is live (or is the attached server).
- */
-export function peerNoticeText(owner: ServerView | null, attached: ServerView | null, pending: PendingView[], staleSince: number | null = null): string | null {
-  if (!owner || owner.self || owner.state === "live") return null;
-  const name = owner.name;
-  const at = attached?.name ?? "this server";
-  const asOf = owner.since ?? staleSince;
-  const head = owner.state === "gone" ? `${name} removed · read-only.` : `${name} offline${asOf !== null ? ` · as of ${hhmm(asOf)}` : ""}.`;
-  const held = pending.filter((item) => !item.lost && item.waitingFor === name && (item.state === "held" || item.state === "waiting"));
-  const heldAt = held.filter((item) => item.state === "held").length;
-  const tail = held.length
-    ? ` ${held.length} ${held.length === 1 ? "message" : "messages"} waiting for ${name}${heldAt ? ` (held at ${held.find((item) => item.state === "held")?.heldAtName ?? at})` : ""}; ${held.length === 1 ? "it goes" : "they go"} when ${name} is back.`
-    : ` New messages are held at ${at} and go when ${name} is back.`;
-  return head + tail;
-}
-
-/** A summary row of a peer's table as the renderer's bot list shows it (no folder paths: the folder's name only). */
-export function botViewOfSummary(botId: string, row: SummaryRow): BotView {
-  return {
-    id: botId, name: row.name, role: row.role, avatar: row.face?.avatar ?? "circle", folder: row.folderName ?? "",
-    phase: row.status === "running" ? "awake" : "asleep", working: row.status === "running", approvals: row.waiting.length,
-    unread: row.unread, subagents: 0, problem: row.status === "error" ? "This bot reports an error on its machine." : null,
-    heads: [row.engine], job: null, parent: row.parent, subagentRows: [],
-    lastActivity: row.lastAt !== null ? new Date(row.lastAt).toISOString() : null,
-  } as BotView;
-}
-
 /** A byte count as people read it ("1.2 MB"). */
 export function sizeText(bytes: number): string {
   if (bytes < 1_000) return `${bytes} bytes`;
@@ -229,7 +195,7 @@ export function pendingLine(item: PendingView): MessageView {
   const cmd = item.cmd as Extract<Command, { type: "chat.send" }>;
   const id = pendingLineId(item.slot);
   const time = new Date(item.createdAt).toISOString();
-  if (item.lost) return { id, role: "error", text: `Delivered, then lost when ${item.ownerName ?? "this machine's history"} was restored: ${cmd.text}`, time };
+  if (item.lost) return { id, role: "error", text: `Delivered, then lost when this machine's history was restored: ${cmd.text}`, time };
   if (item.state === "not sent") return { id, role: "error", text: `Not sent (${item.reasonText ?? item.reason ?? "refused"}): ${cmd.text}`, time };
   return {
     id, role: "user", text: cmd.text, time,

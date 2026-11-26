@@ -139,3 +139,11 @@ export type ConnectionState = z.infer<typeof ConnectionState>;
 /** A server as a front end sees it (`welcome.servers`, `peer`). */
 export const ServerState = z.enum(["live", "stale", "gone"]);
 export type ServerState = z.infer<typeof ServerState>;
+
+/** A plugin's package name (same rule as `Via.plugin`). */
+export const PluginName = z.string().min(1).max(214).regex(/^[a-z0-9][a-z0-9._-]*$/);
+export type PluginName = z.infer<typeof PluginName>;
+
+/** The entry that holds a reference: the proof of reference (§9A.7). */
+export const EntryRef = z.strictObject({ stream: StreamId, seq: Seq.min(1) });
+export type EntryRef = z.infer<typeof EntryRef>;

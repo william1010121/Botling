@@ -10,8 +10,7 @@ import { join } from "node:path";
 import { externalDiskNote, listBackups, newestBackup, type Db } from "./store";
 
 export interface ServerNote {
-  /** `peer-stale` and `forward-queue-old` come from machines.ts (M3 step 13). */
-  id: "external-disk" | "no-backup" | "old-backup" | "restored" | "peer-stale" | "forward-queue-old";
+  id: "external-disk" | "no-backup" | "old-backup" | "restored";
   level: "info" | "warning";
   text: string;
 }

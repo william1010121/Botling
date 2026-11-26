@@ -1,17 +1,21 @@
-// The CLI's side of the local socket for `admin` requests (`botlingd pair`, `devices`, `revoke-device`, the status
-// note): a front end like any other on botlingd's Unix socket (hello with the local token), which sends `admin` and
-// hears `admin.event`. It dials with the desktop window's own local-socket dial (main-v3/unix-dial.ts), so botlingd's
-// only socket writer stays session.ts. Nothing here logs a request or an answer (they carry the recovery code and
-// pairing links).
+// The CLI's side of the local socket for `admin` requests (`botlingd plugins`): a front end like any other on
+// botlingd's Unix socket (hello with the local token), which sends `admin` and receives `res`. It dials with the
+// desktop window's own local-socket dial (main-v3/unix-dial.ts), so botlingd's only socket writer stays session.ts.
 import { randomBytes } from "node:crypto";
-import type { FeSocket } from "../../fe-link";
-import { unixDial } from "../../main-v3/unix-dial";
-import { decodeFrame, encodeFrame, type AdminEvent, type AdminOp, type Message } from "../../protocol";
+import type { FeSocket } from "../fe-link";
+import { unixDial } from "../main-v3/unix-dial";
+import { decodeFrame, encodeFrame, type AdminOp, type Message } from "../protocol";
+
+export interface CliIo {
+  out(line: string): void;
+  /** One line typed by the user (null when the input ended). Pass `{ secret: true }` to mute TTY echo. */
+  ask(prompt: string, options?: { secret?: boolean }): Promise<string | null>;
+}
 
 const LOCAL = { local: true } as const;
 
 export class AdminRefused extends Error {
-  /** The `PairingError` / `JoinError` code prefix (`code: detail`) when the server sent one, else null. */
+  /** The error code prefix (`code: detail`) when the server sent one, else null. */
   readonly code: string | null;
   /** The refusal detail without the `code: ` prefix when present. */
   readonly detail: string;
@@ -32,8 +36,6 @@ export class AdminRefused extends Error {
 
 export class AdminClient {
   private readonly waiting = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void }>();
-  private readonly listeners = new Set<(event: AdminEvent | null) => void>();
-  private readonly events: AdminEvent[] = [];
   private welcomed: (() => void) | null = null;
   private failed: ((error: Error) => void) | null = null;
   private closedFlag = false;
@@ -84,26 +86,6 @@ export class AdminClient {
     });
   }
 
-  /** The next admin event matching `test` (events that came before are kept and searched first). */
-  nextEvent<T extends AdminEvent>(test: (event: AdminEvent) => event is T, timeoutMs: number): Promise<T | null> {
-    const index = this.events.findIndex(test);
-    if (index >= 0) return Promise.resolve(this.events.splice(index, 1)[0] as T);
-    return new Promise((resolve) => {
-      const done = (value: T | null) => { clearTimeout(timer); this.listeners.delete(listener); resolve(value); };
-      const listener = (event: AdminEvent | null) => {
-        if (event === null) { done(null); return; }
-        if (!test(event)) return;
-        const at = this.events.indexOf(event);
-        if (at >= 0) this.events.splice(at, 1);
-        done(event);
-      };
-      const timer = setTimeout(() => done(null), Math.max(0, timeoutMs));
-      timer.unref?.();
-      this.listeners.add(listener);
-      if (this.closedFlag) done(null);
-    });
-  }
-
   close(): void {
     this.closedFlag = true;
     this.socket?.close();
@@ -131,12 +113,6 @@ export class AdminClient {
         else waiter.reject(new AdminRefused(message.error.message));
         return;
       }
-      case "admin.event": {
-        this.events.push(message.event);
-        if (this.events.length > 100) this.events.shift();
-        for (const listener of [...this.listeners]) listener(message.event);
-        return;
-      }
       case "bye": this.fail(new Error(`botlingd ended the session (${message.reason}${message.detail ? `: ${message.detail}` : ""})`)); return;
       default: return;
     }
@@ -147,6 +123,5 @@ export class AdminClient {
     for (const waiter of this.waiting.values()) waiter.reject(error);
     this.waiting.clear();
     if (!this.closedFlag) { this.closedFlag = true; this.socket?.close(); }
-    for (const listener of [...this.listeners]) listener(null);
   }
 }

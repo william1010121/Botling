@@ -10,10 +10,10 @@ import {
   BotSnapView, interruptedLine, KeptResultMarker, slotKey,
   type Entry, type MessageOf, type Slot, type StreamId,
 } from "../protocol";
-import type { OutboxItem, ServerView } from "../fe-link";
+import type { OutboxItem } from "../fe-link";
 import { apply, type WorkspaceView } from "../renderer/store";
 import {
-  botOfStream, emptyChat, IMMEDIATE_NOTICE, NOTICE_ID, noticeText, pendingLine, peerNoticeText, PROTOCOL_KINDS, randomEpoch, sizeText, streamOf, wireError,
+  botOfStream, emptyChat, IMMEDIATE_NOTICE, NOTICE_ID, noticeText, pendingLine, PROTOCOL_KINDS, randomEpoch, sizeText, wireError,
   type AdapterAnswer, type BotModel, type ChatSnapshot, type PendingLine, type RendererAdapterOptions, type Snapshot,
 } from "./adapter-types";
 
@@ -22,8 +22,6 @@ export interface EntriesHost {
   readonly models: Map<string, BotModel>;
   readonly chatBase: Map<string, ChatSnapshot>;
   shown(): string | null;
-  peerOf(botId: string): string | null;
-  serverView(id: string | null): ServerView | null;
   clearPluginsWeb(): void;
 }
 
@@ -59,8 +57,6 @@ export class AdapterEntries {
   private get models() { return this.host.models; }
   private get chatBase() { return this.host.chatBase; }
   private get shown() { return this.host.shown(); }
-  private peerOf(botId: string) { return this.host.peerOf(botId); }
-  private serverView(id: string | null) { return this.host.serverView(id); }
   /** Sets another owner's field (the adapter's `pluginsWeb`); to be replaced by a named transition. */
   private set pluginsWeb(_value: null) { this.host.clearPluginsWeb(); }
 
@@ -334,16 +330,9 @@ export class AdapterEntries {
   // -------------------------------------------------------------------------------------------
   // The connection notice
 
-  /** The notice line's words: the connection state's, else a peer's bot whose machine is not live. */
+  /** The notice line's words for the connection state. */
   private noticeNow(): string | null {
-    const link = this.options.link;
-    const own = noticeText(link.status);
-    if (own) return own;
-    const botId = this.shown;
-    if (!botId || !link.servers) return null;
-    const owner = this.peerOf(botId);
-    if (!owner) return null;
-    return peerNoticeText(this.serverView(owner), this.serverView(link.server), link.pending(), link.staleSince?.(streamOf(botId)) ?? null);
+    return noticeText(this.options.link.status);
   }
 
   renderNotice(): void {

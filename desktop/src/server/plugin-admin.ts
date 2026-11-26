@@ -5,7 +5,7 @@
 // grantable) and the audit row commits in the same transaction. No `via`: the user, not a plugin, is the sender.
 import { randomBytes } from "node:crypto";
 import type { Command } from "../contract";
-import type { CmdBody, StreamId } from "../protocol";
+import type { AdminOp, CmdBody, StreamId } from "../protocol";
 import { PluginRow, RowKey } from "../protocol/table-rows";
 import type { IntentRuntime } from "./intents";
 import { carryNoteAt } from "./replica/plugin-grant-carry";
@@ -108,9 +108,10 @@ export class PluginAdmin {
     return { ok: false, reason: "refused", detail: outcome.kind };
   }
 
-  /** The `admin.handle` entry for both ops. */
-  async handle(op: { op: "plugins.list" } | { op: "plugins.grant"; plugin: string; tier: GrantTier }): Promise<unknown> {
+  /** The `admin.handle` entry for plugin admin ops. */
+  async handle(op: AdminOp): Promise<unknown> {
     if (op.op === "plugins.list") return { plugins: this.list() };
+    if (op.op === "plugins.revoke") return this.grant(op.plugin, "none");
     return this.grant(op.plugin, op.tier);
   }
 

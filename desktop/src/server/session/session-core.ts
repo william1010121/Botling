@@ -1,54 +1,14 @@
-// The session core (M2 step 4, protocol v1 §5.2, §8.3, §9, §11, §13.1): what one front end's session does whatever
-// carries it. The local socket (session.ts, M1's behaviour) and a remote device's encrypted session (remote-session.ts)
-// are thin shells around it: they decode frames, authenticate the hello and write frames their own way.
-//
-//   hello (first frame; checked by the shell)                → welcome {serverId, protocol, next for this origin…};
-//                                                              the hello's outbox is taken as commands
-//   sub / unsub / ack / history                              → LogHub (bot streams and this server's `srv:` stream);
-//                                                              a bot stream's live frames come from the live channel,
-//                                                              through the connection's LiveGate (≤ 10 frames/s)
-//   live.resync                                              → a whole-segment frame (through the gate)
-//   cmd                                                      → IntentRuntime, under the scope the shell states;
-//                                                              cmd.result / cmd.retry come back through the reply sink.
-//                                                              One queue's commands run one after another, in the
-//                                                              order the session carried them (D58); a copy the owner
-//                                                              could not keep (a gap it would wait on forever), or
-//                                                              could not settle (the store failed, a handler threw),
-//                                                              ends the session with bye{unsettled}, so the front end
-//                                                              re-sends from its outbox
-//   cancel                                                   → SlotEngine.cancel, always answered (D59): the stored
-//                                                              cmd.result when too late (also once the slot's handler
-//                                                              began: it waits for that outcome), else cancel.noted;
-//                                                              a cancel that cannot be committed ends the session the
-//                                                              same way
-//   req                                                      → the reads the shell allows, answered by the engine (`res`)
-//   content.find / content.open, shell.done                  → local socket only (the role table refuses them elsewhere)
-//   admin                                                    → local socket only: pairing, the cluster's recovery code,
-//                                                              devices (M2 step 5, server/pairing); the session then
-//                                                              hears `admin.event`s. Requests and answers are never
-//                                                              logged (they carry the recovery code and pairing links).
-//   ping                                                     → nothing (any frame counts as heard)
-//
-// botlingd pings after 15 s of its own silence and drops a session it has not heard from for 45 s (§5.2; fe-link does
-// the same the other way).
+// The session core (single-machine): what one front end's local session does (hello/welcome, streams, live gate,
+// commands, cancels, req/res, content.find/open, admin, shell.done, keepalive).
 import type { Command, CommandType } from "../../contract";
-import { encodeFrame, encodeResFrames, encodeWireFrame, PROTOCOL_VERSION, toBase64Url, type Cursor, type ServerAddresses, type ServerState, type WelcomeServer, type WireMessage, type CmdBody, type Message, type MessageOf, type Scope, type SessionKind, Slot, type StreamId } from "../../protocol";
-import { DEAD_AFTER_MS, PING_AFTER_MS } from "../../session";
+import { encodeFrame, encodeResFrames, encodeWireFrame, PROTOCOL_VERSION, type CmdBody, type Message, type MessageOf, type Scope, type SessionKind, Slot, type StreamId, type WelcomeServer, type WireMessage } from "../../protocol";
 import { routeOf } from "../intents";
-import { readStream, type LogReader } from "../log";
 import type { LiveSubscription } from "../live";
-import { peerAddresses } from "../peer/config";
+import { readStream, type LogReader } from "../log";
 import { LiveGate } from "./live-gate";
-import { ownTableFrame, type SessionHost, type SessionOptions } from "./session-types";
 import { errorText, SessionCommands } from "./session-commands";
+import { ownTableFrame, type SessionHost, type SessionOptions } from "./session-types";
 
-/**
- * Commands a front end may send as `req` (answered at once, no slot): every read command, and the ones the 2.x renderer
- * sends as reads although the core changes a little for them: unread marks (chat.read, chat.shown), a Doctor run, a
- * worker's folder, a link a line asked to open, a plugin web part's reports (loaded, failed, notice, link target;
- * kept in memory), and plugin secret edits (so plaintext never touches a front-end durable outbox). Nothing they change
- * is chat history; their events still go into the log. commands.ts classes them `legacy` for when they come as a `cmd`.
- */
 export const REQ_ALSO: ReadonlySet<CommandType> = new Set<CommandType>([
   "chat.read", "chat.shown", "doctor.run", "worker.cwd", "link.authorize", "plugins.linkTarget", "plugins.loaded", "plugins.failed", "plugins.notice",
   "plugins.secret",
@@ -58,13 +18,13 @@ export function servedAsReq(type: CommandType): boolean {
   return kind === "read" || REQ_ALSO.has(type);
 }
 
-// Moved to session-types.ts (M7-S22); every name stays exported from here.
-export type { ContentHandler, AdminHost, SessionHost, SessionRosterView, SessionRoster, SessionPassThrough, SessionForward, SessionTables, SessionOptions } from "./session-types";
+export type { ContentHandler, AdminHost, SessionHost, SessionTables, SessionOptions } from "./session-types";
 export { ownTableFrame } from "./session-types";
 export { errorText } from "./session-commands";
 
-/** §5.2: `ping` after 15 s of silence, dead after 45 s heard nothing (the session layer's constants, step 3). */
-export { DEAD_AFTER_MS, PING_AFTER_MS };
+/** §5.2: `ping` after 15 s of silence, dead after 45 s heard nothing. */
+export const PING_AFTER_MS = 15_000;
+export const DEAD_AFTER_MS = 45_000;
 export const HELLO_TIMEOUT_MS = 10_000;
 export const MAX_BUFFERED = 32 * 1024 * 1024;
 
@@ -81,23 +41,13 @@ export abstract class SessionCore {
   protected lastSent = Date.now();
   private readonly timers: Array<ReturnType<typeof setTimeout>> = [];
   private readonly closedHandlers: Array<() => void> = [];
-  /** Serializes `sub`s, so a slow one (a rewind, a new bot stream) never lets a later frame on the same stream pass it. */
+  /** Serializes `sub`s, so a slow one never lets a later frame on the same stream pass it. */
   private subChain: Promise<void> = Promise.resolve();
-  /** M3 step 7: feeds of peers' tables this front end subscribed to, and its listener of peer states. */
-  private readonly tableFeeds = new Map<string, { close(): void }>();
-  /** M5-14e: the `plugin:` rows of this server's own table, by stream (`srv:<self>`), served beside the log `sub`. */
+  /** The `plugin:` rows of this server's own table, by stream (`srv:<self>`), served beside the log `sub`. */
   private readonly ownFeeds = new Map<string, { close(): void }>();
-  /** M3 step 8: this front end's pass-through legs, by stream. */
-  private readonly legs = new Map<string, { ack(cursor: Cursor): void; liveResync?(): void; close(): void }>();
-  private peerEvents: (() => void) | null = null;
-  /** M3 step 9: this session hears the owners' answers to its forwarded slots. */
-  private relayOff: (() => void) | null = null;
-  /** Settles when the session closes (a cancel waiting on a running handler stops waiting for this session). */
   private readonly closedSignal: Promise<void>;
-  /** The command half of this session (cmd, cancel, req, content, admin): session-commands.ts. */
   private readonly commands: SessionCommands;
 
-  /** The session kind frames are encoded and decoded for (local socket or not). */
   protected abstract readonly kind: SessionKind;
 
   protected constructor(protected readonly host: SessionHost, protected readonly options: SessionOptions = {}) {
@@ -110,7 +60,6 @@ export abstract class SessionCore {
       bye: (reason, detail, slot) => this.bye(reason, detail, slot), unsettled: (detail, slot) => this.unsettled(detail, slot),
       cmdScope: (body) => this.cmdScope(body), reqRefusal: (cmd) => this.reqRefusal(cmd),
       cancelRefusal: (message) => this.cancelRefusal(message),
-      writeChunk: (message) => this.writeChunk?.(message) ?? false,
     });
   }
 
@@ -119,38 +68,18 @@ export abstract class SessionCore {
 
   onClosed(handler: () => void): void { this.closedHandlers.push(handler); }
 
-  // ---------------------------------------------------------------------------------------------
-  // What a shell provides
-
-  /** False when nothing can be written any more (the transport is gone). */
   protected abstract get writable(): boolean;
-  /** Writes encoded text frames in order, whole or not at all; false when they were not written. */
   protected abstract writeTexts(texts: string[], t: string, what?: string): boolean;
-  /** Writes one binary `content.chunk` frame (local socket only); false when it was not written. */
-  protected writeChunk?(_message: MessageOf<"content.chunk">): boolean;
-  /** After a `bye`: lets what was written leave, then ends the transport. */
   protected abstract endTransport(): void;
-  /** On close: drops the transport (unless endTransport is already letting it go). */
   protected abstract destroyTransport(): void;
-  /** Checks the hello (who may open this session); a refusal ends it with that `bye`. */
   protected abstract checkHello(hello: MessageOf<"hello">): ShellRefusal | null;
-  /** The scope this server states for a front end's command (§11.1), or a refusal that ends the session. */
   protected abstract cmdScope(body: CmdBody): { scope: Scope } | ShellRefusal;
-  /** Why this `req` is not answered here (an error `res`), or null. */
   protected abstract reqRefusal(cmd: Command): { code: "bad_request" | "forbidden"; message: string } | null;
-  /** Checked before every frame once the hello came (remote: the device is still valid); a refusal ends the session. */
   protected frameRefusal(): ShellRefusal | null { return null; }
-  /** Why this stream may not be read here, or null. */
   protected subRefusal(_stream: StreamId): string | null { return null; }
-  /** After the welcome went. */
   protected opened(_hello: MessageOf<"hello">): void {}
-  /** On close, before the handlers run. */
   protected closing(): void {}
 
-  // ---------------------------------------------------------------------------------------------
-  // Sending
-
-  /** Starts the hello timeout and the keepalive (ping after 15 s of silence, dead after 45 s heard nothing). */
   protected startTimers(): void {
     const helloTimer = setTimeout(() => { if (this.state === "hello") this.bye("malformed", "hello first, within 10 s"); }, this.options.helloTimeoutMs ?? HELLO_TIMEOUT_MS);
     helloTimer.unref?.();
@@ -160,11 +89,6 @@ export abstract class SessionCore {
     this.timers.push(keepalive);
   }
 
-  /**
-   * Sends one frame; false when it was not sent (the session is closed, or the frame cannot be encoded). A frame that
-   * cannot be encoded (over the frame limit, malformed) is never written: the refusal is logged with its reason and
-   * `what` (the request it answers, when there is one).
-   */
   send(message: Message, what?: string): boolean {
     if (this.state === "closed" || !this.writable) return false;
     const encoded = encodeFrame(message, "server", this.kind);
@@ -175,7 +99,7 @@ export abstract class SessionCore {
     return this.writeTexts([encoded.text], message.t, what);
   }
 
-  /** Sends a frame of the M3 wire set (a `rows` batch of a peer's table, §8.2); false when it was not sent. */
+  /** Sends a frame of the wire set (a `rows` batch of the own table); false when it was not sent. */
   protected sendWire(message: WireMessage): boolean {
     if (this.state === "closed" || !this.writable) return false;
     const encoded = encodeWireFrame(message, "server", this.kind);
@@ -183,10 +107,6 @@ export abstract class SessionCore {
     return this.writeTexts([encoded.text], message.t);
   }
 
-  /**
-   * Answers a `req`. A result over the frame limit goes as `res.part`s (the front end joins them); one too large even
-   * for those is answered with an error naming the command, so the front end's request ends instead of waiting.
-   */
   protected sendRes(message: MessageOf<"res">, command: string): boolean {
     if (this.state === "closed" || !this.writable) return false;
     const encoded = encodeResFrames(message, "server", this.kind);
@@ -196,7 +116,6 @@ export abstract class SessionCore {
     return this.send({ t: "res", req: message.req, ok: false, error: { code: "internal", message: `The answer to ${command} is too large to send: ${encoded.detail}`.slice(0, 2_000) } }, command);
   }
 
-  /** Ends the session with a `bye` (§5.2). */
   bye(reason: MessageOf<"bye">["reason"], detail?: string, slot?: Slot): void {
     if (this.state === "closed") return;
     this.send({ t: "bye", reason, ...(detail ? { detail: detail.slice(0, 500) } : {}), ...(slot ? { slot } : {}) });
@@ -207,27 +126,15 @@ export abstract class SessionCore {
   close(): void {
     if (this.state === "closed") return;
     this.state = "closed";
-    this.commands.adminClosed();
-    this.peerEvents?.();
-    this.peerEvents = null;
-    this.relayOff?.();
-    this.relayOff = null;
-    for (const feed of this.tableFeeds.values()) feed.close();
-    this.tableFeeds.clear();
     for (const feed of this.ownFeeds.values()) feed.close();
     this.ownFeeds.clear();
-    for (const leg of this.legs.values()) leg.close();
-    this.legs.clear();
     for (const timer of this.timers) { clearTimeout(timer); clearInterval(timer); }
     for (const sub of this.lives.values()) sub.close();
     this.lives.clear();
     this.gate.close();
     this.reader?.close();
     this.reader = null;
-    if (this.kind.local) {
-      this.host.peerReads?.()?.closeSession(this);
-      this.host.admin?.sessionClosed?.(this);
-    }
+    if (this.kind.local) this.host.admin?.sessionClosed?.(this);
     this.closing();
     this.destroyTransport();
     for (const handler of this.closedHandlers.splice(0)) handler();
@@ -240,10 +147,6 @@ export abstract class SessionCore {
     if (now - this.lastSent >= (this.options.pingAfterMs ?? PING_AFTER_MS)) this.send({ t: "ping", at: now });
   }
 
-  // ---------------------------------------------------------------------------------------------
-  // Receiving
-
-  /** One decoded frame from the front end. */
   protected onMessage(message: Message): void {
     if (this.state === "hello") {
       if (message.t !== "hello") { this.bye("role", "hello first"); return; }
@@ -256,17 +159,13 @@ export abstract class SessionCore {
       case "hello": this.bye("role", "one hello per session"); return;
       case "sub": this.queueSub(message.stream, message.cursor); return;
       case "unsub": this.unsub(message.stream); return;
-      case "ack": { const leg = this.legs.get(message.stream); if (leg) leg.ack(message.cursor); else this.reader?.ack(message.stream, message.cursor); return; }
+      case "ack": this.reader?.ack(message.stream, message.cursor); return;
       case "history": this.history(message); return;
       case "live.resync": this.gate.resync(message.stream); return;
       case "cmd": { const { t: _t, ...body } = message; this.queueCmd(body as CmdBody); return; }
       case "cancel": this.queueCancel(message); return;
       case "req": void this.req(message); return;
       case "content.find": case "content.open": void this.content(message); return;
-      case "content.get": case "content.credit": case "content.cancel":
-        if (!this.kind.local) { this.host.log(`session: ${message.t} is not served here`); return; }
-        this.peerRead(message);
-        return;
       case "admin": void this.admin(message); return;
       case "shell.done": this.host.shell.answer(this.shellWindow(), message); return;
       case "ping": return;
@@ -275,21 +174,15 @@ export abstract class SessionCore {
     }
   }
 
-  /**
-   * A shell's handling of one decoded frame threw. A `cmd` or `cancel` that was not settled ends the session (D58): the
-   * front end re-sends from its outbox; anything else is logged and the session goes on.
-   */
   protected frameFailed(message: Message, error: unknown): void {
     this.host.log(`session: ${message.t} failed: ${errorText(error)}`);
     if (message.t === "cmd" || message.t === "cancel") this.unsettled(`${message.t} for slot ${message.slot.n} failed: ${errorText(error)}`, message.slot);
   }
 
-  /** D58 / D67: a `cmd` or `cancel` this session carried could not be settled: end the session with `bye{unsettled, slot}`, the outbox re-sends. */
   private unsettled(detail: string, slot?: Slot): void {
     if (this.state === "open") this.bye("unsettled", detail, slot);
   }
 
-  /** The window the shell bridge knows this session as (the local session itself). */
   protected shellWindow(): { send(message: Message): boolean } { return this; }
 
   private onHello(hello: MessageOf<"hello">): void {
@@ -302,70 +195,14 @@ export abstract class SessionCore {
     try { next = this.host.nextFor(hello.deviceId, hello.originEpoch); } catch (error) { this.host.log(`session: next for ${hello.deviceId}: ${errorText(error)}`); }
     this.send({
       t: "welcome", serverId: this.host.serverId, protocol: { min: PROTOCOL_VERSION, max: PROTOCOL_VERSION }, minFeVersion: this.host.minFeVersion,
-      rosterDigest: null, servers: [this.selfServerEntry(), ...this.peerList()], next, views: {},
+      rosterDigest: null, servers: [this.selfServerEntry()], next, views: {},
     } as MessageOf<"welcome">);
-    const tables = this.host.tables;
-    if (tables) this.peerEvents = tables.onPeer((peer) => { this.send(this.peerMessage(peer)); });
-    if (this.host.forward) this.relayOff = this.host.forward.attach(hello.deviceId, (message) => this.send(message));
     this.opened(hello);
-    // `cursors` / `want`: fe-link sends a `sub` for each after the welcome (§13.1); taking both would send two snaps.
     for (const body of hello.outbox) this.queueCmd(body);
   }
 
-  // ---------------------------------------------------------------------------------------------
-  // Streams
-
-  /** D70: this server's own `welcome.servers` entry, with `dh` and K12 Profile `addresses` when available. */
   private selfServerEntry(): WelcomeServer {
-    const id = this.host.serverId;
-    const view = this.host.roster?.view;
-    const dh = this.host.self?.dhPub ? toBase64Url(this.host.self.dhPub) : view?.members.get(id)?.keys.dh;
-    const valid = !view || (view.valid.has(id) && !view.revoked?.has(id));
-    const addresses = valid ? this.profileAddresses(id) : undefined;
-    return {
-      id, name: this.host.serverName, state: "live", since: this.host.startedAt,
-      ...(dh ? { dh } : {}), ...(addresses ? { addresses } : {}),
-    };
-  }
-
-  private peerEntry(peer: { id: string; name: string; state: ServerState; since: number | null; dh?: string; addresses?: ServerAddresses }): WelcomeServer {
-    const view = this.host.roster?.view;
-    const gone = peer.state === "gone" || !!view?.revoked?.has(peer.id);
-    const dh = peer.dh ?? view?.members.get(peer.id)?.keys.dh;
-    const valid = !gone && (!view || view.valid.has(peer.id));
-    const addresses = valid ? (cleanServerAddresses(peer.addresses) ?? this.profileAddresses(peer.id)) : undefined;
-    return {
-      id: peer.id, name: peer.name, state: gone ? "gone" : peer.state, since: peer.since,
-      ...(dh ? { dh } : {}), ...(addresses ? { addresses } : {}),
-    };
-  }
-
-  private peerMessage(peer: { id: string; state: ServerState; since: number | null; dh?: string; addresses?: ServerAddresses }): MessageOf<"peer"> {
-    const view = this.host.roster?.view;
-    const gone = peer.state === "gone" || !!view?.revoked?.has(peer.id);
-    const dh = peer.dh ?? view?.members.get(peer.id)?.keys.dh;
-    const valid = !gone && (!view || view.valid.has(peer.id));
-    const addresses = valid ? (cleanServerAddresses(peer.addresses) ?? this.profileAddresses(peer.id)) : undefined;
-    return {
-      t: "peer", serverId: peer.id, state: gone ? "gone" : peer.state, since: peer.since,
-      ...(dh ? { dh } : {}), ...(addresses ? { addresses } : {}),
-    } as MessageOf<"peer">;
-  }
-
-  private profileAddresses(member: string): ServerAddresses | undefined {
-    try {
-      const parsed = peerAddresses(this.host.roster?.profile?.(member, "addresses") ?? null);
-      return cleanServerAddresses({
-        ...(parsed.tailnet ? { tailnet: parsed.tailnet } : {}),
-        ...(parsed.relay ? { relay: parsed.relay } : {}),
-      });
-    } catch {
-      return undefined;
-    }
-  }
-
-  private peerList(): WelcomeServer[] {
-    try { return (this.host.tables?.peers() ?? []).slice(0, 63).map((peer) => this.peerEntry(peer)); } catch (error) { this.host.log(`session: peers: ${errorText(error)}`); return []; }
+    return { id: this.host.serverId, name: this.host.serverName, state: "live", since: this.host.startedAt };
   }
 
   private queueSub(stream: StreamId, cursor: MessageOf<"sub">["cursor"]): void {
@@ -377,36 +214,13 @@ export abstract class SessionCore {
     if (!reader || this.state !== "open") return;
     const refused = this.subRefusal(stream);
     if (refused) { this.host.log(`session: sub ${stream} refused (${refused})`); return; }
-    const tables = this.host.tables;
-    if (tables?.isPeerTable(stream)) {
-      // M3 step 7: a peer's `srv:` table comes from this server's copy as `rows` batches, never from the log hub.
-      this.tableFeeds.get(stream)?.close();
-      this.tableFeeds.set(stream, tables.subscribe(stream, cursor, (frame) => this.sendWire(frame)));
-      return;
-    }
-    const pass = this.host.passThrough;
-    if (pass?.isPeerStream(stream)) {
-      // M3 step 8: a bot a peer owns: the sub passes through to its owner; frames come back unchanged.
-      // Live text across servers: the owner's live frames for this leg go through this connection's LiveGate (≤ 10
-      // frames/s on the connection, as for this server's own bots); a resync (the front end's, or the gate's) goes to
-      // the owner.
-      this.legs.get(stream)?.close();
-      this.gate.remove(stream);
-      let leg: { liveResync?(): void } | null = null;
-      const live = this.state === "open" ? this.gate.add(stream, () => leg?.liveResync?.()) : undefined;
-      const opened = pass.open(stream, cursor, (frame) => this.send(frame, stream), live);
-      leg = opened;
-      this.legs.set(stream, opened);
-      return;
-    }
     let result = await reader.sub(stream, cursor);
     if (!result.ok && result.reason === "unknown stream" && stream.startsWith("bot:")) {
-      // A bot the core has but whose stream was not made yet (made at start, or by its first event).
       if (await this.host.ensureBotStream(stream.slice(4))) result = await reader.sub(stream, cursor);
     }
     if (!result.ok) { this.host.log(`session: sub ${stream} refused (${result.reason})`); return; }
+    const tables = this.host.tables;
     if (tables?.isOwnTable?.(stream)) {
-      // M5-14e: the own table's plugin rows, whole at each (re)sub (no cursor: the log's is not the table's), then deltas.
       this.ownFeeds.get(stream)?.close();
       this.ownFeeds.set(stream, tables.subscribe(stream, null, (frame) => {
         const own = ownTableFrame(frame);
@@ -414,8 +228,6 @@ export abstract class SessionCore {
       }));
     }
     if (stream.startsWith("bot:") && !this.lives.has(stream) && this.state === "open") {
-      // M1: the live subscription starts with the log one, not after the catch-up batches (§9.4); the receiver takes a
-      // whole-segment frame at any time, so text is only shown early, never lost.
       let subscription: LiveSubscription | null = null;
       const send = this.gate.add(stream, () => subscription?.resync());
       subscription = this.host.live.subscribe(stream, send);
@@ -424,10 +236,6 @@ export abstract class SessionCore {
   }
 
   private unsub(stream: StreamId): void {
-    const leg = this.legs.get(stream);
-    if (leg) { leg.close(); this.legs.delete(stream); this.gate.remove(stream); return; }
-    const feed = this.tableFeeds.get(stream);
-    if (feed) { feed.close(); this.tableFeeds.delete(stream); return; }
     this.ownFeeds.get(stream)?.close();
     this.ownFeeds.delete(stream);
     this.reader?.unsub(stream);
@@ -436,35 +244,25 @@ export abstract class SessionCore {
     this.gate.remove(stream);
   }
 
-  /** A reset makes the live receiver start over: ask for the whole segment. */
   private onLogFrame(message: Message): void {
     if (message.t === "reset" && this.lives.has(message.stream)) this.gate.resync(message.stream);
   }
 
   private history(request: MessageOf<"history">): void {
     if (this.subRefusal(request.stream)) return;
-    const pass = this.host.passThrough;
-    if (pass?.isPeerStream(request.stream)) { pass.history(request, (page) => this.send(page, `history of ${request.stream}`)); return; }
     const page = this.reader?.history(request);
     if (page) { this.send(page, `history of ${request.stream}`); return; }
-    // An unknown line (2.x answers not_found): an empty page of the current incarnation ends the paging.
     const row = readStream(this.host.hub.reader(), request.stream);
     if (row) this.send({ t: "history.page", req: request.req, stream: request.stream, logId: row.logId as MessageOf<"history.page">["logId"], messages: [], hasMore: false, older: 0 });
   }
 
-  // ---------------------------------------------------------------------------------------------
-  // Commands and requests
-
-  // The command half lives in session-commands.ts (M7-S91); one-line delegates keep these names here.
   private queueCmd(body: CmdBody): void { this.commands.queueCmd(body); }
   protected cmd(body: CmdBody): Promise<void> { return this.commands.cmd(body); }
   private queueCancel(message: MessageOf<"cancel">): void { this.commands.queueCancel(message); }
   private admin(message: MessageOf<"admin">): Promise<void> { return this.commands.admin(message); }
   private req(message: MessageOf<"req">): Promise<void> { return this.commands.req(message); }
-  private peerRead(message: MessageOf<"content.get"> | MessageOf<"content.credit"> | MessageOf<"content.cancel">): void { this.commands.peerRead(message); }
   private content(message: MessageOf<"content.find"> | MessageOf<"content.open">): Promise<void> { return this.commands.content(message); }
 
-  /** True when this cancel is not this session's to send (it was answered with a `bye`). */
   protected cancelRefusal(_message: MessageOf<"cancel">): boolean { return false; }
 }
 
@@ -472,12 +270,4 @@ export abstract class SessionCore {
 export function streamOf(message: Message): string | undefined {
   const stream = (message as { stream?: unknown }).stream;
   return typeof stream === "string" ? stream : undefined;
-}
-
-function cleanServerAddresses(addresses?: ServerAddresses): ServerAddresses | undefined {
-  if (!addresses) return undefined;
-  const out: ServerAddresses = {};
-  if (addresses.tailnet) out.tailnet = addresses.tailnet;
-  if (addresses.relay) out.relay = addresses.relay;
-  return out.tailnet || out.relay ? out : undefined;
 }

@@ -18,7 +18,8 @@
 //   caught up and passed on verbatim, and ignored by what reads the known kinds; nothing here refuses or drops them.
 //
 // Only `rows` go to peers (M3 brief Q1); the `srv:` entry stream stays the local window's feed.
-import { canonicalJson, type LogId } from "../../protocol";
+import { canonicalJson, type Cursor, type LogId, type MessageOf, type StreamId, type WireMessage } from "../../protocol";
+import { listRetired } from "../log/log-store";
 import { FRAME_LIMIT } from "../../protocol/frame";
 import { TOMBSTONE_KEEP_MS, ROWS_LIMIT, rowBodySchema, type Rows, type TableRow } from "../../protocol/table-rows";
 import type { Db } from "../store";
@@ -215,4 +216,141 @@ export function applyRows(copy: TableCopy, parts: readonly Rows[]): TableCopy {
   }
   if (parts[parts.length - 1].more) throw new Error("applyRows: the batch's last part has more: true");
   return { rev: after === 0 ? to : Math.max(copy.rev, to), rows };
+}
+
+// ---------------------------------------------------------------------------------------------
+// Own-table feed (single-machine): serves this server's own `srv:<self>` table rows to local front ends.
+
+/** How often the own table's rev is checked for rows written outside `notify`. */
+export const OWN_TABLE_POLL_MS = 1_000;
+
+type FeedSink = (message: WireMessage) => boolean;
+
+interface OwnFeed {
+  stream: string;
+  logId: string | null;
+  sentTo: number;
+  sink: FeedSink;
+  closed: boolean;
+}
+
+export interface TableFeedsOptions {
+  /** A reader connection (sees every committed write). */
+  reader: () => Db;
+  /** This server's own table stream, `srv:<self>`. */
+  ownStream: string;
+  log?: (line: string) => void;
+  pollMs?: number;
+}
+
+function streamLogId(db: Db, stream: string): string | null {
+  const row = db.prepare("SELECT logId FROM streams WHERE stream = ?").get(stream);
+  return row ? String(row.logId) : null;
+}
+
+/** `reset` for a reader at `readerLogId`: every retired logId of the stream, and the reader's own if never known here. */
+export function tableReset(db: Db, stream: string, logId: string, readerLogId: string): MessageOf<"reset"> {
+  const retired = listRetired(db, stream);
+  const listed = retired.map(({ logId: old, keptSeq }) => ({ logId: old as LogId, keptSeq }));
+  if (!retired.some((old) => old.logId === readerLogId)) listed.push({ logId: readerLogId as LogId, keptSeq: 0 });
+  const reason = retired.length ? retired[retired.length - 1].reason : "restored";
+  const restoredTo = reason === "restored" ? Number(db.prepare("SELECT value FROM meta WHERE key = 'restoredTo'").get()?.value ?? NaN) : NaN;
+  return {
+    t: "reset", stream: stream as StreamId, logId: logId as LogId, retired: listed.slice(-1_000), reason,
+    ...(Number.isSafeInteger(restoredTo) && restoredTo >= 0 ? { restoredTo } : {}),
+  } as MessageOf<"reset">;
+}
+
+/** Serves this server's own `srv:<self>` table stream as `rows` batches to local front-end sessions. */
+export class TableFeeds {
+  private readonly feeds = new Set<OwnFeed>();
+  private readonly log: (line: string) => void;
+  private poll: ReturnType<typeof setInterval> | null = null;
+  private lastOwnRev = -1;
+
+  constructor(private readonly options: TableFeedsOptions) {
+    this.log = options.log ?? (() => undefined);
+  }
+
+  get ownStream(): string { return this.options.ownStream; }
+
+  start(): void {
+    if (this.poll) return;
+    this.poll = setInterval(() => {
+      if (this.feeds.size === 0) return;
+      try {
+        const rev = tableRev(this.options.reader(), this.options.ownStream);
+        if (rev !== this.lastOwnRev) { this.lastOwnRev = rev; this.notify(this.options.ownStream); }
+      } catch (error) { this.log(`tables: ${String((error as Error)?.message ?? error)}`); }
+    }, this.options.pollMs ?? OWN_TABLE_POLL_MS);
+    this.poll.unref?.();
+  }
+
+  close(): void {
+    if (this.poll) clearInterval(this.poll);
+    this.poll = null;
+    for (const feed of this.feeds) feed.closed = true;
+    this.feeds.clear();
+  }
+
+  count(stream: string): number { return [...this.feeds].filter((feed) => feed.stream === stream).length; }
+
+  subscribe(stream: string, cursor: Cursor | null, sink: FeedSink): { close(): void } {
+    if (stream !== this.options.ownStream) return { close: () => undefined };
+    const feed: OwnFeed = { stream, logId: null, sentTo: 0, sink, closed: false };
+    this.feeds.add(feed);
+    this.serve(feed, cursor);
+    return { close: () => { feed.closed = true; this.feeds.delete(feed); } };
+  }
+
+  notify(stream: string): void {
+    if (stream !== this.options.ownStream) return;
+    for (const feed of [...this.feeds]) {
+      if (feed.stream !== stream || feed.closed) continue;
+      if (feed.logId === null) { this.serve(feed, null); continue; }
+      const db = this.options.reader();
+      const logId = streamLogId(db, stream);
+      if (logId === null) continue;
+      if (logId !== feed.logId) { this.serve(feed, { logId: feed.logId as LogId, seq: feed.sentTo }); continue; }
+      if (tableRev(db, stream) > feed.sentTo) this.serve(feed, { logId: feed.logId as LogId, seq: feed.sentTo });
+    }
+  }
+
+  private serve(feed: OwnFeed, cursor: Cursor | null): void {
+    if (feed.closed) return;
+    const db = this.options.reader();
+    let frames: WireMessage[];
+    let logId: string | null;
+    let to = 0;
+    try {
+      const began = !db.inTransaction;
+      if (began) db.exec("BEGIN");
+      try {
+        logId = streamLogId(db, feed.stream);
+        if (logId === null) { frames = []; } else {
+          frames = [];
+          let after = cursor?.seq ?? 0;
+          if (cursor && cursor.logId !== logId) {
+            frames.push(tableReset(db, feed.stream, logId, cursor.logId));
+            after = 0;
+          }
+          const parts = readCatchUp(db, feed.stream, after);
+          to = parts[0]!.to;
+          const nothing = parts.length === 1 && parts[0]!.rows.length === 0 && to === after;
+          if (!(nothing && feed.logId !== null && cursor?.logId === logId)) frames.push(...parts);
+        }
+      } finally {
+        if (began && db.inTransaction) db.exec("COMMIT");
+      }
+    } catch (error) {
+      this.log(`tables: ${feed.stream}: ${String((error as Error)?.message ?? error)}`);
+      return;
+    }
+    if (logId === null) return;
+    for (const frame of frames) {
+      if (!feed.sink(frame)) { feed.closed = true; this.feeds.delete(feed); return; }
+    }
+    feed.logId = logId;
+    feed.sentTo = to;
+  }
 }

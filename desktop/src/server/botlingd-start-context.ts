@@ -1,84 +1,50 @@
-// The state `Botlingd.start` builds up phase by phase (M7-S84), as types only: `StartContext` is what the phases have made so far,
-// `Later` is what a closure made in an early phase reads once a later phase has made it. `D` is the server itself: `StartDaemon` for
-// the phases in botlingd-start.ts, the `Botlingd` class in botlingd.ts (a type parameter, so no file here imports botlingd.ts).
+// The state `Botlingd.start` builds up phase by phase, as types only: `StartContext` is what the phases have made so
+// far, `Later` is what a closure made in an early phase reads once a later phase has made it.
 import type { Core } from "../core/server";
 import type { DataDirLock } from "../core/store/data-dir-lock";
+import type { BotlingdOptions } from "./botlingd-config";
 import type { BotlingdEngine } from "./botlingd-engine";
-import type { BotlingdOptions } from "./botlingd-cluster";
 import type { DbBotStores } from "./botstore";
 import type { ContentService } from "./content";
-import type { ChunkCache, PeerCacheBudget } from "./content/chunk-cache";
-import type { PeerContent, PeerContentOwner } from "./content/peer-content";
 import type { PluginContentRead } from "./content/plugin-read";
-import type { RemoteContent } from "./content/remote";
 import type { BotExports } from "./exports";
 import type { fixedIds } from "./fixed-ids";
-import type { Directory, Forwarder, OwnerInbox, ServerOrigin } from "./forward";
-import type { ClusterSetup, loadOrCreateServerIdentity } from "./identity";
 import type { CoreEngine, IntentRuntime } from "./intents";
 import type { LiveChannel } from "./live";
 import type { LogHub } from "./log";
-import type { listenPort, LoopbackListener, RelayConnector } from "./net";
-import type { PairingService, ServerJoin } from "./pairing";
-import type { peerTimers, PeerSessions, RelayAddress } from "./peer";
 import type { PluginAdmin } from "./plugin-admin";
-import type { PassThrough, PassThroughOwner, PeerLogCache, PeerTables, SummaryRows, TableFeeds } from "./replica";
+import type { TableFeeds } from "./replica";
 import type { PluginHashCache } from "./replica/plugin-rows";
-import type { Gossip, PrefsStore, RosterStore } from "./roster";
-import type { BotlingdPaths, RemoteSessions, SessionServer } from "./session";
+import type { BotlingdPaths, SessionServer } from "./session";
 import type { ShellBridge } from "./shell-bridge";
 import type { ServerStore } from "./store";
 import type { createUtilityHostLauncher } from "./utility-process";
 
-/**
- * Values that a closure made in an early phase of `Botlingd.start` reads after a later phase has made them. Before then a
- * call finds the empty value and answers "not ready" (fail closed), as it did when `start` was one function.
- */
-/** What the phases in botlingd-start.ts read of the server itself (`Botlingd` satisfies it, so that file does not import botlingd.ts). */
+/** What the phases in botlingd-start.ts read of the server itself (`Botlingd` satisfies it). */
 export interface StartDaemon {
   readonly token: string;
-  listener: LoopbackListener | null;
-  relay: RelayConnector | null;
-  relayAddress: RelayAddress | null;
-  useRelay(url: string | null): Promise<void>;
 }
 
 export interface Later<D = StartDaemon> {
-  /** `peers` as a nullable view (machine names): null until the peer sessions exist. */
-  peerSessions: PeerSessions | null;
-  /** M3 step 3: peer servers. Set by `startPeers`; earlier phases use it only in callbacks that run once sessions exist. */
-  peers: PeerSessions;
-  /** Plugin content reads through peers (set by `startSessions`). */
+  /** Plugin content reads on this server (set by `startSessions`). */
   pluginRead: PluginContentRead | null;
-  /** M5-13b/M5-13c: publishes one plugin:<name> row per installed plugin (plus audit rows for bot writes) and keeps machine.pluginsDigest current. */
+  /** Publishes one `plugin:<name>` row per installed plugin (plus audit rows for bot writes). */
   syncPlugins: (force?: boolean) => Promise<void>;
-  /** M5-04c: this server as its own command origin (a call before the origin is built is "not ready"). */
-  origin: ServerOrigin | null;
-  /** M3 step 6: the server's own summary rows in its srv: table (written from what the event tap stores). */
-  summary: SummaryRows | null;
-  /** The server itself, once it exists (the relay, the listener's port and the token are read through it). */
+  /** The server itself, once it exists (the token is read through it). */
   daemon: D | null;
 }
 
-/** What `Botlingd.start` has made so far. Each phase takes what it reads (`Pick`) and returns what later phases read. */
+/** What `Botlingd.start` has made so far. Each phase takes what it reads and returns what later phases read. */
 export interface StartContext<D = StartDaemon> {
   options: BotlingdOptions;
   env: BotlingdOptions["env"];
   paths: BotlingdPaths;
-  port: ReturnType<typeof listenPort>;
-  timers: ReturnType<typeof peerTimers>;
   log: (line: string) => void;
   later: Later<D>;
   lock: DataDirLock;
   store: ServerStore;
-  identity: Awaited<ReturnType<typeof loadOrCreateServerIdentity>>;
   serverId: string;
-  memberId: string;
   ids: ReturnType<typeof fixedIds>;
-  roster: RosterStore;
-  clusterSetup: ClusterSetup;
-  prefs: PrefsStore;
-  gossip: Gossip;
   hub: LogHub;
   live: LiveChannel;
   exports: BotExports;
@@ -92,36 +58,12 @@ export interface StartContext<D = StartDaemon> {
   engine: BotlingdEngine;
   content: ContentService;
   feeds: TableFeeds;
-  peerTables: PeerTables;
   runtime: IntentRuntime;
   pluginHashCache: PluginHashCache;
   readInstalledPlugins: () => ReturnType<PluginHashCache["read"]>;
-  machineRow: (pluginsDigest: string | null) => unknown;
-  summary: SummaryRows;
-  deviceReadable: (member: string) => boolean;
   pluginTimer: NodeJS.Timeout;
   startedAt: number;
-  origin: string | null;
-  relayRoom: { url: string; key: string; room: string } | null;
-  relayAddress: RelayAddress | null;
-  pairing: PairingService;
-  serverJoin: ServerJoin;
-  directory: Directory;
-  forwarder: Forwarder;
-  serverOrigin: ServerOrigin;
-  inbox: OwnerInbox;
-  followed: () => Set<string>;
-  peerBudget: PeerCacheBudget;
-  peerLogs: PeerLogCache;
-  passThrough: PassThrough;
-  passOwner: PassThroughOwner;
   pluginAdmin: PluginAdmin;
   server: SessionServer;
-  chunkCache: ChunkCache;
-  peerContent: PeerContent;
-  peerContentOwner: PeerContentOwner;
-  remoteContent: RemoteContent;
-  remote: RemoteSessions;
-  peers: PeerSessions;
   daemon: D;
 }

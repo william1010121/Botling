@@ -26,7 +26,7 @@
 // Pure TypeScript over the kernel and two ports (the bundle fetcher, the link's rows): no DOM, no Electron, no Node built-ins.
 import type { Kernel, Loader } from "../../../../Web/src/plugin-kernel";
 import { Sha256 } from "../../fe-link/sha256";
-import { contentUrlPath, slotKey, type EntryRef, type Slot } from "../../protocol";
+import { slotKey, type Slot } from "../../protocol";
 import { PluginRow } from "../../protocol/table-rows";
 import { InPageLoader, embeddedFeManifest, type FeManifest, type InPageSource } from "./inpage-loader";
 
@@ -111,75 +111,6 @@ export function bundleMatches(text: string, ref: string): boolean {
 /** The bundle's text, checked against the reference. Rejects when it cannot be had; rejects with `BundleRefusedError` when it does not match. */
 export type BundleFetcher = (request: BundleRequest) => Promise<string>;
 
-/** What the ticket fetcher needs of the link (fe-link `FeLink` has it). */
-export interface BundleTicketPort {
-  readonly server: string | null;
-  remoteContent(message: { t: "content.ticket"; owner: string; id: string; entry: { stream: string; seq: number }; plugin: string }): Promise<{ t: string; ticket?: unknown; reason?: unknown }>;
-}
-
-export interface TicketFetcherOptions {
-  link: BundleTicketPort;
-  /** The origin the content URL is made relative to: the page's own, or (the desktop's main) the server's loopback listener, asked at each fetch; null: none now. */
-  base: string | (() => string | null);
-  fetch?: typeof fetch;
-  /** How many fetched bundles are kept (default 32). */
-  keep?: number;
-  /**
-   * How long the server has to answer the ticket (default 10 s). A session that does not serve `content.ticket` (the window's local one, which drops
-   * it) never answers; without a limit the frame that asked (the Note tab, any plugin panel) waits for ever and draws nothing.
-   */
-  ticketMs?: number;
-}
-
-/** `ms` for a promise; the timer is always cleared. */
-function within<T>(asked: Promise<T>, ms: number, what: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(what)), ms);
-    asked.then((value) => { clearTimeout(timer); resolve(value); }, (error) => { clearTimeout(timer); reject(error); });
-  });
-}
-
-/**
- * Fetches a plugin's bundle over the content path (M7-09a): a plugin-bound ticket for the plugin's row entry of the attached server
- * (`srv:<self>`, `seq: 1`: the entry is the row, not a line), then the ticketed `/v3/c/` URL. The bytes must hash to the reference
- * (nothing else is ever returned). The plugin named in the ticket and the URL is the one the request names.
- */
-export function ticketBundleFetcher(options: TicketFetcherOptions): BundleFetcher {
-  const kept = new Map<string, Promise<string>>();
-  const keep = options.keep ?? 32;
-  const run = async (plugin: string, ref: string, server: string): Promise<string> => {
-    const entry = { stream: `srv:${server}`, seq: 1 };
-    const answer = await within(options.link.remoteContent({ t: "content.ticket", owner: server, id: ref, entry, plugin }), options.ticketMs ?? 10_000, "the server did not answer the ticket for the web part");
-    if (answer.t !== "content.granted" || typeof answer.ticket !== "string") throw new Error(`no ticket for the web part (${String(answer.reason ?? answer.t).slice(0, 60)})`);
-    const base = typeof options.base === "function" ? options.base() : options.base;
-    if (!base) throw new Error("the server has no content address");
-    const url = base.replace(/\/+$/, "") + contentUrlPath({ owner: server, id: ref, variant: "original", entry: entry as EntryRef, ticket: answer.ticket, plugin });
-    const response = await (options.fetch ?? globalThis.fetch.bind(globalThis))(url, { cache: "no-store" });
-    if (!response.ok) throw new Error(`the web part could not be read (${response.status})`);
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.byteLength > MAX_BUNDLE_BYTES) throw new BundleRefusedError("the web part is too large");
-    if (sha256Of(bytes) !== ref) throw new BundleRefusedError("the bytes are not the web part its row names");
-    // The byte order mark stays in the text: the consumers hash it back to the same bytes (`bundleMatches`).
-    try {
-      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-    } catch {
-      throw new BundleRefusedError("the web part is not UTF-8 text");
-    }
-  };
-  return ({ plugin, ref }) => {
-    const server = options.link.server;
-    if (!server) return Promise.reject(new Error("not attached to a server"));
-    if (!PLUGIN_NAME.test(plugin) || !WEB_REF.test(ref)) return Promise.reject(new Error("not a plugin and a web part reference"));
-    const key = `${server}\u0000${plugin}\u0000${ref}`;
-    const held = kept.get(key);
-    if (held) return held;
-    const asked = run(plugin, ref, server);
-    kept.set(key, asked);
-    asked.catch(() => { if (kept.get(key) === asked) kept.delete(key); });
-    while (kept.size > keep) kept.delete(kept.keys().next().value as string);
-    return asked;
-  };
-}
 
 // ---------------------------------------------------------------------------------------------
 // The loader

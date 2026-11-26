@@ -36,7 +36,7 @@ export interface CoreClientOptions {
   app?: (op: AppOp, args: Record<string, string>) => Promise<{ ok: boolean; file?: string; error?: string; data?: unknown }>;
 }
 import { RendererAdapter, type LinkPort } from "./renderer-adapter";
-import { BundleRefusedError, MAX_BUNDLE_BYTES, ticketBundleFetcher, type BundleFetcher, type BundleTicketPort } from "../renderer/shell/row-loader";
+import { BundleRefusedError, MAX_BUNDLE_BYTES, type BundleFetcher } from "../renderer/shell/row-loader";
 import type { RequestVia } from "../renderer/client";
 import { unixDial } from "./unix-dial";
 import { INHERITED_IMPORT_VARS } from "../server/inherited-env";
@@ -141,12 +141,15 @@ const BUNDLE_REF = /^sha256:([0-9a-f]{64})$/;
  * the ticket fetcher alone never answers and every plugin panel stays blank). The bytes are the hash's or nothing (opened without following a
  * link, the same file the one stat saw, read back and hashed); a file that is not there (another server's bundle) goes to `fallback`.
  */
-export function localBundleFetcher(serverDir: string, fallback: BundleFetcher): BundleFetcher {
+export function localBundleFetcher(serverDir: string, fallback?: BundleFetcher): BundleFetcher {
   const dir = join(serverDir, "plugin-bundles");
   return async (request) => {
     const match = BUNDLE_REF.exec(request.ref);
     const bytes = match ? readBundleFile(join(dir, match[1]!), request.ref) : null;
-    if (!bytes) return fallback(request);
+    if (!bytes) {
+      if (fallback) return fallback(request);
+      throw new Error("the web part is not on this machine");
+    }
     try { return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); } catch { throw new BundleRefusedError("the web part is not UTF-8 text"); }
   };
 }
@@ -164,9 +167,6 @@ function readBundleFile(path: string, ref: string): Buffer | null {
     } finally { closeSync(fd); }
   } catch { return null; }
 }
-
-/** botlingd writes its loopback listener's port here (server/net/http.ts LISTEN_FILE) in its data folder. */
-const LISTEN_FILE = "botlingd.listen.json";
 
 const SHELL_OPS: Record<string, AppOp> = {
   "shell.screenshot": "screenshot", "shell.browser": "browser", "shell.install": "installRelease", "shell.quit": "quit",
@@ -199,16 +199,6 @@ export class ServerClient {
   content(message: Parameters<FeLink["content"]>[0]): ReturnType<FeLink["content"]> {
     if (!this.link) return Promise.reject(new Error("The Botling server link is not open."));
     return this.link.content(message);
-  }
-
-  /** Content reads over the session (§9A.4, M4-01b): `content.get` / `.credit` / `.cancel` and `onContent`. */
-  postContent(message: Parameters<FeLink["postContent"]>[0]): boolean {
-    return this.link?.postContent(message) ?? false;
-  }
-
-  onContent(req: string, listener: Parameters<FeLink["onContent"]>[1]): () => void {
-    if (!this.link) return () => {};
-    return this.link.onContent(req, listener);
   }
 
   newReq(): string {
@@ -257,7 +247,7 @@ export class ServerClient {
     const port = link as unknown as LinkPort;
     const bundles = this.deps.bundles === null ? undefined : this.deps.bundles
       ? this.deps.bundles(port)
-      : localBundleFetcher(this.paths.serverDir, ticketBundleFetcher({ link: link as unknown as BundleTicketPort, base: () => this.listenBase() }));
+      : localBundleFetcher(this.paths.serverDir);
     const adapter = new RendererAdapter({ link: port, emit: (envelope) => this.options.onEvent(envelope), clock: this.clock, audit: this.options.audit, ...(bundles ? { bundles } : {}) });
     this.adapter = adapter;
     let welcomed = false;
@@ -268,14 +258,6 @@ export class ServerClient {
     });
     adapter.start();
     link.start();
-  }
-
-  /** The server's loopback listener (`http://127.0.0.1:<port>`), or null when it is off or its port was taken. */
-  private listenBase(): string | null {
-    try {
-      const state = JSON.parse(readFileSync(join(this.paths.serverDir, LISTEN_FILE), "utf8")) as { port?: unknown; error?: unknown };
-      return typeof state.port === "number" && Number.isInteger(state.port) && state.port > 0 && !state.error ? `http://127.0.0.1:${state.port}` : null;
-    } catch { return null; }
   }
 
   private async defaultStorage(): Promise<FeStorage> {

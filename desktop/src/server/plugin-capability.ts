@@ -8,7 +8,7 @@
 import type { Db } from "./store";
 import { PluginRow, RowKey } from "../protocol/table-rows";
 import { readRowBody } from "./replica";
-import { mayRunPluginServerPart } from "./botlingd-cluster";
+import { mayRunPluginServerPart } from "./botlingd-config";
 
 /** What `Core` asks about a plugin: `orchestrate` (may start workers at all) and `installed` (needs no card per worker). */
 export type PluginCapabilityName = "orchestrate" | "installed";

@@ -39,6 +39,7 @@
 import type { Command } from "../../contract";
 import { queueKey, Scope, type CmdBody, type Cursor, type LogId, type MessageOf, type Outcome, type Slot, type Via } from "../../protocol";
 import { PluginRow } from "../../protocol/table-rows";
+import { SERVER_NAME } from "../botlingd-config";
 import { ownTableStream, readRowBody } from "../replica/tables";
 import type { Command as StoreCommand, Db } from "../store";
 import { checkBasis, checkTarget, dbBasisReader, localOnly } from "./basis";
@@ -54,13 +55,8 @@ export type SlotReply = CmdResultMessage | CmdRetryMessage;
 /** Where the messages about one copy of a command go (the session that sent it). */
 export type ReplySink = (message: SlotReply) => void;
 
-/**
- * What every `receive` caller passes: the scope its accepting server stated (never optional), and where replies go.
- * `peer` (M7-12c, R1): the peer server whose session delivered this copy (a forwarded command); the owner checks it is
- * still a valid server where it decides the slot (`slotAuthorize`), for a held copy too. `null` = a peer session that
- * names no peer (refused); undefined = not a forwarded copy (the local socket, a device, the window), unchanged.
- */
-export interface ReceiveOptions { scope: Scope; reply?: ReplySink; peer?: string | null }
+/** What every `receive` caller passes: the scope its accepting server stated (never optional), and where replies go. */
+export interface ReceiveOptions { scope: Scope; reply?: ReplySink }
 
 /**
  * The scope the caller stated, or a TypeError (fail closed, L-009). The envelope's own `body.scope` is never read:
@@ -83,8 +79,6 @@ export interface SlotInput {
   inc: LogId;
   cmd: Command;
   scope: Scope;
-  /** The peer server that delivered this copy (`ReceiveOptions.peer`); never part of `hash`. */
-  peer?: string | null;
   basis?: Cursor;
   /** The plugin the command came from (N1): checked against this owner's grant for `codeHash` (M5-15). */
   via?: Via;
@@ -144,7 +138,7 @@ export interface SlotEngineOptions {
   heldLimit?: number;
 }
 
-interface HeldCopy { body: CmdBody; scope: Scope; reply?: ReplySink; peer?: string | null }
+interface HeldCopy { body: CmdBody; scope: Scope; reply?: ReplySink }
 
 /** This server's `plugin:<name>` row, or null when there is none or it cannot be read (fail closed: no row, no grant). */
 function readPluginRow(tx: Db, plugin: string): PluginRow | null {
@@ -168,16 +162,6 @@ function installedPlugins(tx: Db): string[] | null {
   }
 }
 
-/** The name this machine gives itself in its `machine` row, else its server id (never empty). */
-function ownServerName(tx: Db): string {
-  try {
-    const stream = ownTableStream(tx);
-    const machine = readRowBody(tx, stream, "machine") as { name?: unknown } | null;
-    return typeof machine?.name === "string" && machine.name ? machine.name : stream.slice("srv:".length);
-  } catch {
-    return "this server";
-  }
-}
 
 const queueOf = (slot: Slot): QueueRef => ({ origin: slot.origin, originEpoch: slot.originEpoch, target: slot.target });
 const truncate = (text: string) => (text.length > DETAIL_LIMIT ? `${text.slice(0, DETAIL_LIMIT - 1)}…` : text);
@@ -231,7 +215,7 @@ export class SlotEngine {
    * The scope and origin check alone (§11.3 "origin invalid or scope forbids"), read-only. Legacy apply runs it before a
    * command's handler, so a command the owner would refuse never runs its handler (the slot is then decided as usual).
    */
-  denies(tx: Db, input: { slot: Slot; cmd: Command; scope: Scope; via?: Via; peer?: string | null }): { reason: "scope" | "origin" | "grant"; detail?: string } | null {
+  denies(tx: Db, input: { slot: Slot; cmd: Command; scope: Scope; via?: Via }): { reason: "scope" | "origin" | "grant"; detail?: string } | null {
     // §11.3 / D53 / M5-15: the device's scope first (N7), then the plugin's installed state (by name, not by code hash), read from this
     // owner's own `srv:` row inside the decision transaction. Only the owner refuses for a grant (D58).
     const denied = this.authorize(tx, input);
@@ -241,8 +225,8 @@ export class SlotEngine {
       if (input.cmd.type === "plugin.grant") return { reason: "grant", detail: "plugin.grant cannot be sent by a plugin" };
       const installed = installedPlugins(tx);
       // L-009: without the list of installed plugins the nested-name guard cannot run, so the grant check refuses.
-      if (installed === null) return { reason: "grant", detail: `plugin ${input.via.plugin} may not do this on ${ownServerName(tx)}` };
-      const decision = grantAllows(readPluginRow(tx, input.via.plugin), input.via, input.cmd, ownServerName(tx), installed);
+      if (installed === null) return { reason: "grant", detail: `plugin ${input.via.plugin} may not do this on ${SERVER_NAME}` };
+      const decision = grantAllows(readPluginRow(tx, input.via.plugin), input.via, input.cmd, SERVER_NAME, installed);
       if (!decision.ok) return { reason: "grant", detail: decision.detail };
       return null;
     }
@@ -265,14 +249,13 @@ export class SlotEngine {
     const scope = requiredSlotScope(options, "slots");
     const input: SlotInput = {
       slot: body.slot, floor: body.floor, inc: body.inc, cmd: body.cmd, scope, basis: body.basis, ...(body.via ? { via: body.via } : {}),
-      ...(options.peer !== undefined ? { peer: options.peer } : {}),
       hash: cmdHash({ cmd: body.cmd, scope, basis: body.basis, via: body.via }),
     };
     let holdResult: ReceiveStatus = { status: "held" };
     const step = await this.options.submit((tx) => {
       const decided = this.step(tx, input);
       // Kept in memory inside the transaction's turn, so a predecessor later in the same batch finds it when it pumps.
-      if (decided.kind === "hold") holdResult = this.hold(input.slot, { body, scope, reply: options.reply, peer: options.peer });
+      if (decided.kind === "hold") holdResult = this.hold(input.slot, { body, scope, reply: options.reply });
       return decided;
     });
     if (step.kind === "retry") {
@@ -405,7 +388,7 @@ export class SlotEngine {
   private decide(tx: Db, input: SlotInput): { outcome: Outcome; seq: number } {
     const { log } = this.options;
     let outcome: Outcome;
-    const denied = this.denies(tx, { slot: input.slot, cmd: input.cmd, scope: input.scope, via: input.via, ...(input.peer !== undefined ? { peer: input.peer } : {}) });
+    const denied = this.denies(tx, { slot: input.slot, cmd: input.cmd, scope: input.scope, via: input.via });
     if (denied) {
       outcome = { kind: "refused", reason: denied.reason, ...(denied.detail ? { detail: truncate(denied.detail) } : {}) };
     } else {
@@ -475,7 +458,7 @@ export class SlotEngine {
       copies.delete(n);
       if (copies.size === 0) this.held.delete(key);
       // A copy that fails (the store refused the transaction) is dropped; the sender re-sends it.
-      await this.receive(copy.body, { scope: copy.scope, reply: copy.reply, ...(copy.peer !== undefined ? { peer: copy.peer } : {}) }).catch(() => undefined);
+      await this.receive(copy.body, { scope: copy.scope, reply: copy.reply }).catch(() => undefined);
     }
   }
 }

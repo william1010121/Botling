@@ -1,7 +1,6 @@
 // Browser-safe PDF quote markup parser and writer for Notes (§9A.8, D74 Q-C8).
 // Kept independent of note-format.ts so web-v3 bundles never pull in node:crypto.
-import { EntryRef } from "../protocol/content-url";
-import { ContentId, ServerId } from "../protocol/ids";
+import { ContentId, EntryRef, ServerId } from "../protocol/ids";
 
 const PDF_QUOTE_NAME_MAX = 200;
 const PDF_QUOTE_TEXT_MAX = 4_000;

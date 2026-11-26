@@ -33,19 +33,18 @@
 //
 // Pure TypeScript over two ports (the link, and the renderer's event sink): no Electron, no Node built-ins.
 import {
-  type BotView, type Command, type Event, type MessageView, type ResultOf, type WireError,
+  type Command, type Event, type MessageView, type ResultOf, type WireError,
 } from "../contract";
 import { z } from "zod";
 import {
-  slotKey,
+  PluginName, slotKey,
   type Entry, type MessageOf, type StreamId, type Target, type Via,
 } from "../protocol";
-import { PluginName } from "../protocol/content-url";
-import { PluginRow, type SummaryRow } from "../protocol/table-rows";
-import type { ConnModel, FeLinkEvent, OutboxItem, ServerView } from "../fe-link";
+import { PluginRow } from "../protocol/table-rows";
+import type { ConnModel, FeLinkEvent, OutboxItem } from "../fe-link";
 import type { RequestVia } from "../renderer/client";
 import {
-  botIdOf, botOfStream, botViewOfSummary, CARD_COMMANDS, emptyChat, pendingLineId, READ_COMMANDS, streamOf,
+  botIdOf, botOfStream, CARD_COMMANDS, emptyChat, pendingLineId, READ_COMMANDS, streamOf,
   type AdapterAnswer, type BotModel, type ChatSnapshot, type RendererAdapterOptions, type Snapshot,
 } from "./adapter-types";
 import { AdapterEntries } from "./adapter-entries";
@@ -53,7 +52,7 @@ import { BundleRefusedError } from "../renderer/shell/row-loader";
 import { panelByRef, rowWeb, specsByRef } from "./web-by-ref";
 
 // The names that used to be defined here, still exported from this path.
-export { NOTICE_ID, botViewOfSummary, noticeText, pendingLine, pendingLineId, peerNoticeText, READ_COMMANDS } from "./adapter-types";
+export { NOTICE_ID, noticeText, pendingLine, pendingLineId, READ_COMMANDS } from "./adapter-types";
 export type { AdapterAnswer, LinkPort, RendererAdapterOptions } from "./adapter-types";
 
 export const RequestViaSchema = z.strictObject({ plugin: PluginName });
@@ -82,7 +81,6 @@ export class RendererAdapter {
   constructor(private readonly options: RendererAdapterOptions) {
     this.entries = new AdapterEntries(options, {
       models: this.models, chatBase: this.chatBase, shown: () => this.shown,
-      peerOf: (botId) => this.peerOf(botId), serverView: (id) => this.serverView(id),
       clearPluginsWeb: () => { this.pluginsWeb = null; },
     });
   }
@@ -140,8 +138,6 @@ export class RendererAdapter {
       if (cmd.type === "chat.snapshot") return { ok: true, result: await this.snapshot(cmd.botId, cmd.haveComponents) };
       if (cmd.type === "chat.history") return { ok: true, result: await this.history(cmd) };
       if (cmd.type === "chat.shown" && cmd.botId) this.show(cmd.botId);
-      // A peer's bot: the window hints go nowhere (the attached server's core does not have the bot; M3 step 11).
-      if ((cmd.type === "chat.shown" || cmd.type === "chat.read") && cmd.botId && this.peerOf(cmd.botId)) return { ok: true, result: {} };
       // F1 (M6-06): plugin secrets never enter the durable outbox (fe-link.sqlite); send as a non-persisted req.
       if (cmd.type === "plugins.secret") return await this.read(cmd);
       if (READ_COMMANDS.has(cmd.type)) return await this.read(cmd);
@@ -229,8 +225,9 @@ export class RendererAdapter {
     if (moved && this.served && full) this.emitEvent({ type: "plugins.updated", plugins: full });
   }
 
-  /** `serverId`: whose `plugin:` row stamps the hash: the attached server's, or a peer bot's owner for its link button (M5-09). */
-  private resolveVia(via: RequestVia, serverId: string | null = this.options.link.server): Via | null {
+  /** Stamps `via` with the plugin's current code hash from this server's `plugin:` row. */
+  private resolveVia(via: RequestVia): Via | null {
+    const serverId = this.options.link.server;
     const table = serverId ? this.options.link.table?.(serverId) ?? null : null;
     const rawRow = table?.rows.get(`plugin:${via.plugin}`);
     const parsedRow = rawRow ? PluginRow.safeParse(rawRow) : null;
@@ -242,10 +239,10 @@ export class RendererAdapter {
    * `viaServer`: whose `plugin:` row stamps `via`. The attached server's by default: a frame runs that machine's code, so its
    * hash goes even to a peer's bot, whose owner refuses another version (C7). Only `linkCommand` passes a peer (M5-09).
    */
-  private async command(cmd: Command, via?: RequestVia, viaServer: string | null = this.options.link.server): Promise<AdapterAnswer> {
+  private async command(cmd: Command, via?: RequestVia): Promise<AdapterAnswer> {
     const botId = botIdOf(cmd);
-    const missing = (): AdapterAnswer => ({ ok: false, error: { code: "forbidden", message: `not sent: the plugin is not installed on ${viaServer === this.options.link.server ? "this" : "that"} machine` } });
-    if (via && !this.resolveVia(via, viaServer)) return missing();
+    const missing = (): AdapterAnswer => ({ ok: false, error: { code: "forbidden", message: "not sent: the plugin is not installed on this machine" } });
+    if (via && !this.resolveVia(via)) return missing();
     if (cmd.type.startsWith("plugins.")) this.pluginsWeb = null;
     let target: Target;
     if (botId) target = streamOf(botId);
@@ -262,7 +259,7 @@ export class RendererAdapter {
     // Authority at use (L-008): re-read the plugin row after any await so hot swaps or uninstalls never stamp a stale hash.
     let resolvedVia: Via | undefined;
     if (via) {
-      const fresh = this.resolveVia(via, viaServer);
+      const fresh = this.resolveVia(via);
       if (!fresh) return missing();
       resolvedVia = fresh;
     }
@@ -296,18 +293,16 @@ export class RendererAdapter {
     if (this.attached() || !this.base) {
       if (!this.attached()) await this.whenAttached();
       try {
-        // A peer's bot is not in the attached server's core: its chat comes from its bot stream only (M3 step 11).
-        const peer = botId ? this.peerOf(botId) : null;
         const held = this.base && this.componentsStamp ? this.componentsStamp : null;
         const eventsBefore = this.componentEvents;
-        const answer = await this.options.link.request({ type: "chat.snapshot", ...(botId && !peer ? { botId } : {}), ...(held ? { haveComponents: held } : {}) }) as Snapshot;
+        const answer = await this.options.link.request({ type: "chat.snapshot", ...(botId ? { botId } : {}), ...(held ? { haveComponents: held } : {}) }) as Snapshot;
         const { epoch: _epoch, seq: _seq, chat, componentsStamp, componentsUnchanged, ...rest } = answer;
         // Left out because this adapter holds that version: the list it holds stays (it is what the events kept up to date).
         const components = componentsUnchanged && this.base ? this.base.components : rest.components;
-        this.base = { ...rest, components, bots: this.withPeerBots(rest.bots) };
+        this.base = { ...rest, components };
         this.componentsStamp = componentsStamp && this.componentEvents === eventsBefore ? componentsStamp : null;
-        if (chat && !peer) this.chatBase.set(chat.botId, chat);
-        if (!peer) botId = chat?.botId ?? botId;
+        if (chat) this.chatBase.set(chat.botId, chat);
+        botId = chat?.botId ?? botId;
         fresh = true;
       } catch (error) {
         if (!this.base) throw error;
@@ -455,59 +450,9 @@ export class RendererAdapter {
     this.renderNotice();
   }
 
-  // -------------------------------------------------------------------------------------------
-  // Other servers (M3 step 11)
-
-  /** The server that owns a bot when it is not the attached one; null for the attached server's own bots. */
-  private peerOf(botId: string): string | null {
-    const owner = this.options.link.ownerOf?.(streamOf(botId)) ?? null;
-    return owner && owner !== this.options.link.server ? owner : null;
-  }
-
-  private serverView(id: string | null): ServerView | null {
-    if (!id) return null;
-    return this.options.link.servers?.().find((server) => server.id === id) ?? null;
-  }
-
-  /** The peers' bots (from their summary rows) after the attached server's own, each once. */
-  private peerBots(): BotView[] {
-    const link = this.options.link;
-    if (!link.servers || !link.table) return [];
-    const found: BotView[] = [];
-    for (const server of link.servers()) {
-      if (server.self) continue;
-      const table = link.table(server.id);
-      if (!table) continue;
-      for (const [key, body] of table.rows) if (key.startsWith("bot:")) found.push(botViewOfSummary(key.slice(4), body as SummaryRow));
-    }
-    return found;
-  }
-
-  private withPeerBots(own: BotView[]): BotView[] {
-    const ids = new Set(own.map((bot) => bot.id));
-    return [...own, ...this.peerBots().filter((bot) => !ids.has(bot.id))];
-  }
-
-  /** A peer's table changed: its bots in the list follow; the notice may change with a server's state. */
+  /** Own table plugin rows updated. */
   private onServers(table?: { stream: string; changed: string[]; removed: string[] }): void {
     const server = this.options.link.server;
-    if (table && this.base) {
-      const rows = this.options.link.table?.(table.stream.slice(4))?.rows;
-      const own = new Set((this.base.bots ?? []).map((bot) => bot.id));
-      for (const key of table.changed) {
-        if (!key.startsWith("bot:") || !rows?.has(key)) continue;
-        const bot = botViewOfSummary(key.slice(4), rows.get(key) as SummaryRow);
-        const held = this.base.bots.find((known) => known.id === bot.id);
-        if (held && JSON.stringify(held) === JSON.stringify(bot)) continue;
-        if (!held || this.peerOf(bot.id)) this.emitEvent({ type: "bot.updated", bot });
-        own.add(bot.id);
-      }
-      for (const key of table.removed) {
-        if (!key.startsWith("bot:")) continue;
-        const botId = key.slice(4);
-        if (this.base.bots.some((bot) => bot.id === botId) && !this.peerOf(botId)) this.emitEvent({ type: "bot.removed", botId });
-      }
-    }
     if (table && server && table.stream === `srv:${server}`) this.onOwnPlugins(table);
     this.renderNotice();
   }
