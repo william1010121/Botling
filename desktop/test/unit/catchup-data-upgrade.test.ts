@@ -1,4 +1,4 @@
-import { existsSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { Plugins, type PluginWorld } from "../../src/core/plugins";
@@ -6,21 +6,68 @@ import { folderHash, OFFICIAL } from "../../src/core/plugins/catalog";
 import { PluginHostClient } from "../../src/core/plugins/host-client";
 import { tempDir } from "../helpers";
 
+// The hook runs synchronously at the actual I/O boundary. All other operations use
+// the real filesystem, including the competing writer and the destination publication.
+interface FileHooks {
+  afterRead?(value: string | Buffer): void;
+  beforeLink?(destination: import("node:fs").PathLike): void;
+  beforeSync?(fd: number): void;
+  differentInode?(fd: number, ino: number | bigint): boolean;
+  otherFolder?: string;
+  canonicalPath?(path: string): string;
+}
+const io = vi.hoisted((): FileHooks => ({}));
+vi.mock("node:fs", async original => {
+  const fs = await original<typeof import("node:fs")>();
+  return { ...fs,
+    readFileSync(...args: Parameters<typeof fs.readFileSync>) {
+      const value = fs.readFileSync(...args);
+      io.afterRead?.(value);
+      return value;
+    },
+    fstatSync(...args: Parameters<typeof fs.fstatSync>) {
+      const stat = fs.fstatSync(...args);
+      if (io.differentInode?.(args[0], stat.ino)) return Object.assign(stat, { ino: -1 });
+      return stat;
+    },
+    lstatSync(...args: Parameters<typeof fs.lstatSync>) {
+      const stat = fs.lstatSync(...args);
+      if (stat && io.otherFolder === args[0]) return Object.assign(stat, { ino: -1 });
+      return stat;
+    },
+    fsyncSync(fd: number) {
+      io.beforeSync?.(fd);
+      fs.fsyncSync(fd);
+    },
+    realpathSync: Object.assign((...args: Parameters<typeof fs.realpathSync>) => fs.realpathSync(...args), {
+      native(...args: Parameters<typeof fs.realpathSync.native>) {
+        const path = fs.realpathSync.native(...args);
+        return typeof path === "string" ? io.canonicalPath?.(path) ?? path : path;
+      },
+    }),
+    linkSync(...args: Parameters<typeof fs.linkSync>) {
+      io.beforeLink?.(args[1]);
+      return fs.linkSync(...args);
+    },
+  };
+});
+
 const name = "botling.catchup";
 const cache = JSON.stringify({ "m1-m2-en": { bullets: ["first"], date: 800000000, model: "old", requestedBy: "user" } });
 const legacy = { catchUpEnabledChoice: true, intervalSummaryEnabledChoice: false, catchUpThresholdChoice: 0,
   intervalSummaryThresholdChoice: 77, catchUpModelChoice: " sonnet ", catchUpModelEngine: "claude", summaryPromptChoice: " keep ", unrelated: "private" };
 const dirs: string[] = [];
 afterEach(() => {
+  for (const key of Object.keys(io) as (keyof FileHooks)[]) delete io[key];
   vi.restoreAllMocks();
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function setup(official = true) {
+function setup(official = true, declared = ["unread", "interval", "unreadThreshold", "intervalThreshold", "customThresholds", "model", "engine", "prompt"]) {
   const root = tempDir("catchup-upgrade"); dirs.push(root);
   const folder = join(root, "plugins", name), dir = join(root, "plugin-data", name);
   mkdirSync(folder, { recursive: true });
-  const settings = Object.fromEntries(["unread", "interval", "unreadThreshold", "intervalThreshold", "customThresholds", "model", "engine", "prompt"].map(key =>
+  const settings = Object.fromEntries(declared.map(key =>
     [name + "." + key, { type: ["model", "engine", "prompt"].includes(key) ? "string" : key.endsWith("Threshold") ? "number" : "boolean", title: key }]));
   writeFileSync(join(folder, "package.json"), JSON.stringify({ name, version: "1.0.0", engines: { ccb: "^2.0.0" }, ccb: { host: "host.mjs", contributes: { settings } } }));
   writeFileSync(join(folder, "host.mjs"), "export function activate() {}");
@@ -48,6 +95,13 @@ it("delivers the legacy range cache and only the eight converted preferences to 
   expect(readFileSync(t.target, "utf8")).toBe(cache);
   expect(readFileSync(join(t.root, "catchup-summaries.json"), "utf8")).toBe(cache);
   expect(JSON.parse(readFileSync(join(t.root, "settings.json"), "utf8"))).toEqual(legacy);
+});
+
+it("delivers only declared settings in the first host spec of a partial manifest", async () => {
+  const t = setup(true, ["unread", "model"]);
+  await t.plugins.start();
+  expect(t.sent()?.settings).toEqual({ [name + ".unread"]: true, [name + ".model"]: "sonnet" });
+  expect(readFileSync(t.target, "utf8")).toBe(cache);
 });
 
 it("keeps newer cache, scoped storage and explicit preferences including false, and never reapplies after restart", async () => {
@@ -121,6 +175,119 @@ it.each(["no snapshot", "no revision", "different snapshot"])("skips only the da
   expect(readFileSync(t.target, "utf8")).toBe(cache);
   expect(t.sent()?.settings[name + ".model"]).toBe("sonnet");
 });
+
+it.each([false, true])("keeps the entire cache published after the source read (interrupt settings: %s)", async interrupted => {
+  const t = setup();
+  const newer = JSON.stringify({ "next-range-en": { bullets: ["newer", "完整摘要"], date: 800000001, model: "new" } }, null, 2) + "\n";
+  const state = join(t.root, "plugins.json");
+  const initialState = readFileSync(state, "utf8");
+  if (interrupted) writeFileSync(join(t.root, "settings.json"), "{");
+  let published = false;
+  io.afterRead = value => {
+    if (value !== cache) return;
+    io.afterRead = undefined;
+    mkdirSync(t.dir, { recursive: true });
+    writeFileSync(t.target, newer, { flag: "wx" });
+    published = true;
+  };
+  await t.plugins.start();
+  expect(published).toBe(true);
+  if (interrupted) {
+    expect(t.sent()).toBeUndefined();
+    expect(readFileSync(state, "utf8")).toBe(initialState);
+  } else {
+    expect(t.sent()?.settings[name + ".model"]).toBe("sonnet");
+    expect(JSON.parse(readFileSync(state, "utf8")).catchupDataUpgraded).toBe(true);
+  }
+  expect(readFileSync(t.target)).toEqual(Buffer.from(newer));
+  expect(readdirSync(t.dir)).toEqual(["summaries.json"]);
+
+  writeFileSync(join(t.root, "settings.json"), JSON.stringify(legacy));
+  await t.make().start();
+  expect(readFileSync(t.target, "utf8")).toBe(newer);
+  expect(readFileSync(join(t.root, "catchup-summaries.json"), "utf8")).toBe(cache);
+  expect(JSON.parse(readFileSync(state, "utf8")).catchupDataUpgraded).toBe(true);
+  expect(t.sent()?.settings[name + ".model"]).toBe("sonnet");
+});
+
+it("holds dispatch on a publication I/O error and retries from the unchanged legacy files", async () => {
+  const t = setup();
+  const state = join(t.root, "plugins.json");
+  const initialState = readFileSync(state, "utf8");
+  io.beforeLink = destination => {
+    if (destination !== t.target) return;
+    throw Object.assign(new Error("fixture publication failure"), { code: "EIO" });
+  };
+  await t.plugins.start();
+  expect(t.sent()).toBeUndefined();
+  expect(readFileSync(state, "utf8")).toBe(initialState);
+  expect(readFileSync(join(t.root, "catchup-summaries.json"), "utf8")).toBe(cache);
+  expect(JSON.parse(readFileSync(join(t.root, "settings.json"), "utf8"))).toEqual(legacy);
+  expect(readdirSync(t.dir)).toEqual([]);
+
+  io.beforeLink = undefined;
+  await t.make().start();
+  expect(readFileSync(t.target, "utf8")).toBe(cache);
+  expect(JSON.parse(readFileSync(state, "utf8")).catchupDataUpgraded).toBe(true);
+  expect(t.sent()?.settings[name + ".model"]).toBe("sonnet");
+});
+
+it.each(["source identity", "invalid cache", "stage identity", "fsync error", "cleanup folder", "replaced folder", "directory conflict"])(
+  "preserves source data and retries after %s", async failure => {
+    const t = setup();
+    const source = join(t.root, "catchup-summaries.json");
+    const state = join(t.root, "plugins.json");
+    const initialState = readFileSync(state, "utf8");
+    const original = failure === "invalid cache" ? "[]" : cache;
+    writeFileSync(source, original);
+    const sourceInode = statSync(source).ino;
+    let injected = false;
+    if (failure === "source identity") {
+      io.differentInode = (_fd, ino) => ino === sourceInode;
+    } else if (failure === "stage identity" || failure === "fsync error") {
+      io.beforeSync = stagedFd => {
+        injected = true;
+        if (failure === "fsync error") throw Object.assign(new Error("fixture sync failure"), { code: "EIO" });
+        // Subsequent fstats of the staged descriptor report another identity.
+        io.differentInode = fd => fd === stagedFd;
+      };
+    } else if (failure === "cleanup folder" || failure === "replaced folder") {
+      io.beforeLink = destination => {
+        if (destination !== t.target) return;
+        if (failure === "replaced folder") io.otherFolder = t.dir;
+        else io.canonicalPath = path => path === t.dir ? t.root : path;
+        injected = true;
+        throw Object.assign(new Error("fixture publication failure"), { code: "EIO" });
+      };
+    } else if (failure === "directory conflict") {
+      io.beforeLink = destination => {
+        if (destination === t.target) { mkdirSync(t.target); injected = true; }
+      };
+    }
+    await t.plugins.start();
+    expect(t.sent()).toBeUndefined();
+    expect(readFileSync(state, "utf8")).toBe(initialState);
+    expect(readFileSync(source, "utf8")).toBe(original);
+    expect(JSON.parse(readFileSync(join(t.root, "settings.json"), "utf8"))).toEqual(legacy);
+    if (failure !== "invalid cache" && failure !== "source identity") expect(injected).toBe(true);
+    if (failure === "directory conflict") {
+      expect(statSync(t.target).isDirectory()).toBe(true);
+      rmSync(t.target, { recursive: true });
+    } else expect(existsSync(t.target)).toBe(false);
+    if (failure === "cleanup folder" || failure === "replaced folder" || failure === "stage identity") {
+      // An unverified path is left alone even during cleanup.
+      const staged = readdirSync(t.dir);
+      expect(staged).toHaveLength(1);
+      expect(readFileSync(join(t.dir, staged[0]!), "utf8")).toBe(cache);
+    }
+    for (const key of Object.keys(io) as (keyof FileHooks)[]) delete io[key];
+    if (failure === "invalid cache") writeFileSync(source, cache);
+    await t.make().start();
+    expect(readFileSync(t.target, "utf8")).toBe(cache);
+    expect(JSON.parse(readFileSync(state, "utf8")).catchupDataUpgraded).toBe(true);
+    expect(t.sent()?.settings[name + ".model"]).toBe("sonnet");
+  },
+);
 
 it("restarts after the cache copy and a failed settings read without overwriting intervening data", async () => {
   const t = setup();

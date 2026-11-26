@@ -39,13 +39,16 @@ function copySummaries(root: string) {
   object(text);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   if (realpathSync.native(dir) !== dir) throw new Error("Unexpected storage folder");
+  const storage = lstatSync(dir);
   const temp = join(dir, `.summaries-${randomUUID()}.tmp`);
   const fd = openSync(temp, "wx", 0o600);
+  const sameFile = () => {
+    const folder = lstatSync(dir, { throwIfNoEntry: false });
+    if (!folder?.isDirectory() || folder.ino !== storage.ino || folder.dev !== storage.dev || realpathSync.native(dir) !== dir) return false;
+    const opened = fstatSync(fd), current = lstatSync(temp, { throwIfNoEntry: false });
+    return !!current?.isFile() && opened.isFile() && opened.ino === current.ino && opened.dev === current.dev;
+  };
   try {
-    const sameFile = () => {
-      const opened = fstatSync(fd), current = lstatSync(temp);
-      return opened.isFile() && current.isFile() && opened.ino === current.ino && opened.dev === current.dev && realpathSync.native(dir) === dir;
-    };
     if (!sameFile()) throw new Error("Unexpected staging file");
     writeFileSync(fd, text);
     fsyncSync(fd);
@@ -54,8 +57,8 @@ function copySummaries(root: string) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST" || !lstatSync(target).isFile()) throw error;
     }
   } finally {
-    closeSync(fd);
-    if (realpathSync.native(dir) === dir) unlinkSync(temp);
+    // A failed identity check can mean the path now belongs to someone else.
+    try { if (sameFile()) unlinkSync(temp); } finally { closeSync(fd); }
   }
 }
 
