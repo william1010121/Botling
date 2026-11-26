@@ -87,6 +87,7 @@ async function main() {
       }
       const response = operation === "mcp_set_servers" ? { added: [], removed: [], errors: {} }
         : operation === "mcp_status" ? { mcpServers: promptHook ? [{ name: "botling", status: "connected", transport: "sdk", scope: "dynamic", source: "sdk" }] : [] }
+          : operation === "initialize" ? { claude_code_version: "2.1.330" }
           : {};
       ack(message.request_id, response);
     } else if (message.type === "user") {

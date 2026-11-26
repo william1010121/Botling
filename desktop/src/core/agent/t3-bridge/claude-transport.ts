@@ -13,6 +13,8 @@ import type { T3ProvidersModule } from "./loader";
 import type { ClaudeHostedTerminalDisposition, ClaudeSdkPermissionContext, ClaudeSdkQuery } from "../../../../vendor/t3/t3-providers";
 
 const TURN_OUTPUT = new Set(["assistant", "user", "stream_event", "result"]);
+// Compatibility subset tested with the vendored Agent SDK 0.3.321.
+const SUPPORTED_NATIVE_CLAUDE_CLI = "2.1.330";
 
 interface ClaudeResultBoundary {
   bound: Promise<void>;
@@ -51,17 +53,23 @@ export interface ClaudeTransport {
   termination?: TransportTermination;
 }
 
-/** Correlate startup ACKs on the wire. Initial SDK instances must never be registered a second time. */
+/** Observe the Kit runner's startup ACKs on its own process streams. */
 export class ClaudeNativeSetup {
-  private readonly requests = new Map<string, "initialize" | "mcp_set_servers">();
-  private initialized = false;
+  private initializeRequest?: string;
+  private initializeAck?: "compatible" | "incompatible" | "rejected";
+  private readonly registrationRequests = new Set<string>();
   private registered = false;
-
   private dynamicSent = false;
 
   constructor(private readonly initialSdk: boolean) {}
 
-  get acknowledged() { return this.initialized && (this.initialSdk ? !this.dynamicSent : this.registered); }
+  get acknowledged() { return this.initializeAck === "compatible" && (this.initialSdk ? !this.dynamicSent : this.registered); }
+
+  get compatibilityError() {
+    if (this.initializeAck === "incompatible") {
+      return `Claude native SDK requires Claude Code ${SUPPORTED_NATIVE_CLAUDE_CLI}. The initialize reply did not acknowledge that version.`;
+    }
+  }
 
   observeInput(stdin: Writable, pending: () => boolean) {
     const write = stdin.write;
@@ -76,8 +84,11 @@ export class ClaudeNativeSetup {
             if (!isPlainObject(frame) || frame.type !== "control_request" || typeof frame.request_id !== "string"
               || !isPlainObject(frame.request)) continue;
             const subtype = frame.request.subtype;
-            if (subtype === "mcp_set_servers") this.dynamicSent = true;
-            if (subtype === "initialize" || subtype === "mcp_set_servers") this.requests.set(frame.request_id, subtype);
+            if (subtype === "initialize") this.initializeRequest ??= frame.request_id;
+            if (subtype === "mcp_set_servers") {
+              this.dynamicSent = true;
+              this.registrationRequests.add(frame.request_id);
+            }
           } catch { /* Missing acknowledgements keep setup closed. */ }
         }
       }
@@ -88,12 +99,13 @@ export class ClaudeNativeSetup {
   observeOutput(frame: Record<string, unknown>) {
     const body = frame.response;
     if (frame.type !== "control_response" || !isPlainObject(body) || typeof body.request_id !== "string") return;
-    const subtype = this.requests.get(body.request_id);
-    if (!subtype) return;
-    this.requests.delete(body.request_id);
-    if (subtype === "initialize") this.initialized = body.subtype === "success";
-    else {
-      const reply = body.response;
+    const reply = body.response;
+    if (body.request_id === this.initializeRequest) {
+      if (this.initializeAck) return;
+      if (body.subtype !== "success") this.initializeAck = "rejected";
+      else this.initializeAck = isPlainObject(reply) && reply.claude_code_version === SUPPORTED_NATIVE_CLAUDE_CLI
+        ? "compatible" : "incompatible";
+    } else if (this.registrationRequests.delete(body.request_id)) {
       this.registered = body.subtype === "success" && isPlainObject(reply) && Array.isArray(reply.added)
         && Array.isArray(reply.removed) && isPlainObject(reply.errors) && Object.keys(reply.errors).length === 0;
     }
@@ -274,6 +286,9 @@ export function claudeTransportOptions(t3: T3ProvidersModule, config: HeadConfig
       const { command, args, cwd, env, signal } = options;
       const actualArgs = [...(config.prefixArgs ?? []), ...args];
       if (transport.native) {
+        if (actualArgs.some(arg => arg === "--fork-session" || arg.startsWith("--fork-session="))) {
+          throw new Error("Claude native queries do not support forking.");
+        }
         const expected = transport.resume ? "--resume" : "--session-id";
         const identities = actualArgs.flatMap((arg, i) => {
           const [flag, value] = arg.split("=", 2);
@@ -290,9 +305,10 @@ export function claudeTransportOptions(t3: T3ProvidersModule, config: HeadConfig
       process.child.once("close", () => signal.removeEventListener("abort", stopTree));
       watchResumeDiagnostic(transport, process.child.stderr);
       const native = transport.native;
-      native?.setup.observeInput(process.child.stdin, () => host.current() && !transport.setupComplete);
+      const setupPending = () => host.current() && !host.finishing() && transport.process === process && !transport.setupComplete;
+      native?.setup.observeInput(process.child.stdin, setupPending);
       const authority = transport.sdkMcp;
-      const observe = native ? (message: unknown) => observeNativeFrame(transport, native, host, message)
+      const observe = native ? (message: unknown) => observeNativeFrame(transport, native, host, setupPending, message)
         : authority ? (message: unknown) => message === undefined ? authority.revoke() : authority.observe(message) : undefined;
       process.child.stdout = process.child.stdout.pipe(limitClaudeOutput(observe, host.onOverflow));
       process.child.stdin.on("error", () => {});
@@ -351,7 +367,7 @@ export async function bindClaudeHttpViews(query: ClaudeSdkQuery, views: Map<stri
 export function assertClaudeNativeReady(transport: ClaudeTransport, statuses: unknown, views: Map<string, RegisteredMcpSession>) {
   if (!nativeProcessLive(transport)
     || !Array.isArray(statuses) || !transport.native?.setup.acknowledged || transport.native.turns.isRevoked) {
-    throw new Error("Claude query did not acknowledge setup.");
+    throw new Error(transport.native?.setup.compatibilityError ?? "Claude query did not acknowledge setup.");
   }
   if (transport.sdkMcp) {
     for (const [name, view] of views) {
@@ -370,14 +386,15 @@ export function nativeProcessLive(transport: ClaudeTransport) {
   return !!process && process.child.exitCode === null && process.child.signalCode === null && process.gone?.() === false;
 }
 
-function observeNativeFrame(transport: ClaudeTransport, native: NonNullable<ClaudeTransport["native"]>, host: ClaudeLaunchHooks, message: unknown) {
+function observeNativeFrame(transport: ClaudeTransport, native: NonNullable<ClaudeTransport["native"]>, host: ClaudeLaunchHooks,
+  setupPending: () => boolean, message: unknown) {
   native.turns.observe(message);
   if (!isPlainObject(message)) {
     native.turns.revoke();
     if (host.current()) host.onFailure();
     return;
   }
-  native.setup.observeOutput(message);
+  if (setupPending()) native.setup.observeOutput(message);
   if (isMissingResumeResult(transport, message)) {
     transport.missingResume = "result";
     if (host.current()) host.onFailure();

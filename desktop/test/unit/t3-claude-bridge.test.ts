@@ -113,6 +113,7 @@ it.each([false, true])("opens, offers and controls formal Claude without a host 
       expect(readFileSync(join(run.cwd, "native-launch"), "utf8")).toBe(JSON.stringify({
         ...(resume ? { resumed: run.id } : {}), sessionId: run.id, model: "haiku", effort: "low",
       }) + "\n");
+      expect(readFileSync(join(run.cwd, "native-initialize"), "utf8")).toBe("initialize\n");
       expect(JSON.parse(readFileSync(join(run.cwd, "native-prompts"), "utf8"))).toMatchObject({
         uuid: run.messageId, priority: "now", message: { content: [
           { type: "text", text: "native wire" },
@@ -278,6 +279,98 @@ it("times out initial SDK setup without offering the first prompt", async () => 
     expect(alive(pid)).toBe(false);
     expect(existsSync(join(run.cwd, "native-prompts"))).toBe(false);
   } finally { vi.useRealTimers(); await run.close(); vi.unstubAllEnvs(); }
+});
+
+it.each(["missing-version", "unsupported", "unsupported-no-mcp", "wrong-envelope", "other-control", "replay"])(
+  "refuses an unverified native CLI version before the first offer (%s)", async kind => {
+    vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+    const provider = await t3Loader.loadT3Providers();
+    const hostOpen = vi.fn(provider.openClaudeSdkQuery);
+    const loader = vi.spyOn(t3Loader, "loadT3Providers").mockResolvedValue({ ...provider, openClaudeSdkQuery: hostOpen });
+    const mode = `native-runner-compat-${kind}`;
+    const run = await start(mode, "acceptEdits", { v2: true, config: {
+      harmless: kind.endsWith("-no-mcp"), env: { T3_CLAUDE_TEST_MODE: mode },
+    } });
+    try {
+      const prompts = join(run.cwd, "native-prompts");
+      await until(() => run.exit || existsSync(prompts), { what: "version refusal or an unexpected prompt" });
+      expect(existsSync(prompts)).toBe(false);
+      expect(run.exit).toMatchObject({ setupFailed: true, stderr: expect.stringContaining("2.1.330") });
+      expect(run.pid).toBeGreaterThan(0);
+      expect(alive(run.pid)).toBe(false);
+      expect(run.head.gone()).toBe(true);
+      expect(hostOpen).not.toHaveBeenCalled();
+      expect(readFileSync(join(run.cwd, "native-launch"), "utf8").trim().split("\n")).toHaveLength(1);
+    } finally { await run.close(); loader.mockRestore(); vi.unstubAllEnvs(); }
+  },
+);
+
+it.each([false, true])("rejects an initialize ACK for the wrong request (retired query: %s)", async retired => {
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+  if (!retired) vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const run = await start(retired ? "native-runner-retired" : "native-runner-compat-wrong-id", "acceptEdits", { v2: true });
+  try {
+    let retiredPid: number | undefined;
+    if (retired) {
+      await until(() => run.items.some(item => item.kind === "command" && item.state === "queued"), { what: "original query ACK and prompt" });
+      retiredPid = run.pid;
+      run.head.interrupt();
+      await until(() => run.head.pid === -1, { what: "retired query gone before replacement" });
+      expect(alive(retiredPid)).toBe(false);
+      run.config.env!.T3_CLAUDE_TEST_MODE = "native-runner-compat-old-id";
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      run.head.send("replacement prompt must stay off wire", randomUUID());
+    }
+    const witness = join(run.cwd, "unmatched-init-ack");
+    const deadline = Date.now() + 3_000;
+    while (!existsSync(witness) && Date.now() < deadline) await realDelay(10);
+    expect(existsSync(witness)).toBe(true);
+    if (retired) expect(readFileSync(witness, "utf8")).toBe(readFileSync(join(run.cwd, "retired-init-id"), "utf8"));
+    expect(run.pid).toBeGreaterThan(0);
+    expect(run.pid).not.toBe(retiredPid);
+    expect(run.exit).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(POLICY_INIT_TIMEOUT_MS);
+    vi.useRealTimers();
+    await run.head.exited;
+    expect(run.exit).toMatchObject({ setupFailed: true });
+    expect(alive(run.pid)).toBe(false);
+    expect(run.head.gone()).toBe(true);
+    const prompts = join(run.cwd, "native-prompts");
+    if (retired) {
+      expect(readFileSync(prompts, "utf8").trim().split("\n").map(line => JSON.parse(line).uuid)).toEqual([run.messageId]);
+    } else expect(existsSync(prompts)).toBe(false);
+    expect(readFileSync(join(run.cwd, "native-launch"), "utf8").trim().split("\n")).toHaveLength(retired ? 2 : 1);
+  } finally { vi.useRealTimers(); await run.close(); vi.unstubAllEnvs(); }
+});
+
+it("rejects a fork argument on a native query before spawning", async () => {
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+  const run = await start("native-runner", "acceptEdits", { v2: true, config: {
+    harmless: true, prefixArgs: [fixture, "--fork-session"], env: { T3_CLAUDE_TEST_MODE: "native-runner" },
+  } });
+  try {
+    const launched = join(run.cwd, "native-launch");
+    await until(() => run.exit || existsSync(launched), { what: "native fork refusal or an unexpected launch" });
+    expect(run.exit).toMatchObject({ setupFailed: true });
+    expect(run.pid).toBe(-1);
+    expect(existsSync(launched)).toBe(false);
+  } finally { await run.close(); vi.unstubAllEnvs(); }
+});
+
+it("keeps explicit fork on the hosted SDK query without a native initialize version", async () => {
+  vi.stubEnv("BOTLING_CLAUDE_V2_SDK_MCP", "1");
+  const provider = await t3Loader.loadT3Providers();
+  const hostOpen = vi.fn(provider.openClaudeSdkQuery);
+  const loader = vi.spyOn(t3Loader, "loadT3Providers").mockResolvedValue({ ...provider, openClaudeSdkQuery: hostOpen });
+  const run = await start("compat-hosted-fork", "acceptEdits", { v2: true, config: {
+    harmless: true, resume: true, forkSession: true, env: { T3_CLAUDE_TEST_MODE: "compat-hosted-fork" },
+  } });
+  try {
+    await until(() => run.exit || run.items.some(item => item.kind === "result"), { what: "hosted fork result" });
+    expect(run.exit).toBeUndefined();
+    expect(run.items).toContainEqual(expect.objectContaining({ kind: "result", text: "hosted fork result" }));
+    expect(hostOpen).toHaveBeenCalledTimes(1);
+  } finally { await run.close(); loader.mockRestore(); vi.unstubAllEnvs(); }
 });
 
 it.each([

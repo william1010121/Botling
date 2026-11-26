@@ -582,8 +582,7 @@ export class T3ClaudeHead {
       let offered = false;
       try {
         await session.send(message, (prompt, steering) => {
-          if (!this.current(transport) || this.finishing || !transport.setupComplete || native.turns.isRevoked
-            || !nativeProcessLive(transport)
+          if (!queryCurrent() || !transport.setupComplete
             || [...this.mcpViews.values()].some(view => view.revoked)) {
             throw new Error("Claude transport retired.");
           }
@@ -751,7 +750,7 @@ export class T3ClaudeHead {
   }
 
   private async fail(): Promise<void> {
-    await this.close("Claude t3 startup or transport failed.").catch(() => {});
+    await this.close(this.transport?.native?.setup.compatibilityError ?? "Claude t3 startup or transport failed.").catch(() => {});
   }
 
   private async close(stderr: string, graceMs = 1_500): Promise<TerminateResult> {

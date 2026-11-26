@@ -1,6 +1,6 @@
 // Drives the real vendored SDK without executing any tools or spending model tokens.
 import { randomUUID } from "node:crypto";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
@@ -34,7 +34,7 @@ let immediateMcp;
 const deferredSteer = mode === "v2-deferred-steer" || mode === "v2-immediate-deferred-steer";
 const v2Authority = mode === "v2-root-authority" || deferredSteer || mode === "v2-monitor-unverified";
 const approvalProjection = mode === "sdk-approval-projection" || mode === "native-approval-projection";
-const initialSdk = approvalProjection || [
+const initialSdk = approvalProjection || (mode?.startsWith("native-runner-compat-") && !mode.endsWith("-no-mcp")) || [
   "native-runner-retired", "native-runner-sdk", "native-runner-pending", "native-runner-wrong-source",
   "native-runner-hold-init", "native-runner-reject-init", "native-runner-wrong-init", "native-runner-foreign-before-offer",
   "native-runner-lifecycle-replay", "native-runner-replay-replacement",
@@ -108,9 +108,23 @@ for await (const line of input) {
       if (mode === "native-runner-foreign-before-offer") lifecycle(randomUUID(), "started", randomUUID());
       hooks = req.hooks?.PreToolUse;
       if (approvalProjection) promptHook = req.hooks.UserPromptSubmit[0].hookCallbackIds[0];
-      answer(msg.request_id, {}, ["reject-init", "native-runner-reject-init"].includes(mode) ? "error" : "success");
+      const compatible = { claude_code_version: "2.1.330" };
+      if (mode === "native-runner-retired") appendFileSync(join(process.cwd(), "retired-init-id"), msg.request_id + "\n");
+      if (["native-runner-compat-wrong-id", "native-runner-compat-old-id"].includes(mode)) {
+        const wrong = mode === "native-runner-compat-old-id" ? readFileSync(join(process.cwd(), "retired-init-id"), "utf8").trim() : randomUUID();
+        assert.notEqual(wrong, msg.request_id);
+        answer(wrong, compatible);
+        appendFileSync(join(process.cwd(), "unmatched-init-ack"), wrong + "\n");
+        continue;
+      }
+      let reply = formal || approvalProjection ? compatible : {};
+      if (mode?.startsWith("native-runner-compat-unsupported")) reply = { claude_code_version: "2.1.331" };
+      if (mode === "native-runner-compat-wrong-envelope") reply = { initialization: compatible };
+      if (["native-runner-compat-missing-version", "native-runner-compat-other-control", "native-runner-compat-replay"].includes(mode)) reply = {};
+      answer(msg.request_id, reply, ["reject-init", "native-runner-reject-init"].includes(mode) ? "error" : "success");
+      if (mode === "native-runner-compat-replay") answer(msg.request_id, compatible);
     } else if ((formal || approvalProjection) && req.subtype === "mcp_status") {
-      answer(msg.request_id, { mcpServers: initialSdk
+      answer(msg.request_id, { ...(mode === "native-runner-compat-other-control" ? { claude_code_version: "2.1.330" } : {}), mcpServers: initialSdk
         ? [{ name: "botling", status: mode === "native-runner-pending" ? "pending" : "connected",
           transport: "sdk", scope: "dynamic", source: mode === "native-runner-wrong-source" ? "project" : "sdk" }] : [] });
     } else if ((formal || approvalProjection) && req.subtype === "mcp_set_servers") {
@@ -210,6 +224,16 @@ for await (const line of input) {
     }
   } else if (msg.type === "user") {
     appendFileSync(join(process.cwd(), "input-received"), "user\n");
+    if (mode === "compat-hosted-fork") {
+      assert.ok(resumed && process.argv.includes("--fork-session"));
+      const forkId = randomUUID();
+      user = msg;
+      out({ type: "system", subtype: "init", session_id: forkId });
+      out({ type: "command_lifecycle", command_uuid: msg.uuid, state: "started" });
+      turnFrame("result", forkId, "hosted fork result", { user_message_uuid: msg.uuid });
+      out({ type: "command_lifecycle", command_uuid: msg.uuid, state: "completed" });
+      continue;
+    }
     if (formal) {
       appendFileSync(join(process.cwd(), "native-prompts"), JSON.stringify(msg) + "\n");
       if (!user) out({ type: "system", subtype: "init", session_id: sessionId });
