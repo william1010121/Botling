@@ -52,7 +52,7 @@ export async function coldReport(serverDir: string, builtIns: string, script: st
     temp = mkdtempSync(join(tmpdir(), "botling-report-"));
     const { dir } = materializeSnapshot(temp, revision, source.files);
     function checkCurrent() {
-      if (approved() !== revision || !registry.reportInstallMatches(revision)
+      if (approved() !== revision || !registry.reportInstallMatches(revision!)
         || !snapshotIntact(dir, revision!)) throw new Error("Report authority unavailable.");
     }
     client = new PluginHostClient(script, node, temp, () => {}, DEFAULT_TIMING, undefined, name);
