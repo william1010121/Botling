@@ -20,7 +20,7 @@ type Setting = PluginsView["plugins"][number]["settings"][number];
 type SettingValues = Record<string, Setting["value"]>;
 
 /** Contributions consumed by the host's summary controls in these tests. */
-function plugins(values: SettingValues = {}): PluginsView {
+function plugins(values: SettingValues = {}, enabled = true): PluginsView {
   const defaults: Required<Pick<Setting, "key" | "type" | "title" | "default">>[] = [
     { key: "botling.catchup.model", type: "string", title: "Summary model", default: "gpt-6-luna" },
     { key: "botling.catchup.engine", type: "enum", title: "Summary model engine", default: "codex" },
@@ -32,7 +32,7 @@ function plugins(values: SettingValues = {}): PluginsView {
     secret: false, set: true, hidden: true,
     value: Object.hasOwn(values, setting.key) ? values[setting.key] : setting.default,
   }));
-  return { plugins: [{ name: "botling.catchup", title: "Chat summaries", version: "1.0.0", description: null, enabled: true, failure: null, installedFrom: null, builtIn: false, permissions: [], parts: ["web", "host"], settings, commands: [], panels: [] }], broken: [], host: { running: true, problem: null }, secretsProblem: null };
+  return { plugins: [{ name: "botling.catchup", title: "Chat summaries", version: "1.0.0", description: null, enabled, failure: null, installedFrom: null, builtIn: false, permissions: [], parts: ["web", "host"], settings, commands: [], panels: [] }], broken: [], host: { running: true, problem: null }, secretsProblem: null };
 }
 
 const MODELS = [
@@ -323,15 +323,17 @@ describe("Settings' model, effort and permission choices", () => {
   it("Chat & reports: the summaries' options, or how to turn them on", async () => {
     const sent: any[] = [];
     const client = fakeClient({}, sent);
-    const sheet = (on: boolean) => createElement(SettingsSheet, { client, settings: null, bot: null, plugins: on ? plugins() : null, initialSection: "chat", onClose() {} });
-    const { host, done, rerender } = await render(sheet(true));
+    const sheet = (view: PluginsView) => createElement(SettingsSheet, { client, settings: null, bot: null, plugins: view, initialSection: "chat", onClose() {} });
+    const { host, done, rerender } = await render(sheet(plugins()));
     try {
       await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Summarize between your messages"]')!.click());
       expect(sent.at(-1)).toMatchObject({ type: "plugins.setting", key: "botling.catchup.interval", value: true });
       expect(select(host, "Publish as")).toBeDefined();
-      await rerender(sheet(false));
+      await rerender(sheet(plugins({}, false)));
       expect(host.querySelector('input[aria-label="Summarize between your messages"]')).toBeNull();
       expect(host.textContent).toContain("Turn on the Chat summaries plugin");
+      await rerender(sheet({ ...plugins(), plugins: [] }));
+      expect(host.querySelector('input[aria-label="Summarize between your messages"]')).toBeNull();
     } finally { await done(); }
   });
 
