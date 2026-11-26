@@ -48,6 +48,22 @@ Check: The reviewer reads every wait in the new test and names the event it wait
 Why: a batch of 27 checks reported all caught while its baseline already failed (2026-11-18); mutants judged without a rebuild of `out/` looked like survivors (2026-11-16); the compact chrome batch's copy had no built core `out/`, so its baseline failed (2026-11-21).
 Check: The review's batch script runs the selected tests once with no mutant first and stops when that fails; the reviewer reads the baseline line of the result, and a mutant whose only killer reads `out/` is reported "not evaluated" unless `npm run build` ran after applying it.
 
+## CS-10 · Exercise the largest schema-valid payload at a frame boundary   (from L-005, proposed 2026-11-27)
+Why: A legal call-in exceeded its frame and the chunk test used only four payload bytes (2026-11-15). A full-size feedback image blocked a queue (2026-11-18). The chat.send test exceeded the schema's character cap before reaching frame validation (2026-11-27).
+Check: For a changed framed payload limit, construct an input at the schema maximum, including expansion from escaping or encoding where applicable. Show that it passes schema validation and reaches the frame check, then assert the intended send, split or refusal.
+
+## CS-11 · Replaying the same logical action produces its effect at most once   (from L-007, proposed 2026-11-27)
+Why: A duplicate slot reply notified its caller twice (2026-11-15). Reopening a grant dialog sent the same Allow twice (2026-11-16). A consumed lifecycle UUID could enter the command queue on replay (2026-11-26).
+Check: Exercise the changed handler twice with the same logical action, including across reopen or command advancement when that is a supported replay path. Count the resulting sends, notifications or queued commands.
+
+## CS-12 · Refuse a protected operation when an input needed to authorize or confirm it is missing or invalid   (from L-009, proposed 2026-11-27)
+Why: A missing data-directory argument silently bypassed a path check (2026-11-15). A local command with the wrong origin bypassed its machine-only refusal (2026-11-16). Fresh-session setup allowed dispatch before native session identity was confirmed (2026-11-25).
+Check: For a changed authorization or confirmation input, pass a missing or invalid value through the action entry point and assert the operation is refused. Supply the valid input through the same entry point and assert the authorized operation runs.
+
+## CS-13 · When a worker turn or command ends with report delivery pending, test how delivery or failure is resolved   (from L-031, proposed 2026-11-27)
+Why: A failed or retried wake turn lost a held report (2026-11-18). A background command ended the worker turn before its report could be delivered (2026-11-22). A native command could complete without a terminal report (2026-11-26).
+Check: End the turn or command while delivery is pending, including before a report exists when that path is supported. Verify the specified delivery, recovery or failure. When a late report can arrive, exercise it before and after the wait ends and check which attempt receives it.
+
 Format of a rule:
 
 ```markdown

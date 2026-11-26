@@ -4,7 +4,7 @@ Every night a worker looks back at the day's commits and reviews and writes down
 mistake is not made a fourth time. The procedure is in [`lessons-retro.md`](lessons-retro.md). Hard rules that came
 out of this file are in [`code-standards.md`](code-standards.md).
 
-Last run: 2026-11-25T03:09+0800 (main at `4dc683911`; 16 commits on main after `de82c6294` and all `bot/*` branches since 2026-11-24T03:02+0800, plus 27 logs in `.bot/remote-test-logs/20261124-*.log` and `20261125-*.log`; no review files changed in `.bot/artifacts/` during the window; the chat archive was not read).
+Last run: 2026-11-27T03:04+0800 (main at `ec4c1e660`; 69 main commits after `4dc683911`, 116 commits across all refs since 2026-11-25T03:09+0800, and 32 logs in `.bot/remote-test-logs/`. No review, fix-round, card or batch file changed in the window.)
 
 ## What goes in
 
@@ -116,12 +116,13 @@ Three kinds of mistakes, one category per evidence line:
   the origin's queue; a 64 KiB chunk with a long path did not fit the bulk lane; a 500 MiB limit was checked against a
   2 GiB constant.
 - Tags: wire
-- Status: open · days 2 of 3 (2026-11-15, 2026-11-18)
+- Status: proposed → CS-10 (days 3 of 3: 2026-11-15, 2026-11-18, 2026-11-27)
 - Evidence:
   - 2026-11-15 | rework | `M5-01-review.md` F1 (a schema-valid call-in can be larger than one frame) | fix `0d52c396`, merge `55c6cd6e`
   - 2026-11-15 | thin-check | `M5-07b-review.md` R3 (a 64 KiB chunk with a path over ~870 bytes does not fit the direct bulk lane; the wire test used a 4-byte payload) | fix `3ed7e622`
   - 2026-11-15 | thin-check | `M5-07a-review.md` H3 (the 500 MiB per-request limit checked against 2 GiB) | fix `86f6347f`, merge `a34f4c55`
   - 2026-11-18 | thin-check | (no review file; commit message) `chat.feedback` carried a full-size PNG (about 410 KB), past `FRAME_LIMIT`; `FeLink.send` refused to encode it and the item blocked its queue for ever, with every later message to that bot | fix `0a766178`
+  - 2026-11-27 | thin-check | `20261127-020455-36110-5bf8aa53.log` (the purported largest legal chat.send had 102,400 characters and failed schema validation before the frame check; the corrected probe sends the 100,000-character maximum) | fix `1b77ad35c`
 
 ## L-006 · An id from outside passes a strict pattern before it becomes a path part
 - Rule: test `/^[A-Za-z0-9_-]{1,64}$/` (or a stricter id type) before building a path from an outside id; `.` and
@@ -140,11 +141,12 @@ Three kinds of mistakes, one category per evidence line:
 - Why: a double tap sent two grants per machine; after the first fix, Done → Review re-ticked the old tier and sent
   a second grant at a different tier; a duplicate `slot conflict` notified the caller twice.
 - Tags: ui, wire
-- Status: open · days 2 of 3 (2026-11-15, 2026-11-16)
+- Status: proposed → CS-11 (days 3 of 3: 2026-11-15, 2026-11-16, 2026-11-26)
 - Evidence:
   - 2026-11-15 | rework | `M5-14b-review.md` F2, then re-review R1 (the F2 fix `291f0d84` still resent after Done → Review) | fix `b8f48dda`, merge `bb212ac7`
   - 2026-11-15 | rework | `M5-04a-review.md` re-review N1 (a duplicate slot conflict notifies twice; introduced by the F3 fix in `358dbdc6`) | fix in merge `e2f4ba62`
   - 2026-11-16 | thin-check | `plugins-ui-review.md` F1 (one Allow sent twice across Cancel → reopen; the in-flight key now lives in a ref, checked and set synchronously) | fix `b482790a`
+  - 2026-11-26 | rework | native Claude lifecycle replay (once its UUID was consumed, a duplicate could enter the formal command queue; the fixture replays the consumed UUID across commands) | fix `861731d92`
 
 ## L-008 · Check authority and state again at the moment of use
 - Rule: grants, code hashes, membership and cached state are checked where they are used: before each chunk, on a
@@ -154,7 +156,7 @@ Three kinds of mistakes, one category per evidence line:
   revoked module kept running, a removed requester kept receiving chunks, the window showed a stale grant, and a
   reload put a removed secret back.
 - Tags: grant, wire
-- Status: promoted → CS-02 (days 3 of 3: 2026-11-15, 2026-11-16, 2026-11-17)
+- Status: promoted → CS-02 (days 6: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-25, 2026-11-26, 2026-11-27)
 - Evidence:
   - 2026-11-15 | thin-check | `M5-18a-review.md` F1 F2 (a crash restart loads code changed after the grant check; a revoke does not stop the module) | fix `1e4f4f30`, merge `be8be56b`
   - 2026-11-15 | thin-check | `M5-14d-review.md` F1 (the shown grant goes stale after a hot swap) | fix `6887f7cc`
@@ -168,6 +170,9 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-16 | thin-check | `M7-12a-review.md` F1 (a local client could forward a command with any `slot.origin`; the origin was stamped, not bound to the device at use) | fix `4027a1f9`, merge `d9da2d50`
   - 2026-11-16 | thin-check | `M7-O05-review.md` five counterexamples (`stopped` kept in memory across `await port.stop` was saved by another save; a send began while a cancel was under way; a plugin's mark kept for the wrong turn; `app_send_message` skipped the check) | fixes `2c35a718`, `fafaa3d7`, `2724a80b`, `7a6f3217`
   - 2026-11-17 | thin-check | `pin-sorter-after-review.md` F3 (the `sorter.enabled` switch was read once at send, not again when the model answered), `pin-routing-review.md` F1(b) (after an `await` the plugin still wrote the card past the deadline) | fix `e9d3556f`, `bb09b9de`
+  - 2026-11-25 | rework | Claude approval (an answer could settle before an interrupt in the same tick; approval now rechecks its captured generation when consuming the answer) | fix `25fa0539d`
+  - 2026-11-26 | rework | worker steer receipt (the owner and query can change while a steer waits for the native queue; acceptance now checks both) | fix `de7b513e2`
+  - 2026-11-27 | rework | catalog installation (the destination check preceded copying and hashing the staged plugin; it moved beside the final swap) | fix `dc230a931`
 
 ## L-009 · A check that errors, or meets a missing value, refuses
 - Rule: a check that throws, a null, unknown or missing value, a missing config, a timeout or a failed send refuses
@@ -176,7 +181,7 @@ Three kinds of mistakes, one category per evidence line:
 - Why: a corrupt row gave 500 instead of 403; a missing `dataDir` silently turned the data-folder check off; a chunk
   before the grant was accepted; a failed send was ignored and chunks still flowed.
 - Tags: grant, fs, wire
-- Status: open · days 2 of 3 (2026-11-15, 2026-11-16)
+- Status: proposed → CS-12 (days 3 of 3: 2026-11-15, 2026-11-16, 2026-11-25)
 - Evidence:
   - 2026-11-15 | thin-check | `M5-17-review.md` L1 (a corrupt row or reader failure gives 500 / `gone{offline}`) | fix `da729e90`
   - 2026-11-15 | thin-check | `M5-06a-review.md` item 2 (`isDeniedPath` fails open) | fix `de449fb7`, merge `49a5cd51`
@@ -185,6 +190,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-15 | thin-check | `M5-07a-review.md` H3 (a `false` from `sendWire` ignored, chunks still flow) | fix `86f6347f`
   - 2026-11-16 | thin-check | `M7-12a-review.md` F2 (found at the re-check of the F1 fix: a `local` command whose origin was not `desktop` returned early, before the machine-only refusal) | fix `0d7388d9`, merge `37e263db`
   - 2026-11-16 | thin-check | `M7-08-review.md` (a refused `botling.chat` in direct mode left the chat column instead of drawing the fallback) | fix `98e63e3d`
+  - 2026-11-25 | rework | native Claude dispatch (fresh sessions passed the ready check after setup without a confirmed session ID; turn output and dispatch now require confirmation) | fix `d42f1f6e7`
 
 ## L-010 · Every guard has a test that fails when the guard is removed
 - Rule: write a test that fails when each guard you added is removed; an assertion that passes either way is
@@ -226,7 +232,7 @@ Three kinds of mistakes, one category per evidence line:
   Maintainer ids are made, tests on main failed; the first fix repaired two of them, five more with the same cause
   failed until a second fix, and a later merge (`be8be56b`) was blamed in the meantime.
 - Tags: merge, test
-- Status: promoted → CS-04 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19; days 10 with 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23 and 2026-11-24; mechanical guard proposed in the 2026-11-19 report, seen again on every day since, the coordinator has not decided yet); policy updated 2026-11-26: mechanical check:lines gate retired and top brittle hash/count assertions converted to semantic checks
+- Status: promoted → CS-04 (days 11: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-24, 2026-11-26; mechanical guard proposed in the 2026-11-19 report, the coordinator has not decided yet); policy updated 2026-11-26: mechanical check:lines gate retired and top brittle hash/count assertions converted to semantic checks
 - Evidence:
   - 2026-11-15 | bad-merge | `fix-main-tests-review.md` (tests failing on main since M5-04g `ff352ce8` and M5-13a) | fix `8f296801`, merge `5159a781`
   - 2026-11-15 | bad-merge | (no review file; commit message) five more botlingd tests failing on main since `ff352ce8`, first blamed on M5-18a `be8be56b` | fix `fad57516`, merge `4dbe4909`
@@ -244,6 +250,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-22 | bad-merge | (no review file; commit messages) the sources changed but the tests that read them were not swept: the chat CSS snapshot hashes (`chat-css-split`, CS-04) for the board switch and the quick settings golden still had the Chat style row, and the callin conformance adapter counted the new receipt as a model notice | fixes `a494cab8e`, `3f5b4abc0`, `85f82e5ee`
   - 2026-11-23 | bad-merge | (no review file; commit message) the /discuss final confirmation after the merges found two stale assertions (a project bot's folder is made at head start; the wake message no longer carries a component list since `6f466bf39`) | fix `a9fa7c57a`, merges `1b08bf993`, `355f1a423`
   - 2026-11-24 | bad-merge | (no review file; remote-test logs `.bot/remote-test-logs/20261124-161548-54115-3026cc80.log`, `.bot/remote-test-logs/20261124-161756-58682-3026cc80.log`) `test:changed` on `3026cc80c` surfaced two test files still broken on main since `22a2529df` (merge `71d66e078`, 2026-11-21): `codex-session-characterization.test.ts` (3 tests pinned the old 3720/3708-char worker prompt after `v2-workers.ts` grew by 60 chars) and `parity-checklist.test.ts` (test 5 still expected `preview.src` on a linked artifacts report after `linkedCards` stopped setting `src`); still unfixed at `4dc683911`
+  - 2026-11-26 | rework | the Kit manifest moved to the terminal-compat branch and commit in `e873c1ae4`; the chassis test still expected the earlier replay pin and needed a separate update | fix `5530ce490`
 
 ## L-012 · A fix commit gets its own probe tests and a fresh mutation check
 - Rule: each fix in a review round comes with the probe that failed before it, and the fix round's single
@@ -293,12 +300,13 @@ Three kinds of mistakes, one category per evidence line:
   of several runs.
 - Why: the M5-04c two-server test failed in 2 of 16 runs because of one wrong assertion, which cost a re-review round.
 - Tags: test
-- Status: proposed → CS-08 (days 3 of 3: 2026-11-15, 2026-11-19, 2026-11-21)
+- Status: proposed → CS-08 (days 4: 2026-11-15, 2026-11-19, 2026-11-21, 2026-11-26)
 - Evidence:
   - 2026-11-15 | thin-check | `M5-04c-review.md` re-review (two-server test flaky, 2 of 16 runs) | fix `43cbda13`
   - 2026-11-19 | thin-check | (no review file; commit messages) CI runs after the merge: `background-work-output` fake task ended after 0.6 s and a loaded runner overran it, `two-servers-peer` counted once instead of waiting for the log line, the perf gate took one slow run (263 ms against 113-167 ms) | fix `46f4bf8d6`, `826ee854c`
   - 2026-11-19 | thin-check | (no review file; commit messages) four more timing flakes from the next CI run: the `site-tools` watcher rewrite, revoked-peer waiting for the log line, push F1 settling each batch, the gossip oversize set | fix `77a3e45f2`, `a52476fc0`
   - 2026-11-21 | thin-check | (no review file; commit message) the botlingd prune test waited for a marker that comes before the pruned line (the free pages go back between the two), so it read too early | fix `0672de702`, merge `c6c95280d`
+  - 2026-11-26 | thin-check | Claude steer and wake fixtures (approval and tool probes could run before their command or progress event had been projected; the tests now wait for the corresponding event) | fix `697b1183b`
 
 ## L-015 · Secret bytes never reach error text, reports, logs or a durable queue
 - Rule: an error about a secrets file names the file, not its contents (no raw parser message); a secret typed in a
@@ -394,8 +402,8 @@ Three kinds of mistakes, one category per evidence line:
 
 ## L-021 · Plugin code that starts calling an app feature updates the declared list and the goldens that print it, in the same commit
 - Rule: when a built-in plugin's code starts to call an app feature (`api.*`, `ccb.*`) or adds a setting or a prompt
-  text, `app-features.ts` (its declared list), the kernel goldens, the dependency-board counts and the settings DOM
-  golden that show it are changed in the same commit, and the `app-features` test file is in the related tests.
+  text, update its declarations in `app-features.ts` and the affected kernel and settings DOM goldens in the same commit.
+  Include the `app-features` test and verify the dependency board shows the declared feature membership.
 - Why: the built-in feature scan fails only on the merged bundle; the Pin area and Note declared lists were each
   behind their bundle by several features, and Catch-up's was missing `ccb.draw.component`.
 - Tags: build, test
@@ -403,9 +411,10 @@ Three kinds of mistakes, one category per evidence line:
 - Evidence:
   - 2026-11-17 | thin-check | (chat of 11-17 03:25: `app-features` failing on main) `botling.note` called `api.bots.send` and `botling.pin-area` several features it did not declare | fix `4ec5eb71`, `5233a90a`, `535a806d`
   - 2026-11-18 | thin-check | (no review file; commit message) Catch-up's viewer draw was not declared; the built-bundle feature scan failed | fix `42b30bc6`
+  - 2026-11-18 | rework | the component studio feature-list change required repinning the dependency board from 24 areas and 66 features to 23 and 63 | fix `28df63a1f`
 
-## L-022 · Types are read before hand-off, because the typecheck runs only at the end
-- Rule: `tsc` runs only in the final confirmation, so before hand-off the implementer looks up every import, type name,
+## L-022 · Check changed TypeScript contracts before hand-off
+- Rule: use the pre-merge remote typecheck in CS-06 for non-trivial TypeScript contract changes. Check every import, type name,
   union, nullable and optional field the change touches (`node desktop/scripts/where.mjs --exports <file>`, or read the
   type), also in test files and fixtures. A test that needs an untyped module uses the repo's way
   (`// @ts-expect-error`), not a new module declaration. The reviewer samples the same list.
@@ -413,7 +422,7 @@ Three kinds of mistakes, one category per evidence line:
   that lacked a value the code writes (`TraceData.by`), a nullable id, a storage type that asked for more than it
   needs, an untyped test dependency fixed twice, an import name that clashed with an export of the same file.
 - Tags: build, test
-- Status: promoted → CS-06 (days 3 of 3: 2026-11-16, 2026-11-17, 2026-11-18; seen on 4 more days after promotion: 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22; mechanical guard proposed in the 2026-11-20 report, the coordinator has not decided yet); policy updated 2026-11-26: pre-merge remote-test.sh --typecheck-only standardized in CS-06
+- Status: promoted → CS-06 (days 9: 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-26, 2026-11-27) · pre-merge remote typecheck adopted in CS-06 on 2026-11-26
 - Evidence:
   - 2026-11-16 | bad-merge | (no review file; commit messages) a line id can be null in `shell-fallback.test.ts`; the layout store's storage type asked for more than get and set | fix `c42bd5c5`, `81625739`
   - 2026-11-17 | bad-merge | `board-empty-plus-review.md` F1 (`subagent: true` is a type error, found by reading); `TraceData.by` lacked "app" ("typecheck failed after the merge"); `phase3a.spec` missed an import and the prompt helper's profile types | fix `860007e0`, `7ae93822`
@@ -424,6 +433,8 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-20 | bad-merge | (no review file; commit messages) post-merge strict TS errors in the M8 unit tests, and a post-merge typecheck fix for M5+M6+M7 | fix `3eebc6447`, `3d9c3b7dd`, merge `84787fd84`
   - 2026-11-21 | bad-merge | (no review file; commit message) `title-bar.test.ts` passed TopBar's children outside the props object (TS2769), found only by the final typecheck | fix `bb1731ecb`
   - 2026-11-22 | bad-merge | (no review file; commit message) the board-summary test used `closest(...)` untyped so tsc rejected `.hidden` ("the typecheck found it after the merge") | fix `cb48b52d3`, merge `c46544e70`
+  - 2026-11-26 | rework | Claude opt-in transport (nullable MCP fields went to optional configuration slots; production and fixture code also used Promise.withResolvers outside the ES2023 target) | fixes `07aadb333`, `c34eca69b`
+  - 2026-11-27 | thin-check | `20261127-004708-58623-e65cb5c1.log` lines 74–82 (the PDF import test called includes on an absent esbuild metafile original field; the revision uses the resolved path and guards the optional original) | failing revision `e65cb5c1`, fix `9fa2cc6fb`
 
 ## L-023 · A sentence in a prompt or brief that names an ability is true for every engine that receives it
 - Rule: a sentence in a bot prompt, worker brief or guide that names a tool, script, block kind or ability is checked
@@ -451,10 +462,11 @@ Three kinds of mistakes, one category per evidence line:
   put six botlingd tests over the 103-byte limit; the zsh fold hid a `shell()` regression on Linux; 12 macOS CI tests
   failed on socket length alone.
 - Tags: test, build
-- Status: open · days 1 of 3 (2026-11-19)
+- Status: open · days 2 of 3 (2026-11-19, 2026-11-26)
 - Evidence:
   - 2026-11-19 | rework | (no review file; commit messages, CI runs of the day) the macOS-runner differences fixed, then the fix lengthened the sockets, then undone; zsh fold limited to darwin; Windows-portable `cardScriptCommand` and `cardPictures` | fix `507174003`, `27c0aafc3`, `46f4bf8d6`, `826ee854c`
   - 2026-11-19 | rework | (no review file; commit messages) the macOS runner again: the swap-outbox property ran 10,000 seeds on push and timed out (set to 2,000 on every event), the clone tests needed a temp folder that can clone | fix `315cbbf1b`, `909bfef78`
+  - 2026-11-26 | thin-check | Antigravity ACP subprocess fixture (the runtime launches the POSIX shebang directly; the fixture test originally also selected Windows) | fix `8ce858d70`
 
 ## L-025 · A workflow that repeats a step of `ci.yml` copies its environment, and a test compares the two
 - Rule: a new or changed workflow (release, nightly) that runs a step `ci.yml` already runs (typecheck, `npm ci` for the
@@ -547,11 +559,12 @@ Three kinds of mistakes, one category per evidence line:
   nothing; a worker that ended its turn with a background command running was reported done and its real report went
   to nobody.
 - Tags: ui, test
-- Status: open · days 2 of 3 (2026-11-18, 2026-11-22)
+- Status: proposed → CS-13 (days 3 of 3: 2026-11-18, 2026-11-22, 2026-11-26)
 - Evidence:
   - 2026-11-18 | rework | (no review file; commit messages) the Monitor report fix: a timer cut off a wake turn that was still working, then a held report was lost to a failed turn or an API retry | fixes `0ea2a290`, `2e1bba6b`, `128a112a`, merge `99d59ba5`
   - 2026-11-22 | rework | (no review file; commit messages) a worker's background command ended the turn as completed and the wake turn went to nobody; the live row said "not delivered yet" for a command | fixes `52b31cefc`, `a473b01fa`, merge `4381b1fc7`
   - 2026-11-22 | rework | (no review file; commit messages) board-manual-summary review: a dropped summary left the press busy then "failed", the 120 s limit was never read without a sort, a stale-on-arrival summary answered nothing | fixes `83d36d0ff`, `1ea86b791`, merge `5891db974`
+  - 2026-11-26 | rework | native Claude worker (a verified command could complete without a terminal report; reconciliation now handles expiry, late report, stop and supersession for that command) | fix `db87048fe`
 
 ## L-032 · Verify an external CLI's file-discovery and path-containment contract against the real binary, not only unit tests of our own writer
 - Rule: when Botling writes config, skill or profile files for an external runtime or CLI (Claude, Codex, Antigravity
@@ -567,6 +580,15 @@ Three kinds of mistakes, one category per evidence line:
 - Evidence:
   - 2026-11-24 | thin-check | (no review file; commit messages, remote-test log `.bot/remote-test-logs/20261124-153635-95581-9a835720.log`) `writeAgySkills` (`8154bf918`) wrote `config/skills.json` instead of materialized real files under `<GEMINI_HOME>/config/skills/<skill>`, and unit tests only asserted `skills.json`; all plugin skills were undiscovered by ACP 1.4.3 until materialized | test `9a835720e`, fix `3bce0d238`
 
+## L-033 · Confirm the old process group has exited before handing its work to a replacement
+- Rule: keep the retiring process group tracked until exit is confirmed. A test holds a descendant alive during shutdown and checks that the replacement starts only after the group exits.
+- Why: sending the stop signal or observing the direct child close can leave descendants alive while a queued turn or another engine starts.
+- Tags: wire, test
+- Status: open · days 2 of 3 (2026-11-25, 2026-11-26)
+- Evidence:
+  - 2026-11-25 | rework | Claude SDK stop (the direct child could close first; the fix keeps the group in the ledger and the next turn queued until exit is confirmed) | fix `9d68e902b`
+  - 2026-11-26 | rework | Codex T3 engine handoff (switching engines needed to wait for the retiring Codex group; the handoff test exercises this path) | fix `f8fd79af4`
+
 ## Watch list (seen once, not a lesson yet)
 
 - Plugin names matched by prefix: a `write` plugin `my` could run `my.plugin`'s commands
@@ -580,9 +602,7 @@ Three kinds of mistakes, one category per evidence line:
 - Rebuilding a path from its nearest existing ancestor cut a character: `realFolder` dropped the first letter of a
   missing part under `/` (2026-11-17, fix `f04de7ff`; moved off L-001 at the second review, since resolving with
   `realpathSync.native` would not have prevented it). A second off-by-one in path joining makes it a lesson.
-- A test that expects a number the repo's own files produce (a line count, a file count) goes stale when the file changes:
-  the check-lines test expected `main.ts` at 1169 lines after the split made it 1159 (2026-11-19, fix `e3d583647`).
-  A second hard-coded size of the repo's own files makes it a lesson.
+- Repository counts in tests: L-011 records the stale line count on 2026-11-19. L-021 records the dependency-board repin on 2026-11-18. The semantic-assertion change in `90c95f81b` replaced those board totals with registry membership checks under CS-04.
 - A cleanup or retention rule that removes more states than it should: the finished-agent age limit retired idle
   workers that could still be followed up (2026-11-21, fix `cb38ad176`). A second retention or prune rule that names too
   many states makes it a lesson; the rule would say which states a cleanup may remove and a test keeps one of each other.
