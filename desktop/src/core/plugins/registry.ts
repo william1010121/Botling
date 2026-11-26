@@ -9,7 +9,7 @@
 // the library replaces one when its version is the same or newer (versions.ts; an older library copy is ignored). Since Phase 4a web parts run in the chat page again (it has an origin of its
 // own), with 1.x's "last version that worked" to fall back on when a new one breaks.
 import { z } from "zod";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, join, normalize, relative, resolve, sep } from "node:path";
 import { writeFileAtomic } from "../durable/atomic";
@@ -89,6 +89,7 @@ export interface HostSpec {
 }
 
 interface State {
+  whiteboardEnablement?: string;
   catchupDataUpgraded?: true;
   disabled: string[];
   settings: Record<string, Record<string, JSONValue>>;
@@ -109,6 +110,7 @@ function readState(file: string): State {
   try {
     const value = JSON.parse(readFileSync(file, "utf8")) as Partial<State>;
     const state = emptyState();
+    if (typeof value.whiteboardEnablement === "string") state.whiteboardEnablement = value.whiteboardEnablement;
     if (value.catchupDataUpgraded === true) state.catchupDataUpgraded = true;
     if (Array.isArray(value.disabled)) state.disabled = value.disabled.filter((name): name is string => typeof name === "string");
     if (value.settings && typeof value.settings === "object") state.settings = value.settings as State["settings"];
@@ -151,6 +153,7 @@ function plainSignature(folder: string, base = folder): string[] | null {
 }
 
 const installRecord = (name: string) => z.object({
+  whiteboardEnablement: z.unknown().optional(),
   disabled: z.array(z.string()).optional(),
   installed: z.object({ [name]: z.string() }),
   revisions: z.object({ [name]: z.string().regex(/^[0-9a-f]{64}$/) }),
@@ -246,6 +249,10 @@ export class PluginRegistry {
   // Changing
 
   setEnabled(name: string, enabled: boolean) {
+    // Save the new delivery generation atomically with the switch, even when the host is down.
+    if (name === "botling.whiteboard" && !enabled && !this.state.disabled.includes(name)) {
+      this.state.whiteboardEnablement = randomUUID();
+    }
     this.state.disabled = this.state.disabled.filter((other) => other !== name);
     if (!enabled) this.state.disabled.push(name);
     // Turning it back on gives a broken plugin another try.
@@ -397,10 +404,16 @@ export class PluginRegistry {
 
   /** Read enablement, installation source and revision from one persisted record at the point of use. */
   reportInstallMatches(revision: string): boolean {
-    return this.releaseInstallMatches("botling.report", revision);
+    return this.installedRelease("botling.report", revision) !== null;
   }
 
-  releaseInstallMatches(name: "botling.report" | "botling.whiteboard", revision: string): boolean {
+  whiteboardInstallGeneration(revision: string): string | null {
+    const state = this.installedRelease("botling.whiteboard", revision);
+    if (!state) return null;
+    return state.whiteboardEnablement === undefined ? "initial" : z.string().uuid().safeParse(state.whiteboardEnablement).data ?? null;
+  }
+
+  private installedRelease(name: "botling.report" | "botling.whiteboard", revision: string) {
     const folder = join(this.library, name);
     try {
       const state = releaseInstalls[name].parse(JSON.parse(readFileSync(this.stateFile, "utf8")));
@@ -409,8 +422,8 @@ export class PluginRegistry {
         && !(this.builtIns && lstatSync(join(this.builtIns, name), { throwIfNoEntry: false }))
         && !state.disabled?.includes(name) && state.revisions[name] === revision
         && officialInstallSource(name, state.installed[name] ?? "")
-        && this.revisionVerified(name, folder, false, revision);
-    } catch { return false; }
+        && this.revisionVerified(name, folder, false, revision) ? state : null;
+    } catch { return null; }
   }
 
   /** Only a fresh destination or the unchanged, enabled external release that was offered may be written. */

@@ -278,11 +278,13 @@ export class Plugins {
     const name = "botling.whiteboard";
     if (!this.loaded(name) || !this.hosts.has(name)) return null;
     try {
-      const revision = this.options.approvedWhiteboardRevision?.();
-      if (!revision || !/^[0-9a-f]{64}$/.test(revision)) return null;
+      const approval = this.options.whiteboardApproval?.();
+      if (!approval || !/^[0-9a-f]{64}$/.test(approval.codeHash)) return null;
+      const revision = approval.codeHash;
       const dir = join(this.snapshotRoot, revision);
-      return this.hostMeta.get(name)?.dir === dir && this.registry.releaseInstallMatches(name, revision)
-        && this.registry.revisionVerified(name, dir, true, revision) ? revision : null;
+      if (this.hostMeta.get(name)?.dir !== dir || !this.registry.revisionVerified(name, dir, true, revision)) return null;
+      const enabled = this.registry.whiteboardInstallGeneration(revision);
+      return enabled === null ? null : JSON.stringify([revision, approval.logId, approval.rowRev, enabled]);
     } catch { return null; }
   }
 

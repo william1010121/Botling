@@ -128,7 +128,7 @@ export interface CoreOptions {
   /** Botling 3's server only (2.x leaves it unset): whether a plugin's program part may start at `codeHash` (M5-18a). */
   mayRunServerPart?: (name: string, codeHash: string) => boolean;
   approvedReportRevision?: () => string | null;
-  approvedWhiteboardRevision?: () => string | null;
+  whiteboardApproval?: import("../plugins/types").PluginsOptions["whiteboardApproval"];
   /** Botling 3's server only (2.x leaves it unset): run each non-built-in plugin's program part in its own host process (M5-18b). */
   separateHosts?: boolean;
   /** Botling 3's server only (2.x leaves it unset): a bot created or edited a plugin in `<data>/plugins`. */
