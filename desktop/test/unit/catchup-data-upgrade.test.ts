@@ -28,13 +28,13 @@ function setup(official = true) {
   writeFileSync(join(root, "settings.json"), JSON.stringify(legacy));
   const world = { appSettings: () => ({}), changed: vi.fn(), log: vi.fn() } as unknown as PluginWorld;
   let allowed = true;
-  const make = () => new Plugins({ dataDir: root, world, hostScript: "", node: null, sealer: null, separateHosts: true, mayRunServerPart: () => allowed });
+  const make = (separateHosts = true) => new Plugins({ dataDir: root, world, hostScript: "", node: null, sealer: null, separateHosts, mayRunServerPart: () => allowed });
   const plugins = make();
   const source = `https://github.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/${"b".repeat(40)}/${name}`;
   if (official) plugins.registry.noteInstalled(name, source, folderHash(folder));
   const updates = vi.spyOn(PluginHostClient.prototype, "update").mockImplementation(() => {});
   const sent = () => updates.mock.calls.flatMap(([specs]) => specs).at(-1);
-  return { root, dir, folder, plugins, make, sent, grant: (on: boolean) => { allowed = on; }, target: join(dir, "summaries.json") };
+  return { root, dir, folder, plugins, make, source, sent, grant: (on: boolean) => { allowed = on; }, target: join(dir, "summaries.json") };
 }
 
 it("delivers the legacy range cache and only the eight converted preferences to the first official host", async () => {
@@ -84,6 +84,42 @@ it.each(["local", "modified"])("does not import into an unverified %s package", 
   await t.plugins.start();
   expect(existsSync(t.target)).toBe(false);
   expect(t.sent()?.settings[name + ".model"]).not.toBe("sonnet");
+});
+
+it.each(["no snapshot", "no revision", "different snapshot"])("skips only the data upgrade with %s, then retries on a matching dispatch", async kind => {
+  const t = setup();
+  const registry = t.plugins.registry;
+  const revision = folderHash(t.folder);
+  const dispatch = kind === "no snapshot" ? t.make(false) : t.plugins;
+  if (kind === "no revision") registry.noteInstalled(name, t.source);
+  if (kind === "different snapshot") {
+    // Restore the official library contents after snapshot capture. The registry's ordinary
+    // install checks now pass, while the actual host spec still names the other snapshot.
+    const asset = join(t.folder, "extra.txt");
+    writeFileSync(asset, "unofficial");
+    dispatch.options.mayRunServerPart = () => {
+      rmSync(asset, { force: true });
+      return true;
+    };
+  }
+  await dispatch.start();
+  const spec = t.sent();
+  expect(spec?.name).toBe(name);
+  if (kind === "different snapshot") {
+    expect(folderHash(t.folder)).toBe(revision);
+    expect(folderHash(spec!.dir!)).not.toBe(revision);
+    expect(registry.acceptsMigratedInstall(name, revision)).toBe(true);
+  }
+  expect(existsSync(t.target)).toBe(false);
+  expect(spec?.settings[name + ".model"]).not.toBe("sonnet");
+  const state = JSON.parse(readFileSync(join(t.root, "plugins.json"), "utf8"));
+  expect(state.catchupDataUpgraded).toBeUndefined();
+  expect(state.settings[name]).toBeUndefined();
+  expect(readFileSync(join(t.root, "catchup-summaries.json"), "utf8")).toBe(cache);
+  if (kind === "no revision") registry.noteInstalled(name, t.source, revision);
+  await t.make().start();
+  expect(readFileSync(t.target, "utf8")).toBe(cache);
+  expect(t.sent()?.settings[name + ".model"]).toBe("sonnet");
 });
 
 it("restarts after the cache copy and a failed settings read without overwriting intervening data", async () => {

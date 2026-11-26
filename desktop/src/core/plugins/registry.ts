@@ -439,9 +439,9 @@ export class PluginRegistry {
 
   /** Called before dispatching the granted external host spec. Only the verified official
    * replacement may receive legacy data. Record completion with the settings in one write. */
-  prepareCatchup(spec: HostSpec) {
+  prepareCatchup(spec: HostSpec, snapshotHash: string) {
     const name = "botling.catchup";
-    if (spec.name !== name || this.state.catchupDataUpgraded || !this.acceptsMigratedInstall(name, this.revisionOf(name))) return;
+    if (spec.name !== name || this.state.catchupDataUpgraded || !this.acceptsMigratedInstall(name, snapshotHash)) return;
     const imported = catchupUpgrade(dirname(this.stateFile));
     const settings = { ...imported, ...this.state.settings[name] };
     const next: State = { ...this.state, catchupDataUpgraded: true, settings: { ...this.state.settings, [name]: settings } };
