@@ -150,7 +150,7 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
     const root = resolve(__dirname, "..", "..");
     const builtIns = app.isPackaged ? join(process.resourcesPath, "builtin-plugins") : join(root, "out", "builtin-plugins");
     const { runReportCommand } = require("./report-cli") as typeof import("./report-cli");
-    const code = await runReportCommand(argv.slice(reportAt + 1), builtIns, process.env);
+    const code = await runReportCommand(argv.slice(reportAt + 1), builtIns, process.env, undefined, join(root, "out"));
     process.exit(code);
   }
   // eslint-disable-next-line @typescript-eslint/no-require-imports

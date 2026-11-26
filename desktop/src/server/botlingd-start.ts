@@ -6,8 +6,7 @@ import { join } from "node:path";
 import { coreProcessOptions, plainHostNode } from "../core/core-process";
 import { PhaseMarks } from "../core/phase-marks";
 import { Core } from "../core/server";
-import { PluginRow } from "../protocol/table-rows";
-import { pluginApproved } from "./slots/grant-check";
+import { approvedReportRevision } from "./report-approval";
 import { type StreamId } from "../protocol";
 import { BOTLINGD_VERSION, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, SERVER_NAME, storeKeyOf } from "./botlingd-config";
 import { BotlingdEngine } from "./botlingd-engine";
@@ -24,7 +23,7 @@ import { LiveChannel } from "./live";
 import { LogHub } from "./log";
 import { PluginAdmin } from "./plugin-admin";
 import { pluginCapability } from "./plugin-capability";
-import { ownTableStream, readRowBody, TableFeeds } from "./replica";
+import { ownTableStream, TableFeeds } from "./replica";
 import { PluginHashCache, reconcilePluginRows } from "./replica/plugin-rows";
 import { SessionServer, type SessionHost } from "./session";
 import { ShellBridge, appBundleOf } from "./shell-bridge";
@@ -249,10 +248,7 @@ export async function startSessions(s: Ctx): Promise<Partial<Ctx>> {
     log,
     admin: {
       handle: (op) => op.op === "report.render"
-        ? s.core.plugins.renderReportCli(op.args, () => {
-          const row = PluginRow.safeParse(readRowBody(hub.reader(), feeds.ownStream, "plugin:botling.report"));
-          return row.success && row.data.author !== "builtin" && pluginApproved(row.data) ? row.data.codeHash : null;
-        })
+        ? s.core.plugins.renderReportCli(op.args, () => approvedReportRevision(hub.reader(), feeds.ownStream))
         : pluginAdmin.handle(op),
     },
     tables: {

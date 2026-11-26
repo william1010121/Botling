@@ -170,6 +170,9 @@ export class PluginRegistry {
   /** A non-built-in plugin was added or edited on disk outside user-initiated store installs/removals. */
   onPluginWritten: (name: string) => void = () => {};
 
+  /** A retired report package contributes its skill only through the approved host's verified snapshot. */
+  reportSkillRoot: () => string | null = () => null;
+
   private state: State;
   /** What `onSkipped` last said for each plugin. */
   private reportedSkips: Record<string, string[]> = {};
@@ -405,7 +408,7 @@ export class PluginRegistry {
    * (`revisions`) equals the folder's hash now. Fails closed (no record, unreadable folder, a link in it, any difference: false). The folder is
    * hashed again only when a file's dev:ino, size, mtime or ctime moved.
    */
-  private revisionVerified(name: string, folder: string): boolean {
+  revisionVerified(name: string, folder: string, snapshot = false): boolean {
     const sha = this.revisionOf(name);
     if (!sha) return false;
     let signature: string;
@@ -417,11 +420,11 @@ export class PluginRegistry {
     } catch {
       return false;
     }
-    const known = this.revisionChecks.get(name);
+    const known = this.revisionChecks.get(snapshot ? name + ":snapshot" : name);
     if (known && known.folder === folder && known.signature === signature && known.sha === sha) return known.ok;
     let ok = false;
     try { ok = folderHash(folder) === sha; } catch { ok = false; }
-    this.revisionChecks.set(name, { folder, signature, sha, ok });
+    this.revisionChecks.set(snapshot ? name + ":snapshot" : name, { folder, signature, sha, ok });
     return ok;
   }
 
@@ -543,6 +546,10 @@ export class PluginRegistry {
   skillRoots(): { plugin: string; root: string; claude: boolean }[] {
     return this.plugins.flatMap((plugin) => {
       if (!plugin.enabled || plugin.failure) return [];
+      if (!plugin.builtIn && plugin.manifest.name === "botling.report") {
+        const root = this.reportSkillRoot();
+        return root ? [{ plugin: plugin.manifest.name, root, claude: false }] : [];
+      }
       const print = this.fingerprints[plugin.manifest.name] ?? "";
       let known = this.skillFolders.get(plugin.manifest.name);
       if (!known || known.fingerprint !== print) {

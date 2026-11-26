@@ -100,6 +100,16 @@ export class Plugins {
     this.registry = new PluginRegistry(join(dataDir, "plugins"), join(dataDir, "plugins.json"), this.secrets, options.builtIns ?? null, options.builtIns ? join(dataDir, "builtin-overrides") : null, options.developerMode ?? (() => false));
     this.dataRoot = join(dataDir, "plugin-data");
     this.snapshotRoot = join(dataDir, "plugin-snapshots");
+    this.registry.reportSkillRoot = () => {
+      const name = "botling.report";
+      const revision = this.registry.revisionOf(name);
+      if (!revision || !this.hosts.get(name)?.runsReport() || !this.options.mayRunServerPart || !this.mayRunHash(name, revision)) return null;
+      const dir = join(this.snapshotRoot, revision);
+      if (this.hostMeta.get(name)?.dir !== dir || !this.registry.acceptsMigratedInstall(name, revision)
+        || !this.registry.revisionVerified(name, dir, true)) return null;
+      const root = join(dir, "skills");
+      return isRegularFile(join(root, "report", "SKILL.md")) && isRegularFile(join(root, "report", "report-blocks.md")) ? root : null;
+    };
     this.held = new PendingTags(join(dataDir, "plugin-pending-tags.json"));
     this.folders = new SessionFolders(join(dataDir, "plugin-session-folders.json"));
     this.briefings = new BriefingBook(join(dataDir, "plugin-dev-briefing.json"));

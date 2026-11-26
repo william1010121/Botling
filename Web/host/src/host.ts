@@ -196,7 +196,7 @@ export class Host {
    * kernel's time limit per disposer) before anything loads; `unloadFailed` (only when there are some) names the
    * disposers that failed since the last answer.
    */
-  async sync(specs: HostPluginSpec[]): Promise<{ loaded: string[]; failed: { name: string; message: string }[]; timings: Record<string, number>; unloadFailed?: { name: string; message: string }[] }> {
+  async sync(specs: HostPluginSpec[]): Promise<{ loaded: string[]; reportRenderer?: true; failed: { name: string; message: string }[]; timings: Record<string, number>; unloadFailed?: { name: string; message: string }[] }> {
     const ticket = ++this.syncs;
     const wanted = new Map(specs.map((spec) => [spec.name, spec]));
     const unloading: Promise<void>[] = [];
@@ -290,7 +290,8 @@ export class Host {
     for (const spec of waiting) failed.push({ name: spec.name, message: `It needs ${this.kernel.waitingFor(spec.name).join(", ")}, which no loaded plugin provides.` });
     this.announce();
     const unloadFailed = this.unloadFailures.splice(0);
-    return { loaded: [...this.plugins.keys()], failed, timings, ...(unloadFailed.length ? { unloadFailed } : {}) };
+    const report = this.plugins.get("botling.report");
+    return { loaded: [...this.plugins.keys()], ...(report && this.reportRenderers.has(report) ? { reportRenderer: true } : {}), failed, timings, ...(unloadFailed.length ? { unloadFailed } : {}) };
   }
 
   /** Gives the kernel the plugin's declaration (once per load); whether it depends on another (requires, slot contributions). */
