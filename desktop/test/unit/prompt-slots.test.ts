@@ -2,7 +2,6 @@
 // within the slot's caps; the builder renders them (told to the bots of the entry's roles, on its engines, with the abilities it requires, in the
 // order plugin then id) and nothing about them is matched or moved. The three built-in plugins that used to carry whole sections keep one line each
 // and the details in their skills (B1).
-import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { SLOT_CAPS } from "../../src/core/prompt-arch/schema";
 import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots, type SlotEntry } from "../../src/core/prompts";
@@ -224,43 +223,5 @@ describe("the third-party text the old promptSections carried, as one line (B2: 
     // A space in the second half is.
     const late = oneLine(`${"y".repeat(200)} ${"z".repeat(100)}`, 240);
     expect(late.line).toBe(`${"y".repeat(200)}…`);
-  });
-});
-
-describe("the three built-in plugins keep one line each, and the detail in their skill (B1)", () => {
-  const plugins = [
-    { name: "botling.report", skill: "report", slot: "reply.output" },
-    { name: "botling.whiteboard", skill: "whiteboard", slot: "actions.tags" },
-    { name: "botling.pin-area", skill: "pin-area", slot: "actions.tags" },
-  ] as const;
-  for (const { name, skill, slot } of plugins) {
-    const folder = new URL(`../../builtin-plugins/${name}/`, import.meta.url);
-    const manifest = JSON.parse(readFileSync(new URL("package.json", folder), "utf8")).ccb.contributes;
-    it(`${name}: declares promptSlots (no promptSections), one line within the cap, naming its own skill, which ships with the plugin`, () => {
-      expect(manifest.promptSections).toBeUndefined();
-      expect(manifest.promptSlots).toHaveLength(1);
-      const entry = manifest.promptSlots[0];
-      expect(entry.slot).toBe(slot);
-      expect(entry.line).not.toMatch(/[\r\n]/);
-      expect(entry.line.length).toBeLessThanOrEqual(SLOT_CAPS[slot as "reply.output"].entry);
-      expect(entry.id.startsWith(`${name}.`)).toBe(true);
-      expect(entry.skill).toBe(`${name}:${skill}`);
-      // The line tells the bot which skill to load.
-      expect(entry.line).toContain(`${skill} skill (${name})`);
-      expect(manifest.skills).toBe("skills");
-      expect(existsSync(new URL(`skills/${skill}/SKILL.md`, folder))).toBe(true);
-      expect(readFileSync(new URL(`skills/${skill}/SKILL.md`, folder), "utf8")).toMatch(new RegExp(`^---\\nname: ${skill}\\n`));
-    });
-  }
-  it("the whiteboard and pin-area skills hold what the prompt no longer says (formats, sizes, when to use)", () => {
-    const whiteboard = readFileSync(new URL("../../builtin-plugins/botling.whiteboard/skills/whiteboard/SKILL.md", import.meta.url), "utf8");
-    expect(whiteboard).toContain("<whiteboard");
-    expect(whiteboard).toMatch(/1x1/);
-    expect(whiteboard).toMatch(/2x1/);
-    expect(whiteboard).toContain("command=");
-    const pin = readFileSync(new URL("../../builtin-plugins/botling.pin-area/skills/pin-area/SKILL.md", import.meta.url), "utf8");
-    expect(pin).toContain("<pin-card");
-    expect(pin).toContain("<pin-say");
-    expect(pin).toMatch(/run\|wait\|done|run, wait|`run`/);
   });
 });

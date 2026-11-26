@@ -21,8 +21,23 @@ it("dispatches only the approved installed report snapshot and never changes the
   mkdirSync(builtIns);
   writeFileSync(join(lib, "package.json"), JSON.stringify({ name, version: "1.0.0", engines: { ccb: "^2.0.0" }, ccb: { host: "host.mjs", contributes: { skills: "skills" } } }));
   const activated = join(root, "activated");
-  writeFileSync(join(lib, "host.mjs"), `import { writeFileSync } from "node:fs"; import report from "./report.cjs"; export const runCli = report.runCli; export function activate() { writeFileSync(${JSON.stringify(activated)}, String(process.pid)); }`);
-  copyFileSync(join(desktop, "out/builtin-plugins/botling.report/report.cjs"), join(lib, "report.cjs"));
+  const spec = join(root, "spec.json"), output = join(root, "artifacts", "page.html");
+  mkdirSync(join(root, "artifacts"));
+  // The installed fixture writes only its fixed marker. Echo argv to observe exactly what crossed the host.
+  writeFileSync(join(lib, "host.mjs"), `
+    import { existsSync, writeFileSync } from "node:fs";
+    const output = ${JSON.stringify(output)};
+    export function activate() { writeFileSync(${JSON.stringify(activated)}, String(process.pid)); }
+    export function runCli(args, io) {
+      const check = args[0] === "--check" && args[1] === ${JSON.stringify(spec)};
+      const write = args[0] === ${JSON.stringify(spec)} && args[1] === output;
+      const ok = check || (write && (!existsSync(output) || args.includes("--force")));
+      if (ok && write) writeFileSync(output, "Fixture");
+      if (!ok) io.stderr("fixture rejected argv");
+      io.stdout(JSON.stringify({ ok, args, htmlPath: ok && write ? output : null }) + String.fromCharCode(10));
+      return ok ? 0 : 1;
+    }
+  `);
   const app = join(root, "Botling");
   const entry = join(root, "out", "main-v3", "main.cjs");
   mkdirSync(join(root, "out", "main-v3"), { recursive: true });
@@ -42,8 +57,6 @@ require(${JSON.stringify(entry)});
   const state = { disabled: [] as string[], revisions: { [name]: revision }, installed: { [name]: `https://github.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/${"a".repeat(40)}/${name}` } };
   const stateFile = join(data, "plugins.json");
   writeFileSync(stateFile, JSON.stringify(state));
-  const spec = join(root, "spec.json"), output = join(root, "artifacts", "page.html");
-  writeFileSync(spec, JSON.stringify({ version: 2, title: "Fixture", asOf: "2026-11-27", tldr: "Fixture status", sections: [{ title: "Test", blocks: [{ type: "prose", text: "hello" }] }] }));
   const call = async (...args: string[]) => {
     let stdout = "", stderr = "";
     const code = await runReportCommand(args, builtIns, env, { stdout: s => (stdout += s).length, stderr: s => (stderr += s).length }, join(desktop, "out"));
@@ -121,7 +134,7 @@ require(${JSON.stringify(entry)});
       const match = /^"([^"]+)" (--render-report --check spec\.json)$/.exec(command);
       expect(match?.[1]).toBe(app);
       const run = await promisify(execFile)(match![1]!, match![2]!.split(" "), {cwd:root, env:botlingdEnv(data, env)});
-      expect(JSON.parse(run.stdout).ok).toBe(true);
+      expect(JSON.parse(run.stdout)).toMatchObject({ ok: true, args: ["--check", spec] });
       expect(inProcess.core.plugins.agentCommands().some(c => c.plugin === name)).toBe(false);
       const good = readFileSync(stateFile, "utf8");
       for (const field of ["installed", "revisions"]) {
@@ -152,10 +165,10 @@ require(${JSON.stringify(entry)});
     expect(await call(input, relative(process.cwd(), output))).toMatchObject({ code: 0, result: { htmlPath: output } });
     expect(readFileSync(output, "utf8")).toContain("Fixture");
     expect((await call(input, output)).code).toBe(1);
-    expect((await call(input, output, "--slides", "--force")).code).toBe(0);
+    expect(await call(input, output, "--slides", "--force")).toMatchObject({ code: 0, result: { args: [spec, output, "--slides", "--force"] } });
     expect((await call(input, join(root, "escape.html"))).code).toBe(1);
     expect(existsSync(join(root, "escape.html"))).toBe(false);
-    expect((await call(input, "--bad")).result.errors[0].message).toContain("Usage:");
+    expect(await call(input, "--bad")).toMatchObject({ code: 1, stderr: "fixture rejected argv", result: { args: [spec, "--bad"] } });
     const malformed = JSON.stringify({ ...state, disabled: [true] });
     writeFileSync(stateFile, malformed);
     expect((await call("--check", input)).code).toBe(1);

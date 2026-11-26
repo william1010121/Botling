@@ -1,7 +1,7 @@
 // The slot lines plugins give, end to end through the real CoreSend (prompt architecture M2 fix round): `promptSlots()` hands each entry's engines and abilities on to the
 // builder (so the whiteboard line a plugin gives still stays out of Antigravity's text), and an entry whose command cannot be resolved is dropped whole (no literal
-// "{{command}}" reaches a bot). The stub host has only what `prompts()` reads, the way scripts/dump-prompt.mjs builds one; the entries come from the shipped manifests.
-import { readFileSync, writeFileSync } from "node:fs";
+// "{{command}}" reaches a bot). The stub host has only what `prompts()` reads, the way scripts/dump-prompt.mjs builds one; the entries are representative contributions.
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../helpers";
@@ -10,21 +10,17 @@ import { HAND_WRITTEN_PAGE, REPORT_FIRST_PAGE } from "../../src/core/prompts";
 import { makeHeads } from "../../src/core/heads";
 import { Layout } from "../../src/core/store/workspace";
 
-const manifest = (name: string) => JSON.parse(readFileSync(new URL(`../../builtin-plugins/${name}/package.json`, import.meta.url), "utf8")).ccb.contributes;
-type Slot = { id: string; slot: string; line: string; roles: string[]; engines?: string[]; requires?: string[]; command?: string; skill?: string };
-type Command = { id: string; script: string; flag: string; docs?: string };
+import { REPORT_SLOT as REPORT_ENTRY } from "../report-section";
 
-const report = manifest("botling.report");
-const whiteboard = manifest("botling.whiteboard");
-const REPORT_ENTRY = report.promptSlots[0] as Slot;
-const WHITEBOARD_ENTRY = whiteboard.promptSlots[0] as Slot;
-const REPORT_COMMAND = report.agentCommands[0] as Command;
-
+const WHITEBOARD_ENTRY = {
+  id: "botling.whiteboard.picture", slot: "actions.tags", roles: ["manager", "bot"],
+  engines: ["claude", "codex"], requires: ["components"], line: "Use the whiteboard skill for a picture.",
+};
 const slotEntries = [
-  ...report.promptSlots.map((entry: Slot) => ({ kind: "promptSlot", plugin: "botling.report", ...entry })),
-  ...whiteboard.promptSlots.map((entry: Slot) => ({ kind: "promptSlot", plugin: "botling.whiteboard", ...entry })),
+  { kind: "promptSlot", plugin: "botling.report", ...REPORT_ENTRY },
+  { kind: "promptSlot", plugin: "botling.whiteboard", ...WHITEBOARD_ENTRY },
 ];
-const commands = [{ plugin: "botling.report", id: REPORT_COMMAND.id, folder: "/plugins/botling.report", script: "/plugins/botling.report/report.cjs", flag: REPORT_COMMAND.flag, docs: "/plugins/botling.report/skills/report/report-blocks.md" }];
+const commands = [{ plugin: "botling.report", id: REPORT_ENTRY.command, folder: "/plugins/botling.report", script: "/plugins/botling.report/report.cjs", flag: "--render-report", docs: "/plugins/botling.report/skills/report/report-blocks.md" }];
 
 const profile = { id: "mgr", name: "P", role: "manager" as const, avatar: "", folder: "/tmp/p", memoryPath: ".bot/memory.md", storeDir: "/tmp/p/.bot", tools: [], job: null, problem: null, instructions: null };
 

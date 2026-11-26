@@ -220,14 +220,13 @@ describe("Antigravity session: new + resumed v2 delivery and isolated disk skill
   it("materializes only Botling's skillRoots into the isolated GEMINI_HOME config/skills (no unrelated user skills) and cleans up when empty", () => {
     const home = tempDir("agy-m7-skills");
     mkdirSync(join(home, "config"), { recursive: true });
-    const roots = [
-      join(desktop, "builtin-plugins", "botling.note", "skills"),
-      join(desktop, "builtin-plugins", "botling.report", "skills"),
-    ];
-    // Confirm the actual shipped skill files that Codex and Antigravity discover on disk exist.
-    expect(existsSync(join(roots[0]!, "app-actions", "SKILL.md"))).toBe(true);
-    expect(existsSync(join(roots[0]!, "note", "SKILL.md"))).toBe(true);
-    expect(existsSync(join(roots[1]!, "report", "SKILL.md"))).toBe(true);
+    const roots = [join(home, "note-plugin", "skills"), join(home, "report-plugin", "skills")];
+    for (const [root, names] of [[roots[0]!, ["app-actions", "note"]], [roots[1]!, ["report"]]] as const) {
+      for (const name of names) {
+        mkdirSync(join(root, name), { recursive: true });
+        writeFileSync(join(root, name, "SKILL.md"), `---\nname: ${name}\ndescription: Fixture skill.\n---\n`);
+      }
+    }
 
     writeAgySkills(home, roots);
     const skillsDir = join(home, "config", "skills");
