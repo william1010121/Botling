@@ -2,7 +2,7 @@
 // and run, under the plugin's name), the component library is readable, a tile's pictures are found by the core, and a
 // reply's tag is not lost while its plugin is not loaded (kept on disk, handed over once the plugin loads).
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir, until } from "../helpers";
 import { parseReply, setPluginTags } from "../../src/core/reply";
@@ -237,11 +237,10 @@ it("binds a whiteboard reply and its persisted replay to the enabled, approved o
   record(source, revision, [name]);
   refused();
   record(source, revision);
-  const snapshotFile = join(dir, "plugin-snapshots", revision, "dist", "host.mjs");
-  const original = readFileSync(snapshotFile);
+  const snapshotFile = join(dir, "plugin-snapshots", revision, "unexpected");
   writeFileSync(snapshotFile, "altered");
   refused();
-  writeFileSync(snapshotFile, original);
+  unlinkSync(snapshotFile);
   plugins.held.hold(name, { ...SITE, id: "legacy" }, { tag: "whiteboard", attributes: {}, body: "unversioned" });
   plugins.held.hold(name, { ...SITE, id: "old" }, { ...tags[0]!, revision: "0".repeat(64) });
   plugins.replyTags(SITE, tags);
