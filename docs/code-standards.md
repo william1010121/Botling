@@ -56,6 +56,10 @@ Check: For a changed framed payload limit, construct an input at the schema maxi
 Why: A duplicate slot reply notified its caller twice (2026-11-15). Reopening a grant dialog sent the same Allow twice (2026-11-16). A consumed lifecycle UUID could enter the command queue on replay (2026-11-26).
 Check: Exercise the changed handler twice with the same logical action, including across reopen or command advancement when that is a supported replay path. Count the resulting sends, notifications or queued commands.
 
+## CS-12 · Require the prerequisite for a protected action before allowing it to proceed   (from L-009, proposed 2026-11-27)
+Why: A missing data-directory argument silently bypassed a path check (2026-11-15). A local command with the wrong origin bypassed its machine-only refusal (2026-11-16). Fresh-session setup allowed dispatch before native session identity was confirmed (2026-11-25).
+Check: For each changed prerequisite, drive its missing or invalid case through the action entry point and assert the protected operation did not run. Exercise the valid case through the same entry point.
+
 Format of a rule:
 
 ```markdown

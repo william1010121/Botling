@@ -181,7 +181,7 @@ Three kinds of mistakes, one category per evidence line:
 - Why: a corrupt row gave 500 instead of 403; a missing `dataDir` silently turned the data-folder check off; a chunk
   before the grant was accepted; a failed send was ignored and chunks still flowed.
 - Tags: grant, fs, wire
-- Status: open · days 3 of 3 (2026-11-15, 2026-11-16, 2026-11-25)
+- Status: proposed → CS-12 (days 3 of 3: 2026-11-15, 2026-11-16, 2026-11-25)
 - Evidence:
   - 2026-11-15 | thin-check | `M5-17-review.md` L1 (a corrupt row or reader failure gives 500 / `gone{offline}`) | fix `da729e90`
   - 2026-11-15 | thin-check | `M5-06a-review.md` item 2 (`isDeniedPath` fails open) | fix `de449fb7`, merge `49a5cd51`
