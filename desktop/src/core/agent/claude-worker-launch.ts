@@ -44,7 +44,7 @@ export interface AgentDefinition {
 /** Types Claude Code has built in (no file): a plain worker. */
 const BUILT_IN_TYPES = new Set(["general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide"]);
 /** The levels Claude's `--effort` takes (the composer's and Settings' own list). */
-const CLAUDE_EFFORTS = EFFORTS_BY_ENGINE.claude;
+export const CLAUDE_EFFORTS = EFFORTS_BY_ENGINE.claude;
 /** `value` as a Claude effort level; null: none, or one Claude does not take. */
 export const claudeEffort = (value: unknown): EffortLevel | null => (CLAUDE_EFFORTS as readonly unknown[]).includes(value) ? value as EffortLevel : null;
 

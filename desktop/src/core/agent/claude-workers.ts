@@ -35,7 +35,7 @@ import { ADMITTED, PLUGIN_STARTED } from "../orchestration/plugin-workers";
 import { API_RETRY_NOTE, apiGaveUpText, apiRetryDelays, apiRetryText } from "../api-retry";
 import type { WorkerHost, WorkerInfo, WorkerOwner, WorkerOwnerResult, WorkerSendResult } from "./workers";
 
-import { claudeEffort, loadAgentDefinition, claudeWorkerEffort, claudeWorkerLaunch, claudeWorkerModel } from "./claude-worker-launch";
+import { CLAUDE_EFFORTS, claudeEffort, loadAgentDefinition, claudeWorkerEffort, claudeWorkerLaunch, claudeWorkerModel } from "./claude-worker-launch";
 
 export {
   CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS, CLAUDE_WORKER_TOOLS, CLAUDE_AGENT_GUARD, CLAUDE_WORKER_GUARD,
