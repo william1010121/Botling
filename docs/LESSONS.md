@@ -232,7 +232,7 @@ Three kinds of mistakes, one category per evidence line:
   Maintainer ids are made, tests on main failed; the first fix repaired two of them, five more with the same cause
   failed until a second fix, and a later merge (`be8be56b`) was blamed in the meantime.
 - Tags: merge, test
-- Status: promoted → CS-04 (days 5: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19; days 10 with 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23 and 2026-11-24; mechanical guard proposed in the 2026-11-19 report, seen again on every day since, the coordinator has not decided yet); policy updated 2026-11-26: mechanical check:lines gate retired and top brittle hash/count assertions converted to semantic checks
+- Status: promoted → CS-04 (days 11: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-24, 2026-11-26; mechanical guard proposed in the 2026-11-19 report, the coordinator has not decided yet); policy updated 2026-11-26: mechanical check:lines gate retired and top brittle hash/count assertions converted to semantic checks
 - Evidence:
   - 2026-11-15 | bad-merge | `fix-main-tests-review.md` (tests failing on main since M5-04g `ff352ce8` and M5-13a) | fix `8f296801`, merge `5159a781`
   - 2026-11-15 | bad-merge | (no review file; commit message) five more botlingd tests failing on main since `ff352ce8`, first blamed on M5-18a `be8be56b` | fix `fad57516`, merge `4dbe4909`
@@ -250,6 +250,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-22 | bad-merge | (no review file; commit messages) the sources changed but the tests that read them were not swept: the chat CSS snapshot hashes (`chat-css-split`, CS-04) for the board switch and the quick settings golden still had the Chat style row, and the callin conformance adapter counted the new receipt as a model notice | fixes `a494cab8e`, `3f5b4abc0`, `85f82e5ee`
   - 2026-11-23 | bad-merge | (no review file; commit message) the /discuss final confirmation after the merges found two stale assertions (a project bot's folder is made at head start; the wake message no longer carries a component list since `6f466bf39`) | fix `a9fa7c57a`, merges `1b08bf993`, `355f1a423`
   - 2026-11-24 | bad-merge | (no review file; remote-test logs `.bot/remote-test-logs/20261124-161548-54115-3026cc80.log`, `.bot/remote-test-logs/20261124-161756-58682-3026cc80.log`) `test:changed` on `3026cc80c` surfaced two test files still broken on main since `22a2529df` (merge `71d66e078`, 2026-11-21): `codex-session-characterization.test.ts` (3 tests pinned the old 3720/3708-char worker prompt after `v2-workers.ts` grew by 60 chars) and `parity-checklist.test.ts` (test 5 still expected `preview.src` on a linked artifacts report after `linkedCards` stopped setting `src`); still unfixed at `4dc683911`
+  - 2026-11-26 | rework | the Kit manifest moved to the terminal-compat branch and commit in `e873c1ae4`; the chassis test still expected the earlier replay pin and needed a separate update | fix `5530ce490`
 
 ## L-012 · A fix commit gets its own probe tests and a fresh mutation check
 - Rule: each fix in a review round comes with the probe that failed before it, and the fix round's single
@@ -401,8 +402,8 @@ Three kinds of mistakes, one category per evidence line:
 
 ## L-021 · Plugin code that starts calling an app feature updates the declared list and the goldens that print it, in the same commit
 - Rule: when a built-in plugin's code starts to call an app feature (`api.*`, `ccb.*`) or adds a setting or a prompt
-  text, `app-features.ts` (its declared list), the kernel goldens, the dependency-board counts and the settings DOM
-  golden that show it are changed in the same commit, and the `app-features` test file is in the related tests.
+  text, update its declarations in `app-features.ts` and the affected kernel and settings DOM goldens in the same commit.
+  Include the `app-features` test and verify the dependency board shows the declared feature membership.
 - Why: the built-in feature scan fails only on the merged bundle; the Pin area and Note declared lists were each
   behind their bundle by several features, and Catch-up's was missing `ccb.draw.component`.
 - Tags: build, test
@@ -410,6 +411,7 @@ Three kinds of mistakes, one category per evidence line:
 - Evidence:
   - 2026-11-17 | thin-check | (chat of 11-17 03:25: `app-features` failing on main) `botling.note` called `api.bots.send` and `botling.pin-area` several features it did not declare | fix `4ec5eb71`, `5233a90a`, `535a806d`
   - 2026-11-18 | thin-check | (no review file; commit message) Catch-up's viewer draw was not declared; the built-bundle feature scan failed | fix `42b30bc6`
+  - 2026-11-18 | rework | the component studio feature-list change required repinning the dependency board from 24 areas and 66 features to 23 and 63 | fix `28df63a1f`
 
 ## L-022 · Check changed TypeScript contracts before hand-off
 - Rule: use the pre-merge remote typecheck in CS-06 for non-trivial TypeScript contract changes. Check every import, type name,
@@ -420,7 +422,7 @@ Three kinds of mistakes, one category per evidence line:
   that lacked a value the code writes (`TraceData.by`), a nullable id, a storage type that asked for more than it
   needs, an untyped test dependency fixed twice, an import name that clashed with an export of the same file.
 - Tags: build, test
-- Status: promoted → CS-06 (days 8: 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-26) · pre-merge remote typecheck adopted in CS-06 on 2026-11-26
+- Status: promoted → CS-06 (days 9: 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-26, 2026-11-27) · pre-merge remote typecheck adopted in CS-06 on 2026-11-26
 - Evidence:
   - 2026-11-16 | bad-merge | (no review file; commit messages) a line id can be null in `shell-fallback.test.ts`; the layout store's storage type asked for more than get and set | fix `c42bd5c5`, `81625739`
   - 2026-11-17 | bad-merge | `board-empty-plus-review.md` F1 (`subagent: true` is a type error, found by reading); `TraceData.by` lacked "app" ("typecheck failed after the merge"); `phase3a.spec` missed an import and the prompt helper's profile types | fix `860007e0`, `7ae93822`
@@ -432,6 +434,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-21 | bad-merge | (no review file; commit message) `title-bar.test.ts` passed TopBar's children outside the props object (TS2769), found only by the final typecheck | fix `bb1731ecb`
   - 2026-11-22 | bad-merge | (no review file; commit message) the board-summary test used `closest(...)` untyped so tsc rejected `.hidden` ("the typecheck found it after the merge") | fix `cb48b52d3`, merge `c46544e70`
   - 2026-11-26 | rework | Claude opt-in transport (nullable MCP fields went to optional configuration slots; production and fixture code also used Promise.withResolvers outside the ES2023 target) | fixes `07aadb333`, `c34eca69b`
+  - 2026-11-27 | thin-check | `20261127-004708-58623-e65cb5c1.log` lines 74–82 (the PDF import test called includes on an absent esbuild metafile original field; the revision uses the resolved path and guards the optional original) | failing revision `e65cb5c1`, fix `9fa2cc6fb`
 
 ## L-023 · A sentence in a prompt or brief that names an ability is true for every engine that receives it
 - Rule: a sentence in a bot prompt, worker brief or guide that names a tool, script, block kind or ability is checked
@@ -586,15 +589,6 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-25 | rework | Claude SDK stop (the direct child could close first; the fix keeps the group in the ledger and the next turn queued until exit is confirmed) | fix `9d68e902b`
   - 2026-11-26 | rework | Codex T3 engine handoff (switching engines needed to wait for the retiring Codex group; the handoff test exercises this path) | fix `f8fd79af4`
 
-## L-034 · Derive expected repository counts from the inputs the test is checking
-- Rule: when a test checks a count computed from repository files or a feature registry, derive its expectation from those inputs. Keep an explicit numeric limit when the limit itself is the contract.
-- Why: an unrelated source edit broke the line-count test. Hard-coded registry totals also required edits when the declared features changed.
-- Tags: test, build
-- Status: open · days 2 of 3 (2026-11-19, 2026-11-26)
-- Evidence:
-  - 2026-11-19 | thin-check | check-lines (main.ts shrank to 1159 lines but CI still expected 1169; the test now reads the file for its expected count) | fix `e3d583647`
-  - 2026-11-26 | thin-check | dependency board (the test pinned 23 areas and 63 features; the replacement checks feature membership against the registry) | fix `90c95f81b`
-
 ## Watch list (seen once, not a lesson yet)
 
 - Plugin names matched by prefix: a `write` plugin `my` could run `my.plugin`'s commands
@@ -608,7 +602,7 @@ Three kinds of mistakes, one category per evidence line:
 - Rebuilding a path from its nearest existing ancestor cut a character: `realFolder` dropped the first letter of a
   missing part under `/` (2026-11-17, fix `f04de7ff`; moved off L-001 at the second review, since resolving with
   `realpathSync.native` would not have prevented it). A second off-by-one in path joining makes it a lesson.
-- Repository counts pinned in tests: moved to L-034 after the second case on 2026-11-26.
+- Repository counts in tests: L-011 records the stale line count on 2026-11-19. L-021 records the dependency-board repin on 2026-11-18. The semantic-assertion change in `90c95f81b` replaced those board totals with registry membership checks under CS-04.
 - A cleanup or retention rule that removes more states than it should: the finished-agent age limit retired idle
   workers that could still be followed up (2026-11-21, fix `cb38ad176`). A second retention or prune rule that names too
   many states makes it a lesson; the rule would say which states a cleanup may remove and a test keeps one of each other.

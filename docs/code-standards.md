@@ -56,13 +56,13 @@ Check: For a changed framed payload limit, construct an input at the schema maxi
 Why: A duplicate slot reply notified its caller twice (2026-11-15). Reopening a grant dialog sent the same Allow twice (2026-11-16). A consumed lifecycle UUID could enter the command queue on replay (2026-11-26).
 Check: Exercise the changed handler twice with the same logical action, including across reopen or command advancement when that is a supported replay path. Count the resulting sends, notifications or queued commands.
 
-## CS-12 · Require the prerequisite for a protected action before allowing it to proceed   (from L-009, proposed 2026-11-27)
+## CS-12 · Refuse a protected operation when an input needed to authorize or confirm it is missing or invalid   (from L-009, proposed 2026-11-27)
 Why: A missing data-directory argument silently bypassed a path check (2026-11-15). A local command with the wrong origin bypassed its machine-only refusal (2026-11-16). Fresh-session setup allowed dispatch before native session identity was confirmed (2026-11-25).
-Check: For each changed prerequisite, drive its missing or invalid case through the action entry point and assert the protected operation did not run. Exercise the valid case through the same entry point.
+Check: For a changed authorization or confirmation input, pass a missing or invalid value through the action entry point and assert the operation is refused. Supply the valid input through the same entry point and assert the authorized operation runs.
 
-## CS-13 · A held worker report has a tested outcome when its turn ends without a deliverable report   (from L-031, proposed 2026-11-27)
+## CS-13 · When a worker turn or command ends with report delivery pending, test how delivery or failure is resolved   (from L-031, proposed 2026-11-27)
 Why: A failed or retried wake turn lost a held report (2026-11-18). A background command ended the worker turn before its report could be delivered (2026-11-22). A native command could complete without a terminal report (2026-11-26).
-Check: For a changed report wait, drive completion without a deliverable report and verify its specified recovery or failure. When a late report can arrive, exercise it before and after the wait ends and check which attempt receives it.
+Check: End the turn or command while delivery is pending, including before a report exists when that path is supported. Verify the specified delivery, recovery or failure. When a late report can arrive, exercise it before and after the wait ends and check which attempt receives it.
 
 Format of a rule:
 
