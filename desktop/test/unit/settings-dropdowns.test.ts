@@ -320,10 +320,10 @@ describe("Settings' model, effort and permission choices", () => {
     } finally { await done(); }
   });
 
-  it("Chat & reports: the summaries' options, or how to turn them on", async () => {
+  it("Chat & reports: summary settings follow the installed plugin status", async () => {
     const sent: any[] = [];
     const client = fakeClient({}, sent);
-    const sheet = (view: PluginsView) => createElement(SettingsSheet, { client, settings: null, bot: null, plugins: view, initialSection: "chat", onClose() {} });
+    const sheet = (view: PluginsView | null) => createElement(SettingsSheet, { client, settings: null, bot: null, plugins: view, initialSection: "chat", onClose() {} });
     const { host, done, rerender } = await render(sheet(plugins()));
     try {
       await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Summarize between your messages"]')!.click());
@@ -332,7 +332,22 @@ describe("Settings' model, effort and permission choices", () => {
       await rerender(sheet(plugins({}, false)));
       expect(host.querySelector('input[aria-label="Summarize between your messages"]')).toBeNull();
       expect(host.textContent).toContain("Turn on the Chat summaries plugin");
-      await rerender(sheet({ ...plugins(), plugins: [] }));
+      const absent = { ...plugins(), plugins: [] };
+      await rerender(sheet(absent));
+      expect(host.textContent).toContain("Not installed on this machine");
+      expect(host.textContent).not.toContain("Turn on the Chat summaries plugin");
+      const listed = plugins();
+      listed.plugins[0]!.grant = "none";
+      await rerender(sheet(listed));
+      expect(host.textContent).toContain("Not installed on this machine");
+      listed.plugins[0]!.grant = "read";
+      listed.plugins[0]!.failure = "Failed to load";
+      await rerender(sheet(listed));
+      expect(host.textContent).toContain("The plugin could not load.");
+      await rerender(sheet({ ...absent, broken: [{ folder: "botling.catchup", problems: ["Invalid manifest"] }] }));
+      expect(host.textContent).toContain("The plugin could not load.");
+      await rerender(sheet(null));
+      expect(headings(host)).not.toContain("Chat summaries");
       expect(host.querySelector('input[aria-label="Summarize between your messages"]')).toBeNull();
     } finally { await done(); }
   });
