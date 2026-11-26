@@ -69,7 +69,7 @@ const samples: { [T in Exclude<MessageType, M2Type>]: { message: Extract<Message
   "shell.seal": { sender: "server", session: { local: true }, message: { t: "shell.seal", req: "s5", text: "plain" } },
   "shell.open": { sender: "server", session: { local: true }, message: { t: "shell.open", req: "s6", sealed: "c2VhbGVk" } },
   "shell.done": { sender: "fe", session: { local: true }, message: { t: "shell.done", req: "s1", ok: true, file: "/tmp/shot.png" } },
-  ping: { sender: "peer", message: { t: "ping", at: 1 } },
+  ping: { sender: "server", message: { t: "ping", at: 1 } },
   bye: { sender: "fe", message: { t: "bye", reason: "closing" } },
 };
 const all = Object.entries(samples) as [keyof typeof samples, (typeof samples)[keyof typeof samples]][];
@@ -198,17 +198,15 @@ describe("protocol v1: wrong-role messages are refused", () => {
     }
   });
 
-  it("refuses a scope stated by a front end, takes one from a peer", () => {
+  it("refuses a scope stated by a front end", () => {
     const withScope = { ...samples.cmd.message, scope: "local" };
     expect(refused(json(withScope), "fe").reason).toBe("role");
   });
 
-  it("refuses messages without a schema as unsupported and pair.* outside a pairing session", () => {
-    // M2 gave the content path a schema; prefs.* and fetch.* (M3/M5) still have none.
-    const prefs = refused(json({ t: "prefs.have", digest: hash("a") }), "fe");
-    expect(prefs.reason).toBe("unsupported");
-    expect(prefs.bye.reason).toBe("role");
-    expect(refused(json({ t: "pair.hello" }), "fe").reason).toBe("unsupported");
+  it("rejects retired messages as unknown", () => {
+    for (const t of ["prefs.have", "pair.hello", "peer", "held"]) {
+      expect(refused(json({ t }), "fe")).toMatchObject({ reason: "malformed", bye: { reason: "malformed" } });
+    }
   });
 });
 

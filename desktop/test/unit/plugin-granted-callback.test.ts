@@ -34,8 +34,7 @@ const pluginRow = (grants: Record<string, unknown> = {}) => ({
 async function start() {
   const dir = `${root}/d${++folders}`;
   const store = await openServerStore(dir);
-  const serverId = "local-test";
-  await store.submit((tx) => tx.prepare("INSERT INTO meta(key, value) VALUES ('serverId', ?)").run(serverId));
+  const serverId = store.meta("serverId")!;
   const engine = new FakeTurnEngine({ bots: [BOT] });
   const hub = new LogHub(store, { serverStreams: true });
   const live = new LiveChannel({ sink: effectCheckpointSink(store), checkpointIntervalMs: 5 });

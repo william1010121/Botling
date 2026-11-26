@@ -211,7 +211,3 @@ describe("the window: a 1 MiB note read through plugin-frame-host, the adapter a
     expect(r.fetches).toHaveLength(0);
   });
 });
-
-describe("a remote page", () => {
-
-});

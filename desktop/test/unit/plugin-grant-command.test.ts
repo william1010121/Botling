@@ -27,7 +27,6 @@ const EPOCH = "0123456789abcdef0123456789abcdef";
 const HASH_1 = "a".repeat(64);
 const HASH_2 = "b".repeat(64);
 const HASH_UNKNOWN = "f".repeat(64);
-const PEER_ID = "srv-peer-1";
 const REMOTE = { local: false } as const;
 const encoder = new TextEncoder();
 let folders = 0;
@@ -87,8 +86,7 @@ interface Server {
 async function startTestServer(): Promise<Server> {
   const dir = `${root}/d${++folders}`;
   const store = await openServerStore(dir);
-  const serverId = "local-test";
-  await store.submit((tx) => tx.prepare("INSERT INTO meta(key, value) VALUES ('serverId', ?)").run(serverId));
+  const serverId = store.meta("serverId")!;
   const engine = new FakeTurnEngine({ bots: [BOT] });
   const hub = new LogHub(store, { serverStreams: true });
   const live = new LiveChannel({ sink: effectCheckpointSink(store), checkpointIntervalMs: 5 });

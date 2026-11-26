@@ -31,17 +31,9 @@ const BOT2 = "bot:b2" as StreamId;
 const BOT_LOG = "botlog-0001";
 const EPOCH = "00000000000000000000000000000001";
 const DEVICE = "desktop";
-const PEER = "srvB";
-const PEER_STREAM = `srv:${PEER}` as StreamId;
-const PEER_LOG = "incb-0001";
 
 const H = (n: number) => n.toString(16).padStart(64, "0");
 const react = (messageId: string, botId = "b1") => ({ type: "chat.react", botId, messageId, emoji: "👍", present: true }) as const;
-const DH = Buffer.alloc(32, 5).toString("base64url");
-const DH2 = Buffer.alloc(32, 6).toString("base64url");
-const TAILNET = "wss://100.64.0.2:7443/v3/ws";
-const TAILNET2 = "wss://100.64.0.9:7443/v3/ws";
-const RELAY = { url: "wss://relay.example.com/r", room: "room1" };
 
 interface Sess {
   handlers: SocketHandlers;
@@ -124,7 +116,6 @@ function describeEvent(event: FeLinkEvent): string {
 // ---------------------------------------------------------------------------------------------
 // Messages the server sends
 
-type WelcomeServers = Extract<Message, { t: "welcome" }>["servers"];
 const welcome = (over: Partial<Extract<Message, { t: "welcome" }>> = {}): Message => ({
   t: "welcome", serverId: SRV, protocol: { min: 1, max: 1 }, minFeVersion: "3.0.0", rosterDigest: null, servers: [], next: {}, views: {}, ...over,
 });
@@ -133,9 +124,6 @@ const resultOf = (slot: Slot, outcome: { kind: "applied"; result?: unknown } | {
   ({ t: "cmd.result", slot, outcome, logId, seq } as never);
 const resetOf = (stream: StreamId, logId: string, retired: Array<{ logId: string; keptSeq: number }>): Message =>
   ({ t: "reset", stream, logId, retired, reason: "restored" }) as never;
-const peerRows = (over: Record<string, unknown> = {}): Record<string, unknown> =>
-  ({ t: "rows", stream: PEER_STREAM, logId: PEER_LOG, after: 0, to: 1, more: false, rows: [], ...over });
-const farRow = (rev = 1) => ({ key: "bot:far1", rev, body: summaryRow() });
 
 // ---------------------------------------------------------------------------------------------
 // One link on the wire
@@ -184,24 +172,6 @@ async function attach(r: Rig, welcomeOver: Partial<Extract<Message, { t: "welcom
   r.wire.take();
   r.seen();
 }
-
-const twoServers = (peer: Partial<WelcomeServers[number]> = {}): WelcomeServers => [
-  { id: SRV, name: "Studio", state: "live", since: 1 },
-  { id: PEER, name: "Linux box", state: "live", since: 2, ...peer },
-];
-
-/** Two servers: the peer's `srv:` table is followed. `rows`: its catch-up (one bot row, rev 1) comes too. */
-async function attachPeer(r: Rig, over: { rows?: boolean; peer?: Partial<WelcomeServers[number]> } = {}): Promise<void> {
-  open(r, { servers: twoServers(over.peer) });
-  r.wire.deliver(snapOf(SRV_STREAM, SRV_LOG));
-  r.wire.deliver(snapOf(BOT, BOT_LOG));
-  if (over.rows !== false) r.wire.deliverWire(peerRows({ rows: [farRow()] }));
-  await flush();
-  r.wire.take();
-  r.seen();
-}
-
-// ---------------------------------------------------------------------------------------------
 
 describe("cancel.noted: onCancelNoted (D59)", () => {
   it("the UI is asked to look once; a repeat, an unknown slot, an item with no cancel asked and a resolved item say nothing", async () => {

@@ -45,7 +45,6 @@ class Wire {
   throwOnSend = false;
   /** Report `open()` from inside the dial, before it returns (the transport may do either). */
   openEarly = false;
-  withBytes = true;
   constructor(readonly local = true) {}
 
   readonly dial: Dial = (handlers) => {

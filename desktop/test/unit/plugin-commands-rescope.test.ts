@@ -1,7 +1,4 @@
-// Botling 3 M5-16: plugin commands rescoped from `manage` to `reply` (§11.7, C6, Q-C11). The grant does the limiting:
-// a device sends a plugin command only with `via`, within device scope ∩ the plugin's grant at `via.codeHash`; the local
-// window keeps working without `via` (2.x buttons). Everything else keeps its scope: the table test below proves that no
-// command other than the four became reachable by a lower scope. Real IntentRuntime on a temp folder; no window, no focus.
+// The local window can submit directly. Plugin frames carry via and use the installed plugin grant.
 import { createHash } from "node:crypto";
 import { rmSync } from "node:fs";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
@@ -31,8 +28,6 @@ const BOT = "6A0B0000-0000-4000-8000-000000000002";
 const EPOCH = "0123456789abcdef0123456789abcdef";
 const H1 = "a".repeat(64);
 const H2 = "b".repeat(64);
-const PEER_ID = "srv-peer-1";
-const NAME = "build-box";
 const PLUGIN_COMMANDS = ["plugins.command", "plugins.linkCommand", "plugins.tabCommand", "plugins.call"] as const;
 let folders = 0;
 
@@ -107,8 +102,7 @@ interface Server { store: ServerStore; runtime: IntentRuntime; engine: FakeTurnE
 async function startServer(): Promise<Server> {
   const dir = `${root}/d${++folders}`;
   const store = await openServerStore(dir);
-  const serverId = "local-test";
-  await store.submit((tx) => tx.prepare("INSERT INTO meta(key, value) VALUES ('serverId', ?)").run(serverId));
+  const serverId = store.meta("serverId")!;
   const engine = new FakeTurnEngine({ bots: [BOT] });
   const hub = new LogHub(store, { serverStreams: true });
   const live = new LiveChannel({ sink: effectCheckpointSink(store), checkpointIntervalMs: 5 });

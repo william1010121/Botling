@@ -25,7 +25,6 @@ const BOT = "6A0B0000-0000-4000-8000-000000000002";
 const EPOCH = "0123456789abcdef0123456789abcdef";
 const H1 = "a".repeat(64);
 const H2 = "b".repeat(64);
-const PEER_ID = "srv-peer-1";
 const NAME = "This Mac";
 let folders = 0;
 
@@ -185,8 +184,7 @@ interface Server { store: ServerStore; runtime: IntentRuntime; serverId: string;
 async function startServer(): Promise<Server> {
   const dir = `${root}/d${++folders}`;
   const store = await openServerStore(dir);
-  const serverId = "local-test";
-  await store.submit((tx) => tx.prepare("INSERT INTO meta(key, value) VALUES ('serverId', ?)").run(serverId));
+  const serverId = store.meta("serverId")!;
   const engine = new FakeTurnEngine({ bots: [BOT] });
   const hub = new LogHub(store, { serverStreams: true });
   const live = new LiveChannel({ sink: effectCheckpointSink(store), checkpointIntervalMs: 5 });
@@ -221,7 +219,6 @@ function body(s: Server, origin: string, cmd: Command, withVia?: Via): CmdBody {
   } as CmdBody;
 }
 const BOT_TARGET = (_s: Server): StreamId => `bot:${BOT}` as StreamId;
-const stated = (cmd: Command): Scope => (cmd.type === "link.authorize" ? "approve" : cmd.type.startsWith("plugins.") ? "manage" : "reply");
 
 async function outcome(s: Server, origin: string, cmd: Command, scope: Scope, withVia?: Via) {
   const status = await s.runtime.receive(body(s, origin, cmd, withVia), { scope });

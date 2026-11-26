@@ -29,10 +29,8 @@ describe("N1: via on the cmd envelope", () => {
     expect(encoded.ok).toBe(true);
     const decoded = encoded.ok ? decodeFrame(encoded.text, "fe", { local: true }) : null;
     expect(decoded?.ok && decoded.message).toMatchObject({ t: "cmd", via });
-    // A peer forwarding it, and the device (remote session) as well.
     expect(decodeWireFrame(JSON.stringify({ t: "cmd", ...plain, via }), "fe", { local: true }).ok).toBe(true);
-    // The subscription tag stays peer-only.
-    expect(decodeFrame(JSON.stringify({ t: "sub", stream: "bot:b1", cursor: null, via: "s1" }), "fe", { local: true })).toMatchObject({ ok: false, reason: "role" });
+    expect(decodeFrame(JSON.stringify({ t: "sub", stream: "bot:b1", cursor: null, via: "s1" }), "fe", { local: true })).toMatchObject({ ok: false, reason: "malformed" });
     // hello.outbox lists envelopes with via too.
     const hello = { t: "hello", deviceId: "dev-1", feVersion: "3.0.0", protocol: 1, originEpoch: EPOCH_A, cursors: {}, outbox: [{ ...plain, via }], want: [], token: "t".repeat(32) };
     const helloFrame = encodeFrame(hello as never, "fe", { local: true });
@@ -92,8 +90,7 @@ describe("N1: via on the cmd envelope", () => {
     const body = { ...react(1), via } as CmdBody;
     const status = await engine.receive(body, { scope: "local", reply: (m) => replies.push(m) });
     // M5-15: no plugin row, so the owner says the plugin is not installed here (a machine without a name row uses its server id).
-    const serverId = String(db.prepare("SELECT value FROM meta WHERE key = 'serverId'").get()!.value);
-    const detail = `plugin notes-helper is not installed on ${serverId}`;
+    const detail = "plugin notes-helper is not installed on This Mac";
     expect(status.status === "result" && status.message.outcome).toEqual({ kind: "refused", reason: "grant", detail });
     expect(applied).toEqual([]);
     const refusal = entries(db).find((entry) => entry.kind === "cmd.refused");
