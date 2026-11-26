@@ -11,7 +11,6 @@ import {
   GROUP_TIMING, botAnswerNote, botFollowUpNote, botFollowUpMissedNote, botUnansweredNote, botCallInPrompt, botCallInWorkNote, callInWorkNote, botMentionCandidates, callInNote, callInPrompt, firstLineOf, heardSinceLastTurn,
   isPass, mentionBody, mentioned, quoteName, transcriptBefore, type Member,
 } from "./groups";
-import { botName } from "./projects";
 import { parseReply, type BotRequest } from "./reply";
 import { specTrace } from "./spec-trace";
 import { newId, toSwiftDate, type ChatRecord } from "./store/records";
@@ -49,44 +48,10 @@ export class BotMentionLog {
   }
 }
 
-/** A bot owned by a peer server in the cluster (M5-02a). */
-export type RemoteMember = Member & { server: string; serverName: string };
-
-/** Inputs for a cross-server call-in turn (M5-02c). */
-export interface RemoteTurnRequest {
-  member: RemoteMember;
-  host: { botId: string; name: string };
-  transcript: readonly ChatRecord[];
-  newest: string | null;
-  ask: string | null;
-  asked: string;
-  by: "user" | "bot";
-  depth: number;
-  /** Names the chat's speakers for the transcript lines (a bot's own name, a removed bot). */
-  speakerName: (id: string) => string | null;
-  onBegin?: () => void;
-}
-
-/** A remote guest's answer that came late (M5-03a): the host chat, who answered, the cleaned reply. */
-export interface LateAnswer {
-  /** The call-in (fu-callin-outbox): with it the notice and the line are posted once, however often this is called (a crash
-   * after the post and before the host's outbox row was deleted calls it again). Absent: no such guard. */
-  callId?: string;
-  chatId: string;
-  member: Member;
-  answer: Extract<GuestAnswer, { kind: "reply" }>;
-}
-
-const isRemoteMember = (member: Member): member is RemoteMember => "server" in member && typeof (member as RemoteMember).server === "string";
-
 export interface ConversationsDeps {
   dataDir: string;
   /** Everyone who can answer outside their own chat, in turn order: the main bot, projects and bots, Maintainer (`everyMember`). */
   members: () => Member[];
-  /** Peer bots owned by other servers, listed after local members (Botling 3 only). */
-  remoteMembers?: () => RemoteMember[];
-  /** Runs a cross-server call-in turn on the guest's owner (Botling 3 M5-02c). */
-  remoteTurn?: (call: RemoteTurnRequest) => Promise<GuestAnswer>;
   /** Sub bots, each under its project bot: callable with @ in that bot's chat only (null: none). */
   subBots?: () => (Member & { parent: string })[];
   bot: (id: string) => Bot | null;
@@ -129,9 +94,9 @@ const MAX_FOLLOW_DEPTH = 2;
 const LISTED_NAMES = 8;
 /** How many names the note for an @ that matches no bot lists (more: only how many more): the bot has no @ menu, so it needs them all. */
 const LISTED_ALL_NAMES = 80;
-/** "@a, @b": the names a refused @ offers, at most `cap` of them; a peer's name as one clean line (L-004). */
+/** "@a, @b": the names a refused @ offers, at most `cap` of them. */
 const listNames = (members: Member[], cap = LISTED_NAMES) => {
-  const names = members.map((member) => `@${isRemoteMember(member) ? botName(member.name) : member.name}`);
+  const names = members.map((member) => `@${member.name}`);
   return names.length <= cap ? names.join(", ") : `${names.slice(0, cap).join(", ")} and ${names.length - cap} more`;
 };
 /** A name with the separators (space - _ . /) left out, in lower case: "Life Bot", "life-bot" and "LifeBot" all give "lifebot". */
@@ -156,16 +121,11 @@ export class Conversations {
   /** Everyone who can answer outside their own chat, in turn order (`everyMember`). */
   members(): Member[] { return this.deps.members(); }
 
-  private remoteMembers(): RemoteMember[] {
-    const localIds = new Set(this.deps.members().map((member) => member.id));
-    return (this.deps.remoteMembers?.() ?? []).filter((member) => !localIds.has(member.id));
-  }
-
   /** Components `text` names with / (`components.mentionNote(for:)`). */
   mentionNote = (text: string): string | null => this.deps.mentionNote?.(text) ?? null;
 
   /** Who a member id is (`speakerName(for:)`). */
-  speakerName = (id: string): string | null => [...this.deps.members(), ...(this.deps.subBots?.() ?? []), ...this.remoteMembers()].find((member) => member.id === id)?.name ?? null;
+  speakerName = (id: string): string | null => [...this.deps.members(), ...(this.deps.subBots?.() ?? [])].find((member) => member.id === id)?.name ?? null;
 
   /** The call-ins in `chatId` not answered yet: who, and whether answering or waiting their turn. */
   callIns(chatId: string): { id: string; state: "queued" | "answering" }[] {
@@ -250,11 +210,6 @@ export class Conversations {
       if (parent) aliases.push({ member, name: path, full: true, own: isOwn, path, local: true });
       aliases.push({ member, name: sub.name, full: false, own: isOwn, path, local: true });
     }
-    for (const remote of this.remoteMembers()) {
-      const qualified = `${remote.name} (${remote.serverName})`;
-      aliases.push({ member: remote, name: qualified, full: true, own: true, path: qualified, local: false });
-      aliases.push({ member: remote, name: remote.name, full: true, own: true, path: qualified, local: false });
-    }
     return aliases;
   }
 
@@ -308,12 +263,9 @@ export class Conversations {
       const lower = name.toLowerCase();
       return lower.startsWith(key) || lower.split(/[-_ /.]+/).includes(key) || ([...joined].length >= 2 && bare(lower) === joined);
     };
-    // A local bot wins a clash with a peer bot of the same name (resolveMention, calledIn): that peer is reached by "@Name (machine)" only.
-    const localNames = new Set([...this.deps.members(), ...this.kinOf(chatId)].map((member) => member.name.toLowerCase()));
     const found = this.mentionAliases(chatId)
       .filter((alias) => (alias.full || alias.own) && close(alias.name))
-      .flatMap((alias) => callable.filter((member) => member.id === alias.member.id && member.id !== chatId))
-      .filter((member) => !isRemoteMember(member) || !localNames.has(member.name.toLowerCase()));
+      .flatMap((alias) => callable.filter((member) => member.id === alias.member.id && member.id !== chatId));
     return [...new Map(found.map((member) => [member.id, member])).values()];
   }
 
@@ -323,10 +275,9 @@ export class Conversations {
    */
   callable(chatId: string): Member[] {
     const members = this.deps.members();
-    const remotes = this.remoteMembers().filter((member) => member.id !== chatId);
-    if (members.some((member) => member.id === chatId)) return [...members.filter((member) => member.id !== chatId), ...this.subBotsOf(chatId), ...remotes];
+    if (members.some((member) => member.id === chatId)) return [...members.filter((member) => member.id !== chatId), ...this.subBotsOf(chatId)];
     // A sub bot may call the project bots in (its parent too) and its sibling sub bots, never another bot's sub bots.
-    return (this.deps.subBots?.() ?? []).some((sub) => sub.id === chatId) ? [...members, ...this.kinOf(chatId), ...remotes] : [];
+    return (this.deps.subBots?.() ?? []).some((sub) => sub.id === chatId) ? [...members, ...this.kinOf(chatId)] : [];
   }
 
   /** The names the @ menu offers (the main bot and Maintainer), then every other bot (`callInView`). */
@@ -341,18 +292,10 @@ export class Conversations {
   calledIn(text: string, chatId: string): Member[] {
     const callable = this.callable(chatId);
     if (!callable.length) return [];
-    // Local names win a clash with a peer bot of the same bare name; @name (machine) still reaches the peer.
-    const localNames = new Set([
-      ...this.deps.members().map((member) => member.name.toLowerCase()),
-      ...this.kinOf(chatId).map((member) => member.name.toLowerCase()),
-    ]);
-    const entries = callable
-      .filter((member) => !isRemoteMember(member) || !localNames.has(member.name.toLowerCase()))
-      .map((member) => ({ ...member, member }));
-    // A sub bot may also be named by its full path, @Parent/Sub, and a peer bot by @Name (machine).
+    const entries = callable.map((member) => ({ ...member, member }));
+    // A sub bot may also be named by its full path, @Parent/Sub.
     const paths = this.mentionAliases(chatId)
       .filter((alias) => alias.full && callable.some((member) => member.id === alias.member.id))
-      .filter((alias) => alias.local || !localNames.has(alias.name.toLowerCase()))
       .map((alias, index) => ({ id: `path:${index}`, name: alias.name, member: alias.member }));
     const named = mentioned(text, [...entries, ...paths]).map((entry) => entry.member);
     return [...new Map(named.map((member) => [member.id, member])).values()];
@@ -515,26 +458,23 @@ export class Conversations {
     for (const entry of entries) {
       const member = entry.member;
       const bot = this.deps.bot(member.id);
-      const remote = !bot && isRemoteMember(member) ? member : null;
       // Not answered (`why`): a bot that asked is handed a turn saying so, like an answer; otherwise told with the notice below.
       let began = false;
       // The ask reached the callee (its turn is starting): a card's delivery is told, and a bot's @ is acknowledged in the sender's
-      // chat, once. A notice only: the sender's bot is not woken (the callee's answer wakes it, as before). Not for a bot on
-      // another machine: there `onBegin` only means the ask was queued for it, not that its machine took it.
+      // chat, once. A notice only: the sender's bot is not woken (the callee's answer wakes it, as before).
       const onBegin = () => {
         const first = !began;
         began = true;
         delivery?.began();
-        if (first && caller?.receipt && !remote) chat.appNotice(`Sent to @${member.name}.`);
+        if (first && caller?.receipt) chat.appNotice(`Sent to @${member.name}.`);
       };
       const notHeard = (action: "Start" | "GiveUp" | "NoAnswer", why: string) => {
         if (delivery && !began) delivery.failed();
         if (!this.wakeUnheard(chat, member.name, why, caller)) unheard.push(`${member.name} (${why})`);
         this.trace(action, chat.id, { to: member.id, outcome: "unheard", followUp: this.followUps.get(chat.id)?.depth ?? 0 });
       };
-      if (!bot && !remote) { this.settle(chat.id, entry); notHeard("Start", "it is not running"); continue; }
+      if (!bot) { this.settle(chat.id, entry); notHeard("Start", "it is not running"); continue; }
       if (!this.callable(chat.id).some((candidate) => candidate.id === member.id)) { this.settle(chat.id, entry); notHeard("Start", "it can no longer be called into this chat"); continue; }
-      if (remote && !this.deps.remoteTurn) { this.settle(chat.id, entry); notHeard("Start", "its machine cannot take call-ins yet"); continue; }
       entry.state = "answering";
       this.trace("Start", chat.id, { to: member.id, outcome: "answering" });
       this.speak(chat.id, member.id, member.id);
@@ -542,28 +482,13 @@ export class Conversations {
       const asked = ask ?? (caller ? `@${member.name} ${caller.body}` : (newest ? chat.lines().find((line) => line.id === newest)?.text : undefined) ?? "");
       let answer: GuestAnswer;
       try {
-        if (remote) {
-          answer = await this.deps.remoteTurn!({
-            member: remote,
-            host: { botId: chat.id, name: host },
-            transcript: before,
-            newest,
-            ask,
-            asked: asked || `@${member.name}`,
-            by: caller ? "bot" : "user",
-            depth: caller?.depth ?? 1,
-            speakerName: this.speakerName,
-            onBegin,
-          });
-        } else {
-          const prompt = caller
-            ? botCallInPrompt({ member, host, chat: chat.lines(), transcript: before, body: caller.body, speakerName: this.speakerName }) + "\n" + botCallInWorkNote()
-            : callInPrompt({ member, host, chat: chat.lines(), transcript: before, newest, ask, speakerName: this.speakerName, mentionNote: (text) => this.mentionNote(text) }) + "\n" + callInWorkNote();
-          // A card's answer does not wait for a busy bot: it goes into the bot's own chat instead (`delivery.busy`).
-          answer = await bot!.groupTurn(prompt, delivery ? 0 : this.timing.busyNamed, this.timing.answerNamed, {
-            callIn: chat.id, ...(caller ? { asked: caller.body } : { asked: asked || `@${member.name}`, by: "user" as const }), onBegin,
-          });
-        }
+        const prompt = caller
+          ? botCallInPrompt({ member, host, chat: chat.lines(), transcript: before, body: caller.body, speakerName: this.speakerName }) + "\n" + botCallInWorkNote()
+          : callInPrompt({ member, host, chat: chat.lines(), transcript: before, newest, ask, speakerName: this.speakerName, mentionNote: (text) => this.mentionNote(text) }) + "\n" + callInWorkNote();
+        // A card's answer does not wait for a busy bot: it goes into the bot's own chat instead (`delivery.busy`).
+        answer = await bot.groupTurn(prompt, delivery ? 0 : this.timing.busyNamed, this.timing.answerNamed, {
+          callIn: chat.id, ...(caller ? { asked: caller.body } : { asked: asked || `@${member.name}`, by: "user" as const }), onBegin,
+        });
       } catch (error) {
         answer = { kind: "failed", why: (error as Error).message || "Its turn could not start." };
       } finally {
@@ -571,7 +496,7 @@ export class Conversations {
         this.settle(chat.id, entry);
         this.speak(chat.id, null, member.id);
       }
-      if (!remote && member.id === this.deps.mainBotId) this.deps.afterMainTurn();
+      if (member.id === this.deps.mainBotId) this.deps.afterMainTurn();
       if (answer.kind === "busy" && delivery) { this.trace("GiveUp", chat.id, { to: member.id, outcome: "rerouted" }); delivery.busy(); }
       else if (answer.kind === "busy") notHeard("GiveUp", "busy");
       else if (answer.kind === "failed") notHeard("NoAnswer", firstLineOf(answer.why));
@@ -651,27 +576,6 @@ export class Conversations {
     if (by) return;
     this.followUps.set(chat.id, { depth: 1, until: Date.now() + 30 * 60_000 });
     chat.appMessage(botFollowUpMissedNote({ callee: name, question: asked, why }));
-  }
-
-  /**
-   * D51 (Botling 3 M5-03a): a remote guest's answer that came after the host gave up ("Did not answer this time: …").
-   * The chat says so, then shows the guest's line; nothing else happens: nobody is handed a turn, no follow-up is set, no
-   * pending call-in is touched, and no tag in the line acts (`tagsAct: false`). One call, one line.
-   */
-  async postLate(late: LateAnswer): Promise<void> {
-    const chat = this.deps.bot(late.chatId);
-    if (!chat) { this.deps.log("callin: a late answer was dropped: its chat is gone"); return; }
-    if (!late.answer.text.trim()) { this.deps.log("callin: a late answer was dropped: it had no words"); return; }
-    // The notice and the line each carry a key of the call-in (`moveNotice`, which only `hasMoveNotice` reads), so a repeat after
-    // a crash posts what is missing and nothing twice, even when the crash fell between the two.
-    const noticeKey = late.callId ? `late:${late.callId}` : undefined;
-    const lineKey = late.callId ? `late-line:${late.callId}` : undefined;
-    if (lineKey && chat.views.hasMoveNotice(lineKey)) return;
-    if (!noticeKey || !chat.views.hasMoveNotice(noticeKey)) {
-      chat.appNotice(`Late answer from ${late.member.name} (after its machine was not reachable): nobody was woken for it.`,
-        undefined, undefined, noticeKey ? { moveNotice: noticeKey } : {});
-    }
-    await this.postGuestReply(late.answer, late.member, null, chat, { passes: false, tagsAct: false }, lineKey ? (line) => { line.moveNotice = lineKey; } : undefined);
   }
 
   /** Who answers in `chatId` now (null: nobody); `guest`, the bot that starts or stops answering there, is drawn again too. */

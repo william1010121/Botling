@@ -1,17 +1,18 @@
 // M7-S62: `CoreProjects` cut out of `Core` (core/server.ts). The project list: add a project, the bot requests about projects and the 1.x import. Same bridge convention as `CoreWatch` (core/server/watch.ts, in its header): a
 // block of one-line forwarders to `host` first, then the members as they were in `Core`, byte for byte.
-import { appNote, projectsAdded, projectsDeclined } from "../prompt-arch/notes";
+import { appNote, NOTE_PROJECT_LIST_CHANGED, projectsAdded, projectsDeclined } from "../prompt-arch/notes";
 import type { Core } from "../server";
 import { ProjectFiles } from "../project-files";
-import { existsSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, resolve as resolvePath } from "node:path";
+import { basename, join, resolve as resolvePath } from "node:path";
 import { randomUUID } from "node:crypto";
-import { childFolders, defaultName, folderPath, folderURLText, nextAvatar, prepareNotesFolder, projectFolders, saveProjectRow } from "../projects";
+import { childFolders, defaultName, firstLine, folderPath, folderURLText, nextAvatar, prepareNotesFolder, projectBriefingText, projectFolders, saveProjectRow, type BriefingRow } from "../projects";
 import { ContractError, type ImportView } from "../../contract";
 import { Bot } from "../bot";
 import { importFrom1x, importRecord, looksLike1x, needsImport } from "../store/importer";
-import { projectProfile } from "../store/workspace";
+import { projectProfile, type BotProfile } from "../store/workspace";
+import { maintainerProfile } from "../maintainer";
 import { type BotRequest } from "../reply";
 
 export class CoreProjects {
@@ -21,10 +22,8 @@ export class CoreProjects {
   private agentTag(...a: Parameters<Core["agentTag"]>) { return this.host.agentTag(...a); }
   private attach(...a: Parameters<Core["attach"]>) { return this.host.attach(...a); }
   private botRequested(...a: Parameters<Core["botRequested"]>) { return this.host.botRequested(...a); }
-  private botRequestedOn(...a: Parameters<Core["botRequestedOn"]>) { return this.host.botRequestedOn(...a); }
   private get bots() { return this.host.bots; }
   private log(...a: Parameters<Core["log"]>) { return this.host.log(...a); }
-  private machineNamed(...a: Parameters<Core["machineNamed"]>) { return this.host.machineNamed(...a); }
   private mainBot(...a: Parameters<Core["mainBot"]>) { return this.host.mainBot(...a); }
   private get maintainerId() { return this.host.maintainerId; }
   private get options() { return this.host.options; }
@@ -34,7 +33,6 @@ export class CoreProjects {
   private seedEngineDefaults(...a: Parameters<Core["seedEngineDefaults"]>) { return this.host.seedEngineDefaults(...a); }
   private showOpenQuestion(...a: Parameters<Core["showOpenQuestion"]>) { return this.host.showOpenQuestion(...a); }
   private subBotRequested(...a: Parameters<Core["subBotRequested"]>) { return this.host.subBotRequested(...a); }
-  private tellMain(...a: Parameters<Core["tellMain"]>) { return this.host.tellMain(...a); }
 
   imported: ImportView | null = null;
 
@@ -73,15 +71,8 @@ export class CoreProjects {
     const main = bot.profile.role === "main";
     const later: (() => void)[] = [];
     const rest: BotRequest[] = [];
-    // M5-04d: one bots.create per machine and name in a reply, however often the tag was written.
-    const elsewhere = new Set<string>();
     for (const request of requests) {
-      if (request.kind === "newBot" && request.machine) {
-        // Only the main bot acts on another machine (D26); from anyone else the tag is left out, as a tag from a bot that may not make bots.
-        if (main) later.push(() => this.botRequestedOn(request.machine!, request.name, request.job, elsewhere));
-        else if (bot.id === this.maintainerId && this.machineNamed(request.machine).kind === "here") later.push(() => this.botRequested(request.name, request.job, bot.profile.name));
-      }
-      else if (request.kind === "newBot") { if (main || bot.id === this.maintainerId) later.push(() => this.botRequested(request.name, request.job, main ? null : bot.profile.name)); }
+      if (request.kind === "newBot") { if (main || bot.id === this.maintainerId) later.push(() => this.botRequested(request.name, request.job, main ? null : bot.profile.name)); }
       else if (request.kind === "openQuestion") { if (main) later.push(() => this.showOpenQuestion(request.from)); }
       else if (request.kind === "subBot") later.push(() => { void this.subBotRequested(bot, request); });
       else if (request.kind === "removeSubBot") later.push(() => { void this.removeSubBotRequested(bot, request); });
@@ -102,26 +93,12 @@ export class CoreProjects {
     const main = bot;
     const home = homedir();
     const own = resolvePath(this.options.dataDir);
-    // M5-04d: `projects.add` is never sent. A project on another machine is that machine's own window's to add.
-    const told = new Set<string>();
-    const here = asked.filter((request) => {
-      if (!request.machine) return true;
-      const machine = this.machineNamed(request.machine);
-      if (machine.kind === "here") return true;
-      if (machine.kind === "unknown") {
-        this.tellMain((p) => `There is no machine named "${p(machine.name)}"; the project was not added.`);
-      } else if (!told.has(machine.name.toLowerCase())) {
-        told.add(machine.name.toLowerCase());
-        this.tellMain((p) => `Adding a project on ${p(machine.name)} needs ${p(machine.name)}'s own window.`);
-      }
-      return false;
-    });
     const adding: { folder: string; task: string }[] = [];
     const missing: string[] = [];
     const tooBroad: string[] = [];
     const handed: string[] = [];
     const expanded: { path: string; task: string }[] = [];
-    for (const { folder: path, task } of here) {
+    for (const { folder: path, task } of asked) {
       const trimmed = path.trim();
       if (trimmed.endsWith("/**")) {
         const parent = folderPath(trimmed.slice(0, -3));
@@ -209,6 +186,47 @@ export class CoreProjects {
       ? (anyTask ? `Added ${list} as a project; the managers with a task are on it.` : `Added ${list} as a project.`)
       : (anyTask ? `Added ${list} as projects; the managers with a task are on it.` : `Added ${list} as projects.`));
     main.queueNote(projectsAdded(list, paths));
+  }
+
+  /**
+   * The project list the main bot wakes with and its routines get (`Workspace.projectBriefing`): each
+   * project's and bot's memory and inbox file and a question waiting in its own chat, Maintainer's, the
+   * <open-question> note when one asks.
+   */
+  projectBriefing(): string {
+    const row = (profile: BotProfile, about: string): BriefingRow => ({
+      name: profile.name, about, memory: join(profile.folder, profile.memoryPath), inbox: join(profile.folder, ".bot", "inbox.md"),
+      question: this.bots.get(profile.id)?.guests.openQuestion()?.text ?? null,
+    });
+    const maintainer = this.profiles.find((profile) => profile.id === this.maintainerId) ?? maintainerProfile(this.options.dataDir, "", this.maintainerId);
+    return projectBriefingText({
+      projects: this.profiles.filter((profile) => profile.role === "manager" && profile.id !== this.maintainerId).map((profile) => row(profile, `folder ${profile.folder}`)),
+      bots: this.profiles.filter((profile) => profile.role === "bot" && !profile.parent).map((profile) => row(profile, firstLine(profile.job ?? ""))),
+      maintainer: row(maintainer, "plugin-library extensions and in-chat components only"),
+    });
+  }
+
+  /** An awake main bot hears about bots made or removed with its next message (`briefAwakeMainBot`). */
+  briefAwakeMainBot() {
+    this.mainBot()?.queueNote(NOTE_PROJECT_LIST_CHANGED + this.projectBriefing());
+  }
+
+  /** Hands what the main bot wrote into an inbox.md to that bot, emptying the file (`deliverInboxes`). */
+  deliverInboxes() {
+    if (!this.mainBot()) return;
+    for (const profile of this.profiles) {
+      // A sub bot shares its project bot's folder, so that folder's inbox is the project bot's alone.
+      if (profile.role === "main" || profile.parent || profile.problem) continue;
+      const file = join(profile.folder, ".bot", "inbox.md");
+      let text: string;
+      try { text = readFileSync(file, "utf8"); } catch { continue; }
+      if (!text.trim()) continue;
+      const bot = this.bots.get(profile.id);
+      if (!bot) continue;
+      // Handed over first, then emptied: a bot that cannot take it now (read-only, closing) keeps it for later.
+      try { bot.relay(text); } catch (error) { this.log(`inbox of ${profile.name} kept: ${(error as Error).message}`); continue; }
+      try { writeFileSync(file, ""); } catch (error) { this.log(`inbox of ${profile.name} not emptied: ${(error as Error).message}`); }
+    }
   }
 
   importOnce() {

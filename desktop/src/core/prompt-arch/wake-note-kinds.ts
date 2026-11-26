@@ -11,7 +11,6 @@ export const WAKE_NOTE_KINDS = {
   messageIdNote: "wake.message-id",
   NOTE_PROJECT_LIST_BOTS: "wake.projects",
   NOTE_PROJECT_LIST_CHANGED: "wake.projects",
-  NOTE_PROJECT_LIST_PEERS: "wake.projects",
   NOTE_PROJECT_LIST_QUESTION: "wake.projects",
   projectListNote: "wake.projects",
   reactionsChangedNote: "wake.reactions",

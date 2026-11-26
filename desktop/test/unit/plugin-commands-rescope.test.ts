@@ -76,8 +76,8 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
     const added: Record<string, string> = { "slot.result": "read", "card.redo": "manage", "skills.view": "admin", "skills.setBot": "admin", "skills.common": "admin", "skills.apply": "admin", "externalMcp.view": "admin", "externalMcp.setBot": "admin", "chat.injectCharts": "reply", "subbot.discuss": "manage" };
     for (const [type, scope] of Object.entries(added)) expect(COMMAND_SCOPES[type as keyof typeof COMMAND_SCOPES], type).toBe(scope);
     const rest = Object.entries(COMMAND_SCOPES).filter(([type]) => !(PLUGIN_COMMANDS as readonly string[]).includes(type) && !Object.hasOwn(added, type)).map(([type, scope]) => `${type}:${scope}`).sort();
-    expect(rest).toHaveLength(106);
-    expect(createHash("sha256").update(rest.join("\n")).digest("hex")).toBe("bfaf602a1427349c777e08d7b355b3034648f11f0ac99b16a8eecef32396ff9e");
+    expect(rest).toHaveLength(103);
+    expect(createHash("sha256").update(rest.join("\n")).digest("hex")).toBe("5e41530bd70674a9b77a53a08ff7dbe6abc3644d6c3e757b0c8601894711a291");
     // The `reply` list read as words, so a diff is readable: the old reply commands plus exactly the four.
     const reply = Object.entries(COMMAND_SCOPES).filter(([, scope]) => scope === "reply").map(([type]) => type).sort();
     expect(reply).toEqual([

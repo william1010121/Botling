@@ -88,10 +88,9 @@ describe("builders keep the bytes the code wrote before they were moved", () => 
 
   it("the project list's parts", () => {
     const row = { name: "eeg", about: "x", memory: "/m", inbox: "/i", question: null };
-    const text = projectBriefingText({ projects: [row], bots: [row], maintainer: row, peers: [{ name: "b", machine: "box", about: "", inbox: "/pi" }] });
+    const text = projectBriefingText({ projects: [row], bots: [row], maintainer: row });
     expect(text.startsWith("(App: Project list. To check progress, read the memory file and do not wake the manager;")).toBe(true);
     expect(text).toContain("\n(App: Bots of their own, which you reach the same way.)\n");
-    expect(text).toContain("\n(App: Bots on other machines. To hand off work,");
     expect(text).not.toContain("open question in its chat");
     expect(projectBriefingText({ projects: [{ ...row, question: "q?" }], bots: [], maintainer: row })).toContain('\n(App: A decision marked "open question in its chat"');
   });

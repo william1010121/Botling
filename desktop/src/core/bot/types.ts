@@ -1,5 +1,4 @@
 // The types and constants of one bot in the core (moved out of bot.ts, M7-S15): what a session starts with, the options a Bot takes, the turn under way, approvals and denials.
-import type { FetchRequest } from "../bot-tools";
 import type { AgyAcpHead } from "../agent/agy-acp";
 import type { AgyConfig } from "../agent/agy";
 import type { AgentPort } from "../agent-registry";
@@ -70,8 +69,6 @@ export interface BotOptions {
   profile: BotProfile;
   /** Startup timing only (core/phase-marks.ts): while the core makes its bots, the time of each construction step is added here; unset: nothing is measured. */
   buildTally?: import("../phase-marks").PhaseTally;
-  /** Botling 3's server only (2.x leaves it unset): `app_fetch`, a file or folder from another machine; answers with the text the tool returns (M5-07d). */
-  fetch?: (botId: string, request: FetchRequest) => Promise<string>;
   /** How to run this bot's claude head for a session. */
   headConfig: (profile: BotProfile, session: SessionStart) => HeadConfig;
   /** Antigravity native protocol; no Claude permission or plugin configuration is forwarded. */

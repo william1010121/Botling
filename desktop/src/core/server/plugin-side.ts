@@ -5,8 +5,8 @@ import { join, sep } from "node:path";
 import { studioWorld } from "../studio-world";
 import type { StudioWorld } from "../plugins/studio-seam";
 import { ContractError, type BotView, type Event, type ResultOf } from "../../contract";
-import { Bot, type GuestAnswer, type PresetTurnIds, type Status as TurnStatus } from "../bot";
-import { newId, toSwiftDate, type ChatRecord } from "../store/records";
+import { Bot, type PresetTurnIds, type Status as TurnStatus } from "../bot";
+import { toSwiftDate, type ChatRecord } from "../store/records";
 import { status } from "../../contract/bot-status";
 import type { BotInfo } from "../plugins";
 
@@ -33,7 +33,6 @@ export class CorePluginSide {
   private get plugins() { return this.host.plugins; }
   private get profiles() { return this.host.profiles; }
   private get removed() { return this.host.removed; }
-  private get runMainBot() { return this.host.runMainBot; }
   private send(...a: Parameters<Core["send"]>) { return this.host.send(...a); }
   private subBotReplied(...a: Parameters<Core["subBotReplied"]>) { return this.host.subBotReplied(...a); }
 
@@ -53,8 +52,7 @@ export class CorePluginSide {
       maintainerBot: () => this.bots.get(this.maintainerId) ?? null,
       componentBots: () => this.order.filter((id) => id !== this.maintainerId && !this.removed.has(id) && !this.isSubBot(id)).map((id) => this.bots.get(id)!),
       componentsChanged: () => this.componentsTick(),
-      // Not "main" on a server that runs no main bot: its `Main (old)` keeps its own id, as in `bots.list`.
-      mainId: this.runMainBot ? this.mainBotId : "",
+      mainId: this.mainBotId,
     }));
   }
 
@@ -189,29 +187,6 @@ export class CorePluginSide {
   /** Botling 3's server: a turn it recorded before a restart (a routine's run, an answer's message), started now. */
   serverTurn(botId: string, spec: Parameters<Bot["group"]["startPresetTurn"]>[0]): { turnId: string; done: Promise<TurnStatus> } {
     return this.bot(botId).group.startPresetTurn(spec);
-  }
-
-  /**
-   * Botling 3's server (M5-02b): the guest's turn of a call-in from a bot on another server, run in the guest's own
-   * session (`Bot.groupTurn`, as a 2.x call-in is) and kept in the guest's own chat afterwards (`Bot.keepCallIn`), as
-   * 2.x does. `prompt` and `note` are built and cleaned by the caller (they carry peer text). `signal` ends the wait and
-   * the turn (the host gave up, D51); the answer is then `failed` with why "cancelled".
-   */
-  async serverCallIn(guestId: string, prompt: string, call: {
-    host: { botId: string; name: string }; asked: string; by: "user" | "bot"; note: string;
-    busyWaitMs: number; answerMs: number; onBegin: () => void; signal?: AbortSignal;
-  }): Promise<GuestAnswer> {
-    const bot = this.bots.get(guestId);
-    if (!bot) return { kind: "failed", why: "It is not running." };
-    const askedAt = toSwiftDate();
-    const answer = await bot.groupTurn(prompt, call.busyWaitMs, call.answerMs, {
-      callIn: call.host.botId, asked: call.asked, ...(call.by === "user" ? { by: "user" as const } : {}), onBegin: call.onBegin, ...(call.signal ? { signal: call.signal } : {}),
-    });
-    if (answer.kind === "reply") {
-      const line: ChatRecord = { id: newId(), role: "bot", text: answer.text, date: toSwiftDate(), steps: answer.steps, engine: answer.engine };
-      bot.guests.keepCallIn(call.note, askedAt, line);
-    }
-    return answer;
   }
 
   /** Botling 3's server: whether `botId` is one of the core's bots. */

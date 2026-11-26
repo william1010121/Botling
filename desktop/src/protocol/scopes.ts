@@ -33,7 +33,6 @@ const approve: CommandScope = "approve";
 const manage: CommandScope = "manage";
 const admin: CommandScope = "admin";
 const machine: CommandScope = "machine";
-const server: CommandScope = "server";
 
 /**
  * The scope of every contract command. `settings.set` is `manage` here; a machine-security key raises it to `machine`
@@ -130,11 +129,6 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "plugins.approvalAsk": manage,
   "plugins.tileImages": manage,
   "plugin.grant": manage,
-
-  // Call-ins between servers (Q-C1, D51): sent only by a valid server origin (§15); a device or the window is refused.
-  "callin.ask": server,
-  "callin.reply": server,
-  "callin.cancel": server,
 
   // The roster and 2.x pairing (machines, skills, external MCP): only the desktop window on its own server (§4.3).
   "skills.view": admin,

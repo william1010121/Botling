@@ -47,22 +47,22 @@ const snapshot = (db: Db) => ({
   origins: db.prepare("SELECT target, originEpoch, nextN FROM myorigins ORDER BY target").all().map((row) => ({ ...row })),
 });
 
-const validReply: Command = { type: "callin.reply", botId: HOST, callId: "call-1", guest: { botId: GUEST, name: "tester" }, outcome: { kind: "reply", text: "ok", engine: "claude" } };
+const validSend: Command = { type: "chat.send", botId: GUEST, text: "ok" };
 
 describe("M5-02b: ServerOrigin.submit checks the command before it commits anything", () => {
   it("a command the schema refuses throws and leaves no row, no pending key, no counter change", async () => {
     open = setup();
     const { db, origin, sent } = open;
-    const first = await origin.submit(TARGET, validReply);
+    const first = await origin.submit(TARGET, validSend);
     expect(first.n).toBe(1);
     const before = snapshot(db);
     const framesBefore = sent.length;
 
     const bad: Command[] = [
-      // An unknown key (strict), a reply over its byte bound, a depth out of range: all things a buggy caller could build.
-      { ...validReply, extra: 1 } as unknown as Command,
-      { ...validReply, outcome: { kind: "reply", text: "答".repeat(200 * 1024), engine: "claude" } } as Command,
-      { type: "callin.ask", botId: GUEST, callId: "call-2", host: { server: SELF, botId: HOST, name: "build" }, transcript: "", asked: "q", by: "user", depth: 5 } as unknown as Command,
+      // An unknown key (strict), text over its limit, missing required fields, unknown command type.
+      { ...validSend, extra: 1 } as unknown as Command,
+      { type: "chat.send", botId: GUEST, text: "a".repeat(200 * 1024) } as Command,
+      { type: "chat.send", botId: GUEST } as unknown as Command,
       { type: "no.such.command" } as unknown as Command,
     ];
     for (const cmd of bad) {
@@ -72,7 +72,7 @@ describe("M5-02b: ServerOrigin.submit checks the command before it commits anyth
     expect(sent.length).toBe(framesBefore);
 
     // The counter was never touched, so the next good command is slot 2 (gapless), in the same epoch.
-    const next = await origin.submit(TARGET, validReply);
+    const next = await origin.submit(TARGET, validSend);
     expect(next.n).toBe(2);
     expect(next.originEpoch).toBe(first.originEpoch);
   });
@@ -87,17 +87,16 @@ describe("M5-02b: ServerOrigin.submit checks the command before it commits anyth
     expect(snapshot(db)).toEqual(before);
     expect(sent).toHaveLength(0);
     // And the queue is not jammed: a normal command goes out as slot 1.
-    const ok = await origin.submit(TARGET, validReply);
+    const ok = await origin.submit(TARGET, validSend);
     expect(ok.n).toBe(1);
     expect(sent.filter((message) => message.t === "cmd")).toHaveLength(1);
   });
 
-  it("the largest call-in the schema allows is sendable (the frame check never refuses a legal call-in)", async () => {
+  it("a large legal chat.send within FRAME_LIMIT is sendable", async () => {
     open = setup();
     const { origin, sent } = open;
-    // 200 KiB of control characters (6 bytes each when escaped is over the bound, so use the largest legal fill).
-    const worst = "\n".repeat(100 * 1024);
-    const slot = await origin.submit(TARGET, { ...validReply, outcome: { kind: "reply", text: worst, engine: "claude" } } as Command);
+    const text = "x".repeat(100_000);
+    const slot = await origin.submit(TARGET, { type: "chat.send", botId: GUEST, text });
     expect(slot.n).toBe(1);
     expect(sent.filter((message) => message.t === "cmd")).toHaveLength(1);
   });

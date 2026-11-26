@@ -25,8 +25,6 @@ export class CoreEvents {
   private get removed() { return this.host.removed; }
   private get reportStarts() { return this.host.reportStarts; }
   private get reportTurns() { return this.host.reportTurns; }
-  private serverAskClosed(...a: Parameters<Core["serverAskClosed"]>) { return this.host.serverAskClosed(...a); }
-  private get serverAsks() { return this.host.serverAsks; }
   private waitingSoon(...a: Parameters<Core["waitingSoon"]>) { return this.host.waitingSoon(...a); }
 
   seq = 0;
@@ -41,7 +39,6 @@ export class CoreEvents {
       event = { ...event, bot: { ...event.bot, maintainer: true } };
     }
     this.options.emit({ v: PROTOCOL_VERSION, epoch: this.epoch, seq: this.nextSeq(), event });
-    if (event.type === "message.updated" && this.serverAsks.size) this.serverAskClosed(event.message.id);
     this.pluginEvent(event);
     this.checkWorkspaceSoon();
     // An agent another bot owns: its owner's view of it follows too.

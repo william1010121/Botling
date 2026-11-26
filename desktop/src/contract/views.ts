@@ -432,8 +432,6 @@ export const SubagentRowView = z.strictObject({
   agentId: z.string().max(40).optional(),
   /** The bot that runs it, present only when that is not this row's bot (an agent moved here: "on <host>"). */
   host: z.strictObject({ botId: BotId, name: z.string().max(400) }).optional(),
-  /** A Claude worker on another machine (Settings › Machines): its name, and whether Botling is connected to it now. */
-  machine: z.strictObject({ name: z.string().max(64), connected: z.boolean() }).optional(),
   /** Whether "Move to…" can move it (present only with the agentMoves setting on). */
   movable: z.strictObject({ ok: z.boolean(), reason: z.string().max(200).nullable() }).optional(),
   /**

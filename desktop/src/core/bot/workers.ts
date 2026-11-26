@@ -10,7 +10,7 @@ import { ClaudeWorkers, DEFAULT_CLAUDE_WORKER_LIMIT, claudeWorkersFile } from ".
 import { hostKind, type ApprovalAnswerer, type HostFacts, type StartupHost } from "../agent-registry";
 import type { BackgroundKind } from "../background-tasks";
 import type { Bot, Status } from "../bot";
-import { COMPONENT_USAGE_TOOL, FETCH_TOOL, parseFetchRequest, type BotToolName, type ToolCaller } from "../bot-tools";
+import { COMPONENT_USAGE_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
 import { isBrowserTool } from "../../browser-bot";
 import { runBrowserTool } from "../browser-tools";
 import { CallInWorkBook, type CallInRelay } from "../call-in-work";
@@ -295,17 +295,8 @@ export class BotWorkers {
   async botTool(name: BotToolName, args: Record<string, unknown>, caller: ToolCaller = "coordinator"): Promise<unknown> {
     if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller });
     if (name === COMPONENT_USAGE_TOOL) return this.componentUsage(args, caller);
-    if (name === FETCH_TOOL) return this.fetchTool(args, caller);
     if (!isBrowserTool(name)) throw new Error(`Unknown app tool ${name}.`);
     return runBrowserTool(name, args, { botId: this.owner.profile.id, folder: this.owner.profile.folder });
-  }
-
-  /** app_fetch: files from another machine into this bot's `.bot/incoming/` (the server's `fetch` option does it; 2.x has none). */
-  async fetchTool(args: Record<string, unknown>, caller: ToolCaller): Promise<string> {
-    if (caller !== "coordinator") throw new Error("Only the bot itself fetches from another machine.");
-    const fetch = this.options.fetch;
-    if (!fetch) return "Fetching from another machine needs Botling 3.";
-    return fetch(this.owner.profile.id, parseFetchRequest(args));
   }
 
   /** app_component_usage: list available components (when name is omitted, "" or "*"), or return one component's whole usage (its about.md). */

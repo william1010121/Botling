@@ -3,7 +3,7 @@
 // the peer lists, `remoteCommandVia`), the server constants and `BotlingdOptions`. Moved out of `botlingd.ts` unchanged;
 // `botlingd.ts` re-exports every name.
 import { relative, sep } from "node:path";
-import type { RemoteMember } from "../core/conversations";
+export interface PeerMember { id: string; name: string; server: string; serverName: string }
 import { CORE_EXIT_DATA_DIR_IN_USE } from "../core/store/data-dir-lock";
 import { MAIN_BOT_ID, MAINTAINER_ID } from "../core/store/records";
 import { PluginView, type Command } from "../contract";
@@ -231,9 +231,9 @@ export function storeKeyOf(dataDir: string, directory: string, mainId: string): 
  * Peer bots callable with @ from this server (M5-02a): live `bot:` summary rows of valid peer servers (role `bot`
  * or `manager`, top-level only), leaving out the 2.x constants `MAIN_BOT_ID` and `MAINTAINER_ID`.
  */
-export function peerRemoteMembers(roster: Pick<RosterStore, "view">, db: Db): RemoteMember[] {
+export function peerRemoteMembers(roster: Pick<RosterStore, "view">, db: Db): PeerMember[] {
   const botRows = db.prepare("SELECT key, body FROM rows WHERE stream = ? AND key LIKE 'bot:%' AND deleted = 0 ORDER BY rev");
-  const result: RemoteMember[] = [];
+  const result: PeerMember[] = [];
   for (const { id: server, name: serverName } of peerMachines(roster, db)) {
     const stream = `srv:${server}`;
     for (const row of botRows.all(stream)) {

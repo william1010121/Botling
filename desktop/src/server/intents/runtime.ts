@@ -11,7 +11,6 @@
 import type { Event as ContractEvent } from "../../contract";
 import { PhaseMarks } from "../../core/phase-marks";
 import type { CmdBody, Slot } from "../../protocol";
-import { CallInGuest, CallInHost, type CallInCrash, type CallInHostOptions } from "../callin";
 import { contentLineHook, type ContentService } from "../content";
 import { ensureStream, type LogHub } from "../log";
 import { ContractLiveFeed, type LiveChannel } from "../live";
@@ -50,10 +49,6 @@ export interface IntentRuntimeOptions {
   pluginRowsChanged?: () => void;
   /** Botling 3's server: called after a commit where the user allowed a plugin (`plugin.grant`, not a revoke): Maintainer is told. */
   pluginGranted?: (plugin: string) => void;
-  /** M5-03b test knob: the host's wait timers (botlingd: `callInTimers(env)`, only with the fake agent). */
-  callHostTimers?: Pick<CallInHostOptions, "staleMs" | "capMs" | "tickMs">;
-  /** Test hook (`BOTLING_SERVER_CALLIN_CRASH`, fake agent only): kills the process right after a call-in step committed. */
-  callInCrash?: CallInCrash | null;
 }
 
 export class NotASlotCommandError extends Error {
@@ -69,10 +64,6 @@ export class IntentRuntime {
   readonly tap: EventTap;
   readonly slots: SlotEngine;
   readonly legacy: LegacyApply;
-  /** M5-02b: the guest's side of call-ins (botlingd attaches the server origin once it exists). */
-  readonly callIns: CallInGuest;
-  /** M5-02c: the host's side (botlingd attaches the server origin and binds `remoteTurn` into the core). */
-  readonly callHost: CallInHost;
   private readonly deps: IntentDeps;
   private readonly now: () => number;
 
@@ -80,9 +71,7 @@ export class IntentRuntime {
     const log = options.log;
     this.now = options.now ?? Date.now;
     this.scope = new TxScope(options.store, (streams) => options.hub?.committed(streams), (error) => log?.(`intents: an after-commit step failed (${error instanceof Error ? error.message : String(error)})`));
-    this.callIns = new CallInGuest({ scope: this.scope, engine: options.engine, now: this.now, log, crash: options.callInCrash ?? null });
-    this.callHost = new CallInHost({ log, scope: this.scope, now: this.now, crash: options.callInCrash ?? null, ...(options.callHostTimers ?? {}) });
-    this.worker = new EffectWorker({ scope: this.scope, engine: options.engine, now: this.now, log, callIns: this.callIns });
+    this.worker = new EffectWorker({ scope: this.scope, engine: options.engine, now: this.now, log });
     this.tap = new EventTap({
       scope: this.scope,
       live: options.live ? new ContractLiveFeed(options.live) : null,
@@ -99,7 +88,7 @@ export class IntentRuntime {
       ...(options.mirrorBotUpdates ? { mirrorBotUpdates: true } : {}),
       ...(options.coalesceMs ? { coalesceMs: options.coalesceMs } : {}),
     });
-    this.deps = { scope: this.scope, engine: options.engine, worker: this.worker, now: this.now, log, pluginRowsChanged: options.pluginRowsChanged, pluginGranted: options.pluginGranted, callIns: this.callIns, callHost: this.callHost };
+    this.deps = { scope: this.scope, engine: options.engine, worker: this.worker, now: this.now, log, pluginRowsChanged: options.pluginRowsChanged, pluginGranted: options.pluginGranted };
     const slotLog = dbSlotLog(this.scope, log);
     this.slots = new SlotEngine({
       submit: (command) => this.scope.submit(command),
@@ -153,7 +142,6 @@ export class IntentRuntime {
   }
 
   close(): void {
-    this.callHost.close();
     this.worker.close();
   }
 

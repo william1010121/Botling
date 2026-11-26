@@ -196,9 +196,6 @@ describe("chat media through the server's references (ContentProtocol + ContentS
   const asked: string[] = [];
   const link: ContentLink = {
     content: (message) => { asked.push(message.t); return service.handle({ ...message, req: `r${++reqs}` } as never); },
-    postContent: () => false,
-    onContent: () => () => {},
-    newReq: () => `r${++reqs}`,
     attachedServerId: () => store.meta("serverId")!,
   };
 

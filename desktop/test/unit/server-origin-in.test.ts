@@ -71,7 +71,7 @@ describe("fu-callin-outbox: ServerOrigin.submitIn", () => {
 
   it("3. a command that does not parse, or a target no peer owns, throws before anything is written", async () => {
     const h = make();
-    const bad = { type: "callin.reply", botId: BOT_B1 } as unknown as Command;
+    const bad = { type: "chat.send", botId: BOT_B1 } as unknown as Command;
     await expect(h.writer.submit((tx) => { callerWrite(tx); return h.origin.submitIn(tx, TARGET, bad); })).rejects.toThrow(/not a valid command/);
     await expect(h.writer.submit((tx) => { callerWrite(tx); return h.origin.submitIn(tx, "bot:6A0B0000-0000-4000-8000-0000000000FF", CMD); })).rejects.toThrow(/cannot submit/);
     expect(h.count("forwardq") + h.count("myorigins") + h.pendingKeys() + callerRow(h.db)).toBe(0);

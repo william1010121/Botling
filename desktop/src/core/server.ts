@@ -49,7 +49,6 @@ import { INDEX_URL_SETTING } from "./plugins/catalog";
 import type { ChatRecord } from "./store/records";
 import { ReleaseNotices, confirmHealthyWhen } from "./self-update";
 import { CoreWatch } from "./server/watch";
-import { CorePeerInbox } from "./server/peer-inbox";
 import { CoreProjects } from "./server/projects";
 import { CoreBots } from "./server/bots";
 import { CorePluginWorld } from "./server/plugin-world";
@@ -63,17 +62,16 @@ import { CorePluginSide } from "./server/plugin-side";
 import { CoreSend } from "./server/send";
 import { CoreEvents } from "./server/events";
 
-// AppOp, AppAnswer, PEER_ID, PEER_MESSAGE_BYTES, oneLine, CoreOptions, ApplyNowCommand and BotMaking live in ./server/options (M7-S70b) and are re-exported here.
+// AppOp, AppAnswer, CoreOptions, ApplyNowCommand and BotMaking live in ./server/options (M7-S70b) and are re-exported here.
 import type { CoreOptions } from "./server/options";
 import { PhaseMarks, PhaseTally, Slowest } from "./phase-marks";
-export { PEER_ID, PEER_MESSAGE_BYTES, oneLine } from "./server/options";
 export type { AppOp, AppAnswer, ApplyNowCommand, BotMaking, CoreOptions } from "./server/options";
 import { CoreSwap } from "./server/swap";
 
 export class Core {
   readonly mainBotId: string;
   readonly maintainerId: string;
-  readonly runMainBot: boolean;
+  readonly runMainBot = true;
   readonly doctor: DoctorModel;
   agyInstaller = new AgyRuntimeInstaller();
   readonly epoch = randomUUID().slice(0, 18);
@@ -88,8 +86,6 @@ export class Core {
   // tests make one (`Object.create(Core.prototype)`), reads and writes the moved fields through them too.
   private madeWatch?: CoreWatch;
   private get coreWatch(): CoreWatch { return (this.madeWatch ??= new CoreWatch(this)); }
-  private madePeerInbox?: CorePeerInbox;
-  private get corePeerInbox(): CorePeerInbox { return (this.madePeerInbox ??= new CorePeerInbox(this)); }
   private madeProjects?: CoreProjects;
   private get coreProjects(): CoreProjects { return (this.madeProjects ??= new CoreProjects(this)); }
   private madeBots?: CoreBots;
@@ -113,7 +109,6 @@ export class Core {
   private madeWaiting?: CoreWaiting;
   private get coreWaiting(): CoreWaiting { return (this.madeWaiting ??= new CoreWaiting(this)); }
   get copies() { return this.coreCopies.copies; }
-  get serverAsks() { return this.coreCopies.serverAsks; }
   private get lastWaiting() { return this.coreWaiting.lastWaiting; }
   private set lastWaiting(value: CoreWaiting["lastWaiting"]) { this.coreWaiting.lastWaiting = value; }
   private get waitingTimer() { return this.coreWaiting.waitingTimer; }
@@ -170,23 +165,16 @@ export class Core {
   readonly conversations: Conversations;
 
   mainBot(): Bot | null {
-    if (!this.runMainBot) return null;
     const bot = this.bots.get(this.mainBotId);
     return bot?.profile.role === "main" ? bot : null;
   }
 
   isMainBotId(id: string): boolean {
-    return this.runMainBot && id === this.mainBotId;
+    return id === this.mainBotId;
   }
 
-  noMainBotMessage(): string {
-    const name = this.options.mainBotMachine?.()?.trim();
-    return name ? `There is no main bot on this machine; it runs on ${name}.` : "There is no main bot on this machine.";
-  }
-
-  /** Botling 3's server: throws when a command names "main" on a non-designated server. */
   checkBot(id: string): void {
-    if (id === "main" && !this.mainBot()) throw new ContractError("not_found", this.noMainBotMessage());
+    if (id === "main" && !this.mainBot()) throw new ContractError("not_found", "There is no main bot on this machine.");
   }
 
   /**
@@ -207,7 +195,6 @@ export class Core {
     const marks = new PhaseMarks(options.phaseLog, "core construct");
     this.mainBotId = options.mainBotId ?? MAIN_BOT_ID;
     this.maintainerId = options.maintainerId ?? MAINTAINER_ID;
-    this.runMainBot = options.runMainBot !== false;
     this.doctor = new DoctorModel(options.doctor ?? new Doctor({ agy: () => agyRuntimeStatus(readSettings(Layout.settings(options.dataDir)), options.dataDir) }), doctor => this.event({ type: "doctor.updated", doctor }));
     mkdirSync(options.dataDir, { recursive: true });
     this.storage = new StorageBook(join(options.dataDir, "storage.json"));
@@ -276,20 +263,7 @@ export class Core {
     } catch { /* none */ }
     const appMaintainer = maintainerProfile(options.dataDir, "", this.maintainerId);
     fine.lap("maintainer profile");
-    const baseProfiles = this.runMainBot
-      ? loaded.profiles
-      : loaded.profiles.flatMap((profile) => {
-          if (profile.id !== this.mainBotId) return [profile];
-          let hasHistory = false;
-          try {
-            const chat = this.storeOf(profile.storeDir).loadMessages();
-            hasHistory = chat.records.length > 0 || chat.dropped > 0;
-          } catch {
-            hasHistory = true;
-          }
-          return hasHistory ? [{ ...profile, role: "bot" as const, name: "Main (old)" }] : [];
-        });
-    const profiles = [...baseProfiles, appMaintainer];
+    const profiles = [...loaded.profiles, appMaintainer];
     fine.lap("old main bot chat check");
     marks.lap("usage book, projects, maintainer profile");
     const editorBinding = maintainerEditorBinding(appMaintainer, options.dataDir, options.headConfig, this.maintainerId);
@@ -345,8 +319,6 @@ export class Core {
       refreshWaiting: () => this.refreshWaiting(),
       log: (line) => this.log(line),
       timing: options.groupTiming,
-      ...(options.remoteMembers ? { remoteMembers: options.remoteMembers } : {}),
-      ...(options.remoteTurn ? { remoteTurn: options.remoteTurn } : {}),
     });
     this.maintainer = new MaintainerDesk({
       root: options.dataDir,
@@ -513,13 +485,9 @@ export class Core {
 
   checkRoutines(...a: Parameters<CoreWatch["checkRoutines"]>) { return this.coreWatch.checkRoutines(...a); }
 
-  projectBriefing(...a: Parameters<CorePeerInbox["projectBriefing"]>) { return this.corePeerInbox.projectBriefing(...a); }
+  projectBriefing(...a: Parameters<CoreProjects["projectBriefing"]>) { return this.coreProjects.projectBriefing(...a); }
 
-  peerBots(...a: Parameters<CorePeerInbox["peerBots"]>) { return this.corePeerInbox.peerBots(...a); }
-
-
-
-  briefAwakeMainBot(...a: Parameters<CorePeerInbox["briefAwakeMainBot"]>) { return this.corePeerInbox.briefAwakeMainBot(...a); }
+  briefAwakeMainBot(...a: Parameters<CoreProjects["briefAwakeMainBot"]>) { return this.coreProjects.briefAwakeMainBot(...a); }
 
   makeBot(...a: Parameters<CoreBots["makeBot"]>) { return this.coreBots.makeBot(...a); }
 
@@ -588,14 +556,6 @@ export class Core {
 
   attach(...a: Parameters<CoreBots["attach"]>) { return this.coreBots.attach(...a); }
 
-  machineNamed(...a: Parameters<CoreBots["machineNamed"]>) { return this.coreBots.machineNamed(...a); }
-
-  tellMain(...a: Parameters<CoreBots["tellMain"]>) { return this.coreBots.tellMain(...a); }
-
-  botRequestedOn(...a: Parameters<CoreCopies["botRequestedOn"]>) { return this.coreCopies.botRequestedOn(...a); }
-  peerBotFor(...a: Parameters<CoreCopies["peerBotFor"]>) { return this.coreCopies.peerBotFor(...a); }
-  ignoreWaitingOn(...a: Parameters<CoreCopies["ignoreWaitingOn"]>) { return this.coreCopies.ignoreWaitingOn(...a); }
-
   botRequested(...a: Parameters<CoreBots["botRequested"]>) { return this.coreBots.botRequested(...a); }
 
   removeBot(...a: Parameters<CoreBots["removeBot"]>) { return this.coreBots.removeBot(...a); }
@@ -604,16 +564,7 @@ export class Core {
   ignoreQuestion(...a: Parameters<CoreCopies["ignoreQuestion"]>) { return this.coreCopies.ignoreQuestion(...a); }
   closeCopiesOf(...a: Parameters<CoreCopies["closeCopiesOf"]>) { return this.coreCopies.closeCopiesOf(...a); }
 
-  deliverInboxes(...a: Parameters<CorePeerInbox["deliverInboxes"]>) { return this.corePeerInbox.deliverInboxes(...a); }
-
-
-
-  /**
-   * What waits on you (`refreshWaiting`): each bot's latest open question in its own chat, else its
-   * memory's "Waiting on you"; then the main bot's own questions; without what you set aside.
-   */
-  serverAsk(...a: Parameters<CoreCopies["serverAsk"]>) { return this.coreCopies.serverAsk(...a); }
-  serverAskClosed(...a: Parameters<CoreCopies["serverAskClosed"]>) { return this.coreCopies.serverAskClosed(...a); }
+  deliverInboxes(...a: Parameters<CoreProjects["deliverInboxes"]>) { return this.coreProjects.deliverInboxes(...a); }
 
   waiting(...a: Parameters<CoreWaiting["waiting"]>) { return this.coreWaiting.waiting(...a); }
   outId(...a: Parameters<CoreWaiting["outId"]>) { return this.coreWaiting.outId(...a); }
@@ -623,7 +574,6 @@ export class Core {
   refreshWaiting(...a: Parameters<CoreWaiting["refreshWaiting"]>) { return this.coreWaiting.refreshWaiting(...a); }
   waitingSoon(...a: Parameters<CoreWaiting["waitingSoon"]>) { return this.coreWaiting.waitingSoon(...a); }
   ignoreWaiting(...a: Parameters<CoreWaiting["ignoreWaiting"]>) { return this.coreWaiting.ignoreWaiting(...a); }
-  peerMayIgnoreWaiting(...a: Parameters<CoreWaiting["peerMayIgnoreWaiting"]>) { return this.coreWaiting.peerMayIgnoreWaiting(...a); }
 
   addProject(...a: Parameters<CoreProjects["addProject"]>) { return this.coreProjects.addProject(...a); }
 
@@ -656,8 +606,6 @@ export class Core {
   serverUserLine(...a: Parameters<CorePluginSide["serverUserLine"]>) { return this.corePluginSide.serverUserLine(...a); }
 
   serverTurn(...a: Parameters<CorePluginSide["serverTurn"]>) { return this.corePluginSide.serverTurn(...a); }
-
-  serverCallIn(...a: Parameters<CorePluginSide["serverCallIn"]>) { return this.corePluginSide.serverCallIn(...a); }
 
   hasBot(...a: Parameters<CorePluginSide["hasBot"]>) { return this.corePluginSide.hasBot(...a); }
 
@@ -740,8 +688,6 @@ export class Core {
   cancelRestart(...a: Parameters<CoreSwap["cancelRestart"]>) { return this.coreSwap.cancelRestart(...a); }
 
   async shutdown() {
-    // M5-06c: no pick will come: a fetch waiting for its card is told "no" (the card itself stays for the next start to close).
-    for (const pending of [...(this.serverAsks?.values() ?? [])]) pending.close(null);
     // Re-snapshot synchronously: completion/cancellation after confirmation wins over intent.
     const journal=new RestartJournal(this.options.dataDir);
     if(this.restarting)journal.checkpoint([...this.bots.values()].flatMap(bot=>bot.restartEntries()));

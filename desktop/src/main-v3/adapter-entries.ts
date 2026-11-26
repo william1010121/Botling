@@ -4,7 +4,7 @@
 // epoch and seq, the notice, the pending lines, the slot waiters); what it borrows from the adapter is the bridge block.
 import {
   EventEnvelope, MESSAGE_TEXT_LIMIT, PROTOCOL_VERSION,
-  type Event, type MessageView, type PluginsView as PluginsViewT,
+  type Event, type MessageView,
 } from "../contract";
 import {
   BotSnapView, interruptedLine, KeptResultMarker, slotKey,
@@ -24,7 +24,6 @@ export interface EntriesHost {
   shown(): string | null;
   peerOf(botId: string): string | null;
   serverView(id: string | null): ServerView | null;
-  shownPlugins(plugins: PluginsViewT): PluginsViewT;
   clearPluginsWeb(): void;
 }
 
@@ -62,7 +61,6 @@ export class AdapterEntries {
   private get shown() { return this.host.shown(); }
   private peerOf(botId: string) { return this.host.peerOf(botId); }
   private serverView(id: string | null) { return this.host.serverView(id); }
-  private shownPlugins(plugins: PluginsViewT) { return this.host.shownPlugins(plugins); }
   /** Sets another owner's field (the adapter's `pluginsWeb`); to be replaced by a named transition. */
   private set pluginsWeb(_value: null) { this.host.clearPluginsWeb(); }
 
@@ -407,12 +405,6 @@ export class AdapterEntries {
     if (event.type === "plugins.updated") this.pluginsWeb = null;
     if (event.type === "components.updated") { this.componentsStamp = null; this.componentEvents += 1; }
     this.mirror(event, model);
-    // The window's copy of the plugin view hides link buttons the shown peer's machine cannot run (the mirror keeps the whole view).
-    if (event.type === "plugins.updated") {
-      const shown = this.shownPlugins(event.plugins);
-      this.options.emit(shown === event.plugins ? checked.data : { ...checked.data, event: { ...event, plugins: shown } });
-      return;
-    }
     this.options.emit(checked.data);
   }
 

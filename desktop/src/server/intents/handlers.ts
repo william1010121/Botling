@@ -25,7 +25,6 @@
 import { randomUUID } from "node:crypto";
 import { ContractError, type Command } from "../../contract";
 import { PluginRow, RowKey, type PluginGrant } from "../../protocol/table-rows";
-import { callInAsk, callInCancel, callInReply, type CallInGuest, type CallInHost } from "../callin";
 import { ownTableStream, putRow, readRowBody, RowBodyError } from "../replica/tables";
 import { readStream } from "../log";
 import { dbBasisReader, SlotRefusal, type ApplyContext, type BasisReader } from "../slots";
@@ -41,10 +40,6 @@ export interface IntentDeps {
   worker: EffectWorker;
   now: () => number;
   log?: (line: string) => void;
-  /** M5-02b: the guest's side of call-ins from other servers (none: `callin.ask` is refused). */
-  callIns?: CallInGuest;
-  /** M5-02c: the host's side (waits for `callin.reply`; none: it is refused). */
-  callHost?: CallInHost;
   /** Botling 3's server: a `plugin:` row's grants changed (after the commit), so the window's plugin list is redrawn. */
   pluginRowsChanged?: () => void;
   /** After a commit where the user allowed a plugin (`plugin.grant` above tier none; a revoke does not call it). */
@@ -279,15 +274,10 @@ function applyNow(deps: IntentDeps, cmd: ApplyNowCommand) {
   return result === undefined ? {} : { result };
 }
 
-function callInDeps(deps: IntentDeps) {
-  if (!deps.callIns) throw new SlotRefusal("invalid", "call-ins are not ready on this server");
-  return { scope: deps.scope, worker: deps.worker, callIns: deps.callIns, now: deps.now };
-}
-
 export const INTENT_TYPES: ReadonlySet<string> = new Set([
   "chat.send", "turn.stop", "bots.remove",
   "chat.react", "chat.choose", "chat.answer", "chat.ignoreQuestion", "component.approve", "settings.set", "bots.create",
-  "plugin.grant", "callin.ask", "callin.reply", "callin.cancel",
+  "plugin.grant",
 ]);
 
 /** The core set's apply step (the slot engine's `apply` for `kind: "intent"` commands). */
@@ -298,10 +288,6 @@ export function applyIntent(deps: IntentDeps, context: ApplyContext): { result?:
     case "turn.stop": return stop(deps, context, cmd);
     case "bots.remove": return remove(deps, context, cmd);
     case "plugin.grant": return grantPlugin(deps, context, cmd);
-    // M5-02b: the guest's side. M5-02c: `callin.reply`, the host's side.
-    case "callin.ask": return callInAsk(callInDeps(deps), context, cmd);
-    case "callin.cancel": return callInCancel(callInDeps(deps), context, cmd);
-    case "callin.reply": return callInReply(deps, context, cmd);
     case "chat.react":
     case "chat.choose":
     case "chat.answer":

@@ -241,15 +241,12 @@ export function botCalledInIntro(host: string, you: string): string {
 
 // ---- wake ------------------------------------------------------------------
 /** kind: wake.projects */
-export function projectListNote(projectLines: string, botLines: string, peerLines: string, maintainerLine: string, cardLine: string): string {
-  return `(App: Project list. To check progress, read the memory file and do not wake the manager; to hand off work, append a line to the end of the inbox file. If you have no file or shell tools (Codex), have an app_handoff worker do either, and say it is done only after its report arrives.)\n${projectLines}${botLines}${peerLines}\n${maintainerLine}${cardLine}`;
+export function projectListNote(projectLines: string, botLines: string, maintainerLine: string, cardLine: string): string {
+  return `(App: Project list. To check progress, read the memory file and do not wake the manager; to hand off work, append a line to the end of the inbox file. If you have no file or shell tools (Codex), have an app_handoff worker do either, and say it is done only after its report arrives.)\n${projectLines}${botLines}\n${maintainerLine}${cardLine}`;
 }
 
 /** kind: wake.projects */
 export const NOTE_PROJECT_LIST_QUESTION = '\n(App: A decision marked "open question in its chat" already has its card there. To bring it up, write <open-question from="its name"/> in your reply: the app shows that same card here. Never write a new choices block for it.)';
-
-/** kind: wake.projects */
-export const NOTE_PROJECT_LIST_PEERS = '\n(App: Bots on other machines. To hand off work, append a line to the end of its inbox file; the app sends it to that machine. To make a bot on another machine, write <new-bot name="…" machine="…">its job</new-bot>.)\n';
 
 /** kind: wake.projects */
 export const NOTE_PROJECT_LIST_BOTS = "\n(App: Bots of their own, which you reach the same way.)\n";

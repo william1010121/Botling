@@ -207,13 +207,13 @@ afterAll(async () => { await cluster?.cleanup(); }, 60_000);
 
 describe("M3 step 7: summary replication between botlingd", () => {
   it("A holds B's and C's srv: tables equal to theirs; a real turn on A (the designated server) reaches B's copy; FEs on A see the peers", async () => {
-    // M5-04i: only the designated server (the root, A, by default) runs a main bot; each server minted its own id (M5-04g).
+    // Stage 3b-2: designated server removed; every server runs its own main bot.
     const MAIN = mainBotOf(a.dataDir);
     const copyB = await copyEqual(a, b, streamB, "A's copy of B");
     expect(Object.keys(copyB)).toContain("machine");
-    expect(Object.keys(copyB)).not.toContain(`bot:${mainBotOf(b.dataDir)}`); // B is not designated: no main bot row
-    expect(Object.keys(liveRows(b, streamB))).not.toContain(`bot:${mainBotOf(b.dataDir)}`);
-    expect(Object.keys(liveRows(a, `srv:${ka.memberId}`))).toContain(`bot:${MAIN}`); // the designated server has it
+    expect(Object.keys(copyB)).toContain(`bot:${mainBotOf(b.dataDir)}`);
+    expect(Object.keys(liveRows(b, streamB))).toContain(`bot:${mainBotOf(b.dataDir)}`);
+    expect(Object.keys(liveRows(a, `srv:${ka.memberId}`))).toContain(`bot:${MAIN}`);
     await copyEqual(a, c, streamC, "A's copy of C (third server)");
     await copyEqual(b, a, `srv:${ka.memberId}`, "B's copy of A");
     await copyEqual(c, b, streamB, "C's copy of B");

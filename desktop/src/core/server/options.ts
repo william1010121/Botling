@@ -8,11 +8,9 @@ import type { CodexThreads, CodexHeadConfig } from "../agent/codex";
 import type { HeadConfig } from "../agent/head";
 import type { Command, Outbound, PluginView } from "../../contract";
 import type { DeferredTurn, SessionStart, SessionStartCodex } from "../bot";
-import type { FetchRequest } from "../bot-tools";
 import type { BotStore } from "../store/bot-store";
 import type { Doctor } from "../doctor";
 import type { BotProfile } from "../store/workspace";
-import type { ConversationsDeps, RemoteMember } from "../conversations";
 import type { GROUP_TIMING } from "../groups";
 import type { EngineCli, PluginWorld } from "../plugins";
 import type { HostCommand, HostTiming } from "../plugins/host-client";
@@ -21,22 +19,6 @@ import type { Sealer } from "../plugins/secrets";
 /** What the core asks of main (self-update.ts, plugins/app-seam.ts). */
 export type AppOp = "screenshot" | "quit" | "installRelease" | "browser";
 export interface AppAnswer { ok: boolean; file?: string; error?: string; plan?: unknown; data?: unknown }
-
-/** An id from a peer's rows that is safe as a path part and as a stream key (M5-04c F2). */
-export const PEER_ID = /^[A-Za-z0-9_-]{1,64}$/;
-/**
- * The most a peer message may take on the wire, counted as the JSON-escaped UTF-8 bytes of its text (M5-04d, checklist 6): a
- * frame is at most 256 KiB (`protocol/frame.ts` FRAME_LIMIT, which a test keeps this under) and the slot, scope and counters
- * around the text need under 2 KiB; 16 KiB is left. Characters alone are not enough: 100,000 CJK characters are about 300 KB.
- */
-export const PEER_MESSAGE_BYTES = 240 * 1024;
-
-/** Text from a peer or a model as one clean line for a note, a log or a report: control characters gone, runs of spaces one, at most 300 characters, no closing full stop (the note adds its own). */
-export function oneLine(text: string): string {
-  const line = text.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim().replace(/\.$/, "");
-  const characters = [...line];
-  return characters.length > 300 ? `${characters.slice(0, 299).join("")}…` : line || "no reason given";
-}
 
 export interface CoreOptions {
   quotaRetriever?: import("../quota").QuotaRetriever;
@@ -139,35 +121,16 @@ export interface CoreOptions {
   mainBotId?: string;
   /** Botling 3's server only (default: the 2.x `MAINTAINER_ID`): UUID of Maintainer. */
   maintainerId?: string;
-  /** Botling 3's server only (default: true): whether this server runs a main bot. */
-  runMainBot?: boolean;
-  /** Botling 3's server only: designated server name when `runMainBot` is false. */
-  mainBotMachine?: () => string | null;
   /** Botling 3's server only (2.x leaves it unset): content read/fetch for plugins (`content.read`, `content.fetch`). */
   content?: PluginWorld["content"];
   /** Botling 3's server only (2.x leaves it unset): the content reference of a chat line's file, for `plugins.linkCommand` (M5-09). */
   lineContent?: PluginWorld["lineContent"];
-  /** Botling 3's server only (2.x leaves it unset): `app_fetch`, files from another machine into the bot's folder (M5-07d). */
-  fetch?: (botId: string, request: FetchRequest) => Promise<string>;
   /** Botling 3's server only (2.x leaves it unset): whether a plugin's program part may start at `codeHash` (M5-18a). */
   mayRunServerPart?: (name: string, codeHash: string) => boolean;
   /** Botling 3's server only (2.x leaves it unset): run each non-built-in plugin's program part in its own host process (M5-18b). */
   separateHosts?: boolean;
   /** Botling 3's server only (2.x leaves it unset): a bot created or edited a plugin in `<data>/plugins`. */
   pluginWritten?: (name: string, botId: string) => void;
-  /** Botling 3's server only (2.x leaves it unset): peer bots callable with @. */
-  remoteMembers?: () => RemoteMember[];
-  /** Botling 3's server only (2.x leaves it unset): runs a cross-server call-in turn (M5-02c). */
-  remoteTurn?: ConversationsDeps["remoteTurn"];
-  /**
-   * Botling 3's server only (2.x leaves it unset; M5-04c): sends `cmd` to the server that owns `target` with this
-   * server as origin. `committed` settles when the slot is durably queued; `outcome` when the owner has decided.
-   */
-  remoteCommand?(target: string, cmd: Command): { committed: Promise<void>; outcome: Promise<{ ok: true } | { ok: false; why: string }> };
-  /** Botling 3's server only: this machine's name, for "From the main bot on <name>" in what a peer's bot is sent (M5-04c); read at each send. */
-  machineName?: string | (() => string);
-  /** Botling 3's server only (M5-04d): the other machines of this cluster (valid peers, not this server), named as the main bot's tags name them; read at each use. */
-  machines?(): Array<{ id: string; name: string }>;
   /** Botling 3's server only (2.x leaves it unset): the grant tier at this plugin's running hash. */
   pluginGrant?: (name: string) => "none" | "read" | "request" | "write" | null;
   /**

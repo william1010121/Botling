@@ -63,20 +63,17 @@ import { Botlingd, BOTLINGD_VERSION, DataDirInUseError, pairingPageUrl, PLACEHOL
 import { LISTEN_FILE, LISTEN_HOST, listenPort, readRelaySetting, RELAY_URL_ENV, RelaySettingError, tailscaleServeCommand, writeRelaySetting } from "./net";
 import { dailyBackupsOn } from "./backup-schedule";
 import { newestAnyBackup, serverNotes, type ServerNote } from "./notes";
-import { machinesLines, peerNotes, readForwardQueue, readMachines, type ForwardQueueReport, type MachinesReport } from "./machines";
 import { dropInheritedImport } from "./inherited-env";
 import { RestoreError, restoreBackup } from "./restore";
 import { serviceCommand, ServiceError } from "./service";
 import { pluginsCommand } from "./plugin-cli";
 import { AdminClient, addMachineCommand, createStdinIo, devicesCommand, droppedMachinesCommand, joinCommand, pairCommand, parseRerootArgs, recoveryReplaceCommand, removeMachineCommand, RerootArgsError, rerootCommand, revokeDeviceCommand, type CliIo, type RerootOptions } from "./pairing";
-import { fetchCommand } from "./fetch/cli";
 import { botlingdPaths, PathsError, readToken, refuse2xData, socketAnswers, type BotlingdPaths } from "./session";
 import { DeviceScope } from "../protocol";
 import { takeBackup } from "./store";
 import { openReaderDb } from "./store/connection";
 import type { ElectronUtilityContext } from "./packaged-electron";
 import { stopOnSystemQuit, type SystemQuitListener } from "./shell-bridge";
-import { machineLabel } from "./designated";
 import { MEMORY_LIMIT_EXIT_CODE, MEMORY_STOP_DEADLINE_MS } from "./memory-sentinel";
 
 const out = (line: string) => process.stdout.write(`${line}\n`);
@@ -215,10 +212,9 @@ async function status(dataDir: string, socket: string): Promise<Status> {
   const result: Status = {
     version: BOTLINGD_VERSION, dataDir, running: pid !== null, pid, socket, answers, bots: 0, turns: [],
     backup: newestAnyBackup(join(dataDir, "backups")), notes: [], ...listenerStatus(dataDir, pid),
-    machines: { self: null, peers: [] }, forwardQueue: { rows: 0, cancels: 0, oldestHeldAt: null, owners: [] },
   };
   const file = join(dataDir, "server.db");
-  if (!existsSync(file)) { result.notes = serverNotes(dataDir, null, Date.now(), process.platform, dailyBackupsOn(process.env)); result.machines = readMachines(dataDir, null, pid); return result; }
+  if (!existsSync(file)) { result.notes = serverNotes(dataDir, null, Date.now(), process.platform, dailyBackupsOn(process.env)); return result; }
   const db = openReaderDb(file);
   try {
     result.bots = Number(db.prepare("SELECT count(*) AS n FROM bots").get()?.n ?? 0);
@@ -229,9 +225,7 @@ async function status(dataDir: string, socket: string): Promise<Status> {
         botId: String(row.botId ?? ""), turnId: String(row.turnId ?? ""), state: String(row.state),
         startedAt: row.startedAt == null ? null : Number(row.startedAt), liveChars: live.get(`${row.botId}\u0000${row.turnId}`) ?? 0,
       }));
-    result.machines = readMachines(dataDir, db, pid);
-    result.forwardQueue = readForwardQueue(db);
-    result.notes = [...serverNotes(dataDir, db, Date.now(), process.platform, dailyBackupsOn(process.env)), ...peerNotes(result.machines, result.forwardQueue)];
+    result.notes = serverNotes(dataDir, db, Date.now(), process.platform, dailyBackupsOn(process.env));
   } finally {
     db.close();
   }
@@ -292,13 +286,6 @@ export async function main(argv: string[], options: ServerCliOptions = {}): Prom
       for (const turn of report.turns) {
         const since = turn.startedAt ? ` since ${new Date(turn.startedAt).toISOString()}` : "";
         out(`turn ${turn.turnId} of ${turn.botId}: ${turn.state}${since}${turn.liveChars ? `, ${turn.liveChars} characters so far` : ""}`);
-      }
-      if (report.machines.peers.length || report.forwardQueue.rows) {
-        for (const line of machinesLines(report.machines, report.forwardQueue).filter((line) => !line.startsWith("this machine"))) out(`machine ${line}`);
-        const queue = report.forwardQueue;
-        out(queue.rows
-          ? `forward queue: ${queue.rows} command${queue.rows === 1 ? "" : "s"} held for other machines (oldest since ${new Date(queue.oldestHeldAt!).toISOString().replace(/\.\d+Z$/, "Z")})${queue.cancels ? `, ${queue.cancels} cancel${queue.cancels === 1 ? "" : "s"}` : ""}`
-          : "forward queue: empty");
       }
       out(report.backup ? `newest backup: ${report.backup.path} (${new Date(report.backup.at).toISOString()})` : "no backup yet");
       for (const note of report.notes) out(`note: ${note.text}`);
@@ -397,67 +384,7 @@ export async function main(argv: string[], options: ServerCliOptions = {}): Prom
         process.exit(code);
         return;
       }
-      const file = join(paths.dataDir, "server.db");
-      const pid = holderPid(paths.dataDir);
-      const db = existsSync(file) ? openReaderDb(file) : null;
-      try {
-        const machines = readMachines(paths.dataDir, db, pid);
-        const queue = db ? readForwardQueue(db) : null;
-        if (rest.includes("--json")) { out(JSON.stringify({ running: pid !== null, ...machines, forwardQueue: queue })); return; }
-        if (pid === null) out("botlingd is not running: states are as last stored (nothing is live).");
-        for (const line of machinesLines(machines, queue)) out(line);
-      } finally {
-        db?.close();
-      }
-      return;
-    }
-    case "designate": {
-      const unknown = rest.find((arg) => arg.startsWith("--"));
-      if (unknown) fail(`unknown option "${unknown}"`, 2);
-      const target = rest.find((arg) => !arg.startsWith("--"))?.trim();
-      if (!target) return fail("designate needs a machine name or id: botlingd designate <machine> (botlingd machines lists them)", 2);
-      const file = join(paths.dataDir, "server.db");
-      const pid = holderPid(paths.dataDir);
-      const db = existsSync(file) ? openReaderDb(file) : null;
-      let machines: MachinesReport;
-      try {
-        machines = readMachines(paths.dataDir, db, pid);
-      } finally {
-        db?.close();
-      }
-      const candidates: Array<{ member: string; name: string | null; fingerprint: string }> = [
-        ...(machines.self ? [machines.self] : []),
-        ...machines.peers,
-      ];
-      let resolved: { member: string; name: string | null; fingerprint: string } | null = null;
-      const byId = candidates.find((item) => item.member === target);
-      if (byId) {
-        resolved = byId;
-      } else {
-        const byName = candidates.filter((item) => item.name === target);
-        if (byName.length > 1) {
-          const choices = byName.map((item) => `${item.member} (${item.fingerprint})`).join(", ");
-          fail(`more than one machine is named "${machineLabel(target)}" (${choices}); pass the id instead`, 2);
-        }
-        if (byName.length === 1) {
-          resolved = byName[0]!;
-        } else {
-          const fpKey = target.replace(/[\s-]/g, "").toLowerCase();
-          if (/^[a-z2-7]{26}$/.test(fpKey)) {
-            resolved = candidates.find((item) => item.member === fpKey) ?? null;
-          }
-        }
-      }
-      if (!resolved) return fail(`no machine named "${machineLabel(target)}" (botlingd machines lists them)`, 2);
-      const client = await adminSession(paths);
-      try {
-        await client.request({ op: "prefs.set", key: "designatedServer", value: resolved.member });
-      } catch (error) {
-        fail(`cannot designate ${machineLabel(resolved.name ?? target)}: ${(error as Error).message}`, 2);
-      } finally {
-        client.close();
-      }
-      out(`designated ${machineLabel(resolved.name ?? target)}; its main bot takes over when each server next starts.`);
+      fail("use: botlingd machines remove <name-or-id> | botlingd machines dropped [--json]", 2);
       return;
     }
     case "recovery": {
@@ -529,11 +456,6 @@ export async function main(argv: string[], options: ServerCliOptions = {}): Prom
       try { process.exitCode = await revokeDeviceCommand(client, { out, ask: async () => null }, id!, flag(rest, "--reason")); } finally { client.close(); }
       return;
     }
-    case "fetch": {
-      const client = await adminSession(paths);
-      try { process.exitCode = await fetchCommand(client, { out, err: (line) => process.stderr.write(`${line}\n`) }, rest); } finally { client.close(); }
-      return;
-    }
     case "plugins": {
       // `plugins` lists, `plugins grant <name> --tier read|request|write` grants (M5-14c), over the local admin socket.
       const client = await adminSession(paths);
@@ -578,7 +500,7 @@ export async function main(argv: string[], options: ServerCliOptions = {}): Prom
       return;
     }
     default:
-      fail(`unknown command "${command}" (start, stop, status, service, backup, restore, relay, pair, join, add-machine, machines, designate, recovery, reroot, devices, revoke-device, fetch, plugins)`, 2);
+      fail(`unknown command "${command}" (start, stop, status, service, backup, restore, relay, pair, join, add-machine, machines, recovery, reroot, devices, revoke-device, plugins)`, 2);
   }
 }
 

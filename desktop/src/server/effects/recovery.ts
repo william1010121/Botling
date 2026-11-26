@@ -51,7 +51,7 @@ export function recoverEffects(scope: TxScope, tx: Db, now: number, log?: (line:
       if (moveEffect(tx, row.effectId, ["started"], "queued", now)) report.requeued += 1;
       continue;
     }
-    if (row.kind === "callin") {
+    if (row.kind !== "turn") {
       moveEffect(tx, row.effectId, ["started"], "interrupted", now);
       continue;
     }

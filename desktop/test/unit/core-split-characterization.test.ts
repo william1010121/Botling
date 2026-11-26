@@ -243,9 +243,6 @@ const rows: Row[] = [
   { type: "routines.list", cmd: () => ({ type: "routines.list", botId: MAIN }), pick: (r) => ({ error: r.error, routines: r.routines.map((x: any) => [x.kind, x.title, x.schedule, x.status]) }), events: [],
     ok: { error: null, routines: [["legacy", "Daily summary", "Every day 08:15", "enabled"]] } },
   { type: "routines.change", cmd: () => ({ type: "routines.change", botId: MAIN, operation: "create", kind: "recurring", task: "Check", cron: "0 9 * * *", timezone: "UTC" }), err: ["bad_request", "create requires a unique request_id; reuse it on retries to avoid duplicate schedules."], events: [] },
-  { type: "callin.ask", cmd: () => ({ type: "callin.ask", botId: MAIN, callId: "c1", host: { server: "s", botId: MAIN, name: "n" }, transcript: "", asked: "q", by: "user", depth: 1 }), err: ["bad_request", "Botling 3 only."], events: [] },
-  { type: "callin.reply", cmd: () => ({ type: "callin.reply", botId: MAIN, callId: "c1", guest: { botId: MAIN, name: "n" }, outcome: { kind: "busy" } }), err: ["bad_request", "Botling 3 only."], events: [] },
-  { type: "callin.cancel", cmd: () => ({ type: "callin.cancel", botId: MAIN, callId: "c1" }), err: ["bad_request", "Botling 3 only."], events: [] },
 ];
 
 /** The commands `handle` takes before the update boot receipt commits (the first line of `handle`). */

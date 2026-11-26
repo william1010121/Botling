@@ -12,7 +12,6 @@ import type { BotView, PluginsView } from "../../src/contract";
 import { feBuildManifestFile } from "../../fe-build-manifest.mjs";
 import { CHAT_PLUGIN, CHAT_SLOTS } from "../../src/renderer/chat-names";
 import { chatPlugins } from "../../src/renderer/chat-slot";
-import { chatLinkPlugin, ownerHasPlugin, withOwnerLinkMenus } from "../../src/main-v3/peer-link-menu";
 import { chatState } from "../../src/renderer/payload";
 import { rendererKernel, SHELL_SURFACE } from "../../src/renderer/renderer-kernel";
 import { chatDeclaration } from "../../src/renderer/plugins/chat";
@@ -174,49 +173,6 @@ describe("the menu lists of the posted state", () => {
     expect(text).toContain("plugins: chatPlugins(current.plugins)");
     expect(text).toContain("useChatSlotsVersion()");
     expect(text).toMatch(/channel\.schedule\(\); \}, \[channel, view, replying, askAbout, slots\]/);
-  });
-});
-
-describe("a peer bot's chat/link button (M5-09) through the slot", () => {
-  const link = (plugin: string, command: string) => ({ menu: "chat/link" as const, command, plugin, title: "開始陪讀", when: { ext: ["pdf"] } });
-  const VIEW: PluginsView = {
-    plugins: [], broken: [], host: { running: true, problem: null }, secretsProblem: null,
-    menus: [link("coach", "coach.start"), link("reader", "reader.open"), { menu: "composer/plus", command: "coach.note", plugin: "coach", title: "Note" }],
-  };
-  const ownerRow = { codeHash: "sha256:" + "bb".repeat(32), manifest: { tier: "request", reads: [], requests: ["plugins.linkCommand"], owns: [], provides: [], requires: [], uses: [], clients: [], needsShell: [] }, author: "user", grants: {} };
-  const buttons = (view: PluginsView) => (posted(chatPlugins(view)).linkMenu ?? []).map((entry) => entry.command);
-
-  it("shows only the buttons of plugins the owner has, and a press resolves to the owner's plugin (so the command carries its via)", async () => {
-    await host().start();
-    const owned = withOwnerLinkMenus(VIEW, new Map([["plugin:coach", ownerRow]]));
-    reconcileView(owned);
-    await vi.waitFor(() => { expect(rendererKernel.entries("chat/link")).toHaveLength(1); });
-    expect(buttons(owned)).toEqual(["coach.start"]);
-    expect(chatLinkPlugin(chatPlugins(owned), "coach.start")).toBe("coach");
-    expect(chatLinkPlugin(chatPlugins(owned), "reader.open")).toBeNull();
-    expect(ownerHasPlugin(new Map([["plugin:coach", ownerRow]]), "reader")).toBe(false);
-    // The composer/plus entry is the slot's too.
-    expect(rendererKernel.entries("composer/plus")).toHaveLength(1);
-  });
-
-  it("shows no button while the owner has no plugin row (a missing table fails closed), and again when it does", async () => {
-    await host().start();
-    const none = withOwnerLinkMenus(VIEW, null);
-    reconcileView(none);
-    await vi.waitFor(() => { expect(rendererKernel.entries("composer/plus")).toHaveLength(1); });
-    expect(rendererKernel.entries("chat/link")).toEqual([]);
-    expect(buttons(none)).toEqual([]);
-    const both = withOwnerLinkMenus(VIEW, new Map([["plugin:coach", ownerRow], ["plugin:reader", ownerRow]]));
-    reconcileView(both);
-    await vi.waitFor(() => { expect(rendererKernel.entries("chat/link")).toHaveLength(2); });
-    expect(buttons(both)).toEqual(["coach.start", "reader.open"]);
-  });
-
-  it("does not show a button the owner's filter dropped even while the slot still holds it (the view is checked too)", async () => {
-    await host().start();
-    reconcileView(VIEW);
-    await vi.waitFor(() => { expect(rendererKernel.entries("chat/link")).toHaveLength(2); });
-    expect(buttons(withOwnerLinkMenus(VIEW, new Map([["plugin:reader", ownerRow]])))).toEqual(["reader.open"]);
   });
 });
 

@@ -76,7 +76,6 @@ export class CoreCommands {
   private get maintainer() { return this.host.maintainer; }
   private makeBot(...a: Parameters<Core["makeBot"]>) { return this.host.makeBot(...a); }
   private moveAgent(...a: Parameters<Core["moveAgent"]>) { return this.host.moveAgent(...a); }
-  private noMainBotMessage(...a: Parameters<Core["noMainBotMessage"]>) { return this.host.noMainBotMessage(...a); }
   private get options() { return this.host.options; }
   private get order() { return this.host.order; }
   private outId(...a: Parameters<Core["outId"]>) { return this.host.outId(...a); }
@@ -317,11 +316,6 @@ export class CoreCommands {
         const { type: _type, botId: _bot, requestId, ...rest } = cmd;
         return this.bot(cmd.botId).changeRoutine({ ...rest, ...(requestId ? { request_id: requestId } : {}) });
       }
-      // M5-01: call-ins between servers are Botling 3's server only; the 2.x core never takes them.
-      case "callin.ask":
-      case "callin.reply":
-      case "callin.cancel":
-        throw new ContractError("bad_request", "Botling 3 only.");
       default: throw new ContractError("not_found", `The core does not handle ${cmd.type}.`);
     }
   }

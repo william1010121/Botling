@@ -2,8 +2,8 @@
 // (a bot of its own, a plugin's bot), attaching and removing one, the machine a tag names, and the main bot's <new-bot>. Same bridge convention
 // as `CoreWatch` (core/server/watch.ts, in its header): a block of one-line forwarders to `host` first, then the members as they were in `Core`,
 // byte for byte (a member that `Core` or another collaborator calls lost its `private`).
-import { appNote, botCreated } from "../prompt-arch/notes";
-import { PEER_ID, type BotMaking, type Core } from "../server";
+import { botCreated } from "../prompt-arch/notes";
+import { type BotMaking, type Core } from "../server";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -83,7 +83,6 @@ export class CoreBots {
     const sessionFolder = () => (profile.role === "main" || profile.id === this.maintainerId ? null : this.plugins.sessionFolder(profile.id)?.cwd ?? profile.folder);
     const bot: Bot = new Bot({
       profile,
-      ...(options.fetch ? { fetch: options.fetch } : {}),
       deferStartup: options.deferStartup && !this.activated,
       ...(this.host.buildTally ? { buildTally: this.host.buildTally } : {}),
       headConfig: options.headConfig,
@@ -332,42 +331,6 @@ export class CoreBots {
     return bot;
   }
 
-  /** This machine's name as the main bot's tags name it (`machineName`, M5-04c), one clean line; "" when none is given. */
-  private ownMachine(): string {
-    const name = typeof this.options.machineName === "function" ? this.options.machineName() : this.options.machineName;
-    return botName(name ?? "");
-  }
-
-  /**
-   * The machine a tag's `machine="…"` names (M5-04d), matched without case against the peers' names (one clean line each):
-   * this machine, one peer, none, or more than one with that name. The peer list needs a way to send, and an id that is
-   * not a plain id is never a target (a peer's rows are schema-checked only).
-   */
-  machineNamed(raw: string): { kind: "here" } | { kind: "peer"; id: string; name: string } | { kind: "ambiguous"; name: string } | { kind: "unknown"; name: string } {
-    const name = botName(raw);
-    const key = name.toLowerCase();
-    const peers = this.options.remoteCommand ? (this.options.machines?.() ?? []).map((machine) => ({ id: machine.id, name: botName(machine.name) }))
-      .filter((machine) => machine.name && PEER_ID.test(machine.id)) : [];
-    const found = peers.filter((machine) => machine.name.toLowerCase() === key);
-    const own = this.ownMachine();
-    if (own && own.toLowerCase() === key) return found.length ? { kind: "ambiguous", name } : { kind: "here" };
-    if (found.length === 1) return { kind: "peer", id: found[0]!.id, name: found[0]!.name };
-    return { kind: found.length ? "ambiguous" : "unknown", name };
-  }
-
-  /**
-   * What the main bot is told about its acts on other machines (M5-04d): a line in its chat, and the same words as an
-   * `(App: …)` note with its next message. The line is what keeps it: `queueNote` holds one note and none for a bot that is
-   * not awake, and an outcome from another machine can come late (after a sleep, or two in one turn).
-   */
-  tellMain(words: (part: (text: string) => string) => string) {
-    const main = this.mainBot();
-    // The chat line is markdown: a peer's name or reason such as `[x](https://…)` must stay text, never a link (review
-    // M5-04d); the note goes to the model as written.
-    main?.appNotice(words(plainMarkdown));
-    main?.queueNote(appNote(words((text) => text)));
-  }
-
   /** The main bot's (or Maintainer's) <new-bot name="…">job</new-bot>: made and set up, or why not. */
   botRequested(name: string, job: string, by: string | null) {
     const main = this.mainBot();
@@ -435,16 +398,3 @@ export class CoreBots {
   }
 }
 
-/**
- * Text from a peer as plain text in a markdown chat line (Web/src/markdown.ts renders notices): the punctuation that
- * makes links, autolinks, images, code or emphasis is backslash-escaped, which markdown shows as the character itself.
- * A piece can also open the line (`# Big did not make the bot`), so what is special only at the start of a line is
- * escaped at the start of the piece: `#` (heading), `-` and `+` (list, `---` rule) and `1.` (ordered list); `>` and
- * the fence characters are in the set above. Leading spaces go (four of them would make a code block).
- */
-function plainMarkdown(text: string): string {
-  return text
-    .replace(/^\s+/, "")
-    .replace(/[\\`*_[\]()<>!|~]/g, "\\$&")
-    .replace(/^(?:([#+-])|(\d{1,9})\.)/, (_all, mark: string | undefined, digits: string | undefined) => (mark ? `\\${mark}` : `${digits}\\.`));
-}

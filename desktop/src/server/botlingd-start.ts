@@ -17,13 +17,8 @@ import { lineContentRef } from "./content/line-content";
 import { PluginContentRead } from "./content/plugin-read";
 import { RemoteContent } from "./content/remote";
 import { ContentTickets } from "./content/tickets";
-import { clusterNames, FetchApproval } from "./fetch/approval";
-import { createAppFetch } from "./fetch/app-fetch";
-import { FetchRequester } from "./fetch/requester";
-import { FetchSource } from "./fetch/source";
 import { effectCheckpointSink, ensureBot } from "./effects";
 import { BotExports } from "./exports";
-import { callInCrash, callInTimers } from "./callin";
 import { CoreEngine, IntentRuntime } from "./intents";
 import { LogHub } from "./log";
 import { LiveChannel } from "./live";
@@ -40,9 +35,8 @@ import { followedStreams, ownTableStream, PassThrough, PassThroughOwner, passThr
 import { PluginAdmin } from "./plugin-admin";
 import { PluginHashCache, pluginsDigestOf, reconcilePluginRows } from "./replica/plugin-rows";
 import { Directory, Forwarder, OwnerInbox, ServerOrigin } from "./forward";
-import { designatedServer, machineLabel } from "./designated";
 import { release as osRelease } from "node:os";
-import { authorizeRoster, BOTLINGD_VERSION, mayRunPluginServerPart, ownMachineName, pairingAddresses, pairingPageUrl, peerMachines, peerRemoteMembers, PEERS_FILE, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, remoteCommandVia, SERVER_NAME, storeKeyOf, tailnetOrigin } from "./botlingd-cluster";
+import { authorizeRoster, BOTLINGD_VERSION, mayRunPluginServerPart, pairingAddresses, pairingPageUrl, PEERS_FILE, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, SERVER_NAME, storeKeyOf, tailnetOrigin } from "./botlingd-cluster";
 import { pluginCapability } from "./plugin-capability";
 import { testCorruptContent } from "./botlingd-setup";
 import type { StartContext } from "./botlingd-start-context";
@@ -75,7 +69,7 @@ export async function openIdentity(s: Ctx): Promise<Partial<Ctx>> {
 
 /** The log hub, the live channel, the bots' stores and exports, the shell bridge and the 2.x Core on them (plugins through the Node plugin host). What its closures read from later phases goes through `later`. */
 export async function startCore(s: Ctx): Promise<Partial<Ctx>> {
-  const { options, env, paths, log, later, store, serverId, memberId, ids, roster, prefs } = s;
+  const { options, env, paths, log, later, store, serverId, ids } = s;
   const marks = new PhaseMarks(log, "startCore");
   const hub = new LogHub(store, { serverStreams: true, log });
   const live = new LiveChannel({ sink: effectCheckpointSink(store), onError: (error) => log(`live: ${String((error as Error)?.message ?? error)}`) });
@@ -86,21 +80,6 @@ export async function startCore(s: Ctx): Promise<Partial<Ctx>> {
   });
   const stores: DbBotStores = new DbBotStores(store, { onCommitted: (botId, directory) => exports.committed(botId, directory) });
   const opened = new Map<string, string>();
-  const resolveDesignated = (raw: unknown): string => designatedServer(roster.view, raw);
-  const machineName = (id: string): string =>
-    later.peerSessions?.states().find((state) => state.member === id)?.name
-    ?? roster.profile(id, "name")
-    ?? roster.view.members.get(id)?.name
-    ?? (id === memberId ? SERVER_NAME : id);
-  const machineLine = (id: string): string => machineLabel(machineName(id));
-  const designated = resolveDesignated(prefs.get("designatedServer")?.value);
-  prefs.onChange((rows) => {
-    for (const row of rows) {
-      if (row.key === "designatedServer") {
-        log(`designatedServer is now ${machineLine(resolveDesignated(row.value))}; the main bot moves when each server next starts.`);
-      }
-    }
-  });
   const coreEngine = new CoreEngine();
   // Installing a developer build (botling.dev): the script waits for this process and reopens the app on these folders.
   const shell = new ShellBridge({
@@ -125,7 +104,6 @@ export async function startCore(s: Ctx): Promise<Partial<Ctx>> {
   const pluginNode = options.packaged
     ? (utilityHost ? { command: "", launch: utilityHost.launch } : null)
     : plainHostNode(env as NodeJS.ProcessEnv);
-  // M5-07d: `app_fetch` resolves a machine name to a valid peer and uses the requester, which is built after the core.
   const pendingBotWrites = new Map<string, { botId: string; at: number }>();
   marks.lap("hub, live, exports, stores, shell, utility host");
   const core = new Core({
@@ -137,8 +115,6 @@ export async function startCore(s: Ctx): Promise<Partial<Ctx>> {
     deferTurn,
     mainBotId: ids.main,
     maintainerId: ids.maintainer,
-    runMainBot: designated === memberId,
-    mainBotMachine: () => (designated === memberId ? null : machineLine(designated)),
     mayRunServerPart: (name, codeHash) => mayRunPluginServerPart(() => hub.reader(), `srv:${serverId}`, name, codeHash),
     separateHosts: true,
     pluginWritten: (name, botId) => { pendingBotWrites.set(name, { botId, at: Date.now() }); void later.syncPlugins(); },
@@ -154,14 +130,6 @@ export async function startCore(s: Ctx): Promise<Partial<Ctx>> {
     },
     // M5-09: a link button's file that is no longer on this disk is given as the line's content reference.
     lineContent: (botId, messageId, link) => lineContentRef(hub.reader(), serverId, botId, messageId, link),
-    remoteMembers: () => peerRemoteMembers(roster, hub.reader()),
-    machines: () => peerMachines(roster, hub.reader()),
-    // M5-04c: the origin is built below, after the core; a call before then is "not ready".
-    remoteCommand: (target, cmd) => remoteCommandVia(later.origin, target, cmd),
-    machineName: () => ownMachineName(roster, serverId, SERVER_NAME),
-    // M5-02c: the host's side of call-ins (the runtime below owns it; until it exists a call-in is "not reachable").
-    remoteTurn: (call) => later.callInHost ? later.callInHost.remoteTurn(call) : Promise.resolve({ kind: "failed", why: "its machine cannot take call-ins yet" }),
-    fetch: createAppFetch({ roster, requester: () => later.fetchRequester }),
     pluginGrant: (name) => readPluginGrant(hub.reader(), serverId, name),
     pluginAsks: (name) => readPluginAsks(hub.reader(), serverId, name),
     pluginCapability: (name, capability) => pluginCapability(() => hub.reader(), serverId, name, capability),
@@ -180,7 +148,7 @@ export async function startCore(s: Ctx): Promise<Partial<Ctx>> {
 
 /** The engine over the core, the content index, the table feeds and the intent runtime (recovery at start), and this server's summary rows. */
 export async function startRuntime(s: Ctx): Promise<Partial<Ctx>> {
-  const { env, paths, log, later, store, serverId, roster, hub, live, exports, core, coreEngine } = s;
+  const { paths, log, later, store, serverId, roster, hub, live, exports, core, coreEngine } = s;
   const marks = new PhaseMarks(log, "startRuntime");
   const engine = new BotlingdEngine(coreEngine, { live, feed: (event) => { void exports.feed(event)?.catch?.(() => undefined); } });
   const content = new ContentService({
@@ -188,14 +156,10 @@ export async function startRuntime(s: Ctx): Promise<Partial<Ctx>> {
   });
   // M3 step 7: the own table's feed (to peers and front ends) and the copies of peers' tables.
   const feeds = new TableFeeds({ reader: () => hub.reader(), ownStream: `srv:${serverId}`, log });
-  // fu-callin-outbox review: a copy that fills after its session opened can make a host bot's server known with no roster
-  // change; interrupted call-ins waiting for it are answered then (bound once the guest is attached, below).
-  const peerTables = new PeerTables({ store, reader: () => hub.reader(), feeds, log, copyChanged: () => later.copyChanged() });
+  const peerTables = new PeerTables({ store, reader: () => hub.reader(), feeds, log });
   marks.lap("engine, content, feeds, peer tables");
   const runtime = new IntentRuntime({
-    store, engine, hub, live, log: (line) => log(line), authorize: slotAuthorize(authorizeRoster(roster, { plainWaiting: (botId, text) => core.peerMayIgnoreWaiting(botId, text) })), serverEvents: "all", mirrorBotUpdates: true, coalesceMs: 200, content,
-    callHostTimers: callInTimers(env),
-    callInCrash: callInCrash(env),
+    store, engine, hub, live, log: (line) => log(line), authorize: slotAuthorize(authorizeRoster(roster)), serverEvents: "all", mirrorBotUpdates: true, coalesceMs: 200, content,
     // M5-14d / M5-18a: a grant changed. Peers and front ends get the row; the core decides again which program parts
     // may run and re-announces its list once (core.pluginGrantsChanged).
     pluginRowsChanged: () => {
@@ -351,7 +315,7 @@ export async function startPairing(s: Ctx): Promise<Partial<Ctx>> {
 
 /** Command forwarding to the servers that own a target, this server as its own command origin, the host side of call-ins, the pass-through of a peer's bot to a front end and the CLI's plugin admin. */
 export async function startForwarding(s: Ctx): Promise<Partial<Ctx>> {
-  const { log, later, store, roster, serverId, hub, engine, runtime, feeds, core, env, live, prefs } = s;
+  const { log, later, store, roster, serverId, hub, engine, runtime, feeds, env, live, prefs } = s;
   // M3 step 9: commands for targets a peer owns are queued and forwarded; a peer's forwarded commands for targets
   // this server owns go to the slot engine. A lone server has no peers: every target is its own, as before.
   // (`peers` is made below; these run only once sessions exist.)
@@ -371,16 +335,6 @@ export async function startForwarding(s: Ctx): Promise<Partial<Ctx>> {
   });
   later.origin = serverOrigin;
   roster.onChange((change) => { void serverOrigin.revoked(change.invalidated); });
-  // M5-02c: the host's side asks through the same origin, and hears how each ask ended (a refused ask ends its wait at once).
-  later.callInHost = runtime.callHost;
-  // M5-03a (D51): a reply after the host gave up is appended marked late and wakes nobody.
-  runtime.callHost.bindLate((late) => core.conversations.postLate(late));
-  runtime.callHost.attach({
-    self: roster.memberId, ownerOf: (target) => forwarder.ownerOf(target), submit: (target, cmd) => serverOrigin.submit(target, cmd),
-    onOutcome: (listener) => serverOrigin.on(listener), outcome: (slot) => serverOrigin.outcome(slot),
-    // The peer sessions' own bookkeeping (live / stale since the last frame / gone): the wait is a liveness wait.
-    peerState: (server) => { const state = later.peers.states().find((entry) => entry.member === server); return state ? { state: state.state, since: state.since } : null; },
-  });
   const inbox = new OwnerInbox({ self: serverId, runtime, log });
   // M3 step 8: a front end's sub of a bot a peer owns passes through to that peer; this server caches what it relays.
   const passSettings = passThroughSettings(env);
@@ -412,10 +366,8 @@ export async function startForwarding(s: Ctx): Promise<Partial<Ctx>> {
 
 /** What a front end or a device reaches: the session host (admin ops, tables, forwarding, pass-through), the Unix socket server, content tickets, peers' content, remote device sessions, and the fetch approval card. */
 export async function startSessions(s: Ctx): Promise<Partial<Ctx>> {
-  const { options, env, paths, log, later, store, serverId, memberId, identity, roster, prefs, hub, live, runtime, engine, content, shell, core, startedAt, pluginAdmin, pairing, serverJoin, feeds, directory, forwarder, passThrough, peerTables, peerBudget, followed, deviceReadable } = s;
+  const { options, env, paths, log, later, store, serverId, memberId, identity, roster, prefs, hub, live, runtime, engine, content, shell, startedAt, pluginAdmin, pairing, serverJoin, feeds, directory, forwarder, passThrough, peerTables, peerBudget, followed, deviceReadable } = s;
   let localReads: LocalPeerReads | null = null;
-  // M5-06c: the fetch approval card and grants (built with the fetch source below; the admin ops read it).
-  let fetchApproval: FetchApproval | null = null;
   // M5-14c: the CLI's plugin list and grant (a local-window `plugin.grant` through the intent runtime).
   const sessionHost: SessionHost = {
     serverId, serverName: SERVER_NAME, startedAt, minFeVersion: MIN_FE_VERSION,
@@ -434,18 +386,8 @@ export async function startSessions(s: Ctx): Promise<Partial<Ctx>> {
     log,
     admin: {
       handle: async (op, session) => {
-        if (op.op === "prefs.set") {
-          // M5-04i: only a server this one holds valid can be designated (the CLI and every window are told why not).
-          if (op.key === "designatedServer" && designatedServer(roster.view, op.value) !== op.value) {
-            throw new Error(`${JSON.stringify(op.value)?.slice(0, 80) ?? "undefined"} is not a server of this cluster that can run the main bot (unknown, revoked or not valid)`);
-          }
-          return { row: await prefs.set(op.key, op.value) };
-        }
+        if (op.op === "prefs.set") return { row: await prefs.set(op.key, op.value) };
         if (op.op === "prefs.list") return { rows: prefs.rows() };
-        if (op.op === "fetch.grants" || op.op === "fetch.revoke") {
-          if (!fetchApproval) throw new Error("fetch is not ready yet");
-          return op.op === "fetch.grants" ? { rows: fetchApproval.grants() } : { revoked: await fetchApproval.revoke(op.grantId) };
-        }
         if (op.op === "plugins.list" || op.op === "plugins.grant") return pluginAdmin.handle(op);
         if (op.op === "machine.removePreview" || op.op === "machine.remove") return pairing.admin(op, session);
         return op.op.startsWith("join.") || op.op.startsWith("machine.") ? serverJoin.admin(op, session) : pairing.admin(op, session);
@@ -500,56 +442,12 @@ export async function startSessions(s: Ctx): Promise<Partial<Ctx>> {
   roster.onChange((change) => { for (const member of change.invalidated) peerContent.dropDevice(member); });
   const remoteContent = new RemoteContent({ service: content, tickets, roster, reader: () => hub.reader(), pluginBundlesDir: join(paths.dataDir, "plugin-bundles"), log, peer: peerContent });
   const remote = new RemoteSessions({ ...sessionHost, peerReads: undefined, peerLocate: undefined, roster, self: { memberId, dhPub: identity.dhPub, dhKey: identity.dhKey }, pairing, remoteContent, deviceContent: peerContentOwner }, options.session);
-  // M5-06c: a fetch that asks puts a card into the Maintainer's chat; asks left open by the last run are `gone`.
-  const approval = new FetchApproval({
-    core, store, reader: () => hub.reader(), self: serverId, names: clusterNames(roster, () => hub.reader()), log,
-  });
-  await approval.recover();
-  fetchApproval = approval;
-  return { server, chunkCache, peerContent, peerContentOwner, remoteContent, remote, approval };
+  return { server, chunkCache, peerContent, peerContentOwner, remoteContent, remote };
 }
 
 /** On-demand fetch between servers (source and requester side) and the peer sessions (a lone server has no server in its roster, so it dials nothing). */
 export async function startPeers(s: Ctx): Promise<Partial<Ctx>> {
-  const { paths, log, later, store, serverId, hub, roster, content, engine, feeds, approval, identity, memberId, timers, gossip, peerTables, forwarder, inbox, followed, passThrough, passOwner, peerContent, peerContentOwner } = s;
-  // M5-07a: source side of on-demand fetch between servers.
-  const fetchSource = new FetchSource({
-    self: serverId,
-    dataDir: paths.dataDir,
-    store,
-    reader: () => hub.reader(),
-    roster,
-    content,
-    botFolders: () => {
-      const map = new Map<string, string>();
-      for (const botId of engine.bots()) {
-        const folder = engine.botView(botId)?.folder;
-        if (folder) map.set(botId, folder);
-      }
-      return map;
-    },
-    ask: approval.ask,
-    gone: (fetchId) => approval.gone(fetchId),
-    onAudit: () => feeds.notify(feeds.ownStream),
-    log,
-  });
-  // M5-07b: requester side of on-demand fetch (`peers` is made below; no session exists before it starts).
-  const fetchRequester = new FetchRequester({
-    store,
-    session: (member) => later.peers.session(member),
-    botFolder: (botId) => engine.botView(botId)?.folder ?? null,
-    serverName: (member) => later.peers.states().find((state) => state.member === member)?.name || null,
-    onAudit: () => feeds.notify(feeds.ownStream),
-    log,
-  });
-  // Staging folders of a fetch that a killed process never finished are removed now, before any session exists.
-  try {
-    const folders: string[] = [];
-    for (const botId of engine.bots()) { const folder = engine.botView(botId)?.folder; if (folder) folders.push(folder); }
-    const removed = fetchRequester.removeLeftoverStaging(folders);
-    if (removed > 0) log(`fetch: removed ${removed} unfinished staging folder(s) left by an earlier run`);
-  } catch (error) { log(`fetch: leftover staging cleanup failed: ${JSON.stringify(String((error as Error)?.message ?? error).slice(0, 200))}`); }
-  later.fetchRequester = fetchRequester;
+  const { paths, log, later, roster, feeds, identity, memberId, timers, gossip, peerTables, forwarder, inbox, followed, passThrough, passOwner, peerContent, peerContentOwner } = s;
   // M3 step 3: peer servers. A lone server has no server in its roster, so it dials nothing.
   const peers = new PeerSessions({
     roster, self: { memberId, dhPub: identity.dhPub, dhKey: identity.dhKey }, timers, log,
@@ -558,16 +456,16 @@ export async function startPeers(s: Ctx): Promise<Partial<Ctx>> {
     // M3 step 9: forwarded commands (owner side) and the owners' answers (forwarding side).
     // M3 step 8: forwarded front-end subscriptions (owner side) and the frames that answer them (attached side).
     // M3 step 10: content gets and their answers (bulk lane), both sides.
-    onMessage: async (session, message) => (await gossip.onMessage(session, message)) || peerContent.onMessage(session, message) || peerContentOwner.onMessage(session, message) || fetchSource.onMessage(session, message) || fetchRequester.onMessage(session, message)
+    onMessage: async (session, message) => (await gossip.onMessage(session, message)) || peerContent.onMessage(session, message) || peerContentOwner.onMessage(session, message)
       || inbox.onMessage(session, message) || (await forwarder.onMessage(session, message))
       || passThrough.onMessage(session, message) || (await passOwner.onMessage(session, message)) || peerTables.onMessage(session, message),
-    sessionOpened: (session) => { gossip.opened(session); fetchRequester.sessionOpened(session); void peerTables.opened(session); forwarder.opened(session); passThrough.sessionOpened(session); passThrough.ensureFollowed([...followed()]); },
-    sessionClosed: (session) => { gossip.closed(session); peerTables.sessionClosed(session); forwarder.closed(session); inbox.closed(session); passThrough.sessionClosed(session); passOwner.sessionClosed(session); peerContent.sessionClosed(session); peerContentOwner.sessionClosed(session); fetchSource.sessionClosed(session); fetchRequester.sessionClosed(session); },
+    sessionOpened: (session) => { gossip.opened(session); void peerTables.opened(session); forwarder.opened(session); passThrough.sessionOpened(session); passThrough.ensureFollowed([...followed()]); },
+    sessionClosed: (session) => { gossip.closed(session); peerTables.sessionClosed(session); forwarder.closed(session); inbox.closed(session); passThrough.sessionClosed(session); passOwner.sessionClosed(session); peerContent.sessionClosed(session); peerContentOwner.sessionClosed(session); },
   }, { stateFile: join(paths.dataDir, PEERS_FILE) });
   later.peers = peers;
   later.peerSessions = peers;
   peers.onState((state) => { void peerTables.peerState(state.member, state.state, state.since); passThrough.peerStateChanged(state.member, state.state, state.since); });
   feeds.start();
   gossip.start();
-  return { fetchSource, fetchRequester, peers };
+  return { peers };
 }

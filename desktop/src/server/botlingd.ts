@@ -21,8 +21,6 @@ import { ContentService } from "./content";
 import { ChunkCache } from "./content/chunk-cache";
 import { PeerContent, PeerContentOwner } from "./content/peer-content";
 import { RemoteContent } from "./content/remote";
-import { FetchRequester } from "./fetch/requester";
-import { FetchSource } from "./fetch/source";
 import { BotExports } from "./exports";
 import { CoreEngine, IntentRuntime } from "./intents";
 import { LogHub, lostTailRewind } from "./log";
@@ -187,9 +185,6 @@ export class Botlingd {
   /** M5-04a: this server acting as its own command origin. */
   serverOrigin: ServerOrigin | null = null;
   private originHookStop: (() => void) | null = null;
-  fetchSource: FetchSource | null = null;
-  /** M5-07b: requester side of on-demand fetch (`app_fetch`, M5-07d, calls `fetch`). */
-  fetchRequester: FetchRequester | null = null;
   /** M5-04e: the read-only copies of peer bots' chats in the main bot's folder. */
   chatMirror: PeerChatMirror | null = null;
 
@@ -220,8 +215,8 @@ export class Botlingd {
     if (!claim.ok) throw new DataDirInUseError(paths.dataDir, claim.holder.pid);
     // What a closure made in an early phase reads from a later one (before then it is "not ready", as it was in one function).
     const later = {
-      peerSessions: null, pluginRead: null, fetchRequester: null, syncPlugins: async () => undefined, origin: null, callInHost: null,
-      summary: null, copyChanged: () => {}, daemon: null,
+      peerSessions: null, pluginRead: null, syncPlugins: async () => undefined, origin: null,
+      summary: null, daemon: null,
     } as Later<Botlingd>; // `peers` is set by startPeers
 
     let store: ServerStore | null = null;
@@ -261,7 +256,7 @@ export class Botlingd {
 
   /** The `Botlingd` itself, with what the phases made: the token, the relay room maker, the chat mirror, the origin test hook. */
   private static async assembleDaemon(s: Ctx): Promise<Partial<Ctx>> {
-    const { env, paths, log, later, lock, store, serverId, identity, roster, clusterSetup, hub, live, exports, stores, core, runtime, content, shell, server, remote, pairing, summary, peers, serverJoin, feeds, peerTables, passThrough, peerLogs, passOwner, remoteContent, peerContent, peerContentOwner, chunkCache, serverOrigin, fetchSource, fetchRequester, pluginTimer, utilityHost, origin, relayAddress, relayRoom } = s;
+    const { env, paths, log, later, lock, store, serverId, identity, roster, clusterSetup, hub, live, exports, stores, core, runtime, content, shell, server, remote, pairing, summary, peers, serverJoin, feeds, peerTables, passThrough, peerLogs, passOwner, remoteContent, peerContent, peerContentOwner, chunkCache, serverOrigin, pluginTimer, utilityHost, origin, relayAddress, relayRoom } = s;
     const daemon = new Botlingd(paths, serverId, lock, store, hub, live, exports, stores, core, runtime, content, shell, server, log, roster, clusterSetup, remote, pairing, summary, peers, serverJoin, feeds, peerTables, passThrough, peerLogs, passOwner);
     later.daemon = daemon;
     daemon.remoteContent = remoteContent;
@@ -270,8 +265,6 @@ export class Botlingd {
     daemon.chunkCache = chunkCache;
     daemon.serverOrigin = serverOrigin;
     if (originTestHookEnabled(env)) daemon.originHookStop = startOriginTestHook(paths.dataDir, serverOrigin, log);
-    daemon.fetchSource = fetchSource;
-    daemon.fetchRequester = fetchRequester;
     // M5-04e: the main bot reads a peer bot's chat in `<main folder>/.bot/peers/<botId>/chat.md` (read-only; written only here).
     // Until M5-04i's `runMainBot` is merged every server runs it.
     const mainFolder = join(paths.dataDir, "main");
@@ -298,19 +291,12 @@ export class Botlingd {
 
   /** Goes live: the Unix socket, the loopback listener, the relay room, the peer sessions, the call-in answers, the lock watch and the daily backups. */
   private static async listenAll(s: Ctx, began: number): Promise<void> {
-    const { options, env, paths, log, port, origin, later, store, serverId, hub, core, runtime, roster, server, peers, forwarder, serverOrigin, daemon } = s;
+    const { options, env, paths, log, port, origin, store, serverId, hub, core, server, peers, daemon } = s;
     await server.listen();
     await daemon.listen(port, options.outDir, origin);
     await daemon.relay?.start();
     await daemon.writeOwnProfile(daemon.advertise);
     peers.start();
-    // M5-02b: a guest's answer to a call-in goes out as this server's own command (ServerOrigin checks it before it commits).
-    // Bound only now (M5-03b review): `attach` answers the call-ins a crash interrupted at once, and before `peers.start()`
-    // the directory knows no peer, so every such answer was refused and lost (marked sent, never queued). Until here an ask
-    // is refused "not ready" (fail closed) and a queued call-in waits.
-    runtime.callIns.attach({ ownerOf: (target) => forwarder.ownerOf(target), submit: (target, cmd) => serverOrigin.submit(target, cmd), submitIn: (tx, target, cmd) => serverOrigin.submitIn(tx, target, cmd) });
-    roster.onChange(() => { runtime.callIns.retry(); }); // interrupted call-ins waiting for a host's server
-    later.copyChanged = () => { runtime.callIns.retry(); };
     daemon.chatMirror?.start();
     daemon.watchLock();
     // A daily backup stamped in the future is bogus (it would hold the real ones back): removed whether or not they are on.
@@ -416,15 +402,11 @@ export class Botlingd {
     this.chatMirror?.stop();
     this.passThrough.close();
     this.passOwner.close();
-    this.fetchSource?.close();
-    this.fetchRequester?.close();
     this.peerContent?.close();
     await step("peer log cache", () => this.peerLogs.idle());
     await step("peer content", () => this.peerContent?.flushed());
     this.originHookStop?.();
     this.serverOrigin?.close();
-    await step("fetch source", () => this.fetchSource?.flushed());
-    await step("fetch requester", () => this.fetchRequester?.flushed());
     this.feeds.close();
     await network("listener", () => this.listener?.close());
     rmSync(join(this.paths.dataDir, LISTEN_FILE), { force: true });

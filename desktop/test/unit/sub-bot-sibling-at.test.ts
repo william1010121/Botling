@@ -25,7 +25,7 @@ function held(bot: Bot) {
   return asked;
 }
 
-function fixture(remoteMembers?: () => { id: string; name: string; server: string; serverName: string }[]) {
+function fixture() {
   const dir = tempDir("sibling-at");
   const lifeFolder = tempDir("sibling-at-life");
   const fluxFolder = tempDir("sibling-at-flux");
@@ -37,8 +37,7 @@ function fixture(remoteMembers?: () => { id: string; name: string; server: strin
     saveProjectRow(dir, { id, name, folder: at, avatar: "triangle", job: "Job", parent, createdAt: 1_700_000_000_000, handoff: id.slice(-2) });
   }
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
-    routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0,
-    ...(remoteMembers ? { remoteMembers } : {}) });
+    routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
   const bots: Map<string, Bot> = (core as any).bots;
   const conversations = (core as any).conversations;
   const notices: string[] = [];
@@ -159,12 +158,4 @@ describe("a sub bot's @ to its sibling sub bots and its project bot", () => {
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
 
-  it("a peer bot with the sibling's name does not take the plain @name; @name (machine) still reaches the peer", () => {
-    const REMOTE = "6AC64E3A-C7D7-4000-8000-0000000000B1";
-    const h = fixture(() => [{ id: REMOTE, name: "履歷", server: "srv_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", serverName: "build-box" }]);
-    try {
-      expect(h.conversations.calledIn("@履歷 看一下", INTERN).map((m: { id: string }) => m.id)).toEqual([RESUME]);
-      expect(h.conversations.calledIn("@履歷 (build-box) 看一下", INTERN).map((m: { id: string }) => m.id)).toEqual([REMOTE]);
-    } finally { vi.restoreAllMocks(); }
-  });
 });

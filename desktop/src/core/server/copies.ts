@@ -4,97 +4,27 @@
 // forwarders to `host` first, then the members as they were in `Core`, byte for byte (a member that `Core` or another collaborator calls
 // lost its `private`).
 import { noOpenCard, noSuchBotNoCard } from "../prompt-arch/notes";
-import { oneLine, type Core } from "../server";
+import type { Core } from "../server";
 import { Bot, NO_LONGER_NEEDED } from "../bot";
 import { type ChatRecord, isOpenQuestion } from "../store/records";
 import { ContractError } from "../../contract";
 import { type QuestionPick, answerMessage, savedQuestions, validPicks } from "../questions";
-import { type RemoteMember } from "../conversations";
 import { answerLabel } from "../attachments";
 import { answeredNote, guestCardAnswerNote, pickedNote, relayedAnswerNote } from "../groups";
-import { botName } from "../projects";
-
-/** The longest `bots.create` job and `waiting.ignore` text the contract takes (`contract/index.ts`, counted in characters as zod does). */
-const BOT_JOB_LIMIT = 4_000;
-const WAITING_TEXT_LIMIT = 400;
 
 export class CoreCopies {
   constructor(private readonly host: Core) {}
 
   // The bridge: everything this class borrows from `Core`.
-  private botRequested(...a: Parameters<Core["botRequested"]>) { return this.host.botRequested(...a); }
   private get bots() { return this.host.bots; }
   private get conversations() { return this.host.conversations; }
   private log(...a: Parameters<Core["log"]>) { return this.host.log(...a); }
-  private machineNamed(...a: Parameters<Core["machineNamed"]>) { return this.host.machineNamed(...a); }
   private mainBot(...a: Parameters<Core["mainBot"]>) { return this.host.mainBot(...a); }
-  private noMainBotMessage(...a: Parameters<Core["noMainBotMessage"]>) { return this.host.noMainBotMessage(...a); }
-  private get options() { return this.host.options; }
-  private peerBots(...a: Parameters<Core["peerBots"]>) { return this.host.peerBots(...a); }
   private get profiles() { return this.host.profiles; }
   private refreshWaiting(...a: Parameters<Core["refreshWaiting"]>) { return this.host.refreshWaiting(...a); }
-  private get removed() { return this.host.removed; }
-  private tellMain(...a: Parameters<Core["tellMain"]>) { return this.host.tellMain(...a); }
 
-  /** M5-06c: open `serverAsk` cards by the id of their chat line (the bot they are in, and how to end the wait). */
-  serverAsks = new Map<string, { botId: string; close: (index: number | null) => void }>();
   /** <open-question> copies in the main bot's chat: the copy's id → the question it copies. */
   copies = new Map<string, { botId: string; questionId: string }>();
-
-  /**
-   * The main bot's <new-bot name="…" machine="…">job</new-bot> (M5-04d, D26, Q-C3): `bots.create` on that peer's server, this
-   * server as origin (scope `manage`). The bot is made there, never here; the outcome comes back to the main bot as a note.
-   */
-  botRequestedOn(machineName: string, rawName: string, rawJob: string, sentOnce: Set<string>) {
-    const machine = this.machineNamed(machineName);
-    if (machine.kind === "here") { this.botRequested(rawName, rawJob, null); return; }
-    if (machine.kind === "unknown") { this.tellMain((p) => `There is no machine named "${p(machine.name)}"; the bot was not made.`); return; }
-    const name = botName(rawName);
-    const job = rawJob.trim();
-    if (!name || !job) return;
-    const remoteCommand = this.options.remoteCommand!;
-    let told = false;
-    const tell = (why: string | null) => {
-      if (told) return;
-      told = true;
-      this.tellMain((p) => (why === null ? `The bot "${p(name)}" was made on ${p(machine.name)}.` : `${p(machine.name)} did not make the bot "${p(name)}": ${p(oneLine(why))}.`));
-    };
-    if (machine.kind === "ambiguous") { tell("more than one machine has that name"); return; }
-    if (job.length > BOT_JOB_LIMIT) { tell(`the job is longer than ${BOT_JOB_LIMIT} characters`); return; }
-    const once = `${machine.id}\n${name.toLowerCase()}`;
-    if (sentOnce.has(once)) return;
-    sentOnce.add(once);
-    let sent: ReturnType<typeof remoteCommand>;
-    try { sent = remoteCommand(`srv:${machine.id}`, { type: "bots.create", name, job }); } catch (error) { tell((error as Error).message); return; }
-    // The slot is committed first (a failure there is final), the owner's decision comes later; the main bot hears one of them.
-    sent.committed.catch((error: unknown) => tell((error as Error).message));
-    sent.outcome.then((outcome) => tell(outcome.ok ? null : outcome.why), (error: unknown) => tell((error as Error).message));
-  }
-
-  /** A bot of another machine of this cluster (`peerBots`) that is not one of this server's own (a local id always wins). */
-  peerBotFor(botId: string): RemoteMember | null {
-    if (botId === "main" || this.bots.has(botId) || this.profiles.some((profile) => profile.id === botId)) return null;
-    return this.peerBots().find((peer) => peer.id === botId) ?? null;
-  }
-
-  /** Waiting items being set aside on a peer (committed or decided not yet): a second tap sends nothing (M5-04d). */
-  private peerIgnoring = new Set<string>();
-
-  /** `waiting.ignore` for a peer's bot, with this server as origin (scope `reply`); a failure is logged, never thrown. */
-  ignoreWaitingOn(peer: RemoteMember, text: string) {
-    const remoteCommand = this.options.remoteCommand;
-    const who = `${peer.name} on ${peer.serverName}`;
-    const key = `${peer.id}\n${text}`;
-    if (!remoteCommand || this.peerIgnoring.has(key)) return;
-    if (!text || text.length > WAITING_TEXT_LIMIT) { this.log(`ignoring a waiting item of ${who} failed: the text is empty or longer than ${WAITING_TEXT_LIMIT} characters`); return; }
-    let sent: ReturnType<typeof remoteCommand>;
-    try { sent = remoteCommand(`bot:${peer.id}`, { type: "waiting.ignore", botId: peer.id, text }); } catch (error) { this.log(`ignoring a waiting item of ${who} failed: ${oneLine((error as Error).message)}`); return; }
-    this.peerIgnoring.add(key);
-    let logged = false;
-    const failed = (why: string) => { this.peerIgnoring.delete(key); if (!logged) { logged = true; this.log(`ignoring a waiting item of ${who} failed: ${oneLine(why)}`); } };
-    sent.committed.catch((error: unknown) => failed((error as Error).message));
-    sent.outcome.then((outcome) => { if (outcome.ok) this.peerIgnoring.delete(key); else failed(outcome.why); }, (error: unknown) => failed((error as Error).message));
-  }
 
   /**
    * The main bot's <open-question from="name"/> (`showOpenQuestion`): the card a project or bot already
@@ -185,45 +115,6 @@ export class CoreCopies {
       this.copies.delete(copy);
       this.mainBot()?.settleAppQuestion(copy, line?.chosen != null ? { chosen: line.chosen } : { answer: line?.answer ?? "No longer needed" });
     }
-  }
-
-  /**
-   * M5-06c (D74): a question card from this server itself (a fetch that asks, `server/fetch/approval.ts`) in `botId`'s
-   * chat (the Maintainer's). It is a normal app question: the pick comes from any device through `chat.choose`, and the
-   * answer is the choice's index. It is `null` whenever there is no pick: the card is ignored, closed after a restart
-   * ("No longer needed"), the core shuts down, `cancelled` settles first (the ask it belongs to is over: the card is then
-   * closed "No longer needed" so nobody answers a dead question), the bot is missing or there is nothing to choose.
-   * A caller must treat anything but a valid index as "no".
-   */
-  serverAsk(botId: string, ask: { text: string; choices: string[] }, cancelled?: Promise<void>): Promise<number | null> {
-    const bot = this.bots.get(botId);
-    if (!bot || this.removed.has(botId) || !ask.choices.length) return Promise.resolve(null);
-    return new Promise<number | null>((resolve) => {
-      let id = "";
-      let settled = false;
-      const finish = (index: number | null) => {
-        if (settled) return;
-        settled = true;
-        this.serverAsks.delete(id);
-        resolve(index);
-      };
-      id = bot.appNotice(ask.text, ask.choices.map((label) => ({ label })), (index) => finish(Number.isInteger(index) && index >= 0 && index < ask.choices.length ? index : null));
-      this.serverAsks.set(id, { botId, close: finish });
-      void cancelled?.then(() => {
-        if (settled) return;
-        // Close the card first (a pick after this finds nothing open), then end the wait.
-        try { bot.settleAppQuestion(id, {}); } catch (error) { this.log(`serverAsk: closing the card failed: ${(error as Error).message}`); }
-        finish(null);
-      });
-    });
-  }
-
-  /** A `serverAsk` card that is no longer open and was not picked: ignored (the pick, if any, reaches its own callback). */
-  serverAskClosed(messageId: string): void {
-    const pending = this.serverAsks.get(messageId);
-    if (!pending) return;
-    const line = this.bots.get(pending.botId)?.line(messageId) ?? null;
-    if (!line || (line.chosen == null && !isOpenQuestion(line))) pending.close(null);
   }
 
   /** Your pick on a called-in bot's line goes back to it (`answerCallIn`); null: not such a line. */
@@ -339,7 +230,7 @@ export class CoreCopies {
   bot(id: string): Bot {
     if (id === "main") {
       const main = this.mainBot();
-      if (!main) throw new ContractError("not_found", this.noMainBotMessage());
+      if (!main) throw new ContractError("not_found", "There is no main bot on this machine.");
       return main;
     }
     const bot = this.bots.get(id);

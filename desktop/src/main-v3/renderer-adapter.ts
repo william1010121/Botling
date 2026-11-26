@@ -33,7 +33,7 @@
 //
 // Pure TypeScript over two ports (the link, and the renderer's event sink): no Electron, no Node built-ins.
 import {
-  type BotView, type Command, type Event, type MessageView, type PluginsView as PluginsViewT, type ResultOf, type WireError,
+  type BotView, type Command, type Event, type MessageView, type ResultOf, type WireError,
 } from "../contract";
 import { z } from "zod";
 import {
@@ -44,7 +44,6 @@ import { PluginName } from "../protocol/content-url";
 import { PluginRow, type SummaryRow } from "../protocol/table-rows";
 import type { ConnModel, FeLinkEvent, OutboxItem, ServerView } from "../fe-link";
 import type { RequestVia } from "../renderer/client";
-import { chatLinkPlugin, linkMenuKey, withOwnerLinkMenus } from "./peer-link-menu";
 import {
   botIdOf, botOfStream, botViewOfSummary, CARD_COMMANDS, emptyChat, pendingLineId, READ_COMMANDS, streamOf,
   type AdapterAnswer, type BotModel, type ChatSnapshot, type RendererAdapterOptions, type Snapshot,
@@ -52,7 +51,6 @@ import {
 import { AdapterEntries } from "./adapter-entries";
 import { BundleRefusedError } from "../renderer/shell/row-loader";
 import { panelByRef, rowWeb, specsByRef } from "./web-by-ref";
-import { peerActionRefusal } from "./peer-actions";
 
 // The names that used to be defined here, still exported from this path.
 export { NOTICE_ID, botViewOfSummary, noticeText, pendingLine, pendingLineId, peerNoticeText, READ_COMMANDS } from "./adapter-types";
@@ -80,16 +78,12 @@ export class RendererAdapter {
   private pluginsWeb: Promise<unknown> | null = null;
   /** M7-09b: the row key (code hash and bundle reference) each plugin's web part was last answered from, to tell a row that moved. */
   private readonly webKeys = new Map<string, string>();
-  /** M5-09: the `chat/link` entries the window was last given (`linkMenuKey`), to tell when the shown chat's list changed. */
-  private linkMenus: string | null = null;
-  /** M5-09: a peer bot's link button already on its way, by bot, line, link and command: a second press joins it (L-007). */
-  private readonly linkRuns = new Map<string, Promise<AdapterAnswer>>();
 
   constructor(private readonly options: RendererAdapterOptions) {
     this.entries = new AdapterEntries(options, {
       models: this.models, chatBase: this.chatBase, shown: () => this.shown,
       peerOf: (botId) => this.peerOf(botId), serverView: (id) => this.serverView(id),
-      shownPlugins: (plugins) => this.shownPlugins(plugins), clearPluginsWeb: () => { this.pluginsWeb = null; },
+      clearPluginsWeb: () => { this.pluginsWeb = null; },
     });
   }
 
@@ -133,13 +127,6 @@ export class RendererAdapter {
 
   async request(cmd: Command, via?: RequestVia): Promise<AdapterAnswer> {
     try {
-      // M7-12b: what needs this desktop's own machine is refused here for a peer's bot, with the reason; the rest goes to
-      // its owner. First, so a plugin's attributed request (`via`) is refused the same way.
-      const peerOwner = botIdOf(cmd) ? this.peerOf(botIdOf(cmd)!) : null;
-      if (peerOwner) {
-        const why = peerActionRefusal(cmd, this.serverView(peerOwner)?.name ?? "that machine");
-        if (why) return { ok: false, error: { code: "forbidden", message: `not sent: ${why}` } };
-      }
       let validVia: RequestVia | undefined;
       if (via !== undefined) {
         const parsed = RequestViaSchema.safeParse(via);
@@ -152,13 +139,12 @@ export class RendererAdapter {
       }
       if (cmd.type === "chat.snapshot") return { ok: true, result: await this.snapshot(cmd.botId, cmd.haveComponents) };
       if (cmd.type === "chat.history") return { ok: true, result: await this.history(cmd) };
-      if (cmd.type === "chat.shown" && cmd.botId) { this.show(cmd.botId); this.refreshLinkMenus(); }
+      if (cmd.type === "chat.shown" && cmd.botId) this.show(cmd.botId);
       // A peer's bot: the window hints go nowhere (the attached server's core does not have the bot; M3 step 11).
       if ((cmd.type === "chat.shown" || cmd.type === "chat.read") && cmd.botId && this.peerOf(cmd.botId)) return { ok: true, result: {} };
       // F1 (M6-06): plugin secrets never enter the durable outbox (fe-link.sqlite); send as a non-persisted req.
       if (cmd.type === "plugins.secret") return await this.read(cmd);
       if (READ_COMMANDS.has(cmd.type)) return await this.read(cmd);
-      if (cmd.type === "plugins.linkCommand") return await this.linkCommand(cmd);
       return await this.command(cmd);
     } catch (error) {
       const wire = (error as { wire?: WireError }).wire;
@@ -197,55 +183,7 @@ export class RendererAdapter {
         throw error;
       }
     }
-    if (cmd.type === "plugins.list") return { ok: true, result: this.shownPlugins(result as PluginsViewT) };
     return { ok: true, result };
-  }
-
-  // -------------------------------------------------------------------------------------------
-  // A peer bot's link buttons (M5-09)
-
-  /** The server whose plugins decide what the shown chat's link buttons may be: the owner of a peer's bot, else null (the attached one's). */
-  private linkOwner(): string | null {
-    return this.shown ? this.peerOf(this.shown) : null;
-  }
-
-  /**
-   * The plugin view the window gets while a peer's bot is shown: its `chat/link` entries only for plugins that machine has. What the
-   * window is given is noted, so a later change of the shown chat or of that machine's plugins sends the list again (`refreshLinkMenus`).
-   */
-  private shownPlugins(plugins: PluginsViewT): PluginsViewT {
-    const owner = this.linkOwner();
-    const view = owner ? withOwnerLinkMenus(plugins, this.options.link.table?.(owner)?.rows) : plugins;
-    this.linkMenus = linkMenuKey(view);
-    return view;
-  }
-
-  /** The shown chat or its owner's plugin rows changed: when that changes the offered link buttons, tell the window with a `plugins.updated`. */
-  private refreshLinkMenus(): void {
-    const full = this.base?.plugins;
-    if (!this.served || !full || this.linkMenus === null) return;
-    const owner = this.linkOwner();
-    const view = owner ? withOwnerLinkMenus(full, this.options.link.table?.(owner)?.rows) : full;
-    if (linkMenuKey(view) !== this.linkMenus) this.emitEvent({ type: "plugins.updated", plugins: full });
-  }
-
-  /**
-   * `plugins.linkCommand` from the window. For the attached server's own bot it goes as it always did (the window needs no `via`). For
-   * a peer's bot it runs on that machine as the plugin that contributes the button, so it goes with that plugin's `via`, stamped from
-   * the owner's row (never the attached server's); a button no entry offers is refused here.
-   */
-  private async linkCommand(cmd: Extract<Command, { type: "plugins.linkCommand" }>): Promise<AdapterAnswer> {
-    if (!this.peerOf(cmd.botId)) return await this.command(cmd);
-    const plugin = chatLinkPlugin(this.base?.plugins, cmd.id);
-    if (!plugin) return { ok: false, error: { code: "forbidden", message: "not sent: that link button is not offered" } };
-    const key = JSON.stringify([cmd.botId, cmd.messageId, cmd.url, cmd.id]);
-    const running = this.linkRuns.get(key);
-    if (running) return await running;
-    // The owner's row, for this shell button only: no plugin code of this machine runs, the owner's own code does. A frame's
-    // command stays on the attached server's row (the code the frame runs), so the owner checks that hash (C7: "differs on").
-    const run = this.command(cmd, { plugin }, this.peerOf(cmd.botId)).finally(() => { this.linkRuns.delete(key); });
-    this.linkRuns.set(key, run);
-    return await run;
   }
 
   private pluginsWebAnswer(): Promise<unknown> {
@@ -394,7 +332,6 @@ export class RendererAdapter {
       answer.componentsStamp = this.componentsStamp;
       if (haveComponents === this.componentsStamp) { answer.components = {}; answer.componentsUnchanged = true; }
     }
-    if (answer.plugins) answer.plugins = this.shownPlugins(answer.plugins);
     return answer;
   }
 
@@ -572,8 +509,6 @@ export class RendererAdapter {
       }
     }
     if (table && server && table.stream === `srv:${server}`) this.onOwnPlugins(table);
-    // M5-09: a peer's plugin rows decide which link buttons its bots' chats offer.
-    if (table && [...table.changed, ...table.removed].some((key) => key.startsWith("plugin:"))) this.refreshLinkMenus();
     this.renderNotice();
   }
 

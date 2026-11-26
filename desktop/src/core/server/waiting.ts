@@ -11,7 +11,7 @@ import { agyWorkerList } from "../agy-usage-db";
 import { basename, join } from "node:path";
 import { botFace } from "../faces";
 import { firstLine } from "../projects";
-import { fromSwiftDate, isOpenQuestion } from "../store/records";
+import { fromSwiftDate } from "../store/records";
 import { readSettings, readSettingsList, settingsView, writeSettings } from "../settings";
 import { savedQuestions } from "../questions";
 import { status, statusText } from "../../contract/bot-status";
@@ -26,7 +26,6 @@ export class CoreWaiting {
   private get epoch() { return this.host.epoch; }
   private event(...a: Parameters<Core["event"]>) { return this.host.event(...a); }
   private ignoreQuestion(...a: Parameters<Core["ignoreQuestion"]>) { return this.host.ignoreQuestion(...a); }
-  private ignoreWaitingOn(...a: Parameters<Core["ignoreWaitingOn"]>) { return this.host.ignoreWaitingOn(...a); }
   private isMainBotId(...a: Parameters<Core["isMainBotId"]>) { return this.host.isMainBotId(...a); }
   private log(...a: Parameters<Core["log"]>) { return this.host.log(...a); }
   private mainBot(...a: Parameters<Core["mainBot"]>) { return this.host.mainBot(...a); }
@@ -35,13 +34,10 @@ export class CoreWaiting {
   private memoryTargets(...a: Parameters<Core["memoryTargets"]>) { return this.host.memoryTargets(...a); }
   private get memoryWatch() { return this.host.memoryWatch; }
   private get options() { return this.host.options; }
-  private peerBotFor(...a: Parameters<Core["peerBotFor"]>) { return this.host.peerBotFor(...a); }
   private pluginBot(...a: Parameters<Core["pluginBot"]>) { return this.host.pluginBot(...a); }
   private get plugins() { return this.host.plugins; }
   private get profiles() { return this.host.profiles; }
   private get removed() { return this.host.removed; }
-  private get runMainBot() { return this.host.runMainBot; }
-  private get serverAsks() { return this.host.serverAsks; }
   private get shownChat() { return this.host.shownChat; }
 
   /** Plugins' workspace changes (`workspace.onChange`): the watch while some plugin listens, its next check, and its clock. */
@@ -92,13 +88,6 @@ export class CoreWaiting {
       else for (const item of this.memoryFiles.items(join(profile.folder, profile.memoryPath), "waitingOnYou")) out.push({ botId: profile.id, text: item.slice(0, 400), messageId: null });
     }
     for (const question of this.mainBot()?.subagentRowBook.openQuestions() ?? []) addQuestion(this.mainBotId, this.mainBot(), question);
-    // M5-06c: the server's own open questions (a fetch waiting for its card). The Maintainer is a manager and its
-    // `openQuestion()` sees only `role: "bot"` lines, so these app questions would be missing from the summary.
-    for (const [id, pending] of this.serverAsks) {
-      const chat = this.bots.get(pending.botId);
-      const line = chat?.line(id);
-      if (line && isOpenQuestion(line)) addQuestion(pending.botId, chat, { id, text: line.text });
-    }
     const acked = [...ignored].filter((key) => key.includes("-task:")).slice(-200);
     // Text keys (`ignoredWaiting`, 1.x's `<botId>-<text>`) set aside plain items only (`messageId` null).
     return { items: out.filter((item) => item.messageId !== null || !ignored.has(`${item.botId}-${item.text}`)).slice(0, 200), doing, ...(acked.length ? { acked } : {}) };
@@ -159,7 +148,7 @@ export class CoreWaiting {
     return {
       items: view.items.map((item) => ({ ...item, botId: this.outId(item.botId) })),
       doing: Object.fromEntries(Object.entries(view.doing).map(([id, text]) => [this.outId(id), text])),
-      ...(view.acked ? { acked: view.acked.map((key) => (this.runMainBot && key.startsWith(main) ? `main-${key.slice(main.length)}` : key)) } : {}),
+      ...(view.acked ? { acked: view.acked.map((key) => (key.startsWith(main) ? `main-${key.slice(main.length)}` : key)) } : {}),
     };
   }
 
@@ -176,10 +165,7 @@ export class CoreWaiting {
       results: (botId, limit) => this.resultLinks(this.workspaceBot(botId).bot, limit),
       waiting: () => this.workspaceWaiting(),
       ignoreWaiting: (botId, text) => {
-        // A bot of this machine first ("main" is the local main bot whatever a peer's rows say: `peerBotFor`), then a peer's (M5-04d).
-        const peer = this.peerBotFor(botId);
-        if (peer) this.ignoreWaitingOn(peer, text);
-        else this.ignoreWaiting(this.workspaceBot(botId).bot.id, text);
+        this.ignoreWaiting(this.workspaceBot(botId).bot.id, text);
       },
       pendingApprovals: (botId) => this.workspaceBot(botId).bot.questions.pendingApprovals(),
       face: (botId, look) => {
@@ -300,17 +286,4 @@ export class CoreWaiting {
     return this.waiting();
   }
 
-  /**
-   * peer-answer-guard: whether a peer server's `waiting.ignore{botId, text}` may go ahead here. Yes for a plain waiting
-   * item (no card: `messageId` null) on the list now, never for a question or approval card or a text that is not on
-   * the list. Also yes for a key that is already ignored: the owner checks the scope before the handler runs and again
-   * when it stores the outcome, and by then the handler has set the item aside; a repeat of an ignore is a no-op.
-   */
-  peerMayIgnoreWaiting(botId: string, text: string): boolean {
-    const items = this.waiting().items.filter((item) => item.botId === botId && item.text === text);
-    if (items.some((item) => item.messageId === null)) return true;
-    // A repeat is a no-op only while no open question has that text: a text key is never for a card (and `ignoreWaiting`
-    // would set that card aside by its id).
-    return !items.length && readSettingsList(readSettings(Layout.settings(this.options.dataDir)).ignoredWaiting).includes(`${botId}-${text}`);
-  }
 }

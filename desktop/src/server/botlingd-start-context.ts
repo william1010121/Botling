@@ -6,16 +6,12 @@ import type { DataDirLock } from "../core/store/data-dir-lock";
 import type { BotlingdEngine } from "./botlingd-engine";
 import type { BotlingdOptions } from "./botlingd-cluster";
 import type { DbBotStores } from "./botstore";
-import type { CallInHost } from "./callin";
 import type { ContentService } from "./content";
 import type { ChunkCache, PeerCacheBudget } from "./content/chunk-cache";
 import type { PeerContent, PeerContentOwner } from "./content/peer-content";
 import type { PluginContentRead } from "./content/plugin-read";
 import type { RemoteContent } from "./content/remote";
 import type { BotExports } from "./exports";
-import type { FetchApproval } from "./fetch/approval";
-import type { FetchRequester } from "./fetch/requester";
-import type { FetchSource } from "./fetch/source";
 import type { fixedIds } from "./fixed-ids";
 import type { Directory, Forwarder, OwnerInbox, ServerOrigin } from "./forward";
 import type { ClusterSetup, loadOrCreateServerIdentity } from "./identity";
@@ -54,18 +50,12 @@ export interface Later<D = StartDaemon> {
   peers: PeerSessions;
   /** Plugin content reads through peers (set by `startSessions`). */
   pluginRead: PluginContentRead | null;
-  /** M5-07d: `app_fetch` resolves a machine name to a valid peer and uses the requester, which is built after the core. */
-  fetchRequester: FetchRequester | null;
   /** M5-13b/M5-13c: publishes one plugin:<name> row per installed plugin (plus audit rows for bot writes) and keeps machine.pluginsDigest current. */
   syncPlugins: (force?: boolean) => Promise<void>;
   /** M5-04c: this server as its own command origin (a call before the origin is built is "not ready"). */
   origin: ServerOrigin | null;
-  /** M5-02c: the host's side of call-ins (the runtime owns it; until it is wired a call-in is "not reachable"). */
-  callInHost: CallInHost | null;
   /** M3 step 6: the server's own summary rows in its srv: table (written from what the event tap stores). */
   summary: SummaryRows | null;
-  /** fu-callin-outbox review: interrupted call-ins waiting for a host's server are answered when a copy fills (bound once the guest is attached). */
-  copyChanged: () => void;
   /** The server itself, once it exists (the relay, the listener's port and the token are read through it). */
   daemon: D | null;
 }
@@ -132,9 +122,6 @@ export interface StartContext<D = StartDaemon> {
   peerContentOwner: PeerContentOwner;
   remoteContent: RemoteContent;
   remote: RemoteSessions;
-  approval: FetchApproval;
-  fetchSource: FetchSource;
-  fetchRequester: FetchRequester;
   peers: PeerSessions;
   daemon: D;
 }

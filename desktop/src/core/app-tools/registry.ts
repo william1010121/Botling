@@ -15,7 +15,7 @@ export type AppToolProvider = "claude" | "agy" | "codex";
 export type AppToolName =
   | "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
-  | "app_notify_owner" | "app_component_usage" | "app_fetch"
+  | "app_notify_owner" | "app_component_usage"
   | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
   | "app_note_outline" | "app_note_read" | "app_note_search"
   | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch";
@@ -43,7 +43,6 @@ const PARAMS = {
   // The levels the provider's own engine takes (its workers run on it): Claude's or Codex's.
   effort: ({ provider = "claude" }) => ({ type: "string", enum: [...EFFORTS_BY_ENGINE[provider]] }),
   engine: ({ engines = ["agy"] }) => ({ type: "string", enum: [...engines] }),
-  machine: () => ({ type: "string", description: "Optional: run this worker on another machine the user set up in Settings › Machines (its name). The project goes there as its current commit (uncommitted changes stay here); the worker works on a branch there, and the branch comes back here when its run ends. Omit to run it where this bot's workers run by default (here, unless its settings name a machine); \"local\" runs it here." }),
   artifact: () => ({ type: "boolean", description: "Optional, only with model haiku (refused otherwise): give this worker the Artifact tool. Where workers have no Artifact tool, none has it unless you set this; set it only for a haiku worker whose job is to publish a page the user asked for, and say so in its instructions." }),
   role: () => ({ type: "string", enum: ["component-editor"], description: "Only for the plugin-library Maintainer: launch its existing Claude ccb-core component editor on its configured model. No new folders, tools, authorization or settings. Omit for ordinary work." }),
   isolated_git: () => ({
@@ -70,10 +69,6 @@ const PARAMS = {
   id: () => text,
   command: () => text,
   monitor_id: () => text,
-  // app_fetch (M5-07d).
-  path: () => ({ type: "string", description: "As on that machine; ~ is allowed." }),
-  purpose: () => ({ type: "string", maxLength: 500 }),
-  max_bytes: () => ({ type: "integer", minimum: 1, maximum: 524288000 }),
   files: () => ({ type: "array", items: text, maxItems: 20, description: "Full paths of files the note is about (a plan, a progress file, a result)." }),
   // The in-app browser tools (browser-bot.ts, core/browser-tools.ts).
   tab_id: () => ({ type: "string", description: "A tab of your browser pane, from app_browser_tabs (e.g. t3). Default: the tab the user has selected." }),
@@ -122,7 +117,7 @@ const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a sub bot's: .bo
 const APP_TOOLS: readonly AppToolDef[] = [
   { name: "app_handoff", forms: {
     claude: { description: "Start an app-managed worker: a Claude subagent that runs as its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; subagent_type picks a .claude/agents definition, model overrides the worker's model (haiku, sonnet, opus), effort its thinking effort (low, medium, high, xhigh, max; default: the bot's subagent effort, else yours). Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
-      params: ["name", "instructions", "group", "subagent_type", "model", "effort", "machine", "artifact"], required: ["instructions"] },
+      params: ["name", "instructions", "group", "subagent_type", "model", "effort", "artifact"], required: ["instructions"] },
     agy: { description: "Assign an authorized task to an app-managed Antigravity (agy) worker; engine identity cannot change on resume. Optional model overrides the worker's model (e.g. gemini-pro-orchestrator-neon); optional effort overrides its thinking effort (low, medium, high, xhigh; skipped when the chosen model has no thinking level). Returns task_id immediately. A correlated app_task_result arrives later. Does not grant tool permissions.",
       params: ["instructions", "name", "group", "engine", "model", "effort"], required: ["instructions"] },
     codex: { description: "Assign one independently accepted deliverable to an app-managed worker. Returns acceptance and task_id immediately, not a completed result. Continue other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn without waiting. The app delivers correlated app_task_result reports in later turns. A new handoff does not resolve the active report. Optional effort sets the worker's reasoning effort (low, medium, high, xhigh; default: the Codex workers setting, else yours). Optional model runs the worker on a Codex model Codex offers, by slug (e.g. gpt-6-luna) or short name (e.g. luna); default: the Codex workers setting, else yours. Workers are always Codex; model picks only which Codex model.",
@@ -167,7 +162,6 @@ const APP_TOOLS: readonly AppToolDef[] = [
   } },
   { name: "app_notify_owner", forms: notifyForms() },
   { name: "app_component_usage", forms: componentUsageForms() },
-  { name: "app_fetch", forms: fetchForms() },
   ...browserTools(),
   ...noteTools(),
 ];
@@ -299,25 +293,11 @@ function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
   return { claude, agy: form, codex: form };
 }
 
-/**
- * app_fetch (M5-07d, D74 Q-C6): a coordinator asks another machine of the cluster for a file or folder; it lands in the
- * bot's own `.bot/incoming/`. Every engine's coordinator, the same words; never a worker (WORKER_APP_TOOLS).
- */
-function fetchForms(): Partial<Record<AppToolProvider, ToolForm>> {
-  const form: ToolForm = {
-    description: "Fetch a file or folder from another machine in this Botling cluster into this bot's folder (.bot/incoming/). The other machine may ask its user first. Give a short purpose; it is shown to them.",
-    params: ["machine", "path", "purpose", "max_bytes"], required: ["machine", "path", "purpose"],
-    // (`machine` is the worker's in PARAMS: here it is the machine to fetch from.)
-    schemas: { machine: { type: "string", description: "The machine's name." } },
-  };
-  return { claude: form, agy: form, codex: form };
-}
-
 /** Which tools each provider's coordinator gets, in the order it lists them. */
 const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
-  claude: ["app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_component_usage", "app_fetch", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
-  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_component_usage", "app_fetch", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
-  codex: ["app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_component_usage", "app_fetch", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
+  claude: ["app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
+  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
+  codex: ["app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
 };
 
 /** The tools an app-managed worker gets (never a coordinator): app_notify_owner, the browser tools and the Note read tools. */

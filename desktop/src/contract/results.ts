@@ -172,9 +172,6 @@ export interface Results {
   "plugins.approvalAsk": { needsApproval: ApprovalAskView | null };
   "plugins.approve": { accepted: boolean };
   "plugin.grant": { applied: true };
-  "callin.ask": { applied: true };
-  "callin.reply": { applied: true };
-  "callin.cancel": { applied: true };
   "plugins.tileImages": { images: Record<string, string> };
   "plugins.noteSnapshot": { ref: string; url: string | null };
   "plugins.openLink": { opened: boolean; previewURL?: string };
