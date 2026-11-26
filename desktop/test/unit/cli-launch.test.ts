@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { ClaudeHead, type HeadExit } from "../../src/core/agent/head";
 import { CodexHead, CodexThreads } from "../../src/core/agent/codex";
 import { AgentTurn, type TurnOutcome } from "../../src/core/agent/runner";
+import { coreProcessOptions } from "../../src/core/core-process";
 import { askModels } from "../../src/core/agent/codex-models";
 import { codexSummarizer } from "../../builtin-plugins/botling.catchup/src/catchup";
 import { fakeCli, fakeCodex, tempDir, until } from "../helpers";
@@ -104,6 +105,18 @@ describe.skipIf(process.platform === "win32")("CLI launch from Finder's minimal 
     install(home, "codex");
     const models = await askModels({ file: "codex", env }, 3000);
     expect(models.length).toBeGreaterThan(0);
+  });
+
+  it("gives plugins the installed Codex executable when Finder starts the host", () => {
+    const { home, env } = guiHome();
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("PATH", env.PATH);
+    const file = install(home, "codex");
+    const options = coreProcessOptions({
+      env: { BOTLING_AGENT: "claude" }, dataDir: home, outDir: home,
+      emit() {}, log() {}, node: null, sealer: null, app: null,
+    });
+    expect(options.engineCli?.("codex")).toEqual({ file, args: [], env: {} });
   });
 
   it("starts Codex's summary subprocess under the same minimal PATH", async () => {

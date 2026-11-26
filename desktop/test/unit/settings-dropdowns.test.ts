@@ -10,20 +10,29 @@ import { claudeHint } from "../../src/renderer/ModelsWorkers";
 import type { Client } from "../../src/renderer/client";
 import type { BotSettingsView, BotView, PluginsView, SettingsChange, SettingsView } from "../../src/contract";
 import { applySetting, settingsView } from "../../src/core/settings";
-import summaries from "../../builtin-plugins/botling.catchup/package.json";
 import { loadSettingsShell, type SettingsShell } from "../settings-shell";
 // Settings draws only from the settings plugin's slots (M7-02d): a test that renders it loads the plugin as the shell does.
 let settingsShell: SettingsShell;
 beforeEach(async () => { settingsShell = await loadSettingsShell(); });
 afterEach(async () => { await settingsShell.stop(); });
 
-/** The Plugins view with botling.catchup on and its settings (Settings → General → Chat summaries draws them). */
-function plugins(values: Record<string, unknown> = {}): PluginsView {
-  const settings = Object.entries(summaries.ccb.contributes.settings).map(([key, setting]) => ({
-    key, type: setting.type, title: setting.title, options: (setting as { options?: string[] }).options ?? [], secret: false, set: true, hidden: true,
-    default: setting.default as boolean | number | string, value: (key in values ? values[key] : setting.default) as boolean | number | string | null,
+type Setting = PluginsView["plugins"][number]["settings"][number];
+type SettingValues = Record<string, Setting["value"]>;
+
+/** Contributions consumed by the host's summary controls in these tests. */
+function plugins(values: SettingValues = {}): PluginsView {
+  const defaults: Pick<Setting, "key" | "type" | "title" | "default">[] = [
+    { key: "botling.catchup.model", type: "string", title: "Summary model", default: "gpt-6-luna" },
+    { key: "botling.catchup.engine", type: "enum", title: "Summary model engine", default: "codex" },
+    { key: "botling.catchup.unread", type: "boolean", title: "Summarize unread messages", default: false },
+    { key: "botling.catchup.interval", type: "boolean", title: "Summarize between your messages", default: false },
+  ];
+  const settings = defaults.map((setting) => ({
+    ...setting, options: setting.type === "enum" ? ["codex", "claude", "agy"] : [],
+    secret: false, set: true, hidden: true,
+    value: Object.hasOwn(values, setting.key) ? values[setting.key] : setting.default,
   }));
-  return { plugins: [{ name: summaries.name, title: summaries.displayName, version: summaries.version, description: null, enabled: true, failure: null, installedFrom: null, builtIn: true, permissions: [], parts: ["web", "host"], settings, commands: [], panels: [] }], broken: [], host: { running: true, problem: null }, secretsProblem: null };
+  return { plugins: [{ name: "botling.catchup", title: "Chat summaries", version: "1.0.0", description: null, enabled: true, failure: null, installedFrom: null, builtIn: false, permissions: [], parts: ["web", "host"], settings, commands: [], panels: [] }], broken: [], host: { running: true, problem: null }, secretsProblem: null };
 }
 
 const MODELS = [
@@ -261,7 +270,7 @@ describe("Settings' model, effort and permission choices", () => {
   it("Models & workers: the summary model is picked from every engine's models, grouped by engine", async () => {
     const sent: any[] = [];
     const client = fakeClient({}, sent);
-    const sheet = (values: Record<string, unknown> | null = {}) => createElement(SettingsSheet, { client, settings: null, bot: null, plugins: values ? plugins(values) : null, initialSection: "models", onClose() {} });
+    const sheet = (values: SettingValues | null = {}) => createElement(SettingsSheet, { client, settings: null, bot: null, plugins: values ? plugins(values) : null, initialSection: "models", onClose() {} });
     const { host, done, rerender } = await render(sheet());
     try {
       const summary = select(host, "Summary model");
@@ -329,7 +338,7 @@ describe("Settings' model, effort and permission choices", () => {
   it("probe (review of 2026-11-22): 'Summarize unread messages' is off unless it was turned on (no value reads as off)", async () => {
     const sent: any[] = [];
     const client = fakeClient({}, sent);
-    const sheet = (value: unknown) => createElement(SettingsSheet, { client, settings: null, bot: null, plugins: plugins({ "botling.catchup.unread": value }), initialSection: "chat", onClose() {} });
+    const sheet = (value: boolean | null) => createElement(SettingsSheet, { client, settings: null, bot: null, plugins: plugins({ "botling.catchup.unread": value }), initialSection: "chat", onClose() {} });
     const { host, done, rerender } = await render(sheet(null));
     try {
       const box = () => host.querySelector<HTMLInputElement>('input[aria-label="Summarize unread messages"]')!;
