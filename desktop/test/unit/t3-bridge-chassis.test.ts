@@ -62,8 +62,8 @@ describe("Phase 1B-1 vendored t3 bundle, MANIFEST, sync script, and build plumbi
       mjsBytes: number;
     };
     expect(manifest.repo).toBe("william1010121/t3-agent-kit");
-    expect(manifest.branch).toBe("local/claude-finish-replay");
-    expect(manifest.commit).toBe("e977c71ebc94828e7bdb271325416a957ff2f3ef");
+    expect(manifest.branch).toBe("local/claude-terminal-compat");
+    expect(manifest.commit).toBe("7b8944e528d52f851f1af42e6b8807b17da9ebc7");
     expect(manifest.upstreamCommit).toBe("c198f73b3766090e02cace1a8b14f439f9fc63b6");
     expect(manifest.mjsSha256).toBe(sha256File(mjsPath));
     expect(manifest.dtsSha256).toBe(sha256File(dtsPath));
