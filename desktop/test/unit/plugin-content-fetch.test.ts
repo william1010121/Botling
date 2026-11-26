@@ -1,36 +1,29 @@
 // M5-08b: Plugin API `content.fetch(ref)` across Web/host/src/api.ts, Core/Plugins, and
 // server/content/plugin-read.ts (reusing PluginContentRead, CoreOptions.content, and M5-08a errors, D74/Q-C7).
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { Host, type BotlingApi, type HostPluginSpec } from "../../../Web/host/src/host";
-import { CONTENT_CHUNK_BYTES, type EntryRef, type MessageOf, type StreamId, type WireMessage } from "../../src/protocol";
-import { decodeWireFrame, encodeChunkFrame, encodeWireFrame } from "../../src/protocol/frame";
+import { type EntryRef, type StreamId } from "../../src/protocol";
 import type { HostCommand, HostHandlers } from "../../src/core/plugins/host-client";
 import { testSealer } from "../../src/core/plugins/secrets";
 import { Core, type CoreOptions } from "../../src/core/server";
 import { ContentService, type LineLike } from "../../src/server/content";
-import { ChunkCache, PeerCacheBudget } from "../../src/server/content/chunk-cache";
-import { PeerContent, PeerContentOwner } from "../../src/server/content/peer-content";
 import type { PinOptions } from "../../src/server/content/pin";
 import { PluginContentRead } from "../../src/server/content/plugin-read";
 import { ensureStream } from "../../src/server/log";
-import type { PeerSession } from "../../src/server/peer";
 import { openServerStore, type ServerStore } from "../../src/server/store";
 import { expectSameBytes, tempDir, until } from "../helpers";
 
-const MiB = CONTENT_CHUNK_BYTES;
+const MiB = 1024 * 1024;
 const FETCH_MAX_BYTES = 500 * MiB;
-const PEER_OPTS = { local: false } as const;
 const SERVER_A = "srvaaaaaaaaaaaaaaaaaaaaaaa";
 const SERVER_B = "srvbbbbbbbbbbbbbbbbbbbbbbb";
 const BOT_LOCAL = "bot-local";
 const STREAM_LOCAL = `bot:${BOT_LOCAL}` as StreamId;
-const BOT_PEER = "bot-peer";
-const STREAM_PEER = `bot:${BOT_PEER}` as StreamId;
 
 function makeBytes(seed: string, size: number): Buffer {
   const out = Buffer.alloc(size);
@@ -63,67 +56,6 @@ function writePlugin(dir: string, name: string, ccb: Record<string, unknown> = {
 }
 
 /** Two ends of a FIFO peer session through the real wire encoder. */
-class PeerLink {
-  open = true;
-  readonly upRaw: Array<Record<string, unknown>> = [];
-  readonly a: PeerSession;
-  readonly b: PeerSession;
-  private queue: Array<() => void> = [];
-  private flushing = false;
-
-  constructor(
-    onA: (s: PeerSession, m: WireMessage) => void,
-    onB: (s: PeerSession, m: WireMessage) => void,
-    aId: string,
-    bId: string,
-  ) {
-    const link = this;
-    const end = (peer: string, deliver: () => (m: WireMessage) => void) =>
-      ({
-        peer,
-        get state() {
-          return link.open ? "open" : "closed";
-        },
-        sendWire: (message: WireMessage) => {
-          if (!link.open) return false;
-          const encoded = encodeWireFrame(message, "peer", PEER_OPTS);
-          if (!encoded.ok) throw new Error(`${message.t}: ${encoded.detail}`);
-          if (peer === bId) link.upRaw.push(JSON.parse(encoded.text) as Record<string, unknown>);
-          link.push(encoded.text, deliver);
-          return true;
-        },
-        sendChunk: (message: MessageOf<"content.chunk">) => {
-          if (!link.open) return false;
-          const encoded = encodeChunkFrame(message, "peer", PEER_OPTS);
-          if (!encoded.ok) throw new Error(encoded.detail);
-          link.push(encoded.bytes, deliver);
-          return true;
-        },
-      }) as unknown as PeerSession;
-    this.a = end(bId, () => (m) => onB(this.b, m));
-    this.b = end(aId, () => (m) => onA(this.a, m));
-  }
-
-  private push(frame: string | Uint8Array, deliver: () => (m: WireMessage) => void): void {
-    this.queue.push(() => {
-      if (!this.open) return;
-      const decoded = decodeWireFrame(frame, "peer", PEER_OPTS);
-      if (!decoded.ok) throw new Error(`bad frame: ${decoded.detail}`);
-      deliver()(decoded.message);
-    });
-    if (!this.flushing) {
-      this.flushing = true;
-      setImmediate(() => this.flush());
-    }
-  }
-
-  private flush(): void {
-    for (let i = 0; i < 8 && this.queue.length; i++) this.queue.shift()!();
-    if (this.queue.length) setImmediate(() => this.flush());
-    else this.flushing = false;
-  }
-}
-
 async function postLine(
   svc: ContentService,
   stream: StreamId,
@@ -147,16 +79,8 @@ interface Harness {
   core: Core;
   api: BotlingApi;
   storeA: ServerStore;
-  storeB: ServerStore;
   serviceA: ContentService;
-  serviceB: ContentService;
-  peerContent: PeerContent;
-  link: PeerLink;
-  revoked: Set<string>;
-  setCorruptId: (id: string | null) => void;
-  setPluginReadAttached: (attached: boolean) => void;
   setFakeLocalSize: (size: number | null) => void;
-  setFakePeerSize: (size: number | null) => void;
   cleanup: () => Promise<void>;
 }
 
@@ -167,15 +91,11 @@ async function createHarness(options: {
 } = {}): Promise<Harness> {
   const root = mkdtempSync(join(tmpdir(), "plugin-content-fetch-"));
   const dataA = join(root, "server-a");
-  const dataB = join(root, "server-b");
   const coreDir = tempDir("plugin-content-fetch-core");
   mkdirSync(dataA, { recursive: true });
-  mkdirSync(dataB, { recursive: true });
 
   const storeA = await openServerStore(dataA);
-  const storeB = await openServerStore(dataB);
   await storeA.submit((db) => ensureStream(db, STREAM_LOCAL));
-  await storeB.submit((db) => ensureStream(db, STREAM_PEER));
 
   const serviceA = new ContentService({
     store: storeA,
@@ -183,46 +103,7 @@ async function createHarness(options: {
     serverId: SERVER_A,
     ...(options.forcePin ? { pin: { force: options.forcePin } } : {}),
   });
-  const serviceB = new ContentService({ store: storeB, dataDir: dataB, serverId: SERVER_B });
-
-  const budget = new PeerCacheBudget(16 * MiB);
-  const cache = new ChunkCache({ store: storeA, reader: () => storeA.openReader(), dataDir: dataA, budget });
-  const revoked = new Set<string>();
-  let corruptId: string | null = null;
   let fakeLocalSize: number | null = null;
-  let fakePeerSize: number | null = null;
-
-  const ownerB = new PeerContentOwner({
-    service: serviceB,
-    roster: { device: () => ({ scope: ["read"] }) },
-    get corruptId() {
-      return corruptId;
-    },
-  } as ConstructorParameters<typeof PeerContentOwner>[0]);
-
-  let link!: PeerLink;
-  let peerContent!: PeerContent;
-  peerContent = new PeerContent({
-    self: SERVER_A,
-    store: storeA,
-    reader: () => storeA.openReader(),
-    cache,
-    session: (owner) => (owner === SERVER_B && link.open ? link.a : null),
-    ownerOf: (stream) => (stream === STREAM_PEER ? SERVER_B : null),
-    readable: () => true,
-  });
-
-  link = new PeerLink(
-    (_s, m) => {
-      peerContent.onMessage(link.a, m);
-    },
-    (s, m) => {
-      ownerB.onMessage(s, m);
-    },
-    SERVER_A,
-    SERVER_B,
-  );
-
   const serviceProxy: Pick<ContentService, "open" | "markChanged"> = {
     open: async (msg, opts) => {
       const opened = await serviceA.open(msg, opts);
@@ -234,26 +115,11 @@ async function createHarness(options: {
     markChanged: (id) => serviceA.markChanged(id),
   };
 
-  const peerProxy: Pick<PeerContent, "respond"> = {
-    respond: async (url, req, dev) => {
-      const res = await peerContent.respond(url, req, dev);
-      if (fakePeerSize !== null && req.method === "HEAD" && res.status === 200) {
-        const headers = new Headers(res.headers);
-        headers.set("Content-Length", String(fakePeerSize));
-        return new Response(null, { status: 200, headers });
-      }
-      return res;
-    },
-  };
-
   const realRead = new PluginContentRead({
     serverId: SERVER_A,
     service: serviceProxy,
-    peer: peerProxy,
-    roster: { view: { revoked } },
     ...(options.pinFetch ? { pin: options.pinFetch } : {}),
   });
-  let attached = true;
 
   writePlugin(coreDir, "fetcher");
   let capturedApi!: BotlingApi;
@@ -309,11 +175,9 @@ async function createHarness(options: {
         : {
             content: {
               read: async (ref, offset, length) => {
-                if (!attached) throw new Error("The machine that has this file is not reachable.");
                 return realRead.read(ref, offset, length);
               },
               fetch: async (storageDir, ref) => {
-                if (!attached) throw new Error("The machine that has this file is not reachable.");
                 return realRead.fetch(storageDir, ref);
               },
             },
@@ -331,32 +195,14 @@ async function createHarness(options: {
     core,
     api: capturedApi,
     storeA,
-    storeB,
     serviceA,
-    serviceB,
-    peerContent,
-    link,
-    revoked,
-    setCorruptId: (id) => {
-      corruptId = id;
-    },
-    setPluginReadAttached: (on) => {
-      attached = on;
-    },
     setFakeLocalSize: (size) => {
       fakeLocalSize = size;
     },
-    setFakePeerSize: (size) => {
-      fakePeerSize = size;
-    },
     cleanup: async () => {
-      peerContent.close();
-      await peerContent.flushed();
       await core.shutdown();
       await serviceA.close();
-      await serviceB.close();
       await storeA.close();
-      await storeB.close();
       rmSync(root, { recursive: true, force: true });
     },
   };
@@ -436,50 +282,6 @@ describe("M5-08b: plugin API content.fetch(ref)", () => {
     ).rejects.toThrow("That content is not referenced there.");
   });
 
-  it("3. a peer's reference (two servers, > 4 MiB) -> same bytes; byte flipped in transit -> failure, no file left", async () => {
-    const h = await createHarness();
-    cleanups.push(h.cleanup);
-
-    // > 4 MiB so peer fetch exercises multiple 4 MiB reads
-    const peerData = makeBytes("peer-fetch-multi", 4 * MiB + 12345);
-    const peerFile = join(h.root, "video.mp4");
-    writeFileSync(peerFile, peerData);
-    const { id, entry } = await postLine(h.serviceB, STREAM_PEER, BOT_PEER, "p1", peerFile);
-    const ref = { owner: SERVER_B, id, entry };
-
-    const fetched = await h.api.content.fetch(ref);
-    expect(fetched).toBe(resolve(h.storageDir, "content", id));
-    const { readFileSync } = await import("node:fs");
-    expectSameBytes(readFileSync(fetched), peerData);
-
-    // Flip a byte in transit on a fresh uncached file -> failure and no file / .partial left
-    const badData = makeBytes("peer-fetch-corrupt", 2048);
-    const badFile = join(h.root, "corrupt.png");
-    writeFileSync(badFile, badData);
-    const bad = await postLine(h.serviceB, STREAM_PEER, BOT_PEER, "p2", badFile);
-    const badRef = { owner: SERVER_B, id: bad.id, entry: bad.entry };
-
-    h.setCorruptId(bad.id);
-    await expect(h.api.content.fetch(badRef)).rejects.toThrow("That file arrived damaged.");
-    h.setCorruptId(null);
-
-    const contentDir = resolve(h.storageDir, "content");
-    const leftover = readdirSync(contentDir);
-    expect(leftover).toEqual([id]);
-
-    // Revoked / unreachable / lazy-wrapper refusals match M5-08a
-    h.link.open = false;
-    await expect(h.api.content.fetch(badRef)).rejects.toThrow("The machine that has this file is not reachable.");
-    h.link.open = true;
-
-    h.revoked.add(SERVER_B);
-    await expect(h.api.content.fetch(ref)).rejects.toThrow("That machine was removed.");
-    h.revoked.delete(SERVER_B);
-
-    h.setPluginReadAttached(false);
-    await expect(h.api.content.fetch(ref)).rejects.toThrow("The machine that has this file is not reachable.");
-  });
-
   it("4. over 500 MiB (fake the size) -> exact refusal", async () => {
     const h = await createHarness();
     cleanups.push(h.cleanup);
@@ -494,14 +296,6 @@ describe("M5-08b: plugin API content.fetch(ref)", () => {
     );
     h.setFakeLocalSize(null);
 
-    const peerFile = join(h.root, "huge-peer.pdf");
-    writeFileSync(peerFile, makeBytes("too-big-peer", 1024));
-    const peerPosted = await postLine(h.serviceB, STREAM_PEER, BOT_PEER, "p4", peerFile);
-    h.setFakePeerSize(FETCH_MAX_BYTES + 1);
-    await expect(
-      h.api.content.fetch({ owner: SERVER_B, id: peerPosted.id, entry: peerPosted.entry }),
-    ).rejects.toThrow("That file is larger than 500 MB; read it in parts with content.read.");
-    h.setFakePeerSize(null);
   });
 
   it("5. 2.x core options without world.content / without fetch -> \"Fetching content needs Botling 3.\"", async () => {

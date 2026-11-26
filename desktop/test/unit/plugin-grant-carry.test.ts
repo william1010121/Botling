@@ -12,7 +12,7 @@ import { PluginAdmin } from "../../src/server/plugin-admin";
 import { pluginsCommand } from "../../src/server/plugin-cli";
 import { installedFromRegistry, reconcilePluginRows } from "../../src/server/replica/plugin-rows";
 import { ownTableStream, putRow, readRowBody } from "../../src/server/replica/tables";
-import type { AdminClient } from "../../src/server/pairing";
+import type { AdminClient } from "../../src/server/admin-client";
 import { tempDir } from "../helpers";
 import { memoryStore } from "./server-slots-harness";
 

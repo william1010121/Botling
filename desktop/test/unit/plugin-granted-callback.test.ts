@@ -5,13 +5,10 @@ import { rmSync } from "node:fs";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import type { CmdBody, StreamId } from "../../src/protocol";
 import { effectCheckpointSink } from "../../src/server/effects";
-import { bindServerIdentity, ClusterSetup, loadOrCreateServerIdentity } from "../../src/server/identity";
 import { IntentRuntime } from "../../src/server/intents";
 import { LiveChannel } from "../../src/server/live";
 import { LogHub } from "../../src/server/log";
 import { ownTableStream, putRow } from "../../src/server/replica/tables";
-import { RosterStore } from "../../src/server/roster";
-import { slotAuthorize, type DeviceRoster } from "../../src/server/session";
 import { openServerStore } from "../../src/server/store";
 import { FakeTurnEngine } from "../fixtures/fake-turn-engine";
 import { testRoot } from "../botlingd-harness";
@@ -37,20 +34,15 @@ const pluginRow = (grants: Record<string, unknown> = {}) => ({
 async function start() {
   const dir = `${root}/d${++folders}`;
   const store = await openServerStore(dir);
-  const identity = await loadOrCreateServerIdentity(dir, { create: true });
-  const { serverId } = await store.submit((tx) => bindServerIdentity(tx, identity));
-  const roster = await RosterStore.open(store, identity, { log: () => {} });
-  const setup = new ClusterSetup(roster);
-  const started = await setup.begin();
-  expect((await setup.confirm(started.code)).ok).toBe(true);
+  const serverId = "local-test";
+  await store.submit((tx) => tx.prepare("INSERT INTO meta(key, value) VALUES ('serverId', ?)").run(serverId));
   const engine = new FakeTurnEngine({ bots: [BOT] });
   const hub = new LogHub(store, { serverStreams: true });
   const live = new LiveChannel({ sink: effectCheckpointSink(store), checkpointIntervalMs: 5 });
-  const deviceRoster: DeviceRoster = { memberId: roster.memberId, device: (member) => roster.device(member), server: () => false };
   const granted: string[] = [];
   let rowsChanged = 0;
   const runtime = new IntentRuntime({
-    store, engine, hub, live, log: () => {}, authorize: slotAuthorize(deviceRoster), serverEvents: "all", mirrorBotUpdates: true,
+    store, engine, hub, live, log: () => {}, serverEvents: "all", mirrorBotUpdates: true,
     pluginRowsChanged: () => { rowsChanged += 1; },
     pluginGranted: (plugin) => { granted.push(plugin); },
   });

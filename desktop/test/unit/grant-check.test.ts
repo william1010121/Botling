@@ -3,24 +3,18 @@
 import { rmSync } from "node:fs";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import type { Command } from "../../src/contract";
-import { GRANT_REFUSAL_DETAIL, type CmdBody, type MessageOf, type Scope, type Slot, type StreamId, type Via, type WireMessage } from "../../src/protocol";
+import { GRANT_REFUSAL_DETAIL, type CmdBody, type Scope, type Slot, type StreamId, type Via } from "../../src/protocol";
 import type { PluginRow } from "../../src/protocol/table-rows";
 import { effectCheckpointSink } from "../../src/server/effects";
 import { ensureBot } from "../../src/server/effects/log-ops";
-import { OwnerInbox, type InboxSession } from "../../src/server/forward/owner-inbox";
-import { bindServerIdentity, loadOrCreateServerIdentity } from "../../src/server/identity";
 import { IntentRuntime } from "../../src/server/intents";
 import { LiveChannel } from "../../src/server/live";
 import { LogHub } from "../../src/server/log";
 import { ownTableStream, putRow } from "../../src/server/replica/tables";
-import { RosterStore } from "../../src/server/roster";
-import { slotAuthorize, type DeviceRoster } from "../../src/server/session";
 import { grantAllows, grantTierOf, pluginApproved } from "../../src/server/slots/grant-check";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
 import { FakeTurnEngine } from "../fixtures/fake-turn-engine";
 import { testRoot } from "../botlingd-harness";
-import { generateDhKeyPair } from "../../src/session";
-import { memberIdFromKey, toBase64Url } from "../../src/protocol";
 
 const root = testRoot("grant-check");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
@@ -32,7 +26,7 @@ const EPOCH = "0123456789abcdef0123456789abcdef";
 const H1 = "a".repeat(64);
 const H2 = "b".repeat(64);
 const PEER_ID = "srv-peer-1";
-const NAME = "build-box";
+const NAME = "This Mac";
 let folders = 0;
 
 const send = (text = "hi"): Command => ({ type: "chat.send", botId: BOT, text } as Command);
@@ -186,32 +180,20 @@ describe("2026-11-16 trust model: pluginApproved / grantTierOf", () => {
   });
 });
 
-interface Server { store: ServerStore; roster: RosterStore; runtime: IntentRuntime; serverId: string; stream: StreamId; inc(): string; valid: Set<string> }
+interface Server { store: ServerStore; runtime: IntentRuntime; serverId: string; stream: StreamId; inc(): string; valid: Set<string> }
 
 async function startServer(): Promise<Server> {
   const dir = `${root}/d${++folders}`;
   const store = await openServerStore(dir);
-  const identity = await loadOrCreateServerIdentity(dir, { create: true });
-  const { serverId } = await store.submit((tx) => bindServerIdentity(tx, identity));
-  const roster = await RosterStore.open(store, identity, { log: () => {} });
-  const { ClusterSetup } = await import("../../src/server/identity");
-  const setup = new ClusterSetup(roster);
-  const started = await setup.begin();
-  expect((await setup.confirm(started.code)).ok).toBe(true);
+  const serverId = "local-test";
+  await store.submit((tx) => tx.prepare("INSERT INTO meta(key, value) VALUES ('serverId', ?)").run(serverId));
   const engine = new FakeTurnEngine({ bots: [BOT] });
   const hub = new LogHub(store, { serverStreams: true });
   const live = new LiveChannel({ sink: effectCheckpointSink(store), checkpointIntervalMs: 5 });
-  const valid = new Set([PEER_ID]);
-  const deviceRoster: DeviceRoster = {
-    memberId: roster.memberId,
-    device: (member) => roster.device(member),
-    server: (member) => member !== roster.memberId && valid.has(member),
-  };
-  const runtime = new IntentRuntime({ store, engine, hub, live, log: () => {}, authorize: slotAuthorize(deviceRoster), serverEvents: "all", mirrorBotUpdates: true });
+  const runtime = new IntentRuntime({ store, engine, hub, live, log: () => {}, serverEvents: "all", mirrorBotUpdates: true });
   await runtime.start();
   await store.submit((tx) => {
     ensureBot(tx, BOT);
-    putRow(tx, ownTableStream(tx), "machine", { name: NAME, os: "test", versions: {}, addresses: [], pluginsDigest: null });
   });
   cleanups.push(async () => {
     await runtime.scope.submit(() => undefined);
@@ -222,18 +204,9 @@ async function startServer(): Promise<Server> {
     await store.close();
   });
   return {
-    store, roster, runtime, serverId, valid, stream: `srv:${serverId}` as StreamId,
+    store, runtime, serverId, stream: `srv:${serverId}` as StreamId,
     inc: () => String(hub.reader().prepare("SELECT logId FROM streams WHERE stream = ?").get(`srv:${serverId}`)!.logId),
   };
-}
-
-async function device(s: Server, scope: Array<"read" | "reply" | "approve" | "manage">): Promise<string> {
-  const sign = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as CryptoKeyPair;
-  const dh = await generateDhKeyPair();
-  const signPub = new Uint8Array(await crypto.subtle.exportKey("raw", sign.publicKey));
-  const member = await memberIdFromKey(signPub);
-  await s.roster.addDevice({ keys: { sign: toBase64Url(signPub), dh: toBase64Url(dh.publicKey) }, name: "Phone", scope });
-  return member;
 }
 
 async function seed(s: Server, name: string, body: PluginRow): Promise<void> {
@@ -257,36 +230,12 @@ async function outcome(s: Server, origin: string, cmd: Command, scope: Scope, wi
 }
 
 describe("M5-15: the owner's grant check in the slot engine", () => {
-  it("1. request-tier plugin granted chat.send on a read+reply device: chat.send applies; link.authorize is refused scope (device first), not grant", async () => {
-    const s = await startServer();
-    await seed(s, "my.plugin", row({ tier: "request", requests: ["chat.send"], grants: { [H1]: grant("request", ["chat.send"]) } }));
-    const phone = await device(s, ["read", "reply"]);
-    expect((await outcome(s, phone, send(), "reply", via())).kind).toBe("applied");
-    const refused = await outcome(s, phone, approve(), "approve", via());
-    expect(refused).toMatchObject({ kind: "refused", reason: "scope" });
-    // Allowed for the plugin but forbidden by the device: still scope. An installed plugin may send any command the device may.
-    // (chat.react of a message that does not exist may still fail on its own terms; what it must not do is fail on the grant.)
-    expect(await outcome(s, phone, react(), "reply", via())).not.toMatchObject({ kind: "refused", reason: "grant" });
-    // What acts on other plugins needs the manifest to declare it: the plugin's own manifest here asks for chat.send only.
-    expect(await outcome(s, phone, { type: "plugins.remove", name: "other" } as unknown as Command, "manage", via())).toMatchObject({ kind: "refused", reason: "scope" });
-  });
-
-  it("2. a write-tier plugin on a read-only device: every command refused scope", async () => {
-    const s = await startServer();
-    await seed(s, "my.plugin", row({ tier: "write", grants: { [H1]: grant("write", ["chat.send", "chat.react"]) } }));
-    const watcher = await device(s, ["read"]);
-    for (const cmd of [send(), react(), approve()]) {
-      expect(await outcome(s, watcher, cmd, stated(cmd), via()), cmd.type).toMatchObject({ kind: "refused", reason: "scope" });
-    }
-  });
-
   it("3. not installed: a row with no approval record, or no row, is refused 'is not installed' (the old 'differs' wording is gone)", async () => {
     const s = await startServer();
     await seed(s, "my.plugin", row({ tier: "request" }));
-    const phone = await device(s, ["read", "reply"]);
-    expect(await outcome(s, phone, send(), "reply", via("my.plugin", H1))).toEqual({ kind: "refused", reason: "grant", detail: `plugin my.plugin is not installed on ${NAME}` });
-    expect(await outcome(s, phone, send("2"), "reply", via("my.plugin", H2))).toEqual({ kind: "refused", reason: "grant", detail: `plugin my.plugin is not installed on ${NAME}` });
-    expect(await outcome(s, phone, send("3"), "reply", via("ghost", H1))).toEqual({ kind: "refused", reason: "grant", detail: `plugin ghost is not installed on ${NAME}` });
+    expect(await outcome(s, "desktop", send(), "local", via("my.plugin", H1))).toEqual({ kind: "refused", reason: "grant", detail: `plugin my.plugin is not installed on ${NAME}` });
+    expect(await outcome(s, "desktop", send("2"), "local", via("my.plugin", H2))).toEqual({ kind: "refused", reason: "grant", detail: `plugin my.plugin is not installed on ${NAME}` });
+    expect(await outcome(s, "desktop", send("3"), "local", via("ghost", H1))).toEqual({ kind: "refused", reason: "grant", detail: `plugin ghost is not installed on ${NAME}` });
     expect(GRANT_REFUSAL_DETAIL).toBe("plugin grants arrive in M5"); // still exported for older tests, no longer used by the engine
   });
 
@@ -294,68 +243,40 @@ describe("M5-15: the owner's grant check in the slot engine", () => {
     const s = await startServer();
     // The refusal the user saw in Settings › Context 開銷: a row at hash H2 whose only approval record is at H1.
     await seed(s, "context-budget", row({ codeHash: H2, tier: "write", requests: [], grants: { [H1]: grant("write") } }));
-    const phone = await device(s, ["read", "reply"]);
     const call = { type: "plugins.call", name: "context-budget", method: "read", params: {}, from: "web" } as unknown as Command;
-    expect(await s.store.submit((tx) => s.runtime.slots.denies(tx, { slot: { origin: phone, originEpoch: EPOCH, target: `bot:${BOT}`, n: ++slotN } as Slot, cmd: call, scope: "reply", via: via("context-budget", H2) }))).toBeNull();
-    expect(await s.store.submit((tx) => s.runtime.slots.denies(tx, { slot: { origin: phone, originEpoch: EPOCH, target: `bot:${BOT}`, n: ++slotN } as Slot, cmd: call, scope: "reply", via: via("context-budget", H1) }))).toBeNull();
+    expect(await s.store.submit((tx) => s.runtime.slots.denies(tx, { slot: { origin: "desktop", originEpoch: EPOCH, target: `bot:${BOT}`, n: ++slotN } as Slot, cmd: call, scope: "local", via: via("context-budget", H2) }))).toBeNull();
+    expect(await s.store.submit((tx) => s.runtime.slots.denies(tx, { slot: { origin: "desktop", originEpoch: EPOCH, target: `bot:${BOT}`, n: ++slotN } as Slot, cmd: call, scope: "local", via: via("context-budget", H1) }))).toBeNull();
   });
 
   it("4. approved at h1, plugin swapped to h2: a command written with via h1 or via h2 both apply (no new question for an update)", async () => {
     const s = await startServer();
     await seed(s, "my.plugin", row({ codeHash: H2, tier: "request", requests: ["chat.send"], grants: { [H1]: grant("request", ["chat.send"]) } }));
-    const phone = await device(s, ["read", "reply"]);
-    expect((await outcome(s, phone, send(), "reply", via("my.plugin", H1))).kind).toBe("applied");
-    expect((await outcome(s, phone, send("2"), "reply", via("my.plugin", H2))).kind).toBe("applied");
-  });
-
-  it("5. the accepting server never refuses for a grant; the owner refuses from its own row and applies nothing", async () => {
-    const owner = await startServer();
-    await seed(owner, "my.plugin", row({ tier: "request" }));
-    const phone = await device(owner, ["read", "reply"]);
-    // The accepting server's checks are device scope and origin only (`slotAuthorize` with no plugin table): a command
-    // with `via` passes them whatever its (behind) copy of the owner's table holds.
-    const accepting = slotAuthorize({ memberId: "srv-accepting", device: (member) => owner.roster.device(member) });
-    expect(accepting(null as never, { slot: { origin: phone, originEpoch: EPOCH, target: owner.stream, n: 1 }, cmd: send(), scope: "reply" })).toBeNull();
-    // The forwarded copy reaches the owner (via kept); the owner decides from its own row.
-    const inbox = new OwnerInbox({ self: owner.serverId, runtime: owner.runtime, log: () => {} });
-    const sent: WireMessage[] = [];
-    const session: InboxSession = { peer: PEER_ID, state: "open", sendWire: (m) => { sent.push(m); return true; }, bye: () => {} };
-    const slot = { origin: phone, originEpoch: EPOCH, target: `bot:${BOT}`, n: 1 };
-    inbox.onMessage(session, { t: "cmd", slot, floor: 1, inc: owner.inc(), scope: "reply", cmd: send("forwarded"), via: via() } as WireMessage);
-    const deadline = Date.now() + 10_000;
-    while (!sent.some((m) => m.t === "cmd.result") && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 2));
-    const result = sent.find((m): m is MessageOf<"cmd.result"> => m.t === "cmd.result")!;
-    expect(result.outcome).toEqual({ kind: "refused", reason: "grant", detail: `plugin my.plugin is not installed on ${NAME}` });
-    // Nothing applied: chat.send is an intent (begunCount counts legacy slots only), so read the bot's log itself.
-    const kinds = (await owner.store.submit((tx) => tx.prepare("SELECT kind FROM entries WHERE stream = ?").all(`bot:${BOT}`))).map((r) => String(r.kind));
-    expect(kinds).toContain("cmd.refused");
-    expect(kinds).not.toContain("cmd.applied");
+    expect((await outcome(s, "desktop", send(), "local", via("my.plugin", H1))).kind).toBe("applied");
+    expect((await outcome(s, "desktop", send("2"), "local", via("my.plugin", H2))).kind).toBe("applied");
   });
 
   it("6. a command without via is unaffected, with or without a plugin row", async () => {
     const s = await startServer();
-    const phone = await device(s, ["read", "reply"]);
-    expect((await outcome(s, phone, send(), "reply")).kind).toBe("applied");
+    expect((await outcome(s, "desktop", send(), "local")).kind).toBe("applied");
     await seed(s, "my.plugin", row({ tier: "read" }));
-    expect((await outcome(s, phone, send("2"), "reply")).kind).toBe("applied");
+    expect((await outcome(s, "desktop", send("2"), "local")).kind).toBe("applied");
   });
 
   it("review: a prototype-key hash is not a hash to look up (installed by name: applies, no throw); a malformed row is not installed", async () => {
     const s = await startServer();
     await seed(s, "my.plugin", row({ tier: "request", requests: ["chat.send"], grants: { [H1]: grant("request", ["chat.send"]) } }));
-    const phone = await device(s, ["read", "reply"]);
     const n = ++slotN;
-    const first = { slot: { origin: phone, originEpoch: EPOCH, target: `bot:${BOT}`, n }, floor: n, inc: s.inc(), cmd: send("p"), via: via("my.plugin", "constructor") } as CmdBody;
-    expect(await s.runtime.receive(first, { scope: "reply" })).toMatchObject({ status: "result", message: { outcome: { kind: "applied" } } });
-    const next = { slot: { origin: phone, originEpoch: EPOCH, target: `bot:${BOT}`, n: n + 1 }, floor: n, inc: s.inc(), cmd: send("q") } as CmdBody;
-    expect(await s.runtime.receive(next, { scope: "reply" })).toMatchObject({ status: "result", message: { outcome: { kind: "applied" } } });
+    const first = { slot: { origin: "desktop", originEpoch: EPOCH, target: `bot:${BOT}`, n }, floor: n, inc: s.inc(), cmd: send("p"), via: via("my.plugin", "constructor") } as CmdBody;
+    expect(await s.runtime.receive(first, { scope: "local" })).toMatchObject({ status: "result", message: { outcome: { kind: "applied" } } });
+    const next = { slot: { origin: "desktop", originEpoch: EPOCH, target: `bot:${BOT}`, n: n + 1 }, floor: n, inc: s.inc(), cmd: send("q") } as CmdBody;
+    expect(await s.runtime.receive(next, { scope: "local" })).toMatchObject({ status: "result", message: { outcome: { kind: "applied" } } });
     slotN = n + 1;
     await s.store.submit((tx) => {
       const body = JSON.parse(String(tx.prepare("SELECT body FROM rows WHERE stream = ? AND key = 'plugin:my.plugin'").get(s.stream)!.body));
       body.grants[H1].tier = "admin";
       tx.prepare("UPDATE rows SET body = ? WHERE stream = ? AND key = 'plugin:my.plugin'").run(JSON.stringify(body), s.stream);
     });
-    expect(await outcome(s, phone, send("r"), "reply", via())).toEqual({ kind: "refused", reason: "grant", detail: `plugin my.plugin is not installed on ${NAME}` });
+    expect(await outcome(s, "desktop", send("r"), "local", via())).toEqual({ kind: "refused", reason: "grant", detail: `plugin my.plugin is not installed on ${NAME}` });
   });
 
   it("review: write plugin 'my' cannot run a command of installed plugin 'my.plugin'", async () => {

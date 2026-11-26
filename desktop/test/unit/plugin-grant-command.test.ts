@@ -3,28 +3,16 @@ import { rmSync } from "node:fs";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { Command, PROTOCOL_VERSION, RENDERER_COMMANDS, parseInbound, type Outbound } from "../../src/contract";
 import { Core } from "../../src/core/server";
-import {
-  COMMAND_SCOPES, decodeFrame, encodeFrame, memberIdFromKey, toBase64Url,
-  type CmdBody, type Message, type MessageOf, type Slot, type StreamId, type WireMessage,
-} from "../../src/protocol";
+import { COMMAND_SCOPES, type CmdBody, type StreamId } from "../../src/protocol";
 import { PluginRow } from "../../src/protocol/table-rows";
 import { effectCheckpointSink } from "../../src/server/effects";
-import { ensureBot } from "../../src/server/effects/log-ops";
-import { OwnerInbox, type InboxSession } from "../../src/server/forward/owner-inbox";
-import { bindServerIdentity, ClusterSetup, loadOrCreateServerIdentity } from "../../src/server/identity";
 import { COMMAND_ROUTES, IntentRuntime } from "../../src/server/intents";
 import { LiveChannel } from "../../src/server/live";
 import { LogHub } from "../../src/server/log";
 import { reconcilePluginRows } from "../../src/server/replica/plugin-rows";
 import { ownTableStream, putRow, readRowBody } from "../../src/server/replica/tables";
-import { RosterStore } from "../../src/server/roster";
-import {
-  RemoteSession, RemoteSessions, slotAuthorize, statedScope,
-  type DeviceRoster, type RemoteHost, type SessionHost,
-} from "../../src/server/session";
-import { ShellBridge } from "../../src/server/shell-bridge";
+import { statedScope } from "../../src/server/session";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
-import { generateDhKeyPair, SessionLink, type SessionTransport } from "../../src/session";
 import { FakeTurnEngine } from "../fixtures/fake-turn-engine";
 import { testRoot } from "../botlingd-harness";
 import { EPOCH_A } from "./server-slots-harness";
@@ -89,80 +77,35 @@ function readGrantAudits(db: Db, stream: string): Array<{ key: string; rev: numb
 interface Server {
   dir: string;
   store: ServerStore;
-  roster: RosterStore;
   runtime: IntentRuntime;
-  host: RemoteHost;
-  remote: RemoteSessions;
   serverId: string;
   serverStream: string;
   inc(): string;
   db(): Db;
 }
 
-async function startTestServer(extraValidServers: Set<string> = new Set([PEER_ID])): Promise<Server> {
+async function startTestServer(): Promise<Server> {
   const dir = `${root}/d${++folders}`;
   const store = await openServerStore(dir);
-  const identity = await loadOrCreateServerIdentity(dir, { create: true });
-  const { serverId, memberId } = await store.submit((tx) => bindServerIdentity(tx, identity));
-  const logs: string[] = [];
-  const roster = await RosterStore.open(store, identity, { log: (line) => logs.push(line) });
-  const setup = new ClusterSetup(roster);
-  const started = await setup.begin();
-  expect((await setup.confirm(started.code)).ok).toBe(true);
+  const serverId = "local-test";
+  await store.submit((tx) => tx.prepare("INSERT INTO meta(key, value) VALUES ('serverId', ?)").run(serverId));
   const engine = new FakeTurnEngine({ bots: [BOT] });
   const hub = new LogHub(store, { serverStreams: true });
   const live = new LiveChannel({ sink: effectCheckpointSink(store), checkpointIntervalMs: 5 });
-  const deviceRoster: DeviceRoster = {
-    memberId: roster.memberId,
-    device: (member) => roster.device(member),
-    server: (member) => member !== roster.memberId && extraValidServers.has(member),
-  };
   const runtime = new IntentRuntime({
     store,
     engine,
     hub,
     live,
-    log: (line) => logs.push(line),
-    authorize: slotAuthorize(deviceRoster),
+    log: () => {},
     serverEvents: "all",
     mirrorBotUpdates: true,
   });
   await runtime.start();
-  const shell = new ShellBridge();
-  const base: SessionHost = {
-    serverId,
-    serverName: "Test server",
-    startedAt: Date.now(),
-    minFeVersion: "3.0.0",
-    token: () => "t".repeat(32),
-    hub,
-    live,
-    runtime,
-    engine,
-    content: null,
-    shell,
-    nextFor: (origin, originEpoch) => {
-      const next: Record<string, number> = {};
-      for (const row of hub.reader().prepare("SELECT target, next FROM slots WHERE origin = ? AND originEpoch = ?").all(origin, originEpoch)) {
-        next[String(row.target)] = Number(row.next);
-      }
-      return next;
-    },
-    ensureBotStream: async (botId) => {
-      if (!engine.hasBot(botId)) return false;
-      await store.submit((tx) => { ensureBot(tx, botId); });
-      return true;
-    },
-    log: (line) => logs.push(line),
-  };
-  const host: RemoteHost = { ...base, roster, self: { memberId, dhPub: identity.dhPub, dhKey: identity.dhKey } };
-  const remote = new RemoteSessions(host);
   cleanups.push(async () => {
-    remote.close();
     await runtime.scope.submit(() => undefined);
     engine.close();
     runtime.close();
-    shell.close();
     live.close();
     hub.close();
     await store.close();
@@ -170,90 +113,12 @@ async function startTestServer(extraValidServers: Set<string> = new Set([PEER_ID
   return {
     dir,
     store,
-    roster,
     runtime,
-    host,
-    remote,
     serverId,
     serverStream: `srv:${serverId}`,
     inc: () => String(hub.reader().prepare("SELECT logId FROM streams WHERE stream = ?").get(`srv:${serverId}`)!.logId),
     db: () => hub.reader(),
   };
-}
-
-async function deviceKeys() {
-  const sign = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]) as CryptoKeyPair;
-  const dh = await generateDhKeyPair();
-  const signPub = new Uint8Array(await crypto.subtle.exportKey("raw", sign.publicKey));
-  const member = await memberIdFromKey(signPub);
-  return { member, dh, keys: { sign: toBase64Url(signPub), dh: toBase64Url(dh.publicKey) } };
-}
-
-class DeviceClient {
-  readonly got: Message[] = [];
-  link!: SessionLink;
-  session!: RemoteSession;
-  n = 0;
-
-  constructor(readonly s: Server, readonly member: string) {}
-
-  dial(keys: Awaited<ReturnType<typeof deviceKeys>>): this {
-    const toDevice: SessionTransport = { send: (frame) => this.link.receive(frame), close: () => { setTimeout(() => this.link.transportClosed(), 0); } };
-    this.session = this.s.remote.accept(toDevice, "memory");
-    const toServer: SessionTransport = { send: (frame) => this.session.receive(frame), close: () => { setTimeout(() => this.session.transportClosed(), 0); } };
-    this.link = SessionLink.initiate(toServer, {
-      mode: "ik",
-      transport: "memory",
-      cluster: this.s.roster.clusterId!,
-      self: { memberId: keys.member, dhPub: keys.dh.publicKey, dhKey: keys.dh.privateKey },
-      responder: { memberId: this.s.host.self.memberId, dhPub: this.s.host.self.dhPub },
-    }, {
-      onFrame: (bytes) => {
-        const frame = decodeFrame(bytes, "server", REMOTE);
-        if (!frame.ok) throw new Error(`bad server frame: ${frame.detail}`);
-        this.got.push(frame.message);
-      },
-      onEnd: () => {},
-    });
-    return this;
-  }
-
-  async open(): Promise<void> {
-    await this.link.established;
-    this.send({
-      t: "hello",
-      deviceId: this.member,
-      feVersion: "3.0.0",
-      protocol: 1,
-      originEpoch: EPOCH,
-      cursors: {},
-      outbox: [],
-      want: [],
-    });
-    await waitFor(() => this.got.find((m) => m.t === "welcome"), "welcome");
-  }
-
-  send(message: Message): void {
-    const encoded = encodeFrame(message, "fe", REMOTE);
-    if (!encoded.ok) throw new Error(encoded.detail);
-    this.link.send("control", encoder.encode(encoded.text));
-  }
-
-  async sendCmd(cmd: Command): Promise<MessageOf<"cmd.result">> {
-    const n = ++this.n;
-    const target = this.s.serverStream as StreamId;
-    this.send({
-      t: "cmd",
-      slot: { origin: this.member, originEpoch: EPOCH, target, n },
-      floor: 1,
-      inc: this.s.inc(),
-      cmd,
-    } as Message);
-    return waitFor(
-      () => this.got.find((m): m is MessageOf<"cmd.result"> => m.t === "cmd.result" && m.slot.n === n),
-      `cmd.result #${n}`,
-    );
-  }
 }
 
 async function seedPlugin(s: Server, name: string, row: Record<string, unknown>): Promise<void> {
@@ -310,135 +175,6 @@ describe("M5-14a: plugin.grant command and owner-side apply", () => {
       name: "my.plugin",
       hash: HASH_1,
     });
-  });
-
-  it("2. from a device with manage: applies; from a device without manage: refused scope; revoked device: refused origin", async () => {
-    const s = await startTestServer();
-    await seedPlugin(s, "my.plugin", samplePluginRow({ tier: "request", reads: ["chat.snapshot"], requests: ["chat.send"] }));
-
-    const manager = await deviceKeys();
-    const phone = await deviceKeys();
-    await s.roster.addDevice({ keys: manager.keys, name: "Manager", scope: ["read", "reply", "approve", "manage"] });
-    await s.roster.addDevice({ keys: phone.keys, name: "Phone", scope: ["read", "reply", "approve"] });
-
-    const cmd: Command = {
-      type: "plugin.grant",
-      plugin: "my.plugin",
-      codeHash: HASH_1,
-      tier: "request",
-      reads: ["chat.snapshot"],
-      requests: ["chat.send"],
-    };
-
-    const phoneClient = new DeviceClient(s, phone.member).dial(phone);
-    await phoneClient.open();
-    const denied = await phoneClient.sendCmd(cmd);
-    expect(denied.outcome).toMatchObject({ kind: "refused", reason: "scope" });
-    expect(PluginRow.parse(readRowBody(s.db(), s.serverStream, "plugin:my.plugin")).grants).toEqual({});
-    expect(readGrantAudits(s.db(), s.serverStream)).toHaveLength(0);
-
-    const managerClient = new DeviceClient(s, manager.member).dial(manager);
-    await managerClient.open();
-    const applied = await managerClient.sendCmd(cmd);
-    expect(applied.outcome).toEqual({ kind: "applied", result: { applied: true } });
-    const rowAfter = PluginRow.parse(readRowBody(s.db(), s.serverStream, "plugin:my.plugin"));
-    expect(rowAfter.grants[HASH_1]).toMatchObject({ tier: "request", grantedBy: "user" });
-    expect(readGrantAudits(s.db(), s.serverStream)).toHaveLength(1);
-    expect(readGrantAudits(s.db(), s.serverStream)[0]!.body.member).toBe(manager.member);
-
-    // Revoking the manager device blocks subsequent slot authorization.
-    await s.roster.revokeDevice(manager.member, "lost");
-    const afterRevoke = await s.runtime.receive(
-      {
-        slot: { origin: manager.member, originEpoch: EPOCH, target: s.serverStream as StreamId, n: 2 },
-        floor: 1,
-        inc: s.inc(),
-        cmd,
-      } as CmdBody,
-      { scope: "manage" },
-    );
-    expect(afterRevoke).toMatchObject({
-      status: "result",
-      message: { outcome: { kind: "refused", reason: "origin" } },
-    });
-  });
-
-  it("3. from a server origin (including peer OwnerInbox, self, and revoked/unknown server): refused origin", async () => {
-    const validServers = new Set([PEER_ID]);
-    const s = await startTestServer(validServers);
-    await seedPlugin(s, "my.plugin", samplePluginRow());
-
-    const cmd: Command = {
-      type: "plugin.grant",
-      plugin: "my.plugin",
-      codeHash: HASH_1,
-      tier: "read",
-      reads: [],
-      requests: [],
-    };
-
-    // Direct slotAuthorize checks for valid peer server (any stated scope), self, revoked, and unknown.
-    const authorize = slotAuthorize({
-      memberId: s.roster.memberId,
-      device: (m) => s.roster.device(m),
-      server: (m) => m !== s.roster.memberId && validServers.has(m),
-    });
-    const tx = null as never;
-    const srvSlot = (origin: string): Slot => ({ origin, originEpoch: EPOCH, target: s.serverStream as StreamId, n: 1 });
-    expect(authorize(tx, { slot: srvSlot(PEER_ID), cmd, scope: "manage" })).toEqual({
-      reason: "origin",
-      detail: "plugin.grant is only from a user (a device or this machine's window)",
-    });
-    expect(authorize(tx, { slot: srvSlot(PEER_ID), cmd, scope: "read" })).toEqual({
-      reason: "origin",
-      detail: "plugin.grant is only from a user (a device or this machine's window)",
-    });
-    expect(authorize(tx, { slot: srvSlot(s.roster.memberId), cmd, scope: "manage" })).toMatchObject({ reason: "origin" });
-
-    // Through OwnerInbox (peer server forwarding a `cmd` frame to this owner).
-    const inbox = new OwnerInbox({ self: s.serverId, runtime: s.runtime, log: () => {} });
-    const sent: WireMessage[] = [];
-    const peerSession: InboxSession = {
-      peer: PEER_ID,
-      state: "open",
-      sendWire: (m) => { sent.push(m); return true; },
-      bye: () => {},
-    };
-    inbox.onMessage(peerSession, {
-      t: "cmd",
-      slot: { origin: PEER_ID, originEpoch: EPOCH, target: s.serverStream as StreamId, n: 1 },
-      floor: 1,
-      inc: s.inc(),
-      scope: "manage",
-      cmd,
-    } as WireMessage);
-    const peerRes = await waitFor(
-      () => sent.find((m): m is MessageOf<"cmd.result"> => m.t === "cmd.result"),
-      "peer cmd.result",
-    );
-    expect(peerRes.outcome).toEqual({
-      kind: "refused",
-      reason: "origin",
-      detail: "plugin.grant is only from a user (a device or this machine's window)",
-    });
-
-    // Even if the peer server is later revoked, it is still refused with reason `origin`.
-    validServers.delete(PEER_ID);
-    const revokedStatus = await s.runtime.receive(
-      {
-        slot: { origin: PEER_ID, originEpoch: EPOCH, target: s.serverStream as StreamId, n: 2 },
-        floor: 1,
-        inc: s.inc(),
-        cmd,
-      } as CmdBody,
-      { scope: "manage" },
-    );
-    expect(revokedStatus).toMatchObject({
-      status: "result",
-      message: { outcome: { kind: "refused", reason: "origin" } },
-    });
-    expect(PluginRow.parse(readRowBody(s.db(), s.serverStream, "plugin:my.plugin")).grants).toEqual({});
-    expect(readGrantAudits(s.db(), s.serverStream)).toHaveLength(0);
   });
 
   it("4. with via: refused grant even from the local window or a manage device", async () => {

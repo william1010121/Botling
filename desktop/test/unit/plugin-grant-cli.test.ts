@@ -10,7 +10,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { AdminOp } from "../../src/protocol";
 import { AuditRow, PluginRow } from "../../src/protocol/table-rows";
 import { Botlingd } from "../../src/server/botlingd";
-import { AdminClient } from "../../src/server/pairing";
+import { AdminClient } from "../../src/server/admin-client";
 import { grantTierAt, PluginAdmin } from "../../src/server/plugin-admin";
 import type { CmdBody } from "../../src/protocol";
 import type { Db } from "../../src/server/store";

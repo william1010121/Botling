@@ -14,7 +14,7 @@ import { GENESIS_HASH, type StreamId } from "../../src/protocol";
 import { appendEntries, ensureStream, LogHub, readEntries, readSnap, readStream, verifyStream, type AppendItem } from "../../src/server/log";
 import { REBASE_HANGING_SQL } from "../../src/server/log/log-store";
 import { Botlingd } from "../../src/server/botlingd";
-import type { BotlingdOptions } from "../../src/server/botlingd-cluster";
+import type { BotlingdOptions } from "../../src/server/botlingd-config";
 import { pruneInBackground, PRUNED_KEY, runStartupVacuum, startBackgroundPrune, VACUUMED_KEY, type CompactionOptions, type PruneDeps, type PruneReport } from "../../src/server/store/compaction";
 import { LATEST_SCHEMA_VERSION, migrate, openServerStore, Writer, type Db, type WriterOptions } from "../../src/server/store";
 import { openDb } from "../../src/server/store/sqlite";

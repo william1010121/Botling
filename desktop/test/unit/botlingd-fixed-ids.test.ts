@@ -6,7 +6,6 @@ import { MAIN_BOT_ID, MAINTAINER_ID, newId, toSwiftDate } from "../../src/core/s
 import { Botlingd, storeKeyOf } from "../../src/server/botlingd";
 import { DbBotStores } from "../../src/server/botstore";
 import { fixedIds, readFixedIds } from "../../src/server/fixed-ids";
-import { bindServerIdentity, loadOrCreateServerIdentity } from "../../src/server/identity";
 import { restoreBackup } from "../../src/server/restore";
 import { openReaderDb, openServerStore } from "../../src/server/store";
 import { botlingdEnv, testRoot } from "../botlingd-harness";
@@ -93,9 +92,8 @@ describe("M5-04g: botlingd fixed ids", () => {
 
   it("keeps 2.x constants and existing chats on a pre-M5 folder, logging the notice once", async () => {
     const dataDir = makeDataDir("pre-m5");
-    const identity = await loadOrCreateServerIdentity(dataDir, { create: true });
     const seedStore = await openServerStore(dataDir);
-    await seedStore.submit((tx) => bindServerIdentity(tx, identity));
+    await seedStore.submit((tx) => tx.prepare("INSERT INTO meta(key, value) VALUES (?, ?)").run("memberId", "legacy-member"));
     const stores = new DbBotStores(seedStore);
     stores.open(MAIN_BOT_ID, join(dataDir, "main")).saveMessages([
       { id: newId(), role: "user", text: "history before M5-04g", date: toSwiftDate() },
@@ -137,10 +135,9 @@ describe("M5-04g: botlingd fixed ids", () => {
 
   it("fails startup when only ids.main (or only ids.maintainer) is present", async () => {
     const dataDir = makeDataDir("partial-start");
-    const identity = await loadOrCreateServerIdentity(dataDir, { create: true });
     const seedStore = await openServerStore(dataDir);
     await seedStore.submit((tx) => {
-      bindServerIdentity(tx, identity);
+      tx.prepare("INSERT INTO meta(key, value) VALUES (?, ?)").run("memberId", "legacy-member");
       tx.prepare("INSERT INTO meta (key, value) VALUES (?, ?)").run("ids.main", "22222222-2222-4222-8222-222222222222");
     });
     await seedStore.close();

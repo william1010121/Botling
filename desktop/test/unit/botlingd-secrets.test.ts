@@ -8,20 +8,10 @@ import { folderHash } from "../../src/core/plugins/catalog";
 import { SealedSecretStore, type Sealer } from "../../src/core/plugins/secrets";
 import { NO_SAFE_STORAGE_ERROR, sealWithSafeStorage, type SafeStorageLike } from "../../src/main/safe-seal";
 import { ServerClient } from "../../src/main-v3/server-client";
-import { decodeFrame, memberIdFromKey, roleRefusal, toBase64Url, type Message, type MessageOf, type Slot } from "../../src/protocol";
+import { type Message, type MessageOf, type Slot } from "../../src/protocol";
 import { Botlingd, NO_SAFE_STORAGE as DAEMON_NO_SAFE_STORAGE } from "../../src/server/botlingd";
-import { effectCheckpointSink } from "../../src/server/effects";
-import { bindServerIdentity, ClusterSetup, loadOrCreateServerIdentity } from "../../src/server/identity";
-import { IntentRuntime } from "../../src/server/intents";
-import { LiveChannel } from "../../src/server/live";
-import { LogHub } from "../../src/server/log";
-import { RosterStore } from "../../src/server/roster";
-import { RemoteSessions, slotAuthorize } from "../../src/server/session";
 import { NO_SAFE_STORAGE, ShellBridge, type ShellWindow } from "../../src/server/shell-bridge";
-import { openServerStore } from "../../src/server/store";
-import { generateDhKeyPair, SessionLink, type SessionTransport } from "../../src/session";
 import { botlingdEnv, ScriptClient, testRoot } from "../botlingd-harness";
-import { FakeTurnEngine } from "../fixtures/fake-turn-engine";
 import { until } from "../helpers";
 
 const EXPECTED_NO_SAFE_STORAGE =
@@ -245,78 +235,6 @@ describe("botlingd secrets lifecycle (M6-06)", () => {
 });
 
 describe("protocol role check, remote refusal, race guard, bound format, and safe-seal (M6-06)", () => {
-  it("6 & 7. a remote device session is refused shell.seal/shell.open (bye{role}) and plugins.secret (forbidden / refused{scope})", async () => {
-    expect(roleRefusal("shell.seal", "fe", { local: false })).toMatch(/may not send/);
-    expect(roleRefusal("shell.open", "fe", { local: false })).toMatch(/may not send/);
-    expect(roleRefusal("shell.seal", "server", { local: false })).toMatch(/local socket/);
-    expect(roleRefusal("shell.open", "server", { local: false })).toMatch(/local socket/);
-    expect(decodeFrame(JSON.stringify({ t: "shell.seal", req: "r1", text: "x" }), "fe", { local: false })).toMatchObject({ ok: false, reason: "role", bye: { t: "bye", reason: "role" } });
-
-    const dir = tempFolder("bsec-role");
-    const store = await openServerStore(dir);
-    const identity = await loadOrCreateServerIdentity(dir, { create: true });
-    const { serverId, memberId } = await store.submit((tx) => bindServerIdentity(tx, identity));
-    const roster = await RosterStore.open(store, identity);
-    const setup = new ClusterSetup(roster);
-    expect((await setup.confirm((await setup.begin()).code)).ok).toBe(true);
-    const engine = new FakeTurnEngine({ bots: [] });
-    const hub = new LogHub(store, { serverStreams: true });
-    const live = new LiveChannel({ sink: effectCheckpointSink(store), checkpointIntervalMs: 5 });
-    const runtime = new IntentRuntime({ store, engine, hub, live, authorize: slotAuthorize(roster), serverEvents: "all" });
-    await runtime.start();
-    const srvInc = String((hub.reader().prepare("SELECT logId FROM streams WHERE stream = ?").get(`srv:${serverId}`) as { logId: string }).logId);
-    const shell = new ShellBridge();
-    const remote = new RemoteSessions({
-      serverId, serverName: "Test server", startedAt: Date.now(), minFeVersion: "3.0.0", token: () => "t".repeat(32),
-      hub, live, runtime, engine, content: null, shell, nextFor: () => ({}), ensureBotStream: async () => false, log: () => undefined,
-      roster, self: { memberId, dhPub: identity.dhPub, dhKey: identity.dhKey },
-    });
-    cleanups.push(async () => {
-      remote.close(); await runtime.scope.submit(() => undefined); engine.close(); runtime.close(); shell.close(); live.close(); hub.close(); await store.close();
-    });
-
-    const sign = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
-    const dh = await generateDhKeyPair();
-    const signPub = new Uint8Array(await crypto.subtle.exportKey("raw", sign.publicKey));
-    const deviceMember = await memberIdFromKey(signPub);
-    await roster.addDevice({ keys: { sign: toBase64Url(signPub), dh: toBase64Url(dh.publicKey) }, name: "Phone", scope: ["read", "reply", "approve", "manage"] });
-
-    const got: Message[] = [];
-    let link!: SessionLink;
-    // The server ends the transport right after its bye: the device ends its link only once frames already received
-    // (the bye, still being decrypted) are handled, or the bye is lost under load.
-    const session = remote.accept({ send: (f) => link.receive(f), close: () => { void link.received().then(() => link.transportClosed()); } } as SessionTransport, "memory");
-    link = SessionLink.initiate(
-      { send: (f) => session.receive(f), close: () => setTimeout(() => link.transportClosed(), 0) } as SessionTransport,
-      { mode: "ik", transport: "memory", cluster: roster.clusterId!, self: { memberId: deviceMember, dhPub: dh.publicKey, dhKey: dh.privateKey }, responder: { memberId, dhPub: identity.dhPub } },
-      { onFrame: (bytes) => { const d = decodeFrame(bytes, "server", { local: false }); if (d.ok) got.push(d.message); }, onEnd: () => undefined },
-    );
-    await link.established;
-    const enc = new TextEncoder();
-    link.send("control", enc.encode(JSON.stringify({ t: "hello", deviceId: deviceMember, feVersion: "3.0.0", protocol: 1, originEpoch: EPOCH, cursors: {}, outbox: [], want: [] })));
-    await until(() => got.some((m) => m.t === "welcome") || null, { what: "remote welcome" });
-
-    // F1 part 3: even a manage-scoped remote device is refused plugins.secret (as req and as cmd).
-    const secretCmd = { type: "plugins.secret", name: "my-tool", key: "token", value: "x" };
-    link.send("control", enc.encode(JSON.stringify({ t: "req", req: "r-sec", cmd: secretCmd })));
-    expect(await until(() => got.find((m): m is MessageOf<"res"> => m.t === "res" && m.req === "r-sec") ?? null, { what: "remote req plugins.secret refusal" })).toMatchObject({
-      ok: false, error: { code: "forbidden" },
-    });
-    link.send("control", enc.encode(JSON.stringify({
-      t: "cmd",
-      slot: { origin: deviceMember, originEpoch: EPOCH, target: `srv:${serverId}`, n: 1 },
-      floor: 1,
-      inc: srvInc,
-      cmd: secretCmd,
-    })));
-    expect(await until(() => got.find((m): m is MessageOf<"cmd.result"> => m.t === "cmd.result" && m.slot.n === 1) ?? null, { what: "remote cmd plugins.secret refusal" })).toMatchObject({
-      outcome: { kind: "refused", reason: "scope" },
-    });
-
-    link.send("control", enc.encode(JSON.stringify({ t: "shell.seal", req: "r1", text: "x" })));
-    expect(await until(() => got.find((m): m is MessageOf<"bye"> => m.t === "bye") ?? null, { what: "remote bye{role}" })).toMatchObject({ reason: "role" });
-  });
-
   it("8 (Probe B). load() does not restore a secret removed or replaced while open() was in flight", async () => {
     const dir = tempFolder("bsec-race");
     const file = join(dir, "plugin-secrets.json");

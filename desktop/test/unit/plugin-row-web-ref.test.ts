@@ -5,13 +5,10 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { PluginRegistry } from "../../src/core/plugins/registry";
 import { MemorySecretStore } from "../../src/core/plugins/secrets";
-import { contentUrlPath, type DeviceScope } from "../../src/protocol";
 import { PluginRow, TABLE_ROW_CHARS, TableRow } from "../../src/protocol/table-rows";
-import { PLUGIN_BUNDLE_MAX_BYTES, isPluginWebRef, pluginWebRef, readWebBundle } from "../../src/server/content/plugin-bundle";
-import { RemoteContent } from "../../src/server/content/remote";
-import { ContentTickets } from "../../src/server/content/tickets";
+import { PLUGIN_BUNDLE_MAX_BYTES, pluginWebRef, readWebBundle } from "../../src/server/content/plugin-bundle";
 import { PluginHashCache, installedFromRegistry, reconcilePluginRows } from "../../src/server/replica/plugin-rows";
-import { ownTableStream, putRow, readRowBody } from "../../src/server/replica/tables";
+import { ownTableStream, readRowBody } from "../../src/server/replica/tables";
 import { tempDir } from "../helpers";
 import { memoryStore } from "./server-slots-harness";
 
@@ -132,106 +129,6 @@ describe("M7-09a: the plugin row names its web bundle by content reference", () 
     for (const bad of [undefined, null, "x", [], {}, { web: 1 }, { web: "sha256:abc" }, { web: ref.toUpperCase() }, JSON.parse('{"__proto__":{"web":"' + ref + '"}}')]) {
       expect(pluginWebRef(bad)).toBeNull();
     }
-  });
-});
-
-describe("M7-09a: tickets for a bundle are bound to the plugin", () => {
-  const DEVICE = "device-a";
-  async function serving() {
-    const s = setup({ "plugin-a": "export const who = 'A';\n", "plugin-b": "export const who = 'B';\n" });
-    await s.sync();
-    // Grants (the running hash granted read) so the plugin check of the ticket path passes for both.
-    for (const name of ["plugin-a", "plugin-b"]) {
-      const row = s.row(name)!;
-      await s.writer.submit((tx) => putRow(tx, s.stream, `plugin:${name}`, {
-        ...row, grants: { ...row.grants, [row.codeHash]: { tier: "read", reads: [], requests: [], grantedBy: "user", at: 1 } },
-      }));
-    }
-    const self = s.stream.slice(4);
-    const devices = new Map<string, DeviceScope[]>([[DEVICE, ["read"]]]);
-    const remote = new RemoteContent({
-      service: { serverId: self, locate: () => null, open: async (m: { req: string; id: string }) => ({ t: "content.gone", req: m.req, id: m.id, reason: "denied" }), markChanged: async () => undefined } as never,
-      tickets: new ContentTickets(),
-      roster: { device: (member: string) => (devices.has(member) ? { keys: { sign: "s", dh: "d" }, scope: devices.get(member)! } : null) },
-      reader: () => s.db,
-      pluginBundlesDir: s.bundlesDir,
-    });
-    const ref = (name: string) => pluginWebRef(s.row(name)!.files)!;
-    const entry = { stream: s.stream as `srv:${string}`, seq: 1 };
-    const ticket = (plugin: string, id: string) => remote.ticket(DEVICE, { t: "content.ticket", req: "r", owner: self, id, entry, plugin });
-    const get = (id: string, plugin: string, token: string) =>
-      remote.respond(contentUrlPath({ owner: self, id, variant: "original", entry, ticket: token, plugin }), new Request("http://local/"));
-    return { s, self, remote, ref, entry, ticket, get, devices };
-  }
-
-  it("a ticket for A's ref serves A's bytes (hash-checked), as JavaScript", async () => {
-    const t = await serving();
-    const granted = await t.ticket("plugin-a", t.ref("plugin-a"));
-    expect(granted.t).toBe("content.granted");
-    const res = await t.get(t.ref("plugin-a"), "plugin-a", (granted as { ticket: string }).ticket);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/javascript");
-    expect(sha(new Uint8Array(await res.arrayBuffer()))).toBe(t.ref("plugin-a"));
-    await t.s.writer.close();
-  });
-
-  it("a ticket for A's ref does not serve B's frame: not as B's claim, not for B's ref, not by asking B for A's ref", async () => {
-    const t = await serving();
-    const grantedA = (await t.ticket("plugin-a", t.ref("plugin-a"))) as { ticket: string };
-    // B's claim with A's ticket: the ticket is bound to plugin A.
-    expect((await t.get(t.ref("plugin-a"), "plugin-b", grantedA.ticket)).status).toBe(403);
-    // A's ticket for B's ref: the ticket is bound to A's ref.
-    expect((await t.get(t.ref("plugin-b"), "plugin-a", grantedA.ticket)).status).toBe(403);
-    // B cannot be given a ticket for A's ref, and A not for B's.
-    expect((await t.ticket("plugin-b", t.ref("plugin-a"))).t).toBe("content.gone");
-    expect((await t.ticket("plugin-a", t.ref("plugin-b"))).t).toBe("content.gone");
-    await t.s.writer.close();
-  });
-
-  it("re-checks the row at every request: an updated row, a removed grant or a tombstoned row refuses the old ticket", async () => {
-    const t = await serving();
-    const granted = (await t.ticket("plugin-a", t.ref("plugin-a"))) as { ticket: string };
-    const oldRef = t.ref("plugin-a");
-    // The row now names another bundle (an update): the old ref is no longer this plugin's.
-    const row = t.s.row("plugin-a")!;
-    await t.s.writer.submit((tx) => putRow(tx, t.s.stream, "plugin:plugin-a", { ...row, files: { web: sha("newer") } }));
-    expect((await t.get(oldRef, "plugin-a", granted.ticket)).status).toBe(404);
-    expect(isPluginWebRef(t.s.db, t.self, "plugin-a", oldRef)).toBe(false);
-    await t.s.writer.close();
-  });
-
-  it("refuses when the bytes no longer hash to the ref, when the file is gone, and for another variant", async () => {
-    const t = await serving();
-    const ref = t.ref("plugin-a");
-    const granted = (await t.ticket("plugin-a", ref)) as { ticket: string };
-    const file = join(t.s.bundlesDir, ref.slice(7));
-    writeFileSync(file, "tampered();\n");
-    expect((await t.get(ref, "plugin-a", granted.ticket)).status).toBe(410);
-    expect((await t.ticket("plugin-a", ref)).t).toBe("content.gone");
-    rmSync(file);
-    expect((await t.get(ref, "plugin-a", granted.ticket)).status).toBe(410);
-    const variantUrl = contentUrlPath({ owner: t.self, id: ref, variant: "poster", entry: t.entry, ticket: granted.ticket, plugin: "plugin-a" });
-    expect((await t.remote.respond(variantUrl, new Request("http://local/"))).status).toBe(404);
-    await t.s.writer.close();
-  });
-
-  it("serves nothing for another owner, another stream, no plugin claim or a server without a bundles folder", async () => {
-    const t = await serving();
-    const ref = t.ref("plugin-a");
-    const msg = { t: "content.ticket" as const, req: "r", id: ref, entry: t.entry, plugin: "plugin-a" };
-    expect((await t.remote.ticket(DEVICE, { ...msg, owner: "someone-else" })).t).toBe("content.gone");
-    expect((await t.remote.ticket(DEVICE, { ...msg, owner: t.self, entry: { stream: "srv:someone-else", seq: 1 } })).t).toBe("content.gone");
-    const bare = new RemoteContent({
-      service: { serverId: t.self, locate: () => null, open: async (m: { req: string; id: string }) => ({ t: "content.gone", req: m.req, id: m.id, reason: "denied" }), markChanged: async () => undefined } as never,
-      tickets: new ContentTickets(),
-      roster: { device: () => ({ keys: { sign: "s", dh: "d" }, scope: ["read" as DeviceScope] }) },
-      reader: () => t.s.db,
-    });
-    expect((await bare.ticket(DEVICE, { ...msg, owner: t.self })).t).toBe("content.gone");
-    // A device without the read scope gets no ticket.
-    t.devices.set(DEVICE, ["reply"]);
-    expect((await t.ticket("plugin-a", ref)).t).toBe("content.gone");
-    await t.s.writer.close();
   });
 });
 

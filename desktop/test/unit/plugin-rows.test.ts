@@ -1,15 +1,15 @@
 // M5-13b: each server writes its own `plugin:<name>` rows in its `srv:` table (D52, §8.2, §14.3, §14.4, §18.3).
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { folderHash } from "../../src/core/plugins/catalog";
 import { PERMISSIONS } from "../../src/core/plugins/manifest";
 import { PluginRegistry } from "../../src/core/plugins/registry";
 import { MemorySecretStore } from "../../src/core/plugins/secrets";
 import { EntryHash } from "../../src/protocol/ids";
-import { MachineRow, PluginRow, TableRow, type PluginGrant } from "../../src/protocol/table-rows";
+import { PluginRow, type PluginGrant } from "../../src/protocol/table-rows";
 import { Botlingd, PLUGIN_POLL_MS } from "../../src/server/botlingd";
 import { pluginApproved } from "../../src/server/slots/grant-check";
 import { ownTableStream, putRow, readRowBody, tableRev } from "../../src/server/replica/tables";
@@ -19,8 +19,6 @@ import {
 } from "../../src/server/replica/plugin-rows";
 import { botlingdEnv, testRoot } from "../botlingd-harness";
 import { desktop, tempDir, until } from "../helpers";
-import { makeCluster, profile, readServerKeys, writeStatements } from "../support/peer-cluster";
-import { startServers, type TestCluster, type TestServer } from "../support/two-servers";
 import { memoryStore } from "./server-slots-harness";
 
 const createdDirs: string[] = [];
@@ -503,7 +501,6 @@ describe("M5-13b fix (a): stat signature cache avoids repeated folderHash and 60
 
       const stream = `srv:${daemon.serverId}`;
       const beforeRows = liveRows({ dataDir: dir }, stream);
-      const beforeDigest = MachineRow.parse(beforeRows.machine?.body).pluginsDigest;
 
       // Drop a plugin and trigger core.plugins.scan() -> emits plugins.updated -> syncs immediately (< 5 s, well under 60 s).
       const addedFolder = writePlugin(join(dir, "plugins"), "immediate.sync.plugin", { permissions: ["composer"] });
@@ -518,7 +515,6 @@ describe("M5-13b fix (a): stat signature cache avoids repeated folderHash and 60
       expect(row.codeHash).toBe(folderHash(addedFolder));
       expect(row.author).toBe("user");
       expect(row.grants).toEqual({});
-      expect(MachineRow.parse(updatedRows.machine?.body).pluginsDigest).not.toBe(beforeDigest);
     } finally {
       setIntervalSpy.mockRestore();
       await daemon?.stop();
@@ -559,74 +555,4 @@ describe("M5-13b fix (a): stat signature cache avoids repeated folderHash and 60
       await daemon?.stop();
     }
   }, 60_000);
-});
-
-describe("M5-13b: two-server replication of plugin:<name> rows and machine.pluginsDigest", () => {
-  let cluster: TestCluster;
-  let a: TestServer;
-  let b: TestServer;
-  let streamB = "";
-
-  beforeAll(async () => {
-    const timersEnv = { BOTLING_SERVER_PEER_TIMERS: "ping=300,dead=1500,redial=150,redialMax=1000,revoked=2500" };
-    cluster = await startServers({ name: "plugin-rows", env: { A: timersEnv, B: timersEnv } });
-    ({ a, b } = cluster);
-    await Promise.all([a.stop(), b.stop()]);
-    const [ka, kb] = await Promise.all([readServerKeys(a.dataDir), readServerKeys(b.dataDir)]);
-    const made = await makeCluster([ka, kb]);
-    writeStatements(a.dataDir, made.clusterId, [...made.statements, await profile(made.clusterId, kb, kb, b.port)]);
-    writeStatements(b.dataDir, made.clusterId, [...made.statements, await profile(made.clusterId, ka, ka, a.port)]);
-    await Promise.all([a.start(), b.start()]);
-    streamB = `srv:${kb.memberId}`;
-  }, 120_000);
-
-  afterAll(async () => { await cluster?.cleanup(); }, 60_000);
-
-  it("publishes built-in plugin:<name> rows and machine.pluginsDigest on B and replicates them to A", async () => {
-    const builtInDir = join(desktop, "out", "builtin-plugins");
-    const expectedBuiltIns = readdirSync(builtInDir).filter((name) => !name.startsWith(".")).sort();
-    expect(expectedBuiltIns.length).toBeGreaterThanOrEqual(1);
-
-    const copyB = await until(() => {
-      const own = liveRows(b, streamB);
-      const copy = liveRows(a, streamB);
-      const hasAll = expectedBuiltIns.every((name) => `plugin:${name}` in copy);
-      if (!hasAll) return null;
-      return JSON.stringify(copy) === JSON.stringify(own) ? copy : null;
-    }, { timeout: 30_000, every: 50, what: "A's copy of B's plugin:<name> rows" });
-
-    for (const name of expectedBuiltIns) {
-      const key = `plugin:${name}`;
-      const row = copyB[key]?.body as PluginRow;
-      expect(TableRow.safeParse({ key, rev: copyB[key]!.rev, body: row }).success).toBe(true);
-      const expectedHash = folderHash(join(builtInDir, name));
-      expect(row.author).toBe("builtin");
-      expect(row.codeHash).toBe(expectedHash);
-      expect(row.grants[expectedHash]).toMatchObject({ tier: "write", reads: [], requests: [], grantedBy: "builtin" });
-    }
-
-    const allPluginEntries = Object.entries(copyB)
-      .filter(([key]) => key.startsWith("plugin:"))
-      .map(([key, entry]) => ({ name: key.slice("plugin:".length), codeHash: (entry.body as PluginRow).codeHash }));
-    const expectedDigest = pluginsDigestOf(allPluginEntries);
-    const machine = MachineRow.parse(copyB.machine?.body);
-    expect(machine.pluginsDigest).toBe(expectedDigest);
-
-    // Installing a user plugin on B updates B's srv: table and replicates to A.
-    const dynamicName = "live.test.plugin";
-    writePlugin(join(b.dataDir, "plugins"), dynamicName, { permissions: ["composer"] });
-    const copyWithUser = await until(() => {
-      const copy = liveRows(a, streamB);
-      return `plugin:${dynamicName}` in copy ? copy : null;
-    }, { timeout: 20_000, every: 100, what: "live user plugin replicated to A" });
-
-    const userRow = PluginRow.parse(copyWithUser[`plugin:${dynamicName}`]!.body);
-    expect(userRow.author).toBe("user");
-    expect(userRow.manifest.tier).toBe("request");
-    expect(userRow.grants).toEqual({});
-    const machineWithUser = MachineRow.parse(copyWithUser.machine?.body);
-    expect(machineWithUser.pluginsDigest).not.toBe(expectedDigest);
-
-    for (const server of [a, b]) server.assertLoopbackOnly({ expectListener: true });
-  }, 90_000);
 });
