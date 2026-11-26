@@ -214,6 +214,8 @@ export class PluginRegistry {
   readonly contributionKernel = new ContributionKernel();
 
   /** The newer builds of shipped plugins pushed into `overrides` (none: the shipped copies always run). */
+  // A verified catalog copy of Cards supplies defaults at the same priority as its shipped copy.
+  private externalDefaultCards = false;
   private readonly pushedCopies: PushedCopies | null;
 
   /** Why a pushed copy of a built-in plugin was ignored or dropped (overrides.ts): said in the log. What the first scan found is said when this is set. */
@@ -734,7 +736,11 @@ export class PluginRegistry {
     // Built-in plugins first, then the library's, each by name.
     const sorted = [...found.values()].sort((a, b) => Number(a.builtIn) !== Number(b.builtIn) ? Number(b.builtIn) - Number(a.builtIn)
       : a.manifest.name < b.manifest.name ? -1 : a.manifest.name > b.manifest.name ? 1 : 0);
-    const changed = force || JSON.stringify(prints) !== JSON.stringify(this.fingerprints) || JSON.stringify(sorted) !== JSON.stringify(this.plugins)
+    const cards = found.get("botling.cards");
+    const externalDefaultCards = !!cards && !cards.builtIn && cards.folder === join(this.library, "botling.cards")
+      && typeof cards.installedFrom === "string" && officialInstallSource("botling.cards", cards.installedFrom)
+      && this.revisionVerified("botling.cards", cards.folder);
+    const changed = force || externalDefaultCards !== this.externalDefaultCards || JSON.stringify(prints) !== JSON.stringify(this.fingerprints) || JSON.stringify(sorted) !== JSON.stringify(this.plugins)
       || JSON.stringify(problems) !== JSON.stringify(this.problems);
     const written: string[] = [];
     for (const plugin of sorted) {
@@ -745,6 +751,7 @@ export class PluginRegistry {
         if (!old || old.builtIn || prints[plugin.manifest.name] !== oldPrint) written.push(plugin.manifest.name);
       }
     }
+    this.externalDefaultCards = externalDefaultCards;
     this.fingerprints = prints;
     this.plugins = sorted;
     this.problems = problems;
@@ -759,6 +766,20 @@ export class PluginRegistry {
   /** Component folders of enabled plugins (`componentFolders`). */
   componentFolders(): string[] {
     return this.plugins.flatMap((plugin) => (plugin.enabled && plugin.manifest.ccb?.contributes?.components ? [join(plugin.folder, plugin.manifest.ccb.contributes.components)] : []));
+  }
+
+  /** After ccb-components: ordinary folders in their historical order, then enabled default cards. */
+  libraryComponentFolders(): string[] {
+    let names: string[] = [];
+    try { names = readdirSync(this.library); } catch { /* no library yet */ }
+    const ordinary = names.filter(name => !name.startsWith(".") && name !== "ccb-components"
+      && !(this.externalDefaultCards && name === "botling.cards")).sort();
+    const roots = ordinary.map(name => join(this.library, name, "components"));
+    const cards = this.externalDefaultCards && this.plugin("botling.cards");
+    if (cards && cards.enabled && cards.manifest.ccb?.contributes?.components) {
+      roots.push(join(cards.folder, cards.manifest.ccb.contributes.components));
+    }
+    return [...roots, ...this.builtInComponentFolders()];
   }
 
   /** Component folders of enabled built-in plugins (botling.cards'): the component library reads them after the library's own. */

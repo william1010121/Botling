@@ -39,7 +39,6 @@ import { notePath } from "./bot-note";
 import { unsupportedRequest } from "./reply";
 import { Conversations } from "./conversations";
 import { ComponentsContext } from "./components/service";
-import { readdirSync } from "node:fs";
 import { FolderWatch } from "./folder-watch";
 import { agentStamp } from "./plugins/agent-contributions";
 import { Plugins } from "./plugins";
@@ -213,15 +212,10 @@ export class Core {
     const { editedEditor } = prepareLibrary(options.dataDir, claudeModelOrNull(editorModel) ?? DEFAULT_COMPONENT_EDITOR_MODEL, options.plugins?.builtIns ?? null);
     if (editedEditor) this.log("ccb-core/claude/agents/component-editor.md was edited by hand; it is left as it is");
     marks.lap("prepare library");
-    // The component library: <data>/plugins/ccb-components/components first, then other plugins' components/,
-    // then the built-in plugins' (botling.cards: the web preview card), so a copy in the library wins.
-    const plugins = join(options.dataDir, "plugins");
-    const own = join(plugins, "ccb-components", "components");
-    this.components = new ComponentsContext(options.dataDir, () => {
-      let others: string[] = [];
-      try { others = readdirSync(plugins).filter((name) => name !== "ccb-components" && !name.startsWith(".")).sort().map((name) => join(plugins, name, "components")); } catch { /* none */ }
-      return [own, ...others, ...(this.plugins?.registry.builtInComponentFolders() ?? [])];
-    });
+    const ownComponents = join(options.dataDir, "plugins", "ccb-components", "components");
+    this.components = new ComponentsContext(options.dataDir, () => [
+      ownComponents, ...(this.plugins?.registry.libraryComponentFolders() ?? []),
+    ]);
     this.componentStamp = this.components.library.stamp;
     this.components.commands.onPid = (pid, alive) => (alive ? this.ledger.record(pid) : this.ledger.forget(pid));
     // Every card's run goes to the plugins: botling.board's pins (`pin/<id>`), the component studio's specs' cards.
