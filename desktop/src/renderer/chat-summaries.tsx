@@ -1,6 +1,5 @@
 // botling.catchup's settings (hidden on the Plugins page), drawn as they were when the core kept them: the summaries
-// themselves on Settings → Chat & reports, their model on Settings → Models & workers (Special jobs). Nothing shows
-// while that plugin is off.
+// themselves on Settings → Chat & reports, their model on Settings → Models & workers (Special jobs).
 import { useEffect, useState } from "react";
 import type { PluginsView } from "../contract";
 import type { Client } from "./client";
@@ -13,7 +12,7 @@ export const SUMMARIES = "botling.catchup";
 export type CodexModelOption = { id: string; name: string; isDefault: boolean };
 
 function useSummaries(client: Client, plugins: PluginsView | null, onProblem: (problem: string | null) => void) {
-  const plugin = plugins?.plugins.find((candidate) => candidate.name === SUMMARIES && candidate.enabled && !candidate.failure);
+  const plugin = plugins?.plugins.find((candidate) => candidate.name === SUMMARIES);
   const setting = (key: string) => plugin?.settings.find((entry) => entry.key === `${SUMMARIES}.${key}`);
   const value = (key: string) => setting(key)?.value ?? setting(key)?.default ?? null;
   const set = (key: string, next: boolean | number | string | null) => {
@@ -45,8 +44,9 @@ function useSummaryDiscovery(client: Client, botId: string | null, codexModels: 
 /** Models & workers → Special jobs → Chat summaries: which engine and model write them. */
 export function SummaryModelRow({ client, plugins, codexModels, modelBotId, onProblem, onOptions }: { client: Client; plugins: PluginsView | null; codexModels: CodexModelOption[]; modelBotId: string | null; onProblem: (problem: string | null) => void; onOptions: () => void }) {
   const { plugin, setting, value, set } = useSummaries(client, plugins, onProblem);
-  const discovery = useSummaryDiscovery(client, modelBotId, codexModels, !!plugin);
-  if (!plugin) return null;
+  const active = plugin?.enabled && !plugin.failure && plugin.grant !== "none";
+  const discovery = useSummaryDiscovery(client, modelBotId, codexModels, !!active);
+  if (!active) return null;
   const model = typeof value("model") === "string" && (value("model") as string).trim() ? (value("model") as string).trim() : null;
   const engine = model && (value("engine") === "claude" || value("engine") === "agy") ? value("engine") as EngineId : "codex";
   const chosen = { engine, model: model ?? String(setting("model")?.default ?? "") };
@@ -66,7 +66,15 @@ export function ChatSummaries({ client, plugins, onProblem, onModel }: { client:
   const saved = typeof value("prompt") === "string" && value("prompt") !== defaultPrompt ? value("prompt") as string : null;
   const [prompt, setPrompt] = useState(saved ?? defaultPrompt);
   useEffect(() => setPrompt(saved ?? defaultPrompt), [saved, defaultPrompt]);
-  if (!plugin) return <Group title="Chat summaries" note="Turn on the Chat summaries plugin (Plugins) to set them here."><Row label="Chat summaries" hint="The plugin is off." /></Group>;
+  if (!plugins) return null;
+  const broken = !plugin && plugins.broken.some((entry) => entry.folder === SUMMARIES);
+  if (broken || (plugin?.failure && plugin.grant !== "none")) {
+    return <Group title="Chat summaries"><Row label="Chat summaries" hint="The plugin could not load." /></Group>;
+  }
+  if (!plugin || plugin.grant === "none") {
+    return <Group title="Chat summaries"><Row label="Chat summaries" hint="Not installed on this machine" /></Group>;
+  }
+  if (!plugin.enabled) return <Group title="Chat summaries" note="Turn on the Chat summaries plugin (Plugins) to set them here."><Row label="Chat summaries" hint="The plugin is off." /></Group>;
   const threshold = (key: string) => (typeof value(key) === "number" ? Math.min(50, Math.max(1, Math.round(value(key) as number))) : 3);
   return (
     <Group title="Chat summaries" note={<>The model that writes them is in <button type="button" className="settings-link" onClick={onModel}>Models &amp; workers</button>.</>}>
