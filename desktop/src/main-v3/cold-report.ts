@@ -42,8 +42,9 @@ export async function coldReport(serverDir: string, builtIns: string, script: st
     function readRegistry() {
       return new PluginRegistry(join(serverDir, "plugins"), join(serverDir, "plugins.json"), new MemorySecretStore(), builtIns);
     }
-    const revision = approved();
-    if (!revision || !/^[0-9a-f]{64}$/.test(revision)) throw new Error("Report is not approved.");
+    const approval = approved();
+    if (!approval || !/^[0-9a-f]{64}$/.test(approval)) throw new Error("Report is not approved.");
+    const revision: string = approval;
     const registry = readRegistry();
     const spec = registry.hostSpecs("").find(spec => spec.name === name);
     if (!spec?.dir || !registry.reportInstallMatches(revision)) throw new Error("Report installation unavailable.");
@@ -52,8 +53,8 @@ export async function coldReport(serverDir: string, builtIns: string, script: st
     temp = mkdtempSync(join(tmpdir(), "botling-report-"));
     const { dir } = materializeSnapshot(temp, revision, source.files);
     function checkCurrent() {
-      if (approved() !== revision || !registry.reportInstallMatches(revision!)
-        || !snapshotIntact(dir, revision!)) throw new Error("Report authority unavailable.");
+      if (approved() !== revision || !registry.reportInstallMatches(revision)
+        || !snapshotIntact(dir, revision)) throw new Error("Report authority unavailable.");
     }
     client = new PluginHostClient(script, node, temp, () => {}, DEFAULT_TIMING, undefined, name);
     client.beforeRestart = () => client?.update([]);
