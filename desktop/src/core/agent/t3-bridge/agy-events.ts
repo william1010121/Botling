@@ -38,6 +38,8 @@ export interface T3ProviderEvent {
   };
   readonly providerTurn?: {
     readonly id?: string;
+    readonly providerThreadId?: string;
+    readonly ordinal?: number;
     readonly status?: string;
     readonly turnTokenUsage?: T3TurnTokenUsage | null;
     readonly [key: string]: unknown;
@@ -61,6 +63,17 @@ export interface T3ProviderEvent {
   readonly reason?: string;
   readonly failure?: unknown;
   readonly [key: string]: unknown;
+}
+
+/** The adapter assigns the ID when it publishes the running turn. */
+export function startedAgyTurnId(event: T3ProviderEvent, providerThreadId: unknown, ordinal: number): string | undefined {
+  const turn = event.providerTurn;
+  if (event.type === "provider_turn.updated" && turn?.status === "running"
+    && typeof providerThreadId === "string" && turn.providerThreadId === providerThreadId
+    && turn.ordinal === ordinal) {
+    return turn.id;
+  }
+  return undefined;
 }
 
 export interface T3ApprovalMeta {

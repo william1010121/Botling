@@ -33,7 +33,7 @@ import type { HeadHandlers } from "../head";
 import { agyHotSettingsEnabled, settingsChange, type HotSettings } from "../hot-settings";
 import { UnifiedMcpAggregator, type RegisteredMcpSession } from "../mcp-aggregator";
 import type { WorkerInfo, WorkerOwner, WorkerOwnerResult, WorkerSendResult } from "../workers";
-import { AgyEventTranslator, extractFailureText, type T3ProviderEvent } from "./agy-events";
+import { AgyEventTranslator, extractFailureText, startedAgyTurnId, type T3ProviderEvent } from "./agy-events";
 import {
   buildAgyBuiltInTools,
   buildAgyExternalServerSpecs,
@@ -477,7 +477,7 @@ export class T3AgyHead {
     });
 
     try {
-      const started = await this.t3Session.startTurn({
+      await this.t3Session.startTurn({
         text,
         messageId: uuid,
         runOrdinal: ordinal,
@@ -487,7 +487,6 @@ export class T3AgyHead {
         images,
         bypassPermissions: this.config.bypassPermissions === true,
       });
-      this.activeProviderTurnId = started.providerTurnId;
       const ok = await turnDone;
       const promptEnd = Date.now();
       const recordedCalls = this.dbUsage?.take() ?? [];
@@ -521,6 +520,10 @@ export class T3AgyHead {
 
   private handleProviderEvent(event: T3ProviderEvent): void {
     if (this.stopped) return;
+    if (this.turnSettler) {
+      const turnId = startedAgyTurnId(event, this.t3Session?.providerThread.id, this.turnOrdinal);
+      if (turnId) this.activeProviderTurnId = turnId;
+    }
     const items = this.translator.translateForHead(event);
     for (const item of items) {
       if (item.kind === "result") {

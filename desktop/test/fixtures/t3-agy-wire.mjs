@@ -14,6 +14,7 @@ const configChanges = [];
 let model = regularModel;
 let effort = "medium";
 let server, setup, promptId;
+let hold = false;
 
 function send(message) {
   process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
@@ -50,19 +51,24 @@ function requestPermission(index) {
 }
 
 assert.equal(process.argv[2], "acp");
+assert.equal(process.env.AGY_ACP_FORCE_FILE_STORAGE, "1");
 for await (const line of createInterface({ input: process.stdin })) {
   const { method, id, params, result, error } = JSON.parse(line);
   if (method === "initialize") {
     reply(id, {
       protocolVersion: params.protocolVersion,
-      agentCapabilities: { mcpCapabilities: { http: true } },
+      agentCapabilities: { mcpCapabilities: { http: true }, sessionCapabilities: { resume: {} } },
       authMethods: [{ id: "oauth-personal", name: "Fixture sign-in" }],
       agentInfo: { name: "antigravity-acp", version: "1.5.16" },
     });
   } else if (method === "authenticate") {
     assert.equal(params.methodId, "oauth-personal");
     reply(id, {});
-  } else if (method === "session/new") {
+  } else if (method === "session/new" || method === "session/resume") {
+    if (method === "session/resume") {
+      assert.equal(params.sessionId, sessionId);
+      writeFileSync(join(process.cwd(), "wire-resume.json"), JSON.stringify({ sessionId, pid: process.pid }), { flag: "wx" });
+    }
     assert.equal(params.mcpServers.length, 1);
     [server] = params.mcpServers;
     assert.equal(server.name, "botling");
@@ -91,6 +97,16 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (method === "session/prompt") {
     assert.equal(params.sessionId, sessionId);
     promptId = id;
+    if (params.prompt.some(block => block.type === "text" && block.text === "Hold the next fixture turn.")) {
+      writeFileSync(join(process.cwd(), "wire-next-prompt.json"), JSON.stringify({
+        sessionId, model, effort: model === orchestrator ? null : effort, configChanges,
+      }), { flag: "wx" });
+      hold = true;
+      send({ method: "session/update", params: { sessionId, update: {
+        sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Next fixture turn is ready." },
+      } } });
+      continue;
+    }
     const headers = new Headers(server.headers.map(header => [header.name, header.value]));
     headers.set("content-type", "application/json");
     const response = await fetch(server.url, {
@@ -102,6 +118,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     assert.equal(setup.toolNames.length, 1);
     permissionTools.push(`mcp_botling_${setup.toolNames[0]}`);
     requestPermission(0);
+  } else if (method === "session/cancel") {
+    assert.equal(params.sessionId, sessionId);
+    assert.equal(hold, true);
+    writeFileSync(join(process.cwd(), "wire-cancel.json"), JSON.stringify({ sessionId }), { flag: "wx" });
+    hold = false;
+    reply(promptId, { stopReason: "cancelled" });
   } else if (id === `permission-${outcomes.length}`) {
     assert.ok(!error, "ACP permission response failed");
     outcomes.push(result.outcome.optionId ?? result.outcome.outcome);

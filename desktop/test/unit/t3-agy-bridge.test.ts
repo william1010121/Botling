@@ -138,10 +138,18 @@ function createMockRuntime(opts: {
             bypassPermissions: turnInput.bypassPermissions,
           };
           rec.turns.push(recorded);
+          rec.emit({
+            type: "provider_turn.updated",
+            providerTurn: {
+              id: turnId,
+              status: "running",
+              providerThreadId: `pt-${nativeThreadId}`,
+              ordinal: turnInput.providerTurnOrdinal,
+            },
+          });
           if (opts.onStartTurn) {
             queueMicrotask(() => opts.onStartTurn!(rec, recorded, turnId));
           }
-          return { providerTurnId: turnId };
         },
         async applyModelSelection(target) {
           rec.modelApplies.push(target);
@@ -551,10 +559,22 @@ describe("T3AgyHead wired to UnifiedMcpAggregator", () => {
     rec.emit({ type: "runtime_request.updated", runtimeRequest: { id: "perm-9", kind: "command", status: "pending" } });
     expect(items.some((i) => i.kind === "permission" && i.requestId === "t3:perm-9")).toBe(true);
     const epochBeforeInt = mcpSession.epoch;
+    rec.emit({
+      type: "provider_turn.updated",
+      providerTurn: { id: "other-thread-turn", status: "running", providerThreadId: "other-thread", ordinal: 1 },
+    });
+    rec.emit({
+      type: "provider_turn.updated",
+      providerTurn: { id: "other-ordinal-turn", status: "running", providerThreadId: `pt-${rec.session.nativeThreadId}`, ordinal: 2 },
+    });
+    rec.emit({
+      type: "provider_turn.updated",
+      providerTurn: { id: "settled-turn", status: "completed", providerThreadId: `pt-${rec.session.nativeThreadId}`, ordinal: 1 },
+    });
     head.interrupt();
     expect(items.some((i) => i.kind === "permissionCancelled" && i.requestId === "t3:perm-9")).toBe(true);
     expect(mcpSession.epoch).toBeGreaterThan(epochBeforeInt);
-    expect(rec.interrupts).toHaveLength(1);
+    expect(rec.interrupts).toEqual(["turn-1"]);
 
     // Strict resume mismatch must fail closed without emitting init.
     const { runtime: rtMismatch } = createMockRuntime({ nativeThreadId: "different-session-id" });
@@ -698,6 +718,9 @@ describe("T3AgyWorkerAdapter wired to UnifiedMcpAggregator", () => {
     expect(records[1]!.input.resume).toBe(true);
     expect(records[1]!.input.initialNativeThreadId).toBe(rec1.session.nativeThreadId);
     expect(records[1]!.turns[0]).toMatchObject({ model: "gemini-pro-orchestrator-neon", effort: "xhigh" });
+    expect(await workers.cancelTask(handed.task_id)).toBe(true);
+    expect(records[1]!.interrupts).toEqual(["turn-2"]);
+    expect(records[1]!.closed).toBe(true);
   });
 });
 

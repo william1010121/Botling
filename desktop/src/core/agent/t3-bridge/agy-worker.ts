@@ -26,7 +26,7 @@ import type {
   WorkerEvent,
   WorkerLedgerRecord,
 } from "../../worker-core";
-import { AgyEventTranslator, extractFailureText, type T3ProviderEvent } from "./agy-events";
+import { AgyEventTranslator, extractFailureText, startedAgyTurnId, type T3ProviderEvent } from "./agy-events";
 import {
   buildAgyBuiltInTools,
   buildAgyExternalServerSpecs,
@@ -360,7 +360,7 @@ export class T3AgyWorkerAdapter implements WorkerAdapter {
         });
       }
 
-      const started = await t3Session.startTurn({
+      await t3Session.startTurn({
         text: words,
         messageId: randomUUID(),
         runOrdinal: record.run,
@@ -369,7 +369,6 @@ export class T3AgyWorkerAdapter implements WorkerAdapter {
         effort: chosen.effort,
         bypassPermissions: full,
       });
-      live.activeTurnId = started.providerTurnId;
     } catch (error) {
       end({ how: "error", finalText: null, error: extractFailureText(error), detail: "start" });
     }
@@ -381,6 +380,8 @@ export class T3AgyWorkerAdapter implements WorkerAdapter {
     event: T3ProviderEvent,
     end: (runEnd: RunEnd) => void,
   ): void {
+    const turnId = startedAgyTurnId(event, live.t3Session?.providerThread.id, 1);
+    if (turnId) live.activeTurnId = turnId;
     const events = live.translator.translateForWorker(event);
     for (const ev of events) {
       if (ev.type === "textDelta" || ev.type === "textWhole") {

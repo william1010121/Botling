@@ -60,7 +60,7 @@ export interface T3AntigravitySession {
     readonly effort: string | null;
     readonly images?: readonly string[];
     readonly bypassPermissions: boolean;
-  }): Promise<{ readonly providerTurnId: string }>;
+  }): Promise<void>;
   applyModelSelection?(target: { model: string | null; effort: string | null }): Promise<boolean>;
   interruptTurn(providerTurnId: string, options?: { requestRuntimeRestart?: boolean }): Promise<void>;
   respondToRuntimeRequest(requestId: string, decision: "accept" | "decline" | "cancel"): Promise<void>;
@@ -307,7 +307,6 @@ export class T3BridgeRuntime {
     let closed = false;
     let startedModels: string[] = [];
     let currentModel = input.model;
-    let lastProviderTurnId: string | null = null;
 
     const cleanupResources = async () => {
       if (closed) return;
@@ -468,12 +467,7 @@ export class T3BridgeRuntime {
 
           const fiber = yield* Effect.forkDetach(
             Stream.runForEach(session.events, (ev: T3ProviderEvent) =>
-              Effect.sync(() => {
-                if (ev.type === "provider_turn.updated" && typeof ev.providerTurn?.id === "string") {
-                  lastProviderTurnId = ev.providerTurn.id;
-                }
-                input.onEvent(ev);
-              }),
+              Effect.sync(() => input.onEvent(ev)),
             ),
           );
           eventFiber = fiber;
@@ -516,8 +510,6 @@ export class T3BridgeRuntime {
           );
           const runId = `run-${randomUUID()}`;
           const rootNodeId = `node-${randomUUID()}`;
-          lastProviderTurnId = null;
-          const fallbackTurnId = `turn-${nativeThreadId}-${turnInput.providerTurnOrdinal}`;
           await managed.runPromise(
             opened.session.startTurn({
               threadId: input.threadId,
@@ -537,11 +529,6 @@ export class T3BridgeRuntime {
               },
             }),
           );
-          return {
-            get providerTurnId() {
-              return lastProviderTurnId ?? fallbackTurnId;
-            },
-          };
         },
         async applyModelSelection(target) {
           if (closed) return false;
@@ -550,11 +537,10 @@ export class T3BridgeRuntime {
         },
         async interruptTurn(providerTurnId, options) {
           if (closed) return;
-          const effectiveTurnId = lastProviderTurnId ?? providerTurnId;
           await managed.runPromise(
             opened.session.interruptTurn({
               providerThread: opened.providerThread,
-              providerTurnId: effectiveTurnId,
+              providerTurnId,
               ...(options?.requestRuntimeRestart ? { requestRuntimeRestart: true } : {}),
             }),
           ).catch(() => {});
