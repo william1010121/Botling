@@ -16,6 +16,7 @@ import { ProcessLedger } from "../../src/core/process/ledger";
 import { processTreeAdapter, type ManagedProcess } from "../../src/core/process/tree";
 import type { ClaudeSdkUserMessage } from "../../vendor/t3/t3-providers";
 import { alive, tempDir, until } from "../helpers";
+import { deferred } from "../kernel-driver";
 
 type Route = "legacy" | "hosted" | "hosted-app-mcp" | "kit" | "kit-no-mcp";
 type WireEvent = { event: string; pid: number; session?: string; resumed?: boolean; content?: string; behavior?: string };
@@ -540,9 +541,9 @@ posixTest.each([
   const commands = () => items.flatMap(item => item.kind === "command" ? [item] : []);
   const diagnostic = (text: string) => items.find(item => item.kind === "result" && item.text === text);
   const prompts = () => run.events().filter(event => event.event === "prompt").map(event => event.content);
-  const beforeOffer = Promise.withResolvers<void>();
-  const releaseOffer = Promise.withResolvers<void>();
-  const queueAck = Promise.withResolvers<void>();
+  const beforeOffer = deferred();
+  const releaseOffer = deferred();
+  const queueAck = deferred();
   let acknowledge: (() => void) | undefined;
   const ownerChanges = outcome.startsWith("steer receipt owner changes");
   const queryRetires = outcome.startsWith("steer receipt query retires");

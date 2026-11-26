@@ -16,7 +16,8 @@ export interface PendingWorkerSteer {
 
 /** Tracks what the host may confirm about an offer. The Kit runner owns the prompt and its queue. */
 export function trackClaudeWorkerSteer(commandId: string, request: ClaudeWorkerSteer, steers: Set<PendingWorkerSteer>) {
-  const { promise, resolve } = Promise.withResolvers<WorkerSteerReceipt>();
+  let resolve!: (receipt: WorkerSteerReceipt) => void;
+  const promise = new Promise<WorkerSteerReceipt>(settle => { resolve = settle; });
   let attempted = false;
   const authorityCurrent = () => !request.signal.aborted && request.current();
   const cancel = () => pending.finish();

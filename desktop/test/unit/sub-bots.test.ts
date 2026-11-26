@@ -15,6 +15,7 @@ import { fallbackHandoff, handoffFile, progressFile, progressStatus, runHandoff,
 import { Layout, projectProfile } from "../../src/core/store/workspace";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { tempDir } from "../helpers";
+import { deferred } from "../kernel-driver";
 
 const PROJECT = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const SUB = "A1B2C3D4-0000-4000-8000-000000000001";
@@ -496,7 +497,7 @@ describe("making a sub bot from a subagent", () => {
   });
 
   it("can stop a Claude worker at the handoff deadline while its steer receipt is pending", async () => {
-    const steer = Promise.withResolvers<WorkerSendResult>();
+    const steer = deferred<WorkerSendResult>();
     const r = await run({ statuses: ["running"], mode: "steer", wrapUp: () => steer.promise });
     try {
       expect(r.asks).toHaveLength(1);
