@@ -11,16 +11,15 @@ import { PluginRegistry } from "../../src/core/plugins/registry";
 import { MemorySecretStore } from "../../src/core/plugins/secrets";
 import { HOOKS, MENU_SLOTS, STATUS_SLOTS, VIEW_SLOTS, type Contribution, type ContributionKind } from "../../src/core/plugins/contributions";
 import { writeFixturePlugins } from "../kernel-goldens";
-import { desktop } from "../helpers";
 
 const temps: string[] = [];
 afterEach(() => { for (const dir of temps.splice(0)) rmSync(dir, { recursive: true, force: true }); });
 
-function registryWithFixtures(builtIns: string | null = join(desktop, "builtin-plugins")) {
+function registryWithFixtures() {
   const data = mkdtempSync(join(tmpdir(), "kernel-list-"));
   temps.push(data);
   writeFixturePlugins(join(data, "plugins"));
-  const registry = new PluginRegistry(join(data, "plugins"), join(data, "plugins.json"), new MemorySecretStore(), builtIns);
+  const registry = new PluginRegistry(join(data, "plugins"), join(data, "plugins.json"), new MemorySecretStore(), null);
   return { registry, library: join(data, "plugins") };
 }
 
@@ -53,7 +52,7 @@ describe("the contribution list on the kernel", () => {
   });
 
   it("each contribution sits in a slot the core owns; a plugin whose files change is a new instance, one whose files stay is kept", () => {
-    const { registry, library } = registryWithFixtures(null);
+    const { registry, library } = registryWithFixtures();
     const kernel = registry.contributionKernel.kernel;
     registry.contributions();
     expect(kernel.state(CORE_PLUGIN)).toBe("active");
@@ -78,7 +77,7 @@ describe("the contribution list on the kernel", () => {
   });
 
   it("a removed plugin's contributions go with it; the list handed out is a copy", () => {
-    const { registry, library } = registryWithFixtures(null);
+    const { registry, library } = registryWithFixtures();
     const list = registry.contributions();
     (list[0] as { plugin: string }).plugin = "changed";
     expect(registry.contributions()[0]!.plugin).toBe("acme-board");

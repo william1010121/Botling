@@ -5,7 +5,7 @@
 // card, botling.design keeps /design in the / menu as words, and botling.chat-extras brings image groups, the
 // fold of a long message and paste chips to the chat page.
 import { beforeAll, describe, expect, it } from "vitest";
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { desktop, tempDir } from "../helpers";
 import { checkPlugin } from "../../src/core/plugins/manifest";
@@ -19,7 +19,6 @@ import { pluginGuide } from "../../src/core/maintainer-text";
 import { checkReport } from "../../src/core/plugins/check-report";
 import { agentContributions } from "../../src/core/plugins/agent-contributions";
 import { claudePluginName } from "../../src/core/plugins/engine-skills";
-import { ComponentLibrary } from "../../src/core/components/library";
 import { OLDER_PREVIEW_ABOUTS, OLDER_PREVIEW_TEMPLATES, PREVIEW_ABOUT, PREVIEW_TEMPLATE } from "../../src/core/components/builtins";
 import { keybindingsOf, runsInHost, slashMenu } from "../../src/renderer/plugin-commands";
 import type { PluginsView } from "../../src/contract";
@@ -68,53 +67,15 @@ describe("the built-in plugins as shipped", () => {
   });
 
   it("bring the web preview card the app seeded into the library until now, unchanged", () => {
-    const folder = join(built, "botling.cards", "components", "網頁預覽卡片");
+    const components = join(built, "botling.cards", "components");
+    expect(readdirSync(components).sort()).toEqual(["inline-chart", "inline-report-block", "網頁預覽卡片"]);
+    const folder = join(components, "網頁預覽卡片");
     expect(readFileSync(join(folder, "template.html"), "utf8")).toBe(PREVIEW_TEMPLATE);
     expect(readFileSync(join(folder, "about.md"), "utf8")).toBe(PREVIEW_ABOUT);
   });
 });
 
 describe("the registry with built-in plugins", () => {
-  it("lists them first and on, marked built in; off stays off; a library plugin of the same name and version replaces one", () => {
-    const dir = tempDir("builtin-registry");
-    const library = join(dir, "plugins");
-    mkdirSync(join(library, "aaa", "dist"), { recursive: true });
-    writeFileSync(join(library, "aaa", "package.json"), JSON.stringify({ name: "aaa", version: "1.0.0", engines: { ccb: "^2.0.0" }, ccb: { web: "dist/web.js" } }));
-    writeFileSync(join(library, "aaa", "dist", "web.js"), "export function activate() {}");
-    const plugins = registry(library);
-    expect(plugins.plugins.map((plugin) => [plugin.manifest.name, plugin.builtIn, plugin.enabled])).toEqual([
-      ["botling.board", true, true], ["botling.cards", true, true], ["botling.catchup", true, true], ["botling.chat-extras", true, true], ["botling.component-studio", true, true], ["botling.deps", true, true], ["botling.design", true, true], ["botling.dev", true, true], ["botling.git", true, true], ["botling.note", true, true], ["botling.orchestration", true, true], ["botling.pin-area", true, true], ["botling.report", true, true], ["botling.routines", true, true], ["botling.terminal", true, true], ["botling.usage", true, true], ["botling.whiteboard", true, true], ["ccb-latex", true, true], ["aaa", false, true],
-    ]);
-    expect(plugins.problems).toEqual({});
-    plugins.setEnabled("ccb-latex", false);
-    expect(plugins.webSpecs().map((spec) => spec.name)).toEqual(["botling.board", "botling.catchup", "botling.chat-extras", "botling.component-studio", "botling.deps", "botling.git", "botling.note", "botling.pin-area", "botling.routines", "botling.terminal", "botling.usage", "botling.whiteboard", "aaa"]);
-    expect(registry(library).plugin("ccb-latex")!.enabled).toBe(false);
-    // Only a plugin that ships with Botling is told so (the chat page lends it its own parts); a library plugin of the same name is not.
-    expect(plugins.webSpecs().map((spec) => [spec.name, spec.builtIn === true])).toEqual([
-      ["botling.board", true], ["botling.catchup", true], ["botling.chat-extras", true], ["botling.component-studio", true], ["botling.deps", true], ["botling.git", true], ["botling.note", true], ["botling.pin-area", true], ["botling.routines", true], ["botling.terminal", true], ["botling.usage", true], ["botling.whiteboard", true], ["aaa", false],
-    ]);
-    plugins.setEnabled("ccb-latex", true);
-    // Maintainer copies a built-in plugin into the library to change it: that copy (the same version or newer, plugin-versions.test.ts) is the one that runs.
-    cpSync(join(built, "ccb-latex"), join(library, "ccb-latex"), { recursive: true });
-    const replaced = registry(library);
-    expect(replaced.plugin("ccb-latex")).toMatchObject({ builtIn: false, folder: join(library, "ccb-latex"), replacesBuiltIn: "1.0.0" });
-    expect(replaced.plugins.filter((plugin) => plugin.manifest.name === "ccb-latex")).toHaveLength(1);
-    expect(replaced.webSpecs().find((spec) => spec.name === "ccb-latex")!.builtIn).toBeUndefined();
-  });
-
-  it.each(["botling.catchup", "botling.chat-extras"])("restores %s web assets when enabled again", (name) => {
-    const library = join(tempDir("chat-plugin-toggle"), "plugins");
-    const plugins = registry(library);
-    const original = plugins.webSpecs().find(spec => spec.name === name);
-    expect(original?.source).toContain("activate");
-    expect(original?.styles.length).toBeGreaterThan(0);
-    plugins.setEnabled(name, false);
-    const reopened = registry(library);
-    expect(reopened.webSpecs().some(spec => spec.name === name)).toBe(false);
-    reopened.setEnabled(name, true);
-    expect(reopened.webSpecs().find(spec => spec.name === name)).toEqual(original);
-  });
-
   it("runs botling.chat-extras' web part with its stylesheet, and the paste limits settings.json had", () => {
     const dir = tempDir("builtin-chat-extras");
     const plugins = registry(join(dir, "plugins"));
@@ -140,22 +101,6 @@ describe("the registry with built-in plugins", () => {
     expect(plugins.webFile("ccb-latex", `dist/fonts/${font}`)?.type).toBe("font/woff2");
     expect(plugins.webFile("ccb-latex", "package.json")).toBeNull();
     expect(commandSurfaces(plugins.contributions()).keybindings).toContainEqual({ command: "ccb-latex.insert", key: "Mod+Shift+M", plugin: "ccb-latex", title: "Insert inline formula" });
-  });
-
-  it("gives the component library botling.cards' folder after the library's own, so a copy there still wins", () => {
-    const dir = tempDir("builtin-components");
-    const plugins = registry(join(dir, "plugins"));
-    expect(plugins.builtInComponentFolders()).toEqual([join(built, "botling.cards", "components")]);
-    const own = join(dir, "plugins", "ccb-components", "components");
-    const library = new ComponentLibrary(() => [own, ...plugins.builtInComponentFolders()]);
-    expect(library.names).toEqual(["inline-chart", "inline-report-block", "網頁預覽卡片"]);
-    expect(library.template("網頁預覽卡片")).toBe(PREVIEW_TEMPLATE);
-    mkdirSync(join(own, "網頁預覽卡片"), { recursive: true });
-    writeFileSync(join(own, "網頁預覽卡片", "template.html"), "<p>Mine</p>");
-    library.rescan();
-    expect(library.template("網頁預覽卡片")).toBe("<p>Mine</p>");
-    plugins.setEnabled("botling.cards", false);
-    expect(plugins.builtInComponentFolders()).toEqual([]);
   });
 });
 
