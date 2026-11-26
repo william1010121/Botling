@@ -14,6 +14,7 @@ import { PAGE_COMPONENT } from "./preview-url";
 import { writeFileAtomic } from "./durable/atomic";
 import { componentEditorAgent, pluginGuide } from "./maintainer-text";
 import { GUIDE_FOLDER, pluginGuideFiles } from "./plugin-guide-text";
+import { isMigratedName } from "./plugins/catalog";
 import { checkPluginIssues, ENGINE_RANGE, PERMISSIONS, title, type PluginManifest } from "./plugins/manifest";
 import type { Plugins } from "./plugins";
 import { swiftPrettyJSON } from "./swift-json";
@@ -299,7 +300,8 @@ export function readProposal(fetched: string, work: string, source: string, veri
       mcpServers = Object.keys((value.mcpServers as Record<string, unknown> | undefined) ?? value).sort();
     } catch { /* none */ }
   }
-  const problems = issues.filter(issue => !(issue.code === "NAME_RESERVED" && manifest.name === verifiedLegacyName)).map(issue => issue.message);
+  const allowReserved = manifest.name === verifiedLegacyName && isMigratedName(manifest.name);
+  const problems = issues.filter(issue => !allowReserved || issue.code !== "NAME_RESERVED").map(issue => issue.message);
   return { source, folder: fetched, work, manifest, author, mcpServers, problems };
 }
 

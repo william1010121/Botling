@@ -187,6 +187,28 @@ describe("former shipped names from the official catalog", () => {
     expect(t.cards()).toHaveLength(0);
   });
 
+  it("keeps the installed code external if a subsequent app ships the same name", async () => {
+    const name = "botling.whiteboard";
+    const t = setup(SAME, SAME, { name });
+    await t.installV1();
+    const builtIns = join(t.root, "later-app");
+    writeFolder(join(builtIns, name), t.v1);
+    const restarted = new PluginRegistry(join(t.root, "plugins"), join(t.root, "plugins.json"), new MemorySecretStore(), builtIns);
+    expect(restarted.plugin(name)).toMatchObject({ folder: t.library, builtIn: false, replacesBuiltIn: "1.0.0" });
+  });
+
+  it("preserves an edited external release when Update is pressed", async () => {
+    const name = "botling.report";
+    const t = setup(SAME, SAME, { name });
+    await t.installV1();
+    appendFileSync(join(t.library, "dist/web.js"), "// local edit");
+    const edited = folderHash(t.library);
+    await t.offer();
+    await t.store.install(name, { direct: true });
+    expect(t.entry().status?.kind).toBe("failed");
+    expect(folderHash(t.library)).toBe(edited);
+  });
+
   it.each(["disabled", "development", "staging"])("rechecks %s changes while approval is pending", async change => {
     const name = "botling.report";
     const t = setup(SAME, SAME, { name });

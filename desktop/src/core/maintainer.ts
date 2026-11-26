@@ -463,8 +463,7 @@ export class MaintainerDesk {
       this.git.prepare();
       const target = join(this.libraryFolder, name);
       if (proposal.beforeInstall) {
-        const problem = proposal.beforeInstall();
-        if (problem) return problem;
+        mkdirSync(this.libraryFolder, { recursive: true });
         checkedCopy = mkdtempSync(join(this.libraryFolder, ".install-"));
         cpSync(proposal.folder, checkedCopy, { recursive: true, filter: path => {
           const stat = lstatSync(path);
@@ -472,6 +471,8 @@ export class MaintainerDesk {
           return true;
         } });
         if (folderHash(checkedCopy) !== proposal.verifiedSha256) return "The staged files no longer match the official catalog.";
+        const problem = proposal.beforeInstall();
+        if (problem) return problem;
       }
       if (existsSync(join(target, "package.json"))) {
         // The version it replaces is kept (one), so Revert can put it back.
