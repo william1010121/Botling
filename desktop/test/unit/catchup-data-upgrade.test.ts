@@ -1,7 +1,8 @@
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { constants, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { Plugins, type PluginWorld } from "../../src/core/plugins";
+import { catchupUpgrade } from "../../src/core/plugins/catchup-upgrade";
 import { folderHash, OFFICIAL } from "../../src/core/plugins/catalog";
 import { PluginHostClient } from "../../src/core/plugins/host-client";
 import { tempDir } from "../helpers";
@@ -20,6 +21,8 @@ const io = vi.hoisted((): FileHooks => ({}));
 vi.mock("node:fs", async original => {
   const fs = await original<typeof import("node:fs")>();
   return { ...fs,
+    openSync: vi.fn(fs.openSync),
+    writeFileSync: vi.fn(fs.writeFileSync),
     readFileSync(...args: Parameters<typeof fs.readFileSync>) {
       const value = fs.readFileSync(...args);
       io.afterRead?.(value);
@@ -95,6 +98,42 @@ it("delivers the legacy range cache and only the eight converted preferences to 
   expect(readFileSync(t.target, "utf8")).toBe(cache);
   expect(readFileSync(join(t.root, "catchup-summaries.json"), "utf8")).toBe(cache);
   expect(JSON.parse(readFileSync(join(t.root, "settings.json"), "utf8"))).toEqual(legacy);
+});
+
+it("requests O_NOFOLLOW when opening each legacy source", () => {
+  const t = setup();
+  const opens = vi.mocked(openSync).mockClear();
+  catchupUpgrade(t.root);
+  for (const file of ["catchup-summaries.json", "settings.json"]) {
+    const flags = opens.mock.calls.filter(([path]) => path === join(t.root, file)).map(([, flags]) => flags);
+    expect(flags).toHaveLength(1);
+    expect(Number(flags[0]) & constants.O_NOFOLLOW).toBe(constants.O_NOFOLLOW);
+  }
+});
+
+it("opens no staging file when the storage directory resolves elsewhere", () => {
+  const t = setup();
+  io.canonicalPath = path => path === t.dir ? t.root : path;
+  const opens = vi.mocked(openSync).mockClear();
+  expect(() => catchupUpgrade(t.root)).toThrow("Unexpected storage folder");
+  expect(opens.mock.calls.filter(([path]) => dirname(String(path)) === t.dir)).toHaveLength(0);
+});
+
+it("writes nothing when the first identity check of the staging descriptor fails", () => {
+  const t = setup();
+  const writes = vi.mocked(writeFileSync).mockClear();
+  // The only descriptor opened inside the destination folder belongs to the staged cache.
+  const opens = vi.mocked(openSync).mockClear();
+  let rejected = false;
+  io.differentInode = fd => {
+    const stage = opens.mock.calls.findIndex(([path]) => dirname(String(path)) === t.dir);
+    if (stage < 0 || opens.mock.results[stage]?.value !== fd) return false;
+    rejected = true;
+    return true;
+  };
+  expect(() => catchupUpgrade(t.root)).toThrow("Unexpected staging file");
+  expect(rejected).toBe(true);
+  expect(writes).not.toHaveBeenCalled();
 });
 
 it("delivers only declared settings in the first host spec of a partial manifest", async () => {
