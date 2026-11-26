@@ -47,14 +47,14 @@ function header(name: string, size: number, type: string, mode = 0o644): Buffer 
   put(sum.toString(8).padStart(6, "0") + "\u0000 ", 148, 8);
   return block;
 }
-function tarballOf(files: Record<string, string>): Buffer {
+function tarballOf(files: Record<string, string>, name = "demo"): Buffer {
   const parts: Buffer[] = [header("botling-plugins-abc/", 0, "5", 0o755)];
-  const folders = new Set<string>(["demo"]);
-  for (const path of Object.keys(files)) for (let at = path.indexOf("/"); at > 0; at = path.indexOf("/", at + 1)) folders.add(`demo/${path.slice(0, at)}`);
+  const folders = new Set<string>([name]);
+  for (const path of Object.keys(files)) for (let at = path.indexOf("/"); at > 0; at = path.indexOf("/", at + 1)) folders.add(`${name}/${path.slice(0, at)}`);
   for (const folder of [...folders].sort()) parts.push(header(`botling-plugins-abc/${folder}/`, 0, "5", 0o755));
   for (const [path, text] of Object.entries(files)) {
     const data = Buffer.from(text);
-    parts.push(header(`botling-plugins-abc/demo/${path}`, data.length, "0"), data, Buffer.alloc((512 - (data.length % 512)) % 512));
+    parts.push(header(`botling-plugins-abc/${name}/${path}`, data.length, "0"), data, Buffer.alloc((512 - (data.length % 512)) % 512));
   }
   parts.push(Buffer.alloc(1024));
   return gzipSync(Buffer.concat(parts));
@@ -101,33 +101,38 @@ const C1 = "1".repeat(40), C2 = "2".repeat(40);
 const tarball = (commit: string) => `https://codeload.github.com/william1010121/botling-plugins/tar.gz/${commit}`;
 
 /** The core's registry, store and desk over a temp folder; `builtIn` v1 (when given) ships with the app, else nothing does. */
-function setup(from: Spec, to: Spec, options: { builtIn?: boolean } = {}) {
+function setup(from: Spec, to: Spec, options: { builtIn?: boolean; name?: string; override?: string } = {}) {
+  const name = options.name ?? "demo";
   const root = tempDir("plugin-update");
   dirs.push(root);
   mkdirSync(join(root, "plugins"), { recursive: true });
   const v1 = demoFiles("1.0.0", from), v2 = demoFiles("1.1.0", to);
+  for (const files of [v1, v2]) files["package.json"] = JSON.stringify({ ...JSON.parse(files["package.json"]!), name });
+  const index = (version: string, files: Record<string, string>, commit: string, spec: Spec) =>
+    JSON.stringify({ schema: 1, plugins: [{ ...entryOf(version, files, commit, spec), name, path: name }] });
   let builtIns: string | null = null;
   if (options.builtIn) {
     builtIns = join(root, "app-plugins");
-    writeFolder(join(builtIns, "demo"), v1);
+    writeFolder(join(builtIns, name), v1);
   }
   const notices: { text: string; choices?: { label: string }[]; answer?: (index: number) => void }[] = [];
   const main = { id: "MAIN", profile: { name: "Main bot" }, appNotice(text: string, choices?: { label: string }[], answer?: (index: number) => void) { notices.push({ text, choices, answer }); return "n"; } };
   const registry = new PluginRegistry(join(root, "plugins"), join(root, "plugins.json"), new MemorySecretStore(), builtIns);
   const desk = new MaintainerDesk({ root, maintainer: () => null, mainBot: () => main as never, bots: () => [], library: new ComponentLibrary(() => []), plugins: () => ({ registry }) as never, log: () => {} });
   const routes: Record<string, string | Buffer> = {
-    [OFFICIAL_INDEX_URL]: JSON.stringify({ schema: 1, plugins: [entryOf("1.0.0", v1, C1, from)] }),
-    [tarball(C1)]: tarballOf(v1),
-    [tarball(C2)]: tarballOf(v2),
+    [OFFICIAL_INDEX_URL]: index("1.0.0", v1, C1, from),
+    [tarball(C1)]: tarballOf(v1, name),
+    [tarball(C2)]: tarballOf(v2, name),
   };
-  const store = new PluginStore({ root, desk, registry: () => registry, indexOverride: () => null, appVersion: "2.7.0", fetcher: fakeFetch(routes), changed: () => {}, log: () => {} });
-  const entry = (view = store.view()) => view.entries.find((candidate) => candidate.name === "demo")!;
+  if (options.override) routes[options.override] = routes[OFFICIAL_INDEX_URL]!;
+  const store = new PluginStore({ root, desk, registry: () => registry, indexOverride: () => options.override, appVersion: "2.7.0", fetcher: fakeFetch(routes), changed: () => {}, log: () => {} });
+  const entry = (view = store.view()) => view.entries.find((candidate) => candidate.name === name)!;
   /** The catalog moves on to 1.1.0. */
-  const offer = async () => { routes[OFFICIAL_INDEX_URL] = JSON.stringify({ schema: 1, plugins: [entryOf("1.1.0", v2, C2, to)] }); return store.refresh(); };
+  const offer = async () => { routes[OFFICIAL_INDEX_URL] = index("1.1.0", v2, C2, to); return store.refresh(); };
   /** The usual path: install 1.0.0 on the install card. */
-  const installV1 = async () => { await store.refresh(); await store.install("demo"); notices.at(-1)!.answer!(0); };
+  const installV1 = async () => { await store.refresh(); await store.install(name); notices.at(-1)!.answer!(0); };
   const dataRoot = join(root, "plugin-data");
-  const library = join(root, "plugins", "demo");
+  const library = join(root, "plugins", name);
 
   // The server's rows (plugin-rows.ts) for what the registry runs, in memory.
   const { db, writer } = memoryStore();
@@ -142,6 +147,63 @@ beforeEach(() => { vi.stubEnv("BOTLING_GIT_PATH", "/nonexistent/git"); });
 afterEach(() => { vi.unstubAllEnvs(); });
 
 const SAME: Spec = { permissions: ["files", "bots"], host: true };
+
+describe("former shipped names from the official catalog", () => {
+  it.each(["cards", "catchup", "whiteboard", "usage", "deps", "chat-extras", "pin-area", "report"])("installs botling.%s on approval and updates as external", async suffix => {
+    const name = `botling.${suffix}`;
+    const t = setup(SAME, SAME, { name });
+    await t.store.refresh();
+    await t.store.install(name, { direct: true });
+    expect(existsSync(t.library)).toBe(false);
+    t.cards()[0]!.answer!(0);
+    expect(t.registry.plugin(name)).toMatchObject({ builtIn: false, enabled: true, manifest: { version: "1.0.0" } });
+    await t.offer();
+    await t.store.install(name, { direct: true });
+    expect(t.registry.plugin(name)).toMatchObject({ builtIn: false, manifest: { version: "1.1.0" } });
+    expect(t.cards()).toHaveLength(1);
+  });
+
+  it.each([
+    { name: "botling.dev" },
+    { name: "botling.report", override: "https://raw.githubusercontent.com/other/botling-plugins/main/index.json" },
+  ])("refuses an unapproved name or source (%o)", async options => {
+    const t = setup(SAME, SAME, options);
+    // The alternate catalog can serve exactly the same valid package.
+    t.routes[tarball(C1).replace("william1010121", "other")] = t.routes[tarball(C1)]!;
+    await t.store.refresh();
+    await t.store.install(options.name);
+    expect(t.entry().status?.kind).toBe("failed");
+    expect(t.cards()).toHaveLength(0);
+    expect(existsSync(t.library)).toBe(false);
+  });
+
+  it("keeps a shipped copy even when the catalog version is newer", async () => {
+    const name = "botling.report";
+    const t = setup(SAME, SAME, { name, builtIn: true });
+    await t.offer();
+    await t.store.install(name, { direct: true });
+    expect(t.registry.plugin(name)).toMatchObject({ builtIn: true, manifest: { version: "1.0.0" } });
+    expect(existsSync(t.library)).toBe(false);
+    expect(t.cards()).toHaveLength(0);
+  });
+
+  it.each(["disabled", "development", "staging"])("rechecks %s changes while approval is pending", async change => {
+    const name = "botling.report";
+    const t = setup(SAME, SAME, { name });
+    await t.store.refresh();
+    await t.store.install(name);
+    if (change === "disabled") t.registry.setEnabled(name, false);
+    if (change === "development") writeFolder(t.library, t.v1);
+    if (change === "staging") {
+      const work = join(t.root, "install-staging");
+      appendFileSync(join(work, readdirSync(work)[0]!, name, "dist/web.js"), "// changed");
+    }
+    t.cards()[0]!.answer!(0);
+    expect(t.entry().status?.kind).toBe("failed");
+    expect(t.registry.installedSource(name)).toBeNull();
+    expect(existsSync(t.library)).toBe(change === "development");
+  });
+});
 
 describe("a newer catalog version is an update offer", () => {
   it("installed: the entry says update and the count says 1; built in: the same", async () => {

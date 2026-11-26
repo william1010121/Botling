@@ -8,7 +8,7 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import type { PluginStoreEntryView, PluginStoreView } from "../contract";
-import { Catalog, catalogSource, HashMismatch, OFFICIAL_INDEX_URL, type CatalogEntry, type CatalogSource, type Fetch } from "./plugins/catalog";
+import { Catalog, catalogSource, isMigratedName, HashMismatch, OFFICIAL_INDEX_URL, type CatalogEntry, type CatalogSource, type Fetch } from "./plugins/catalog";
 import { compatible, title } from "./plugins/manifest";
 import { compareVersions } from "./plugins/versions";
 import type { PluginRegistry } from "./plugins/registry";
@@ -90,6 +90,7 @@ export class PluginStore {
     if (!entry.commit) return { state: "unreleased", installedVersion };
     // The library's own copy (Maintainer built it, or a developer keeps one there): never replaced from outside.
     if (plugin && !plugin.builtIn && !plugin.installedFrom) return { state: "devCopy", installedVersion };
+    if (plugin?.builtIn && isMigratedName(entry.name)) return { state: "builtIn", installedVersion };
     const newer = plugin ? (compareVersions(entry.version, plugin.manifest.version) ?? 0) > 0 : true;
     if (plugin && !newer) return { state: plugin.builtIn ? "builtIn" : "installed", installedVersion };
     if (this.tooOld(entry)) return { state: "tooOld", installedVersion };
@@ -140,15 +141,33 @@ export class PluginStore {
     if (state === "tooOld") return refuse(this.tooOld(entry) ?? "This Botling is too old for it.");
     if (state === "unreleased") return refuse(`"${entry.displayName}" has no released commit in the index yet.`);
     if (state === "installed" || state === "builtIn") return refuse(`"${entry.displayName}" ${entry.version} is already installed.`);
+    const migrated = isMigratedName(name);
+    const expectedRevision = migrated ? this.deps.registry()?.revisionOf(name) ?? null : null;
+    const recheck = (): string | null => {
+      if (catalog !== this.catalog || !catalog.source.official || catalog.current.fromCache || entry.path !== name ||
+          catalog.entry(name)?.commit !== entry.commit || catalog.entry(name)?.sha256 !== entry.sha256)
+        return "Refresh the official catalog to verify this release.";
+      if (!this.deps.registry()?.acceptsMigratedInstall(name, expectedRevision))
+        return "The existing plugin or its saved installation decision prevents this install.";
+      return null;
+    };
     this.setStatus(name, { kind: "checking", message: null });
+    if (migrated) {
+      if (catalog.current.fromCache) await catalog.refresh();
+      const problem = recheck();
+      if (problem) return refuse(problem);
+    }
     let staged: { work: string; folder: string };
     try {
       staged = await catalog.download(entry, join(this.deps.root, "install-staging"));
     } catch (error) {
       return refuse(error instanceof HashMismatch ? error.message : `Couldn't download "${entry.displayName}": ${(error as Error).message}`);
     }
-    const proposal = readProposal(staged.folder, staged.work, catalog.source.folderPage(entry.commit, entry.path));
+    const proposal = readProposal(staged.folder, staged.work, catalog.source.folderPage(entry.commit, entry.path), migrated ? name : undefined);
+    if (migrated) proposal.beforeInstall = recheck;
     const cleanup = () => rmSync(staged.work, { recursive: true, force: true });
+    const destinationProblem = proposal.beforeInstall?.();
+    if (destinationProblem) { cleanup(); return refuse(destinationProblem); }
     if (proposal.problems.length) { cleanup(); return refuse(`"${title(proposal.manifest)}" failed the checks and was not installed: ${proposal.problems.join("; ")}`); }
     if (proposal.manifest.name !== entry.name || proposal.manifest.version !== entry.version) {
       cleanup();

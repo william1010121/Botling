@@ -20,7 +20,7 @@ import type { SecretStore } from "./secrets";
 import { swiftPrettyJSON } from "../swift-json";
 import { listInspectQueries, runInspect, type InspectContext, type InspectResult } from "./introspect";
 import { libraryCopyWins } from "./versions";
-import { folderHash } from "./catalog";
+import { folderHash, isMigratedName, OFFICIAL } from "./catalog";
 import { PushedCopies } from "./overrides";
 
 /** A plugin's web part as the chat page loads it (`WebPluginSpec`). `styles` are paths in the plugin's folder. */
@@ -374,6 +374,19 @@ export class PluginRegistry {
     return this.state.installed?.[name] ?? null;
   }
 
+  /** Only a fresh destination or the unchanged, enabled external release that was offered may be written. */
+  acceptsMigratedInstall(name: string, expectedRevision: string | null): boolean {
+    if (this.state.disabled.includes(name) || (this.builtIns && lstatSync(join(this.builtIns, name), { throwIfNoEntry: false }))) return false;
+    const target = join(this.library, name);
+    const plugin = this.plugin(name);
+    if (!expectedRevision) return !plugin && !lstatSync(target, { throwIfNoEntry: false }) && !this.installedSource(name);
+    if (!plugin?.enabled || plugin.builtIn || plugin.folder !== target || this.revisionOf(name) !== expectedRevision) return false;
+    const prefix = `https://github.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/`;
+    const source = this.installedSource(name) ?? "";
+    return source.startsWith(prefix) && /^[0-9a-f]{40}$/.test(source.slice(prefix.length, prefix.length + 40))
+      && source.slice(prefix.length + 40) === `/${name}` && this.revisionVerified(name, target);
+  }
+
   /** An installed plugin was removed from the library: its record goes (its settings stay, for a later install). */
   noteRemoved(name: string) {
     if (this.state.installed) delete this.state.installed[name];
@@ -611,7 +624,7 @@ export class PluginRegistry {
         // Both Botling and the library have it: the library's copy runs only at the built-in's version or a newer one (versions.ts).
         const shipped = found.get(manifest.name);
         // The catalog's update of a built-in plugin, its files still what the catalog check verified: it keeps the built-in's rights.
-        const revision = !builtIn && !!shipped?.builtIn && libraryCopyWins(manifest.version, shipped.manifest.version) && this.revisionVerified(manifest.name, folder);
+        const revision = !isMigratedName(manifest.name) && !builtIn && !!shipped?.builtIn && libraryCopyWins(manifest.version, shipped.manifest.version) && this.revisionVerified(manifest.name, folder);
         const nameWarning = builtIn || revision ? null : presentNameWarning(manifest.name);
         if (nameWarning && !this.warnedNames.has(manifest.name)) { this.warnedNames.add(manifest.name); this.onNameWarning(manifest.name, nameWarning); }
         const print = PluginRegistry.fingerprint(folder, manifest);

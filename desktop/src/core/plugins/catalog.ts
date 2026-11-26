@@ -20,6 +20,13 @@ import { compareVersions } from "./versions";
 /** The catalog Botling trusts by default. */
 export const OFFICIAL = { owner: "william1010121", repo: "botling-plugins", ref: "main" } as const;
 export const OFFICIAL_INDEX_URL = `https://raw.githubusercontent.com/${OFFICIAL.owner}/${OFFICIAL.repo}/${OFFICIAL.ref}/index.json`;
+/** These former shipped names may enter as ordinary library plugins from the official catalog. */
+const migratedNames = new Set([
+  "botling.cards", "botling.catchup", "botling.whiteboard", "botling.usage", "botling.deps",
+  "botling.chat-extras", "botling.pin-area", "botling.report",
+]);
+export const isMigratedName = (name: string): boolean => migratedNames.has(name);
+
 /** The settings.json key that points the catalog elsewhere, for testing. */
 export const INDEX_URL_SETTING = "pluginIndexURL";
 
@@ -155,7 +162,7 @@ export class FetchProblem extends Error {
  * GETs `url` over HTTPS (or http on this computer, for a test server), following a redirect only to the same host,
  * reading at most `limit` bytes. Anything else is a FetchProblem.
  */
-export async function safeGet(fetcher: Fetch, url: string, limit: number, timeoutMs: number): Promise<Buffer> {
+export async function safeGet(fetcher: Fetch, url: string, limit: number, timeoutMs: number, allowRedirect = true): Promise<Buffer> {
   let current = new URL(url);
   const host = current.host;
   const local = current.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(current.hostname);
@@ -170,6 +177,7 @@ export async function safeGet(fetcher: Fetch, url: string, limit: number, timeou
       throw new FetchProblem(`Can't reach ${current.host}: ${(error as Error)?.message ?? error}`, true);
     }
     if (response.status >= 300 && response.status < 400) {
+      if (!allowRedirect) throw new FetchProblem("The official catalog request was redirected.");
       const location = response.headers.get("location");
       const next = location ? new URL(location, current) : null;
       if (!next || next.host !== host || next.protocol !== current.protocol) throw new FetchProblem(`Refused a redirect to another host (${next?.host ?? "nowhere"}).`);
@@ -217,7 +225,7 @@ export class Catalog {
   refresh(): Promise<CatalogState> {
     this.loading ??= (async () => {
       try {
-        const body = await safeGet(this.fetcher, this.source.indexURL, LIMITS.indexBytes, 20_000);
+        const body = await safeGet(this.fetcher, this.source.indexURL, LIMITS.indexBytes, 20_000, !this.source.official);
         let value: unknown;
         try { value = JSON.parse(body.toString("utf8")); } catch { throw new FetchProblem("index.json is not valid JSON."); }
         const entries = parseIndex(value);
@@ -243,7 +251,7 @@ export class Catalog {
   /** Downloads `entry`'s folder at its commit into a new folder under `staging` and checks its hash (`downloadPlugin`). */
   async download(entry: CatalogEntry, staging: string): Promise<{ work: string; folder: string }> {
     if (!entry.commit) throw new Error(`"${entry.displayName}" has no released commit in the index yet.`);
-    const tarball = await safeGet(this.fetcher, this.source.tarball(entry.commit), LIMITS.tarballBytes, 120_000);
+    const tarball = await safeGet(this.fetcher, this.source.tarball(entry.commit), LIMITS.tarballBytes, 120_000, !isMigratedName(entry.name));
     return stagePlugin(tarball, entry, staging);
   }
 }

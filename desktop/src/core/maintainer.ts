@@ -23,7 +23,7 @@
 // Since Phase 5a: specs (the built-in plugin botling.component-studio), reports, revert and component shots (main/shot.ts). 2.0 gaps: design flows; installs take a folder or
 // a git URL (npm packages and archives: not yet).
 import { askAlreadyInLibrary, askChange, askListFull, askNew, askPinOnly, componentGiven, componentNotAdded, componentTakenOff, folderAlreadyAllowed, hotUpdateBroken, listFull, listNotInLibrary, listPinOnly, noSuchBotNoListChange, pluginAllowed, pluginLive, refreshAsk } from "./prompt-arch/notes";
-import { mkdirSync, cpSync, renameSync, rmSync, readFileSync, existsSync } from "node:fs";
+import { lstatSync, mkdtempSync, mkdirSync, cpSync, renameSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -31,6 +31,7 @@ import type { Bot } from "./bot";
 import type { ComponentLibrary } from "./components/library";
 import { COMPONENT_LIMIT, countedComponents, safeName } from "./components/library";
 import { writeFileAtomic } from "./durable/atomic";
+import { folderHash } from "./plugins/catalog";
 import { title } from "./plugins/manifest";
 import type { BotRequest } from "./reply";
 import { MAINTAINER_ID } from "./store/records";
@@ -450,6 +451,7 @@ export class MaintainerDesk {
     const plugins = this.deps.plugins();
     const name = proposal.manifest.name;
     const shown = title(proposal.manifest);
+    let checkedCopy: string | undefined;
     try {
       const existing = plugins?.registry.plugin(name);
       // A built-in plugin may be replaced by one of the same name, as 1.x.
@@ -460,6 +462,17 @@ export class MaintainerDesk {
       }
       this.git.prepare();
       const target = join(this.libraryFolder, name);
+      if (proposal.beforeInstall) {
+        const problem = proposal.beforeInstall();
+        if (problem) return problem;
+        checkedCopy = mkdtempSync(join(this.libraryFolder, ".install-"));
+        cpSync(proposal.folder, checkedCopy, { recursive: true, filter: path => {
+          const stat = lstatSync(path);
+          if (!stat.isFile() && !stat.isDirectory()) throw new Error("The staged plugin contains a link or special file.");
+          return true;
+        } });
+        if (folderHash(checkedCopy) !== proposal.verifiedSha256) return "The staged files no longer match the official catalog.";
+      }
       if (existsSync(join(target, "package.json"))) {
         // The version it replaces is kept (one), so Revert can put it back.
         let version = "?";
@@ -469,8 +482,11 @@ export class MaintainerDesk {
         renameSync(target, this.previousFolder(name));
         writeFileAtomic(this.previousRecord(name), JSON.stringify({ version, source: plugins?.registry.installedSource(name) ?? null, sha256: plugins?.registry.revisionOf(name) ?? null }));
       }
-      rmSync(target, { recursive: true, force: true });
-      cpSync(proposal.folder, target, { recursive: true });
+      if (checkedCopy) renameSync(checkedCopy, target);
+      else {
+        rmSync(target, { recursive: true, force: true });
+        cpSync(proposal.folder, target, { recursive: true });
+      }
       this.git.run(["add", "-A", "--", name]);
       this.git.run(["commit", "-q", "-m", `Install ${name} ${proposal.manifest.version} (${proposal.source})`, "--", name]);
       plugins?.registry.noteInstalled(name, proposal.source, proposal.verifiedSha256 ?? null);
@@ -481,6 +497,7 @@ export class MaintainerDesk {
       main?.appNotice(`"${shown}" could not be installed: ${problem}`);
       return problem;
     } finally {
+      if (checkedCopy) rmSync(checkedCopy, { recursive: true, force: true });
       rmSync(proposal.work, { recursive: true, force: true });
     }
   }

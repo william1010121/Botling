@@ -14,7 +14,7 @@ import { PAGE_COMPONENT } from "./preview-url";
 import { writeFileAtomic } from "./durable/atomic";
 import { componentEditorAgent, pluginGuide } from "./maintainer-text";
 import { GUIDE_FOLDER, pluginGuideFiles } from "./plugin-guide-text";
-import { checkPlugin, ENGINE_RANGE, PERMISSIONS, title, type PluginManifest } from "./plugins/manifest";
+import { checkPluginIssues, ENGINE_RANGE, PERMISSIONS, title, type PluginManifest } from "./plugins/manifest";
 import type { Plugins } from "./plugins";
 import { swiftPrettyJSON } from "./swift-json";
 
@@ -238,6 +238,8 @@ export interface InstallProposal {
   replacing?: string;
   /** The folder hash the catalog check verified (plugin-store.ts): recorded at install so a built-in's update keeps its rights while the files stay as checked. */
   verifiedSha256?: string;
+  /** Recheck the destination and catalog selection when the user answers a migrated plugin's card. */
+  beforeInstall?: () => string | null;
 }
 
 /** The text of the question (`InstallProposal.summary`). */
@@ -283,8 +285,8 @@ export function fetchPlugin(source: string, staging: string, git: string | null)
 }
 
 /** Reads a fetched plugin folder for the install card: its manifest, author, MCP servers and the check's problems. */
-export function readProposal(fetched: string, work: string, source: string): InstallProposal {
-  const problems = checkPlugin(fetched);
+export function readProposal(fetched: string, work: string, source: string, verifiedLegacyName?: string): InstallProposal {
+  const issues = checkPluginIssues(fetched);
   let raw: Record<string, unknown> = {};
   try { raw = JSON.parse(readFileSync(join(fetched, "package.json"), "utf8")); } catch { /* checked above */ }
   const manifest: PluginManifest = typeof raw.name === "string" && typeof raw.version === "string" ? raw as unknown as PluginManifest : { name: fetched.split("/").at(-1) ?? "plugin", version: "?" };
@@ -297,6 +299,7 @@ export function readProposal(fetched: string, work: string, source: string): Ins
       mcpServers = Object.keys((value.mcpServers as Record<string, unknown> | undefined) ?? value).sort();
     } catch { /* none */ }
   }
+  const problems = issues.filter(issue => !(issue.code === "NAME_RESERVED" && manifest.name === verifiedLegacyName)).map(issue => issue.message);
   return { source, folder: fetched, work, manifest, author, mcpServers, problems };
 }
 
