@@ -6,7 +6,7 @@
 // A commit that touches only plugin sources (desktop/builtin-plugins/**, desktop/src/renderer/plugins/**; tests, docs and
 // notes beside them do not count) must leave both halves of the manifest's shell part as they were:
 //   - the value of `MIN_FE_VERSION` (found by name under desktop/src, so a card may move the constant), and
-//   - the shell hash (fe-shell-manifest.mjs: the code the web-v3 build bundles plus the non-code files it ships, never a plugin source; the list is the working tree's).
+//   - the shell hash (fe-shell-manifest.mjs: the code the desktop renderer build bundles plus the non-code files it ships, never a plugin source; the list is the working tree's).
 // A commit that touches anything else may change them. Every non-merge commit of <base>..<head> is checked against its first
 // parent; `--whole` checks <base> → <head> as one change instead. Both values are read from git, nothing is checked out.
 // The build's manifest is not committed, so the committed baseline (desktop/fe-shell-baseline.json: `minFeVersion` only) is what the
@@ -21,14 +21,14 @@ import { findMinFeVersion, fsTree, gitTree, isNeutralPath, isPluginSourcePath, p
 
 const git = (repo, ...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
 
-/** The shell hash of a tree, over the files the web-v3 build reads (M7-10c). The list comes from the working tree of `repo` (CI checks out the
+/** The shell hash of a tree, over the files the desktop renderer build reads (M7-10c). The list comes from the working tree of `repo` (CI checks out the
  * head), once, and only when a plugin-only commit needs it; it is applied to both sides of a commit, so the hash moves exactly when a file
  * the head's shell is made of changes. An empty list (no build entry in the repo) throws: it would make every hash equal. */
 const shellHashOf = (repo) => {
   let files;
   return (tree) => {
     files ??= shellInputs(repo);
-    if (files.length === 0) throw new Error(`the web-v3 build's entry files are not in ${repo} (cannot tell that the shell hash is unchanged)`);
+    if (files.length === 0) throw new Error(`the desktop renderer build's entry files are not in ${repo} (cannot tell that the shell hash is unchanged)`);
     return shellHash(tree, files);
   };
 };

@@ -18,7 +18,6 @@ export const SETTINGS_GROUPS: { title: string; pages: (SettingsPage & { id: Core
   { title: "Connect", pages: [
     { id: "setup", title: "Engine setup", terms: "doctor command-line tools claude codex antigravity install version login sign in check health acp runtime path verify" },
     { id: "plugins", title: "Plugins", terms: "plugins extensions settings secrets commands panels" },
-    { id: "phone", title: "Phone", terms: "phone mobile pair pairing qr code scan devices revoke route lan tailscale tunnel 手機 配對 撤銷" },
     { id: "machines", title: "Machines", terms: "machines remote workers other computer server ssh host relay pair pairing code fingerprint install agent revoke linux 機器 遠端 配對 撤銷" },
   ] },
   { title: "Advanced", pages: [

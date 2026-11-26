@@ -3,8 +3,7 @@
 //   - Registered on `:shell` in the renderer kernel; survives plugin unload/reload.
 //   - Strict per-plugin namespace isolation (in-page and through FrameBroker + pluginFrameHost + panelPage).
 //   - 1 MiB per-plugin UTF-8 JSON byte quota, refused with a clear error.
-//   - Desktop JSON file persistence in the window's own data folder (symlink-safe, IPC-gated) and web-v3 IndexedDB
-//     persistence (`botling3-shell-storage` via device-store.ts).
+//   - Desktop JSON file persistence in the window's own data folder (symlink-safe, IPC-gated).
 //   - Storage backend failures (private window, IDB/disk errors) log a warning and degrade to memory without crashing.
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,14 +27,6 @@ import {
   shellStorage,
   type ShellStorageBackend,
 } from "../../src/renderer/shell/storage";
-import {
-  DEVICE_DB,
-  SHELL_STORAGE_DB,
-  createWebShellStorageBackend,
-  forgetDevice,
-  loadShellStorageNamespace,
-  saveShellStorageNamespace,
-} from "../../web-v3/shell/device-store";
 import { until } from "../helpers";
 
 const dirs: string[] = [];
@@ -57,91 +48,6 @@ function makeFrame() {
 
 function sendFromFrame(frame: HTMLIFrameElement, data: unknown, origin = "null") {
   window.dispatchEvent(new MessageEvent("message", { data, origin, source: frame.contentWindow as MessageEventSource }));
-}
-
-function memoryIdb(options: { failOpen?: Error; failWrite?: Error } = {}): IDBFactory {
-  const databases = new Map<string, { version: number; stores: Map<string, Map<IDBValidKey, unknown>> }>();
-  const fire = (fn: ((ev: Event) => void) | null | undefined) => { if (fn) setTimeout(() => fn(new Event("idb")), 0); };
-  const makeReq = <T>(run: (req: any) => void) => {
-    const req: any = { result: undefined, error: null, onsuccess: null, onerror: null, onupgradeneeded: null, onblocked: null };
-    setTimeout(() => run(req), 0);
-    return req;
-  };
-  return {
-    open(name: string, version = 1) {
-      return makeReq<IDBDatabase>((req) => {
-        if (options.failOpen) {
-          req.error = options.failOpen;
-          fire(req.onerror);
-          return;
-        }
-        let entry = databases.get(name);
-        const upgraded = !entry || entry.version < version;
-        if (!entry) { entry = { version, stores: new Map() }; databases.set(name, entry); }
-        entry.version = Math.max(entry.version, version);
-        const dbData = entry;
-        const db = {
-          get objectStoreNames() { return { contains: (n: string) => dbData.stores.has(n) } as DOMStringList; },
-          onversionchange: null,
-          close() {},
-          createObjectStore(storeName: string) {
-            if (!dbData.stores.has(storeName)) dbData.stores.set(storeName, new Map());
-            return {} as IDBObjectStore;
-          },
-          transaction(storeName: string | string[]) {
-            const target = Array.isArray(storeName) ? storeName[0]! : storeName;
-            let pending = 0;
-            let failed = false;
-            const doneOne = () => {
-              pending -= 1;
-              if (pending === 0 && !failed) fire(tx.oncomplete);
-            };
-            const tx: any = {
-              oncomplete: null,
-              onerror: null,
-              onabort: null,
-              objectStore() {
-                const map = dbData.stores.get(target)!;
-                return {
-                  get(k: IDBValidKey) {
-                    pending += 1;
-                    return makeReq((r) => { r.result = map.get(k); fire(r.onsuccess); doneOne(); });
-                  },
-                  put(v: unknown, k: IDBValidKey) {
-                    pending += 1;
-                    return makeReq((r) => {
-                      if (options.failWrite) {
-                        failed = true;
-                        tx.error = options.failWrite;
-                        r.error = options.failWrite;
-                        fire(r.onerror);
-                        fire(tx.onerror);
-                        return;
-                      }
-                      map.set(k, v);
-                      fire(r.onsuccess);
-                      doneOne();
-                    });
-                  },
-                  delete(k: IDBValidKey) {
-                    pending += 1;
-                    return makeReq((r) => { map.delete(k); fire(r.onsuccess); doneOne(); });
-                  },
-                };
-              },
-            };
-            return tx;
-          },
-        } as unknown as IDBDatabase;
-        req.result = db;
-        if (upgraded) req.onupgradeneeded?.({ target: req } as unknown as IDBVersionChangeEvent);
-        fire(req.onsuccess);
-      });
-    },
-    deleteDatabase(name: string) {
-      return makeReq((req) => { databases.delete(name); fire(req.onsuccess); });
-    },
-  } as unknown as IDBFactory;
 }
 
 afterEach(async () => {
@@ -396,35 +302,14 @@ describe("shell.storage kernel service", () => {
     expect(() => disk.save("plugin.desk", JSON.stringify({ a: 1 }))).toThrow(/not a regular file/);
   });
 
-  it("persists to IndexedDB (`botling3-shell-storage`) via device-store.ts and clears on forgetDevice", async () => {
-    expect(SHELL_STORAGE_DB).toBe("botling3-shell-storage");
-    const idb = memoryIdb();
-    const backend = createWebShellStorageBackend(idb);
-    const first = createShellStorage({ backend });
-    await first("plugin.web").set("rail", { collapsed: true });
-    await first("plugin.other").set("theme", "dark");
-
-    // Survives reload (new createShellStorage reading the same IndexedDB).
-    const second = createShellStorage({ backend: createWebShellStorageBackend(idb) });
-    expect(await second("plugin.web").get("rail")).toEqual({ collapsed: true });
-    expect(await second("plugin.other").get("theme")).toBe("dark");
-    expect(await loadShellStorageNamespace("plugin.web", idb)).toBe('{"rail":{"collapsed":true}}');
-
-    // Removing all keys cleans the namespace record.
-    await second("plugin.web").remove("rail");
-    expect(await loadShellStorageNamespace("plugin.web", idb)).toBeNull();
-
-    // forgetDevice wipes both DEVICE_DB and SHELL_STORAGE_DB.
-    await saveShellStorageNamespace("plugin.other", '{"theme":"dark"}', idb);
-    await forgetDevice([DEVICE_DB], idb);
-    expect(await loadShellStorageNamespace("plugin.other", idb)).toBeNull();
-  });
-
   it("degrades to memory with a logged warning (no crash, no value leak) on private-window or backend quota failures", async () => {
     const warnings: string[] = [];
-    // Case 1: private browsing / IndexedDB unavailable or SecurityError.
+    // Case 1: backend open/load throws SecurityError.
     const privateStorage = createShellStorage({
-      backend: createWebShellStorageBackend(memoryIdb({ failOpen: new DOMException("The operation is insecure.", "SecurityError") })),
+      backend: {
+        async load() { throw new DOMException("The operation is insecure.", "SecurityError"); },
+        async save() { throw new DOMException("The operation is insecure.", "SecurityError"); },
+      },
       warn: (msg) => warnings.push(msg),
     });
     await privateStorage("plugin.priv").set("secretKey", "super-secret-value");
@@ -435,10 +320,13 @@ describe("shell.storage kernel service", () => {
     expect(warnings[0]).toContain("degrading to memory");
     expect(warnings[0]).not.toContain("super-secret-value");
 
-    // Case 2: IndexedDB write throws browser QuotaExceededError for a legal (< 1 MiB) write.
+    // Case 2: backend write throws QuotaExceededError for a legal (< 1 MiB) write.
     const quotaWarnings: string[] = [];
     const quotaStorage = createShellStorage({
-      backend: createWebShellStorageBackend(memoryIdb({ failWrite: new DOMException("Storage quota full", "QuotaExceededError") })),
+      backend: {
+        async load() { return null; },
+        async save() { throw new DOMException("Storage quota full", "QuotaExceededError"); },
+      },
       warn: (msg) => quotaWarnings.push(msg),
     });
     await quotaStorage("plugin.q").set("k1", "value-kept-in-memory");

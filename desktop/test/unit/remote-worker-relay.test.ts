@@ -9,13 +9,13 @@ import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ClaudeWorkers } from "../../src/core/agent/claude-workers";
 import { ClaudeHead } from "../../src/core/agent/head";
-import type { SocketLike } from "../../src/mobile-relay/connector";
+
 import { AgentServer, machineConfig } from "../../src/remote/agent/server";
 import { gitRpc } from "../../src/remote/agent/git";
 import { APP_VERSION } from "../../src/remote/protocol";
 import { AgentRelay, pairMachine, readRelayConfig } from "../../src/remote/relay/agent";
 import { decodeOffer } from "../../src/remote/relay/wire";
-import { MiniWebSocket } from "../../src/remote/relay/ws";
+import { MiniWebSocket, type SocketLike } from "../../src/remote/relay/ws";
 import { agentUpgrader } from "../../src/remote/agent/install";
 import { createServer } from "node:http";
 import { createHash } from "node:crypto";

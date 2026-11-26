@@ -2,7 +2,6 @@
 // change, replay, reordering, wrong pairing secret or wrong key is refused.
 import { describe, expect, it } from "vitest";
 import { b64u, deriveChannel, deviceIdOf, E2EError, generateKeyPair, offerIdOf, pairTokenOf, randomBytes, type KeyPair, type Transcript } from "../../src/mobile-relay/e2e";
-import { parseRelayFragment, relayPairingURL } from "../../src/mobile-relay/protocol";
 
 async function parties(mode: "pair" | "session" = "session") {
   const desk = { static: await generateKeyPair(), ephemeral: await generateKeyPair() };
@@ -94,15 +93,8 @@ describe("relay end-to-end channel", () => {
     await expect(deriveChannel("desk", desk, { ...t, phoneStatic: new Uint8Array(31) })).rejects.toThrow(E2EError);
   });
 
-  it("pairing link: secret only in the fragment, derived ids reveal nothing of it, parse round-trips", async () => {
-    const secret = randomBytes(32), room = b64u.encode(randomBytes(32)), deskKey = b64u.encode((await generateKeyPair()).publicKey);
-    const url = relayPairingURL("https://relay.example/mobile/", { room, deskKey, secret: b64u.encode(secret) });
-    const parsed = new URL(url);
-    expect(parsed.search).toBe("");
-    expect(parsed.pathname).toBe("/mobile/");
-    expect(parseRelayFragment(parsed.hash)).toEqual({ room, deskKey, secret: b64u.encode(secret) });
-    expect(parseRelayFragment("#relay=x&k=y&s=z")).toBeNull();
-    expect(parseRelayFragment(`#relay=${room}&k=${deskKey}&s=${b64u.encode(secret)}&w=${encodeURIComponent("ws://evil.example/ws")}`)).toBeNull();
+  it("derived pairing token and offer id reveal nothing of the secret", async () => {
+    const secret = randomBytes(32);
     const token = await pairTokenOf(secret), offer = await offerIdOf(secret);
     expect(token).not.toBe(b64u.encode(secret));
     expect(offer).toHaveLength(22);

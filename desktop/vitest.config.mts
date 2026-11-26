@@ -22,11 +22,6 @@ const skipHeavy = process.platform === "darwin" && !process.env.CI && process.en
 // Reads the packaged helper, which only a macOS arm64 build produces.
 const needsHelper = existsSync("out/core/agy-file-helper.base64") ? [] : ["test/unit/agy-runtime-install.test.ts"];
 
-// Tests kept beside their code: all of src/mobile-bridge, plus mobile/pair.test.ts. The rest of mobile/*.test.{ts,tsx}
-// runs under mobile/vitest.config.ts (Web mode define); test/acceptance, test/record and test/provider-validation have
-// their own configs or are manual. Keep package.json's test:unit (which CI runs) in step.
-const colocated = ["src/mobile-bridge/**/*.test.ts", "mobile/pair.test.ts"];
-
 // relay/src (the relay server some tests start) imports `ws`. relay/ has no install of its own in a checkout made with
 // `npm ci` here (link-deps.sh links one in a worktree), so Node would look up the folders above it and could find
 // another, older ws (~/node_modules); the tests use this install's ws 8 (relay/package.json pins 8.x too).
@@ -36,7 +31,7 @@ export default defineConfig({
   cacheDir: ".cache/vite",
   resolve: { alias: wsDir ? [{ find: /^ws$/, replacement: join(wsDir, "wrapper.mjs") }] : [] },
   test: {
-    include: ["test/unit/**/*.test.ts", ...colocated, "test/live/**/*.test.ts", "builtin-plugins/*/test/**/*.test.ts"],
+    include: ["test/unit/**/*.test.ts", "test/live/**/*.test.ts", "builtin-plugins/*/test/**/*.test.ts"],
     exclude: [
       "**/node_modules/**",
       ...(process.platform === "darwin" ? [] : macOnly),

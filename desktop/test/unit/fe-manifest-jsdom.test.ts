@@ -22,7 +22,7 @@ describe("fe-build-manifest under jsdom", () => {
   it("shellInputs lists the shell's files (no plugin sources) from inside jsdom", () => {
     const files = shellInputs(resolve(desktop, ".."));
     expect(files.length).toBeGreaterThan(10);
-    expect(files).toContain("desktop/web-v3/shell/main.tsx");
+    expect(files).toContain("desktop/src/renderer/main.tsx");
     expect(files.some((path) => path.startsWith("desktop/src/renderer/plugins/"))).toBe(false);
   }, 60_000);
 });

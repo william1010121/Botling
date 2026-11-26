@@ -13,7 +13,7 @@ describe("Settings' pages", () => {
     expect(settingsNav(plugins.settingsSections!).map((group) => [group.title, group.pages.map((page) => page.title)])).toEqual([
       ["App", ["General", "Appearance", "Shortcuts"]],
       ["Bots", ["Models & workers", "Permissions", "Chat & reports", "Skills"]],
-      ["Connect", ["Engine setup", "Plugins", "Meter", "Phone", "Machines"]],
+      ["Connect", ["Engine setup", "Plugins", "Meter", "Machines"]],
       ["Advanced", ["Updates", "Developer"]],
     ]);
     expect(settingsNav(plugins.settingsSections!).flatMap((group) => group.pages).find((page) => page.title === "Meter")).toMatchObject({ id: "meter/meter.page", indent: true });
@@ -31,7 +31,7 @@ describe("Settings' pages", () => {
   it("older page ids open the page that has their settings now", () => {
     expect(resolveSection("engines")).toBe("models");
     expect(resolveSection("doctor")).toBe("setup");
-    expect(resolveSection("phone")).toBe("phone");
+    expect(resolveSection("machines")).toBe("machines");
     expect(resolveSection("meter/meter.page")).toBe("meter/meter.page");
   });
 });

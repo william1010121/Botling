@@ -107,8 +107,6 @@ jobs:
         env:
           NODE_OPTIONS: --max-old-space-size=6144
       - run: npm run test:reports
-      - run: npx playwright-core install chromium-headless-shell
-      - run: npm run test:web-isolation
       - name: Require signing credentials (a tag build is never ad-hoc signed)
         env:
           REF_TYPE: ${{ github.ref_type }}

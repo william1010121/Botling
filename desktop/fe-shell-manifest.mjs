@@ -2,9 +2,9 @@
 //
 // fe-build-manifest.json gets `shell: { minFeVersion, hash }`:
 //   - minFeVersion: the value of `MIN_FE_VERSION`, found BY NAME in desktop/src (a card may move the constant to another file);
-//   - hash: a hash of every file the shell is made of (`shellInputs`), minus plugin sources: the code the web-v3 build bundles (esbuild's
-//     metafile; M7-10c, it was a list of folders, which missed 23 files such as desktop/src/session/*) and the non-code files the page ships
-//     (CSS, HTML, icons and the build's own files: the list is web-v3/page-assets.mjs, which build.mjs copies from, so it cannot drift).
+//   - hash: a hash of every file the shell is made of (`shellInputs`), minus plugin sources: the code the desktop renderer build bundles
+//     (esbuild's metafile) and the non-code files it ships (CSS, HTML and the build's own files: PAGE_ASSETS, which build-renderer.mjs
+//     copies from, so it cannot drift).
 // A plugin-only change (builtin-plugins/** or src/renderer/plugins/**) is not part of the shell, so it can never move either
 // value. scripts/check-shell-version.mjs fails a commit that touches only plugin sources and moves one anyway.
 //
@@ -21,10 +21,22 @@ import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, relative, sep } from "node:path";
 import { inlineTokens } from "../Web/kit/build.mjs";
-import { PAGE_ASSETS, PAGE_BUILD_FILES } from "./web-v3/page-assets.mjs";
 
-/** The entries of the web-v3 build (web-v3/build.mjs): the phone/browser page's shell, chat page, PDF viewer and service worker. */
-export const WEB_V3_ENTRIES = ["desktop/web-v3/shell/main.tsx", "desktop/web-v3/chat-entry.ts", "desktop/web-v3/pdf-viewer/viewer.ts", "desktop/web-v3/sw.ts"];
+/** The entries of the desktop renderer build (build-renderer.mjs): the React shell and the chat frame. */
+export const SHELL_ENTRIES = ["desktop/src/renderer/main.tsx", "desktop/src/renderer/chat-frame/entry.ts"];
+/**
+ * The non-code files the desktop renderer ships: ONE list read by both build-renderer.mjs and shellAssetPaths.
+ * @type {ReadonlyArray<{ from: string, to: string, tokens?: boolean, append?: string }>}
+ */
+export const PAGE_ASSETS = [
+  { from: "desktop/src/renderer/index.html", to: "index.html" },
+  { from: "desktop/src/renderer/styles.css", to: "styles.css", tokens: true, append: "desktop/src/renderer/ModelPicker.css" },
+  { from: "desktop/src/renderer/chat-frame/chat.html", to: "chat.html" },
+  { from: "desktop/src/renderer/chat-frame/frame.css", to: "frame.css" },
+  { from: "Web/src/chat.css", to: "chat.css", tokens: true },
+];
+/** The code that makes the renderer output, beside its assets: a change to how files are copied or listed changes what ships. */
+export const PAGE_BUILD_FILES = ["desktop/build-renderer.mjs", "desktop/fe-build-manifest.mjs", "desktop/fe-shell-manifest.mjs", "desktop/fe-manifest-define.mjs"];
 /** Where `MIN_FE_VERSION` is looked for (by name). */
 export const MIN_FE_VERSION_ROOT = "desktop/src";
 export const MIN_FE_VERSION_NAME = "MIN_FE_VERSION";
@@ -57,7 +69,7 @@ function buildInputs(options) {
 }
 
 /**
- * The non-code files of the shell (repo-relative, sorted): the assets of web-v3/page-assets.mjs, the files their `@import`s reach (found with the
+ * The non-code files of the shell (repo-relative, sorted): the assets of PAGE_ASSETS, the files their `@import`s reach (found with the
  * build's own `inlineTokens`) and the build files. Read from the working tree under `repoRoot`; a file that is not there is skipped (a scratch
  * root has few of them: a real build fails on a missing one), plugin sources are never in it.
  */
@@ -79,17 +91,17 @@ export function shellAssetPaths(repoRoot) {
 }
 
 /**
- * The files the shell is made of: what the web-v3 build reads (esbuild's metafile inputs for WEB_V3_ENTRIES, the options of
- * web-v3/build.mjs) plus its non-code files (`shellAssetPaths`), as sorted repo-relative paths, without plugin sources, node_modules and
+ * The files the shell is made of: what the desktop renderer build reads (esbuild's metafile inputs for SHELL_ENTRIES)
+ * plus its non-code files (`shellAssetPaths`), as sorted repo-relative paths, without plugin sources, node_modules and
  * anything outside the repository. Read from the working tree under `repoRoot`; an entry that is not there is skipped (a scratch root
  * has none), a build error throws.
  */
 export function shellInputs(repoRoot) {
   const cwd = realpathSync.native(repoRoot); // esbuild names files by real path: relative to a typed /var/... they would be "../../private/var/..."
-  const entryPoints = WEB_V3_ENTRIES.map((entry) => join(cwd, entry)).filter((entry) => existsSync(entry));
+  const entryPoints = SHELL_ENTRIES.map((entry) => join(cwd, entry)).filter((entry) => existsSync(entry));
   if (entryPoints.length === 0) return [];
   const inputs = buildInputs({ entryPoints, absWorkingDir: cwd, outdir: join(cwd, "unused-output"), write: false, metafile: true, bundle: true, format: "iife",
-    jsx: "automatic", target: ["chrome130", "safari17"], nodePaths: [join(cwd, "desktop/node_modules")], logLevel: "silent", logOverride: { "empty-glob": "silent" } });
+    jsx: "automatic", target: ["chrome130"], nodePaths: [join(cwd, "desktop/node_modules")], logLevel: "silent", logOverride: { "empty-glob": "silent" } });
   const paths = inputs.filter((path) => !path.startsWith("<")).map((path) => path.replaceAll("\\", "/"))
     .filter((path) => !path.startsWith("../") && !path.includes("node_modules/") && !isPluginSourcePath(path));
   return [...new Set([...paths, ...shellAssetPaths(cwd)])].sort();

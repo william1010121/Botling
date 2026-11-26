@@ -8,9 +8,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { hostname, platform, arch } from "node:os";
 import { join } from "node:path";
 import { b64u, deriveChannel, exportPrivateKey, generateKeyPair, importKeyPair, offerIdOf, pairTokenOf, type Channel, type KeyPair } from "../../mobile-relay/e2e";
-import type { SocketLike } from "../../mobile-relay/connector";
 import type { AgentLink, AgentServer } from "../agent/server";
-import { openSocket } from "./ws";
+import { openSocket, type SocketLike } from "./ws";
 import {
   MACHINE_WIRE, MUX_CLOSE, MUX_OPEN, MuxSender, Pacer, decodeOffer, fingerprintOf, machineNameFrom, muxItems, sasOf, showFingerprint,
 } from "./wire";

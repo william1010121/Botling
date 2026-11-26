@@ -17,7 +17,6 @@ const sheets = [
   "desktop/src/renderer/styles.css",
   "desktop/src/renderer/ModelPicker.css",
   "desktop/src/renderer/chat-frame/frame.css",
-  "desktop/mobile/web.css",
   "desktop/builtin-plugins/botling.board/src/board.css",
   "desktop/builtin-plugins/botling.catchup/catchup.css",
   "desktop/builtin-plugins/botling.chat-extras/src/chat-extras.css",
@@ -42,8 +41,6 @@ const allowed: Record<string, string> = {
   "desktop/src/renderer/styles.css: .theme-thumb-dark .theme-thumb-main span": "the dark look's thumbnail",
   "desktop/src/renderer/styles.css: .theme-thumb-dark .theme-thumb-main span + span": "the dark look's thumbnail",
   "desktop/src/renderer/styles.css: .theme-thumb-system": "half light, half dark thumbnail",
-  // The phone's code scanner is a full-screen camera view, black behind the video in either look.
-  "desktop/mobile/web.css: .web-scan": "camera view",
 };
 
 const hex = /#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b/gi;

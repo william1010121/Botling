@@ -7,7 +7,7 @@ import { SETTINGS_GROUPS } from "./plugins/settings/pages";
 /** A plugin's page of Settings: one `settings.section` view row (the settings plugin's slot holds them, settings-feed.ts). */
 export type PluginSettingsRow = NonNullable<PluginsView["settingsSections"]>[number];
 
-export type CoreSection = "general" | "appearance" | "shortcuts" | "models" | "permissions" | "chat" | "skills" | "setup" | "plugins" | "phone" | "machines" | "updates" | "developer";
+export type CoreSection = "general" | "appearance" | "shortcuts" | "models" | "permissions" | "chat" | "skills" | "setup" | "plugins" | "machines" | "updates" | "developer";
 /** Page ids from before the pages were grouped, still accepted (links, plugins' `after`). */
 export type LegacySection = "engines" | "doctor";
 /** A page of Settings: a core one, or a plugin's (`settings.section` view: "<plugin>/<view id>"). */

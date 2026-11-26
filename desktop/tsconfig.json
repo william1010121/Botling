@@ -45,7 +45,6 @@
     "src",
     "test",
     "builtin-plugins",
-    "web-v3",
     "*.ts"
   ],
   "//": "Web/src is type-checked here too (the chat frame bundles it); its packages resolve from desktop/node_modules."

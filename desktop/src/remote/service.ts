@@ -17,7 +17,7 @@ import { RemoteGit } from "./git-sync";
 import { SshTransport, fileSha, scanHostKey, shq, sshConfigHosts, writeKnownHosts } from "./ssh";
 import { MachineRelay, RelayTransport } from "./relay/hub";
 import { RelayStore } from "../mobile-relay/store";
-import type { SocketLike } from "../mobile-relay/connector";
+import type { SocketLike } from "./relay/ws";
 import type { MachinesView } from "../contract";
 
 interface SavedSession extends SessionState { machine: string; base?: string | null }

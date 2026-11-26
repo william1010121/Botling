@@ -8,7 +8,7 @@ import { rmSync } from "node:fs";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { effectCheckpointSink } from "../../src/server/effects";
 import { ensureBot } from "../../src/server/effects/log-ops";
-import { FeLink, MemoryFeStorage, wsDial, type OutboxItem } from "../../src/fe-link";
+import { FeLink, MemoryFeStorage, type Dial, type FeSocket, type OutboxItem, type SocketHandlers } from "../../src/fe-link";
 import { bindServerIdentity, ClusterSetup, loadOrCreateServerIdentity } from "../../src/server/identity";
 import { IntentRuntime } from "../../src/server/intents";
 import { LiveChannel } from "../../src/server/live";
@@ -18,8 +18,8 @@ import { RosterStore } from "../../src/server/roster";
 import { RemoteSessions, slotAuthorize, type RemoteHost, type RemoteSession, type SessionHost } from "../../src/server/session";
 import { ShellBridge } from "../../src/server/shell-bridge";
 import { openServerStore } from "../../src/server/store";
-import { generateDhKeyPair, type SessionEnd, type SessionTransport } from "../../src/session";
-import { memberIdFromKey, toBase64Url, type Slot, type StreamId, type Target } from "../../src/protocol";
+import { generateDhKeyPair, SessionLink, type DhKeyPair, type SessionEnd, type SessionTransport } from "../../src/session";
+import { BINARY_FRAME_MARK, memberIdFromKey, toBase64Url, type Slot, type StreamId, type Target } from "../../src/protocol";
 import { FakeTurnEngine } from "../fixtures/fake-turn-engine";
 import { testRoot } from "../botlingd-harness";
 import { FaultProxy } from "../support/fault-proxy";
@@ -98,6 +98,40 @@ async function server() {
       .map((row) => `${String(row.kind)}#${(JSON.parse(String(row.slot)) as Slot).n}`),
     messages: () => hub.reader().prepare("SELECT body FROM entries WHERE stream = ? AND kind = 'message.added' ORDER BY seq").all(bot)
       .map((row) => JSON.parse(String(row.body)) as Record<string, unknown>),
+  };
+}
+
+const wsEnc = new TextEncoder();
+const wsDec = new TextDecoder();
+function wsDial(options: { url: () => string; identity: { cluster: string; memberId: string; dh: DhKeyPair; server: { memberId: string; dhPub: Uint8Array } } }): Dial {
+  return (handlers: SocketHandlers): FeSocket => {
+    let closed = false;
+    const queue: Uint8Array[] = [];
+    const ws = new WebSocket(options.url());
+    ws.binaryType = "arraybuffer";
+    const finish = (detail: string) => { if (closed) return; closed = true; try { ws.close(); } catch { /* gone */ } handlers.close(detail); };
+    const transport: SessionTransport = {
+      send(frame) { if (ws.readyState === 1) ws.send(frame); else if (ws.readyState === 0) queue.push(frame.slice()); },
+      close() { try { ws.close(); } catch { /* gone */ } },
+    };
+    const { identity } = options;
+    const link = SessionLink.initiate(transport, {
+      mode: "ik", transport: "tailnet", cluster: identity.cluster,
+      self: { memberId: identity.memberId, dhPub: identity.dh.publicKey, dhKey: identity.dh.privateKey },
+      responder: { memberId: identity.server.memberId, dhPub: identity.server.dhPub },
+    }, {
+      onFrame: (plaintext) => { if (!closed) handlers.frame(plaintext[0] === BINARY_FRAME_MARK ? plaintext : wsDec.decode(plaintext)); },
+      onEnd: (end) => finish(`${end.reason}: ${end.detail}`),
+    });
+    link.established.then(() => { if (!closed) handlers.open(); }, () => undefined);
+    ws.onopen = () => { for (const frame of queue.splice(0)) ws.send(frame); };
+    ws.onmessage = (event) => { if (event.data instanceof ArrayBuffer) link.receive(new Uint8Array(event.data)); else link.close(); };
+    ws.onclose = () => { void Promise.race([link.received(), new Promise<void>((r) => setTimeout(r, 2_000))]).then(() => { link.transportClosed(); finish("closed"); }); };
+    ws.onerror = () => undefined;
+    return {
+      send(frame: string) { if (!closed && link.state !== "ended") link.send("control", wsEnc.encode(frame)); },
+      close() { if (closed) return; link.close(); finish("closed"); },
+    };
   };
 }
 

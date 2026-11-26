@@ -174,12 +174,6 @@ const rows: Row[] = [
     ok: { keys: SETTINGS_KEYS, botLook: "cute", language: null, effectiveLanguage: "en", appTheme: "light", claudeWorkerLimit: 4 } },
   { type: "engineDefaults.applyAll", cmd: () => ({ type: "engineDefaults.applyAll", confirmed: true }), ok: { applied: 4, failed: [] }, events: ["heads.updated", "heads.updated", "heads.updated", "heads.updated"] },
   { type: "bot.settings", cmd: () => ({ type: "bot.settings", botId: MAIN }), ok: botState, events: [] },
-  { type: "mobile.view", cmd: () => ({ type: "mobile.view" }), ok: { enabled: true, routes: [], devices: [] }, events: [] },
-  { type: "mobile.pair", cmd: () => ({ type: "mobile.pair" }), ok: { url: "pair-url", expiresAt: 1, route: null }, events: [] },
-  { type: "mobile.revoke", cmd: () => ({ type: "mobile.revoke", deviceId: "d1" }), ok: { enabled: true, routes: [], devices: [] }, events: [] },
-  { type: "mobile.relay", cmd: () => ({ type: "mobile.relay", url: null }), err: [null, "The phone relay is not available."], events: [] },
-  { type: "mobile.cluster", cmd: () => ({ type: "mobile.cluster" }), err: ["conflict", "This is a Botling 3 pairing request."], events: [] },
-  { type: "mobile.confirm", cmd: () => ({ type: "mobile.confirm", offer: "o1", accept: false }), err: ["conflict", "This is a Botling 3 pairing request."], events: [] },
   { type: "machines.view", cmd: () => ({ type: "machines.view" }), ok: { enabled: false, relay: { url: null, state: "off" }, machines: [] }, events: [] },
   { type: "machines.hosts", cmd: () => ({ type: "machines.hosts" }), err: NO_REMOTE, events: [] },
   { type: "machines.add", cmd: () => ({ type: "machines.add", host: "box" }), err: NO_REMOTE, events: [] },
@@ -290,7 +284,7 @@ const sourceOfHandle = () => {
 describe("Core.handle: one call per command", () => {
   it("the table has a row for every case label of `handle`, and no other", () => {
     const labels = [...sourceOfHandle().matchAll(/^ {6}case "([^"]+)":/gm)].map((match) => match[1]!);
-    expect(labels.length).toBeGreaterThanOrEqual(104);
+    expect(labels.length).toBeGreaterThanOrEqual(98);
     expect(new Set(labels).size).toBe(labels.length);
     expect(rows.map((row) => row.type).sort()).toEqual([...labels].sort());
   });
@@ -309,7 +303,6 @@ describe("Core.handle: one call per command", () => {
     beforeAll(async () => {
       h = openCore({ engineModels: undefined, codexModels: async () => [{ id: "gpt-x", name: "GPT X", isDefault: true, efforts: ["low"] } as any] });
       opened.pop(); // this core lives for the whole describe; `afterAll` shuts it
-      h.core.attachMobile({ view: () => ({ enabled: true, routes: [], devices: [] }), pair: (_ids: string[], route?: number) => ({ url: "pair-url", expiresAt: 1, route: route ?? null }), revoke: () => undefined } as any);
     });
     afterAll(async () => { await h.core.shutdown().catch(() => {}); });
 

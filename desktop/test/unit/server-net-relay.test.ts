@@ -1,12 +1,12 @@
 // Botling 3 M2 step 13 + M4-16a: botlingd's room on the relay (src/server/net/relay.ts), the device's relay socket
-// (src/fe-link/relay-socket.ts), and SessionRouter + relayAllowList against the unchanged relay started locally
+// (RelaySocket in src/server/peer/relay-connector.ts), and SessionRouter + relayAllowList against the unchanged relay started locally
 // (relay/src/main.ts on 127.0.0.1).
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
-import { RelaySocket } from "../../src/fe-link";
+import { RelaySocket } from "../../src/server/peer/relay-connector";
 import { decodeWireFrame, encodeWireFrame, fromBase64Url, memberIdFromKey, parseJoinLink, toBase64Url, type WireMessage } from "../../src/protocol";
 import { relayAllowList } from "../../src/server/botlingd";
 import { effectCheckpointSink } from "../../src/server/effects";

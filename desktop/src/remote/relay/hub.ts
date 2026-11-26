@@ -8,12 +8,11 @@ import { createHash, randomBytes as nodeRandomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { b64u, deriveChannel, exportPrivateKey, generateKeyPair, importKeyPair, offerIdOf, pairTokenOf, randomBytes, sha256Hex, type Channel, type KeyPair } from "../../mobile-relay/e2e";
-import type { SocketLike } from "../../mobile-relay/connector";
 import { FrameLink } from "../link";
 import type { Machine, MachineStore } from "../machines";
 import type { DownFrame, UpFrame } from "../protocol";
 import type { LinkHandlers, SessionLink, SessionTransport } from "../session";
-import { openSocket } from "./ws";
+import { openSocket, type SocketLike } from "./ws";
 import {
   MACHINE_WIRE, MUX_CLOSE, MUX_OPEN, MuxSender, PAIR_TTL_MS, Pacer, encodeOffer, fingerprintOf, machineNameFrom, muxItems, normalizeCode, sasOf,
 } from "./wire";

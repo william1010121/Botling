@@ -24,12 +24,12 @@ const METHODS = [
 /** Fields and accessors: `in` finds an own field, an inherited one and an accessor alike. */
 const FIELDS = [
   "activated", "agents", "bots", "conversations", "copies", "inflight", "lastPlugins", "libraryWatch", "maintainer", "memoryWatch", "options", "order",
-  "plugins", "profiles", "relay", "removed", "restarting", "routineClock", "subBotsReported", "swapping", "waitingTimer", "watchClock",
+  "plugins", "profiles", "removed", "restarting", "routineClock", "subBotsReported", "swapping", "waitingTimer", "watchClock",
 ];
 /** What other code calls on a `Core` without a cast. */
 const PUBLIC = [
-  "agentTargets", "attachMobile", "attachRelay", "cancelRestart", "cancelSwap", "closeSubBot", "deliverInboxes", "discussSubBot", "drainForSwap", "groupAgents", "ignoreWaiting", "mainBot",
-  "mobileCommand", "moveAgent", "prepareQuitContinuation", "prepareRestart", "receive", "shutdown", "snapshot", "waiting",
+  "agentTargets", "cancelRestart", "cancelSwap", "closeSubBot", "deliverInboxes", "discussSubBot", "drainForSwap", "groupAgents", "ignoreWaiting", "mainBot",
+  "moveAgent", "prepareQuitContinuation", "prepareRestart", "receive", "shutdown", "snapshot", "waiting",
 ];
 const PUBLIC_FIELDS = ["doctor", "epoch", "maintainerId", "mainBotId", "pending", "releases", "storage"];
 /** What a plugin's world gives (`core.plugins.options.world`), reached by tests through two casts. */
@@ -67,7 +67,7 @@ describe("the private names of Core that tests reach", () => {
     expect(core.agents.reconcile).toBeInstanceOf(Function);
     expect([core.activated, core.swapping, core.restarting, typeof core.lastPlugins]).toEqual([false, false, false, "string"]);
     for (const name of ["inflight", "removed", "copies", "subBotsReported"]) expect([name, typeof core[name]?.size]).toEqual([name, "number"]);
-    for (const name of ["routineClock", "watchClock", "libraryWatch", "memoryWatch", "waitingTimer", "relay"]) expect([name, core[name]]).toEqual([name, null]);
+    for (const name of ["routineClock", "watchClock", "libraryWatch", "memoryWatch", "waitingTimer"]) expect([name, core[name]]).toEqual([name, null]);
   });
   it("the public surface other code calls is still there", () => {
     const core = open() as any;

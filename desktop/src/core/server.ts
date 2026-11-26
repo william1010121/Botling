@@ -5,7 +5,6 @@ import { RestartJournal, restartPausedNotice } from './restart-continuation';
 import { specTrace } from './spec-trace';
 import { AgyRuntimeInstaller } from './agy-runtime-install';
 import { agyRuntimeStatus } from "./agy-runtime-settings";
-import { mobileCommand } from '../mobile-bridge/adapter';
 // The core: owns every bot's chat and head, and answers the contract's commands. It is
 // transport-agnostic: `receive` takes whatever arrived, `emit` is where answers and events go. It
 // validates everything it receives itself — main validating first is defense in depth, not the
@@ -139,8 +138,6 @@ export class Core {
   get seq() { return this.coreEvents.seq; }
   nextSeq(...a: Parameters<CoreEvents["nextSeq"]>) { return this.coreEvents.nextSeq(...a); }
   private get inflight() { return this.coreEvents.inflight; }
-  get mobileDesk() { return this.coreEvents.mobileDesk; }
-  get relay() { return this.coreEvents.relay; }
   private get routineClock() { return this.coreWatch.routineClock; }
   private set routineClock(value: CoreWatch["routineClock"]) { this.coreWatch.routineClock = value; }
   private get watchClock() { return this.coreWatch.watchClock; }
@@ -717,19 +714,9 @@ export class Core {
 
   onChange(...a: Parameters<CoreEvents["onChange"]>) { return this.coreEvents.onChange(...a); }
 
-  attachMobile(...a: Parameters<CoreEvents["attachMobile"]>) { return this.coreEvents.attachMobile(...a); }
-
-  mobileOr(...a: Parameters<CoreEvents["mobileOr"]>) { return this.coreEvents.mobileOr(...a); }
-
-  attachRelay(...a: Parameters<CoreEvents["attachRelay"]>) { return this.coreEvents.attachRelay(...a); }
-
-  mobileView(...a: Parameters<CoreEvents["mobileView"]>) { return this.coreEvents.mobileView(...a); }
-
   machinesView(...a: Parameters<CoreEvents["machinesView"]>) { return this.coreEvents.machinesView(...a); }
 
   machinesOr(...a: Parameters<CoreEvents["machinesOr"]>) { return this.coreEvents.machinesOr(...a); }
-
-  mobileCommand(...a: Parameters<CoreEvents["mobileCommand"]>) { return this.coreEvents.mobileCommand(...a); }
 
   receive(...a: Parameters<CoreEvents["receive"]>) { return this.coreEvents.receive(...a); }
 

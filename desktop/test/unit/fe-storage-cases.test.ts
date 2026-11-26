@@ -1,12 +1,10 @@
-// The storage cases the browsers run on IndexedDB (test/fe-storage-cases.ts, M1's fe-link storage tests made portable),
-// here against the in-memory and the SQLite storage, so the cases are known to pass on the storages M1 already trusts.
-// Also the static checks of M2 step 7 (D45): no `localStorage` in fe-link or web-v3, IndexedDB names start with
-// `botling3-`.
+// The portable storage cases (test/fe-storage-cases.ts) against the in-memory and SQLite storages,
+// plus the static check that fe-link never uses localStorage.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { DEFAULT_IDB_NAME, IDB_PREFIX, IdbFeStorage, MemoryFeStorage } from "../../src/fe-link";
+import { MemoryFeStorage } from "../../src/fe-link";
 import { SqliteFeStorage } from "../../src/fe-link/sqlite-storage";
 import { runStorageCases, STORAGE_CASES } from "../fe-storage-cases";
 
@@ -33,7 +31,7 @@ describe("portable storage cases", () => {
   });
 });
 
-describe("IndexedDB storage rules (D45)", () => {
+describe("fe-link storage rules (D45)", () => {
   const desktop = join(__dirname, "../..");
   const files = (dir: string): string[] => !existsSync(dir) ? [] : readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
@@ -41,22 +39,9 @@ describe("IndexedDB storage rules (D45)", () => {
     return statSync(path).isDirectory() ? files(path) : /\.(ts|tsx|mts|js|mjs|html)$/.test(name) ? [path] : [];
   });
 
-  it("no localStorage in fe-link or web-v3", () => {
-    const checked = [...files(join(desktop, "src/fe-link")), ...files(join(desktop, "web-v3"))];
+  it("no localStorage in fe-link", () => {
+    const checked = files(join(desktop, "src/fe-link"));
     expect(checked.length).toBeGreaterThan(0);
     for (const file of checked) expect(readFileSync(file, "utf8"), file).not.toMatch(/localStorage/);
-  });
-
-  it("every IndexedDB name starts with botling3-", async () => {
-    expect(DEFAULT_IDB_NAME.startsWith(IDB_PREFIX)).toBe(true);
-    expect(IDB_PREFIX).toBe("botling3-");
-    // Names are refused before the factory is touched.
-    await expect(IdbFeStorage.open({ name: "botling-fe", factory: {} as IDBFactory })).rejects.toThrow(/botling3-/);
-    await expect(IdbFeStorage.wipe("outbox", {} as IDBFactory)).rejects.toThrow(/botling3-/);
-    for (const file of [...files(join(desktop, "src/fe-link")), ...files(join(desktop, "web-v3"))]) {
-      for (const m of readFileSync(file, "utf8").matchAll(/indexedDB\.(?:open|deleteDatabase)\(\s*["'`]([^"'`]+)/g)) {
-        expect(m[1].startsWith(IDB_PREFIX), `${file}: ${m[1]}`).toBe(true);
-      }
-    }
   });
 });

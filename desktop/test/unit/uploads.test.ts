@@ -9,13 +9,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { Command, PROTOCOL_VERSION, UPLOAD_LIMIT, type PendingFileView, type UploadedFile } from "../../src/contract";
-import { Sha256, TOO_LARGE_TEXT, Uploader, type UploadAnswer, type UploadLink, type UploadSource } from "../../src/fe-link";
+import { Command, UPLOAD_LIMIT, type UploadedFile } from "../../src/contract";
+import { Sha256 } from "../../src/fe-link";
 import { decodeFrame, encodeChunkFrame, encodeFrame, FrameSplitter, packFrame, type Message, type MessageOf } from "../../src/protocol";
 import { Uploads, type UploadReply } from "../../src/server/content";
 import { Session, type SessionHost } from "../../src/server/session/session";
-import { BridgeV3, type AdapterPort } from "../../web-v3/bridge-v3";
-import type { PageUploadsPort } from "../../web-v3/shell/uploads";
 import { testRoot } from "../botlingd-harness";
 import { CoreHarness, MAIN } from "../core-harness";
 import { expectSameBytes, sleep, tempDir, until } from "../helpers";
@@ -153,112 +151,6 @@ describe("Uploads (the server's store)", () => {
     now += 120_000;
     const idle = new Uploads({ dir: newDir() });
     expect(await idle.whenComplete([other], new Promise(() => undefined), 20)).toBe("idle");
-  });
-});
-
-/** An UploadLink straight into an Uploads store (no wire), whose session can be dropped and attached again. */
-class StoreLink implements UploadLink {
-  attached = true;
-  session = 1;
-  puts: Array<MessageOf<"content.put">> = [];
-  chunks = 0;
-  private reqs = 0;
-  private readonly listeners = new Map<string, (message: UploadAnswer) => void>();
-  private readonly events = new Set<(event: { type: string; attached?: boolean }) => void>();
-  private chain = Promise.resolve();
-  /** Drop the session after this many chunks (once). */
-  dropAfter = Infinity;
-  constructor(readonly store: Uploads, private readonly tamper?: (message: MessageOf<"content.chunk">) => void) {}
-  newReq(): string { return `q${++this.reqs}`; }
-  onUpload(req: string, listener: (message: UploadAnswer) => void): () => void { this.listeners.set(req, listener); return () => { this.listeners.delete(req); }; }
-  on(listener: (event: { type: string; attached?: boolean }) => void): () => void { this.events.add(listener); return () => { this.events.delete(listener); }; }
-  postUpload(message: MessageOf<"content.put"> | MessageOf<"content.chunk">): boolean {
-    if (!this.attached) return false;
-    const owner = `s${this.session}`;
-    if (message.t === "content.put") this.puts.push(message);
-    else { this.chunks += 1; this.tamper?.(message); }
-    this.chain = this.chain.then(async () => {
-      const replies = message.t === "content.put" ? await this.store.put(owner, message) : await this.store.chunk(owner, message);
-      if (owner !== `s${this.session}`) return;
-      for (const reply of replies) this.listeners.get(reply.req)?.(reply);
-    });
-    if (message.t === "content.chunk" && this.chunks >= this.dropAfter) { this.dropAfter = Infinity; void this.chain.then(() => this.drop()); }
-    return true;
-  }
-  async drop(): Promise<void> {
-    this.attached = false;
-    await this.store.ended(`s${this.session}`);
-    this.session += 1;
-    for (const listener of [...this.events]) listener({ type: "attached", attached: false });
-  }
-  attach(): void {
-    this.attached = true;
-    for (const listener of [...this.events]) listener({ type: "attached", attached: true });
-  }
-  idle(): Promise<void> { return this.chain; }
-}
-
-const source = (data: Uint8Array): UploadSource => ({ size: data.length, read: async (offset, length) => data.subarray(offset, offset + length) });
-/** Wait for the condition (polled, 30 s ceiling), not for a fixed number of event-loop rounds: under host load the real
- * disk behind the store can take far longer than any fixed count. The link's chain is drained after it so a failure
- * message is not a half-finished write. */
-const settled = async (link: StoreLink, what: string, condition: () => boolean) => { await until(condition, { timeout: 30_000, what }); await link.idle(); };
-/** A "must not happen" check keeps a quiet window: the chain is drained, then a fixed stretch of time passes in which
- * nothing may arrive. Load only makes it quieter, so it cannot fail for a good build. */
-const quiet = async (link: StoreLink, ms = 100) => { await link.idle(); await sleep(ms); await link.idle(); };
-
-describe("Uploader (the front end)", () => {
-  it("hashes, puts and sends within the credit until the server has it all", async () => {
-    const link = new StoreLink(new Uploads({ dir: newDir(), window: 256 * KiB }));
-    const uploader = new Uploader(link, { chunkBytes: 32 * KiB });
-    const data = randomBytes(1_500 * KiB);
-    const view = uploader.add({ name: "talk.mp4", type: "video/mp4", source: source(data) });
-    expect(await uploader.id(view.key)).toBe(idOf(data));
-    await settled(link, "the upload to be done", () => uploader.get(view.key)?.state === "done");
-    expect(uploader.get(view.key)).toMatchObject({ state: "done", sent: data.length, puts: 1, resumedAt: [] });
-    expect(link.store.complete(idOf(data))?.size).toBe(data.length);
-    expect(link.puts[0]).toMatchObject({ id: idOf(data), size: data.length, type: "video/mp4", name: "talk.mp4" });
-  });
-
-  it("a dropped session: the next one puts again and goes on from what the server has", async () => {
-    const link = new StoreLink(new Uploads({ dir: newDir(), window: 256 * KiB }));
-    link.dropAfter = 10;
-    const uploader = new Uploader(link, { chunkBytes: 32 * KiB });
-    const data = randomBytes(1_000 * KiB);
-    const view = uploader.add({ name: "a.pdf", type: "application/pdf", source: source(data) });
-    await settled(link, "the dropped upload to wait", () => !link.attached && uploader.get(view.key)?.state === "waiting");
-    const before = link.chunks;
-    link.attach();
-    await settled(link, "the resumed upload to be done", () => uploader.get(view.key)?.state === "done");
-    const done = uploader.get(view.key)!;
-    expect(done).toMatchObject({ state: "done", puts: 2 });
-    expect(done.resumedAt).toEqual([10 * 32 * KiB]);
-    // Only the rest went the second time.
-    expect((link.chunks - before) * 32 * KiB).toBeLessThanOrEqual(data.length - 10 * 32 * KiB + 32 * KiB);
-    expect(link.store.complete(idOf(data))).not.toBeNull();
-  });
-
-  it("refuses above 500 MB (and an empty file) before anything is sent", async () => {
-    const link = new StoreLink(new Uploads({ dir: newDir() }));
-    const uploader = new Uploader(link);
-    let reads = 0;
-    const huge = uploader.add({ name: "huge.mov", type: "video/quicktime", source: { size: UPLOAD_LIMIT + 1, read: async () => { reads += 1; return new Uint8Array(0); } } });
-    expect(huge).toMatchObject({ state: "failed", error: TOO_LARGE_TEXT, puts: 0, id: null });
-    await expect(uploader.id(huge.key)).rejects.toThrow(/500 MB/);
-    expect(uploader.add({ name: "empty", type: "text/plain", source: source(new Uint8Array(0)) })).toMatchObject({ state: "failed" });
-    await quiet(link);
-    expect(reads).toBe(0);
-    expect(link.puts).toEqual([]);
-  });
-
-  it("a server that refuses the bytes (they changed) ends the upload as failed", async () => {
-    const link = new StoreLink(new Uploads({ dir: newDir() }), (message) => { if (message.offset === 0) message.bytes[0]! ^= 0xff; });
-    const uploader = new Uploader(link);
-    const data = randomBytes(100 * KiB);
-    const view = uploader.add({ name: "x.pdf", type: "application/pdf", source: source(data) });
-    await settled(link, "the upload to fail", () => uploader.get(view.key)?.state === "failed");
-    expect(uploader.get(view.key)).toMatchObject({ state: "failed", error: expect.stringMatching(/did not match their hash/) });
-    expect(link.store.complete(idOf(data))).toBeNull();
   });
 });
 
@@ -474,78 +366,3 @@ describe("contract: chat.send files", () => {
   });
 });
 
-// ------------------------------------------------------------------------------------------------
-// The page bridge.
-
-class FakeUploads implements PageUploadsPort {
-  chips: PendingFileView[] = [{ id: "u1-x", name: "talk.mp4 · sending", kind: "file" }];
-  removed: string[] = [];
-  untaken = 0;
-  fail: string | null = null;
-  private readonly listeners = new Set<() => void>();
-  pending(botId: string) { return botId === "B1" ? this.chips : []; }
-  owns(botId: string, id: string) { return botId === "B1" && this.chips.some((chip) => chip.id === id); }
-  remove(_botId: string, id: string) { this.removed.push(id); this.chips = this.chips.filter((chip) => chip.id !== id); }
-  async take(botId: string): Promise<UploadedFile[]> {
-    if (this.fail) throw new Error(this.fail);
-    if (botId !== "B1" || !this.chips.length) return [];
-    this.chips = [];
-    return [{ id: `sha256:${"e".repeat(64)}`, name: "talk.mp4", size: 5, type: "video/mp4" }];
-  }
-  untake() { this.untaken += 1; }
-  onChipsChanged(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
-}
-
-function bridgeWith(uploads: FakeUploads, answer: (cmd: Command) => unknown = () => ({ ok: true, result: {} })) {
-  const sent: Command[] = [];
-  const adapter: AdapterPort = { request: async (cmd: Command) => { sent.push(cmd); return answer(cmd) as never; } };
-  const bridge = new BridgeV3(adapter, { openLink: () => undefined, narrow: () => true, scopes: ["read", "reply", "approve", "manage"], uploads });
-  const responses: Array<{ id: string; ok: boolean; result?: unknown; error?: { message: string } }> = [];
-  bridge.subscribe((message) => { if ((message as { id?: string }).id) responses.push(message as never); });
-  const ask = async (id: string, cmd: Command) => {
-    bridge.post({ v: PROTOCOL_VERSION, id, cmd });
-    await until(() => responses.some((r) => r.id === id), { what: `the answer to ${id}` });
-    return responses.find((r) => r.id === id)!;
-  };
-  return { bridge, sent, ask };
-}
-
-describe("BridgeV3 with the page's attachments", () => {
-  it("a chat.send takes the chips as files; files.remove of a chip is answered by the page", async () => {
-    const uploads = new FakeUploads();
-    const { sent, ask } = bridgeWith(uploads);
-    const removed = await ask("1", { type: "files.remove", botId: "B1", id: "u1-x" });
-    expect(removed).toMatchObject({ ok: true, result: { files: [] } });
-    expect(uploads.removed).toEqual(["u1-x"]);
-    expect(sent).toEqual([]);
-    uploads.chips = [{ id: "u2-x", name: "talk.mp4 · ready", kind: "file" }];
-    expect(await ask("2", { type: "chat.send", botId: "B1", text: "see this" })).toMatchObject({ ok: true });
-    expect(sent).toEqual([{ type: "chat.send", botId: "B1", text: "see this", files: [{ id: `sha256:${"e".repeat(64)}`, name: "talk.mp4", size: 5, type: "video/mp4" }] }]);
-  });
-
-  it("a failed attachment stops the send on the page; a refused send puts the chips back", async () => {
-    const uploads = new FakeUploads();
-    uploads.fail = "talk.mp4 cannot be sent: refused. Remove it first.";
-    const first = bridgeWith(uploads);
-    expect(await first.ask("1", { type: "chat.send", botId: "B1", text: "x" })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/cannot be sent/) } });
-    expect(first.sent).toEqual([]);
-    uploads.fail = null;
-    const second = bridgeWith(uploads, () => ({ ok: false, error: { code: "forbidden", message: "no" } }));
-    expect(await second.ask("2", { type: "chat.send", botId: "B1", text: "x" })).toMatchObject({ ok: false });
-    expect(uploads.untaken).toBe(1);
-  });
-
-  it("the snapshot and files.updated show the server's files, then the page's chips", async () => {
-    const uploads = new FakeUploads();
-    const server: PendingFileView = { id: "srv1", name: "notes.txt", kind: "file" };
-    const { bridge, ask } = bridgeWith(uploads, (cmd) => cmd.type === "chat.snapshot"
-      ? { ok: true, result: { epoch: "e", seq: 1, bots: [], imported: null, chat: { botId: "B1", messages: [], running: null, live: [], runs: [], heads: null, pendingFiles: [server] }, components: {}, plugins: { installed: [] } } }
-      : { ok: true, result: {} });
-    const snap = await ask("1", { type: "chat.snapshot", botId: "B1" });
-    expect((snap.result as { chat: { pendingFiles: PendingFileView[] } }).chat.pendingFiles.map((f) => f.id)).toEqual(["srv1", "u1-x"]);
-    const events: unknown[] = [];
-    bridge.subscribe((message) => { if ((message as { event?: unknown }).event) events.push(message); });
-    bridge.emit({ v: 2, epoch: "e", seq: 2, event: { type: "files.updated", botId: "B1", files: [server] } } as never);
-    expect(events).toEqual([{ v: 2, epoch: "e", seq: 2, event: { type: "files.updated", botId: "B1", files: [server, uploads.chips[0]] } }]);
-  });
-});

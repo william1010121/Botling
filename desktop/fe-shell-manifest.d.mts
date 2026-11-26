@@ -5,7 +5,9 @@ export interface FeTree {
   grep(root: string, needle: string): string[];
 }
 export interface ShellManifest { minFeVersion: string | null; hash: string }
-export const WEB_V3_ENTRIES: readonly string[];
+export const SHELL_ENTRIES: readonly string[];
+export const PAGE_ASSETS: ReadonlyArray<{ from: string; to: string; tokens?: boolean; append?: string }>;
+export const PAGE_BUILD_FILES: readonly string[];
 export const MIN_FE_VERSION_ROOT: string;
 export const MIN_FE_VERSION_NAME: string;
 export const PLUGIN_SOURCE_ROOTS: readonly string[];

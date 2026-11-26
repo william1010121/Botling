@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // M5-12b (Q-C12 / D53): FrameBroker attribution flows down the request path (`request(cmd, via)`):
 //   - desktop path: pluginFrameHost -> Client -> Bridge.post(envelope, via) -> preload -> main -> ServerClient -> RendererAdapter -> FeLink
-//   - page path:    pluginFrameHost -> Client -> BridgeV3.post(envelope, via) -> RendererAdapter -> FeLink
 // RendererAdapter looks up the plugin's current `codeHash` in the attached server's `plugin:<name>` row and passes
 // `{ plugin, codeHash }` to `FeLink.submit`. Missing/unreadable row refuses locally with
 // `"not sent: the plugin is not installed on this machine"`. Omitting `via` leaves 2.x behavior completely unchanged.
@@ -15,7 +14,6 @@ import type { PluginRow } from "../../src/protocol/table-rows";
 import { Client, type Bridge } from "../../src/renderer/client";
 import { FrameBroker, registerPluginFrame } from "../../src/renderer/frame-broker";
 import { pluginFrameHost } from "../../src/renderer/plugin-frame-host";
-import { BridgeV3 } from "../../web-v3/bridge-v3";
 import { FakeClock, FakeServer, flush, SERVER_ID, SRV_STREAM } from "./fe-link-harness";
 
 const BOT = "6A0B0000-0000-4000-8000-000000000021";
@@ -107,20 +105,30 @@ function makeSandboxFrame() {
   return { element, replies, send };
 }
 
+function makeAdapterBridge(target: { request(cmd: Command, via?: { plugin: string }): Promise<unknown> }): Bridge {
+  const listeners = new Set<(message: unknown) => void>();
+  return {
+    protocol: PROTOCOL_VERSION,
+    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    post(envelope, via) {
+      const env = envelope as { id: string; cmd: Command };
+      void target.request(env.cmd, via).then((res) => {
+        for (const listener of listeners) listener({ v: PROTOCOL_VERSION, id: env.id, ...(res as Record<string, unknown>) });
+      });
+    },
+  };
+}
+
 describe("M5-12b: frame broker attribution -> via on outbox items", () => {
-  it("page bridge path stamps via { plugin, codeHash } from attached server's plugin: row for broker commands", async () => {
+  it("bridge path stamps via { plugin, codeHash } from attached server's plugin: row for broker commands", async () => {
     const { server, adapter, sendRows } = await setupAdapterWithPluginTable([
       ["plugin:notes-helper", pluginRow(HASH_1)],
       ["plugin:other", pluginRow(HASH_OTHER)],
     ]);
-    const bridge = new BridgeV3(adapter, {
-      openLink: () => undefined,
-      narrow: () => false,
-      scopes: ["read", "reply", "approve", "manage"],
-    });
+    const bridge = makeAdapterBridge(adapter as unknown as { request(cmd: Command, via?: { plugin: string }): Promise<unknown> });
     const client = new Client(bridge);
     const broker = new FrameBroker(window, { name: "m5-12b test" });
-    cleanups.push(() => { broker.dispose(); bridge.close(); });
+    cleanups.push(() => { broker.dispose(); });
 
     const frame = makeSandboxFrame();
     const askCalls: Array<{ approve: Command }> = [];
@@ -178,18 +186,14 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
     expect(server.copies[4].via).toEqual({ plugin: "notes-helper", codeHash: HASH_2 });
 
     // 6. When plugins.approvalAsk asks for confirmation, ApprovalSheet's plugins.approve NEVER carries via.
-    const approvalBridge = new BridgeV3(
-      {
-        request: (cmd, via) => {
-          if (cmd.type === "plugins.approvalAsk") {
-            return Promise.resolve({ ok: true, result: { needsApproval: { command: "echo hi", folder: "/tmp/p", card: "c", detail: null } } });
-          }
-          return (adapter as unknown as { request(c: Command, v?: { plugin: string }): ReturnType<RendererAdapter["request"]> }).request(cmd, via);
-        },
+    const approvalBridge = makeAdapterBridge({
+      request: (cmd, via) => {
+        if (cmd.type === "plugins.approvalAsk") {
+          return Promise.resolve({ ok: true, result: { needsApproval: { command: "echo hi", folder: "/tmp/p", card: "c", detail: null } } });
+        }
+        return (adapter as unknown as { request(c: Command, v?: { plugin: string }): ReturnType<RendererAdapter["request"]> }).request(cmd, via);
       },
-      { openLink: () => undefined, narrow: () => false, scopes: ["read", "reply", "approve", "manage"] },
-    );
-    cleanups.push(() => approvalBridge.close());
+    });
     const approvalClient = new Client(approvalBridge);
     const approvalHost = pluginFrameHost({
       client: approvalClient,
@@ -332,26 +336,10 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
     expect(sent[1]).toEqual(["botling:post", { v: PROTOCOL_VERSION, id: "r2", cmd: { type: "plugins.call", name: "p", method: "m", params: null, from: "frame" } }, { plugin: "p" }]);
   });
 
-  it("refuses locally fail-closed when plugin row is missing, table is null, row is malformed, via is malformed, or local shortcuts carry via", async () => {
-    const openLinkSpy = vi.fn();
-    const removeSpy = vi.fn();
+  it("refuses locally fail-closed when plugin row is missing, table is null, row is malformed, or a read carries via", async () => {
     const { server, link, adapter } = await setupAdapterWithPluginTable([
       ["plugin:valid", pluginRow(HASH_1)],
     ]);
-    const bridge = new BridgeV3(adapter, {
-      openLink: openLinkSpy,
-      narrow: () => false,
-      scopes: ["read", "reply", "approve", "manage"],
-      uploads: {
-        owns: () => true,
-        remove: removeSpy,
-        pending: () => [],
-        take: async () => [],
-        untake: () => undefined,
-        onChipsChanged: () => () => undefined,
-      },
-    });
-    cleanups.push(() => bridge.close());
 
     // Missing plugin:<name> row (including JS object-property name like "constructor")
     for (const missingName of ["not-installed", "constructor"]) {
@@ -405,51 +393,6 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
       error: { code: "forbidden", message: "not sent: the plugin is not installed on this machine" },
     });
 
-    // Malformed via on BridgeV3.post -> fails closed (never strips via and submits as user!)
-    const responses: unknown[] = [];
-    bridge.subscribe((m) => responses.push(m));
-    for (const badVia of [
-      { plugin: "../evil" },
-      { plugin: "_bad" },
-      { plugin: "__proto__" },
-      { plugin: "" },
-      { plugin: "ValidUpper" },
-      { plugin: "valid", extra: true },
-      "valid",
-      null,
-    ]) {
-      (bridge as unknown as { post(env: unknown, via?: unknown): void }).post(
-        { v: PROTOCOL_VERSION, id: "bad1", cmd: { type: "plugins.call", name: "valid", method: "m", params: null, from: "frame" } },
-        badVia,
-      );
-    }
-    await flush();
-    expect(responses).toHaveLength(8);
-    for (const res of responses) {
-      expect(res).toMatchObject({ v: PROTOCOL_VERSION, id: "bad1", ok: false, error: { code: "bad_request" } });
-    }
-
-    // Local shortcuts on BridgeV3 must refuse fail-closed when via is set (never run with user authority)
-    responses.length = 0;
-    (bridge as unknown as { post(env: unknown, via?: unknown): void }).post(
-      { v: PROTOCOL_VERSION, id: "loc1", cmd: { type: "settings.set", change: { key: "railCollapsed", value: true } } },
-      { plugin: "valid" },
-    );
-    (bridge as unknown as { post(env: unknown, via?: unknown): void }).post(
-      { v: PROTOCOL_VERSION, id: "loc2", cmd: { type: "link.open", botId: BOT, url: "https://example.com" } },
-      { plugin: "valid" },
-    );
-    (bridge as unknown as { post(env: unknown, via?: unknown): void }).post(
-      { v: PROTOCOL_VERSION, id: "loc3", cmd: { type: "files.remove", botId: BOT, id: "u1" } },
-      { plugin: "valid" },
-    );
-    await flush();
-    expect(responses).toHaveLength(3);
-    for (const res of responses) {
-      expect(res).toMatchObject({ v: PROTOCOL_VERSION, ok: false, error: { code: "forbidden" } });
-    }
-    expect(openLinkSpy).not.toHaveBeenCalled();
-    expect(removeSpy).not.toHaveBeenCalled();
     expect(server.copies).toHaveLength(0);
     expect(link.pending()).toHaveLength(0);
 

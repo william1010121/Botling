@@ -1,14 +1,102 @@
 // How botlingd dials a peer server through the peer's relay room (M4-16b, protocol v1 §6.1, §6.3): joins the
-// peer's room with this server's per-peer token (reusing fe-link/relay-socket.ts `relaySocketImpl` with `ws`), carries
+// peer's room with this server's per-peer token, carries
 // session frames inside `d`, and paces outbound frames at ≤ 45/s (burst ≤ 150, content ≤ 30/s) with SessionLink
 // back-pressure (`writable()` / `resume()`).
 import { WebSocket as WsWebSocket } from "ws";
-import { relaySocketImpl, type RelaySocket } from "../../fe-link";
-import { relayDeviceToken, type Lane } from "../../session";
+import { frameFromText, frameToText, RELAY_WIRE_VERSION, relayDeviceToken, type Lane } from "../../session";
 import { RelayPacer, type PaceStats, type RelayPacerOptions } from "../net/pacing";
 import type { PeerConnection, PeerConnector } from "./connector";
 
 const JOIN_TIMEOUT_MS = 15_000;
+
+export interface RelayTarget {
+  /** The relay's WebSocket URL (`ws:`/`wss:`, its `/ws`). */
+  url: string;
+  /** The server's room id. */
+  room: string;
+  /** The join token (derived; may still be computing). */
+  token: string | Promise<string>;
+}
+
+type RelayListener = ((event: { data?: unknown; code?: number; reason?: string }) => void) | null;
+
+/** The WebSocket-shaped relay connection used by peer relay connectors. */
+export class RelaySocket {
+  readyState: 0 | 1 | 2 | 3 = 0;
+  binaryType: "arraybuffer" | "blob" = "arraybuffer";
+  onopen: RelayListener = null;
+  onmessage: RelayListener = null;
+  onclose: RelayListener = null;
+  onerror: RelayListener = null;
+  /** The relay's refusal (`denied`, `desk_offline`, …) when it gave one. */
+  refusal: string | null = null;
+  private readonly ws: WebSocket;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private closedOnce = false;
+
+  constructor(target: RelayTarget, Impl: typeof WebSocket = globalThis.WebSocket) {
+    this.ws = new Impl(target.url);
+    this.timer = setTimeout(() => { if (this.readyState === 0) this.close(); }, JOIN_TIMEOUT_MS);
+    this.ws.onopen = () => {
+      void Promise.resolve(target.token).then((token) => {
+        if (this.ws.readyState !== 1) return;
+        this.ws.send(JSON.stringify({ t: "join", v: RELAY_WIRE_VERSION, room: target.room, token }));
+      }, () => this.close());
+    };
+    this.ws.onmessage = (event: MessageEvent) => {
+      if (typeof event.data !== "string") { this.close(); return; }
+      let msg: { t?: unknown; d?: unknown; code?: unknown };
+      try { msg = JSON.parse(event.data) as typeof msg; } catch { this.close(); return; }
+      if (msg.t === "joined" && this.readyState === 0) {
+        if (this.timer) clearTimeout(this.timer);
+        this.readyState = 1;
+        this.onopen?.({});
+        return;
+      }
+      if (msg.t === "error") { this.refusal = typeof msg.code === "string" ? msg.code.slice(0, 40) : "error"; return; }
+      if (msg.t === "d" && typeof msg.d === "string" && this.readyState === 1) {
+        const frame = frameFromText(msg.d);
+        if (!frame) { this.close(); return; }
+        const data = frame.buffer.slice(frame.byteOffset, frame.byteOffset + frame.byteLength);
+        this.onmessage?.({ data });
+        return;
+      }
+      if (msg.t === "pong") return;
+    };
+    this.ws.onclose = (event: CloseEvent) => this.finish(event.code, event.reason);
+    this.ws.onerror = () => { this.onerror?.({}); };
+  }
+
+  /** The relay's WebSocket bytes not yet sent. */
+  get bufferedAmount(): number { return this.ws.bufferedAmount; }
+
+  send(frame: Uint8Array | ArrayBuffer): void {
+    if (this.readyState !== 1) return;
+    const bytes = frame instanceof Uint8Array ? frame : new Uint8Array(frame);
+    this.ws.send(JSON.stringify({ t: "d", d: frameToText(bytes) }));
+  }
+
+  close(): void {
+    if (this.readyState === 3) return;
+    this.readyState = 2;
+    try { this.ws.close(1000); } catch { /* gone */ }
+    setTimeout(() => this.finish(1000, "closed"), 1_000);
+  }
+
+  private finish(code: number, reason: string): void {
+    if (this.closedOnce) return;
+    this.closedOnce = true;
+    if (this.timer) clearTimeout(this.timer);
+    this.readyState = 3;
+    this.onclose?.({ code, reason });
+  }
+}
+
+export function relaySocketImpl(target: () => RelayTarget, Impl?: typeof WebSocket): typeof WebSocket {
+  return class extends RelaySocket {
+    constructor(_url: string) { super(target(), Impl); }
+  } as unknown as typeof WebSocket;
+}
 const CHANNEL = "peer";
 /** The largest text frame the relay forwards (relay/src/relay.ts MAX_FRAME_BYTES), with room for the JSON wrapper. */
 const MAX_TEXT = 4 * 1024 * 1024 - 256;

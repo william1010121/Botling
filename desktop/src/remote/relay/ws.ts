@@ -1,11 +1,21 @@
 // A small WebSocket client (RFC 6455) for botling-agent on Node 18, which has no global WebSocket: text frames,
-// fragmentation, ping/pong and close. It has the shape of the browser WebSocket that mobile-relay's SocketLike uses.
+// fragmentation, ping/pong and close.
 // Where a global WebSocket exists (Node 22+, Electron) `openSocket` uses that one.
 import { createHash, randomBytes } from "node:crypto";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import type { Socket } from "node:net";
-import type { SocketLike } from "../../mobile-relay/connector";
+
+/** The few parts of a WebSocket used here (the global one in Node 24 / Electron, or a test's). */
+export interface SocketLike {
+  readonly readyState: number;
+  send(data: string): void;
+  close(code?: number, reason?: string): void;
+  onopen: ((event: unknown) => void) | null;
+  onmessage: ((event: { data: unknown }) => void) | null;
+  onclose: ((event: unknown) => void) | null;
+  onerror: ((event: unknown) => void) | null;
+}
 
 const GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_MESSAGE = 16 * 1024 * 1024;

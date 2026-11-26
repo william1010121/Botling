@@ -17,12 +17,12 @@ afterEach(() => { while (repos.length) rmSync(repos.pop()!, { recursive: true, f
 
 const CONSTANT_FILE = "desktop/src/server/botlingd.ts";
 const constant = (value: string) => `export const MIN_FE_VERSION = "${value}";\nexport const OTHER = 1;\n`;
-// The web-v3 build's entry in the throwaway repositories: what it imports is the shell (a file the old folder list did not cover, a plugin source, a loose file).
+// The desktop renderer build's entry in the throwaway repositories: what it imports is the shell (a file the old folder list did not cover, a plugin source, a loose file).
 const ENTRY = [
-  'import "../../src/renderer/shell/main";', 'import "../../src/fe-link/link";', 'import "../../src/session/handshake";', 'import "../../../Web/src/plugin-kernel/kernel";',
-  'import "../../src/renderer/plugins/settings/index";', 'import "../../builtin-plugins/botling.note/index.js";', "export const page = 1;", "",
+  'import "./shell/main";', 'import "../fe-link/link";', 'import "../session/handshake";', 'import "../../../Web/src/plugin-kernel/kernel";',
+  'import "./plugins/settings/index";', 'import "../../builtin-plugins/botling.note/index.js";', "export const page = 1;", "",
 ].join("\n");
-const SHELL_FILES = ["Web/src/plugin-kernel/kernel.ts", "desktop/src/fe-link/link.ts", "desktop/src/renderer/shell/main.tsx", "desktop/src/session/handshake.ts", "desktop/web-v3/shell/main.tsx"];
+const SHELL_FILES = ["Web/src/plugin-kernel/kernel.ts", "desktop/src/fe-link/link.ts", "desktop/src/renderer/main.tsx", "desktop/src/renderer/shell/main.tsx", "desktop/src/session/handshake.ts"];
 
 function git(repo: string, ...args: string[]): string {
   return execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
@@ -47,7 +47,7 @@ function makeRepo() {
     "desktop/src/renderer/shell/main.tsx": "export const shell = 1;\n",
     "desktop/src/fe-link/link.ts": "export const link = 1;\n",
     "Web/src/plugin-kernel/kernel.ts": "export const kernel = 1;\n",
-    "desktop/web-v3/shell/main.tsx": ENTRY,
+    "desktop/src/renderer/main.tsx": ENTRY,
     "desktop/src/session/handshake.ts": "export const handshake = 1;\n",
     "desktop/src/renderer/shell/unused.ts": "export const unused = 1;\n", // under an old shell folder, but no entry imports it
     "desktop/builtin-plugins/botling.note/index.js": "module.exports = 1;\n",
@@ -61,12 +61,12 @@ function makeRepo() {
 
 describe("which paths are a plugin source, or neutral", () => {
   it("splits them as the card says", () => {
-    for (const path of ["desktop/src/renderer/shell/main.tsx", "desktop/src/fe-link/link.ts", "desktop/src/session/handshake.ts", "desktop/web-v3/shell/connection.ts", "Web/src/plugin-kernel/kernel.ts", "Web/host/src/api.ts"]) {
+    for (const path of ["desktop/src/renderer/main.tsx", "desktop/src/renderer/shell/main.tsx", "desktop/src/fe-link/link.ts", "desktop/src/session/handshake.ts", "Web/src/plugin-kernel/kernel.ts", "Web/host/src/api.ts"]) {
       expect(isPluginSourcePath(path), path).toBe(false);
       expect(isNeutralPath(path), path).toBe(false);
     }
     for (const path of ["desktop/builtin-plugins/botling.note/index.js", "desktop/src/renderer/plugins/settings/index.ts"]) expect(isPluginSourcePath(path), path).toBe(true);
-    for (const path of ["desktop/test/unit/x.test.ts", "desktop/src/renderer/shell/x.test.ts", "docs/a.md", ".bot/artifacts/x.md", "desktop/web-v3/dist/web.js", "Web/test/a.ts"]) expect(isNeutralPath(path), path).toBe(true);
+    for (const path of ["desktop/test/unit/x.test.ts", "desktop/src/renderer/shell/x.test.ts", "docs/a.md", ".bot/artifacts/x.md", "Web/test/a.ts"]) expect(isNeutralPath(path), path).toBe(true);
     expect(isPluginSourcePath("desktop/builtin-plugins-extra/a.js")).toBe(false);
   });
 
@@ -99,7 +99,7 @@ describe("the shell part of the manifest", () => {
     expect(shellManifest(gitTree(repo, bumped), files).minFeVersion).toBe("3.0.0-m2");
   });
 
-  it("takes its files from the web-v3 build's inputs, not from a folder list", () => {
+  it("takes its files from the desktop renderer build's inputs, not from a folder list", () => {
     const { repo, commit, base } = makeRepo();
     const files = shellInputs(repo);
     const hashAt = (ref: string) => shellHash(gitTree(repo, ref), files);
@@ -116,9 +116,9 @@ describe("the shell part of the manifest", () => {
     expect(shellHash(gitTree(repo, more), shellInputs(repo))).not.toBe(shellHash(gitTree(repo, grown), shellInputs(repo)));
   });
 
-  it("lists the real build's inputs: the phone page's session files are in it, plugin sources and node_modules are not", () => {
+  it("lists the real build's inputs: desktop renderer entries and Web chat code are in it, plugin sources and node_modules are not", () => {
     const files = shellInputs(resolve(desktop, ".."));
-    for (const path of ["desktop/src/session/handshake.ts", "desktop/src/session/index.ts", "desktop/web-v3/shell/main.tsx"]) expect(files, path).toContain(path);
+    for (const path of ["desktop/src/renderer/main.tsx", "desktop/src/renderer/chat-frame/entry.ts", "Web/src/main.ts"]) expect(files, path).toContain(path);
     expect(files.filter((path) => isPluginSourcePath(path) || /node_modules|^\.\.|^\//.test(path))).toEqual([]);
     expect(files).toEqual([...files].sort());
   });
@@ -156,7 +156,7 @@ describe("the shell part of the manifest", () => {
     expect(declared).toHaveLength(1);
     expect(manifest.shell.minFeVersion).toBe(declared[0]);
     expect(Object.keys(manifest)).toEqual(["version", "shell", "plugins"]);
-    // The hash is the one of the web-v3 build's inputs.
+    // The hash is the one of the desktop renderer build's inputs.
     expect(manifest.shell.hash).toBe(shellHash(fsTree(resolve(desktop, "..")), shellInputs(resolve(desktop, ".."))));
   });
 
@@ -178,8 +178,7 @@ describe("the shell part of the manifest", () => {
     const { buildRenderer } = await import(join(desktop, "build-renderer.mjs"));
     await expect(buildRenderer({ root, outdir })).rejects.toThrow(/MIN_FE_VERSION/);
     expect(readdirSync(repo)).not.toContain("out");
-    // Both real builds ask for it (web-v3/build.mjs has a fixed root: its source is what is checked).
-    for (const file of ["build-renderer.mjs", "web-v3/build.mjs"]) expect(readFileSync(join(desktop, file), "utf8"), file).toMatch(/feBuildManifestFile\(root, undefined, \{ requireMinFeVersion: true \}\)/);
+    expect(readFileSync(join(desktop, "build-renderer.mjs"), "utf8")).toMatch(/feBuildManifestFile\(root, undefined, \{ requireMinFeVersion: true \}\)/);
   });
 });
 

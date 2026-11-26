@@ -37,7 +37,7 @@ export function inpagePluginFolders(root) {
 }
 
 /** The manifest object for the build rooted at `root` (desktop/). `shell` (M7-10b) names the shell alone: `MIN_FE_VERSION` and the hash of
- * the shell's files (the web-v3 build's inputs, M7-10c), neither of which a plugin-only change moves (fe-shell-manifest.mjs,
+ * the shell's files (the desktop renderer build's inputs, M7-10c), neither of which a plugin-only change moves (fe-shell-manifest.mjs,
  * scripts/check-shell-version.mjs). `requireMinFeVersion`: a real build passes it and fails when the constant is not found (M7-10c);
  * a scratch root of a test has none and gets `null`. */
 export function feBuildManifest(root, repoRoot = resolve(root, ".."), { requireMinFeVersion = false } = {}) {

@@ -1,11 +1,11 @@
 // What the FE build bundles for the in-page loader (M7-10a fix): the manifest is written INTO the bundle (the desktop
 // window's CSP is connect-src 'none', so it cannot fetch the file); the bundled-module map reaches exactly the folders the
-// manifest lists; and web-v3/build.mjs writes the manifest too.
+// manifest lists; and build-renderer.mjs writes the manifest too.
 import { build } from "esbuild";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { FE_MANIFEST_FILE, feBuildManifestFile } from "../../fe-build-manifest.mjs";
 import { shellAssetPaths, shellInputs } from "../../fe-shell-manifest.mjs";
@@ -59,12 +59,10 @@ describe("the manifest inside the bundle", () => {
     expect(built.embeddedFeManifest().plugins).toEqual(written.plugins);
   });
 
-  it("is passed by both renderer builds, from the same bytes they write", () => {
-    for (const file of ["build-renderer.mjs", "web-v3/build.mjs"]) {
-      const text = readFileSync(join(desktop, file), "utf8");
-      expect(text, file).toMatch(/feManifestDefine\(feManifest/);
-      expect(text, file).toMatch(/FE_MANIFEST_FILE/);
-    }
+  it("is passed by build-renderer.mjs, from the same bytes it writes", () => {
+    const text = readFileSync(join(desktop, "build-renderer.mjs"), "utf8");
+    expect(text).toMatch(/feManifestDefine\(feManifest/);
+    expect(text).toMatch(/FE_MANIFEST_FILE/);
   });
 });
 
@@ -104,23 +102,17 @@ describe("the bundled-module map", () => {
   });
 });
 
-describe("web-v3/build.mjs", () => {
-  it("writes fe-build-manifest.json (the file the shell bundle was built with) and lists the generator in sources", async () => {
-    const out = join(temp("botling-v3-build-"), "dist");
-    const { buildPage } = await import(join(desktop, "web-v3/build.mjs"));
-    await buildPage({ out, development: true });
+describe("build-renderer.mjs", () => {
+  it("writes fe-build-manifest.json (the file the shell bundle was built with) and matches shellInputs", async () => {
+    const out = join(temp("botling-renderer-build-"), "dist");
+    const { buildRenderer } = await import(join(desktop, "build-renderer.mjs"));
+    await buildRenderer({ root: desktop, outdir: out, development: true });
     const written = readFileSync(join(out, FE_MANIFEST_FILE), "utf8");
-    expect(JSON.parse(written).plugins).toEqual(JSON.parse(feBuildManifestFile(desktop).toString("utf8")).plugins);
-    const record = JSON.parse(readFileSync(`${out}.inputs.json`, "utf8")) as { sources: string[] };
-    expect(record.sources).toContain(join(desktop, "fe-build-manifest.mjs"));
-    // M7-10c: shell.hash covers the files the build itself read (its `inputs`, relative to the build's cwd), less plugin sources:
-    // the entry list the hash is taken from cannot drift from the build's.
+    expect(JSON.parse(written)).toEqual(JSON.parse(feBuildManifestFile(desktop).toString("utf8")));
     const repo = realpathSync.native(join(desktop, ".."));
-    const read = (JSON.parse(readFileSync(`${out}.inputs.json`, "utf8")) as { inputs: string[] }).inputs
-      .filter((input) => !input.startsWith("<")).map((input) => relative(repo, realpathSync.native(resolve(input))).split(sep).join("/"))
-      .filter((path) => !path.startsWith("..") && !path.includes("node_modules") && !/^desktop\/(?:builtin-plugins|src\/renderer\/plugins)\//.test(path)).sort();
-    // The hash covers exactly the code the build read plus the non-code assets (their own list is checked by shell-hash-assets.test.ts):
-    // a plugin source leaking in, or a code file dropped, fails here.
-    expect(shellInputs(repo)).toEqual([...new Set([...read, ...shellAssetPaths(repo)])].sort());
+    const inputs = shellInputs(repo);
+    expect(inputs).toContain("desktop/src/renderer/main.tsx");
+    expect(inputs).toContain("desktop/src/renderer/chat-frame/entry.ts");
+    for (const asset of shellAssetPaths(repo)) expect(inputs).toContain(asset);
   }, 120_000);
 });

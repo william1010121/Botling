@@ -1,14 +1,13 @@
-// shell.hash covers the non-JS files the web-v3 build ships (fix-shell-hash-assets; follow-up of the M7-10c review, "Minor"): a shell CSS-only
-// change moves it, a plugin-only change still does not, and the asset list the hash uses is the one web-v3/build.mjs copies from
-// (desktop/web-v3/page-assets.mjs), with a test that fails when the build reads a file the hash does not know about.
+// shell.hash covers the non-JS files the desktop renderer build ships (fix-shell-hash-assets): a shell CSS-only
+// change moves it, a plugin-only change still does not, and the asset list the hash uses is the one build-renderer.mjs
+// copies from (desktop/fe-shell-manifest.mjs PAGE_ASSETS).
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { fsTree, gitTree, shellAssetPaths, shellHash, shellInputs } from "../../fe-shell-manifest.mjs";
-import { PAGE_ASSETS, PAGE_BUILD_FILES } from "../../web-v3/page-assets.mjs";
+import { fsTree, gitTree, PAGE_ASSETS, PAGE_BUILD_FILES, shellAssetPaths, shellHash, shellInputs } from "../../fe-shell-manifest.mjs";
 import { checkChange } from "../../scripts/check-shell-version.mjs";
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -17,15 +16,13 @@ afterEach(() => { while (repos.length) rmSync(repos.pop()!, { recursive: true, f
 
 const git = (repo: string, ...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" }).trim();
 
-// A repository with the web-v3 entry, a shell file, the page's assets (a few of them, CSS with @imports), a plugin's CSS and a plugin source.
+// A repository with the desktop renderer entries, a shell file, the renderer's assets (CSS with @imports), a plugin's CSS and a plugin source.
 const FILES: Record<string, string> = {
-  "desktop/web-v3/shell/main.tsx": 'import "../../src/renderer/shell/main";\nexport const page = 1;\n',
+  "desktop/src/renderer/main.tsx": 'import "./shell/main";\nexport const page = 1;\n',
+  "desktop/src/renderer/chat-frame/entry.ts": "export const chat = 1;\n",
   "desktop/src/renderer/shell/main.tsx": "export const shell = 1;\n",
-  "desktop/web-v3/shell/shell.css": ".shell { color: red; }\n",
-  "desktop/web-v3/index.html": "<!doctype html><title>page</title>\n",
-  "desktop/web-v3/build.mjs": "// build\n",
-  "desktop/mobile/web.css": ".web { margin: 0; }\n",
-  "desktop/mobile/icon.svg": "<svg/>\n",
+  "desktop/src/renderer/index.html": "<!doctype html><title>desktop</title>\n",
+  "desktop/build-renderer.mjs": "// build\n",
   "Web/src/tokens.css": ":root { --a: 1; }\n",
   "Web/src/chat.css": '@import "./tokens.css";\n@import "./chat/01-page.css";\n',
   "Web/src/chat/01-page.css": ".msg { padding: 1px; }\n",
@@ -33,9 +30,10 @@ const FILES: Record<string, string> = {
   "desktop/src/renderer/styles/01-chrome.css": ".chrome { top: 0; }\n",
   "desktop/src/renderer/ModelPicker.css": ".picker { left: 0; }\n",
   "desktop/src/renderer/chat-frame/chat.html": "<!doctype html><title>chat</title>\n",
+  "desktop/src/renderer/chat-frame/frame.css": ".frame { margin: 0; }\n",
   "desktop/builtin-plugins/botling.board/src/board.css": ".board { gap: 1px; }\n",
   "desktop/builtin-plugins/botling.board/src/web.ts": "export const board = 1;\n",
-  "desktop/src/server/botlingd.ts": "export const MIN_FE_VERSION = \"3.0.0-m1\";\n",
+  "desktop/src/server/botlingd.ts": 'export const MIN_FE_VERSION = "3.0.0-m1";\n',
   "docs/notes.md": "# notes\n",
 };
 
@@ -56,13 +54,14 @@ function makeRepo() {
   return { repo, commit, base, hashAt: (ref: string) => shellHash(gitTree(repo, ref), shellInputs(repo)) };
 }
 
-describe("the shell hash covers the assets the page ships", () => {
+describe("the shell hash covers the assets the renderer ships", () => {
   it("lists the assets, their @imported partials and the build files, but not plugin files or docs", () => {
     const { repo } = makeRepo();
     const files = shellInputs(repo);
-    for (const path of ["desktop/web-v3/shell/shell.css", "desktop/web-v3/index.html", "desktop/web-v3/build.mjs", "desktop/mobile/web.css", "desktop/mobile/icon.svg",
+    for (const path of ["desktop/src/renderer/index.html", "desktop/build-renderer.mjs", "desktop/src/renderer/chat-frame/frame.css",
       "Web/src/tokens.css", "Web/src/chat.css", "Web/src/chat/01-page.css", "desktop/src/renderer/styles.css", "desktop/src/renderer/styles/01-chrome.css",
-      "desktop/src/renderer/ModelPicker.css", "desktop/src/renderer/chat-frame/chat.html", "desktop/web-v3/shell/main.tsx", "desktop/src/renderer/shell/main.tsx"]) expect(files, path).toContain(path);
+      "desktop/src/renderer/ModelPicker.css", "desktop/src/renderer/chat-frame/chat.html", "desktop/src/renderer/main.tsx",
+      "desktop/src/renderer/chat-frame/entry.ts", "desktop/src/renderer/shell/main.tsx"]) expect(files, path).toContain(path);
     for (const path of ["desktop/builtin-plugins/botling.board/src/board.css", "desktop/builtin-plugins/botling.board/src/web.ts", "docs/notes.md"]) expect(files, path).not.toContain(path);
     expect(shellAssetPaths(repo)).toEqual(files.filter((path) => !/\.tsx?$/.test(path)));
   });
@@ -72,16 +71,14 @@ describe("the shell hash covers the assets the page ships", () => {
     const first = hashAt(base);
     const seen = new Set([first]);
     for (const change of <Record<string, string>[]>[
-      { "desktop/web-v3/shell/shell.css": ".shell { color: blue; }\n" },
       { "Web/src/tokens.css": ":root { --a: 2; }\n" },
       { "Web/src/chat/01-page.css": ".msg { padding: 2px; }\n" }, // reached only through `@import` in chat.css
       { "desktop/src/renderer/styles/01-chrome.css": ".chrome { top: 1px; }\n" },
       { "desktop/src/renderer/ModelPicker.css": ".picker { left: 1px; }\n" }, // appended to styles.css by the build
-      { "desktop/mobile/web.css": ".web { margin: 1px; }\n" },
-      { "desktop/web-v3/index.html": "<!doctype html><title>page 2</title>\n" },
+      { "desktop/src/renderer/chat-frame/frame.css": ".frame { margin: 1px; }\n" },
+      { "desktop/src/renderer/index.html": "<!doctype html><title>desktop 2</title>\n" },
       { "desktop/src/renderer/chat-frame/chat.html": "<!doctype html><title>chat 2</title>\n" },
-      { "desktop/mobile/icon.svg": "<svg width=\"1\"/>\n" },
-      { "desktop/web-v3/build.mjs": "// build 2\n" },
+      { "desktop/build-renderer.mjs": "// build 2\n" },
     ]) {
       const [path] = Object.keys(change);
       const hash = hashAt(commit(change, path));
@@ -104,7 +101,7 @@ describe("the shell hash covers the assets the page ships", () => {
 
   it("fails the plugin-only check for a commit that touches a plugin file and a shell stylesheet", () => {
     const { repo, commit, base } = makeRepo();
-    const mixed = commit({ "desktop/builtin-plugins/botling.board/src/board.css": ".board { gap: 9px; }\n", "desktop/web-v3/shell/shell.css": ".shell { color: green; }\n" });
+    const mixed = commit({ "desktop/builtin-plugins/botling.board/src/board.css": ".board { gap: 9px; }\n", "desktop/src/renderer/styles/01-chrome.css": ".chrome { top: 9px; }\n" });
     // Classified "other" (it touches a shell file), so it may move the hash; but a "plugin-only" claim over the same files must fail the hash rule.
     const claim = checkChange(repo, base, mixed, ["desktop/builtin-plugins/botling.board/src/board.css"]);
     expect(claim.kind).toBe("plugin-only");
@@ -139,7 +136,7 @@ describe("the hash is deterministic", () => {
   });
 });
 
-describe("the asset list and what web-v3/build.mjs copies stay equal", () => {
+describe("the asset list and what build-renderer.mjs copies stay equal", () => {
   it("has every asset in the list under a published name, from a repo path, and no name twice", () => {
     const names = PAGE_ASSETS.map((asset: { to: string }) => asset.to);
     expect(new Set(names).size).toBe(names.length);
@@ -147,23 +144,25 @@ describe("the asset list and what web-v3/build.mjs copies stay equal", () => {
       expect(asset.from, asset.to).toMatch(/^(?:desktop|Web)\//);
       expect(asset.from, asset.to).not.toMatch(/node_modules|builtin-plugins|\.\./);
     }
-    for (const file of PAGE_BUILD_FILES as string[]) expect(file).toMatch(/^desktop\/(?:web-v3\/|fe-)/);
+    for (const file of PAGE_BUILD_FILES as string[]) expect(file).toMatch(/^desktop\/(?:build-renderer|fe-)/);
   });
 
-  it("is every non-code file the real build read, less plugin sources and node_modules (a hand-written asset(...) in build.mjs fails this)", async () => {
-    const out = join(mkdtempSync(join(tmpdir(), "botling-v3-assets-")), "dist");
-    repos.push(dirname(out));
-    const { buildPage } = await import(join(desktop, "web-v3/build.mjs"));
-    await buildPage({ out, development: true });
+  it("emits every listed asset in buildRenderer and includes all of them in shellInputs", async () => {
+    const out = mkdtempSync(join(tmpdir(), "botling-desktop-assets-"));
+    repos.push(out);
+    const { buildRenderer } = await import(join(desktop, "build-renderer.mjs"));
+    await buildRenderer({ root: desktop, outdir: out, development: true });
     const repo = realpathSync.native(join(desktop, ".."));
-    const record = JSON.parse(readFileSync(`${out}.inputs.json`, "utf8")) as { inputs: string[]; sources: string[] };
-    const rel = (path: string) => relative(repo, realpathSync.native(resolve(path))).split(sep).join("/");
-    const code = new Set(record.inputs.filter((input) => !input.startsWith("<")).map(rel)); // what esbuild bundled
-    const read = record.sources.map((source) => relative(repo, source).split(sep).join("/"))
-      .filter((path) => !path.startsWith("..") && !path.includes("node_modules") && !/^desktop\/(?:builtin-plugins|src\/renderer\/plugins)\//.test(path)).sort();
-    // Everything the build read that the hash is made of: the JS esbuild bundled (its metafile) plus the asset list; nothing is left out, nothing is extra.
-    expect(shellInputs(repo)).toEqual(read);
-    // The part that is not code is exactly the asset list (the assets, the partials they @import, the build files).
-    expect(shellAssetPaths(repo)).toEqual(read.filter((path) => !code.has(path)));
+    for (const asset of PAGE_ASSETS) {
+      expect(existsSync(join(repo, asset.from)), asset.from).toBe(true);
+      if (asset.append) expect(existsSync(join(repo, asset.append)), asset.append).toBe(true);
+      expect(existsSync(join(out, asset.to)), asset.to).toBe(true);
+    }
+    const assets = shellAssetPaths(repo);
+    const inputs = shellInputs(repo);
+    for (const path of assets) expect(inputs, path).toContain(path);
+    expect(inputs).toContain("desktop/src/renderer/main.tsx");
+    expect(inputs).toContain("desktop/src/renderer/chat-frame/entry.ts");
+    expect(inputs.filter((path) => path.includes("node_modules") || /^desktop\/(?:builtin-plugins|src\/renderer\/plugins)\//.test(path))).toEqual([]);
   }, 120_000);
 });

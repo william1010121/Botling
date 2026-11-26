@@ -7,7 +7,6 @@ import { rmSync } from "node:fs";
 import { agyPermissionSessions, changeAgyPermissions } from "../agent/agy-permissions";
 import { discoveryFailure } from "../agent/model-discovery";
 import { agyRuntimeStatus, validateAgyRuntimePath } from "../agy-runtime-settings";
-import { ALL_BOTS } from "../../mobile-bridge/scope";
 import { writeIncoming } from "../attachments";
 import { botChoicesFromDefaults, engineDefaultsFor } from "../engine-defaults";
 import { appliedCodexWorkers, applySetting, codexWorkersJSON, readSettings, settingsView, writeSettings } from "../settings";
@@ -80,9 +79,6 @@ export class CoreCommands {
   private mainBot(...a: Parameters<Core["mainBot"]>) { return this.host.mainBot(...a); }
   private get maintainer() { return this.host.maintainer; }
   private makeBot(...a: Parameters<Core["makeBot"]>) { return this.host.makeBot(...a); }
-  private get mobileDesk() { return this.host.mobileDesk; }
-  private mobileOr(...a: Parameters<Core["mobileOr"]>) { return this.host.mobileOr(...a); }
-  private mobileView(...a: Parameters<Core["mobileView"]>) { return this.host.mobileView(...a); }
   private moveAgent(...a: Parameters<Core["moveAgent"]>) { return this.host.moveAgent(...a); }
   private noMainBotMessage(...a: Parameters<Core["noMainBotMessage"]>) { return this.host.noMainBotMessage(...a); }
   private get options() { return this.host.options; }
@@ -94,7 +90,6 @@ export class CoreCommands {
   private get plugins() { return this.host.plugins; }
   private get profiles() { return this.host.profiles; }
   private get projectFiles() { return this.host.projectFiles; }
-  private get relay() { return this.host.relay; }
   private removeBot(...a: Parameters<Core["removeBot"]>) { return this.host.removeBot(...a); }
   private reportComponent(...a: Parameters<Core["reportComponent"]>) { return this.host.reportComponent(...a); }
   private reportFeedback(...a: Parameters<Core["reportFeedback"]>) { return this.host.reportFeedback(...a); }
@@ -211,33 +206,6 @@ export class CoreCommands {
       case "settings.set": return this.changeSetting(cmd.change);
       case "engineDefaults.applyAll": return this.applyEngineDefaultsToAll();
       case "bot.settings": return this.bot(cmd.botId).settingsView();
-      case "mobile.view": return this.mobileView();
-      case "mobile.pair": {
-        // No list: every bot (`*`, resolved on each request), so a bot made later is on the phone too.
-        const botIds = cmd.botIds ?? [ALL_BOTS];
-        if (cmd.botIds?.some((id) => id === "main" && !this.mainBot())) throw new ContractError("not_found", this.noMainBotMessage());
-        if (cmd.botIds?.some((id) => !this.bots.has(id))) throw new Error("Unknown bot.");
-        if (cmd.relay) {
-          if (!this.relay) throw new Error("The phone relay is not available.");
-          const offer = await this.relay.pair(botIds);
-          return { ...offer, route: { kind: "relay" as const, origin: new URL(offer.url).origin } };
-        }
-        return this.mobileOr().pair(botIds, cmd.route);
-      }
-      case "mobile.revoke": {
-        if (!this.mobileDesk && !this.relay) throw new Error("The phone connection is not set up.");
-        this.mobileDesk?.revoke(cmd.deviceId);
-        await this.relay?.revoke(cmd.deviceId);
-        return this.mobileView();
-      }
-      case "mobile.relay": {
-        if (!this.relay) throw new Error("The phone relay is not available.");
-        await this.relay.setURL(cmd.url);
-        return this.mobileView();
-      }
-      // Botling 3's first pairing and code check (botlingd answers them itself); the 2.x renderer never sends them.
-      case "mobile.cluster":
-      case "mobile.confirm": throw new ContractError("conflict", "This is a Botling 3 pairing request.");
       case "machines.view": return this.machinesView();
       case "machines.hosts": return { hosts: this.machinesOr().sshHosts().slice(0, 500) };
       case "machines.add": {

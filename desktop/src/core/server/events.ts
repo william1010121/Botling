@@ -1,9 +1,6 @@
 // M7-S66: `CoreEvents` cut out of `Core` (core/server.ts). The core's event fan-out (`event`), the inbound `receive`, the phone bridge and relay, and the machines view. Same bridge convention as `CoreWatch` (core/server/watch.ts, in its header): a block of one-line
 // forwarders to `host` first, then the members as they were in `Core`, byte for byte (a member that `Core` or another collaborator calls lost its `private`).
 import type { Core } from "../server";
-import { mobileCommand } from "../../mobile-bridge/adapter";
-import { MobileDesk, OFF as MOBILE_OFF } from "../../mobile-bridge/desk";
-import type { RelayConnector } from "../../mobile-relay/connector";
 import { ContractError, PROTOCOL_VERSION, errorResponse, okResponse, parseInbound, type Event, type MachinesView } from "../../contract";
 import { isDetached } from "../agent-registry";
 
@@ -24,14 +21,12 @@ export class CoreEvents {
   private log(...a: Parameters<Core["log"]>) { return this.host.log(...a); }
   private get maintainerId() { return this.host.maintainerId; }
   private get options() { return this.host.options; }
-  private get pending() { return this.host.pending; }
   private pluginEvent(...a: Parameters<Core["pluginEvent"]>) { return this.host.pluginEvent(...a); }
   private get removed() { return this.host.removed; }
   private get reportStarts() { return this.host.reportStarts; }
   private get reportTurns() { return this.host.reportTurns; }
   private serverAskClosed(...a: Parameters<Core["serverAskClosed"]>) { return this.host.serverAskClosed(...a); }
   private get serverAsks() { return this.host.serverAsks; }
-  private snapshot(...a: Parameters<Core["snapshot"]>) { return this.host.snapshot(...a); }
   private waitingSoon(...a: Parameters<Core["waitingSoon"]>) { return this.host.waitingSoon(...a); }
 
   seq = 0;
@@ -83,21 +78,6 @@ export class CoreEvents {
     return () => { this.changeListeners.delete(listener); };
   }
 
-  mobileDesk: MobileDesk | null = null;
-  /** Called once by the bridge's start when the phone connection is configured (mobile-bridge/start.ts). */
-  attachMobile(desk: MobileDesk) { this.mobileDesk = desk; }
-  mobileOr(): MobileDesk { if (!this.mobileDesk) throw new Error("The phone connection is not set up."); return this.mobileDesk; }
-  relay: RelayConnector | null = null;
-  /** Called once at startup (mobile-relay/start.ts): the end-to-end encrypted relay, off until Settings › Phone gives it an address. */
-  attachRelay(relay: RelayConnector) { this.relay = relay; }
-  /** Settings › Phone: the bridge's routes and phones, plus the relay and the phones paired through it. */
-  mobileView() {
-    const view = this.mobileDesk ? this.mobileDesk.view() : MOBILE_OFF;
-    if (!this.relay) return view;
-    const relayed = this.relay.devices().map(({ id, label, pairedAt, expiresAt, botIds }) => ({ id, label: label ?? "", pairedAt, expiresAt, botIds: [...botIds], via: "relay" as const }));
-    return { ...view, devices: [...view.devices.map((device) => ({ ...device, via: "bridge" as const })), ...relayed].sort((a, b) => b.pairedAt - a.pairedAt), relay: this.relay.view() };
-  }
-
   /** Settings › Machines (remote/service.ts); off when this app runs no remote workers (tests, probes). */
   machinesView(): MachinesView {
     return this.options.remoteWorkers?.view() ?? { enabled: false, relay: { url: null, state: "off" }, machines: [] };
@@ -106,16 +86,6 @@ export class CoreEvents {
     const remote = this.options.remoteWorkers;
     if (!remote) throw new ContractError("conflict", "Workers on other machines are not available here.");
     return remote;
-  }
-
-  /** Private mobile transport: the guard and handle's synchronous send prefix share this loop. */
-  mobileCommand(raw: unknown, allowedBots: readonly string[]) {
-    return mobileCommand({
-      pending: botId => this.pending.views(botId),
-      snapshot: botId => this.snapshot(botId),
-      history: command => this.bot(command.botId).history(command.before, command.bytes, command.until),
-      handle: command => this.handle(command, new AbortController().signal),
-    }, raw, allowedBots);
   }
 
   /** Handles one message from main. Exactly one response per request id, cancelled or not. */
