@@ -556,7 +556,7 @@ Three kinds of mistakes, one category per evidence line:
   nothing; a worker that ended its turn with a background command running was reported done and its real report went
   to nobody.
 - Tags: ui, test
-- Status: open · days 3 of 3 (2026-11-18, 2026-11-22, 2026-11-26)
+- Status: proposed → CS-13 (days 3 of 3: 2026-11-18, 2026-11-22, 2026-11-26)
 - Evidence:
   - 2026-11-18 | rework | (no review file; commit messages) the Monitor report fix: a timer cut off a wake turn that was still working, then a held report was lost to a failed turn or an API retry | fixes `0ea2a290`, `2e1bba6b`, `128a112a`, merge `99d59ba5`
   - 2026-11-22 | rework | (no review file; commit messages) a worker's background command ended the turn as completed and the wake turn went to nobody; the live row said "not delivered yet" for a command | fixes `52b31cefc`, `a473b01fa`, merge `4381b1fc7`

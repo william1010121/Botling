@@ -60,6 +60,10 @@ Check: Exercise the changed handler twice with the same logical action, includin
 Why: A missing data-directory argument silently bypassed a path check (2026-11-15). A local command with the wrong origin bypassed its machine-only refusal (2026-11-16). Fresh-session setup allowed dispatch before native session identity was confirmed (2026-11-25).
 Check: For each changed prerequisite, drive its missing or invalid case through the action entry point and assert the protected operation did not run. Exercise the valid case through the same entry point.
 
+## CS-13 · A held worker report has a tested outcome when its turn ends without a deliverable report   (from L-031, proposed 2026-11-27)
+Why: A failed or retried wake turn lost a held report (2026-11-18). A background command ended the worker turn before its report could be delivered (2026-11-22). A native command could complete without a terminal report (2026-11-26).
+Check: For a changed report wait, drive completion without a deliverable report and verify its specified recovery or failure. When a late report can arrive, exercise it before and after the wait ends and check which attempt receives it.
+
 Format of a rule:
 
 ```markdown
