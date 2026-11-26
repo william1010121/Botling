@@ -46,11 +46,24 @@ describe("the built-in plugins as shipped", () => {
     expect(readdirSync(join(built, "ccb-latex", "dist", "fonts")).some((font) => font.endsWith(".woff2"))).toBe(true);
   });
 
+  it("embeds the host KaTeX WOFF2 fonts in Note's web bundle", () => {
+    const web = readFileSync(join(built, "botling.note/dist/web.js"), "utf8");
+    const fonts = join(desktop, "node_modules/katex/dist/fonts");
+    const files = readdirSync(fonts).filter(name => name.endsWith(".woff2"));
+    expect(files).toContain("KaTeX_Main-Regular.woff2");
+    for (const name of files) {
+      expect(web.includes(readFileSync(join(fonts, name)).toString("base64")), name).toBe(true);
+    }
+  });
+
   it("bring botling.report: the report command, its guide as the report skill, and the licence notices beside the command", () => {
     const folder = join(built, "botling.report");
     for (const file of ["report.cjs", "NOTICE", "THIRD_PARTY_LICENSES.txt", "skills/report/SKILL.md", "skills/report/report-blocks.md"]) expect(existsSync(join(folder, file)), file).toBe(true);
     expect(readFileSync(join(folder, "skills", "report", "report-blocks.md"), "utf8")).toBe(readFileSync(new URL("../../docs/report-blocks.md", import.meta.url), "utf8"));
     expect(readFileSync(join(folder, "skills", "report", "SKILL.md"), "utf8")).toMatch(/^---\nname: report\ndescription: ".+"\n---\n/);
+    const notices = readFileSync(join(folder, "THIRD_PARTY_LICENSES.txt"), "utf8");
+    expect(notices).toMatch(/^katex [\d.]+ — MIT$/m);
+    expect(notices).toContain("Eclipse Public License - v 2.0");
     expect(appCommandScript(built, "--render-report")).toBe(join(folder, "report.cjs"));
   });
 

@@ -1,8 +1,8 @@
 // KaTeX's stylesheet for the Note tab, from the app's own katex package (the one ccb-latex and the report renderer use),
-// with its woff2 fonts inlined as data: URIs (reports/v2/core/katex-fonts.ts): the Note runs in a sandboxed mainTab frame,
+// with its woff2 fonts inlined as data: URIs: the Note runs in a sandboxed mainTab frame,
 // which loads no plugin stylesheet or font file, so the formulas must not depend on one. The woff / ttf fallbacks go.
 import css from "katex/dist/katex.min.css";
-import { katexFonts } from "../../../reports/v2/core/katex-fonts";
+import { katexFonts } from "../../../src/katex-fonts";
 
 export default css
   .replace(/,url\(fonts\/[^)]*\.woff\) format\("woff"\)/g, "")

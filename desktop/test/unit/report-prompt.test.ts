@@ -5,7 +5,6 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { promptDoc } from "../../reports/v2/promptdoc";
 import { botPrompts, desktopPrompts, codexLocalReportRule, codexWorkerInstructions, shellQuote, type ReportTool } from "../../src/core/prompts";
 import { REPORT_SLOT, reportPageLine, reportSlots } from "../report-section";
 
@@ -173,7 +172,10 @@ describe("report writing guidance", () => {
 
 
 describe("generated report writing guide", () => {
-  it("ships reasoned uncertainty and causal explanations without mechanical probability bands", () => {
+  it("ships reasoned uncertainty and causal explanations without mechanical probability bands", async () => {
+    // The generator belongs to the optional report sources. Load it for this integration check.
+    const generator = new URL("../../reports/v2/promptdoc.ts", import.meta.url);
+    const { promptDoc } = await import(generator.href);
     const generated = promptDoc();
     const shipped = readFileSync(new URL("../../docs/report-blocks.md", import.meta.url), "utf8");
     expect(shipped).toBe(generated);

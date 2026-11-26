@@ -10,7 +10,7 @@ import { build } from "esbuild";
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { thirdPartyNotices } from "./reports/licenses.mjs";
+import { thirdPartyNotices } from "./scripts/bundle-notices.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SOURCES_ONLY = new Set(["src", "test", "build.json", "node_modules"]);
@@ -91,18 +91,18 @@ export function stageNativeModule(root, name, pluginFolder) {
 /**
  * A command of a plugin (build.json `bundles`: `{ entry, outfile, minify?, jsx?, cssAsText?, notices? }`, `entry` from desktop/): one
  * Node file, CJS, with its packages in it. `notices` names the file next to it that lists the licences of the packages bundled
- * (reports/licenses.mjs); a package with no licence text fails the build.
+ * (from esbuild’s metafile); a package with no licence text fails the build.
  */
 async function buildBundle(root, folder, { entry, outfile, minify = false, jsx = false, cssAsText = false, notices }) {
   const result = await build({
-    bundle: true, platform: "node", format: "cjs", target: "node22", legalComments: "eof",
+    absWorkingDir: root, bundle: true, platform: "node", format: "cjs", target: "node22", legalComments: "eof",
     nodePaths: [join(root, "node_modules")], entryPoints: [join(root, entry)], outfile: join(folder, outfile), minify, metafile: true,
     ...(jsx ? { jsx: "automatic", tsconfigRaw: { compilerOptions: { jsx: "react-jsx" } } } : {}),
     ...(cssAsText ? { loader: { ".css": "text", ".woff2": "base64" } } : {}),
     ...(minify ? { define: { "process.env.NODE_ENV": '"production"' } } : {}),
   });
   if (!notices) return;
-  const found = thirdPartyNotices(result.metafile, root);
+  const found = thirdPartyNotices(result.metafile, root, outfile);
   if (found.missing.length) throw new Error(`No licence text for bundled packages: ${found.missing.join(", ")}`);
   writeFileSync(join(folder, notices), found.text);
 }
