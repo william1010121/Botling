@@ -33,27 +33,36 @@ export async function coldReport(serverDir: string, builtIns: string, script: st
     requireClean(dbFile);
     const uri = pathToFileURL(dbFile);
     uri.searchParams.set("immutable", "1");
-    const db = openDb(uri.href, { readOnly: true });
-    try {
-      const stream = ownTableStream(db);
-      const revision = approvedReportRevision(db, stream);
-      if (!revision || !/^[0-9a-f]{64}$/.test(revision)) throw new Error("Report is not approved.");
-      const registry = new PluginRegistry(join(serverDir, "plugins"), join(serverDir, "plugins.json"), new MemorySecretStore(), builtIns);
-      const spec = registry.hostSpecs("").find(spec => spec.name === name);
-      if (!spec?.dir || !registry.acceptsMigratedInstall(name, revision)) throw new Error("Report installation unavailable.");
-      const source = readPluginSnapshot(spec.dir);
-      if (source.codeHash !== revision) throw new Error("Report installation changed.");
-      temp = mkdtempSync(join(tmpdir(), "botling-report-"));
-      const { dir } = materializeSnapshot(temp, revision, source.files);
-      client = new PluginHostClient(script, node, temp, () => {}, DEFAULT_TIMING, undefined, name);
-      client.beforeRestart = () => client?.update([]);
-      client.update([{ ...spec, dir, main: join(dir, relative(spec.dir, spec.main)), storageDir: temp }]);
-      await client.whenLoaded(name, client.timing.load);
+    function approved() {
+      if (!lock.owns()) throw new ReportRecoveryRequired();
       requireClean(dbFile);
-      if (!lock.owns() || !client.runs(name) || !registry.acceptsMigratedInstall(name, revision)
-        || !snapshotIntact(dir, revision) || approvedReportRevision(db, stream) !== revision) throw new Error("Report authority unavailable.");
-      return await client.request("report.render", { args }, name, client.timing.call);
-    } finally { db.close(); }
+      const db = openDb(uri.href, { readOnly: true });
+      try { return approvedReportRevision(db, ownTableStream(db)); } finally { db.close(); }
+    }
+    function readRegistry() {
+      return new PluginRegistry(join(serverDir, "plugins"), join(serverDir, "plugins.json"), new MemorySecretStore(), builtIns);
+    }
+    const revision = approved();
+    if (!revision || !/^[0-9a-f]{64}$/.test(revision)) throw new Error("Report is not approved.");
+    const registry = readRegistry();
+    const spec = registry.hostSpecs("").find(spec => spec.name === name);
+    if (!spec?.dir || !registry.acceptsMigratedInstall(name, revision)) throw new Error("Report installation unavailable.");
+    const source = readPluginSnapshot(spec.dir);
+    if (source.codeHash !== revision) throw new Error("Report installation changed.");
+    temp = mkdtempSync(join(tmpdir(), "botling-report-"));
+    const { dir } = materializeSnapshot(temp, revision, source.files);
+    function checkCurrent() {
+      if (approved() !== revision || !readRegistry().acceptsMigratedInstall(name, revision)
+        || !snapshotIntact(dir, revision!)) throw new Error("Report authority unavailable.");
+    }
+    client = new PluginHostClient(script, node, temp, () => {}, DEFAULT_TIMING, undefined, name);
+    client.beforeRestart = () => client?.update([]);
+    client.beforeLoad = checkCurrent;
+    client.update([{ ...spec, dir, main: join(dir, relative(spec.dir, spec.main)), storageDir: temp }]);
+    await client.whenLoaded(name, client.timing.load);
+    checkCurrent();
+    if (!client.runsReport()) throw new Error("Report renderer unavailable.");
+    return await client.request("report.render", { args }, name, client.timing.call);
   } finally {
     try { await client?.shutdown(); }
     finally {
