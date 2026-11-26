@@ -30,6 +30,11 @@ export type ClaudeWorkerResult = Extract<StreamItem, { kind: "result" }> & {
   [claudeWorkerTerminal]?: string | null | false;
 };
 
+export const claudeWorkerCompletion: unique symbol = Symbol("Claude Worker completion");
+export type ClaudeWorkerCommand = Extract<StreamItem, { kind: "command" }> & {
+  [claudeWorkerCompletion]?: () => boolean;
+};
+
 interface Command {
   readonly id: string;
   readonly session: string;
@@ -111,6 +116,13 @@ export class ClaudeSdkMcpTurns {
     }
     this.lifecycle.set(eventId, { id, state });
     return true;
+  }
+
+  /** Called for an admitted completion. Queued commands without a native start have no result receipt. */
+  pendingWorkerTerminal(id: string) {
+    const command = this.resultCommand;
+    if (!this.verifiedSession || command?.id !== id) return;
+    return () => this.resultCommand === command;
   }
 
   private observeResult(message: Record<string, unknown>) {

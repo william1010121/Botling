@@ -24,7 +24,7 @@ import {
   assertClaudeNativeReady, bindClaudeHttpViews, ClaudeNativeSetup, claudeTransportOptions, completeNativeResult,
   isMissingResumeResult, matchesSession, nativeProcessLive, projectClaudeWorkerResult, tryEndClaudeTransport, waitForClaudeTransportExit, within, type ClaudeTransport,
 } from "./claude-transport";
-import { claudeWorkerTerminal, ClaudeSdkMcpTurns, claudeSdkMcpUserInput } from "./claude-sdk-mcp";
+import { claudeWorkerCompletion, claudeWorkerTerminal, ClaudeSdkMcpTurns, claudeSdkMcpUserInput } from "./claude-sdk-mcp";
 import type { ClaudeHostedTerminalDisposition, ClaudeSdkPermissionContext, ClaudeSdkQuery, ClaudeSdkUserMessage } from "../../../../vendor/t3/t3-providers";
 
 interface ClaudeServices {
@@ -359,6 +359,12 @@ export class T3ClaudeHead {
     for (const item of parseClaudeMessage(message)) {
       if (item.kind === "init" && expectedId) item.sessionId = expectedId;
       if (terminal && item.kind === "result") Object.assign(item, terminal);
+      if (item.kind === "command" && item.state === "completed" && transport.sessionConfirmed) {
+        const pending = transport.native?.turns.pendingWorkerTerminal(item.id);
+        if (pending) Object.defineProperty(item, claudeWorkerCompletion, {
+          value: () => this.current(transport) && nativeProcessLive(transport) && pending(),
+        });
+      }
       if (!terminal || item.kind !== "result" || terminal[claudeWorkerTerminal] !== false) this.trackCommand(transport, item);
       items.push(item);
     }

@@ -474,6 +474,152 @@ posixTest.each(["exit", "stop", "late-result"] as const)("completed without a co
   } finally { await workers.close(); await run.dispose(resultCase); }
 });
 
+// Advance only the Worker's settlement deadline. Process cleanup and I/O keep their ordinary clocks.
+function reconciliationClock(settleMs: number) {
+  const schedule = globalThis.setTimeout;
+  const cancel = globalThis.clearTimeout;
+  const pending = new Map<ReturnType<typeof setTimeout>, () => void>();
+  const set = vi.spyOn(globalThis, "setTimeout").mockImplementation((callback, ms, ...args) => {
+    const timer = schedule(callback, ms, ...args);
+    if (ms === settleMs) pending.set(timer, () => callback(...args));
+    return timer;
+  });
+  const clear = vi.spyOn(globalThis, "clearTimeout").mockImplementation(timer => {
+    if (typeof timer === "object" && timer) pending.delete(timer);
+    cancel(timer);
+  });
+  return {
+    count: () => pending.size,
+    expire() {
+      for (const [timer, run] of pending) {
+        pending.delete(timer);
+        cancel(timer);
+        run();
+      }
+    },
+    restore() {
+      for (const timer of pending.keys()) cancel(timer);
+      clear.mockRestore();
+      set.mockRestore();
+    },
+  };
+}
+
+posixTest.each(["expiry", "late", "stop", "stop-after-expiry", "superseded"] as const)("reconciles only the current completed Worker command (%s)", async outcome => {
+  const run = await fixture("kit");
+  const settleMs = 37_123;
+  const clock = reconciliationClock(settleMs);
+  const items: StreamItem[] = [];
+  const heads: ReturnType<typeof run.head>[] = [];
+  const reports: { id: string; text: string; oldGroupGone: boolean }[] = [];
+  const workers = new ClaudeWorkers({
+    file: join(run.cwd, "workers.json"), cwd: () => run.cwd, home: run.cwd,
+    base: () => ({ ...run.config, env: { CLAUDE_FINISH_WORKER_RESULT: "reconcile" } }),
+    ownerSessionId: () => "fixture-owner", subagentModel: () => null, settleMs, maxRunning: () => 1,
+  }, () => {}, (id, text) => {
+    reports.push({ id, text, oldGroupGone: !groupAlive(heads[0]!.pid) });
+    return true;
+  }, (settings, handlers) => {
+    const head = run.head(settings, {
+      ...handlers, onItem(item) {
+        if (!heads[1]) items.push(item);
+        handlers.onItem(item);
+      },
+    }, true);
+    heads.push(head);
+    return head;
+  });
+  const wrote = (file: string) => writeFileSync(join(run.cwd, file), "test gate", { flag: "wx" });
+  const commands = () => items.flatMap(item => item.kind === "command" ? [item] : []);
+  const diagnostic = (text: string) => items.find(item => item.kind === "result" && item.text === text);
+  const prompts = () => run.events().filter(event => event.event === "prompt").map(event => event.content);
+  try {
+    const first = await workers.tool("app_handoff", { instructions: "reconcile first attempt" }) as { task_id: string };
+    await until(() => diagnostic("unknown terminal before completion"), { what: "unattached diagnostic in active turn" });
+    const leaf = await until(() => run.observed("leaf-ready"), { what: "reconciliation descendant ready" });
+    const head = heads[0]!;
+    const initial = commands().find(item => item.state === "started")!;
+    expect(commands().map(item => item.state)).toEqual(["queued", "started"]);
+    expect(groupMembers(head.pid)).toContain(leaf.pid);
+
+    expect(await workers.sendToWorker(first.task_id, "cancel the deferred steer")).toMatchObject({ ok: true, how: "steered" });
+    await until(() => commands().find(item => item.state === "cancelled"), { what: "deferred command cancelled without start" });
+    expect(await workers.sendToWorker(first.task_id, "absorb the deferred steer")).toMatchObject({ ok: true, how: "steered" });
+    await until(() => commands().find(item => item.state === "completed" && item.id !== initial.id), { what: "deferred command absorbed without start" });
+    expect(clock.count()).toBe(0);
+    clock.expire();
+    expect(head.gone()).toBe(false);
+    expect(reports).toEqual([]);
+
+    wrote("release-completion");
+    await until(() => diagnostic("unknown terminal after completion"), { what: "started command completed without known terminal" });
+    expect(commands().filter(item => item.state === "completed" && item.id === initial.id)).toHaveLength(1);
+    expect(clock.count()).toBe(1);
+    expect(workers.core.get(first.task_id)?.status).toBe("running");
+    expect(reports).toEqual([]);
+
+    if (outcome === "late" || outcome === "superseded") {
+      if (outcome === "superseded") {
+        expect(await workers.sendToWorker(first.task_id, "start a newer attempt")).toMatchObject({ ok: true, how: "steered" });
+        await until(() => commands().find(item => item.state === "started" && item.id !== initial.id), { what: "newer command actually started" });
+        clock.expire();
+        expect(reports).toEqual([]);
+        expect(head.gone()).toBe(false);
+        wrote("release-follow-up");
+      } else {
+        wrote("release-result");
+      }
+      // The fixture's leaf is still alive without a task notification; the report proves an authorized terminal settled.
+      await until(() => reports[0], { what: "matching result reaches the owner" });
+      expect(clock.count()).toBe(0);
+      expect(reports).toEqual([{ id: first.task_id, text: expect.stringContaining(outcome === "late" ? "late correlated first report" : "newer correlated report"), oldGroupGone: false }]);
+      clock.expire();
+      expect(head.gone()).toBe(false);
+      return;
+    }
+
+    const queued = outcome === "expiry"
+      ? await workers.tool("app_handoff", { instructions: "never-sent queued worker" }) as { task_id: string } : undefined;
+    let stop = outcome === "stop" ? workers.stopWorker(first.task_id) : undefined;
+    if (!stop) clock.expire();
+    await until(() => run.observed("leaf-sigterm") && !alive(head.pid), { what: "the exact leader retired while its group remains" });
+    expect(heads).toHaveLength(1);
+    expect(groupMembers(head.pid)).toContain(leaf.pid);
+    expect(reports).toEqual([]);
+    expect(workers.core.get(first.task_id)?.processes).toContainEqual(expect.objectContaining({ pid: head.pid }));
+    expect(await workers.sendToWorker(first.task_id, "do not replay this")).toMatchObject({ ok: false, busy: true });
+    expect(prompts()).toEqual(["reconcile first attempt", "cancel the deferred steer", "absorb the deferred steer"]);
+    if (outcome === "stop-after-expiry") stop = workers.stopWorker(first.task_id);
+    run.release();
+    await head.exited;
+
+    if (stop) {
+      expect(await stop).toBe(true);
+      clock.expire();
+      expect(reports).toEqual([]);
+    } else {
+      await until(() => reports.find(report => report.id === queued?.task_id), { what: "the never-sent worker takes the freed slot" });
+      expect(reports).toEqual([
+        { id: first.task_id, text: expect.stringContaining("terminal result could not be verified"), oldGroupGone: true },
+        { id: queued!.task_id, text: expect.stringContaining("queued worker report"), oldGroupGone: true },
+      ]);
+      expect(reports[0]!.text).toContain('status="failed"');
+      expect(reports[0]!.text).not.toMatch(/unknown terminal|late result|do not replay/);
+      expect(heads).toHaveLength(2);
+      expect(prompts()).toEqual(["reconcile first attempt", "cancel the deferred steer", "absorb the deferred steer", "never-sent queued worker"]);
+    }
+    expect(clock.count()).toBe(0);
+    expect(head.gone()).toBe(true);
+    expect(diagnostic("late result after retirement")).toBeUndefined();
+    expect(items.some(item => item.kind === "permission" || item.kind === "delta" && item.text === "aborted output")).toBe(false);
+  } finally {
+    run.release();
+    await workers.close();
+    clock.restore();
+    await run.dispose(`reconcile-${outcome}`);
+  }
+}, 15_000);
+
 posixTest("includes a witnessed native background wake in the same held Worker report", async () => {
   const run = await fixture("kit");
   const reports: string[] = [];

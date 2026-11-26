@@ -56,12 +56,14 @@ async function main() {
   record("leader-open", { session, resumed: !!resumed });
   let leafDone;
   let promptHook;
+  let reconcilePrompt;
   let stopping = false;
   process.on("SIGTERM", () => {
     if (stopping) return;
     stopping = true;
     record("leader-sigterm");
-    process.stdout.write(frame("stream_event", delta("aborted output")) + frame("control_request", approval("late-read")), () => process.exit(0));
+    const late = reconcilePrompt ? frame("result", resultFields("late result after retirement", { user_message_uuid: reconcilePrompt.uuid })) : "";
+    process.stdout.write(late + frame("stream_event", delta("aborted output")) + frame("control_request", approval("late-read")), () => process.exit(0));
   });
 
   const input = createInterface({ input: process.stdin });
@@ -97,6 +99,51 @@ async function main() {
         result("", { uuid: orphanId });
       }
       const resultCase = process.env.CLAUDE_FINISH_WORKER_RESULT;
+      if (resultCase === "reconcile" && content === "never-sent queued worker") {
+        life(message, "queued");
+        life(message, "started");
+        send("system", { subtype: "init" });
+        result("queued worker report", { user_message_uuid: message.uuid });
+        life(message, "completed");
+        continue;
+      }
+      if (resultCase === "reconcile" && content === "reconcile first attempt") {
+        reconcilePrompt = message;
+        const leaf = spawn(process.execPath, [fileURLToPath(import.meta.url), "--drain-leaf"], { cwd, stdio: "ignore" });
+        leaf.unref();
+        life(message, "queued");
+        life(message, "started");
+        send("system", { subtype: "init" });
+        life({ uuid: randomUUID() }, "completed");
+        result("unknown terminal before completion", { origin: { kind: "human" } });
+        void waitForFile("release-completion").then(() => {
+          if (stopping) return;
+          life(message, "completed");
+          life(message, "completed");
+          result("unknown terminal after completion", { origin: { kind: "human" } });
+          return waitForFile("release-result").then(() => {
+            if (!stopping) result("late correlated first report", { user_message_uuid: message.uuid });
+          });
+        });
+        continue;
+      }
+      if (resultCase === "reconcile") {
+        life(message, "queued");
+        if (content === "cancel the deferred steer") {
+          life(message, "cancelled");
+          life(message, "completed");
+        } else if (content === "absorb the deferred steer") {
+          life(message, "completed");
+        } else {
+          life(message, "started");
+          void waitForFile("release-follow-up").then(() => {
+            if (stopping) return;
+            result("newer correlated report", { user_message_uuid: message.uuid });
+            life(message, "completed");
+          });
+        }
+        continue;
+      }
       if (resultCase === "startup-failure") {
         send("system", { subtype: "init" });
         result("unbound setup result");
