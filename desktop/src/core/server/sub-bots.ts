@@ -89,7 +89,11 @@ export class CoreSubBots {
       const mode = bot.handoffMode(found.id);
       const result = await runHandoff({
         status: () => bot.findSubagent(key)?.status ?? "missing",
-        ...(mode === "steer" ? { ask: () => { bot.askForHandoff(found.id, wrapUpMessage(file)); } } : {}),
+        ...(mode === "steer" ? { ask: () => {
+          // The handoff deadline can still stop the worker while a native steer is awaiting its receipt.
+          const sent = bot.askForHandoff(found.id, wrapUpMessage(file));
+          if (sent instanceof Promise) void sent.catch(() => this.log("Could not confirm the worker handoff message."));
+        } } : {}),
         ...(mode === "stop" ? { stopAtOnce: true } : {}),
         forceStop: () => bot.stopForHandoff(found.id),
         fallbackText: (reason) => {

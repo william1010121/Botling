@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { BotView } from "../../src/contract";
 import { Core } from "../../src/core/server";
 import { Bot } from "../../src/core/bot";
+import type { WorkerSendResult } from "../../src/core/agent/workers";
 import { parseReply, unsupportedRequest } from "../../src/core/reply";
 import { botPrompts, desktopPrompts, RELAY_PREFIX, SUB_BOT_RELAY_PREFIX } from "../../src/core/prompts";
 import { saveProjectRow } from "../../src/core/projects";
@@ -405,7 +406,7 @@ describe("making a sub bot directly", () => {
 describe("making a sub bot from a subagent", () => {
   const found = (over: Record<string, unknown> = {}) => ({ id: "toolu_1", status: "running" as const, head: "claude" as const, engine: "claude" as const, description: "build settings", prompt: "Build the settings page", result: "", steps: [], threadId: null, run: null, ...over });
 
-  async function run(opts: { statuses: string[]; head?: string; engine?: string; subagent?: unknown; handoffBefore?: boolean; parentId?: string; mode?: "ask" | "steer" | "stop"; heads?: string[]; over?: Record<string, unknown>; wrapUp?: (text: string, statuses: string[]) => void; waitMs?: number }) {
+  async function run(opts: { statuses: string[]; head?: string; engine?: string; subagent?: unknown; handoffBefore?: boolean; parentId?: string; mode?: "ask" | "steer" | "stop"; heads?: string[]; over?: Record<string, unknown>; wrapUp?: (text: string, statuses: string[]) => void | Promise<WorkerSendResult>; waitMs?: number }) {
     const h = fixture({ sub: false }), core = h.open({ subBotWaitMs: opts.waitMs ?? 100 });
     const parent = bots(core).get(opts.parentId ?? PROJECT)!;
     const statuses = [...opts.statuses];
@@ -414,7 +415,11 @@ describe("making a sub bot from a subagent", () => {
     vi.spyOn(parent, "handoffMode").mockImplementation(() => opts.mode ?? "ask");
     if (opts.heads) vi.spyOn(parent, "headEngines", "get").mockReturnValue(opts.heads as any);
     const asks: string[] = [];
-    vi.spyOn(parent, "askForHandoff").mockImplementation(((_id: string, text: string) => { asks.push(text); opts.wrapUp?.(text, statuses); return true; }) as any);
+    vi.spyOn(parent, "askForHandoff").mockImplementation((_id, text) => {
+      asks.push(text);
+      const receipt = opts.wrapUp?.(text, statuses);
+      return receipt instanceof Promise ? receipt : true;
+    });
     const stop = vi.spyOn(parent, "stopForHandoff").mockImplementation(async () => { statuses.splice(0, statuses.length, "stopped"); });
     const notices: string[] = [];
     vi.spyOn(parent, "appNotice").mockImplementation(((text: string) => { notices.push(text); return "n"; }) as any);
@@ -488,6 +493,20 @@ describe("making a sub bot from a subagent", () => {
       expect(text).toContain("thread thr-1");
       expect(r.subs).toHaveLength(1);
     } finally { vi.restoreAllMocks(); await r.core.shutdown(); }
+  });
+
+  it("can stop a Claude worker at the handoff deadline while its steer receipt is pending", async () => {
+    const steer = Promise.withResolvers<WorkerSendResult>();
+    const r = await run({ statuses: ["running"], mode: "steer", wrapUp: () => steer.promise });
+    try {
+      expect(r.asks).toHaveLength(1);
+      expect(r.stop).toHaveBeenCalledExactlyOnceWith("toolu_1");
+      expect(readFileSync(r.file, "utf8")).toContain("did not end in time");
+    } finally {
+      steer.resolve({ ok: false, reason: "fixture delivery unconfirmed" });
+      vi.restoreAllMocks();
+      await r.core.shutdown();
+    }
   });
 
   it("a busy Antigravity worker takes no message: it is stopped at once and handoff.md is written from its record", async () => {

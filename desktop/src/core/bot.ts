@@ -439,7 +439,7 @@ export class Bot {
 
   handoffMode(subagentId: string): "ask" | "steer" | "stop" { return this.workers.handoffMode(subagentId); }
 
-  askForHandoff(subagentId: string, text: string): boolean { return this.workers.askForHandoff(subagentId, text); }
+  askForHandoff(subagentId: string, text: string): ReturnType<BotWorkers["askForHandoff"]> { return this.workers.askForHandoff(subagentId, text); }
 
   stopForHandoff(subagentId: string): Promise<void> { return this.workers.stopForHandoff(subagentId); }
 

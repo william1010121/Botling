@@ -30,6 +30,18 @@ export interface HandoffRequest { instructions: string; name: string; type: stri
 /** Whether an interrupted worker's old processes / turns are gone. "blocked" keeps follow-ups refused, with the reason. */
 export type RecoverResult = { state: "clean" } | { state: "blocked"; reason: string };
 
+/** Delivery to the exact engine command. Once attempted, lack of confirmation leaves delivery uncertain. */
+export interface WorkerSteerReceipt {
+  commandId: string;
+  status: "unoffered" | "attempted" | "queued";
+}
+
+export interface WorkerSteerContext {
+  run: RunHandle;
+  current(): boolean;
+  queued(): void;
+}
+
 export interface WorkerAdapter {
   readonly kind: WorkerAdapterKind;
   readonly engine: Engine;
@@ -50,7 +62,7 @@ export interface WorkerAdapter {
    */
   start(record: Readonly<WorkerLedgerRecord>, words: string, run: RunHandle): void | Promise<void>;
   /** Words into the run under way. false: it cannot take them now (the core answers busy). */
-  steer?(record: Readonly<WorkerLedgerRecord>, words: string): boolean;
+  steer?(record: Readonly<WorkerLedgerRecord>, words: string, context: WorkerSteerContext): boolean | Promise<WorkerSteerReceipt>;
   /**
    * End the run's turn/process. Must NOT emit `end` (the core already decided "stopped"). Also called for a worker not
    * at work (a cancel): end anything it keeps alive. Until it answers, the worker is cleaning up (no next run starts); an

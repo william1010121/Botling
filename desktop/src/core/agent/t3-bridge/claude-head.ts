@@ -6,6 +6,7 @@ import { ClaudeRequestTracker } from "../../token-speed";
 import { maySpecWrite } from "../../spec-guard";
 import { ruleMatches } from "../../permission-rules";
 import { isUUID } from "../../store/records";
+import type { WorkerSteerReceipt } from "../../worker-core/adapter";
 import {
   POLICY_INIT_TIMEOUT_MS, claudeLaunchSettings, claudePermissionSettings,
   claudeToolPolicy, claudeUserContent, engineLayerOn, trackClaudeForegroundAgents,
@@ -43,6 +44,20 @@ interface PendingApproval {
   settle(value: PermissionDecision): void;
 }
 
+export interface ClaudeWorkerSteer {
+  signal: AbortSignal;
+  current(): boolean;
+  attempt(): void;
+  queued(): void;
+}
+
+interface PendingWorkerSteer {
+  current(): boolean;
+  attempt(): void;
+  queued(): void;
+  finish(onlyUnoffered?: boolean): void;
+}
+
 const INTERRUPT_DRAIN_MS = 750;
 export class T3ClaudeHead {
   running = false;
@@ -58,6 +73,7 @@ export class T3ClaudeHead {
   private readonly stoppedSignal = new AbortController();
   private outgoing = Promise.resolve();
   private generation = 0;
+  private readonly workerSteers = new Set<PendingWorkerSteer>();
   private readonly sentCommands = new Set<string>();
   // Keep HTTP as the default until SDK MCP and native Monitor wake have passed parity review.
   private readonly sdkMcpOptIn = process.env.BOTLING_CLAUDE_V2_SDK_MCP === "1";
@@ -492,6 +508,41 @@ export class T3ClaudeHead {
   }
 
   send(text: string, uuid: string, images: string[] = [], options: { now?: boolean } = {}) {
+    this.enqueueSend(text, uuid, images, options);
+  }
+
+  get confirmsWorkerSteer(): boolean {
+    return this.worker && this.sdkMcpOptIn && !!this.services.ensureT3Runtime && !this.config.forkSession;
+  }
+
+  sendWorkerSteer(text: string, commandId: string, request: ClaudeWorkerSteer): Promise<WorkerSteerReceipt> {
+    const { promise, resolve } = Promise.withResolvers<WorkerSteerReceipt>();
+    let attempted = false;
+    const cancel = () => pending.finish();
+    const settle = (status: WorkerSteerReceipt["status"]) => {
+      if (!this.workerSteers.delete(pending)) return false;
+      request.signal.removeEventListener("abort", cancel);
+      resolve({ commandId, status });
+      return true;
+    };
+    const pending: PendingWorkerSteer = {
+      current: () => this.workerSteers.has(pending) && !request.signal.aborted && request.current(),
+      attempt: () => { attempted = true; request.attempt(); },
+      queued: () => { if (settle("queued")) request.queued(); },
+      finish: onlyUnoffered => {
+        if (!attempted || !onlyUnoffered) settle(attempted ? "attempted" : "unoffered");
+      },
+    };
+    this.workerSteers.add(pending);
+    if (request.signal.aborted || this.stopped || this.finishing || !this.confirmsWorkerSteer) cancel();
+    else {
+      request.signal.addEventListener("abort", cancel, { once: true });
+      this.enqueueSend(text, commandId, [], {}, pending);
+    }
+    return promise;
+  }
+
+  private enqueueSend(text: string, uuid: string, images: string[], options: { now?: boolean }, steer?: PendingWorkerSteer) {
     const generation = this.generation;
     const message: ClaudeSdkUserMessage = {
       type: "user", message: { role: "user", content: claudeUserContent(text, images) },
@@ -499,11 +550,12 @@ export class T3ClaudeHead {
     };
     const deliverable = () => {
       if (this.stopped || this.finishing) return false;
+      if (steer) return generation === this.generation && steer.current();
       if (generation === this.generation) return true;
       this.handlers.onItem({ kind: "command", id: message.uuid, state: "cancelled" });
       return false;
     };
-    this.outgoing = this.outgoing.then(async () => {
+    const outgoing = this.outgoing.then(async () => {
       await this.ready;
       await this.interruptWork;
       if (!deliverable()) return;
@@ -528,10 +580,14 @@ export class T3ClaudeHead {
         await Promise.allSettled(moves);
       }
       if (!deliverable() || !this.current(transport)) return;
-      if (native) await this.sendNative(transport, native, message, deliverable);
+      if (native) await this.sendNative(transport, native, message, deliverable, steer);
+      else if (steer) return;
       else if (transport.adapter) await this.sendAdapter(transport, transport.adapter, message, deliverable);
       else this.offerPrompt(transport, message);
-    }).catch(() => this.fail());
+    }).catch(() => {
+      if (!steer || deliverable()) return this.fail();
+    });
+    this.outgoing = steer ? outgoing.finally(() => steer.finish()) : outgoing;
   }
 
   private recordOffer(transport: ClaudeTransport, message: ClaudeSdkUserMessage) {
@@ -547,7 +603,7 @@ export class T3ClaudeHead {
   }
 
   private async sendNative(transport: ClaudeTransport, session: T3ClaudeSession,
-    message: ClaudeSdkUserMessage, deliverable: () => boolean) {
+    message: ClaudeSdkUserMessage, deliverable: () => boolean, steer?: PendingWorkerSteer) {
     const native = transport.native!;
     while (true) {
       const boundary = native.lastResult;
@@ -563,10 +619,12 @@ export class T3ClaudeHead {
             throw new Error("Claude transport retired.");
           }
           if (steering && boundary !== native.lastResult) throw new Error("Claude steer crossed a result.");
+          if (steer && !deliverable()) throw new Error("Claude worker steer lost its run.");
           this.recordOffer(transport, prompt);
           native.offered = true;
           offered = true;
-        });
+          steer?.attempt();
+        }, steer?.queued);
         return;
       } catch (error) {
         if (!this.current(transport) || this.finishing) {
@@ -672,6 +730,7 @@ export class T3ClaudeHead {
 
   interrupt() {
     this.generation++;
+    for (const steer of this.workerSteers) steer.finish();
     const transport = this.transport;
     if (transport && this.current(transport) && !this.finishing) {
       transport.retired = true;
@@ -740,6 +799,7 @@ export class T3ClaudeHead {
   finish() {
     if (this.stopped || this.finishing) return;
     this.finishing = true;
+    for (const steer of this.workerSteers) steer.finish(true);
     const transport = this.transport;
     const controls = transport?.native?.offered && transport.native.session?.native;
     if (!transport?.setupComplete || transport.retired) return void this.close("").catch(() => {});
@@ -764,6 +824,7 @@ export class T3ClaudeHead {
 
   private async close(stderr: string, graceMs = 1_500): Promise<TerminateResult> {
     this.stopped = true;
+    for (const steer of this.workerSteers) steer.finish();
     const transport = this.transport;
     const ending = transport && this.endTransport(transport, graceMs);
     const nativeClose = transport?.native?.session?.close();

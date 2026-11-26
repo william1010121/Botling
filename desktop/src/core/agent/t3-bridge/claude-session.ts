@@ -48,7 +48,7 @@ interface NativeClaudeControls {
 }
 
 export interface T3ClaudeSession {
-  readonly send: (message: ClaudeSdkUserMessage, offer: OfferPrompt) => Promise<void>;
+  readonly send: (message: ClaudeSdkUserMessage, offer: OfferPrompt, onQueued?: () => void) => Promise<void>;
   readonly close: () => Promise<void>;
   readonly native?: NativeClaudeControls;
 }
@@ -72,7 +72,7 @@ export async function openClaudeSession(
   const runtimePolicy = (t3.ProviderAdapter as Services).ProviderAdapterV2RuntimePolicy.make({
     runtimeMode: "approval-required", interactionMode: "default", cwd: input.cwd,
   });
-  let prompt: { message: ClaudeSdkUserMessage; offer: OfferPrompt; steering: boolean } | undefined;
+  let prompt: { message: ClaudeSdkUserMessage; offer: OfferPrompt; steering: boolean; onQueued?: () => void } | undefined;
   let turnId: string | null = null;
   let runId: string | undefined;
   let attemptId: string | undefined;
@@ -178,8 +178,11 @@ export async function openClaudeSession(
                 offer: (message: ClaudeSdkUserMessage, queued?: () => void) => Effect.suspend(() => {
                   abort.signal.throwIfAborted();
                   if (queryClose || prompt?.message !== message) throw new Error("Claude prompt lost its query.");
-                  prompt.offer(message, prompt.steering);
-                  return query.offer(message, queued);
+                  const { offer, steering, onQueued } = prompt;
+                  offer(message, steering);
+                  return query.offer(message, onQueued ? () => {
+                    try { queued?.(); } finally { onQueued(); }
+                  } : queued);
                 }),
               };
             }),
@@ -247,10 +250,10 @@ export async function openClaudeSession(
       return { session, providerThread, appThread };
     }));
     return {
-      async send(message, offer) {
+      async send(message, offer, onQueued) {
         if (abort.signal.aborted || prompt) throw new Error("Claude host transport is unavailable.");
         const target = turnId && runId ? { turnId, runId } : undefined;
-        prompt = { message, offer, steering: !!target };
+        prompt = { message, offer, steering: !!target, onQueued };
         const turnMessage = { messageId: message.uuid, text: "", attachments: [], createdBy: "user", creationSource: "server" };
         try {
           if (target) {

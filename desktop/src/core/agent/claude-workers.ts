@@ -29,6 +29,8 @@ import { ARTIFACT_TOOL, isHaikuModel } from "./engine-layer";
 import type { AppToolSpec, HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
 import { claudeWorkerCompletion, claudeWorkerTerminal, type ClaudeWorkerCommand, type ClaudeWorkerResult } from "./t3-bridge/claude-sdk-mcp";
+import type { ClaudeWorkerSteer } from "./t3-bridge/claude-head";
+import type { WorkerSteerContext, WorkerSteerReceipt } from "../worker-core/adapter";
 import type { WaitingOn } from "../worker-core/events";
 import { DEFAULT_SPEC_WRITERS } from "../spec-guard";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
@@ -45,6 +47,8 @@ export interface ClaudeWorkerHead {
   readonly running: boolean;
   start(): void;
   send(text: string, uuid: string): void;
+  readonly confirmsWorkerSteer?: boolean;
+  sendWorkerSteer?(text: string, uuid: string, request: ClaudeWorkerSteer): Promise<WorkerSteerReceipt>;
   answer(requestId: string, allow: boolean, input: Record<string, unknown>, message?: string): void;
   finish(): void;
   terminate(graceMs?: number): Promise<TerminateResult>;
@@ -209,6 +213,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   readonly steersRunning = true;
   private procs = new Map<string, Proc>();
   private readonly commands = new WeakMap<RunHandle, Set<string>>();
+  private readonly steerRuns = new WeakMap<RunHandle, AbortController>();
   private readonly reconciliations = new WeakMap<RunHandle, TerminalReconciliation>();
   private closed = false;
   /** app_notify_owner from a worker's process (its core's `notifyOwner`, set by the facade once the core exists). */
@@ -378,7 +383,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     this.offer(head, run, words);
   }
 
-  steer(r: Readonly<WorkerLedgerRecord>, words: string): boolean {
+  steer(r: Readonly<WorkerLedgerRecord>, words: string, context: WorkerSteerContext): boolean | Promise<WorkerSteerReceipt> {
     const proc = this.procs.get(r.id);
     if (proc?.held) {
       proc.held.words.push(words);
@@ -386,18 +391,43 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       return true;
     }
     if (!proc?.run || !proc.head?.running || proc.finishing === proc.head) return false;
-    if (proc.apiRetry) { clearApiRetry(proc); proc.run.emit({ type: "waitingOn", on: null }); }
-    this.offer(proc.head, proc.run, words, proc.queued);
+    const { run, head } = proc;
+    const cancelRetry = () => {
+      if (proc.apiRetry) { clearApiRetry(proc); run.emit({ type: "waitingOn", on: null }); }
+    };
+    if (head.confirmsWorkerSteer && head.sendWorkerSteer) {
+      if (run !== context.run) return false;
+      const scope = this.steerRuns.get(run) ?? new AbortController();
+      this.steerRuns.set(run, scope);
+      const uuid = randomUUID();
+      return head.sendWorkerSteer(words, uuid, {
+        signal: scope.signal,
+        current: () => !this.closed && this.procs.get(r.id) === proc && proc.run === run
+          && proc.head === head && head.running && proc.finishing !== head && context.current(),
+        attempt: () => this.recordCommand(run, uuid, proc.queued),
+        queued: () => { cancelRetry(); context.queued(); },
+      });
+    }
+    cancelRetry();
+    this.offer(head, run, words, proc.queued);
     return true;
   }
 
   private offer(head: ClaudeWorkerHead, run: RunHandle, text: string, queued?: Set<string>) {
     const uuid = randomUUID();
+    this.recordCommand(run, uuid, queued);
+    head.send(text, uuid);
+  }
+
+  private recordCommand(run: RunHandle, uuid: string, queued?: Set<string>) {
     const commands = this.commands.get(run) ?? new Set<string>();
     commands.add(uuid);
     this.commands.set(run, commands);
     queued?.add(uuid);
-    head.send(text, uuid);
+  }
+
+  private endSteering(run: RunHandle | undefined) {
+    if (run) this.steerRuns.get(run)?.abort();
   }
 
   /**
@@ -623,6 +653,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
       error = apiGaveUpText(delays.length, error ?? "");
     }
     this.clearReconciliation(run);
+    this.endSteering(run);
     proc.run = undefined;
     proc.carried = undefined;
     proc.capped = undefined;
@@ -676,6 +707,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     }
     if (!run || this.closed) return;
     if (proc.monitorHold) { this.end(proc, run, proc.monitorHold.result, true); return; }
+    this.endSteering(run);
     proc.run = undefined;
     const carried = proc.carried;
     proc.carried = undefined;
@@ -691,6 +723,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     const proc = this.procs.get(r.id);
     if (!proc) return { cleaned: true };
     this.clearReconciliation(proc.run);
+    this.endSteering(proc.run);
     proc.run = undefined;
     proc.held = undefined;
     proc.carried = undefined;
@@ -746,6 +779,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
     this.closed = true;
     await Promise.allSettled([...this.procs.values()].map((proc) => {
       this.clearReconciliation(proc.run);
+      this.endSteering(proc.run);
       if (proc.settle) clearTimeout(proc.settle);
       if (proc.keepAlive) clearTimeout(proc.keepAlive);
       clearApiRetry(proc);

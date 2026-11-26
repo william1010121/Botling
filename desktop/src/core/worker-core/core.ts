@@ -18,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import type { CodexItem, WorkerDependency } from "../agent/codex";
 import { movedTaskError, type WorkerHost, type WorkerInfo, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
 import { specTrace } from "../spec-trace";
-import type { HandoffArgs, HandoffRequest, RecoverResult, WorkerAdapter } from "./adapter";
+import type { HandoffArgs, HandoffRequest, RecoverResult, WorkerAdapter, WorkerSteerReceipt } from "./adapter";
 import { classifyRun, ENGINE_NAMES, INTERRUPTED_REPORT } from "./classify";
 import type { WorkerAdapterKind, WorkerEvent } from "./events";
 import type { WorkerLedgerRecord, WorkerStore } from "./ledger";
@@ -301,16 +301,30 @@ export class WorkerCore implements WorkerHost {
         return { ok: true, how: "steered", run: r.run };
       }
       if (!adapter.steersRunning || !adapter.steer) return { ok: false, busy: true, reason: `This ${ENGINE_NAMES[r.engine]} worker is at work and takes no messages until it reports.` };
-      let steered = false;
-      if (live && !live.starting && !live.done) {
-        try { steered = adapter.steer(r, words); } catch (error) { this.options.log(`worker ${r.id}: steer failed: ${(error as Error).message}`); }
-      }
-      if (steered) {
+      if (!live || live.starting || live.done) return WorkerCore.BUSY;
+      const owner = r.owner;
+      const current = () => !this.closed && this.records.get(r.id) === r && r.status === "running"
+        && r.owner === owner && this.lives.get(r.id) === live && !live.done;
+      const project = () => {
         traceStep("Steer", r);
-        // The worker's own view shows the line, once, for every engine (adapters never do).
-        if (live) this.onEvent(r.id, live, { type: "userText", text: words, from });
+        this.onEvent(r.id, live, { type: "userText", text: words, from });
+      };
+      const queued = () => { if (current()) project(); };
+      const accepted: WorkerSendResult = { ok: true, how: "steered", run: live.run };
+      const uncertain: WorkerSendResult = { ok: false, reason: "Claude may have received this message. Its delivery could not be confirmed." };
+      const failed = (error: unknown) => this.options.log(`worker ${r.id}: steer failed: ${(error as Error).message}`);
+      let steered: boolean | Promise<WorkerSteerReceipt>;
+      try { steered = adapter.steer(r, words, { run: live.handle, current, queued }); }
+      catch (error) { failed(error); return WorkerCore.BUSY; }
+      if (steered instanceof Promise) {
+        return steered.then(({ status }): WorkerSendResult => {
+          if (status === "queued") return accepted;
+          if (status === "attempted") return uncertain;
+          return { ok: false, reason: "Claude did not send this message before the worker's turn ended." };
+        }, error => { failed(error); return uncertain; });
       }
-      return steered ? { ok: true, how: "steered", run: r.run } : { ok: false, busy: true, reason: "This worker is starting or stopping; try again in a moment." };
+      if (steered) project();
+      return steered ? { ok: true, how: "steered", run: r.run } : WorkerCore.BUSY;
     }
     if (r.cleanup === "pending") return { ok: false, busy: true, reason: "This worker is still cleaning up after its run; try again in a moment." };
     const run = r.run;

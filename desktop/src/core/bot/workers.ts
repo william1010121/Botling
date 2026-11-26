@@ -191,15 +191,16 @@ export class BotWorkers {
     return "ask";
   }
 
-  /** Sends a worker at work the wrap-up request (false: not sent: it is not at work, not a worker, or its engine cannot be steered). */
-  askForHandoff(subagentId: string, text: string): boolean {
+  /** Ask a worker at work to wrap up. Native Claude may answer later with its steer outcome. */
+  askForHandoff(subagentId: string, text: string): boolean | Promise<WorkerSendResult> {
     const holder = this.members.find((bot) => bot.subagents.find(subagentId));
     const found = holder?.subagents.find(subagentId);
     const host = found ? holder?.workerHostFor(found.id) : null;
     if (!host?.steersRunning || !found) return false;
     if (host.listWorkers().find((worker) => worker.id === found.id)?.state !== "running") return false;
     const sent = host.sendToWorker(found.id, text);
-    return !(sent instanceof Promise) && sent.ok && sent.how === "steered";
+    if (sent instanceof Promise) return sent;
+    return sent.ok && sent.how === "steered";
   }
 
   /**

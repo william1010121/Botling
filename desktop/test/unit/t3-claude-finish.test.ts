@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { BACKGROUND_HOLDS_MS } from "../../src/core/agent/claude-worker-proc";
 import { ClaudeWorkers } from "../../src/core/agent/claude-workers";
 import { ClaudeHead, type HeadConfig, type HeadExit, type HeadHandlers } from "../../src/core/agent/head";
+import type { CodexItem } from "../../src/core/agent/codex";
 import { isPlainObject, UnifiedMcpAggregator } from "../../src/core/agent/mcp-aggregator";
 import type { StreamItem } from "../../src/core/agent/stream";
 import { T3ClaudeHead } from "../../src/core/agent/t3-bridge/claude-head";
@@ -505,18 +506,22 @@ function reconciliationClock(settleMs: number) {
   };
 }
 
-posixTest.each(["expiry", "late", "stop", "stop-after-expiry", "superseded"] as const)("reconciles only the current completed Worker command (%s)", async outcome => {
+posixTest.each([
+  "expiry", "late", "stop", "stop-after-expiry", "superseded",
+  "steer receipt expiry", "steer receipt offered", "steer receipt stop before offer", "steer receipt stop after offer", "steer receipt run ends before offer",
+] as const)("reconciles only the current completed Worker command (%s)", async outcome => {
   const run = await fixture("kit");
   const settleMs = 37_123;
   const clock = reconciliationClock(settleMs);
   const items: StreamItem[] = [];
+  const projected: CodexItem[] = [];
   const heads: ReturnType<typeof run.head>[] = [];
   const reports: { id: string; text: string; oldGroupGone: boolean }[] = [];
   const workers = new ClaudeWorkers({
     file: join(run.cwd, "workers.json"), cwd: () => run.cwd, home: run.cwd,
     base: () => ({ ...run.config, env: { CLAUDE_FINISH_WORKER_RESULT: "reconcile" } }),
     ownerSessionId: () => "fixture-owner", subagentModel: () => null, settleMs, maxRunning: () => 1,
-  }, () => {}, (id, text) => {
+  }, item => projected.push(item), (id, text) => {
     reports.push({ id, text, oldGroupGone: !groupAlive(heads[0]!.pid) });
     return true;
   }, (settings, handlers) => {
@@ -533,6 +538,32 @@ posixTest.each(["expiry", "late", "stop", "stop-after-expiry", "superseded"] as 
   const commands = () => items.flatMap(item => item.kind === "command" ? [item] : []);
   const diagnostic = (text: string) => items.find(item => item.kind === "result" && item.text === text);
   const prompts = () => run.events().filter(event => event.event === "prompt").map(event => event.content);
+  const beforeOffer = Promise.withResolvers<void>();
+  const releaseOffer = Promise.withResolvers<void>();
+  const queueAck = Promise.withResolvers<void>();
+  let acknowledge: (() => void) | undefined;
+  const heldBeforeOffer = outcome === "steer receipt expiry" || outcome === "steer receipt stop before offer" || outcome === "steer receipt run ends before offer";
+  const heldAfterOffer = outcome === "steer receipt offered" || outcome === "steer receipt stop after offer";
+  const steerWords = heldBeforeOffer ? "hold the steer before offer" : "hold the steer receipt after offer";
+  const shown = () => projected.filter(item => item.kind === "subagentUser" && item.text === steerWords);
+  const openSession = T3BridgeRuntime.prototype.openClaudeSession;
+  const sessionSpy = heldBeforeOffer || heldAfterOffer ? vi.spyOn(T3BridgeRuntime.prototype, "openClaudeSession").mockImplementation(async function (this: T3BridgeRuntime, input) {
+    const session = await openSession.call(this, input);
+    return { ...session, async send(message, offer, onQueued) {
+      if (message.message.content !== steerWords) return session.send(message, offer, onQueued);
+      if (heldBeforeOffer) {
+        beforeOffer.resolve();
+        await releaseOffer.promise;
+        return session.send(message, offer, onQueued);
+      }
+      await session.send(message, offer, () => {
+        acknowledge = onQueued;
+        queueAck.resolve();
+      });
+      // Hold the host acknowledgement through the real Kit offer, without keeping its query close busy.
+      await releaseOffer.promise;
+    } };
+  }) : undefined;
   try {
     const first = await workers.tool("app_handoff", { instructions: "reconcile first attempt" }) as { task_id: string };
     await until(() => diagnostic("unknown terminal before completion"), { what: "unattached diagnostic in active turn" });
@@ -578,9 +609,53 @@ posixTest.each(["expiry", "late", "stop", "stop-after-expiry", "superseded"] as 
       return;
     }
 
-    const queued = outcome === "expiry"
+    const queued = outcome === "expiry" || outcome === "steer receipt expiry"
       ? await workers.tool("app_handoff", { instructions: "never-sent queued worker" }) as { task_id: string } : undefined;
-    let stop = outcome === "stop" ? workers.stopWorker(first.task_id) : undefined;
+    let answered = false;
+    const send = outcome === "steer receipt offered"
+      ? workers.tool("app_send_message", { task_id: first.task_id, run: 1, message: steerWords })
+      : heldBeforeOffer || heldAfterOffer ? workers.sendToWorker(first.task_id, steerWords) : undefined;
+    const receipt = send && Promise.resolve(send).then(result => { answered = true; return result; });
+    if (heldBeforeOffer) await beforeOffer.promise;
+    if (heldAfterOffer) {
+      await queueAck.promise;
+      await until(() => prompts().includes(steerWords), { what: "the attempted steer reaches the actual wire" });
+    }
+    if (receipt) {
+      expect(shown()).toEqual([]);
+      expect(answered).toBe(false);
+    }
+    if (outcome === "steer receipt offered") {
+      acknowledge!();
+      acknowledge!();
+      expect(await receipt).toMatchObject({ task_id: first.task_id, status: "steered", run: 1 });
+      expect(shown()).toHaveLength(1);
+      releaseOffer.resolve();
+      await until(() => commands().find(item => item.state === "started" && item.id !== initial.id), { what: "the confirmed steer starts" });
+      wrote("release-follow-up");
+      await until(() => reports[0], { what: "the confirmed steer reports" });
+      expect(reports).toEqual([{ id: first.task_id, text: expect.stringContaining("newer correlated report"), oldGroupGone: false }]);
+      expect(prompts().filter(content => content === steerWords)).toHaveLength(1);
+      return;
+    }
+    if (outcome === "steer receipt run ends before offer") {
+      wrote("release-result");
+      await until(() => reports[0], { what: "the original run reports while the steer is still held" });
+      expect(await receipt).toEqual({ ok: false, reason: "Claude did not send this message before the worker's turn ended." });
+      expect(await workers.sendToWorker(first.task_id, "never-sent queued worker")).toMatchObject({ ok: true, how: "newRun", run: 2 });
+      releaseOffer.resolve();
+      await until(() => reports[1], { what: "the new run reports independently on the kept-alive query" });
+      expect(shown()).toEqual([]);
+      expect(reports).toEqual([
+        { id: first.task_id, text: expect.stringContaining("late correlated first report"), oldGroupGone: false },
+        { id: first.task_id, text: expect.stringContaining("queued worker report"), oldGroupGone: false },
+      ]);
+      expect(heads).toHaveLength(1);
+      expect(prompts()).toEqual(["reconcile first attempt", "cancel the deferred steer", "absorb the deferred steer", "never-sent queued worker"]);
+      return;
+    }
+    const stoppedReceipt = outcome === "steer receipt stop before offer" || outcome === "steer receipt stop after offer";
+    let stop = outcome === "stop" || stoppedReceipt ? workers.stopWorker(first.task_id) : undefined;
     if (!stop) clock.expire();
     await until(() => run.observed("leaf-sigterm") && !alive(head.pid), { what: "the exact leader retired while its group remains" });
     expect(heads).toHaveLength(1);
@@ -588,7 +663,14 @@ posixTest.each(["expiry", "late", "stop", "stop-after-expiry", "superseded"] as 
     expect(reports).toEqual([]);
     expect(workers.core.get(first.task_id)?.processes).toContainEqual(expect.objectContaining({ pid: head.pid }));
     expect(await workers.sendToWorker(first.task_id, "do not replay this")).toMatchObject({ ok: false, busy: true });
-    expect(prompts()).toEqual(["reconcile first attempt", "cancel the deferred steer", "absorb the deferred steer"]);
+    const originalPrompts = ["reconcile first attempt", "cancel the deferred steer", "absorb the deferred steer"];
+    expect(prompts()).toEqual(heldAfterOffer ? [...originalPrompts, steerWords] : originalPrompts);
+    if (receipt) {
+      expect(await receipt).toEqual({ ok: false, reason: heldAfterOffer
+        ? "Claude may have received this message. Its delivery could not be confirmed."
+        : "Claude did not send this message before the worker's turn ended." });
+      releaseOffer.resolve();
+    }
     if (outcome === "stop-after-expiry") stop = workers.stopWorker(first.task_id);
     run.release();
     await head.exited;
@@ -597,6 +679,17 @@ posixTest.each(["expiry", "late", "stop", "stop-after-expiry", "superseded"] as 
       expect(await stop).toBe(true);
       clock.expire();
       expect(reports).toEqual([]);
+      if (heldAfterOffer) {
+        expect(await workers.sendToWorker(first.task_id, "never-sent queued worker")).toMatchObject({ ok: true, how: "newRun", run: 2 });
+        await until(() => reports[0], { what: "the explicit next run on the resumed native session reports" });
+        acknowledge!();
+        expect(shown()).toEqual([]);
+        expect(reports).toEqual([{ id: first.task_id, text: expect.stringContaining("queued worker report"), oldGroupGone: true }]);
+        const leaders = run.events().filter(event => event.event === "leader-open");
+        expect(leaders).toHaveLength(2);
+        expect(leaders[1]).toMatchObject({ resumed: true, session: leaders[0]!.session });
+        expect(prompts()).toEqual([...originalPrompts, steerWords, "never-sent queued worker"]);
+      }
     } else {
       await until(() => reports.find(report => report.id === queued?.task_id), { what: "the never-sent worker takes the freed slot" });
       expect(reports).toEqual([
@@ -612,7 +705,10 @@ posixTest.each(["expiry", "late", "stop", "stop-after-expiry", "superseded"] as 
     expect(head.gone()).toBe(true);
     expect(diagnostic("late result after retirement")).toBeUndefined();
     expect(items.some(item => item.kind === "permission" || item.kind === "delta" && item.text === "aborted output")).toBe(false);
+    if (receipt) expect(shown()).toEqual([]);
   } finally {
+    releaseOffer.resolve();
+    sessionSpy?.mockRestore();
     run.release();
     await workers.close();
     clock.restore();
