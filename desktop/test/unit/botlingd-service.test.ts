@@ -174,7 +174,7 @@ describe("M6-08 botlingd service builders", () => {
 
 describe("M6-07c packaged botlingd service", () => {
   const req = createRequire(import.meta.url);
-  const v3Config = req(resolve(__dirname, "../../electron-builder.v3.config.cjs")) as { appId: string };
+  const v3Config = req(resolve(__dirname, "../../electron-builder.config.cjs")) as { appId: string };
 
   it("uses --botlingd start and omits ELECTRON_RUN_AS_NODE in packaged form", () => {
     const execPath = "/Applications/Botling 3.app/Contents/MacOS/Botling 3";

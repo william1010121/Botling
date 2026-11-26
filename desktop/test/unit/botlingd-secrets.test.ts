@@ -1,5 +1,5 @@
 // M6-06: botlingd seals plugin secrets through the attached Botling 3 window (ShellBridge + shell.seal / shell.open
-// + Core.reloadPluginSecrets / Plugins.reloadSecrets + secretReportLines). No Electron, no window, no real 2.x data folder.
+// + Core.reloadPluginSecrets / Plugins.reloadSecrets). No Electron, no window, no real 2.x data folder.
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,7 +12,6 @@ import { decodeFrame, memberIdFromKey, roleRefusal, toBase64Url, type Message, t
 import { Botlingd, NO_SAFE_STORAGE as DAEMON_NO_SAFE_STORAGE } from "../../src/server/botlingd";
 import { effectCheckpointSink } from "../../src/server/effects";
 import { bindServerIdentity, ClusterSetup, loadOrCreateServerIdentity } from "../../src/server/identity";
-import { secretReportLines } from "../../src/server/import/secrets-report";
 import { IntentRuntime } from "../../src/server/intents";
 import { LiveChannel } from "../../src/server/live";
 import { LogHub } from "../../src/server/log";
@@ -245,7 +244,7 @@ describe("botlingd secrets lifecycle (M6-06)", () => {
   }, 60_000);
 });
 
-describe("protocol role check, remote refusal, race guard, bound format, safe-seal, and 2.x secret report (M6-06)", () => {
+describe("protocol role check, remote refusal, race guard, bound format, and safe-seal (M6-06)", () => {
   it("6 & 7. a remote device session is refused shell.seal/shell.open (bye{role}) and plugins.secret (forbidden / refused{scope})", async () => {
     expect(roleRefusal("shell.seal", "fe", { local: false })).toMatch(/may not send/);
     expect(roleRefusal("shell.open", "fe", { local: false })).toMatch(/may not send/);
@@ -408,16 +407,4 @@ describe("protocol role check, remote refusal, race guard, bound format, safe-se
     expect(sealWithSafeStorage(stub(true, "unknown"), "open", sealed, "darwin")).toBe("x");
   });
 
-  it("11. secretReportLines emits one exact line per plugin with secret keys, none for others", () => {
-    expect(secretReportLines([
-      { name: "my-tool", secretKeys: ["token"] },
-      { name: "plain-plugin", secretKeys: [] },
-      { name: "second-tool", secretKeys: ["apiKey", "password"] },
-    ])).toEqual([
-      "my-tool: enter its secret settings again (Botling 2 keeps them sealed to its own app).",
-      "second-tool: enter its secret settings again (Botling 2 keeps them sealed to its own app).",
-    ]);
-    expect(secretReportLines([])).toEqual([]);
-    expect(secretReportLines([{ name: "none", secretKeys: [] }])).toEqual([]);
-  });
 });

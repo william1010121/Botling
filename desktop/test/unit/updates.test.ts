@@ -94,11 +94,12 @@ describe("Updater", () => {
     // Any other name (a path to another repository's channel file) is ignored: `latest`, as 2.x.
     expect(make(true, { channel: "../../../../other/repo/releases/download/v9/latest" }).fake).toMatchObject({ channel: null, allowDowngrade: false, allowPrerelease: false });
   });
-  it("updateChannel: only the Botling 3 window follows `v3`; an inherited BOTLING_UPDATE_CHANNEL never moves 2.x", () => {
-    expect(updateChannel({ BOTLING_UPDATE_CHANNEL: "v3" }, true)).toBe("v3");
-    expect(updateChannel({ BOTLING_UPDATE_CHANNEL: "v3" }, false)).toBeUndefined();
-    expect(updateChannel({ BOTLING_UPDATE_CHANNEL: "beta" }, true)).toBeUndefined();
-    expect(updateChannel({}, true)).toBeUndefined();
+  it("updateChannel: Botling 3 always follows `v3`, ignoring unrecognized channel names", () => {
+    expect(updateChannel({ BOTLING_UPDATE_CHANNEL: "v3" })).toBe("v3");
+    expect(updateChannel({ BOTLING_UPDATE_CHANNEL: "beta" })).toBe("v3");
+    expect(updateChannel({ BOTLING_UPDATE_CHANNEL: "../other" })).toBe("v3");
+    expect(updateChannel({})).toBe("v3");
+    expect(updateChannel()).toBe("v3");
   });
   it("off: looks only when asked (Check now)", async () => {
     const { updater, calls } = make(false);

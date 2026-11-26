@@ -1,6 +1,5 @@
-// The browser pane's PDFs in Botling 3 (M1 step 13, protocol v1 §9A.8): the same rules as 2.x (browser-pdf.ts), but a
-// PDF tab loads `botling-content://file/<token>/<name>` instead of a `file:` URL. The v3 build resolves the 2.x main's
-// `../browser-pdf` imports to this module (build.mjs `browserPdfToContent`); 2.x itself is unchanged.
+// The browser pane's PDFs in Botling 3 (M1 step 13, protocol v1 §9A.8): builds on browser-pdf.ts, with
+// PDF tabs loading `botling-content://file/<token>/<name>` instead of `file:` URLs.
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as base from "../browser-pdf";

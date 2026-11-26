@@ -5,8 +5,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = resolve(here, "../..");
-const v2ConfigPath = join(desktopRoot, "electron-builder.config.cjs");
-const v3ConfigPath = join(desktopRoot, "electron-builder.v3.config.cjs");
+const configPath = join(desktopRoot, "electron-builder.config.cjs");
 const packageScriptPath = join(desktopRoot, "scripts/package.mjs");
 
 const req = createRequire(import.meta.url);
@@ -63,9 +62,8 @@ function clearSigningAndNotaryEnv(): void {
   for (const key of ENV_KEYS) delete process.env[key];
 }
 
-function loadFreshConfig(configPath: string): Record<string, any> {
-  delete req.cache[v2ConfigPath];
-  delete req.cache[v3ConfigPath];
+function loadFreshConfig(): Record<string, any> {
+  delete req.cache[configPath];
   return req(configPath);
 }
 
@@ -75,8 +73,7 @@ afterEach(() => {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
-  delete req.cache[v2ConfigPath];
-  delete req.cache[v3ConfigPath];
+  delete req.cache[configPath];
 });
 
 describe("parseDeveloperIdIdentity", () => {
@@ -386,16 +383,14 @@ describe("electron-builder config with local CSC_NAME (no notary credentials)", 
     expect(process.env.CSC_NAME).toBe("Sheng-Wei Kuo (FR6FXUQLQH)");
 
     const expectedEntitlements = join(desktopRoot, "build", "entitlements.mac.plist");
-    for (const configPath of [v2ConfigPath, v3ConfigPath]) {
-      const cfg = loadFreshConfig(configPath);
-      expect(cfg.mac.identity).toBeUndefined();
-      expect(cfg.mac.signIgnore).toBeUndefined();
-      expect(cfg.mac.hardenedRuntime).toBe(true);
-      expect(cfg.mac.entitlements).toBe(expectedEntitlements);
-      expect(cfg.mac.entitlementsInherit).toBe(expectedEntitlements);
-      expect(cfg.mac.notarize).toBe(false);
-      expect(cfg.dmg.sign).toBe(true);
-    }
+    const cfg = loadFreshConfig();
+    expect(cfg.mac.identity).toBeUndefined();
+    expect(cfg.mac.signIgnore).toBeUndefined();
+    expect(cfg.mac.hardenedRuntime).toBe(true);
+    expect(cfg.mac.entitlements).toBe(expectedEntitlements);
+    expect(cfg.mac.entitlementsInherit).toBe(expectedEntitlements);
+    expect(cfg.mac.notarize).toBe(false);
+    expect(cfg.dmg.sign).toBe(true);
   });
 
   it("keeps ad-hoc signing when no certificate is present", () => {
@@ -409,14 +404,12 @@ describe("electron-builder config with local CSC_NAME (no notary credentials)", 
     expect(process.env.CSC_NAME).toBeUndefined();
     expect(process.env.CSC_IDENTITY_AUTO_DISCOVERY).toBe("false");
 
-    for (const configPath of [v2ConfigPath, v3ConfigPath]) {
-      const cfg = loadFreshConfig(configPath);
-      expect(cfg.mac.identity).toBe("-");
-      expect(cfg.mac.hardenedRuntime).toBe(false);
-      expect(cfg.mac.entitlements).toBeUndefined();
-      expect(cfg.mac.entitlementsInherit).toBeUndefined();
-      expect(cfg.mac.notarize).toBe(false);
-      expect(cfg.dmg.sign).toBe(false);
-    }
+    const cfg = loadFreshConfig();
+    expect(cfg.mac.identity).toBe("-");
+    expect(cfg.mac.hardenedRuntime).toBe(false);
+    expect(cfg.mac.entitlements).toBeUndefined();
+    expect(cfg.mac.entitlementsInherit).toBeUndefined();
+    expect(cfg.mac.notarize).toBe(false);
+    expect(cfg.dmg.sign).toBe(false);
   });
 });

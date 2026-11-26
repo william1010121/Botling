@@ -411,21 +411,16 @@ describe("installContentProtocol wraps the 2.x main's protocol calls", () => {
 
 // -------------------------------------------------------------------------------------------------
 describe("the v3 path loads no `file:` URL for chat media or PDFs", () => {
-  it("the v3 main bundle resolves the 2.x main's `../browser-pdf` to browser-pdf-v3.ts; the 2.x bundle does not", async () => {
-    const { browserPdfToContent, coreClientToServerClient } = await import("../../build.mjs" as string) as Record<string, (root: string) => import("esbuild").Plugin>;
-    const meta = async (entry: string, plugins: import("esbuild").Plugin[]) => (await build({
+  it("the Botling 3 main bundle imports browser-pdf-v3.ts directly without esbuild alias shims", async () => {
+    const v3 = (await build({
       absWorkingDir: root, preserveSymlinks: true, bundle: true, platform: "node", format: "cjs", target: "node22",
-      entryPoints: [join(root, entry)], outfile: join(root, "out/unused.cjs"), write: false, metafile: true, external: ["electron", "original-fs"], logLevel: "silent", plugins,
+      entryPoints: [join(root, "src/main-v3/main.ts")], outfile: join(root, "out/unused.cjs"), write: false, metafile: true, external: ["electron", "original-fs"], logLevel: "silent",
     })).metafile!;
-    const v3 = await meta("src/main-v3/main.ts", [coreClientToServerClient!(root), browserPdfToContent!(root)]);
-    for (const importer of ["src/main/browser-host.ts", "src/main/main.ts"]) {
-      const imports = v3.inputs[importer]!.imports.filter((item) => item.original === "../browser-pdf");
-      expect(imports.map((item) => item.path), importer).toEqual(["src/main-v3/browser-pdf-v3.ts"]);
+    for (const importer of ["src/main/browser-host.ts", "src/main/main.ts", "src/main/report-preview.ts"]) {
+      const pdfImports = v3.inputs[importer]!.imports.filter((item) => item.path.includes("browser-pdf") || (item.original ?? "").includes("browser-pdf"));
+      expect(pdfImports.map((item) => item.path), importer).toEqual(["src/main-v3/browser-pdf-v3.ts"]);
     }
     expect(Object.keys(v3.inputs)).toContain("src/main-v3/content-install.ts");
-    const x2 = await meta("src/main/main.ts", []);
-    expect(x2.inputs["src/main/browser-host.ts"]!.imports.filter((item) => item.original === "../browser-pdf").map((item) => item.path)).toEqual(["src/browser-pdf.ts"]);
-    expect(Object.keys(x2.inputs).filter((file) => file.startsWith("src/main-v3/"))).toEqual([]);
   }, 60_000);
 
   it("a v3 PDF tab loads a content URL; dropped and linked PDFs keep the 2.x rules", () => {

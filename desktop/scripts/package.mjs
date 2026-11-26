@@ -1,7 +1,7 @@
-// Builds Botling 2.0 (or Botling 3 with --v3) for distribution:
-// `node scripts/package.mjs [--v3] [--mac|--win|--linux] [--dir]`
-// (npm run dist:mac). Bundles out/ and mobile/dist/, then runs electron-builder with
-// electron-builder.config.cjs (or electron-builder.v3.config.cjs when --v3 is set). It never publishes.
+// Builds Botling 3 for distribution:
+// `node scripts/package.mjs [--mac] [--dir]` (`--v3` is accepted as a harmless no-op)
+// (npm run dist:mac). Bundles out/, then runs electron-builder with
+// electron-builder.config.cjs. It never publishes.
 // Signing: uses CSC_LINK/CSC_NAME when given. On local macOS builds (not CI, and without
 // CSC_IDENTITY_AUTO_DISCOVERY=false), probes Keychain for a valid Developer ID Application certificate
 // for Team FR6FXUQLQH (override with BOTLING_SIGN_TEAM_ID); if none matches, disables auto-discovery and
@@ -26,9 +26,8 @@ const TEAM_ID_RE = /^[A-Za-z0-9]{1,32}$/;
 const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
 const SECURITY_FIND_IDENTITY_TIMEOUT_MS = 5_000;
 
-export function resolveBuilderConfigPath(args = [], root = desktop) {
-  const filename = args.includes("--v3") ? "electron-builder.v3.config.cjs" : "electron-builder.config.cjs";
-  return join(root, filename);
+export function resolveBuilderConfigPath(_args = [], root = desktop) {
+  return join(root, "electron-builder.config.cjs");
 }
 
 /** Parse `security find-identity -v -p codesigning` output and return the first valid
@@ -110,15 +109,11 @@ export function resolveMacSigningEnv(env = process.env, options = {}) {
   return { mode: "adhoc", detectedIdentity: null, envPatch: { CSC_IDENTITY_AUTO_DISCOVERY: "false" } };
 }
 
-/** A Botling 3 release build (BOTLING_RELEASE_BUILD=1, which the release workflow sets) must be told its version:
- * without BOTLING_V3_VERSION the v3 config stamps 3.0.0-beta.1, and one that differs from package.json would publish
- * a feed that no tag names. Throws; does nothing for 2.x or for a developer's local build. */
-export function assertV3ReleaseVersion(args, env, packageVersion) {
-  if (!args.includes("--v3") || env.BOTLING_RELEASE_BUILD !== "1") return;
+/** A Botling 3 release build (BOTLING_RELEASE_BUILD=1, which the release workflow sets) must carry a stable
+ * 3.x.y version in package.json. Throws; does nothing for a developer's local build. */
+export function assertV3ReleaseVersion(_args, env, packageVersion) {
+  if (env.BOTLING_RELEASE_BUILD !== "1") return;
   if (!/^3\.\d+\.\d+$/.test(packageVersion)) throw new Error(`A Botling 3 release needs a stable 3.x.y package version, got ${packageVersion}`);
-  if (env.BOTLING_V3_VERSION !== packageVersion) {
-    throw new Error(`A Botling 3 release build needs BOTLING_V3_VERSION=${packageVersion} (the package.json version); got ${env.BOTLING_V3_VERSION ?? "nothing"}, which would stamp the app with the config's default`);
-  }
 }
 
 export async function runPackage(args = process.argv.slice(2)) {
@@ -146,10 +141,6 @@ export async function runPackage(args = process.argv.slice(2)) {
 
   const built = spawnSync(process.execPath, [join(desktop, "build.mjs")], { cwd: desktop, stdio: "inherit" });
   if (built.status !== 0) process.exit(built.status ?? 1);
-
-  // Build the browser client afresh; a failed mobile build must stop packaging too.
-  const mobileBuilt = spawnSync(process.execPath, [join(desktop, "mobile/build.mjs")], { cwd: desktop, stdio: "inherit" });
-  if (mobileBuilt.status !== 0) process.exit(mobileBuilt.status ?? 1);
 
   const { build, Platform } = await import("electron-builder");
   const platforms = [];

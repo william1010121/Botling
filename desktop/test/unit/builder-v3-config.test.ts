@@ -6,183 +6,107 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopRoot = resolve(here, "../..");
-const v2ConfigPath = join(desktopRoot, "electron-builder.config.cjs");
-const v3ConfigPath = join(desktopRoot, "electron-builder.v3.config.cjs");
+const configPath = join(desktopRoot, "electron-builder.config.cjs");
 const packageScriptPath = join(desktopRoot, "scripts/package.mjs");
 
 const req = createRequire(import.meta.url);
-const savedEnv = {
-  BOTLING_DIST_DIR: process.env.BOTLING_DIST_DIR,
-  BOTLING_V3_VERSION: process.env.BOTLING_V3_VERSION,
-};
+const savedDistDir = process.env.BOTLING_DIST_DIR;
 
-function loadFreshConfig(configPath: string): Record<string, any> {
-  delete req.cache[v2ConfigPath];
-  delete req.cache[v3ConfigPath];
+function loadFreshConfig(): Record<string, any> {
+  delete req.cache[configPath];
   return req(configPath);
 }
 
-function normalizeForDiffCheck(config: Record<string, any>): Record<string, any> {
-  const clone = structuredClone(config);
-  delete clone.appId;
-  delete clone.dmg?.contents; // v3 always holds the Applications link; the 2.x trial layout depends on package.json
-  if (clone.extraMetadata) delete clone.extraMetadata.botlingDevTrial;
-  delete clone.productName;
-  delete clone.artifactName;
-  if (clone.extraMetadata) {
-    delete clone.extraMetadata.main;
-    delete clone.extraMetadata.version;
-    delete clone.extraMetadata.appId;
-  }
-  if (clone.directories) {
-    delete clone.directories.output;
-  }
-  if (clone.nsis) {
-    delete clone.nsis.artifactName;
-  }
-  if (clone.linux) {
-    delete clone.linux.executableName;
-  }
-  if (Array.isArray(clone.publish)) {
-    clone.publish = clone.publish.map((entry: Record<string, any>) => {
-      const copy = { ...entry };
-      delete copy.channel;
-      return copy;
-    });
-  } else if (clone.publish && typeof clone.publish === "object") {
-    delete clone.publish.channel;
-  }
-  return clone;
-}
-
 afterEach(() => {
-  if (savedEnv.BOTLING_DIST_DIR === undefined) delete process.env.BOTLING_DIST_DIR;
-  else process.env.BOTLING_DIST_DIR = savedEnv.BOTLING_DIST_DIR;
-  if (savedEnv.BOTLING_V3_VERSION === undefined) delete process.env.BOTLING_V3_VERSION;
-  else process.env.BOTLING_V3_VERSION = savedEnv.BOTLING_V3_VERSION;
-  delete req.cache[v2ConfigPath];
-  delete req.cache[v3ConfigPath];
+  if (savedDistDir === undefined) delete process.env.BOTLING_DIST_DIR;
+  else process.env.BOTLING_DIST_DIR = savedDistDir;
+  delete req.cache[configPath];
 });
 
-describe("Botling 3 electron-builder config (M6-07a / M6-07c)", () => {
-  it("differs from the 2.x config only in the v3 overrides and keeps fuses untouched", () => {
+describe("Botling 3 unified electron-builder config", () => {
+  it("configures Botling 3 appId, productName, main-v3 entry, v3 channel, clean DMG, and hardened fuses", () => {
     delete process.env.BOTLING_DIST_DIR;
-    delete process.env.BOTLING_V3_VERSION;
+    const cfg = loadFreshConfig();
 
-    const v2 = loadFreshConfig(v2ConfigPath);
-    const v3 = loadFreshConfig(v3ConfigPath);
+    expect(cfg.appId).toBe("io.github.william1010121.Botling3");
+    expect(cfg.productName).toBe("Botling 3");
+    expect(cfg.artifactName).toBe("Botling-3-${version}-${os}-${arch}.${ext}");
+    expect(cfg.extraMetadata).toEqual({ main: "out/main-v3/main.cjs", appId: "io.github.william1010121.Botling3" });
+    expect(cfg.directories.output).toBe(join(desktopRoot, "dist"));
 
-    expect(v3.appId).not.toBe(v2.appId);
-    expect(v3.productName).toBe("Botling 3");
-    expect(v3.productName).not.toBe(v2.productName);
-    expect(v3.extraMetadata.main).toBe("out/main-v3/main.cjs");
-    expect(v3.extraMetadata.main).not.toBe(v2.extraMetadata.main);
-    expect(v3.extraMetadata.version).toBe("3.0.0-beta.1");
-    expect(v2.extraMetadata.version).toBeUndefined();
-    expect(v3.extraMetadata.appId).toBe(v3.appId);
-    expect(v2.extraMetadata.appId).toBeUndefined();
-    expect(v3.directories.output).not.toBe(v2.directories.output);
+    expect(Array.isArray(cfg.publish)).toBe(true);
+    expect(cfg.publish).toHaveLength(1);
+    expect(cfg.publish[0]).toMatchObject({ provider: "github", owner: "william1010121", repo: "Botling", releaseType: "release", channel: "v3" });
 
-    expect(v3.artifactName).toBe("Botling-3-${version}-${os}-${arch}.${ext}");
-    expect(v3.artifactName).not.toBe(v2.artifactName);
-    expect(v3.nsis.artifactName).toBe("Botling-3-${version}-win-${arch}.${ext}");
-    expect(v3.nsis.artifactName).not.toBe(v2.nsis.artifactName);
-    expect(v3.linux.executableName).toBe("botling3");
-    expect(v3.linux.executableName).not.toBe(v2.linux.executableName);
+    expect(cfg.electronFuses).toMatchObject({
+      runAsNode: false,
+      enableCookieEncryption: true,
+      enableNodeOptionsEnvironmentVariable: false,
+      enableNodeCliInspectArguments: false,
+      enableEmbeddedAsarIntegrityValidation: true,
+      onlyLoadAppFromAsar: true,
+      loadBrowserProcessSpecificV8Snapshot: false,
+      grantFileProtocolExtraPrivileges: false,
+    });
 
-    expect(Array.isArray(v3.publish)).toBe(true);
-    expect(v3.publish.length).toBeGreaterThan(0);
-    for (const entry of v3.publish) {
-      expect(entry.channel).toBe("v3");
-    }
-    for (const entry of v2.publish) {
-      expect(entry.channel).toBeUndefined();
-    }
+    expect(cfg.dmg.contents).toContainEqual({ x: 450, y: 180, type: "link", path: "/Applications" });
+    expect(cfg.dmg.contents.map((item: Record<string, any>) => item.name)).not.toContain("DEV-TRIAL.md");
+    expect(cfg.dmg.contents.map((item: Record<string, any>) => item.name)).not.toContain("Launch Dev Trial.command");
+    expect(cfg.dmg.writeUpdateInfo).toBe(false);
 
-    expect(v3.electronFuses).toEqual(v2.electronFuses);
-    expect(v3.electronFuses.runAsNode).toBe(false);
-
-    expect(normalizeForDiffCheck(v3)).toEqual(normalizeForDiffCheck(v2));
-  });
-
-  it("derives the v3 appId from the 2.x id prefix ending in .Botling3", () => {
-    const v2 = loadFreshConfig(v2ConfigPath);
-    const v3 = loadFreshConfig(v3ConfigPath);
-
-    const lastDot = v2.appId.lastIndexOf(".");
-    expect(lastDot).toBeGreaterThan(0);
-    const prefix = v2.appId.slice(0, lastDot);
-    expect(v3.appId.endsWith(".Botling3")).toBe(true);
-    expect(v3.appId.startsWith(`${prefix}.`)).toBe(true);
-    expect(v3.appId).toBe(`${prefix}.Botling3`);
+    // 2.x mobile/dist extraResource is retired; builtin-plugins stays.
+    expect(cfg.extraResources).toEqual([{ from: "out/builtin-plugins", to: "builtin-plugins" }]);
+    expect(cfg.win).toBeUndefined();
+    expect(cfg.nsis).toBeUndefined();
+    expect(cfg.linux).toBeUndefined();
   });
 
   it("points extraMetadata.main at the file build.mjs writes for main-v3", () => {
-    const v3 = loadFreshConfig(v3ConfigPath);
+    const cfg = loadFreshConfig();
     const buildMjs = readFileSync(join(desktopRoot, "build.mjs"), "utf8");
 
-    expect(v3.extraMetadata.main).toBe("out/main-v3/main.cjs");
+    expect(cfg.extraMetadata.main).toBe("out/main-v3/main.cjs");
     expect(buildMjs).toContain("buildMainV3");
-    expect(buildMjs).toContain(v3.extraMetadata.main);
+    expect(buildMjs).toContain(cfg.extraMetadata.main);
   });
 
-  it("writes v3 output to a separate subfolder and respects BOTLING_DIST_DIR and BOTLING_V3_VERSION", () => {
+  it("respects BOTLING_DIST_DIR for output", () => {
     delete process.env.BOTLING_DIST_DIR;
-    delete process.env.BOTLING_V3_VERSION;
-    const v2Default = loadFreshConfig(v2ConfigPath);
-    const v3Default = loadFreshConfig(v3ConfigPath);
-
-    expect(v3Default.directories.output).not.toBe(v2Default.directories.output);
-    expect(v3Default.directories.output).toBe(join(desktopRoot, "dist", "v3"));
+    expect(loadFreshConfig().directories.output).toBe(join(desktopRoot, "dist"));
 
     process.env.BOTLING_DIST_DIR = "/tmp/botling-test-dist";
-    process.env.BOTLING_V3_VERSION = "3.0.0-beta.9";
-    const v2Custom = loadFreshConfig(v2ConfigPath);
-    const v3Custom = loadFreshConfig(v3ConfigPath);
-
-    expect(v3Custom.directories.output).not.toBe(v2Custom.directories.output);
-    expect(v3Custom.directories.output).toBe(join("/tmp/botling-test-dist", "v3"));
-    expect(v3Custom.extraMetadata.version).toBe("3.0.0-beta.9");
+    expect(loadFreshConfig().directories.output).toBe("/tmp/botling-test-dist");
   });
 
-  it("selects electron-builder.v3.config.cjs when package.mjs receives --v3", async () => {
+  it("package.mjs always selects electron-builder.config.cjs (accepting --v3 as a harmless no-op)", async () => {
     const pkgMod = await import(pathToFileURL(packageScriptPath).href);
     expect(typeof pkgMod.resolveBuilderConfigPath).toBe("function");
 
-    expect(pkgMod.resolveBuilderConfigPath([], desktopRoot)).toBe(v2ConfigPath);
-    expect(pkgMod.resolveBuilderConfigPath(["--mac", "--dir"], desktopRoot)).toBe(v2ConfigPath);
-    expect(pkgMod.resolveBuilderConfigPath(["--v3"], desktopRoot)).toBe(v3ConfigPath);
-    expect(pkgMod.resolveBuilderConfigPath(["--mac", "--dir", "--v3"], desktopRoot)).toBe(v3ConfigPath);
+    expect(pkgMod.resolveBuilderConfigPath([], desktopRoot)).toBe(configPath);
+    expect(pkgMod.resolveBuilderConfigPath(["--mac", "--dir"], desktopRoot)).toBe(configPath);
+    expect(pkgMod.resolveBuilderConfigPath(["--v3"], desktopRoot)).toBe(configPath);
+    expect(pkgMod.resolveBuilderConfigPath(["--mac", "--dir", "--v3"], desktopRoot)).toBe(configPath);
   });
 
-  it("is never a dev trial: the packed package.json says false and the DMG holds the Applications link, whatever package.json says", () => {
-    const v2 = loadFreshConfig(v2ConfigPath);
-    const v3 = loadFreshConfig(v3ConfigPath);
-    expect(v3.extraMetadata.botlingDevTrial).toBe(false);
-    expect(v2.extraMetadata.botlingDevTrial).toBeUndefined();
-    const paths = v3.dmg.contents.map((item: Record<string, any>) => item.path ?? null);
-    expect(v3.dmg.contents).toContainEqual({ x: 450, y: 180, type: "link", path: "/Applications" });
-    for (const name of ["DEV-TRIAL.md", "Launch Dev Trial.command"]) expect(v3.dmg.contents.map((item: Record<string, any>) => item.name)).not.toContain(name);
-    expect(paths.some((path: string | null) => path?.includes("dev-trial"))).toBe(false);
-    expect(v3.dmg.sign).toBe(v2.dmg.sign);
-    expect(v3.dmg.writeUpdateInfo).toBe(false);
-  });
-
-  it("has a dist:mac:v3 script that packages the v3 config for macOS", () => {
+  it("package.json points at main-v3, drops botlingDevTrial, and keeps macOS packaging scripts", () => {
     const pkg = JSON.parse(readFileSync(join(desktopRoot, "package.json"), "utf8"));
-    expect(pkg.scripts["dist:mac:v3"]).toBe("node scripts/package.mjs --v3 --mac");
+    expect(pkg.main).toBe("out/main-v3/main.cjs");
+    expect(pkg.botlingDevTrial).toBeUndefined();
+    expect(pkg.scripts["dist:mac"]).toBe("node scripts/package.mjs --mac");
+    expect(pkg.scripts["dist:dir"]).toBe("node scripts/package.mjs --dir");
+    expect(pkg.scripts["dist:win"]).toBeUndefined();
+    expect(pkg.scripts["dist:linux"]).toBeUndefined();
   });
 
-  it("a Botling 3 release build must be told package.json's version (BOTLING_V3_VERSION); other builds are not judged", async () => {
+  it("a Botling 3 release build requires a stable 3.x.y package.json version; local builds are not gated", async () => {
     const { assertV3ReleaseVersion } = await import(pathToFileURL(packageScriptPath).href);
     const release = { BOTLING_RELEASE_BUILD: "1" };
-    expect(() => assertV3ReleaseVersion(["--v3", "--mac"], release, "3.2.2")).toThrow(/BOTLING_V3_VERSION=3\.2\.2.*got nothing/);
-    expect(() => assertV3ReleaseVersion(["--v3", "--mac"], { ...release, BOTLING_V3_VERSION: "3.0.0-beta.1" }, "3.2.2")).toThrow(/got 3\.0\.0-beta\.1/);
-    expect(() => assertV3ReleaseVersion(["--v3", "--mac"], { ...release, BOTLING_V3_VERSION: "3.2.1" }, "3.2.2")).toThrow(/BOTLING_V3_VERSION/);
-    expect(() => assertV3ReleaseVersion(["--v3", "--mac"], { ...release, BOTLING_V3_VERSION: "2.6.0" }, "2.6.0")).toThrow(/stable 3\.x\.y/);
-    expect(() => assertV3ReleaseVersion(["--v3", "--mac"], { ...release, BOTLING_V3_VERSION: "3.2.2" }, "3.2.2")).not.toThrow();
-    // A developer's local build, and a 2.x build, keep working without it.
-    expect(() => assertV3ReleaseVersion(["--v3", "--dir"], {}, "3.2.2")).not.toThrow();
-    expect(() => assertV3ReleaseVersion(["--mac"], release, "3.2.2")).not.toThrow();
+    expect(() => assertV3ReleaseVersion(["--mac"], release, "2.6.0")).toThrow(/stable 3\.x\.y/);
+    expect(() => assertV3ReleaseVersion(["--mac"], release, "3.0.0-beta.1")).toThrow(/stable 3\.x\.y/);
+    expect(() => assertV3ReleaseVersion(["--mac"], release, "3.2")).toThrow(/stable 3\.x\.y/);
+    expect(() => assertV3ReleaseVersion(["--mac"], release, "3.2.3")).not.toThrow();
+    expect(() => assertV3ReleaseVersion(["--v3", "--mac"], release, "3.2.3")).not.toThrow();
+    // Local developer builds keep working without BOTLING_RELEASE_BUILD=1.
+    expect(() => assertV3ReleaseVersion(["--dir"], {}, "3.0.0-dev.1")).not.toThrow();
   });
 });

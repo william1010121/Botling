@@ -9,10 +9,10 @@ import { desktop, tempDir } from "../helpers";
 test.skip(process.platform !== "darwin", "macOS delivery containers only");
 
 test("ZIP and read-only DMG contain the intact signed app; the DMG is signed and has an Applications shortcut", () => {
-  const app = process.env.BOTLING_PACKAGED_APP ?? join(desktop, "dist/mac-arm64/Botling 2.app");
+  const app = process.env.BOTLING_PACKAGED_APP ?? join(desktop, "dist/mac-arm64/Botling 3.app");
   const dist = dirname(dirname(app));
   const version = JSON.parse(readFileSync(join(desktop, "package.json"), "utf8")).version;
-  const stem = join(dist, `Botling-2-${version}-mac-arm64`);
+  const stem = join(dist, `Botling-3-${version}-mac-arm64`);
   const base = tempDir("pkg-delivery"), unzipped = join(base, "unzipped");
   const run = (command: string, args: string[]) => execFileSync(command, args, { encoding: "utf8", timeout: 120_000, stdio: ["ignore", "pipe", "pipe"] });
   const digest = (bundle: string) => createHash("sha256").update(readFileSync(join(bundle, "Contents/Resources/app.asar"))).digest("hex");
@@ -30,11 +30,11 @@ test("ZIP and read-only DMG contain the intact signed app; the DMG is signed and
     mount = info["system-entities"].find((entry: Record<string, string>) => entry["mount-point"])?.["mount-point"] ?? null;
     if (!mount) throw new Error("The image has no mounted filesystem");
     expect(readlinkSync(join(mount, "Applications"))).toBe("/Applications");
-    run("/usr/bin/codesign", ["--verify", "--deep", "--strict", join(mount, "Botling 2.app")]);
-    expect(digest(join(mount, "Botling 2.app"))).toBe(expected);
+    run("/usr/bin/codesign", ["--verify", "--deep", "--strict", join(mount, "Botling 3.app")]);
+    expect(digest(join(mount, "Botling 3.app"))).toBe(expected);
     run("/usr/bin/ditto", ["-x", "-k", `${stem}.zip`, unzipped]);
-    run("/usr/bin/codesign", ["--verify", "--deep", "--strict", join(unzipped, "Botling 2.app")]);
-    expect(digest(join(unzipped, "Botling 2.app"))).toBe(expected);
+    run("/usr/bin/codesign", ["--verify", "--deep", "--strict", join(unzipped, "Botling 3.app")]);
+    expect(digest(join(unzipped, "Botling 3.app"))).toBe(expected);
     const evidence = join(desktop, ".cache", "evidence", "review-d");
     mkdirSync(evidence, { recursive: true });
     writeFileSync(join(evidence, "delivery-validation.json"), JSON.stringify({ zip: `${stem}.zip`, dmg: `${stem}.dmg`, app, asarSha256: expected, imageVerification: verify.trim(), mountedReadOnly: true, applicationsShortcut: "/Applications", appSignaturesValid: true, containerSignatureValid: true }, null, 2) + "\n");

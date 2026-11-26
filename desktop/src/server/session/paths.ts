@@ -3,9 +3,28 @@
 // `botlingd.token`. `BOTLING_SERVER_DATA_DIR` names the folder (the window's spawn passes it as `BOTLING_DATA_DIR`),
 // `BOTLING_SERVER_SOCKET` moves the socket (a macOS socket path is at most 104 bytes).
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, fsyncSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import { join } from "node:path";
-import { looksLike2x } from "../import/reader-2x";
+
+/**
+ * Whether `dir` looks like a Botling 2.x data folder (has 2.x layout files/folders and no `server.db`).
+ * Strictly read-only.
+ */
+export function looksLike2x(dir: string): boolean {
+  if (!existsSync(dir) || existsSync(join(dir, "server.db"))) return false;
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return false;
+  }
+  return (
+    names.includes("projects.json")
+    || names.includes("projects")
+    || names.includes("settings.json")
+    || names.includes("main")
+  );
+}
 
 export interface BotlingdPaths {
   dataDir: string;

@@ -3,11 +3,9 @@
 // core_unavailable, the read was dropped and the app always came back dark, whatever was saved.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, it, vi } from "vitest";
-import { CoreClient } from "../../src/main/core-client";
+import { expect, it } from "vitest";
+import { ServerClient as CoreClient } from "../../src/main-v3/server-client";
 import { desktop } from "../helpers";
-
-vi.mock("electron", () => ({ MessageChannelMain: class {}, utilityProcess: { fork: () => { throw new Error("not in this test"); } } }));
 
 it("a core that is not started yet cannot answer settings.get", async () => {
   const core = new CoreClient({ script: "/nowhere/core/main.cjs", env: {}, onEvent: () => {}, audit: () => {} });

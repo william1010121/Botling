@@ -4,8 +4,7 @@
 //   When packaged, await `app.whenReady()` so `utilityProcess.fork` can run child Node work (plugin host, PDF text).
 //   `start` catches Electron's `before-quit` (`systemQuitSource`): this process is the same app bundle as the window, so
 //   `quit app "Botling 3"` may reach it; botlingd passes the quit on to the window instead of being ended at once.
-// - Otherwise run the Botling 3 window: `./guard` first, content/editor hooks, then the 2.x main with `./core-client`
-//   swapped for `./server-client` (build.mjs `buildMainV3`).
+// - Otherwise run the Botling 3 window: `./guard` first, content/editor hooks, then `../main/main`.
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";

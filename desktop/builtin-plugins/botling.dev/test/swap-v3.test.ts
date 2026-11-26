@@ -146,12 +146,12 @@ describe("a Botling 3 install", () => {
     expect(dev.relays.at(-1)!.text).toMatch(/kept beside the app as Botling 3\.app\.failed\./);
   });
 
-  it("the developer briefing builds Botling 3 (--v3) and installs that Botling 3.app", () => {
+  it("the developer briefing builds Botling 3 and installs that Botling 3.app", () => {
     const root = tempDir("self-update-v3");
     const { builds, dev } = desk(root, { devWork: () => "/Volumes/Work/botling-work" });
     const text = builds.briefing(dev);
     expect(text).toContain("the app you are running in (Botling 3 is in desktop/");
-    expect(text).toContain("cd desktop && BOTLING_DIST_DIR=/Volumes/Work/botling-work/builds/dist npm run dist:dir -- --v3; it is written to /Volumes/Work/botling-work/builds/dist/v3/mac-arm64/Botling 3.app");
+    expect(text).toContain("cd desktop && BOTLING_DIST_DIR=/Volumes/Work/botling-work/builds/dist npm run dist:dir; it is written to /Volumes/Work/botling-work/builds/dist/mac-arm64/Botling 3.app");
     expect(text).toContain("<install-build path=\"full path of that Botling 3.app\">");
   });
 });

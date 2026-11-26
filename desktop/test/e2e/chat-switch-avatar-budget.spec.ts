@@ -38,7 +38,7 @@ for (const hotReload of [false, true]) test(`${hotReload ? 'cached chat reload t
     globalThis.fixtureOldCache=true;
     e.protocol.handle=(scheme,fn)=>handle(scheme,async request=>{const r=await fn(request);
       if(scheme==='botling-chat'&&globalThis.fixtureOldCache){const h=new Headers(r.headers);h.delete('Cache-Control');return new Response(r.body,{status:r.status,headers:h});}return r;});` : '';
-  writeFileSync(bootstrap, `${packagedCache}require('electron').app.setPath('appData',${JSON.stringify(appData)});require(${JSON.stringify(join(desktop, 'out/main/main.cjs'))});`);
+  writeFileSync(bootstrap, `${packagedCache}require('electron').app.setPath('appData',${JSON.stringify(appData)});require(${JSON.stringify(join(desktop, 'out/main-v3/main.cjs'))});`);
   const env: Record<string, string> = { ...Object.fromEntries(Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined)), BOTLING_DATA_DIR: data, BOTLING_IMPORT_FROM: '', BOTLING_AGENT: 'fake', BOTLING_HIDDEN: '1', BOTLING_NO_EXTERNAL: '1', BOTLING_MOCK_KEYCHAIN: '1', BOTLING_QUIT_ON_CLOSE: '1' };
   delete env.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({ executablePath: require('electron'), args: [bootstrap, '--botling-renderer-dir=' + renderer], cwd: desktop, env });

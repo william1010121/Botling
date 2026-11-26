@@ -20,7 +20,7 @@ import { join } from "node:path";
 import { BROWSER_CHANNEL, isWebUrl, urlFromInput, type BrowserDown, type BrowserMenuPick, type BrowserRect, type BrowserToolRun, type BrowserUp } from "../browser-wire";
 import { runOptions, siteOf, toolIsOn, toolsFor, type RunFile, type SiteToolOptions } from "../browser-site-tools";
 import { NetCapture } from "../browser-bot";
-import { droppedPdfPaths, fileNavigation, isOpenablePdf, localPdfPath, pdfFileUrl, pdfTabFileUrl } from "../browser-pdf";
+import { droppedPdfPaths, fileNavigation, isOpenablePdf, localPdfPath, pdfFileUrl, pdfTabFileUrl } from "../main-v3/browser-pdf-v3";
 import { captureFor, followNavigation, paneUserAgent, popupWay, type Debuggee } from "../browser-auth";
 import { HintAsks, acceptLanguages, withHints, type HintFacts } from "../browser-hints";
 import type { BotBrowserWindow } from "./browser-bot-host";

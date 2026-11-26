@@ -10,7 +10,6 @@ import { checkReport } from "../../src/core/plugins/check-report";
 import { PluginRegistry } from "../../src/core/plugins/registry";
 import { MemorySecretStore } from "../../src/core/plugins/secrets";
 import { readProposal } from "../../src/core/maintainer";
-import { importPlugins } from "../../src/server/import/plugins";
 
 /** A plugin folder `<root>/<folder>` whose manifest says `name` (the folder name and the claimed name may differ). */
 function plugin(root: string, name: string, options: { folder?: string; version?: string } = {}): string {
@@ -117,34 +116,6 @@ describe("every install path goes through the shared check", () => {
     expect(checkReport(plugin(library, "botling.board"))).toMatchObject({ code: 1 });
   });
 
-  it("the 2.x import: a dotted or reserved plugin is not copied and the source is untouched; valid names still import", () => {
-    const root = tempDir("import");
-    const src = join(root, "v2"), dst = join(root, "v3");
-    for (const name of ["my.plugin", "botling.evil", "botling", "good_one", "9fine-name"]) plugin(join(src, "plugins"), name);
-    const result = importPlugins(src, dst, { builtInsDir: null });
-    expect(result.plugins.map((p) => p.name).sort()).toEqual(["9fine-name", "good_one"]);
-    expect(readdirSync(join(dst, "plugins")).sort()).toEqual(["9fine-name", "good_one"]);
-    expect(readdirSync(join(src, "plugins")).sort()).toEqual(["9fine-name", "botling", "botling.evil", "good_one", "my.plugin"]);
-    expect(result.skipped.some((line) => line.includes("plugins/my.plugin") && line.includes(DOTTED))).toBe(true);
-    expect(result.skipped.some((line) => line.includes("plugins/botling.evil") && line.includes(RESERVED("botling.evil")))).toBe(true);
-    expect(result.skipped.some((line) => line.includes("plugins/botling\"") && line.includes(RESERVED("botling")))).toBe(true);
-  });
-});
-
-describe("the one exception in the 2.x import: a copy that replaces a built-in the app really ships", () => {
-  it("a newer library copy of botling.board still replaces it (the name is in the built-ins folder); botling.evil, claiming the same family, does not", () => {
-    const root = tempDir("import-builtin");
-    const src = join(root, "v2"), dst = join(root, "v3"), builtIns = join(root, "builtins");
-    plugin(builtIns, "botling.board", { version: "1.5.0" });
-    plugin(join(src, "plugins"), "botling.board", { version: "1.6.0" });
-    plugin(join(src, "plugins"), "botling.evil", { version: "9.0.0" });
-    plugin(join(src, "plugins"), "botling.board-fork", { version: "1.0.0" });
-    const result = importPlugins(src, dst, { builtInsDir: builtIns });
-    expect(result.plugins.map((p) => p.name)).toEqual(["botling.board"]);
-    expect(result.plugins[0].replacesBuiltIn).toBe(true);
-    expect(readdirSync(join(dst, "plugins"))).toEqual(["botling.board"]);
-    expect(result.skipped.filter((line) => line.includes("not imported")).length).toBe(2);
-  });
 });
 
 describe("a plugin already installed with a dotted name", () => {

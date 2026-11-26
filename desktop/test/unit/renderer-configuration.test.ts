@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { rendererFiles } from "../../src/main/renderer-loading";
-import { rendererAppData, rendererConfigPath, writeRendererConfiguration } from "../../renderer-config.mjs";
+import { readRendererConfiguration, rendererAppData, rendererConfigPath, writeRendererConfiguration } from "../../renderer-config.mjs";
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 function fixture() {
@@ -16,33 +16,25 @@ function fixture() {
   mkdirSync(directory);
   for (const name of ["index.html", "renderer.js", "styles.css", "chat.html", "chat.js", "chat.css", "frame.css"])
     writeFileSync(join(directory, name), "placeholder");
-  const root = join(home, "installed-version-one"), next = join(home, "installed-version-two");
-  const launch = (appRoot = root, packaged = true, trial = true, args: string[] = []) => {
-    const warnings: string[] = [];
-    return { files: rendererFiles(appRoot, packaged, trial, args, { appData, warn: text => warnings.push(text) }), warnings };
-  };
+  const root = join(home, "installed-version-one");
   const command = (...args: string[]) => spawnSync(process.execPath, [resolve("scripts/renderer-configure.mjs"), ...args], { env, encoding: "utf8" });
-  return { home, root, next, directory, env, appData, path, launch, command };
+  return { home, root, directory, env, appData, path, command };
 }
-it("normal dev-trial launches reuse explicit configuration across installed app replacement, and disable restores bundles", () => {
+it("renderer:configure enables, reports, and disables the saved output directory without deleting assets", () => {
   const f = fixture();
-  expect(f.launch().files.directory).toBe(join(f.root, "out/renderer"));
+  expect(readRendererConfiguration(f.appData)).toEqual({ path: f.path });
   const enable = f.command("--enable", `--outdir=${f.directory}`);
   expect(enable.status, enable.stderr).toBe(0);
   expect(JSON.parse(readFileSync(f.path, "utf8"))).toEqual({ version: 1, enabled: true, directory: f.directory });
-  for (const appRoot of [f.root, f.next]) {
-    const result = f.launch(appRoot);
-    expect(result.files).toEqual({ directory: f.directory, development: true });
-    expect(result.warnings).toEqual([]);
-  }
+  expect(readRendererConfiguration(f.appData)).toEqual({ path: f.path, directory: f.directory });
   // Source/test instances keep their checkout assets unless explicitly launched with an override.
-  expect(f.launch(f.root, false, false).files.directory).toBe(join(f.root, "out/renderer"));
-  expect(f.launch(f.root, false, false, [`--botling-renderer-dir=${f.directory}`]).files.directory).toBe(f.directory);
+  expect(rendererFiles(f.root, false, []).directory).toBe(join(f.root, "out/renderer"));
+  expect(rendererFiles(f.root, false, [`--botling-renderer-dir=${f.directory}`]).directory).toBe(f.directory);
   const status = f.command("--status");
   expect(status.status).toBe(0); expect(status.stdout).toContain(f.directory);
   const disable = f.command("--disable");
   expect(disable.status, disable.stderr).toBe(0);
-  expect(f.launch(f.next).files).toEqual({ directory: join(f.next, "out/renderer"), development: false });
+  expect(readRendererConfiguration(f.appData)).toEqual({ path: f.path });
   expect(existsSync(join(f.directory, "renderer.js"))).toBe(true);
 });
 it("renderer build without arguments uses the explicitly configured stable output, independent of checkout output", () => {
@@ -52,7 +44,6 @@ it("renderer build without arguments uses the explicitly configured stable outpu
   expect(result.stdout).toContain(f.directory);
   expect(readFileSync(join(f.directory, "renderer.js"), "utf8").length).toBeGreaterThan(1000);
   expect(readFileSync(join(f.directory, "index.html"), "utf8")).toContain('<div id="root">');
-  expect(f.launch(f.next).files.directory).toBe(f.directory);
 });
 it("renderer watch without launch arguments publishes to the saved stable output and exits without starting an app", async () => {
   const f = fixture(); writeRendererConfiguration(f.appData, f.directory);
@@ -64,40 +55,39 @@ it("renderer watch without launch arguments publishes to the saved stable output
   try {
     await expect.poll(() => stdout, { timeout: 5000 }).toContain(`[renderer] ready: ${f.directory}`);
     expect(stderr).toBe("");
-    expect(f.launch(f.next).files.directory).toBe(f.directory);
   } finally {
     watcher.kill("SIGTERM");
     await closed;
   }
 });
-it("missing, malformed, unsupported and unavailable configured output falls back on ordinary dev-trial launch", () => {
+it("missing, malformed, unsupported and unavailable configured output warns and falls back", () => {
   const f = fixture();
-  expect(f.launch().warnings).toEqual([]);
+  expect(readRendererConfiguration(f.appData).warning).toBeUndefined();
   mkdirSync(resolve(f.path, ".."), { recursive: true });
   for (const contents of ["{bad json", JSON.stringify({ version: 2, enabled: true, directory: f.directory }),
     JSON.stringify({ version: 1, enabled: "true", directory: f.directory }),
     JSON.stringify({ version: 1, enabled: true, directory: "relative/worktree" }),
     JSON.stringify({ version: 1, enabled: true, directory: join(f.home, "deleted-output") })]) {
     writeFileSync(f.path, contents);
-    const result = f.launch();
-    expect(result.files).toEqual({ directory: join(f.root, "out/renderer"), development: false });
-    expect(result.warnings).toHaveLength(1);
+    const result = readRendererConfiguration(f.appData);
+    expect(result.directory).toBeUndefined();
+    expect(result.warning).toBeTruthy();
   }
   writeRendererConfiguration(f.appData, f.directory);
   rmSync(join(f.directory, "chat.js"));
-  expect(f.launch().warnings[0]).toContain("Missing renderer asset chat.js");
-  expect(f.launch().files.directory).toBe(join(f.root, "out/renderer"));
+  const missing = readRendererConfiguration(f.appData);
+  expect(missing.warning).toContain("Missing renderer asset chat.js");
+  expect(missing.directory).toBeUndefined();
 });
-it("ordinary production ignores both a valid opt-in and malformed config; explicit developer launch flag wins", () => {
+it("packaged launches ignore both a valid/malformed config and explicit CLI flags", () => {
   const f = fixture(); writeRendererConfiguration(f.appData, f.directory);
   for (const config of [readFileSync(f.path, "utf8"), "{bad json"]) {
     writeFileSync(f.path, config);
-    const production = f.launch(f.root, true, false, [`--botling-renderer-dir=${f.directory}`]);
-    expect(production.files).toEqual({ directory: join(f.root, "out/renderer"), development: false });
-    expect(production.warnings).toEqual([]);
+    expect(rendererFiles(f.root, true, [`--botling-renderer-dir=${f.directory}`])).toEqual({
+      directory: join(f.root, "out/renderer"),
+      development: false,
+    });
   }
-  const explicit = f.launch(f.root, true, true, [`--botling-renderer-dir=${f.directory}`]);
-  expect(explicit.files.directory).toBe(f.directory); expect(explicit.warnings).toEqual([]);
 });
 it("invalid enable commands preserve an existing opt-in instead of silently selecting another checkout", () => {
   const f = fixture(); writeRendererConfiguration(f.appData, f.directory);

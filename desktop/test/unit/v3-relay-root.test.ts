@@ -1,8 +1,7 @@
 // The Botling 3 phone page on the relay (the relay's root goes to /v3/): botlingd's durable relay setting
 // (`<data>/relay.json`, `botlingd relay set|clear`), the pairing link that names the relay's page when there is no
-// tailnet origin, the page pairing through the relay when it was loaded from the relay, and the 2.x import carrying
-// the relay address across (never the 2.x room or identity keys).
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+// tailnet origin, and the page pairing through the relay when it was loaded from the relay.
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -11,9 +10,7 @@ import {
 import { pairingAddresses, pairingPageUrl, PLACEHOLDER_TAILNET_ORIGIN } from "../../src/server/botlingd";
 import { relayPageOrigin } from "../../src/session";
 import { pairsThroughRelay } from "../../web-v3/shell/connection";
-import { runImport } from "../../src/server/import/run";
 import { botlingdCommand, testRoot } from "../botlingd-harness";
-import { make2xFolder } from "../support/fixture-2x";
 
 const roots: string[] = [];
 const root = (name: string) => { const dir = testRoot(name); roots.push(dir); return dir; };
@@ -184,83 +181,11 @@ describe("botlingd relay (CLI)", () => {
   it("never writes into a Botling 2.x data folder", () => {
     const base = root("relay-cli-2x");
     const src = join(base, "v2");
-    make2xFolder(src);
+    mkdirSync(src, { recursive: true });
+    writeFileSync(join(src, "projects.json"), "[]");
     const refused = botlingdCommand(src, ["relay", "set", RELAY]);
     expect(refused.code).toBe(2);
     expect(refused.stderr).toContain("2.x");
     expect(existsSync(join(src, RELAY_SETTING_FILE))).toBe(false);
   }, 60_000);
-});
-
-describe("import carries the 2.x relay address (never its keys)", () => {
-  const relayJson = (url: string | null) => JSON.stringify({
-    url, roomKey: "R".repeat(43), privateKey: "PRIVATEKEYSECRET".repeat(4), publicKey: "P".repeat(43),
-  });
-  const put2xRelay = (src: string, url: string | null) => {
-    mkdirSync(join(src, "mobile"), { recursive: true, mode: 0o700 });
-    writeFileSync(join(src, "mobile", "relay.json"), relayJson(url), { mode: 0o600 });
-    chmodSync(join(src, "mobile", "relay.json"), 0o600);
-  };
-
-  it("sets botlingd's relay from 2.x mobile/relay.json and reports it; the keys stay behind", async () => {
-    const base = root("import-relay");
-    const src = join(base, "v2");
-    const target = join(base, "v3");
-    make2xFolder(src);
-    put2xRelay(src, "wss://relay.example/ws");
-    const result = await runImport({ sourceDir: src, targetDir: target });
-    expect(readRelaySetting(target)).toBe(RELAY);
-    const stored = readFileSync(join(target, RELAY_SETTING_FILE), "utf8");
-    expect(stored).not.toContain("PRIVATEKEY");
-    expect(stored).not.toContain("R".repeat(43));
-    expect(result.reportText).toContain(`Phone relay: ${RELAY}`);
-    expect(result.reportText).not.toContain("PRIVATEKEY");
-  }, 120_000);
-
-  it("keeps a relay already set in Botling 3, and a dry run writes nothing", async () => {
-    const base = root("import-relay-kept");
-    const src = join(base, "v2");
-    const target = join(base, "v3");
-    make2xFolder(src);
-    put2xRelay(src, "wss://relay.example/ws");
-    const dry = await runImport({ sourceDir: src, targetDir: target, dryRun: true });
-    expect(existsSync(join(target, RELAY_SETTING_FILE))).toBe(false);
-    expect(dry.reportText).toContain(`Phone relay: ${RELAY}`);
-    mkdirSync(target, { recursive: true });
-    writeRelaySetting(target, "wss://mine.example/ws");
-    const result = await runImport({ sourceDir: src, targetDir: target });
-    expect(readRelaySetting(target)).toBe("wss://mine.example/ws");
-    expect(result.reportText).toContain("Phone relay: wss://mine.example/ws (already set; 2.x had wss://relay.example/ws)");
-  }, 120_000);
-
-  it("never follows a link: a symlinked 2.x mobile folder or relay.json carries nothing", async () => {
-    for (const kind of ["folder", "file"] as const) {
-      const base = root(`import-relay-link-${kind}`);
-      const src = join(base, "v2");
-      const target = join(base, "v3");
-      const outside = join(base, "outside");
-      make2xFolder(src);
-      mkdirSync(outside, { recursive: true });
-      writeFileSync(join(outside, "relay.json"), relayJson("wss://evil.example/ws"));
-      if (kind === "folder") symlinkSync(outside, join(src, "mobile"));
-      else { mkdirSync(join(src, "mobile")); symlinkSync(join(outside, "relay.json"), join(src, "mobile", "relay.json")); }
-      const result = await runImport({ sourceDir: src, targetDir: target });
-      expect(readRelaySetting(target), kind).toBeNull();
-      expect(result.problems.join("\n"), kind).toContain("phone relay: not carried");
-      expect(result.reportText, kind).not.toContain("evil.example");
-    }
-  }, 240_000);
-
-  it("no relay.json, a relay that was off, or a bad address: nothing is set", async () => {
-    for (const url of [undefined, null, "http://relay.example/ws"] as const) {
-      const base = root("import-relay-none");
-      const src = join(base, "v2");
-      const target = join(base, "v3");
-      make2xFolder(src);
-      if (url !== undefined) put2xRelay(src, url);
-      const result = await runImport({ sourceDir: src, targetDir: target });
-      expect(readRelaySetting(target), String(url)).toBeNull();
-      if (url === "http://relay.example/ws") expect(result.problems.join("\n")).toContain("relay");
-    }
-  }, 240_000);
 });

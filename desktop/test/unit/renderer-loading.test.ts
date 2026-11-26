@@ -12,20 +12,18 @@ function fixture() {
     writeFileSync(join(directory, name), name);
   return { root, directory, argv: [`--botling-renderer-dir=${directory}`] };
 }
-it("ordinary packaged launches keep their bundled files, even with a missing or invalid developer override", () => {
+it("packaged launches always keep their bundled files, even with a missing or invalid developer override", () => {
   const f = fixture();
   for (const argv of [[], f.argv, ["--botling-renderer-dir=relative"], ["--botling-renderer-dir=/absent"]])
-    expect(rendererFiles(f.root, true, false, argv)).toEqual({ directory: join(f.root, "out/renderer"), development: false });
+    expect(rendererFiles(f.root, true, argv)).toEqual({ directory: join(f.root, "out/renderer"), development: false });
 });
-it("source and dev-trial launches opt into an absolute, complete build without moving the app origin", () => {
+it("source launches opt into an absolute, complete build without moving the app origin", () => {
   const f = fixture();
-  for (const packaged of [false, true])
-    expect(rendererFiles(f.root, packaged, true, f.argv)).toEqual({ directory: f.directory, development: true });
-  expect(rendererFiles(f.root, true, true, [])).toEqual({ directory: join(f.root, "out/renderer"), development: false });
-  expect(rendererFiles(f.root, false, false, []).development).toBe(true);
-  expect(() => rendererFiles(f.root, false, false, ["--botling-renderer-dir=relative"])).toThrow("absolute");
+  expect(rendererFiles(f.root, false, f.argv)).toEqual({ directory: f.directory, development: true });
+  expect(rendererFiles(f.root, false, []).development).toBe(true);
+  expect(() => rendererFiles(f.root, false, ["--botling-renderer-dir=relative"])).toThrow("absolute");
   rmSync(join(f.directory, "chat.js"));
-  expect(() => rendererFiles(f.root, true, true, f.argv)).toThrow("npm run renderer:build");
+  expect(() => rendererFiles(f.root, false, f.argv)).toThrow("npm run renderer:build");
 });
 it("successive development loads read changed bytes without caching and retain the existing CSP/type", async () => {
   const f = fixture(), file = join(f.directory, "renderer.js");
@@ -48,12 +46,12 @@ function preloadFixture() {
   for (const name of ["preload.cjs", "editor-host.cjs"]) writeFileSync(join(directory, name), name);
   return { root, directory, argv: [`--botling-preload-dir=${directory}`] };
 }
-it("preloads come from the bundle unless a source or dev-trial launch names a complete developer preload build", () => {
+it("preloads come from the bundle unless a source launch names a complete developer preload build", () => {
   const f = preloadFixture();
-  for (const argv of [[], f.argv]) expect(preloadFiles(f.root, true, false, argv)).toEqual({ directory: join(f.root, "out/preload") });
-  expect(preloadFiles(f.root, true, true, [])).toEqual({ directory: join(f.root, "out/preload") });
-  for (const packaged of [false, true]) expect(preloadFiles(f.root, packaged, true, f.argv)).toEqual({ directory: f.directory });
-  expect(() => preloadFiles(f.root, false, false, ["--botling-preload-dir=relative"])).toThrow("absolute");
+  for (const argv of [[], f.argv]) expect(preloadFiles(f.root, true, argv)).toEqual({ directory: join(f.root, "out/preload") });
+  expect(preloadFiles(f.root, false, [])).toEqual({ directory: join(f.root, "out/preload") });
+  expect(preloadFiles(f.root, false, f.argv)).toEqual({ directory: f.directory });
+  expect(() => preloadFiles(f.root, false, ["--botling-preload-dir=relative"])).toThrow("absolute");
   rmSync(join(f.directory, "editor-host.cjs"));
-  expect(() => preloadFiles(f.root, true, true, f.argv)).toThrow("npm run preload:build");
+  expect(() => preloadFiles(f.root, false, f.argv)).toThrow("npm run preload:build");
 });

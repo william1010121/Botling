@@ -5,7 +5,6 @@
 import { describe, expect, it } from "vitest";
 import { SettingsChange } from "../../src/contract";
 import { applySetting, settingsView } from "../../src/core/settings";
-import { LAYOUT_SETTINGS_KEYS } from "../../src/server/import/settings-map";
 import { NOTE_PLUGIN, pinnedFor, tabKey, visibleTabs, WHITEBOARD_PLUGIN, type MainTab } from "../../src/renderer/main-tabs";
 
 const MAIN = "6A0B0000-0000-4000-8000-000000000002";
@@ -125,7 +124,4 @@ describe("pinning a tab (settings.json pinnedTabs)", () => {
     expect(SettingsChange.safeParse({ key: "pinTab", value: { botId: MAIN, tab: "a/b", pinned: true, extra: 1 } }).success).toBe(false);
   });
 
-  it("is a per-device layout key, left out of a 1.x import", () => {
-    expect(LAYOUT_SETTINGS_KEYS.has("pinnedTabs")).toBe(true);
-  });
 });

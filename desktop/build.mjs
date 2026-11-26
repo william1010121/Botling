@@ -1,5 +1,5 @@
 import { packageAgyHelper, placeAgyHelper } from './scripts/package-agy-helper.mjs';
-// Bundles Botling 2.0: main (CJS, Node), preload (CJS, sandboxed), core (CJS, utility process),
+// Bundles Botling 3: main-v3 (CJS, Node), preload (CJS, sandboxed), core & server (CJS, Node),
 // renderer (IIFE, browser: the React app page) and the chat frame (IIFE: Web/src's chat page,
 // unchanged, plus the desktop's additions). Output goes to out/, which is not committed.
 //
@@ -16,34 +16,6 @@ import { buildBuiltinPlugins } from "./build-builtin-plugins.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 // Keep dependency module identities under node_modules even when link-deps.sh points to a
 // lockfile-specific cache. Fix the working directory too, so emitted paths do not depend on cwd.
-export function buildMain({ root = here, outfile = join(root, "out/main/main.cjs") } = {}) {
-  root = resolve(root);
-  outfile = resolve(outfile);
-  return build({
-    absWorkingDir: root, preserveSymlinks: true,
-    bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: "linked", legalComments: "eof",
-    entryPoints: [join(root, "src/main/main.ts")], outfile, external: ["electron", "original-fs"],
-  });
-}
-
-// Botling 3's main (src/main-v3/, M1 step 11): the same 2.x main with `./core-client` resolved to the server client.
-// buildMain above is untouched, so 2.x built from main does not change.
-const MAIN_2X = /[\\/]src[\\/]main[\\/]main\.ts$/;
-export const coreClientToServerClient = (root) => ({
-  name: "main-v3-server-client",
-  setup(b) {
-    b.onResolve({ filter: /^\.\/core-client$/ }, (args) => (MAIN_2X.test(args.importer) ? { path: join(root, "src/main-v3/server-client.ts") } : undefined));
-  },
-});
-// Step 13: the 2.x main's `../browser-pdf` (src/main/*.ts) resolves to the v3 module whose PDF tabs load
-// `botling-content:` instead of `file:`. The v3 module itself imports the 2.x one (its importer is not in src/main/).
-const MAIN_2X_DIR = /[\\/]src[\\/]main[\\/][^\\/]+\.ts$/;
-export const browserPdfToContent = (root) => ({
-  name: "main-v3-browser-pdf",
-  setup(b) {
-    b.onResolve({ filter: /^\.\.\/browser-pdf$/ }, (args) => (MAIN_2X_DIR.test(args.importer) ? { path: join(root, "src/main-v3/browser-pdf-v3.ts") } : undefined));
-  },
-});
 export function buildMainV3({ root = here, outfile = join(root, "out/main-v3/main.cjs"), write = true, metafile = false } = {}) {
   root = resolve(root);
   outfile = resolve(outfile);
@@ -51,7 +23,7 @@ export function buildMainV3({ root = here, outfile = join(root, "out/main-v3/mai
     absWorkingDir: root, preserveSymlinks: true,
     bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: "linked", legalComments: "eof",
     entryPoints: [join(root, "src/main-v3/main.ts")], outfile, external: ["electron", "original-fs"],
-    plugins: [coreClientToServerClient(root), browserPdfToContent(root)], write, metafile,
+    write, metafile,
   });
 }
 
@@ -64,7 +36,6 @@ mkdirSync(join(out, "renderer"), { recursive: true });
 const web = join(here, "..", "Web");
 const node = { bundle: true, platform: "node", format: "cjs", target: "node22", sourcemap: "linked", legalComments: "eof" };
 await Promise.all([
-  buildMain(),
   buildMainV3(),
   // The shell's preload and the native chat editor's (build-preloads.mjs; also `npm run preload:build`).
   buildPreloads({ root: here, outdir: join(out, "preload") }),

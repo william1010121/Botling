@@ -31,18 +31,18 @@ import { SITE_TOOLS_FOLDER } from "../core/site-tools-guard";
 import { BrowserBotHost } from "./browser-bot-host";
 import { parseBrowserBotRequest } from "../browser-bot";
 import { BROWSER_CHANNEL, isWebUrl, parseBrowserUp } from "../browser-wire";
-import { linkPdfPath } from "../browser-pdf";
+import { linkPdfPath } from "../main-v3/browser-pdf-v3";
 import { previewResponse } from "./preview-response";
 import { reportNeedsMark, resolveReportTheme, themeHtml, type ReportTheme } from "./report-theme";
 import { themeSourceFor, windowBackground, type AppTheme } from "./app-theme";
 import {InputTraceWriter,syntheticTraceContext,acceptTraceIPC} from "./input-trace";
 import {TEST_TRACE_ARGUMENT,TEST_TRACE_CHANNEL} from "../test-trace";
-import {directoryDefaults,packagedDataDir} from "./main-environment";
+import { directoryDefaults } from "./main-environment";
 import { StartupMarks } from "../startup-marks";
 import { checkReport } from "../core/plugins/check-report";
 import { INSPECT_FLAG, inspectReport } from "../core/plugins/inspect-report";
 import { appCommandScript } from "../core/plugins/app-command";
-import { CoreClient } from "./core-client";
+import { ServerClient as CoreClient } from "../main-v3/server-client";
 import { readLockHolder } from "../core/store/data-dir-lock";
 import { copyDoctorFix } from "./doctor-copy";
 import { CardPages } from "./card-pages";
@@ -63,8 +63,6 @@ const startup = new StartupMarks({ file: null });
 startup.mark("process.entry");
 configureHiddenApp(app);
 const root = resolve(__dirname, "..", ".."); // desktop/ (packaged: Resources/app.asar)
-// Embedded artifact profile, not a runtime test switch. No new editor host is activated.
-const devTrial = app.isPackaged && JSON.parse(readFileSync(join(root,"package.json"),"utf8")).botlingDevTrial === true;
 // A packaged build ignores the variables tests steer the app with (src/main/packaged.ts), before anything reads them.
 const scrubbed = scrubEnvironment(process.env, app.isPackaged);
 if (scrubbed.length) console.warn(`[packaged] ignored ${scrubbed.join(", ")}`);
@@ -99,7 +97,7 @@ if (inspectAt >= 0) {
 // A bot runs this with the core's environment, where BOTLING_DATA_DIR is <data dir>/core and BOTLING_APP_DATA_DIR the data dir.
 const reportAt = process.argv.indexOf("--render-report");
 if (reportAt >= 0) {
-  const overrides = join(resolve(process.env.BOTLING_APP_DATA_DIR || process.env.BOTLING_DATA_DIR || (app.isPackaged ? packagedDataDir(app.getPath("appData"), devTrial) : join(root, ".data"))), "plugin-overrides");
+  const overrides = join(resolve(process.env.BOTLING_APP_DATA_DIR || process.env.BOTLING_DATA_DIR || (app.isPackaged ? join(app.getPath("appData"), "Botling 3") : join(root, ".data-v3"))), "plugin-overrides");
   const script = appCommandScript(app.isPackaged ? join(process.resourcesPath, "builtin-plugins") : join(root, "out", "builtin-plugins"), "--render-report", overrides);
   if (!script) { writeSync(2, "--render-report: the botling.report plugin is not in this build.\n"); process.exit(1); }
   const { runCli } = createRequire(__filename)(script) as { runCli(args: string[]): number };
@@ -108,9 +106,9 @@ if (reportAt >= 0) {
 /** `--component-shot` (Phase 5a): draw one component and exit; no core, no data folder of the app's. */
 const shotMode = isShotRequested(process.argv);
 const dataDir = shotMode ? mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "botling-shot-"))
-  : resolve(process.env.BOTLING_DATA_DIR || (app.isPackaged ? packagedDataDir(app.getPath("appData"), devTrial) : join(root, ".data")));
+  : resolve(process.env.BOTLING_DATA_DIR || (app.isPackaged ? join(app.getPath("appData"), "Botling 3") : join(root, ".data-v3")));
 const installedApp = dirname(dirname(dirname(process.execPath)));
-const renderer = rendererFiles(root, app.isPackaged, devTrial, process.argv, { appData: app.getPath("appData") });
+const renderer = rendererFiles(root, app.isPackaged, process.argv);
 /** Where the shell and chat page come from (a developer build can name its own folder). */
 const rendererDir = renderer.directory;
 /** Developer builds serve pages with no-store, so nothing cached is reused. */
@@ -120,7 +118,7 @@ const builtinPluginsDir = app.isPackaged ? join(process.resourcesPath, "builtin-
 const markdownPageStyles = markdownStyles(rendererDir, builtinPluginsDir);
 if (renderer.development) console.log(`[renderer] loading ${rendererDir}; Cmd+R reloads the shell, Alt+Cmd+R the chat page`);
 // Preloads re-run on each page reload; a developer build dir (--botling-preload-dir) can supply them.
-const preloadDir = preloadFiles(root, app.isPackaged, devTrial, process.argv).directory;
+const preloadDir = preloadFiles(root, app.isPackaged, process.argv).directory;
 const traceContext=!shotMode?syntheticTraceContext({packaged:app.isPackaged,dataDir,syntheticBase:join(root,".cache/test-data"),env:process.env}):null;
 let traceWriter:InputTraceWriter|null=null;
 mkdirSync(dataDir, { recursive: true });
@@ -296,7 +294,7 @@ async function withInstallRequest<T>(action: () => Promise<T>): Promise<T> {
 const updatesFile = join(dataDir, "updates.json");
 const updater = new Updater({
   current: app.getVersion(),
-  channel: updateChannel(process.env, (globalThis as { __botlingV3Window?: boolean }).__botlingV3Window === true),
+  channel: updateChannel(process.env),
   updater: autoUpdater,
   unavailable: () => !app.isPackaged ? "this is a development run, which does not update itself."
     : process.platform === "linux" && !process.env.APPIMAGE ? "this Linux package (.deb) cannot update itself; download the new version from the release page."
@@ -375,9 +373,7 @@ function coreEnvironment(): Record<string, string> {
     env.BOTLING_FAKE_CLI ??= join(root, "test", "fixtures", "fake-claude.mjs");
     env.BOTLING_FAKE_CODEX ??= join(root, "test", "fixtures", "fake-codex.mjs");
   }
-  // Trial artifacts skip automatic 1.x import. Explicit imports and read-only project-lock
-  // detection remain separate; ordinary packaged behavior is unchanged.
-  directoryDefaults(env, process.env.HOME || homedir(), app.isPackaged, devTrial);
+  directoryDefaults(env, process.env.HOME || homedir(), app.isPackaged);
   // The bots reply in the system's language unless settings name one (`AppLanguage.preferred`).
   try { env.BOTLING_LANGUAGES ??= app.getPreferredSystemLanguages().join(","); } catch { /* Intl's locale then */ }
   return env;

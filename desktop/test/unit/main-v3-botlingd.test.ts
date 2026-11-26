@@ -13,7 +13,7 @@ import { FakeClock, flush } from "./fe-link-harness";
 
 const desktopRoot = resolve(__dirname, "../..");
 const req = createRequire(import.meta.url);
-const v3Config = req(join(desktopRoot, "electron-builder.v3.config.cjs")) as { appId: string };
+const v3Config = req(join(desktopRoot, "electron-builder.config.cjs")) as { appId: string };
 
 const tempRoots: string[] = [];
 function tempDir(prefix: string): string {

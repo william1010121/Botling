@@ -12,9 +12,8 @@ import type { EventEnvelope } from "../../src/contract";
 import { MemoryFeStorage } from "../../src/fe-link";
 import { FrameSplitter, packFrame } from "../../src/protocol/frame";
 import type { Message } from "../../src/protocol";
-import type { CoreClientOptions } from "../../src/main/core-client";
 import { MAX_BUNDLE_BYTES } from "../../src/renderer/shell/row-loader";
-import { ServerClient, localBundleFetcher, serverPaths, serverScriptFor } from "../../src/main-v3/server-client";
+import { ServerClient, localBundleFetcher, serverPaths, serverScriptFor, type CoreClientOptions } from "../../src/main-v3/server-client";
 import { unixDial } from "../../src/main-v3/unix-dial";
 import { v3DataDir } from "../../src/main-v3/paths";
 import { FakeClock, FakeServer, flush, SRV_STREAM } from "./fe-link-harness";
@@ -242,15 +241,8 @@ describe("builds", () => {
     return Object.keys(result.metafile!.inputs);
   };
 
-  it("the 2.x main entry imports nothing from main-v3, the server, fe-link or the v3 protocol", async () => {
-    const inputs = await inputsOf("src/main/main.ts");
-    expect(inputs).toContain("src/main/core-client.ts");
-    expect(inputs.filter((file) => /^src\/(main-v3|server|fe-link|protocol)\//.test(file))).toEqual([]);
-  }, 60_000);
-
-  it("the v3 main is the 2.x main with the server client in place of the core client", async () => {
-    const { coreClientToServerClient } = await import("../../build.mjs" as string) as { coreClientToServerClient: (root: string) => import("esbuild").Plugin };
-    const inputs = await inputsOf("src/main-v3/main.ts", [coreClientToServerClient(root)]);
+  it("the unified Botling 3 main bundles src/main/main.ts directly with ServerClient and guard", async () => {
+    const inputs = await inputsOf("src/main-v3/main.ts");
     expect(inputs).toContain("src/main/main.ts");
     expect(inputs).toContain("src/main-v3/server-client.ts");
     expect(inputs).toContain("src/main-v3/guard.ts");

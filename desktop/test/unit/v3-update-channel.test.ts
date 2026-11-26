@@ -14,7 +14,7 @@ const req = createRequire(import.meta.url);
 const { GitHubProvider } = req("electron-updater/out/providers/GitHubProvider") as { GitHubProvider: any };
 // The semver electron-updater itself loads: a SemVer made by another copy of the package is not recognized as one.
 const semver = createRequire(req.resolve("electron-updater"))("semver") as { parse(version: string): unknown };
-const v3Config = req(join(desktopRoot, "electron-builder.v3.config.cjs")) as { publish: { channel?: string }[] };
+const v3Config = req(join(desktopRoot, "electron-builder.config.cjs")) as { publish: { channel?: string }[] };
 
 const atom = (tags: string[]) => `<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom">${tags.map((tag) => `<entry><id>tag:github.com,2008:Repository/1/${tag}</id><link rel="alternate" type="text/html" href="https://github.com/o/r/releases/tag/${tag}"/><title>${tag}</title><content type="html">notes</content></entry>`).join("")}</feed>`;
 const feedFile = (version: string) => `version: ${version}\nfiles:\n  - url: Botling-3-${version}-mac-arm64.zip\n    sha512: abc\n    size: 1\npath: Botling-3-${version}-mac-arm64.zip\nsha512: abc\nreleaseDate: '2026-11-18T00:00:00.000Z'\n`;

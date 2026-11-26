@@ -70,9 +70,8 @@ export class DevBuilds {
     const worktrees = work ?? join(bot.profile.folder, ".bot", "worktrees");
     const dist = work ? join(work, "builds", "dist") : null;
     const product = this.product;
-    // Botling 3 is the same desktop/ built with --v3 (electron-builder.v3.config.cjs), written to <dist>/v3/.
-    const build = this.v3 ? "npm run dist:dir -- --v3" : "npm run dist:dir";
-    const output = `${dist ?? "desktop/dist"}${this.v3 ? "/v3" : ""}/mac-arm64/${product}.app`;
+    const build = "npm run dist:dir";
+    const output = `${dist ?? "desktop/dist"}/mac-arm64/${product}.app`;
     return `(App: Developer mode. This folder is Botling's own source, the app you are running in (${product} is in desktop/), and you develop it.
 ${appWorktree
   ? "- One writer at a time. The app made the git worktree you work in (the Worktree note says where): edit, build and test there and commit there; do not run git worktree yourself. When the tests pass, say so; the user merges it into the main branch from the app, which removes the worktree. If git status in the main folder shows changes you did not make, someone else is working: stop and ask the user."

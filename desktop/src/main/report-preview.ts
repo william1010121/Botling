@@ -1,5 +1,5 @@
 import { isWebUrl } from "../browser-wire";
-import { linkPdfPath } from "../browser-pdf";
+import { linkPdfPath } from "../main-v3/browser-pdf-v3";
 import { fileURLToPath } from "node:url";
 import { previewFile, previewURL } from "../core/preview-url";
 

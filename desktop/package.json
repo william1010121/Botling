@@ -3,8 +3,8 @@
   "version": "3.2.3",
   "private": true,
   "homepage": "https://github.com/william1010121/Botling",
-  "description": "Botling 2.0: cross-platform desktop app (React + TypeScript + Electron).",
-  "main": "out/main/main.cjs",
+  "description": "Botling 3: macOS desktop app (React + TypeScript + Electron).",
+  "main": "out/main-v3/main.cjs",
   "scripts": {
     "build": "node build.mjs",
     "build:plugins": "node build-builtin-plugins.mjs",
@@ -32,9 +32,6 @@
     "test:record": "node build.mjs && vitest run --config test/record/vitest.config.mts",
     "dist:mac": "node scripts/package.mjs --mac",
     "dist:dir": "node scripts/package.mjs --dir",
-    "dist:mac:v3": "node scripts/package.mjs --v3 --mac",
-    "dist:win": "node scripts/package.mjs --win",
-    "dist:linux": "node scripts/package.mjs --linux",
     "dist:agent": "node scripts/agent-release.mjs dist/agent",
     "test:packaged": "playwright test -c playwright.packaged.config.ts",
     "release:check": "node scripts/release-check.mjs",
@@ -79,6 +76,5 @@
     "jsdom": "27.0.0",
     "typescript": "5.9.3",
     "vitest": "4.1.12"
-  },
-  "botlingDevTrial": true
+  }
 }

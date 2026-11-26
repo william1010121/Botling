@@ -116,15 +116,9 @@ jobs:
       - run: npm ci --no-audit --no-fund --prefix ../Web
       # Tests start the relay server (relay/src, a child process), which imports `ws` from relay/node_modules.
       - run: npm ci --no-audit --no-fund --prefix ../relay
-      - name: Stable release gate (skipped for a dev-trial build)
-        shell: bash
+      - name: Release metadata check
         if: ${{ !cancelled() }}
-        run: |
-          if [ "$(node -p 'require("./package.json").botlingDevTrial === true')" = true ]; then
-            echo "Dev-trial build: stable release gate not applicable"
-          else
-            npm run release:check
-          fi
+        run: npm run release:check
       - run: npm run test:release
         if: ${{ !cancelled() }}
       # A plugin-only commit never moves MIN_FE_VERSION or the shell hash (scripts/check-shell-version.mjs). The base is the pull

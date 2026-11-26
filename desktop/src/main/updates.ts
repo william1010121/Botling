@@ -62,12 +62,10 @@ export interface UpdaterLike {
 /** The channels a build may follow besides `latest` (D74: Botling 3's `v3`); any other name is ignored. */
 const UPDATE_CHANNELS: ReadonlySet<string> = new Set(["v3"]);
 
-/** The channel to follow: only the Botling 3 window, whose guard (main-v3/guard.ts) ran in this process, names one.
- * The environment alone never moves an app off `latest`: 2.x started from a Botling 3 bot's shell inherits
- * BOTLING_UPDATE_CHANNEL=v3. */
-export function updateChannel(env: Record<string, string | undefined>, v3Window: boolean): string | undefined {
+/** The channel Botling 3 follows (`v3` by default; unrecognized channel names in the environment are ignored). */
+export function updateChannel(env: Record<string, string | undefined> = {}): string {
   const channel = env.BOTLING_UPDATE_CHANNEL;
-  return v3Window && channel && UPDATE_CHANNELS.has(channel) ? channel : undefined;
+  return channel && UPDATE_CHANNELS.has(channel) ? channel : "v3";
 }
 
 export interface UpdaterOptions {

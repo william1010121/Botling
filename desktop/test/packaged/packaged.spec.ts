@@ -11,8 +11,8 @@ import { join } from "node:path";
 import { FuseV1Options, getCurrentFuseWire } from "@electron/fuses";
 import { desktop, tempDir, until } from "../helpers";
 
-const appBundle = process.env.BOTLING_PACKAGED_APP ?? join(desktop, "dist", "mac-arm64", "Botling 2.app");
-const binary = join(appBundle, "Contents", "MacOS", "Botling 2");
+const appBundle = process.env.BOTLING_PACKAGED_APP ?? join(desktop, "dist", "mac-arm64", "Botling 3.app");
+const binary = join(appBundle, "Contents", "MacOS", "Botling 3");
 const MAIN = "6A0B0000-0000-4000-8000-000000000002";
 
 test.skip(process.platform !== "darwin", "The packaged smoke test runs on macOS only so far.");
@@ -35,10 +35,10 @@ test("the build: fuses hardened, ad-hoc signed and intact, only out/ in its asar
   expect(verify.status, verify.stderr).toBe(0);
   const plist = readFileSync(join(appBundle, "Contents", "Info.plist"), "utf8");
   expect(plist).toContain("<key>ElectronAsarIntegrity</key>");
-  expect(plist).toContain("<string>io.github.william1010121.Botling2</string>");
+  expect(plist).toContain("<string>io.github.william1010121.Botling3</string>");
   // What the asar holds: the bundles, nothing of node_modules, the sources, source maps or the test fixtures.
   const files = listPackage(join(appBundle, "Contents", "Resources", "app.asar"), { isPack: false });
-  expect(files).toContain("/out/main/main.cjs");
+  expect(files).toContain("/out/main-v3/main.cjs");
   expect(files).toContain("/out/core/main.cjs");
   expect(files).toContain("/out/host/host-utility.mjs");
   expect(files).toContain("/out/renderer/index.html");
@@ -111,7 +111,7 @@ test("boots to the chat page, starts the plugin host as a utility process, ignor
     expect(existsSync(join(base, "agent-calls.log"))).toBe(false);
     // The explicitly saved opt-out is preserved: nothing was looked up.
     const updates = await post(page, { type: "updates.check", manual: false });
-    expect(updates.result).toMatchObject({ current: expect.stringMatching(/^2\./), enabled: false, newer: null, checkedAt: null,
+    expect(updates.result).toMatchObject({ current: expect.stringMatching(/^3\./), enabled: false, newer: null, checkedAt: null,
       installError: null, readyVersion: null });
     const restart = await post(page, { type: "updates.restart" });
     expect(restart).toMatchObject({ ok: false, error: { message: expect.stringContaining("Nothing is downloaded") } });
@@ -119,7 +119,7 @@ test("boots to the chat page, starts the plugin host as a utility process, ignor
     expect(existsSync(join(dataDir, "updates.json"))).toBe(false);
     // Nothing went to the default places: no 1.x import, no Application Support folder in HOME.
     expect(existsSync(join(dataDir, "core", "import.json")) ? JSON.parse(readFileSync(join(dataDir, "core", "import.json"), "utf8")) : null).toBeNull();
-    expect(existsSync(join(base, "home", "Library", "Application Support", "Botling 2"))).toBe(false);
+    expect(existsSync(join(base, "home", "Library", "Application Support", "Botling 3"))).toBe(false);
     mkdirSync(join(desktop, ".cache", "evidence", "review-d"), { recursive: true });
     await page.screenshot({ path: join(desktop, ".cache", "evidence", "review-d", "packaged-smoke.png") });
     await browser.close().catch(() => {});

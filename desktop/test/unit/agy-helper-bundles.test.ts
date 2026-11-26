@@ -86,7 +86,7 @@ describe("the shipped helper sits beside every bundle that reads it", () => {
 describe("the bundle list is checked against what build.mjs really builds", () => {
   it("the entries read from build.mjs include the known Node bundles (the reading itself has not rotted)", () => {
     const bundles = nodeBundlesOfBuildMjs();
-    for (const entry of ["src/main/main.ts", "src/main-v3/main.ts", "src/core/main.ts", "src/server/main.ts", "src/cli/run.ts", "src/host/utility.ts", "../Web/host/src/host.ts"]) {
+    for (const entry of ["src/main-v3/main.ts", "src/core/main.ts", "src/server/main.ts", "src/cli/run.ts", "src/host/utility.ts", "../Web/host/src/host.ts"]) {
       expect(bundles.map((b) => b.entry)).toContain(entry);
     }
     expect(bundles.find((b) => b.entry === "src/main-v3/main.ts")?.dir).toBe("main-v3");

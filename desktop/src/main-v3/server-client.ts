@@ -1,23 +1,40 @@
-// Botling 3's replacement for src/main/core-client.ts (M1 step 11). The 2.x main (src/main/main.ts) runs unchanged; the
-// v3 build (build.mjs `buildMainV3`) resolves its `./core-client` import to this file. Where 2.x forked the core as a
-// utility process, this client talks to botlingd over its local Unix socket through the front-end link (src/fe-link),
-// and the renderer adapter turns the server's streams into the 2.x events and views the renderer knows.
-//
-// Kept from 2.x: the same constructor options and the members main.ts uses (checked at compile time below). The
-// server's asks of the window (`shell.*`) are answered by main's `app(op, args)`, the 2.x app ops, unchanged.
-// Not carried over in M1 (step 9 / later milestones decide): the restart checkpoint (`prepareRestart`), release
-// announcements, plugin hosts and secret sealing all lived in the core process; botlingd owns them now.
+// Botling 3's client to botlingd: talks to botlingd over its local Unix socket through the front-end link
+// (src/fe-link), and the renderer adapter turns the server's streams into the events and views the renderer knows.
+// The server's asks of the window (`shell.*`) are answered by main's `app(op, args)` and `seal(op, text)`.
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import {
   PROTOCOL_VERSION, errorResponse, okResponse,
-  type Command, type CommandType, type ResponseEnvelope, type ResultOf,
+  type Command, type CommandType, type EventEnvelope, type ResponseEnvelope, type ResultOf,
 } from "../contract";
 import type { Message } from "../protocol";
 import { FeLink, systemClock, type Clock, type Dial, type FeLinkOptions, type FeStorage } from "../fe-link";
-import type { AppOp, CoreClient as CoreClient2x, CoreClientOptions } from "../main/core-client";
+
+export type AppOp = "screenshot" | "quit" | "installRelease" | "browser";
+
+export interface CoreClientOptions {
+  script: string;
+  env: Record<string, string>;
+  onEvent: (event: EventEnvelope) => void;
+  audit: (entry: string) => void;
+  /** Startup milestones: "core.spawn" (the process is up) and "core.ready" (its first message). Each call may repeat. */
+  milestone?: (name: "core.spawn" | "core.ready") => void;
+  /** The core found another Botling core on its data folder and exited: it is not restarted. */
+  dataDirInUse?: () => void;
+  /** Seals or opens a plugin secret (safeStorage); throws when it cannot. */
+  seal?: (op: "seal" | "open", text: string) => string;
+  /** The plugin host's utility-process entry (out/host/host-utility.mjs); main never runs another file for it. */
+  hostScript?: string;
+  /** The core's process ledger (`<data>/core/children.json`): plugins' process groups are kept there too. */
+  ledgerFile?: string;
+  /**
+   * The core's asks of the app (botling.dev and core/self-update.ts): a picture of the main window, quitting for a developer
+   * build's install, or installing the newer release.
+   */
+  app?: (op: AppOp, args: Record<string, string>) => Promise<{ ok: boolean; file?: string; error?: string; data?: unknown }>;
+}
 import { RendererAdapter, type LinkPort } from "./renderer-adapter";
 import { BundleRefusedError, MAX_BUNDLE_BYTES, ticketBundleFetcher, type BundleFetcher, type BundleTicketPort } from "../renderer/shell/row-loader";
 import type { RequestVia } from "../renderer/client";
@@ -376,12 +393,6 @@ export class ServerClient {
   get adapterForTests(): RendererAdapter | null { return this.adapter; }
 }
 
-// main.ts only uses these members of the 2.x client: the v3 one must have them with compatible types.
-type UsedMembers = "request" | "call" | "cancel" | "start" | "stop" | "prepareRestart" | "cancelRestart" | "announceRelease" | "pid" | "hostPids" | "pluginGroups";
-const compatible: (client: ServerClient) => Pick<CoreClient2x, UsedMembers> = (client) => client;
-void compatible;
 void PROTOCOL_VERSION;
 
-/** The name main.ts imports from `./core-client`, so the v3 build can swap the module (build.mjs `buildMainV3`). */
 export { ServerClient as CoreClient };
-export type { AppOp, CoreClientOptions };

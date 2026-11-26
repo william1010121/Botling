@@ -81,9 +81,9 @@ describe("a Botling 3 PDF tab names its file for plugins", () => {
 
 describe("wiring (Electron main and the window, not unit-testable)", () => {
   const source = (file: string) => readFileSync(join(__dirname, "../../src", file), "utf8");
-  it("main's tab list works fileUrl out with browser-pdf's pdfTabFileUrl (browser-pdf-v3.ts in the v3 bundle)", () => {
+  it("main's tab list works fileUrl out with browser-pdf-v3's pdfTabFileUrl", () => {
     const host = source("main/browser-host.ts");
-    expect(host).toMatch(/import \{[^}]*\bpdfTabFileUrl\b[^}]*\} from "\.\.\/browser-pdf";/);
+    expect(host).toMatch(/import \{[^}]*\bpdfTabFileUrl\b[^}]*\} from "\.\.\/main-v3\/browser-pdf-v3";/);
     const tabs = host.slice(host.indexOf("new BrowserTabs({"), host.indexOf("});", host.indexOf("new BrowserTabs({")));
     expect(tabs).toMatch(/\bfileUrl: pdfTabFileUrl\b/);
   });
