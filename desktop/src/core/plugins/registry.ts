@@ -21,6 +21,7 @@ import { swiftPrettyJSON } from "../swift-json";
 import { listInspectQueries, runInspect, type InspectContext, type InspectResult } from "./introspect";
 import { libraryCopyWins } from "./versions";
 import { folderHash, isMigratedName, OFFICIAL } from "./catalog";
+import { catchupUpgrade } from "./catchup-upgrade";
 import { PushedCopies } from "./overrides";
 
 /** A plugin's web part as the chat page loads it (`WebPluginSpec`). `styles` are paths in the plugin's folder. */
@@ -87,6 +88,7 @@ export interface HostSpec {
 }
 
 interface State {
+  catchupDataUpgraded?: true;
   disabled: string[];
   settings: Record<string, Record<string, JSONValue>>;
   failures: Record<string, { message: string; fingerprint: string }>;
@@ -106,6 +108,7 @@ function readState(file: string): State {
   try {
     const value = JSON.parse(readFileSync(file, "utf8")) as Partial<State>;
     const state = emptyState();
+    if (value.catchupDataUpgraded === true) state.catchupDataUpgraded = true;
     if (Array.isArray(value.disabled)) state.disabled = value.disabled.filter((name): name is string => typeof name === "string");
     if (value.settings && typeof value.settings === "object") state.settings = value.settings as State["settings"];
     if (value.failures && typeof value.failures === "object") state.failures = value.failures as State["failures"];
@@ -432,6 +435,21 @@ export class PluginRegistry {
       settings[key] = this.state.settings[plugin.manifest.name]?.[key] ?? setting.default ?? null;
     }
     return settings;
+  }
+
+  /** Called before dispatching the granted external host spec. Only the verified official
+   * replacement may receive legacy data. Record completion with the settings in one write. */
+  prepareCatchup(spec: HostSpec) {
+    const name = "botling.catchup";
+    if (spec.name !== name || this.state.catchupDataUpgraded || !this.acceptsMigratedInstall(name, this.revisionOf(name))) return;
+    const imported = catchupUpgrade(dirname(this.stateFile));
+    const settings = { ...imported, ...this.state.settings[name] };
+    const next: State = { ...this.state, catchupDataUpgraded: true, settings: { ...this.state.settings, [name]: settings } };
+    writeFileAtomic(this.stateFile, swiftPrettyJSON(next));
+    this.state = next;
+    for (const key of Object.keys(imported)) {
+      if (Object.hasOwn(spec.settings, key)) spec.settings[key] = settings[key]!;
+    }
   }
 
   /** Every enabled plugin's program part, for the plugin host; each keeps data in `<dataRoot>/<name>/`. */

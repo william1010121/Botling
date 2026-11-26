@@ -262,6 +262,7 @@ export class Plugins {
     for (const spec of this.registry.hostSpecs(this.dataRoot)) {
       const plugin = this.registry.plugin(spec.name);
       const isSeparate = !!this.options.separateHosts && !!plugin && !plugin.builtIn;
+      let ready = spec;
       if (isSeparate) {
         let snapshot: { codeHash: string; files: SnapshotFile[] };
         const readBegan = performance.now();
@@ -289,14 +290,22 @@ export class Plugins {
         }
         activeSnapshots.add(snapshot.codeHash);
         const snapMain = join(snapDir, relative(plugin.folder, spec.main));
-        separateSpecs.set(spec.name, { ...spec, dir: snapDir, main: snapMain, app });
+        ready = { ...spec, dir: snapDir, main: snapMain };
       } else {
         if (plugin && !this.serverPartAllowed(plugin)) {
           nextHeldBack.add(spec.name);
           continue;
         }
-        sharedSpecs.push({ ...spec, app });
       }
+      if (!plugin?.builtIn && spec.name === "botling.catchup") {
+        try { this.registry.prepareCatchup(ready); } catch {
+          this.options.world.log("Catch-up data upgrade incomplete. The next host sync will retry.");
+          nextHeldBack.add(spec.name);
+          continue;
+        }
+      }
+      if (isSeparate) separateSpecs.set(spec.name, { ...ready, app });
+      else sharedSpecs.push({ ...ready, app });
     }
     this.heldBack = nextHeldBack;
     marks.lap("host specs and snapshots");
