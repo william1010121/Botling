@@ -340,6 +340,10 @@ describe("Settings' model, effort and permission choices", () => {
       listed.plugins[0]!.grant = "none";
       await rerender(sheet(listed));
       expect(host.textContent).toContain("Not installed on this machine");
+      listed.plugins[0]!.builtIn = true;
+      await rerender(sheet(listed));
+      expect(host.querySelector('input[aria-label="Summarize between your messages"]')).not.toBeNull();
+      listed.plugins[0]!.builtIn = false;
       listed.plugins[0]!.grant = "read";
       listed.plugins[0]!.failure = "Failed to load";
       await rerender(sheet(listed));

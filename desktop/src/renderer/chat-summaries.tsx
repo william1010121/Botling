@@ -12,7 +12,7 @@ export const SUMMARIES = "botling.catchup";
 export type CodexModelOption = { id: string; name: string; isDefault: boolean };
 
 function useSummaries(client: Client, plugins: PluginsView | null, onProblem: (problem: string | null) => void) {
-  const plugin = plugins?.plugins.find((candidate) => candidate.name === SUMMARIES);
+  const plugin = plugins?.plugins.find((candidate) => candidate.name === SUMMARIES && (candidate.builtIn || candidate.grant !== "none"));
   const setting = (key: string) => plugin?.settings.find((entry) => entry.key === `${SUMMARIES}.${key}`);
   const value = (key: string) => setting(key)?.value ?? setting(key)?.default ?? null;
   const set = (key: string, next: boolean | number | string | null) => {
@@ -44,7 +44,7 @@ function useSummaryDiscovery(client: Client, botId: string | null, codexModels: 
 /** Models & workers → Special jobs → Chat summaries: which engine and model write them. */
 export function SummaryModelRow({ client, plugins, codexModels, modelBotId, onProblem, onOptions }: { client: Client; plugins: PluginsView | null; codexModels: CodexModelOption[]; modelBotId: string | null; onProblem: (problem: string | null) => void; onOptions: () => void }) {
   const { plugin, setting, value, set } = useSummaries(client, plugins, onProblem);
-  const active = plugin?.enabled && !plugin.failure && plugin.grant !== "none";
+  const active = plugin?.enabled && !plugin.failure;
   const discovery = useSummaryDiscovery(client, modelBotId, codexModels, !!active);
   if (!active) return null;
   const model = typeof value("model") === "string" && (value("model") as string).trim() ? (value("model") as string).trim() : null;
@@ -68,10 +68,10 @@ export function ChatSummaries({ client, plugins, onProblem, onModel }: { client:
   useEffect(() => setPrompt(saved ?? defaultPrompt), [saved, defaultPrompt]);
   if (!plugins) return null;
   const broken = !plugin && plugins.broken.some((entry) => entry.folder === SUMMARIES);
-  if (broken || (plugin?.failure && plugin.grant !== "none")) {
+  if (broken || plugin?.failure) {
     return <Group title="Chat summaries"><Row label="Chat summaries" hint="The plugin could not load." /></Group>;
   }
-  if (!plugin || plugin.grant === "none") {
+  if (!plugin) {
     return <Group title="Chat summaries"><Row label="Chat summaries" hint="Not installed on this machine" /></Group>;
   }
   if (!plugin.enabled) return <Group title="Chat summaries" note="Turn on the Chat summaries plugin (Plugins) to set them here."><Row label="Chat summaries" hint="The plugin is off." /></Group>;
