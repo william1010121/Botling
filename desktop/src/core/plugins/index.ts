@@ -103,7 +103,7 @@ export class Plugins {
     this.registry.reportSkillRoot = () => {
       const name = "botling.report";
       const revision = this.registry.revisionOf(name);
-      if (!revision || !this.hosts.get(name)?.runsReport() || !this.options.mayRunServerPart || !this.mayRunHash(name, revision)) return null;
+      if (!revision || !this.registry.reportEnabledOnDisk() || !this.hosts.get(name)?.runsReport() || !this.options.mayRunServerPart || !this.mayRunHash(name, revision)) return null;
       const dir = join(this.snapshotRoot, revision);
       if (this.hostMeta.get(name)?.dir !== dir || !this.registry.acceptsMigratedInstall(name, revision)
         || !this.registry.revisionVerified(name, dir, true)) return null;
@@ -206,6 +206,9 @@ export class Plugins {
     client.onNotification = (method, params) => this.notified(method, params, owner);
     client.onRequest = (method, params) => this.requested(method, params, owner);
     // M5-18a: a restart after a crash runs only what may run now (a file the fingerprint does not cover may have changed).
+    if (owner === "botling.report") client.beforeLoad = () => {
+      if (!this.registry.reportEnabledOnDisk()) throw new Error("Report renderer unavailable.");
+    };
     if (options.mayRunServerPart) client.beforeRestart = () => this.sync();
     return client;
   }
@@ -264,7 +267,7 @@ export class Plugins {
     const dir = join(this.snapshotRoot, revision);
     await client.whenLoaded(name, client.timing.load);
     if (this.hosts.get(name) !== client || !client.runs(name) || this.hostMeta.get(name)?.dir !== dir
-      || !this.registry.acceptsMigratedInstall(name, revision) || !snapshotIntact(dir, revision)
+      || !this.registry.reportEnabledOnDisk() || !this.registry.acceptsMigratedInstall(name, revision) || !snapshotIntact(dir, revision)
       || approvedRevision() !== revision) throw new Error("Report renderer unavailable.");
     return client.request("report.render", { args }, name, client.timing.call);
   }

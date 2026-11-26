@@ -46,13 +46,14 @@ export async function coldReport(serverDir: string, builtIns: string, script: st
     if (!revision || !/^[0-9a-f]{64}$/.test(revision)) throw new Error("Report is not approved.");
     const registry = readRegistry();
     const spec = registry.hostSpecs("").find(spec => spec.name === name);
-    if (!spec?.dir || !registry.acceptsMigratedInstall(name, revision)) throw new Error("Report installation unavailable.");
+    if (!spec?.dir || !registry.reportEnabledOnDisk() || !registry.acceptsMigratedInstall(name, revision)) throw new Error("Report installation unavailable.");
     const source = readPluginSnapshot(spec.dir);
     if (source.codeHash !== revision) throw new Error("Report installation changed.");
     temp = mkdtempSync(join(tmpdir(), "botling-report-"));
     const { dir } = materializeSnapshot(temp, revision, source.files);
     function checkCurrent() {
-      if (approved() !== revision || !readRegistry().acceptsMigratedInstall(name, revision)
+      const current = readRegistry();
+      if (approved() !== revision || !current.reportEnabledOnDisk() || !current.acceptsMigratedInstall(name, revision)
         || !snapshotIntact(dir, revision!)) throw new Error("Report authority unavailable.");
     }
     client = new PluginHostClient(script, node, temp, () => {}, DEFAULT_TIMING, undefined, name);

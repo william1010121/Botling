@@ -1,3 +1,6 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { Botlingd } from "../../src/server/botlingd";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { join, relative } from "node:path";
@@ -5,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { folderHash, OFFICIAL } from "../../src/core/plugins/catalog";
 import { runReportCommand } from "../../src/main-v3/report-cli";
-import { BotlingdProcess, testRoot } from "../botlingd-harness";
+import { botlingdEnv, BotlingdProcess, testRoot } from "../botlingd-harness";
 import { Plugins, type PluginWorld } from "../../src/core/plugins";
 import { desktop, until } from "../helpers";
 
@@ -16,10 +19,25 @@ it("dispatches only the approved installed report snapshot and never changes the
   const lib = join(data, "plugins", name);
   mkdirSync(lib, { recursive: true });
   mkdirSync(builtIns);
-  writeFileSync(join(lib, "package.json"), JSON.stringify({ name, version: "1.0.0", engines: { ccb: "^2.0.0" }, ccb: { host: "host.mjs" } }));
+  writeFileSync(join(lib, "package.json"), JSON.stringify({ name, version: "1.0.0", engines: { ccb: "^2.0.0" }, ccb: { host: "host.mjs", contributes: { skills: "skills" } } }));
   const activated = join(root, "activated");
   writeFileSync(join(lib, "host.mjs"), `import { writeFileSync } from "node:fs"; import report from "./report.cjs"; export const runCli = report.runCli; export function activate() { writeFileSync(${JSON.stringify(activated)}, String(process.pid)); }`);
   copyFileSync(join(desktop, "out/builtin-plugins/botling.report/report.cjs"), join(lib, "report.cjs"));
+  const app = join(root, "Botling");
+  const entry = join(root, "out", "main-v3", "main.cjs");
+  mkdirSync(join(root, "out", "main-v3"), { recursive: true });
+  copyFileSync(join(desktop, "out/main-v3/main.cjs"), entry);
+  // Linux's headless fixture supplies Electron.app and uses the built main entry over a real socket.
+  writeFileSync(app, `#!${process.execPath}
+const Module = require("node:module");
+const load = Module._load;
+Module._load = function(id, ...args) { return id === "electron" ? { app: {isPackaged:false, isReady:()=>false, setActivationPolicy() {}} } : load.call(this, id, ...args); };
+require(${JSON.stringify(entry)});
+`, { mode: 0o700 });
+  const skill = join(lib, "skills", "report");
+  mkdirSync(skill, { recursive: true });
+  writeFileSync(join(skill, "SKILL.md"), "---\nname: report\ndescription: Check the report.\n---\n" + JSON.stringify(app) + " --render-report --check spec.json\n");
+  writeFileSync(join(skill, "report-blocks.md"), "Report fixture guide.");
   const revision = folderHash(lib);
   const state = { disabled: [] as string[], revisions: { [name]: revision }, installed: { [name]: `https://github.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/${"a".repeat(40)}/${name}` } };
   const stateFile = join(data, "plugins.json");
@@ -59,6 +77,16 @@ it("dispatches only the approved installed report snapshot and never changes the
       db.prepare("UPDATE rows SET body = ? WHERE key = ? AND deleted = 0").run(JSON.stringify(row), rowKey);
     } finally { db.close(); }
     const beforeCold = readRow().grants;
+    for (const invalid of [null, {}, [42], "disabled"]) {
+      const raw = JSON.stringify({ ...state, disabled: invalid });
+      writeFileSync(stateFile, raw);
+      rmSync(activated, {force:true});
+      expect((await call("--check", spec)).code).toBe(1);
+      expect(existsSync(activated)).toBe(false);
+      expect(readFileSync(stateFile, "utf8")).toBe(raw);
+      expect(readRow().grants).toEqual(beforeCold);
+    }
+    writeFileSync(stateFile, JSON.stringify({ ...state, disabled: undefined }));
     expect(await call("--check", spec)).toMatchObject({ code: 0, result: { ok: true } });
     expect(readRow().grants).toEqual(beforeCold);
     expect(existsSync(join(data, "core.lock"))).toBe(false);
@@ -83,6 +111,19 @@ it("dispatches only the approved installed report snapshot and never changes the
       expect(readRow().grants).toEqual({});
       wal.prepare("UPDATE rows SET body = ? WHERE key = ?").run(JSON.stringify({ ...revoked, grants: beforeCold }), rowKey);
     } finally { wal.close(); }
+    const inProcess = await Botlingd.start({ env: botlingdEnv(data, env), outDir: join(desktop, "out") });
+    try {
+      await inProcess.core.plugins.hostFor(name).whenLoaded(name, 5000);
+      const wiring = inProcess.core.agentWiring();
+      const placed = wiring.dirs.find(dir => existsSync(join(dir, "skills/report/report-blocks.md")));
+      expect(placed).toBeTruthy();
+      const command = readFileSync(join(placed!, "skills/report/SKILL.md"), "utf8").trim().split("\n").at(-1)!;
+      const match = /^"([^"]+)" (--render-report --check spec\.json)$/.exec(command);
+      expect(match?.[1]).toBe(app);
+      const run = await promisify(execFile)(match![1]!, match![2]!.split(" "), {cwd:root, env:botlingdEnv(data, env)});
+      expect(JSON.parse(run.stdout).ok).toBe(true);
+      expect(inProcess.core.plugins.agentCommands().some(c => c.plugin === name)).toBe(false);
+    } finally { await inProcess.stop(); }
     const override = join(root, "plugin-overrides", name);
     mkdirSync(override, { recursive: true });
     writeFileSync(join(override, "package.json"), JSON.stringify({name, ccb: {contributes: {agentCommands: [{flag: "--render-report", script: "report.cjs"}]}}}));
@@ -103,6 +144,11 @@ it("dispatches only the approved installed report snapshot and never changes the
     expect((await call(input, join(root, "escape.html"))).code).toBe(1);
     expect(existsSync(join(root, "escape.html"))).toBe(false);
     expect((await call(input, "--bad")).result.errors[0].message).toContain("Usage:");
+    const malformed = JSON.stringify({ ...state, disabled: [true] });
+    writeFileSync(stateFile, malformed);
+    expect((await call("--check", input)).code).toBe(1);
+    expect(readFileSync(stateFile, "utf8")).toBe(malformed);
+    writeFileSync(stateFile, JSON.stringify(state));
     const snap = join(data, "plugin-snapshots", revision);
     writeFileSync(join(snap, "unexpected"), "fixture");
     expect((await call("--check", input)).code).toBe(1);

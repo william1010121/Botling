@@ -380,6 +380,17 @@ export class PluginRegistry {
     return this.state.installed?.[name] ?? null;
   }
 
+  /** The report entry must fail closed on damaged persisted enablement, including edits during host startup. */
+  reportEnabledOnDisk(): boolean {
+    try {
+      const state: unknown = JSON.parse(readFileSync(this.stateFile, "utf8"));
+      if (!state || typeof state !== "object" || Array.isArray(state)) return false;
+      if (!Object.hasOwn(state, "disabled")) return true; // Older profiles omit the field.
+      const value: unknown = (state as { disabled: unknown }).disabled;
+      return Array.isArray(value) && value.every(item => typeof item === "string") && !value.includes("botling.report");
+    } catch { return false; }
+  }
+
   /** Only a fresh destination or the unchanged, enabled external release that was offered may be written. */
   acceptsMigratedInstall(name: string, expectedRevision: string | null): boolean {
     if (this.state.disabled.includes(name) || (this.builtIns && lstatSync(join(this.builtIns, name), { throwIfNoEntry: false }))) return false;
