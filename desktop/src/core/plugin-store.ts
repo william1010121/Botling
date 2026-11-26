@@ -144,7 +144,7 @@ export class PluginStore {
     const migrated = isMigratedName(name);
     const expectedRevision = migrated ? this.deps.registry()?.revisionOf(name) ?? null : null;
     const recheck = (): string | null => {
-      if (catalog !== this.catalog || !catalog.source.official || catalog.current.fromCache || entry.path !== name ||
+      if (catalog !== this.catalog || !catalog.hasOfficialReleaseIndex || entry.path !== name ||
           catalog.entry(name)?.commit !== entry.commit || catalog.entry(name)?.sha256 !== entry.sha256)
         return "Refresh the official catalog to verify this release.";
       if (!this.deps.registry()?.acceptsMigratedInstall(name, expectedRevision))

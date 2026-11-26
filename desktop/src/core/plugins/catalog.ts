@@ -162,7 +162,7 @@ export class FetchProblem extends Error {
  * GETs `url` over HTTPS (or http on this computer, for a test server), following a redirect only to the same host,
  * reading at most `limit` bytes. Anything else is a FetchProblem.
  */
-export async function safeGet(fetcher: Fetch, url: string, limit: number, timeoutMs: number, allowRedirect = true): Promise<Buffer> {
+export async function safeGet(fetcher: Fetch, url: string, limit: number, timeoutMs: number, onRedirect?: () => void): Promise<Buffer> {
   let current = new URL(url);
   const host = current.host;
   const local = current.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(current.hostname);
@@ -177,7 +177,7 @@ export async function safeGet(fetcher: Fetch, url: string, limit: number, timeou
       throw new FetchProblem(`Can't reach ${current.host}: ${(error as Error)?.message ?? error}`, true);
     }
     if (response.status >= 300 && response.status < 400) {
-      if (!allowRedirect) throw new FetchProblem("The official catalog request was redirected.");
+      onRedirect?.();
       const location = response.headers.get("location");
       const next = location ? new URL(location, current) : null;
       if (!next || next.host !== host || next.protocol !== current.protocol) throw new FetchProblem(`Refused a redirect to another host (${next?.host ?? "nowhere"}).`);
@@ -207,6 +207,10 @@ export async function safeGet(fetcher: Fetch, url: string, limit: number, timeou
 /** The catalog: its index (fetched, cached, offline) for one source. */
 export class Catalog {
   private state: CatalogState;
+  private directOfficialIndex = false;
+
+  /** A live index read directly from the canonical URL can vouch for the former shipped names. */
+  get hasOfficialReleaseIndex(): boolean { return this.directOfficialIndex && !this.state.fromCache; }
   private loading: Promise<CatalogState> | null = null;
 
   constructor(readonly source: CatalogSource, private readonly cacheFile: string, private readonly fetcher: Fetch = (url, init) => fetch(url, init), private readonly now: () => number = Date.now) {
@@ -225,10 +229,12 @@ export class Catalog {
   refresh(): Promise<CatalogState> {
     this.loading ??= (async () => {
       try {
-        const body = await safeGet(this.fetcher, this.source.indexURL, LIMITS.indexBytes, 20_000, !this.source.official);
+        let direct = this.source.official && this.source.indexURL === OFFICIAL_INDEX_URL;
+        const body = await safeGet(this.fetcher, this.source.indexURL, LIMITS.indexBytes, 20_000, () => { direct = false; });
         let value: unknown;
         try { value = JSON.parse(body.toString("utf8")); } catch { throw new FetchProblem("index.json is not valid JSON."); }
         const entries = parseIndex(value);
+        this.directOfficialIndex = direct;
         const fetchedAt = this.now();
         try { writeFileAtomic(this.cacheFile, JSON.stringify({ url: this.source.indexURL, fetchedAt, index: value } satisfies CacheFile)); } catch { /* kept in memory */ }
         this.state = { ...this.state, entries, fetchedAt, fromCache: false, error: null, offline: false };
@@ -251,7 +257,9 @@ export class Catalog {
   /** Downloads `entry`'s folder at its commit into a new folder under `staging` and checks its hash (`downloadPlugin`). */
   async download(entry: CatalogEntry, staging: string): Promise<{ work: string; folder: string }> {
     if (!entry.commit) throw new Error(`"${entry.displayName}" has no released commit in the index yet.`);
-    const tarball = await safeGet(this.fetcher, this.source.tarball(entry.commit), LIMITS.tarballBytes, 120_000, !isMigratedName(entry.name));
+    const tarball = await safeGet(this.fetcher, this.source.tarball(entry.commit), LIMITS.tarballBytes, 120_000, () => {
+      if (isMigratedName(entry.name)) throw new FetchProblem("The official release download was redirected.");
+    });
     return stagePlugin(tarball, entry, staging);
   }
 }

@@ -90,8 +90,10 @@ function writeFolder(folder: string, files: Record<string, string>) {
     writeFileSync(join(folder, path), text);
   }
 }
-function fakeFetch(routes: Record<string, string | Buffer>): Fetch {
+function fakeFetch(routes: Record<string, string | Buffer>, redirects: Map<string, string>): Fetch {
   return (async (url: string) => {
+    const location = redirects.get(url);
+    if (location) return new Response(null, { status: 302, headers: { location } });
     const route = routes[url];
     return route === undefined ? new Response("not found", { status: 404 }) : new Response(typeof route === "string" ? route : new Uint8Array(route), { status: 200 });
   }) as unknown as Fetch;
@@ -125,7 +127,8 @@ function setup(from: Spec, to: Spec, options: { builtIn?: boolean; name?: string
     [tarball(C2)]: tarballOf(v2, name),
   };
   if (options.override) routes[options.override] = routes[OFFICIAL_INDEX_URL]!;
-  const store = new PluginStore({ root, desk, registry: () => registry, indexOverride: () => options.override, appVersion: "2.7.0", fetcher: fakeFetch(routes), changed: () => {}, log: () => {} });
+  const redirects = new Map<string, string>();
+  const store = new PluginStore({ root, desk, registry: () => registry, indexOverride: () => options.override, appVersion: "2.7.0", fetcher: fakeFetch(routes, redirects), changed: () => {}, log: () => {} });
   const entry = (view = store.view()) => view.entries.find((candidate) => candidate.name === name)!;
   /** The catalog moves on to 1.1.0. */
   const offer = async () => { routes[OFFICIAL_INDEX_URL] = index("1.1.0", v2, C2, to); return store.refresh(); };
@@ -140,7 +143,7 @@ function setup(from: Spec, to: Spec, options: { builtIn?: boolean; name?: string
   const reconcile = (now: number) => writer.submit((tx) => reconcilePluginRows(tx, stream, installedFromRegistry(registry.plugins), now, { log: () => {} }));
   const row = () => PluginRow.parse(readRowBody(db, stream, "plugin:demo"));
   const cards = () => notices.filter((notice) => notice.choices);
-  return { root, registry, desk, store, routes, notices, entry, offer, installV1, dataRoot, library, v1, v2, db, stream, reconcile, row, cards };
+  return { root, registry, desk, store, routes, redirects, notices, entry, offer, installV1, dataRoot, library, v1, v2, db, stream, reconcile, row, cards };
 }
 
 beforeEach(() => { vi.stubEnv("BOTLING_GIT_PATH", "/nonexistent/git"); });
@@ -175,6 +178,18 @@ describe("former shipped names from the official catalog", () => {
     expect(t.entry().status?.kind).toBe("failed");
     expect(t.cards()).toHaveLength(0);
     expect(existsSync(t.library)).toBe(false);
+  });
+
+  it.each([OFFICIAL_INDEX_URL, tarball(C1)])("requires the exact release URL even for a same-host redirect from %s", async url => {
+    for (const name of ["demo", "botling.cards"]) {
+      const t = setup(SAME, SAME, { name });
+      const redirected = new URL("/alternate", url).href;
+      t.routes[redirected] = t.routes[url]!;
+      t.redirects.set(url, redirected);
+      await t.store.refresh();
+      await t.store.install(name);
+      expect(t.entry().status?.kind).toBe(name === "demo" ? "asking" : "failed");
+    }
   });
 
   it("keeps a shipped copy even when the catalog version is newer", async () => {
