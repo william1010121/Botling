@@ -32,7 +32,6 @@ function book(options: { written?: boolean; installed?: boolean; made?: string[]
     workers: (bot) => (bot === "b1" ? port : "No such bot."),
     made: (_plugin, bot) => (options.made ?? ["b1"]).includes(bot),
     quota: () => ({ atOnce: options.atOnce ?? 4 }),
-    specWriters: () => ["opus"],
   };
   const facts = (): PluginFacts => ({ name: "p", identity: "a".repeat(64), permissions: options.permissions ?? ALL, botWritten: options.written ?? false });
   const workers = new PluginWorkers({
@@ -55,7 +54,7 @@ describe("the plugin's name reaches the world's workers() check", () => {
   it("start, admitHeard, send and cancel each ask the world about the plugin that asked", async () => {
     const asked: Array<[string, string | undefined]> = [];
     const port: WorkerPort = { id: "b1", start: async () => ({ task_id: "T1", run: 1 }), send: async () => ({ ok: true, how: "steered", run: 1 }), stop: async () => true };
-    const world: OrchestrationWorld = { granted: () => true, workers: (bot, plugin) => { asked.push([bot, plugin]); return bot === "b1" ? port : "No such bot."; }, made: () => true, quota: () => ({ atOnce: 4 }), specWriters: () => ["opus"] };
+    const world: OrchestrationWorld = { granted: () => true, workers: (bot, plugin) => { asked.push([bot, plugin]); return bot === "b1" ? port : "No such bot."; }, made: () => true, quota: () => ({ atOnce: 4 }) };
     const workers = new PluginWorkers({ world, facts: () => ({ name: "p", identity: "a".repeat(64), permissions: ALL, botWritten: false }), ask: async () => ({ index: 0 }), tell: () => {}, warn: () => {} });
     const started = await workers.start("p", { bot: "b1", instructions: "x" });
     await workers.send("p", started.taskId, "more");
@@ -70,7 +69,7 @@ describe("pickUp asks the world about the plugin that started the worker", () =>
   it("a worker that is still open is looked up with its own plugin name (review: mutant M5 survived without this)", async () => {
     const asked: Array<[string, string | undefined]> = [];
     const port: WorkerPort = { id: "b1", start: async () => ({ task_id: "T1", run: 1 }), send: async () => ({ ok: true, how: "steered", run: 1 }), stop: async () => true, look: () => ({ run: 1, running: true, status: "running", report: "" }) };
-    const world: OrchestrationWorld = { granted: () => true, workers: (bot, plugin) => { asked.push([bot, plugin]); return port; }, made: () => true, quota: () => ({ atOnce: 4 }), specWriters: () => ["opus"] };
+    const world: OrchestrationWorld = { granted: () => true, workers: (bot, plugin) => { asked.push([bot, plugin]); return port; }, made: () => true, quota: () => ({ atOnce: 4 }) };
     const workers = new PluginWorkers({ world, facts: () => ({ name: "p", identity: "a".repeat(64), permissions: ALL, botWritten: false }), ask: async () => ({ index: 0 }), tell: () => {}, warn: () => {} });
     await workers.start("p", { bot: "b1", instructions: "x" });
     asked.length = 0;
@@ -89,13 +88,11 @@ describe("F6: a worker the bot starts after a plugin's message goes through the 
     }
   });
 
-  it("is refused when a model that may write spec/ is asked for, and when a kind is not a Claude-process worker", async () => {
+  it("is refused when a kind is not a Claude-process worker", async () => {
     const { workers } = book();
-    const spec = handoff(workers, { instructions: "x", model: "opus" });
-    await expect(spec.result).rejects.toThrow(/spec\//);
     const other = handoff(workers, { instructions: "x" }, "codex-thread");
     await expect(other.result).rejects.toThrow(/Claude-process/);
-    expect(spec.ran.n + other.ran.n).toBe(0);
+    expect(other.ran.n).toBe(0);
   });
 
   it("takes only what workers.start takes: machine, subagent_type, isolated_git, role and another engine are refused", async () => {

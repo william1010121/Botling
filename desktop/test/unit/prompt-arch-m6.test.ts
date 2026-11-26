@@ -33,7 +33,6 @@ import { componentEditorAgent } from "../../src/core/maintainer-text";
 import { prepareLibrary } from "../../src/core/maintainer-library";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
 import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots } from "../../src/core/prompts";
-import { SPEC_DENIED } from "../../src/core/spec-guard";
 import { MAINTAINER_ID, type ChatRecord } from "../../src/core/store/records";
 import { Layout, type BotProfile } from "../../src/core/store/workspace";
 import { MONITOR_HANDBACK as MONITOR_POLICY_HANDBACK } from "../../src/core/agent/monitor-policy";
@@ -193,19 +192,17 @@ describe("M6 Claude execution worker", () => {
 
 describe("M6 Codex execution worker", () => {
 
-  it("composes v2 in schema order within budgets, restores B1 invariants/research-only, enforces specLocked, and keeps T0 static prefix", () => {
-    const a = composeCodexWorker(workerCtx({ engine: "codex", name: "Alpha", folder: "/proj/alpha" }), { specLocked: false });
-    const b = composeCodexWorker(workerCtx({ engine: "codex", name: "Beta", folder: "/proj/beta", job: "Watch CI", instructions: "Use strict types.", workingFolder: "/wt/beta" }), { specLocked: false });
-    const locked = composeCodexWorker(workerCtx({ engine: "codex", name: "Alpha", folder: "/proj/alpha" }), { specLocked: true });
+  it("composes v2 in schema order within budgets, restores B1 invariants/research-only, and keeps T0 static prefix", () => {
+    const a = composeCodexWorker(workerCtx({ engine: "codex", name: "Alpha", folder: "/proj/alpha" }));
+    const b = composeCodexWorker(workerCtx({ engine: "codex", name: "Beta", folder: "/proj/beta", job: "Watch CI", instructions: "Use strict types.", workingFolder: "/wt/beta" }));
 
     const sectionsA = parseV2Sections(a.text);
     const expectedOrder: SectionId[] = ["role", "invariants", "reply", "work", "actions", "engine", "bot"];
     expect(sectionsA.map((s) => s.name)).toEqual(expectedOrder);
     expectValidManifest(a, expectedOrder);
     expect(a.text.length).toBeLessThanOrEqual(V2_CODEX_WORKER_BUDGET);
-    expect(locked.text.length).toBeLessThanOrEqual(V2_CODEX_WORKER_BUDGET);
 
-    for (const [sec, chars] of Object.entries(sectionSizes(locked))) {
+    for (const [sec, chars] of Object.entries(sectionSizes(a))) {
       const cap = V2_WORKER_SECTION_BUDGETS[sec as SectionId];
       if (cap !== undefined) expect(chars, `codex worker <${sec}>`).toBeLessThanOrEqual(cap);
     }
@@ -218,11 +215,6 @@ describe("M6 Codex execution worker", () => {
     expect(invBody).toContain("assigned research artifacts are allowed");
     expect(workBody).toContain("File-owner release and completed research are not implementation authorization without explicit user authorization relayed by the coordinator");
     expect(workBody).toContain("on payload conflict, obey research-only and report it");
-
-    // specLocked guard must change <engine> and include SPEC_DENIED.
-    expect(locked.text).not.toBe(a.text);
-    expect(locked.text).toContain(SPEC_DENIED);
-    expect(a.text).not.toContain(SPEC_DENIED);
 
     // T0 static prefix: sections 1-7 byte-identical across different bots, projects, jobs, instructions, and worktrees.
     expect(beforeBotSection(a.text)).toBe(beforeBotSection(b.text));
@@ -302,16 +294,16 @@ describe("M6 Codex execution worker", () => {
   });
 
 
-  it("M5/M6: CodexThreadAdapter calls workerInstructionsFor on thread/start, thread/resume, and thread/inject_items with exact specLocked flag", () => {
+  it("M5/M6: CodexThreadAdapter calls workerInstructionsFor on thread/start, thread/resume, and thread/inject_items", () => {
     const calls: { method: string; params: Record<string, unknown>; reply: (r: any, e: any) => void }[] = [];
-    const seenLocked: boolean[] = [];
+    let callsCount = 0;
     const config: CodexConfig = {
       cwd: "/tmp/codex-w",
       instructions: "Coordinator",
       workerInstructions: "LEGACY_FALLBACK",
-      workerInstructionsFor: ({ specLocked }) => {
-        seenLocked.push(specLocked);
-        return specLocked ? "<role>\nV2_CODEX_LOCKED\n</role>" : "<role>\nV2_CODEX_UNLOCKED\n</role>";
+      workerInstructionsFor: () => {
+        callsCount += 1;
+        return "<role>\nV2_CODEX_WORKER\n</role>";
       },
       resumeThread: null,
       model: "gpt-5",
@@ -329,26 +321,26 @@ describe("M6 Codex execution worker", () => {
       },
     });
 
-    // Fresh thread/start with non-opus model -> specLocked: true.
+    // Fresh thread/start.
     const freshRecord = { id: "w-1", name: "Task1", engine: "codex", conversationId: null, engineData: {} } as unknown as WorkerLedgerRecord;
     adapter.start(freshRecord, "Inspect code.", { run: 1, emit() {}, setEngineData() {} } as any);
     expect(calls[0]!.method).toBe("thread/start");
-    expect(calls[0]!.params.developerInstructions).toBe("<role>\nV2_CODEX_LOCKED\n</role>");
-    expect(seenLocked).toEqual([true]);
+    expect(calls[0]!.params.developerInstructions).toBe("<role>\nV2_CODEX_WORKER\n</role>");
+    expect(callsCount).toBe(1);
 
-    // Resumed thread/resume + thread/inject_items with opus model -> specLocked: false.
+    // Resumed thread/resume + thread/inject_items.
     calls.length = 0;
-    seenLocked.length = 0;
+    callsCount = 0;
     const resumedRecord = { id: "w-2", name: "Task2", engine: "codex", conversationId: "thr-existing", engineData: { model: "opus" } } as unknown as WorkerLedgerRecord;
     adapter.start(resumedRecord, "Follow up.", { run: 2, emit() {}, setEngineData() {} } as any);
     expect(calls[0]!.method).toBe("thread/resume");
-    expect(calls[0]!.params.developerInstructions).toBe("<role>\nV2_CODEX_UNLOCKED\n</role>");
+    expect(calls[0]!.params.developerInstructions).toBe("<role>\nV2_CODEX_WORKER\n</role>");
     // Completing thread/resume triggers thread/inject_items with refreshed workerInstructionsFor.
     calls[0]!.reply({ thread: { id: "thr-existing" }, model: "opus" }, null);
     expect(calls[1]!.method).toBe("thread/inject_items");
     const items = calls[1]!.params.items as { content: { text: string }[] }[];
-    expect(items[0]!.content[0]!.text).toBe("<role>\nV2_CODEX_UNLOCKED\n</role>");
-    expect(seenLocked).toEqual([false, false]);
+    expect(items[0]!.content[0]!.text).toBe("<role>\nV2_CODEX_WORKER\n</role>");
+    expect(callsCount).toBe(2);
   });
 });
 
@@ -555,7 +547,7 @@ describe("M6 Component editor (B3 & M22/M24)", () => {
 });
 
 describe("M6 Core & Bot wiring (M8-M12)", () => {
-  it("M9: CoreSend.codexWorkerPrompt and agyWorkerPrompt honor promptLayout, specLocked, and workingFolder vs profile.folder", () => {
+  it("M9: CoreSend.codexWorkerPrompt and agyWorkerPrompt honor promptLayout and workingFolder vs profile.folder", () => {
     const dir = tempDir("send-m6-");
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ languageChoice: "en", promptLayout: { v2: "all" } }));
     const host = {
@@ -578,16 +570,13 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
       instructions: null,
     };
 
-    const codexUnlocked = send.codexWorkerPrompt(profile, profile.folder, false);
-    const codexLocked = send.codexWorkerPrompt(profile, profile.folder, true);
-    const codexTree = send.codexWorkerPrompt(profile, "/wt/send-tree", false);
-    expect(codexUnlocked.startsWith("<role>\n")).toBe(true);
-    expect(codexUnlocked).not.toContain(SPEC_DENIED);
-    expect(codexLocked).toContain(SPEC_DENIED);
+    const codexPlain = send.codexWorkerPrompt(profile, profile.folder);
+    const codexTree = send.codexWorkerPrompt(profile, "/wt/send-tree");
+    expect(codexPlain.startsWith("<role>\n")).toBe(true);
     // When workingFolder === profile.folder, no worktree note in <bot>; when different, worktree path + note appear.
     const botSection = (text: string) => text.slice(text.indexOf("<bot>"));
-    expect(botSection(codexUnlocked)).toContain("Working folder: /projects/send-demo\n");
-    expect(botSection(codexUnlocked)).not.toContain("worktree");
+    expect(botSection(codexPlain)).toContain("Working folder: /projects/send-demo\n");
+    expect(botSection(codexPlain)).not.toContain("worktree");
     expect(botSection(codexTree)).toContain("Working folder: /wt/send-tree (");
 
     const customRules = {
@@ -668,7 +657,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
       sealer: null,
       app: null,
     });
-    const fn = ({ specLocked }: { specLocked: boolean }) => (specLocked ? "LOCKED_W" : "UNLOCKED_W");
+    const fn = () => "CODEX_W";
     const threads = new CodexThreads(join(dir, "threads"));
     const codexCfg = opts.codexConfig!(profile, {
       sessionId: "s-wire",
@@ -693,12 +682,12 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
       params: { threadId: "coord-thr", turnId: "t1", callId: "c1", tool: "app_handoff", arguments: { name: "Job", instructions: "Do job" } },
     }));
     const startWrite = handed.filter((o) => o.kind === "write").map((o) => (o as { value: any }).value).find((w) => w.method === "thread/start");
-    expect(startWrite?.params?.developerInstructions).toBe("LOCKED_W");
+    expect(startWrite?.params?.developerInstructions).toBe("CODEX_W");
 
     // M10/M11: CoreBots.build wires promptLayout, codexWorkerInstructions, and agyWorkerInstructions onto built Bots,
     // and BotHead forwards codexWorkerInstructions / agyWorkerInstructions to codexConfig / agyConfig.
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ promptLayout: { v2: "all" } }));
-    let seenCodexCb: ((o: { specLocked: boolean }) => string) | undefined;
+    let seenCodexCb: (() => string) | undefined;
     let seenAgyCb: ((o: { rules?: typeof DEFAULT_ORCHESTRATION_RULES }) => string) | undefined;
     const core = new Core({
       dataDir: dir,
@@ -722,8 +711,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
     });
     openCores.push(core);
     const mainBot = [...((core as unknown as { bots: Map<string, Bot> }).bots.values())][0]!;
-    expect(mainBot.options.codexWorkerInstructions?.(true)).toContain(SPEC_DENIED);
-    expect(mainBot.options.codexWorkerInstructions?.(false).startsWith("<role>\n")).toBe(true);
+    expect(mainBot.options.codexWorkerInstructions?.().startsWith("<role>\n")).toBe(true);
     expect(mainBot.options.agyWorkerInstructions?.().startsWith("<role>\n")).toBe(true);
     // Verify BotHead forwards both callbacks when building engine configs (stop right after capture so no child CLI spawns).
     const CAPTURED = new Error("STOP_AFTER_CAPTURE");
@@ -739,7 +727,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
         throw CAPTURED;
       },
       prompts: () => botPrompts({ profile, engine: "codex" }),
-      codexWorkerInstructions: (locked) => (locked ? "BOT_CODEX_LOCKED" : "BOT_CODEX_OPEN"),
+      codexWorkerInstructions: () => "BOT_CODEX_V2",
       agyWorkerInstructions: () => "BOT_AGY_V2",
       ledger: new ProcessLedger(join(dir, "ledger-2.json")),
       emit() {},
@@ -750,8 +738,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
     });
     (codexBot as unknown as { engine: "codex" | "agy" }).engine = "codex";
     expect(() => (codexBot.headRun as unknown as { ensureHead: () => unknown }).ensureHead()).toThrow(CAPTURED);
-    expect(seenCodexCb?.({ specLocked: true })).toBe("BOT_CODEX_LOCKED");
-    expect(seenCodexCb?.({ specLocked: false })).toBe("BOT_CODEX_OPEN");
+    expect(seenCodexCb?.()).toBe("BOT_CODEX_V2");
     (codexBot as unknown as { engine: "codex" | "agy" }).engine = "agy";
     expect(() => (codexBot.headRun as unknown as { ensureHead: () => unknown }).ensureHead()).toThrow(CAPTURED);
     expect(seenAgyCb?.({})).toBe("BOT_AGY_V2");
@@ -796,10 +783,9 @@ describe("M6 Catch-up summary (B16)", () => {
 
 describe("M8 standalone worker composers", () => {
   it("composeCodexWorkerStandalone and composeAgyWorkerStandalone compose full v2 sections", () => {
-    const cx = composeCodexWorkerStandalone({ cwd: "/tmp/p", baseInstructions: "RAW_BASE", specLocked: true });
+    const cx = composeCodexWorkerStandalone({ cwd: "/tmp/p", baseInstructions: "RAW_BASE" });
     expect(cx.startsWith("<role>\n")).toBe(true);
     expect(cx).toContain("RAW_BASE");
-    expect(cx).toContain(SPEC_DENIED);
     const agy = composeAgyWorkerStandalone({ cwd: "/tmp/p", baseInstructions: "AGY_BASE" });
     expect(agy.startsWith("<role>\n")).toBe(true);
     expect(agy).toContain("AGY_BASE");

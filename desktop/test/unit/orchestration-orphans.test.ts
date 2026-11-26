@@ -136,7 +136,7 @@ describe("a worker a plugin started, in the core", () => {
     try {
       expect(second.workers.core.get(id)!.startedBy).toEqual(BY);
       await second.workers.tool("app_send_message", { task_id: id, message: "again" });
-      expect(second.heads.at(-1)!.config).toMatchObject({ specGuard: { writers: [] }, bypassPermissions: false, autoMode: false, askPermission: true });
+      expect(second.heads.at(-1)!.config).toMatchObject({ bypassPermissions: false, autoMode: false, askPermission: true });
     } finally { await second.workers.close(); }
   });
 });

@@ -87,7 +87,7 @@ relay is a second, independent way in; both are listed in Settings › Phone, an
    comes within 15 s, the code is given back (it pairs again within its 5 minutes) and nothing is stored; a phone
    that got `paired` but whose ack was lost is refused when it connects again and says to scan the code again. When
    either side is older there is no `v` and no ack, and the pairing is final when `paired` is sent (a lost `paired`
-   then spends the code). Model: `spec/models/relaypair/RelayPair.tla`.
+   then spends the code).
 
 The phone can also scan the code inside the page (the home-screen app, which has its own storage) or take the same
 link pasted (Settings › Phone › Copy link). Either way it is the one-time, 5-minute secret above; nothing about pairing

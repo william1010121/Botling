@@ -1,16 +1,16 @@
-// M7-S40: the private names of `Bot` (desktop/src/core/bot.ts) that tests and spec adapters reach through a cast
+// M7-S40: the private names of `Bot` (desktop/src/core/bot.ts) that tests reach through a cast
 // ((bot as any).turn, vi.spyOn(bot as any, "deliver"), Bot.prototype.monitorState.call(fake)), frozen before the class is
 // cut into collaborators (M7-S41 ... M7-S60). The thin `Bot` that remains keeps a forwarding accessor or delegate for
-// every name below, so no test and no spec adapter has to change. This file must pass unchanged on every card of the lane.
+// every name below, so existing tests do not have to change. This file must pass unchanged on every card of the lane.
 //
 // How the list was made (base f27f064f, nothing here is typed by hand from memory):
 //   1. node (TypeScript parser) over `class Bot` in desktop/src/core/bot.ts: 477 members, 331 of them private/protected,
 //      each with its kind (field, method, getter).
-//   2. a scan of desktop/test, desktop/spec-adapters and desktop/src/**/*.test.ts for those names behind a cast:
+//   2. a scan of desktop/test and desktop/src/**/*.test.ts for those names behind a cast:
 //      `(x as any).name`, `(x as unknown as {..}).name`, `["name"]`, and `vi.spyOn(x, "name")` / `Bot.prototype`;
 //      false hits (a `remove` of a CLI prompt, a `notice` object key) were read and dropped; 49 names remained.
 //   3. the names the S40 characterization test (bot-split-characterization.test.ts) itself reads or patches.
-//   4. (review) a wider second scan (Object.assign / Object.create(Bot.prototype) fakes, `as unknown as {..}` blocks of the spec adapters,
+//   4. (review) a wider second scan (Object.assign / Object.create(Bot.prototype) fakes, `as unknown as {..}` blocks,
 //      calls on a fake `this`) added 23 names the first scan missed. Both scans are heuristics: a name that is reached some other way
 //      shows up as a failing test in the 72 importers of bot.ts that every card of the lane runs, not here.
 // Public members that the card also calls "private names" (`subagents`) are listed too: they are reached the same way.
@@ -44,7 +44,7 @@ const FIELDS = [
   // read or set by the S40 characterization test
   "ignoreResults", "paused", "settingsHold", "swapHold", "switching", "switchTo", "tidying",
   // found by the review of the card (a second scan): `Object.assign(bot, {...})` on `Object.create(Bot.prototype)` in
-  // src/mobile-bridge/choices.test.ts, casts in agy-core.test.ts, `inner.folderPending` in spec-adapters/turns-adapter.ts
+  // src/mobile-bridge/choices.test.ts, casts in agy-core.test.ts, `inner.folderPending`
   "options", "rounds", "pendingNote", "denialAsks", "appQuestions", "appAnswers", "cardPicks", "sessionRules", "rulesGivenAfter", "toolCalls",
   "folderPending",
 ] as const;
@@ -79,7 +79,7 @@ function make() {
 }
 const settle = () => new Promise((r) => setImmediate(r));
 
-describe("the private names of Bot that tests and spec adapters reach", () => {
+describe("the private names of Bot that tests reach", () => {
   it("the list has the names it had when it was made (49 reached through a cast, 14 the S40 test and the spies use, 23 more found by the review)", () => {
     const all = [...FIELDS, ...METHODS, ...GETTERS];
     expect(new Set(all).size).toBe(all.length);

@@ -90,21 +90,20 @@ export function composeClaudeWorker(input: ClaudeWorkerInput = {}): Composed {
   return renderV2Sections(claudeWorkerV2Sections(input));
 }
 
-/** Composes an app-managed Codex worker's developerInstructions (v2 only, including MONITOR_HANDBACK and optional SPEC_DENIED). */
-export function composeCodexWorker(ctx: PromptContext, options: { specLocked?: boolean } = {}): Composed {
-  const specLocked = options.specLocked === true;
-  const workerCtx: PromptContext = { ...ctx, engine: "codex", flags: { ...ctx.flags, claude: false, codex: true, agy: false, workerSpecLocked: specLocked } };
+/** Composes an app-managed Codex worker's developerInstructions (v2 only, including MONITOR_HANDBACK). */
+export function composeCodexWorker(ctx: PromptContext): Composed {
+  const workerCtx: PromptContext = { ...ctx, engine: "codex", flags: { ...ctx.flags, claude: false, codex: true, agy: false } };
   return composeV2Sections(V2_CODEX_WORKER_SECTIONS, workerCtx);
 }
 
 /** Composes Codex worker developerInstructions in v2 when CodexThreadAdapter is instantiated standalone without workerInstructionsFor. */
-export function composeCodexWorkerStandalone(options: { cwd?: string; baseInstructions?: string | null; specLocked?: boolean } = {}): string {
+export function composeCodexWorkerStandalone(options: { cwd?: string; baseInstructions?: string | null } = {}): string {
   const folder = options.cwd || ".";
   const ctx = makeContext(normalize({
     profile: { name: "Coordinator", role: "manager", folder, memoryPath: ".bot/memory.md", job: null, instructions: options.baseInstructions ?? null },
     engine: "codex",
   }));
-  return composeCodexWorker(ctx, { specLocked: options.specLocked === true }).text;
+  return composeCodexWorker(ctx).text;
 }
 
 /** Composes an app-managed Antigravity worker's systemPrompt (v2 only). */

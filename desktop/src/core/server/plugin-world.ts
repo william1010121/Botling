@@ -8,7 +8,6 @@ import { PROTOCOL_VERSION } from "../../contract";
 import { notePath } from "../bot-note";
 import { devWorkRoot, installAndQuit } from "../self-update";
 import { readSettings, settingsView } from "../settings";
-import { specWriters } from "../spec-guard";
 import { Layout } from "../store/workspace";
 import { usageView } from "../usage";
 import type { Plugins } from "../plugins";
@@ -224,7 +223,6 @@ export class CorePluginWorld {
           },
           made: (plugin, botId) => { const id = this.pluginBot(botId)?.id; return id !== undefined && this.profiles.some((profile) => profile.id === id && profile.plugin === plugin); },
           ...(options.orchestrateQuota ? { quota: options.orchestrateQuota } : {}),
-          specWriters: () => specWriters(readSettings(Layout.settings(options.dataDir))),
         },
         sessionMoved: (botId, reason) => this.bots.get(botId)?.folderMoved(reason),
         sessionBots: () => this.profiles.filter((profile) => profile.role !== "main" && profile.id !== this.maintainerId && !this.removed.has(profile.id)).map((profile) => ({

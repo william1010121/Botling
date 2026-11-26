@@ -1,7 +1,6 @@
 import { ClaudeRequestTracker } from "../token-speed";
 import { BACKGROUND_CAP_HOOK, backgroundCapDecision } from "./background-cap";
 import { claudeAutoRiskSettings } from "./auto-risk-policy";
-import { specGuardDecision } from "../spec-guard";
 import { siteToolsGuardDecision } from "../site-tools-guard";
 import { APP_WORKERS_OFF_TOOLS, ARTIFACT_TOOL, ENGINE_OFF_TOOLS } from "./engine-layer";
 import { safeExternalMcpForLaunch } from "./external-mcp";
@@ -102,11 +101,6 @@ export interface HeadConfig {
    * version ignores the disallow. None in harmless mode.
    */
   agentGuard?: string | null;
-  /**
-   * An app-managed worker: a PreToolUse hook denies its writes into spec/ unless `model` is one of `writers`
-   * (spec-guard.ts). Bot heads leave it out. None in harmless mode.
-   */
-  specGuard?: { writers: readonly string[] } | null;
   /** The site tools folder this session may not write (every bot but Maintainer, and their workers; site-tools-guard.ts). */
   siteToolsGuard?: { folder: string } | null;
 }
@@ -117,8 +111,6 @@ export interface AppToolSpec { name: string; description: string; inputSchema: R
 /** The PreToolUse hook that keeps native subagents out of a head whose workers the app manages. */
 export const AGENT_GUARD_HOOK = "botling-agent-guard";
 const NATIVE_AGENT_TOOLS = ["Agent", "Task"];
-/** The PreToolUse hook that keeps a worker not on a spec writer's model out of spec/. */
-export const SPEC_GUARD_HOOK = "botling-spec-guard";
 /** The PreToolUse hook that keeps every session but Maintainer's out of the browser's site tools folder. */
 export const SITE_TOOLS_GUARD_HOOK = "botling-site-tools-guard";
 /** How long the CLI has to answer the policy `initialize` before the head fails closed. Under load it took ~20 s (2026-11-06). */
@@ -294,15 +286,13 @@ export class ClaudeHead {
     // The app's tools and the native-subagent guard register in the same initialize, before any input.
     const guard = !this.config.harmless && !!this.config.agentGuard;
     const app = !this.config.harmless && this.config.appMcp ? this.config.appMcp : null;
-    const spec = !this.config.harmless && !!this.config.specGuard;
     const siteTools = !this.config.harmless && !!this.config.siteToolsGuard;
     const bgCap = !this.config.harmless; // background waits stay within 50 minutes (background-cap.ts)
-    if (guard || app || spec || siteTools || bgCap) {
+    if (guard || app || siteTools || bgCap) {
       this.monitorInit = `monitor-policy-${randomUUID()}`;
       this.monitorInitTimer = setTimeout(() => this.failMonitorPolicy(), POLICY_INIT_TIMEOUT_MS);
       this.monitorInitTimer.unref();
       const hooks = [...(guard ? [{ matcher: "^(Agent|Task)$", hookCallbackIds: [AGENT_GUARD_HOOK] }] : []),
-        ...(spec ? [{ matcher: "^(Edit|Write|MultiEdit|NotebookEdit|Bash)$", hookCallbackIds: [SPEC_GUARD_HOOK] }] : []),
         ...(siteTools ? [{ matcher: "^(Edit|Write|MultiEdit|NotebookEdit|Bash)$", hookCallbackIds: [SITE_TOOLS_GUARD_HOOK] }] : []),
         ...(bgCap ? [{ matcher: "^(Bash|Monitor)$", hookCallbackIds: [BACKGROUND_CAP_HOOK] }] : [])];
       this.write({ type: "control_request", request_id: this.monitorInit, request: { subtype: "initialize",
@@ -328,7 +318,7 @@ export class ClaudeHead {
     this.monitorPolicyFailed = true;
     if (this.monitorInitTimer) clearTimeout(this.monitorInitTimer);
     this.queuedMessages = [];
-    this.stderrTail += "\nBotling could not register its tool policy (the native subagent guard, the spec/ guard, the background wait cap, the app tools); no queued user input was sent.";
+    this.stderrTail += "\nBotling could not register its tool policy (the native subagent guard, the background wait cap, the app tools); no queued user input was sent.";
     void this.process?.terminate({ graceMs: 0 });
   }
 
@@ -353,12 +343,6 @@ export class ClaudeHead {
     if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === AGENT_GUARD_HOOK) {
       this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id,
         response: agentGuardDecision(message.request.input, this.config.agentGuard ?? "Native subagents are off here.") } });
-      return;
-    }
-    if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === SPEC_GUARD_HOOK) {
-      const guard = this.config.specGuard;
-      this.write({ type: "control_response", response: { subtype: "success", request_id: message.request_id,
-        response: guard ? specGuardDecision(message.request.input, { model: this.config.model, writers: guard.writers, cwd: this.config.cwd }) : {} } });
       return;
     }
     if (message?.type === "control_request" && message.request?.subtype === "hook_callback" && message.request.callback_id === SITE_TOOLS_GUARD_HOOK) {

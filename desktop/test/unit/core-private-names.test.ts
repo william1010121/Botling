@@ -1,13 +1,13 @@
-// M7-S61: the private names of `Core` (core/server.ts) that tests and spec adapters reach by casting (`(core as any).bots`), and
+// M7-S61: the private names of `Core` (core/server.ts) that tests reach by casting (`(core as any).bots`), and
 // the public ones other code calls. The cards that cut `Core` (M7-S16 and after) keep every one of them reachable on `Core` itself
-// (an accessor or a delegate), because those tests and `desktop/spec-adapters/` are not changed by the split. Found by reading
-// every `as any` / `as unknown as {…}` cast on a core in `desktop/test`, `desktop/spec-adapters` and `desktop/src`:
-//   bots, conversations, activated, handle           spec-adapters/relayed-card-adapter.ts, callin-adapter.ts
+// (an accessor or a delegate), so existing tests do not have to change across the split. Found by reading
+// every `as any` / `as unknown as {…}` cast on a core in `desktop/test` and `desktop/src`:
+//   bots, conversations, activated, handle           call-in and relayed-card tests
 //   send, replied, event, bot, agents, plugins       agent-*-server, core-fixed-ids, designated-main, plugin-server-part-grant tests
 //   subBotRequested, subBotReplied, subBotNote       sub-bots.test.ts, agent-group-server.test.ts
 //   showOpenQuestion, calledInPick, ignoreQuestion   question-ignore, callin-reply-settle, callin-late tests
 //   reconcileAgents, projectRequests, profiles, order, maintainer, lastPlugins, ...
-// Only a name that some file outside `core/server.ts` reaches (tests, spec adapters, product code) or that `core-split-characterization.test.ts`
+// Only a name that some file outside `core/server.ts` reaches (tests, product code) or that `core-split-characterization.test.ts`
 // reads is listed: a name nothing reaches is free to move into a collaborator without an accessor (review of M7-S61 dropped
 // `agentReconcile`, `answerOnCopy`, `closeCopiesOf`, `componentsTick`, `mobileDesk`, `movingSubagents`, `pickOnCopy`, `pluginStore`, `scanComponents`, `serverAsks`).
 import { afterEach, describe, expect, it } from "vitest";
@@ -47,7 +47,7 @@ function open(): Core {
   return core;
 }
 
-describe("the private names of Core that tests and spec adapters reach", () => {
+describe("the private names of Core that tests reach", () => {
   it("every method is still a method of Core", () => {
     const core = open() as any;
     expect(METHODS.filter((name) => typeof core[name] !== "function")).toEqual([]);
@@ -56,7 +56,7 @@ describe("the private names of Core that tests and spec adapters reach", () => {
     const core = open() as any;
     expect(FIELDS.filter((name) => !(name in core))).toEqual([]);
   });
-  it("the fields hold what the tests and adapters take them for", () => {
+  it("the fields hold what the tests take them for", () => {
     const core = open() as any;
     expect(core.bots).toBeInstanceOf(Map);
     expect(core.bots.get(core.mainBotId)).toBeTruthy();

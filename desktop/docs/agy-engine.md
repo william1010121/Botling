@@ -441,7 +441,7 @@ Scope: app-managed Antigravity workers only. The head (main chat) keeps `ACP_TOO
   Fail closed as before: if the runtime does not confirm `yolo` (`verifyMode`), no task is submitted and the error shows.
   Back: `AGY_WORKERS_FULL_BY_DEFAULT = false` (workers then follow the head's setting, as before).
 - **Native tools.** A Full-permission worker's `enabledTools` is `finish`, `view_file`, `list_directory`, `search_directory`,
-  `find_file`, `search_web`, `read_url_content`, `generate_image`. A worker in approval mode keeps `["finish"]`.
+  `find_file`, `search_web`, `read_url_content`, `generate_image`, `create_file`, `edit_file`. A worker in approval mode keeps `["finish"]`.
   Back: `AGY_WORKER_NATIVE_TOOLS_ENABLED = false`.
 - **Names.** The pinned 1.4.3 server's `BuiltinTools` values (exact match; an unknown name is only logged): `run_command`,
   `view_file`, `create_file`, `edit_file`, `list_directory`, `search_directory`, `find_file`, `ask_question`,
@@ -452,8 +452,6 @@ Scope: app-managed Antigravity workers only. The head (main chat) keeps `ACP_TOO
   the process-group cancel), `invoke_subagent`/`start_subagent` (inheritance and cleanup unproven; workers do not delegate),
   `ask_question` (no one to ask; the protocol answers it cancelled, which counts a denied permission), `run_workflow`,
   `schedule`.
-- **Native writes.** `create_file`/`edit_file` run in the harness, outside the bridge's spec/ guard (`spec-guard.ts`), so they
-  are added only for a worker whose model may write spec/ (`maySpecWrite`). Other workers write with the bridge's `write_file`.
 - **Unverified (no live agy run, Gemini quota).** That the .par accepts these names in `enabledTools` on session/new; that
   native tools complete under `yolo` with no approval; whether a `view_file` image result reaches the model; the shape of the
   native tool items in the worker's card.

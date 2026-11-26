@@ -1,6 +1,6 @@
 // The settings behind the redesigned Settings: Antigravity workers' model and effort defaults (settings.json
 // agyWorkerModelDefault / agyWorkerEffortDefault, given to new bots), what the engines' own config files say (read-only),
-// Specs writers, and the report theme's "Match app" default.
+// and the report theme's "Match app" default.
 import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,10 +42,6 @@ describe("other settings shown on the new pages", () => {
     expect(settingsView({}).reportTheme).toBe("system");
     expect(settingsView({ reportTheme: "light" }).reportTheme).toBe("light");
     expect(applySetting({ reportTheme: "dark" }, { key: "reportTheme", value: "system" }).reportTheme).toBeUndefined();
-  });
-
-  it("lists who may change spec/ (settings.json specWriters, opus by default)", () => {
-    expect(settingsView({ specWriters: ["opus", "sonnet", 3] }).specWriters).toEqual(["opus", "sonnet"]);
   });
 });
 

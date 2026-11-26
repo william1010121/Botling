@@ -282,11 +282,11 @@ describe("every engine has the tools", () => {
     const cwd = tempDir();
     mkdirSync(join(cwd, "profile"));
     const calls: unknown[] = [];
-    const bridge = new AgyMcpBridge(cwd, join(cwd, "profile"), undefined, undefined, undefined, () => false, undefined, [], () => false, () => ({}), async (name, args) => { calls.push([name, args]); return { tabs: [] }; });
+    const bridge = new AgyMcpBridge(cwd, join(cwd, "profile"), undefined, undefined, undefined, () => false, undefined, [], () => ({}), async (name, args) => { calls.push([name, args]); return { tabs: [] }; });
     expect(bridge.tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(names));
     await expect(bridge.invoke("app_browser_tabs", {})).resolves.toEqual({ tabs: [] });
     expect(calls).toEqual([["app_browser_tabs", {}]]);
-    const without = new AgyMcpBridge(cwd, join(cwd, "profile"), undefined, undefined, undefined, () => false, undefined, [], () => false, () => ({}));
+    const without = new AgyMcpBridge(cwd, join(cwd, "profile"), undefined, undefined, undefined, () => false, undefined, [], () => ({}));
     await expect(without.invoke("app_browser_tabs", {})).rejects.toThrow(/not available/);
   });
 

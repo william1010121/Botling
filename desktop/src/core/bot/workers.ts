@@ -21,7 +21,6 @@ import { connectionErrorLine, isConnectionError } from "../network-resume";
 import { isNoteTool, runNoteTool } from "../note-tools";
 import type { BotPrompts } from "../prompts";
 import type { RestartEntry } from "../restart-continuation";
-import { DEFAULT_SPEC_WRITERS } from "../spec-guard";
 import type { BotStore } from "../store/bot-store";
 import { newId, toSwiftDate, type ChatRecord, type StepRecord } from "../store/records";
 import type { SubagentHistory } from "../store/subagent-store";
@@ -281,7 +280,6 @@ export class BotWorkers {
       pluginDirs: () => this.options.plugins?.().dirs ?? [],
       processStarted: (pid) => this.options.ledger.record(pid),
       maxRunning: () => this.options.launch?.().claudeWorkerLimit ?? DEFAULT_CLAUDE_WORKER_LIMIT,
-      specWriters: () => this.options.launch?.().specWriters ?? DEFAULT_SPEC_WRITERS,
       extraDirs: () => this.options.launch?.().workerExtraDirs ?? [],
       siteToolsFolder: () => this.options.siteToolsFolder,
       browser: (name, args, caller) => this.botTool(name, args, caller),

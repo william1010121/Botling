@@ -153,7 +153,7 @@ describe("ACP 1.5.x PreToolUse policy hooks and tool-name normalization", () => 
   });
 
   it("generates RE2-safe default-deny PreToolUse hooks for Head and Worker boundaries", () => {
-    const headHooks = buildAgy15PolicyHooks({ worker: false, full: true, specLocked: true }) as any;
+    const headHooks = buildAgy15PolicyHooks({ worker: false, full: true }) as any;
     const headMatcher = headHooks["botling-policy"].PreToolUse[0].matcher as string;
     expect(headMatcher).not.toContain("(?!"); // Go RE2 forbids negative lookahead
     const headRe = new RegExp(headMatcher);
@@ -164,23 +164,17 @@ describe("ACP 1.5.x PreToolUse policy hooks and tool-name normalization", () => 
       expect(headRe.test(blocked), `head should deny ${blocked}`).toBe(true);
     }
 
-    const lockedWorkerRe = new RegExp((buildAgy15PolicyHooks({ worker: true, full: true, specLocked: true }) as any)["botling-policy"].PreToolUse[0].matcher);
-    expect(lockedWorkerRe.test("read_file")).toBe(false);
-    expect(lockedWorkerRe.test("search_web")).toBe(false);
-    expect(lockedWorkerRe.test("mcp_botling_run_command")).toBe(false);
-    expect(lockedWorkerRe.test("write_file")).toBe(true);
-    expect(lockedWorkerRe.test("edit_file")).toBe(true);
-    expect(lockedWorkerRe.test("run_command")).toBe(true);
-    expect(lockedWorkerRe.test("invoke_subagent")).toBe(true);
-    expect(lockedWorkerRe.test("swarm")).toBe(true);
+    const workerRe = new RegExp((buildAgy15PolicyHooks({ worker: true, full: true }) as any)["botling-policy"].PreToolUse[0].matcher);
+    expect(workerRe.test("read_file")).toBe(false);
+    expect(workerRe.test("search_web")).toBe(false);
+    expect(workerRe.test("mcp_botling_run_command")).toBe(false);
+    expect(workerRe.test("write_file")).toBe(false);
+    expect(workerRe.test("edit_file")).toBe(false);
+    expect(workerRe.test("run_command")).toBe(true);
+    expect(workerRe.test("invoke_subagent")).toBe(true);
+    expect(workerRe.test("swarm")).toBe(true);
 
-    const openWorkerRe = new RegExp((buildAgy15PolicyHooks({ worker: true, full: true, specLocked: false }) as any)["botling-policy"].PreToolUse[0].matcher);
-    expect(openWorkerRe.test("write_file")).toBe(false);
-    expect(openWorkerRe.test("edit_file")).toBe(false);
-    expect(openWorkerRe.test("run_command")).toBe(true);
-    expect(openWorkerRe.test("invoke_subagent")).toBe(true);
-
-    expect(agy15AllowedTools({ worker: true, full: false, specLocked: false })).toEqual(["finish"]);
+    expect(agy15AllowedTools({ worker: true, full: false })).toEqual(["finish"]);
     expect(new RegExp(denyToolsMatcher(["finish"], ["mcp_botling_"])).test("mcp_other_tool")).toBe(true);
   });
 

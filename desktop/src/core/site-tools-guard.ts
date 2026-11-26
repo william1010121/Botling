@@ -2,12 +2,12 @@
 // 2026-11-10), so every bot reuses the same tools instead of each keeping its own. Every other bot's Claude head and
 // its Claude workers carry a PreToolUse hook (head.ts `SITE_TOOLS_GUARD_HOOK`) that denies Edit/Write/MultiEdit/
 // NotebookEdit into that folder and Bash commands that name it and clearly write (redirection, rm/mv/cp/mkdir/tee/…,
-// sed -i). Reading stays open. Best effort like spec-guard.ts: a path built at run time is not caught, and Codex and
+// sed -i). Reading stays open. Best effort (shell-write-check.ts): a path built at run time is not caught, and Codex and
 // Antigravity sessions are told the rule (prompts.ts `SITE_TOOLS_RULE`) but not hooked.
 
 import { realpathSync } from "node:fs";
 import { dirname, basename, join, relative, resolve, isAbsolute, sep } from "node:path";
-import { shellWritesUnder } from "./spec-guard";
+import { shellWritesUnder } from "./shell-write-check";
 
 /** The site tools folder's name in Botling's data folder. */
 export const SITE_TOOLS_FOLDER = "browser-tools";

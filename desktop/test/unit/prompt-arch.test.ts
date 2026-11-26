@@ -365,7 +365,7 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
       instructions: "Own instructions.",
       slots: [{ id: "botling.report.page", slot: "reply.output", line: "Report line.", roles: ["bot"], tool: { command: "rpt", docs: "/d/r.md" } }],
     });
-    collect(composeCodexWorker(codexCtx, { specLocked: true }).manifest);
+    collect(composeCodexWorker(codexCtx).manifest);
     const agyCtx = makeMatrixCtx({
       kind: "ownBot", engine: "agy", claudeWorkers: true, delegation: "always", withHeads: false,
       instructions: "Own instructions.",
@@ -405,7 +405,7 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
     expect(sum.text.length).toBeLessThanOrEqual(V2_SUMMARIZER_BUDGET);
     expect(parseSections(sum.text).stray).toBe("");
 
-    const cxW = composeCodexWorker(makeMatrixCtx({ kind: "projectHead", engine: "codex", claudeWorkers: true, delegation: "always", withHeads: false }), { specLocked: true });
+    const cxW = composeCodexWorker(makeMatrixCtx({ kind: "projectHead", engine: "codex", claudeWorkers: true, delegation: "always", withHeads: false }));
     expect(cxW.text.length).toBeLessThanOrEqual(V2_CODEX_WORKER_BUDGET);
     expect(parseSections(cxW.text).stray).toBe("");
 
@@ -465,7 +465,7 @@ describe("§4.3 full-matrix structural, budget, dedup, dead-fragment, L-023 and 
     expect(absolutesOutsideInvariants(composeClaudeWorker({ coordinatorName: "Proj", workingFolder: "/tmp/p" }).text)).toBeLessThanOrEqual(7);
     expect(absolutesOutsideInvariants(composeComponentEditorV2({ model: "sonnet" }).text)).toBeLessThanOrEqual(7);
     expect(absolutesOutsideInvariants(composeSummarizer({ language: "en" }).text)).toBeLessThanOrEqual(2);
-    expect(absolutesOutsideInvariants(composeCodexWorker(makeMatrixCtx({ kind: "projectHead", engine: "codex", claudeWorkers: true, delegation: "always", withHeads: false }), { specLocked: true }).text)).toBeLessThanOrEqual(15);
+    expect(absolutesOutsideInvariants(composeCodexWorker(makeMatrixCtx({ kind: "projectHead", engine: "codex", claudeWorkers: true, delegation: "always", withHeads: false })).text)).toBeLessThanOrEqual(15);
     expect(absolutesOutsideInvariants(composeAgyWorker(makeMatrixCtx({ kind: "projectHead", engine: "agy", claudeWorkers: true, delegation: "always", withHeads: false })).text)).toBeLessThanOrEqual(13);
   });
 });

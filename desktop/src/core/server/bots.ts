@@ -99,7 +99,7 @@ export class CoreBots {
       }) : null,
       claimWaitMs: options.claimWaitMs,
       prompts: (engine, heads) => this.prompts(profile, engine, heads, sessionFolder()),
-      codexWorkerInstructions: (specLocked) => this.host.codexWorkerPrompt(profile, sessionFolder(), specLocked),
+      codexWorkerInstructions: () => this.host.codexWorkerPrompt(profile, sessionFolder()),
       agyWorkerInstructions: (rules) => this.host.agyWorkerPrompt(profile, sessionFolder(), rules),
       // A project's manager works in the user's own folder, shared with 1.x: one Botling at a time.
       tidyTimeoutMs: options.tidyTimeoutMs,

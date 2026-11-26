@@ -11,8 +11,7 @@
 //      its answer is checked again once it comes (the plugin may have changed, the grant gone); cards of one plugin queue
 //      (one open at a time, the rest wait their turn) instead of the second one failing;
 //   4. the worker has no more rights than the plugin: no `machine`, `role`, `isolated_git`, `subagent_type` (the params
-//      are strict), a model that would open spec/ is refused, and the worker itself starts without spec/ and without the
-//      bot's skip-the-cards modes (ClaudeWorkers.startFor).
+//      are strict), and the worker itself starts without the bot's skip-the-cards modes (ClaudeWorkers.startFor).
 // M7-O04 (F6, G1, G2): a plugin that is not shipped cannot get a worker by having a bot start it either (`bots.send`, `bots.wake`): a worker
 // the bot starts in a turn that began with such a plugin's message goes through the same checks (`admitHeard`; the plugin belongs to the
 // turn, made with the message and never changed: `Turn.plugin`, M7-O05). A bot-written plugin also gets a card for every `workers.send`
@@ -30,7 +29,6 @@
 // after a restart; `pickUp` asks the core where each worker stands, so a run that ended while nobody was told is told
 // once and a place is not held for a worker that is gone.
 import type { StartedBy } from "../worker-core/started-by";
-import { maySpecWrite, DEFAULT_SPEC_WRITERS } from "../spec-guard";
 import type { AppAnswer, AppQuestion } from "../plugins/types";
 
 /** What a plugin must declare in package.json for `workers.start` (the user's grant is asked on top of these). */
@@ -73,8 +71,6 @@ export interface OrchestrationWorld {
   made?(plugin: string, bot: string): boolean;
   /** Where the warning starts (workers at once, workers a day); a limit nothing is refused at. Absent or invalid: WARN_AT. */
   quota?(): { atOnce?: number; perDay?: number };
-  /** settings.json `specWriters`. */
-  specWriters?(): readonly string[];
 }
 
 /** What the core knows of a plugin now (null: not loaded or off). `identity` changes when its manifest does. */
@@ -269,13 +265,10 @@ export class PluginWorkers {
     if (facts.botWritten && !this.installed(facts.name) && !this.deps.world.made?.(facts.name, botId)) throw new Error("A plugin a bot wrote may only start workers on bots it made itself. Nothing was started.");
   }
 
-  /** The checks before a worker's room is taken: the record is readable, the plugin is allowed, the model is not one that may change spec/. */
-  private gate(plugin: string, model?: string): PluginFacts {
+  /** The checks before a worker's room is taken: the record is readable, the plugin is allowed. */
+  private gate(plugin: string): PluginFacts {
     if (this.unreadable) throw new Error("The record of the workers plugins started could not be read, so none is started. Nothing was started.");
     const facts = this.allowed(plugin);
-    if (model && maySpecWrite(model, this.deps.world.specWriters?.() ?? DEFAULT_SPEC_WRITERS)) {
-      throw new Error("A plugin's worker may not use a model that may change spec/. Choose another model, or none. Nothing was started.");
-    }
     // A place held for a worker that has ended (or is gone) without this book hearing of it is free before the room is counted.
     this.pickUp();
     return facts;
@@ -312,7 +305,7 @@ export class PluginWorkers {
 
   /** `workers.start`: every check, then the worker. Returns the task id and run. */
   async start(plugin: string, params: StartParams): Promise<{ taskId: string; run: number }> {
-    const facts = this.gate(plugin, params.model);
+    const facts = this.gate(plugin);
     const port = this.deps.world.workers(params.bot, plugin);
     if (typeof port === "string") throw new Error(port);
     this.mayWorkOn(facts, port.id);
@@ -332,7 +325,7 @@ export class PluginWorkers {
     if (stray || (args.engine !== undefined && args.engine !== "claude")) throw new Error(`This turn began with a plugin's message: a worker started now takes only instructions, name, group, model and effort ("${stray ?? "engine"}" is not accepted). Nothing was started.`);
     const text = (key: string) => (typeof args[key] === "string" ? (args[key] as string) : undefined);
     const params: StartParams = { bot: botId, instructions: text("instructions") ?? text("prompt") ?? text("task") ?? "", name: text("name") ?? text("description"), group: text("group"), model: text("model"), effort: text("effort") };
-    const facts = this.gate(plugin, params.model);
+    const facts = this.gate(plugin);
     const port = this.deps.world.workers(botId, plugin);
     if (typeof port === "string") throw new Error(port);
     this.mayWorkOn(facts, port.id);

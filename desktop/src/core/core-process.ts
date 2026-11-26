@@ -120,7 +120,6 @@ function codexConfigFor(env: Env) {
       writableRoots: session.addDirs ?? [],
       // Plugins' skills (engine-skills.ts), as Codex skills of its app-server.
       skillRoots: session.skillRoots ?? [],
-      ...(session.specWriters ? { specWriters: session.specWriters } : {}),
     };
     if (kind === "claude") return { ...common, command: env.BOTLING_CODEX_PATH ?? "codex" };
     const script = env.BOTLING_FAKE_CODEX;

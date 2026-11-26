@@ -16,8 +16,9 @@ import { basename, dirname, join } from "node:path";
 export const AGY_WORKERS_FULL_BY_DEFAULT = true;
 
 /**
- * A worker in Full permission also gets Antigravity's own read, search, web and image tools (`AGY_WORKER_NATIVE_TOOLS`).
- * Set to false and a worker's inventory is `finish` only again, as the head's. Approval-mode workers never get them.
+ * A worker in Full permission also gets Antigravity's own read, search, web, image and write tools (`AGY_WORKER_NATIVE_TOOLS`,
+ * `AGY_WORKER_NATIVE_WRITE_TOOLS`). Set to false and a worker's inventory is `finish` only again, as the head's. Approval-mode
+ * workers never get them.
  */
 export const AGY_WORKER_NATIVE_TOOLS_ENABLED = true;
 
@@ -36,18 +37,14 @@ export const AGY_WORKER_NATIVE_TOOLS_ENABLED = true;
  */
 export const AGY_WORKER_NATIVE_TOOLS: readonly string[] = ["view_file", "list_directory", "search_directory", "find_file", "search_web", "read_url_content", "generate_image"];
 
-/**
- * Native writes. They run in Antigravity's harness, not through the bridge, so the spec/ guard (spec-guard.ts: workers not on a
- * spec writer's model may not write spec/) cannot see them: only a worker that may write spec/ anyway gets them. Everyone else
- * writes files with the bridge's write_file.
- */
+/** Native write tools allowed for a worker in Full permission. */
 export const AGY_WORKER_NATIVE_WRITE_TOOLS: readonly string[] = ["create_file", "edit_file"];
 
 /** The builtin inventory a worker session starts with (`_meta.antigravity.enabledTools`). `finish` is always on. */
-export function agyWorkerEnabledTools(options: { full: boolean; specLocked: boolean }): string[] {
+export function agyWorkerEnabledTools(options: { full: boolean }): string[] {
   const base = ["finish"];
   if (!AGY_WORKER_NATIVE_TOOLS_ENABLED || !options.full) return base;
-  return [...base, ...AGY_WORKER_NATIVE_TOOLS, ...(options.specLocked ? [] : AGY_WORKER_NATIVE_WRITE_TOOLS)];
+  return [...base, ...AGY_WORKER_NATIVE_TOOLS, ...AGY_WORKER_NATIVE_WRITE_TOOLS];
 }
 
 /**
@@ -63,7 +60,7 @@ export function agyWorkerBypass(config: { bypassPermissions?: boolean; workerByp
 /** Built-in read/search/web/image tools allowed for an ACP 1.5.x worker in Full permission (adds 1.5.x `read_file`). */
 export const AGY_15_WORKER_NATIVE_READ_TOOLS: readonly string[] = ["read_file", ...AGY_WORKER_NATIVE_TOOLS];
 
-/** Built-in write tools allowed for an ACP 1.5.x worker in Full permission when not spec-locked (adds 1.5.x `write_file`). */
+/** Built-in write tools allowed for an ACP 1.5.x worker in Full permission (adds 1.5.x `write_file`). */
 export const AGY_15_WORKER_NATIVE_WRITE_TOOLS: readonly string[] = ["write_file", ...AGY_WORKER_NATIVE_WRITE_TOOLS];
 
 /**
@@ -71,10 +68,10 @@ export const AGY_15_WORKER_NATIVE_WRITE_TOOLS: readonly string[] = ["write_file"
  * Default-deny: native shell (`run_command`), native subagents/swarm (`invoke_subagent`, `define_subagent`,
  * `manage_subagents`, `send_message`, `swarm`), workflows, schedules and interactive prompts are NEVER included.
  */
-export function agy15AllowedTools(options: { worker: boolean; full: boolean; specLocked: boolean }): string[] {
+export function agy15AllowedTools(options: { worker: boolean; full: boolean }): string[] {
   const base = ["finish"];
   if (!options.worker || !AGY_WORKER_NATIVE_TOOLS_ENABLED || !options.full) return base;
-  return [...base, ...AGY_15_WORKER_NATIVE_READ_TOOLS, ...(options.specLocked ? [] : AGY_15_WORKER_NATIVE_WRITE_TOOLS)];
+  return [...base, ...AGY_15_WORKER_NATIVE_READ_TOOLS, ...AGY_15_WORKER_NATIVE_WRITE_TOOLS];
 }
 
 /** Extract the Botling MCP tool name from ACP 1.4.3 (`botling_*`) or 1.5.x (`mcp_botling_*`, `Run mcp_botling_*`). */
@@ -132,10 +129,10 @@ export function denyToolsMatcher(exact: readonly string[], prefixes: readonly st
 
 /**
  * Profile `config/hooks.json` written for ACP 1.5.x sessions. Enforces Botling's strict Head (no local built-ins)
- * and Worker (allowlisted read/write only in Full permission; never shell/subagent/swarm/specLocked writes) policy
+ * and Worker (allowlisted read/write only in Full permission; never shell/subagent/swarm) policy
  * via `PreToolUse` before any tool can execute.
  */
-export function buildAgy15PolicyHooks(options: { worker: boolean; full: boolean; specLocked: boolean }): Record<string, unknown> {
+export function buildAgy15PolicyHooks(options: { worker: boolean; full: boolean }): Record<string, unknown> {
   const allowed = agy15AllowedTools(options);
   const reason = options.worker
     ? "Blocked by Botling worker policy: use Botling MCP tools (no native shell, subagents, or unauthorized writes)."
@@ -212,13 +209,13 @@ export function verifyAgy15Signature(path: string) {
  */
 export function agy15PermissionAction(params: {
   toolName: string; botlingName: string; autoApp: boolean; isLocalBridge: boolean;
-  worker: boolean; full: boolean; fullPermissionActive: boolean; specLocked: boolean;
+  worker: boolean; full: boolean; fullPermissionActive: boolean;
 }): "allow" | "deny" | "ask" {
   if (params.botlingName) {
     if (params.autoApp || (params.fullPermissionActive && params.isLocalBridge)) return "allow";
     return "ask";
   }
-  const allowed = agy15AllowedTools({ worker: params.worker, full: params.full, specLocked: params.specLocked });
+  const allowed = agy15AllowedTools({ worker: params.worker, full: params.full });
   if (!params.toolName || !allowed.includes(params.toolName)) return "deny";
   return params.worker && params.fullPermissionActive ? "allow" : "ask";
 }

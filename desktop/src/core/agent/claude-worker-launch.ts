@@ -7,7 +7,6 @@ import { isClaudeModel } from "../../contract/claude-model";
 import { appTools, workerAppTools } from "../app-tools/registry";
 import type { OrchestrationRules } from "../orchestration/default-rules";
 import { composeClaudeWorker } from "../prompt-arch";
-import { DEFAULT_SPEC_WRITERS } from "../spec-guard";
 import type { WorkerLedgerRecord } from "../worker-core";
 import type { ClaudeAdapterOptions } from "./claude-workers";
 import { existingWorkerDirs, nonEmpty } from "./claude-worker-proc";
@@ -114,14 +113,13 @@ export function claudeWorkerLaunch(options: ClaudeAdapterOptions, r: Readonly<Wo
   const config: HeadConfig = {
     ...base, ...(base.engineLayer ? { keepArtifact: artifact, allowedTools: artifact ? [...base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL), ARTIFACT_TOOL] : base.allowedTools.filter((tool) => tool !== ARTIFACT_TOOL) } : {}), cwd: options.cwd(), sessionId, resume: r.engineData.sessionStarted === true, forkSession: false, persistSession: true,
     model: claudeWorkerModel(options, r, base), effort: claudeWorkerEffort(options, r, base), appMcp: { server: CLAUDE_APP_SERVER, tools: CLAUDE_WORKER_TOOLS }, agentGuard: CLAUDE_WORKER_GUARD,
-    specGuard: { writers: r.engineData.pluginStarted === true ? [] : options.specWriters?.() ?? DEFAULT_SPEC_WRITERS },
     ...(siteToolsFolder ? { siteToolsGuard: { folder: siteToolsFolder } } : {}),
     systemPrompt: workerSystemPrompt(options, def?.prompt ?? null, r.engineData.pluginStarted === true && (!def?.tools || def.tools.includes("Bash")) ? options.shotCommand?.() ?? null : null),
     // Monitor is off for workers (2026-11-18, the user): a `tail -f` Monitor never exits, so the run sat at "Monitor running". Also under a definition's own tools list.
     disallowedTools: [...new Set([...(base.disallowedTools ?? []), "SendMessage", "TaskStop", "Monitor"])],
     ...(def?.tools ? { tools: def.tools } : {}),
     ...(extra.length ? { addDirs: [...new Set([...(base.addDirs ?? []), ...extra])] } : {}),
-    // A worker a plugin started (M7-O03a, review F3/F4): never spec/ whatever its model, never the bot's skip-the-cards modes, and none of the "always allow" rules the user gave the bot (M7-O04).
+    // A worker a plugin started (M7-O03a, review F3/F4): never the bot's skip-the-cards modes, and none of the "always allow" rules the user gave the bot (M7-O04).
     ...(r.engineData.pluginStarted === true ? { bypassPermissions: false, autoMode: false, askPermission: true, allowRules: [] } : {}),
   };
   return config;

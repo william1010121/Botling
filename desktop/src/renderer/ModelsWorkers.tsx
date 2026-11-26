@@ -1,7 +1,7 @@
 // Settings → Models & workers: the one place for which model does what. Pick an engine (Claude | Codex | Antigravity)
 // and see only its defaults: a Bot head × Workers table of model and effort, with a short model guide; then what new
 // bots start with, one folded line for the bots that use their own settings (changed in each bot's panel), and the
-// special jobs (summaries, the component editor, who may change spec/). The defaults reach bots as before: new bots
+// special jobs (summaries, the component editor). The defaults reach bots as before: new bots
 // start with them, and the workers' ones go to every bot when changed (server.ts).
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { BotSettingsView, BotView, PluginsView, SettingsChange, SettingsView } from "../contract";
@@ -82,9 +82,6 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
         <SummaryModelRow client={client} plugins={plugins} codexModels={codexModels} modelBotId={modelBotId} onProblem={onProblem} onOptions={() => onNavigate("chat")} />
         <Row label="Component editor" hint="The maintainer’s plugin editor. Applies when the app next starts.">
           <SelectSetting label="Component editor's model" options={CLAUDE_MODELS} custom={claudeCustom} value={settings.componentEditorModel} onChange={(value) => { if (value) void change({ key: "componentEditorModel", value: value as SettingsView["componentEditorModel"] }); }} />
-        </Row>
-        <Row label="May change spec/" hint="Workers on other models can read spec/ but not write it. From settings.json (specWriters).">
-          <span className="mw-chips">{(settings.specWriters ?? ["opus"]).map((writer) => <span key={writer} className="settings-tag">{writer}</span>)}</span>
         </Row>
       </Group>
     </div>

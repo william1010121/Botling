@@ -24,7 +24,6 @@ import type { CodexItem } from "./codex";
 import { AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS, AgyMcpBridge, verifyAgyFileHelper } from "./agy-mcp";
 import { agy15PermissionAction, agySpawnArgs, agyWorkerEnabledTools, buildAgy15PolicyHooks, extractBotlingToolName, isAgy15Command, isSupportedAcpServer, resolveAgyFileHelper, verifyAgy15Signature } from "./agy-worker-policy";
 import { isBotTool } from "../bot-tools";
-import { DEFAULT_SPEC_WRITERS, maySpecWrite } from "../spec-guard";
 import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type TerminateResult } from "../process/tree";
 
 function copySkillTree(src: string, dest: string, visited: Set<string>) {
@@ -163,11 +162,11 @@ export class AgyAcpProtocol {
   }
   /**
    * This session's builtin inventory (`enabledTools`). The head's stays `ACP_TOOLS`. A worker in Full permission gets the larger
-   * list; its native writes only when the spec guard would let it write spec/ anyway (the same test as the bridge's `specLocked`).
+   * list (agy-worker-policy.ts).
    */
   private sessionTools(): string[] {
     if (this.config.worker !== true) return ACP_TOOLS;
-    return agyWorkerEnabledTools({ full: this.mode === "yolo", specLocked: !maySpecWrite(this.config.model, this.config.specWriters ?? DEFAULT_SPEC_WRITERS) });
+    return agyWorkerEnabledTools({ full: this.mode === "yolo" });
   }
   private recordConfigOptions(options: unknown) { if (Array.isArray(options)) this.configOptions = options.map(obj); }
   private effortConfigOption(): Obj | undefined { return this.configOptions.find((o) => o.id === "thought_level" || o.id === "thinking_level"); }
@@ -422,7 +421,7 @@ export class AgyAcpProtocol {
     const tool = obj(p.toolCall), toolName = str(tool.name), toolTitle = str(tool.title), bName = extractBotlingToolName(toolName, toolTitle);
     // ACP 1.5.x runs on wireMode "default" (mode=yolo removed): enforce Botling's policy and Full permission client-side.
     if (this.acpVersion === "1.5") {
-      const action = agy15PermissionAction({ toolName, botlingName: bName, autoApp: !!bName && (AGY_AUTO_ALLOWED_TOOLS.has(bName) || isBotTool(bName) || bName === "app_routines" || bName === "app_notify_owner"), isLocalBridge: !!bName && AGY_LOCAL_TOOLS.some((t) => t.name === bName), worker: this.config.worker === true, full: this.mode === "yolo", fullPermissionActive: this.fullPermissionActive, specLocked: !maySpecWrite(this.config.model, this.config.specWriters ?? DEFAULT_SPEC_WRITERS) });
+      const action = agy15PermissionAction({ toolName, botlingName: bName, autoApp: !!bName && (AGY_AUTO_ALLOWED_TOOLS.has(bName) || isBotTool(bName) || bName === "app_routines" || bName === "app_notify_owner"), isLocalBridge: !!bName && AGY_LOCAL_TOOLS.some((t) => t.name === bName), worker: this.config.worker === true, full: this.mode === "yolo", fullPermissionActive: this.fullPermissionActive });
       if (action !== "ask") { this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: action === "allow" ? allow.optionId : deny.optionId } } }); return; }
     }
     const requestId = `acp:${String(message.id)}`;
@@ -590,7 +589,7 @@ export class AgyAcpHead {
     const cwd = realpathSync(this.config.cwd);
     mkdirSync(join(home, "config"), { recursive: true, mode: 0o700 });
     const hooksJson = is15
-      ? JSON.stringify(buildAgy15PolicyHooks({ worker: this.config.worker === true, full: this.config.bypassPermissions === true, specLocked: !maySpecWrite(this.config.model, this.config.specWriters ?? DEFAULT_SPEC_WRITERS) }))
+      ? JSON.stringify(buildAgy15PolicyHooks({ worker: this.config.worker === true, full: this.config.bypassPermissions === true }))
       : "{}";
     writeFileSync(join(home, "config/hooks.json"), hooksJson, { mode: 0o600 });
     writeFileSync(join(home, "config/mcp_config.json"), "{}", { mode: 0o600 });
@@ -656,7 +655,6 @@ export class AgyAcpHead {
       (taskId, text, taskRun) => { this.queue.push({text, uuid:randomUUID(), images:[], taskId, taskRun}); void this.drain(); },
       (config, handlers) => createAgyWorkerHead(config, handlers, (c,h) => new AgyAcpHead(c,h,this.tree)), this.wiring.core);
     this.bridge = new AgyMcpBridge(cwd, home, this.workers ? (name,args) => this.workers!.tool(name,args) : undefined, this.config.processStarted, helperPath, () => this.protocol?.fullPermissionActive === true, item => this.handlers.onItem(item), this.config.addDirs,
-      () => this.config.worker === true && !maySpecWrite(this.config.model, this.config.specWriters ?? DEFAULT_SPEC_WRITERS),
       this.config.worker === true ? this.config.workerNotify : undefined,
       this.config.browser ? (name, args) => this.config.browser!(name, args, this.config.worker === true ? "worker" : "coordinator") : undefined, this.config.worker === true ? undefined : this.config.routines);
     this.bridge.attach = () => this.takeInserts();

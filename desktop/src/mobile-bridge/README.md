@@ -164,7 +164,7 @@ The page sends `ack: true` with the secret. The answer then carries `ack: true`,
 pairing is final. If no ack comes in time, the phone's record is no longer served. The next redeem then removes
 that record and lists the code again, so the phone can scan the same code once more while it lasts. An ack that
 comes too late answers 401 `pair_late`. A request without `ack` (an older page) gets the old behavior: the code is
-spent at once. Model: `spec/models/relaypair/LanPair.tla`.
+spent at once.
 
 ### Phone settings, devices and the command line
 

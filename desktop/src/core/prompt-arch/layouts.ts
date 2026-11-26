@@ -40,7 +40,7 @@ export const V2_CODEX_WORKER_SECTIONS: V2SectionLayout = [
   { section: "reply", fragments: ["v2.worker.exec.reply", "v2.worker.exec.slot"] },
   { section: "work", fragments: ["v2.worker.exec.work"] },
   { section: "actions", fragments: ["v2.worker.notify"] },
-  { section: "engine", fragments: ["v2.worker.codex.engine", "v2.worker.codex.spec-denied"] },
+  { section: "engine", fragments: ["v2.worker.codex.engine"] },
   { section: "bot", fragments: ["v2.worker.exec.bot", "v2.worker.exec.job", "v2.worker.exec.instructions"] },
 ];
 

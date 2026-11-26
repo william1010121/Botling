@@ -1,4 +1,4 @@
-// Antigravity app workers run in Full permission by default, with agy's own read/search/web/image tools turned on
+// Antigravity app workers run in Full permission by default, with agy's own read/search/web/image/write tools turned on
 // (docs/agy-engine.md "Workers: Full permission and native tools"). The head (main chat) keeps its own setting and ['finish'].
 // An explicit user choice of approval mode (settings.json agyBypassPermissions: false) wins and keeps the old inventory.
 import {afterEach,expect,it} from 'vitest';
@@ -36,37 +36,29 @@ it('names the worker defaults in one place: Full permission and native tools on'
  expect(AGY_WORKERS_FULL_BY_DEFAULT).toBe(true);expect(AGY_WORKER_NATIVE_TOOLS_ENABLED).toBe(true);
 });
 
-it('worker tool inventory: read, search, web and image tools in Full permission; never the shell, subagents or questions',()=>{
- const tools=agyWorkerEnabledTools({full:true,specLocked:true});
- expect(tools).toEqual(['finish','view_file','list_directory','search_directory','find_file','search_web','read_url_content','generate_image']);
+it('worker tool inventory: read, search, web, image and write tools in Full permission; never the shell, subagents or questions',()=>{
+ const tools=agyWorkerEnabledTools({full:true});
+ expect(tools).toEqual(['finish','view_file','list_directory','search_directory','find_file','search_web','read_url_content','generate_image','create_file','edit_file']);
  for(const name of NEVER)expect(tools).not.toContain(name);
- // create_file / edit_file only for a worker that may write spec/ (a native write is not under the app's spec guard).
- expect(tools).not.toContain('create_file');expect(tools).not.toContain('edit_file');
- const writer=agyWorkerEnabledTools({full:true,specLocked:false});
- expect(writer).toEqual([...tools,'create_file','edit_file']);
- for(const name of NEVER)expect(writer).not.toContain(name);
 });
 
 it('worker in approval mode keeps the old inventory',()=>{
- expect(agyWorkerEnabledTools({full:false,specLocked:true})).toEqual(ACP_TOOLS);
- expect(agyWorkerEnabledTools({full:false,specLocked:false})).toEqual(ACP_TOOLS);
+ expect(agyWorkerEnabledTools({full:false})).toEqual(ACP_TOOLS);
  expect(ACP_TOOLS).toEqual(['finish']);
 });
 
 it('a worker session in Full permission sends the larger list; the head and an approval-mode worker send finish only',async()=>{
- expect(await enabledToolsOf({worker:true,bypassPermissions:true})).toEqual(agyWorkerEnabledTools({full:true,specLocked:true}));
+ expect(await enabledToolsOf({worker:true,bypassPermissions:true})).toEqual(agyWorkerEnabledTools({full:true}));
  expect(await enabledToolsOf({worker:true,bypassPermissions:false})).toEqual(ACP_TOOLS);
  expect(await enabledToolsOf({worker:false,bypassPermissions:true})).toEqual(ACP_TOOLS);
  expect(await enabledToolsOf({worker:false,bypassPermissions:false})).toEqual(ACP_TOOLS);
 });
 
-it('the native write tools follow the same spec guard as the bridge: only a worker on a spec writer model gets them',async()=>{
- const locked=await enabledToolsOf({worker:true,bypassPermissions:true,model:'gemini-3-pro',specWriters:['opus']});
- expect(locked).not.toContain('create_file');expect(locked).not.toContain('edit_file');
- const unknown=await enabledToolsOf({worker:true,bypassPermissions:true,model:null});
- expect(unknown).not.toContain('edit_file');
- const open=await enabledToolsOf({worker:true,bypassPermissions:true,model:'gemini-3-pro',specWriters:['gemini']});
- expect(open).toContain('create_file');expect(open).toContain('edit_file');
+it('a worker in Full permission gets native write tools regardless of model',async()=>{
+ for(const model of ['gemini-3-pro', null]){
+  const tools=await enabledToolsOf({worker:true,bypassPermissions:true,model});
+  expect(tools).toContain('create_file');expect(tools).toContain('edit_file');
+ }
 });
 
 it('resolves a worker\'s permission mode: the app\'s answer when there is one, the head\'s own without it, approval when it cannot be read',()=>{

@@ -225,7 +225,7 @@ function book(options: { granted?: boolean } = {}) {
     stop: async () => true,
   };
   const state = { granted: options.granted ?? true };
-  const world: OrchestrationWorld = { granted: () => state.granted, workers: (bot) => (bot === "b1" ? port : "No such bot."), quota: () => ({ atOnce: 4 }), specWriters: () => ["opus"] };
+  const world: OrchestrationWorld = { granted: () => state.granted, workers: (bot) => (bot === "b1" ? port : "No such bot."), quota: () => ({ atOnce: 4 }) };
   const facts = (name: string): PluginFacts => ({ name, identity: "a".repeat(64), permissions: ALL, botWritten: false });
   const workers = new PluginWorkers({ world, facts, ask: async () => ({ index: 0 }), tell: () => {} });
   return { workers, log, state };

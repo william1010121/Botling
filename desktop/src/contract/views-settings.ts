@@ -202,8 +202,6 @@ export const SettingsView = z.strictObject({
   claudeAutoCompactWindow: z.number().int().positive().nullable().optional(),
   /** Read-only, the top-level model, effort and service tier of ~/.codex/config.toml (what workers use while following it). */
   codexConfigFile: z.strictObject({ model: z.string().max(200).nullable(), effort: z.string().max(40).nullable(), fast: z.boolean().nullable() }).nullable().optional(),
-  /** Read-only, settings.json `specWriters`: model families whose workers may write spec/. */
-  specWriters: z.array(z.string().max(200)).max(50).optional(),
   componentEditorModel: BotModel,
   /** Engines and models: what a new bot starts with, the primary a bot without its own follows, and what "Apply to all bots" writes. */
   engineDefaults: z.strictObject({

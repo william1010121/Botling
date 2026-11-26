@@ -9,7 +9,7 @@ A bot can also send all its Claude workers to one machine: its settings (the rig
 machine that is revoked or removed is refused at the handoff (nothing starts) with a note saying so. The worker's row in
 the left column names its machine, in orange while Botling is not connected to it.
 
-The protocol is `spec/models/remoteworker/RemoteWorker.tla`. The app's side is `desktop/src/remote/`; the machine's
+The app's side is `desktop/src/remote/`; the machine's
 side is `botling-agent` (`desktop/src/remote/agent/`, bundled to `out/agent/botling-agent.cjs`, plain Node 18+).
 
 ## Adding a machine
@@ -119,4 +119,3 @@ again saying so. When the resumed claude asks the same thing again, the same car
   the agent's own upgrade against a local server standing in for the release.
 - `npx vitest run test/unit/machines-settings.test.ts` covers the `machines.*` commands, the Settings › Machines page,
   a bot's workers' machine and the worker row.
-- `npm run test:spec` holds the app to the model (`spec/tests/remote-worker.spec.test.ts`).

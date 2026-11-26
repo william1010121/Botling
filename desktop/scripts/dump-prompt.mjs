@@ -44,12 +44,11 @@ const DEFAULT_APP = join(homedir(), "Applications", "Botling 3.app", "Contents",
 class Usage extends Error {}
 
 export function parseArgs(argv) {
-  const opts = { bot: null, role: "head", engine: "claude", specLocked: false, data: DEFAULT_DATA, root: resolve(DESKTOP, ".."), language: null, worktree: null, app: null, plugins: true, mode: "both", list: false, layout: process.env.BOTLING_PROMPT_LAYOUT || null };
+  const opts = { bot: null, role: "head", engine: "claude", data: DEFAULT_DATA, root: resolve(DESKTOP, ".."), language: null, worktree: null, app: null, plugins: true, mode: "both", list: false, layout: process.env.BOTLING_PROMPT_LAYOUT || null };
   const value = (i, flag) => { if (i + 1 >= argv.length) throw new Usage(`${flag} needs a value`); return argv[i + 1]; };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--role") { opts.role = value(i++, a); if (!["head", "worker", "editor", "summarizer"].includes(opts.role)) throw new Usage(`--role must be head, worker, editor or summarizer, not "${opts.role}"`); }
-    else if (a === "--spec-locked") opts.specLocked = true;
     else if (a === "--engine") { opts.engine = value(i++, a); if (!["claude", "codex", "agy"].includes(opts.engine)) throw new Usage(`--engine must be claude, codex or agy, not "${opts.engine}"`); }
     else if (a === "--data") opts.data = resolve(value(i++, a));
     else if (a === "--root") opts.root = resolve(value(i++, a));
@@ -201,7 +200,7 @@ export async function run(o) {
     const system = o.engine === "claude"
       ? composeClaudeWorker({ rules: send.orchestrationRules(), shotCommand: null, coordinatorName: profile.name, workingFolder: o.worktree ?? profile.folder }).text
       : o.engine === "codex"
-        ? send.codexWorkerPrompt(profile, o.worktree, o.specLocked === true)
+        ? send.codexWorkerPrompt(profile, o.worktree)
         : send.agyWorkerPrompt(profile, o.worktree);
     prompts = { ...emptyExtras, system };
     botInfo = { id: profile.id, name: profile.name, role: "worker", parent: profile.parent ?? null, folder: profile.folder };

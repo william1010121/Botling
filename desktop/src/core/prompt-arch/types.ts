@@ -134,8 +134,6 @@ export interface PromptFlags {
   reportCommand: boolean;
   /** The desktop layer's bot is Maintainer. */
   desktopMaintainer: boolean;
-  /** Codex worker only: its model is not in `specWriters`, so SPEC_DENIED is included in `<engine>`. */
-  workerSpecLocked?: boolean;
 }
 
 export interface PromptContext {

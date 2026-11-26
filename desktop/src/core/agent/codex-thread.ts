@@ -3,7 +3,6 @@
 import { appNote } from "../prompt-arch/notes";
 import { CodexRequestTracker } from "../token-speed";
 import { composeCodexWorkerStandalone } from "../prompt-arch/compose";
-import { DEFAULT_SPEC_WRITERS, inSpec, maySpecWrite, shellWritesSpec } from "../spec-guard";
 import { approveIsolatedGit, type IsolatedGitOwnership } from "./isolated-git";
 import { codexAutoRiskConfig } from "./auto-risk-policy";
 import { codexEffort, writableRootsConfig, type CodexItem, type CodexConfig, type Approval, WORKER_TOOLS, isolatedGitOwners, message, json, codexToolStarted } from "./codex-types";
@@ -120,7 +119,7 @@ interface ThreadWorker {
   /** The effort its handoff asked for (null: the Codex workers' setting, else the coordinator's). */
   effort?: string | null;
   runtime?: { engine: "codex"; reasoningEffort: string | null; serviceTier: string | null };
-  /** The model its thread runs on, as the app-server said (spec-guard.ts). */
+  /** The model its thread runs on, as the app-server said. */
   model?: string | null;
   /** The model its handoff asked for (null: the Codex workers' setting, else the coordinator's). */
   chosenModel?: string | null;
@@ -270,7 +269,7 @@ export class CodexThreadAdapter implements WorkerAdapter {
     const c = this.o.config;
     const params: Record<string, unknown> = {
       cwd: c.cwd, approvalPolicy: c.bypassPermissions ? "never" : "on-request", approvalsReviewer: reviewerOf(c), sandbox: c.bypassPermissions ? "danger-full-access" : "workspace-write",
-      developerInstructions: this.workerPolicy(w),
+      developerInstructions: this.workerPolicy(),
       // The workers write where the coordinator may, as in 1.x (`writable_roots`).
       config: { "features.multi_agent": false, "agents.enabled": false, ...codexAutoRiskConfig(c.autoMode, c.bypassPermissions), ...writableRootsConfig(c.writableRoots) },
     };
@@ -302,7 +301,7 @@ export class CodexThreadAdapter implements WorkerAdapter {
     this.o.wire.item({ kind: "subagentExecution", id: w.id, execution: this.execution(w, run) });
     if (!resumed) return this.startTurn(w, run, w.text);
     // Resume alone can leave the rollout's old developer policy in force: the current one is appended.
-    const policy = this.workerPolicy(w);
+    const policy = this.workerPolicy();
     this.call(w, run, "thread/inject_items", { threadId: thread, items: [{ type: "message", role: "developer", content: [{ type: "input_text", text: policy }] }] }, (_result, refused) => {
       if (refused) return this.fail(w, run, `Could not refresh worker instructions: ${message(refused)}`);
       w.loaded = true;
@@ -493,29 +492,10 @@ export class CodexThreadAdapter implements WorkerAdapter {
     }
   }
 
-  /** Whether this worker's model may not write spec/ (spec-guard.ts); unknown counts as not. */
-  private specLocked(w: ThreadWorker): boolean {
-    const c = this.o.config;
-    return !maySpecWrite(w.model ?? w.chosenModel ?? c.workerModel ?? c.model, c.specWriters ?? DEFAULT_SPEC_WRITERS);
-  }
-
-  private workerPolicy(w: ThreadWorker): string {
-    const specLocked = this.specLocked(w);
+  private workerPolicy(): string {
     return this.o.config.workerInstructionsFor
-      ? this.o.config.workerInstructionsFor({ specLocked })
-      : composeCodexWorkerStandalone({ cwd: this.o.config.cwd, baseInstructions: this.o.config.workerInstructions, specLocked });
-  }
-
-  /** An approval request that writes into spec/: a command that clearly does, or a patch with a path there. */
-  private writesSpec(method: string, params: any): boolean {
-    const cwd = typeof params.cwd === "string" && params.cwd ? params.cwd : this.o.config.cwd;
-    if (method === "item/commandExecution/requestApproval") {
-      const command = typeof params.command === "string" ? params.command : Array.isArray(params.command) ? params.command.join(" ") : "";
-      return !!command && shellWritesSpec(command, cwd);
-    }
-    if (method !== "item/fileChange/requestApproval") return false;
-    const files = typeof params.itemId === "string" ? this.changedFiles.get(params.itemId) ?? [] : [];
-    return [...files, ...(typeof params.grantRoot === "string" ? [params.grantRoot] : [])].some((path) => inSpec(path, cwd));
+      ? this.o.config.workerInstructionsFor()
+      : composeCodexWorkerStandalone({ cwd: this.o.config.cwd, baseInstructions: this.o.config.workerInstructions });
   }
 
   // From the app-server
@@ -524,11 +504,6 @@ export class CodexThreadAdapter implements WorkerAdapter {
   serverRequest(method: string, rpcId: unknown, params: any): boolean {
     const w = this.ofThread(params.threadId);
     if (!w) return false;
-    if (this.specLocked(w) && this.writesSpec(method, params)) {
-      // Declined without a card: no answer of the user's lets a worker not on a spec writer's model write spec/.
-      this.o.wire.write(decline(rpcId, method === "item/fileChange/requestApproval" ? "fileChange" : "command"));
-      return true;
-    }
     const reason = typeof params.reason === "string" && params.reason ? params.reason : "";
     switch (method) {
       case "item/commandExecution/requestApproval": {

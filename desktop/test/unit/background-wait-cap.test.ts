@@ -63,7 +63,7 @@ describe("the hook on a Claude session", () => {
     return { writes, receive: (value: unknown) => child.stdout.write(JSON.stringify(value) + "\n"), settle: () => new Promise((r) => setTimeout(r, 10)) };
   }
   it("is registered for Bash and Monitor in the initialize of every non-harmless session, and answers with the capped input", async () => {
-    for (const config of [{}, { specGuard: { writers: ["opus"] } }, { allowedTools: ["Read"] }]) {
+    for (const config of [{}, { siteToolsGuard: { folder: "/tmp/tools" } }, { allowedTools: ["Read"] }]) {
       const t = transport(config);
       const hooks = t.writes[0].request.hooks.PreToolUse as any[];
       expect(hooks.find((h) => h.hookCallbackIds?.includes(BACKGROUND_CAP_HOOK))).toMatchObject({ matcher: "^(Bash|Monitor)$" });

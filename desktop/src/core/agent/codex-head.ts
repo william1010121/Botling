@@ -114,7 +114,7 @@ export interface CodexHeadConfig {
   threads: CodexThreads;
   instructions: string;
   workerInstructions: string | null;
-  workerInstructionsFor?: (options: { specLocked: boolean }) => string;
+  workerInstructionsFor?: () => string;
   model?: string | null;
   workerModel?: string | null;
   effort?: string | null;
@@ -128,8 +128,6 @@ export interface CodexHeadConfig {
   bypassPermissions?: boolean;
   /** More folders it may write (its `--add-dir` folders; 1.x's `writableRoots`). */
   writableRoots?: string[];
-  /** Model families whose workers may write spec/ (settings.json `specWriters`). */
-  specWriters?: readonly string[];
   componentEditor?: ComponentEditorRoute | null;
   /** Register the separate Claude process with the app's existing process ledger. */
   editorStarted?: (pid: number) => void;
@@ -188,7 +186,6 @@ export class CodexHead {
       autoMode: config.autoMode ?? true,
       bypassPermissions: config.bypassPermissions === true,
       writableRoots: config.writableRoots ?? [],
-      ...(config.specWriters ? { specWriters: config.specWriters } : {}),
       componentEditor: config.componentEditor,
     });
     this.savedWorkers = JSON.stringify(this.session.workerRecords);

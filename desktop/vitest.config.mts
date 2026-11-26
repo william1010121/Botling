@@ -36,7 +36,7 @@ export default defineConfig({
   cacheDir: ".cache/vite",
   resolve: { alias: wsDir ? [{ find: /^ws$/, replacement: join(wsDir, "wrapper.mjs") }] : [] },
   test: {
-    include: ["test/unit/**/*.test.ts", ...colocated, "test/live/**/*.test.ts", "../spec/tests/**/*.test.ts", "builtin-plugins/*/test/**/*.test.ts"],
+    include: ["test/unit/**/*.test.ts", ...colocated, "test/live/**/*.test.ts", "builtin-plugins/*/test/**/*.test.ts"],
     exclude: [
       "**/node_modules/**",
       ...(process.platform === "darwin" ? [] : macOnly),

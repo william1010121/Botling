@@ -91,8 +91,8 @@ export interface CodexConfig {
   instructions: string;
   /** What app-managed workers are told; null: not a coordinator (no app tools). */
   workerInstructions: string | null;
-  /** Typed worker prompt builder (M6): composes developerInstructions per run (including specLocked) without launch-time patching. */
-  workerInstructionsFor?: (options: { specLocked: boolean }) => string;
+  /** Typed worker prompt builder (M6): composes developerInstructions per run without launch-time patching. */
+  workerInstructionsFor?: () => string;
   /** Go on in this thread (`thread/resume`) instead of starting one. */
   resumeThread: string | null;
   model: string | null;
@@ -128,8 +128,6 @@ export interface CodexConfig {
   bypassPermissions?: boolean;
   /** More folders it may write besides `cwd` (1.x's `writableRoots`: the bot's `--add-dir` folders). */
   writableRoots?: string[];
-  /** Model families whose workers may write spec/ (settings.json `specWriters`; default ["opus"]). The coordinator is not restricted. */
-  specWriters?: readonly string[];
 }
 
 /** Codex's `sandbox_workspace_write.writable_roots` for these folders (none: nothing to add). */

@@ -40,14 +40,14 @@ function fakeWorkers() {
   return { log, port };
 }
 
-interface Setup { grants: Set<string>; quota: { atOnce?: number; perDay?: number }; specWriters: string[] }
+interface Setup { grants: Set<string>; quota: { atOnce?: number; perDay?: number } }
 const running: Plugins[] = [];
 afterEach(async () => { for (const plugins of running.splice(0)) await plugins.shutdown(); });
 
 /** Plugins over a fake host process, with `world.orchestration` made of the fakes above (`withWorld: false`: a world without workers). */
 async function setup(dir: string, withWorld = true) {
   const workers = fakeWorkers();
-  const options: Setup = { grants: new Set(), quota: {}, specWriters: ["opus"] };
+  const options: Setup = { grants: new Set(), quota: {} };
   const questions: { question: AppQuestion; answer: (answer: AppAnswer) => void }[] = [];
   const sentToUser: string[] = [], notices: string[] = [];
   const world = {
@@ -64,7 +64,6 @@ async function setup(dir: string, withWorld = true) {
         workers: (bot: string) => (bot === "main" ? workers.port : "No such bot."),
         made: () => true,
         quota: () => options.quota,
-        specWriters: () => options.specWriters,
       } satisfies OrchestrationWorld,
     } : {}),
   } as unknown as PluginWorld;
@@ -226,22 +225,6 @@ describe("a worker a plugin starts", () => {
     expect(await t.ask("workers.start", start("needy"))).toEqual({ taskId: "T1", run: 1 });
   });
 
-  it("is capped by the plugin's grant: a model that may change spec/ is refused, another model goes through", async () => {
-    const dir = tempDir("orch-prim");
-    plugin(dir, "needy", ALL, "builtin");
-    const t = await setup(dir);
-    t.options.grants.add("needy");
-    for (const model of ["opus", "claude-opus-5-5", "opus[1m]", "OPUS"]) {
-      await expect(t.ask("workers.start", start("needy", { model })), model).rejects.toThrow("may not use a model that may change spec/");
-    }
-    expect(t.log.started).toEqual([]);
-    // The list is settings.json `specWriters`: a bot cannot get round it with another family's name.
-    t.options.specWriters = ["fable"];
-    await expect(t.ask("workers.start", start("needy", { model: "claude-fable-5-2" }))).rejects.toThrow("may not use a model that may change spec/");
-    await t.ask("workers.start", start("needy", { model: "opus" }));
-    expect(t.log.started).toHaveLength(1);
-  });
-
   it("cannot be cancelled or sent to by a plugin that did not start it (the same answer as for one that does not exist)", async () => {
     const dir = tempDir("orch-prim");
     plugin(dir, "owner", ALL, "builtin");
@@ -378,14 +361,14 @@ describe("PluginWorkers, the parts the wire does not reach", () => {
 describe("ClaudeWorkers.startFor", () => {
   const strong = { command: "claude", cwd: "/elsewhere", sessionId: "coordinator", resume: true, allowedTools: ["Read", "Bash"], disallowedTools: [], model: "opus", effort: "high", bypassPermissions: true, autoMode: true, askPermission: false } as never;
 
-  it("has no spec/ writers and none of the bot's skip-the-cards modes, whatever the model chain gives (the bot's own worker keeps them)", async () => {
+  it("has none of the bot's skip-the-cards modes, whatever the model chain gives (the bot's own worker keeps them)", async () => {
     const h = claudeHarness(undefined, { base: strong, subagentModel: () => "opus" });
     try {
       await h.workers.startFor({ instructions: "From a plugin", model: "opus" });
       await h.workers.tool("app_handoff", { instructions: "From the bot" });
       const [fromPlugin, fromBot] = h.heads.map((head) => head.config);
-      expect(fromPlugin).toMatchObject({ model: "opus", specGuard: { writers: [] }, bypassPermissions: false, autoMode: false, askPermission: true });
-      expect(fromBot).toMatchObject({ model: "opus", specGuard: { writers: ["opus"] }, bypassPermissions: true, autoMode: true, askPermission: false });
+      expect(fromPlugin).toMatchObject({ model: "opus", bypassPermissions: false, autoMode: false, askPermission: true });
+      expect(fromBot).toMatchObject({ model: "opus", bypassPermissions: true, autoMode: true, askPermission: false });
     } finally { await h.workers.close(); }
   });
 
@@ -397,7 +380,7 @@ describe("ClaudeWorkers.startFor", () => {
       h.result(head, "done");
       head.finish();
       await h.workers.tool("app_send_message", { task_id, message: "again" });
-      expect(h.heads.at(-1)!.config).toMatchObject({ specGuard: { writers: [] }, bypassPermissions: false, autoMode: false });
+      expect(h.heads.at(-1)!.config).toMatchObject({ bypassPermissions: false, autoMode: false });
     } finally { await h.workers.close(); }
   });
 });

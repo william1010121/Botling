@@ -44,10 +44,8 @@
   "include": [
     "src",
     "test",
-    "spec-adapters",
     "builtin-plugins",
     "web-v3",
-    "../spec",
     "*.ts"
   ],
   "//": "Web/src is type-checked here too (the chat frame bundles it); its packages resolve from desktop/node_modules."

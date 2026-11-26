@@ -143,7 +143,7 @@ describe("app_notify_owner is a worker's tool only", () => {
     const dir = tempDir("agy-notify"), home = join(dir, "home");
     mkdirSync(home, { recursive: true });
     const calls: Record<string, unknown>[] = [];
-    const worker = new AgyMcpBridge(dir, home, undefined, undefined, undefined, undefined, undefined, [], () => false, (args) => { calls.push(args); return { delivered: true }; });
+    const worker = new AgyMcpBridge(dir, home, undefined, undefined, undefined, undefined, undefined, [], (args) => { calls.push(args); return { delivered: true }; });
     expect(worker.tools.map((tool) => tool.name)).toContain("app_notify_owner");
     await expect(worker.invoke("app_notify_owner", { kind: "question", message: "Which DB?" })).resolves.toEqual({ delivered: true });
     expect(calls).toEqual([{ kind: "question", message: "Which DB?" }]);

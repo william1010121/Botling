@@ -11,7 +11,6 @@ import type { SettingsChange, SettingsView } from "../contract";
 import { normalizeOverrides } from "../contract/shortcuts";
 import { savedLanguage } from "./prompts";
 import { changeEngineDefaults, EFFORTS_BY_ENGINE, engineDefaultsFor, seedBotChoices } from "./engine-defaults";
-import { specWriters } from "./spec-guard";
 import { AGY_WORKERS_FULL_BY_DEFAULT } from "./agent/agy-worker-policy";
 import { claudeModelOrNull } from "../contract/claude-model";
 
@@ -81,7 +80,6 @@ export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES
     codexWorkers: codexWorkerDefaults(raw.codexWorkerChoice),
     agyWorkerModel: text(raw.agyWorkerModelDefault)?.trim().slice(0, 200) ?? null,
     agyWorkerEffort: oneOf(EFFORTS_BY_ENGINE.agy, raw.agyWorkerEffortDefault),
-    specWriters: specWriters(raw).slice(0, 50).map((writer) => writer.slice(0, 200)),
     componentEditorModel: claudeModelOrNull(raw.componentEditorModel) ?? DEFAULT_COMPONENT_EDITOR_MODEL,
     engineDefaults: engineDefaultsFor(raw),
     resultPublishing: oneOf(RESULT_PUBLISHING, raw.resultPublishingChoice) ?? "artifactUnlessSensitive",
@@ -271,8 +269,6 @@ export function launchSettings(raw: RawSettings) {
     agyWorkerBypassPermissions: raw.agyBypassPermissions === undefined || raw.agyBypassPermissions === null ? AGY_WORKERS_FULL_BY_DEFAULT : raw.agyBypassPermissions === true,
     // Hidden (debugging only): "native" gives Claude heads their own Agent tool back instead of app-managed workers.
     claudeWorkers: claudeWorkersMode(raw), claudeWorkerLimit: claudeWorkerLimit(raw),
-    // Which models' app-managed workers may write spec/ (spec-guard.ts); bot heads are not restricted.
-    specWriters: specWriters(raw),
     // Extra folders every app-managed Claude worker may use (`--add-dir`), so a `cd` into a worktree there sticks (settings.json `workerExtraDirs`).
     workerExtraDirs: workerExtraDirs(raw) };
 }

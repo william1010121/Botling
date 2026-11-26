@@ -60,7 +60,7 @@ describe("Antigravity: a worker's bridge", () => {
     const calls: unknown[][] = [];
     const browser = async (...args: unknown[]) => { calls.push(args); return "ok"; };
     // As AgyAcpHead.connectTools builds a worker's bridge: no delegate, a note to its owner, the bot tools.
-    const worker = new AgyMcpBridge(cwd, join(cwd, "profile"), undefined, undefined, undefined, () => false, undefined, [], () => true, () => ({}), browser);
+    const worker = new AgyMcpBridge(cwd, join(cwd, "profile"), undefined, undefined, undefined, () => false, undefined, [], () => ({}), browser);
     expect(worker.tools.map((tool) => tool.name)).not.toContain("app_fetch");
     await expect(worker.invoke("app_fetch", ARGS)).rejects.toThrow("Unsupported tool.");
     expect(calls).toEqual([]);

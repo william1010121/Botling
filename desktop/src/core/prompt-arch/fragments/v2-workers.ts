@@ -7,7 +7,6 @@
 import { MONITOR_HANDBACK } from "../../agent/monitor-policy";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../orchestration/default-rules";
 import { shotWorkerRule } from "../../prompts/delegation";
-import { SPEC_DENIED } from "../../spec-guard";
 import { slotTexts } from "../slot-lines";
 import type { AppLanguage, ClaudeWorkerInput, ComponentEditorInput, Fragment, PromptContext, SectionId, SummarizerInput } from "../types";
 import { L } from "./locals";
@@ -95,11 +94,6 @@ export const V2_WORKER_FRAGMENTS: Fragment[] = [
   },
   { id: "v2.worker.notify", section: "actions", text: () => WORKER_NOTIFY_ACTION, why: "M6/M8 (design §2.1): app_notify_owner interim note contract within 300-char actions budget." },
   { id: "v2.worker.codex.engine", section: "engine", text: () => MONITOR_HANDBACK, why: "M6/M8 (design §2.1): Codex monitor hand-back composed into <engine>." },
-  {
-    id: "v2.worker.codex.spec-denied", section: "engine", when: (ctx) => ctx.flags.workerSpecLocked === true,
-    text: () => SPEC_DENIED,
-    why: "M6/M8: spec/ write restriction composed into <engine> when the worker's model is outside specWriters.",
-  },
   { id: "v2.worker.agy.engine", section: "engine", text: () => AGY_WORKER_ENGINE, why: "M6/M8 (design §2.1): Antigravity worker runtime semantics." },
   { id: "v2.worker.exec.bot", section: "bot", text: execWorkerBotFacts, why: "M6/M8 (design §5): all per-bot/per-project facts isolated in <bot> so sections 1–7 stay byte-identical across bots." },
   {

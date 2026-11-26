@@ -245,8 +245,8 @@ export class CoreSend {
   }
 
   /** The developerInstructions for an app-managed Codex worker of this bot (M6: composed, never glued at launch). */
-  codexWorkerPrompt(profile: BotProfile, workingFolder: string | null = null, specLocked = false): string {
-    return composeCodexWorker(this.workerContext(profile, "codex", workingFolder), { specLocked }).text;
+  codexWorkerPrompt(profile: BotProfile, workingFolder: string | null = null): string {
+    return composeCodexWorker(this.workerContext(profile, "codex", workingFolder)).text;
   }
 
   /** The systemPrompt for an app-managed Antigravity worker of this bot (M6: composed, never glued at launch). */

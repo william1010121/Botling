@@ -55,15 +55,13 @@ export interface SessionStart {
   allowRules?: string[];
   /** Codex workers' model, effort and Fast mode when the app sets them (null: ~/.codex/config.toml's). */
   codexWorkers?: { model: string | null; effort: string | null; fast: boolean | null } | null;
-  /** Model families whose app-managed workers may write spec/ (settings.json `specWriters`; spec-guard.ts). */
-  specWriters?: readonly string[];
 }
 
 export interface SessionStartCodex extends SessionStart {
   /** What app-managed workers are told. */
   workerInstructions: string;
   /** Typed builder callback for Codex worker developerInstructions (M6: composed, never glued at launch). */
-  workerInstructionsFor?: (options: { specLocked: boolean }) => string;
+  workerInstructionsFor?: () => string;
   codexModel: string | null;
   /** The bot's scheduled-routines.json, for `app_routines`. */
   routinesFile: string | null;
@@ -84,7 +82,7 @@ export interface BotOptions {
   /** The instructions for this bot's head (settings may change between wakes). */
   prompts: (engine: Engine, heads: Heads | null) => BotPrompts;
   /** Typed builder callback for Codex worker developerInstructions (M6). */
-  codexWorkerInstructions?: (specLocked: boolean) => string;
+  codexWorkerInstructions?: () => string;
   /** Typed builder callback for Antigravity worker systemPrompt (M6). */
   agyWorkerInstructions?: (rules?: OrchestrationRules) => string;
   orchestrationRules?: () => import("../orchestration/default-rules").OrchestrationRules;
@@ -170,7 +168,7 @@ export interface BotOptions {
   /** What a line shows besides itself for the component studio, through its seam (the plugins' `studioLineExtras`): the component it already is (Phase 5a). */
   lineExtras?: (bot: Bot, record: ChatRecord) => { component?: string };
   /** What settings.json says for new heads (the subagents' hour cache; the rest is each bot's own). */
-  launch?: () => { subagentHourCache: boolean; defaultPrimaryEngine?: Engine | null; autoMode?: boolean; claudeBypassPermissions?: boolean; codexBypassPermissions?: boolean; agyBypassPermissions?: boolean; agyWorkerBypassPermissions?: boolean; claudeWorkers?: "app" | "native"; claudeWorkerLimit?: number; specWriters?: readonly string[]; workerExtraDirs?: readonly string[] };
+  launch?: () => { subagentHourCache: boolean; defaultPrimaryEngine?: Engine | null; autoMode?: boolean; claudeBypassPermissions?: boolean; codexBypassPermissions?: boolean; agyBypassPermissions?: boolean; agyWorkerBypassPermissions?: boolean; claudeWorkers?: "app" | "native"; claudeWorkerLimit?: number; workerExtraDirs?: readonly string[] };
   /** The app-wide agent registry (agents.json): agents it hosts for another owner, and agents it owns that run elsewhere. */
   agents?: AgentPort;
   /**
