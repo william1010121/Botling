@@ -1,14 +1,9 @@
-// M7-S59 review probes: the bridge-setter rule of check-lines.mjs on every accessor form it is meant to catch, and on the
-// lines it must leave alone. The card's own test (bot-foreign-writes.test.ts) has only a `private set` in its fixture, so a
-// rule that wanted a modifier before `set` would still pass there. The script is run as a process, as CI runs it.
-// Also (second part): call sites of two S59 transitions whose removal no test saw (review mutants y3, y4 on Linux, 92 files):
-// head-events' `workers.lostToNetwork(parent)` for claude's connectionLost line, delivery's `headRun.endFresh()`, and (y6, y7, y8)
+// M7-S59 review probes: call sites of S59 transitions whose removal no test saw (review mutants y3, y4, y6, y7, y8):
+// head-events' `workers.lostToNetwork(parent)` for claude's connectionLost line, delivery's `headRun.endFresh()`,
 // ensureHead's `settings.clearSwitchTo()`, the toolResult's `tasks.scheduleSettled(id)` and a turn's `progress.apiRetriesReset()`.
 // The fake heads and `rig` are those of bot-foreign-writes.test.ts, copied (vi.mock is per file).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const fixture = vi.hoisted(() => {
@@ -120,61 +115,6 @@ function summary(e: any): string {
 }
 
 
-
-const script = join(__dirname, "../../scripts/check-lines.mjs");
-
-function run(files: Record<string, string>) {
-  const repo = mkdtempSync(join(tmpdir(), "setter-forms-"));
-  try {
-    for (const [path, text] of Object.entries(files)) { mkdirSync(join(repo, path, ".."), { recursive: true }); writeFileSync(join(repo, path), text); }
-    const baseline = join(repo, "baseline.json"); writeFileSync(baseline, JSON.stringify({ files: {} }));
-    execFileSync("git", ["-C", repo, "init", "-q"]); execFileSync("git", ["-C", repo, "add", "-A"]);
-    const result = spawnSync("node", [script, "--root", repo, "--baseline", baseline], { encoding: "utf8" });
-    const flagged = result.stderr.split("\n").filter((line) => line.includes("a set accessor in a bridge block")).map((line) => line.replace(/^FAIL: /, "").replace(/: .*$/, ""));
-    return { status: result.status, flagged };
-  } finally { rmSync(repo, { recursive: true, force: true }); }
-}
-
-describe("check-lines: the bridge-setter rule (M7-S59 review)", () => {
-  it("flags a plain, a public, a protected and a private set accessor, each on its own line", () => {
-    const { status, flagged } = run({
-      "desktop/src/core/bot/forms.ts": [
-        "class F {",
-        "  set a(v: number) { this.host.a = v; }",
-        "  public set b(v: number) { this.host.b = v; }",
-        "  protected set c(v: number) { this.host.c = v; }",
-        "  private set d (v: number) { this.host.d = v; }",
-        "}",
-        "",
-      ].join("\n"),
-    });
-    expect(status).toBe(1);
-    expect(flagged).toEqual(["desktop/src/core/bot/forms.ts:2", "desktop/src/core/bot/forms.ts:3", "desktop/src/core/bot/forms.ts:4", "desktop/src/core/bot/forms.ts:5"]);
-  });
-
-  it("leaves alone a method named set, Map.set calls, setX methods, a getter named set, comments, and files outside core/bot/*.ts", () => {
-    const { status, flagged } = run({
-      "desktop/src/core/bot/clean.ts": [
-        "class C {",
-        "  set(key: string, v: number) { this.m.set(key, v); }",
-        "  setA(v: number) { this.a = v; }",
-        "  get set() { return 1; }",
-        "  // set a(v) is gone (M7-S59)",
-        "  /**",
-        "   * set b(v) was a bridge setter",
-        "   */",
-        "  run() { this.map.set(a, b); }",
-        "}",
-        "",
-      ].join("\n"),
-      "desktop/src/core/bot.ts": "class Bot {\n  set claimHold(v) {}\n}\n",
-      "desktop/src/core/bot/inner/deep.ts": "class D {\n  set a(v) {}\n}\n",
-      "desktop/src/core/server.ts": "class S {\n  private set a(v) {}\n}\n",
-    });
-    expect(flagged).toEqual([]);
-    expect(status).toBe(0);
-  });
-});
 
 describe("call sites of the S59 transitions (M7-S59 review)", () => {
   it("y3: claude's connectionLost line for a subagent marks it cut off by the network; its ended line then waits for the network", async () => {

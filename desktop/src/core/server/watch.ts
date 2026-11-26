@@ -7,7 +7,7 @@
 //     return this.host.log(...a); }`). The moved method bodies then compile byte for byte: `this.log(...)` is still `this.log(...)`.
 //     The block is the collaborator's whole interface to the rest of the core, in one screen; it holds no logic.
 //   * A forwarder that sets another owner's field (`private set x(v) { this.host.x = v; }`) is allowed only until the refinement cards
-//     replace it with a named transition on the owner; `check-lines.mjs` counts them. This card has none.
+//     replace it with a named transition on the owner. This card has none.
 //   * A field is declared in exactly one class, the one whose methods write it most. `Core` keeps a forwarding accessor
 //     (`private get routineClock() { return this.coreWatch.routineClock; }`, and a setter where `Core` itself writes it) for every moved
 //     field that its own code, a test or a spec adapter reaches, and a one-line delegate for every moved method that it calls or that

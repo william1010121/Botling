@@ -7,6 +7,10 @@ Read this before you write or review code. It has two parts:
    implementation note answers each item in a "Standards check" section (done / not applicable). Review files say
    "Standards: checked" or "Standards: broken (<items>)".
 
+Related architecture policies:
+- Engine boundaries & capability flags: [`engine-contract.md`](engine-contract.md) (new features go through Botling MCP; no engine-specific hacks in core).
+- Built-in plugin & distributed surface tiers: [`plugin-tiers.md`](plugin-tiers.md) (Tier 1 active core vs Tier 2 maintenance-frozen).
+
 Where these come from: [`LESSONS.md`](LESSONS.md), the nightly mistake book ([`lessons-retro.md`](lessons-retro.md)).
 
 ## Hard rules
@@ -23,23 +27,24 @@ Check: A reviewer greps the diff for `[` lookups on data-keyed objects; a test p
 Why: A check only at the start let later changes through: a crash restart ran code edited after the grant, a revoked module kept running (2026-11-15); a plugin removed during a download was still installed, a revoked row was revived, a bundle id was not rechecked on the press, and a cancel/send race kept `stopped` in the file (2026-11-16); a switch read once at send still moved a line after it was turned off (2026-11-17).
 Check: The reviewer lists each `await` in the changed code that follows such a check and reads whether the check is repeated after it; a test changes the state during the `await` (a revoke, a switch off, a removal) and expects a refusal.
 
-## CS-03 · Every guard a change adds has a test that fails when the guard is removed; a surviving mutant is FIX FIRST   (from L-010, promoted 2026-11-18)
-Why: Mutation batches at review found unprotected guards on all four days: nine guards in M5-07b (2026-11-15), 1 of 16 in the install check (2026-11-16), 6 of 44, 6 of 35 and 7 unprotected guards on the Pin area cards (2026-11-17), and a dozen probes written for survivors on 2026-11-18.
-Check: The reviewer's one-connection batch (L-010); every survivor is either killed by a probe in the fix round or named an equivalent mutant in the review with the reason.
+## CS-03 · Every boundary guard a change adds has a test that fails when the guard is removed; mutation checks run ONLY on boundary changes, where a surviving mutant is FIX FIRST   (from L-010, promoted 2026-11-18; scoped 2026-11-26)
+Scope: Mutation checks (`zz-mutation-batch.test.ts` / manual mutant probes) are REQUIRED **only** when a diff modifies **security, authorization/permissions, file-write/symlink/path-containment, persistence/data-integrity, or network/RPC protocol boundaries**. General UI, CSS, copy/prompts, layout, docs, and non-security plugin changes are **exempt** from mutation checks (targeted unit/behavioral tests suffice).
+Why: Mutation batches found real unprotected guards at security and protocol boundaries, while running mutation batches on routine UI/CSS/prompt/plugin edits consumed ~30% of test and queue time without commensurate safety value.
+Check: For boundary changes, the reviewer runs the one-connection batch (L-010); every survivor on a boundary guard is either killed by a probe in the fix round or named an equivalent mutant in the review with the reason. For exempt changes, mark CS-03 / mutation check `n/a (non-boundary)`.
 
 ## CS-04 · A change that moves or splits a source file, re-records a golden or shared fixture, or changes an id format or a count (and a fix for a test such a change broke) searches every test that reads that file, fixture or value and fixes them in the same commit   (from L-011, promoted 2026-11-18)
 Why: main went red after M7-S30b moved a line out of the file a test's allowlist named, and four more tests read the old file after the splits (2026-11-16); the re-recorded `plugins-list` golden broke `renderer-plugin-feed` and `m7-surfaces-2x` and the same fixture was fixed in three more commits (2026-11-17); the minted-id change of 2026-11-15 broke five tests after the first fix repaired two.
-Check: The reviewer runs `grep` for the moved path, the fixture name or the changed value across all test files (`desktop/test`, `desktop/builtin-plugins/*/test`, `Web`), and every hit is in the diff or named as unaffected.
+Check: The reviewer runs `grep` for the moved path, the fixture name or the changed value across all test files (`desktop/test`, `desktop/builtin-plugins/*/test`, `Web`), and every hit is in the diff or named as unaffected. Prefer semantic assertions over brittle source-text, line-count, or byte-hash snapshots when adding or updating tests.
 
-## CS-06 · Before hand-off, every import a change adds or renames is checked against the file that exports it, and every value written into a typed field is checked against that field's type (a union, a nullable); a test for an untyped module uses `// @ts-expect-error`   (from L-022, promoted 2026-11-18)
-Why: `tsc` runs only in the final confirmation, so these errors surfaced after merges, one fix commit each: a nullable line id and a storage type (2026-11-16), a missing union value (`TraceData.by`) and missing imports (2026-11-17), an untyped `jsdom` fixed twice, a missing type import and an import name clash (2026-11-18).
-Check: The implementer's "Standards check" lists the added imports looked up with `node desktop/scripts/where.mjs --exports <file>` and the typed fields written; the reviewer re-reads the added imports and those writes.
+## CS-06 · Before merging non-trivial TypeScript signature, export, interface, union, or nullable changes, run `desktop/scripts/remote-test.sh <sha> --typecheck-only` once on the Linux host (never local `tsc` on the Mac); a test for an untyped module uses `// @ts-expect-error`   (from L-022, promoted 2026-11-18; pre-merge gate restored 2026-11-26)
+Why: Deferring `tsc` entirely until post-merge confirmation and relying on manual `where.mjs` eyeballing let type errors reach `main` on 7 separate days (missing imports, missing union values like `TraceData.by`, nullable ids, untyped DOM queries, strict test typing), each requiring a post-merge fix commit.
+Check: Keep `tsc` off the Mac. For any branch that changes non-trivial TypeScript signatures, exports, shared types/interfaces, or unions/nullables (including in tests), run `desktop/scripts/remote-test.sh <sha> --typecheck-only` once before merge (short-queue slot, warm incremental `.cache/tsc`) and cite the passing run in the handoff; pure docs/CSS/copy changes mark CS-06 `n/a`. The single post-merge final confirmation (`remote-test.sh <sha> --typecheck <all related test files>`) still verifies the merged tree once before building.
 
 ## CS-08 · A test that waits on a timer, a process or a log waits for the event it needs (a gate file, the log line itself), never a fixed delay, a count, or a marker that comes before the event, and asserts the promised result, not a side effect that appears at a varying time   (from L-014, proposed 2026-11-22)
 Why: the two-server test failed in 2 of 16 runs on a wrong side-effect assertion (2026-11-15); CI flakes came from a fake task that ended after 0.6 s, and a count taken once instead of waiting for the log line (2026-11-19); the botlingd prune test waited for a marker that comes before the pruned line (2026-11-21).
 Check: The reviewer reads every wait in the new test and names the event it waits for; a test that starts servers, waits on timers or races processes is looped 10 times inside one `remote-test.sh` run (on the host), not as 10 runs.
 
-## CS-09 · A batched mutation check starts from a passing no-mutant baseline (a failing baseline voids the batch), and rebuilds `out/` after applying each mutant before tests that read the built core   (from L-017, proposed 2026-11-22)
+## CS-09 · When a batched mutation check is run (boundary changes under CS-03), it starts from a passing no-mutant baseline (a failing baseline voids the batch), and rebuilds `out/` after applying each mutant before tests that read the built core   (from L-017, proposed 2026-11-22)
 Why: a batch of 27 checks reported all caught while its baseline already failed (2026-11-18); mutants judged without a rebuild of `out/` looked like survivors (2026-11-16); the compact chrome batch's copy had no built core `out/`, so its baseline failed (2026-11-21).
 Check: The review's batch script runs the selected tests once with no mutant first and stops when that fails; the reviewer reads the baseline line of the result, and a mutant whose only killer reads `out/` is reported "not evaluated" unless `npm run build` ran after applying it.
 
@@ -86,18 +91,25 @@ Before you say "done" (mistakes found in reviews since 2026-11-15; answer each i
    (L-008, CS-02)
 10. Fail closed: a check that throws, a null / unknown / missing value, missing config, a timeout
     or a failed send refuses; never 500, "allowed" or a skipped check. (L-009)
-11. Tests: every guard has a test that fails when it is removed; the implementing worker only writes
-    the tests and runs the related test files, it does NOT run a mutation check (the reviewer does it once,
-    as one batch, see L-010); each fix commit brings its own probe test; timing or two-process tests repeat their 10 runs inside one remote-test run (loop on the host), not as 10 runs;
-    packaged-only branches get a test that simulates packaged mode. (L-010, L-012, L-013, L-014)
-12. Before review: merge your base (main or the open batch) so the review sees the merged tree; the related tests of
-    both sides run once on it, inside your budget of at most 2 remote-test runs (no `--typecheck`); the one full
-    typecheck run happens after the merge into main. When a test breaks for a cause, fix every test with that
-    cause. Over the budget: stop and report. (L-011)
-13. Test budget: at most 1–2 `remote-test.sh` runs per step (implementing 2, review 1, fix 1, re-review 0),
-    only related test files, no `--typecheck`; one full `--typecheck` confirmation after the merge into main,
-    then build. Never rerun to be sure. (AGENTS.md "Test budget")
+11. Tests: every boundary guard has a test that fails when it is removed; the implementing worker
+    only writes the tests and runs the related test files, it does NOT run a mutation check. At
+    review, a single-connection mutation batch runs ONLY when the diff touches security,
+    authorization/permissions, file-write/symlink/path-containment, persistence/data-integrity, or
+    network/RPC protocol boundaries (general UI, CSS, copy/prompts, layout, docs, and non-security
+    plugin changes are exempt; see CS-03 / L-010); each fix commit brings its own probe test; timing
+    or two-process tests repeat their 10 runs inside one remote-test run (loop on the host), not as
+    10 runs; packaged-only branches get a test that simulates packaged mode. (L-010, L-012, L-013, L-014)
+12. Before review / merge: merge your base (main or the open batch) so the review sees the merged
+    tree; run the related tests of both sides once inside your budget of at most 2 remote-test runs
+    (no `--typecheck`). For non-trivial TypeScript signature/interface/export/type changes, also run
+    `desktop/scripts/remote-test.sh <sha> --typecheck-only` once before merge (never local `tsc` on
+    the Mac; CS-06 / L-022). When a test breaks for a cause, fix every test with that cause. Over
+    the budget: stop and report. (L-011, L-022)
+13. Test budget: at most 1–2 `remote-test.sh` runs per step (implementing 2, review 1, fix 1,
+    re-review 0), only related test files, no `--typecheck` on routine test runs (plus 1 pre-merge
+    `--typecheck-only` for non-trivial TS type/signature changes); one full `--typecheck` confirmation
+    after the merge into main, then build. Never rerun to be sure. (AGENTS.md "Test budget")
 ```
 
-Hand-offs also paste every hard rule above (none yet) and the one-line rules of the lessons whose tags match the
+Hand-offs also paste every hard rule above and the one-line rules of the lessons whose tags match the
 card (`fs`, `wire`, `ui`, `grant`, `import`, `test`, `merge`, `secret`, `build`).

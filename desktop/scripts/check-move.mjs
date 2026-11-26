@@ -25,7 +25,14 @@
 import { execFileSync } from 'node:child_process';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { isProductFile } from './check-lines.mjs';
+const CODE_EXT = /\.(?:ts|tsx|mts|cts|js|mjs|cjs|css)$/;
+const NOT_PRODUCT_DIR = /(?:^|\/)(?:test|tests|__tests__|fixtures|spec|specs|docs|node_modules|out|dist|\.bot|\.cache)\//;
+const TEST_FILE = /\.(?:test|spec)\.[a-z]+$/;
+
+/** True for code and CSS that is not a test, a fixture, a spec or a doc. `path` is repo-relative with `/`. */
+export function isProductFile(path) {
+  return CODE_EXT.test(path) && !NOT_PRODUCT_DIR.test(path) && !TEST_FILE.test(path);
+}
 
 const CODE_FILE = /\.(?:ts|tsx|mts|cts|js|mjs|cjs)$/;
 const IMPORT_START = /^import(?:\s|\{|\*|['"])/; // `import(` (a call) does not start a statement

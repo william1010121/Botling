@@ -1,14 +1,12 @@
 // M7-S59: the last foreign writes. Each field a collaborator wrote through a bridge setter (`set X(v) { this.host.X = v; }`) is now
-// written by its owner through a named transition, and no `set` accessor is left in a bridge block under core/bot/ (check-lines.mjs
-// fails on one). This file holds, written before the conversion (so the transitions' effects are what the setters did):
+// written by its owner through a named transition, and no `set` accessor is left in a bridge block under core/bot/.
+// This file holds, written before the conversion (so the transitions' effects are what the setters did):
 //   - each transition on its owner: it writes its own field(s) and no other;
 //   - the order of the writes where a place writes several fields (`retainRestartIdentity`, `adoptSwap`, `adoptRestart`, `stop`);
-//   - the check-lines rule on a fixture and on the real tree.
+//   - the real-tree check that no collaborator under core/bot/ keeps a bridge setter.
 // The fixture (fake heads, `rig`) is the one of bot-split-characterization.test.ts, copied: that file is not edited.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const fixture = vi.hoisted(() => {
@@ -290,9 +288,7 @@ describe("the places that write another bot's state, in their old order", () => 
   });
 });
 
-describe("no set accessor in a bridge block (check-lines)", () => {
-  const script = join(__dirname, "../../scripts/check-lines.mjs");
-
+describe("no set accessor in a bridge block", () => {
   it("the collaborators under core/bot/ have none today", () => {
     const dir = join(__dirname, "../../src/core/bot");
     const found: string[] = [];
@@ -300,26 +296,6 @@ describe("no set accessor in a bridge block (check-lines)", () => {
       readFileSync(join(dir, name), "utf8").split("\n").forEach((line, i) => { if (/^\s*(?:(?:private|public|protected)\s+)?set\s+\w+\s*\(/.test(line)) found.push(`${name}:${i + 1}`); });
     }
     expect(found).toEqual([]);
-  });
-
-  it("the script fails on a setter in a file there, names it, and ignores one elsewhere", () => {
-    const repo = mkdtempSync(join(tmpdir(), "setter-gate-"));
-    try {
-      const put = (path: string, text: string) => { mkdirSync(join(repo, path, ".."), { recursive: true }); writeFileSync(join(repo, path), text); };
-      const baseline = join(repo, "baseline.json"); writeFileSync(baseline, JSON.stringify({ files: {} }));
-      put("desktop/src/core/bot.ts", "class Bot { set claimHold(v) {} }\n");
-      put("desktop/src/core/bot/group.ts", "class G {\n  get a() { return 1; }\n  private set a(v: number) { this.host.a = v; }\n}\n");
-      put("desktop/src/core/bot/ok.ts", "class O { setA(v: number) {} reset(a) {} get set() { return 1; } }\n");
-      execFileSync("git", ["-C", repo, "init", "-q"]); execFileSync("git", ["-C", repo, "add", "-A"]);
-      const run = spawnSync("node", [script, "--root", repo, "--baseline", baseline], { encoding: "utf8" });
-      expect(run.status).toBe(1);
-      expect(run.stderr).toContain("desktop/src/core/bot/group.ts:3");
-      expect(run.stderr).not.toContain("ok.ts"); expect(run.stderr).not.toContain("core/bot.ts");
-      writeFileSync(join(repo, "desktop/src/core/bot/group.ts"), "class G {\n  get a() { return 1; }\n}\n");
-      execFileSync("git", ["-C", repo, "add", "-A"]);
-      const clean = spawnSync("node", [script, "--root", repo, "--baseline", baseline], { encoding: "utf8" });
-      expect(clean.status).toBe(0); expect(clean.stdout).toContain("check-lines: ok");
-    } finally { rmSync(repo, { recursive: true, force: true }); }
   });
 });
 

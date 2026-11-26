@@ -11,7 +11,7 @@
 //      The block is the collaborator's whole interface to the rest of `Bot`, readable on one screen.
 //      A name the collaborator owns itself is not in the block; a name another collaborator owns is forwarded to it.
 //   3. A forwarder that SETS another owner's field (`set turn(v) { this.host.turn = v; }`) is allowed only until the
-//      refinement cards (M7-S54 ...) replace it by a named transition on the owner; `check-lines.mjs` counts them.
+//      refinement cards (M7-S54 ...) replace it by a named transition on the owner.
 //   4. `Bot` keeps a one-line delegate for every name it moved (`private get chat() { return this.ctx.chat; }`), so
 //      importers, spec adapters and the private names of `bot-private-names.test.ts` stay as they were. A delegate is
 //      a method or accessor, never an arrow stored in a field: `emit` is passed around as a value and a delegate keeps

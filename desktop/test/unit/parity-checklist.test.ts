@@ -6,7 +6,6 @@ import { join, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { ClaudeHead } from "../../src/core/agent/head";
-import { previewFile } from "../../src/core/preview-url";
 import { FileBotStore } from "../../src/core/store/bot-store";
 import { MAIN_BOT_ID, MAINTAINER_ID, toSwiftDate, type ChatRecord, type ProjectRecord } from "../../src/core/store/records";
 import { Layout } from "../../src/core/store/workspace";
@@ -583,10 +582,12 @@ describe("M6-10a: Botling 3 parity checklist after 2.x fixture import", () => {
     }>(client, { type: "chat.snapshot", botId: p1Id });
     const msg = snap.chat.messages.find((m) => m.id === REPORT_MSG_ID);
     expect(msg?.previews?.length).toBe(1);
-    const preview = JSON.parse(msg!.previews![0]!.data) as { missing?: boolean; src?: string; url?: string; name?: string };
+    const preview = JSON.parse(msg!.previews![0]!.data) as { missing?: boolean; src?: string; report?: string; path?: string; url?: string; name?: string };
     expect(preview.missing).not.toBe(true);
-    expect(preview.src).toMatch(/^botling-card:\/\/preview\//);
-    expect(previewFile(preview.src!)).toBe(realpathSync.native(env.reportFile));
+    expect(preview.report).toBe("html");
+    expect(preview.src).toBeUndefined();
+    expect(preview.path && realpathSync.native(preview.path)).toBe(realpathSync.native(env.reportFile));
+    expect(preview.url).toBe(pathToFileURL(env.reportFile).href);
 
     const authLinked = await send(
       `bot:${p1Id}`,

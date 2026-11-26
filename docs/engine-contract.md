@@ -1,0 +1,53 @@
+# Botling 3 Engine Contract
+
+Botling connects three coding-agent engines — **Claude** (`ClaudeHead` / `ClaudeWorkers`), **Codex** (`CodexHead` / `CodexSession`), and **Antigravity / Gemini** (`AgyAcpHead` / `AgyWorkers`). Instead of duplicating product behavior per engine or maintaining cross-engine emulation layers, Botling defines **one small Core Contract** required from every engine and a flat set of **Optional `capabilities` Flags** for engine-native extras.
+
+## 1. Core Contract (required from every engine)
+
+Every engine adapter must provide these six primitives over its simplest native transport:
+
+1. **Lifecycle (`start` / `resume` / `stop` / `interrupt`)**
+   - `start`: spawn or attach a fresh session in the bot's working directory and report the persisted conversation/thread id.
+   - `resume`: continue an existing conversation/thread id cleanly without replaying completed actions.
+   - `stop`: terminate the session and clean up its child process group (`desktop/src/core/process/tree.ts`).
+   - `interrupt`: abort an active turn without tearing down persisted session state.
+2. **Unified Stream Events**
+   - Translate native wire output into Botling's normalized stream items (`desktop/src/core/agent/stream.ts` & `desktop/src/core/worker-core/events.ts`):
+     - `textDelta`: incremental assistant output (and final assistant text).
+     - `toolCall`: tool invocation start and completion/result.
+     - `turnDone`: terminal turn outcome (`completed`, `interrupted`, `error`) with final reply text.
+     - `error`: fatal or recoverable transport/runtime error.
+     - `usage`: token and cost accounting when reported by the engine.
+3. **Botling MCP Attachment**
+   - Attach Botling's own MCP server carrying all product tools (`desktop/src/core/app-tools/registry.ts`): orchestration (`app_handoff`, `app_send_message`, `app_cancel_task`, `app_task_checkpoint`, `app_notify_owner`), memory, Note (`app_note_*`), in-app Browser (`app_browser_*`), routines (`app_routines`), and plugin-contributed tools.
+   - Product features live in Botling MCP once so engines never re-implement orchestration, Note, Browser, or plugin logic. *(Codex currently carries the same tool set via `thread/start` `dynamicTools` and should migrate toward standard MCP attachment opportunistically.)*
+4. **Unified Approval Callback (`allow / deny`)**
+   - Surface tool/command approval requests to Botling and accept a binary `allow` or `deny` decision (with optional deny reason/message).
+   - Must fail closed on timeout, disconnect, malformed input, or unknown request id (`L-009`).
+5. **Role Isolation (`coordinator` vs `worker`)**
+   - Enforce distinct tool inventories and instructions for coordinators vs workers using each engine's simplest native mechanism:
+     - **Claude**: `--strict-mcp-config`, `--disallowedTools`, and `engine-layer.ts` (`ENGINE_OFF_TOOLS` / `APP_WORKERS_OFF_TOOLS`).
+     - **Codex**: per-role `dynamicTools` (or MCP server scope) + `features.multi_agent = false`.
+     - **Antigravity**: per-role `AgyMcpBridge` tool list + ACP policy hooks.
+6. **Botling Skills Directory Mounting**
+   - Mount enabled Botling plugin skills (`skills/<name>/SKILL.md`) through the engine's native skill discovery path (Claude `--plugin-dir`, Antigravity materialized `<GEMINI_HOME>/config/skills/<skill>`, Codex skills directory).
+   - Every engine's skill layout and symlink/path-containment rule must be verified against the real binary (`L-032`).
+
+## 2. Optional `capabilities` Flags
+
+Capabilities beyond the Core Contract are declared explicitly per engine. UI controls and prompt sections adapt or hide gracefully whenever a flag is `false`. **Never build complex emulation layers or expand cross-engine prompt matrices to paper over a missing engine capability.**
+
+| Capability flag | Meaning | Current support (Claude / Codex / Antigravity) | Graceful behavior when `false` |
+|---|---|---|---|
+| `inTurnSteer` | Inject user/coordinator words directly into an in-progress turn (`steer` / `turn/steer`). | Claude: yes · Codex: yes · Antigravity: no | Queue the message for the next turn (or report busy for running workers); omit mid-turn steer wording from prompts. |
+| `effortLevels` | Per-session / per-worker reasoning-effort selector (`EFFORTS_BY_ENGINE`). | Claude: yes · Codex: yes · Antigravity: no | Hide effort picker in UI and omit `effort` parameter from `app_handoff` schema/prompts. |
+| `externalMcpOptIn` | Per-bot opt-in mounting of user external MCP servers (`external-mcp.ts`). | Claude: yes · Codex: no · Antigravity: no | Hide external MCP toggle for bots on that engine; mount only Botling MCP + enabled plugin MCPs. |
+| `quotaProbe` | Read-only provider subscription quota / rate-limit probe (`quota.ts`, `agy-quota-api.ts`). | Claude: yes · Codex: yes · Antigravity: yes (separate API) | Omit or show unavailable state for that engine's quota ring without failing startup. |
+| `isolatedGit` | Single-request automatic approval for isolated `bot/` worktree commits (`isolated-git.ts`). | Claude: no · Codex: yes · Antigravity: no | Fall back to normal manual approval for git commands; omit isolated-git grant wording. |
+
+## 3. Adoption Rules
+
+- **MCP-first by default:** Every new Botling product feature (tools, workspace actions, plugin integrations) is exposed through Botling MCP (or core/plugin APIs) once — never implemented separately per engine.
+- **No engine hacks in core:** `desktop/src/core/bot/` and `desktop/src/core/server/` must talk to engines through the Core Contract and `capabilities` flags, not `if (engine === ...)` workarounds.
+- **Capability-gated prompts (`L-023`):** Prompt lines that mention an optional capability are included only when that engine declares the corresponding flag `true`.
+- **Opportunistic convergence:** Do not schedule a big-bang rewrite of existing adapters (`desktop/src/core/agent/*`, `desktop/src/core/worker-core/adapter.ts`). Whenever an adapter is touched for a bugfix or feature, trim legacy divergence and move it closer to this contract.

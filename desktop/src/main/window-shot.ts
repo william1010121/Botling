@@ -1,5 +1,5 @@
 // The app window as a picture, for the commands that carry one (a component's report, "Not right" feedback, the install
-// receipt's screenshot). Kept out of main.ts, which is frozen at its size (scripts/line-baseline.json).
+// receipt's screenshot). Kept out of main.ts.
 import { BrowserWindow, nativeImage, type NativeImage, type Rectangle, type WebContents } from "electron";
 import { nativeEditorLayer } from "./editor-host";
 import { captureScale, composeWindow } from "./window-capture";

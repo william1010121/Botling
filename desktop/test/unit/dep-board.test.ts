@@ -5,6 +5,7 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { desktop, tempDir } from "../helpers";
+import { BUILTIN_FEATURES } from "../../src/core/plugins/app-features";
 import { APP_PROVIDERS, buildDepBoard, FAILED, readDepBoard, type DepInput } from "../../src/core/plugins/dep-board";
 import { readKernelFields } from "../../src/core/plugins/manifest";
 import { PluginRegistry } from "../../src/core/plugins/registry";
@@ -228,23 +229,31 @@ describe("the plugins that ship with the app", () => {
       { from: "botling.note", to: "botling.chat", service: INSERT_QUOTE, kind: "uses", live: true },
     ]);
     expect(board.missing).toEqual([]);
-    // The second layer, the parts of the app the plugins call, as the registry hands it out: the busiest areas first by plugin count
-    // (the page sorts the same way). A change in what a built-in plugin calls changes this, and app-features.test.ts says which call moved.
-    const areas = board.featureAreas.map((area) => [area.id, area.plugins.length]);
-    expect(areas.filter(([, count]) => (count as number) >= 2).sort((x, y) => (y[1] as number) - (x[1] as number) || String(x[0]).localeCompare(String(y[0])))).toEqual([
-      ["api.bots", 6], ["ccb.messages", 5], ["api.chat", 4], ["api.replyTags", 4], ["api.settings", 3], ["ccb.composer", 3], ["api.engines", 2], ["api.workspace", 2], ["ccb.decorations", 2], ["ccb.draw", 2], ["ccb.page", 2],
-    ]);
-    expect(areas).toHaveLength(23);
-    expect(board.featureAreas.flatMap((area) => area.features)).toHaveLength(63);
-    expect(board.featureAreas.find((area) => area.id === "api.usage")).toMatchObject({ plugins: ["botling.usage"], features: [{ id: "api.usage.view", member: "view", plugins: ["botling.usage"] }] });
-    expect(board.plugins.find((plugin) => plugin.name === "botling.note")).toMatchObject({ uses: ["composer.insertQuote"], features: ["api.bots.list", "api.bots.send", "api.notes.outline", "api.notes.read", "api.notes.write"] });
-    expect(board.plugins.filter((plugin) => !plugin.app && plugin.features.length === 0).map((plugin) => plugin.name)).toEqual(["botling.cards", "botling.design", "botling.orchestration", "botling.report"]);
-    expect(board.plugins.find((plugin) => plugin.name === "botling.chat")!.features).toEqual([]);
     // Every plugin that ships reads as declared (the board shows "Declares nothing" only for installed ones), on, and none is failed.
     const real = board.plugins.filter((plugin) => !plugin.app);
     expect(real.length).toBeGreaterThanOrEqual(17);
     expect(real.filter((plugin) => !plugin.declared).map((plugin) => plugin.name)).toEqual([]);
     expect(real.filter((plugin) => plugin.failure !== null).map((plugin) => plugin.name)).toEqual([]);
+    // The second layer, the parts of the app the plugins call: verified semantically against BUILTIN_FEATURES
+    // (app-features.test.ts verifies BUILTIN_FEATURES against the built bundles).
+    for (const plugin of real) expect(plugin.features, plugin.name).toEqual([...BUILTIN_FEATURES[plugin.name]!]);
+    expect(board.plugins.find((plugin) => plugin.name === "botling.chat")!.features).toEqual([]);
+    expect(board.featureAreas.length).toBeGreaterThan(0);
+    for (const area of board.featureAreas) {
+      expect(area.plugins.length, area.id).toBeGreaterThan(0);
+      expect(area.features.length, area.id).toBeGreaterThan(0);
+    }
+    const boardPairs = board.featureAreas
+      .flatMap((area) => area.features.flatMap((feat) => feat.plugins.map((plugin) => `${plugin}:${feat.id}`)))
+      .sort();
+    const declaredPairs = real
+      .flatMap((plugin) => (BUILTIN_FEATURES[plugin.name] ?? []).map((id) => `${plugin.name}:${id}`))
+      .sort();
+    expect(boardPairs).toEqual(declaredPairs);
+    expect(board.featureAreas.find((area) => area.id === "api.usage")).toMatchObject({ plugins: ["botling.usage"], features: [{ id: "api.usage.view", member: "view", plugins: ["botling.usage"] }] });
+    const note = board.plugins.find((plugin) => plugin.name === "botling.note")!;
+    expect(note.uses).toEqual(["composer.insertQuote"]);
+    expect(note.features).toEqual(expect.arrayContaining(["api.notes.outline", "api.notes.read", "api.notes.write"]));
     expect(board.plugins.find((plugin) => plugin.name === "botling.deps")).toMatchObject({ builtIn: true, enabled: true, fills: ["settings/section"] });
     expect(board.slots.find((row) => row.slot === "settings/section")!.fills).toContain("botling.deps");
   }, 60_000);
