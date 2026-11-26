@@ -11,7 +11,7 @@ import { LiveChannel } from "../../src/server/live";
 import { LogHub } from "../../src/server/log";
 import { reconcilePluginRows } from "../../src/server/replica/plugin-rows";
 import { ownTableStream, putRow, readRowBody } from "../../src/server/replica/tables";
-import { statedScope } from "../../src/server/session";
+import { commandScope } from "../../src/protocol";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
 import { FakeTurnEngine } from "../fixtures/fake-turn-engine";
 import { testRoot } from "../botlingd-harness";
@@ -455,7 +455,7 @@ describe("M5-14a: plugin.grant command and owner-side apply", () => {
     expect(COMMAND_SCOPES["plugin.grant"]).toBe("manage");
     expect(COMMAND_ROUTES["plugin.grant"]).toEqual({ kind: "intent" });
     expect(RENDERER_COMMANDS.has("plugin.grant")).toBe(true);
-    expect(statedScope({
+    expect(commandScope({
       type: "plugin.grant",
       plugin: "p",
       codeHash: HASH_1,

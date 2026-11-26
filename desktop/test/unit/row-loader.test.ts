@@ -14,11 +14,11 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { Kernel } from "../../../Web/src/plugin-kernel";
 import {
-  BundleRefusedError, RowLoader, bundleMatches, followRows, plansOf, ticketBundleFetcher, webInstance, webRefOf, MAX_BUNDLE_BYTES,
-  type BundleFetcher, type BundleRequest, type BundleTicketPort, type OutcomeItem, type RowsLink,
+  BundleRefusedError, RowLoader, bundleMatches, followRows, plansOf, webInstance, webRefOf, MAX_BUNDLE_BYTES,
+  type BundleFetcher, type BundleRequest, type OutcomeItem, type RowsLink,
 } from "../../src/renderer/shell/row-loader";
 import type { InPageSource } from "../../src/renderer/shell/inpage-loader";
 import { desktop } from "../helpers";
@@ -424,141 +424,6 @@ describe("the outcome of an item the old code caused", () => {
     expect(loader.route({ slot: slot(4) })).toBe("none");
     expect(shownOnB).toEqual([]);
     expect(pending).toHaveLength(1);
-  });
-});
-
-describe("the ticket fetcher", () => {
-  const TICKET = "T".repeat(43);
-  function port(server: string | null = "srvA", answer: () => { t: string; ticket?: unknown; reason?: unknown } = () => ({ t: "content.granted", ticket: TICKET })) {
-    const asked: unknown[] = [];
-    const link: BundleTicketPort = { server, remoteContent: async (message) => { asked.push(message); return answer(); } };
-    return { link, asked };
-  }
-  function web(bytes: Uint8Array | string, status = 200) {
-    const urls: string[] = [];
-    const fetchImpl = (async (url: string) => { urls.push(String(url)); return new Response(typeof bytes === "string" ? bytes : (bytes as BodyInit), { status }); }) as unknown as typeof fetch;
-    return { fetchImpl, urls };
-  }
-
-  it("gives up on a server that never answers the ticket (the window's local session drops it), so the panel falls back instead of waiting for ever", async () => {
-    const link: BundleTicketPort = { server: "srvA", remoteContent: () => new Promise(() => undefined) };
-    const { fetchImpl, urls } = web(A1);
-    const fetchBundle = ticketBundleFetcher({ link, base: "http://page.example", fetch: fetchImpl, ticketMs: 20 });
-    await expect(fetchBundle({ plugin: "a", ref: refOf(A1) })).rejects.toThrow(/did not answer/);
-    expect(urls).toEqual([]);
-    // Not kept: the next ask goes to the server again.
-    await expect(fetchBundle({ plugin: "a", ref: refOf(A1) })).rejects.toThrow(/did not answer/);
-  });
-
-  it("waits 10 s for the ticket by default: not a moment less, and then gives up", async () => {
-    vi.useFakeTimers();
-    try {
-      const link: BundleTicketPort = { server: "srvA", remoteContent: () => new Promise(() => undefined) };
-      const fetchBundle = ticketBundleFetcher({ link, base: "http://page.example", fetch: web(A1).fetchImpl });
-      let state = "pending";
-      void fetchBundle({ plugin: "a", ref: refOf(A1) }).then(() => { state = "answered"; }, () => { state = "gave up"; });
-      await vi.advanceTimersByTimeAsync(9_999);
-      expect(state).toBe("pending");
-      await vi.advanceTimersByTimeAsync(1);
-      expect(state).toBe("gave up");
-    } finally { vi.useRealTimers(); }
-  });
-
-  it("asks for seq 1 of the plugin's row entry in the attached server's srv: stream, naming the plugin of the request", async () => {
-    const { link, asked } = port();
-    const { fetchImpl, urls } = web(A1);
-    const fetchBundle = ticketBundleFetcher({ link, base: "http://page.example/", fetch: fetchImpl });
-    expect(await fetchBundle({ plugin: "a", ref: refOf(A1) })).toBe(A1);
-    expect(asked).toEqual([{ t: "content.ticket", owner: "srvA", id: refOf(A1), entry: { stream: "srv:srvA", seq: 1 }, plugin: "a" }]);
-    expect(urls).toHaveLength(1);
-    const url = new URL(urls[0]!);
-    expect(url.origin).toBe("http://page.example");
-    expect(url.pathname).toBe(`/v3/c/srvA/${encodeURIComponent(refOf(A1))}/original`);
-    expect(url.searchParams.get("e")).toBe("srv:srvA.1");
-    expect(url.searchParams.get("t")).toBe(TICKET);
-    expect(url.searchParams.get("p")).toBe("a");
-  });
-
-  it("refuses bytes that do not hash to the reference, and does not keep them", async () => {
-    const { link, asked } = port();
-    const { fetchImpl } = web("other bytes");
-    const fetchBundle = ticketBundleFetcher({ link, base: "http://page.example", fetch: fetchImpl });
-    await expect(fetchBundle({ plugin: "a", ref: refOf(A1) })).rejects.toThrow(/not the web part/);
-    await expect(fetchBundle({ plugin: "a", ref: refOf(A1) })).rejects.toThrow(/not the web part/);
-    expect(asked).toHaveLength(2);
-  });
-
-  it("tells a refusal of the bytes (a hash mismatch, over the cap, not UTF-8) from a bundle that could not be had", async () => {
-    const refusals: Array<[string, Uint8Array | string, string]> = [
-      ["mismatch", "other bytes", refOf(A1)],
-      ["too large", new Uint8Array(MAX_BUNDLE_BYTES + 1), `sha256:${hex(new Uint8Array(MAX_BUNDLE_BYTES + 1))}`],
-      ["not UTF-8", new Uint8Array([0x63, 0xff, 0xfe, 0x64]), `sha256:${hex(new Uint8Array([0x63, 0xff, 0xfe, 0x64]))}`],
-    ];
-    for (const [, bytes, ref] of refusals) {
-      const fetchBundle = ticketBundleFetcher({ link: port().link, base: "http://page.example", fetch: web(bytes).fetchImpl });
-      await expect(fetchBundle({ plugin: "a", ref })).rejects.toBeInstanceOf(BundleRefusedError);
-    }
-    const noTicket = ticketBundleFetcher({ link: port("srvA", () => ({ t: "content.gone", reason: "denied" })).link, base: "http://page.example", fetch: web(A1).fetchImpl });
-    const rejected = await noTicket({ plugin: "a", ref: refOf(A1) }).catch((error: unknown) => error);
-    expect(rejected).toBeInstanceOf(Error);
-    expect(rejected).not.toBeInstanceOf(BundleRefusedError);
-    const http = ticketBundleFetcher({ link: port().link, base: "http://page.example", fetch: web(A1, 500).fetchImpl });
-    expect(await http({ plugin: "a", ref: refOf(A1) }).catch((error: unknown) => error)).not.toBeInstanceOf(BundleRefusedError);
-  });
-
-  it("refuses a bundle over the size cap before it hashes it", async () => {
-    const big = new Uint8Array(MAX_BUNDLE_BYTES + 1);
-    const { link } = port();
-    const { fetchImpl } = web(big);
-    const fetchBundle = ticketBundleFetcher({ link, base: "http://page.example", fetch: fetchImpl });
-    await expect(fetchBundle({ plugin: "a", ref: `sha256:${hex(big)}` })).rejects.toThrow(/too large/);
-  });
-
-  // M7-09b-F review: the fetcher hashes the raw bytes and the consumers re-hash the text (`bundleMatches`); a decoder that dropped the
-  // byte order mark would make every bundle that starts with one disagree with its own reference.
-  it("keeps a leading byte order mark: the text it returns hashes back to the bytes it checked", async () => {
-    const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...new TextEncoder().encode("export const bom = 1;")]);
-    const ref = `sha256:${hex(bytes)}`;
-    const text = await ticketBundleFetcher({ link: port().link, base: "http://page.example", fetch: web(bytes).fetchImpl })({ plugin: "a", ref });
-    expect(text.charCodeAt(0)).toBe(0xfeff);
-    expect(bundleMatches(text, ref)).toBe(true);
-  });
-
-  it("refuses bytes that hash to the reference but are not UTF-8 text (no replacement characters run)", async () => {
-    const bad = new Uint8Array([0x63, 0xff, 0xfe, 0x64]);
-    const { link } = port();
-    const fetchBundle = ticketBundleFetcher({ link, base: "http://page.example", fetch: web(bad).fetchImpl });
-    await expect(fetchBundle({ plugin: "a", ref: `sha256:${hex(bad)}` })).rejects.toThrow();
-  });
-
-  it("rejects when there is no ticket (a refusal, or no session), an HTTP error, no address, or a request that is not a plugin and a reference", async () => {
-    const gone = port("srvA", () => ({ t: "content.gone", reason: "denied" }));
-    await expect(ticketBundleFetcher({ link: gone.link, base: "http://p", fetch: web(A1).fetchImpl })({ plugin: "a", ref: refOf(A1) })).rejects.toThrow(/no ticket/);
-    const detached = port(null);
-    await expect(ticketBundleFetcher({ link: detached.link, base: "http://p", fetch: web(A1).fetchImpl })({ plugin: "a", ref: refOf(A1) })).rejects.toThrow(/not attached/);
-    expect(detached.asked).toEqual([]);
-    const ok = port();
-    await expect(ticketBundleFetcher({ link: ok.link, base: "http://p", fetch: web("x", 404).fetchImpl })({ plugin: "a", ref: refOf(A1) })).rejects.toThrow(/404/);
-    await expect(ticketBundleFetcher({ link: port().link, base: () => null, fetch: web(A1).fetchImpl })({ plugin: "a", ref: refOf(A1) })).rejects.toThrow(/no content address/);
-    const strict = port();
-    const fetchBundle = ticketBundleFetcher({ link: strict.link, base: "http://p", fetch: web(A1).fetchImpl });
-    for (const request of [{ plugin: "../x", ref: refOf(A1) }, { plugin: "A", ref: refOf(A1) }, { plugin: "a", ref: "sha256:zz" }, { plugin: "a", ref: `${refOf(A1)}/..` }]) {
-      await expect(fetchBundle(request), JSON.stringify(request)).rejects.toThrow(/not a plugin/);
-    }
-    expect(strict.asked).toEqual([]);
-  });
-
-  it("keeps a verified bundle per server, plugin and reference: a second plugin asks for its own ticket", async () => {
-    const { link, asked } = port();
-    const { fetchImpl, urls } = web(A1);
-    const fetchBundle = ticketBundleFetcher({ link, base: "http://p", fetch: fetchImpl });
-    await fetchBundle({ plugin: "a", ref: refOf(A1) });
-    await fetchBundle({ plugin: "a", ref: refOf(A1) });
-    expect(asked).toHaveLength(1);
-    await fetchBundle({ plugin: "other", ref: refOf(A1) });
-    expect(asked).toHaveLength(2);
-    expect((asked[1] as { plugin: string }).plugin).toBe("other");
-    expect(urls).toHaveLength(2);
   });
 });
 

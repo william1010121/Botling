@@ -13,7 +13,6 @@ import type { BotView, Command, MessageView, ResultOf } from "../../src/contract
 import { FeLink, MemoryFeStorage } from "../../src/fe-link";
 import { RendererAdapter, pendingLineId } from "../../src/main-v3/renderer-adapter";
 import type { StreamId } from "../../src/protocol";
-import type { SummaryRow } from "../../src/protocol/table-rows";
 import { CHAT_PLUGIN, CHAT_UNAVAILABLE } from "../../src/renderer/chat-names";
 import { RequestFailed, type Client } from "../../src/renderer/client";
 import { Fallback, FALLBACK_LINES, FALLBACK_TEXT_LIMIT } from "../../src/renderer/shell/Fallback";
@@ -28,27 +27,22 @@ import { STORAGE_TAB } from "../../src/renderer/main-tabs";
 import { WorkspaceStore } from "../../src/renderer/store";
 import { desktop } from "../helpers";
 import { drawPage, SITE, type Page } from "../main-slot-harness";
-import { BOT, FakeClock, FakeServer, flush, SERVER_ID } from "./fe-link-harness";
+import { BOT, FakeClock, FakeServer, flush } from "./fe-link-harness";
 
 const manifest = parseFeManifest(JSON.parse(feBuildManifestFile(desktop).toString("utf8")));
 const chatOnly = { plugins: manifest.plugins.filter((entry) => entry.name === CHAT_PLUGIN) };
 
 // ---- the rig: the real adapter and store over the fake server, one own bot (b1) and one peer's (far1) ----
 
-const B = "srvB";
 const FAR = "far1";
-const farSummary = { name: "Faraway", face: null, role: "bot", parent: null, folderName: "proj", engine: "claude", model: null, status: "idle", waiting: [], unread: 0, lastAt: null, lines: ["hello"] } as SummaryRow;
 const own = { id: "b1", name: "Studio bot", role: "main", avatar: "circle", folder: "/p", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null } as unknown as BotView;
 const said = (id: string, text: string): MessageView => ({ id, role: "bot", text, time: new Date(2026, 0, 1).toISOString() });
 
 interface Rig { server: FakeServer; clock: FakeClock; link: FeLink; adapter: RendererAdapter; store: WorkspaceStore; client: Pick<Client, "request">; sent: Command[] }
 const rigs: Rig[] = [];
 let epochs = 0;
-async function rig(lines: MessageView[] = [said("m1", "hello from the bot"), said("m2", "second line")], farName = farSummary.name): Promise<Rig> {
+async function rig(lines: MessageView[] = [said("m1", "hello from the bot"), said("m2", "second line")], farName = "Faraway"): Promise<Rig> {
   const server = new FakeServer();
-  server.servers = [{ id: SERVER_ID, name: "Studio", state: "live", since: 1 }, { id: B, name: "Linux box", state: "live", since: 2 }];
-  server.tables.set(`srv:${B}`, { logId: "incb-0001", rev: 1, rows: new Map([[`bot:${FAR}`, { rev: 1, body: { ...farSummary, name: farName } }]]), retired: [] });
-  server.peerTargets.add(`bot:${FAR}` as StreamId);
   for (const line of lines) server.append(BOT, "message.added", { botId: "b1", message: line });
   server.snapView = () => ({ bot: null, messages: lines, history: { hasMore: false, older: 0 }, cards: [] });
   server.applyHook = ({ tx, slot, cmd, log }) => {
@@ -60,7 +54,7 @@ async function rig(lines: MessageView[] = [said("m1", "hello from the bot"), sai
   server.onMessage = (message) => {
     if (message.t !== "req") return;
     const result = message.cmd.type === "chat.snapshot"
-      ? { epoch: "server", seq: 0, bots: [own], imported: null, components: {}, plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
+      ? { epoch: "server", seq: 0, bots: [own, { ...own, id: FAR, name: farName, role: "bot" }], imported: null, components: {}, plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
         chat: { botId: "b1", messages: lines, running: null, live: [], runs: [], heads: null } }
       : { read: message.cmd.type };
     server.send({ t: "res", req: message.req, ok: true, result });
@@ -158,7 +152,7 @@ async function type(host: HTMLElement, text: string): Promise<void> {
 const press = (host: HTMLElement) => host.querySelector<HTMLButtonElement>(".fallback-input button[type=submit]")!;
 
 describe("a chat plugin that throws in activate", () => {
-  it("leaves the shell's fallback: it lists the bots (the attached server's and a peer's, from its `srv:` rows) and opens one", async () => {
+  it("leaves the shell's fallback: it lists the bots (both on this Mac) and opens one", async () => {
     const r = await rig();
     const host = await draw(r);
     // Before the plugin was tried the page is as it was (no plugin host has spoken): the chat column shows, not the fallback.
@@ -170,14 +164,14 @@ describe("a chat plugin that throws in activate", () => {
     expect(host.querySelector("#the-chat")).toBeNull();
     expect(host.querySelector(".chat-fallback [role=status]")?.textContent).toBe(CHAT_UNAVAILABLE);
     expect(botNames(host)).toEqual(["Studio bot", "Faraway"]);
-    // The own bot is open (its lines are in the store); a peer's bot opens too (`select`), and the lines shown are read-only text.
+    // The own bot is open (its lines are in the store); a second local bot opens too (`select`), and the lines shown are read-only text.
     await settle(() => { expect(shownLines(host)).toEqual(["hello from the bot", "second line"]); });
     expect(host.querySelector(".fallback-lines textarea, .fallback-lines input, .fallback-lines button")).toBeNull();
     const pick = [...host.querySelectorAll<HTMLButtonElement>(".fallback-bots button")][0];
     expect(pick.getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("opens a peer's bot when its name is pressed, and draws a name and a line from outside as clean text (M7-07c review)", async () => {
+  it("opens a second local bot when its name is pressed, and draws a name and a line from outside as clean text (M7-07c review)", async () => {
     const r = await rig([said("m1", "ring\u0007 <b>bold</b>\nnext")], "Far\u0007away\nsecond line");
     const host = await draw(r);
     await act(async () => { await chatHost().start(); });

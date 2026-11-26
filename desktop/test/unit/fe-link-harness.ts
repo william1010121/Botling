@@ -225,7 +225,7 @@ export class FakeServer {
         const { t: _t, ...body } = message;
         this.copies.push(body as CmdBody);
         if (this.peerTargets.has((body as CmdBody).slot.target)) {
-          if (this.partitioned) { this.forwardQueue.push(body as CmdBody); this.send({ t: "held", slot: (body as CmdBody).slot, at: SERVER_ID }); return; }
+          if (this.partitioned) { this.forwardQueue.push(body as CmdBody); return; }
           await this.forward(body as CmdBody);
           return;
         }

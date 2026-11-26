@@ -354,6 +354,6 @@ describe("the window's plugin web parts", () => {
     const [panelAnswer, webAnswer] = shown!;
     expect(panelAnswer).toMatchObject({ ok: true, result: { source: panel } });
     expect(webAnswer).toMatchObject({ ok: true, result: { specs: [{ name: "botling.web", source: web }] } });
-    expect(server.received.filter((message) => message.t === "content.ticket")).toEqual([]);
+    expect(server.received.filter((message) => String(message.t) === "content.ticket")).toEqual([]);
   });
 });

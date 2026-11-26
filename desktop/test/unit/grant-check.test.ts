@@ -180,7 +180,7 @@ describe("2026-11-16 trust model: pluginApproved / grantTierOf", () => {
   });
 });
 
-interface Server { store: ServerStore; runtime: IntentRuntime; serverId: string; stream: StreamId; inc(): string; valid: Set<string> }
+interface Server { store: ServerStore; runtime: IntentRuntime; serverId: string; stream: StreamId; inc(): string }
 
 async function startServer(): Promise<Server> {
   const dir = `${root}/d${++folders}`;

@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { PROTOCOL_VERSION, type Command } from "../../src/contract";
 import { FeLink, MemoryFeStorage } from "../../src/fe-link";
 import { RendererAdapter } from "../../src/main-v3/renderer-adapter";
-import { encodeResFrames, KeptResultMarker, REMOTE_READS, type Message, type Slot } from "../../src/protocol";
+import { encodeResFrames, KeptResultMarker, type Message, type Slot } from "../../src/protocol";
 import { ENTRY_BYTES_LIMIT } from "../../src/server/log";
 import { ownTableStream, putRow } from "../../src/server/replica/tables";
 import { pluginFrameHost } from "../../src/renderer/plugin-frame-host";
@@ -213,7 +213,5 @@ describe("the window: a 1 MiB note read through plugin-frame-host, the adapter a
 });
 
 describe("a remote page", () => {
-  it("may fetch a kept result: slot.result is in REMOTE_READS (M7-04c; the wire end to end is in server-remote-session.test.ts)", () => {
-    expect(REMOTE_READS.has("slot.result")).toBe(true);
-  });
+
 });

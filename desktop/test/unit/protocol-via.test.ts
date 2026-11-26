@@ -30,10 +30,7 @@ describe("N1: via on the cmd envelope", () => {
     const decoded = encoded.ok ? decodeFrame(encoded.text, "fe", { local: true }) : null;
     expect(decoded?.ok && decoded.message).toMatchObject({ t: "cmd", via });
     // A peer forwarding it, and the device (remote session) as well.
-    for (const [sender, session] of [["peer", { local: false }], ["fe", { local: false }]] as const) {
-      const text = JSON.stringify({ t: "cmd", ...plain, via, ...(sender === "peer" ? { scope: "reply" } : {}) });
-      expect(decodeWireFrame(text, sender, session).ok, sender).toBe(true);
-    }
+    expect(decodeWireFrame(JSON.stringify({ t: "cmd", ...plain, via }), "fe", { local: true }).ok).toBe(true);
     // The subscription tag stays peer-only.
     expect(decodeFrame(JSON.stringify({ t: "sub", stream: "bot:b1", cursor: null, via: "s1" }), "fe", { local: true })).toMatchObject({ ok: false, reason: "role" });
     // hello.outbox lists envelopes with via too.

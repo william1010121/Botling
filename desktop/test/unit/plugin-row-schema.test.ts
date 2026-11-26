@@ -147,10 +147,10 @@ describe("M5-13a: plugin:<name> row schema", () => {
       rows: [{ key: "plugin:sample", rev: 1, body }],
       more: false,
     };
-    const encoded = encodeWireFrame(frame, "peer", { local: false });
+    const encoded = encodeWireFrame(frame, "server", { local: true });
     expect(encoded.ok).toBe(true);
     if (!encoded.ok) return;
-    const decoded = decodeWireFrame(new TextEncoder().encode(encoded.text), "peer", { local: false });
+    const decoded = decodeWireFrame(new TextEncoder().encode(encoded.text), "server", { local: true });
     expect(decoded.ok).toBe(true);
     if (decoded.ok) expect(decoded.message).toEqual(frame);
   });

@@ -299,9 +299,6 @@ describe("chat media through the server's references (ContentProtocol + ContentS
     writeFileSync(file, bytes(name, 100_000));
     const { ready } = await post({ id: "m1", text: `![v](${file})` });
     const racing: ContentLink = {
-      postContent: link.postContent,
-      onContent: link.onContent,
-      newReq: link.newReq,
       attachedServerId: link.attachedServerId,
       content: async (message) => {
         if (message.t === "content.open" && message.id.startsWith("pending:")) {

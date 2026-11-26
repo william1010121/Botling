@@ -6,10 +6,9 @@
 // The goldens are plain arrays in the test body (frames as short lines, listener calls as short lines); a change of
 // behaviour in link.ts, even one that keeps the end state, changes a line here.
 import { afterEach, describe, expect, it } from "vitest";
-import { FeLink, type ContentReadMessage, type Dial, type FeLinkEvent, type FeLinkOptions, type FeSocket, type SocketHandlers } from "../../src/fe-link/link";
+import { FeLink, type Dial, type FeLinkEvent, type FeLinkOptions, type FeSocket, type SocketHandlers } from "../../src/fe-link/link";
 import { MemoryFeStorage } from "../../src/fe-link/storage";
 import { encodeFrame, encodeWireFrame, type Message, type Slot, type StreamId, type Via } from "../../src/protocol";
-import { PluginRow } from "../../src/protocol/table-rows";
 import { FakeClock, flush } from "./fe-link-harness";
 
 // ---------------------------------------------------------------------------------------------
@@ -61,7 +60,6 @@ class Wire {
       },
       close: () => { sess.closedByFe = true; },
     };
-    if (this.withBytes) socket.sendBytes = (bytes) => { sess.bytes.push(bytes); };
     if (this.openEarly) handlers.open();
     return socket;
   };
@@ -261,34 +259,6 @@ describe("hello and welcome", () => {
     wire.open(); // a second open on the same session sends no second hello
     expect(wire.last.sent.map(brief)).toEqual(["hello"]);
     expect(r.events).toEqual([]);
-  });
-
-  it("welcome.servers fills the views (self flagged, a gone server without addresses) and a peer's table is followed", async () => {
-    const r = await rig();
-    r.wire.open();
-    r.wire.deliver(welcome({
-      servers: [
-        { id: SRV, name: "Studio", state: "live", since: 1 },
-        { id: "srvB", name: "Linux box", state: "live", since: 2, dh: DH, addresses: { tailnet: "wss://100.64.0.2:7443/v3/ws", relay: { url: "wss://relay.example.com/r", room: "room1" } } },
-        { id: "srvC", name: "Old box", state: "gone", since: 3, addresses: { tailnet: "wss://100.64.0.3:7443/v3/ws" } },
-      ],
-    }));
-    expect(r.wire.take()).toEqual(["hello", "sub bot:b1 -", "sub srv:srv1 -", "sub srv:srvB -", "sub srv:srvC -"]);
-    expect(r.link.servers()).toEqual([
-      { id: SRV, name: "Studio", state: "live", since: 1, self: true },
-      { id: "srvB", name: "Linux box", state: "live", since: 2, self: false, dh: DH, addresses: { tailnet: "wss://100.64.0.2:7443/v3/ws", relay: { url: "wss://relay.example.com/r", room: "room1" } } },
-      { id: "srvC", name: "Old box", state: "gone", since: 3, self: false },
-    ]);
-    expect(r.link.ownerOf(SRV_STREAM)).toBe(SRV);
-    expect(r.link.ownerOf("srv:srvB" as StreamId)).toBe("srvB");
-    expect(r.link.ownerOf(BOT)).toBe(SRV);
-    expect(r.link.table("srvB")).toMatchObject({ logId: null, rev: 0, caught: false });
-    expect(r.link.table("nobody")).toBeNull();
-    // the self view is added when the server forgot to list itself
-    const alone = await rig();
-    alone.wire.open();
-    alone.wire.deliver(welcome({ serverId: "lonely" }));
-    expect(alone.link.servers()).toEqual([{ id: "lonely", name: "lonely", state: "live", since: null, self: true }]);
   });
 
   it("a frame other than welcome / ping / bye before the welcome ends the session with bye malformed, then it redials", async () => {
@@ -857,23 +827,6 @@ describe("reset and snap (§8.3, D50)", () => {
     expect(r.seen()).toEqual([]);
   });
 
-  it("a reset of a bot another server owns (a peer's restore) does not show 'history restored' for this machine", async () => {
-    const r = await rig();
-    r.wire.open();
-    r.wire.deliver(welcome({ servers: [{ id: SRV, name: "A", state: "live", since: 1 }, { id: "srvB", name: "B", state: "live", since: 1 }] }));
-    r.wire.deliver(snapOf(SRV_STREAM, SRV_LOG));
-    r.wire.deliver(snapOf(BOT, BOT_LOG));
-    r.wire.deliverWire({
-      t: "rows", stream: "srv:srvB", logId: "incb-0001", after: 0, to: 1, more: false,
-      rows: [{ key: "bot:b1", rev: 1, body: summaryRow() }],
-    });
-    r.wire.take();
-    r.seen();
-    r.wire.deliver({ t: "reset", stream: BOT, logId: "botlog-0002", retired: [{ logId: BOT_LOG, keptSeq: 0 }], reason: "restored" });
-    expect(r.seen()).toEqual(["reset bot:b1 botlog-0002", "state catching up"]); // no "history restored": only the snap is due
-    expect(r.link.state).toBe("catching up");
-  });
-
   it("dropCache forgets the cursor, persists that, and subs again from a snap when attached", async () => {
     const r = await rig();
     await attach(r);
@@ -897,164 +850,6 @@ describe("reset and snap (§8.3, D50)", () => {
   });
 });
 
-describe("a server switch (§13.1, D72)", () => {
-  it("a stale mark comes with `stale`, goes with a frame from the owner, and goes with a welcome from another server", async () => {
-    const r = await rig();
-    await attach(r);
-    r.wire.deliver({ t: "stale", stream: BOT, since: 42 });
-    expect(r.seen()).toEqual(["servers", "message stale"]);
-    expect(r.link.staleSince(BOT)).toBe(42);
-    r.wire.deliver(batchOf([turnStarted(1)], H(0))); // a frame from the owner: no longer stale
-    expect(r.seen()).toEqual(["servers", "entries bot:b1 1:turn.started"]);
-    expect(r.link.staleSince(BOT)).toBeNull();
-
-    r.wire.deliver({ t: "stale", stream: BOT, since: 43 });
-    r.seen();
-    r.wire.drop();
-    r.clock.advance(250);
-    r.wire.open();
-    expect(r.link.staleSince(BOT)).toBe(43); // the same server: the mark stays until it is heard from
-    r.wire.deliver(welcome({ serverId: "srv2" }));
-    expect(r.link.staleSince(BOT)).toBeNull(); // another server: the marks of the first are gone
-  });
-
-  it("a live frame or a snap from the owner clears the stale mark too (not only a batch)", async () => {
-    const r = await rig();
-    await attach(r);
-    r.wire.deliver({ t: "stale", stream: BOT, since: 7 });
-    r.seen();
-    r.wire.deliver(live(1, 0, "Hi"));
-    expect(r.seen()).toEqual(["servers", 'live bot:b1 "Hi" stale=false']);
-    expect(r.link.staleSince(BOT)).toBeNull();
-    r.wire.deliver({ t: "stale", stream: BOT, since: 8 });
-    r.seen();
-    r.wire.deliver(live(9, 5, "x")); // a frame the receiver drops (resync) is no proof of life
-    expect(r.link.staleSince(BOT)).toBe(8);
-    r.wire.deliver(snapOf(BOT, BOT_LOG, 1));
-    expect(r.link.staleSince(BOT)).toBeNull();
-    expect(r.seen()[0]).toBe("servers");
-  });
-
-  it("the switch: hello still names the old owner's stream; the welcome of srv2 follows srv:srv2 from a snap; the views are replaced; the old srv: stream is no longer followed", async () => {
-    const r = await rig();
-    await attach(r, { servers: [{ id: SRV, name: "Studio", state: "live", since: 1 }] });
-    r.wire.deliver(batchOf([turnStarted(1)], H(0)));
-    await flush();
-    r.wire.drop();
-    r.clock.advance(250);
-    r.wire.open();
-    expect(r.wire.last.sent[0]).toMatchObject({
-      t: "hello", want: [BOT],
-      cursors: { [BOT]: { logId: BOT_LOG, seq: 1 }, [SRV_STREAM]: { logId: SRV_LOG, seq: 0 } },
-    });
-    r.wire.take();
-    r.seen();
-    r.wire.deliver(welcome({ serverId: "srv2", servers: [{ id: "srv2", name: "Laptop", state: "live", since: 9 }, { id: SRV, name: "Studio", state: "live", since: 1 }] }));
-    expect(r.wire.take()).toEqual([`sub bot:b1 ${BOT_LOG}#1`, "sub srv:srv2 -", `sub srv:srv1 -`]);
-    expect(r.link.server).toBe("srv2");
-    expect(r.link.servers()).toEqual([
-      { id: "srv2", name: "Laptop", state: "live", since: 9, self: true },
-      { id: SRV, name: "Studio", state: "live", since: 1, self: false },
-    ]);
-    expect(r.link.ownerOf(BOT)).toBe("srv2");
-    expect(r.link.ownerOf(SRV_STREAM)).toBe(SRV);
-    expect(r.seen()).toEqual(["servers", "state catching up", "attached true"]);
-    // the new owner's snap makes the link live; a frame of the old owner's own stream is a peer table now, not a log
-    r.wire.deliver(snapOf("srv:srv2" as StreamId, "incsrv-0002"));
-    expect(r.wire.take()).toEqual(["ack srv:srv2 incsrv-0002#0"]);
-  });
-
-  it("an item waiting across the switch is sent under the new owner's inc, once per session", async () => {
-    const r = await rig();
-    await attach(r);
-    const item = await r.link.submit(BOT, react("m1"));
-    expect(r.wire.take()).toEqual([`cmd bot:b1#1 inc=${SRV_LOG} floor=1`]);
-    r.wire.drop();
-    r.clock.advance(250);
-    r.wire.open();
-    r.wire.deliver(welcome({ serverId: "srv2" }));
-    r.wire.take();
-    expect(r.wire.last.sent.some((f) => f.t === "cmd")).toBe(false); // the inc of srv2 is unknown until its snap
-    r.wire.deliver(snapOf("srv:srv2" as StreamId, "incsrv-0002"));
-    expect(r.wire.take()).toEqual(["ack srv:srv2 incsrv-0002#0", "cmd bot:b1#1 inc=incsrv-0002 floor=1"]);
-    expect(item.slot.n).toBe(1);
-    r.wire.deliver(snapOf("srv:srv2" as StreamId, "incsrv-0002", 1)); // a second snap does not send it again
-    expect(r.wire.take().filter((l) => l.startsWith("cmd"))).toEqual([]);
-  });
-
-  it("a peer frame adds the peer's table, follows it, and tells the listeners; the peer of this server itself is ignored", async () => {
-    const r = await rig();
-    await attach(r, { servers: [{ id: SRV, name: "Studio", state: "live", since: 1 }] });
-    r.wire.deliver({ t: "peer", serverId: SRV, state: "stale", since: 5 });
-    expect(r.seen()).toEqual(["message peer"]); // about this server itself: no view change, the message still reaches the listeners
-    expect(r.link.servers()[0]).toMatchObject({ id: SRV, state: "live", since: 1 });
-    r.wire.deliver({ t: "peer", serverId: "srvB", state: "live", since: 6 });
-    expect(r.wire.take()).toEqual(["sub srv:srvB -"]);
-    expect(r.seen()).toEqual(["state catching up", "servers", "pending", "message peer"]);
-    expect(r.link.servers().map((s) => [s.id, s.name, s.state, s.self])).toEqual([[SRV, "Studio", "live", true], ["srvB", "srvB", "live", false]]);
-    r.wire.deliver({ t: "peer", serverId: "srvB", state: "stale", since: 7 });
-    expect(r.wire.take()).toEqual([]); // already followed
-    expect(r.link.servers().find((s) => s.id === "srvB")).toMatchObject({ state: "stale", since: 7 });
-  });
-
-  it("a bot in a peer's table is owned by that peer: its command waits for the table's catch-up and carries the peer's logId as inc", async () => {
-    const r = await rig();
-    r.wire.open();
-    r.wire.deliver(welcome({ servers: [{ id: SRV, name: "A", state: "live", since: 1 }, { id: "srvB", name: "B", state: "live", since: 1 }] }));
-    r.wire.deliver(snapOf(SRV_STREAM, SRV_LOG));
-    r.wire.deliver(snapOf(BOT, BOT_LOG));
-    r.wire.take();
-    r.seen();
-    const far = "bot:far1" as StreamId;
-    const item = await r.link.submit(far, { ...react("m1"), botId: "far1" } as never);
-    expect(r.wire.take()).toEqual([]); // srv:srvB has not had its catch-up
-    r.wire.deliverWire({ t: "rows", stream: "srv:srvB", logId: "incb-0001", after: 0, to: 2, more: false, rows: [{ key: "bot:far1", rev: 2, body: summaryRow() }] });
-    expect(r.wire.take()).toEqual([`cmd bot:far1#1 inc=incb-0001 floor=1`]);
-    expect(r.seen()).toContain("servers srv:srvB +[bot:far1] -[]");
-    expect(r.link.ownerOf(far)).toBe("srvB");
-    expect(r.link.table("srvB")).toMatchObject({ logId: "incb-0001", rev: 2, caught: true });
-    expect(r.link.pending(far)[0]).toMatchObject({ owner: "srvB", ownerName: "B", state: "waiting" });
-    expect(item.slot.target).toBe(far);
-  });
-
-  it("a peer table that has no copy stops holding the outbox after absentTableMs", async () => {
-    const r = await rig({ absentTableMs: 1_000 });
-    r.wire.open();
-    r.wire.deliver(welcome({ servers: [{ id: SRV, name: "A", state: "live", since: 1 }, { id: "srvB", name: "B", state: "live", since: 1 }] }));
-    r.wire.deliver(snapOf(SRV_STREAM, SRV_LOG));
-    r.wire.deliver(snapOf(BOT, BOT_LOG));
-    await r.link.submit(BOT, react("m1"));
-    expect(r.wire.take().filter((l) => l.startsWith("cmd"))).toEqual([]);
-    r.clock.advance(1_000);
-    expect(r.wire.take().filter((l) => l.startsWith("cmd"))).toEqual([]);
-    r.clock.advance(2);
-    expect(r.wire.take().filter((l) => l.startsWith("cmd"))).toEqual([`cmd bot:b1#1 inc=${SRV_LOG} floor=1`]);
-  });
-
-  it("the attached server's own rows come after the log sub: a servers event, never a peer table", async () => {
-    const r = await rig();
-    await attach(r);
-    r.wire.deliverWire({ t: "rows", stream: SRV_STREAM, logId: SRV_LOG, after: 0, to: 1, more: false, rows: [{ key: "plugin:notes", rev: 1, body: pluginRow("notes") }] });
-    expect(r.seen()).toEqual(["servers srv:srv1 +[plugin:notes] -[]"]);
-    expect(r.link.table(SRV)).toMatchObject({ logId: SRV_LOG, rev: 1 });
-  });
-
-  it("a table's reset (a peer's restore): the listeners hear servers and reset, the old logId is retired", async () => {
-    const r = await rig();
-    r.wire.open();
-    r.wire.deliver(welcome({ servers: [{ id: SRV, name: "A", state: "live", since: 1 }, { id: "srvB", name: "B", state: "live", since: 1 }] }));
-    r.wire.deliver(snapOf(SRV_STREAM, SRV_LOG));
-    r.wire.deliver(snapOf(BOT, BOT_LOG));
-    r.wire.deliverWire({ t: "rows", stream: "srv:srvB", logId: "incb-0001", after: 0, to: 1, more: false, rows: [{ key: "bot:far1", rev: 1, body: summaryRow() }] });
-    r.wire.take();
-    r.seen();
-    r.wire.deliver({ t: "reset", stream: "srv:srvB" as StreamId, logId: "incb-0002", retired: [{ logId: "incb-0001", keptSeq: 1 }], reason: "restored" });
-    expect(r.seen()).toEqual(["servers srv:srvB +[] -[bot:far1]", "reset srv:srvB incb-0002", "state catching up"]);
-    await flush();
-    expect(r.storage.snapshot().retired["srv:srvB"]).toEqual([{ logId: "incb-0001", keptSeq: 1 }]);
-  });
-});
-
 describe("commands and the via of N1 (§11, D49, D53)", () => {
   it("a command waits for the owner's srv: snap (its inc), then goes out: the frame is exact, with no via key when there is none", async () => {
     const r = await rig();
@@ -1073,7 +868,7 @@ describe("commands and the via of N1 (§11, D49, D53)", () => {
     ]);
     expect("via" in frames[1]).toBe(false);
     expect("basis" in frames[1]).toBe(false);
-    expect(r.link.pending(BOT).map((p) => [p.slot.n, p.state, p.owner])).toEqual([[1, "waiting", SRV]]);
+    expect(r.link.pending(BOT).map((p) => [p.slot.n, p.state])).toEqual([[1, "waiting"]]);
   });
 
   it("N1: via and basis are stored with the item and sent unchanged on every re-send (reconnect and a restart of the link)", async () => {
@@ -1175,21 +970,6 @@ describe("commands and the via of N1 (§11, D49, D53)", () => {
     expect(r.link.pending(BOT)[0].state).toBe("waiting");
   });
 
-  it("held: the item shows held at the server named; the word of the server comes from the views", async () => {
-    const r = await rig();
-    await attach(r, { servers: [{ id: SRV, name: "Studio", state: "live", since: 1 }] });
-    const item = await r.link.submit(BOT, react("m1"));
-    r.seen();
-    r.wire.deliver({ t: "held", slot: item.slot, at: SRV });
-    await flush();
-    expect(r.seen()).toEqual(["pending"]);
-    expect(r.link.pending(BOT)[0]).toMatchObject({ state: "held", heldAt: SRV });
-    expect(r.link.pending(BOT)[0].heldAtName).toBe("Studio");
-    r.wire.deliver({ t: "held", slot: { ...item.slot, n: 99 }, at: SRV }); // unknown slot: nothing
-    await flush();
-    expect(r.seen()).toEqual([]);
-  });
-
   it("cmd.retry: an item told to wait for another inc is not sent until the reset of the owner; cancel goes out after the cmd and is answered", async () => {
     const r = await rig();
     await attach(r);
@@ -1279,11 +1059,8 @@ describe("requests and the content path (§9A, §11.1)", () => {
     await expect(r.link.request({ type: "plugins.web" } as never)).rejects.toThrow("fe-link: not attached");
     await attach(r);
     const flight = r.link.request({ type: "plugins.web" } as never);
-    const heard: Array<ContentReadMessage | null> = [];
-    r.link.onContent("rc1", (m) => heard.push(m));
     r.wire.drop();
     await expect(flight).rejects.toThrow("fe-link: the session ended");
-    expect(heard).toEqual([null]);
   });
 
   it("history: the frame, the page resolves; a page of a retired logId is refused", async () => {
@@ -1327,40 +1104,4 @@ describe("requests and the content path (§9A, §11.1)", () => {
     await expect(gone).resolves.toMatchObject({ t: "content.gone", reason: "deleted" });
   });
 
-  it("content frames go to a read listener or the listeners of the link, by req", async () => {
-    const r = await rig();
-    await attach(r);
-    const reads: Array<string | null> = [];
-    r.link.onContent("rd1", (m) => reads.push(m ? m.t : null));
-    r.wire.deliver({ t: "content.gone", req: "rd1", id: "pending:" + "2".repeat(32), reason: "offline" } as never);
-    expect(reads).toEqual(["content.gone"]);
-    // a content.meta with no reader waiting is a plain message event
-    r.seen();
-    r.wire.deliver({ t: "content.meta", req: "nobody", id: "sha256:" + "b".repeat(64), size: 1, type: "text/plain", chunkSize: 1024 * 1024, variants: [] } as never);
-    expect(r.seen()).toEqual(["message content.meta"]);
-  });
-
-  it("postContent / post: false without a session; text frames go out", async () => {
-    const r = await rig();
-    expect(r.link.postContent({ t: "content.cancel", req: "x1" })).toBe(false);
-    expect(r.link.post({ t: "shell.done", req: "s1", ok: true })).toBe(false);
-    await attach(r);
-    expect(r.link.postContent({ t: "content.cancel", req: "x1" })).toBe(true);
-    expect(r.link.post({ t: "shell.done", req: "s1", ok: true })).toBe(true);
-    expect(r.wire.take()).toEqual(["content.cancel x1", "shell.done s1"]);
-  });
 });
-
-// ---------------------------------------------------------------------------------------------
-
-const EMPTY_MANIFEST = { reads: [], requests: [], owns: [], provides: [], requires: [], uses: [], clients: [], needsShell: [] };
-function pluginRow(name: string): unknown {
-  return PluginRow.parse({ codeHash: `sha256:${name}`, manifest: { tier: "read", ...EMPTY_MANIFEST }, author: "user", grants: {} });
-}
-
-function summaryRow() {
-  return {
-    name: "Faraway", face: null, role: "bot", parent: null, folderName: "proj", engine: "claude", model: null, status: "idle",
-    waiting: [], unread: 0, lastAt: null, lines: ["hello"],
-  };
-}

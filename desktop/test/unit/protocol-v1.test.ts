@@ -47,13 +47,10 @@ const samples: { [T in Exclude<MessageType, M2Type>]: { message: Extract<Message
   batch: { sender: "server", message: { t: "batch", stream, logId: logA, from: 1, to: entries.length, prevHash: GENESIS_HASH, entries, more: false } as never },
   snap: { sender: "server", message: { t: "snap", stream, logId: logA, seq: 8, hash: hash("8"), view: { messages: [], running: null } } },
   reset: { sender: "server", message: { t: "reset", stream, logId: logB, retired: [{ logId: logA, keptSeq: 5 }], reason: "restored" } },
-  stale: { sender: "server", message: { t: "stale", stream, since: 1_763_100_000_000 } },
-  peer: { sender: "server", message: { t: "peer", serverId: "server-2", state: "stale", since: 1_763_100_000_000 } },
   live: { sender: "server", message: { t: "live", stream, turnId: "t1", seg: 0, rev: 3, at: 12, text: " more" } },
   "live.resync": { sender: "fe", message: { t: "live.resync", stream } },
   cmd: { sender: "fe", message: { t: "cmd", ...cmdBody, basis: { logId: logA, seq: 8 } } as never },
   cancel: { sender: "fe", message: { t: "cancel", slot } },
-  held: { sender: "peer", message: { t: "held", slot, at: "server-1" } },
   "cmd.result": { sender: "server", message: { t: "cmd.result", slot, outcome: { kind: "applied", result: { messageId: "m1" } }, logId: logA, seq: 3 } },
   "cmd.retry": { sender: "server", message: { t: "cmd.retry", slot, inc: logB } },
   "cancel.noted": { sender: "server", message: { t: "cancel.noted", slot } },
@@ -78,7 +75,7 @@ const samples: { [T in Exclude<MessageType, M2Type>]: { message: Extract<Message
 const all = Object.entries(samples) as [keyof typeof samples, (typeof samples)[keyof typeof samples]][];
 const local: SessionKind = { local: true };
 const remote: SessionKind = { local: false };
-const senders: Sender[] = ["fe", "server", "peer"];
+const senders: Sender[] = ["fe", "server"];
 
 function refused(frame: string | Uint8Array, sender: Sender, session: SessionKind = local) {
   const decoded = decodeFrame(frame, sender, session);
@@ -93,7 +90,7 @@ describe("protocol v1: round trips", () => {
     for (const type of Object.keys(MESSAGES)) {
       const row = ROLE_TABLE[type];
       expect(row, type).toBeDefined();
-      expect(row!.fe || row!.server || row!.peer, type).toBe(true);
+      expect(row!.fe || row!.server, type).toBe(true);
     }
   });
 
@@ -184,14 +181,13 @@ describe("protocol v1: wrong-role messages are refused", () => {
 
   it("follows §5.4 for the main rows", () => {
     const may = (type: string, sender: Sender) => roleRefusal(type, sender, remote) === null;
-    expect([may("hello", "fe"), may("hello", "server"), may("hello", "peer")]).toEqual([true, false, true]);
+    expect([may("hello", "fe"), may("hello", "server")]).toEqual([true, false]);
     expect([may("welcome", "fe"), may("welcome", "server")]).toEqual([false, true]);
-    expect([may("cmd", "fe"), may("cmd", "server"), may("cmd", "peer")]).toEqual([true, false, true]);
+    expect([may("cmd", "fe"), may("cmd", "server")]).toEqual([true, false]);
     expect([may("cmd.result", "fe"), may("cmd.retry", "fe"), may("held", "fe"), may("batch", "fe"), may("reset", "fe"), may("snap", "fe")]).toEqual([false, false, false, false, false, false]);
     expect([may("live", "fe"), may("live.resync", "fe"), may("live", "server"), may("live.resync", "server")]).toEqual([false, true, true, false]);
     expect([may("sub", "server"), may("ack", "server"), may("history", "server")]).toEqual([false, false, false]);
-    expect([may("peer", "server"), may("peer", "peer"), may("roster.revocations", "fe"), may("roster.revocations", "peer")]).toEqual([true, false, false, true]);
-    expect([may("ping", "fe"), may("ping", "server"), may("bye", "peer")]).toEqual([true, true, true]);
+    expect([may("ping", "fe"), may("ping", "server"), may("bye", "fe")]).toEqual([true, true, true]);
   });
 
   it("keeps local-socket messages off other sessions", () => {
@@ -199,26 +195,20 @@ describe("protocol v1: wrong-role messages are refused", () => {
     for (const type of ["content.find", "content.found", "content.open", "content.file", "shell.screenshot", "shell.browser", "shell.install", "shell.quit", "shell.done"] as const) {
       const { message, sender } = samples[type];
       expect(refused(json(message), sender, remote).reason, type).toBe("role");
-      expect(refused(json(message), "peer", local).reason, type).toBe("role");
     }
   });
 
   it("refuses a scope stated by a front end, takes one from a peer", () => {
     const withScope = { ...samples.cmd.message, scope: "local" };
     expect(refused(json(withScope), "fe").reason).toBe("role");
-    const peer = decodeFrame(json({ ...withScope, scope: "reply" }), "peer", remote);
-    expect(peer.ok).toBe(true);
   });
 
   it("refuses messages without a schema as unsupported and pair.* outside a pairing session", () => {
     // M2 gave the content path a schema; prefs.* and fetch.* (M3/M5) still have none.
-    const prefs = refused(json({ t: "prefs.have", digest: hash("a") }), "peer");
+    const prefs = refused(json({ t: "prefs.have", digest: hash("a") }), "fe");
     expect(prefs.reason).toBe("unsupported");
     expect(prefs.bye.reason).toBe("role");
-    expect(refused(json({ t: "pair.hello" }), "fe").reason).toBe("role");
-    expect(refused(json({ t: "pair.join" }), "fe", { local: false, pairing: true }).reason).toBe("unsupported");
-    expect(refused(json(samples.sub.message), "fe", { local: false, pairing: true }).reason).toBe("role");
-    expect(decodeFrame(json(samples.ping.message), "fe", { local: false, pairing: true }).ok).toBe(true);
+    expect(refused(json({ t: "pair.hello" }), "fe").reason).toBe("unsupported");
   });
 });
 
