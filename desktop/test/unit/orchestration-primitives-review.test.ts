@@ -100,6 +100,7 @@ describe("PluginWorkers guards the review found untested", () => {
     expect(t.warns).toHaveLength(1);
     t.workers.ended("T2", 1, "completed", "done"); // 1 at work
     await expect(t.workers.send("p", "T2", "again")).resolves.toMatchObject({ run: 2 });
+    expect(t.sent).toEqual(["T2"]); // the warning does not stop the send: it still reaches the worker
     expect(t.warns).toHaveLength(2);
   });
 

@@ -305,6 +305,25 @@ describe("cursors, reset/snap and retired logIds (§8.3, D50)", () => {
     await link.dismiss(item.slot);
     expect(link.pending(BOT)).toEqual([]);
   });
+
+  it("a batch that starts one entry after the next one asks for a re-sub from the cursor (a gap of exactly one entry)", async () => {
+    const server = new FakeServer();
+    const clock = new FakeClock();
+    const { link } = await openLink(server, new MemoryFeStorage(), clock);
+    await flush();
+    server.push = () => {};
+    await link.submit(BOT, react("m1"));
+    await link.submit(BOT, react("m2"));
+    await flush();
+    const entries = server.entries(BOT);
+    expect(entries).toHaveLength(2);
+    const subsBefore = server.received.filter((m) => m.t === "sub").length;
+    server.send(server.batchOf(BOT, [entries[1]], entries[0].hash)); // seq 2 while the cursor is at 0
+    await flush();
+    const subs = server.received.filter((m) => m.t === "sub");
+    expect(subs.length).toBe(subsBefore + 1);
+    expect(subs[subs.length - 1]).toMatchObject({ stream: BOT, cursor: { seq: 0 } });
+  });
 });
 
 describe("connection states (§13.3)", () => {
