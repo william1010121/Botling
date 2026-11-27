@@ -113,6 +113,8 @@ export const isWorkerType = (type: string | null | undefined) =>
 /** The host kind of a subagent record held by a head of `engine`: a worker's own, else the head's. */
 export function workerHostKindFor(type: string | null | undefined, engine: Engine): WorkerHostKind | null {
   if (type === "claude-worker") return "claude-process";
+  if (type === "codex-worker") return "codex-thread";
+  if (type === "agy-worker") return "agy-acp";
   if (!isWorkerType(type)) return null;
   return engine === "agy" ? "agy-acp" : engine === "codex" ? "codex-thread" : null;
 }

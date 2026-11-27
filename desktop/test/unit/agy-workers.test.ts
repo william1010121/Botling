@@ -18,7 +18,7 @@ function harness(home=mkdtempSync(join(tmpdir(),'botling-agy-workers-')),resume=
 }
 it('worker tools launch only dedicated ACP sessions and forward permission/refusal/report identity',async()=>{
  const h=harness(),accepted=await h.m.tool('app_handoff',{instructions:'research only',name:'probe'});const id=accepted.task_id,w=h.starts[0]!;
- expect(w.config).toMatchObject({worker:true,resume:false});expect(w.config.systemPrompt).toContain('Do not delegate');
+ expect(w.config).toMatchObject({worker:true,resume:false});expect(w.config.systemPrompt).toContain('Never start subagents or workers');
  w.h.onItem({kind:'permission',requestId:'acp:1',tool:'write',summary:'write file',input:{path:'x'}});
  expect(h.events.at(-1)).toMatchObject({requestId:`worker:${id}:1:1`,workerId:id});expect(w.answers).toEqual([]);
  h.m.answer(`worker:${id}:1:1`,false,{path:'x'});expect(w.answers[0]).toEqual(['acp:1',false,{path:'x'},undefined]);

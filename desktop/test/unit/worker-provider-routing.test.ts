@@ -84,7 +84,7 @@ it("an Antigravity handoff starts the configured Codex executable, delivers its 
     codexConfig(_p,c) {
       launches.push({ model:c.codexModel, resume:c.resume });
       return { command:process.execPath, prefixArgs:[join(__dirname,"../fixtures/fake-codex.mjs")],
-        env:{FAKE_CODEX_INPUT:inputLog}, cwd:dir,sessionId:c.sessionId,resume:c.resume,threads:new CodexThreads(dir),instructions:c.systemPrompt,workerInstructions:null };
+        env:{FAKE_CODEX_INPUT:inputLog,FAKE_CODEX_LOG_MODEL:"1"}, cwd:dir,sessionId:c.sessionId,resume:c.resume,threads:new CodexThreads(dir),instructions:c.systemPrompt,workerInstructions:null };
     }, codexWorkerInstructions: () => "Test worker", emit(){},log(){},approvalTimeoutMs:100,idleMs:60000,interruptGraceMs:10 });
   const reports: {id:string;text:string;run:number}[] = [];
   const make = () => new AgyWorkers({command:"unused",cwd:dir,acpHome:dir,sessionId:"owner",resume:true,model:"agy-head"},
@@ -110,4 +110,46 @@ it("an Antigravity handoff starts the configured Codex executable, delivers its 
     expect(wire.find(line => line.kind==="resume").thread).toBe(start.thread);
     expect(launches).toEqual([{model:"gpt-6.2-sol",resume:false},{model:"gpt-6.2-sol",resume:true}]);
   } finally { await host.close(); await bot.shutdown({tidy:false}); }
+});
+
+it("a Codex coordinator receives a Claude Opus worker's report, then an unavailable ACP launch fails without accepting another task", async () => {
+  const dir = tempDir("codex-foreign"), profile = mainProfile(dir);
+  mkdirSync(profile.storeDir,{recursive:true});
+  const log = join(dir,"claude.jsonl");
+  const out: CodexOutput[] = [];
+  const bot = new Bot({ profile,deferStartup:true,ledger:new ProcessLedger(join(dir,"ledger.json")),
+    prompts:()=>({system:"test",codexWorkerSystem:"worker",headsRule:"",wake:"",tidy:"",handoff:"",resume:""}),
+    headConfig:(_p,c)=>({...c,cwd:dir,command:process.execPath,prefixArgs:[join(__dirname,"../fixtures/fake-claude.mjs")],allowedTools:[],env:{FAKE_CLAUDE_LOG:log}}),
+    agyConfig:(_p,c)=>{ expect(c).toMatchObject({worker:true,model:"gemini-4-neon-high",effort:null,bypassPermissions:false}); throw Error("ACP unavailable in fixture"); },
+    emit(){},log(){},approvalTimeoutMs:100,idleMs:60000,interruptGraceMs:10 });
+  const session = new CodexSession({cwd:dir,instructions:"test",workerInstructions:"worker",model:"gpt-6.2-sol",effort:"xhigh",
+    resumeThread:null,workerModel:null,restoredWorkers:[],ownerSession:"owner",workerCore:bot.workers.workerCore,asyncOutput:items=>out.push(...items)});
+  let seq=100;
+  const dispatch = async (engine:string, model:string) => {
+    const id = ++seq;
+    out.push(...session.receive(JSON.stringify({id,method:"item/tool/call",params:{threadId:"coord",turnId:"t1",callId:String(id),tool:"app_handoff",arguments:{name:"check",instructions:"/say route verified",engine,model}}})));
+    const receipt = await until(()=>out.find(item=>item.kind==="write" && item.value.id===id));
+    if(receipt.kind!=="write") throw Error("Missing tool receipt");
+    return receipt.value.result as {success:boolean;contentItems:{text:string}[]};
+  };
+  try {
+    session.start();
+    session.receive(JSON.stringify({id:1,result:{}}));
+    session.receive(JSON.stringify({id:2,result:{thread:{id:"coord"}}}));
+    const receipt = await dispatch("claude","opus");
+    expect(receipt.success).toBe(true);
+    const {task_id} = JSON.parse(receipt.contentItems[0]!.text);
+    const result = await until(()=>out.find(item=>item.kind==="write" && item.value.method==="turn/start"));
+    if(result.kind!=="write") throw Error("Missing report");
+    const params = result.value.params as {threadId:string;toolOutput:{output:string}};
+    expect(params.threadId).toBe("coord");
+    expect(JSON.parse(params.toolOutput.output)).toMatchObject({task_id,engine:"claude",run:1,status:"completed",report:expect.stringContaining("route verified")});
+    const args = JSON.parse(readFileSync(log,"utf8").trim()).args as string[];
+    expect(args[args.indexOf("--model")+1]).toBe("opus");
+    expect(args).not.toContain("--dangerously-skip-permissions");
+    const refused = await dispatch("agy","gemini-4-neon-high");
+    expect(refused.success).toBe(false);
+    expect(refused.contentItems[0]!.text).toContain("ACP unavailable in fixture");
+    expect(session.core.all()).toHaveLength(1);
+  } finally { await session.core.close(); await bot.shutdown({tidy:false}); }
 });

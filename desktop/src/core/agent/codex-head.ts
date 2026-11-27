@@ -437,7 +437,8 @@ export class CodexHead {
     this.stopEditors();
     this.closeInput();
     const results = await Promise.all([...this.editors.ending, ...(this.process ? [this.process.terminate({ graceMs })] : [])]);
-    return { killed: [...new Set(results.flatMap(result => result.killed))], forced: results.some(result => result.forced) };
+    await this.session.core.close();
+    return { killed: [...new Set(results.flatMap(result => result.killed))], forced: results.some(result => result.forced), ...(results.some(result => result.alive) ? { alive: true } : {}) };
   }
 }
 
@@ -469,6 +470,6 @@ export function codexWorkerHost(session: CodexSession, perform: (out: CodexOutpu
       perform(out);
       return answered;
     },
-    async close() { perform(session.closeWorkers()); },
+    async close() { perform(session.closeWorkers()); await session.core.close(); },
   };
 }

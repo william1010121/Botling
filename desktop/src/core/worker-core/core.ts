@@ -146,6 +146,7 @@ export class WorkerCore implements WorkerHost {
   private get queued() { return this.runs.queued; }
   private get activeReports() { return this.runs.activeReports; }
   private closed = false;
+  private closing?: Promise<void>;
   private lastPending: boolean | null = null;
   /** What each record last showed its projections (`projected`). */
   private shown = new Map<string, string>();
@@ -405,7 +406,7 @@ export class WorkerCore implements WorkerHost {
    * resumes its conversation once its processes are confirmed gone), then every adapter closes.
    */
   async close(): Promise<void> {
-    if (this.closed) return;
+    if (this.closed) return this.closing;
     const by = this.options.closeReason?.() ?? "quit";
     for (const r of this.records.values()) {
       if (r.status !== "running") continue;
@@ -420,7 +421,8 @@ export class WorkerCore implements WorkerHost {
     }
     this.closed = true;
     this.save();
-    await Promise.allSettled(this.options.adapters.map((adapter) => adapter.close()));
+    this.closing = Promise.allSettled(this.options.adapters.map((adapter) => adapter.close())).then(() => {});
+    await this.closing;
   }
 
   // ------------------------------------------------------------------------------------------
