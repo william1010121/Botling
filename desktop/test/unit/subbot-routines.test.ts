@@ -28,6 +28,8 @@ import { Bot } from "../../src/core/bot";
 import { projectProfile, type BotProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
 import { CodexSession, CodexThreads } from "../../src/core/agent/codex";
+import * as watch from "../../src/core/routine-watch";
+import { parseRoutine } from "../../src/core/routines";
 import { tempDir } from "../helpers";
 
 const bots: Bot[] = [];
@@ -183,4 +185,51 @@ it.each([
   await vi.waitFor(() => expect(fixture.sends.some(send => send.words.includes(task))).toBe(true));
   expect(fixture.sends.filter(send => send.words.includes(task)).map(send => send.engine)).toEqual([expected]);
   expect(after.snapshot().messages.filter(line => line.role === "bot").at(-1)?.engine).toBe(expected.toLowerCase());
+});
+
+it("delivers a Codex routine once during a pending manual handover to Claude", async () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  bot.settings.switchEngine("codex");
+  bot.ensureHead();
+  bot.settings.switchEngine("claude");
+  expect(bot.switchReady).toBe(true);
+  vi.spyOn(bot, "maintenance").mockResolvedValue("OK");
+  fixture.sends.length = 0;
+  const marker = "Fixture scheduled handover check";
+  bot.deliverTo("codex", marker, null, { routine: true, origin: "app" });
+  await vi.waitFor(() => expect(fixture.sends.some(send => send.words.includes(marker))).toBe(true));
+  expect(fixture.sends.filter(send => send.words.includes(marker)).map(send => send.engine)).toEqual(["Codex"]);
+  bot.send("Manual switch fixture");
+  await vi.waitFor(() => expect(fixture.sends.some(send => send.engine === "Claude" && send.words.includes("Manual switch fixture"))).toBe(true));
+});
+
+it("retries a watch after a definite route refusal and suppresses later duplicate wakes", async () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  const job = parseRoutine("* * * * * Watch fixture: !false")!;
+  const codex = bot.options.codexConfig;
+  const run = vi.spyOn(watch, "runWatch").mockResolvedValue({ exit: 1, output: "", timedOut: false, ranAt: Date.now() });
+  const wakes = () => fixture.sends.filter(send => send.words.includes('Your watch "Watch fixture"'));
+  const check = async () => {
+    bot.routines.startWatch("test-watch", job, "false", "codex");
+    bot.routines.startWatch("test-watch", job, "false", "codex");
+    await Promise.resolve();
+    await Promise.resolve();
+  };
+  fixture.sends.length = 0;
+  try {
+    bot.options.codexConfig = undefined;
+    await check();
+    expect(wakes()).toHaveLength(0);
+    bot.options.codexConfig = codex;
+    await check();
+    await vi.waitFor(() => expect(wakes().map(send => send.engine)).toEqual(["Codex"]));
+    await check();
+    expect(run).toHaveBeenCalledTimes(3);
+    expect(wakes()).toHaveLength(1);
+  } finally {
+    bot.options.codexConfig = codex;
+    run.mockRestore();
+  }
 });
