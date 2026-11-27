@@ -8,6 +8,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { workerAppTools } from "../../src/core/app-tools/registry";
 import { CLAUDE_APP_TOOLS } from "../../src/core/agent/claude-workers";
 import { AGY_APP_TOOLS, AgyMcpBridge } from "../../src/core/agent/agy-mcp";
 import { MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE } from "../../src/core/agent/codex";
@@ -18,6 +19,17 @@ const dirs: string[] = [];
 afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
 
 describe("app tools, byte for byte", () => {
+  it("only coordinators can discover models, with exactly one engine parameter", () => {
+    for (const engine of ["claude", "agy", "codex"] as const) {
+      expect(workerAppTools(engine).map(tool => tool.name)).not.toContain("app_list_models");
+    }
+    for (const tools of [CLAUDE_APP_TOOLS, AGY_APP_TOOLS, MANAGED_TOOLS]) {
+      expect(tools.find(tool => tool.name === "app_list_models")?.inputSchema).toEqual({
+        type: "object", properties: { engine: { type: "string", enum: ["claude", "codex", "agy"] } },
+        required: ["engine"], additionalProperties: false,
+      });
+    }
+  });
   it("Claude's MCP tools", () => {
     expect(pretty(CLAUDE_APP_TOOLS)).toBe(golden("claude"));
   });
@@ -50,6 +62,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools, and their signature (a change restarts every Codex coordinator thread)", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("e98c5b978a141f73959c6bd2da437d0a80ce3e029e532d2d264ca308eb15e2c8");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("a4804d36adeeeeda50c8f80bec0aecd78dba5ca9b3675709e2a61a0a83d8e912");
   });
 });

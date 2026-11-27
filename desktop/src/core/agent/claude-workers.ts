@@ -135,7 +135,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   prepare(request: HandoffRequest) {
     const definition = this.definition(request.type);
     if (definition && "error" in definition) throw new Error(definition.error);
-    if (request.model && request.model !== "fable" && request.model !== "default" && !isClaudeModel(request.model)) throw new Error(`Unknown model "${request.model}": ${CLAUDE_MODEL_HINT}.`);
+    if (request.model && !request.advertisedModel && request.model !== "fable" && request.model !== "default" && !isClaudeModel(request.model)) throw new Error(`Unknown model "${request.model}": ${CLAUDE_MODEL_HINT}.`);
     // An effort Claude does not take is not used (the worker runs at the one it would have had); the handoff says so.
     const wanted = typeof request.args.effort === "string" && request.args.effort.trim() ? request.args.effort.trim() : null;
     const effort = claudeEffort(wanted) ?? (wanted ? null : definition?.effort ?? null);

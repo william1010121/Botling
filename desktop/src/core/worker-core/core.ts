@@ -57,6 +57,8 @@ export interface WorkerCoreOptions {
   sink: WorkerSink;
   /** The first is the member's own kind (`workerHostKind`); a Codex member adds the component editor. */
   adapters: WorkerAdapter[];
+  /** IDs returned by this bot's last successful discovery of the destination engine. */
+  advertisedModel?: (engine: Engine, id: string) => boolean;
   workerRoute?: () => { engine: Engine; model: string | null } | undefined;
   /** M7-O04 (F6): called around every app_handoff with the handoff itself as `run`; it may refuse (throw) or change `args`. Absent: `run`. */
   admit?(kind: WorkerAdapterKind, args: HandoffArgs, run: (startedBy?: StartedBy) => Promise<HandoffResult>): Promise<HandoffResult>;
@@ -432,6 +434,10 @@ export class WorkerCore implements WorkerHost {
 
   get inPluginTurn(): boolean { return this.options.pluginTurn?.() === true; }
 
+  isAdvertisedModel(engine: Engine, id: string): boolean {
+    return !this.inPluginTurn && this.options.advertisedModel?.(engine, id) === true;
+  }
+
   /** Resolve the destination before the provider validates its own arguments. Continuations use the ledger. */
   route(args: HandoffArgs) {
     const fallback = this.options.workerRoute?.();
@@ -464,6 +470,7 @@ export class WorkerCore implements WorkerHost {
       type: firstText(args.subagent_type)?.trim() ?? null, model: firstText(args.model)?.trim() ?? null,
       engine: typeof args.engine === "string" ? args.engine : null, args,
     };
+    if (!by && request.model && this.isAdvertisedModel(adapter.engine, request.model)) request.advertisedModel = true;
     const prepared = adapter.prepare?.(request) ?? {};
     const r: WorkerLedgerRecord = {
       v: 3, id: this.options.newId?.() ?? randomUUID(), engine: prepared.engine ?? adapter.engine, adapter: kind, name: request.name, instructions,

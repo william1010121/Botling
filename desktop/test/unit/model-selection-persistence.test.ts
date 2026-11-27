@@ -1,4 +1,4 @@
-import { expect,it } from 'vitest';
+import { expect,it,vi } from 'vitest';
 import { mkdirSync,readFileSync,writeFileSync } from 'node:fs';
 import {join} from 'node:path';
 import {Bot} from '../../src/core/bot';
@@ -39,9 +39,11 @@ it('validates and routes discovery IPC without changing bot settings',async()=>{
  const {RENDERER_COMMANDS}=await import('../../src/contract');
  const {until}=await import('../helpers');
  const dir=tempDir('model-ipc'),messages:any[]=[],queries:any[]=[];
+ let status:'ready'|'signed-out'='ready';
+ let empty=false;
  const core=new Core({dataDir:dir,deferStartup:true,quitTidyMs:0,routineTickMs:0,watchMs:0,componentScanMs:0,waitingScanMs:0,
   headConfig(){throw Error('No inference authorized');},emit:m=>messages.push(m),
-  engineModels:async(engine,profile)=>{queries.push({engine,id:profile.id});return {status:'ready',source:'fixture runtime',models:[{id:'runtime-model',name:'Runtime model',isDefault:true,efforts:null}],message:'Catalog'};},
+  engineModels:async(engine,profile)=>{queries.push({engine,id:profile.id});return {status,source:'fixture runtime',models:empty ? [] : [{id:'runtime-model',name:'Runtime model',isDefault:true,efforts:null}],message:'Catalog'};},
  });
  const call=async(cmd:any,id:string)=>{core.receive({v:10,id,cmd});return await until(()=>messages.find(m=>m.id===id));};
  try {
@@ -52,7 +54,28 @@ it('validates and routes discovery IPC without changing bot settings',async()=>{
   const before=await call({type:'bot.settings',botId},'before');
   const result=await call({type:'engine.models',botId,engine:'agy'},'models');
   expect(result, JSON.stringify(result)).toMatchObject({ok:true,result:{status:'ready',models:[{id:'runtime-model'}]}});
-  expect(queries).toEqual([{engine:'agy',id:botId}]);
+  const bot=core.bots.get(botId)!;
+  const query=(args:Record<string,unknown>)=>bot.botTool('app_list_models',args,'coordinator');
+  await expect(query({engine:'agy'})).resolves.toEqual({engine:'agy', ...result.result});
+  await expect(bot.botTool('app_list_models',{engine:'agy'},'worker')).rejects.toThrow('coordinator');
+  for(const args of [{}, {engine:'constructor'}, {engine:'__proto__'}, {engine:'agy',command:'anything'}]) {
+    await expect(query(args)).rejects.toThrow('Supply only engine');
+  }
+  bot.turn={plugin:'example'} as NonNullable<Bot['turn']>;
+  try { await expect(query({engine:'agy'})).rejects.toThrow('plugin'); } finally {bot.turn=null;}
+  expect(queries).toEqual([{engine:'agy',id:botId},{engine:'agy',id:botId}]);
+  empty=true;
+  await expect(query({engine:'claude'})).resolves.toMatchObject({status:'ready',models:[]});
+  const engineModels=bot.options.engineModels!;
+  const pending=vi.spyOn(bot.options,'engineModels').mockImplementationOnce(async (...args)=>{
+    const value=await engineModels(...args);
+    bot.turn={plugin:'example'} as NonNullable<Bot['turn']>;
+    return value;
+  });
+  try {await expect(query({engine:'agy'})).rejects.toThrow('turn changed');} finally {bot.turn=null; pending.mockRestore();}
+  status='signed-out';
+  await expect(query({engine:'codex'})).rejects.toThrow('signed-out');
+  expect(queries.slice(-3)).toEqual([{engine:'claude',id:botId},{engine:'agy',id:botId},{engine:'codex',id:botId}]);
   expect((await call({type:'bot.settings',botId},'after')).result).toEqual(before.result);
   expect((await call({type:'engine.models',botId,engine:'invented'},'bad')).ok).toBe(false);
  }finally{await core.shutdown();}

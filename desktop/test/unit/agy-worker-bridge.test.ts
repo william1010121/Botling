@@ -9,14 +9,15 @@ vi.mock('../../src/core/process/tree',async original=>({...await original<any>()
 vi.mock('../../src/core/agent/agy-worker-router',()=>({createAgyWorkerHead:(config:any,handlers:any)=>{
  const worker={config,handlers,answers:[] as any[],stopped:false,start(){handlers.onItem({kind:'init',sessionId:config.sessionId});},send(){},answer(...args:any[]){this.answers.push(args);},async terminate(){this.stopped=true;return {killed:[],forced:false};}};fixture.workers.push(worker);return worker;
 }}));
+import type { BotToolRunner } from '../../src/core/bot-tools';
 import {AgyAcpHead} from '../../src/core/agent/agy-acp';
 const heads:AgyAcpHead[]=[];
 afterEach(async()=>{await Promise.all(heads.splice(0).map(h=>h.terminate()));fixture.workers.length=0;});
 const settle=()=>new Promise<void>(r=>setImmediate(r));
-async function setup(worker=false,routines?:(args:Record<string,unknown>)=>unknown){
+async function setup(worker=false,routines?:(args:Record<string,unknown>)=>unknown,browser?:BotToolRunner){
  const dir=mkdtempSync(join(tmpdir(),'agy-bridge-offline-')),cwd=join(dir,'workspace'),home=join(dir,'profile');mkdirSync(cwd);mkdirSync(home);
  const events:any[]=[],prompts:string[]=[],acknowledged:{available:boolean,ok:boolean,decide:boolean}={available:false,ok:true,decide:true};
- const head=new AgyAcpHead({command:'/never-spawned',cwd,acpHome:home,sessionId:'owner',resume:false,worker,canStartReport:()=>acknowledged.available,...(routines?{routines}:{})},{onItem:i=>events.push(i),onExit(){}});heads.push(head);
+ const head=new AgyAcpHead({command:'/never-spawned',cwd,acpHome:home,sessionId:'owner',resume:false,worker,browser,canStartReport:()=>acknowledged.available,...(routines?{routines}:{})},{onItem:i=>events.push(i),onExit(){}});heads.push(head);
  await (head as any).connectTools(cwd,home);
  (head as any).protocol={send:async(text:string)=>{
    prompts.push(text);
@@ -50,6 +51,25 @@ it('uncertain report reconciliation needs no approval card and never replays the
 it('worker profiles expose no nested worker transport even with fixture capability gates',async()=>{
  const h=await setup(true);expect(h.bridge.tools.map((t:any)=>t.name)).toEqual(['read_file','write_file','run_command']);
  h.bridge.grant('botling_app_handoff',{instructions:'forbidden'});await expect(h.bridge.invoke('app_handoff',{instructions:'forbidden'})).rejects.toThrow('Unsupported');expect(fixture.workers).toEqual([]);
+});
+
+it('lists runtime variants on the coordinator bridge and hands the selected exact ID to an ACP worker', async () => {
+ const id = 'provider-preview-high';
+ const browser: BotToolRunner = async (name, args, caller) => {
+   expect([name, args, caller]).toEqual(['app_list_models', {engine:'agy'}, 'coordinator']);
+   return {engine:'agy', status:'ready', models:[{id, name:'Preview (High)', efforts:null}]};
+ };
+ const {bridge} = await setup(false, undefined, browser);
+ const {tools} = await bridge.rpc('tools/list', {});
+ expect(tools.map((tool: {name:string}) => tool.name)).toContain('app_list_models');
+ const call = (name:string, args:Record<string,unknown>) => bridge.rpc('tools/call', {name, arguments:args});
+ const catalog = await call('app_list_models', {engine:'agy'});
+ expect(catalog.isError).toBe(false);
+ const {engine, models} = JSON.parse(catalog.content[0].text);
+ const receipt = await call('app_handoff', {engine, model:models[0].id, instructions:'offline fixture only'});
+ expect(receipt.isError).toBe(false);
+ expect(fixture.workers).toHaveLength(1);
+ expect(fixture.workers[0].config).toMatchObject({worker:true, workerEngine:'agy', model:id});
 });
 
 it('coordinator gets app_routines: the bot\'s store, no approval card; a worker does not',async()=>{

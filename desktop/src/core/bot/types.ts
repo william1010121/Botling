@@ -1,4 +1,5 @@
 // The types and constants of one bot in the core (moved out of bot.ts, M7-S15): what a session starts with, the options a Bot takes, the turn under way, approvals and denials.
+import type { ModelDiscovery, ModelEngine } from "../../contract/model-discovery";
 import type { AgyAcpHead } from "../agent/agy-acp";
 import type { AgyConfig } from "../agent/agy";
 import type { AgentPort } from "../agent-registry";
@@ -66,6 +67,7 @@ export interface SessionStartCodex extends SessionStart {
 }
 
 export interface BotOptions {
+  engineModels?: (engine: ModelEngine, profile: BotProfile) => Promise<ModelDiscovery>;
   profile: BotProfile;
   /** Startup timing only (core/phase-marks.ts): while the core makes its bots, the time of each construction step is added here; unset: nothing is measured. */
   buildTally?: import("../phase-marks").PhaseTally;

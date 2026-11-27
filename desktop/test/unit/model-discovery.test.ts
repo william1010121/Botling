@@ -24,6 +24,7 @@ require('readline').createInterface({input:process.stdin}).on('line',line=>{
 }
 it('normalizes provider IDs, rejects invalid IDs, removes hidden and duplicate choices',()=>{
  expect(normalizeModels('codex',[{id:'opaque',model:'slug',displayName:'Nice',supportedReasoningEfforts:[{reasoningEffort:'high'}]},{id:'duplicate',model:'slug'},{id:'hidden',hidden:true},{id:'bad\nID'}])).toEqual([{id:'slug',name:'Nice',isDefault:false,efforts:['high']}]);
+ expect(normalizeModels('claude',[{value:'--dangerously-skip-permissions'}])).toEqual([]);
  expect(normalizeModels('claude',[{value:'default'}])[0]?.isDefault).toBe(true);
  expect(normalizeModels('agy',[{modelId:'m'}],'m')[0]?.isDefault).toBe(true);
 });

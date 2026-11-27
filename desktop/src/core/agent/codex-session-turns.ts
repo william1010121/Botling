@@ -17,7 +17,7 @@ import type { StreamItem } from "./stream";
 import { movedTaskError, type WorkerInfo, type WorkerOwner, type WorkerSendResult } from "./workers";
 import { type ComponentEditorAdapter } from "./component-editor";
 import { WORKER_TOOLS } from "./codex-types";
-import { isBotTool } from "../bot-tools";
+import { isBotTool, LIST_MODELS_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { readCodexModels, resolveCodexModel } from "./codex-models";
 import { appRoutinesCall } from "../routines";
@@ -487,7 +487,7 @@ export class CodexSessionTurns {
       if (tool && isBotTool(tool) && WORKER_TOOLS.some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
     }
-    if (tool && isBotTool(tool)) {
+    if (tool && tool !== LIST_MODELS_TOOL && isBotTool(tool)) {
       // The bot tools (the user's browser pane, the Note): the coordinator's or a worker's call, answered by the bot.
       return [{ kind: "browser", rpcId, tool, args, ...(params.threadId !== this.threadId ? { worker: true } : {}) }];
     }
@@ -507,6 +507,13 @@ export class CodexSessionTurns {
     if (!this.threadId || !this.managed || this.stopped || (this.finishing && tool !== "app_task_checkpoint") || params.threadId !== this.threadId) {
       const response = reply({ error: "App handoff tools are available only to the active coordinator." }, false);
       return [{ kind: "write", value: response }];
+    }
+    if (tool === LIST_MODELS_TOOL) {
+      const turn = this.turn;
+      if (!turn?.id || turn.interruptAsked || params.turnId !== turn.id) {
+        return [{ kind: "write", value: reply({ error: "Model discovery requires the current Codex coordinator turn." }, false) }];
+      }
+      return [{ kind: "browser", rpcId, tool, args }];
     }
     if (tool === "app_monitor_start" && (!this.turn || params.turnId !== this.turn.id)) {
       return [{ kind: "write", value: reply({ error: "A monitor must be created by the current owning Codex turn." }, false) }];
@@ -559,7 +566,7 @@ export class CodexSessionTurns {
       // A model names one Codex offers (slug, display name or short name such as "luna"); any other is refused.
       let model: string | null = null;
       if (args.role !== "component-editor" && typeof args.model === "string" && args.model.trim()) {
-        const resolved = resolveCodexModel(args.model, (this.config.workerModels ?? readCodexModels)());
+        const resolved = this.core.isAdvertisedModel("codex", args.model) ? { model: args.model } : resolveCodexModel(args.model, (this.config.workerModels ?? readCodexModels)());
         if ("error" in resolved) {
           const refused = reply({ error: `${resolved.error} No worker was started.` }, false);
           this.toolReplies.set(cacheKey, { intent, response: refused });

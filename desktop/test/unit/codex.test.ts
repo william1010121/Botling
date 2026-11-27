@@ -5,7 +5,10 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CodexSession, CodexThreads, handbackFallback, MANAGED_TOOL_SIGNATURE, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
-import { INTERRUPTED_REPORT, NO_REPORT } from "../../src/core/worker-core";
+import { INTERRUPTED_REPORT, NO_REPORT, WorkerCore } from "../../src/core/worker-core";
+import { Bot } from "../../src/core/bot";
+import { ProcessLedger } from "../../src/core/process/ledger";
+import { mainProfile } from "../../src/core/store/workspace";
 import { desktop, tempDir } from "../helpers";
 
 const recordings: Record<string, string[]> = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "codex-recordings.json"), "utf8"));
@@ -41,7 +44,7 @@ describe("Codex head: one coordinator thread", () => {
     const thread = out.params("thread/start");
     expect(thread).toMatchObject({ cwd: "/tmp/bot", approvalPolicy: "on-request", approvalsReviewer: "auto_review", sandbox: "workspace-write", developerInstructions: "You are a test bot.", environments: [] });
     expect(thread.config).toEqual({ "features.multi_agent": false, "agents.enabled": false, "features.shell_tool": false, web_search: "disabled", "auto_review.extra_policy": expect.any(String) });
-    expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"]);
+    expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"]);
     expect(out.all.find((o) => o.kind === "thread")).toEqual({ kind: "thread", id: "01a1640c-e2db-7742-998a-553a14d4336f" });
     expect(out.params("turn/start")).toMatchObject({ input: [{ type: "text", text: "Reply with the single word: hello" }], effort: "high" });
   });
@@ -465,6 +468,61 @@ it("takes an effort on app_handoff: the handoff's, else the Codex workers' setti
   expect(started.writes.find((write) => write.method === "turn/start").params.effort).toBe("medium");
 });
 
+it("dispatches discovery and updates advertised models only for the active coordinator turn", async () => {
+  const dir = tempDir("codex-discovery-turn");
+  const profile = mainProfile(dir);
+  mkdirSync(profile.storeDir, { recursive: true });
+  let queries = 0;
+  const bot = new Bot({
+    profile, deferStartup: true, ledger: new ProcessLedger(join(dir, "ledger.json")),
+    headConfig() { throw Error("Unexpected engine launch"); }, prompts() { throw Error("Unexpected prompt"); },
+    emit() {}, log() {}, approvalTimeoutMs: 100, idleMs: 60000, interruptGraceMs: 10,
+    engineModels: async () => {
+      const id = `preview-${++queries}`;
+      return { status: "ready", source: "fixture", message: "", models: [{ id, name: id, efforts: null, isDefault: false }] };
+    },
+  });
+  const session = new CodexSession(config({ workerCore: options => bot.workers.workerCore(options, {}) }));
+  const query = async (turnId?: string | null) => {
+    const request = JSON.parse(toolCall("app_list_models", { engine: "codex" }));
+    request.params.turnId = turnId;
+    const outputs = session.receive(JSON.stringify(request));
+    for (const output of outputs) {
+      if (output.kind === "browser") await bot.botTool(output.tool, output.args, output.worker ? "worker" : "coordinator");
+    }
+    return outputs;
+  };
+  const refused = [expect.objectContaining({ kind: "write", value: expect.objectContaining({ result: expect.objectContaining({ success: false }) }) })];
+  try {
+    ready(session);
+    session.send("First catalog");
+    // The turn exists but Codex hasn't confirmed its id. Two null ids cannot authorize a call.
+    expect(await query(null)).toEqual(refused);
+    session.receive(note("turn/started", { threadId: COORD, turn: { id: "t1" } }));
+    await query("t1");
+    expect(queries).toBe(1);
+    session.receive(note("turn/completed", { threadId: COORD, turn: { id: "t1", status: "completed" } }));
+    expect(await query("t1")).toEqual(refused);
+    session.send("Next catalog");
+    session.receive(note("turn/started", { threadId: COORD, turn: { id: "t2" } }));
+    expect(await query("t1")).toEqual(refused);
+    expect(await query()).toEqual(refused);
+    expect(queries).toBe(1);
+    expect(session.core.isAdvertisedModel("codex", "preview-1")).toBe(true);
+    expect(session.core.isAdvertisedModel("codex", "preview-2")).toBe(false);
+
+    await query("t2");
+    session.interrupt();
+    expect(await query("t2")).toEqual(refused);
+    expect(queries).toBe(2);
+    expect(session.core.isAdvertisedModel("codex", "preview-2")).toBe(true);
+    expect(session.core.isAdvertisedModel("codex", "preview-1")).toBe(false);
+  } finally {
+    await session.core.close();
+    await bot.shutdown({ tidy: false });
+  }
+});
+
 it("takes a Codex model on app_handoff (a listed slug, or a short name like luna); the worker's thread starts on it", () => {
   const models = () => [
     { slug: "gpt-6.1-sol", displayName: "GPT-6.1-Sol", listed: true },
@@ -472,7 +530,8 @@ it("takes a Codex model on app_handoff (a listed slug, or a short name like luna
     { slug: "gpt-6-luna", displayName: "GPT-6-Luna", listed: true },
     { slug: "gpt-5.6-luna", displayName: "GPT-5.6-Luna", listed: true },
   ];
-  const session = new CodexSession(config({ model: "coordinator", workerModel: "gpt-6.1-sol", workerModels: models }));
+  const session = new CodexSession(config({ model: "coordinator", workerModel: "gpt-6.1-sol", workerModels: models,
+    workerCore: options => new WorkerCore({...options, advertisedModel:(engine,id)=> engine==="codex" && id==="runtime/CaseSensitive"}) }));
   ready(session);
   session.send("Review");
   session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
@@ -480,6 +539,13 @@ it("takes a Codex model on app_handoff (a listed slug, or a short name like luna
     const handed = new Out(session.receive(toolCall("app_handoff", { instructions: "Work", ...args })));
     return { answer: receipt(handed), start: handed.writes.find((write) => write.method === "thread/start") };
   };
+  expect(session.receive(toolCall("app_list_models",{engine:"codex"}))).toEqual([
+    expect.objectContaining({kind:"browser",tool:"app_list_models",args:{engine:"codex"}}),
+  ]);
+  const foreign=JSON.parse(toolCall("app_list_models",{engine:"codex"}));
+  foreign.params.threadId="worker";
+  expect(new Out(session.receive(JSON.stringify(foreign))).writes[0].result.success).toBe(false);
+  expect(hand({model:"runtime/CaseSensitive"}).start.params.model).toBe("runtime/CaseSensitive");
   const exact = hand({ model: "gpt-6-luna" });
   expect(exact.start.params.model).toBe("gpt-6-luna");
   expect(exact.answer).toMatchObject({ status: "accepted", model: "gpt-6-luna" });
