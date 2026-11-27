@@ -86,6 +86,7 @@ export class CoreBots {
       deferStartup: options.deferStartup && !this.activated,
       ...(this.host.buildTally ? { buildTally: this.host.buildTally } : {}),
       headConfig: options.headConfig,
+      engineModels: options.engineModels,
       agyConfig: options.agyConfig ? (p, config) => options.agyConfig!(p, { ...config, rules: () => this.host.orchestrationRules() }) : options.agyConfig,
       orchestrationRules: () => this.host.orchestrationRules(),
       shotCommand: () => options.shotCommand ?? null,

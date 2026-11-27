@@ -11,7 +11,7 @@ import type { ModelDiscovery, ModelEngine, DiscoveredModel } from '../../contrac
 type Obj = Record<string, any>;
 export const MODEL_SOURCES = { claude: 'Claude Code initialization', codex: 'Codex app-server model/list', agy: 'Antigravity ACP session/new' };
 export const discoveryFailure = (engine: ModelEngine, status: ModelDiscovery['status'], message: string): ModelDiscovery => ({ status, models: [], source: MODEL_SOURCES[engine], message });
-const validId = (id: unknown): id is string => typeof id === 'string' && id.length <= 200 && /^[A-Za-z0-9_.:/-]+$/.test(id);
+const validId = (id: unknown): id is string => typeof id === 'string' && id.length <= 200 && /^(?!-)[A-Za-z0-9_.:/-]+$/.test(id);
 export function normalizeModels(engine: ModelEngine, values: unknown, defaultId?: string): DiscoveredModel[] {
   if (!Array.isArray(values)) return [];
   const seen = new Set<string>();

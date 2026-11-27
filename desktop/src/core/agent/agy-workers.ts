@@ -98,7 +98,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const rawEffort=typeof request.args.effort==='string'?request.args.effort.trim():'';
     if(rawEffort&&!AGY_WORKER_EFFORTS.includes(rawEffort))throw new Error(`Unsupported ${engine==='codex'?'Codex':'Antigravity'} worker effort: ${rawEffort}. Choose low, medium, high, or xhigh.`);
     const engineData:{model?:string;effort?:string}={};
-    if(rawModel && this.engine === 'codex'){
+    if(rawModel && this.engine === 'codex' && !request.advertisedModel){
       // A full GPT id comes from model/list. A stale CLI cache must not reject a newer advertised id.
       const resolved=resolveCodexModel(rawModel,/^gpt-[a-z0-9.-]+$/.test(rawModel)?null:readCodexModels());
       if('error' in resolved)throw new Error(resolved.error);

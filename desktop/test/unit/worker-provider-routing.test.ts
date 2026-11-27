@@ -82,7 +82,7 @@ function agyCodexFixture() {
   const native = coreProcessOptions({ env: { BOTLING_AGENT:"fake", BOTLING_FAKE_CODEX:join(__dirname,"../fixtures/fake-codex.mjs") },
     dataDir:dir, outDir:dir, emit(){}, log(){}, node:null, sealer:null, app:undefined as never });
   const launches: { model: string | null; resume: boolean }[] = [];
-  const bot = new Bot({prompts: () => ({system:"test",codexWorkerSystem:"worker",headsRule:"",wake:"",tidy:"",handoff:"",resume:""}), profile,deferStartup:true,ledger:new ProcessLedger(join(dir,"ledger.json")),
+  const bot = new Bot({engineModels:async()=>({status:"ready",source:"test runtime",message:"Catalog",models:[{id:"runtime/CaseSensitive",name:"Preview",isDefault:false,efforts:null}]}),prompts: () => ({system:"test",codexWorkerSystem:"worker",headsRule:"",wake:"",tidy:"",handoff:"",resume:""}), profile,deferStartup:true,ledger:new ProcessLedger(join(dir,"ledger.json")),
     launch: () => launchSettings(readSettings(settings)), headConfig() {throw Error("unexpected Claude launch");},
     codexConfig(_p,c) {
       launches.push({ model:c.codexModel, resume:c.resume });
@@ -166,6 +166,13 @@ it("uses the saved target Codex preferences on the wire beneath route and single
   try {
     route(null);
     expect(await launch()).toEqual({model:"gpt-6.1-sol",effort:"high",serviceTier:"priority"});
+    await expect(host.tool("app_handoff",{engine:"codex",model:"runtime/CaseSensitive",instructions:"invalid",advertisedModel:true})).rejects.toThrow("Unknown Codex model");
+    const catalog=await bot.botTool("app_list_models",{engine:"codex"}) as {engine:string;models:{id:string}[]};
+    const fromPlugin={engine:"codex",model:catalog.models[0].id,instructions:"plugin request"};
+    bot.turn={plugin:"example"} as NonNullable<Bot["turn"]>;
+    try { await expect(host.tool("app_handoff",fromPlugin)).rejects.toThrow("Unknown Codex model"); }
+    finally { bot.turn=null; }
+    expect(await launch({engine:catalog.engine,model:catalog.models[0].id})).toMatchObject({model:"runtime/CaseSensitive"});
     route("gpt-6.2-sol");
     expect(await launch()).toEqual({model:"gpt-6.2-sol",effort:"high",serviceTier:"priority"});
     expect(await launch({model:"gpt-6.2-astra",effort:"medium"})).toEqual({model:"gpt-6.2-astra",effort:"medium",serviceTier:"priority"});
@@ -178,7 +185,7 @@ it("uses the saved target Codex preferences on the wire beneath route and single
   } finally { await host.close(); await bot.shutdown({tidy:false}); }
 });
 
-it("a Codex coordinator receives a Claude Opus worker's report, then an unavailable ACP launch fails without accepting another task", async () => {
+it("a Codex coordinator receives a worker's report on a discovered Claude model, then an unavailable ACP launch fails without accepting another task", async () => {
   const dir = tempDir("codex-foreign"), profile = mainProfile(dir);
   mkdirSync(profile.storeDir,{recursive:true});
   const log = join(dir,"claude.jsonl");
@@ -186,6 +193,7 @@ it("a Codex coordinator receives a Claude Opus worker's report, then an unavaila
   const bot = new Bot({ profile,deferStartup:true,ledger:new ProcessLedger(join(dir,"ledger.json")),
     prompts:()=>({system:"test",codexWorkerSystem:"worker",headsRule:"",wake:"",tidy:"",handoff:"",resume:""}),
     headConfig:(_p,c)=>({...c,cwd:dir,command:process.execPath,prefixArgs:[join(__dirname,"../fixtures/fake-claude.mjs")],allowedTools:[],env:{FAKE_CLAUDE_LOG:log}}),
+    engineModels:async()=>({status:"ready",source:"test runtime",message:"Catalog",models:[{id:"provider-preview",name:"Preview",isDefault:false,efforts:null}]}),
     agyConfig:(_p,c)=>{ expect(c).toMatchObject({worker:true,model:"gemini-4-neon-high",effort:null,bypassPermissions:false}); throw Error("ACP unavailable in fixture"); },
     emit(){},log(){},approvalTimeoutMs:100,idleMs:60000,interruptGraceMs:10 });
   const session = new CodexSession({cwd:dir,instructions:"test",workerInstructions:"worker",model:"gpt-6.2-sol",effort:"xhigh",
@@ -203,7 +211,10 @@ it("a Codex coordinator receives a Claude Opus worker's report, then an unavaila
     session.receive(JSON.stringify({id:1,result:{}}));
     session.receive(JSON.stringify({id:2,result:{thread:{id:"coord"}}}));
     bot.configure({subagentModel:"sonnet",subagentEffort:"medium",efforts:{codex:"xhigh",claude:"low"}});
-    const receipt = await dispatch("claude","opus","max");
+    const catalog=await bot.botTool("app_list_models",{engine:"claude"}) as {models:{id:string}[]};
+    await expect(session.core.handoff("claude-process", {instructions:"plugin request",model:catalog.models[0].id},
+      {plugin:"example",hash:"1234abcd"})).rejects.toThrow("Unknown model");
+    const receipt = await dispatch("claude",catalog.models[0].id,"max");
     expect(receipt.success).toBe(true);
     const {task_id} = JSON.parse(receipt.contentItems[0]!.text);
     const result = await until(()=>out.find(item=>item.kind==="write" && item.value.method==="turn/start"));
@@ -212,7 +223,7 @@ it("a Codex coordinator receives a Claude Opus worker's report, then an unavaila
     expect(params.threadId).toBe("coord");
     expect(JSON.parse(params.toolOutput.output)).toMatchObject({task_id,engine:"claude",run:1,status:"completed",report:expect.stringContaining("route verified")});
     const args = JSON.parse(readFileSync(log,"utf8").trim()).args as string[];
-    expect(args[args.indexOf("--model")+1]).toBe("opus");
+    expect(args[args.indexOf("--model")+1]).toBe("provider-preview");
     expect(args[args.indexOf("--effort")+1]).toBe("max");
     expect(args).not.toContain("--dangerously-skip-permissions");
     const refused = await dispatch("agy","gemini-4-neon-high");

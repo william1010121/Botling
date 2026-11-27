@@ -25,7 +25,11 @@ export interface HandoffArgs {
 }
 
 /** What the core read from HandoffArgs, for `prepare`. */
-export interface HandoffRequest { instructions: string; name: string; type: string | null; model: string | null; engine: string | null; args: HandoffArgs }
+export interface HandoffRequest {
+  instructions: string; name: string; type: string | null; model: string | null; engine: string | null; args: HandoffArgs;
+  /** The host matched this exact model against the destination runtime's catalog for this coordinator. */
+  advertisedModel?: boolean;
+}
 
 /** Whether an interrupted worker's old processes / turns are gone. "blocked" keeps follow-ups refused, with the reason. */
 export type RecoverResult = { state: "clean" } | { state: "blocked"; reason: string };

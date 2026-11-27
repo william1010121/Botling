@@ -13,7 +13,7 @@ import { ClaudeWorkerAdapter, type ClaudeWorkersOptions, ClaudeWorkers, DEFAULT_
 import { hostKind, type ApprovalAnswerer, type HostFacts, type StartupHost } from "../agent-registry";
 import type { BackgroundKind } from "../background-tasks";
 import type { Bot, Status } from "../bot";
-import { COMPONENT_USAGE_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
+import { COMPONENT_USAGE_TOOL, LIST_MODELS_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
 import { isBrowserTool } from "../../browser-bot";
 import { runBrowserTool } from "../browser-tools";
 import { CallInWorkBook, type CallInRelay } from "../call-in-work";
@@ -246,6 +246,7 @@ export class BotWorkers {
       .map(engine => this.foreignAdapter(engine, options.ownerSessionId, options.sink.item));
     const core = new WorkerCore({
       ...options, adapters: [...options.adapters, ...extra],
+      advertisedModel: (engine, id) => this.advertisedModels.get(engine)?.has(id) === true,
       workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
       store: new WorkerLedger(this.workerLedgerFile, legacy),
       projected: (record) => this.projectWorker(record),
@@ -368,12 +369,32 @@ export class BotWorkers {
     });
   }
 
+  // Exact IDs for subsequent handoff validation only. Each tool call queries the runtime.
+  private readonly advertisedModels = new Map<Engine, Set<string>>();
+
   /**
    * A bot tool call from this bot's head or one of its workers (core/bot-tools.ts): the browser tools read the user's
    * pane beside this bot's chat (saved data goes to the bot's own `.bot/browser/`); the Note tools read this project's
    * Notes and change this bot's own (a worker only reads).
    */
   async botTool(name: BotToolName, args: Record<string, unknown>, caller: ToolCaller = "coordinator"): Promise<unknown> {
+    if (name === LIST_MODELS_TOOL) {
+      if (caller !== "coordinator" || this.turn?.plugin) throw new Error("Model discovery requires a coordinator outside a plugin turn.");
+      const engine = args?.engine;
+      if (!args || !Object.hasOwn(args, "engine") || Object.keys(args).length !== 1 || (engine !== "agy" && engine !== "claude" && engine !== "codex")) {
+        throw new Error("Supply only engine (agy, claude or codex).");
+      }
+      if (!this.options.engineModels) throw new Error("Model discovery is unavailable in this runtime.");
+      const turn = this.turn;
+      const result = await this.options.engineModels(engine, this.owner.profile);
+      if (this.turn !== turn || this.turn?.plugin) throw new Error("The coordinator turn changed during model discovery.");
+      if (result.status !== "ready") {
+        this.advertisedModels.delete(engine);
+        throw new Error(`${engine} model discovery (${result.status}): ${result.message}`);
+      }
+      this.advertisedModels.set(engine, new Set(result.models.map(model => model.id)));
+      return { engine, ...result };
+    }
     if (isNoteTool(name)) return runNoteTool(name, args, { botId: this.owner.profile.id, caller });
     if (name === COMPONENT_USAGE_TOOL) return this.componentUsage(args, caller);
     if (!isBrowserTool(name)) throw new Error(`Unknown app tool ${name}.`);
