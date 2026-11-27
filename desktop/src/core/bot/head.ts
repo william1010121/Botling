@@ -58,9 +58,7 @@ export class BotHead {
   private get turn(): Turn | null { return this.host.turn; }
   private get turns() { return this.host.turns; }
   private get ignoreResults(): number { return this.host.ignoreResults; }
-  private get switchTo(): Engine | null { return this.host.switchTo; }
   private add(record: ChatRecord, options?: { archive?: boolean }) { this.host.add(record, options); }
-  private becomeEngine(to: Engine) { this.host.becomeEngine(to); }
   private begin(turn: Turn, head?: AgentHead) { this.host.begin(turn, head); }
   private botTool(name: BotToolName, args: Record<string, unknown>, caller?: ToolCaller): Promise<unknown> { return this.host.botTool(name, args, caller); }
   private claudeWorkersOn(): boolean { return this.host.workers.claudeWorkersOn(); }
@@ -166,7 +164,7 @@ export class BotHead {
     this.requireEngineRoute(this.engine, this.owner.engine);
     if (this.head?.running) return this.head;
     // It fell asleep before its switch of engine was done: it wakes on the new one.
-    if (this.switchTo) { const to = this.switchTo; this.host.settings.clearSwitchTo(); this.becomeEngine(to); }
+    this.host.settings.applySleepingSwitch();
     this.requireEngineRoute(this.engine, this.owner.engine);
     this.host.releaseRestart();
     this.loadedPluginStamp = this.options.pluginStamp?.() ?? null;

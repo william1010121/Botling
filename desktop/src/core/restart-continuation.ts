@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { writeFileAtomic } from "./durable/atomic";
 import { specTrace } from "./spec-trace";
 import type { SwapEntry, SwapQueued } from "./hot-swap";
+import { isEngine } from "./heads";
 import type { WorkerRecord } from "./agent/codex";
 
 export const RESTART_FILE = "restart-continuation.json";
@@ -76,6 +77,7 @@ function validEntry(e: RestartEntry): boolean {
     && (e.blocked === undefined || typeof e.blocked === "string")
     && (e.plugin === undefined || typeof e.plugin === "string")
     && Array.isArray(e.queued) && e.queued.every(q => q && typeof q.words === "string"
+      && (q.routineEngine === undefined || isEngine(q.routineEngine))
       && ["user", "app", "background"].includes(q.origin) && typeof q.turnId === "string"
       && typeof q.messageId === "string" && (q.userId === null || typeof q.userId === "string") && (q.plugin === undefined || typeof q.plugin === "string"))
     && (e.claudeWorkers === undefined || Array.isArray(e.claudeWorkers) && e.claudeWorkers.every(id => typeof id === "string"))

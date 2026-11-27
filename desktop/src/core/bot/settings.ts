@@ -59,7 +59,6 @@ export class BotSettings {
   // ---- Owned state ----
   headsSettings!: Heads;
   switchTo: Engine | null = null;
-  /** The switch of engine that waited for the head to end is taken (or is not wanted any more). */
   clearSwitchTo() { this.switchTo = null; }
   switching = false;
 
@@ -251,10 +250,18 @@ export class BotSettings {
   switchEngine(to: Engine) {
     if (to === this.engine && !this.switchTo) return;
     if (to === this.engine) { this.switchTo = null; return; }
-    if (this.head?.running) { this.switchTo = to; return; }
-    this.switchTo = null;
-    this.becomeEngine(to);
+    this.switchTo = to;
+    if (!this.applySleepingSwitch()) return;
     this.add({ id: newId(), role: "divider", text: `Switched to ${displayName(to)}`, date: toSwiftDate() });
+  }
+
+  /** A live runner or a routine already claimed by this engine keeps the manual switch pending. */
+  applySleepingSwitch(): boolean {
+    const to = this.switchTo;
+    if (!to || this.head?.running || this.turn?.routineEngine) return false;
+    this.clearSwitchTo();
+    this.becomeEngine(to);
+    return true;
   }
 
   /** Its head is `to` now; the next head is a new session. */

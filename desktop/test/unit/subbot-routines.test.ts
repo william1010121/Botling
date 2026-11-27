@@ -10,16 +10,16 @@ const fixture = vi.hoisted(() => {
     running = false; pid = 0; exited = Promise.resolve(); completionDependencies: any[] = []; sent: string[] = [];
     constructor(readonly config: any, readonly handlers: any) {}
     start() { this.running = true; queueMicrotask(() => this.handlers.onItem({ kind: "init", sessionId: this.config.sessionId })); }
-    send(text: string) {
+    send(text: string, messageId: string) {
       this.sent.push(text);
-      fixture.sends.push({ engine: this.constructor.name, words: text });
+      fixture.sends.push({ engine: this.constructor.name, words: text, messageId });
       this.handlers.onItem({ kind: "assistantText", text: "fixture reply" });
     }
     steer(text: string) { this.sent.push(text); return true; }
     finish() { this.running = false; this.handlers.onExit({ code: 0, signal: null, stderr: "", expected: true, silent: false }); }
     async terminate() { this.finish(); return { killed: [], forced: false }; }
   }
-  return { Head, sends: [] as { engine: string; words: string }[] };
+  return { Head, sends: [] as { engine: string; words: string; messageId: string }[] };
 });
 vi.mock("../../src/core/agent/head", async (original) => ({ ...await original<any>(), ClaudeHead: class Claude extends fixture.Head {} }));
 vi.mock("../../src/core/agent/codex", async (original) => ({ ...await original<any>(), CodexHead: class Codex extends fixture.Head {} }));
@@ -29,8 +29,8 @@ import { projectProfile, type BotProfile } from "../../src/core/store/workspace"
 import { botPrompts } from "../../src/core/prompts";
 import { CodexSession, CodexThreads } from "../../src/core/agent/codex";
 import * as watch from "../../src/core/routine-watch";
-import { RestartJournal } from "../../src/core/restart-continuation";
-import { writeHandover, takeHandover } from "../../src/core/hot-swap";
+import { RESTART_FILE, RestartJournal } from "../../src/core/restart-continuation";
+import { SWAP_FILE, writeHandover, takeHandover } from "../../src/core/hot-swap";
 import { parseRoutine } from "../../src/core/routines";
 import { tempDir } from "../helpers";
 
@@ -285,6 +285,10 @@ it.each(["restart", "swap"] as const)("%s journal restores the queued routine to
   const marker = "Routine waiting across core replacement";
   const routine = before.deliverTo("codex", marker, null, { origin: "app", routine: true });
   expect(before.queue).toContain(routine);
+  // A regular user turn still writes the v1 queued shape (no routine metadata).
+  const manual = "Manual waiting across core replacement";
+  const manualTurnId = before.send(manual).turnId;
+  const manualLine = before.queue.find(turn => turn.id === manualTurnId)!.userId;
   const journal = new RestartJournal(root);
   if (kind === "swap") writeHandover(root, before.swapEntries(false));
   else {
@@ -306,4 +310,30 @@ it.each(["restart", "swap"] as const)("%s journal restores the queued routine to
   recover();
   recover();
   await vi.waitFor(() => expect(fixture.sends.filter(send => send.words.includes(marker)).map(send => send.engine)).toEqual(["Codex"]));
+  expect(after.partners.get("codex")?.turn).toMatchObject({ routine: true, routineEngine: "codex" });
+  await vi.waitFor(() => expect(fixture.sends.filter(send => send.messageId === manualLine).map(send => send.engine)).toEqual(["Claude"]));
+  expect(after.turn?.routineEngine).toBeUndefined();
+});
+
+it.each(["restart", "swap"] as const)("%s refuses an unknown saved routine target", kind => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  bot.holdForSwap(true);
+  bot.deliverTo("claude", "Malformed routing fixture", null, { origin: "app", routine: true });
+  const journal = new RestartJournal(root);
+  if (kind === "swap") writeHandover(root, bot.swapEntries(false));
+  else {
+    journal.prepare(bot.restartEntries());
+    journal.ready();
+  }
+  const file = join(root, kind === "swap" ? SWAP_FILE : RESTART_FILE);
+  const snapshot = JSON.parse(readFileSync(file, "utf8"));
+  snapshot.entries[0].queued[0].routineEngine = "unknown";
+  writeFileSync(file, JSON.stringify(snapshot));
+  if (kind === "swap") expect(takeHandover(root)?.entries[0]?.queued).toEqual([]);
+  else {
+    const deliver = vi.fn();
+    expect(() => journal.recover(deliver, vi.fn())).toThrow("unreadable");
+    expect(deliver).not.toHaveBeenCalled();
+  }
 });

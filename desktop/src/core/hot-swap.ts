@@ -10,7 +10,7 @@ import { NOTE_CONTINUE } from "./prompt-arch/notes";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "./durable/atomic";
-import type { Engine } from "./heads";
+import { isEngine, type Engine } from "./heads";
 
 export const SWAP_FILE = "swap-handover.json";
 /** A handover older than this is stale (the swap went wrong long ago): not applied. */
@@ -20,7 +20,7 @@ export const SWAP_MAX_AGE_MS = 15 * 60_000;
 export const CONTINUE_NOTE = NOTE_CONTINUE;
 
 /** `plugin`: the plugin (not shipped) the turn stems from (M7-O05, `Turn.plugin`): it goes with the turn, so a swap does not make it the user's. */
-export interface SwapQueued { words: string; userId: string | null; origin: string; plugin?: string }
+export interface SwapQueued { words: string; userId: string | null; origin: string; plugin?: string; routineEngine?: Engine }
 
 export interface SwapEntry {
   /** The bot whose chat it is (the primary's id for a partner head). */
@@ -120,8 +120,8 @@ export function takeHandover(dataDir: string, now = Date.now(), maxAgeMs = SWAP_
     if (!item || typeof item.botId !== "string" || !ENGINES.has(item.engine as string)) continue;
     const sessionId = typeof item.sessionId === "string" && SESSION.test(item.sessionId) ? item.sessionId : null;
     const queued = Array.isArray(item.queued) ? item.queued.slice(0, 50).flatMap((turn: Partial<SwapQueued>) =>
-      turn && typeof turn.words === "string" && typeof turn.origin === "string"
-        ? [{ words: turn.words.slice(0, 200_000), userId: typeof turn.userId === "string" ? turn.userId : null, origin: turn.origin, ...pluginOf(turn.plugin) }] : []) : [];
+      turn && typeof turn.words === "string" && typeof turn.origin === "string" && (turn.routineEngine === undefined || isEngine(turn.routineEngine))
+        ? [{ words: turn.words.slice(0, 200_000), userId: typeof turn.userId === "string" ? turn.userId : null, origin: turn.origin, ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}), ...pluginOf(turn.plugin) }] : []) : [];
     entries.push({ botId: item.botId, engine: item.engine as Engine, sessionId, continue: item.continue === true, queued, ...pluginOf(item.plugin) });
   }
   return { v: 1, at: value.at, entries };

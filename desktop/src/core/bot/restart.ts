@@ -16,12 +16,22 @@ import { ownProcessWorker } from "../agent/workers";
 import type { Bot } from "../bot";
 import type { BotContext } from "./context";
 import { displayName, type Engine } from "../heads";
-import { CONTINUE_NOTE, type SwapEntry } from "../hot-swap";
+import { CONTINUE_NOTE, type SwapEntry, type SwapQueued } from "../hot-swap";
 import { PLUGINS_RESTART, type AgentHead, type BotOptions, type Origin, type Turn } from "./types";
 import { RESEND_WAITING, RESTART_NOTE, restartPausedNotice, type RestartEntry } from "../restart-continuation";
 import { newId, toSwiftDate } from "../store/records";
 import type { BotStore } from "../store/bot-store";
 import type { SubagentBook } from "../subagents";
+
+function queuedSnapshot(turn: Turn): SwapQueued {
+  return { words: turn.words, userId: turn.userId, origin: turn.origin,
+    ...(turn.plugin ? { plugin: turn.plugin } : {}), ...(turn.routineEngine ? { routineEngine: turn.routineEngine } : {}) };
+}
+
+/** Older queued entries follow their owning session. A saved target identifies an already-routed routine. */
+function restoredRoutine(saved: SwapQueued) {
+  return saved.routineEngine ? { routineEngine: saved.routineEngine, routine: true, released: true } : {};
+}
 
 export class BotRestart {
   constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
@@ -304,7 +314,7 @@ export class BotRestart {
   swapEntries(cutOff: boolean): SwapEntry[] {
     const entries: SwapEntry[] = [];
     for (const bot of this.members) {
-      const queued = bot.queue.filter((turn) => turn.open && turn.origin !== "tidy").map((turn) => ({ words: turn.words, userId: turn.userId, origin: turn.origin, ...(turn.plugin ? { plugin: turn.plugin } : {}) }));
+      const queued = bot.queue.filter((turn) => turn.open && turn.origin !== "tidy").map(queuedSnapshot);
       const sessionId = bot.session.started ? bot.session.sessionId : null;
       if (!sessionId && !queued.length) continue;
       // Only a head that was at work is told to carry on.
@@ -339,7 +349,7 @@ export class BotRestart {
       const claudeWorkers=bot.engine==="claude"?bot.subagents.running.filter(child=>ownProcessWorker(child.type)).map(child=>child.id):undefined;
       const nativeConfig=bot.head instanceof ClaudeHead?bot.head.config:undefined;
       const active = !!turn?.open && turn.origin !== "tidy";
-      const queued=bot.queue.filter(t=>t.open&&!t.sent&&t.origin!=="tidy").map(t=>({words:t.words,userId:t.userId,origin:t.origin,turnId:t.id,messageId:t.messageId,handoffId:t.handoffId,conducted:t.conducted,...(t.plugin?{plugin:t.plugin}:{})}));
+      const queued=bot.queue.filter(t=>t.open&&!t.sent&&t.origin!=="tidy").map(t=>({...queuedSnapshot(t),turnId:t.id,messageId:t.messageId,handoffId:t.handoffId,conducted:t.conducted}));
       if (!active && !queued.length && !bot.managedPending && !bot.subagents.running.length) return [];
       const blocked = bot.readOnly ? "The conversation store is read-only."
         : bot.approvals.size ? "A permission decision was pending. Review the original request before continuing."
@@ -393,6 +403,7 @@ export class BotRestart {
         const userId = saved.userId && this.owner.records.some((record) => record.id === saved.userId) ? saved.userId : null;
         const turn = bot.newTurn(userId ? saved.origin as Origin : saved.origin === "user" ? "app" : saved.origin as Origin, saved.words, userId);
         turn.id = saved.turnId; turn.messageId = saved.messageId; turn.handoffId = saved.handoffId; turn.conducted = saved.conducted;
+        Object.assign(turn, restoredRoutine(saved));
         if (saved.plugin) turn.plugin = saved.plugin;
         bot.turns.enqueue(turn);
       }
@@ -424,6 +435,7 @@ export class BotRestart {
       if(!["user","app","background"].includes(saved.origin))throw Error("Queued work origin requires reconciliation.");
       const turn=bot.newTurn(saved.origin as Origin,saved.words,saved.userId);
       turn.id=saved.turnId;turn.messageId=saved.messageId;turn.handoffId=saved.handoffId;turn.conducted=saved.conducted;turn.retried=true;
+      Object.assign(turn, restoredRoutine(saved));
       if(saved.plugin)turn.plugin=saved.plugin;
       bot.queue.push(turn);
     }
@@ -451,7 +463,7 @@ export class BotRestart {
       for (const turn of entry.queued) {
         const origin = (["user", "app", "background"] as string[]).includes(turn.origin) ? turn.origin as Origin : "app";
         const userId = turn.userId && this.owner.records.some((record) => record.id === turn.userId) ? turn.userId : null;
-        this.deliverTo(entry.engine, turn.words, userId, { origin: userId ? origin : origin === "user" ? "app" : origin, ...(turn.plugin ? { plugin: turn.plugin } : {}) });
+        this.deliverTo(turn.routineEngine ?? entry.engine, turn.words, userId, { ...restoredRoutine(turn), origin: userId ? origin : origin === "user" ? "app" : origin, ...(turn.plugin ? { plugin: turn.plugin } : {}) });
       }
     }
   }
