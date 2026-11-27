@@ -391,7 +391,7 @@ export class CodexSessionTurns {
 
   /** `app_routines`: this bot's schedules, through the same store as the app's clock. */
   private routinesTool(args: Record<string, unknown>): { payload: unknown; success: boolean } {
-    return appRoutinesCall(this.config.routinesFile, args);
+    return appRoutinesCall(this.config.routinesFile, args, "codex");
   }
 
   /**

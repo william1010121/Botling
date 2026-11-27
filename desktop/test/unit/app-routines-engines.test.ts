@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { appTools, workerAppTools } from "../../src/core/app-tools/registry";
-import { appRoutinesCall } from "../../src/core/routines";
+import { appRoutinesCall, ScheduledRoutineStore } from "../../src/core/routines";
 
 const dirs: string[] = [];
 afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: true }); });
@@ -37,6 +37,18 @@ describe("appRoutinesCall", () => {
     expect(listed.routines.map((routine) => routine.kind)).toEqual(["recurring", "legacy_recurring"]);
     expect(appRoutinesCall(file, { operation: "cancel", id }).success).toBe(true);
   });
+  it("keeps the authenticated creator across retries and refuses invalid stored engines", () => {
+    const file = join(temp(), "scheduled-routines.json");
+    const store = new ScheduledRoutineStore(file);
+    const args = { operation: "create", kind: "recurring", cron: "0 8 * * *", task: "Example", request_id: "r", creatorEngine: "codex" };
+    expect(appRoutinesCall(file, args, "agy").success).toBe(true);
+    expect(appRoutinesCall(file, args, "claude").success).toBe(true);
+    const rows = store.load();
+    expect(rows).toMatchObject([{ creatorEngine: "agy" }]);
+    writeFileSync(file, JSON.stringify({ version: 1, routines: [{ ...rows[0], creatorEngine: "unrecognized" }] }));
+    expect(() => store.load()).toThrow("Invalid routine state");
+  });
+
   it("gives the store's words as an error, and says so when there is no store", () => {
     const file = join(temp(), "scheduled-routines.json");
     expect(appRoutinesCall(file, { operation: "create", kind: "once", task: "x", request_id: "r" })).toMatchObject({ success: false, payload: { error: expect.any(String) } });

@@ -197,7 +197,7 @@ export class BotRoutines {
    * (codex.ts `routinesTool`); a failure is thrown, so the model reads it as the tool's error.
    */
   routinesTool(args: Record<string, unknown>): Record<string, unknown> {
-    const { payload, success } = appRoutinesCall(this.routineStorePath, args);
+    const { payload, success } = appRoutinesCall(this.routineStorePath, args, this.engine);
     if (!success) throw new Error(String(payload.error));
     if (args.operation !== "list") this.routinesEdited();
     return payload;
@@ -255,7 +255,7 @@ export class BotRoutines {
       try {
         const claimed = this.scheduledStore!.claim(job.id, now);
         if (!claimed) continue;
-        this.runRoutine(job.id, scheduledRoutine(claimed), now);
+        this.runRoutine(job.id, scheduledRoutine(claimed), now, claimed.creatorEngine);
         this.scheduledStore!.didDispatch(job.id, now);
       } catch (error) {
         this.routineError = (error as Error).message;
@@ -273,11 +273,11 @@ export class BotRoutines {
   }
 
   /** A routine whose time came: a watch's command runs in the app (the bot is woken only when it fails); any other is dispatched. */
-  runRoutine(key: string, job: Routine, now: number) {
+  runRoutine(key: string, job: Routine, now: number, engine?: Engine) {
     const command = watchCommand(job.task);
-    if (command) this.startWatch(key, job, command);
+    if (command) this.startWatch(key, job, command, engine);
     else {
-      this.dispatchRoutine(job, now);
+      this.dispatchRoutine(job, now, engine ?? this.engine);
       // A record that cannot be kept (a full disk) never disturbs the run itself: the routine was sent, the row only loses its time.
       try {
         this.routineLast[key] = { at: now, result: "sent" };
@@ -290,7 +290,7 @@ export class BotRoutines {
    * Runs a watch's command in the bot's folder, without waking it (routine-watch.ts). A failure wakes it once per
    * failing streak (`nextWatchState`); a run still going when its next time comes is not started twice.
    */
-  startWatch(key: string, job: Routine, command: string) {
+  startWatch(key: string, job: Routine, command: string, engine?: Engine) {
     if (this.watchesRunning.has(key)) return;
     this.watchesRunning.add(key);
     const title = routineTitle(job.task);
@@ -305,10 +305,10 @@ export class BotRoutines {
       if (wake) {
         this.log(`watch "${title}" failed: the bot is woken`);
         this.add({ id: newId(), role: "divider", text: routineDivider(job, result.ranAt), date: toSwiftDate(result.ranAt) });
-        this.deliverTo(this.engine, watchPrompt(title, command, result, state.failingSince), null, { origin: "app", routine: true });
+        this.deliverTo(engine ?? this.engine, watchPrompt(title, command, result, state.failingSince), null, { origin: "app", routine: true });
       }
       this.routinesChanged();
-    }, (error) => {
+    }).catch((error) => {
       this.watchesRunning.delete(key);
       this.log(`watch "${title}": ${(error as Error).message}`);
     });
@@ -331,11 +331,11 @@ export class BotRoutines {
     }
   }
 
-  /** A divider with its time, then its prompt as a message nobody typed, to this bot's (first) head (`Bot.run`). */
-  dispatchRoutine(job: Routine, now: number) {
+  /** A divider with its time, then its prompt as a message nobody typed, to the selected head (`Bot.run`). */
+  dispatchRoutine(job: Routine, now: number, engine: Engine) {
     this.add({ id: newId(), role: "divider", text: routineDivider(job, now), date: toSwiftDate(now) });
     const prompt = routinePrompt(job, this.profile.role);
     this.log(`routine "${routineTitle(job.task)}" runs`);
-    this.deliverTo(this.engine, prompt, null, { origin: "app", routine: true });
+    this.deliverTo(engine, prompt, null, { origin: "app", routine: true });
   }
 }

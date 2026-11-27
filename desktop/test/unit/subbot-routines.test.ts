@@ -10,7 +10,11 @@ const fixture = vi.hoisted(() => {
     running = false; pid = 0; exited = Promise.resolve(); completionDependencies: any[] = []; sent: string[] = [];
     constructor(readonly config: any, readonly handlers: any) {}
     start() { this.running = true; queueMicrotask(() => this.handlers.onItem({ kind: "init", sessionId: this.config.sessionId })); }
-    send(text: string) { this.sent.push(text); fixture.sends.push({ engine: this.constructor.name, words: text }); this.handlers.onItem({ kind: "textDelta", text: "fixture reply" }); }
+    send(text: string) {
+      this.sent.push(text);
+      fixture.sends.push({ engine: this.constructor.name, words: text });
+      this.handlers.onItem({ kind: "assistantText", text: "fixture reply" });
+    }
     steer(text: string) { this.sent.push(text); return true; }
     finish() { this.running = false; this.handlers.onExit({ code: 0, signal: null, stderr: "", expected: true, silent: false }); }
     async terminate() { this.finish(); return { killed: [], forced: false }; }
@@ -143,7 +147,11 @@ it("checked every 15 s, a five-field job runs once per matching minute, never tw
   expect(eeg.snapshot().messages.filter((message) => message.role === "divider" && message.text.startsWith("Tick")).map((message) => message.text)).toEqual(["Tick · 12:01", "Tick · 12:02", "Tick · 12:03"]);
 });
 
-it.each(["recurring", "once"] as const)("a Codex-created %s wakes Codex in a Claude-first bot after reload", async kind => {
+it.each([
+  { kind: "recurring", legacy: false, expected: "Codex" },
+  { kind: "once", legacy: false, expected: "Codex" },
+  { kind: "once", legacy: true, expected: "Claude" },
+])("$kind with legacy=$legacy reaches $expected after reload and a repeated clock tick", async ({ kind, legacy, expected }) => {
   const { root, profiles } = workspace();
   const before = make(root, profiles.eeg, []);
   const session = new CodexSession({
@@ -159,6 +167,9 @@ it.each(["recurring", "once"] as const)("a Codex-created %s wakes Codex in a Cla
   const task = kind === "recurring" ? "Half-hour fixture" : "Deadline fixture";
   const args = { operation: "create", kind, task, request_id: kind, timezone: "UTC",
     ...(kind === "once" ? { at: due.toISOString() } : { cron: "*/30 * * * *" }) };
+  // The UI creates the same v1 row an old host wrote, without creator metadata.
+  // A later idempotent create from Codex must never claim ownership of that row.
+  if (legacy) before.changeRoutine(args);
   const reply = session.receive(JSON.stringify({ id: 100, method: "item/tool/call",
     params: { threadId: "coord", turnId: "t1", callId: "create", tool: "app_routines", arguments: args } }));
   expect(reply).toContainEqual(expect.objectContaining({ kind: "item", item: { kind: "routinesChanged" } }));
@@ -170,6 +181,6 @@ it.each(["recurring", "once"] as const)("a Codex-created %s wakes Codex in a Cla
   after.checkRoutines(+due);
   after.checkRoutines(+due);
   await vi.waitFor(() => expect(fixture.sends.some(send => send.words.includes(task))).toBe(true));
-  expect(fixture.sends.filter(send => send.words.includes(task)).map(send => send.engine)).toEqual(["Codex"]);
-  expect(after.snapshot().messages.filter(line => line.role === "bot").at(-1)?.engine).toBe("codex");
+  expect(fixture.sends.filter(send => send.words.includes(task)).map(send => send.engine)).toEqual([expected]);
+  expect(after.snapshot().messages.filter(line => line.role === "bot").at(-1)?.engine).toBe(expected.toLowerCase());
 });

@@ -17,6 +17,7 @@
 // The file format is 1.x's (Swift JSONEncoder: dates as seconds since 2001-01-01, nil keys left
 // out), so either app can read the other's file. 2.0 locks with its own lock file
 // (`scheduled-routines.json.botling2.lock`, not 1.x's flock).
+import { isEngine, type Engine } from "./heads";
 import { routineWake, routineWakeMain } from "./prompt-arch/notes";
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -287,10 +288,10 @@ export class RoutineError extends Error {}
  * One `app_routines` call, as every engine's coordinator makes it (Codex's dynamic tool, Claude's and Antigravity's botling
  * MCP server): the bot's scheduled-routines.json (null: none for this session) and the payload the model reads.
  */
-export function appRoutinesCall(file: string | null | undefined, args: Record<string, unknown>): { payload: Record<string, unknown>; success: boolean } {
+export function appRoutinesCall(file: string | null | undefined, args: Record<string, unknown>, creatorEngine?: Engine): { payload: Record<string, unknown>; success: boolean } {
   if (!file) return { payload: { error: "Routine storage is unavailable for this session. Open this bot in Botling and retry; do not write cron or schedule state as a workaround." }, success: false };
   try {
-    return { payload: new ScheduledRoutineStore(file).perform(args), success: true };
+    return { payload: new ScheduledRoutineStore(file, creatorEngine).perform(args), success: true };
   } catch (error) {
     return { payload: { error: error instanceof RoutineError ? error.message : `Routine storage failed: ${(error as Error).message}` }, success: false };
   }
@@ -462,6 +463,7 @@ export type ScheduledState = "pending" | "paused" | "claimed" | "fired" | "cance
 export interface ScheduledRoutine {
   id: string;
   kind: ScheduledKind;
+  creatorEngine?: Engine;
   task: string;
   at?: number;
   cron?: string;
@@ -520,6 +522,7 @@ function valid(job: unknown): job is ScheduledRoutine {
   const j = job as Record<string, unknown>;
   const date = (key: string, required = false) => (j[key] === undefined ? !required : typeof j[key] === "number" && Number.isFinite(j[key]));
   return typeof j.id === "string" && !!j.id && typeof j.requestID === "string" && !!j.requestID && typeof j.task === "string" && !!j.task
+    && (j.creatorEngine === undefined || isEngine(j.creatorEngine))
     && typeof j.timezone === "string" && isTimeZone(j.timezone)
     && ["pending", "paused", "claimed", "fired", "cancelled"].includes(j.state as string)
     && date("createdAt", true) && date("baseline", true) && date("lastClaim") && date("dispatchedAt") && date("at")
@@ -538,7 +541,7 @@ function encode(value: unknown): string {
 
 /** A short, locked read/modify/atomic-write transaction (`ScheduledRoutineStore`), shared by the UI, the scheduler and Codex. */
 export class ScheduledRoutineStore {
-  constructor(readonly file: string) {}
+  constructor(readonly file: string, private readonly creatorEngine?: Engine) {}
 
   /** routines.cron beside it. */
   get cronFile(): RoutineFile {
@@ -642,6 +645,7 @@ export class ScheduledRoutineStore {
         if (at !== undefined && at <= now) throw new RoutineError("at must be in the future. Supply ISO-8601 with an explicit UTC offset, e.g. 2026-10-25T09:00:00+08:00.");
         const job: ScheduledRoutine = {
           id: randomUUID().toLowerCase(), kind, task, ...(at !== undefined ? { at: toSwiftDate(at) } : {}), ...(cron !== undefined ? { cron } : {}),
+          ...(this.creatorEngine ? { creatorEngine: this.creatorEngine } : {}),
           timezone: zone, state: "pending", createdAt: toSwiftDate(now), baseline: toSwiftDate(now), requestID: request,
         };
         jobs.push(job);
