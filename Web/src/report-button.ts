@@ -51,7 +51,11 @@ export function reportCard(card: ReportButtonData): HTMLElement {
   open.innerHTML = `${reportIcon}<span></span>`;
   open.querySelector("span")!.textContent = t("report.open");
   open.setAttribute("aria-label", t("report.openLabel", { title: card.title }));
-  open.addEventListener("click", () => post({ type: "openReport", url: card.url, label: card.title }));
+  open.addEventListener("click", (event) => {
+    // The document also handles clicks on [data-url] as ordinary links.
+    event.stopPropagation();
+    post({ type: "openReport", url: card.url, label: card.title });
+  });
   element.append(names, open);
   return element;
 }
