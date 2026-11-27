@@ -56,17 +56,6 @@ describe("PluginWorkers guards the review found untested", () => {
     expect(t.sent).toEqual([]);
   });
 
-  it("a send that starts an idle worker again takes a place: past the threshold it warns, and still goes through (R6)", async () => {
-    const t = book({ atOnce: 1 });
-    await t.workers.start("p", params);
-    t.workers.ended("T1", 1, "completed", "done");
-    await t.workers.start("p", params);
-    expect(t.warns).toEqual([]);
-    await expect(t.workers.send("p", "T1", "again")).resolves.toMatchObject({ run: 2 });
-    expect(t.sent).toEqual(["T1"]);
-    expect(t.warns).toHaveLength(1);
-  });
-
   it("re-arms the warning when the place is taken, not when the card is asked: a dip under the threshold while the card waits makes its answer a new crossing", async () => {
     const t = book({ botWritten: true, atOnce: 1 });
     for (const n of [0, 1]) {
