@@ -28,6 +28,7 @@
 // report the plugin is owed is kept until the host says it listens (`tell` answers false until then) and is told again
 // after a restart; `pickUp` asks the core where each worker stands, so a run that ended while nobody was told is told
 // once and a place is not held for a worker that is gone.
+import type { WorkerCore, WorkerLedgerRecord } from "../worker-core";
 import type { StartedBy } from "../worker-core/started-by";
 import type { AppAnswer, AppQuestion } from "../plugins/types";
 
@@ -54,6 +55,18 @@ export interface WorkerPort {
   stop(taskId: string): Promise<boolean>;
   /** Where a worker stands now, from the core's ledger (null: no such worker). Absent: nothing can be picked up. */
   look?(taskId: string): { run: number; running: boolean; status: string; report: string; /** The bot has not been handed the last run's report yet (a next run would drop it). */ botOwed?: boolean } | null;
+}
+
+/** The plugin wire supports Claude workers, including the Claude adapter of another coordinator. */
+export function startPluginWorker(core: WorkerCore, args: Record<string, unknown>, by?: StartedBy) {
+  return core.handoff("claude-process", { ...args, [PLUGIN_STARTED]: true, [ADMITTED]: true }, by);
+}
+
+export function pluginWorkerState(record: WorkerLedgerRecord | undefined) {
+  if (!record) return null;
+  return { run: record.run, running: record.status === "running" || record.status === "new",
+    status: record.status === "done" ? "completed" : record.status, report: record.report.text ?? "",
+    botOwed: record.report.state === "pending" || record.report.state === "dispatching" };
 }
 
 export interface OrchestrationWorld {

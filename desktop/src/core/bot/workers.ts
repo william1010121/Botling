@@ -23,6 +23,7 @@ import type { Engine } from "../heads";
 import { connectionErrorLine, isConnectionError } from "../network-resume";
 import { isNoteTool, runNoteTool } from "../note-tools";
 import type { BotPrompts } from "../prompts";
+import { pluginWorkerState, startPluginWorker, type WorkerPort } from "../orchestration/plugin-workers";
 import type { RestartEntry } from "../restart-continuation";
 import type { BotStore } from "../store/bot-store";
 import { newId, toSwiftDate, type ChatRecord, type StepRecord } from "../store/records";
@@ -271,6 +272,27 @@ export class BotWorkers {
     this.claudeWorkerHost = new ClaudeWorkers(this.claudeOptions(), (item) => this.onWorkerOutput(item), (id, text) => this.workerReport(text, id), (config, handlers) => new ClaudeHead(config, handlers));
     this.syncWorkerOwners();
     return this.claudeWorkerHost;
+  }
+
+  /** Resolve the live core only after admission. Looking up an old report must not wake a sleeping head. */
+  pluginWorkerPort(): WorkerPort | string {
+    if (this.engine !== "codex" && (this.engine !== "claude" || !this.claudeWorkersOn())) return "That bot does not support plugin workers.";
+    const core = () => {
+      if (this.shuttingDown) throw new Error("The bot is stopping.");
+      if (this.engine === "claude" && this.claudeWorkersOn()) return this.ensureClaudeWorkers().core;
+      if (this.engine === "codex") {
+        const head = this.host.ensureHead();
+        if (head instanceof CodexHead) return head.session.core;
+      }
+      throw new Error("That bot does not support plugin workers.");
+    };
+    return {
+      id: this.id,
+      start: (args, by) => startPluginWorker(core(), args, by),
+      send: async (id, text, by) => core().sendToWorker(id, text, "owner", by),
+      stop: async id => core().stopWorker(id),
+      look: id => this.engine === "claude" ? this.ensureClaudeWorkers().look(id) : pluginWorkerState(this.workerViews.get(id)),
+    };
   }
 
   private claudeOptions(): ClaudeWorkersOptions {

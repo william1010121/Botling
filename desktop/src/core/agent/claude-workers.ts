@@ -28,7 +28,7 @@ import { commandEnded, type StreamItem } from "./stream";
 import type { WaitingOn } from "../worker-core/events";
 import { CLAUDE_MODEL_HINT, isClaudeModel } from "../../contract/claude-model";
 import type { OrchestrationRules } from "../orchestration/default-rules";
-import { ADMITTED, PLUGIN_STARTED } from "../orchestration/plugin-workers";
+import { pluginWorkerState, startPluginWorker, PLUGIN_STARTED } from "../orchestration/plugin-workers";
 import { API_RETRY_NOTE, apiGaveUpText, apiRetryDelays, apiRetryText } from "../api-retry";
 import type { WorkerHost, WorkerInfo, WorkerOwner, WorkerOwnerResult, WorkerSendResult } from "./workers";
 
@@ -602,14 +602,12 @@ export class ClaudeWorkers implements WorkerHost {
 
   /** A handoff a plugin asked for (plugin-workers.ts, after its checks): the worker is marked `pluginStarted` (less than a bot's own). */
   startFor(args: Record<string, unknown>, startedBy?: StartedBy): Promise<{ task_id: string; run: number }> {
-    return this.core.handoff("claude-process", { ...args, [PLUGIN_STARTED]: true, [ADMITTED]: true }, startedBy);
+    return startPluginWorker(this.core, args, startedBy);
   }
 
   /** Where a worker stands now, for a plugin that was away (restart pickup, plugin-workers.ts); null: no such worker. */
   look(id: string): { run: number; running: boolean; status: string; report: string; botOwed: boolean } | null {
-    const r = this.core.get(id);
-    // `botOwed`: the report is still waiting for the bot's head (not handed to it yet); the next run would reset it (workers.send refuses then, O05).
-    return r ? { run: r.run, running: r.status === "running" || r.status === "new", status: statusWord(r.status), report: r.report.text ?? "", botOwed: r.report.state === "pending" || r.report.state === "dispatching" } : null;
+    return pluginWorkerState(this.core.get(id));
   }
 
   /** The app tools (the coordinator's in-process MCP server). */

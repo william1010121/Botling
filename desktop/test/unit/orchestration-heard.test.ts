@@ -7,6 +7,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Core as RealCore } from "../../src/core/server";
+import { mainProfile } from "../../src/core/store/workspace";
+import { coreProcessOptions } from "../../src/core/core-process";
 import type { Bot } from "../../src/core/bot";
 import { ADMITTED, PluginWorkers, type OrchestrationWorld, type PluginFacts, type WorkerPort } from "../../src/core/orchestration/plugin-workers";
 import type { Core } from "../../src/core/server";
@@ -239,13 +241,22 @@ function plugin(dir: string, name: string, permissions: string[], root: "plugins
   writeFileSync(join(folder, "dist", "host.mjs"), "export function activate() {}");
 }
 
-function realCore(options: { grant?: boolean | undefined } = {}) {
+function realCore(options: { grant?: boolean | undefined; codex?: boolean } = {}) {
   const dir = tempDir("o04-heard");
   plugin(dir, "shipped", ALL, "builtin");
   plugin(dir, "written", ALL, "plugins");
   plugin(dir, "plain", ["bots"], "plugins");
+  const fake = coreProcessOptions({ dataDir: dir, outDir: dir, emit() {}, log() {}, node: null, sealer: null, app: undefined as never,
+    env: { BOTLING_AGENT: "fake", BOTLING_FAKE_CLI: join(__dirname, "../fixtures/fake-claude.mjs"), BOTLING_FAKE_CODEX: join(__dirname, "../fixtures/fake-codex.mjs") } });
+  if (options.codex) {
+    const home = mainProfile(dir).storeDir;
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, "bot.json"), JSON.stringify({ engine: "codex" }));
+    plugin(dir, "design-duel", ALL, "plugins");
+  }
   const core = new RealCore({
     dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
+    ...(options.codex ? { headConfig: fake.headConfig, codexConfig: fake.codexConfig } : {}),
     plugins: { node: null, hostScript: "", sealer: null, builtIns: join(dir, "builtin") },
     ...(options.grant === undefined ? {} : { pluginCapability: () => options.grant === true }),
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0,
@@ -316,6 +327,20 @@ describe("R7 and Maintainer in the real core", () => {
   it("with pluginCapability unset, workers.start is refused through the wire", async () => {
     const t = realCore();
     await expect(t.ask("workers.start", { plugin: "written", bot: "main", instructions: "x" })).rejects.toThrow(/has not been allowed to orchestrate/);
+  });
+
+  it("starts the designer requested through workers.start on a Codex main bot and routes the workerReport back", async () => {
+    const t = realCore({ grant: true, codex: true });
+    expect(t.main.engine).toBe("codex");
+    const plugins = t.core.plugins as unknown as { hostFor(name: string): { runs(name: string): boolean; deliver(event: string, data: unknown): boolean } };
+    const host = plugins.hostFor("design-duel");
+    vi.spyOn(host, "runs").mockImplementation(name => name === "design-duel");
+    const delivered = vi.spyOn(host, "deliver").mockReturnValue(true);
+    const { taskId } = await t.ask("workers.start", { plugin: "design-duel", bot: "main", name: "設計師", instructions: "preview for match A", model: "sonnet" }) as { taskId: string };
+    expect(t.main.workers.workerViews.get(taskId)).toMatchObject({ adapter: "claude-process", engineData: { model: "sonnet", pluginStarted: true }, startedBy: { plugin: "design-duel" } });
+    await vi.waitFor(() => expect(delivered).toHaveBeenCalledWith("workerReport", expect.objectContaining({
+      taskId, botId: t.main.id, run: 1, startedBy: "design-duel", report: expect.stringContaining("preview for match A"),
+    })), { timeout: 5000 });
   });
 
   it("Maintainer is a target only for design-duel, and a bot is 'made' by a plugin only when its profile says so", () => {

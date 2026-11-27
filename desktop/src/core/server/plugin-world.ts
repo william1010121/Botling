@@ -218,10 +218,7 @@ export class CorePluginWorld {
             if (!bot) return "No such bot.";
             // Maintainer owns the plugin library: a plugin's worker there could rewrite plugins, so it is a target only for the plugins named in MAINTAINER_WORKER_PLUGINS.
             if (bot.id === this.maintainerId && !(plugin !== undefined && MAINTAINER_WORKER_PLUGINS.has(plugin))) return "A plugin may not start workers on Maintainer. Nothing was started.";
-            if (bot.engine !== "claude" || !bot.workers.claudeWorkersOn()) return "That bot does not run Claude-process workers, the only kind a plugin starts for now. Nothing was started.";
-            const host = bot.ensureClaudeWorkers();
-            // The bot's own id (not "main"): the book's entries must match `botRemoved`, which names the real id (review).
-            return { id: bot.id, start: (args, by) => host.startFor(args, by), send: async (id, text, by) => host.sendToWorker(id, text, by), stop: (id) => host.stopWorker(id), look: (id) => host.look(id) };
+            return bot.workers.pluginWorkerPort();
           },
           made: (plugin, botId) => { const id = this.pluginBot(botId)?.id; return id !== undefined && this.profiles.some((profile) => profile.id === id && profile.plugin === plugin); },
           ...(options.orchestrateQuota ? { quota: options.orchestrateQuota } : {}),
