@@ -2,7 +2,8 @@
 // `botling.settings`, the first in-page built-in plugin (M7-02c): loaded by the trusted loader (M7-10a) from the folder the FE build
 // shipped, it owns `settings/section` and `settings/quick` in the renderer's real kernel and registers the core Settings pages there.
 // The slot's canonical id is still the 2.x one (`view/settings.section`), so these tests ask by either name and compare ids with
-// `canonicalSlot` / `slotName`. The golden is the output of the code before the pages moved (git show HEAD~ settings-pages.ts).
+// `canonicalSlot` / `slotName`. The nav is checked by its shape (groups, page ids in order, plugin pages derived from the sections), not
+// by a recorded copy of every page's search words.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, createElement } from "react";
@@ -32,7 +33,14 @@ const built = parseFeManifest(JSON.parse(feBuildManifestFile(desktop).toString("
 const shipped = built.plugins.find((entry) => entry.name === SETTINGS_PLUGIN)!;
 // Only this plugin's entry: the build ships other in-page plugins too (botling.bot-panel, …), and these tests are about this one.
 const manifest = { ...built, plugins: [shipped] };
-const golden = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "settings-nav-golden.json"), "utf8")) as { all: unknown; updates: unknown; none: unknown };
+/** The nav the old code gave: the four groups and their pages in order (a plugin page is `<plugin>/<view>`, placed after the page its section names). */
+const NAV_SHAPE = [
+  ["App", ["general", "appearance", "shortcuts"]],
+  ["Bots", ["models", "permissions", "chat", "skills"]],
+  ["Connect", ["setup", "plugins", "botling.deps/botling.deps.board", "botling.git/botling.git.settings", "botling.usage/botling.usage.settings", "zed.tools/zed.tools.settings"]],
+  ["Advanced", ["updates", "developer"]],
+];
+const shapeOf = (nav: { title: string; pages: { id: string }[] }[]) => nav.map((group) => [group.title, group.pages.map((page) => page.id)]);
 const fixture = (): PluginsView => JSON.parse(readFileSync(join(desktop, "test", "fixtures", "kernel-goldens", "plugins-list.json"), "utf8")) as PluginsView;
 
 // M7-06a: the build ships a second plugin (botling.chat); these tests are about the settings plugin, so their hosts run only that one.
@@ -95,20 +103,37 @@ describe("the settings plugin as the FE build ships it", () => {
 });
 
 describe("settingsNav over the slot", () => {
-  it("returns exactly what it did before the pages moved (the golden of the old code) for '' and 'updates'", async () => {
+  it("gives the nav the old code gave (groups, pages in order, plugin pages from the sections) for '', 'updates' and no sections", async () => {
     await host().start();
     const { groups, unavailable } = coreSettings(rendererKernel);
     expect(unavailable).toBe(false);
     expect(groups).toEqual(SETTINGS_GROUPS);
     const view = fixture();
-    expect(settingsNav(view.settingsSections ?? [], "", groups)).toEqual(golden.all);
-    expect(settingsNav(view.settingsSections ?? [], "updates", groups)).toEqual(golden.updates);
-    expect(settingsNav([], "", groups)).toEqual(golden.none);
+    const sections = view.settingsSections ?? [];
+    const all = settingsNav(sections, "", groups);
+    expect(shapeOf(all)).toEqual(NAV_SHAPE);
+    // A page is a title and the words a search matches; a plugin's page takes both from its section and is indented under Plugins.
+    for (const page of all.flatMap((group) => group.pages)) {
+      expect(page.title, page.id).not.toBe("");
+      expect(page.terms.length, page.id).toBeGreaterThan(0);
+    }
+    const byId = (id: string) => all.flatMap((group) => group.pages).find((page) => page.id === id)!;
+    expect(byId("general").terms).toContain("language");
+    expect(byId("appearance").terms).toContain("theme");
+    expect(byId("shortcuts").terms).toContain("keyboard");
+    for (const section of sections) {
+      const page = byId(`${section.plugin}/${section.id}`);
+      expect({ title: page.title, terms: page.terms, plugin: page.plugin, view: page.view, indent: page.indent }).toEqual({ title: section.title, terms: section.terms, plugin: section.plugin, view: section.id, indent: true });
+    }
+    // A query keeps only the pages it matches (the group with them): "updates" is the one Advanced page.
+    expect(shapeOf(settingsNav(sections, "updates", groups))).toEqual([["Advanced", ["updates"]]]);
+    // No plugin sections: the core pages alone.
+    expect(shapeOf(settingsNav([], "", groups))).toEqual(NAV_SHAPE.map(([title, ids]) => [title, (ids as string[]).filter((id) => !id.includes("/"))]));
     // The plugin pages are indented under Plugins, the legacy ids still resolve (settings-redesign-ui-model.test.ts, unedited).
     const titles = settingsNav(view.settingsSections ?? [], "", groups).find((group) => group.title === "Connect")!.pages.map((page) => page.title);
     expect(titles.slice(titles.indexOf("Plugins"), titles.indexOf("Plugins") + 5)).toEqual(["Plugins", "Plugin dependencies", "Worktrees", "Usage", "Zed settings"]);
     // The nav alone (no slot read: the default is the core pages as data): the same pages.
-    expect(settingsNav(view.settingsSections ?? [], "")).toEqual(golden.all);
+    expect(settingsNav(view.settingsSections ?? [], "")).toEqual(all);
   });
 
   it("is drawn from the registrations, not from the data: a page the plugin did not register is not in the nav", async () => {

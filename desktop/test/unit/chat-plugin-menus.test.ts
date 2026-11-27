@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // `botling.chat` (M7-06a): the in-page built-in plugin that owns `message/context`, `message/preview`, `chat/link`, `composer/plus`,
 // `composer/bar` and `chat/header` in the renderer's kernel. The old chat frame still draws them, but its menu lists now come from the
-// kernel slots (chat-slot.ts `chatPlugins`, called by ChatFrame) instead of `PluginsView.menus`. The golden is what the code before the
-// move put in the posted state (test/fixtures/chat-menus-golden.json, made from the kernel-goldens plugins list). Slot ids in the kernel
+// kernel slots (chat-slot.ts `chatPlugins`, called by ChatFrame) instead of `PluginsView.menus`. The menu lists below are what the code before the
+// move put in the posted state, from the kernel-goldens plugins list (Zed's clip and run rows). Slot ids in the kernel
 // are still the 2.x ones, so ownership is asked by either name. Q-M7-C5: `approveRoute`.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,7 +26,12 @@ const manifest = parseFeManifest(JSON.parse(feBuildManifestFile(desktop).toStrin
 const shipped = manifest.plugins.find((entry) => entry.name === CHAT_PLUGIN)!;
 // These hosts run only the chat plugin (the build ships botling.settings too; settings-plugin.test.ts covers that one).
 const chatOnly = { plugins: manifest.plugins.filter((entry) => entry.name === CHAT_PLUGIN) };
-const golden = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "chat-menus-golden.json"), "utf8")) as Record<"none" | "zh", { messageMenu: unknown; previewMenu: unknown; linkMenu: unknown }>;
+const expectedMenus = (zh: boolean) => ({
+  messageMenu: [{ command: "zed.tools.clip", title: zh ? "剪下" : "Clip it", icon: "scissors", quick: true, alt: "Clip again", hint: zh ? "保留" : "Keeps it" }],
+  previewMenu: [{ command: "zed.tools.clip", title: "Clip", icon: "doc", quick: true }],
+  linkMenu: [{ command: "zed.tools.run", title: "Read with Zed", when: { ext: ["pdf", "md"] } }],
+});
+const golden = { none: expectedMenus(false), zh: expectedMenus(true) };
 const fixture = (): PluginsView => JSON.parse(readFileSync(join(desktop, "test", "fixtures", "kernel-goldens", "plugins-list.json"), "utf8")) as PluginsView;
 
 const bot: BotView = { id: "B", name: "blog", role: "manager", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
@@ -84,7 +89,7 @@ describe("the chat plugin as the FE build ships it", () => {
 });
 
 describe("the menu lists of the posted state", () => {
-  it("equal the golden of today's code, from the kernel slots, in both languages (and the raw view still equals it)", async () => {
+  it("equal today's lists, from the kernel slots, in both languages (and the raw view still equals it)", async () => {
     await host().start();
     const view = fixture();
     reconcileView(view);
@@ -113,7 +118,7 @@ describe("the menu lists of the posted state", () => {
     expect(posted(chatPlugins({ ...view, menus: [...(view.menus ?? []), added] })).messageMenu).toEqual(golden.none.messageMenu);
     // And a row the slot still holds that the view dropped is not shown either.
     const without = { ...view, menus: (view.menus ?? []).filter((row) => row.plugin !== "zed.tools") };
-    expect(posted(chatPlugins(without)).messageMenu).toEqual((golden.none.messageMenu as { command: string }[]).filter((row) => row.command.startsWith("botling.")));
+    expect(posted(chatPlugins(without)).messageMenu).toEqual(golden.none.messageMenu.filter((row) => row.command.startsWith("botling.")));
   });
 
   it("keep the order of the view's array when a plugin is reloaded (the slot puts a reloaded plugin's rows last)", async () => {

@@ -501,7 +501,7 @@ nothing from it is committed.
 
 | Piece | What it does | Evidence |
 | --- | --- | --- |
-| Generated instructions (`core/prompts.ts`) | Prompts.swift for a Claude head: system prompt (main, manager, bot of its own; language and results rule from settings.json, else the system language), headsRule, wake, tidy, handoff, resume; the app leads and notes | `unit/prompts.test.ts`: **13 configurations × 6 strings equal, character for character**, to strings the Swift code wrote (`test/fixtures/prompts-golden.json`), and the **48 SHA-256 digests** ClaudePromptCompatibilityTests freezes (read from the Swift test file at test time) |
+| Generated instructions (`core/prompts.ts`) | Prompts.swift for a Claude head: system prompt (main, manager, bot of its own; language and results rule from settings.json, else the system language), headsRule, wake, tidy, handoff, resume; the app leads and notes | `unit/prompts.test.ts` (wake / tidy / handoff / resume and the engine rules in words) and `unit/prompt-matrix.test.ts` (every prompt text hash-pinned per engine, bot kind, settings and worktree; `test/fixtures/prompt-matrix.json`); the Swift-era strings are no longer compared character for character (trimmed 2026-11-27) |
 | Wake briefing, archive, reactions (`core/briefing.ts`) | `Bot.recentChat` (last 20 lines, 600 characters, options and picks, files), `Bot.archiveEntry` + a markdown file a month in the bot's `archive/` (a chat from before is archived once), `ReactionContext.intro/update` | Same golden file: equal for the same messages (the stamp follows the locale: checked with en-GB, 12-hour, as the Swift run had) |
 | Reply tags (`core/reply.ts`) | ReplyParser: code is masked; `<choices>` (last block wins), `<no-reply/>`, `<task …/>`, standalone `<reaction …/>`, `<show>` (kept in 1.x's `displays`, not drawn yet), decision refs, `<end>/<block>`, every request tag | `unit/reply.test.ts`: **21 replies parsed exactly as Swift parsed them** (body, choices, reactions, displays, requests, signals, saysNoReply, saysNothing) |
 | Task cards (removed 2026-11-08) | Gone: the user never looked at them. Bots are no longer told to write `<task …/>`; a line one still writes is stripped from the reply and nothing is built from it. No chips, no panel list, no Board numbers; old tasks.json / done-days.json are left on disk unread. `workspace.tasks` / `taskHistory` answer `[]` for older plugins | `unit/task-cards-removed.test.ts`, `unit/reply.test.ts` |
@@ -528,6 +528,11 @@ code (since Phase 3a also CatchUp.swift's prompt/instructions/arguments and Comp
 CCB_DESKTOP_PROMPT_EXPORT=$PWD/desktop/test/fixtures/prompts-golden.json TZ=UTC \
   swift test --scratch-path desktop/.cache/swift-build --filter DesktopPromptGoldenExport
 ```
+
+Since 2026-11-27 the committed `prompts-golden.json` is trimmed to what tests still read (`briefing`, `catchUp`, `heads`, `maintainer`
+without the prompt texts, `notes`, `replies`): the Swift system/wake/tidy texts, `headsRules`, `components` and `taskScenario` were
+dropped, because the 2.x prompt bytes are hash-pinned by `unit/prompt-matrix.test.ts` and described in words by the prompt tests.
+A fresh export brings those keys back; drop them again before committing.
 
 ### Decisions (Phase 2a)
 
@@ -556,7 +561,7 @@ CCB_DESKTOP_PROMPT_EXPORT=$PWD/desktop/test/fixtures/prompts-golden.json TZ=UTC 
 
 | Piece | What it does | Evidence |
 | --- | --- | --- |
-| Codex prompts (`core/prompts.ts`, `prompts-codex-text.ts`) | Prompts.swift with `engine: .codex`: the Codex note, local report rules, the delegation policy, Codex wake/tidy/handoff/resume, the worker instructions; each head's heads rule | `unit/prompts.test.ts`: **11 Codex configurations × 7 strings** and 4 heads rules (limits, hand-offs off) equal to strings the Swift code wrote (`prompts-golden.json` `codexPrompts`, `headsRules`) |
+| Codex prompts (`core/prompts.ts`, `prompts-codex-text.ts`) | Prompts.swift with `engine: .codex`: the Codex note, local report rules, the delegation policy, Codex wake/tidy/handoff/resume, the worker instructions; each head's heads rule | `unit/prompts.test.ts` (Codex memory notes: worker write, receipt, end, report, checkpoint, OK, in words) and `unit/prompt-matrix.test.ts` (bytes hash-pinned) |
 | Two-head pieces (`core/heads.ts`) | `HeadTags.parse` (`<handoff to kind decision>`), the notes one head gets about the other, the Conductor: per user message 6 hand-offs / 2 reviews / 3 discussion rounds, hand-backs, the limit card (Go with … / One more round) or "use doers", Stop of one chain | `unit/heads.test.ts`: 7 tag samples, 12 notes and **5 Conductor runs, action for action and record for record**, as Swift ran them (`prompts-golden.json` `heads`) |
 | Codex head (`agent/codex.ts`) | `CodexSession` (CodexAgentProcess.swift's): initialize → thread/start (on-request, workspace-write, reviewer user, coordinator: no shell, no native subagents, the 7 app tools) or thread/resume + inject_items; turns, `turn/steer`, `turn/interrupt`; command/file/permission approvals (a refusal's reason goes in as a steer); commentary as steps, the final answer as the reply; `CodexHead` runs it in its own process group | `unit/codex.test.ts`: **real codex-cli 0.163.0 lines** (recorded for the Swift tests, `codex-recordings.json`) replayed: hello, an approval answered and one taken back, a patch as a Write step, steering, interrupt (also before the turn has an id), finish, resume |
 | App-managed workers | `app_handoff` → a worker thread (worker instructions, own model), its steps under its subagent row, `app_send_message` (steer, or a new run of the same session), its end → a report turn on the coordinator with `app_task_result`, `app_task_checkpoint`, one hidden reconciliation turn then the evidence as an error; records in `codex-threads/<s>.workers.json` (a worker at work when the app stopped reports `interrupted`); Stop of the app cancels workers | `unit/codex.test.ts` (5 cases), `unit/two-heads.test.ts` (start, steps, report, records, subagents.json), `e2e/heads.spec.ts` (`codex-worker-running.png`, `codex-worker-report.png`) |
@@ -826,6 +831,9 @@ e2e suite twice in a row after the last change, and again in earlier full runs d
 CCB_DESKTOP_GROUPS_EXPORT=$PWD/desktop/test/fixtures/groups-golden.json TZ=UTC \
   swift test --scratch-path desktop/.cache/swift-build --filter DesktopGroupsGoldenExport
 ```
+
+`groups-golden.json` was trimmed on 2026-11-27 to the input data, the structured results and one SHA-256 (first 16 hex) per guest
+text (`sha`); the wording is asserted in `unit/groups.test.ts`. A fresh export is a source of new strings, not a drop-in replacement.
 
 ### Decisions (Phase 4c)
 

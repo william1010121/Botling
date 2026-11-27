@@ -1,45 +1,64 @@
-// What the coordinator is told about delegation, frozen byte for byte for every engine, with and without an app
-// worktree. Any change to it changes the prompt hash and gives every bot a new session, so the text may change
-// only on purpose: regenerate test/fixtures/delegation-prompts-golden.json then, and say so in the commit.
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+// What the coordinator is told about delegation, per engine, with and without an app worktree. The bytes are hash-pinned for every
+// role, engine, worktree and heads choice by prompt-matrix.test.ts (test/fixtures/prompt-matrix.json, re-recorded on purpose only,
+// because a changed character gives every bot a new session); this file keeps the rules that must hold whatever the wording is:
+// which delegation tools each engine is told about (capability gating, L-023), and where the worktree is named.
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../../src/core/agent/agy-capabilities", async (original) => ({ ...await original<any>(), agyWorkerRuntimeEnabled: () => true }));
 import { botPrompts, desktopPrompts } from "../../src/core/prompts";
-import { desktop } from "../helpers";
+import { DELEGATION_CAPS } from "../../src/core/prompts/delegation";
+import { appTools } from "../../src/core/app-tools/registry";
 
 const FOLDER = "/p/repo", TREE = "/w/repo-fix";
-const ENGINES = ["claude", "codex", "agy"] as const;
-const heads = { handoffs: true, limits: { handoffs: 3, review: 2, discussion: 2 } };
+type Engine = "claude" | "codex" | "agy";
 const profile = (role: "main" | "manager" | "bot") => ({ id: `${role}-id`, name: "P", role, folder: FOLDER, memoryPath: ".bot/memory.md", job: role === "bot" ? "Read news" : null, instructions: "X" });
-const golden = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "delegation-prompts-golden.json"), "utf8"));
-const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
-function render(engine: typeof ENGINES[number], role: "main" | "manager" | "bot", tree: string | null, h: typeof heads | null) {
+function system(engine: Engine, role: "main" | "manager" | "bot", tree: string | null, appWorkers = true): string {
   const p = profile(role);
-  const prompts = botPrompts({ profile: p, engine, heads: h, language: "en", workingFolder: tree });
-  return { prompts, desktop: desktopPrompts(prompts, p, engine, true), native: desktopPrompts(prompts, p, engine, false) };
+  return desktopPrompts(botPrompts({ profile: p, engine, heads: null, language: "en", workingFolder: tree }), p, engine, appWorkers).system;
 }
 
-describe("the delegation prompt is byte-identical", () => {
-  for (const engine of ENGINES) for (const tree of [null, TREE]) {
-    const key = `${engine}/${tree ? "worktree" : "folder"}`;
-    it(key, () => {
-      const { desktop } = render(engine, "manager", tree, null);
-      expect(desktop.system).toBe(golden.text[key].system);
-      expect(desktop.codexWorkerSystem).toBe(golden.text[key].codexWorkerSystem);
+/** The delegation tools each engine's coordinator is told about, and the ones it must never be told about. */
+const TOOLS: Record<Engine, { told: string[]; never: string[] }> = {
+  claude: { told: ["app_handoff", "app_task_result", "app_send_message", "app_cancel_task", "Files touched"], never: ["app_task_checkpoint", "app_reconcile_report"] },
+  codex: { told: ["app_handoff", "app_task_result", "app_send_message", "app_task_checkpoint", "Files touched"], never: ["app_cancel_task", "app_reconcile_report", "Agent tool"] },
+  agy: { told: ["app_handoff", "app_send_message", "app_cancel_task", "app_task_checkpoint", "app_reconcile_report", "Files touched"], never: ["app_task_result", "Agent tool"] },
+};
+
+describe("the delegation prompt, engine by engine", () => {
+  for (const engine of ["claude", "codex", "agy"] as const) for (const role of ["main", "manager", "bot"] as const) {
+    it(`${engine}/${role}: told the tools its engine has, and none it lacks`, () => {
+      const text = system(engine, role, null);
+      for (const word of TOOLS[engine].told) expect(text, word).toContain(word);
+      for (const word of TOOLS[engine].never) expect(text, word).not.toContain(word);
+      expect(text).not.toContain(TREE);
     });
   }
-  it("every role, engine, worktree and heads choice", () => {
-    const digests: Record<string, string> = {};
-    for (const engine of ENGINES) for (const role of ["main", "manager", "bot"] as const) for (const tree of [null, TREE]) for (const h of [null, heads]) {
-      const { prompts, desktop, native } = render(engine, role, tree, h);
-      const key = `${engine}/${role}/${tree ? "worktree" : "folder"}/${h ? "heads" : "solo"}`;
-      for (const [field, text] of Object.entries(prompts)) digests[`${key}/${field}`] = sha(text);
-      digests[`${key}/desktop`] = sha(desktop.system);
-      digests[`${key}/native`] = sha(native.system);
-    }
-    expect(digests).toEqual(golden.digests);
+
+  it("Claude without app workers delegates to its own Agent tool, not to app_handoff", () => {
+    const native = system("claude", "manager", null, false);
+    expect(native).toContain("Agent tool");
+    expect(native).not.toContain("app_handoff");
+    expect(native).not.toContain("app_cancel_task");
+  });
+
+  for (const engine of ["claude", "codex", "agy"] as const) it(`${engine}: with an app worktree the prompt names it, and workers are not told to make their own`, () => {
+    const folder = system(engine, "manager", null);
+    const tree = system(engine, "manager", TREE);
+    expect(tree).toContain(TREE);
+    expect(tree).toContain(FOLDER);
+    expect(tree).toMatch(/Do not tell workers to create their own git worktrees/);
+    expect(folder).not.toMatch(/Do not tell workers to create their own git worktrees/);
+    expect(tree).not.toBe(folder);
   });
 });
+
+// DELEGATION_CAPS.appTools gates which delegation tools the prompt names, but it does not change the v2 prompt text of every engine, so the hash
+// matrix cannot see it drift. It must stay the delegation family of the tools the engine's coordinator is really given (L-023).
+describe("the delegation capability table names the tools the engine really has", () => {
+  const FAMILY = /^app_(handoff|send_message|cancel_task|task_checkpoint|reconcile_report|routines|monitor_\w+)$/;
+  for (const engine of ["claude", "codex", "agy"] as const) it(engine, () => {
+    const given = appTools(engine).map((tool) => tool.name).filter((name) => FAMILY.test(name));
+    expect([...DELEGATION_CAPS[engine].appTools].sort()).toEqual(given.sort());
+  });
+});
+

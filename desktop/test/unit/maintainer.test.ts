@@ -23,9 +23,8 @@ describe("Maintainer's strings, as the Swift app wrote them", () => {
     expect(componentEditorAgent("sonnet")).toContain("<role>\n");
     expect(componentEditorAgent("opus")).toContain("model: opus\n");
     expect(componentEditorAgent("opus")).toContain("<role>\n");
-    // PLUGINS.md is no longer the Swift text: ADR-006 M1 split it into an index (the golden keeps the old full text, for the size comparison).
-    expect(pluginGuide()).not.toBe(M.pluginGuide);
-    expect(pluginGuide().length).toBeLessThan(M.pluginGuide.length / 3);
+    // PLUGINS.md is no longer the Swift text (18.4k characters): ADR-006 M1 split it into an index of about a quarter of that size.
+    expect(pluginGuide().length).toBeLessThan(6000);
     expect(arrivalLead("todo", false)).toBe(M.arrivalLead);
     expect(arrivalLead("status", true)).toBe(M.arrivalLeadChanged);
   });
