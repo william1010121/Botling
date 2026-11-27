@@ -212,10 +212,9 @@ it("retries a watch after a definite route refusal and suppresses later duplicat
   const run = vi.spyOn(watch, "runWatch").mockResolvedValue({ exit: 1, output: "", timedOut: false, ranAt: Date.now() });
   const wakes = () => fixture.sends.filter(send => send.words.includes('Your watch "Watch fixture"'));
   const check = async () => {
+    const finished = bot.routines.startWatch("test-watch", job, "false", "codex");
     bot.routines.startWatch("test-watch", job, "false", "codex");
-    bot.routines.startWatch("test-watch", job, "false", "codex");
-    await Promise.resolve();
-    await Promise.resolve();
+    await finished;
   };
   fixture.sends.length = 0;
   try {
@@ -230,6 +229,29 @@ it("retries a watch after a definite route refusal and suppresses later duplicat
     expect(wakes()).toHaveLength(1);
   } finally {
     bot.options.codexConfig = codex;
+    run.mockRestore();
+  }
+});
+
+it("keeps the wake reservation when dispatch acceptance is uncertain", async () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  const job = parseRoutine("* * * * * Uncertain fixture: !false")!;
+  const run = vi.spyOn(watch, "runWatch").mockResolvedValue({ exit: 1, output: "", timedOut: false, ranAt: Date.now() });
+  const route = bot.route.bind(bot);
+  const attempts = vi.spyOn(bot, "route").mockImplementationOnce(turn => {
+    route(turn);
+    throw new Error("Receipt unavailable after enqueue");
+  });
+  fixture.sends.length = 0;
+  try {
+    await bot.routines.startWatch("uncertain", job, "false", "claude");
+    await bot.routines.startWatch("uncertain", job, "false", "claude");
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(attempts).toHaveBeenCalledTimes(1);
+    expect(fixture.sends.filter(send => send.words.includes('Your watch "Uncertain fixture"'))).toHaveLength(1);
+  } finally {
+    attempts.mockRestore();
     run.mockRestore();
   }
 });

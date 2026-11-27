@@ -296,22 +296,31 @@ export class BotRoutines {
     const title = routineTitle(job.task);
     this.log(`watch "${title}" runs`);
     // Its group is in the process ledger while it runs: a start after the app died ends it (no run beside it).
-    void runWatch(command, this.profile.folder, undefined, (pid, alive) => (alive ? this.options.ledger.record(pid) : this.options.ledger.forget(pid))).then((result) => {
-      this.watchesRunning.delete(key);
+    return runWatch(command, this.profile.folder, undefined, (pid, alive) => (alive ? this.options.ledger.record(pid) : this.options.ledger.forget(pid))).then((result) => {
       if (this.shuttingDown || this.readOnly) return;
-      const { state, wake } = nextWatchState(this.routineWatches[key], result);
+      const previous = this.routineWatches[key];
+      const { state, wake } = nextWatchState(previous, result);
+      let dispatch: (() => void) | undefined;
+      if (wake) {
+        try {
+          dispatch = this.host.group.prepareDelivery(engine ?? this.engine, watchPrompt(title, command, result, state.failingSince), null, { origin: "app", routine: true });
+        } catch (error) {
+          // Nothing was handed to the router. Keep the streak, including its last actual attempt.
+          state.wokeAt = previous?.wokeAt ?? null;
+          this.log(`watch "${title}": ${(error as Error).message}`);
+        }
+      }
       this.routineWatches[key] = state;
       this.store.saveSetting("routineWatches", this.routineWatches);
-      if (wake) {
-        this.log(`watch "${title}" failed: the bot is woken`);
+      if (dispatch) {
+        // Reserve before routing: a crash or exception after this point has uncertain delivery.
         this.add({ id: newId(), role: "divider", text: routineDivider(job, result.ranAt), date: toSwiftDate(result.ranAt) });
-        this.deliverTo(engine ?? this.engine, watchPrompt(title, command, result, state.failingSince), null, { origin: "app", routine: true });
+        dispatch();
       }
       this.routinesChanged();
     }).catch((error) => {
-      this.watchesRunning.delete(key);
       this.log(`watch "${title}": ${(error as Error).message}`);
-    });
+    }).finally(() => this.watchesRunning.delete(key));
   }
 
   /** Drops what it kept of watches that are gone (not while the schedules cannot be read). */

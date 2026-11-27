@@ -178,6 +178,21 @@ export class TurnControl {
   // ---- Moved from `Bot` ----
   /** Makes `turn` the one under way and sends it (waking the bot if it sleeps): the body of `Bot.begin`, which stays there as its delegate. */
   launch(turn: Turn, head?: AgentHead) {
+    if (turn.routineEngine && turn.routineEngine !== this.engine) {
+      // The owner changed engines while this routine waited. Move the same turn (and receipt)
+      // to the head that now owns its engine before emitting turn.started or sending any words.
+      try {
+        this.requireEngineRoute(turn.routineEngine, this.owner.engine);
+        const target = this.owner.engine === turn.routineEngine ? this.owner : this.owner.makePartner(turn.routineEngine);
+        if (!target) throw new ContractError("conflict", "Requested routine engine is unavailable.");
+        target.route(turn);
+      } catch (error) {
+        this.finishTurn(turn, "failed", (error as Error).message);
+        return;
+      }
+      this.next();
+      return;
+    }
     this.start(turn);
     this.delivered(turn);
     this.redrawQueued(turn);
@@ -199,7 +214,7 @@ export class TurnControl {
       turn.released = true;
       const kept = this.options.deferTurn({
         botId: this.id, turnId: turn.id, messageId: turn.messageId, userId: turn.userId, origin: turn.origin, words: turn.words,
-        engine: this.engine, routine: turn.routine === true, done: turn.done,
+        engine: turn.routineEngine ?? this.engine, routine: turn.routine === true, done: turn.done,
         release: () => ({ turnId: this.route(turn).id, done: turn.done }),
       });
       if (kept) return turn;

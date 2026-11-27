@@ -18,6 +18,8 @@ import type { BotContext } from "./context";
 import type { BotOptions, Origin, PresetTurnIds, Turn } from "./types";
 import { preview, union } from "./view-functions";
 
+type DeliveryOptions = Partial<Pick<Turn, "conducted" | "handoffId" | "about" | "origin" | "delivery" | "routine" | "released" | "plugin">> & { ids?: PresetTurnIds };
+
 export class BotGroup {
   /** App-owned peers keyed by engine (on the conversation owner only). */
   partners = new Map<Engine, Bot>();
@@ -201,19 +203,24 @@ export class BotGroup {
   }
 
   /** A turn for `head` (this bot's or its partner's), routed there now. */
-  deliverTo(head: Engine, words: string, userId: string | null, extra: Partial<Pick<Turn, "conducted" | "handoffId" | "about" | "origin" | "delivery" | "routine" | "released" | "plugin">> & { ids?: PresetTurnIds } = {}): Turn {
+  deliverTo(head: Engine, words: string, userId: string | null, extra: DeliveryOptions = {}): Turn {
+    return this.prepareDelivery(head, words, userId, extra)();
+  }
+
+  /** Resolve policy and recipient before the caller records a durable dispatch attempt. */
+  prepareDelivery(head: Engine, words: string, userId: string | null, extra: DeliveryOptions = {}): () => Turn {
     // Work for a head the bot does not have (a hand-off from a bot with one head): made when first needed (1.x's `bot(for:)`).
     this.requireEngineRoute(head);
     const bot = this.botFor(head) ?? this.owner.makePartner(head);
     if (!bot) throw new ContractError("conflict", "Requested engine could not be created; nothing was rerouted.");
     const turn = bot.newTurn(extra.origin ?? (userId ? "user" : "app"), words, userId, extra.ids);
     if (extra.plugin) turn.plugin = extra.plugin;
-    if (extra.routine) turn.routine = true;
+    if (extra.routine) { turn.routine = true; turn.routineEngine = head; }
     if (extra.released) turn.released = true;
     if (extra.conducted) turn.conducted = true;
     if (extra.handoffId) turn.handoffId = extra.handoffId;
     if (extra.about) turn.about = extra.about;
-    return bot.route(bot.group.watchDelivery(turn, extra.delivery));
+    return () => bot.route(bot.group.watchDelivery(turn, extra.delivery));
   }
 
   /** `turn` tells `delivery` once whether it reached the head: it begins or is read into the turn under way

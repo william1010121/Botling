@@ -262,6 +262,8 @@ export interface Turn {
   relayTo?: CallInRelay;
   /** A routine's run (Botling 3's server records it in its effect outbox before it starts). */
   routine?: boolean;
+  /** The requested head survives waiting for a manual engine handover. */
+  routineEngine?: Engine;
   /** Already past `deferTurn` (released by the server, or never deferred). */
   released?: boolean;
   /**
