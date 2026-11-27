@@ -10,20 +10,20 @@ const fixture = vi.hoisted(() => {
     running = false; pid = 0; exited = Promise.resolve(); completionDependencies: any[] = []; sent: string[] = [];
     constructor(readonly config: any, readonly handlers: any) {}
     start() { this.running = true; queueMicrotask(() => this.handlers.onItem({ kind: "init", sessionId: this.config.sessionId })); }
-    send(text: string) { this.sent.push(text); }
+    send(text: string) { this.sent.push(text); fixture.sends.push({ engine: this.constructor.name, words: text }); this.handlers.onItem({ kind: "textDelta", text: "fixture reply" }); }
     steer(text: string) { this.sent.push(text); return true; }
     finish() { this.running = false; this.handlers.onExit({ code: 0, signal: null, stderr: "", expected: true, silent: false }); }
     async terminate() { this.finish(); return { killed: [], forced: false }; }
   }
-  return { Head };
+  return { Head, sends: [] as { engine: string; words: string }[] };
 });
-vi.mock("../../src/core/agent/head", async (original) => ({ ...await original<any>(), ClaudeHead: class extends fixture.Head {} }));
-vi.mock("../../src/core/agent/codex", async (original) => ({ ...await original<any>(), CodexHead: class extends fixture.Head {} }));
+vi.mock("../../src/core/agent/head", async (original) => ({ ...await original<any>(), ClaudeHead: class Claude extends fixture.Head {} }));
+vi.mock("../../src/core/agent/codex", async (original) => ({ ...await original<any>(), CodexHead: class Codex extends fixture.Head {} }));
 vi.mock("../../src/core/agent/agy-acp", () => ({ verifyAcpRuntime() {}, AgyAcpHead: class extends fixture.Head {} }));
 import { Bot } from "../../src/core/bot";
 import { projectProfile, type BotProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
-import { CodexThreads } from "../../src/core/agent/codex";
+import { CodexSession, CodexThreads } from "../../src/core/agent/codex";
 import { tempDir } from "../helpers";
 
 const bots: Bot[] = [];
@@ -141,4 +141,35 @@ it("checked every 15 s, a five-field job runs once per matching minute, never tw
   // 12:00:00 first sight; then every 15 s up to 12:03:45: the 12:01, 12:02 and 12:03 runs, each once.
   for (let t = t0; t < t0 + 4 * 60_000; t += 15_000) eeg.checkRoutines(t);
   expect(eeg.snapshot().messages.filter((message) => message.role === "divider" && message.text.startsWith("Tick")).map((message) => message.text)).toEqual(["Tick · 12:01", "Tick · 12:02", "Tick · 12:03"]);
+});
+
+it.each(["recurring", "once"] as const)("a Codex-created %s wakes Codex in a Claude-first bot after reload", async kind => {
+  const { root, profiles } = workspace();
+  const before = make(root, profiles.eeg, []);
+  const session = new CodexSession({
+    cwd: profiles.eeg.folder, instructions: "fixture", workerInstructions: "fixture", resumeThread: null,
+    model: null, workerModel: null, effort: null, restoredWorkers: [], routinesFile: before.routines.routineStorePath,
+  });
+  session.start();
+  session.receive(JSON.stringify({ id: 1, result: {} }));
+  session.receive(JSON.stringify({ id: 2, result: { thread: { id: "coord" } } }));
+  const due = new Date();
+  due.setUTCDate(due.getUTCDate() + 1);
+  due.setUTCHours(8, 0, 0, 0);
+  const task = kind === "recurring" ? "Half-hour fixture" : "Deadline fixture";
+  const args = { operation: "create", kind, task, request_id: kind, timezone: "UTC",
+    ...(kind === "once" ? { at: due.toISOString() } : { cron: "*/30 * * * *" }) };
+  const reply = session.receive(JSON.stringify({ id: 100, method: "item/tool/call",
+    params: { threadId: "coord", turnId: "t1", callId: "create", tool: "app_routines", arguments: args } }));
+  expect(reply).toContainEqual(expect.objectContaining({ kind: "item", item: { kind: "routinesChanged" } }));
+  await before.shutdown({ tidy: false });
+  bots.splice(bots.indexOf(before), 1);
+
+  const after = make(root, profiles.eeg, []);
+  fixture.sends.length = 0;
+  after.checkRoutines(+due);
+  after.checkRoutines(+due);
+  await vi.waitFor(() => expect(fixture.sends.some(send => send.words.includes(task))).toBe(true));
+  expect(fixture.sends.filter(send => send.words.includes(task)).map(send => send.engine)).toEqual(["Codex"]);
+  expect(after.snapshot().messages.filter(line => line.role === "bot").at(-1)?.engine).toBe("codex");
 });
