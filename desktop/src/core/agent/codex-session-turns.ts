@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 import type { StreamItem } from "./stream";
 import { movedTaskError, type WorkerInfo, type WorkerOwner, type WorkerSendResult } from "./workers";
 import { type ComponentEditorAdapter } from "./component-editor";
+import { WORKER_TOOLS } from "./codex-types";
 import { isBotTool } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { readCodexModels, resolveCodexModel } from "./codex-models";
@@ -59,6 +60,7 @@ export interface CodexTurnsHost {
 export class CodexSessionTurns {
   private nextId = 1;
   private tokensAtTurnStart: TokenUsage = noTokens();
+  private startingTools = new Map<string, string>();
   private toolReplies = new Map<string, { intent: string; response: Record<string, unknown> }>();
   private pending = false;
   /** A coordinator turn is ending: a report waits for next(), which decides what goes first. */
@@ -126,7 +128,7 @@ export class CodexSessionTurns {
       this.inbox.unshift(input);
       return [];
     }
-    this.turn = { id: null, waitingSteers: [], interruptAsked: false, interruptSent: false, said: [] };
+    this.turn = { id: null, waitingSteers: input.waitingSteers ?? [], interruptAsked: false, interruptSent: false, said: [] };
     // Pictures go along as `localImage` items (CodexSession.items), after the words.
     const params: Record<string, unknown> = { threadId: this.threadId, input: [{ type: "text", text: input.text }, ...(input.images ?? []).map((path) => ({ type: "localImage", path }))] };
     if (this.managed) params.environments = [];
@@ -233,13 +235,19 @@ export class CodexSessionTurns {
     this.report = { id: report.id, run: report.run };
     this.turn = { id: null, waitingSteers: [], interruptAsked: false, interruptSent: false, said: [] };
     const payload = reportPayload(report, { name: r.name, threadId: r.conversationId, turnId: typeof r.engineData.turn === "string" ? r.engineData.turn : null, reconciliationAttempt: r.report.attempts });
+    if (r.engine !== "codex" && r.adapter !== "component-editor") Object.assign(payload, { engine: r.engine });
     const params: Record<string, unknown> = {
       threadId: this.threadId, input: [], toolOutput: { name: "app_task_result", namespace: null, output: JSON.stringify(payload, null, 2) }, environments: [],
     };
     this.turnSettings(params);
     this.nextReviewer(params);
     this.out.push(this.item({ kind: "backgroundTurn", taskId: report.id }), this.request("turn/start", params, { kind: "turn" }));
+    this.flushExternal();
     return "queued";
+  }
+
+  private flushExternal() {
+    if (this.config.asyncOutput) queueMicrotask(() => { const out = this.take(); if (out.length) this.config.asyncOutput?.(out); });
   }
 
   /** workers.ts `setWorkerOwner`: a report already waiting for the coordinator goes to the owner (`workerReport`). */
@@ -441,6 +449,32 @@ export class CodexSessionTurns {
     let args: any = params.arguments;
     if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = null; } }
     if (!args || typeof args !== "object") args = {};
+    // RPC IDs alone are not identities. Session/thread/turn own a receipt; altered
+    // call identity or intent under that key is a collision, never another execution.
+    const cacheKey = JSON.stringify([this.config.ownerSession ?? null, params.threadId, params.turnId ?? null, rpcId]);
+    const intent = JSON.stringify([tool, params.callId ?? null, args]);
+    const replay = (): CodexOutput[] | null => {
+      const starting = this.startingTools.get(cacheKey);
+      if (starting !== undefined) return starting === intent ? [] : [{ kind: "write", value: reply({ error: "RPC identity collision." }, false) }];
+      const known = this.toolReplies.get(cacheKey);
+      if (known) return [{ kind: "write", value: known.intent === intent ? known.response
+        : reply({ error: "RPC identity was reused with different tool intent; nothing was executed." }, false) }];
+      return null;
+    };
+    if (this.config.workerNotify) {
+      if (this.stopped || !this.threadId || params.threadId !== this.threadId || !this.turn?.id || params.turnId !== this.turn.id) return [{ kind: "write", value: reply({ error: "Inactive worker." }, false) }];
+      if (tool === "app_notify_owner") {
+        const previous = replay();
+        if (previous) return previous;
+        let response;
+        try { response = reply(this.config.workerNotify(args), true); }
+        catch (error) { response = reply({ error: (error as Error).message }, false); }
+        this.toolReplies.set(cacheKey, { intent, response });
+        return [{ kind: "write", value: response }];
+      }
+      if (tool && isBotTool(tool) && WORKER_TOOLS.some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
+      return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
+    }
     if (tool && isBotTool(tool)) {
       // The bot tools (the user's browser pane, the Note): the coordinator's or a worker's call, answered by the bot.
       return [{ kind: "browser", rpcId, tool, args, ...(params.threadId !== this.threadId ? { worker: true } : {}) }];
@@ -465,13 +499,8 @@ export class CodexSessionTurns {
     if (tool === "app_monitor_start" && (!this.turn || params.turnId !== this.turn.id)) {
       return [{ kind: "write", value: reply({ error: "A monitor must be created by the current owning Codex turn." }, false) }];
     }
-    // RPC IDs alone are not identities. Session/thread/turn own a receipt; altered
-    // call identity or intent under that key is a collision, never another execution.
-    const cacheKey = JSON.stringify([this.config.ownerSession ?? null, this.threadId, params.turnId ?? null, rpcId]);
-    const intent = JSON.stringify([tool, params.callId ?? null, args]);
-    const known = this.toolReplies.get(cacheKey);
-    if (known) return [{ kind: "write", value: known.intent === intent ? known.response
-      : reply({ error: "RPC identity was reused with different tool intent; nothing was executed." }, false) }];
+    const previous = replay();
+    if (previous) return previous;
     const out: CodexOutput[] = [];
     let response: Record<string, unknown>;
     const owned = (tool === "app_send_message" || tool === "app_task_checkpoint" || tool === "app_cancel_task") && typeof args.task_id === "string" ? this.core.get(args.task_id)?.owner : undefined;
@@ -501,6 +530,26 @@ export class CodexSessionTurns {
         const refused = reply({ error: `instructions required (maximum ${MAX_HANDOFF} characters).` }, false);
         this.toolReplies.set(cacheKey, { intent, response: refused });
         return [{ kind: "write", value: refused }];
+      }
+      if (args.role && args.engine !== undefined && args.engine !== "claude") return [{ kind: "write", value: reply({ error: "The component editor requires Claude." }, false) }];
+      if (!args.role) {
+        let route;
+        try { route = this.core.route(args); }
+        catch (error) { return [{ kind: "write", value: reply({ error: (error as Error).message }, false) }]; }
+        if (route.kind !== "codex-thread") {
+          const output = this.config.asyncOutput;
+          if (!output) return [{ kind: "write", value: reply({ error: "Worker transport unavailable." }, false) }];
+          this.startingTools.set(cacheKey, intent);
+          const finish = (value: Record<string, unknown>) => {
+            this.startingTools.delete(cacheKey);
+            this.toolReplies.set(cacheKey, { intent, response: value });
+            output([{ kind: "write", value }, ...this.take(), ...this.pendingChanged()]);
+          };
+          void this.core.handoff(route.kind, route.args).then(result => finish(reply({ ...result, status: "accepted", engine: route.args.engine }, true)),
+            error => finish(reply({ error: (error as Error).message }, false)));
+          return [];
+        }
+        args = route.args;
       }
       // A model names one Codex offers (slug, display name or short name such as "luna"); any other is refused.
       let model: string | null = null;
@@ -644,6 +693,7 @@ export class CodexSessionTurns {
   /** The app-server went away: its workers' runs end with it (their reports wait for the next head). */
   exited(reason: string): CodexOutput[] {
     this.stopped = true;
+    if (this.core.all().some(r => r.adapter === "agy-acp" || r.adapter === "claude-process")) void this.core.close();
     this.threads.exited(reason.trim() || "The Codex app-server ended while this worker was at work.");
     return this.take();
   }

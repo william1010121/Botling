@@ -93,7 +93,7 @@ export class AgyMcpBridge {
     this.extra = extraRoots.flatMap(dir => { try { return [{ raw: resolve(dir), real: realpathSync(dir) }]; } catch { return []; } });
     // Worker transport is deliberately unavailable until live isolation/recovery validation.
     this.tools = delegate && agyWorkerRuntimeEnabled()
-      ? appTools('agy', {engines:['agy']})
+      ? appTools('agy')
       : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy')] : [...AGY_LOCAL_TOOLS];
     this.base = realpathSync(cwd);
     const root = statSync(this.base, {bigint:true}), profile = statSync(protectedPath, {bigint:true});
@@ -224,7 +224,7 @@ export class AgyMcpBridge {
     }
     if (AGY_AUTO_ALLOWED_TOOLS.has(name)) {
       if(!agyWorkerRuntimeEnabled() || !this.delegate)throw new Error('Workers unavailable.');
-      if(name==='app_handoff' && args.engine!==undefined && args.engine!=='agy')throw new Error('Cross-engine workers unavailable.');
+      if(name==='app_handoff' && args.engine!==undefined && !['agy','codex','claude'].includes(String(args.engine)))throw new Error('Cross-engine workers unavailable.');
       return this.delegate(name,args);
     }
     if (!full && !grants.length && AGY_APP_TOOLS.some(tool=>tool.name===name)) {
@@ -277,7 +277,7 @@ export class AgyMcpBridge {
       return name==='write_file'?'File written.':sliceFileText(output,rangeArgs?.offset,rangeArgs?.limit);
     }
     if(!agyWorkerRuntimeEnabled() || !this.delegate)throw new Error('Workers unavailable.');
-    if(name==='app_handoff' && args.engine!==undefined && args.engine!=='agy')throw new Error('Cross-engine workers unavailable.');
+    if(name==='app_handoff' && args.engine!==undefined && !['agy','codex','claude'].includes(String(args.engine)))throw new Error('Cross-engine workers unavailable.');
     return this.delegate(name,args);
   }
   private command(command:string, full = false):Promise<{exitCode:number|null;output:string}> {

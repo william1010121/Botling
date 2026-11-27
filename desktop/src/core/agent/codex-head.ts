@@ -114,6 +114,7 @@ export interface CodexHeadConfig {
   threads: CodexThreads;
   instructions: string;
   workerInstructions: string | null;
+  workerNotify?: (args: Record<string, unknown>) => unknown;
   workerInstructionsFor?: () => string;
   model?: string | null;
   workerModel?: string | null;
@@ -167,17 +168,19 @@ export class CodexHead {
     }, adapter);
     let resumeThread: string | null = null;
     if (config.resume) {
-      const thread = config.threads.thread(config.sessionId);
+      const thread = config.workerNotify ? config.sessionId : config.threads.thread(config.sessionId);
       // Dynamic tools cannot change on resume: an old or unknown stamp gets a new coordinator.
       if (thread && (!config.workerInstructions || config.threads.isManaged(config.sessionId, thread))) resumeThread = thread;
     }
+    if (config.workerNotify && config.resume && !resumeThread) throw new Error("Missing Codex worker thread mapping.");
     let restoredMonitors: CommandMonitor[] = [];
-    try { restoredMonitors = loadMonitors(config.threads.folder, config.sessionId); } catch { restoredMonitors = []; }
+    try { if (!config.workerNotify) restoredMonitors = loadMonitors(config.threads.folder, config.sessionId); } catch { restoredMonitors = []; }
     const uncertain = restoredMonitors.filter((m) => m.wake === "dispatching" || m.wake === "uncertain").map((m) => m.id);
     const recovery = uncertain.length ? monitorUnconfirmed(uncertain.join(", ")) : "";
     this.session = new CodexSession({
       cwd: config.cwd, ...(config.skillRoots?.length ? { skillRoots: config.skillRoots } : {}), instructions: config.instructions + recovery, workerInstructions: config.workerInstructions, ...(config.workerInstructionsFor ? { workerInstructionsFor: config.workerInstructionsFor } : {}), resumeThread,
       model: config.model ?? null, workerModel: config.workerModel ?? null, effort: config.effort ?? null,
+      workerNotify: config.workerNotify, asyncOutput: outputs => this.perform(outputs),
       workerEffort: config.workerEffort ?? null, workerFast: config.workerFast ?? null,
       restartWorkers: config.restartWorkers, restartRecovery: config.restartRecovery, strictResume:config.strictResume, restartTurn:config.restartTurn,
       restoredWorkers: config.workerInstructions && !config.workerCore ? config.threads.workers(config.sessionId) : [],
@@ -299,6 +302,7 @@ export class CodexHead {
           if (output.item.kind === "apiRetry") this.findRetryTime(output.item);
           break;
         case "thread":
+          if (this.config.workerNotify) { this.handlers.onItem({ kind: "init", sessionId: output.id }); break; }
           this.config.threads.save(output.id, this.config.sessionId);
           if (this.config.workerInstructions) this.config.threads.markManaged(output.id, this.config.sessionId);
           this.handlers.onItem({ kind: "init", sessionId: this.config.sessionId });
@@ -367,13 +371,17 @@ export class CodexHead {
   }
 
   /** Words for the turn under way (`turn/steer`); false when it has none. */
-  steer(text: string): boolean {
-    const { joined, out } = this.session.steer(text);
+  steer(text: string, offerId?: string): boolean {
+    const { joined, out } = this.session.steer(text, offerId);
     this.perform(out);
     return joined;
   }
 
-  answer(requestId: string, allow: boolean, _input: Record<string, unknown>, message?: string) {
+  answer(requestId: string, allow: boolean, input: Record<string, unknown>, message?: string) {
+    if (requestId.startsWith("worker:")) {
+      this.perform(this.session.answerWorker(requestId, allow, message, input).out);
+      return;
+    }
     this.perform(this.session.answer(requestId, allow, allow ? undefined : message));
   }
 
@@ -433,7 +441,8 @@ export class CodexHead {
     this.stopEditors();
     this.closeInput();
     const results = await Promise.all([...this.editors.ending, ...(this.process ? [this.process.terminate({ graceMs })] : [])]);
-    return { killed: [...new Set(results.flatMap(result => result.killed))], forced: results.some(result => result.forced) };
+    await this.session.core.close();
+    return { killed: [...new Set(results.flatMap(result => result.killed))], forced: results.some(result => result.forced), ...(results.some(result => result.alive) ? { alive: true } : {}) };
   }
 }
 
@@ -460,11 +469,11 @@ export function codexWorkerHost(session: CodexSession, perform: (out: CodexOutpu
       perform(set.out);
       return { ok: true };
     },
-    answer(requestId, allow, _input, message) {
-      const { answered, out } = session.answerWorker(requestId, allow, allow ? undefined : message);
+    answer(requestId, allow, input, message) {
+      const { answered, out } = session.answerWorker(requestId, allow, allow ? undefined : message, input);
       perform(out);
       return answered;
     },
-    async close() { perform(session.closeWorkers()); },
+    async close() { perform(session.closeWorkers()); await session.core.close(); },
   };
 }

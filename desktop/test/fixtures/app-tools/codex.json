@@ -103,7 +103,7 @@
  {
   "type": "function",
   "name": "app_handoff",
-  "description": "Assign one independently accepted deliverable to an app-managed worker. Returns acceptance and task_id immediately, not a completed result. Continue other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn without waiting. The app delivers correlated app_task_result reports in later turns. A new handoff does not resolve the active report. Optional effort sets the worker's reasoning effort (low, medium, high, xhigh; default: the Codex workers setting, else yours). Optional model runs the worker on a Codex model Codex offers, by slug (e.g. gpt-6-luna) or short name (e.g. luna); default: the Codex workers setting, else yours. Workers are always Codex; model picks only which Codex model.",
+  "description": "Assign one independently accepted deliverable to an app-managed worker. Returns acceptance and task_id immediately, not a completed result. Continue other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn without waiting. The app delivers correlated app_task_result reports in later turns. A new handoff does not resolve the active report. Omit engine to use the configured worker provider, or select claude, codex or agy for this task. Optional model and effort belong to the selected provider. Codex accepts model slugs and short names.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -116,6 +116,14 @@
     "group": {
      "type": "string",
      "description": "The job this worker is for, a short name (e.g. \"Compare GPU clouds\"). Give every worker you start for the same job the same group, so the app lists them as one job."
+    },
+    "engine": {
+     "type": "string",
+     "enum": [
+      "claude",
+      "codex",
+      "agy"
+     ]
     },
     "role": {
      "type": "string",
@@ -170,7 +178,8 @@
       "low",
       "medium",
       "high",
-      "xhigh"
+      "xhigh",
+      "max"
      ]
     },
     "model": {

@@ -129,7 +129,7 @@ const workerDefaults: OrchestrationRules["workerDefaults"] = (coordinator) => ({
 
 const runDispatch = (engine: Engine): readonly Fragment[] => [
   c("runDispatch.1", "Use app_handoff for each independent authorized scope."),
-  p("runDispatch.2a", `The default worker engine is ${workerDefaults(engine).workerEngine};`),
+  p("runDispatch.2a", `Settings choose the default worker engine (initially ${workerDefaults(engine).workerEngine});`),
   c("runDispatch.2b", "use another engine only when its tool schema exposes it and the user authorized it."),
   c("runDispatch.3", "An acceptance receipt contains task_id and run; it is not a result."),
   c("runDispatch.4a", "Use app_send_message with task_id, run and message only for the same task;"),

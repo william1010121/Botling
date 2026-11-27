@@ -169,7 +169,7 @@ export function hostKind(engine: AgentEngine): AgentHostKind {
 
 /** Where this record runs: an app-managed worker in its own process (a Claude worker) whatever head lists it, else the head's kind. */
 export function recordHostKind(host: Pick<HostFacts, "kind">, record: Pick<SubagentRecord, "type">): AgentHostKind {
-  return workerHostKindFor(record.type, "claude") === "claude-process" ? "claude-process" : host.kind;
+  return workerHostKindFor(record.type, "claude") ?? host.kind;
 }
 
 /** What the registry reads of a worker's ledger record. */

@@ -17,6 +17,19 @@ export interface WorkerDependency { id: string; run: number; task: string; state
 /** `value` as a level Codex's `effort` takes; null: none, or one it does not take. */
 export const codexEffort = (value: unknown): string | null => (EFFORTS_BY_ENGINE.codex as readonly unknown[]).includes(value) ? value as string : null;
 
+/** Translate saved Codex worker preferences for both thread workers and standalone workers. */
+export function codexWorkerConfig(choice?: { model: string | null; effort: string | null; fast: boolean | null } | null) {
+  return {
+    workerModel: choice?.model ?? null,
+    workerEffort: choice?.effort === "max" ? "xhigh" : choice?.effort ?? null,
+    workerFast: choice?.fast ?? null,
+  };
+}
+
+export function codexWorkerTier(fast?: boolean | null) {
+  return typeof fast === "boolean" ? { serviceTier: fast ? "priority" : "default" } : {};
+}
+
 /** What a Codex head gives the bot besides claude's items. */
 export type CodexItem =
   | StreamItem
@@ -81,6 +94,8 @@ export interface WorkerRecord {
 }
 
 export interface CodexConfig {
+  workerNotify?: (args: Record<string, unknown>) => unknown;
+  asyncOutput?: (outputs: CodexOutput[]) => void;
   cwd: string;
   /**
    * Plugins' skill folders (engine-skills.ts): given to the app-server with `skills/extraRoots/set` before the first thread,
@@ -145,7 +160,7 @@ export type Call =
   /** A worker adapter's own request (CodexWire). */
   | { kind: "adapter"; reply: (result: any, error: any) => void };
 
-export interface Input { text: string; token: string; images?: string[] }
+export interface Input { text: string; token: string; images?: string[]; waitingSteers?: Input[] }
 export interface Turn { id: string | null; waitingSteers: Input[]; interruptAsked: boolean; interruptSent: boolean; said: { text: string; phase: string | null }[] }
 export interface Approval {
   rpcId: unknown;

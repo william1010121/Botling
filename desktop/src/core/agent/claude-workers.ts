@@ -135,7 +135,7 @@ export class ClaudeWorkerAdapter implements WorkerAdapter {
   prepare(request: HandoffRequest) {
     const definition = this.definition(request.type);
     if (definition && "error" in definition) throw new Error(definition.error);
-    if (request.model && !isClaudeModel(request.model)) throw new Error(`Unknown model "${request.model}": ${CLAUDE_MODEL_HINT}.`);
+    if (request.model && request.model !== "fable" && request.model !== "default" && !isClaudeModel(request.model)) throw new Error(`Unknown model "${request.model}": ${CLAUDE_MODEL_HINT}.`);
     // An effort Claude does not take is not used (the worker runs at the one it would have had); the handoff says so.
     const wanted = typeof request.args.effort === "string" && request.args.effort.trim() ? request.args.effort.trim() : null;
     const effort = claudeEffort(wanted) ?? (wanted ? null : definition?.effort ?? null);
@@ -616,7 +616,9 @@ export class ClaudeWorkers implements WorkerHost {
   async tool(name: string, args: Record<string, unknown>): Promise<unknown> {
     if (name === "app_handoff") {
       // The Agent tool's own names (prompt, description) and "task" are taken too: models carry them over (live check).
-      const started = await this.core.handoff("claude-process", args);
+      const route = this.core.route(args);
+      const started = await this.core.handoff(route.kind, route.args);
+      if (route.kind !== "claude-process") return started;
       const record = this.core.get(started.task_id);
       const ignored = Array.isArray(record?.engineData.effortIgnored) ? record.engineData.effortIgnored as string[] : [];
       const effort = record ? this.adapter.runtime(record).reasoningEffort : null;

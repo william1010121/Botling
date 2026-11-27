@@ -15,6 +15,7 @@ import { Layout } from "./store/workspace";
 import { readSettings } from "./settings";
 import { ARTIFACT_TOOL, engineLayerCarry, engineLayerFor, splitCarry } from "./agent/engine-layer";
 import { claudeSessionPermissionConfig, type HeadConfig } from "./agent/head";
+import { codexWorkerConfig } from "./agent/codex-types";
 import type { CodexHeadConfig, CodexThreads } from "./agent/codex";
 import type { BotProfile } from "./store/workspace";
 import { probeEndpoint, probeNetwork } from "./network-resume";
@@ -108,9 +109,7 @@ function codexConfigFor(env: Env) {
       model: env.BOTLING_CODEX_MODEL || session.codexModel,
       // Codex's efforts go up to xhigh: Max is its highest (`CodexSession.effort`).
       effort: env.BOTLING_CODEX_EFFORT || (session.effort === "max" ? "xhigh" : session.effort) || null,
-      workerModel: session.codexWorkers?.model ?? null,
-      workerEffort: session.codexWorkers?.effort === "max" ? "xhigh" : session.codexWorkers?.effort ?? null,
-      workerFast: session.codexWorkers?.fast ?? null,
+      ...codexWorkerConfig(session.codexWorkers),
       routinesFile: session.routinesFile,
       // Auto mode: Codex's own reviewer answers escalations (settings.json `autoApprove`, as for Claude).
       autoMode: session.autoMode !== false,

@@ -11,7 +11,7 @@ it('uses a coordinator policy when managed transport is available, with distinct
  expect(p.codexWorkerSystem).toContain('research/design-only');expect(p.codexWorkerSystem).not.toContain('Coordinator with no local shell/file tools');
  expect(AGY_APP_TOOLS.map(t=>t.name)).toContain('app_task_checkpoint');
 });
-it('exposes only coordinator tools and keeps cross-engine dispatch gated',async()=>{
+it('exposes only coordinator tools and dispatches a Codex task',async()=>{
  const {mkdtempSync,mkdirSync,rmSync}=await import('node:fs');const {tmpdir}=await import('node:os');const {join}=await import('node:path');
  const {AgyMcpBridge}=await import('../../src/core/agent/agy-mcp');
  const dir=mkdtempSync(join(tmpdir(),'agy-policy-')),home=join(dir,'home');mkdirSync(home);
@@ -19,7 +19,7 @@ it('exposes only coordinator tools and keeps cross-engine dispatch gated',async(
  try{
   const names=bridge.tools.map(t=>t.name);expect(names).toContain('app_handoff');expect(names).toContain('app_task_checkpoint');expect(names).not.toContain('run_command');expect(names).not.toContain('read_file');
   const args={instructions:'task',engine:'codex'};bridge.grant('botling_app_handoff',args);
-  await expect(bridge.invoke('app_handoff',args)).rejects.toThrow('Cross-engine');expect(dispatch).not.toHaveBeenCalled();
+  await bridge.invoke('app_handoff',args);expect(dispatch).toHaveBeenCalledWith('app_handoff',args);
  }finally{await bridge.close();rmSync(dir,{recursive:true,force:true});}
 });
 it('dispatches coordination tools and reconcile without an approval card',async()=>{

@@ -26,11 +26,11 @@ export interface McpTool { name: string; description: string; inputSchema: JsonS
 export type CodexDynamicTool = { type: "function"; name: string; description: string; inputSchema: JsonSchema };
 
 export interface AppToolOptions {
-  /** The engines app_handoff may start (its `engine` parameter, agy only; default: agy, the only worker engine Antigravity runs). */
+  /** The providers this host exposes to app_handoff (all three by default). */
   engines?: readonly string[];
 }
 
-import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
+import { EFFORT_LEVELS } from "../../contract/efforts";
 
 const text = { type: "string" };
 const run = { type: "integer", minimum: 1 };
@@ -40,9 +40,9 @@ const PARAMS = {
   group: () => ({ type: "string", description: "The job this worker is for, a short name (e.g. \"Compare GPU clouds\"). Give every worker you start for the same job the same group, so the app lists them as one job." }),
   subagent_type: () => text,
   model: () => text,
-  // The levels the provider's own engine takes (its workers run on it): Claude's or Codex's.
-  effort: ({ provider = "claude" }) => ({ type: "string", enum: [...EFFORTS_BY_ENGINE[provider]] }),
-  engine: ({ engines = ["agy"] }) => ({ type: "string", enum: [...engines] }),
+  // The destination adapter validates the selected effort after the handoff route is known.
+  effort: () => ({ type: "string", enum: [...EFFORT_LEVELS] }),
+  engine: ({ engines = ["claude", "codex", "agy"] }) => ({ type: "string", enum: [...engines] }),
   artifact: () => ({ type: "boolean", description: "Optional, only with model haiku (refused otherwise): give this worker the Artifact tool. Where workers have no Artifact tool, none has it unless you set this; set it only for a haiku worker whose job is to publish a page the user asked for, and say so in its instructions." }),
   role: () => ({ type: "string", enum: ["component-editor"], description: "Only for the plugin-library Maintainer: launch its existing Claude ccb-core component editor on its configured model. No new folders, tools, authorization or settings. Omit for ordinary work." }),
   isolated_git: () => ({
@@ -116,12 +116,12 @@ const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a sub bot's: .bo
 
 const APP_TOOLS: readonly AppToolDef[] = [
   { name: "app_handoff", forms: {
-    claude: { description: "Start an app-managed worker: a Claude subagent that runs as its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; subagent_type picks a .claude/agents definition, model overrides the worker's model (haiku, sonnet, opus), effort its thinking effort (low, medium, high, xhigh, max; default: the bot's subagent effort, else yours). Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
-      params: ["name", "instructions", "group", "subagent_type", "model", "effort", "artifact"], required: ["instructions"] },
-    agy: { description: "Assign an authorized task to an app-managed Antigravity (agy) worker; engine identity cannot change on resume. Optional model overrides the worker's model (e.g. gemini-pro-orchestrator-neon); optional effort overrides its thinking effort (low, medium, high, xhigh; skipped when the chosen model has no thinking level). Returns task_id immediately. A correlated app_task_result arrives later. Does not grant tool permissions.",
+    claude: { description: "Start an app-managed worker on the configured provider in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; engine selects claude, codex or agy for this task. Use a model and effort offered by that provider. For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
+      params: ["name", "instructions", "group", "engine", "subagent_type", "model", "effort", "artifact"], required: ["instructions"] },
+    agy: { description: "Assign an authorized task to an app-managed worker on the configured provider (engine overrides it for this task); engine identity cannot change on resume. Use a model and effort of the selected provider. Returns task_id immediately. A correlated app_task_result arrives later. Does not grant tool permissions.",
       params: ["instructions", "name", "group", "engine", "model", "effort"], required: ["instructions"] },
-    codex: { description: "Assign one independently accepted deliverable to an app-managed worker. Returns acceptance and task_id immediately, not a completed result. Continue other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn without waiting. The app delivers correlated app_task_result reports in later turns. A new handoff does not resolve the active report. Optional effort sets the worker's reasoning effort (low, medium, high, xhigh; default: the Codex workers setting, else yours). Optional model runs the worker on a Codex model Codex offers, by slug (e.g. gpt-6-luna) or short name (e.g. luna); default: the Codex workers setting, else yours. Workers are always Codex; model picks only which Codex model.",
-      params: ["instructions", "name", "group", "role", "isolated_git", "effort", "model"], required: ["instructions"] },
+    codex: { description: "Assign one independently accepted deliverable to an app-managed worker. Returns acceptance and task_id immediately, not a completed result. Continue other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn without waiting. The app delivers correlated app_task_result reports in later turns. A new handoff does not resolve the active report. Omit engine to use the configured worker provider, or select claude, codex or agy for this task. Optional model and effort belong to the selected provider. Codex accepts model slugs and short names.",
+      params: ["instructions", "name", "group", "engine", "role", "isolated_git", "effort", "model"], required: ["instructions"] },
   } },
   { name: "app_send_message", forms: {
     claude: { description: "Send words to one of your workers by task_id: joined into its run while it works, or the start of its next run (same session, same task) once it has reported. Its next report comes as an app message.",
