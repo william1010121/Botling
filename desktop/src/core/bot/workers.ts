@@ -337,7 +337,7 @@ export class BotWorkers {
       item,
       defaults: () => {
         const choices = this.owner.choices();
-        if (engine === "agy") return { model: choices.agyWorkerModel ?? this.owner.settingsView().agyModel, effort: choices.agyWorkerEffort ?? choices.efforts.agy };
+        if (engine === "agy") return { model: choices.agyWorkerModel ?? this.owner.settingsView().agyModel ?? null, effort: choices.agyWorkerEffort ?? choices.efforts.agy };
         const { workerModel, workerEffort } = codexWorkerConfig(choices.codexWorkers);
         const headEffort = choices.efforts.codex;
         return { model: workerModel ?? this.ctx.heads.codexModel, effort: workerEffort ?? (headEffort === "max" ? "xhigh" : headEffort) };
