@@ -1,15 +1,15 @@
-// The generated instructions preserve Swift parity, with explicit approved desktop report additions. prompts-golden.json holds the strings the Swift code itself wrote for a set of inputs
-//   (archived 1.x: Tests/ClaudeCodeBotCoreTests/DesktopPromptGoldenExport.swift; re-export after changing
-//   Prompts.swift, see desktop/README.md);
-import { createHash } from "node:crypto";
+// The generated instructions. Verbatim Swift parity of the wake / tidy / handoff / resume notes is retired: the bytes of every
+// botPrompts + desktopPrompts text are hash-pinned by prompt-matrix.test.ts (test/fixtures/prompt-matrix.json), so this file checks
+// the rules that matter in words: who reads the memory file and who has a worker write it, the OK reply, the Codex receipt -> end ->
+// report -> checkpoint order, the heads rule, and what each engine is and is not told. prompts-golden.json keeps only the small
+// Swift-era data (notes, briefing, reply parser, conductor) that other tests read.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { botPrompts, noteRule, DEFAULT_HEADS, headsRule, isPlainOK, reportOnlyRule, PAUSE_NOTE, RELAY_PREFIX, RESTATE_RULE, TIDY_LEAD, VERBATIM_HANDOFF_RULE, SITE_TOOLS_RULE, FILE_LINK_RULE, WAKE_LEAD, CHOICES_NOT_MEMORY_RULE, CODEX_MAIN_NO_FILES_LINE, QUESTION_GROUP_RULE, type AppLanguage, type ResultPublishing } from "../../src/core/prompts";
-import { FILES_TOUCHED_HANDOFF_RULE, WORKER_LOOKUP_RULE, WORKER_NOTIFY_RULE, WORKER_REPORT_BLOCK_RULE, workerNoteRule } from "../../src/core/prompts/delegation";
+import { botPrompts, DEFAULT_HEADS, headsRule, isPlainOK, PAUSE_NOTE, RELAY_PREFIX, TIDY_LEAD, WAKE_LEAD, CORE_SLOT_ENTRIES, codexWorkerInstructions, desktopPrompts, type AppLanguage, type ResultPublishing } from "../../src/core/prompts";
+import { FILES_TOUCHED_HANDOFF_RULE, WORKER_LOOKUP_RULE, WORKER_REPORT_BLOCK_RULE } from "../../src/core/prompts/delegation";
 import { CLAUDE_WORKER_POLICY } from "../../src/core/agent/claude-workers";
 import { composeAgyWorkerStandalone } from "../../src/core/prompt-arch/compose";
-import { codexWorkerInstructions, CORE_SLOT_ENTRIES, desktopPrompts } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
 import { archiveEntry, reactionIntro, reactionUpdate, recentChat, reportNote, seenReactions } from "../../src/core/briefing";
 import type { ChatRecord } from "../../src/core/store/records";
@@ -17,128 +17,80 @@ import { desktop } from "../helpers";
 
 const golden = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "prompts-golden.json"), "utf8"));
 
-interface GoldenPrompt {
-  name: string;
-  input: { profile: { role: "main" | "manager" | "bot"; name: string; folder: string; instructions?: string; job?: string }; language: AppLanguage; results: ResultPublishing; dual: boolean };
-  output: Record<string, string>;
-}
-
-// Swift still exports the languages 2.1.0 dropped (ja, ko, zh-Hans); the desktop app has only these two.
-const keptLanguages = (entries: GoldenPrompt[]) => entries.filter((entry) => ["en", "zh-Hant"].includes(entry.input.language));
-
-function promptsFor(input: GoldenPrompt["input"], engine: "claude" | "codex" = "claude") {
-  const { profile } = input;
+type Role = "main" | "manager" | "bot";
+function promptsFor(role: Role, engine: "claude" | "codex", opts: { language?: AppLanguage; results?: ResultPublishing; dual?: boolean } = {}) {
   return botPrompts({
     profile: {
-      name: profile.name, role: profile.role, folder: profile.folder,
-      memoryPath: profile.role === "main" ? "memory.md" : ".bot/memory.md",
-      job: profile.job ?? null, instructions: profile.instructions ?? null,
+      name: "Probe", role, folder: "/p/repo", memoryPath: role === "main" ? "memory.md" : ".bot/memory.md",
+      job: role === "bot" ? "Read the news at 08:00." : null, instructions: role === "manager" ? "Keep the billing API stable." : null,
     },
-    language: input.language,
-    results: input.results,
-    heads: input.dual ? DEFAULT_HEADS : null,
+    language: opts.language ?? "en",
+    results: opts.results ?? "artifactUnlessSensitive",
+    heads: opts.dual ? DEFAULT_HEADS : null,
     engine,
   });
 }
 
-// Approved desktop-only report guidance (40418b0). Keep the exported Swift goldens intact:
-// compose only these reviewed changes, then compare the entire prompt so unrelated drift fails.
-function withDesktopReportGuidance(swift: string, worker: boolean): string {
-  const reportHeading = "Local HTML report image rules:\n";
-  expect(swift.split(reportHeading)).toHaveLength(2);
-  let expected = swift.replace(reportHeading, reportHeading +
-    "- Keep preview commands, tool names, and decode checks in the internal evidence handback. In user reports, state any missing content or failed check that affects the conclusion or decision, with its practical effect. Omit routine validation boilerplate; never conceal defects or claim checks you did not run.\n");
-  if (worker) {
-    const oldLead = "- Final report: state completed or failed,";
-    expect(expected.split(oldLead)).toHaveLength(2);
-    expected = expected.replace(oldLead,
-      "- Final report to the coordinator: keep research-only scope, test commands, and preview-tool details in this internal handback, separate from user report prose. User reports still state material uncertainty and failed checks in plain language. State completed or failed,");
-    // Approved 2026-11-14 (the user): workers hand back full paths, so the bot can link them.
-    expected = expected.replace("source locations or artifact paths,", "source locations or artifact paths (files and folders as full absolute paths, so the coordinator can link them),");
-    // Approved 2026-11-16 (the user, M7-F03): the report ends with the files touched, why, and where to start reading.
-    expected = `${expected}\n- ${WORKER_REPORT_BLOCK_RULE}`;
+describe("prompts: the memory notes (wake, tidy, handoff, resume)", () => {
+  const roles: Role[] = ["main", "manager", "bot"];
+  const memory = (role: Role) => (role === "main" ? "memory.md" : ".bot/memory.md");
+
+  for (const role of roles) {
+    it(`${role} on Claude reads and writes its own memory file, and answers OK when done`, () => {
+      const { wake, tidy, handoff, resume } = promptsFor(role, "claude");
+      expect(wake.startsWith(WAKE_LEAD)).toBe(true);
+      expect(wake).toContain(`Read ${memory(role)} before answering`);
+      expect(tidy.startsWith(TIDY_LEAD)).toBe(true);
+      expect(tidy).toContain(`Update ${memory(role)}`);
+      expect(tidy).toContain("under 150 lines");
+      expect(handoff).toContain('"In progress" section');
+      expect(handoff).toContain(memory(role));
+      expect(resume).toContain(`Read ${memory(role)} first`);
+      for (const text of [wake, tidy, handoff, resume]) expect(text.startsWith("(App: ") && text.endsWith(")"), text).toBe(true);
+      for (const text of [tidy, handoff]) expect(text).toContain("Reply only OK when done.");
+      expect(tidy).not.toContain("app_handoff");
+    });
+
+    it(`${role} on Codex hands the memory write to a worker and follows receipt, end, report, checkpoint, OK`, () => {
+      const { wake, tidy, handoff, resume } = promptsFor(role, "codex");
+      expect(wake.startsWith(WAKE_LEAD)).toBe(true);
+      expect(wake).toContain("Do not start a worker just to read memory");
+      expect(resume).toContain("handover briefing rather than launching a worker only to read memory");
+      expect(wake).not.toContain(`Read ${memory(role)}`);
+      for (const text of [tidy, handoff]) {
+        expect(text).toContain("Use app_handoff to have a worker");
+        expect(text).toContain(memory(role));
+        expect(text).toContain("app_task_checkpoint");
+        expect(text).toContain("reply only OK if the memory was saved");
+        expect(text).toContain("do not claim the memory was saved");
+      }
+      expect(tidy.startsWith(TIDY_LEAD)).toBe(true);
+      expect(tidy).toContain("all four section headings, and the limit of 150 lines");
+      expect(handoff).toContain("preserve the four-section format");
+    });
   }
-  return expected;
-}
 
-// Approved desktop-only routing rules (2026-11-04): discuss in chat when asked, restate a doubtful question first,
-// long text still being discussed stays short in chat (no .md results), and a worker's follow-ups go to that same worker.
-const PERMISSION_RETRY_RULE = "When \"(App: The user allowed …\" arrives, it says whose call it was. Your own call: run it again exactly as it was. A worker's or subagent's call: do not run it yourself; tell that worker to run it again, as the message says. If the retry is refused again, or when the user did not allow it, do not try it again: carry on without it, or tell the user in one sentence.";
-const MAINTAINER_ROUTE = "application source work must not be redirected to Maintainer as a plugin.";
-const OLD_FOLLOW_UP = "Use app_send_message with task_id and message for that follow-up; do not append a separate feature, rename, or policy fix to it merely to reuse context or keep one writer.";
-function withApprovedRouting(swift: string): string {
-  let expected = swift.replace(/(only the conclusion and the next step)\.\n/, `$1; when the user asks to discuss or think something through together, discuss it in chat.\n${RESTATE_RULE}\n`);
-  expected = expected.replace(/saved to ([^\n]+?)\/<english-file-name>\.html([\s\S]*?)Pictures and videos shown inline stay file:\/\/ links\./g,
-    (_all, folder: string, between: string) => `saved to ${folder}/<english-file-name>.html${between}Pictures and videos shown inline stay file:// links. ${reportOnlyRule(folder)}`);
-  // Approved 2026-11-06 (Math): a verbatim request hands over its source, after the coordinator's Maintainer sentence.
-  expected = expected.replace(MAINTAINER_ROUTE, `${MAINTAINER_ROUTE} ${VERBATIM_HANDOFF_RULE}`);
-  // Approved 2026-11-14 (the user): a file or folder a reply points to is a file:// link, after the chip line.
-  expected = expected.replace(/(the app draws it as a clickable chip\.\n)/, `$1${FILE_LINK_RULE}\n`);
-  // Approved 2026-11-10 (the user): browser site tools are Maintainer's; a bot asks with <plugin>, after the plugin-library line.
-  expected = expected.replace(/(  Only plugin-library extensions [^\n]*\n)/, (line) => `${line}  ${SITE_TOOLS_RULE}\n`);
-  // Approved 2026-11-08 (Note tab): the user's note for the bot, after the archive line.
-  expected = expected.replace(/(search it with Grep there; read only the parts you need\. Never edit it\.\n)/, (_all, line: string) => `${line}- ${noteRule(swift.includes("- Your memory lives only in memory.md") ? "note.md" : ".bot/note.md")}\n`);
-  // Approved 2026-11-08 (Math): the memory note goes with the choices block, never in its place.
-  expected = expected.replace(/(Also write the decision into the "[^"\n]+" section of your memory file\.)/g, `$1 ${CHOICES_NOT_MEMORY_RULE}`);
-  // Approved 2026-11-08: several questions in one reply (<choices question="…">, multiple="true"), answered together.
-  expected = expected.replace(/(  Once the user picks, you receive the text of the chosen option;[^\n]*\n)/g, (line) => `${line}${QUESTION_GROUP_RULE}\n`);
-  // Approved 2026-11-08 (DAFAWU): a worker may notify its owner while it runs (app_notify_owner); the owner acts on the
-  // note, answers a question with app_send_message, and never takes it for the final report.
-  expected = expected.replace("reply with only <no-reply/> and the app shows nothing. ", `reply with only <no-reply/> and the app shows nothing. A worker's question (<app_worker_note kind="question">) is never only interim: answer it. `);
-  expected = expected.replace("To stop one, app_cancel_task. Do it yourself only when it is quicker than explaining it.", `To stop one, app_cancel_task. ${workerNoteRule({ steerWorkerRun: true })} Do it yourself only when it is quicker than explaining it.`);
-  expected = expected.replace("\n\nThe app delivers worker execution reports through app_task_result", `\n\n${workerNoteRule({ steerWorkerRun: true })}\n\nThe app delivers worker execution reports through app_task_result`);
-  // Approved 2026-11-16 (the user, M7-F02): a worker sends independent lookups together and finds a symbol with where.mjs.
-  expected = expected.replace("\n- Complete the task before returning your final report.", `\n- ${WORKER_NOTIFY_RULE}\n- ${WORKER_LOOKUP_RULE}\n- Complete the task before returning your final report.`);
-  // Approved 2026-11-08 (the user): task cards are gone, so no bot is told to write <task …/> lines any more.
-  expected = expected.replace(/^- The app keeps a task card for each piece of work[^\n]*\n/m, "");
-  // Approved 2026-11-18 (the user, prompt audit #7): an allowed call is re-run by its owner: the head's own call by the head, a worker's or subagent's by that worker; a refusal or a second refusal ends it.
-  expected = expected.replace("When \"(App: The user allowed …\" arrives, run it again exactly as it was; when they did not allow it, carry on without it.", PERMISSION_RETRY_RULE);
-  // Approved 2026-11-16 (the user, M7-F03): the earlier worker's "Files touched" block goes to the next worker on the same work.
-  return expected.replace(OLD_FOLLOW_UP, `${OLD_FOLLOW_UP} A follow-up on a worker's result goes to that same worker, not a new one. Every handoff and follow-up quotes the user's own words of their question. ${FILES_TOUCHED_HANDOFF_RULE}`);
-}
-
-// Approved 2026-11-11 (context-waste audit, fix 4): a Codex head is not told Claude-only things: the auto-mode classifier's
-// words (its own reviewer refuses instead), the /design steps (its note hands a Design to Claude) and Claude Code's tool names.
-function withoutClaudeOnly(swift: string): string {
-  return swift
-    // Approved 2026-11-18 (the user, prompt audit #4): the Codex main bot has no file tools, so its file steps go through an app_handoff worker.
-    .replace(/(- You may read anything that helps you answer or decide where work goes\.[^\n]*)/, (line) => `${line}\n${CODEX_MAIN_NO_FILES_LINE}`)
-    // Approved 2026-11-18 (the user, prompt audit #6): a maintenance turn goes receipt, end, report, checkpoint, OK.
-    .replaceAll("When app_task_result confirms the update completed, reply only OK.", "When app_task_result arrives, record app_task_checkpoint for its task_id (complete only if the report confirms the update, else blocked), then reply only OK if the memory was saved.")
-    .replace("Maintenance reports also require a checkpoint before OK.", "A maintenance (tidy or switch) turn goes: acceptance receipt, end the turn, worker report, checkpoint, then OK.")
-    .replace(/- When auto mode blocks a tool call you need \("denied by the Claude Code auto mode classifier"\),/, "- When Codex's reviewer refuses a tool call you need,")
-    .replace(/^- When the user says "\/design" or asks for a design[^\n]*\n/m, "")
-    .replace("The Claude Code tools these instructions name (the Artifact tool, ScheduleWakeup, CronCreate, the Agent tool, Skill) are not yours:", "The Artifact tool, Claude Design and Claude Code's own tools are not yours:");
-}
-
-describe("prompts: the Swift app's strings", () => {
-  it("has golden strings for every configuration", () => {
-    expect(golden.prompts.length).toBeGreaterThanOrEqual(13);
+  it("the memory notes do not depend on the app language or the results setting, and a heads rule is a separate text", () => {
+    for (const engine of ["claude", "codex"] as const) for (const role of roles) {
+      const base = promptsFor(role, engine);
+      for (const other of [promptsFor(role, engine, { language: "zh-Hant" }), promptsFor(role, engine, { results: "localOnly" }), promptsFor(role, engine, { dual: true })]) {
+        for (const key of ["wake", "tidy", "handoff", "resume"] as const) expect(other[key], `${role}/${engine}/${key}`).toBe(base[key]);
+      }
+      expect(base.headsRule).toBe("");
+      expect(promptsFor(role, engine, { dual: true }).headsRule).toContain("<handoff to=");
+    }
   });
 
-  for (const entry of keptLanguages(golden.prompts as GoldenPrompt[])) {
-    it(`matches ${entry.name}`, () => {
-      const ours = promptsFor(entry.input);
-      // B19 (M8): verbatim Swift system-text parity is retired; v2 <role>…</bot> structure is enforced in prompt-arch.test.ts.
-      expect(ours.system.startsWith("<role>\n"), `${entry.name}.system v2`).toBe(true);
-      for (const key of ["wake", "tidy", "handoff", "resume"] as const) {
-        expect(ours[key].replace(ours.headsRule, ""), `${entry.name}.${key}`).toBe(withApprovedRouting(entry.output[key].replace(entry.output.headsRule, "")));
-      }
-    });
-  }
+  it("only the Claude head is told about the auto-mode classifier; every system text is the v2 layout", () => {
+    const claude = promptsFor("manager", "claude");
+    const codex = promptsFor("manager", "codex");
+    expect(claude.system).toContain("auto mode classifier");
+    for (const text of [codex.system, codex.codexWorkerSystem]) expect(text).not.toContain("auto mode");
+    for (const text of [claude.system, codex.system, codex.codexWorkerSystem]) expect(text.startsWith("<role>\n")).toBe(true);
+  });
+});
 
-  for (const entry of keptLanguages(golden.codexPrompts as GoldenPrompt[])) {
-    it(`matches ${entry.name} (a Codex head)`, () => {
-      const ours = promptsFor(entry.input, "codex");
-      // B19 (M8): verbatim Swift system/codexWorkerSystem parity is retired; both compose in v2.
-      expect(ours.system.startsWith("<role>\n"), `${entry.name}.system v2`).toBe(true);
-      expect(ours.codexWorkerSystem.startsWith("<role>\n"), `${entry.name}.codexWorkerSystem v2`).toBe(true);
-      for (const key of ["wake", "tidy", "handoff", "resume"] as const) {
-        expect(ours[key].replace(ours.headsRule, ""), `${entry.name}.${key}`).toBe(withoutClaudeOnly(withApprovedRouting(entry.output[key].replace(entry.output.headsRule, ""))));
-      }
-    });
-  }
-
+describe("prompts: what each engine is told", () => {
   it("the retired <card> tag rule is never told to any engine", () => {
     const profile = { id: "m", name: "P", role: "manager" as const, folder: "/p/repo", memoryPath: ".bot/memory.md", job: null, instructions: "X" };
     for (const engine of ["claude", "codex", "agy"] as const) {

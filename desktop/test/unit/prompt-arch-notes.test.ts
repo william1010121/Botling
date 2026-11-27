@@ -1,8 +1,9 @@
 // The app-note registry (prompt architecture M3, design.md §2.3): every `(App: …)` note the app writes into a user turn is made by a builder in
-// src/core/prompt-arch/notes.ts. These tests keep the registry whole (every builder has a kind and starts the way a note starts), pin the bytes of
+// src/core/prompt-arch/notes.ts. These tests keep the registry whole (every builder has a kind and starts the way a note starts), hash-pin every builder, spell out the bytes of
 // a sample of builders against the texts the code wrote before M3 moved them, and hold the two deliberate changes: B3 (a main bot's routine note
 // carries no project list) and B4 (the component note lists components without re-explaining the tags).
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { desktop } from "../helpers";
@@ -44,27 +45,41 @@ describe("the note registry is whole", () => {
   });
 });
 
-// Every builder and constant, called with fixed sentinel arguments, compared with the text recorded in
-// test/fixtures/prompt-arch-notes.golden.json. A one-byte change to any note fails here; a note changed on purpose
-// is changed in the record too (the diff of that file is the review).
-type Recorded = { text?: string; cases?: { args: unknown[]; text: string }[] };
-const golden = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "prompt-arch-notes.golden.json"), "utf8")) as Record<string, Recorded>;
-describe("every note is the text recorded for it", () => {
-  const exportsOf = notes as unknown as Record<string, unknown>;
-  it("the record covers every export, and only exports", () => {
-    expect(Object.keys(golden).sort()).toEqual(Object.keys(exportsOf).filter((name) => name !== "NOTE_KINDS").sort());
-  });
-  for (const [name, recorded] of Object.entries(golden)) {
-    it(name, () => {
-      const value = exportsOf[name];
-      if (recorded.cases) {
-        expect(typeof value, name).toBe("function");
-        expect(recorded.cases.length).toBeGreaterThan(0);
-        for (const { args, text } of recorded.cases) expect((value as (...a: unknown[]) => string)(...args), JSON.stringify(args)).toBe(text);
-      } else expect(value).toBe(recorded.text);
+// Every builder and constant, called with the recorded sentinel arguments, hashed and compared with test/fixtures/prompt-arch-notes.sha.json.
+// A one-byte change to any note fails here (the failure names the note and shows the new hash, not the text); a note changed on purpose is
+// re-recorded in the same commit (PROMPT_NOTES_RECORD=1), and the sample of notes asserted in words below says what each one must still mean.
+type Recorded = { args?: unknown[][]; sha: string };
+const FIXTURE = join(desktop, "test", "fixtures", "prompt-arch-notes.sha.json");
+const exportsOf = notes as unknown as Record<string, unknown>;
+const shaOf = (name: string, recorded: { args?: unknown[][] }): string => {
+  const value = exportsOf[name];
+  const texts = recorded.args ? recorded.args.map((args) => (value as (...a: unknown[]) => string)(...args)) : [value as string];
+  return createHash("sha256").update(JSON.stringify(texts)).digest("hex").slice(0, 16);
+};
+if (process.env.PROMPT_NOTES_RECORD === "1") {
+  it("records the notes", () => {
+    const old = JSON.parse(readFileSync(FIXTURE, "utf8")) as { about: string; notes: Record<string, Recorded> };
+    const lines = Object.keys(exportsOf).filter((name) => name !== "NOTE_KINDS").sort().map((name) => {
+      const args = old.notes[name]?.args;
+      return `    ${JSON.stringify(name)}: { ${args ? `"args": ${JSON.stringify(args)}, ` : ""}"sha": "${shaOf(name, { args })}" }`;
     });
-  }
-});
+    writeFileSync(FIXTURE, `{\n  "about": ${JSON.stringify(old.about)},\n  "notes": {\n${lines.join(",\n")}\n  }\n}\n`);
+  });
+} else {
+  const recorded = (JSON.parse(readFileSync(FIXTURE, "utf8")) as { notes: Record<string, Recorded> }).notes;
+  describe("every note is the text recorded for it", () => {
+    it("the record covers every export, and only exports", () => {
+      expect(Object.keys(recorded).sort()).toEqual(Object.keys(exportsOf).filter((name) => name !== "NOTE_KINDS").sort());
+    });
+    it("every recorded builder has its sentinel calls", () => {
+      for (const [name, entry] of Object.entries(recorded)) expect(Boolean(entry.args), name).toBe(typeof exportsOf[name] === "function");
+    });
+    it("each note hashes to its record", () => {
+      const wrong = Object.entries(recorded).filter(([name, entry]) => shaOf(name, entry) !== entry.sha).map(([name, entry]) => `${name}: now ${shaOf(name, entry)}`);
+      expect(wrong).toEqual([]);
+    });
+  });
+}
 
 describe("builders keep the bytes the code wrote before they were moved", () => {
   it("peers, call-ins and hand-offs", () => {

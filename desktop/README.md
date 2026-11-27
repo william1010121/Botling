@@ -529,6 +529,11 @@ CCB_DESKTOP_PROMPT_EXPORT=$PWD/desktop/test/fixtures/prompts-golden.json TZ=UTC 
   swift test --scratch-path desktop/.cache/swift-build --filter DesktopPromptGoldenExport
 ```
 
+Since 2026-11-27 the committed `prompts-golden.json` is trimmed to what tests still read (`briefing`, `catchUp`, `heads`, `maintainer`
+without the prompt texts, `notes`, `replies`): the Swift system/wake/tidy texts, `headsRules`, `components` and `taskScenario` were
+dropped, because the 2.x prompt bytes are hash-pinned by `unit/prompt-matrix.test.ts` and described in words by the prompt tests.
+A fresh export brings those keys back; drop them again before committing.
+
 ### Decisions (Phase 2a)
 
 - **Sleep/wake as 1.x** (the user's call): a new session per wake, primed by the wake briefing
@@ -826,6 +831,9 @@ e2e suite twice in a row after the last change, and again in earlier full runs d
 CCB_DESKTOP_GROUPS_EXPORT=$PWD/desktop/test/fixtures/groups-golden.json TZ=UTC \
   swift test --scratch-path desktop/.cache/swift-build --filter DesktopGroupsGoldenExport
 ```
+
+`groups-golden.json` was trimmed on 2026-11-27 to the input data, the structured results and one SHA-256 (first 16 hex) per guest
+text (`sha`); the wording is asserted in `unit/groups.test.ts`. A fresh export is a source of new strings, not a drop-in replacement.
 
 ### Decisions (Phase 4c)
 
