@@ -33,7 +33,8 @@ describe("app tools, byte for byte", () => {
     dirs.push(cwd);
     mkdirSync(join(cwd, "private-profile"));
     const bridge = new AgyMcpBridge(cwd, join(cwd, "private-profile"), async () => ({}));
-    expect(pretty(bridge.tools)).toBe(golden("agy-bridge"));
+    // A bridge with workers lists exactly the agy tools: one golden (the bridge file was a byte copy of it).
+    expect(pretty(bridge.tools)).toBe(golden("agy"));
   });
   it("Claude's app_routines description holds the short routines detail (within 1,500 characters); Claude's app_component_usage does not teach <show>", () => {
     const routines = CLAUDE_APP_TOOLS.find((tool) => tool.name === "app_routines")!;
