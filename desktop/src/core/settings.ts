@@ -8,6 +8,7 @@
 import { readFileSync } from "node:fs";
 import { writeFileAtomic } from "./durable/atomic";
 import type { SettingsChange, SettingsView } from "../contract";
+import { WorkerRoutes } from "../contract/views-settings";
 import { normalizeOverrides } from "../contract/shortcuts";
 import { savedLanguage } from "./prompts";
 import { changeEngineDefaults, EFFORTS_BY_ENGINE, engineDefaultsFor, seedBotChoices } from "./engine-defaults";
@@ -78,6 +79,7 @@ export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES
     agyPermissionSessions: [],
     codexWorkersFollow: bool(raw.codexWorkersFollow, true),
     codexWorkers: codexWorkerDefaults(raw.codexWorkerChoice),
+    ...(raw.workerRoutes !== undefined && WorkerRoutes.safeParse(raw.workerRoutes).success ? { workerRoutes: WorkerRoutes.parse(raw.workerRoutes) } : {}),
     agyWorkerModel: text(raw.agyWorkerModelDefault)?.trim().slice(0, 200) ?? null,
     agyWorkerEffort: oneOf(EFFORTS_BY_ENGINE.agy, raw.agyWorkerEffortDefault),
     componentEditorModel: claudeModelOrNull(raw.componentEditorModel) ?? DEFAULT_COMPONENT_EDITOR_MODEL,
@@ -216,6 +218,7 @@ export function applySetting(raw: RawSettings, change: SettingsChange): RawSetti
       break;
     }
     case "defaultEngines": case "defaultPrimaryEngine": case "defaultEngineModel": case "defaultEffort": return changeEngineDefaults(raw, change);
+    case "workerRoute": set("workerRoutes", { ...settingsView(raw).workerRoutes, [change.value.coordinator]: change.value.route }); break;
     case "agyWorkerModel": set("agyWorkerModelDefault", change.value?.trim() || null); break;
     // Antigravity takes low, medium or high only; another level is refused (kept as it was).
     case "agyWorkerEffort": if (change.value === null || (EFFORTS_BY_ENGINE.agy as readonly string[]).includes(change.value)) set("agyWorkerEffortDefault", change.value); break;
@@ -263,7 +266,7 @@ export function applySetting(raw: RawSettings, change: SettingsChange): RawSetti
  */
 export function launchSettings(raw: RawSettings) {
   // 1.x's `autoApprove` (AppSettings.autoApprovesSafeActions), on unless turned off; settings.json comes over from 1.x as it is.
-  return { subagentHourCache: settingsView(raw).subagentHourCache, defaultPrimaryEngine: engineDefaultsFor(raw).primary, autoMode: bool(raw.autoApprove, true),
+  return { ...(raw.workerRoutes ? { workerRoutes: settingsView(raw).workerRoutes } : {}), subagentHourCache: settingsView(raw).subagentHourCache, defaultPrimaryEngine: engineDefaultsFor(raw).primary, autoMode: bool(raw.autoApprove, true),
     claudeBypassPermissions: bool(raw.claudeBypassPermissions, false), codexBypassPermissions: bool(raw.codexBypassPermissions, false), agyBypassPermissions: bool(raw.agyBypassPermissions, false),
     // Antigravity's app-managed workers: the user's explicit choice above when there is one, else AGY_WORKERS_FULL_BY_DEFAULT; a value that is not a boolean is approval.
     agyWorkerBypassPermissions: raw.agyBypassPermissions === undefined || raw.agyBypassPermissions === null ? AGY_WORKERS_FULL_BY_DEFAULT : raw.agyBypassPermissions === true,

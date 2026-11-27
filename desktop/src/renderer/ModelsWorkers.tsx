@@ -46,10 +46,12 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
   const defaults = settings.engineDefaults;
   const [engine, setEngine] = useState<EngineId>(defaults.engines[0] ?? "claude");
   const id = modelBotId ?? "";
+  const route = settings.workerRoutes?.[engine];
+  const target = route?.engine ?? engine;
   const discovery = {
-    claude: useModelDiscovery(client, id, "claude", !!modelBotId && engine === "claude"),
-    codex: useModelDiscovery(client, id, "codex", !!modelBotId && engine === "codex"),
-    agy: useModelDiscovery(client, id, "agy", !!modelBotId && engine === "agy"),
+    claude: useModelDiscovery(client, id, "claude", !!modelBotId && (engine === "claude" || target === "claude")),
+    codex: useModelDiscovery(client, id, "codex", !!modelBotId && (engine === "codex" || target === "codex")),
+    agy: useModelDiscovery(client, id, "agy", !!modelBotId && (engine === "agy" || target === "agy")),
   };
   return (
     <div className="models-workers">
@@ -73,6 +75,16 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
         </div>
         <span className="settings-hint">Defaults for bots that use this engine · {WHEN[engine]}</span>
       </div>
+      <Row label="Default worker provider">
+        <select aria-label="Default worker provider" value={target} onChange={event => void change({ key: "workerRoute", value: { coordinator: engine, route: { engine: event.target.value as EngineId, model: null } } })}>
+          {(["claude", "codex", "agy"] as const).map(provider => <option key={provider} value={provider}>{ENGINE_NAMES[provider]}</option>)}
+        </select>
+      </Row>
+      {target !== engine && <Row label={`${ENGINE_NAMES[target]} worker model`}>
+        <ModelSelect label="Default worker model" blank="Provider default" discovery={discovery[target].result}
+          options={target === "codex" ? codexModels.map(model => ({ id: model.id, label: model.name })) : target === "claude" ? CLAUDE_MODELS : undefined} value={route?.model ?? null}
+          onChange={model => void change({ key: "workerRoute", value: { coordinator: engine, route: { engine: target, model } } })} />
+      </Row>}
       {engine === "claude" && <ClaudeTable settings={settings} change={change} discovery={discovery.claude.result} />}
       {engine === "codex" && <CodexTable settings={settings} change={change} discovery={discovery.codex.result} codexModels={codexModels} />}
       {engine === "agy" && <AgyTable client={client} settings={settings} change={change} discovery={discovery.agy.result} onNavigate={onNavigate} />}

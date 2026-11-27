@@ -1,7 +1,7 @@
 [
  {
   "name": "app_handoff",
-  "description": "Start an app-managed worker: a Claude subagent that runs as its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; subagent_type picks a .claude/agents definition, model overrides the worker's model (haiku, sonnet, opus), effort its thinking effort (low, medium, high, xhigh, max; default: the bot's subagent effort, else yours). Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
+  "description": "Start an app-managed worker: an independent session on the configured provider (engine overrides it for this task) that runs as its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; subagent_type picks a .claude/agents definition, model overrides the worker's model (haiku, sonnet, opus), effort its thinking effort (low, medium, high, xhigh, max; default: the bot's subagent effort, else yours). Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -14,6 +14,14 @@
     "group": {
      "type": "string",
      "description": "The job this worker is for, a short name (e.g. \"Compare GPU clouds\"). Give every worker you start for the same job the same group, so the app lists them as one job."
+    },
+    "engine": {
+     "type": "string",
+     "enum": [
+      "claude",
+      "codex",
+      "agy"
+     ]
     },
     "subagent_type": {
      "type": "string"

@@ -174,6 +174,6 @@ describe("the default worker choice", () => {
       expect(Object.keys(RULES.workerDefaults(engine))).toEqual(["workerEngine"]);
     }
     const fragment = RULES.section("runDispatch", DELEGATION_CAPS.agy, { engine: "agy" }).find((candidate) => candidate.id === "runDispatch.2a");
-    expect(fragment).toEqual({ id: "runDispatch.2a", kind: "P", text: "The default worker engine is agy;" });
+    expect(fragment).toEqual({ id: "runDispatch.2a", kind: "P", text: "Settings choose the default worker engine (initially agy);" });
   });
 });

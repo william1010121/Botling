@@ -239,7 +239,12 @@ export class CodexSessionTurns {
     this.turnSettings(params);
     this.nextReviewer(params);
     this.out.push(this.item({ kind: "backgroundTurn", taskId: report.id }), this.request("turn/start", params, { kind: "turn" }));
+    this.flushExternal();
     return "queued";
+  }
+
+  private flushExternal() {
+    if (this.config.asyncOutput) queueMicrotask(() => { const out = this.take(); if (out.length) this.config.asyncOutput?.(out); });
   }
 
   /** workers.ts `setWorkerOwner`: a report already waiting for the coordinator goes to the owner (`workerReport`). */
@@ -441,6 +446,15 @@ export class CodexSessionTurns {
     let args: any = params.arguments;
     if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = null; } }
     if (!args || typeof args !== "object") args = {};
+    if (this.config.workerNotify) {
+      if (this.stopped || !this.threadId || params.threadId !== this.threadId || !this.turn) return [{ kind: "write", value: reply({ error: "Inactive worker." }, false) }];
+      if (tool === "app_notify_owner") {
+        try { return [{ kind: "write", value: reply(this.config.workerNotify(args), true) }]; }
+        catch (error) { return [{ kind: "write", value: reply({ error: (error as Error).message }, false) }]; }
+      }
+      if (tool && isBotTool(tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
+      return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
+    }
     if (tool && isBotTool(tool)) {
       // The bot tools (the user's browser pane, the Note): the coordinator's or a worker's call, answered by the bot.
       return [{ kind: "browser", rpcId, tool, args, ...(params.threadId !== this.threadId ? { worker: true } : {}) }];
@@ -501,6 +515,25 @@ export class CodexSessionTurns {
         const refused = reply({ error: `instructions required (maximum ${MAX_HANDOFF} characters).` }, false);
         this.toolReplies.set(cacheKey, { intent, response: refused });
         return [{ kind: "write", value: refused }];
+      }
+      if (!args.role) {
+        let route;
+        try { route = this.core.route(args); }
+        catch (error) { return [{ kind: "write", value: reply({ error: (error as Error).message }, false) }]; }
+        if (route.kind !== "codex-thread") {
+          const output = this.config.asyncOutput;
+          if (!output) return [{ kind: "write", value: reply({ error: "Worker transport unavailable." }, false) }];
+          const pending = reply({ status: "starting" }, true);
+          this.toolReplies.set(cacheKey, { intent, response: pending });
+          const finish = (value: Record<string, unknown>) => {
+            this.toolReplies.set(cacheKey, { intent, response: value });
+            output([{ kind: "write", value }, ...this.take(), ...this.pendingChanged()]);
+          };
+          void this.core.handoff(route.kind, route.args).then(result => finish(reply({ ...result, status: "accepted", engine: route.args.engine }, true)),
+            error => finish(reply({ error: (error as Error).message }, false)));
+          return [];
+        }
+        args = route.args;
       }
       // A model names one Codex offers (slug, display name or short name such as "luna"); any other is refused.
       let model: string | null = null;

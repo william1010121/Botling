@@ -114,6 +114,7 @@ export interface CodexHeadConfig {
   threads: CodexThreads;
   instructions: string;
   workerInstructions: string | null;
+  workerNotify?: (args: Record<string, unknown>) => unknown;
   workerInstructionsFor?: () => string;
   model?: string | null;
   workerModel?: string | null;
@@ -171,6 +172,7 @@ export class CodexHead {
       // Dynamic tools cannot change on resume: an old or unknown stamp gets a new coordinator.
       if (thread && (!config.workerInstructions || config.threads.isManaged(config.sessionId, thread))) resumeThread = thread;
     }
+    if (config.workerNotify && config.resume && !resumeThread) throw new Error("Missing Codex worker thread mapping.");
     let restoredMonitors: CommandMonitor[] = [];
     try { restoredMonitors = loadMonitors(config.threads.folder, config.sessionId); } catch { restoredMonitors = []; }
     const uncertain = restoredMonitors.filter((m) => m.wake === "dispatching" || m.wake === "uncertain").map((m) => m.id);
@@ -178,6 +180,7 @@ export class CodexHead {
     this.session = new CodexSession({
       cwd: config.cwd, ...(config.skillRoots?.length ? { skillRoots: config.skillRoots } : {}), instructions: config.instructions + recovery, workerInstructions: config.workerInstructions, ...(config.workerInstructionsFor ? { workerInstructionsFor: config.workerInstructionsFor } : {}), resumeThread,
       model: config.model ?? null, workerModel: config.workerModel ?? null, effort: config.effort ?? null,
+      workerNotify: config.workerNotify, asyncOutput: outputs => this.perform(outputs),
       workerEffort: config.workerEffort ?? null, workerFast: config.workerFast ?? null,
       restartWorkers: config.restartWorkers, restartRecovery: config.restartRecovery, strictResume:config.strictResume, restartTurn:config.restartTurn,
       restoredWorkers: config.workerInstructions && !config.workerCore ? config.threads.workers(config.sessionId) : [],
@@ -460,8 +463,8 @@ export function codexWorkerHost(session: CodexSession, perform: (out: CodexOutpu
       perform(set.out);
       return { ok: true };
     },
-    answer(requestId, allow, _input, message) {
-      const { answered, out } = session.answerWorker(requestId, allow, allow ? undefined : message);
+    answer(requestId, allow, input, message) {
+      const { answered, out } = session.answerWorker(requestId, allow, allow ? undefined : message, input);
       perform(out);
       return answered;
     },

@@ -616,7 +616,9 @@ export class ClaudeWorkers implements WorkerHost {
   async tool(name: string, args: Record<string, unknown>): Promise<unknown> {
     if (name === "app_handoff") {
       // The Agent tool's own names (prompt, description) and "task" are taken too: models carry them over (live check).
-      const started = await this.core.handoff("claude-process", args);
+      const route = this.core.route(args);
+      const started = await this.core.handoff(route.kind, route.args);
+      if (route.kind !== "claude-process") return started;
       const record = this.core.get(started.task_id);
       const ignored = Array.isArray(record?.engineData.effortIgnored) ? record.engineData.effortIgnored as string[] : [];
       const effort = record ? this.adapter.runtime(record).reasoningEffort : null;

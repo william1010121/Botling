@@ -13,6 +13,7 @@ import type {HeadHandlers} from './head';
 import type {StreamItem} from './stream';
 import type {CodexItem} from './codex';
 import type {AgyConfig} from './agy';
+import {readCodexModels,resolveCodexModel} from "./codex-models";
 import {agyWorkerBypass} from './agy-worker-policy';
 import {groupAlive,processStartTime} from '../process/kill-tree';
 import {endTree,type TerminateResult} from '../process/tree';
@@ -61,8 +62,8 @@ export function agyWorkerModelEffort(config:Pick<AgyConfig,'model'|'effort'|'wor
 
 /** Antigravity's WorkerAdapter: one ACP process per run, ended (and its process group checked) when the run ends. */
 export class AgyAcpAdapter implements WorkerAdapter {
-  readonly kind='agy-acp' as const;
-  readonly engine='agy' as const;
+  get kind(){return this.engine === 'codex' ? 'codex-thread' as const : 'agy-acp' as const;}
+  get engine(){return this.config.workerEngine ?? 'agy';}
   /** Words go into a run at its next tool result (AgyAcpHead.offerInsert); what it ends before reading opens its next run. */
   readonly steersRunning=true;
   private runs=new Map<string,AgyRun>();
@@ -93,7 +94,11 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const rawEffort=typeof request.args.effort==='string'?request.args.effort.trim():'';
     if(rawEffort&&!AGY_WORKER_EFFORTS.includes(rawEffort))throw new Error(`Unsupported Antigravity worker effort: ${rawEffort}. Choose low, medium, high, or xhigh.`);
     const engineData:{model?:string;effort?:string}={};
-    if(rawModel)engineData.model=rawModel;
+    if(rawModel && this.engine === 'codex'){
+      const resolved=resolveCodexModel(rawModel,readCodexModels());
+      if('error' in resolved)throw new Error(resolved.error);
+      engineData.model=resolved.model;
+    }else if(rawModel)engineData.model=rawModel;
     if(rawEffort)engineData.effort=rawEffort;
     return {engine:engine as 'agy'|'codex',...(Object.keys(engineData).length?{engineData}:{})};
   }
@@ -166,7 +171,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
         {const named=!record.conversationId;
         emit({type:'session',conversationId:item.sessionId});
         // A run on Antigravity's default model ("Same as head", no head model): ACP named it just now.
-        if(item.model&&item.model!==live.model){live.model=item.model;this.sink?.({kind:'subagentRuntime',id:record.id,runtime:{engine:'agy',reasoningEffort:live.effort},model:item.model});}
+        if(item.model&&item.model!==live.model){live.model=item.model;this.sink?.({kind:'subagentRuntime',id:record.id,runtime:{engine:record.engine,reasoningEffort:live.effort},model:item.model});}
         // Its row (and so the agent registry) learns the agy session its usage is in: agy-session handle.sessionId.
         if(named)this.sink?.({kind:'subagentExecution',id:record.id,execution:{run:record.run,ownerSessionId:this.config.sessionId||record.ownerSessionId||null,threadId:item.sessionId,turnId:null}});
         return;}
@@ -200,7 +205,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
     if(!live||!original||live.ended)return;
     live.approvals.delete(nativeId);
     // Always with the input it asked; an answer that came with other input refuses it.
-    live.head?.answer(`acp:${nativeId}`,allow&&canonical(original)===canonical(input),original,message);
+    live.head?.answer(record.engine==='codex'?nativeId:`acp:${nativeId}`,allow&&canonical(original)===canonical(input),original,message);
   }
   async stop(record:Readonly<WorkerLedgerRecord>){
     const live=this.runs.get(record.id);
@@ -294,7 +299,7 @@ export class AgyWorkers {
   setOwner(id:string,owner:WorkerOwner|null):WorkerOwnerResult{return this.core.setWorkerOwner(id,owner);}
   /** The coordinator's app tools (agy-mcp.ts). A call on an existing task names its engine (if at all) and current run. */
   async tool(name:string,args:Record<string,unknown>):Promise<any>{
-    if(name==='app_handoff')return this.core.handoff('agy-acp',args);
+    if(name==='app_handoff'){const route=this.core.route(args);return this.core.handoff(route.kind,route.args);}
     const r=this.core.get(String(args.task_id));if(!r)throw new Error('Unknown task_id.');
     if(r.owner)throw new Error(movedTaskError(r.owner.name));
     if(args.engine!==undefined&&args.engine!==r.engine)throw new Error('Worker engine identity cannot change on continuation.');
@@ -305,7 +310,7 @@ export class AgyWorkers {
       case 'app_cancel_task':{const {status}=await this.core.cancel(r.id,r.run);return {task_id:r.id,run:r.run,status:status==='done'?wireStatus(status):status};}
       case 'app_send_message':{
         // A run under way takes the words at its next tool call (AgyAcpAdapter.steer).
-        if(r.cleanup==='pending'||(r.status==='running'&&!this.adapter.canSteer(r.id)))throw new Error(BUSY);
+        if(r.cleanup==='pending'||(r.adapter==='agy-acp'&&r.status==='running'&&!this.adapter.canSteer(r.id)))throw new Error(BUSY);
         const sent=await this.core.message(args);return {accepted:true,task_id:sent.task_id,run:sent.run};
       }
     }
@@ -317,6 +322,7 @@ export class AgyWorkers {
   /** An approval card's answer. One whose input is not exactly what was asked is not this approval's: its card stays. */
   answer(id:string,allow:boolean,input:Record<string,unknown>,message?:string):boolean{
     const match=/^worker:([^:]+):(\d+):(.+)$/.exec(id);
+    if(match && this.core.get(match[1]!)?.adapter !== 'agy-acp')return this.core.answer(id,allow,input,message);
     return !!match&&this.adapter.asks(match[1]!,Number(match[2]),match[3]!,input)&&this.core.answer(id,allow,input,message);
   }
   /** Stops every worker at work and ends failed cleanups again; throws while one's processes may still be alive. */

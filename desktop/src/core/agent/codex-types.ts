@@ -81,6 +81,8 @@ export interface WorkerRecord {
 }
 
 export interface CodexConfig {
+  workerNotify?: (args: Record<string, unknown>) => unknown;
+  asyncOutput?: (outputs: CodexOutput[]) => void;
   cwd: string;
   /**
    * Plugins' skill folders (engine-skills.ts): given to the app-server with `skills/extraRoots/set` before the first thread,

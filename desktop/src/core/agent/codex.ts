@@ -111,7 +111,10 @@ export class CodexSession implements CoordinatorPort {
       ownerSessionId: () => this.config.ownerSession ?? null,
     });
     const options: WorkerCoreOptions = {
-      store: new CodexLegacyStore(journal, config.ownerSession ?? ""), port: this, sink: { item: (item) => this.out.push(this.workerItem(item)) },
+      store: new CodexLegacyStore(journal, config.ownerSession ?? ""), port: this, sink: { item: (item) => {
+        this.out.push(this.workerItem(item));
+        if (config.asyncOutput) queueMicrotask(() => { const out = this.take(); if (out.length) config.asyncOutput?.(out); });
+      } },
       adapters: [this.threads, this.editor], ownerSessionId: () => this.config.ownerSession ?? "", log: () => undefined,
       newId: () => { const id = this.turns.nextTask ?? randomUUID().toLowerCase(); this.turns.nextTask = null; return id; },
     };
@@ -145,7 +148,7 @@ export class CodexSession implements CoordinatorPort {
   canApplySettings(target: HotSettings): boolean { return this.rpc.canApplySettings(target); }
   steer(text: string): { joined: boolean; out: CodexOutput[] } { return this.rpc.steer(text); }
   interrupt(): CodexOutput[] { return this.rpc.interrupt(); }
-  answerWorker(requestId: string, allow: boolean, why?: string): { answered: boolean; out: CodexOutput[] } { return this.rpc.answerWorker(requestId, allow, why); }
+  answerWorker(requestId: string, allow: boolean, why?: string, input: Record<string,unknown> = {}): { answered: boolean; out: CodexOutput[] } { return this.rpc.answerWorker(requestId, allow, why, input); }
   closeWorkers(): CodexOutput[] { return this.rpc.closeWorkers(); }
   answer(requestId: string, allow: boolean, why?: string): CodexOutput[] { return this.rpc.answer(requestId, allow, why); }
   finish(): CodexOutput[] { return this.rpc.finish(); }

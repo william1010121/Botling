@@ -1,12 +1,14 @@
 // BotWorkers (M7-S49): app-managed workers, worker ledger projection, call-in work routes, and subagent item bookkeeping.
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, basename } from "node:path";
 import { type SubagentRowView, type Event } from "../../contract";
 import { ClaudeHead } from "../agent/head";
-import type { CodexItem } from "../agent/codex";
+import { AgyAcpAdapter } from "../agent/agy-workers";
+import { AgyAcpHead } from "../agent/agy-acp";
+import { CodexHead, CodexThreads, type CodexItem } from "../agent/codex";
 import type { StreamItem } from "../agent/stream";
 import { isWorkerHost, isWorkerType, type WorkerHost, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
-import { ClaudeWorkers, DEFAULT_CLAUDE_WORKER_LIMIT, claudeWorkersFile } from "../agent/claude-workers";
+import { ClaudeWorkerAdapter, type ClaudeWorkersOptions, ClaudeWorkers, DEFAULT_CLAUDE_WORKER_LIMIT, claudeWorkersFile } from "../agent/claude-workers";
 import { hostKind, type ApprovalAnswerer, type HostFacts, type StartupHost } from "../agent-registry";
 import type { BackgroundKind } from "../background-tasks";
 import type { Bot, Status } from "../bot";
@@ -237,8 +239,13 @@ export class BotWorkers {
    * a quit. One live core per member: a head's core goes with its head.
    */
   readonly workerCore: WorkerCoreFactory = (options, legacy) => {
+    const coordinator = options.adapters[0]!.engine;
+    const extra = (["claude", "codex", "agy"] as const).filter(engine => engine !== coordinator)
+      .map(engine => this.foreignAdapter(engine, options.ownerSessionId, options.sink.item));
     const core = new WorkerCore({
-      ...options, store: new WorkerLedger(this.workerLedgerFile, legacy),
+      ...options, adapters: [...options.adapters, ...extra],
+      workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
+      store: new WorkerLedger(this.workerLedgerFile, legacy),
       projected: (record) => this.projectWorker(record),
       note: (note, text) => this.host.workerNote(note, text),
       closeReason: () => (this.swapHold ? "restart" : "quit"),
@@ -248,6 +255,7 @@ export class BotWorkers {
       ...(this.options.workerGate ? { gateMessage: (taskId, words) => this.options.workerGate!(taskId, words, this.turn?.plugin) } : {}),
     });
     // Once the facade that asked for it is made (it may be made while this bot is).
+    for (const adapter of extra) adapter.notify = (id, args) => core.notifyOwner(id, args);
     queueMicrotask(() => core.projectAll());
     return core;
   };
@@ -259,13 +267,20 @@ export class BotWorkers {
 
   ensureClaudeWorkers(): ClaudeWorkers {
     if (this.claudeWorkerHost) return this.claudeWorkerHost;
-    this.claudeWorkerHost = new ClaudeWorkers({
+    this.claudeWorkerHost = new ClaudeWorkers(this.claudeOptions(), (item) => this.onWorkerOutput(item), (id, text) => this.workerReport(text, id), (config, handlers) => new ClaudeHead(config, handlers));
+    this.syncWorkerOwners();
+    return this.claudeWorkerHost;
+  }
+
+  private claudeOptions(): ClaudeWorkersOptions {
+    return {
       file: claudeWorkersFile(this.store.directory),
       core: this.workerCore,
       ownerSessionId: () => this.session.sessionId,
       base: () => {
         try {
-          const base = this.options.headConfig(this.profile, this.sessionStart(false, this.prompts()));
+          const start = this.sessionStart(false, this.prompts());
+          const base = this.options.headConfig(this.profile, { ...start, effort: this.owner.choices().efforts.claude, ...(this.engine !== "claude" ? { allowRules: [], externalMcp: {} } : {}) });
           const tree = this.owner.options.worktree?.() ?? null;
           return tree ? { ...base, cwd: tree.cwd, addDirs: [...new Set([...(base.addDirs ?? []), ...tree.addDirs])] } : base;
         } catch (error) { this.log(`claude workers: no head config: ${(error as Error).message}`); return null; }
@@ -282,9 +297,39 @@ export class BotWorkers {
       extraDirs: () => this.options.launch?.().workerExtraDirs ?? [],
       siteToolsFolder: () => this.options.siteToolsFolder,
       browser: (name, args, caller) => this.botTool(name, args, caller),
-    }, (item) => this.onWorkerOutput(item), (id, text) => this.workerReport(text, id), (config, handlers) => new ClaudeHead(config, handlers));
-    this.syncWorkerOwners();
-    return this.claudeWorkerHost;
+    };
+  }
+
+  private foreignAdapter(engine: Engine, ownerSessionId: () => string, item: (i: CodexItem) => void) {
+    if (engine === "claude") return new ClaudeWorkerAdapter(this.claudeOptions(), (c,h) => new ClaudeHead(c,h));
+    const home = join(this.store.directory, "worker-profiles", engine);
+    const host = this;
+    return new AgyAcpAdapter({
+      command: "", acpHome: home, workerEngine: engine, cwd: this.owner.options.worktree?.()?.cwd ?? this.commandFolder,
+      get sessionId() { return ownerSessionId(); }, resume: false,
+      processStarted: pid => this.options.ledger.record(pid),
+      workerBypassPermissions: () => this.options.launch?.().agyBypassPermissions === true,
+      workerInstructionsFor: () => engine === "codex" ? this.options.codexWorkerInstructions?.() ?? this.prompts().codexWorkerSystem ?? "" : this.options.agyWorkerInstructions?.(this.options.orchestrationRules?.()) ?? "",
+      browser: (name,args) => this.botTool(name,args,"worker"),
+    }, (worker,handlers) => {
+      const start = host.sessionStart(worker.resume, host.prompts());
+      if (engine === "agy") {
+        const config = host.options.agyConfig?.(host.profile, worker);
+        if (config?.transport !== "acp" || !config.acpHome) throw new Error("Antigravity worker runtime unavailable.");
+        return new AgyAcpHead({ ...config, acpHome: join(config.acpHome, "workers", basename(worker.acpHome!)), skillRoots: start.skillRoots, addDirs: host.owner.options.worktree?.()?.addDirs }, handlers);
+      }
+      const base = host.options.codexConfig?.(host.profile, { ...start, sessionId: worker.sessionId, resume: worker.resume, systemPrompt: worker.systemPrompt ?? "", workerInstructions: worker.systemPrompt ?? "", codexModel: worker.model ?? null, effort: worker.effort ?? null, routinesFile: null });
+      if (!base || !worker.workerNotify) throw new Error("Codex worker runtime unavailable.");
+      const head = new CodexHead({ ...base, cwd: worker.cwd, threads: new CodexThreads(worker.acpHome!), strictResume: worker.resume,
+        instructions: worker.systemPrompt ?? "", workerInstructions: null, model: worker.model, effort: worker.effort, componentEditor: null,
+        workerNotify: worker.workerNotify, browser: worker.browser }, { ...handlers, onItem: item => {
+          if (item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission" || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);
+        } });
+      return {
+        start() { head.start(); if (!head.pid) throw new Error("Codex worker did not start."); worker.processStarted?.(head.pid); },
+        send: (text, id) => head.send(text,id), answer: head.answer.bind(head), terminate: head.terminate.bind(head),
+      };
+    }, { item });
   }
 
   /**

@@ -17,6 +17,7 @@
 import { randomUUID } from "node:crypto";
 import type { CodexItem, WorkerDependency } from "../agent/codex";
 import { movedTaskError, type WorkerHost, type WorkerInfo, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
+import type { Engine } from "../heads";
 import type { HandoffArgs, HandoffRequest, RecoverResult, WorkerAdapter } from "./adapter";
 import { classifyRun, ENGINE_NAMES, INTERRUPTED_REPORT } from "./classify";
 import type { WorkerAdapterKind, WorkerEvent } from "./events";
@@ -54,6 +55,7 @@ export interface WorkerCoreOptions {
   sink: WorkerSink;
   /** The first is the member's own kind (`workerHostKind`); a Codex member adds the component editor. */
   adapters: WorkerAdapter[];
+  workerRoute?: () => { engine: Engine; model: string | null } | undefined;
   /** M7-O04 (F6): called around every app_handoff with the handoff itself as `run`; it may refuse (throw) or change `args`. Absent: `run`. */
   admit?(kind: WorkerAdapterKind, args: HandoffArgs, run: (startedBy?: StartedBy) => Promise<HandoffResult>): Promise<HandoffResult>;
   /** M7-O05 (item 5): called with every app_send_message once the worker is found. Undefined: not gated, the message goes on as the coordinator's own. Else the
@@ -423,6 +425,16 @@ export class WorkerCore implements WorkerHost {
 
   // ------------------------------------------------------------------------------------------
   // App tools
+
+  /** Resolve the destination before the provider validates its own arguments. Continuations use the ledger. */
+  route(args: HandoffArgs) {
+    const fallback = this.options.workerRoute?.();
+    const engine = args.engine === undefined ? fallback?.engine ?? this.options.adapters[0]!.engine : args.engine;
+    const adapter = this.options.adapters.find(candidate => candidate.engine === engine && candidate.kind !== "component-editor");
+    if (!adapter) throw new Error("Unsupported worker engine.");
+    const model = args.model ?? (engine === fallback?.engine ? fallback?.model : undefined);
+    return { kind: adapter.kind, args: { ...args, engine, ...(model ? { model } : {}) } };
+  }
 
   /** app_handoff: a new worker on `adapter`, its first run started. Throws the refusal (nothing recorded). */
   handoff(kind: WorkerAdapterKind, args: HandoffArgs, startedBy?: StartedBy): Promise<HandoffResult> {

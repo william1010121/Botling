@@ -21,12 +21,12 @@ describe("app tools, byte for byte", () => {
   it("Claude's MCP tools", () => {
     expect(pretty(CLAUDE_APP_TOOLS)).toBe(golden("claude"));
   });
-  it("agy's worker tools, and what a bridge with workers lists (handoff to agy only)", () => {
+  it("agy's worker tools, and what a bridge with workers lists (worker providers)", () => {
     expect(pretty(AGY_APP_TOOLS)).toBe(golden("agy"));
-    // Antigravity's ACP accepts only agy workers: nothing may promise a Codex one.
+    // All three worker providers use the same handoff schema.
     const handoff = AGY_APP_TOOLS.find((tool) => tool.name === "app_handoff")!;
     expect(handoff.description).not.toMatch(/codex/i);
-    expect((handoff.inputSchema as any).properties.engine.enum).toEqual(["agy"]);
+    expect((handoff.inputSchema as any).properties.engine.enum).toEqual(["claude", "codex", "agy"]);
     expect((handoff.inputSchema as any).properties.model).toEqual({ type: "string" });
     expect((handoff.inputSchema as any).properties.effort).toEqual({ type: "string", enum: ["low", "medium", "high", "xhigh"] });
     const cwd = mkdtempSync(join(tmpdir(), "botling-app-tools-"));
@@ -50,6 +50,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools, and their signature (a change restarts every Codex coordinator thread)", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("4ce335122359332048be7275d7caac507e1f9a541715be35b7f709f82ffe6f38");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("3cacb306898b27190b05437face4bac0c82fd0025bc987b421af008570e9ba70");
   });
 });

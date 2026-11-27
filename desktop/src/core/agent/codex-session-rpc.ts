@@ -6,7 +6,7 @@ import { appNote } from "../prompt-arch/notes";
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { RESTART_NOTE } from '../restart-continuation';
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { type CodexItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
+import { type CodexItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKER_TOOLS, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
 import { type CodexThreadAdapter, reviewerOf } from "./codex-thread";
 import { randomUUID } from "node:crypto";
 import { monitorPayload, type CommandMonitor } from "./monitors";
@@ -196,8 +196,8 @@ export class CodexSessionRpc {
   }
 
   /** A worker's approval (worker:<task>:<run>:<its own id>): the core's table, then its adapter. */
-  answerWorker(requestId: string, allow: boolean, why?: string): { answered: boolean; out: CodexOutput[] } {
-    const answered = !this.stopped && this.core.answer(requestId, allow, {}, why);
+  answerWorker(requestId: string, allow: boolean, why?: string, input: Record<string,unknown> = {}): { answered: boolean; out: CodexOutput[] } {
+    const answered = !this.stopped && this.core.answer(requestId, allow, input, why);
     return { answered, out: this.take() };
   }
 
@@ -328,7 +328,7 @@ export class CodexSessionRpc {
         const thread = result?.thread?.id;
         if (error || typeof thread !== "string") return [{ kind: "failed", message: message(error) }];
         if(this.config.strictResume && thread!==this.config.resumeThread)return [{kind:"failed",message:"Restart resume returned a different thread. No prompt was sent."}];
-        if (this.config.resumeThread && this.managed) return [this.refreshInstructions(this.config.instructions, thread, { kind: "coordinatorInstructions", thread })];
+        if (this.config.resumeThread && (this.managed || this.config.workerNotify)) return [this.refreshInstructions(this.config.instructions, thread, { kind: "coordinatorInstructions", thread })];
         return this.coordinatorReady(thread);
       }
       case "coordinatorInstructions":
@@ -552,6 +552,10 @@ export class CodexSessionRpc {
       params.environments = [];
       params.dynamicTools = MANAGED_TOOLS;
       params.config = { ...COORDINATOR_CONFIG, ...codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions) };
+    }
+    if (this.config.workerNotify) {
+      params.dynamicTools = WORKER_TOOLS;
+      params.config = { ...codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions), "features.multi_agent": false, "agents.enabled": false };
     }
     if (this.config.model) params.model = this.config.model;
     // Its other folders are writable too, as in 1.x (`sandbox_workspace_write.writable_roots`).
