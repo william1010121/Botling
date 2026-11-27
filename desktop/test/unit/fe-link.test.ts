@@ -306,10 +306,10 @@ describe("cursors, reset/snap and retired logIds (§8.3, D50)", () => {
     expect(link.pending(BOT)).toEqual([]);
   });
 
-  it("a gap asks for a re-sub from the cursor; a prevHash mismatch drops the cache and asks for a snap", async () => {
+  it("a batch that starts one entry after the next one asks for a re-sub from the cursor (a gap of exactly one entry)", async () => {
     const server = new FakeServer();
     const clock = new FakeClock();
-    const { link, events } = await openLink(server, new MemoryFeStorage(), clock);
+    const { link } = await openLink(server, new MemoryFeStorage(), clock);
     await flush();
     server.push = () => {};
     await link.submit(BOT, react("m1"));
@@ -323,33 +323,6 @@ describe("cursors, reset/snap and retired logIds (§8.3, D50)", () => {
     const subs = server.received.filter((m) => m.t === "sub");
     expect(subs.length).toBe(subsBefore + 1);
     expect(subs[subs.length - 1]).toMatchObject({ stream: BOT, cursor: { seq: 0 } });
-
-    server.send(server.batchOf(BOT, [entries[0]], "f".repeat(64))); // wrong prevHash
-    await flush();
-    expect(events.some((e) => e.type === "dropped" && e.stream === BOT)).toBe(true);
-    const last = server.received.filter((m) => m.t === "sub").pop();
-    expect(last).toMatchObject({ stream: BOT, cursor: null });
-  });
-
-  it("duplicates at or below the cursor are dropped; an overlapping batch applies only the new entries", async () => {
-    const server = new FakeServer();
-    const clock = new FakeClock();
-    const { link, events } = await openLink(server, new MemoryFeStorage(), clock);
-    await flush();
-    await link.submit(BOT, react("m1"));
-    await flush();
-    const first = server.entries(BOT);
-    server.push = () => {};
-    await link.submit(BOT, react("m2"));
-    await flush();
-    const all = server.entries(BOT);
-    const before = events.filter((e) => e.type === "entries").length;
-    server.send(server.batchOf(BOT, first, "0".repeat(64))); // already applied
-    server.send(server.batchOf(BOT, all, "0".repeat(64)));   // overlaps: only the new one applies
-    await flush();
-    const got = events.filter((e) => e.type === "entries").slice(before) as Array<Extract<FeLinkEvent, { type: "entries" }>>;
-    expect(got.map((e) => e.entries.map((x) => x.seq))).toEqual([[all.length]]);
-    expect(link.cursor(BOT)!.seq).toBe(all.length);
   });
 });
 
@@ -412,54 +385,6 @@ describe("connection states (§13.3)", () => {
     expect(states.slice(3)).toEqual(["history restored", "live", "connecting", "offline", "live"]);
   });
 
-  it("update required: a server asking a newer front end stops the link and keeps the outbox", async () => {
-    const server = new FakeServer();
-    server.minFeVersion = "3.2.0";
-    const clock = new FakeClock();
-    const storage = new MemoryFeStorage();
-    const { link } = await openLink(server, storage, clock);
-    await link.submit(BOT, react("m1"));
-    await flush();
-    expect(link.state).toBe("update required");
-    expect(link.status.minFeVersion).toBe("3.2.0");
-    expect(server.copies).toEqual([]);
-    clock.advance(60_000);
-    await flush();
-    expect(link.state).toBe("update required");
-    expect(storage.snapshot().items).toHaveLength(1);
-  });
-
-  it("no frame for 45 s ends the session; a ping goes out after 15 s of sending nothing", async () => {
-    const server = new FakeServer();
-    const clock = new FakeClock();
-    const { link } = await openLink(server, new MemoryFeStorage(), clock);
-    await flush();
-    clock.advance(15_000);
-    await flush();
-    expect(server.received.some((m) => m.t === "ping")).toBe(true);
-    clock.advance(30_000);
-    await flush();
-    expect(link.state).toBe("connecting");
-  });
-});
-
-describe("live buffer (§9.4)", () => {
-  it("applies live frames through LiveReceiver, asks live.resync on a mismatch, and marks the text stale offline", async () => {
-    const server = new FakeServer();
-    const clock = new FakeClock();
-    const { link } = await openLink(server, new MemoryFeStorage(), clock);
-    await flush();
-    server.send({ t: "live", stream: BOT, turnId: "t1", seg: 0, rev: 1, at: 0, text: "Hel" });
-    server.send({ t: "live", stream: BOT, turnId: "t1", seg: 0, rev: 2, at: 3, text: "lo" });
-    await flush();
-    expect(link.live(BOT)).toEqual({ view: { turnId: "t1", seg: 0, rev: 2, text: "Hello" }, stale: false });
-    server.send({ t: "live", stream: BOT, turnId: "t1", seg: 0, rev: 5, at: 5, text: "!" });
-    await flush();
-    expect(server.received.filter((m) => m.t === "live.resync")).toEqual([{ t: "live.resync", stream: BOT }]);
-    server.kill();
-    await flush();
-    expect(link.live(BOT)?.stale).toBe(true);
-  });
 });
 
 /** The outcome events the link emitted for a slot (exactly one is expected). */

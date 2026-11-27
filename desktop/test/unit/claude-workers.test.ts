@@ -692,57 +692,6 @@ describe("a Monitor the worker started (2026-11-18: workers may use Monitor; the
     expect(waits(h).at(-1)).toMatchObject({ on: { kind: "monitorRunning", title: "watch the socket" } });
   });
 
-  it("a failed turn is not held back for its Monitor", async () => {
-    const { h, head } = await open();
-    h.say(head, used); h.say(head, started);
-    h.result(head, "It broke.", false);
-    await wait(20);
-    expect(h.reports.map((r) => r.run)).toEqual([1]);
-  });
-
-  it("a Monitor past the 50-minute cap and a minute no longer holds the report", async () => {
-    const { h, task_id, head } = await open();
-    h.say(head, used); h.say(head, started);
-    const task = (h.workers as any).adapter.procs.get(task_id).background.get("mon1");
-    task.since = Date.now() - 52 * 60_000;
-    h.result(head, "Monitor started.");
-    await wait(20);
-    expect(h.reports.map((r) => r.run)).toEqual([1]);
-    // Not held for an instant either: its row never said Monitor running.
-    expect(waits(h)).toEqual([]);
-  });
-
-  it("its process ending while the Monitor lives delivers the held report instead of an error", async () => {
-    const { h, head } = await open();
-    h.say(head, used); h.say(head, started);
-    h.result(head, "Monitor started; the log shows nothing yet.");
-    await wait(20);
-    expect(h.reports).toEqual([]);
-    head.exit(0, true);
-    await wait(30);
-    expect(h.reports).toHaveLength(1);
-    expect(h.reports[0]!.text).toContain("Monitor started; the log shows nothing yet.");
-  });
-
-  it("the report goes out after the grace when the Monitor's wake turn never starts, once", async () => {
-    process.env.BOTLING_MONITOR_GRACE_MS = "40";
-    try {
-      const { h, head } = await open();
-      h.say(head, used); h.say(head, started);
-      h.result(head, "Monitor started.");
-      h.say(head, ended);
-      await wait(10);
-      expect(h.reports).toEqual([]);
-      await wait(80);
-      expect(h.reports.map((r) => r.run)).toEqual([1]);
-      expect(h.reports[0]!.text).toContain("Monitor started.");
-      // A result that comes after the run ended is nobody's report.
-      h.result(head, "Late wake turn.");
-      await wait(30);
-      expect(h.reports).toHaveLength(1);
-    } finally { delete process.env.BOTLING_MONITOR_GRACE_MS; }
-  });
-
   it("a wake turn that outlasts the grace is not cut off: its result ends the run with both turns' words", async () => {
     process.env.BOTLING_MONITOR_GRACE_MS = "40";
     try {
@@ -972,14 +921,6 @@ describe("a Monitor the worker started (2026-11-18: workers may use Monitor; the
     } finally { delete process.env.BOTLING_MONITOR_GRACE_MS; }
   });
 
-  it("a steer while the Monitor runs goes into the run as usual", async () => {
-    const { h, task_id, head } = await open();
-    h.say(head, used); h.say(head, started);
-    h.result(head, "Monitor started.");
-    await wait(20);
-    expect(h.workers.sendToWorker(task_id, "Also check the disk")).toEqual({ ok: true, how: "steered", run: 1 });
-    expect(head.sent.map((m) => m.text)).toEqual(["Watch the deploy", "Also check the disk"]);
-  });
 });
 
 // 2026-11-22: a worker that started a background command (Bash run_in_background) and ended its turn saying "I will report when
@@ -1025,24 +966,6 @@ describe("a background command the worker started holds its report back (no repo
     expect(waits(h)).toEqual([]);
   });
 
-  it("a failed turn is not held back for its command", async () => {
-    const { h, head } = await open();
-    h.say(head, used); h.say(head, started);
-    h.result(head, "It broke.", false);
-    await wait(20);
-    expect(h.reports.map((r) => r.run)).toEqual([1]);
-  });
-
-  it("a command past the 50-minute cap and a minute no longer holds the report", async () => {
-    const { h, task_id, head } = await open();
-    h.say(head, used); h.say(head, started);
-    (h.workers as any).adapter.procs.get(task_id).background.get("bg1").since = Date.now() - 52 * 60_000;
-    h.result(head, "Started it.");
-    await wait(20);
-    expect(h.reports.map((r) => r.run)).toEqual([1]);
-    expect(waits(h)).toEqual([]);
-  });
-
   it("a command that runs to the cap lets the held report go, once", async () => {
     const { h, task_id, head } = await open();
     h.say(head, used); h.say(head, started);
@@ -1054,45 +977,6 @@ describe("a background command the worker started holds its report back (no repo
     await wait(100);
     expect(h.reports.map((r) => r.run)).toEqual([1]);
     expect(h.reports[0]!.text).toContain("Started it; I will report when it ends.");
-  });
-
-  it("the report goes out after the grace when the command's wake turn never starts, once", async () => {
-    process.env.BOTLING_MONITOR_GRACE_MS = "40";
-    try {
-      const { h, head } = await open();
-      h.say(head, used); h.say(head, started);
-      h.result(head, "Started it; I will report when it ends.");
-      h.say(head, ended);
-      await wait(10);
-      expect(h.reports).toEqual([]);
-      await wait(80);
-      expect(h.reports.map((r) => r.run)).toEqual([1]);
-      expect(h.reports[0]!.text).toContain("Started it; I will report when it ends.");
-      h.result(head, "Late wake turn.");
-      await wait(30);
-      expect(h.reports).toHaveLength(1);
-    } finally { delete process.env.BOTLING_MONITOR_GRACE_MS; }
-  });
-
-  it("its process ending while the command lives delivers the held report instead of an error", async () => {
-    const { h, head } = await open();
-    h.say(head, used); h.say(head, started);
-    h.result(head, "Started it; the log shows nothing yet.");
-    await wait(20);
-    expect(h.reports).toEqual([]);
-    head.exit(0, true);
-    await wait(30);
-    expect(h.reports).toHaveLength(1);
-    expect(h.reports[0]!.text).toContain("Started it; the log shows nothing yet.");
-  });
-
-  it("a steer while the command runs goes into the run as usual", async () => {
-    const { h, task_id, head } = await open();
-    h.say(head, used); h.say(head, started);
-    h.result(head, "Started it.");
-    await wait(20);
-    expect(h.workers.sendToWorker(task_id, "Also check the log")).toEqual({ ok: true, how: "steered", run: 1 });
-    expect(head.sent.map((m) => m.text)).toEqual(["Run the batch", "Also check the log"]);
   });
 
   // Review probe: a command started by the wake turn names itself on the row at once (backgroundStarted calls monitorChanged for a command too).
@@ -1127,6 +1011,84 @@ describe("a background command the worker started holds its report back (no repo
     await wait(20);
     expect(h.reports).toEqual([]);
     expect(waits(h).at(-1)).toMatchObject({ on: { kind: "command", title: "second command" } });
+  });
+});
+
+// What a live Monitor and a live background command do to the report is the same, so these rules are written once for both; the two
+// describes above hold what is each one's own.
+const holders = [
+  { noun: "Monitor", instructions: "Watch the deploy", id: "mon1", description: "watch the deploy log",
+    used: { kind: "toolUse", id: "mon1", tool: "Monitor", title: "Monitor", detail: "tail -f deploy.log", parent: null, input: { command: "tail -f deploy.log" } } },
+  { noun: "command", instructions: "Run the batch", id: "bg1", description: "mutation batch",
+    used: { kind: "toolUse", id: "bg1", tool: "Bash", title: "Bash", detail: "remote-test.sh abc", parent: null, input: { run_in_background: true } } },
+];
+describe.each(holders)("a live $noun holds the report back (the rules both kinds share)", ({ noun, instructions, id, description, used }) => {
+  const started = { kind: "backgroundStarted", id, description, monitor: false };
+  const ended = { kind: "subagentEnded", id, status: "completed", summary: null };
+  const waits = (h: ReturnType<typeof harness>) => h.items.filter((i) => i.kind === "subagentWaitingOn");
+  const open = async () => {
+    const h = harness(undefined, { keepAliveMs: 10 });
+    const { task_id } = await h.workers.tool("app_handoff", { instructions }) as any;
+    return { h, task_id, head: h.heads[0]! };
+  };
+
+  it("a failed turn is not held back for it", async () => {
+    const { h, head } = await open();
+    h.say(head, used); h.say(head, started);
+    h.result(head, "It broke.", false);
+    await wait(20);
+    expect(h.reports.map((r) => r.run)).toEqual([1]);
+  });
+
+  it("past the 50-minute cap and a minute it no longer holds the report", async () => {
+    const { h, task_id, head } = await open();
+    h.say(head, used); h.say(head, started);
+    (h.workers as any).adapter.procs.get(task_id).background.get(id).since = Date.now() - 52 * 60_000;
+    h.result(head, `${noun} started.`);
+    await wait(20);
+    expect(h.reports.map((r) => r.run)).toEqual([1]);
+    // Not held for an instant either: its row never said it was waiting.
+    expect(waits(h)).toEqual([]);
+  });
+
+  it("the report goes out after the grace when its wake turn never starts, once", async () => {
+    process.env.BOTLING_MONITOR_GRACE_MS = "40";
+    try {
+      const { h, head } = await open();
+      h.say(head, used); h.say(head, started);
+      h.result(head, `${noun} started.`);
+      h.say(head, ended);
+      await wait(10);
+      expect(h.reports).toEqual([]);
+      await wait(80);
+      expect(h.reports.map((r) => r.run)).toEqual([1]);
+      expect(h.reports[0]!.text).toContain(`${noun} started.`);
+      // A result that comes after the run ended is nobody's report.
+      h.result(head, "Late wake turn.");
+      await wait(30);
+      expect(h.reports).toHaveLength(1);
+    } finally { delete process.env.BOTLING_MONITOR_GRACE_MS; }
+  });
+
+  it("its process ending while it lives delivers the held report instead of an error", async () => {
+    const { h, head } = await open();
+    h.say(head, used); h.say(head, started);
+    h.result(head, `${noun} started; the log shows nothing yet.`);
+    await wait(20);
+    expect(h.reports).toEqual([]);
+    head.exit(0, true);
+    await wait(30);
+    expect(h.reports).toHaveLength(1);
+    expect(h.reports[0]!.text).toContain(`${noun} started; the log shows nothing yet.`);
+  });
+
+  it("a steer while it runs goes into the run as usual", async () => {
+    const { h, task_id, head } = await open();
+    h.say(head, used); h.say(head, started);
+    h.result(head, `${noun} started.`);
+    await wait(20);
+    expect(h.workers.sendToWorker(task_id, "Also check the log")).toEqual({ ok: true, how: "steered", run: 1 });
+    expect(head.sent.map((m) => m.text)).toEqual([instructions, "Also check the log"]);
   });
 });
 

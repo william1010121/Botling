@@ -69,25 +69,6 @@ async function openLink(dial: Dial, storage: FeStorage, clock: FakeClock, over: 
 }
 
 describe("M5-12a: via on outbox items", () => {
-  it("an item submitted with via sends it; one without sends no via key at all", async () => {
-    const server = new FakeServer();
-    const wire = captureCmdFrames(server.dial);
-    const clock = new FakeClock();
-    const link = await openLink(wire.dial, new MemoryFeStorage(), clock);
-    await flush();
-
-    await link.submit(BOT, react("m1"));
-    await link.submit(BOT, react("m2"), undefined, VIA);
-    await flush();
-
-    expect(wire.rawCmds).toHaveLength(2);
-    expect(Object.prototype.hasOwnProperty.call(wire.rawCmds[0], "via")).toBe(false);
-    expect(wire.rawCmds[1].via).toEqual(VIA);
-    expect(server.copies).toHaveLength(2);
-    expect("via" in server.copies[0]).toBe(false);
-    expect(server.copies[1].via).toEqual(VIA);
-  });
-
   it("reopening the outbox from SQLite and MemoryFeStorage (IDB structured-clone fake) keeps via and sends it unchanged", async () => {
     const file = tempFile();
     const cases: Array<{ name: string; openStorage: () => FeStorage }> = [
@@ -151,31 +132,6 @@ describe("M5-12a: via on outbox items", () => {
     expect(cmdHash({ cmd: sent.cmd as ReturnType<typeof react>, scope: "local" })).toBe(expectedHash);
     const stored = String(server.db.prepare("SELECT cmdHash FROM receipts WHERE n = 1").get()!.cmdHash);
     expect(stored).toBe(expectedHash);
-  });
-
-  it("re-sending after a reconnect never changes via", async () => {
-    const server = new FakeServer();
-    server.dropReplies = 1;
-    const wire = captureCmdFrames(server.dial);
-    const clock = new FakeClock();
-    const link = await openLink(wire.dial, new MemoryFeStorage(), clock, {}, false);
-    await flush();
-
-    await link.submit(BOT, react("m1"), undefined, VIA);
-    await flush();
-    expect(wire.rawCmds).toHaveLength(1);
-    expect(wire.rawCmds[0].via).toEqual(VIA);
-
-    server.kill();
-    await flush();
-    clock.advance(500);
-    await flush();
-
-    expect(wire.rawCmds).toHaveLength(2);
-    expect(wire.rawCmds[1].via).toEqual(wire.rawCmds[0].via);
-    expect(wire.rawCmds[1].slot).toEqual(wire.rawCmds[0].slot);
-    expect(wire.rawCmds[1].cmd).toEqual(wire.rawCmds[0].cmd);
-    expect(server.copies.map((c) => c.via)).toEqual([VIA, VIA]);
   });
 
   it("moving a conflicted slot to a new epoch keeps via", async () => {

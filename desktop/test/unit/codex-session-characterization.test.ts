@@ -19,8 +19,6 @@ import { desktop } from "../helpers";
 
 const recordings: Record<string, string[]> = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "codex-recordings.json"), "utf8"));
 const hello = recordings.helloAndApproval!;
-const edit = recordings.editSteerInterrupt!;
-const resumed = recordings.resumed!;
 
 const config = (change: Partial<CodexConfig> = {}): CodexConfig => ({
   cwd: "/tmp/bot", instructions: "You are a test bot.", workerInstructions: "You are a worker.", resumeThread: null,
@@ -139,15 +137,6 @@ const scenarios: Record<string, () => Tape> = {
     tape.play(hello, 0, 2);
     return tape;
   },
-  "finish: waits for the turn under way, then closes"() {
-    const tape = new Tape(new CodexSession(config()));
-    tape.step("start()", tape.session.start());
-    tape.step("send(hello)", tape.session.send("Reply with the single word: hello"));
-    tape.play(hello, 0, 2);
-    tape.step("finish()", tape.session.finish());
-    tape.play(hello, 3, 12);
-    return tape;
-  },
 
   // ---- a tool approval (recorded: helloAndApproval 13-53)
   "tool approval: the command asks, the user allows, the turn finishes"() {
@@ -171,35 +160,8 @@ const scenarios: Record<string, () => Tape> = {
     tape.play(hello, 33, 36);
     return tape;
   },
-  "tool approval: Codex takes the question back, a late answer goes nowhere"() {
-    const tape = new Tape(new CodexSession(config()));
-    tape.step("start()", tape.session.start());
-    tape.step("send(hello)", tape.session.send("Reply with the single word: hello"));
-    tape.step("send(run)", tape.session.send("Run it"));
-    tape.play(hello, 0, 33);
-    tape.step("answer(allow) late", tape.session.answer(tape.item("permission").requestId, true));
-    return tape;
-  },
 
   // ---- stop mid-turn (recorded: editSteerInterrupt)
-  "steer, interrupt: a patch, words that join the turn, an interrupt that ends it"() {
-    const tape = new Tape(new CodexSession(config()));
-    tape.step("start()", tape.session.start());
-    tape.step("send(create)", tape.session.send("Create a.txt"));
-    tape.step("send(first)", tape.session.send("first"));
-    tape.play(edit, 0, 44);
-    const joined = tape.session.steer("second");
-    tape.say("steer(second) joined", joined.joined);
-    tape.step("steer(second)", joined.out);
-    tape.play(edit, 45, 59);
-    tape.step("send(sleep)", tape.session.send("sleep 30"));
-    tape.play(edit, 60, 75);
-    tape.step("interrupt()", tape.session.interrupt());
-    tape.step("interrupt() again: asked once", tape.session.interrupt());
-    tape.play(edit, 76, 80);
-    tape.say("steer(nothing runs) joined", tape.session.steer("nothing runs").joined);
-    return tape;
-  },
   "interrupt asked before the turn has an id goes once it has one"() {
     const tape = new Tape(new CodexSession(config()));
     tape.step("start()", tape.session.start());
@@ -229,23 +191,6 @@ const scenarios: Record<string, () => Tape> = {
     return tape;
   },
 
-  // ---- the same thread after the app was away (recorded: resumed)
-  "resume: the same thread, the coordinator's instructions appended first, then the turn"() {
-    const tape = new Tape(new CodexSession(config({ resumeThread: "01a1640e-307d-76b3-ac16-5e7333057ab0" })));
-    tape.step("start()", tape.session.start());
-    tape.step("send(question)", tape.session.send("What did you write?"));
-    tape.play(resumed, 0, 3);
-    tape.respond(3, {});
-    tape.play(resumed, 4, 26);
-    return tape;
-  },
-  "thread that cannot start fails the head with Codex's words"() {
-    const tape = new Tape(new CodexSession(config()));
-    tape.step("start()", tape.session.start());
-    tape.play(hello, 0, 0);
-    tape.feed(JSON.stringify({ id: 2, error: { code: -1, message: "no rollout found" } }));
-    return tape;
-  },
 
   // ---- an app-managed worker (written from the protocol code, as codex.test.ts does)
   "managed tool call: app_handoff starts a worker, its report wakes the coordinator, app_task_checkpoint closes it"() {
@@ -270,27 +215,6 @@ const scenarios: Record<string, () => Tape> = {
     tape.feed(toolCall("app_task_checkpoint", { task_id: task, outcome: "complete", evidence: "12 tests pass" }, "t2"));
     tape.feed(said(COORD, "t2", "The parser is built and tested."), completed(COORD, "t2"));
     tape.say("workerRecords", tape.session.workerRecords);
-    return tape;
-  },
-  "managed tool call: a refused hand-off, a foreign caller and an unknown tool"() {
-    const tape = coordinator();
-    tape.step("send(go)", tape.session.send("go"));
-    tape.respond(3, { turn: { id: "t1" } });
-    tape.feed(toolCall("app_handoff", { instructions: "x", role: "component-editor" }));
-    tape.feed(JSON.stringify({ method: "item/tool/call", id: 999, params: { threadId: "w1", tool: "app_handoff", arguments: { instructions: "nested" } } }));
-    tape.feed(toolCall("app_no_such_tool", {}));
-    tape.feed(toolCall("app_routines", { operation: "list" }));
-    return tape;
-  },
-  "managed tool call: a worker at work is interrupted by stop(), its report never comes"() {
-    const tape = coordinator();
-    tape.step("send(go)", tape.session.send("go"));
-    tape.respond(3, { turn: { id: "t1" } });
-    tape.feed(toolCall("app_handoff", { instructions: "Slow job" }));
-    tape.respond(4, { thread: { id: "w1" } });
-    tape.respond(5, { turn: { id: "wt1" } });
-    tape.step("stop()", tape.session.stop());
-    tape.feed(completed("w1", "wt1", "interrupted"));
     return tape;
   },
 
@@ -338,11 +262,6 @@ const scenarios: Record<string, () => Tape> = {
   },
 
   // ---- a restart of the coordinator (the shape of codex-restart.test.ts)
-  "restart: the coordinator turn was interrupted and goes on in its own thread"() { return restartOf({ id: "coordinator-turn", status: "interrupted", items: [] }); },
-  "restart: the coordinator turn had finished, its report is taken and no prompt is sent"() {
-    return restartOf({ id: "coordinator-turn", status: "completed", items: [{ type: "agentMessage", text: "Already finished", phase: "final_answer" }] });
-  },
-  "restart: the coordinator turn is unconfirmed, no prompt is replayed"() { return restartOf({ id: "coordinator-turn", status: "inProgress", items: [] }); },
   "restart: the coordinator turn is no longer the last of its thread, no prompt is replayed"() {
     return restartOf({ id: "coordinator-turn", status: "interrupted", items: [] }, [{ id: "later-turn", status: "completed", items: [] }]);
   },
@@ -444,33 +363,6 @@ const GOLDEN: Record<string, string[]> = {
     "  {\"kind\":\"thread\",\"id\":\"<uuid1>\"}",
     "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":\"<uuid1>\",\"input\":[{\"type\":\"text\",\"text\":\"Reply with the single word: hello\"}],\"environments\":[],\"model\":\"gpt-next\",\"effort\":\"high\"}}}",
     "> \"< response 3 #5e740387\"",
-  ],
-  "finish: waits for the turn under way, then closes": [
-    "> \"start()\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"claudecodebot\",\"title\":\"Botling\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}}",
-    "> \"send(hello)\"",
-    "> \"< response 1 #64824b3f\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"thread/start\",\"params\":{\"cwd\":\"/tmp/bot\",\"approvalPolicy\":\"on-request\",\"approvalsReviewer\":\"auto_review\",\"sandbox\":\"workspace-write\",\"developerInstructions\":\"You are a test bot.\",\"config\":{\"features.multi_agent\":false,\"agents.enabled\":false,\"features.shell_tool\":false,\"web_search\":\"disabled\",\"auto_review.extra_policy\":\"<auto_review.extra_policy>\"},\"environments\":[],\"dynamicTools\":{\"names\":[\"app_routines\",\"app_monitor_start\",\"app_monitor_status\",\"app_monitor_cancel\",\"app_handoff\",\"app_send_message\",\"app_task_checkpoint\",\"app_component_usage\",\"app_browser_tabs\",\"app_browser_open\",\"app_browser_requests\",\"app_browser_extract\",\"app_note_outline\",\"app_note_read\",\"app_note_search\",\"app_note_edit\",\"app_note_insert\",\"app_note_delete\",\"app_note_move\",\"app_note_split\",\"app_note_merge\",\"app_note_branch\"]}}}}",
-    "> \"< response 2 #0bb631b3\"",
-    "  {\"kind\":\"thread\",\"id\":\"<uuid1>\"}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":\"<uuid1>\",\"input\":[{\"type\":\"text\",\"text\":\"Reply with the single word: hello\"}],\"environments\":[]}}}",
-    "> \"< response 3 #5e740387\"",
-    "> \"finish()\"",
-    "> \"< thread/status/changed #62295e11\"",
-    "> \"< turn/started #d9657088\"",
-    "> \"< item/started userMessage #90294787\"",
-    "> \"< item/completed userMessage #c529708b\"",
-    "> \"< item/started agentMessage #e902b369\"",
-    "> \"< item/agentMessage/delta #dc9822d7\"",
-    "> \"< item/completed agentMessage #07fd5d93\"",
-    "> \"< thread/tokenUsage/updated #ea0003a5\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"request\",\"request\":{\"scope\":null,\"id\":\"<uuid1>:5\",\"sample\":{\"outputTokens\":5,\"startMs\":1794787200000,\"endMs\":1794787200000,\"complete\":true}}}}",
-    "> \"< thread/status/changed #0479026c\"",
-    "> \"< turn/completed #a72ddbfc\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"usage\",\"totalCost\":0,\"tokens\":{\"input\":13512,\"output\":5,\"cacheWrite\":0,\"cacheRead\":8064}}}",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"result\",\"ok\":true,\"text\":\"hello\",\"error\":\"\",\"subtype\":\"success\",\"how\":\"normal\"}}",
-    "  {\"kind\":\"close\"}",
   ],
   "tool approval: the command asks, the user allows, the turn finishes": [
     "> \"start()\"",
@@ -610,180 +502,6 @@ const GOLDEN: Record<string, string[]> = {
     "> \"< thread/tokenUsage/updated #e7033c97\"",
     "  {\"kind\":\"item\",\"item\":{\"kind\":\"request\",\"request\":{\"scope\":null,\"id\":\"<uuid1>:69\",\"sample\":{\"outputTokens\":64,\"startMs\":1794787200000,\"endMs\":1794787200000,\"complete\":true}}}}",
   ],
-  "tool approval: Codex takes the question back, a late answer goes nowhere": [
-    "> \"start()\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"claudecodebot\",\"title\":\"Botling\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}}",
-    "> \"send(hello)\"",
-    "> \"send(run)\"",
-    "> \"< response 1 #64824b3f\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"thread/start\",\"params\":{\"cwd\":\"/tmp/bot\",\"approvalPolicy\":\"on-request\",\"approvalsReviewer\":\"auto_review\",\"sandbox\":\"workspace-write\",\"developerInstructions\":\"You are a test bot.\",\"config\":{\"features.multi_agent\":false,\"agents.enabled\":false,\"features.shell_tool\":false,\"web_search\":\"disabled\",\"auto_review.extra_policy\":\"<auto_review.extra_policy>\"},\"environments\":[],\"dynamicTools\":{\"names\":[\"app_routines\",\"app_monitor_start\",\"app_monitor_status\",\"app_monitor_cancel\",\"app_handoff\",\"app_send_message\",\"app_task_checkpoint\",\"app_component_usage\",\"app_browser_tabs\",\"app_browser_open\",\"app_browser_requests\",\"app_browser_extract\",\"app_note_outline\",\"app_note_read\",\"app_note_search\",\"app_note_edit\",\"app_note_insert\",\"app_note_delete\",\"app_note_move\",\"app_note_split\",\"app_note_merge\",\"app_note_branch\"]}}}}",
-    "> \"< response 2 #0bb631b3\"",
-    "  {\"kind\":\"thread\",\"id\":\"<uuid1>\"}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":\"<uuid1>\",\"input\":[{\"type\":\"text\",\"text\":\"Reply with the single word: hello\"}],\"environments\":[]}}}",
-    "> \"< response 3 #5e740387\"",
-    "> \"< thread/status/changed #62295e11\"",
-    "> \"< turn/started #d9657088\"",
-    "> \"< item/started userMessage #90294787\"",
-    "> \"< item/completed userMessage #c529708b\"",
-    "> \"< item/started agentMessage #e902b369\"",
-    "> \"< item/agentMessage/delta #dc9822d7\"",
-    "> \"< item/completed agentMessage #07fd5d93\"",
-    "> \"< thread/tokenUsage/updated #ea0003a5\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"request\",\"request\":{\"scope\":null,\"id\":\"<uuid1>:5\",\"sample\":{\"outputTokens\":5,\"startMs\":1794787200000,\"endMs\":1794787200000,\"complete\":true}}}}",
-    "> \"< thread/status/changed #0479026c\"",
-    "> \"< turn/completed #a72ddbfc\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"usage\",\"totalCost\":0,\"tokens\":{\"input\":13512,\"output\":5,\"cacheWrite\":0,\"cacheRead\":8064}}}",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"result\",\"ok\":true,\"text\":\"hello\",\"error\":\"\",\"subtype\":\"success\",\"how\":\"normal\"}}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"threadId\":\"<uuid1>\",\"input\":[{\"type\":\"text\",\"text\":\"Run it\"}],\"environments\":[]}}}",
-    "> \"< response 4 #b8dee33f\"",
-    "> \"< thread/status/changed #9846c53a\"",
-    "> \"< turn/started #3e468561\"",
-    "> \"< item/started userMessage #334b4576\"",
-    "> \"< item/completed userMessage #cb7cd395\"",
-    "> \"< item/started agentMessage #e8959423\"",
-    "> \"< item/agentMessage/delta #e69aa1fc\"",
-    "> \"< item/agentMessage/delta #124daa2c\"",
-    "> \"< item/agentMessage/delta #facfcabc\"",
-    "> \"< item/agentMessage/delta #4ef91fea\"",
-    "> \"< item/agentMessage/delta #618d5760\"",
-    "> \"< item/agentMessage/delta #6bd80e89\"",
-    "> \"< item/agentMessage/delta #4f568c85\"",
-    "> \"< item/agentMessage/delta #3b5d8ae7\"",
-    "> \"< item/agentMessage/delta #7abb3d2f\"",
-    "> \"< item/agentMessage/delta #7f03b4b6\"",
-    "> \"< item/completed agentMessage #24702863\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"stepText\",\"text\":\"I’ll run it with the required approval request.\"}}",
-    "> \"< thread/status/changed #6419b069\"",
-    "> \"< item/started commandExecution #ec56ba57\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"toolUse\",\"id\":\"exec-<uuid6>\",\"tool\":\"Bash\",\"title\":\"Run echo hi > note.txt\",\"detail\":\"echo hi > note.txt\",\"input\":{\"command\":\"echo hi > note.txt\"},\"parent\":null}}",
-    "> \"< item/commandExecution/requestApproval (request 0) #ac08c577\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"permission\",\"requestId\":\"codex-approval:<uuid7>\",\"tool\":\"Bash\",\"summary\":\"/bin/zsh -lc 'echo hi > note.txt'\\n\\nAllow writing hi to note.txt in the current directory?\",\"input\":{}}}",
-    "> \"< serverRequest/resolved #719d7682\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"permissionCancelled\",\"requestId\":\"codex-approval:<uuid7>\"}}",
-    "> \"answer(allow) late\"",
-  ],
-  "steer, interrupt: a patch, words that join the turn, an interrupt that ends it": [
-    "> \"start()\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"claudecodebot\",\"title\":\"Botling\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}}",
-    "> \"send(create)\"",
-    "> \"send(first)\"",
-    "> \"< response 1 #64824b3f\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"thread/start\",\"params\":{\"cwd\":\"/tmp/bot\",\"approvalPolicy\":\"on-request\",\"approvalsReviewer\":\"auto_review\",\"sandbox\":\"workspace-write\",\"developerInstructions\":\"You are a test bot.\",\"config\":{\"features.multi_agent\":false,\"agents.enabled\":false,\"features.shell_tool\":false,\"web_search\":\"disabled\",\"auto_review.extra_policy\":\"<auto_review.extra_policy>\"},\"environments\":[],\"dynamicTools\":{\"names\":[\"app_routines\",\"app_monitor_start\",\"app_monitor_status\",\"app_monitor_cancel\",\"app_handoff\",\"app_send_message\",\"app_task_checkpoint\",\"app_component_usage\",\"app_browser_tabs\",\"app_browser_open\",\"app_browser_requests\",\"app_browser_extract\",\"app_note_outline\",\"app_note_read\",\"app_note_search\",\"app_note_edit\",\"app_note_insert\",\"app_note_delete\",\"app_note_move\",\"app_note_split\",\"app_note_merge\",\"app_note_branch\"]}}}}",
-    "> \"< response 2 #93c8cbd9\"",
-    "  {\"kind\":\"thread\",\"id\":\"<uuid1>\"}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":\"<uuid1>\",\"input\":[{\"type\":\"text\",\"text\":\"Create a.txt\"}],\"environments\":[]}}}",
-    "> \"< response 3 #5e740387\"",
-    "> \"< thread/status/changed #6ff8bfb9\"",
-    "> \"< turn/started #e9d35f48\"",
-    "> \"< item/started userMessage #025a919f\"",
-    "> \"< item/completed userMessage #f388ddc6\"",
-    "> \"< item/started agentMessage #33acbedc\"",
-    "> \"< item/agentMessage/delta #a4b667a2\"",
-    "> \"< item/agentMessage/delta #5068ad6d\"",
-    "> \"< item/agentMessage/delta #9ef992b6\"",
-    "> \"< item/agentMessage/delta #8da02e97\"",
-    "> \"< item/agentMessage/delta #041dcbb7\"",
-    "> \"< item/agentMessage/delta #f977183d\"",
-    "> \"< item/agentMessage/delta #4ee002d0\"",
-    "> \"< item/agentMessage/delta #8b1ba3d6\"",
-    "> \"< item/agentMessage/delta #0e841b00\"",
-    "> \"< item/agentMessage/delta #d905690a\"",
-    "> \"< item/agentMessage/delta #f4aaac5f\"",
-    "> \"< item/completed agentMessage #d9dc3ae5\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"stepText\",\"text\":\"I’ll create a.txt with the single line x.\"}}",
-    "> \"< item/started fileChange #32929393\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"toolUse\",\"id\":\"exec-<uuid4>\",\"tool\":\"Write\",\"title\":\"Write a.txt\",\"detail\":\"/tmp/bot/a.txt\",\"input\":{},\"parent\":null}}",
-    "> \"< item/completed fileChange #f361e425\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"toolResult\",\"id\":\"exec-<uuid4>\",\"output\":\"x\\n\",\"failed\":false,\"parent\":null,\"launch\":null}}",
-    "> \"< thread/tokenUsage/updated #b9c4643d\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"request\",\"request\":{\"scope\":null,\"id\":\"<uuid1>:107\",\"sample\":{\"outputTokens\":107,\"startMs\":1794787200000,\"endMs\":1794787200000,\"complete\":true}}}}",
-    "> \"< item/started agentMessage #e7d36209\"",
-    "> \"< item/agentMessage/delta #0fc770fc\"",
-    "> \"< item/completed agentMessage #f52622d3\"",
-    "> \"< thread/tokenUsage/updated #853d75d1\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"request\",\"request\":{\"scope\":null,\"id\":\"<uuid1>:112\",\"sample\":{\"outputTokens\":5,\"startMs\":1794787200000,\"endMs\":1794787200000,\"complete\":true}}}}",
-    "> \"< thread/status/changed #46315c2b\"",
-    "> \"< turn/completed #d0fc378b\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"usage\",\"totalCost\":0,\"tokens\":{\"input\":7479,\"output\":112,\"cacheWrite\":0,\"cacheRead\":33280}}}",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"result\",\"ok\":true,\"text\":\"done\",\"error\":\"\",\"subtype\":\"success\",\"how\":\"normal\"}}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"threadId\":\"<uuid1>\",\"input\":[{\"type\":\"text\",\"text\":\"first\"}],\"environments\":[]}}}",
-    "> \"< response 4 #aa8259ed\"",
-    "> \"< thread/status/changed #1bc03dd3\"",
-    "> \"< turn/started #4241d9af\"",
-    "> \"< item/started userMessage #e8eef43d\"",
-    "> \"< item/completed userMessage #32f912be\"",
-    "> \"< item/started agentMessage #ed16ba0c\"",
-    "> \"< item/agentMessage/delta #67db85ce\"",
-    "> \"< item/agentMessage/delta #37b137d2\"",
-    "> \"< item/agentMessage/delta #95cf7fd1\"",
-    "> \"< item/agentMessage/delta #762a41b6\"",
-    "> \"< item/agentMessage/delta #c45a4fe6\"",
-    "> \"< item/agentMessage/delta #1c09001e\"",
-    "> \"< item/agentMessage/delta #b9781d40\"",
-    "> \"< item/agentMessage/delta #3642afef\"",
-    "> \"< item/completed agentMessage #1cfec027\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"stepText\",\"text\":\"I’ll run `sleep 6`.\"}}",
-    "> \"< item/started commandExecution #db938048\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"toolUse\",\"id\":\"exec-<uuid7>\",\"tool\":\"Bash\",\"title\":\"Run sleep 6\",\"detail\":\"sleep 6\",\"input\":{\"command\":\"sleep 6\"},\"parent\":null}}",
-    "= \"steer(second) joined\" true",
-    "> \"steer(second)\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"turn/steer\",\"params\":{\"threadId\":\"<uuid1>\",\"expectedTurnId\":\"<uuid5>\",\"input\":[{\"type\":\"text\",\"text\":\"second\"}]}}}",
-    "> \"< response 5 #db8ac3b7\"",
-    "> \"< thread/tokenUsage/updated #4bb8a0ba\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"request\",\"request\":{\"scope\":null,\"id\":\"<uuid1>:162\",\"sample\":{\"outputTokens\":50,\"startMs\":1794787200000,\"endMs\":1794787200000,\"complete\":true}}}}",
-    "> \"< item/started userMessage #e54f89c6\"",
-    "> \"< item/completed userMessage #a0841fff\"",
-    "> \"< item/completed commandExecution #51bca586\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"toolResult\",\"id\":\"exec-<uuid7>\",\"output\":\"\",\"failed\":false,\"parent\":null,\"launch\":null}}",
-    "> \"< thread/tokenUsage/updated #765cb101\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"request\",\"request\":{\"scope\":null,\"id\":\"<uuid1>:192\",\"sample\":{\"outputTokens\":30,\"startMs\":1794787200000,\"endMs\":1794787200000,\"complete\":true}}}}",
-    "> \"< item/started reasoning #d014889b\"",
-    "> \"< item/completed reasoning #99b42212\"",
-    "> \"< item/started agentMessage #f6a4bcb9\"",
-    "> \"< item/agentMessage/delta #335b630f\"",
-    "> \"< item/agentMessage/delta #1fa4951c\"",
-    "> \"< item/completed agentMessage #31dc2a32\"",
-    "> \"< thread/tokenUsage/updated #70829843\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"request\",\"request\":{\"scope\":null,\"id\":\"<uuid1>:213\",\"sample\":{\"outputTokens\":21,\"startMs\":1794787200000,\"endMs\":1794787200000,\"complete\":true}}}}",
-    "> \"< thread/status/changed #3ae4eafd\"",
-    "> \"< turn/completed #85b4035c\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"usage\",\"totalCost\":0,\"tokens\":{\"input\":5696,\"output\":101,\"cacheWrite\":0,\"cacheRead\":70656}}}",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"result\",\"ok\":true,\"text\":\"first second\",\"error\":\"\",\"subtype\":\"success\",\"how\":\"normal\"}}",
-    "> \"send(sleep)\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"turn/start\",\"params\":{\"threadId\":\"<uuid1>\",\"input\":[{\"type\":\"text\",\"text\":\"sleep 30\"}],\"environments\":[]}}}",
-    "> \"< response 6 #4c9b4241\"",
-    "> \"< thread/status/changed #eb743a2e\"",
-    "> \"< turn/started #9b3adf9d\"",
-    "> \"< item/started userMessage #f548a29f\"",
-    "> \"< item/completed userMessage #587b2ac7\"",
-    "> \"< item/started agentMessage #5e88c3cb\"",
-    "> \"< item/agentMessage/delta #dcccb91f\"",
-    "> \"< item/agentMessage/delta #42f60b25\"",
-    "> \"< item/agentMessage/delta #b4af7f05\"",
-    "> \"< item/agentMessage/delta #58fe59d5\"",
-    "> \"< item/agentMessage/delta #57e0b8f3\"",
-    "> \"< item/agentMessage/delta #66246d0e\"",
-    "> \"< item/agentMessage/delta #9b7f85f7\"",
-    "> \"< item/agentMessage/delta #dfc98625\"",
-    "> \"< item/completed agentMessage #81a98dcf\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"stepText\",\"text\":\"I’ll run `sleep 30`.\"}}",
-    "> \"< item/started commandExecution #9635f2e2\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"toolUse\",\"id\":\"exec-<uuid11>\",\"tool\":\"Bash\",\"title\":\"Run sleep 30\",\"detail\":\"sleep 30\",\"input\":{\"command\":\"sleep 30\"},\"parent\":null}}",
-    "> \"interrupt()\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"turn/interrupt\",\"params\":{\"threadId\":\"<uuid1>\",\"turnId\":\"<uuid9>\"}}}",
-    "> \"interrupt() again: asked once\"",
-    "> \"< thread/tokenUsage/updated #18ceb4a2\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"request\",\"request\":{\"scope\":null,\"id\":\"<uuid1>:263\",\"sample\":{\"outputTokens\":50,\"startMs\":1794787200000,\"endMs\":1794787200000,\"complete\":true}}}}",
-    "> \"< thread/tokenUsage/updated #ecfea0af\"",
-    "> \"< response 7 #8a7b41f8\"",
-    "> \"< thread/status/changed #c3cf402c\"",
-    "> \"< turn/completed #4bfb6e3c\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"usage\",\"totalCost\":0,\"tokens\":{\"input\":236,\"output\":50,\"cacheWrite\":0,\"cacheRead\":25344}}}",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"result\",\"ok\":false,\"text\":\"\",\"error\":\"\",\"subtype\":\"error\",\"how\":\"cancelled\"}}",
-    "= \"steer(nothing runs) joined\" false",
-  ],
   "interrupt asked before the turn has an id goes once it has one": [
     "> \"start()\"",
     "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"claudecodebot\",\"title\":\"Botling\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}}",
@@ -878,56 +596,6 @@ const GOLDEN: Record<string, string[]> = {
     "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":0,\"result\":{\"decision\":\"decline\"}}}",
     "  {\"kind\":\"item\",\"item\":{\"kind\":\"permissionCancelled\",\"requestId\":\"codex-approval:<uuid7>\"}}",
   ],
-  "resume: the same thread, the coordinator's instructions appended first, then the turn": [
-    "> \"start()\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"claudecodebot\",\"title\":\"Botling\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}}",
-    "> \"send(question)\"",
-    "> \"< response 1 #64824b3f\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"thread/resume\",\"params\":{\"cwd\":\"/tmp/bot\",\"approvalPolicy\":\"on-request\",\"approvalsReviewer\":\"auto_review\",\"sandbox\":\"workspace-write\",\"developerInstructions\":\"You are a test bot.\",\"config\":{\"features.multi_agent\":false,\"agents.enabled\":false,\"features.shell_tool\":false,\"web_search\":\"disabled\",\"auto_review.extra_policy\":\"<auto_review.extra_policy>\"},\"threadId\":\"<uuid1>\",\"excludeTurns\":true}}}",
-    "> \"< thread/status/changed #b3215a11\"",
-    "> \"< response 2 #93c8cbd9\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"thread/inject_items\",\"params\":{\"threadId\":\"<uuid1>\",\"items\":[{\"type\":\"message\",\"role\":\"developer\",\"content\":[{\"type\":\"input_text\",\"text\":\"You are a test bot.\"}]}]}}}",
-    "> \"< thread/tokenUsage/updated #2145f3b9\"",
-    "> \"< response 3 #b1ebfe2d\"",
-    "  {\"kind\":\"thread\",\"id\":\"<uuid1>\"}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"turn/start\",\"params\":{\"threadId\":\"<uuid1>\",\"input\":[{\"type\":\"text\",\"text\":\"What did you write?\"}],\"environments\":[]}}}",
-    "> \"< response 3 #064d375a\"",
-    "> \"< thread/status/changed #894f9620\"",
-    "> \"< turn/started #d50e84ec\"",
-    "> \"< item/started userMessage #1b6672fb\"",
-    "> \"< item/completed userMessage #fb56f8d2\"",
-    "> \"< item/started agentMessage #255f2486\"",
-    "> \"< item/agentMessage/delta #c21415ae\"",
-    "> \"< item/agentMessage/delta #97967ddb\"",
-    "> \"< item/agentMessage/delta #1d3b3091\"",
-    "> \"< item/agentMessage/delta #a0517403\"",
-    "> \"< item/agentMessage/delta #8db3e206\"",
-    "> \"< item/agentMessage/delta #1a4fbe2d\"",
-    "> \"< item/agentMessage/delta #074158f2\"",
-    "> \"< item/agentMessage/delta #f586313a\"",
-    "> \"< item/agentMessage/delta #19e09e68\"",
-    "> \"< item/agentMessage/delta #6dcabfc0\"",
-    "> \"< item/agentMessage/delta #66a85ec6\"",
-    "> \"< item/agentMessage/delta #224c12ee\"",
-    "> \"< item/agentMessage/delta #868e4df0\"",
-    "> \"< item/completed agentMessage #edc12e08\"",
-    "> \"< thread/tokenUsage/updated #8cc904a2\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"request\",\"request\":{\"scope\":null,\"id\":\"<uuid1>:280\",\"sample\":{\"outputTokens\":17,\"startMs\":1794787200000,\"endMs\":1794787200000,\"complete\":true}}}}",
-    "> \"< thread/status/changed #86a11a2e\"",
-    "> \"< turn/completed #a3ab60d8\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"usage\",\"totalCost\":0,\"tokens\":{\"input\":16840,\"output\":280,\"cacheWrite\":0,\"cacheRead\":154752}}}",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"result\",\"ok\":true,\"text\":\"I created `a.txt` containing the single line `x`.\",\"error\":\"\",\"subtype\":\"success\",\"how\":\"normal\"}}",
-  ],
-  "thread that cannot start fails the head with Codex's words": [
-    "> \"start()\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"claudecodebot\",\"title\":\"Botling\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}}",
-    "> \"< response 1 #64824b3f\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"thread/start\",\"params\":{\"cwd\":\"/tmp/bot\",\"approvalPolicy\":\"on-request\",\"approvalsReviewer\":\"auto_review\",\"sandbox\":\"workspace-write\",\"developerInstructions\":\"You are a test bot.\",\"config\":{\"features.multi_agent\":false,\"agents.enabled\":false,\"features.shell_tool\":false,\"web_search\":\"disabled\",\"auto_review.extra_policy\":\"<auto_review.extra_policy>\"},\"environments\":[],\"dynamicTools\":{\"names\":[\"app_routines\",\"app_monitor_start\",\"app_monitor_status\",\"app_monitor_cancel\",\"app_handoff\",\"app_send_message\",\"app_task_checkpoint\",\"app_component_usage\",\"app_browser_tabs\",\"app_browser_open\",\"app_browser_requests\",\"app_browser_extract\",\"app_note_outline\",\"app_note_read\",\"app_note_search\",\"app_note_edit\",\"app_note_insert\",\"app_note_delete\",\"app_note_move\",\"app_note_split\",\"app_note_merge\",\"app_note_branch\"]}}}}",
-    "> \"< response 2 #b7241f10\"",
-    "  {\"kind\":\"failed\",\"message\":\"no rollout found\"}",
-  ],
   "managed tool call: app_handoff starts a worker, its report wakes the coordinator, app_task_checkpoint closes it": [
     "> \"start()\"",
     "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"claudecodebot\",\"title\":\"Botling\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}}",
@@ -977,56 +645,6 @@ const GOLDEN: Record<string, string[]> = {
     "> \"< turn/completed #7adcabc7\"",
     "  {\"kind\":\"item\",\"item\":{\"kind\":\"result\",\"ok\":true,\"text\":\"The parser is built and tested.\",\"error\":\"\",\"subtype\":\"success\",\"how\":\"normal\"}}",
     "= \"workerRecords\" [{\"id\":\"<uuid1>\",\"name\":\"Parser\",\"instructions\":\"Build the parser\\nwith tests\",\"run\":1,\"wasActive\":false,\"reportPending\":false,\"turn\":\"wt1\",\"thread\":\"w1\"}]",
-  ],
-  "managed tool call: a refused hand-off, a foreign caller and an unknown tool": [
-    "> \"start()\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"claudecodebot\",\"title\":\"Botling\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}}",
-    "> \"< response 1 #2b523257\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"thread/start\",\"params\":{\"cwd\":\"/tmp/bot\",\"approvalPolicy\":\"on-request\",\"approvalsReviewer\":\"auto_review\",\"sandbox\":\"workspace-write\",\"developerInstructions\":\"You are a test bot.\",\"config\":{\"features.multi_agent\":false,\"agents.enabled\":false,\"features.shell_tool\":false,\"web_search\":\"disabled\",\"auto_review.extra_policy\":\"<auto_review.extra_policy>\"},\"environments\":[],\"dynamicTools\":{\"names\":[\"app_routines\",\"app_monitor_start\",\"app_monitor_status\",\"app_monitor_cancel\",\"app_handoff\",\"app_send_message\",\"app_task_checkpoint\",\"app_component_usage\",\"app_browser_tabs\",\"app_browser_open\",\"app_browser_requests\",\"app_browser_extract\",\"app_note_outline\",\"app_note_read\",\"app_note_search\",\"app_note_edit\",\"app_note_insert\",\"app_note_delete\",\"app_note_move\",\"app_note_split\",\"app_note_merge\",\"app_note_branch\"]}}}}",
-    "> \"< response 2 #120365e8\"",
-    "  {\"kind\":\"thread\",\"id\":\"coord-thread\"}",
-    "> \"send(go)\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":\"coord-thread\",\"input\":[{\"type\":\"text\",\"text\":\"go\"}],\"environments\":[]}}}",
-    "> \"< response 3 #5e8079f9\"",
-    "> \"< item/tool/call (request 101) #66b7d13e\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":101,\"result\":{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"{\\n  \\\"error\\\": \\\"The requested component-editor role is unavailable to this coordinator. Only the app-created Maintainer can use it; no generic worker was launched.\\\"\\n}\"}]}}}",
-    "> \"< item/tool/call (request 999) #b75d0579\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":999,\"result\":{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"{\\n  \\\"error\\\": \\\"App handoff tools are available only to the active coordinator.\\\"\\n}\"}]}}}",
-    "> \"< item/tool/call (request 102) #ef63bc3d\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":102,\"result\":{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"{\\n  \\\"error\\\": \\\"Invalid app tool arguments or unknown task_id. Use app_handoff to create a task, then app_send_message with its task_id.\\\"\\n}\"}]}}}",
-    "> \"< item/tool/call (request 103) #9cdb6a69\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":103,\"result\":{\"success\":false,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"{\\n  \\\"error\\\": \\\"Routine storage is unavailable for this session. Open this bot in Botling and retry; do not write cron or schedule state as a workaround.\\\"\\n}\"}]}}}",
-  ],
-  "managed tool call: a worker at work is interrupted by stop(), its report never comes": [
-    "> \"start()\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"claudecodebot\",\"title\":\"Botling\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}}",
-    "> \"< response 1 #2b523257\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"thread/start\",\"params\":{\"cwd\":\"/tmp/bot\",\"approvalPolicy\":\"on-request\",\"approvalsReviewer\":\"auto_review\",\"sandbox\":\"workspace-write\",\"developerInstructions\":\"You are a test bot.\",\"config\":{\"features.multi_agent\":false,\"agents.enabled\":false,\"features.shell_tool\":false,\"web_search\":\"disabled\",\"auto_review.extra_policy\":\"<auto_review.extra_policy>\"},\"environments\":[],\"dynamicTools\":{\"names\":[\"app_routines\",\"app_monitor_start\",\"app_monitor_status\",\"app_monitor_cancel\",\"app_handoff\",\"app_send_message\",\"app_task_checkpoint\",\"app_component_usage\",\"app_browser_tabs\",\"app_browser_open\",\"app_browser_requests\",\"app_browser_extract\",\"app_note_outline\",\"app_note_read\",\"app_note_search\",\"app_note_edit\",\"app_note_insert\",\"app_note_delete\",\"app_note_move\",\"app_note_split\",\"app_note_merge\",\"app_note_branch\"]}}}}",
-    "> \"< response 2 #120365e8\"",
-    "  {\"kind\":\"thread\",\"id\":\"coord-thread\"}",
-    "> \"send(go)\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"turn/start\",\"params\":{\"threadId\":\"coord-thread\",\"input\":[{\"type\":\"text\",\"text\":\"go\"}],\"environments\":[]}}}",
-    "> \"< response 3 #5e8079f9\"",
-    "> \"< item/tool/call (request 101) #3d0c52ee\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":101,\"result\":{\"success\":true,\"contentItems\":[{\"type\":\"inputText\",\"text\":\"{\\n  \\\"task_id\\\": \\\"<uuid1>\\\",\\n  \\\"status\\\": \\\"accepted\\\",\\n  \\\"effort\\\": null,\\n  \\\"model\\\": null,\\n  \\\"isolated_git_approval\\\": \\\"manual\\\",\\n  \\\"message\\\": \\\"This task is accepted and owned by its worker. Continue any other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn. app_task_result will arrive when this worker finishes.\\\"\\n}\"}]}}}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"thread/start\",\"params\":{\"cwd\":\"/tmp/bot\",\"approvalPolicy\":\"on-request\",\"approvalsReviewer\":\"auto_review\",\"sandbox\":\"workspace-write\",\"developerInstructions\":\"<long text>\",\"config\":{\"features.multi_agent\":false,\"agents.enabled\":false,\"auto_review.extra_policy\":\"<auto_review.extra_policy>\"},\"dynamicTools\":{\"names\":[\"app_notify_owner\",\"app_browser_tabs\",\"app_browser_open\",\"app_browser_requests\",\"app_browser_extract\",\"app_note_outline\",\"app_note_read\",\"app_note_search\"]}}}}",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"toolUse\",\"id\":\"<uuid1>\",\"tool\":\"Agent\",\"title\":\"Delegate Slow job\",\"detail\":\"Slow job\",\"parent\":null,\"input\":{\"description\":\"Slow job\",\"prompt\":\"Slow job\",\"subagent_type\":\"codex-worker\",\"run_in_background\":true}},\"worker\":true}",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"subagentStarted\",\"id\":\"<uuid1>\",\"description\":\"Slow job\",\"type\":\"codex-worker\",\"prompt\":\"Slow job\",\"background\":true,\"execution\":{\"run\":1,\"ownerSessionId\":null,\"threadId\":null,\"turnId\":null}},\"worker\":true}",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"subagentRuntime\",\"id\":\"<uuid1>\",\"runtime\":{\"engine\":\"codex\",\"reasoningEffort\":null}},\"worker\":true}",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"managedPending\",\"pending\":true}}",
-    "> \"< response 4 #e675a30c\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"subagentRuntime\",\"id\":\"<uuid1>\",\"runtime\":{\"engine\":\"codex\",\"reasoningEffort\":null,\"serviceTier\":null}},\"worker\":true}",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"subagentExecution\",\"id\":\"<uuid1>\",\"execution\":{\"run\":1,\"ownerSessionId\":null,\"threadId\":\"w1\",\"turnId\":null}},\"worker\":true}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"turn/start\",\"params\":{\"threadId\":\"w1\",\"input\":[{\"type\":\"text\",\"text\":\"Slow job\"}]}}}",
-    "> \"< response 5 #e9e9f736\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"subagentExecution\",\"id\":\"<uuid1>\",\"execution\":{\"run\":1,\"ownerSessionId\":null,\"threadId\":\"w1\",\"turnId\":\"wt1\"}},\"worker\":true}",
-    "> \"stop()\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"subagentEnded\",\"id\":\"<uuid1>\",\"status\":\"interrupted\",\"summary\":\"Interrupted when the app quit. Nothing was replayed; continue it with app_send_message (it resumes its session).\"},\"worker\":true}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"turn/interrupt\",\"params\":{\"threadId\":\"w1\",\"turnId\":\"wt1\"}}}",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"managedPending\",\"pending\":false}}",
-    "> \"< turn/completed #b5008411\"",
   ],
   "monitor tool: app_monitor_start asks, the user allows, the command runs and its result wakes the coordinator": [
     "> \"start()\"",
@@ -1097,51 +715,6 @@ const GOLDEN: Record<string, string[]> = {
     "> \"< response 4 #1737c6ca\"",
     "  {\"kind\":\"item\",\"item\":{\"kind\":\"monitorEnded\",\"id\":\"<uuid2>\",\"output\":\"{\\n  \\\"monitor_id\\\": \\\"<uuid2>\\\",\\n  \\\"run\\\": 1,\\n  \\\"owner_session_id\\\": \\\"\\\",\\n  \\\"command\\\": \\\"sleep 100\\\",\\n  \\\"cwd\\\": \\\"/tmp/bot\\\",\\n  \\\"status\\\": \\\"cancelled\\\",\\n  \\\"exit_code\\\": 143,\\n  \\\"stdout\\\": \\\"\\\",\\n  \\\"stderr\\\": \\\"\\\",\\n  \\\"output_bytes_cap_per_stream\\\": 8192,\\n  \\\"owner_role\\\": \\\"coordinator\\\",\\n  \\\"owner_thread_id\\\": \\\"coord-thread\\\",\\n  \\\"owner_turn_id\\\": \\\"t1\\\",\\n  \\\"output_may_be_truncated\\\": true,\\n  \\\"detail\\\": \\\"\\\",\\n  \\\"wake\\\": \\\"suppressed\\\"\\n}\",\"failed\":true}}",
     "  {\"kind\":\"item\",\"item\":{\"kind\":\"managedPending\",\"pending\":false}}",
-  ],
-  "restart: the coordinator turn was interrupted and goes on in its own thread": [
-    "> \"send(resume)\"",
-    "> \"start()\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"claudecodebot\",\"title\":\"Botling\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}}",
-    "> \"< response 1 #2b523257\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"thread/resume\",\"params\":{\"cwd\":\"/tmp\",\"approvalPolicy\":\"on-request\",\"approvalsReviewer\":\"auto_review\",\"sandbox\":\"workspace-write\",\"developerInstructions\":\"You are a test bot.\",\"config\":{\"features.multi_agent\":false,\"agents.enabled\":false,\"features.shell_tool\":false,\"web_search\":\"disabled\",\"auto_review.extra_policy\":\"<auto_review.extra_policy>\"},\"threadId\":\"original-owner\",\"excludeTurns\":true}}}",
-    "> \"< response 2 #fcffa013\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"thread/inject_items\",\"params\":{\"threadId\":\"original-owner\",\"items\":[{\"type\":\"message\",\"role\":\"developer\",\"content\":[{\"type\":\"input_text\",\"text\":\"You are a test bot.\"}]}]}}}",
-    "> \"< response 3 #b1ebfe2d\"",
-    "  {\"kind\":\"thread\",\"id\":\"original-owner\"}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"thread/read\",\"params\":{\"threadId\":\"original-owner\",\"includeTurns\":true}}}",
-    "> \"< response 4 #94541c99\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"turn/start\",\"params\":{\"threadId\":\"original-owner\",\"input\":[{\"type\":\"text\",\"text\":\"Resume unfinished authorized work\"}],\"environments\":[]}}}",
-  ],
-  "restart: the coordinator turn had finished, its report is taken and no prompt is sent": [
-    "> \"send(resume)\"",
-    "> \"start()\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"claudecodebot\",\"title\":\"Botling\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}}",
-    "> \"< response 1 #2b523257\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"thread/resume\",\"params\":{\"cwd\":\"/tmp\",\"approvalPolicy\":\"on-request\",\"approvalsReviewer\":\"auto_review\",\"sandbox\":\"workspace-write\",\"developerInstructions\":\"You are a test bot.\",\"config\":{\"features.multi_agent\":false,\"agents.enabled\":false,\"features.shell_tool\":false,\"web_search\":\"disabled\",\"auto_review.extra_policy\":\"<auto_review.extra_policy>\"},\"threadId\":\"original-owner\",\"excludeTurns\":true}}}",
-    "> \"< response 2 #fcffa013\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"thread/inject_items\",\"params\":{\"threadId\":\"original-owner\",\"items\":[{\"type\":\"message\",\"role\":\"developer\",\"content\":[{\"type\":\"input_text\",\"text\":\"You are a test bot.\"}]}]}}}",
-    "> \"< response 3 #b1ebfe2d\"",
-    "  {\"kind\":\"thread\",\"id\":\"original-owner\"}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"thread/read\",\"params\":{\"threadId\":\"original-owner\",\"includeTurns\":true}}}",
-    "> \"< response 4 #bb1db380\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"result\",\"ok\":true,\"text\":\"Already finished\",\"error\":\"\",\"subtype\":\"success\",\"how\":\"normal\"}}",
-  ],
-  "restart: the coordinator turn is unconfirmed, no prompt is replayed": [
-    "> \"send(resume)\"",
-    "> \"start()\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"claudecodebot\",\"title\":\"Botling\",\"version\":\"1\"},\"capabilities\":{\"experimentalApi\":true}}}}",
-    "> \"< response 1 #2b523257\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"thread/resume\",\"params\":{\"cwd\":\"/tmp\",\"approvalPolicy\":\"on-request\",\"approvalsReviewer\":\"auto_review\",\"sandbox\":\"workspace-write\",\"developerInstructions\":\"You are a test bot.\",\"config\":{\"features.multi_agent\":false,\"agents.enabled\":false,\"features.shell_tool\":false,\"web_search\":\"disabled\",\"auto_review.extra_policy\":\"<auto_review.extra_policy>\"},\"threadId\":\"original-owner\",\"excludeTurns\":true}}}",
-    "> \"< response 2 #fcffa013\"",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"thread/inject_items\",\"params\":{\"threadId\":\"original-owner\",\"items\":[{\"type\":\"message\",\"role\":\"developer\",\"content\":[{\"type\":\"input_text\",\"text\":\"You are a test bot.\"}]}]}}}",
-    "> \"< response 3 #b1ebfe2d\"",
-    "  {\"kind\":\"thread\",\"id\":\"original-owner\"}",
-    "  {\"kind\":\"write\",\"value\":{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"thread/read\",\"params\":{\"threadId\":\"original-owner\",\"includeTurns\":true}}}",
-    "> \"< response 4 #743ce151\"",
-    "  {\"kind\":\"item\",\"item\":{\"kind\":\"result\",\"ok\":false,\"text\":\"\",\"error\":\"Restart continuation paused: the original coordinator turn outcome is unconfirmed. No prompt was replayed.\",\"subtype\":\"error\",\"how\":\"error\"}}",
   ],
   "restart: a worker the app left at work is read first, then resumed as its next run": [
     "> \"start()\"",

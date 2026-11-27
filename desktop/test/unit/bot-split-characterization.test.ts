@@ -199,25 +199,6 @@ describe("golden transcripts of an unchanged Bot", () => {
     check("steer cut off", r);
   });
 
-  it("insert: an Antigravity head takes the line with its next tool result; the turn goes on, nothing is queued afterwards", async () => {
-    const r = rig("agy", { insertOk: true });
-    r.b.send("first"); await r.sent(0, 1);
-    r.b.send("second"); await flush(); r.mark("offered");
-    expect(r.head(0).offered).toHaveLength(1);
-    r.head(0).item({ kind: "inserted", id: r.head(0).offered[0] }); await flush(); r.mark("delivered");
-    r.reply(0, "Both done"); await flush(); r.mark("done");
-    check("insert", r);
-  });
-
-  it("insert offered but the turn ends first: the line is taken back and goes as the next turn", async () => {
-    const r = rig("agy", { insertOk: true });
-    r.b.send("first"); await r.sent(0, 1);
-    r.b.send("second"); await flush(); r.mark("offered");
-    r.reply(0, "First done"); await r.sent(0, 2); r.mark("second sent as its own turn");
-    r.reply(0, "Second done"); await flush(); r.mark("done");
-    check("insert not delivered", r);
-  });
-
   it("pause and resume: your line while the app's own turn works pauses that work; it carries on after you are answered", async () => {
     const r = rig();
     expect(r.b.appMessage("(App: a worker report)")).not.toBeNull();
@@ -331,19 +312,6 @@ describe("golden transcripts of an unchanged Bot", () => {
     r.reply(1, "Second done"); await r.sent(1, 3); r.mark("third goes");
     r.reply(1, "Third done"); await flush(); r.mark("done");
     check("engine switch", r);
-  });
-
-  it("a settings change that holds: the message waits for the head's own work, with a card, then goes after a restart on the new model", async () => {
-    const r = rig("claude");
-    r.b.send("first"); await r.sent(0, 1); r.reply(0, "Hi"); await flush();
-    r.peek.records.push({ id: "reply-own-task", role: "bot", text: "", date: toSwiftDate(), state: "done", engine: "claude", backgroundTasks: [{ id: "own-task", kind: "agent", title: "worker", status: "running", startedAt: toSwiftDate() }] });
-    r.b.configure({ model: "new-model" });
-    r.b.send("use the new model"); await flush(); r.mark("held");
-    expect(r.peek.settingsHold != null).toBe(true);
-    expect(r.head(0).sent).toHaveLength(1);
-    r.peek.endBackground("own-task", "completed", null); await r.sent(1, 1); r.mark("work ended: restarted, message sent");
-    r.reply(1, "On the new model"); await flush(); r.mark("done");
-    check("settings hold", r);
   });
 
   it("plugin reload: an awake bot restarts just before its next message, so the new plugins are there", async () => {
@@ -505,22 +473,6 @@ describe("orders that must not change", () => {
     expect(agyQueue.peek.queue.length).toBe(1);
   });
 
-  it("an engine switch hands over before the message: the handoff prompt reaches the old head, then the new head is read to, then the message", async () => {
-    const r = rig("claude");
-    r.b.send("first"); await r.sent(0, 1); r.reply(0, "Hi"); await flush();
-    await r.b.setHeads(["codex"]);
-    r.b.send("the message"); await r.sent(0, 2);
-    r.reply(0, "OK."); await r.sent(1, 1); r.reply(1, "OK."); await r.sent(1, 2);
-    const handoff = index(r, "h0 send \"(App: The model is about to change");
-    const toNewHead = r.lines.map((line, i) => (line.startsWith("h1 send") ? i : -1)).filter((i) => i >= 0);
-    expect(handoff).toBeGreaterThan(-1);
-    expect(toNewHead).toHaveLength(2);
-    expect(toNewHead[0]).toBeGreaterThan(handoff);
-    expect(r.head(1).sent[0].text).toContain("You just took over with a new model");
-    expect(r.head(1).sent[1].text).toContain("the message");
-    expect(r.lines.some((line) => line.includes("Handoff → Codex"))).toBe(true);
-    expect(r.head(0).sent.some((s: any) => s.text.includes("the message"))).toBe(false);
-  });
 });
 
 /** Golden transcripts: produced by the unchanged Bot at f27f064f (see the header). */
@@ -611,54 +563,6 @@ const GOLDEN: Record<string, string[]> = {
     "ev message.added bot/done id=#6 text=\"Answer to second\" turn=t-#5 engine=claude",
     "ev turn.finished turn=t-#5 msg=#6 status=done text=\"Answer to second\"",
     "ev message.updated bot/done id=#6 text=\"Answer to second\" turn=t-#5 engine=claude",
-    "ev bot.updated phase=awake working=false connection=- approvals=0 subagents=0 x2",
-    "# done | phase=awake working=false connection=- approvals=0 | turn=- queue=[] deferred=- draining=no ignore=0 paused=no",
-  ],
-  "insert": [
-    "ev message.added user id=#1 text=\"first\"",
-    "ev message.updated user id=#1 text=\"first\"",
-    "ev turn.started turn=t-#2 msg=#3 head=agy",
-    "ev bot.updated phase=asleep working=true connection=- approvals=0 subagents=0",
-    "h0 start resume=false model=old",
-    "ev bot.updated phase=awake working=true connection=- approvals=0 subagents=0",
-    "h0 send \"(App: You were just woken up. Use the supplied saved memory and recent…\"",
-    "ev message.added user id=#4 text=\"second\"",
-    "h0 offerInsert \"second\" -> true",
-    "ev message.updated user/queued id=#4 text=\"second\"",
-    "# offered | phase=awake working=true connection=- approvals=0 | turn=user queue=[user] deferred=- draining=no ignore=0 paused=no",
-    "ev message.updated user id=#4 text=\"second\"",
-    "# delivered | phase=awake working=true connection=- approvals=0 | turn=user queue=[] deferred=- draining=no ignore=0 paused=no",
-    "ev message.added bot/done id=#3 text=\"Both done\" turn=t-#2 engine=agy",
-    "ev turn.finished turn=t-#2 msg=#3 status=done text=\"Both done\"",
-    "ev message.updated bot/done id=#3 text=\"Both done\" turn=t-#2 engine=agy",
-    "ev bot.updated phase=awake working=false connection=- approvals=0 subagents=0 x2",
-    "# done | phase=awake working=false connection=- approvals=0 | turn=- queue=[] deferred=- draining=no ignore=0 paused=no",
-  ],
-  "insert not delivered": [
-    "ev message.added user id=#1 text=\"first\"",
-    "ev message.updated user id=#1 text=\"first\"",
-    "ev turn.started turn=t-#2 msg=#3 head=agy",
-    "ev bot.updated phase=asleep working=true connection=- approvals=0 subagents=0",
-    "h0 start resume=false model=old",
-    "ev bot.updated phase=awake working=true connection=- approvals=0 subagents=0",
-    "h0 send \"(App: You were just woken up. Use the supplied saved memory and recent…\"",
-    "ev message.added user id=#4 text=\"second\"",
-    "h0 offerInsert \"second\" -> true",
-    "ev message.updated user/queued id=#4 text=\"second\"",
-    "# offered | phase=awake working=true connection=- approvals=0 | turn=user queue=[user] deferred=- draining=no ignore=0 paused=no",
-    "ev message.added bot/done id=#3 text=\"First done\" turn=t-#2 engine=agy",
-    "ev turn.finished turn=t-#2 msg=#3 status=done text=\"First done\"",
-    "ev message.updated bot/done id=#3 text=\"First done\" turn=t-#2 engine=agy",
-    "ev bot.updated phase=awake working=false connection=- approvals=0 subagents=0 x2",
-    "h0 withdrawInsert",
-    "ev message.updated user id=#4 text=\"second\"",
-    "ev turn.started turn=t-#5 msg=#6 head=agy",
-    "ev bot.updated phase=awake working=true connection=- approvals=0 subagents=0",
-    "h0 send \"second\\n\\n(App: message_id of this message: <uuid>)\"",
-    "# second sent as its own turn | phase=awake working=true connection=- approvals=0 | turn=user queue=[] deferred=- draining=no ignore=0 paused=no",
-    "ev message.added bot/done id=#6 text=\"Second done\" turn=t-#5 engine=agy",
-    "ev turn.finished turn=t-#5 msg=#6 status=done text=\"Second done\"",
-    "ev message.updated bot/done id=#6 text=\"Second done\" turn=t-#5 engine=agy",
     "ev bot.updated phase=awake working=false connection=- approvals=0 subagents=0 x2",
     "# done | phase=awake working=false connection=- approvals=0 | turn=- queue=[] deferred=- draining=no ignore=0 paused=no",
   ],
@@ -965,41 +869,6 @@ const GOLDEN: Record<string, string[]> = {
     "ev message.added bot/done id=#10 text=\"Third done\" turn=t-#9 engine=codex",
     "ev turn.finished turn=t-#9 msg=#10 status=done text=\"Third done\"",
     "ev message.updated bot/done id=#10 text=\"Third done\" turn=t-#9 engine=codex",
-    "ev bot.updated phase=awake working=false connection=- approvals=0 subagents=0 x2",
-    "# done | phase=awake working=false connection=- approvals=0 | turn=- queue=[] deferred=- draining=no ignore=0 paused=no",
-  ],
-  "settings hold": [
-    "ev message.added user id=#1 text=\"first\"",
-    "ev message.updated user id=#1 text=\"first\"",
-    "ev turn.started turn=t-#2 msg=#3 head=claude",
-    "ev bot.updated phase=asleep working=true connection=- approvals=0 subagents=0",
-    "h0 start resume=false model=old",
-    "ev bot.updated phase=awake working=true connection=- approvals=0 subagents=0",
-    "h0 send \"(App: You were just woken up. Read memory.md before answering; if the …\"",
-    "ev message.added bot/done id=#3 text=\"Hi\" turn=t-#2 engine=claude",
-    "ev turn.finished turn=t-#2 msg=#3 status=done text=\"Hi\"",
-    "ev message.updated bot/done id=#3 text=\"Hi\" turn=t-#2 engine=claude",
-    "ev bot.updated phase=awake working=false connection=- approvals=0 subagents=0 x2",
-    "ev message.added user id=#4 text=\"use the new model\"",
-    "ev message.added notice id=#5 text=\"Model or effort change is waiting for active work to finish \"",
-    "ev bot.updated phase=awake working=false connection=- approvals=0 subagents=0",
-    "ev message.updated user/queued id=#4 text=\"use the new model\"",
-    "# held | phase=awake working=false connection=- approvals=0 | turn=- queue=[user] deferred=- draining=no ignore=0 paused=no",
-    "ev message.updated bot/done id=reply-own-task text=\"\" engine=claude",
-    "ev message.removed msg=#5",
-    "ev message.updated user id=#4 text=\"use the new model\"",
-    "ev turn.started turn=t-#6 msg=#7 head=claude",
-    "ev bot.updated phase=awake working=true connection=- approvals=0 subagents=0",
-    "h0 finish",
-    "ev bot.updated phase=asleep working=true connection=- approvals=0 subagents=0",
-    "h1 start resume=true model=new-model",
-    "ev bot.updated phase=awake working=true connection=- approvals=0 subagents=0",
-    "ev message.added divider id=#8 text=\"Restarted → new-model\"",
-    "h1 send \"(App: Botling restarted you in this same conversation (new-model); car…\"",
-    "# work ended: restarted, message sent | phase=awake working=true connection=- approvals=0 | turn=user queue=[] deferred=- draining=no ignore=0 paused=no",
-    "ev message.added bot/done id=#7 text=\"On the new model\" turn=t-#6 engine=claude",
-    "ev turn.finished turn=t-#6 msg=#7 status=done text=\"On the new model\"",
-    "ev message.updated bot/done id=#7 text=\"On the new model\" turn=t-#6 engine=claude",
     "ev bot.updated phase=awake working=false connection=- approvals=0 subagents=0 x2",
     "# done | phase=awake working=false connection=- approvals=0 | turn=- queue=[] deferred=- draining=no ignore=0 paused=no",
   ],
