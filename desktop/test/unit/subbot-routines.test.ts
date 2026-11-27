@@ -29,6 +29,8 @@ import { projectProfile, type BotProfile } from "../../src/core/store/workspace"
 import { botPrompts } from "../../src/core/prompts";
 import { CodexSession, CodexThreads } from "../../src/core/agent/codex";
 import * as watch from "../../src/core/routine-watch";
+import { RestartJournal } from "../../src/core/restart-continuation";
+import { writeHandover, takeHandover } from "../../src/core/hot-swap";
 import { parseRoutine } from "../../src/core/routines";
 import { tempDir } from "../helpers";
 
@@ -254,4 +256,54 @@ it("keeps the wake reservation when dispatch acceptance is uncertain", async () 
     attempts.mockRestore();
     run.mockRestore();
   }
+});
+
+it("sends the due routine to Codex after the old head exits before a pending switch", async () => {
+  const { root, profiles } = workspace();
+  const bot = make(root, profiles.eeg, []);
+  bot.settings.switchEngine("codex");
+  const old = bot.ensureHead();
+  bot.settings.switchEngine("claude");
+  old.finish();
+  expect(bot.switchTo).toBe("claude");
+  vi.spyOn(bot, "maintenance").mockResolvedValue("OK");
+  fixture.sends.length = 0;
+  const marker = "Routine after old head exit";
+  bot.deliverTo("codex", marker, null, { origin: "app", routine: true });
+  await vi.waitFor(() => expect(fixture.sends.filter(send => send.words.includes(marker)).map(send => send.engine)).toEqual(["Codex"]));
+  if (bot.turn) bot.finishTurn(bot.turn, "done");
+  bot.send("Manual after old head exit");
+  await vi.waitFor(() => expect(fixture.sends.some(send => send.engine === "Claude" && send.words.includes("Manual after old head exit"))).toBe(true));
+});
+
+it.each(["restart", "swap"] as const)("%s journal restores the queued routine to its creator once", async kind => {
+  const { root, profiles } = workspace();
+  const before = make(root, profiles.eeg, []);
+  before.ensureHead();
+  before.settings.switchEngine("codex");
+  before.holdForSwap(true);
+  const marker = "Routine waiting across core replacement";
+  const routine = before.deliverTo("codex", marker, null, { origin: "app", routine: true });
+  expect(before.queue).toContain(routine);
+  const journal = new RestartJournal(root);
+  if (kind === "swap") writeHandover(root, before.swapEntries(false));
+  else {
+    journal.prepare(before.restartEntries());
+    journal.ready();
+  }
+  await before.shutdown({ tidy: false });
+  bots.splice(bots.indexOf(before), 1);
+
+  const after = make(root, profiles.eeg, []);
+  fixture.sends.length = 0;
+  const recover = () => {
+    if (kind === "restart") journal.recover(entry => after.adoptRestart(entry), (_entry, why) => { throw Error(why); });
+    else {
+      const handover = takeHandover(root);
+      if (handover) after.adoptSwap(handover.entries);
+    }
+  };
+  recover();
+  recover();
+  await vi.waitFor(() => expect(fixture.sends.filter(send => send.words.includes(marker)).map(send => send.engine)).toEqual(["Codex"]));
 });
