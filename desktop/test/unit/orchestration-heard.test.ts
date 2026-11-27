@@ -185,6 +185,30 @@ describe("G1: a plugin a bot wrote is asked again for a new instruction, and wor
     expect(t.log.sent).toEqual([]);
   });
 
+  it("a regrant while the send card waits does not give a handed-back worker to the plugin again", async () => {
+    let hold = false;
+    let answer: ((value: AppAnswer) => void) | undefined;
+    const options = { written: true, granted: true, ask: async (): Promise<AppAnswer> =>
+      hold ? new Promise(resolve => { answer = resolve; }) : { index: 0 } };
+    const t = book(options);
+    const start = () => t.workers.start("p", { bot: "b1", instructions: "preview" });
+    const first = await start();
+    hold = true;
+    const waiting = t.workers.send("p", first.taskId, "old order");
+    await vi.waitFor(() => expect(answer).toBeDefined());
+    options.granted = false;
+    t.workers.reconcile();
+    options.granted = true;
+    answer!({ index: 0 });
+    await expect(waiting).rejects.toThrow("No such worker.");
+    expect(t.log.sent).toEqual([]);
+
+    hold = false;
+    const second = await start();
+    await expect(t.workers.send("p", second.taskId, "new order")).resolves.toMatchObject({ run: 1 });
+    expect(t.log.sent).toEqual(["new order"]);
+  });
+
   it("start refuses a bot the plugin did not make, for the bot's own model as well; a plugin not written by a bot is not restricted", async () => {
     const t = book({ written: true, made: [] });
     await expect(t.workers.start("p", { bot: "b1", instructions: "x" })).rejects.toThrow(/made itself/);

@@ -385,6 +385,8 @@ export class PluginWorkers {
       this.mayWorkOn(facts, port.id);
       if (!this.installed(facts.name) && !(await this.card(facts, port.id, { bot: port.id, instructions: message }, true))) throw new Error("You did not allow this message to the worker. Nothing was sent.");
       this.allowed(plugin, facts.identity);
+      // A revoke followed by a regrant restores the grant but does not undo the hand-back of this task.
+      this.mine(plugin, taskId);
     }
     // O05: a next run drops the report the bot has not taken (`launch` resets it): not while the bot is still owed the last one.
     this.refuseWhileStopping(entry); // a cancel may have started while the card waited
