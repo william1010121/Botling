@@ -252,6 +252,25 @@ describe("Settings' model, effort and permission choices", () => {
     } finally { await done(); }
   });
 
+  it("selects a Codex model for Antigravity workers without changing the Codex defaults", async () => {
+    const sent: any[] = [];
+    const { host, done } = await render(createElement(SettingsSheet, { client: fakeClient({}, sent), settings: null, bot: null, plugins: null, initialSection: "models", onClose() {} }));
+    try {
+      await tab(host, "Antigravity");
+      await choose(select(host, "Default worker provider"), "codex");
+      const model = select(host, "Default worker model");
+      expect(options(model)).toContain("gpt-6-sol");
+      await choose(model, "gpt-6-sol");
+      expect(sent.filter(command => command.type === "settings.set").at(-1).change).toEqual({
+        key: "workerRoute", value: { coordinator: "agy", route: { engine: "codex", model: "gpt-6-sol" } },
+      });
+      await tab(host, "Codex");
+      expect(select(host, "Default worker provider").value).toBe("codex");
+      await tab(host, "Antigravity");
+      expect(select(host, "Default worker model").value).toBe("gpt-6-sol");
+    } finally { await done(); }
+  });
+
   it("Models & workers: Antigravity's workers have their own model and effort (Antigravity's levels only)", async () => {
     const sent: any[] = [];
     const { host, done } = await render(createElement(SettingsSheet, { client: fakeClient({}, sent), settings: null, bot: null, plugins: null, initialSection: "models", onClose() {} }));
