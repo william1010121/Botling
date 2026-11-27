@@ -5,6 +5,8 @@
 import { describe, expect, it, vi } from "vitest";
 vi.mock("../../src/core/agent/agy-capabilities", async (original) => ({ ...await original<any>(), agyWorkerRuntimeEnabled: () => true }));
 import { botPrompts, desktopPrompts } from "../../src/core/prompts";
+import { DELEGATION_CAPS } from "../../src/core/prompts/delegation";
+import { appTools } from "../../src/core/app-tools/registry";
 
 const FOLDER = "/p/repo", TREE = "/w/repo-fix";
 type Engine = "claude" | "codex" | "agy";
@@ -49,3 +51,14 @@ describe("the delegation prompt, engine by engine", () => {
     expect(tree).not.toBe(folder);
   });
 });
+
+// DELEGATION_CAPS.appTools gates which delegation tools the prompt names, but it does not change the v2 prompt text of every engine, so the hash
+// matrix cannot see it drift. It must stay the delegation family of the tools the engine's coordinator is really given (L-023).
+describe("the delegation capability table names the tools the engine really has", () => {
+  const FAMILY = /^app_(handoff|send_message|cancel_task|task_checkpoint|reconcile_report|routines|monitor_\w+)$/;
+  for (const engine of ["claude", "codex", "agy"] as const) it(engine, () => {
+    const given = appTools(engine).map((tool) => tool.name).filter((name) => FAMILY.test(name));
+    expect([...DELEGATION_CAPS[engine].appTools].sort()).toEqual(given.sort());
+  });
+});
+
