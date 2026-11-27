@@ -46,6 +46,10 @@ const swiftDate = (ms: number) => (ms - Date.UTC(2001, 0, 1)) / 1000;
 function make(root: string, profile: BotProfile, events: any[], routineRuns?: Record<string, number>) {
   mkdirSync(profile.storeDir, { recursive: true });
   writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine: "claude", heads: { engines: ["claude"], answerWith: "claude" }, ...(routineRuns ? { routineRuns } : {}) }));
+  return openStoredBot(root, profile, events);
+}
+
+function openStoredBot(root: string, profile: BotProfile, events: any[]) {
   const bot = new Bot({
     profile, deferStartup: true, ledger: { record() {}, forget() {} } as any,
     headConfig(_p, c) { return { ...c, command: "/never-spawn", cwd: profile.folder, allowedTools: [] }; },
@@ -336,4 +340,51 @@ it.each(["restart", "swap"] as const)("%s refuses an unknown saved routine targe
     expect(() => journal.recover(deliver, vi.fn())).toThrow("unreadable");
     expect(deliver).not.toHaveBeenCalled();
   }
+});
+
+it.each([true, false])("orphaned swap owner delivers a queued Codex routine only when routable (available=%s)", async available => {
+  const { root, profiles } = workspace();
+  const before = openStoredBot(root, profiles.eeg, []);
+  before.send("Keep Claude busy");
+  await vi.waitFor(() => expect(before.turn?.sent && before.head?.running).toBe(true));
+  await before.setHeads(["codex"]);
+  expect(before.engine).toBe("claude");
+  expect(before.switchTo).toBe("codex");
+  before.holdForSwap(true);
+  before.send("Queued manual message");
+  const marker = "Queued Codex routine after setHeads";
+  const routine = before.deliverTo("codex", marker, null, { origin: "app", routine: true });
+  expect(before.queue).toContain(routine);
+  const entries = before.swapEntries(true);
+  expect(entries).toMatchObject([{ engine: "claude", sessionId: before.session.sessionId, continue: true,
+    queued: [expect.objectContaining({ origin: "user" }), expect.objectContaining({ words: marker, routineEngine: "codex" })] }]);
+  writeHandover(root, entries);
+  await before.shutdown({ tidy: false });
+  bots.splice(bots.indexOf(before), 1);
+
+  expect(JSON.parse(readFileSync(join(profiles.eeg.storeDir, "bot.json"), "utf8"))).toMatchObject({ engine: "codex", heads: { engines: ["codex"] } });
+  const after = openStoredBot(root, profiles.eeg, []);
+  expect(after.engine).toBe("codex");
+  expect(after.partners.has("claude")).toBe(false);
+  const freshSession = after.session.sessionId;
+  expect(freshSession).not.toBe(entries[0].sessionId);
+  if (!available) after.options.codexConfig = null;
+  fixture.sends.length = 0;
+  const recover = () => {
+    const handover = takeHandover(root);
+    if (handover) after.adoptSwap(handover.entries);
+  };
+  recover();
+  recover();
+  if (available) {
+    await vi.waitFor(() => expect(fixture.sends.map(send => send.engine)).toEqual(["Codex"]));
+    expect(fixture.sends[0].words).toContain(marker);
+    expect(after.turn).toMatchObject({ words: marker, routineEngine: "codex" });
+  } else {
+    expect(fixture.sends).toHaveLength(0);
+    expect(after.turn).toBeNull();
+    expect(after.queue).toHaveLength(0);
+  }
+  expect(after.session.sessionId).toBe(freshSession);
+  expect(after.partners.has("claude")).toBe(false);
 });
