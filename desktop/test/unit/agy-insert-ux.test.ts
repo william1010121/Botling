@@ -73,6 +73,8 @@ it('an offered message not delivered by the end of the turn is sent as the next 
  head.endTurn();
  await until(()=>head.sent.length>1);
  expect(head.sent[1]).toContain('second');
+ // The turn that sends it as its own takes the offer back, so nothing delivers it a second time.
+ expect(head.withdrawn).toHaveLength(1);
  head.deliver();await settle();
  expect(head.sent).toHaveLength(2);
  await until(()=>!line(b,'second').queued);
