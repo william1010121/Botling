@@ -461,6 +461,18 @@ export class CodexSessionTurns {
         : reply({ error: "RPC identity was reused with different tool intent; nothing was executed." }, false) }];
       return null;
     };
+    const awaitWorkerTool = (run: () => Promise<unknown>): CodexOutput[] => {
+      const output = this.config.asyncOutput;
+      if (!output) return [{ kind: "write", value: reply({ error: "Worker transport unavailable." }, false) }];
+      this.startingTools.set(cacheKey, intent);
+      const finish = (value: Record<string, unknown>) => {
+        this.startingTools.delete(cacheKey);
+        this.toolReplies.set(cacheKey, { intent, response: value });
+        output([{ kind: "write", value }, ...this.take(), ...this.pendingChanged()]);
+      };
+      void run().then(result => finish(reply(result, true)), error => finish(reply({ error: (error as Error).message }, false)));
+      return [];
+    };
     if (this.config.workerNotify) {
       if (this.stopped || !this.threadId || params.threadId !== this.threadId || !this.turn?.id || params.turnId !== this.turn.id) return [{ kind: "write", value: reply({ error: "Inactive worker." }, false) }];
       if (tool === "app_notify_owner") {
@@ -532,22 +544,15 @@ export class CodexSessionTurns {
         return [{ kind: "write", value: refused }];
       }
       if (args.role && args.engine !== undefined && args.engine !== "claude") return [{ kind: "write", value: reply({ error: "The component editor requires Claude." }, false) }];
+      if (args.role && this.core.inPluginTurn) {
+        return awaitWorkerTool(() => this.core.handoff("component-editor", args));
+      }
       if (!args.role) {
         let route;
         try { route = this.core.route(args); }
         catch (error) { return [{ kind: "write", value: reply({ error: (error as Error).message }, false) }]; }
-        if (route.kind !== "codex-thread") {
-          const output = this.config.asyncOutput;
-          if (!output) return [{ kind: "write", value: reply({ error: "Worker transport unavailable." }, false) }];
-          this.startingTools.set(cacheKey, intent);
-          const finish = (value: Record<string, unknown>) => {
-            this.startingTools.delete(cacheKey);
-            this.toolReplies.set(cacheKey, { intent, response: value });
-            output([{ kind: "write", value }, ...this.take(), ...this.pendingChanged()]);
-          };
-          void this.core.handoff(route.kind, route.args).then(result => finish(reply({ ...result, status: "accepted", engine: route.args.engine }, true)),
-            error => finish(reply({ error: (error as Error).message }, false)));
-          return [];
+        if (route.kind !== "codex-thread" || this.core.inPluginTurn) {
+          return awaitWorkerTool(async () => ({ ...await this.core.handoff(route.kind, route.args), status: "accepted", engine: route.args.engine }));
         }
         args = route.args;
       }
@@ -588,6 +593,12 @@ export class CodexSessionTurns {
       const effective = editor ? null : effort ?? this.config.workerEffort ?? this.config.effort ?? null;
       response = reply({ task_id: task, status: "accepted", ...(editor ? {} : { effort: effective, model: model ?? this.config.workerModel ?? this.config.model ?? null }), ...(effortNotice ? { notice: effortNotice } : {}), isolated_git_approval: isolatedGit && this.config.bypassPermissions ? "validated" : "manual", message: "This task is accepted and owned by its worker. Continue any other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn. app_task_result will arrive when this worker finishes." }, true);
     } else if (tool === "app_send_message" && typeof args.task_id === "string" && typeof args.message === "string" && args.message && this.core.get(args.task_id)) {
+      if (this.core.inPluginTurn) {
+        return awaitWorkerTool(async () => {
+          const sent = await this.core.message(args);
+          return { task_id: sent.task_id, status: sent.status === "steered" ? "queued" : sent.status };
+        });
+      }
       // Into its turn at work, else its next run (a report the coordinator was not shown yet is dropped, as before).
       // Not the core's `message()`: its checkpoint rule refuses a follow-up until an unshown or uncertain report is
       // settled (Antigravity's contract, which has app_reconcile_report), while a Codex coordinator's follow-up

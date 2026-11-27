@@ -253,6 +253,7 @@ export class BotWorkers {
       closeReason: () => (this.swapHold ? "restart" : "quit"),
       log: (line) => this.log(line),
       // M7-O05: the plugin the turn under way stems from (fixed when that turn was made), not the bot's last heard one.
+      pluginTurn: () => !!this.turn?.plugin,
       ...(this.options.workerAdmit ? { admit: (kind, args, run) => this.options.workerAdmit!(kind, args, run, this.turn?.plugin) } : {}),
       ...(this.options.workerGate ? { gateMessage: (taskId, words) => this.options.workerGate!(taskId, words, this.turn?.plugin) } : {}),
     });
@@ -417,8 +418,8 @@ export class BotWorkers {
    * M7-O05: the plugin that stands behind worker `id` (the one that started it, or the bot started it for that plugin's message), as the extra of the turn that takes
    * its report or note: that turn is checked as the plugin's, as the run it came from was. Nothing for a worker nobody's plugin started.
    */
-  private pluginBehind(id: string | null | undefined): { plugin?: string } {
-    const plugin = id ? this.claudeWorkerHost?.core.get(id)?.startedBy?.plugin : undefined;
+  pluginBehind(id: string | null | undefined): { plugin?: string } {
+    const plugin = id ? (this.workerViews.get(id) ?? this.claudeWorkerHost?.core.get(id))?.startedBy?.plugin : undefined;
     return plugin ? { plugin } : {};
   }
 

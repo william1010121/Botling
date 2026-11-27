@@ -147,10 +147,11 @@ export class HeadEvents {
 
   // ---- Moved from `Bot` ----
   /** Claude started a turn of its own (a background subagent told it something; `app`: the other head's words it answers). */
-  backgroundTurn(head: AgentHead, origin: "background" | "app" = "background"): Turn {
+  backgroundTurn(head: AgentHead, origin: "background" | "app" = "background", taskId?: string | null): Turn {
     // While tidying, the app's own turns (a Codex worker's report on the memory file) are the tidy's.
     const turn = this.newTurn(this.tidying ? "tidy" : origin, "", null);
     if (this.tidying) turn.onReply = (text) => this.tidyFollowUp?.(text);
+    Object.assign(turn, this.host.workers.pluginBehind(taskId));
     turn.head = head;
     turn.sent = true;
     this.turns.start(turn);
@@ -192,7 +193,7 @@ export class HeadEvents {
     if (item.kind === "backgroundTurn") {
       // A Codex worker's report: the app's own turn on the coordinator, which claude-style turns start on their first line.
       if (!this.turn && !this.ignoreResults) {
-        const turn = this.backgroundTurn(head);
+        const turn = this.backgroundTurn(head, "background", item.taskId);
         // The app's worker id is authoritative even when the report is not a hand-off.
         if (item.taskId) turn.ended.push(item.taskId);
         this.relayIfCallInWork(turn, item.taskId, "report");

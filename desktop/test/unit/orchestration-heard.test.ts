@@ -9,6 +9,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Core as RealCore } from "../../src/core/server";
 import { mainProfile } from "../../src/core/store/workspace";
 import { coreProcessOptions } from "../../src/core/core-process";
+import { CodexHead, type CodexOutput } from "../../src/core/agent/codex";
+import type { Turn } from "../../src/core/bot/types";
 import type { Bot } from "../../src/core/bot";
 import { ADMITTED, PluginWorkers, type OrchestrationWorld, type PluginFacts, type WorkerPort } from "../../src/core/orchestration/plugin-workers";
 import type { Core } from "../../src/core/server";
@@ -341,6 +343,59 @@ describe("R7 and Maintainer in the real core", () => {
     await vi.waitFor(() => expect(delivered).toHaveBeenCalledWith("workerReport", expect.objectContaining({
       taskId, botId: t.main.id, run: 1, startedBy: "design-duel", report: expect.stringContaining("preview for match A"),
     })), { timeout: 5000 });
+  });
+
+  it("keeps the plugin on Codex note and report turns and refuses instructions to another plugin's worker", async () => {
+    const t = realCore({ grant: true, codex: true });
+    const start = async (plugin: string, instructions: string) =>
+      (await t.ask("workers.start", { plugin, bot: "main", instructions }) as { taskId: string }).taskId;
+    const other = await start("shipped", "/notify:report holding");
+    const head = t.main.head;
+    if (!(head instanceof CodexHead)) throw Error("Expected a Codex coordinator");
+    const session = head.session;
+    const turns = vi.spyOn(t.main.turns, "start");
+    const designer = await start("design-duel", "/notify:report designer update");
+    await vi.waitFor(() => expect(turns.mock.calls.some(([turn]) => turn.words.includes("designer update"))).toBe(true));
+    await t.ask("workers.send", { plugin: "design-duel", taskId: designer, message: "finish the preview" });
+    await vi.waitFor(() => expect(turns.mock.calls.some(([turn]) => turn.ended.includes(designer))).toBe(true), { timeout: 5000 });
+    const note = turns.mock.calls.find(([turn]) => turn.words.includes("designer update"))![0];
+    const report = turns.mock.calls.find(([turn]) => turn.origin === "background" && turn.ended.includes(designer))![0];
+    expect([note.plugin, report.plugin]).toEqual(["design-duel", "design-duel"]);
+
+    // Replay each observed turn as the current caller at the actual Codex dynamic-tool entry.
+    const responses: CodexOutput[] = [];
+    const oldOutput = session.config.asyncOutput!;
+    session.config.asyncOutput = items => {
+      responses.push(...items);
+      oldOutput(items.filter(item => item.kind !== "write" || !String(item.value.id).startsWith("probe-")));
+    };
+    let sequence = 0;
+    const probe = async (turn: Turn, tool: string, args: Record<string, unknown>, success: boolean, text: RegExp) => {
+      t.main.turn = turn;
+      const id = `probe-${++sequence}`;
+      responses.push(...session.receive(JSON.stringify({ id, method: "item/tool/call",
+        params: { threadId: session.threadId, turnId: turn.id, callId: id, tool, arguments: args } })));
+      await vi.waitFor(() => expect(responses.find(item => item.kind === "write" && item.value.id === id)).toMatchObject({
+        value: { result: { success, contentItems: [{ text: expect.stringMatching(text) }] } },
+      }));
+    };
+    await vi.waitFor(() => expect(t.main.turn).toBeNull());
+    const previous = t.main.turn;
+    try {
+      for (const turn of [note, report]) {
+        await probe(turn, "app_send_message", { task_id: other, message: "foreign instruction" }, false, /plugin/i);
+        await probe(turn, "app_handoff", { engine: "codex", instructions: "outside the plugin contract" }, false, /plugin/i);
+      }
+      const world = (t.core.plugins as unknown as { options: { world: { orchestration: OrchestrationWorld } } }).options.world.orchestration;
+      const grant = vi.spyOn(world, "granted").mockReturnValue(false);
+      await probe(report, "app_send_message", { task_id: designer, message: "after revocation" }, false, /plugin/i);
+      grant.mockRestore();
+      await probe(report, "app_send_message", { task_id: designer, message: "next preview" }, true, /accepted/);
+      expect(session.core.get(designer)?.run).toBe(2);
+    } finally {
+      t.main.turn = previous;
+      session.config.asyncOutput = oldOutput;
+    }
   });
 
   it("Maintainer is a target only for design-duel, and a bot is 'made' by a plugin only when its profile says so", () => {

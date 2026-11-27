@@ -50,6 +50,8 @@ export interface WorkerSink { item(item: CodexItem): void }
 export type WorkerCoreFactory = (options: WorkerCoreOptions, legacy: LegacySources) => WorkerCore;
 
 export interface WorkerCoreOptions {
+  /** Whether the current coordinator turn must await plugin admission for its worker tools. */
+  pluginTurn?(): boolean;
   store: WorkerStore;
   port: CoordinatorPort;
   sink: WorkerSink;
@@ -427,6 +429,8 @@ export class WorkerCore implements WorkerHost {
 
   // ------------------------------------------------------------------------------------------
   // App tools
+
+  get inPluginTurn(): boolean { return this.options.pluginTurn?.() === true; }
 
   /** Resolve the destination before the provider validates its own arguments. Continuations use the ledger. */
   route(args: HandoffArgs) {
