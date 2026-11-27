@@ -117,7 +117,7 @@ Since Phase 3b the build also writes `out/host/host.mjs` (Web/host/src/host.ts) 
 Data goes to `$BOTLING_DATA_DIR`, by default `desktop/.data/` in development (ignored by git) and
 `<appData>/Botling 2` when packaged. The core's part is `<data>/core/`, in the Swift app's layout
 (below); Electron's own profile, partitions and caches are under `<data>/electron/`. Tests use
-throwaway folders in `desktop/.cache/test-data/` (`.tmp/screens/` keeps the screenshots `look.spec.ts` takes).
+throwaway folders in `desktop/.cache/test-data/`.
 
 Import: an ordinary **packaged** app imports `~/.claudecodebot` on its first start (read-only).
 The embedded `botlingDevTrial: true` profile disables that default and uses a separate `Botling 2 Dev Trial` data directory; its supplied shortcut also isolates CLI settings and all temp files on the chosen work volume. A development

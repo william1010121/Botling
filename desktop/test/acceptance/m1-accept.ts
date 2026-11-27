@@ -1,18 +1,11 @@
-// Shared pieces of the M1 acceptance runs (test/acceptance/*.test.ts): botlingd as a child process (plain Node, or
-// Electron's Node with ELECTRON_RUN_AS_NODE=1), a front end on the real fe-link (durable SQLite outbox) over the Unix
-// socket, reads of server.db after the fact, a load sampler and the JSON report. No window, no Electron main.
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+// Shared pieces of the M1 latency acceptance run (test/acceptance/latency.test.ts): botlingd as a child process (plain
+// Node, or Electron's Node with ELECTRON_RUN_AS_NODE=1), the JSON report, percentile and load summaries. No window.
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { loadavg, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { DatabaseSync } from "node:sqlite";
-import { FeLink, type FeLinkOptions } from "../../src/fe-link";
-import { SqliteFeStorage } from "../../src/fe-link/sqlite-storage";
-import { unixDial } from "../../src/main-v3/unix-dial";
-import { ServerClient } from "../../src/main-v3/server-client";
-import type { EventEnvelope } from "../../src/contract";
 import { botlingdEnv, botlingdScript } from "../botlingd-harness";
 import { until } from "../helpers";
 
@@ -82,49 +75,6 @@ export class Daemon {
   exited(): Promise<{ code: number | null; signal: NodeJS.Signals | null }> { return this.closed; }
 }
 
-/** A botlingd CLI command (status, backup, stop) run to its end. */
-export function cli(dataDir: string, args: string[], extra: Record<string, string> = {}): { code: number | null; stdout: string; stderr: string } {
-  const { bin, env } = runtimeCommand(runtimeOf());
-  const run = spawnSync(bin, ["--no-warnings", botlingdScript, ...args], { env: { ...botlingdEnv(dataDir, extra), ...env }, encoding: "utf8", timeout: 90_000 });
-  return { code: run.status, stdout: run.stdout, stderr: run.stderr };
-}
-
-/** A front end on the real fe-link: the durable outbox and cursors in a node:sqlite file, the Unix-socket dial. */
-export async function openLink(dataDir: string, storageFile: string, options: Partial<FeLinkOptions> = {}): Promise<{ link: FeLink; storage: SqliteFeStorage }> {
-  const storage = new SqliteFeStorage(storageFile);
-  const tokenFile = join(dataDir, "botlingd.token");
-  const link = await FeLink.open({
-    storage, dial: unixDial({ path: join(dataDir, "botlingd.sock") }), deviceId: "accept", feVersion: "3.0.0-m1",
-    reconnectMinMs: 100, reconnectMaxMs: 400, offlineAfterMs: 60_000,
-    get token() { try { return readFileSync(tokenFile, "utf8").trim(); } catch { return undefined; } },
-    ...options,
-  });
-  return { link, storage };
-}
-
-/** Reads server.db read-only (botlingd stopped or running: WAL readers do not block it). */
-export function readDb<T>(dataDir: string, read: (db: DatabaseSync) => T): T {
-  const db = new DatabaseSync(join(dataDir, "server.db"), { readOnly: true });
-  try { return read(db); } finally { db.close(); }
-}
-
-/** The 1-minute load average every second while a run goes. */
-export class LoadSampler {
-  readonly samples: number[] = [];
-  private timer: NodeJS.Timeout | null = null;
-  start(): this {
-    this.samples.push(loadavg()[0]);
-    this.timer = setInterval(() => this.samples.push(loadavg()[0]), 1_000);
-    this.timer.unref();
-    return this;
-  }
-  stop(): { min: number; max: number; mean: number; n: number } {
-    if (this.timer) clearInterval(this.timer);
-    this.timer = null;
-    return summarizeLoad(this.samples);
-  }
-}
-
 export function summarizeLoad(samples: number[]): { min: number; max: number; mean: number; n: number } {
   if (!samples.length) return { min: 0, max: 0, mean: 0, n: 0 };
   const round = (x: number) => Math.round(x * 100) / 100;
@@ -142,28 +92,6 @@ export function percentiles(values: number[], ps = [50, 95, 99]): Record<string,
 }
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
 
-/** Kills the fake engine's leftover processes (heads orphaned by a SIGKILL of botlingd) named in a pid file. */
-export function killPids(pidFile: string): number {
-  if (!existsSync(pidFile)) return 0;
-  let n = 0;
-  for (const line of readFileSync(pidFile, "utf8").split("\n")) {
-    const pid = Number(line.trim());
-    if (!pid) continue;
-    try { process.kill(pid, 0); process.kill(pid, "SIGKILL"); n++; } catch { /* gone */ }
-  }
-  return n;
-}
-
-/** Processes still running from this worktree's out/ (plugin hosts, heads) other than the given pids. */
-export function strays(except: number[] = []): string[] {
-  const lines: string[] = [];
-  for (const pattern of [join(botlingdScript, "..", ".."), join(botlingdScript, "..", "..", "..", "test", "fixtures")]) {
-    const run = spawnSync("pgrep", ["-fl", pattern], { encoding: "utf8" });
-    lines.push(...run.stdout.split("\n").filter(Boolean));
-  }
-  return [...new Set(lines)].filter((line) => !except.includes(Number(line.split(" ")[0])));
-}
-
 export function removeTree(path: string): void { rmSync(path, { recursive: true, force: true }); }
 
 /** "w0001 w0002 …": a scripted reply whose prefix shows how far it got. */
@@ -172,31 +100,3 @@ export function scriptedWords(n: number, tag = "w"): string {
 }
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// ---------------------------------------------------------------------------------------------
-// Botling 3's window main, headless: the main-v3 ServerClient + renderer adapter with a fake renderer port.
-
-
-export interface HeadlessWindow {
-  client: ServerClient;
-  /** Every envelope the renderer would get, with the time it was emitted. */
-  events: Array<{ at: number; envelope: EventEnvelope }>;
-  audit: string[];
-}
-
-/**
- * A window main on botlingd's socket. Its durable state (outbox, cursors) is `<appData>/electron/fe-link.sqlite`, as
- * the real window's; `launch` never starts botlingd (the run starts and kills it).
- */
-export async function openWindow(dataDir: string, appData: string): Promise<HeadlessWindow> {
-  mkdirSync(appData, { recursive: true });
-  const events: HeadlessWindow["events"] = [];
-  const audit: string[] = [];
-  const client = new ServerClient(
-    { script: join(botlingdScript, "..", "..", "core", "main.cjs"), env: { BOTLING_APP_DATA_DIR: appData, BOTLING_SERVER_DATA_DIR: dataDir }, onEvent: (envelope) => events.push({ at: Date.now(), envelope }), audit: (line) => audit.push(line) },
-    { launch: () => undefined, link: { reconnectMinMs: 100, reconnectMaxMs: 400, offlineAfterMs: 60_000 } },
-  );
-  client.start();
-  await client.ready();
-  return { client, events, audit };
-}
