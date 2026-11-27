@@ -12,12 +12,17 @@ afterAll(() => { for (const dir of dirs) rmSync(dir, { recursive: true, force: t
 const temp = () => { const dir = mkdtempSync(join(tmpdir(), "botling-app-routines-")); dirs.push(dir); return dir; };
 
 describe("app_routines in the registry", () => {
-  it("is one tool for Claude, Antigravity and Codex coordinators, byte for byte", () => {
-    const of = (provider: "claude" | "agy" | "codex") => appTools(provider).find((tool) => tool.name === "app_routines");
-    expect(of("codex")).toBeDefined();
-    expect(of("claude")).toEqual(of("codex"));
-    expect(of("agy")).toEqual(of("codex"));
-    expect((of("claude")!.inputSchema.properties as Record<string, { enum?: string[] }>).kind.enum).toEqual(["once", "recurring", "watch"]);
+  it("is one tool for Antigravity and Codex byte for byte; Claude's differs only by the routines detail appended to its description", () => {
+    const of = (provider: "claude" | "agy" | "codex") => appTools(provider).find((tool) => tool.name === "app_routines")!;
+    const [claude, agy, codex] = [of("claude"), of("agy"), of("codex")];
+    expect(codex).toBeDefined();
+    expect(agy).toEqual(codex);
+    // Claude's description = the shared one + " " + ROUTINES_DETAIL (the detail the v2 prompt layout leaves out of the prompt).
+    expect(claude.description.startsWith(`${codex.description} `)).toBe(true);
+    expect(claude.description.slice(codex.description.length + 1)).toContain(".bot/routines.cron");
+    expect({ ...claude, description: "" }).toEqual({ ...codex, description: "" });
+    expect(claude.inputSchema).toEqual(codex.inputSchema);
+    expect((claude.inputSchema.properties as Record<string, { enum?: string[] }>).kind.enum).toEqual(["once", "recurring", "watch"]);
   });
   it("is never a worker's tool", () => {
     for (const provider of ["claude", "agy", "codex"] as const) expect(workerAppTools(provider).map((tool) => tool.name)).not.toContain("app_routines");
