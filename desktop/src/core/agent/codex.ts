@@ -146,7 +146,7 @@ export class CodexSession implements CoordinatorPort {
   send(text: string, images: string[] = []): CodexOutput[] { return this.rpc.send(text, images); }
   applySettings(target: HotSettings): boolean { return this.rpc.applySettings(target); }
   canApplySettings(target: HotSettings): boolean { return this.rpc.canApplySettings(target); }
-  steer(text: string): { joined: boolean; out: CodexOutput[] } { return this.rpc.steer(text); }
+  steer(text: string, offerId?: string): { joined: boolean; out: CodexOutput[] } { return this.rpc.steer(text, offerId); }
   interrupt(): CodexOutput[] { return this.rpc.interrupt(); }
   answerWorker(requestId: string, allow: boolean, why?: string, input: Record<string,unknown> = {}): { answered: boolean; out: CodexOutput[] } { return this.rpc.answerWorker(requestId, allow, why, input); }
   closeWorkers(): CodexOutput[] { return this.rpc.closeWorkers(); }

@@ -147,7 +147,7 @@ export type Call =
   /** A worker adapter's own request (CodexWire). */
   | { kind: "adapter"; reply: (result: any, error: any) => void };
 
-export interface Input { text: string; token: string; images?: string[] }
+export interface Input { text: string; token: string; images?: string[]; waitingSteers?: Input[] }
 export interface Turn { id: string | null; waitingSteers: Input[]; interruptAsked: boolean; interruptSent: boolean; said: { text: string; phase: string | null }[] }
 export interface Approval {
   rpcId: unknown;

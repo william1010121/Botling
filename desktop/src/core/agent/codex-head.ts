@@ -371,13 +371,17 @@ export class CodexHead {
   }
 
   /** Words for the turn under way (`turn/steer`); false when it has none. */
-  steer(text: string): boolean {
-    const { joined, out } = this.session.steer(text);
+  steer(text: string, offerId?: string): boolean {
+    const { joined, out } = this.session.steer(text, offerId);
     this.perform(out);
     return joined;
   }
 
-  answer(requestId: string, allow: boolean, _input: Record<string, unknown>, message?: string) {
+  answer(requestId: string, allow: boolean, input: Record<string, unknown>, message?: string) {
+    if (requestId.startsWith("worker:")) {
+      this.perform(this.session.answerWorker(requestId, allow, message, input).out);
+      return;
+    }
     this.perform(this.session.answer(requestId, allow, allow ? undefined : message));
   }
 

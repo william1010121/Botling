@@ -26,11 +26,11 @@ export interface McpTool { name: string; description: string; inputSchema: JsonS
 export type CodexDynamicTool = { type: "function"; name: string; description: string; inputSchema: JsonSchema };
 
 export interface AppToolOptions {
-  /** The engines app_handoff may start (its `engine` parameter, agy only; default: agy, the only worker engine Antigravity runs). */
+  /** The providers this host exposes to app_handoff (all three by default). */
   engines?: readonly string[];
 }
 
-import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
+import { EFFORT_LEVELS } from "../../contract/efforts";
 
 const text = { type: "string" };
 const run = { type: "integer", minimum: 1 };
@@ -40,8 +40,8 @@ const PARAMS = {
   group: () => ({ type: "string", description: "The job this worker is for, a short name (e.g. \"Compare GPU clouds\"). Give every worker you start for the same job the same group, so the app lists them as one job." }),
   subagent_type: () => text,
   model: () => text,
-  // The levels the provider's own engine takes (its workers run on it): Claude's or Codex's.
-  effort: ({ provider = "claude" }) => ({ type: "string", enum: [...EFFORTS_BY_ENGINE[provider]] }),
+  // The destination adapter validates the selected effort after the handoff route is known.
+  effort: () => ({ type: "string", enum: [...EFFORT_LEVELS] }),
   engine: ({ engines = ["claude", "codex", "agy"] }) => ({ type: "string", enum: [...engines] }),
   artifact: () => ({ type: "boolean", description: "Optional, only with model haiku (refused otherwise): give this worker the Artifact tool. Where workers have no Artifact tool, none has it unless you set this; set it only for a haiku worker whose job is to publish a page the user asked for, and say so in its instructions." }),
   role: () => ({ type: "string", enum: ["component-editor"], description: "Only for the plugin-library Maintainer: launch its existing Claude ccb-core component editor on its configured model. No new folders, tools, authorization or settings. Omit for ordinary work." }),

@@ -173,10 +173,15 @@ export class CodexSessionRpc {
   }
 
   /** Words that join the turn under way (`turn/steer`); false when no turn runs. */
-  steer(text: string): { joined: boolean; out: CodexOutput[] } {
+  steer(text: string, offerId?: string): { joined: boolean; out: CodexOutput[] } {
     const turn = this.turn;
-    if (!turn || !this.threadId) return { joined: false, out: [] };
-    const input = { text, token: randomUUID() };
+    const input = { text, token: offerId ?? randomUUID() };
+    if (!turn || !this.threadId) {
+      const opening = this.inbox[0];
+      if (!offerId || !opening || !this.config.workerNotify || this.stopped) return { joined: false, out: [] };
+      (opening.waitingSteers ??= []).push(input);
+      return { joined: true, out: [] };
+    }
     if (!turn.id) {
       turn.waitingSteers.push(input);
       return { joined: true, out: [] };
@@ -354,6 +359,8 @@ export class CodexSessionRpc {
         return typeof id === "string" ? this.learnTurn(id) : [];
       }
       case "steer":
+        // The external worker adapter holds unacknowledged words for its next run.
+        if (this.config.workerNotify) return error ? [] : [this.item({ kind: "inserted", id: call.input.token })];
         // A steer the turn did not take (it had just ended): it goes as a turn of its own.
         if (!error) return [];
         if (!this.turn) return this.startTurn(call.input);

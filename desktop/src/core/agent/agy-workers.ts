@@ -20,6 +20,8 @@ import {endTree,type TerminateResult} from '../process/tree';
 import {movedTaskError,type ProcessIdentity,type WorkerHost,type WorkerInfo,type WorkerOwner,type WorkerOwnerResult,type WorkerSendResult} from './workers';
 import {AgyLegacyStore,WorkerCore,wireStatus,type HandoffRequest,type RecoverResult,type RunEnd,type RunHandle,type WorkerAdapter,type WorkerCoreFactory,type WorkerCoreOptions,type WorkerEvent,type WorkerLedgerRecord,type WorkerStore} from '../worker-core';
 
+type WorkerHeadHandlers = Omit<HeadHandlers,"onItem"> & { onItem(item:CodexItem):void };
+
 export interface AgyWorkerHead {
   start():void;send(text:string,uuid:string):void;
   /** Words into the run under way, at its next tool result (AgyAcpHead.offerInsert); absent or false: it cannot take them. */
@@ -81,7 +83,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
    * `processStartTime`: a process's start time (identity); a replay maps its recorded processes. `item`: the head's item
    * sink, told a worker's conversation once ACP names it (after the run's opening items, which had none).
    */
-  constructor(private config:AgyConfig,private factory:(c:AgyConfig,h:HeadHandlers)=>AgyWorkerHead,options:{processStartTime?(pid:number):string|null;item?(item:CodexItem):void}={}){
+  constructor(private config:AgyConfig,private factory:(c:AgyConfig,h:WorkerHeadHandlers)=>AgyWorkerHead,options:{processStartTime?(pid:number):string|null;item?(item:CodexItem):void}={}){
     if(!config.acpHome)throw new Error('Worker profile required.');
     this.startTime=options.processStartTime??processStartTime;
     this.sink=options.item;

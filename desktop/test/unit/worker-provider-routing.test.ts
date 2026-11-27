@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { join } from "node:path";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { Bot } from "../../src/core/bot";
 import { AgyWorkers } from "../../src/core/agent/agy-workers";
 import { ClaudeWorkers } from "../../src/core/agent/claude-workers";
@@ -84,7 +84,7 @@ it("an Antigravity handoff starts the configured Codex executable, delivers its 
     codexConfig(_p,c) {
       launches.push({ model:c.codexModel, resume:c.resume });
       return { command:process.execPath, prefixArgs:[join(__dirname,"../fixtures/fake-codex.mjs")],
-        env:{FAKE_CODEX_INPUT:inputLog,FAKE_CODEX_LOG_MODEL:"1"}, cwd:dir,sessionId:c.sessionId,resume:c.resume,threads:new CodexThreads(dir),instructions:c.systemPrompt,workerInstructions:null };
+        env:{FAKE_CODEX_INPUT:inputLog,FAKE_CODEX_LOG_MODEL:"1",FAKE_CODEX_WORKER_GATE:join(dir,"finish")}, cwd:dir,sessionId:c.sessionId,resume:c.resume,threads:new CodexThreads(dir),instructions:c.systemPrompt,workerInstructions:null };
     }, codexWorkerInstructions: () => "Test worker", emit(){},log(){},approvalTimeoutMs:100,idleMs:60000,interruptGraceMs:10 });
   const reports: {id:string;text:string;run:number}[] = [];
   const make = () => new AgyWorkers({command:"unused",cwd:dir,acpHome:dir,sessionId:"owner",resume:true,model:"agy-head"},
@@ -92,7 +92,18 @@ it("an Antigravity handoff starts the configured Codex executable, delivers its 
   let host = make();
   try {
     const task = await host.tool("app_handoff",{instructions:"one"});
+    const follow = (message:string) => host.tool("app_send_message",{task_id:task.task_id,run:1,message});
+    await expect(follow("before handshake")).resolves.toMatchObject({run:1});
+    const steered = (words:string) => existsSync(inputLog) && readFileSync(inputLog,"utf8").split("\n").filter(Boolean).some(line => {
+      const item = JSON.parse(line); return item.kind === "steer" && item.text === words;
+    });
+    await until(()=>steered("before handshake"));
+    await expect(follow("during the turn")).resolves.toMatchObject({run:1});
+    await until(()=>steered("during the turn"));
+    expect(reports).toHaveLength(0);
+    writeFileSync(join(dir,"finish"),"");
     await until(()=>reports.find(report=>report.run===1));
+    expect(reports[0]!.text).toContain("before handshake | during the turn");
     expect(reports[0]).toMatchObject({id:task.task_id,text:expect.stringContaining("one")});
     expect(host.beginReport(task.task_id,1)).toBe(true);
     await host.tool("app_task_checkpoint",{task_id:task.task_id,run:1,outcome:"complete",evidence:"received"});
@@ -127,7 +138,7 @@ it("a Codex coordinator receives a Claude Opus worker's report, then an unavaila
   let seq=100;
   const dispatch = async (engine:string, model:string) => {
     const id = ++seq;
-    out.push(...session.receive(JSON.stringify({id,method:"item/tool/call",params:{threadId:"coord",turnId:"t1",callId:String(id),tool:"app_handoff",arguments:{name:"check",instructions:"/say route verified",engine,model}}})));
+    out.push(...session.receive(JSON.stringify({id,method:"item/tool/call",params:{threadId:"coord",turnId:"t1",callId:String(id),tool:"app_handoff",arguments:{name:"check",instructions:"/say route verified",engine,model,...(engine==="claude"?{effort:"max"}:{})}}})));
     const receipt = await until(()=>out.find(item=>item.kind==="write" && item.value.id===id));
     if(receipt.kind!=="write") throw Error("Missing tool receipt");
     return receipt.value.result as {success:boolean;contentItems:{text:string}[]};
@@ -146,6 +157,7 @@ it("a Codex coordinator receives a Claude Opus worker's report, then an unavaila
     expect(JSON.parse(params.toolOutput.output)).toMatchObject({task_id,engine:"claude",run:1,status:"completed",report:expect.stringContaining("route verified")});
     const args = JSON.parse(readFileSync(log,"utf8").trim()).args as string[];
     expect(args[args.indexOf("--model")+1]).toBe("opus");
+    expect(args[args.indexOf("--effort")+1]).toBe("max");
     expect(args).not.toContain("--dangerously-skip-permissions");
     const refused = await dispatch("agy","gemini-4-neon-high");
     expect(refused.success).toBe(false);

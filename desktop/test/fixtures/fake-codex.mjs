@@ -377,7 +377,7 @@ lines.on("line", (line) => {
       ] } });
     case "thread/start": {
       const thread = randomUUID();
-      const coordinator = !coordinatorSeen && Array.isArray(params.dynamicTools);
+      const coordinator = !coordinatorSeen && params.dynamicTools?.some(tool => tool.name === "app_handoff");
       if (coordinator) coordinatorSeen = true;
       threads.set(thread, { coordinator: coordinator || (!coordinatorSeen && !params.dynamicTools && threads.size === 0), instructions: params.developerInstructions ?? "", turn: null });
       log(thread, coordinator ? "coordinator-start" : "worker-start", JSON.stringify({ ...(process.env.FAKE_CODEX_LOG_MODEL ? { model: params.model ?? null } : {}), sandbox: params.sandbox, approvalPolicy: params.approvalPolicy, config: params.config ?? null, tools: (params.dynamicTools ?? []).map((t) => t.name) }));

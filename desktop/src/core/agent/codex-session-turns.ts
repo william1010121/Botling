@@ -128,7 +128,7 @@ export class CodexSessionTurns {
       this.inbox.unshift(input);
       return [];
     }
-    this.turn = { id: null, waitingSteers: [], interruptAsked: false, interruptSent: false, said: [] };
+    this.turn = { id: null, waitingSteers: input.waitingSteers ?? [], interruptAsked: false, interruptSent: false, said: [] };
     // Pictures go along as `localImage` items (CodexSession.items), after the words.
     const params: Record<string, unknown> = { threadId: this.threadId, input: [{ type: "text", text: input.text }, ...(input.images ?? []).map((path) => ({ type: "localImage", path }))] };
     if (this.managed) params.environments = [];
@@ -449,11 +449,28 @@ export class CodexSessionTurns {
     let args: any = params.arguments;
     if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = null; } }
     if (!args || typeof args !== "object") args = {};
+    // RPC IDs alone are not identities. Session/thread/turn own a receipt; altered
+    // call identity or intent under that key is a collision, never another execution.
+    const cacheKey = JSON.stringify([this.config.ownerSession ?? null, params.threadId, params.turnId ?? null, rpcId]);
+    const intent = JSON.stringify([tool, params.callId ?? null, args]);
+    const replay = (): CodexOutput[] | null => {
+      const starting = this.startingTools.get(cacheKey);
+      if (starting !== undefined) return starting === intent ? [] : [{ kind: "write", value: reply({ error: "RPC identity collision." }, false) }];
+      const known = this.toolReplies.get(cacheKey);
+      if (known) return [{ kind: "write", value: known.intent === intent ? known.response
+        : reply({ error: "RPC identity was reused with different tool intent; nothing was executed." }, false) }];
+      return null;
+    };
     if (this.config.workerNotify) {
-      if (this.stopped || !this.threadId || params.threadId !== this.threadId || !this.turn) return [{ kind: "write", value: reply({ error: "Inactive worker." }, false) }];
+      if (this.stopped || !this.threadId || params.threadId !== this.threadId || !this.turn?.id || params.turnId !== this.turn.id) return [{ kind: "write", value: reply({ error: "Inactive worker." }, false) }];
       if (tool === "app_notify_owner") {
-        try { return [{ kind: "write", value: reply(this.config.workerNotify(args), true) }]; }
-        catch (error) { return [{ kind: "write", value: reply({ error: (error as Error).message }, false) }]; }
+        const previous = replay();
+        if (previous) return previous;
+        let response;
+        try { response = reply(this.config.workerNotify(args), true); }
+        catch (error) { response = reply({ error: (error as Error).message }, false); }
+        this.toolReplies.set(cacheKey, { intent, response });
+        return [{ kind: "write", value: response }];
       }
       if (tool && isBotTool(tool) && WORKER_TOOLS.some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
@@ -482,15 +499,8 @@ export class CodexSessionTurns {
     if (tool === "app_monitor_start" && (!this.turn || params.turnId !== this.turn.id)) {
       return [{ kind: "write", value: reply({ error: "A monitor must be created by the current owning Codex turn." }, false) }];
     }
-    // RPC IDs alone are not identities. Session/thread/turn own a receipt; altered
-    // call identity or intent under that key is a collision, never another execution.
-    const cacheKey = JSON.stringify([this.config.ownerSession ?? null, this.threadId, params.turnId ?? null, rpcId]);
-    const intent = JSON.stringify([tool, params.callId ?? null, args]);
-    const starting = this.startingTools.get(cacheKey);
-    if (starting !== undefined) return starting === intent ? [] : [{ kind: "write", value: reply({ error: "RPC identity collision." }, false) }];
-    const known = this.toolReplies.get(cacheKey);
-    if (known) return [{ kind: "write", value: known.intent === intent ? known.response
-      : reply({ error: "RPC identity was reused with different tool intent; nothing was executed." }, false) }];
+    const previous = replay();
+    if (previous) return previous;
     const out: CodexOutput[] = [];
     let response: Record<string, unknown>;
     const owned = (tool === "app_send_message" || tool === "app_task_checkpoint" || tool === "app_cancel_task") && typeof args.task_id === "string" ? this.core.get(args.task_id)?.owner : undefined;

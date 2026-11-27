@@ -307,7 +307,16 @@ export class BotWorkers {
       command: "", acpHome: home, workerEngine: engine, cwd: this.owner.options.worktree?.()?.cwd ?? this.commandFolder,
       get sessionId() { return ownerSessionId(); }, resume: false,
       processStarted: pid => this.options.ledger.record(pid),
-      workerBypassPermissions: () => this.options.launch?.().agyBypassPermissions === true,
+      ...(engine === "agy" ? {
+        workerChoice: () => {
+          const choices = this.owner.choices();
+          return { model: choices.agyWorkerModel ?? this.owner.settingsView().agyModel, effort: choices.agyWorkerEffort ?? choices.efforts.agy };
+        },
+      } : {}),
+      workerBypassPermissions: () => {
+        const launch = this.options.launch?.();
+        return launch?.agyWorkerBypassPermissions ?? launch?.agyBypassPermissions === true;
+      },
       workerInstructionsFor: () => engine === "codex" ? this.options.codexWorkerInstructions?.() ?? this.prompts().codexWorkerSystem ?? "" : this.options.agyWorkerInstructions?.(this.options.orchestrationRules?.()) ?? "",
       browser: (name,args) => this.botTool(name,args,"worker"),
     }, (worker,handlers) => {
@@ -322,10 +331,11 @@ export class BotWorkers {
       const head = new CodexHead({ ...base, cwd: worker.cwd, threads: new CodexThreads(worker.acpHome!), strictResume: worker.resume,
         instructions: worker.systemPrompt ?? "", workerInstructions: null, model: worker.model, effort: worker.effort, componentEditor: null,
         workerNotify: worker.workerNotify, browser: worker.browser }, { ...handlers, onItem: item => {
-          if (item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission" || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);
+          if (item.kind === "inserted" || item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission" || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);
         } });
       return {
         start() { head.start(); if (!head.pid) throw new Error("Codex worker did not start."); worker.processStarted?.(head.pid); },
+        offerInsert: (id, text) => head.steer(text, id),
         send: (text, id) => head.send(text,id), answer: head.answer.bind(head), terminate: head.terminate.bind(head),
       };
     }, { item });

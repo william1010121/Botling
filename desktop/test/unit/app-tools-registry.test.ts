@@ -28,7 +28,7 @@ describe("app tools, byte for byte", () => {
     expect(handoff.description).not.toMatch(/codex/i);
     expect((handoff.inputSchema as any).properties.engine.enum).toEqual(["claude", "codex", "agy"]);
     expect((handoff.inputSchema as any).properties.model).toEqual({ type: "string" });
-    expect((handoff.inputSchema as any).properties.effort).toEqual({ type: "string", enum: ["low", "medium", "high", "xhigh"] });
+    expect((handoff.inputSchema as any).properties.effort).toEqual({ type: "string", enum: ["low", "medium", "high", "xhigh", "max"] });
     const cwd = mkdtempSync(join(tmpdir(), "botling-app-tools-"));
     dirs.push(cwd);
     mkdirSync(join(cwd, "private-profile"));
@@ -50,6 +50,6 @@ describe("app tools, byte for byte", () => {
   it("Codex's dynamic tools, and their signature (a change restarts every Codex coordinator thread)", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("25576f9cc8cecfd20b4840f49657d6330f092d3a26e32d931ead2323e575ccc0");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("e98c5b978a141f73959c6bd2da437d0a80ce3e029e532d2d264ca308eb15e2c8");
   });
 });
