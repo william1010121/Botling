@@ -17,6 +17,19 @@ export interface WorkerDependency { id: string; run: number; task: string; state
 /** `value` as a level Codex's `effort` takes; null: none, or one it does not take. */
 export const codexEffort = (value: unknown): string | null => (EFFORTS_BY_ENGINE.codex as readonly unknown[]).includes(value) ? value as string : null;
 
+/** Translate saved Codex worker preferences for both thread workers and standalone workers. */
+export function codexWorkerConfig(choice?: { model: string | null; effort: string | null; fast: boolean | null } | null) {
+  return {
+    workerModel: choice?.model ?? null,
+    workerEffort: choice?.effort === "max" ? "xhigh" : choice?.effort ?? null,
+    workerFast: choice?.fast ?? null,
+  };
+}
+
+export function codexWorkerTier(fast?: boolean | null) {
+  return typeof fast === "boolean" ? { serviceTier: fast ? "priority" : "default" } : {};
+}
+
 /** What a Codex head gives the bot besides claude's items. */
 export type CodexItem =
   | StreamItem

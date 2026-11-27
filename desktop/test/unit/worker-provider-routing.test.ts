@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { join } from "node:path";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { coreProcessOptions } from "../../src/core/core-process";
 import { Bot } from "../../src/core/bot";
 import { AgyWorkers } from "../../src/core/agent/agy-workers";
 import { ClaudeWorkers } from "../../src/core/agent/claude-workers";
@@ -70,7 +71,7 @@ for (const coordinator of engines) it(`${coordinator} dispatches the default or 
   await core.close();
 });
 
-it("an Antigravity handoff starts the configured Codex executable, delivers its report and resumes the same task", async () => {
+function agyCodexFixture() {
   const dir = tempDir("agy-codex"), profile = mainProfile(dir);
   mkdirSync(profile.storeDir,{recursive:true});
   vi.stubEnv("CODEX_HOME",dir);
@@ -78,28 +79,38 @@ it("an Antigravity handoff starts the configured Codex executable, delivers its 
   const inputLog = join(dir,"input.jsonl");
   const settings = join(dir,"settings.json");
   writeSettings(settings, applySetting({}, {key:"workerRoute",value:{coordinator:"agy",route:{engine:"codex",model:"gpt-6.2-sol"}}}));
+  const native = coreProcessOptions({ env: { BOTLING_AGENT:"fake", BOTLING_FAKE_CODEX:join(__dirname,"../fixtures/fake-codex.mjs") },
+    dataDir:dir, outDir:dir, emit(){}, log(){}, node:null, sealer:null, app:undefined as never });
   const launches: { model: string | null; resume: boolean }[] = [];
   const bot = new Bot({prompts: () => ({system:"test",codexWorkerSystem:"worker",headsRule:"",wake:"",tidy:"",handoff:"",resume:""}), profile,deferStartup:true,ledger:new ProcessLedger(join(dir,"ledger.json")),
     launch: () => launchSettings(readSettings(settings)), headConfig() {throw Error("unexpected Claude launch");},
     codexConfig(_p,c) {
       launches.push({ model:c.codexModel, resume:c.resume });
-      return { command:process.execPath, prefixArgs:[join(__dirname,"../fixtures/fake-codex.mjs")],
-        env:{FAKE_CODEX_INPUT:inputLog,FAKE_CODEX_LOG_MODEL:"1",FAKE_CODEX_WORKER_GATE:join(dir,"finish")}, cwd:dir,sessionId:c.sessionId,resume:c.resume,threads:new CodexThreads(dir),instructions:c.systemPrompt,workerInstructions:null };
+      const config = native.codexConfig!(_p,c,new CodexThreads(dir));
+      return { ...config, env:{ ...config.env, FAKE_CODEX_INPUT:inputLog, FAKE_CODEX_LOG_MODEL:"1",
+        FAKE_CODEX_STANDALONE_WORKER:"1", FAKE_CODEX_WORKER_GATE:join(dir,"finish"), FAKE_CODEX_REJECT_STEER:"deliver next run" } };
     }, codexWorkerInstructions: () => "Test worker", emit(){},log(){},approvalTimeoutMs:100,idleMs:60000,interruptGraceMs:10 });
   const reports: {id:string;text:string;run:number}[] = [];
   const make = () => new AgyWorkers({command:"unused",cwd:dir,acpHome:dir,sessionId:"owner",resume:true,model:"agy-head"},
     ()=>{}, (id,text,run)=>reports.push({id,text,run}), ()=>{throw Error("unexpected ACP launch");}, bot.workers.workerCore);
+  const wire = (): {kind:string; text:string; thread:string}[] => existsSync(inputLog)
+    ? readFileSync(inputLog,"utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
+  return { dir, settings, launches, bot, reports, make, wire };
+}
+
+it("an Antigravity handoff steers a Codex worker, carries only unacknowledged words, and resumes its thread after restart", async () => {
+  const { dir, settings, launches, bot, reports, make, wire } = agyCodexFixture();
   let host = make();
   try {
     const task = await host.tool("app_handoff",{instructions:"one"});
     const follow = (message:string) => host.tool("app_send_message",{task_id:task.task_id,run:1,message});
     await expect(follow("before handshake")).resolves.toMatchObject({run:1});
-    const steered = (words:string) => existsSync(inputLog) && readFileSync(inputLog,"utf8").split("\n").filter(Boolean).some(line => {
-      const item = JSON.parse(line); return item.kind === "steer" && item.text === words;
-    });
-    await until(()=>steered("before handshake"));
+    const received = (kind:string, text:string) => wire().some(item => item.kind === kind && item.text === text);
+    await until(()=>received("steer","before handshake"));
     await expect(follow("during the turn")).resolves.toMatchObject({run:1});
-    await until(()=>steered("during the turn"));
+    await until(()=>received("steer","during the turn"));
+    await expect(follow("deliver next run")).resolves.toMatchObject({run:1});
+    await until(()=>received("rejected-steer","deliver next run"));
     expect(reports).toHaveLength(0);
     writeFileSync(join(dir,"finish"),"");
     await until(()=>reports.find(report=>report.run===1));
@@ -107,19 +118,63 @@ it("an Antigravity handoff starts the configured Codex executable, delivers its 
     expect(reports[0]).toMatchObject({id:task.task_id,text:expect.stringContaining("one")});
     expect(host.beginReport(task.task_id,1)).toBe(true);
     await host.tool("app_task_checkpoint",{task_id:task.task_id,run:1,outcome:"complete",evidence:"received"});
+    const nextRun = async (after:number, message:string) => {
+      await host.tool("app_send_message",{task_id:task.task_id,run:after,message});
+      return until(()=>reports.find(report=>report.run===after+1));
+    };
+    // Keep this very adapter: its in-memory carry is what a successful or rejected acknowledgement changes.
+    await nextRun(1,"two");
+    expect(host.beginReport(task.task_id,2)).toBe(true);
+    await host.tool("app_task_checkpoint",{task_id:task.task_id,run:2,outcome:"complete",evidence:"received"});
+    await nextRun(2,"three");
+    const inputs = wire().filter(item => item.kind === "worker" || item.kind === "turn").map(item => item.text);
+    expect(inputs).toHaveLength(3);
+    expect(inputs[1]).not.toMatch(/before handshake|during the turn/);
+    expect(inputs[1]!.match(/deliver next run/g)).toHaveLength(1);
+    expect(inputs[1]).toContain("two");
+    expect(inputs[2]).toBe("three");
+    expect(host.beginReport(task.task_id,3)).toBe(true);
+    await host.tool("app_task_checkpoint",{task_id:task.task_id,run:3,outcome:"complete",evidence:"received"});
     await host.close();
     host = make();
     writeSettings(settings, {});
-    await host.tool("app_send_message",{task_id:task.task_id,run:1,message:"two"});
-    await until(()=>reports.find(report=>report.run===2));
-    expect(reports.at(-1)).toMatchObject({id:task.task_id,text:expect.stringContaining("two")});
-    const wire = readFileSync(inputLog,"utf8").trim().split("\n").map(line => JSON.parse(line));
-    const start = wire.find(line => line.kind.endsWith("-start"));
+    expect(await nextRun(3,"four")).toMatchObject({id:task.task_id,text:expect.stringContaining("four")});
+    const start = wire().find(line => line.kind.endsWith("-start"))!;
     expect(JSON.parse(start.text)).toMatchObject({model:"gpt-6.2-sol",sandbox:"workspace-write",approvalPolicy:"on-request",config:{"features.multi_agent":false}});
     expect(JSON.parse(start.text).tools).toContain("app_notify_owner");
     expect(JSON.parse(start.text).tools).not.toContain("app_handoff");
-    expect(wire.find(line => line.kind==="resume").thread).toBe(start.thread);
-    expect(launches).toEqual([{model:"gpt-6.2-sol",resume:false},{model:"gpt-6.2-sol",resume:true}]);
+    expect(wire().filter(line => line.kind==="resume").map(line => line.thread)).toEqual([start.thread,start.thread,start.thread]);
+    expect(launches).toEqual([{model:"gpt-6.2-sol",resume:false},...Array(3).fill({model:"gpt-6.2-sol",resume:true})]);
+  } finally { await host.close(); await bot.shutdown({tidy:false}); }
+});
+
+it("uses the saved target Codex preferences on the wire beneath route and single-task overrides", async () => {
+  const { dir, settings, bot, reports, make, wire } = agyCodexFixture();
+  writeFileSync(join(dir,"finish"),"");
+  bot.configure({ codexModel:"gpt-6-sol", efforts:{codex:"low",agy:"medium"}, codexWorkers:{model:"gpt-6.1-sol",effort:"high",fast:true} });
+  const host = make();
+  const route = (model:string|null) => writeSettings(settings, applySetting({}, {key:"workerRoute",value:{coordinator:"agy",route:{engine:"codex",model}}}));
+  const launch = async (args: Record<string,unknown> = {}) => {
+    const task = await host.tool("app_handoff",{instructions:"probe",...args});
+    await until(()=>reports.some(report=>report.id===task.task_id));
+    const lines = wire();
+    const start = lines.filter(row=>row.kind==="worker-start").at(-1)!;
+    const turn = lines.find(row=>row.thread===start.thread && row.kind==="turn-settings")!;
+    const {model, serviceTier} = JSON.parse(start.text);
+    return {model, serviceTier, ...JSON.parse(turn.text)};
+  };
+  try {
+    route(null);
+    expect(await launch()).toEqual({model:"gpt-6.1-sol",effort:"high",serviceTier:"priority"});
+    route("gpt-6.2-sol");
+    expect(await launch()).toEqual({model:"gpt-6.2-sol",effort:"high",serviceTier:"priority"});
+    expect(await launch({model:"gpt-6.2-astra",effort:"medium"})).toEqual({model:"gpt-6.2-astra",effort:"medium",serviceTier:"priority"});
+    route(null);
+    expect(await launch()).toEqual({model:"gpt-6.1-sol",effort:"high",serviceTier:"priority"});
+    bot.configure({codexWorkers:{model:null,effort:null,fast:false}});
+    expect(await launch()).toEqual({model:"gpt-6-sol",effort:"low",serviceTier:"default"});
+    bot.configure({codexWorkers:null});
+    expect(await launch()).toEqual({model:"gpt-6-sol",effort:"low",serviceTier:null});
   } finally { await host.close(); await bot.shutdown({tidy:false}); }
 });
 
@@ -136,9 +191,9 @@ it("a Codex coordinator receives a Claude Opus worker's report, then an unavaila
   const session = new CodexSession({cwd:dir,instructions:"test",workerInstructions:"worker",model:"gpt-6.2-sol",effort:"xhigh",
     resumeThread:null,workerModel:null,restoredWorkers:[],ownerSession:"owner",workerCore:options => bot.workers.workerCore(options,{}),asyncOutput:items=>out.push(...items)});
   let seq=100;
-  const dispatch = async (engine:string, model:string) => {
+  const dispatch = async (engine:string, model?:string, effort?:string) => {
     const id = ++seq;
-    out.push(...session.receive(JSON.stringify({id,method:"item/tool/call",params:{threadId:"coord",turnId:"t1",callId:String(id),tool:"app_handoff",arguments:{name:"check",instructions:"/say route verified",engine,model,...(engine==="claude"?{effort:"max"}:{})}}})));
+    out.push(...session.receive(JSON.stringify({id,method:"item/tool/call",params:{threadId:"coord",turnId:"t1",callId:String(id),tool:"app_handoff",arguments:{name:"check",instructions:"/say route verified",engine,model,effort}}})));
     const receipt = await until(()=>out.find(item=>item.kind==="write" && item.value.id===id));
     if(receipt.kind!=="write") throw Error("Missing tool receipt");
     return receipt.value.result as {success:boolean;contentItems:{text:string}[]};
@@ -147,7 +202,8 @@ it("a Codex coordinator receives a Claude Opus worker's report, then an unavaila
     session.start();
     session.receive(JSON.stringify({id:1,result:{}}));
     session.receive(JSON.stringify({id:2,result:{thread:{id:"coord"}}}));
-    const receipt = await dispatch("claude","opus");
+    bot.configure({subagentModel:"sonnet",subagentEffort:"medium",efforts:{codex:"xhigh",claude:"low"}});
+    const receipt = await dispatch("claude","opus","max");
     expect(receipt.success).toBe(true);
     const {task_id} = JSON.parse(receipt.contentItems[0]!.text);
     const result = await until(()=>out.find(item=>item.kind==="write" && item.value.method==="turn/start"));
@@ -163,5 +219,12 @@ it("a Codex coordinator receives a Claude Opus worker's report, then an unavaila
     expect(refused.success).toBe(false);
     expect(refused.contentItems[0]!.text).toContain("ACP unavailable in fixture");
     expect(session.core.all()).toHaveLength(1);
+    expect((await dispatch("claude")).success).toBe(true);
+    const savedArgs = await until(() => {
+      const second = readFileSync(log,"utf8").trim().split("\n")[1];
+      return second ? JSON.parse(second).args as string[] : undefined;
+    });
+    expect(savedArgs[savedArgs.indexOf("--model")+1]).toBe("sonnet");
+    expect(savedArgs[savedArgs.indexOf("--effort")+1]).toBe("medium");
   } finally { await session.core.close(); await bot.shutdown({tidy:false}); }
 });

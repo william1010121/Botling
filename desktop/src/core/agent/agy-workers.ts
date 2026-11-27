@@ -71,6 +71,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
   private runs=new Map<string,AgyRun>();
   /** Per worker: words its last run ended before reading. */
   private carried=new Map<string,string[]>();
+  private readonly defaults: () => { model: string | null; effort: string | null };
   private startTime:(pid:number)=>string|null;
   private sink?:(item:CodexItem)=>void;
   /** The effort the last worker run started with (undefined: none yet). */
@@ -83,10 +84,11 @@ export class AgyAcpAdapter implements WorkerAdapter {
    * `processStartTime`: a process's start time (identity); a replay maps its recorded processes. `item`: the head's item
    * sink, told a worker's conversation once ACP names it (after the run's opening items, which had none).
    */
-  constructor(private config:AgyConfig,private factory:(c:AgyConfig,h:WorkerHeadHandlers)=>AgyWorkerHead,options:{processStartTime?(pid:number):string|null;item?(item:CodexItem):void}={}){
+  constructor(private config:AgyConfig,private factory:(c:AgyConfig,h:WorkerHeadHandlers)=>AgyWorkerHead,options:{processStartTime?(pid:number):string|null;item?(item:CodexItem):void;defaults?:()=>{model:string|null;effort:string|null}}={}){
     if(!config.acpHome)throw new Error('Worker profile required.');
     this.startTime=options.processStartTime??processStartTime;
     this.sink=options.item;
+    this.defaults=options.defaults??(()=>agyWorkerModelEffort(config,this.engine));
   }
   /** An Antigravity coordinator's workers run over ACP; agy-worker-router.ts decides which engines may. */
   prepare(request:HandoffRequest){
@@ -114,7 +116,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
   start(record:Readonly<WorkerLedgerRecord>,words:string,handle:RunHandle){
     if (!/^[A-Za-z0-9_-]{1,64}$/.test(record.id)) throw new Error('Invalid worker profile identity.');
     const workerEngine=record.engine==='codex'?'codex':'agy';
-    const base=agyWorkerModelEffort(this.config,workerEngine);
+    const base=this.defaults();
     const over=this.handoffOverride(record);
     const chosen={model:over.model??base.model,effort:over.effort??base.effort};
     const live:AgyRun={handle,approvals:new Map(),sawText:false,ended:false,offered:new Map(),model:chosen.model,effort:chosen.effort};
@@ -253,7 +255,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const live=record&&this.runs.get(record.id);
     if(live)return {reasoningEffort:live.effort,model:live.model};
     const over=this.handoffOverride(record);
-    const fallback=this.lastEffort!==undefined?{model:this.lastModel??null,effort:this.lastEffort}:agyWorkerModelEffort(this.config,record?.engine==='codex'?'codex':'agy');
+    const fallback=this.lastEffort!==undefined?{model:this.lastModel??null,effort:this.lastEffort}:this.defaults();
     return {reasoningEffort:over.effort??fallback.effort,model:over.model??fallback.model};
   }
   async close(){

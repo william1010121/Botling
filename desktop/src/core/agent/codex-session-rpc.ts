@@ -6,7 +6,7 @@ import { appNote } from "../prompt-arch/notes";
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { RESTART_NOTE } from '../restart-continuation';
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { type CodexItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKER_TOOLS, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
+import { type CodexItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKER_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
 import { type CodexThreadAdapter, reviewerOf } from "./codex-thread";
 import { randomUUID } from "node:crypto";
 import { monitorPayload, type CommandMonitor } from "./monitors";
@@ -562,6 +562,7 @@ export class CodexSessionRpc {
     }
     if (this.config.workerNotify) {
       params.dynamicTools = WORKER_TOOLS;
+      Object.assign(params, codexWorkerTier(this.config.workerFast));
       params.config = { ...codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions), "features.multi_agent": false, "agents.enabled": false };
     }
     if (this.config.model) params.model = this.config.model;

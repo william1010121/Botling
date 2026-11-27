@@ -5,6 +5,7 @@ import { type SubagentRowView, type Event } from "../../contract";
 import { ClaudeHead } from "../agent/head";
 import { AgyAcpAdapter } from "../agent/agy-workers";
 import { AgyAcpHead } from "../agent/agy-acp";
+import { codexWorkerConfig } from "../agent/codex-types";
 import { CodexHead, CodexThreads, type CodexItem } from "../agent/codex";
 import type { StreamItem } from "../agent/stream";
 import { isWorkerHost, isWorkerType, type WorkerHost, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
@@ -307,12 +308,6 @@ export class BotWorkers {
       command: "", acpHome: home, workerEngine: engine, cwd: this.owner.options.worktree?.()?.cwd ?? this.commandFolder,
       get sessionId() { return ownerSessionId(); }, resume: false,
       processStarted: pid => this.options.ledger.record(pid),
-      ...(engine === "agy" ? {
-        workerChoice: () => {
-          const choices = this.owner.choices();
-          return { model: choices.agyWorkerModel ?? this.owner.settingsView().agyModel, effort: choices.agyWorkerEffort ?? choices.efforts.agy };
-        },
-      } : {}),
       workerBypassPermissions: () => {
         const launch = this.options.launch?.();
         return launch?.agyWorkerBypassPermissions ?? launch?.agyBypassPermissions === true;
@@ -338,7 +333,16 @@ export class BotWorkers {
         offerInsert: (id, text) => head.steer(text, id),
         send: (text, id) => head.send(text,id), answer: head.answer.bind(head), terminate: head.terminate.bind(head),
       };
-    }, { item });
+    }, {
+      item,
+      defaults: () => {
+        const choices = this.owner.choices();
+        if (engine === "agy") return { model: choices.agyWorkerModel ?? this.owner.settingsView().agyModel, effort: choices.agyWorkerEffort ?? choices.efforts.agy };
+        const { workerModel, workerEffort } = codexWorkerConfig(choices.codexWorkers);
+        const headEffort = choices.efforts.codex;
+        return { model: workerModel ?? this.ctx.heads.codexModel, effort: workerEffort ?? (headEffort === "max" ? "xhigh" : headEffort) };
+      },
+    });
   }
 
   /**

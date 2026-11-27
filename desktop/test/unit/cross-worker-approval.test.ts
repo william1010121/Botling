@@ -70,12 +70,31 @@ it("relays an ACP worker's exact input through the Codex owner's Allow card and 
   }
 });
 
-it("a standalone Codex worker sends one owner note for a replayed tool call",()=>{
+function runningCodexWorker() {
   const notify=vi.fn(()=>({ok:true}));
   const session=new CodexSession({cwd:"/tmp",workerNotify:notify,instructions:"worker",workerInstructions:null,ownerSession:"owner",
     resumeThread:null,model:null,workerModel:null,effort:null,restoredWorkers:[]});
   session.start();session.receive(JSON.stringify({id:1,result:{}}));session.receive(JSON.stringify({id:2,result:{thread:{id:"worker"}}}));
   session.send("start");session.receive(JSON.stringify({id:3,result:{turn:{id:"current"}}}));
+  return {session, notify};
+}
+
+it.each([
+  { reason: "wrong thread", threadId: "other", turnId: "current", tool: "app_notify_owner" },
+  { reason: "stale turn", threadId: "worker", turnId: "previous", tool: "app_notify_owner" },
+  { reason: "coordinator-only tool", threadId: "worker", turnId: "current", tool: "app_note_edit" },
+])("a standalone Codex worker refuses $reason without dispatching", ({ threadId, turnId, tool }) => {
+  const { session, notify } = runningCodexWorker();
+  const args = tool === "app_notify_owner" ? { kind: "report", message: "unexpected" } : { id: "cell", text: "unexpected" };
+  const output = session.receive(JSON.stringify({ id: 8, method: "item/tool/call", params: { threadId, turnId, tool, callId: "attempt", arguments: args } }));
+  // The output is the complete set of effects: a refusal only, including no browser/Note dispatch.
+  expect(output).toMatchObject([{ kind: "write", value: { id: 8, result: { success: false } } }]);
+  expect(notify).not.toHaveBeenCalled();
+  expect(session.core.all()).toEqual([]);
+});
+
+it("a standalone Codex worker sends one owner note for a replayed tool call",()=>{
+  const { session, notify } = runningCodexWorker();
   const call=(message:string)=>session.receive(JSON.stringify({id:9,method:"item/tool/call",params:{threadId:"worker",turnId:"current",callId:"note",tool:"app_notify_owner",arguments:{kind:"report",message}}}));
   const first=call("ready");
   expect(first).toMatchObject([{kind:"write",value:{result:{success:true}}}]);

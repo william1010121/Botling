@@ -5,7 +5,7 @@ import { CodexRequestTracker } from "../token-speed";
 import { composeCodexWorkerStandalone } from "../prompt-arch/compose";
 import { approveIsolatedGit, type IsolatedGitOwnership } from "./isolated-git";
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { codexEffort, writableRootsConfig, type CodexItem, type CodexConfig, type Approval, WORKER_TOOLS, isolatedGitOwners, message, json, codexToolStarted } from "./codex-types";
+import { codexWorkerTier, codexEffort, writableRootsConfig, type CodexItem, type CodexConfig, type Approval, WORKER_TOOLS, isolatedGitOwners, message, json, codexToolStarted } from "./codex-types";
 import type { SubagentExecution } from "../subagents";
 import { randomUUID } from "node:crypto";
 import { codexTokens, minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
@@ -276,7 +276,7 @@ export class CodexThreadAdapter implements WorkerAdapter {
     const model = w.chosenModel ?? c.workerModel ?? c.model;
     if (model) params.model = model;
     // Fast mode: the priority service tier (`CodexWorkerDefaults.fast`).
-    if (typeof c.workerFast === "boolean") params.serviceTier = c.workerFast ? "priority" : "default";
+    Object.assign(params, codexWorkerTier(c.workerFast));
     const resumed = !!w.thread;
     // Tools are fixed when a thread starts: a resumed thread keeps the ones it started with.
     if (resumed) { params.threadId = w.thread; params.excludeTurns = true; }

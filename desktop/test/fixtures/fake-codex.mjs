@@ -343,6 +343,7 @@ function startTurn(rpcId, params) {
     void reportTurn(thread, turn, params.toolOutput.output);
     return;
   }
+  if (process.env.FAKE_CODEX_LOG_MODEL) log(thread, "turn-settings", JSON.stringify({ effort: params.effort ?? null }));
   log(thread, state.coordinator ? "turn" : "worker", text);
   const images = (params.input ?? []).filter((part) => part?.type === "localImage").map((part) => part.path);
   if (images.length) log(thread, "images", images.join("\n"));
@@ -380,13 +381,13 @@ lines.on("line", (line) => {
       const coordinator = !coordinatorSeen && params.dynamicTools?.some(tool => tool.name === "app_handoff");
       if (coordinator) coordinatorSeen = true;
       threads.set(thread, { coordinator: coordinator || (!coordinatorSeen && !params.dynamicTools && threads.size === 0), instructions: params.developerInstructions ?? "", turn: null });
-      log(thread, coordinator ? "coordinator-start" : "worker-start", JSON.stringify({ ...(process.env.FAKE_CODEX_LOG_MODEL ? { model: params.model ?? null } : {}), sandbox: params.sandbox, approvalPolicy: params.approvalPolicy, config: params.config ?? null, tools: (params.dynamicTools ?? []).map((t) => t.name) }));
+      log(thread, coordinator ? "coordinator-start" : "worker-start", JSON.stringify({ ...(process.env.FAKE_CODEX_LOG_MODEL ? { model: params.model ?? null, serviceTier: params.serviceTier ?? null } : {}), sandbox: params.sandbox, approvalPolicy: params.approvalPolicy, config: params.config ?? null, tools: (params.dynamicTools ?? []).map((t) => t.name) }));
       return out({ id, result: { thread: { id: thread, cwd: params.cwd, status: { type: "idle" } }, model: params.model ?? "fake-codex" } });
     }
     case "thread/resume": {
       if (process.env.FAKE_CODEX_FORGET === "1") return out({ id, error: { code: -32600, message: `no rollout found for thread id ${params.threadId}` } });
       const known = threads.get(params.threadId);
-      if (!known) threads.set(params.threadId, { coordinator: !coordinatorSeen, instructions: params.developerInstructions ?? "", turn: null });
+      if (!known) threads.set(params.threadId, { coordinator: !coordinatorSeen && !process.env.FAKE_CODEX_STANDALONE_WORKER, instructions: params.developerInstructions ?? "", turn: null });
       if (!coordinatorSeen) coordinatorSeen = true;
       log(params.threadId, "resume", "");
       return out({ id, result: { thread: { id: params.threadId, status: { type: "idle" } } } });
@@ -399,6 +400,10 @@ lines.on("line", (line) => {
       const state = threads.get(params.threadId);
       if (!state?.turn || state.turn.id !== params.expectedTurnId) return out({ id, error: { code: -32600, message: "no such active turn" } });
       const text = (params.input ?? []).map((part) => part.text).join("\n");
+      if (text === process.env.FAKE_CODEX_REJECT_STEER) {
+        log(params.threadId, "rejected-steer", text);
+        return out({ id, error: { code: -32600, message: "steer refused" } });
+      }
       state.turn.steers.push(text);
       log(params.threadId, "steer", text);
       return out({ id, result: { turnId: state.turn.id } });
