@@ -105,7 +105,7 @@ function Table({ label, workersHead, rows, footer }: { label: string; workersHea
   return (
     <section className="mw-card" aria-label={label}>
       <div className="mw-table" role="table" aria-label={`${label}: head and workers`}>
-        <div className="mw-row mw-row-head" role="row"><span role="columnheader" /><span role="columnheader">Bot head</span><span role="columnheader" className="mw-workers-head">Workers{workersHead}</span></div>
+        <div className="mw-row mw-row-head" role="row"><span role="columnheader" /><span role="columnheader">Bot head</span><span role="columnheader" className="mw-workers-head">{label} workers{workersHead}</span></div>
         {rows.map((row) => (
           <div key={row.label} className="mw-row" role="row">
             <span role="rowheader" className="mw-row-label">{row.label}</span>
@@ -221,7 +221,7 @@ function AgyTable({ client, settings, change, discovery, onNavigate }: { client:
           head: <EffortControl label="Antigravity head effort" engine="agy" blank="Default" value={defaults.efforts.agy} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "agy", effort } })} />,
           workers: <EffortControl label="Antigravity workers effort" engine="agy" blank="Same" value={settings.agyWorkerEffort} onChange={(effort) => void change({ key: "agyWorkerEffort", value: effort })} /> },
       ]} />
-      <p className="settings-note">Antigravity workers are in preview. Each starts on these; one left as “Same” uses the head’s model or effort.</p>
+      <p className="settings-note">Antigravity workers are in preview. “Same” uses the Antigravity head’s model or effort.</p>
     </div>
   );
 }

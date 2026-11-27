@@ -88,14 +88,15 @@ export class AgyAcpAdapter implements WorkerAdapter {
   }
   /** An Antigravity coordinator's workers run over ACP; agy-worker-router.ts decides which engines may. */
   prepare(request:HandoffRequest){
-    const engine=request.args.engine??'agy';
-    if(engine!=='agy'&&engine!=='codex')throw new Error('Unsupported worker engine; Claude is forbidden.');
+    const engine=this.engine;
+    if(request.args.engine!==undefined && request.args.engine!==engine)throw new Error('Worker provider does not match this adapter.');
     const rawModel=typeof request.args.model==='string'?request.args.model.trim():'';
     const rawEffort=typeof request.args.effort==='string'?request.args.effort.trim():'';
-    if(rawEffort&&!AGY_WORKER_EFFORTS.includes(rawEffort))throw new Error(`Unsupported Antigravity worker effort: ${rawEffort}. Choose low, medium, high, or xhigh.`);
+    if(rawEffort&&!AGY_WORKER_EFFORTS.includes(rawEffort))throw new Error(`Unsupported ${engine==='codex'?'Codex':'Antigravity'} worker effort: ${rawEffort}. Choose low, medium, high, or xhigh.`);
     const engineData:{model?:string;effort?:string}={};
     if(rawModel && this.engine === 'codex'){
-      const resolved=resolveCodexModel(rawModel,readCodexModels());
+      // A full GPT id comes from model/list. A stale CLI cache must not reject a newer advertised id.
+      const resolved=resolveCodexModel(rawModel,/^gpt-[a-z0-9.-]+$/.test(rawModel)?null:readCodexModels());
       if('error' in resolved)throw new Error(resolved.error);
       engineData.model=resolved.model;
     }else if(rawModel)engineData.model=rawModel;
@@ -109,6 +110,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
     return {model,effort};
   }
   start(record:Readonly<WorkerLedgerRecord>,words:string,handle:RunHandle){
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(record.id)) throw new Error('Invalid worker profile identity.');
     const workerEngine=record.engine==='codex'?'codex':'agy';
     const base=agyWorkerModelEffort(this.config,workerEngine);
     const over=this.handoffOverride(record);
@@ -182,11 +184,11 @@ export class AgyAcpAdapter implements WorkerAdapter {
       case 'usage':return emit({type:'usage',tokens:item.tokens,cost:item.totalCost});
       case 'request':{const {scope:_scope,...request}=item.request;return emit({type:'request',request});}
       case 'permission':{
-        const nativeId=item.requestId.replace(/^acp:/,'');
+        const nativeId=record.engine==='agy'?item.requestId.replace(/^acp:/,''):item.requestId;
         live.approvals.set(nativeId,structuredClone(item.input));
         return emit({type:'permission',nativeId,tool:item.tool,summary:item.summary,input:item.input});
       }
-      case 'permissionCancelled':{const nativeId=item.requestId.replace(/^acp:/,'');live.approvals.delete(nativeId);return emit({type:'permissionCancelled',nativeId});}
+      case 'permissionCancelled':{const nativeId=record.engine==='agy'?item.requestId.replace(/^acp:/,''):item.requestId;live.approvals.delete(nativeId);return emit({type:'permissionCancelled',nativeId});}
       case 'result':{
         // The report is the run's last text block (decision D1); a head that gave its words only here gets them as one block.
         if(!live.sawText&&item.text.trim())emit({type:'textWhole',text:item.text,phase:null});

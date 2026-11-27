@@ -380,7 +380,7 @@ lines.on("line", (line) => {
       const coordinator = !coordinatorSeen && Array.isArray(params.dynamicTools);
       if (coordinator) coordinatorSeen = true;
       threads.set(thread, { coordinator: coordinator || (!coordinatorSeen && !params.dynamicTools && threads.size === 0), instructions: params.developerInstructions ?? "", turn: null });
-      log(thread, coordinator ? "coordinator-start" : "worker-start", JSON.stringify({ sandbox: params.sandbox, approvalPolicy: params.approvalPolicy, config: params.config ?? null, tools: (params.dynamicTools ?? []).map((t) => t.name) }));
+      log(thread, coordinator ? "coordinator-start" : "worker-start", JSON.stringify({ model: params.model ?? null, sandbox: params.sandbox, approvalPolicy: params.approvalPolicy, config: params.config ?? null, tools: (params.dynamicTools ?? []).map((t) => t.name) }));
       return out({ id, result: { thread: { id: thread, cwd: params.cwd, status: { type: "idle" } }, model: params.model ?? "fake-codex" } });
     }
     case "thread/resume": {

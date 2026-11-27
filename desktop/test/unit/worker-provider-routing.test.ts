@@ -1,14 +1,17 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { join } from "node:path";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { Bot } from "../../src/core/bot";
 import { AgyWorkers } from "../../src/core/agent/agy-workers";
-import { CodexThreads } from "../../src/core/agent/codex";
-import { WorkerCore, type WorkerAdapter } from "../../src/core/worker-core";
+import { ClaudeWorkers } from "../../src/core/agent/claude-workers";
+import { CodexSession, CodexThreads, type CodexOutput } from "../../src/core/agent/codex";
+import { WorkerCore, type WorkerAdapter, type WorkerCoreFactory } from "../../src/core/worker-core";
 import { applySetting, launchSettings, readSettings, writeSettings } from "../../src/core/settings";
 import { mainProfile } from "../../src/core/store/workspace";
 import { ProcessLedger } from "../../src/core/process/ledger";
 import { tempDir, until } from "../helpers";
+
+afterEach(() => vi.unstubAllEnvs());
 
 const engines = ["claude", "codex", "agy"] as const;
 const kinds = { claude: "claude-process", codex: "codex-thread", agy: "agy-acp" } as const;
@@ -22,13 +25,37 @@ for (const coordinator of engines) it(`${coordinator} dispatches the default or 
     start: record => { starts.push([engine, record.engineData.model]); },
     recover: () => ({ state: "clean" }), stop: () => ({ cleaned: true }), answer() {}, async close() {},
   }));
-  const core = new WorkerCore({ adapters, store: { load: () => [], save() {} }, sink: { item() {} },
-    workerRoute: () => launchSettings(readSettings(file)).workerRoutes?.[coordinator],
-    port: { ack: "none", deliver: () => "taken" }, ownerSessionId: () => "owner", log() {} });
-  const send = async (args: Record<string,unknown>) => {
-    const route = core.route({ instructions: "test", ...args });
-    return core.handoff(route.kind, route.args);
-  };
+  let core!: WorkerCore;
+  const workerCore: WorkerCoreFactory = options => core = new WorkerCore({ ...options, adapters,
+    store: { load: () => [], save() {} }, maxRunning: () => 100,
+    workerRoute: () => launchSettings(readSettings(file)).workerRoutes?.[coordinator] });
+  const home = tempDir("worker-entry");
+  let call: (args: Record<string,unknown>) => Promise<unknown>;
+  if (coordinator === "agy") {
+    const workers = new AgyWorkers({ cwd: home, acpHome: home, sessionId: "owner", resume: false, command: "unused" },
+      () => {}, () => {}, () => { throw Error("unexpected spawn"); }, workerCore);
+    call = args => workers.tool("app_handoff", args);
+  } else if (coordinator === "claude") {
+    const workers = new ClaudeWorkers({ file:join(home,"workers.json"), ownerSessionId:()=>"owner", cwd:()=>home,
+      subagentModel:()=>null, base:()=>null, core:workerCore },()=>{},()=>true,()=>{throw Error("unexpected spawn");});
+    call = args => workers.tool("app_handoff",args);
+  } else {
+    const out: CodexOutput[] = [];
+    const session = new CodexSession({ cwd:home, instructions:"test", workerInstructions:"worker", model:null,
+      effort:null, workerModel:null, resumeThread:null, restoredWorkers:[], workerModels:()=>null, ownerSession:"owner",
+      workerCore, asyncOutput:items=>out.push(...items) });
+    session.start();
+    session.receive(JSON.stringify({id:1,result:{}}));
+    session.receive(JSON.stringify({id:2,result:{thread:{id:"coordinator"}}}));
+    let sequence = 100;
+    call = async args => {
+      const id = ++sequence;
+      out.push(...session.receive(JSON.stringify({id, method:"item/tool/call",params:{threadId:"coordinator",turnId:"turn",callId:String(id),tool:"app_handoff",arguments:args}})));
+      const received = await until(()=>out.find(item=>item.kind==="write" && item.value.id===id));
+      expect(received.kind==="write" && received.value.result).toMatchObject({success:true});
+    };
+  }
+  const send = (args: Record<string,unknown>) => call({ instructions:"test", ...args });
   await send({});
   expect(starts.pop()).toEqual([coordinator, null]);
   for (const target of engines) {
@@ -46,15 +73,18 @@ for (const coordinator of engines) it(`${coordinator} dispatches the default or 
 it("an Antigravity handoff starts the configured Codex executable, delivers its report and resumes the same task", async () => {
   const dir = tempDir("agy-codex"), profile = mainProfile(dir);
   mkdirSync(profile.storeDir,{recursive:true});
+  vi.stubEnv("CODEX_HOME",dir);
+  writeFileSync(join(dir,"models_cache.json"),JSON.stringify({models:[{slug:"gpt-6.2-sol",visibility:"list"}]}));
+  const inputLog = join(dir,"input.jsonl");
   const settings = join(dir,"settings.json");
   writeSettings(settings, applySetting({}, {key:"workerRoute",value:{coordinator:"agy",route:{engine:"codex",model:"gpt-6.2-sol"}}}));
   const launches: { model: string | null; resume: boolean }[] = [];
-  const bot = new Bot({profile,deferStartup:true,ledger:new ProcessLedger(join(dir,"ledger.json")),
+  const bot = new Bot({prompts: () => ({system:"test",codexWorkerSystem:"worker",headsRule:"",wake:"",tidy:"",handoff:"",resume:""}), profile,deferStartup:true,ledger:new ProcessLedger(join(dir,"ledger.json")),
     launch: () => launchSettings(readSettings(settings)), headConfig() {throw Error("unexpected Claude launch");},
     codexConfig(_p,c) {
       launches.push({ model:c.codexModel, resume:c.resume });
       return { command:process.execPath, prefixArgs:[join(__dirname,"../fixtures/fake-codex.mjs")],
-        cwd:dir,sessionId:c.sessionId,resume:c.resume,threads:new CodexThreads(dir),instructions:c.systemPrompt,workerInstructions:null };
+        env:{FAKE_CODEX_INPUT:inputLog}, cwd:dir,sessionId:c.sessionId,resume:c.resume,threads:new CodexThreads(dir),instructions:c.systemPrompt,workerInstructions:null };
     }, codexWorkerInstructions: () => "Test worker", emit(){},log(){},approvalTimeoutMs:100,idleMs:60000,interruptGraceMs:10 });
   const reports: {id:string;text:string;run:number}[] = [];
   const make = () => new AgyWorkers({command:"unused",cwd:dir,acpHome:dir,sessionId:"owner",resume:true,model:"agy-head"},
@@ -72,6 +102,12 @@ it("an Antigravity handoff starts the configured Codex executable, delivers its 
     await host.tool("app_send_message",{task_id:task.task_id,run:1,message:"two"});
     await until(()=>reports.find(report=>report.run===2));
     expect(reports.at(-1)).toMatchObject({id:task.task_id,text:expect.stringContaining("two")});
+    const wire = readFileSync(inputLog,"utf8").trim().split("\n").map(line => JSON.parse(line));
+    const start = wire.find(line => line.kind.endsWith("-start"));
+    expect(JSON.parse(start.text)).toMatchObject({model:"gpt-6.2-sol",sandbox:"workspace-write",approvalPolicy:"on-request",config:{"features.multi_agent":false}});
+    expect(JSON.parse(start.text).tools).toContain("app_notify_owner");
+    expect(JSON.parse(start.text).tools).not.toContain("app_handoff");
+    expect(wire.find(line => line.kind==="resume").thread).toBe(start.thread);
     expect(launches).toEqual([{model:"gpt-6.2-sol",resume:false},{model:"gpt-6.2-sol",resume:true}]);
   } finally { await host.close(); await bot.shutdown({tidy:false}); }
 });

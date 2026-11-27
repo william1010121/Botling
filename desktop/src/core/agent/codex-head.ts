@@ -168,13 +168,13 @@ export class CodexHead {
     }, adapter);
     let resumeThread: string | null = null;
     if (config.resume) {
-      const thread = config.threads.thread(config.sessionId);
+      const thread = config.workerNotify ? config.sessionId : config.threads.thread(config.sessionId);
       // Dynamic tools cannot change on resume: an old or unknown stamp gets a new coordinator.
       if (thread && (!config.workerInstructions || config.threads.isManaged(config.sessionId, thread))) resumeThread = thread;
     }
     if (config.workerNotify && config.resume && !resumeThread) throw new Error("Missing Codex worker thread mapping.");
     let restoredMonitors: CommandMonitor[] = [];
-    try { restoredMonitors = loadMonitors(config.threads.folder, config.sessionId); } catch { restoredMonitors = []; }
+    try { if (!config.workerNotify) restoredMonitors = loadMonitors(config.threads.folder, config.sessionId); } catch { restoredMonitors = []; }
     const uncertain = restoredMonitors.filter((m) => m.wake === "dispatching" || m.wake === "uncertain").map((m) => m.id);
     const recovery = uncertain.length ? monitorUnconfirmed(uncertain.join(", ")) : "";
     this.session = new CodexSession({
@@ -302,6 +302,7 @@ export class CodexHead {
           if (output.item.kind === "apiRetry") this.findRetryTime(output.item);
           break;
         case "thread":
+          if (this.config.workerNotify) { this.handlers.onItem({ kind: "init", sessionId: output.id }); break; }
           this.config.threads.save(output.id, this.config.sessionId);
           if (this.config.workerInstructions) this.config.threads.markManaged(output.id, this.config.sessionId);
           this.handlers.onItem({ kind: "init", sessionId: this.config.sessionId });

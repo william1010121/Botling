@@ -303,7 +303,6 @@ export class BotWorkers {
   private foreignAdapter(engine: Engine, ownerSessionId: () => string, item: (i: CodexItem) => void) {
     if (engine === "claude") return new ClaudeWorkerAdapter(this.claudeOptions(), (c,h) => new ClaudeHead(c,h));
     const home = join(this.store.directory, "worker-profiles", engine);
-    const host = this;
     return new AgyAcpAdapter({
       command: "", acpHome: home, workerEngine: engine, cwd: this.owner.options.worktree?.()?.cwd ?? this.commandFolder,
       get sessionId() { return ownerSessionId(); }, resume: false,
@@ -312,13 +311,13 @@ export class BotWorkers {
       workerInstructionsFor: () => engine === "codex" ? this.options.codexWorkerInstructions?.() ?? this.prompts().codexWorkerSystem ?? "" : this.options.agyWorkerInstructions?.(this.options.orchestrationRules?.()) ?? "",
       browser: (name,args) => this.botTool(name,args,"worker"),
     }, (worker,handlers) => {
-      const start = host.sessionStart(worker.resume, host.prompts());
+      const start = this.sessionStart(worker.resume, this.prompts());
       if (engine === "agy") {
-        const config = host.options.agyConfig?.(host.profile, worker);
+        const config = this.options.agyConfig?.(this.profile, worker);
         if (config?.transport !== "acp" || !config.acpHome) throw new Error("Antigravity worker runtime unavailable.");
-        return new AgyAcpHead({ ...config, acpHome: join(config.acpHome, "workers", basename(worker.acpHome!)), skillRoots: start.skillRoots, addDirs: host.owner.options.worktree?.()?.addDirs }, handlers);
+        return new AgyAcpHead({ ...config, acpHome: join(config.acpHome, "workers", basename(worker.acpHome!)), skillRoots: start.skillRoots, addDirs: this.owner.options.worktree?.()?.addDirs }, handlers);
       }
-      const base = host.options.codexConfig?.(host.profile, { ...start, sessionId: worker.sessionId, resume: worker.resume, systemPrompt: worker.systemPrompt ?? "", workerInstructions: worker.systemPrompt ?? "", codexModel: worker.model ?? null, effort: worker.effort ?? null, routinesFile: null });
+      const base = this.options.codexConfig?.(this.profile, { ...start, sessionId: worker.sessionId, resume: worker.resume, systemPrompt: worker.systemPrompt ?? "", workerInstructions: worker.systemPrompt ?? "", codexModel: worker.model ?? null, effort: worker.effort ?? null, routinesFile: null });
       if (!base || !worker.workerNotify) throw new Error("Codex worker runtime unavailable.");
       const head = new CodexHead({ ...base, cwd: worker.cwd, threads: new CodexThreads(worker.acpHome!), strictResume: worker.resume,
         instructions: worker.systemPrompt ?? "", workerInstructions: null, model: worker.model, effort: worker.effort, componentEditor: null,

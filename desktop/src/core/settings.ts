@@ -55,6 +55,7 @@ export function codexWorkerDefaults(value: unknown): { model: string | null; eff
 
 /** What the Settings page shows (every value with its default filled in). */
 export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES)[number] = "en"): SettingsView {
+  const routes = WorkerRoutes.safeParse(raw.workerRoutes);
   const size = int(raw.chatAvatarSizeChoice);
   const stall = int(raw.stallReminderMinutes);
   return {
@@ -79,7 +80,7 @@ export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES
     agyPermissionSessions: [],
     codexWorkersFollow: bool(raw.codexWorkersFollow, true),
     codexWorkers: codexWorkerDefaults(raw.codexWorkerChoice),
-    ...(raw.workerRoutes !== undefined && WorkerRoutes.safeParse(raw.workerRoutes).success ? { workerRoutes: WorkerRoutes.parse(raw.workerRoutes) } : {}),
+    ...(routes.success ? { workerRoutes: routes.data } : {}),
     agyWorkerModel: text(raw.agyWorkerModelDefault)?.trim().slice(0, 200) ?? null,
     agyWorkerEffort: oneOf(EFFORTS_BY_ENGINE.agy, raw.agyWorkerEffortDefault),
     componentEditorModel: claudeModelOrNull(raw.componentEditorModel) ?? DEFAULT_COMPONENT_EDITOR_MODEL,

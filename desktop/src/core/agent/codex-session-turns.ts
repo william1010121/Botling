@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 import type { StreamItem } from "./stream";
 import { movedTaskError, type WorkerInfo, type WorkerOwner, type WorkerSendResult } from "./workers";
 import { type ComponentEditorAdapter } from "./component-editor";
+import { WORKER_TOOLS } from "./codex-types";
 import { isBotTool } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { readCodexModels, resolveCodexModel } from "./codex-models";
@@ -59,6 +60,7 @@ export interface CodexTurnsHost {
 export class CodexSessionTurns {
   private nextId = 1;
   private tokensAtTurnStart: TokenUsage = noTokens();
+  private startingTools = new Map<string, string>();
   private toolReplies = new Map<string, { intent: string; response: Record<string, unknown> }>();
   private pending = false;
   /** A coordinator turn is ending: a report waits for next(), which decides what goes first. */
@@ -233,6 +235,7 @@ export class CodexSessionTurns {
     this.report = { id: report.id, run: report.run };
     this.turn = { id: null, waitingSteers: [], interruptAsked: false, interruptSent: false, said: [] };
     const payload = reportPayload(report, { name: r.name, threadId: r.conversationId, turnId: typeof r.engineData.turn === "string" ? r.engineData.turn : null, reconciliationAttempt: r.report.attempts });
+    if (r.engine !== "codex" && r.adapter !== "component-editor") Object.assign(payload, { engine: r.engine });
     const params: Record<string, unknown> = {
       threadId: this.threadId, input: [], toolOutput: { name: "app_task_result", namespace: null, output: JSON.stringify(payload, null, 2) }, environments: [],
     };
@@ -452,7 +455,7 @@ export class CodexSessionTurns {
         try { return [{ kind: "write", value: reply(this.config.workerNotify(args), true) }]; }
         catch (error) { return [{ kind: "write", value: reply({ error: (error as Error).message }, false) }]; }
       }
-      if (tool && isBotTool(tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
+      if (tool && isBotTool(tool) && WORKER_TOOLS.some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
     }
     if (tool && isBotTool(tool)) {
@@ -483,6 +486,8 @@ export class CodexSessionTurns {
     // call identity or intent under that key is a collision, never another execution.
     const cacheKey = JSON.stringify([this.config.ownerSession ?? null, this.threadId, params.turnId ?? null, rpcId]);
     const intent = JSON.stringify([tool, params.callId ?? null, args]);
+    const starting = this.startingTools.get(cacheKey);
+    if (starting !== undefined) return starting === intent ? [] : [{ kind: "write", value: reply({ error: "RPC identity collision." }, false) }];
     const known = this.toolReplies.get(cacheKey);
     if (known) return [{ kind: "write", value: known.intent === intent ? known.response
       : reply({ error: "RPC identity was reused with different tool intent; nothing was executed." }, false) }];
@@ -516,6 +521,7 @@ export class CodexSessionTurns {
         this.toolReplies.set(cacheKey, { intent, response: refused });
         return [{ kind: "write", value: refused }];
       }
+      if (args.role && args.engine !== undefined && args.engine !== "claude") return [{ kind: "write", value: reply({ error: "The component editor requires Claude." }, false) }];
       if (!args.role) {
         let route;
         try { route = this.core.route(args); }
@@ -523,9 +529,9 @@ export class CodexSessionTurns {
         if (route.kind !== "codex-thread") {
           const output = this.config.asyncOutput;
           if (!output) return [{ kind: "write", value: reply({ error: "Worker transport unavailable." }, false) }];
-          const pending = reply({ status: "starting" }, true);
-          this.toolReplies.set(cacheKey, { intent, response: pending });
+          this.startingTools.set(cacheKey, intent);
           const finish = (value: Record<string, unknown>) => {
+            this.startingTools.delete(cacheKey);
             this.toolReplies.set(cacheKey, { intent, response: value });
             output([{ kind: "write", value }, ...this.take(), ...this.pendingChanged()]);
           };
@@ -677,6 +683,7 @@ export class CodexSessionTurns {
   /** The app-server went away: its workers' runs end with it (their reports wait for the next head). */
   exited(reason: string): CodexOutput[] {
     this.stopped = true;
+    if (this.core.all().some(r => r.adapter === "agy-acp" || r.adapter === "claude-process")) void this.core.close();
     this.threads.exited(reason.trim() || "The Codex app-server ended while this worker was at work.");
     return this.take();
   }
