@@ -494,19 +494,6 @@ describe("pressing the switch of a board with no summary asks for one", () => {
     expect(asks).toEqual([["u2", bot]]);
   });
 
-  it("a second press while it is busy does nothing: no event, no second ask (a double tap, a state in between)", () => {
-    refresh([]);
-    const heard = vi.fn();
-    list.addEventListener("ccb-board-ask", heard);
-    const press = buttonOf("a")!;
-    press.click();
-    press.click();
-    refresh([], { working: true });
-    buttonOf("a")!.click();
-    expect(heard).toHaveBeenCalledTimes(1);
-    expect(asks).toHaveLength(1);
-  });
-
   it("while it is busy the rows stay as they are (nothing folded, no card): asking costs the board nothing", () => {
     refresh([]);
     buttonOf("a")!.click();
@@ -656,21 +643,6 @@ describe("a failed ask", () => {
     expect(buttonOf("a")!.dataset.mode).toBe("idle");
   });
 
-  it("a press that is never answered turns failed at the limit by itself: no later state of the chat is needed to show it", async () => {
-    vi.useFakeTimers();
-    try {
-      refresh([]);
-      buttonOf("a")!.click();
-      await Promise.resolve();
-      vi.advanceTimersByTime(ASK_LIMIT_MS - 1000);
-      expect(buttonOf("a")!.dataset.mode).toBe("busy");
-      vi.advanceTimersByTime(2000);
-      expect(buttonOf("a")!.dataset.mode).toBe("failed");
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("a press answered before the limit: the limit's timer then draws nothing again (it sorts only for an ask still waiting)", async () => {
     vi.useFakeTimers();
     try {
@@ -711,13 +683,6 @@ describe("a failed ask", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("before anything is being written (the plugin has not drawn its first state yet) the press stays busy: only a summary that was written and went away ends it", () => {
-    refresh([]);
-    buttonOf("a")!.click();
-    refresh([], { working: true });
-    expect(buttonOf("a")!.dataset.mode).toBe("busy");
   });
 
   it("a press that is never answered (no summary, no failure) is a failure after the limit, not a spinner for good", () => {
@@ -859,19 +824,6 @@ describe("a stale summary: a second button asks again, the toggle is untouched",
       expect(folded()).toEqual(["a", "b", "c"]);
       expect(summary()!.hidden).toBe(false);
       await Promise.resolve();
-    });
-
-    it("a second press while it is busy does nothing: no event, no second ask (a double tap, a state in between)", () => {
-      stale();
-      refresh([past()]);
-      const heard = vi.fn();
-      list.addEventListener("ccb-board-ask", heard);
-      redoOf("a")!.click();
-      redoOf("a")!.click();
-      refresh([past()], { working: true });
-      redoOf("a")!.click();
-      expect(heard).toHaveBeenCalledTimes(1);
-      expect(asks).toHaveLength(1);
     });
 
     it("the toggle works while it is busy (the old summary or the rows can be looked at), and the busy button stays", () => {
@@ -1017,13 +969,6 @@ describe("a stale summary: a second button asks again, the toggle is untouched",
       }
     });
 
-    it("before anything is written (the plugin has not drawn its first state yet) it stays busy: only a summary that was written and went away ends it", () => {
-      stale();
-      refresh([past()]);
-      redoOf("a")!.click();
-      refresh([past()], { working: true });
-      expect(redoOf("a")!.dataset.mode).toBe("busy");
-    });
   });
 
   describe("failing", () => {
@@ -1070,22 +1015,6 @@ describe("a stale summary: a second button asks again, the toggle is untouched",
       expect(asks).toHaveLength(1);
     });
 
-    it("a press that is never answered turns failed at the limit by itself: no later state of the chat is needed", async () => {
-      vi.useFakeTimers();
-      try {
-        stale();
-        refresh([past()]);
-        redoOf("a")!.click();
-        await Promise.resolve();
-        vi.advanceTimersByTime(ASK_LIMIT_MS - 1000);
-        expect(redoOf("a")!.dataset.mode).toBe("busy");
-        vi.advanceTimersByTime(2000);
-        expect(redoOf("a")!.dataset.mode).toBe("failed");
-        expect(buttonOf("a")!.dataset.mode).toBe("summary");
-      } finally {
-        vi.useRealTimers();
-      }
-    });
   });
 
   describe("where it is not", () => {
@@ -1325,5 +1254,51 @@ describe("probes (mutation batch of the stale summary)", () => {
     refresh([]);
     // The press was answered by the summary (your line u), so nothing is waiting any more.
     expect(buttonOf("a")!.dataset.mode).toBe("idle");
+  });
+});
+
+// The two buttons that ask for a summary are pressed alike: the switch of a board with no summary, and the second button beside a stale one.
+const askers = [
+  { name: "the switch of a board with no summary", decorations: (): DecorationView[] => [], prep: () => {}, button: () => buttonOf("a"), toggleAfterFail: "failed" },
+  { name: "the second button beside a stale summary", decorations: (): DecorationView[] => [past()], prep: () => { status = { status: "stale", run: 5 }; }, button: () => redoOf("a"), toggleAfterFail: "summary" },
+];
+describe.each(askers)("pressing $name", ({ decorations, prep, button: pressed, toggleAfterFail }) => {
+  it("a second press while it is busy does nothing: no event, no second ask (a double tap, a state in between)", () => {
+    prep();
+    refresh(decorations());
+    const heard = vi.fn();
+    list.addEventListener("ccb-board-ask", heard);
+    const press = pressed()!;
+    press.click();
+    press.click();
+    refresh(decorations(), { working: true });
+    pressed()!.click();
+    expect(heard).toHaveBeenCalledTimes(1);
+    expect(asks).toHaveLength(1);
+  });
+
+  it("before anything is being written (the plugin has not drawn its first state yet) the press stays busy: only a summary that was written and went away ends it", () => {
+    prep();
+    refresh(decorations());
+    pressed()!.click();
+    refresh(decorations(), { working: true });
+    expect(pressed()!.dataset.mode).toBe("busy");
+  });
+
+  it("a press that is never answered turns failed at the limit by itself: no later state of the chat is needed to show it", async () => {
+    vi.useFakeTimers();
+    try {
+      prep();
+      refresh(decorations());
+      pressed()!.click();
+      await Promise.resolve();
+      vi.advanceTimersByTime(ASK_LIMIT_MS - 1000);
+      expect(pressed()!.dataset.mode).toBe("busy");
+      vi.advanceTimersByTime(2000);
+      expect(pressed()!.dataset.mode).toBe("failed");
+      expect(buttonOf("a")!.dataset.mode).toBe(toggleAfterFail);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
