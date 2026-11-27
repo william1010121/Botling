@@ -43,7 +43,7 @@ for (const coordinator of engines) it(`${coordinator} dispatches the default or 
     const out: CodexOutput[] = [];
     const session = new CodexSession({ cwd:home, instructions:"test", workerInstructions:"worker", model:null,
       effort:null, workerModel:null, resumeThread:null, restoredWorkers:[], workerModels:()=>null, ownerSession:"owner",
-      workerCore, asyncOutput:items=>out.push(...items) });
+      workerCore: options => workerCore(options, {}), asyncOutput:items=>out.push(...items) });
     session.start();
     session.receive(JSON.stringify({id:1,result:{}}));
     session.receive(JSON.stringify({id:2,result:{thread:{id:"coordinator"}}}));
@@ -123,7 +123,7 @@ it("a Codex coordinator receives a Claude Opus worker's report, then an unavaila
     agyConfig:(_p,c)=>{ expect(c).toMatchObject({worker:true,model:"gemini-4-neon-high",effort:null,bypassPermissions:false}); throw Error("ACP unavailable in fixture"); },
     emit(){},log(){},approvalTimeoutMs:100,idleMs:60000,interruptGraceMs:10 });
   const session = new CodexSession({cwd:dir,instructions:"test",workerInstructions:"worker",model:"gpt-6.2-sol",effort:"xhigh",
-    resumeThread:null,workerModel:null,restoredWorkers:[],ownerSession:"owner",workerCore:bot.workers.workerCore,asyncOutput:items=>out.push(...items)});
+    resumeThread:null,workerModel:null,restoredWorkers:[],ownerSession:"owner",workerCore:options => bot.workers.workerCore(options,{}),asyncOutput:items=>out.push(...items)});
   let seq=100;
   const dispatch = async (engine:string, model:string) => {
     const id = ++seq;
