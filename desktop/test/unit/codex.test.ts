@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CodexSession, CodexThreads, handbackFallback, MANAGED_TOOL_SIGNATURE, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
 import { INTERRUPTED_REPORT, NO_REPORT, WorkerCore } from "../../src/core/worker-core";
+import { Bot } from "../../src/core/bot";
+import { ProcessLedger } from "../../src/core/process/ledger";
+import { mainProfile } from "../../src/core/store/workspace";
 import { desktop, tempDir } from "../helpers";
 
 const recordings: Record<string, string[]> = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "codex-recordings.json"), "utf8"));
@@ -463,6 +466,61 @@ it("takes an effort on app_handoff: the handoff's, else the Codex workers' setti
   const request = handed.writes.find((write) => write.method === "thread/start");
   const started = new Out(coordinatorOnly.receive(JSON.stringify({ id: request.id, result: { thread: { id: "w" } } })));
   expect(started.writes.find((write) => write.method === "turn/start").params.effort).toBe("medium");
+});
+
+it("dispatches discovery and updates advertised models only for the active coordinator turn", async () => {
+  const dir = tempDir("codex-discovery-turn");
+  const profile = mainProfile(dir);
+  mkdirSync(profile.storeDir, { recursive: true });
+  let queries = 0;
+  const bot = new Bot({
+    profile, deferStartup: true, ledger: new ProcessLedger(join(dir, "ledger.json")),
+    headConfig() { throw Error("Unexpected engine launch"); }, prompts() { throw Error("Unexpected prompt"); },
+    emit() {}, log() {}, approvalTimeoutMs: 100, idleMs: 60000, interruptGraceMs: 10,
+    engineModels: async () => {
+      const id = `preview-${++queries}`;
+      return { status: "ready", source: "fixture", message: "", models: [{ id, name: id, efforts: null, isDefault: false }] };
+    },
+  });
+  const session = new CodexSession(config({ workerCore: options => bot.workers.workerCore(options, {}) }));
+  const query = async (turnId?: string | null) => {
+    const request = JSON.parse(toolCall("app_list_models", { engine: "codex" }));
+    request.params.turnId = turnId;
+    const outputs = session.receive(JSON.stringify(request));
+    for (const output of outputs) {
+      if (output.kind === "browser") await bot.botTool(output.tool, output.args, output.worker ? "worker" : "coordinator");
+    }
+    return outputs;
+  };
+  const refused = [expect.objectContaining({ kind: "write", value: expect.objectContaining({ result: expect.objectContaining({ success: false }) }) })];
+  try {
+    ready(session);
+    session.send("First catalog");
+    // The turn exists but Codex hasn't confirmed its id. Two null ids cannot authorize a call.
+    expect(await query(null)).toEqual(refused);
+    session.receive(note("turn/started", { threadId: COORD, turn: { id: "t1" } }));
+    await query("t1");
+    expect(queries).toBe(1);
+    session.receive(note("turn/completed", { threadId: COORD, turn: { id: "t1", status: "completed" } }));
+    expect(await query("t1")).toEqual(refused);
+    session.send("Next catalog");
+    session.receive(note("turn/started", { threadId: COORD, turn: { id: "t2" } }));
+    expect(await query("t1")).toEqual(refused);
+    expect(await query()).toEqual(refused);
+    expect(queries).toBe(1);
+    expect(session.core.isAdvertisedModel("codex", "preview-1")).toBe(true);
+    expect(session.core.isAdvertisedModel("codex", "preview-2")).toBe(false);
+
+    await query("t2");
+    session.interrupt();
+    expect(await query("t2")).toEqual(refused);
+    expect(queries).toBe(2);
+    expect(session.core.isAdvertisedModel("codex", "preview-2")).toBe(true);
+    expect(session.core.isAdvertisedModel("codex", "preview-1")).toBe(false);
+  } finally {
+    await session.core.close();
+    await bot.shutdown({ tidy: false });
+  }
 });
 
 it("takes a Codex model on app_handoff (a listed slug, or a short name like luna); the worker's thread starts on it", () => {

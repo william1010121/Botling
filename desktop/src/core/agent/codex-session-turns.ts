@@ -508,7 +508,13 @@ export class CodexSessionTurns {
       const response = reply({ error: "App handoff tools are available only to the active coordinator." }, false);
       return [{ kind: "write", value: response }];
     }
-    if (tool === LIST_MODELS_TOOL) return [{ kind: "browser", rpcId, tool, args }];
+    if (tool === LIST_MODELS_TOOL) {
+      const turn = this.turn;
+      if (!turn?.id || turn.interruptAsked || params.turnId !== turn.id) {
+        return [{ kind: "write", value: reply({ error: "Model discovery requires the current Codex coordinator turn." }, false) }];
+      }
+      return [{ kind: "browser", rpcId, tool, args }];
+    }
     if (tool === "app_monitor_start" && (!this.turn || params.turnId !== this.turn.id)) {
       return [{ kind: "write", value: reply({ error: "A monitor must be created by the current owning Codex turn." }, false) }];
     }
