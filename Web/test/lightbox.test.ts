@@ -30,6 +30,18 @@ beforeEach(() => {
   document.body.innerHTML = "";
 });
 
+it("opens a linked HTML report once in the app when its button is pressed", () => {
+  const url = "file:///p/.bot/artifacts/results.html";
+  const title = "Results";
+  const row = messageElement(message({
+    text: `[Results](${url})`,
+    previews: [{ name: "網頁預覽卡片", data: JSON.stringify({ report: "html", url, title, name: "results.html" }) }],
+  }), {});
+  document.body.append(row);
+  row.querySelector<HTMLElement>(".report-open span")!.click();
+  expect(sent).toEqual([{ type: "openReport", url, label: title }]);
+});
+
 describe("image lightbox", () => {
   it("opens over the chat when an image in a reply is clicked, and posts no window", () => {
     const row = messageElement(message({ text: "Here:\n\n![Login screen](file:///p/.bot/artifacts/login.png)" }), {});
