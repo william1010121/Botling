@@ -1,6 +1,6 @@
 // The workspace's change watch (core/workspace.ts, `workspace.onChange` for plugins): it tells only
 // while someone listens, only what changed since the last thing told (or since listening began),
-// and its stamp moves exactly when it tells. The protocol is spec/models/workspace.
+// and its stamp moves exactly when it tells.
 import { describe, expect, it } from "vitest";
 import { currentChat, WorkspaceWatch, type WorkspaceDigest } from "../../src/core/workspace";
 

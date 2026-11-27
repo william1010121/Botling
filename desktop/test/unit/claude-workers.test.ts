@@ -762,7 +762,7 @@ describe("a Monitor the worker started (2026-11-18: workers may use Monitor; the
     } finally { delete process.env.BOTLING_MONITOR_GRACE_MS; }
   });
 
-  // monitor-fix2: a held good report is never lost, and the oldest Monitor's cap decides once (WorkerProcess.tla MonExpire).
+  // monitor-fix2: a held good report is never lost, and the oldest Monitor's cap decides once.
   const HOLD_MS = BACKGROUND_WAIT_CAP_MS + 60_000;
   const monitorAgain = { kind: "backgroundStarted", id: "mon2", description: "watch the disk", monitor: true };
   const secondEnded = { kind: "subagentEnded", id: "mon2", status: "completed", summary: null };
@@ -1130,7 +1130,7 @@ describe("a background command the worker started holds its report back (no repo
   });
 });
 
-describe("a held run and the tree checks of earlier processes (spec/models/worker/WorkerProcess.tla)", () => {
+describe("a held run and the tree checks of earlier processes", () => {
   it("an earlier process's tree check answering late leaves a run held for the closing process alone", async () => {
     const h = harness(undefined, { keepAliveMs: 10 });
     const { task_id } = await h.workers.tool("app_handoff", { instructions: "Run one" }) as any;

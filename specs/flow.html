@@ -1044,7 +1044,6 @@
             <th style="width: 220px;">狀態名稱</th>
             <th>行為語意與進入條件</th>
             <th style="width: 140px;">截圖關聯</th>
-            <th style="width: 120px;">形式化模型</th>
           </tr>
         </thead>
         <tbody id="matrixTableBody">
@@ -1118,7 +1117,6 @@
         desc: "應用程式啟動後的初始對話待命狀態。展示歡迎計數沙箱卡片與已就緒的空白訊息輸入框。",
         preCond: "Electron 主程序就緒且核心完成本地儲存庫載入。",
         img: "screens/S1.png",
-        tla: "Worker.tla (Init)",
         transitions: [
           { to: "S2", action: "發送訊息 (Enter / say)", label: "使用者送出 Prompt" },
           { to: "S4", action: "切換白板 (click Board)", label: "切換為多卡片平鋪視圖" },
@@ -1135,7 +1133,6 @@
         desc: "使用者送出 Prompt 後，長駐 Head 程序串流輸出回覆。狀態條顯示 Writing…，輸入框可響應 Escape 中斷。",
         preCond: "S1 待命狀態送出訊息或觸發新回合對話。",
         img: "screens/S2.png",
-        tla: "Worker.tla (Running)",
         transitions: [
           { to: "S3", action: "串流完成 (turnCompleted)", label: "核心完成回覆生成" },
           { to: "E1", action: "程序中斷 (Escape / SIGKILL)", label: "使用者強制中斷或程序意外終止" }
@@ -1151,7 +1148,6 @@
         desc: "回覆完成沉澱。展示 Markdown 格式化成果、程式碼區塊或產出物連結，輸入框重新恢復待命狀態。",
         preCond: "S2 串流產生結束並將訊息沉澱至 projects/chat.json。",
         img: "screens/S3.png",
-        tla: "Worker.tla (Done)",
         transitions: [
           { to: "S1", action: "開新對話 (newChat)", label: "清空對話或切換主題" },
           { to: "S6", action: "派發子代理 (dispatchWorker)", label: "呼叫非同步背景子代理任務" },
@@ -1168,7 +1164,6 @@
         desc: "點擊頂部 Board/Whiteboard 切換鍵進入。展示元件卡片平鋪磁貼視圖，保持居中且無需手動圖釘釘選。",
         preCond: "主視窗處於 Shell 介面，使用者點擊 Board 頁籤。",
         img: "screens/S4.png",
-        tla: "BoardNavigation.spec",
         transitions: [
           { to: "S1", action: "切換對話 (click Chat)", label: "返回對話主視圖" },
           { to: "M1", action: "點開卡片 (openCard)", label: "沙箱檢視個別卡片" }
@@ -1184,7 +1179,6 @@
         desc: "點擊側邊欄齒輪圖示呼出。提供 AI 模型選擇、Token 消耗用量統計、沙箱權限授予與工作區路徑配置。",
         preCond: "點擊側邊欄 Quick Settings 齒輪按鈕。",
         img: "screens/S5.png",
-        tla: "SettingsView.ts",
         transitions: [
           { to: "S1", action: "關閉面板 (closeSettings)", label: "套用設定並返回主介面" }
         ]
@@ -1199,7 +1193,6 @@
         desc: "Coordinator 派發非同步 subagent 執行。狀態投影為 running 晶片，帳本原子寫入 worker-ledger.json。",
         preCond: "Coordinator 呼叫 launch(WorkerLedgerRecord)。",
         img: "screens/S6.png",
-        tla: "Worker.tla (DispatchReport)",
         transitions: [
           { to: "S3", action: "報告交付 (deliverReport)", label: "子代理回報執行成果" },
           { to: "E2", action: "審批超時 (tries >= 2)", label: "超過重試次數轉為 unresolved" }
@@ -1215,7 +1208,6 @@
         desc: "硬化隔離的卡片/元件 iframe 環境。透過 FrameBroker 與 postMessage 嚴格限制跨域通訊與本機檔案存取。",
         preCond: "對話或白板中觸發沙箱元件卡片載入。",
         img: "screens/M1.png",
-        tla: "FrameBroker.spec",
         transitions: [
           { to: "S3", action: "返回對話 (dismissCard)", label: "收合卡片返回對話視圖" }
         ]
@@ -1230,7 +1222,6 @@
         desc: "底層 Head 程序意外收到 SIGKILL 或異常退出。介面呈現紅色警告標註，觸發原子復原狀態機並防止 PIDs 誤殺。",
         preCond: "子程序退出代碼 != 0 或被操作員 Escape 終止。",
         img: "screens/E1.png",
-        tla: "Restart.tla (CrashRecovery)",
         transitions: [
           { to: "S1", action: "重啟引擎 (restartHead)", label: "自動或手動重新啟動 Agent" }
         ]
@@ -1245,7 +1236,6 @@
         desc: "在 Checkpoint 審批模式下超過重試上限（tries >= 2），rep 狀態自動轉為 unresolved，UI 渲染熔斷防護卡片。",
         preCond: "Coordinator 在 checkpoint 交付嘗試兩次後仍未審批。",
         img: "screens/E2.png",
-        tla: "Worker.tla (BoundedDelivery)",
         transitions: [
           { to: "S1", action: "人工干預 (operatorReset)", label: "操作員手動審查並覆寫狀態" }
         ]
@@ -1260,7 +1250,6 @@
         desc: "外部模型 API 發生連線中斷或 TLS 交握超時，系統啟動指數退避重試計時器並在前端給出離線提示。",
         preCond: "外部 HTTP/WS 連線失敗且退避重試次數耗盡。",
         img: "screens/E3.png",
-        tla: "NetworkBreaker.tla (Draft)",
         transitions: [
           { to: "S1", action: "網絡重連 (reconnect)", label: "網絡恢復後重新連線" }
         ]
@@ -1365,7 +1354,6 @@
           <td><strong>${item.name}</strong></td>
           <td style="color: var(--text-muted);">${item.desc}</td>
           <td><code>specs/screens/${item.id}.png</code></td>
-          <td><code style="color: #60a5fa;">${item.tla}</code></td>
         `;
         tr.style.cursor = "pointer";
         tr.onclick = () => openInspector(item.id);

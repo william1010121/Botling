@@ -1,8 +1,8 @@
-# Architecture Specification: Data Models, State Machines & Formal Verification
+# Architecture Specification: Data Models & State Machines
 
 ## 1. Document Context & Purpose
 
-This specification defines the core data contracts, state machines, invariants, and formal verification models of **Botling**. Specifically, it covers:
+This specification defines the core data contracts, state machines and invariants of **Botling**. Specifically, it covers:
 1. **`WorkerLedgerRecord` v3**: The canonical durable record for all background and delegated AI worker tasks.
 2. **Bot Session & File-First Memory Data Models**: `BotSessionState`, `SessionWarmCacheEntry`, and markdown `.bot/memory.md` storage.
 3. **State Projections**: The deterministic mapping functions from core ledger state to UI and subsystem views.
@@ -10,10 +10,6 @@ This specification defines the core data contracts, state machines, invariants, 
    - Bot Session & Warm Cache Lifecycle (`stateDiagram-v2`).
    - Worker Lifecycle State Machine (`stateDiagram-v2`).
    - Worker Report Delivery State Machine (`stateDiagram-v2`).
-5. **Formal Verification Models (TLA+)**:
-   - `specs/tla/BotSessionLifecycle.tla`: Cache consistency, memory bounds, single-writer locks, and zero data loss during cache eviction.
-   - `spec/models/worker/Worker.tla`: Concurrency, lifecycle, cancellation, and report handoff invariants.
-   - `spec/models/restart/Restart.tla`: Crash resilience, shutdown continuation journaling, and at-most-once recovery semantics.
 
 ---
 
@@ -253,84 +249,3 @@ stateDiagram-v2
     Unresolved --> [*]
     Routed --> [*]
 ```
-
----
-
-## 6. Formal Verification with TLA+
-
-Botling's critical distributed concurrency protocols and cache lifecycle models are formally verified using TLA+ model checking (TLC).
-
-### 6.1 Bot Session & Warm Cache Protocol (`BotSessionLifecycle.tla`)
-
-- **Specification Location**: `specs/tla/BotSessionLifecycle.tla`
-- **Config**: `specs/tla/BotSessionLifecycle.cfg`
-- **Checker**: `spec/tools/tlc.sh specs/tla/BotSessionLifecycle.tla`
-- **Real-world Component**: `desktop/src/core/session/`, `desktop/src/core/shared-core/`
-
-#### Model State Variables
-- `sessionState`: `[Sessions -> {"closed", "idle", "busy", "waiting_approval", "checkpointing"}]`
-- `cacheStatus`: `[Sessions -> {"cold", "warming", "warm", "evicting"}]`
-- `cacheDirty`: `[Sessions -> BOOLEAN]` (Tracks unpersisted memory modifications)
-- `cacheMem`: `[Sessions -> Nat]` (In-memory memory.md version counter)
-- `diskMem`: `[Sessions -> Nat]` (Persisted disk version counter)
-- `diskLock`: `[Sessions -> BOOLEAN]` (Workspace `core.lock` ownership)
-- `turnCount`: `[Sessions -> Nat]` (Bounded turn count)
-
-#### Formally Verified Invariants
-
-| Invariant Name | Mathematical Formula | Architectural Guarantee |
-|---|---|---|
-| **`SingleWriterIntegrity`** | $\forall s: (\text{cacheDirty}[s] \lor \text{sessionState}[s] \in \{\text{"busy"}, \dots\}) \implies \text{diskLock}[s]$ | Memory note updates and turn execution strictly require exclusive workspace lock ownership. |
-| **`CacheConsistency`** | $\forall s: (\text{cacheStatus}[s] = \text{"warm"} \land \neg\text{cacheDirty}[s]) \implies (\text{cacheMem}[s] = \text{diskMem}[s])$ | Clean warm cache in memory always matches durable disk contents. |
-| **`NoExecutionWhileCold`** | $\forall s: \text{sessionState}[s] \in \{\text{"busy"}, \text{"waiting_approval"}, \text{"checkpointing"}\} \implies \text{cacheStatus}[s] = \text{"warm"}$ | Execution cannot proceed while cache is cold, warming, or evicting. |
-| **`NoDirtyDataLost`** | $\forall s: (\text{cacheStatus}[s] = \text{"cold"}) \implies (\neg\text{cacheDirty}[s] \land \text{sessionState}[s] = \text{"closed"})$ | Cache eviction flushes all dirty memory notes before transitioning to cold; zero data loss. |
-| **`MemoryBudgetBound`** | $\text{WarmedCount} \le \text{MaxWarmSessions}$ | Resident warm cache sessions never exceed the configured memory budget. |
-
-*TLC Model Check Results*: Complete state graph explored (541 generated states, 216 distinct states, search depth 27) with 0 errors.
-
----
-
-### 6.2 Worker Lifecycle Protocol (`Worker.tla`)
-
-- **Specification Location**: `spec/models/worker/Worker.tla`
-- **Config**: `spec/models/worker/Worker.cfg`
-- **Driver / Conformance Test**: `spec/driver/worker-driver.ts`, `spec/tests/worker.spec.test.ts`
-- **Real-world Component**: `desktop/src/core/worker-core/core.ts`
-
-#### Model State Variables
-- `wk`: Function mapping each worker slot $x \in Workers$ to its record:
-  - `status`, `run`, `rep`, `tries`, `queued`, `active`, `cleanup`, `recovery`, `stale`, `op`, `pend`, `owned`.
-- `crashes`: Bounded counter ($0 \dots MaxCrash$) of host crash events.
-
-#### Verified Safety Invariants
-
-| Invariant Name | Mathematical Formula | Architectural Guarantee |
-|---|---|---|
-| **`OneLiveRun`** | $\forall x: wk[x].status = \text{"running"} \implies \neg wk[x].stale$ | No worker starts a new run while a previous process of that worker is still active. |
-| **`StaleIsGuarded`**| $\forall x: wk[x].stale \implies (wk[x].recovery \lor wk[x].cleanup = \text{"pending"})$ | Any unconfirmed/stale process forces a cleanup barrier or recovery check before further execution. |
-| **`OwedOnlyEnded`** | $\forall x: wk[x].rep \in \{\text{"pending"}, \text{"dispatching"}, \text{"delivered"}\} \implies wk[x].status \in \{\text{"done"}, \text{"failed"}\}$ | Reports are only generated and owed for terminated runs. |
-| **`NoFalseFailed`** | $\forall x: wk[x].status = \text{"done"} \land Chip(wk[x]) \neq \text{"completed"} \implies (wk[x].cleanup = \text{"failed"} \lor wk[x].rep = \text{"unresolved"})$ | A successfully completed run never displays as failed in the UI unless its cleanup failed or report was unresolved. |
-| **`OneTerminal`** | $[][\forall x: wk[x].status \in Ended \land wk'[x].run = wk[x].run \implies wk'[x].status = wk[x].status]_{vars}$ | A run's terminal status (`done`, `failed`, `stopped`, `interrupted`) is immutable for that run index. |
-| **`NoStaleOp`** | Enforces that an asynchronous cancel/stop requested for run $R$ never cancels a subsequent run $R+1$. | Eliminates the critical race condition patched in commit `3910341f`. |
-| **`ReportAtMostOnce`**| Enforces delivery limit ($tries < MaxShows$) and verifies reports are never presented after ownership handover. | Prevents duplicate report turns or cross-bot leakages. |
-
-#### Verified Liveness Properties
-- **`RunEnds`**: $\forall x: wk[x].status = \text{"running"} \leadsto wk[x].status \in Ended$ (Under weak fairness, any running worker eventually reaches a terminal state).
-- **`ReportSettles`**: $\forall x: wk[x].rep = \text{"pending"} \leadsto wk[x].rep \in \{\text{"delivered"}, \text{"acknowledged"}, \text{"unresolved"}, \text{"routed"}, \text{"none"}\}$ (Every pending report eventually settles).
-
----
-
-### 6.3 Restart Continuation Protocol (`Restart.tla`)
-
-- **Specification Location**: `spec/models/restart/Restart.tla`
-- **Config**: `spec/models/restart/Restart.cfg`
-- **Driver / Conformance Test**: `spec/driver/restart-driver.ts`, `spec/tests/restart.spec.test.ts`
-- **Real-world Component**: `desktop/src/core/restart-continuation.ts`, `Core.prepareRestart`
-
-#### Verified Invariants in `Restart.tla`
-
-1. **`AtMostOnce`**: $\forall b \in Bots: sent[b] \le 1$ (No bot continuation is ever delivered more than once across crashes).
-2. **`OnlyRealWork`**: $\forall b \in Bots: sent[b] > 0 \implies (busy[b] \land \neg own[b] \land stop[b] = \text{"ok"})$ (Resumes only cleanly stopped active work).
-3. **`ConfirmedOnly`**: $\forall b \in Bots: entry[b] \in \{\text{"claimed"}, \text{"dispatched"}\} \implies phase = \text{"ready"}$ (No continuation from incomplete journals).
-4. **`OthersNeverBlock`**: $\forall b \in Bots: told[b] \neq \text{"none"} \implies Cause(b, told[b])$ (Participant failures are strictly partitioned).
-5. **`BlockedIsTold`**: $\forall b \in Bots: entry[b] = \text{"blocked"} \implies told[b] \neq \text{"none"}$ (Held back tasks always communicate reasons).

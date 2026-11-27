@@ -13,7 +13,7 @@ Botling is a desktop AI developer assistant that coordinates multi-turn, multi-a
 During early versions and prototype iterations, monolithic and standard dual-process Electron topologies introduced severe operational liabilities:
 
 1. **Main Process Event-Loop Starvation**:
-   Running heavy Node.js tasks—such as AST parsing, TLA+ TLC model checking, massive JSON-RPC stream decoding, and concurrent child process pipe management—inside the Electron Main process blocked the Chromium UI event loop. This caused window beachballing, frozen text inputs, and dropped native menu events.
+   Running heavy Node.js tasks—such as AST parsing, massive JSON-RPC stream decoding, and concurrent child process pipe management—inside the Electron Main process blocked the Chromium UI event loop. This caused window beachballing, frozen text inputs, and dropped native menu events.
 
 2. **Unbounded Crash Blast Radius**:
    A fatal error or out-of-memory (OOM) fault inside an AI worker subprocess, CLI stream parser, or user plugin script could bring down the entire application process, instantly terminating all open terminal sessions, destroying active workspace state, and closing user windows.
@@ -80,7 +80,7 @@ We decouple Botling into a strict **Three-Process Topology** separating native w
 ## Consequences
 
 ### Positive
-- **Guaranteed UI Responsiveness**: Heavy agent activities (TLA+ model checking, large worktree diffs, multi-worker CLI stream parsing) run in the Core UtilityProcess, keeping the React UI thread completely unblocked.
+- **Guaranteed UI Responsiveness**: Heavy agent activities (large worktree diffs, multi-worker CLI stream parsing) run in the Core UtilityProcess, keeping the React UI thread completely unblocked.
 - **Fault Containment**: A crash, uncaught exception, or memory leak in an AI engine or background parser terminates only the UtilityProcess; the desktop UI remains intact, reporting an intelligible reconnection banner rather than crashing to the desktop.
 - **Robust Security Perimeter**: Untrusted code or user-provided web artifacts cannot break out of their opaque iframe sandbox to access Node.js APIs or the host filesystem.
 

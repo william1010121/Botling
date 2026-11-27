@@ -9,11 +9,10 @@ import type { Bot } from "../bot";
 import type { Engine } from "../heads";
 import {
   appRoutinesCall, CronSchedule, DAILY_SUMMARY, RoutineFile, routine, ScheduledRoutineStore, dueTime, fromRoutineRuns, legacyRoutineLines, routineDivider, routinePrompt,
-  routineStatus, routineTitle, routinesSpecState, scheduledRoutine, type Routine, type ScheduledRoutine,
+  routineStatus, routineTitle, scheduledRoutine, type Routine, type ScheduledRoutine,
 } from "../routines";
 import { fromRoutineLast, lastTime, type LastRun } from "../routine-last";
 import { fromRoutineWatches, nextWatchState, runWatch, watchCommand, watchPrompt, type WatchState } from "../routine-watch";
-import { specTrace } from "../spec-trace";
 import { fromSwiftDate as fromSwiftDateMs, newId, toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotStore } from "../store/bot-store";
 import type { BotContext } from "./context";
@@ -62,9 +61,7 @@ export class BotRoutines {
     const words = task.trim();
     const schedule = CronSchedule.parse(cron);
     if (!schedule || !words || !this.routineFile || this.readOnly || this.profile.problem) return false;
-    const specBefore = this.routinesSpec();
     if (!this.routineFile.load().some((job) => job.schedule.text === schedule.text && job.task === words)) this.routineFile.add(routine(schedule, words));
-    if (specBefore) specTrace("routines", "AddLegacy", { bot: this.id, cron, task: words, before: specBefore, after: this.routinesSpec() });
     this.routinesChanged();
     return true;
   }
@@ -93,13 +90,6 @@ export class BotRoutines {
       this.routinesShown = routinesKey(this.routinesView());
       this.routineError = error;
     }
-    const spec = this.routinesSpec();
-    if (spec) specTrace("routines", "Boot", { bot: this.id, after: spec });
-  }
-
-  /** Its routines for spec/models/routines' trace lines (null unless BOTLING_SPEC_TRACE is set). */
-  routinesSpec() {
-    return routinesSpecState(this.routineFile, this.routineRuns, this.scheduledStore);
   }
 
   /** The store Codex's `app_routines` uses (null for a partner: its primary's). */
@@ -176,13 +166,11 @@ export class BotRoutines {
   changeRoutine(args: Record<string, unknown>): ResultOf<"routines.change"> {
     if (this.options.primary) return this.options.primary.changeRoutine(args);
     if (!this.scheduledStore || this.readOnly) throw new ContractError("conflict", this.problem ?? "This bot's routines cannot be changed here.");
-    const specBefore = this.routinesSpec();
     try {
       this.scheduledStore.perform(args);
     } catch (error) {
       throw new ContractError("bad_request", (error as Error).message);
     }
-    if (specBefore) specTrace("routines", String(args.operation).replace(/^./, (c) => c.toUpperCase()), { bot: this.id, args, before: specBefore, after: this.routinesSpec() });
     this.routinesChanged();
     return this.routinesView();
   }
@@ -230,10 +218,8 @@ export class BotRoutines {
   checkRoutines(now = Date.now()) {
     if (this.options.primary || this.shuttingDown || this.readOnly || this.problem || this.profile.problem || !this.routineFile) return;
     const before = this.routineError;
-    const specBefore = this.routinesSpec();
     const { jobs, scheduled } = this.loadRoutines();
     let ran = false;
-    let noticed = false;
     for (const job of jobs) {
       if (!this.isDue(job, now)) continue;
       if (job.once) {
@@ -264,9 +250,8 @@ export class BotRoutines {
       ran = true;
     }
     this.forgetWatches(jobs, scheduled);
-    if (this.routineError && this.routineError !== this.routineTold) { this.notice(`Routines: ${this.routineError}`); noticed = true; }
+    if (this.routineError && this.routineError !== this.routineTold) this.notice(`Routines: ${this.routineError}`);
     this.routineTold = this.routineError;
-    if (specBefore) specTrace("routines", "Check", { bot: this.id, now, noticed, before: specBefore, after: this.routinesSpec() });
     // A job the bot wrote into routines.cron (or Codex's app_routines) shows in its chat without waiting for it to run.
     const view = this.routinesView(now);
     if (ran || this.routineError !== before || routinesKey(view) !== this.routinesShown) this.routinesChanged(view);

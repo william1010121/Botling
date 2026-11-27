@@ -17,12 +17,11 @@
 import { randomUUID } from "node:crypto";
 import type { CodexItem, WorkerDependency } from "../agent/codex";
 import { movedTaskError, type WorkerHost, type WorkerInfo, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
-import { specTrace } from "../spec-trace";
 import type { HandoffArgs, HandoffRequest, RecoverResult, WorkerAdapter } from "./adapter";
 import { classifyRun, ENGINE_NAMES, INTERRUPTED_REPORT } from "./classify";
 import type { WorkerAdapterKind, WorkerEvent } from "./events";
 import type { WorkerLedgerRecord, WorkerStore } from "./ledger";
-import { noReport, specView, traceStep, whenDone as then, WorkerLives, type Live, type Maybe } from "./lives";
+import { noReport, whenDone as then, WorkerLives, type Live, type Maybe } from "./lives";
 import type { LegacySources } from "./migrate";
 import { parseWorkerNote, wireStatus, workerNoteText, type AckPolicy, type WorkerNote, type WorkerReport } from "./report";
 import { reportOwed, workerState, type WorkerStatus } from "./status";
@@ -183,7 +182,6 @@ export class WorkerCore implements WorkerHost {
       this.records.set(record.id, record);
     }
     if (changed) this.save();
-    specTrace("worker", "Crash", { workers: [...this.records.values()].map(specView) });
   }
 
   private now() { return this.options.now?.() ?? Date.now(); }
@@ -306,7 +304,6 @@ export class WorkerCore implements WorkerHost {
         try { steered = adapter.steer(r, words); } catch (error) { this.options.log(`worker ${r.id}: steer failed: ${(error as Error).message}`); }
       }
       if (steered) {
-        traceStep("Steer", r);
         // The worker's own view shows the line, once, for every engine (adapters never do).
         if (live) this.onEvent(r.id, live, { type: "userText", text: words, from });
       }
@@ -314,14 +311,11 @@ export class WorkerCore implements WorkerHost {
     }
     if (r.cleanup === "pending") return { ok: false, busy: true, reason: "This worker is still cleaning up after its run; try again in a moment." };
     const run = r.run;
-    // Spec trace: with a recovery to wait for, Send is the step that asks for it and RecoverDone the one that launches.
-    const recovering = r.recovery === "required" || r.cleanup === "failed";
     return this.exclusive(r.id, () => {
-      if (recovering) traceStep("Send", r);
       return then(this.recover(r, adapter), (blocker) => {
-        if (blocker) { if (recovering) traceStep("RecoverDone", r); return { ok: false, reason: blocker }; }
+        if (blocker) return { ok: false, reason: blocker };
         if (this.closed || this.records.get(r.id) !== r || r.run !== run || r.status === "running") return WorkerCore.BUSY;
-        return then(this.launch(r, words, false, false, recovering ? "RecoverDone" : "Send"), (error): WorkerSendResult => (error ? { ok: false, reason: error } : { ok: true, how: "newRun", run: r.run }));
+        return then(this.launch(r, words, false, false), (error): WorkerSendResult => (error ? { ok: false, reason: error } : { ok: true, how: "newRun", run: r.run }));
       });
     }, () => WorkerCore.BUSY);
   }
@@ -341,7 +335,7 @@ export class WorkerCore implements WorkerHost {
     return this.exclusive(r.id, () => then(this.recover(r, adapter), (blocker) => {
       if (blocker) return { ok: false, reason: blocker };
       if (this.closed || this.records.get(r.id) !== r || r.run !== run || r.status !== "interrupted") return WorkerCore.BUSY;
-      return then(this.launch(r, words, false, true, "Resume"), (error): WorkerSendResult => (error ? { ok: false, reason: error } : { ok: true, how: "newRun", run: r.run }));
+      return then(this.launch(r, words, false, true), (error): WorkerSendResult => (error ? { ok: false, reason: error } : { ok: true, how: "newRun", run: r.run }));
     }), () => WorkerCore.BUSY);
   }
 
@@ -369,15 +363,10 @@ export class WorkerCore implements WorkerHost {
     const r = this.find(id);
     if (!r || this.closed) return Promise.resolve(false);
     const run = r.run;
-    // Spec trace: asked while an operation holds the worker, it runs later as RunQueued.
-    const waits = this.ops.has(r.id);
-    const stopping = Promise.resolve(this.exclusive(r.id, () => {
-      const step = waits ? "RunQueued" : "StopWorker";
-      if (this.closed || this.records.get(r.id) !== r || r.run !== run || r.status !== "running") { traceStep(step, r); return false; }
-      return then(this.stop(r, step), () => true);
+    return Promise.resolve(this.exclusive(r.id, () => {
+      if (this.closed || this.records.get(r.id) !== r || r.run !== run || r.status !== "running") return false;
+      return then(this.stop(r), () => true);
     }, "wait"));
-    if (waits) traceStep("StopWorker", r);
-    return stopping;
   }
 
   setWorkerOwner(id: string, owner: WorkerOwner | null): WorkerOwnerResult {
@@ -392,7 +381,6 @@ export class WorkerCore implements WorkerHost {
       this.queued.delete(r.id);
     }
     this.save();
-    if (owner) traceStep("SetOwner", r);
     if (owner) this.deliver(r);
     return { ok: true };
   }
@@ -471,7 +459,7 @@ export class WorkerCore implements WorkerHost {
     // Room is made among the others: the worker being made is never the one forgotten (with none forgettable it is
     // kept as one more; the ledger keeps it too, as a running record).
     this.trim(r.id);
-    const error = await this.exclusive(r.id, () => this.launch(r, instructions, true, false, "Handoff"), "wait");
+    const error = await this.exclusive(r.id, () => this.launch(r, instructions, true, false), "wait");
     if (error) throw new Error(error);
     return { accepted: true, task_id: r.id, run: r.run };
   }
@@ -550,7 +538,6 @@ export class WorkerCore implements WorkerHost {
     this.activeReports.delete(r.id);
     this.queued.delete(r.id);
     this.save();
-    traceStep("Checkpoint", r);
     return { task_id: r.id, run: r.run, outcome, evidence: args.evidence, ...(dependency ? { dependency_task_id: dependency } : {}) };
   }
 
@@ -564,7 +551,6 @@ export class WorkerCore implements WorkerHost {
     r.report.state = args.action === "acknowledge" ? "acknowledged" : "pending";
     if (args.action === "retry") r.report.attempts = 0;
     this.save();
-    traceStep("Reconcile", r, { action: args.action });
     if (args.action === "retry") this.deliver(r);
     return { task_id: r.id, run: r.run, action: args.action, taskReplayed: false };
   }
@@ -579,33 +565,25 @@ export class WorkerCore implements WorkerHost {
     // The run it is for is fixed now. It waits for the operation under way, then checks again: a cancel that run has
     // been followed by another meanwhile is stale and refused, never applied to the newer run.
     const target = r.run;
-    // Spec trace: asked while an operation holds the worker, it runs later as RunQueued.
-    const waits = this.ops.has(r.id);
-    const cancelling = this.exclusive(r.id, () => {
-      const step = waits ? "RunQueued" : "Cancel";
+    return this.exclusive(r.id, () => {
       if (this.closed) throw new Error("Workers are closed: the app is stopping.");
-      try { this.owned(id, target); } catch (error) { traceStep(step, r); throw error; }
-      return this.cancelOp(r, step);
+      this.owned(id, target);
+      return this.cancelOp(r);
     }, "wait");
-    if (waits) traceStep("Cancel", r);
-    return cancelling;
   }
 
-  /** `step`: the spec action this cancel is (Cancel, or RunQueued when it waited for the worker). */
-  private cancelOp(r: WorkerLedgerRecord, step: string): Maybe<{ status: WorkerStatus }> {
+  private cancelOp(r: WorkerLedgerRecord): Maybe<{ status: WorkerStatus }> {
     const finish = () => {
       if (r.cleanup === "failed") throw new Error("Worker cleanup incomplete; task remains blocked.");
       return { status: r.status };
     };
-    if (this.closed || this.records.get(r.id) !== r) { traceStep(step, r); return finish(); }
-    if (r.status === "running") return then(this.stop(r, step), finish);
+    if (this.closed || this.records.get(r.id) !== r) return finish();
+    if (r.status === "running") return then(this.stop(r), finish);
     const adapter = this.adapterOf(r);
-    if (!adapter) { traceStep(step, r); return finish(); }
+    if (!adapter) return finish();
     const run = r.run;
-    const recovering = r.recovery === "required" || r.cleanup === "failed";
-    if (recovering) traceStep(step, r);
     return then(this.recover(r, adapter), (blocker) => {
-      if (blocker) { if (recovering) traceStep("RecoverDone", r); throw new Error(blocker); }
+      if (blocker) throw new Error(blocker);
       // Never a newer run's (none can start meanwhile, but this is the rule).
       if (this.records.get(r.id) !== r || r.run !== run || r.status === "running") return finish();
       if (r.report.state === "pending" || r.report.state === "delivered") r.report.state = "none";
@@ -613,7 +591,6 @@ export class WorkerCore implements WorkerHost {
       this.activeReports.delete(r.id);
       r.cleanup = "pending";
       this.save();
-      traceStep(recovering ? "RecoverDone" : step, r);
       return then(this.cleanUp(r, adapter), finish);
     });
   }
@@ -629,11 +606,11 @@ export class WorkerCore implements WorkerHost {
   get completionDependencies(): WorkerDependency[] { return this.runs.completionDependencies; }
   get running(): string[] { return this.runs.running; }
   slotsChanged(): void { this.runs.slotsChanged(); }
-  private launch(r: WorkerLedgerRecord, words: string, fresh: boolean, sameRun: boolean, step: string) { return this.runs.launch(r, words, fresh, sameRun, step); }
+  private launch(r: WorkerLedgerRecord, words: string, fresh: boolean, sameRun: boolean) { return this.runs.launch(r, words, fresh, sameRun); }
   private onEvent(id: string, live: Live, event: WorkerEvent) { this.runs.onEvent(id, live, event); }
   private cancelApprovals(r: WorkerLedgerRecord, live: Live) { this.runs.cancelApprovals(r, live); }
   private deliver(r: WorkerLedgerRecord) { this.runs.deliver(r); }
-  private stop(r: WorkerLedgerRecord, step: string) { return this.runs.stop(r, step); }
+  private stop(r: WorkerLedgerRecord) { return this.runs.stop(r); }
   private cleanUp(r: WorkerLedgerRecord, adapter: WorkerAdapter | undefined) { return this.runs.cleanUp(r, adapter); }
   private trim(making: string) { this.runs.trim(making); }
 }

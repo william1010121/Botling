@@ -2,7 +2,6 @@ import { setBrowserBridge } from "./browser-tools";
 import { configureNotes, noteService, setNoteBots } from "./note-tools";
 import { ROUTINE_TICK_MS } from "./routines";
 import { RestartJournal, restartPausedNotice } from './restart-continuation';
-import { specTrace } from './spec-trace';
 import { AgyRuntimeInstaller } from './agy-runtime-install';
 import { agyRuntimeStatus } from "./agy-runtime-settings";
 // The core: owns every bot's chat and head, and answers the contract's commands. It is
@@ -705,7 +704,6 @@ export class Core {
     const results = await Promise.allSettled(participants.map(stop => Promise.resolve().then(stop)));
     try { noteService().close(); } catch (error) { this.log(`notes: ${(error as Error).message}`); }
     const failures = results.flatMap(result => result.status === "rejected" ? [result.reason] : []);
-    if (this.restarting) results.forEach((result, i) => specTrace("restart", "Settle", { part: bots[i]?.[0] ?? "plugins", ok: result.status === "fulfilled" }));
     // Each bot's continuation rests on its own shutdown: one that failed is held back (with why), the others resume.
     // Another participant's failure (a plugin host, a different bot) is no reason to drop their work.
     if (this.restarting) {

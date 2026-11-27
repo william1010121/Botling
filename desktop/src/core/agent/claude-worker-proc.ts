@@ -49,7 +49,7 @@ export interface Proc {
     on?: "cap" | "grace";
   };
   /**
-   * The oldest Monitor's cap ran out while a turn was under way (WorkerProcess.tla `capped`): the run's report has been
+   * The oldest Monitor's cap ran out while a turn was under way: the run's report has been
    * let go, only that turn's result is awaited. No Monitor, old or new, holds it again in this run, not after an API
    * retry either.
    */

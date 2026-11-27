@@ -1,7 +1,6 @@
 // M7-S66: `CoreSend` cut out of `Core` (core/server.ts). `chat.send` through the plugins' beforeSend hooks, `applyNow`, and what the prompts, the settings file and the plugin wiring give a bot. Same bridge convention as `CoreWatch` (core/server/watch.ts, in its header): a block of one-line
 // forwarders to `host` first, then the members as they were in `Core`, byte for byte (a member that `Core` or another collaborator calls lost its `private`).
 import type { Core, ApplyNowCommand } from "../server";
-import { specTrace } from "../spec-trace";
 import { dirname, join } from "node:path";
 import { commandGuidePath } from "../plugins/app-command";
 import { rmSync } from "node:fs";
@@ -124,7 +123,6 @@ export class CoreSend {
       const newest = (userId ? bot.lines().find((line) => line.id === userId) : undefined) ?? bot.lines().findLast((line) => line.role === "user");
       if (newest) this.conversations.startCallIn(bot, called, newest.id, null);
     }
-    specTrace("callin", "UserLine", { chat: bot.id, to: called[0]?.id ?? null, pending: this.conversations.callIns(bot.id) });
     return sent;
   }
 

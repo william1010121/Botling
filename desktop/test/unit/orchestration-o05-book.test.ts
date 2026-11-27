@@ -1,5 +1,5 @@
-// M7-O05 items 1-3: the three counterexamples TLC found against plugin-workers.ts at c1b17be2
-// (spec/models/orchestration/Orchestration_today_{stopped,send,report}.cfg; .bot/artifacts/v3-orch/M7-O05.md). Each test replays
+// M7-O05 items 1-3: the three counterexamples that model checking found against plugin-workers.ts at c1b17be2
+// (.bot/artifacts/v3-orch/M7-O05.md). Each test replays
 // the trace of its counterexample and fails on the code as it was; each guard has a mutation that turns a test red.
 //   1. a cancel under way when the app goes away leaves `stopped` on an open row: loading the book clears it (PlacesAreReal);
 //   2. `workers.send` opens the entry, then awaits the port: nothing closes the entry while that send is in flight (AtOnceHolds);

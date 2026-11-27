@@ -164,7 +164,7 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
         list.push(fn as (data: unknown) => void);
         plugin.events.set(WORKSPACE_EVENT, list);
         // Botling starts watching when told, so it is told before any read this plugin makes next:
-        // what that read gives is then never older than the watch's start (spec/models/workspace).
+        // what that read gives is then never older than the watch's start.
         host.announceNow(plugin);
         const off = remove(list, fn as (data: unknown) => void);
         return own(() => { off(); announceLater(); });

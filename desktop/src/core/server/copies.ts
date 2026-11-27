@@ -60,7 +60,7 @@ export class CoreCopies {
       const source = this.bots.get(record.sourceID);
       const original = source?.line(record.sourceMessageID);
       // The bot it copies was removed (a sub bot's card relayed into its parent's chat), or its line is gone: the copy
-      // is ignored where it is, never left open with nothing to settle it (spec/models/callin/RelayedCard.tla).
+      // is ignored where it is, never left open with nothing to settle it.
       if (!source || !original) break;
       chat = source;
       record = original;
@@ -143,7 +143,7 @@ export class CoreCopies {
 
   /**
    * Your answer on a called-in bot's line in this chat (its guest line, `isCalledIn`) goes back to it, and counts once it
-   * gets there (spec/models/callin/RelayedCard.tla): free, it answers here (a call-in, as when you named it); at work, the
+   * gets there: free, it answers here (a call-in, as when you named it); at work, the
    * answer goes into its own chat, read into its turn under way or waiting for it to end. Meanwhile the card shows the
    * answer "Queued"; if it never gets there (taken back, the bot stopped or removed), the card is open again and says so.
    */

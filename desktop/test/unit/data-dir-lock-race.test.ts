@@ -1,5 +1,4 @@
-// Breaking a stale data-folder lock while other cores claim it (spec/models/datalock, TLC's counterexample for
-// DataLock_bug_restore.cfg). 7be956c7 broke a lock by renaming core.lock aside and linking it back when it turned out
+// Breaking a stale data-folder lock while other cores claim it (a counterexample model checking once found). 7be956c7 broke a lock by renaming core.lock aside and linking it back when it turned out
 // to be a fresh one; between the two the name was free, a fourth core took it, and two cores wrote the folder.
 // The file system is wrapped so other cores can act between any two operations of the breaking core.
 import { afterEach, describe, expect, it, vi } from "vitest";

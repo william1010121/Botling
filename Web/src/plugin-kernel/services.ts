@@ -5,13 +5,13 @@
 // the other provides or contributes to a slot the other owns. The kernel then:
 //   - refuses a declaration that would make a dependency cycle, or provide a service or slot another plugin provides;
 //   - starts or activates an instance only while every service it `requires` is provided by an active instance (P3) and
-//     the owner of every slot it declares it contributes to is active, not unloading (K2, found by the TLA+ model);
+//     the owner of every slot it declares it contributes to is active, not unloading (K2);
 //     `uses` is soft: the service may be absent, and a call then finds nothing;
 //   - accepts a contribution only while the slot's owner is active (K2): one into a slot whose owner is absent, loading
 //     or being torn down is refused and undone at once, so a slot never holds what its owner's teardown races;
 //   - unloads a plugin's dependents (the instances requiring its services, or contributing to its slots) before that
 //     plugin's own undos start, and starts them only once every dependent has finished unloading, all its undos done,
-//     not merely left the active state (P4 and K1, found by the TLA+ model: a dependent still unloading would otherwise
+//     not merely left the active state (P4 and K1: a dependent still unloading would otherwise
 //     keep a contribution in the slot after its owner is gone); the dependents stay wanted, so they load again (re-bound
 //     to the new provider) once it is back, e.g. after a `swap`;
 //   - shows a contribution only while both its contributor and the slot's owner are active (P2).

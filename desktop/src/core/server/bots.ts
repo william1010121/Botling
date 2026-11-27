@@ -375,7 +375,7 @@ export class CoreBots {
     }
     for (const copy of main?.openCopies(id) ?? []) main?.settleAppQuestion(copy.id, { answer: "No longer needed" });
     // Its cards relayed into the chat that called it in (`callInFollowUp`: a copy naming its original) go the same way:
-    // their original is gone with it (spec/models/callin/RelayedCard.tla, NoCopyOfGone).
+    // their original is gone with it.
     for (const chat of this.bots.values()) {
       for (const copy of chat.lines()) {
         if (copy.role === "bot" && copy.sourceID === id && typeof copy.sourceMessageID === "string" && isOpenQuestion(copy)) {

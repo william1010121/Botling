@@ -12,10 +12,9 @@
 // unload stays as immediate as it was); the promise it returns is then already settled.
 //
 // Pure TypeScript, no DOM and no Node API (Web/src/frame-protocol.ts is shared the same way): the renderer, the chat page
-// and Web/host (also run by botlingd) use the same kernel. Each step is recorded in an event log (when asked for) with the
-// action names of the planned TLA+ model (`RequestLoad`, `StartLoad`, `Register`, `RegisterAsyncStart`,
-// `RegisterAsyncSettle`, `Activate`, `RequestUnload`, `BeginUnload`, `RunUndo`, `FinishUnload`, `Swap`), so a reference
-// machine can later replay a trace.
+// and Web/host (also run by botlingd) use the same kernel. Each step is recorded in an event log (when asked for) with these
+// action names (`RequestLoad`, `StartLoad`, `Register`, `RegisterAsyncStart`, `RegisterAsyncSettle`, `Activate`,
+// `RequestUnload`, `BeginUnload`, `RunUndo`, `FinishUnload`, `Swap`), so a trace can be read back.
 
 export type KernelState = "absent" | "loading" | "active" | "unloading";
 
