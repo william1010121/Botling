@@ -73,7 +73,7 @@ export class BotRestart {
   modelSettingsPending = false;
   /**
    * The restart waiting is for a new working folder (a plugin's `sessions.folder`): your message never goes to the process
-   * still in the old one; while its own work runs it waits, as for a model change (spec/models/folders TurnStartsCurrent).
+   * still in the old one; while its own work runs it waits, as for a model change.
    */
   folderPending = false;
   /** The restart waiting is also for something other than its model or effort (plugins, folders, subagents' model): a hot switch cannot stand in for it. */

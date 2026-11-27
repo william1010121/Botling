@@ -1,4 +1,4 @@
-// The follow-up route of a worker a bot started for another bot's @ (spec/models/worker: Link, Expire, TurnEnd):
+// The follow-up route of a worker a bot started for another bot's @:
 // a turn on its report always tells the asking bot something as it ends (its reply, or that it ended without one);
 // a turn on a note tells only a reply; nothing goes back once the three days ran out; the route survives a restart.
 import { describe, expect, it } from "vitest";

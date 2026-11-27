@@ -1,7 +1,6 @@
 // D75 (protocol v1 §7.2 as narrowed): server.db commits with synchronous = NORMAL, and a batch that wrote a durable
 // table is flushed (one synchronous = FULL commit) before its promises settle; the boot check at open says when the
-// previous run may have lost its unflushed commits. The model is spec/models/store (spec/tests/store.spec.test.ts
-// replays it against the real store with simulated power losses); these are the guards one by one.
+// previous run may have lost its unflushed commits. These are the guards one by one.
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

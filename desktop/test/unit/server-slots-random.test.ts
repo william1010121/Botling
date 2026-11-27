@@ -1,5 +1,5 @@
 // Randomized resend / reorder / duplicate / drop sequences against src/server/slots (protocol v1 §11.3, D12, D49,
-// D50). No TLA model backs these rules in M1, so this test is the exactly-once evidence. Each run is seeded (replay a
+// D50). This test is the exactly-once evidence for these rules. Each run is seeded (replay a
 // failure with its seed) and drives:
 //   - three queues (two epochs of one origin on one bot, another origin on another bot), 6–25 commands each, all in
 //     the origins' outboxes from the start (every one is "acknowledged" and must end with exactly one outcome);

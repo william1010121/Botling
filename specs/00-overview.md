@@ -86,7 +86,7 @@ flowchart TD
         CoreServer["IPC Server / Request Router"]
         BotCoord["Bot Coordinator & Session Manager"]
         WorkerLedger["WorkerCore & WorkerLedger v3<br/>(State Transitions & Recovery)"]
-        RestartJournal["Restart Continuation Journal<br/>(TLA+ Verified Crash Recovery)"]
+        RestartJournal["Restart Continuation Journal<br/>(Crash Recovery)"]
         RoutineScheduler["Routines Engine<br/>(Deterministic Task Scheduler)"]
         MCPRegistry["App Tool Registry & MCP Host<br/>(Read, Write, Shell, Git Tools)"]
         StoreSync["Durable Storage & Atomic Files<br/>(worker-ledger.json, memory.md)"]
@@ -164,7 +164,7 @@ flowchart TD
 - **Responsibilities**:
   - The single source of truth for agent coordination, session history, and task dispatch.
   - **WorkerCore & WorkerLedger**: Maintains `worker-ledger.json` (v3 schema), orchestrating subagent lifecycles, run counters, and report delivery states.
-  - **Restart Continuation Journal**: Persists in-flight tasks across app restarts, executing TLA+-verified crash recovery protocols (`Restart.tla`).
+  - **Restart Continuation Journal**: Persists in-flight tasks across app restarts, executing crash recovery on the next start.
   - **Bot Coordination**: Manages bot heads (`ClaudeHead`, `CodexHead`, `AgyAcpHead`), handling message queuing, turns, and the idle tidy cycle.
   - **MCP Tool Registry**: Provides controlled file reading, atomic writing, shell execution, and git operations with deterministic permission enforcement.
   - **Routines Engine**: Schedules periodic and background maintenance tasks.

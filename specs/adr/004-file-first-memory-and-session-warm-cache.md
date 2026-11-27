@@ -2,7 +2,7 @@
 
 ## Status
 - **Status**: Accepted
-- **Decided Date**: 2026-11-02 (Formally verified in `specs/tla/BotSessionLifecycle.tla`)
+- **Decided Date**: 2026-11-02
 - **Deciders**: Project Lead & Botling Architecture Team
 
 ---
@@ -25,7 +25,7 @@ Botling operates as an autonomous, multi-agent software engineering assistant ac
 ---
 
 ## Decision
-We establish a **File-First Memory Architecture** backed by an in-memory **Session Warm Cache** with single-writer lock protection and formal TLA+ verification:
+We establish a **File-First Memory Architecture** backed by an in-memory **Session Warm Cache** with single-writer lock protection:
 
 ```
 ┌────────────────────────────────────────────────────────┐
@@ -76,8 +76,7 @@ The warm cache maintains active session state in memory across four discrete lif
 - **`warm`**: Fully primed. Turn dispatches execute with zero cold-start delay ($< 15\text{ms}$).
 - **`evicting`**: Memory pressure or idle timeout triggers cache eviction. If `cacheDirty` is `true`, modified memory notes and checkpoints are atomically flushed to disk before releasing memory and dropping the lock.
 
-### 4. Formal Verification with TLA+ (`specs/tla/BotSessionLifecycle.tla`)
-The protocol is formally specified and verified using the TLC model checker across all reachable states:
+### 4. Invariants
 - **`SingleWriterIntegrity`**: Memory modifications strictly require holding `core.lock`.
 - **`CacheConsistency`**: Clean warm cache always matches persisted disk storage.
 - **`NoExecutionWhileCold`**: Turns can only execute within a primed, warm session.

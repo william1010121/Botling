@@ -207,7 +207,7 @@ describe("slots", () => {
   });
 });
 
-describe("K1: a provider's teardown starts only after its dependents finished unloading (found by the TLA+ model)", () => {
+describe("K1: a provider's teardown starts only after its dependents finished unloading", () => {
   it("a slot owner waits until a contributor's async undos (of its contribution there and in a third plugin's slot) are done", async () => {
     const kernel = new Kernel({ log: true });
     kernel.install({ name: "chat", provides: { slots: ["chat/link"] } });
@@ -276,7 +276,7 @@ describe("a contribution stays inside the declared graph", () => {
   });
 });
 
-describe("K2: nothing loads or contributes into a slot whose owner is being torn down (found by the TLA+ model)", () => {
+describe("K2: nothing loads or contributes into a slot whose owner is being torn down", () => {
   it("a contributor asked to load while the owner unloads waits, and loads once the owner is active again", async () => {
     const kernel = new Kernel({ log: true });
     kernel.install({ name: "chat", provides: { slots: ["chat/link"] } });

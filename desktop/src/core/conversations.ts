@@ -12,7 +12,6 @@ import {
   isPass, mentionBody, mentioned, quoteName, transcriptBefore, type Member,
 } from "./groups";
 import { parseReply, type BotRequest } from "./reply";
-import { specTrace } from "./spec-trace";
 import { newId, toSwiftDate, type ChatRecord } from "./store/records";
 
 /** A delivered bot @ (`BotMentionRecord`), kept so the same reply is not delivered again. */
@@ -162,11 +161,6 @@ export class Conversations {
   private tell(chatId: string, line: string) {
     const lines = this.failures.get(chatId) ?? [];
     this.failures.set(chatId, [...lines.slice(-4), line]);
-  }
-
-  /** A spec trace line (spec/models/callin) in `chatId`, with what its pending list shows then. */
-  private trace(action: string, chatId: string, state: Record<string, unknown>) {
-    specTrace("callin", action, { chat: chatId, ...state, pending: this.callIns(chatId) });
   }
 
   private settle(chatId: string, entry: PendingCallIn) {
@@ -336,11 +330,7 @@ export class Conversations {
     const wake = this.followUps.get(chat.id);
     if (wake) this.followUps.delete(chat.id);
     const depth = wake && wake.until > Date.now() ? wake.depth : 0;
-    const route = (to: string | null, body: string | null, outcome: string) => {
-      // A project bot's chat or a sub bot's (spec/models/callin: every bot has a chat).
-      if (this.deps.members().some((member) => member.id === chat.id) || (this.deps.subBots?.() ?? []).some((sub) => sub.id === chat.id)) this.trace("BotReply", chat.id, { to, body, msg: record.id, depth, outcome });
-    };
-    if (!record.text.includes("@")) { route(null, null, "none"); return; }
+    if (!record.text.includes("@")) return;
     const isSub = (this.deps.subBots?.() ?? []).some((sub) => sub.id === chat.id);
     if (!isSub && !this.deps.members().some((member) => member.id === chat.id)) return;
     const callable = this.callable(chat.id);
@@ -381,24 +371,21 @@ export class Conversations {
     // A name more than one bot has: nothing in this reply is sent, and the bot is told the full names to write.
     if (ambiguous.length) {
       for (const note of new Set(ambiguous)) this.failed(chat, note);
-      route(null, null, "many");
       return;
     }
     const recipients = [...new Set(addressed.map((entry) => entry.member.id))];
-    if (!recipients.length) { route(unreachable[0]?.id ?? null, null, unreachable.length ? "unreachable" : "none"); return; }
+    if (!recipients.length) return;
     if (recipients.length !== 1) {
       this.failed(chat, "Not sent with @: this reply names more than one bot at the start of a line. Name one bot per reply.");
-      route(null, null, "many");
       return;
     }
     const recipient = addressed[0]!.member;
     const body = addressed.map((entry) => entry.body).filter(Boolean).join("\n");
     const log = this.mentionLog;
     // The same reply heard again: no new @.
-    if (log.records.some((entry) => entry.message === record.id)) { route(recipient.id, body, "seen"); return; }
+    if (log.records.some((entry) => entry.message === record.id)) return;
     if (depth >= MAX_FOLLOW_DEPTH) {
       this.failed(chat, `Not sent to ${recipient.name} with @: bots have already called each other in ${MAX_FOLLOW_DEPTH} times in a row from one message of yours.`);
-      route(recipient.id, body, "dropped");
       return;
     }
     // Since the user's last line: the same words again are a retry.
@@ -409,15 +396,13 @@ export class Conversations {
       // Still to be answered: that answer covers this one too.
       if (!(this.pending.get(chat.id) ?? []).some((entry) => entry.member.id === recipient.id && entry.body === body)) {
         this.failed(chat, `Not sent to ${recipient.name} with @: it was already asked the same since your last message.`);
-        route(recipient.id, body, "dropped");
-      } else route(recipient.id, body, "merged");
+      }
       return;
     }
     try {
       log.add({ message: record.id, sender: chat.id, recipient: recipient.id, body, date: new Date().toISOString() });
     } catch (error) {
       this.failed(chat, `Not sent to ${recipient.name} with @: could not keep a record of it (${(error as Error).message}).`);
-      route(recipient.id, body, "dropped");
       return;
     }
     // Written with a close name: the chat shows the bot it went to, and the bot learns its full name.
@@ -427,7 +412,6 @@ export class Conversations {
       this.tell(chat.id, callInNameCorrected(written, recipient.name));
     }
     this.startCallIn(chat, [recipient], record.id, null, { message: record.id, recipient: recipient.id, body, depth: depth + 1, receipt: !written });
-    route(recipient.id, body, "queued");
   }
 
   /** Chats whose bot was just handed a callee's answer: the next reply there is that follow-up (depth, expiry). */
@@ -468,15 +452,13 @@ export class Conversations {
         delivery?.began();
         if (first && caller?.receipt) chat.appNotice(`Sent to @${member.name}.`);
       };
-      const notHeard = (action: "Start" | "GiveUp" | "NoAnswer", why: string) => {
+      const notHeard = (why: string) => {
         if (delivery && !began) delivery.failed();
         if (!this.wakeUnheard(chat, member.name, why, caller)) unheard.push(`${member.name} (${why})`);
-        this.trace(action, chat.id, { to: member.id, outcome: "unheard", followUp: this.followUps.get(chat.id)?.depth ?? 0 });
       };
-      if (!bot) { this.settle(chat.id, entry); notHeard("Start", "it is not running"); continue; }
-      if (!this.callable(chat.id).some((candidate) => candidate.id === member.id)) { this.settle(chat.id, entry); notHeard("Start", "it can no longer be called into this chat"); continue; }
+      if (!bot) { this.settle(chat.id, entry); notHeard("it is not running"); continue; }
+      if (!this.callable(chat.id).some((candidate) => candidate.id === member.id)) { this.settle(chat.id, entry); notHeard("it can no longer be called into this chat"); continue; }
       entry.state = "answering";
-      this.trace("Start", chat.id, { to: member.id, outcome: "answering" });
       this.speak(chat.id, member.id, member.id);
       const askedAt = toSwiftDate();
       const asked = ask ?? (caller ? `@${member.name} ${caller.body}` : (newest ? chat.lines().find((line) => line.id === newest)?.text : undefined) ?? "");
@@ -497,9 +479,9 @@ export class Conversations {
         this.speak(chat.id, null, member.id);
       }
       if (member.id === this.deps.mainBotId) this.deps.afterMainTurn();
-      if (answer.kind === "busy" && delivery) { this.trace("GiveUp", chat.id, { to: member.id, outcome: "rerouted" }); delivery.busy(); }
-      else if (answer.kind === "busy") notHeard("GiveUp", "busy");
-      else if (answer.kind === "failed") notHeard("NoAnswer", firstLineOf(answer.why));
+      if (answer.kind === "busy" && delivery) delivery.busy();
+      else if (answer.kind === "busy") notHeard("busy");
+      else if (answer.kind === "failed") notHeard(firstLineOf(answer.why));
       else {
         // You named it, so its tags act as they would in its own chat. Called in by a bot, its answer
         // is only a line: no tags act, nothing in it is dispatched.
@@ -509,13 +491,12 @@ export class Conversations {
           bot?.guests.keepCallIn(`Called into ${host}'s chat with @: ${asked}`, askedAt, line);
         });
         // A bot asked and nothing was posted: not an answer; it is told so like any @ not answered, never left waiting.
-        if (caller && !posted) { notHeard("NoAnswer", "it answered nothing"); this.deps.refreshWaiting(); continue; }
+        if (caller && !posted) { notHeard("it answered nothing"); this.deps.refreshWaiting(); continue; }
         // A bot asked: wake it with the answer, once, so it is not left unaware of it.
         if (caller && posted && (caller.depth ?? 1) < MAX_FOLLOW_DEPTH) {
           this.followUps.set(chat.id, { depth: caller.depth ?? 1, until: Date.now() + 30 * 60_000 });
           chat.appMessage(botAnswerNote({ callee: member.name, question: caller.body, answer: said.trim() ? said : "(no words: only what its line in the chat shows)" }));
         }
-        this.trace("Answer", chat.id, { to: member.id, outcome: "answered", posted: !!posted, followUp: this.followUps.get(chat.id)?.depth ?? 0 });
       }
       this.deps.refreshWaiting();
     }
@@ -523,7 +504,7 @@ export class Conversations {
   }
 
   /**
-   * A bot's @ (`caller`) to `name` was not answered (`why`; spec/models/callin: GiveUp, NoAnswer, Start): below the
+   * A bot's @ (`caller`) to `name` was not answered (`why`): below the
    * depth limit the bot that asked is handed a turn saying so, as it would be handed the answer, and the chat shows the
    * notice. False when it was not (a user's @, the depth limit, or the bot cannot take a turn): the caller tells it then.
    */

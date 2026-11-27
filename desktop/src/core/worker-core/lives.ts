@@ -5,7 +5,6 @@
 import type { CodexItem, WorkerDependency } from "../agent/codex";
 import { workerRunStarted } from "../agent/workers";
 import { processStartTime } from "../process/kill-tree";
-import { specTrace } from "../spec-trace";
 import type { WorkerAdapter } from "./adapter";
 import { classifyRun } from "./classify";
 import type { WorkerCoreOptions } from "./core";
@@ -47,14 +46,6 @@ const then = <T, U>(value: Maybe<T>, next: (value: T) => Maybe<U>): Maybe<U> => 
 export { then as whenDone };
 
 export const noReport = (): WorkerLedgerRecord["report"] => ({ state: "none", text: null, status: null, attempts: 0 });
-
-/** A record as spec/models/worker sees it. */
-export const specView = (r: WorkerLedgerRecord) => ({
-  id: r.id, status: r.status, run: r.run, report: r.report.state, attempts: r.report.attempts, cleanup: r.cleanup ?? "none",
-  recovery: r.recovery === "required", owned: !!r.owner,
-});
-/** One step of spec/models/worker (an action of Worker.tla), for trace checking: no-op unless BOTLING_SPEC_TRACE is set. */
-export const traceStep = (action: string, r: WorkerLedgerRecord, args: Record<string, unknown> = {}) => specTrace("worker", action, { ...args, ...specView(r) });
 
 /** What the life-cycle half borrows from the core: the one place the records and the worker's one operation live. */
 export interface LivesHost {
@@ -107,7 +98,6 @@ export class WorkerLives {
     r.report.state = "dispatching";
     this.activeReports.set(id, run);
     this.save();
-    traceStep("BeginReport", r);
     return true;
   }
 
@@ -119,8 +109,8 @@ export class WorkerLives {
     if (this.activeReports.get(id) !== run) return;
     this.activeReports.delete(id);
     const r = this.records.get(id);
-    if (this.closed || !r || r.run !== run || r.report.state !== "dispatching" || !completed) { if (r) traceStep("FinishReport", r, { completed }); return; }
-    this.undecided(r, "FinishReport", { completed });
+    if (this.closed || !r || r.run !== run || r.report.state !== "dispatching" || !completed) return;
+    this.undecided(r);
   }
 
   /**
@@ -131,23 +121,21 @@ export class WorkerLives {
   retryUncertain(id: string, run: number): boolean {
     const r = this.records.get(id);
     if (this.closed || !r || r.run !== run || r.report.state !== "dispatching" || this.activeReports.get(id) === run) return false;
-    this.undecided(r, "RetryUncertain");
+    this.undecided(r);
     return true;
   }
 
-  /** A delivery attempt that ended without the coordinator's decision: shown once more, then unresolved. `step`: its spec action. */
-  private undecided(r: WorkerLedgerRecord, step: string, args: Record<string, unknown> = {}) {
+  /** A delivery attempt that ended without the coordinator's decision: shown once more, then unresolved. */
+  private undecided(r: WorkerLedgerRecord) {
     r.report.attempts += 1;
     if (r.report.attempts < 2) {
       r.report.state = "pending";
       this.save();
-      traceStep(step, r, args);
       this.deliver(r);
       return;
     }
     r.report.state = "unresolved";
     this.save();
-    traceStep(step, r, args);
     this.emit({ kind: "subagentEnded", id: r.id, status: "failed", summary: UNRESOLVED_REPORT });
   }
 
@@ -183,9 +171,9 @@ export class WorkerLives {
 
   /**
    * Starts its next run (now, or when a slot frees). An error text: nothing started (a new worker is forgotten, a
-   * follow-up undone). `step`: the spec action that launches it.
+   * follow-up undone).
    */
-  launch(r: WorkerLedgerRecord, words: string, fresh: boolean, sameRun: boolean, step: string): Maybe<string | null> {
+  launch(r: WorkerLedgerRecord, words: string, fresh: boolean, sameRun: boolean): Maybe<string | null> {
     const adapter = this.adapterOf(r)!;
     const before = structuredClone(r);
     // Those already waiting go first if the limit was raised since (settings.json is read each time).
@@ -201,7 +189,6 @@ export class WorkerLives {
     const live = this.newLive(r);
     if (wait) live.waiting = { words };
     this.save();
-    traceStep(step, r);
     if (wait) {
       this.opening(r, adapter, words);
       this.emit({ kind: "subagentText", parent: r.id, text: `Waiting for a free worker slot (${this.limit} at work at once); it starts when another worker finishes.` });
@@ -220,7 +207,6 @@ export class WorkerLives {
   private begin(r: WorkerLedgerRecord, live: Live, adapter: WorkerAdapter, words: string, opening: boolean, undo: (() => void) | null): Maybe<string | null> {
     live.starting = true;
     const started = (): null => {
-      traceStep("StartDone", r);
       live.starting = false;
       const held = live.held;
       live.held = [];
@@ -325,13 +311,11 @@ export class WorkerLives {
     const adapter = this.adapterOf(r);
     if (!adapter?.cleanup) {
       this.save();
-      traceStep("End", r, { v: verdict.status });
       this.reported(r);
       return;
     }
     r.cleanup = "pending";
     this.save();
-    traceStep("End", r, { v: verdict.status });
     void this.track(r.id, adapter.cleanup(r).then((result) => result.cleaned, () => false).then((cleaned) => {
       if (this.records.get(r.id) !== r || this.lives.get(r.id) !== live) return;
       delete r.cleanup;
@@ -365,7 +349,6 @@ export class WorkerLives {
       // Another bot owns it: the app routes the report there (the coordinator never sees it).
       r.report.state = "routed";
       this.save();
-      traceStep("Route", r);
       this.emit(ownedWorkerReport({ id: r.id, run: r.run, engine: r.engine, status: wireStatus(report.status), report: report.text }));
       return;
     }
@@ -375,16 +358,15 @@ export class WorkerLives {
       taken = "busy";
     }
     // A port may begin the report turn before it returns: then it is no longer waiting in the port's queue.
-    if (taken === "queued") { if (r.report.state === "pending") { this.queued.add(r.id); traceStep("Deliver", r, { how: "queued" }); } return; }
+    if (taken === "queued") { if (r.report.state === "pending") this.queued.add(r.id); return; }
     if (taken !== "taken") return;
     r.report.attempts += 1;
     r.report.state = this.options.port.ack === "none" ? "acknowledged" : "delivered";
     this.save();
-    traceStep("Deliver", r, { how: "taken" });
   }
 
-  /** Stops its run: no report is made; its adapter ends the run's turn/process. `step`: the spec action that stops it. */
-  stop(r: WorkerLedgerRecord, step: string): Maybe<void> {
+  /** Stops its run: no report is made; its adapter ends the run's turn/process. */
+  stop(r: WorkerLedgerRecord): Maybe<void> {
     const live = this.lives.get(r.id);
     const facts = live ? live.pipeline.facts({ stoppedByApp: true, interruptedBy: null, requireReply: true }) : { end: null, reply: "", stoppedByApp: true, interruptedBy: null, requireReply: true, failedTools: 0 };
     const verdict = classifyRun(facts);
@@ -392,7 +374,6 @@ export class WorkerLives {
     // Stopped, but not over until its processes are: no next run starts while they may still be alive.
     Object.assign(r, { status: "stopped", endedAt: this.now(), cleanup: "pending", report: { ...noReport(), text: verdict.report, status: "stopped" } });
     this.save();
-    traceStep(step, r);
     this.emit({ kind: "subagentEnded", id: r.id, status: wireStatus("stopped"), summary: verdict.report });
     return then(this.cleanUp(r, this.adapterOf(r)), () => this.startWaiting());
   }
@@ -407,7 +388,6 @@ export class WorkerLives {
       if (this.records.get(r.id) !== r || r.run !== run || r.cleanup !== "pending") return;
       if (cleaned) { delete r.cleanup; this.save(); }
       else this.cleanupFailed(r);
-      traceStep("StopDone", r, { ok: cleaned });
     };
     let stopped: Maybe<{ cleaned: boolean }>;
     try { stopped = adapter?.stop(r) ?? { cleaned: true }; } catch { stopped = { cleaned: false }; }

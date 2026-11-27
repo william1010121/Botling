@@ -1,4 +1,4 @@
-// M7-O05 items 4 and 5 (the properties of spec/models/heard/OrchestrationHeard.tla that did not hold at c1b17be2): the plugin a bot's turn stems
+// M7-O05 items 4 and 5 (properties that did not hold at c1b17be2): the plugin a bot's turn stems
 // from belongs to the message (fixed when the turn starts), not to the bot. NoAmplification (P9): a turn of a plugin's message, and the turns
 // of its workers' reports, never start a worker with the bot's own rights, whatever the user writes meanwhile. NoOverreach (P8): a plugin's turn
 // is checked as that plugin, never as another. UserTurnsFree: a turn of the user's is never checked as a plugin's. And `app_send_message`

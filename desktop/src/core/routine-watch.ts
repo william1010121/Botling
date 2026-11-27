@@ -89,7 +89,7 @@ export function watchPrompt(name: string, command: string, result: WatchResult, 
 /**
  * Runs a watch's command in `folder` (the user's shell, as component commands), stopping its whole group after
  * `timeoutMs`. `onPid` hears its group start and end (the process ledger: if the app dies meanwhile, the next start
- * ends the group, so a watch never runs beside one an earlier app life left; spec/models/routines/RoutineWatch.tla).
+ * ends the group, so a watch never runs beside one an earlier app life left).
  */
 export function runWatch(command: string, folder: string, timeoutMs = WATCH_TIMEOUT_MS, onPid?: (pid: number, alive: boolean) => void): Promise<WatchResult> {
   return new Promise((done) => {

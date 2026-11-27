@@ -72,7 +72,7 @@ sequenceDiagram
 ```
 
 ### Invariants & Guards
-- **Single-Writer Safety**: Verified by `BotSessionLifecycle.tla`. A session cannot be warmed or modified without holding `core.lock`.
+- **Single-Writer Safety**: A session cannot be warmed or modified without holding `core.lock`.
 - **Cache Consistency**: Prior to the first turn, `cacheMem` strictly matches `diskMem`.
 - **Memory Budget Enforcement**: If active warm sessions exceed `MaxWarmSessions`, the least-recently-used session is evicted before priming a new workspace.
 
@@ -80,7 +80,7 @@ sequenceDiagram
 
 ## 3. Sequence 2: User Message -> Worker Dispatch -> Checkpoint Flow
 
-This flow illustrates how a coordinator bot delegates an asynchronous subagent run, supervises its child process tree, captures its report, and settles the checkpoint under the verified `Worker.tla` protocol.
+This flow illustrates how a coordinator bot delegates an asynchronous subagent run, supervises its child process tree, captures its report, and settles the checkpoint under the worker ledger protocol.
 
 ```mermaid
 sequenceDiagram

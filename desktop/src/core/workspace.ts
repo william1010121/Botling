@@ -6,7 +6,7 @@
 // method would answer, per bot and kind, and tells the plugins when it differs from the last digest
 // told, naming the bots and kinds. The first digest is taken when the host says someone listens; the
 // host says so before the listener's plugin can ask anything (host.ts `announceNow`), so whatever it
-// reads is at least that new and no later change goes untold (spec/models/workspace).
+// reads is at least that new and no later change goes untold.
 import type { TaskView, WaitingView } from "../contract";
 import type { AgyWorker } from "./agy-usage-db";
 

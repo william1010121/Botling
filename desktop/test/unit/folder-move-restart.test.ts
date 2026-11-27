@@ -1,6 +1,6 @@
-// A bot whose session folder moved (a plugin's `sessions.folder`, spec/models/folders) restarts in the new
+// A bot whose session folder moved (a plugin's `sessions.folder`) restarts in the new
 // folder before your next message, once; while its own work runs your message waits for it, never going to
-// the process still in the old folder (TurnStartsCurrent).
+// the process still in the old folder.
 import {afterEach,expect,it,vi} from 'vitest';
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -76,7 +76,7 @@ it('asleep, a move costs no restart: the next wake starts in the new folder',asy
  expect(texts(b).join('\n')).not.toContain('Restarted');
 });
 
-it('after a move, the app\'s own messages (a report, a routine) wait for its own work too, never going to the old process (spec/models/turns, apphold)',async()=>{
+it('after a move, the app\'s own messages (a report, a routine) wait for its own work too, never going to the old process',async()=>{
  const {b,where}=make();const first=await idleFirstTurn(b);const spy=busy(b);
  try {
   where.tree={cwd:'/w/site-fix',addDirs:[]};b.folderMoved(MOVED);

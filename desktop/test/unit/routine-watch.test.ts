@@ -97,7 +97,7 @@ describe("running a watch", () => {
     expect(result).toMatchObject({ timedOut: true, exit: null });
   });
 
-  it("keeps its group in the process ledger while it runs: a start after the app died ends it (RoutineWatch.tla NoOverlap)", async () => {
+  it("keeps its group in the process ledger while it runs: a start after the app died ends it", async () => {
     plain();
     const dir = tempDir("watch");
     const file = join(dir, "children.json");

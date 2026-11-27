@@ -1,6 +1,5 @@
-// The follow-up route of a worker a bot started in a call-in turn for another bot's @ (spec/models/worker: Link,
-// Expire, TurnEnd), or for the user's @ (`by: "user"`, outside the model: its replies are only shown in that chat, no
-// bot is woken). The bot's turns on that worker's notes and reports go back to the asking chat for three days,
+// The follow-up route of a worker a bot started in a call-in turn for another bot's @, or for the user's @
+// (`by: "user"`: its replies are only shown in that chat, no bot is woken). The bot's turns on that worker's notes and reports go back to the asking chat for three days,
 // across restarts (kept in the bot's settings as `callInWork`); each such turn is told back there once when it ends:
 // its reply, or, for a turn on a report that failed or showed nothing, that it ended without one.
 

@@ -14,7 +14,7 @@
 // a process that started after the record was written (pid reuse). A stale record is broken by removing
 // it by its own name, so a core can only ever remove the record it judged, never a fresh one another
 // core just put there (7be956c7 moved the whole lock aside and put it back when it was not the stale
-// one; while it was aside a third core took the folder). The model is spec/models/datalock.
+// one; while it was aside a third core took the folder).
 // The holder checks it every few seconds (`owns`): when the folder at this path is no longer the one it
 // claimed (renamed aside and replaced), or the record names another core, this core is no longer the
 // folder's owner and must stop writing at once.
@@ -113,7 +113,7 @@ const SAME_BOOT_MS = 120_000;
  */
 const STARTED_AFTER_MS = 60_000;
 
-/** The steps of the protocol, as spec/models/datalock names them. */
+/** The steps of the protocol, of the lock protocol. */
 export type LockStep = "Try" | "Ident" | "Look" | "Break" | "Check" | "Leave";
 
 export interface DataDirLockOptions {

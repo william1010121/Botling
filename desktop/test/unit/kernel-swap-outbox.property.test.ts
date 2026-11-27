@@ -1,5 +1,4 @@
-// M7-11b (P7 stand-in): one outcome per outbox item across plugin swaps. The TLA+ `Routing` P7 extension is not in `spec/` yet
-// (M7-11c), so this property test stands in for it: seeded random runs of plugin swaps (rows of the attached server's own table
+// M7-11b (P7 stand-in): one outcome per outbox item across plugin swaps. This property test checks P7: seeded random runs of plugin swaps (rows of the attached server's own table
 // changing, fetches held, failing and released) interleaved with outbox writes, session cuts, dropped replies, a restore, cancels and
 // re-sends, on the REAL pieces: `FeLink` + `Outbox` (src/fe-link) against the fake botlingd of fe-link-harness.ts (the real
 // `SlotEngine` over an in-memory server.db), the REAL `RowLoader` (renderer/shell/row-loader.ts) on a real `Kernel`, joined the way the

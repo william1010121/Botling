@@ -4,7 +4,7 @@ The procedure one worker follows each night to update [`LESSONS.md`](LESSONS.md)
 to propose a hard rule for [`code-standards.md`](code-standards.md). It takes about 15 minutes. Use the strong model
 (opus): a promoted rule binds every later worker.
 
-The retro writes only `docs/LESSONS.md` and `docs/code-standards.md`. It never changes code, `spec/`, `AGENTS.md` or
+The retro writes only `docs/LESSONS.md` and `docs/code-standards.md`. It never changes code, `AGENTS.md` or
 the review files, and never commits to main.
 
 ## 1. Set up

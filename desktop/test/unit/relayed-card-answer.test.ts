@@ -103,7 +103,7 @@ describe("a sub bot's card answered in the parent's chat reaches the parent bot"
   });
 });
 
-describe("a relayed card whose bot was removed (spec/models/callin/RelayedCard.tla)", () => {
+describe("a relayed card whose bot was removed", () => {
   it("is no longer needed in the parent's chat once the bot is removed", async () => {
     const h = fixture();
     try {
@@ -138,7 +138,7 @@ const view = (bot: Bot, id: string) => (bot as any).messageView(bot.line(id)!);
 const choose = (h: ReturnType<typeof fixture>, id: string, index: number) =>
   (h.core as any).handle({ type: "chat.choose", botId: BOTLING, messageId: id, index }, new AbortController().signal);
 
-describe("an answer on a called-in bot's card counts once it reaches the bot (spec/models/callin/RelayedCard.tla)", () => {
+describe("an answer on a called-in bot's card counts once it reaches the bot", () => {
   const CARD = "要哪一種？\n<choices>\n- 形狀臉\n- 色塊\n</choices>";
 
   it("free: it is called in with the answer, and the card shows it answered as its turn begins", async () => {

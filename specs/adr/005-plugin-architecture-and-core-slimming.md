@@ -25,7 +25,7 @@ Summary of the Cordis comparison (research figures; the cold-start, memory and s
 | External dependencies | 370+ transitive packages | 0 added by the registry |
 | Type navigation | Declaration merging can show "phantom" services that are `undefined` at runtime | Compile-time go-to-definition |
 | Isolation | Single process, shared DOM | Three processes + sandboxed iframe |
-| State recovery | State scattered across plugins and closures | Ledger v3, TLA+ checked |
+| State recovery | State scattered across plugins and closures | Ledger v3 |
 | Dynamic extension | Arbitrary injection points | Declared, fixed slots (accepted limitation) |
 
 ---
@@ -83,7 +83,7 @@ The research names eight extraction candidates. Line counts are the research's e
 ### 5. Invariants kept unchanged
 - Zero-trust sandbox: `FrameBroker` origin/token checks, rate limits, command ownership.
 - Out-of-frame `ApprovalSheet` with the 350 ms arming delay for any privileged action.
-- `WorkerLedger` v3 (`worker-ledger.json`) as the only durable truth for worker state, validated by the TLA+ models.
+- `WorkerLedger` v3 (`worker-ledger.json`) as the only durable truth for worker state.
 - Plugin crash blast radius limited to the Plugin Host / frame, not Core or Renderer (ADR-001).
 
 ---
