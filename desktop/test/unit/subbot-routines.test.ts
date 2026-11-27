@@ -368,6 +368,7 @@ it.each([true, false])("orphaned swap owner delivers a queued Codex routine only
   expect(after.partners.has("claude")).toBe(false);
   const freshSession = after.session.sessionId;
   expect(freshSession).not.toBe(entries[0].sessionId);
+  const log = vi.spyOn(after.options, "log");
   if (!available) after.options.codexConfig = null;
   fixture.sends.length = 0;
   const recover = () => {
@@ -384,6 +385,7 @@ it.each([true, false])("orphaned swap owner delivers a queued Codex routine only
     expect(fixture.sends).toHaveLength(0);
     expect(after.turn).toBeNull();
     expect(after.queue).toHaveLength(0);
+    expect(log).toHaveBeenCalledWith(expect.stringContaining("Codex is not available"));
   }
   expect(after.session.sessionId).toBe(freshSession);
   expect(after.partners.has("claude")).toBe(false);

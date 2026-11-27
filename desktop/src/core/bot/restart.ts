@@ -448,8 +448,7 @@ export class BotRestart {
   adoptSwap(entries: SwapEntry[]) {
     for (const entry of entries) {
       const bot = this.botFor(entry.engine);
-      if (!bot) continue;
-      if (entry.sessionId) {
+      if (bot && entry.sessionId) {
         bot.headRun.sessionAdopted({ sessionId: entry.sessionId, started: true, ...bot.restarts.savedPromptHash(entry.sessionId) });
         bot.headRun.adoptedAs(!!entry.continue);
         // The same conversation: no wake briefing (what was cut off in the background is said with its next message).
@@ -459,11 +458,18 @@ export class BotRestart {
         if (cut) bot.delivery.queueNote(cut);
         this.log(`core swap: ${entry.engine} resumes session ${entry.sessionId}${entry.continue ? " and carries on" : ""}`);
       }
-      if (entry.continue && entry.sessionId) this.deliverTo(entry.engine, CONTINUE_NOTE, null, { origin: "app", ...(entry.plugin ? { plugin: entry.plugin } : {}) });
+      if (bot && entry.continue && entry.sessionId) this.deliverTo(entry.engine, CONTINUE_NOTE, null, { origin: "app", ...(entry.plugin ? { plugin: entry.plugin } : {}) });
       for (const turn of entry.queued) {
+        // A queued routine names its own recipient even when its former queue owner is gone.
+        if (!bot && !turn.routineEngine) continue;
         const origin = (["user", "app", "background"] as string[]).includes(turn.origin) ? turn.origin as Origin : "app";
         const userId = turn.userId && this.owner.records.some((record) => record.id === turn.userId) ? turn.userId : null;
-        this.deliverTo(turn.routineEngine ?? entry.engine, turn.words, userId, { ...restoredRoutine(turn), origin: userId ? origin : origin === "user" ? "app" : origin, ...(turn.plugin ? { plugin: turn.plugin } : {}) });
+        try {
+          this.deliverTo(turn.routineEngine ?? entry.engine, turn.words, userId, { ...restoredRoutine(turn), origin: userId ? origin : origin === "user" ? "app" : origin, ...(turn.plugin ? { plugin: turn.plugin } : {}) });
+        } catch (error) {
+          if (!turn.routineEngine) throw error;
+          this.log(`core swap: routine for ${turn.routineEngine} could not be restored: ${(error as Error).message}`);
+        }
       }
     }
   }
