@@ -87,7 +87,7 @@ export interface BotOptions {
   /** M7-O05: the app_handoff hook, with the plugin the turn under way stems from (undefined: the user's, a shipped plugin's, or the bot's own). */
   workerAdmit?(...args: [...Parameters<NonNullable<WorkerCoreOptions["admit"]>>, plugin: string | undefined]): ReturnType<NonNullable<WorkerCoreOptions["admit"]>>;
   /** M7-O05 (item 5): the app_send_message hook, with the plugin the turn under way stems from. */
-  workerGate?(taskId: string, words: string, plugin: string | undefined): Promise<{ run: number; how: string } | undefined>;
+  workerGate?(taskId: string, words: string, plugin: string | undefined, receiving?: (run: number) => boolean): Promise<{ run: number; how: string } | undefined>;
   /** A partner's: the bot whose chat it speaks in (set only on the other head of a two-head bot). */
   primary?: Bot;
   /** The head a partner runs. */

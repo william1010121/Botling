@@ -823,8 +823,8 @@ export class Plugins {
   }
 
   /** What `WorkerCore.message` asks (app_send_message): in a turn that stems from `plugin`, only that plugin's own worker takes a new run, while it is allowed; else not gated (undefined). Fails closed. */
-  async gateWorkerMessage(plugin: string | undefined, taskId: string, words: string): Promise<{ run: number; how: string } | undefined> {
-    return plugin ? this.workers().admitMessage(plugin, taskId, words) : undefined;
+  async gateWorkerMessage(plugin: string | undefined, taskId: string, words: string, receiving?: (run: number) => boolean): Promise<{ run: number; how: string } | undefined> {
+    return plugin ? this.workers().admitMessage(plugin, taskId, words, receiving) : undefined;
   }
 
   /** The unload hook for workers (plugin-workers.ts `reconcile`); never throws into the host's sync. */

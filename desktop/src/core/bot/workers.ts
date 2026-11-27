@@ -255,7 +255,7 @@ export class BotWorkers {
       // M7-O05: the plugin the turn under way stems from (fixed when that turn was made), not the bot's last heard one.
       pluginTurn: () => !!this.turn?.plugin,
       ...(this.options.workerAdmit ? { admit: (kind, args, run) => this.options.workerAdmit!(kind, args, run, this.turn?.plugin) } : {}),
-      ...(this.options.workerGate ? { gateMessage: (taskId, words) => this.options.workerGate!(taskId, words, this.turn?.plugin) } : {}),
+      ...(this.options.workerGate ? { gateMessage: (taskId, words, receiving) => this.options.workerGate!(taskId, words, this.turn?.plugin, receiving) } : {}),
     });
     // Once the facade that asked for it is made (it may be made while this bot is).
     for (const adapter of extra) adapter.notify = (id, args) => core.notifyOwner(id, args);

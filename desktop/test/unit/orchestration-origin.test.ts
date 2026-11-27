@@ -200,7 +200,7 @@ describe("item 5: app_send_message under a plugin's mark", () => {
     await t.send("pa");
     t.startNext();
     await expect(t.message("MINE")).resolves.toMatchObject({ task_id: "MINE", run: 2, status: "accepted" });
-    expect(admitted).toHaveBeenCalledWith("pa", "MINE", "one more thing");
+    expect(admitted).toHaveBeenCalledWith("pa", "MINE", "one more thing", undefined);
     expect(t.sendToWorker).not.toHaveBeenCalled();
   });
 

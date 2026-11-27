@@ -90,7 +90,7 @@ export class CoreBots {
       orchestrationRules: () => this.host.orchestrationRules(),
       shotCommand: () => options.shotCommand ?? null,
       workerAdmit: (kind, args, run, plugin) => this.plugins.admitWorker(profile.id, kind, args, run, plugin),
-      workerGate: (taskId, words, plugin) => this.plugins.gateWorkerMessage(plugin, taskId, words),
+      workerGate: (taskId, words, plugin, receiving) => this.plugins.gateWorkerMessage(plugin, taskId, words, receiving),
       codexConfig: codexConfig ? (p, session) => ({
         ...codexConfig(p, session, threads),
         componentEditor: editorBinding(p, session),

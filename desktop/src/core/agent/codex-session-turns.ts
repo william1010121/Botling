@@ -595,7 +595,10 @@ export class CodexSessionTurns {
     } else if (tool === "app_send_message" && typeof args.task_id === "string" && typeof args.message === "string" && args.message && this.core.get(args.task_id)) {
       if (this.core.inPluginTurn) {
         return awaitWorkerTool(async () => {
-          const sent = await this.core.message(args);
+          const report = this.report, turn = this.turn;
+          const receiving = report?.id === args.task_id && turn?.id && turn.id === params.turnId
+            ? () => this.report === report && this.turn === turn : undefined;
+          const sent = await this.core.message(args, receiving);
           return { task_id: sent.task_id, status: sent.status === "steered" ? "queued" : sent.status };
         });
       }

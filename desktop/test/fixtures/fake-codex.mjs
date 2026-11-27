@@ -274,6 +274,8 @@ async function reportTurn(thread, turn, output) {
   let result = {};
   try { result = JSON.parse(output); } catch { /* not JSON */ }
   log(thread, "report", output);
+  const gate = process.env.FAKE_CODEX_REPORT_GATE;
+  if (gate) while (!existsSync(gate) && !threads.get(thread)?.turn?.interrupted) await sleep(20);
   if (!String(result.report ?? "").includes("/nocheckpoint")) {
     await ask("item/tool/call", { threadId: thread, turnId: turn, callId: `call_${randomUUID().slice(0, 8)}`, tool: "app_task_checkpoint", arguments: { task_id: result.task_id, outcome: result.status === "completed" ? "complete" : "blocked", evidence: result.report || "no report" } });
   }

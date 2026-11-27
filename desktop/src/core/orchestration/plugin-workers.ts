@@ -353,14 +353,14 @@ export class PluginWorkers {
    * entry, this very version of it) and while the user has it allowed to orchestrate; anything else is refused and nothing is sent. What is allowed is sent as the
    * plugin's own `workers.send` (its card, its quota), so those checks stay in that one place.
    */
-  async admitMessage(plugin: string, taskId: string, message: string): Promise<{ run: number; how: string }> {
+  async admitMessage(plugin: string, taskId: string, message: string, receiving?: (run: number) => boolean): Promise<{ run: number; how: string }> {
     try {
       this.mine(plugin, taskId);
       this.allowed(plugin);
     } catch {
       throw new Error("This turn began with a plugin's message: a message may only go to a worker that plugin started, while it is allowed to orchestrate. Nothing was sent.");
     }
-    return this.send(plugin, taskId, message);
+    return this.send(plugin, taskId, message, receiving);
   }
 
   /**
@@ -373,13 +373,13 @@ export class PluginWorkers {
     return entry;
   }
 
-  async send(plugin: string, taskId: string, message: string): Promise<{ run: number; how: string }> {
+  async send(plugin: string, taskId: string, message: string, receiving?: (run: number) => boolean): Promise<{ run: number; how: string }> {
     const entry = this.mine(plugin, taskId);
     const facts = this.allowed(plugin);
     const port = this.deps.world.workers(entry.bot, entry.plugin);
     if (typeof port === "string") throw new Error(port);
     this.refuseWhileStopping(entry);
-    this.refuseWhileBotOwed(port, taskId); // before a card is shown for it (and again after the answer, below)
+    this.refuseWhileBotOwed(port, taskId, receiving); // before a card is shown for it (and again after the answer, below)
     // G1: a new instruction is asked about again for a plugin a bot wrote (and only on a bot it made), as a new worker is.
     if (facts.botWritten) {
       this.mayWorkOn(facts, port.id);
@@ -388,7 +388,7 @@ export class PluginWorkers {
     }
     // O05: a next run drops the report the bot has not taken (`launch` resets it): not while the bot is still owed the last one.
     this.refuseWhileStopping(entry); // a cancel may have started while the card waited
-    this.refuseWhileBotOwed(port, taskId);
+    this.refuseWhileBotOwed(port, taskId, receiving);
     // A run into a worker that is idle takes a place again: counted for the at-once warning like a new one (not the daily count).
     const wasOpen = entry.open;
     if (!wasOpen) {
@@ -420,10 +420,14 @@ export class PluginWorkers {
   }
 
   /** O05 (BotNotSkipped): throws while the core says the bot has not taken the last report of this worker; a core that cannot say refuses too (a port without `look` is not asked). */
-  private refuseWhileBotOwed(port: WorkerPort, taskId: string) {
-    if (!port.look) return;
+  private refuseWhileBotOwed(port: WorkerPort, taskId: string, receiving?: (run: number) => boolean) {
+    if (!port.look && !receiving) return;
     let owed: boolean;
-    try { owed = port.look(taskId)?.botOwed === true; } catch { owed = true; }
+    try {
+      const state = port.look?.(taskId);
+      // Only the coordinator's current tool call can supply this proof, which expires with its report turn or run.
+      owed = receiving ? !state || !receiving(state.run) : state?.botOwed === true;
+    } catch { owed = true; }
     if (owed) throw new Error("The bot has not taken this worker's last report yet, and a new run would drop it. Try again in a moment. Nothing was sent.");
   }
 

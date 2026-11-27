@@ -270,6 +270,23 @@ describe("O05 item 3: a send does not start a run that drops the report the bot 
     expect(core.log.sent).toEqual(["T1"]);
   });
 
+  it("rechecks the receiving turn and run after the plugin's approval card", async () => {
+    const core = fakeCore(), written = { cards: 0, answer: undefined as undefined | (() => void) };
+    const t = book(core, undefined, {}, written);
+    const { taskId } = await t.workers.start("p", params);
+    const state = { run: 1, running: false, status: "completed", report: "done", botOwed: true };
+    core.ledger.set(taskId, state);
+    let active = true;
+    const receiving = (run: number) => active && run === 1;
+    written.answer = () => { active = false; };
+    await expect(t.workers.admitMessage("p", taskId, "more", receiving)).rejects.toThrow(/report/);
+    active = true;
+    written.answer = () => { state.run = 2; };
+    await expect(t.workers.admitMessage("p", taskId, "more", receiving)).rejects.toThrow(/report/);
+    expect(written.cards).toBe(3);
+    expect(core.log.sent).toEqual([]);
+  });
+
   it("a core that cannot say refuses (fail closed); a port without look sends as before", async () => {
     const core = fakeCore();
     const t = book(core);
