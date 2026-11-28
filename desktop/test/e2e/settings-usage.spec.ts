@@ -3,7 +3,7 @@ import { test, expect, chromium, type Browser, type Page } from "@playwright/tes
 import { build } from "esbuild";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { inlineTokens } from "../../../Web/kit/build.mjs";
+let inlineTokens: typeof import("../../../Web/kit/build.mjs").inlineTokens;
 import { desktop } from "../helpers";
 
 let browser: Browser, script: string;
@@ -17,6 +17,7 @@ const fixture = () => ({
   codex: { fiveHour: null, week: { used: .31, seen: now - 3600000, resetsAt: now - 1000 } },
 });
 test.beforeAll(async () => {
+  ({ inlineTokens } = await import("../../../Web/kit/build.mjs"));
   script = (await build({ entryPoints: [join(desktop, "test/fixtures/settings-usage.tsx")], bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic" })).outputFiles[0].text;
   browser = await chromium.launch({ headless: true, ...(process.env.BOTLING_TEST_CHROMIUM_EXECUTABLE ? { executablePath: process.env.BOTLING_TEST_CHROMIUM_EXECUTABLE } : {}) });
 });
@@ -49,7 +50,11 @@ test("failed usage reads show safe unavailable text and Retry recovers the actua
     await expect(sheet.getByRole("alert")).toContainText("Usage is unavailable.");
     await expect(sheet).not.toContainText("/private/raw.log");
     await page.evaluate(() => { window.usageFailure = false; });
-    await sheet.getByRole("button", { name: "Retry" }).click();
+    const retry = sheet.getByRole("button", { name: "Retry" });
+    await retry.click();
+    expect(await page.evaluate(() => window.usageRequests)).toBe(1);
+    await page.clock.fastForward(2_000);
+    await retry.click();
     await expect(sheet.getByRole("region", { name: "Usage today", exact: true })).toContainText("1.0K");
     await expect(sheet.getByRole("alert")).toHaveCount(0);
   } finally { await page.close(); }
@@ -98,13 +103,15 @@ test("a failed refresh marks retained totals stale and a later local day refresh
   try {
     const sheet = await open(page);
     await expect(sheet.getByRole("region", { name: "Usage today", exact: true })).toContainText("$1.25");
-    await page.evaluate(() => { window.usageFailure = true; window.usageRefresh?.(); });
+    await page.evaluate(() => { window.usageFailure = true; });
+    await page.clock.fastForward(60_000);
     await expect(sheet.getByRole("alert")).toContainText("Usage is unavailable.");
+    await expect(sheet.getByRole("region", { name: "Usage today", exact: true })).toContainText("$1.25");
     await page.evaluate(() => {
       window.usageFailure = false;
       window.usageFixture = { ...(window.usageFixture as object), day: "2026-10-27", spent: 0, tokens: { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 }, byBot: [] };
-      window.usageRefresh?.();
     });
+    await page.clock.fastForward(60_000);
     await expect(sheet.getByRole("region", { name: "Usage today", exact: true })).toContainText("2026-10-27");
     await expect(sheet.getByRole("region", { name: "Usage today", exact: true })).toContainText("$0.00");
     await expect(sheet.getByRole("alert")).toHaveCount(0);

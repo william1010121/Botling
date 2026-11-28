@@ -34,7 +34,8 @@ body.dropping::after { z-index: 50; }
    pin chip, its width the plugin's hint up to about half the row; the pins keep the rest and scroll in it. The row
    shows with no pins too. A click opens a card above it with the view again, bigger. */
 #pin-area.has-composer-bar { min-height: calc(var(--control-h) + 6px); }
-#pin-area.has-composer-bar > .dock-row { margin-right: calc(min(var(--composer-bar-width), 45%) + 8px); }
+#pin-area.has-composer-bar > .dock-row,
+#pin-area.has-composer-bar > [data-chat-edge="botling.board"] > .dock-row { margin-right: calc(min(var(--composer-bar-width), 45%) + 8px); }
 .composer-bar {
   position: absolute; bottom: 0; right: var(--chat-gutter); height: var(--control-h); width: min(var(--composer-bar-width), 45%);
   border: 1px solid var(--border); border-radius: var(--control-radius); background: var(--bubble); overflow: hidden;

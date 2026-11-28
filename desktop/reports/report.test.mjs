@@ -14,7 +14,7 @@ let temp, api;
 before(async () => {
   temp = await mkdtemp(join(tmpdir(), 'report-test-'));
   await mkdir(join(temp, 'artifacts'));
-  await build({ stdin: { contents: `export * from './reports/render'; export * from './src/core/page-preview'; export * from './src/main/preview-response';`, resolveDir: root }, outfile: join(temp, 'api.cjs'), bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', loader: { '.css': 'text', '.woff2': 'base64' }, logLevel: 'silent', tsconfigRaw: { compilerOptions: { jsx: 'react-jsx' } } });
+  await build({ stdin: { contents: `export * from './reports/render'; export * from './src/core/page-preview'; export * from './src/main/preview-response'; export * from './src/main/report-preview';`, resolveDir: root }, outfile: join(temp, 'api.cjs'), bundle: true, platform: 'node', format: 'cjs', jsx: 'automatic', loader: { '.css': 'text', '.woff2': 'base64' }, logLevel: 'silent', tsconfigRaw: { compilerOptions: { jsx: 'react-jsx' } } });
   api = createRequire(import.meta.url)(join(temp, 'api.cjs'));
 });
 after(async () => { await rm(temp, { recursive: true, force: true }); });
@@ -51,8 +51,12 @@ test('generated file connects through production page card and streaming preview
   const cards = api.linkedCards(`[Report](${pathToFileURL(file).href})`);
   assert.equal(cards.length, 1);
   const card = JSON.parse(cards[0]); assert.equal(card.missing, false);
-  assert.equal(api.previewFile(card.src), await realpath(file));
-  const response = await api.previewResponse(file, new Request(card.src));
+  assert.equal(card.report, 'html');
+  assert.equal(card.url, pathToFileURL(file).href);
+  assert.equal(Object.hasOwn(card, 'src'), false);
+  const src = api.reportPreviewURL(card.url);
+  assert.equal(api.previewFile(src), await realpath(file));
+  const response = await api.previewResponse(file, new Request(src));
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-security-policy'), /sandbox allow-scripts/);
   assert.match(response.headers.get('content-type'), /text\/html; charset=utf-8/);

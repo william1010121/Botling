@@ -9,14 +9,8 @@ declare global {
     usageFailure: boolean;
     usagePending: boolean;
     usageRequests: number;
-    usageRefresh: (() => void) | undefined;
   }
 }
-const interval = window.setInterval.bind(window);
-window.setInterval = ((callback: () => void, ms: number) => {
-  if (ms === 60_000) window.usageRefresh = callback;
-  return interval(callback, ms);
-}) as typeof window.setInterval;
 const source: UsageSource = {
   view: async () => {
     window.usageRequests++;

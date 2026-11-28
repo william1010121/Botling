@@ -168,6 +168,7 @@ class Chat {
   setState(state: ChatState, redrawing = false): void {
     const previousState = this.last;
     this.last = state;
+    this.plugins.beginChat(state);
     // Root style updates existing rows and the typing face without replacing their DOM.
     if (typeof state.chatAvatarSize === "number" && Number.isFinite(state.chatAvatarSize)) {
       document.documentElement.style.setProperty("--chat-avatar-size", `${Math.min(96, Math.max(32, Math.round(state.chatAvatarSize)))}px`);

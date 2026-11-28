@@ -26,7 +26,11 @@ export function boardState(state: ChatState): BoardState {
 export function activate(ccb: CcbWeb): () => void {
   useKit(ccb.page);
   resetVisiblePins();
-  const area = new PinArea(ccb.page.slots.pinArea);
+  let area: PinArea | undefined;
+  ccb.chatEdges.register({ edge: "aboveComposer", mount(root) {
+    area = new PinArea(root);
+    return { dispose() { area?.dispose(); area = undefined; } };
+  } });
   const floats = new FloatLayer(ccb.page.slots.overlay);
   // A chat with no data yet (just opened, or the program part came back) asks for it, at most every few seconds.
   const asked = new Map<string, number>();
@@ -40,7 +44,7 @@ export function activate(ccb: CcbWeb): () => void {
   ccb.page.onState((state) => {
     ask(state);
     const board = boardState(state);
-    area.update(board);
+    area?.update(board);
     floats.update(board);
     reportVisiblePinsSoon();
   });
@@ -64,7 +68,6 @@ export function activate(ccb: CcbWeb): () => void {
   ccb.page.onWindowVisible(reportVisiblePins);
   return () => {
     listeners.abort();
-    area.dispose();
     floats.dispose();
     resetVisiblePins();
     useKit(null);

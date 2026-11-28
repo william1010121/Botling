@@ -2,6 +2,8 @@ import * as commands from "@codemirror/commands";
 import * as state from "@codemirror/state";
 import * as view from "@codemirror/view";
 import type MarkdownIt from "markdown-it";
+import { chatEdge, type ChatEdgeSpec } from "./chat-edges";
+import { sourceCardPreview, type SourceCard } from "./source-card-preview";
 import { post } from "./bridge";
 import { commandCard, componentElement, type CommandSend, componentSizes, detailTarget, hasFrame, keepFrames, markStatusFrames, maxColumns, maxRows, parseSize, pinSize, pinSizes, reportComponent, resizeFrame, sizeInfo } from "./components";
 import type { ChipHandle, ComposerChip } from "./composer";
@@ -111,6 +113,7 @@ export interface PageKit {
 /** The `ccb` object a plugin's `activate` receives. */
 export interface CcbWeb {
   name: string;
+  chatEdges: { register(spec: ChatEdgeSpec): Dispose };
   codemirror: { state: typeof state; view: typeof view; commands: typeof commands };
   composer: ChatHooks["composer"] & {
     onKeyDown(handler: (event: KeyboardEvent) => boolean | void): Dispose;
@@ -118,6 +121,7 @@ export interface CcbWeb {
     onPaste(handler: (text: string, event: ClipboardEvent) => boolean | void): Dispose;
   };
   messages: {
+    previewCard(source: SourceCard): HTMLElement | null;
     use(plugin: (md: MarkdownIt) => void): void;
     /** What the bubble of your own message shows, from its text (each handler gets what the one before left; empty: no bubble). */
     userText(handler: (text: string) => string): Dispose;
@@ -223,6 +227,7 @@ export class PluginHost {
   readonly decorations = new DecorationLayer((plugin, run) => this.guard(plugin, run));
   /** host.call requests waiting for the plugin host's answer. */
   /** The chat's last state, and who wants it (`page.onState`). */
+  private chatGeneration = 0;
   private lastState: ChatState | null = null;
   private readonly stateListeners: { plugin: string; fn: (state: ChatState) => void }[] = [];
   private readonly approvals = new Map<number, (allowed: boolean) => void>();
@@ -238,8 +243,13 @@ export class PluginHost {
   }
 
   /** The chat drew `state`: the plugins that draw from it (`page.onState`) draw theirs. */
-  chatState(state: ChatState): void {
+  beginChat(state: ChatState): void {
+    if (state.botID !== this.lastState?.botID || state.subagent?.id !== this.lastState?.subagent?.id) this.chatGeneration++;
     this.lastState = state;
+  }
+
+  chatState(state: ChatState): void {
+    this.beginChat(state);
     for (const { plugin, fn } of [...this.stateListeners]) this.guard(plugin, () => fn(state));
   }
 
@@ -460,6 +470,8 @@ export class PluginHost {
     own(() => { for (const handle of [...chips]) handle.remove(); });
     // The plugin is named here, not by the caller (the page is one realm: the core checks again).
     const call = (method: string, params?: unknown) => this.callHost(name, method, params);
+    const current = () => this.lastState;
+    const live = () => this.loaded.get(name) === entry;
     const builtIn = !!entry.spec.builtIn;
     let kit: PageKit | null = null;
     const page = (): PageKit => (kit ??= this.pageKit(name, own, remove));
@@ -476,6 +488,21 @@ export class PluginHost {
     });
     return {
       name,
+      chatEdges: {
+        register: spec => {
+          const slots = this.hooks.slots;
+          if (!live() || !slots) throw new Error("Chat edge unavailable.");
+          const slot = spec.edge === "aboveComposer" ? slots.pinArea : spec.edge === "aboveMessages" ? slots.topArea : null;
+          if (!slot) throw new Error("Unknown chat edge.");
+          const edge = chatEdge(name, slot, spec, current, () => this.hooks.composer.view.focus());
+          const item = { plugin: name, fn: edge.update };
+          this.stateListeners.push(item);
+          const dispose = own(() => { remove(this.stateListeners, item)(); edge.dispose(); });
+          const state = current();
+          if (state) edge.update(state);
+          return dispose;
+        },
+      },
       codemirror: { state, view, commands },
       composer: {
         ...this.hooks.composer,
@@ -509,6 +536,13 @@ export class PluginHost {
         },
       },
       messages: {
+        previewCard: source => {
+          const generation = this.chatGeneration;
+          return sourceCardPreview(source, () => {
+            const state = current();
+            return live() && generation === this.chatGeneration ? state : null;
+          });
+        },
         use: (plugin) => {
           plugin(md);
           this.markdownPlugins.push({ plugin: name, use: plugin });
