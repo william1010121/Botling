@@ -67,8 +67,14 @@ test("external chat edge and source preview retain their place and accept only c
     await expect(refresh).toBeDisabled();
     await page.evaluate(() => window.edgeFixture.state("first", true, "show", { id: "replaced" }));
     await expect(refresh).toBeDisabled();
-    await page.evaluate(() => window.edgeFixture.state("first", true, "show", { name: "other" }));
-    await expect(refresh).toBeDisabled();
+    for (const replacement of [{ name: "other" }, { folder: "/other" }, { detail: "other detail" }]) {
+      await page.evaluate(change => {
+        window.edgeFixture.state("first", true, "show", change);
+        window.edgeFixture.preview("first", 1);
+      }, replacement);
+      await expect(refresh).toBeEnabled();
+      await expect(controls.nth(2)).toBeDisabled();
+    }
     await page.evaluate(() => {
       window.edgeFixture.state("first", true, "show", { id: undefined });
       window.edgeFixture.preview("first", 1);
@@ -95,5 +101,13 @@ test("external chat edge and source preview retain their place and accept only c
     await page.evaluate(() => window.edgeFixture.load());
     await expect(edge).toHaveCount(1);
     expect(await page.evaluate(() => window.edgeFixture.actions())).toEqual(actions);
+    await page.evaluate(async () => { window.edgeFixture.preview("first", 1); await window.edgeFixture.transport(false); });
+    await refresh.click();
+    await expect(refresh).toBeEnabled();
+    expect(await page.evaluate(() => window.edgeFixture.actions())).toEqual(actions);
+    await page.evaluate(() => window.edgeFixture.transport(true));
+    await refresh.click();
+    await expect(refresh).toBeDisabled();
+    expect(await page.evaluate(() => window.edgeFixture.actions())).toEqual([...actions, command]);
   } finally { await page.close(); }
 });

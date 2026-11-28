@@ -1,4 +1,4 @@
-import { post } from "./bridge";
+import { tryPost } from "./bridge";
 import { componentElement, parseSize } from "./components";
 import { refreshIcon } from "./component-live";
 import { previewControl, type SourcePreviewRuns } from "./source-preview-runs";
@@ -30,7 +30,7 @@ export function sourceCardPreview({ botId, messageId, index, size, showCurrent }
   const { display, info } = source;
   const element = componentElement(display.name, info, display.data, null, undefined, display.images, null, typeof size === "string" ? parseSize(size) ?? undefined : undefined);
   if (element && showCurrent === true && display.command) {
-    const { id, name, command, folder, detail } = display;
+    const { id, name, data, command, folder, detail } = display;
     const button = document.createElement("button");
     button.type = "button";
     button.className = "command-refresh";
@@ -43,7 +43,7 @@ export function sourceCardPreview({ botId, messageId, index, size, showCurrent }
       const latest = resolve()?.display;
       return latest && latest.status !== "running" && latest.id === id && latest.name === name &&
         latest.command === command && latest.folder === folder && latest.detail === detail &&
-        (id !== undefined || latest.data === display.data) && !runs.busy(key);
+        (id !== undefined || latest.data === data) && !runs.busy(key);
     };
     const update = () => {
       button.disabled = !available();
@@ -52,7 +52,8 @@ export function sourceCardPreview({ botId, messageId, index, size, showCurrent }
     button.addEventListener("click", event => {
       if (!event.isTrusted || !button.isConnected || !element.contains(button) || !available()) return;
       const request = runs.begin(key);
-      post({ type: "componentCommand", messageID: messageId, sourceChat: { botId, subagentId }, previewRequest: request, index, command, folder: folder ?? "", ...(detail ? { detail } : {}), force: true });
+      const sent = tryPost({ type: "componentCommand", messageID: messageId, sourceChat: { botId, subagentId }, previewRequest: request, index, command, folder: folder ?? "", ...(detail ? { detail } : {}), force: true });
+      if (!sent) runs.settle(request);
     });
     element.append(previewControl(runs, button, update));
   }

@@ -44,21 +44,27 @@ describe("chat page actions only ask to run", () => {
     const receive = () => runChatCard(action, () => chat, request, sheet, reply);
     for (const switched of [{ botId: "other", subagentId: null }, { botId: BOT, subagentId: "worker" }]) {
       chat = switched;
+      reply.mockClear();
       await receive();
+      expect(reply.mock.calls).toEqual([["original"]]);
       expect(request).not.toHaveBeenCalled();
       expect(sheet).not.toHaveBeenCalled();
     }
+    reply.mockClear();
     chat = origin;
     const lookup = receive();
     chat = { ...origin, subagentId: "worker" };
     await lookup;
     expect(request).toHaveBeenCalledTimes(1);
     expect(sheet).not.toHaveBeenCalled();
+    expect(reply.mock.calls).toEqual([["original"]]);
+    reply.mockClear();
     chat = origin;
     await receive();
     expect(sheet).toHaveBeenCalledOnce();
+    expect(reply).not.toHaveBeenCalled();
     sheet.mock.calls[0]![2](false);
-    expect(reply).toHaveBeenCalledWith("original");
+    expect(reply.mock.calls).toEqual([["original"]]);
   });
 
   it("the contract has no approve on a run, and the approve commands are app-page commands", () => {

@@ -36,7 +36,7 @@ function userDrag(url:unknown):boolean {
         const component=event instanceof MessageEvent?[...document.querySelectorAll<HTMLIFrameElement>('iframe.component-frame')].find(frame=>frame.contentWindow===event.source):null;
         const linkPinId=component?(component as HTMLIFrameElement & {ccbPin?:string}).ccbPin:undefined;
         const linkMessageId=component&&!linkPinId?(component.closest<HTMLElement>('.row[data-id]')?.dataset.id||'unattributed-component'):undefined;
-        toShell({ botling: "action", action: action as {type:string;[key:string]:unknown}, linkSource, reportPreview: isReportAction(component, value), ...(linkExternal ? { linkExternal: true } : {}), ...(linkMessageId?{linkMessageId}:{}), ...(linkPinId?{linkPinId}:{}) });
+        return toShell({ botling: "action", action: action as {type:string;[key:string]:unknown}, linkSource, reportPreview: isReportAction(component, value), ...(linkExternal ? { linkExternal: true } : {}), ...(linkMessageId?{linkMessageId}:{}), ...(linkPinId?{linkPinId}:{}) });
       },
     }),
   }),

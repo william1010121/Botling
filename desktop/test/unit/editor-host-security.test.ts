@@ -190,3 +190,11 @@ it('passes the floating chat\'s header down and its buttons and drags up, nothin
  for(const bad of [{kind:'spin',phase:'move',dx:0,dy:0},{kind:'move',phase:'move',dx:Infinity,dy:0},{kind:'resize',phase:'end',dx:'1',dy:0},{kind:'move',phase:'start',dx:0,dy:0,x:1}])
   expect(editorMessageAllowed('up',{botling:'floatDrag',...bad})).toBe(false);
 });
+
+it('delivers the preview acknowledgement only to the editor for one request UUID', () => {
+ const ack = {botling:'previewReply', request:'01234567-89ab-4def-a123-0123456789ab'};
+ expect(editorMessageAllowed('down',ack)).toBe(true);
+ expect(editorMessageAllowed('up',ack)).toBe(false);
+ for(const request of [1,'','short',ack.request+'0']) expect(editorMessageAllowed('down',{...ack,request})).toBe(false);
+ expect(editorMessageAllowed('down',{...ack,command:'pwd'})).toBe(false);
+});
