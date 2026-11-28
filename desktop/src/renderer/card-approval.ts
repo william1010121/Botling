@@ -4,6 +4,7 @@
 // sends `component.approve` with exactly those (plugin-platform.md §5.4, G2: a plugin in the chat page's realm
 // cannot press it). A pinned card's command (botling.board) and a spec's (botling.component-studio) ask through
 // their plugin's own approval route (`plugins.approvalAsk` / `plugins.approve`).
+import { validCardPreviewFields } from "../contract/card-preview";
 import type { ApprovalAskView, Command } from "../contract";
 
 export type CardRun = Extract<Command, { type: "component.command" }>;
@@ -30,6 +31,7 @@ export async function runChatCard(action: Record<string, unknown>, current: () =
   ask: (view: ApprovalAskView, approve: CardApprove, done?: () => void) => void,
   reply: (id: string) => void,
 ): Promise<void> {
+  if (!validCardPreviewFields(action)) return;
   const pending = typeof action.previewRequest === "string" ? action.previewRequest : null;
   const done = () => { if (pending) reply(pending); };
   const chat = current();

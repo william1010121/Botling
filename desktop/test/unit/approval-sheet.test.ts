@@ -37,7 +37,8 @@ describe("chat page actions only ask to run", () => {
   it("a queued preview request belongs only to the original chat and cannot ask after a switch", async () => {
     const origin = { botId: BOT, subagentId: null };
     let chat: CardChat = origin;
-    const action = { type: "componentCommand", messageID: MESSAGE, index: 0, command: "pwd", folder: "/p", previewRequest: "original", sourceChat: origin };
+    const requestId = "aa000000-0000-4000-8000-000000000001";
+    const action = { type: "componentCommand", messageID: MESSAGE, index: 0, command: "pwd", folder: "/p", previewRequest: requestId, sourceChat: origin };
     const request = vi.fn(async () => ({ needsApproval: ask }));
     const sheet = vi.fn();
     const reply = vi.fn();
@@ -46,7 +47,7 @@ describe("chat page actions only ask to run", () => {
       chat = switched;
       reply.mockClear();
       await receive();
-      expect(reply.mock.calls).toEqual([["original"]]);
+      expect(reply.mock.calls).toEqual([[requestId]]);
       expect(request).not.toHaveBeenCalled();
       expect(sheet).not.toHaveBeenCalled();
     }
@@ -57,14 +58,14 @@ describe("chat page actions only ask to run", () => {
     await lookup;
     expect(request).toHaveBeenCalledTimes(1);
     expect(sheet).not.toHaveBeenCalled();
-    expect(reply.mock.calls).toEqual([["original"]]);
+    expect(reply.mock.calls).toEqual([[requestId]]);
     reply.mockClear();
     chat = origin;
     await receive();
     expect(sheet).toHaveBeenCalledOnce();
     expect(reply).not.toHaveBeenCalled();
     sheet.mock.calls[0]![2](false);
-    expect(reply.mock.calls).toEqual([["original"]]);
+    expect(reply.mock.calls).toEqual([[requestId]]);
   });
 
   it("the contract has no approve on a run, and the approve commands are app-page commands", () => {

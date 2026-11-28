@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import type { BotView, Command } from "../../src/contract";
-import { EDITOR_CHANNEL, type EditorPacket } from "../../src/editor-host-wire";
+import { EDITOR_CHANNEL, editorMessageAllowed, type EditorPacket } from "../../src/editor-host-wire";
 import { editorBridge } from "../../src/preload/editor-bridge";
 import { ChatFrame } from "../../src/renderer/chat-frame/ChatFrame";
 import { CHAT_ORIGIN } from "../../src/renderer/chat-frame/protocol";
@@ -40,10 +40,10 @@ it.each(["native", "iframe"])("%s receives a source preview only in its original
     const frame = element.querySelector("iframe")?.contentWindow;
     if (frame) vi.spyOn(frame, "postMessage").mockImplementation(message => { down.push(message); });
     if (transport === "native") await act(async () => ipc.get(EDITOR_CHANNEL.bound)!({}, stamp));
-    const send = async (ordinal: number, active: boolean) => {
-      const id = "00000000-0000-4000-8000-00000000000" + ordinal;
-      const message = { botling: "action", action: { type: "componentCommand", messageID: "message", index: 0, command: "pwd",
-        folder: "/work", force: true, sourceChat: { botId: "B", subagentId: null }, previewRequest: id } };
+    const base = { type: "componentCommand", messageID: "message", index: 0, command: "pwd", folder: "/work", force: true };
+    const deliver = async (fields: Record<string, unknown>, validWire: boolean, run: boolean, ack?: string) => {
+      const message = { botling: "action", action: { ...base, ...fields } };
+      expect(editorMessageAllowed("up", message)).toBe(validWire);
       request.mockClear();
       onAsk.mockClear();
       down.length = 0;
@@ -51,10 +51,16 @@ it.each(["native", "iframe"])("%s receives a source preview only in its original
         if (transport === "native") ipc.get(EDITOR_CHANNEL.shell)!({}, { stamp, message });
         else window.dispatchEvent(new MessageEvent("message", { source: frame, origin: CHAT_ORIGIN, data: message }));
       });
-      expect(request.mock.calls).toEqual(active ? [[component]] : []);
-      expect(onAsk).toHaveBeenCalledTimes(active ? 1 : 0);
-      expect(down.filter(m => (m as { botling: string }).botling === "previewReply")).toEqual([{ botling: "previewReply", request: id }]);
+      expect(request.mock.calls).toEqual(run ? [[component]] : []);
+      expect(onAsk).toHaveBeenCalledTimes(run ? 1 : 0);
+      expect(down.filter(m => (m as { botling: string }).botling === "previewReply"))
+        .toEqual(ack ? [{ botling: "previewReply", request: ack }] : []);
       expect(onError).not.toHaveBeenCalled();
+    };
+    const sourceChat = { botId: "B", subagentId: null };
+    const send = (ordinal: number, active: boolean) => {
+      const id = "00000000-0000-4000-8000-00000000000" + ordinal;
+      return deliver({ sourceChat, previewRequest: id }, true, active, id);
     };
     await act(async () => store.select("C"));
     await send(1, false);
@@ -64,6 +70,16 @@ it.each(["native", "iframe"])("%s receives a source preview only in its original
     await send(2, false);
     await act(async () => store.watch(null));
     await send(3, true);
+    await deliver({}, true, true);
+    const id = "00000000-0000-4000-8000-000000000004";
+    for (const fields of [
+      { sourceChat }, { previewRequest: id }, { previewRequest: undefined }, { sourceChat: undefined },
+      { sourceChat, previewRequest: undefined }, { sourceChat, previewRequest: null }, { sourceChat, previewRequest: "" },
+      { sourceChat, previewRequest: "invalid" }, { sourceChat: undefined, previewRequest: id },
+      ...[null, [], {}, { botId: "B" }, { botId: "", subagentId: null }, { ...sourceChat, extra: 1 },
+        { botId: "B", subagentId: 1 }, { botId: "B", subagentId: "worker" }].map(source => ({ sourceChat: source, previewRequest: id })),
+    ]) await deliver(fields, false, false);
+    await deliver({ sourceChat: { botId: "B/worker", subagentId: "worker" }, previewRequest: id }, true, false, id);
   } finally {
     await act(async () => root.unmount());
     element.remove();

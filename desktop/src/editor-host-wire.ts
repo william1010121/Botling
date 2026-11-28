@@ -1,4 +1,5 @@
 // Native-editor transport. Never a core-command or editing-event bridge.
+import {isPreviewRequest,validCardPreviewFields} from './contract/card-preview';
 import {FILE_DATA_LIMIT} from './contract/editor-card';
 export const EDITOR_URL='botling-chat://chat/chat.html?nativeHost=1';
 export const EDITOR_ARGUMENT='--botling-editor-host=1';
@@ -79,7 +80,7 @@ export function editorMessageAllowed(direction:'up'|'down',value:unknown):boolea
   &&['start','move','end'].includes(value.phase)&&['dx','dy'].every(key=>typeof value[key]==='number'&&Number.isFinite(value[key])&&Math.abs(value[key])<=100_000);
  // A plugin command a web part in the chat page registered, run from the app page (a key, menu or the palette: App.tsx runPluginCommand).
  if(direction==='down'&&value.botling==='runCommand')return keys(value,['botling','id'])&&typeof value.id==='string'&&/^[A-Za-z0-9_.:-]{1,200}$/.test(value.id);
- if(direction==='down'&&value.botling==='previewReply')return keys(value,['botling','request'])&&typeof value.request==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value.request);
+ if(direction==='down'&&value.botling==='previewReply')return keys(value,['botling','request'])&&isPreviewRequest(value.request);
  // How the app page's ApprovalSheet ended for a web part's ask (botling.board's pin commands: App.tsx approvalRequest).
  if(direction==='down'&&value.botling==='approvalReply')return keys(value,['botling','requestId','allowed'])&&Number.isSafeInteger(value.requestId)&&value.requestId>=0&&typeof value.allowed==='boolean';
  // The component tokens plugins set (chat-frame/entry.ts, Web/src/component-tokens.ts): down, the whole set, at most 64 names and short values.
@@ -87,7 +88,8 @@ export function editorMessageAllowed(direction:'up'|'down',value:unknown):boolea
   &&Object.entries(value.tokens).every(([name,token])=>name.length<=64&&typeof token==='string'&&token.length<=100);
  if(direction==='down')return ['shortcuts','state','stateDelta','answerWithSaved','page','plugins','hostReply','taskOutput','detailReply','spec','focus'].includes(value.botling);
  switch(value.botling){
-  case 'action':return object(value.action)&&typeof value.action.type==='string'&&value.action.type.length<=80&&!['keydown','keyup','keypress','insertText','editReplay'].includes(value.action.type);
+  case 'action':return object(value.action)&&typeof value.action.type==='string'&&value.action.type.length<=80
+   &&(value.action.type!=='componentCommand'||validCardPreviewFields(value.action))&&!['keydown','keyup','keypress','insertText','editReplay'].includes(value.action.type);
   case 'stop':return true;
   case 'page':return Number.isSafeInteger(value.id)&&value.id>=0&&typeof value.html==='string'&&value.html.length<=PAGE_HTML_LIMIT;
   case 'hostObservation':return (value.chatId===null||typeof value.chatId==='string'&&value.chatId.length<=160)&&Number.isSafeInteger(value.intentEpoch)&&value.intentEpoch>=0&&Number.isSafeInteger(value.revision)&&value.revision>=0;
