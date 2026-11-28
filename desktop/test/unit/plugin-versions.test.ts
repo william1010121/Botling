@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../helpers";
+import { admits } from "../../src/core/plugins/manifest";
 import { compareVersions, libraryCopyWins } from "../../src/core/plugins/versions";
 import { PluginRegistry } from "../../src/core/plugins/registry";
 import { MemorySecretStore } from "../../src/core/plugins/secrets";
@@ -58,9 +59,9 @@ describe("libraryCopyWins", () => {
 });
 
 /** A plugin folder with a web part, at `version`. */
-function plugin(root: string, name: string, version: string) {
+function plugin(root: string, name: string, version: string, engines = "^2.0.0") {
   mkdirSync(join(root, name, "dist"), { recursive: true });
-  writeFileSync(join(root, name, "package.json"), JSON.stringify({ name, version, engines: { ccb: "^2.0.0" }, ccb: { web: "dist/web.js" } }));
+  writeFileSync(join(root, name, "package.json"), JSON.stringify({ name, version, engines: { ccb: engines }, ccb: { web: "dist/web.js" } }));
   writeFileSync(join(root, name, "dist", "web.js"), `export function activate() {} // ${version}`);
 }
 
@@ -73,6 +74,16 @@ describe("the registry with a built-in plugin and a library copy of it", () => {
     if (library) plugin(lib, "botling.note", library);
     return { dir, shipped, lib, registry: () => new PluginRegistry(lib, join(dir, "plugins.json"), new MemorySecretStore(), shipped) };
   };
+
+  it("selects the external chat-edge package only on a host with its API", () => {
+    expect(admits("^2.9.0", [2, 8])).toBe(false);
+    const { lib, shipped, registry } = setup("1.0.0", null);
+    plugin(shipped, "botling.pin-area", "1.0.0");
+    plugin(lib, "botling.pin-area", "1.1.0", "^2.9.0");
+    expect(registry().plugin("botling.pin-area")).toMatchObject({ folder: join(lib, "botling.pin-area"), builtIn: false });
+    plugin(lib, "botling.pin-area", "1.1.0", "^2.10.0");
+    expect(registry().plugin("botling.pin-area")).toMatchObject({ folder: join(shipped, "botling.pin-area"), builtIn: true });
+  });
 
   it("an older library copy yields to the built-in one, which says so", () => {
     const { shipped, lib, registry } = setup("1.19.0", "1.18.1");

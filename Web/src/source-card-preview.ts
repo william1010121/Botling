@@ -1,6 +1,7 @@
 import { post } from "./bridge";
 import { componentElement, parseSize } from "./components";
 import { refreshIcon } from "./component-live";
+import { previewControl, type SourcePreviewRuns } from "./source-preview-runs";
 import { t } from "./i18n";
 import type { ChatState, PinSize } from "./types";
 
@@ -13,7 +14,7 @@ export interface SourceCard {
   showCurrent?: boolean;
 }
 
-export function sourceCardPreview({ botId, messageId, index, size, showCurrent }: SourceCard, current: () => ChatState | null): HTMLElement | null {
+export function sourceCardPreview({ botId, messageId, index, size, showCurrent }: SourceCard, current: () => ChatState | null, runs: SourcePreviewRuns): HTMLElement | null {
   if (!Number.isSafeInteger(index) || index < 0) return null;
   const resolve = () => {
     const chat = current();
@@ -36,16 +37,24 @@ export function sourceCardPreview({ botId, messageId, index, size, showCurrent }
     button.setAttribute("aria-label", t("command.runAgainLabel"));
     button.title = t("command.runAgain");
     button.innerHTML = refreshIcon;
-    button.disabled = display.status === "running";
-    button.addEventListener("click", event => {
+    const key = JSON.stringify([botId, messageId, index]);
+    const subagentId = current()?.subagent?.id ?? null;
+    const available = () => {
       const latest = resolve()?.display;
-      if (!event.isTrusted || button.disabled || !button.isConnected || !element.contains(button) ||
-          !latest || latest.status === "running" || latest.id !== id || latest.name !== name ||
-          latest.command !== command || latest.folder !== folder || latest.detail !== detail) return;
-      button.disabled = true;
-      post({ type: "componentCommand", messageID: messageId, index, command, folder: folder ?? "", ...(detail ? { detail } : {}), force: true });
+      return latest && latest.status !== "running" && latest.id === id && latest.name === name &&
+        latest.command === command && latest.folder === folder && latest.detail === detail &&
+        (id !== undefined || latest.data === display.data) && !runs.busy(key);
+    };
+    const update = () => {
+      button.disabled = !available();
+      return current() !== null;
+    };
+    button.addEventListener("click", event => {
+      if (!event.isTrusted || !button.isConnected || !element.contains(button) || !available()) return;
+      const request = runs.begin(key);
+      post({ type: "componentCommand", messageID: messageId, sourceChat: { botId, subagentId }, previewRequest: request, index, command, folder: folder ?? "", ...(detail ? { detail } : {}), force: true });
     });
-    element.append(button);
+    element.append(previewControl(runs, button, update));
   }
   return element;
 }

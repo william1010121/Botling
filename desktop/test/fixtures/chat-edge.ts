@@ -14,6 +14,7 @@ const host = new PluginHost({
 let api: CcbWeb;
 const display: DisplayView = { id: "card", name: "chart", data: '{"output":42}', command: "show", detail: "more", folder: "/work", status: "idle", every: 1 };
 let removed = 0;
+let removeOther: (() => void) | undefined;
 const fixture = {
   load: () => host.load(spec("library"), ccb => {
     api = ccb;
@@ -26,9 +27,16 @@ const fixture = {
       return { update(data, lang) { button.textContent = JSON.stringify({ botId, data, lang }); } };
     } });
   }),
-  state(botId: string, present = true, command = display.command) {
+  addOther: () => { removeOther = api.chatEdges.register({ edge: "aboveMessages", mount(root) { root.textContent = "second edge"; return {}; } }); },
+  removeOther: () => removeOther?.(),
+  settle() {
+    const action = sent.findLast(a => a.type === "componentCommand");
+    if (action?.type === "componentCommand" && action.previewRequest) host.previewRuns.settle(action.previewRequest);
+  },
+  state(botId: string, present = true, command = display.command, changes: Partial<DisplayView> = {}, worker?: string) {
     host.chatState({ botID: botId, botName: botId, avatar: "", working: false, placeholder: "", replyingTo: null, pendingFiles: [],
-      messages: present ? [message({ displays: [{ name: "unrelated", data: "" }, { ...display, command }] })] : [],
+      subagent: worker ? { id: worker, title: "", owner: botId, status: "running", type: null, engine: null, model: null, startedAt: "", endedAt: null } : undefined,
+      messages: present ? [message({ displays: [{ name: "unrelated", data: "" }, { ...display, command, ...changes }] })] : [],
       components: { chart: { template: "<pre>fixture card</pre>", version: 1, working: false, updated: false, hasPrevious: false } },
       pluginData: { library: { count: 2 }, unrelated: "private" } });
   },

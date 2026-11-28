@@ -6,7 +6,7 @@
   "license": "GPL-3.0-or-later",
   "publisher": "Botling",
   "engines": {
-    "ccb": "^2.0.0"
+    "ccb": "^2.9.0"
   },
   "ccb": {
     "kernel": 1,

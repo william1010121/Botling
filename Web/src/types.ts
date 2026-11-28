@@ -223,6 +223,8 @@ export interface WorkerCardView {
   error?: string;
 }
 
+export interface SourceChat { botId: string; subagentId: string | null }
+
 export interface DisplayView {
   id?: string;
   name: string;
@@ -479,7 +481,7 @@ export type Action =
   | { type: "addFileData"; name: string; base64: string }
   | { type: "componentReport"; name: string; text: string; images: { name: string; base64: string }[]; rect: { x: number; y: number; width: number; height: number } | null; problem?: true; pinID?: string }
   | { type: "componentRevert"; name: string }
-  | { type: "componentCommand"; messageID: string; index: number; command: string; folder: string; detail?: string; force?: boolean; live?: boolean }
+  | { type: "componentCommand"; sourceChat?: SourceChat; previewRequest?: string; messageID: string; index: number; command: string; folder: string; detail?: string; force?: boolean; live?: boolean }
   | { type: "componentDetail"; requestID: number; name: string; folder: string; values: Record<string, string | number>; card?: string; command?: string }
   | { type: "componentSave"; messageID: string; index: number; data: string }
   | { type: "pluginError"; name: string; message: string }
@@ -492,7 +494,7 @@ export type Action =
   | { type: "linkCommand"; id: string; messageID: string; url: string }
   | { type: "hostCall"; plugin: string; method: string; params: unknown; callID: number }
   /** A plugin's page kit (`ccb.page.openChat`): show another bot's chat, at one of its lines when `messageID` names one. */
-  | { type: "openChat"; botID: string; messageID?: string }
+  | { type: "openChat"; sourceChat?: SourceChat; botID: string; messageID?: string }
   /** A built-in plugin's page kit asks the user to allow a command of a component's card in a bot's folder (the app page answers with `approvalReply`). */
   | { type: "approvalRequest"; plugin: string; requestId: number; botId: string; command: string; folder: string; component: string; card?: string }
   | { type: "pluginApproval"; plugin: string; callID: number; botId: string; command: string; folder: string; card?: string; detail?: string };

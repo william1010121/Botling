@@ -23,7 +23,7 @@ import { ChatStateChannel } from "../chat-state-channel";
 import { CHAT_ORIGIN, CHAT_PAGE, CHAT_FRAME_ALLOW, CHAT_SANDBOX, CHAT_TARGET, type FrameMessage, type ShellMessage } from "./protocol";
 import { newSinceMark, withNewSince } from "../sub-bot-nav";
 import { askOwnerText, askReference, type AskWorker } from "../worker-panel";
-import { asksUser, cardApprove, cardRun } from "../card-approval";
+import { currentSource, runChatCard } from "../card-approval";
 import { FloatingChat, floatChatMessage, resendFloatChrome } from "../FloatingChat";
 import { focusComposer, runPluginCommand } from "../rail-parts";
 import { runIfDiscuss } from "../discuss";
@@ -253,13 +253,9 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     };
     // A card's command (a card, a spec's built card): the page only asks to run it; one not allowed yet
     // answers what this page's ApprovalSheet asks about (card-approval.ts), and only the sheet allows it.
-    const runCard = (action: Record<string, unknown>, botId: string | null) => {
-      const run = cardRun(action, botId);
-      if (!run) return;
-      void client.request(run).then((result) => {
-        const approve = result.needsApproval && asksUser(action) ? cardApprove(run, result.needsApproval) : null;
-        if (approve) onAsk(result.needsApproval!, approve);
-      }).catch(onError);
+    const currentCardChat = () => {
+      const view = store.getView();
+      return { botId: view.chat?.botId ?? null, subagentId: view.subagent?.id ?? null };
     };
     const receive = (message: FrameMessage | null) => {
       if (!message || typeof message !== "object") return;
@@ -449,7 +445,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         // Components and pins: each becomes a contract command the core checks again (the card, its
         // command, the folder it showed); a frame's calls are paced so one cannot flood the core.
         case "componentCommand":
-          runCard(action, chat?.botId ?? null);
+          void runChatCard(action, currentCardChat, run => client.request(run), onAsk,
+            request => postToChat({ botling: "previewReply", request })).catch(onError);
           return;
         case "componentDetail": {
           if (!chat || typeof action.requestID !== "number" || typeof action.name !== "string" || typeof action.folder !== "string") return;
@@ -603,7 +600,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         }
         // A web part's `ccb.page.openChat` (the Pin area's digest: "DAFAWU waits for you"): the app page shows that bot's chat, as a plugin frame's botling.openChat does.
         case "openChat":
-          if (typeof action.botID === "string" && action.botID && action.botID.length <= 200 && paced("openChat")) {
+          if (currentSource(action, currentCardChat()) && typeof action.botID === "string" && action.botID && action.botID.length <= 200 && paced("openChat")) {
             handlers.current.onOpenChat?.(action.botID, typeof action.messageID === "string" && action.messageID ? action.messageID.slice(0, 200) : undefined);
           }
           return;

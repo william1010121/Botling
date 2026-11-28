@@ -100,8 +100,9 @@ const PERMISSION_NAMES = Object.keys(PERMISSIONS);
  * contribution it does not know (a slot, a `where` or `forRole` value) with a warning instead of quietly (`contributionApi`).
  * 2.8: `workers.start`, `workers.send`, `workers.cancel` and the event `workerReport` behind the permission `orchestrate` (M7-O03a);
  * a plugin that uses them says `"^2.8.0"` in `engines`, so an older Botling refuses it at load instead of failing at the first call.
+ * 2.9: chatEdges.register and messages.previewCard in chat web parts.
  */
-export const API_VERSION = { major: 2, minor: 8 } as const;
+export const API_VERSION = { major: 2, minor: 9 } as const;
 /** The range a plugin that needs nothing newer declares (what Maintainer's new plugins and the library's own manifests say). */
 export const ENGINE_RANGE = `^${API_VERSION.major}.0.0`;
 

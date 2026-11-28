@@ -118,8 +118,8 @@ describe("check 1: no visible change", () => {
     }
   });
 
-  it("the Plugin API is 2.8 (M7-O03a moved it from 2.7: workers.*, decided by the coordinator, user to confirm)", () => {
-    expect(API_VERSION).toEqual({ major: 2, minor: 8 });
+  it("the Plugin API includes chat edges and source card previews in 2.9", () => {
+    expect(API_VERSION).toEqual({ major: 2, minor: 9 });
   });
 });
 

@@ -16,7 +16,7 @@ import { t } from "../../../../Web/src/i18n";
 import { EditorView } from "@codemirror/view";
 import type { FrameExtras } from "../payload";
 import { WEB } from "./protocol";
-import { toShell, fromShell, nativeChat, installNativeShellCommands, setShortcutBindings } from "./transport";
+import { toShell, fromShell, onTransportDisconnect, nativeChat, installNativeShellCommands, setShortcutBindings } from "./transport";
 import { setMediaSource } from "../../../../Web/src/markdown";
 import { localMediaSource } from "../../contract/attachment-url";
 import { applyPatch } from "../../../../Web/src/patch";
@@ -77,6 +77,7 @@ function decorate(extras: FrameExtras) {
 
 // ---------------------------------------------------------------------------------------------
 
+onTransportDisconnect(() => window.ccb?.previewReply());
 let stateRevision = 0;
 let receivedRevision = 0;
 let receivedState: ChatState | null = null;
@@ -128,6 +129,8 @@ fromShell(message => {
     window.ccb.pluginEvent(message.plugin, message.name, message.data);
   } else if (message.botling === "hostReply") {
     window.ccb.hostReply(message.callID, message.ok, message.value);
+  } else if (message.botling === "previewReply") {
+    window.ccb.previewReply(message.request);
   } else if (message.botling === "approvalReply") {
     window.ccb.approvalReply(message.requestId, message.allowed);
   } else if (message.botling === "recoverFocus") {

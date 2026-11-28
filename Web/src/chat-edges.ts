@@ -53,7 +53,7 @@ export function chatEdge(name: string, slot: HTMLElement, spec: ChatEdgeSpec, cu
           if (!event.isTrusted || !button || button.disabled || !root.contains(button) || root.parentNode !== slot ||
               chat?.botID !== botId || chat.subagent?.id !== subagent || !destination || destination.length > 200 ||
               (message !== undefined && (!message || message.length > 200))) return;
-          post({ type: "openChat", botID: destination, ...(message ? { messageID: message } : {}) });
+          post({ type: "openChat", sourceChat: { botId, subagentId: subagent ?? null }, botID: destination, ...(message ? { messageID: message } : {}) });
         }, { signal: events.signal });
         active.instance = spec.mount(root, { botId, signal: events.signal });
       }

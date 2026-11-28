@@ -4,12 +4,12 @@
 // component.approve (or, for a plugin's ask, plugins.approve) with the core's values; nothing in a frame's routing can send those.
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { Command, PROTOCOL_VERSION, RENDERER_COMMANDS, type ApprovalAskView } from "../../src/contract";
 import { Client } from "../../src/renderer/client";
-import { asksUser, cardApprove, cardRun } from "../../src/renderer/card-approval";
+import { asksUser, cardApprove, cardRun, runChatCard, type CardChat } from "../../src/renderer/card-approval";
 import { ApprovalSheet, useApprovalSheet } from "../../src/renderer/ApprovalSheet";
 
 const BOT = "6A0B0000-0000-4000-8000-000000000002";
@@ -32,6 +32,33 @@ describe("chat page actions only ask to run", () => {
     // A pin's command is not a card run any more (botling.board asks for its own: plugins.approvalAsk).
     expect(cardRun({ type: "pinCommand", id: PIN, command: "git log", folder: "/p" }, BOT)).toBeNull();
     expect(cardRun({ type: "componentApprove", messageID: MESSAGE, index: 0, command: "git log", folder: "/p" }, BOT)).toBeNull();
+  });
+
+  it("a queued preview request belongs only to the original chat and cannot ask after a switch", async () => {
+    const origin = { botId: BOT, subagentId: null };
+    let chat: CardChat = origin;
+    const action = { type: "componentCommand", messageID: MESSAGE, index: 0, command: "pwd", folder: "/p", previewRequest: "original", sourceChat: origin };
+    const request = vi.fn(async () => ({ needsApproval: ask }));
+    const sheet = vi.fn();
+    const reply = vi.fn();
+    const receive = () => runChatCard(action, () => chat, request, sheet, reply);
+    for (const switched of [{ botId: "other", subagentId: null }, { botId: BOT, subagentId: "worker" }]) {
+      chat = switched;
+      await receive();
+      expect(request).not.toHaveBeenCalled();
+      expect(sheet).not.toHaveBeenCalled();
+    }
+    chat = origin;
+    const lookup = receive();
+    chat = { ...origin, subagentId: "worker" };
+    await lookup;
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(sheet).not.toHaveBeenCalled();
+    chat = origin;
+    await receive();
+    expect(sheet).toHaveBeenCalledOnce();
+    sheet.mock.calls[0]![2](false);
+    expect(reply).toHaveBeenCalledWith("original");
   });
 
   it("the contract has no approve on a run, and the approve commands are app-page commands", () => {

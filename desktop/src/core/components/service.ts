@@ -110,6 +110,7 @@ export function displayView(context: ComponentsContext, display: Display, card: 
   const data = display.name === PAGE_COMPONENT ? cardData(display.data) : display.data;
   const urls = images.urls(data);
   const view: DisplayData = {
+    ...(typeof display.id === "string" && display.id.length > 0 && display.id.length <= 200 ? { id: display.id } : {}),
     name: display.name, data, at: typeof display.at === "number" ? display.at : null, command: null, folder: null, detail: null, card: null,
     status: null, error: null, ranAt: null, images: Object.keys(urls).length ? urls : null, every: null,
   };

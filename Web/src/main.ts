@@ -728,6 +728,7 @@ declare global {
       runLocalCommand(id: string): boolean;
       showPanel(key: string): void;
       hostReply(callID: number, ok: boolean, value: unknown): void;
+      previewReply(request?: string): void;
       approvalReply(requestId: number, allowed: boolean): void;
       pluginEvent(plugin: string, event: string, data: unknown): void;
       detailReply(requestID: number, ok: boolean, value: string): void;
@@ -789,6 +790,7 @@ window.ccb = {
   runCommand: (id) => chat.plugins.execute(id),
   runLocalCommand: (id) => chat.plugins.runLocal(id),
   hostReply: (callID, ok, value) => chat.plugins.hostReply(callID, ok, value),
+  previewReply: request => request === undefined ? chat.plugins.previewRuns.clear() : chat.plugins.previewRuns.settle(request),
   approvalReply: (requestId, allowed) => chat.plugins.approvalReply(requestId, allowed),
   pluginEvent: (plugin, event, data) => chat.plugins.pluginEvent(plugin, event, data),
   detailReply: (requestID, ok, value) => detailReply(requestID, ok, value),

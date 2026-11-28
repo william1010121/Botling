@@ -13,6 +13,36 @@ const text = (value: unknown): value is string => typeof value === "string";
 const flags = (action: Record<string, unknown>, names: ("force" | "live")[]) =>
   Object.fromEntries(names.filter((name) => typeof action[name] === "boolean").map((name) => [name, action[name] as boolean]));
 
+export interface CardChat { botId: string | null; subagentId: string | null }
+
+/** A web subagent view names its chat as bot/worker. Legacy chat actions carry no source stamp. */
+export function currentSource(action: Record<string, unknown>, chat: CardChat): boolean {
+  if (action.sourceChat === undefined) return action.previewRequest === undefined;
+  const source = action.sourceChat as Partial<CardChat> | null;
+  return !!chat.botId && !!source && source.subagentId === chat.subagentId &&
+    source.botId === (chat.subagentId ? chat.botId + "/" + chat.subagentId : chat.botId);
+}
+
+/** Both the native editor and the iframe feed this receiver. An approval belongs to the same
+ * chat that requested it, including after the async command lookup and a bot/worker switch. */
+export async function runChatCard(action: Record<string, unknown>, current: () => CardChat,
+  request: (run: CardRun) => Promise<{ needsApproval?: ApprovalAskView | null }>,
+  ask: (view: ApprovalAskView, approve: CardApprove, done?: () => void) => void,
+  reply: (id: string) => void,
+): Promise<void> {
+  const pending = typeof action.previewRequest === "string" ? action.previewRequest : null;
+  const done = () => { if (pending) reply(pending); };
+  const chat = current();
+  const run = currentSource(action, chat) && (!pending || !chat.subagentId) && cardRun(action, chat.botId);
+  if (!run) { done(); return; }
+  try {
+    const result = await request(run);
+    const approve = result.needsApproval && asksUser(action) && currentSource(action, current()) ? cardApprove(run, result.needsApproval) : null;
+    if (approve) ask(result.needsApproval!, approve, done);
+    else done();
+  } catch (error) { done(); throw error; }
+}
+
 /** The contract request for a chat page's `componentCommand`; null when it is not one or misses a field. */
 export function cardRun(action: Record<string, unknown>, botId: string | null): CardRun | null {
   const detail = text(action.detail) ? { detail: action.detail } : {};

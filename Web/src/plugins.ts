@@ -3,6 +3,7 @@ import * as state from "@codemirror/state";
 import * as view from "@codemirror/view";
 import type MarkdownIt from "markdown-it";
 import { chatEdge, type ChatEdgeSpec } from "./chat-edges";
+import { SourcePreviewRuns } from "./source-preview-runs";
 import { sourceCardPreview, type SourceCard } from "./source-card-preview";
 import { post } from "./bridge";
 import { commandCard, componentElement, type CommandSend, componentSizes, detailTarget, hasFrame, keepFrames, markStatusFrames, maxColumns, maxRows, parseSize, pinSize, pinSizes, reportComponent, resizeFrame, sizeInfo } from "./components";
@@ -227,6 +228,7 @@ export class PluginHost {
   readonly decorations = new DecorationLayer((plugin, run) => this.guard(plugin, run));
   /** host.call requests waiting for the plugin host's answer. */
   /** The chat's last state, and who wants it (`page.onState`). */
+  readonly previewRuns = new SourcePreviewRuns();
   private chatGeneration = 0;
   private lastState: ChatState | null = null;
   private readonly stateListeners: { plugin: string; fn: (state: ChatState) => void }[] = [];
@@ -244,12 +246,16 @@ export class PluginHost {
 
   /** The chat drew `state`: the plugins that draw from it (`page.onState`) draw theirs. */
   beginChat(state: ChatState): void {
-    if (state.botID !== this.lastState?.botID || state.subagent?.id !== this.lastState?.subagent?.id) this.chatGeneration++;
+    if (state.botID !== this.lastState?.botID || state.subagent?.id !== this.lastState?.subagent?.id) {
+      this.chatGeneration++;
+      this.previewRuns.clear();
+    }
     this.lastState = state;
   }
 
   chatState(state: ChatState): void {
     this.beginChat(state);
+    this.previewRuns.changed();
     for (const { plugin, fn } of [...this.stateListeners]) this.guard(plugin, () => fn(state));
   }
 
@@ -318,6 +324,7 @@ export class PluginHost {
     const entry = this.loaded.get(name);
     if (!entry) return;
     this.loaded.delete(name);
+    this.previewRuns.changed();
     for (const dispose of entry.disposers.reverse()) {
       try { dispose(); } catch { /* a plugin's cleanup failing does not stop the others */ }
     }
@@ -541,7 +548,7 @@ export class PluginHost {
           return sourceCardPreview(source, () => {
             const state = current();
             return live() && generation === this.chatGeneration ? state : null;
-          });
+          }, this.previewRuns);
         },
         use: (plugin) => {
           plugin(md);

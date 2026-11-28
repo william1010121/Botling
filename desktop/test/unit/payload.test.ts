@@ -1,6 +1,8 @@
 // The ChatState the reused Web/src chat page draws, built from the contract (as ChatPayload.swift builds it).
 import { describe, expect, it } from "vitest";
-import { chatState, routineChips, stamp } from "../../src/renderer/payload";
+import { ComponentsContext, displayView as coreDisplay } from "../../src/core/components/service";
+import { tempDir } from "../helpers";
+import { chatState, displayView, routineChips, stamp } from "../../src/renderer/payload";
 import { keybindingsOf, offered, runsInHost } from "../../src/renderer/plugin-commands";
 import { apply, type WorkspaceView } from "../../src/renderer/store";
 import type { BotView, MessageView, PluginsView, RoutineView } from "../../src/contract";
@@ -9,6 +11,17 @@ const bot: BotView = { id: "B", name: "blog", role: "manager", avatar: "square",
 const at = (minute: number) => new Date(Date.UTC(2026, 9, 25, 8, minute)).toISOString();
 
 describe("chat state for the Web/src page", () => {
+  it("keeps a shown card's stable id from the core and preserves legacy cards without one", () => {
+    const context = new ComponentsContext(tempDir("preview-source"), () => []);
+    for (const id of ["shown-id", undefined]) {
+      const display = coreDisplay(context, { id, name: "chart", data: "42" }, "m/0", "bot", "/work");
+      const web = displayView(display);
+      expect(web).toMatchObject({ name: "chart", data: "42" });
+      if (id) expect(web.id).toBe(id);
+      else expect(web).not.toHaveProperty("id");
+    }
+  });
+
   it("maps ignored questions to notifications and excludes approvals from Ignore", () => {
     const question: MessageView = { id: "q", role: "bot", text: "Proceed?", time: at(0), choices: [{ label: "Yes", detail: null, recommended: true, action: "allowOnce" }] };
     const messages = [question, { ...question, id: "ignored", ignoredAt: at(1) }, { ...question, id: "approval", approval: { tool: "Bash", expires: null } }];

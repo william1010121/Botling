@@ -6,6 +6,12 @@ release is a `v<version>` tag and is published as GitHub's Latest; a Botling 3 r
 (the suffix is the update channel 3.x installs follow) and is a pre-release draft that a person publishes, see
 `docs/release-v3.md`.
 
+## 3.3.0
+
+- Chat plugins can mount content above the messages or composer with plugin API 2.9. The Board uses the composer edge for its existing pin strip.
+- Chat plugins can preview a card’s saved output by message and card index. Refreshing from a preview uses the original card’s command and approval flow.
+- The external report command writes diagnostics before its final JSON result, matching the built-in renderer.
+
 ## 3.2.3
 
 - **A 3.x release is now built, signed and notarized by GitHub.** Pushing a `vX.Y.Z-v3` tag builds the app on GitHub, signs and notarizes it, and leaves it as a pre-release draft; 2.x stays the Latest release.

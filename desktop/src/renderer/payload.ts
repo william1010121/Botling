@@ -135,6 +135,7 @@ export function decorationView(decoration: ChatDecoration): DecorationView {
 /** A component in a line as the page draws it (`ChatPayload.Display`). */
 export function displayView(view: DisplayView): WebDisplay {
   return {
+    ...(view.id ? { id: view.id } : {}),
     name: view.name, data: view.data, at: view.at, command: view.command, folder: view.folder, detail: view.detail, card: view.card,
     status: view.status, error: view.error, ranAt: view.ranAt, images: view.images, every: view.every,
   };

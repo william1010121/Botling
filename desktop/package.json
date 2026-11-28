@@ -1,6 +1,6 @@
 {
   "name": "botling-desktop",
-  "version": "3.2.3",
+  "version": "3.3.0",
   "private": true,
   "homepage": "https://github.com/william1010121/Botling",
   "description": "Botling 3: macOS desktop app (React + TypeScript + Electron).",

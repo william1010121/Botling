@@ -93,6 +93,7 @@ export type ShellMessage =
   /** A web part's `ccb.host.call` was answered (`ccb.hostReply`). */
   | { botling: "hostReply"; callID: number; ok: boolean; value: unknown }
   /** How a built-in plugin's `ccb.page.requestApproval` ended: the user pressed Allow (true), or not (`ccb.approvalReply`). */
+  | { botling: "previewReply"; request: string }
   | { botling: "approvalReply"; requestId: number; allowed: boolean }
   /** What a plugin's program part pushed (`ui.emit`) to the right panel's page opened for it (`ccb.on`). */
   | { botling: "pluginEvent"; plugin: string; name: string; data: unknown }
