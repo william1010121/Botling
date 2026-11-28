@@ -58,8 +58,9 @@ export async function runReportCommand(args: string[], builtIns: string, env: No
       }
     }
     const result = reply.parse(raw);
+    // The report renderer writes its diagnostics before the final JSON result.
+    if (result.stderr) io.stderr(result.stderr);
     io.stdout(result.stdout);
-    io.stderr(result.stderr);
     return result.code;
   } catch (error) {
     const message = error instanceof ReportRecoveryRequired ? "Start Botling normally and retry the report command." : "The approved Botling report renderer is unavailable.";

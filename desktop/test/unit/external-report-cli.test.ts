@@ -59,9 +59,13 @@ require(${JSON.stringify(entry)});
   writeFileSync(stateFile, JSON.stringify(state));
   const call = async (...args: string[]) => {
     let stdout = "", stderr = "";
-    const code = await runReportCommand(args, builtIns, env, { stdout: s => (stdout += s).length, stderr: s => (stderr += s).length }, join(desktop, "out"));
+    const streams: string[] = [];
+    const code = await runReportCommand(args, builtIns, env, {
+      stdout: text => { streams.push("stdout"); stdout += text; },
+      stderr: text => { streams.push("stderr"); stderr += text; },
+    }, join(desktop, "out"));
     expect(stdout.trim().split("\n")).toHaveLength(1);
-    return { code, result: JSON.parse(stdout), stderr };
+    return { code, result: JSON.parse(stdout), stderr, streams };
   };
   const rowKey = "plugin:botling.report";
   const readRow = () => {
@@ -161,14 +165,14 @@ require(${JSON.stringify(entry)});
     expect(existsSync(join(data, "core.lock"))).toBe(true);
     env.BOTLING_SERVER_SOCKET = join(root, "sock");
     const input = relative(process.cwd(), spec);
-    expect(await call("--check", input)).toMatchObject({ code: 0, result: { ok: true }, stderr: "" });
+    expect(await call("--check", input)).toMatchObject({ code: 0, result: { ok: true }, stderr: "", streams: ["stdout"] });
     expect(await call(input, relative(process.cwd(), output))).toMatchObject({ code: 0, result: { htmlPath: output } });
     expect(readFileSync(output, "utf8")).toContain("Fixture");
     expect((await call(input, output)).code).toBe(1);
     expect(await call(input, output, "--slides", "--force")).toMatchObject({ code: 0, result: { args: [spec, output, "--slides", "--force"] } });
     expect((await call(input, join(root, "escape.html"))).code).toBe(1);
     expect(existsSync(join(root, "escape.html"))).toBe(false);
-    expect(await call(input, "--bad")).toMatchObject({ code: 1, stderr: "fixture rejected argv", result: { args: [spec, "--bad"] } });
+    expect(await call(input, "--bad")).toMatchObject({ code: 1, stderr: "fixture rejected argv", streams: ["stderr", "stdout"], result: { args: [spec, "--bad"] } });
     const malformed = JSON.stringify({ ...state, disabled: [true] });
     writeFileSync(stateFile, malformed);
     expect((await call("--check", input)).code).toBe(1);
