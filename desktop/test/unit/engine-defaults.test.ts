@@ -1,6 +1,6 @@
 // Engine defaults: the primary engine per bot (bot's own choice > the app's default > the first engine it
 // has), the app-wide engine set / models / effort a new bot starts with, and "apply to all bots".
-import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeHeads, readHeads, headsJSON, resolvePrimary } from "../../src/core/heads";
@@ -130,9 +130,12 @@ describe("through the core", () => {
       await core.call({ type: "boot.commit" });
       const first = await core.call({ type: "projects.add", folder: tempDir("worker-speed-first") });
       const second = await core.call({ type: "projects.add", folder: tempDir("worker-speed-second") });
+      const third = await core.call({ type: "projects.add", folder: tempDir("worker-speed-third") });
       await core.call({ type: "settings.set", change: { key: "workerDefault", value: { provider: "codex", model: null, effort: null } } });
       await core.call({ type: "settings.set", change: { key: "codexWorkersFollow", value: false } });
-      await core.call({ type: "bot.configure", botId: second.botId, codexWorkerFast: false });
+      for (const botId of [first.botId, second.botId, third.botId]) {
+        await core.call({ type: "bot.configure", botId, codexWorkerFast: false });
+      }
       const file = join(Layout.bot(dir, second.botId), "bot.json");
       renameSync(file, file + ".original");
       mkdirSync(file);
@@ -141,16 +144,79 @@ describe("through the core", () => {
       const fast = async (botId: string) => (await core.call({ type: "bot.settings", botId })).codexWorkers?.fast;
       expect(await fast(first.botId)).toBe(true);
       expect(await fast(second.botId)).toBe(false);
+      const journal = Layout.settings(dir);
+      renameSync(journal, journal + ".original");
+      mkdirSync(journal);
+      try { await expect(core.call({ type: "bot.configure", botId: third.botId, codexWorkerFast: true })).rejects.toThrow(/read the current app settings/); }
+      finally { rmdirSync(journal); renameSync(journal + ".original", journal); }
+      // A was acknowledged, C had not yet been reached. A later local edit wins in both cases.
+      for (const botId of [first.botId, third.botId]) {
+        await core.call({ type: "bot.configure", botId, codexWorkerFast: false });
+      }
       expect((await core.call({ type: "settings.get" })).codexWorkers.fast).toBe(true);
       await core.kill();
       core = new CoreHarness(dir, env(dir));
       await core.call({ type: "boot.commit" });
       await core.call(change);
-      expect(await fast(first.botId)).toBe(true);
+      expect(await fast(first.botId)).toBe(false);
       expect(await fast(second.botId)).toBe(true);
+      expect(await fast(third.botId)).toBe(false);
       await core.call({ type: "bot.configure", botId: second.botId, codexWorkerFast: false });
       await core.call(change);
       expect(await fast(second.botId)).toBe(false);
+
+      // A different effective global setting starts a fresh operation over every bot.
+      await core.call({ type: "settings.set", change: { key: "codexWorkers", value: { model: null, effort: null, fast: false } } });
+      await core.call(change);
+      for (const botId of [first.botId, second.botId, third.botId]) expect(await fast(botId)).toBe(true);
+    } finally { await core.kill(); }
+  }, 60_000);
+
+  it.each(["retry", "new value"])("recovers a crash between bot.json and the global acknowledgement (%s)", async (action) => {
+    const dir = tempDir("worker-speed-crash");
+    const target = join(dir, "stop-after-bot-write");
+    const preload = join(dir, "crash-before-checkpoint.cjs");
+    // Interrupt the real child's atomic rename, immediately before the first global checkpoint after A's write.
+    writeFileSync(preload, `
+      const fs = require("node:fs");
+      const rename = fs.renameSync;
+      let written = false;
+      fs.renameSync = (from, to) => {
+        if (written && to === ${JSON.stringify(Layout.settings(dir))}) process.kill(process.pid, "SIGKILL");
+        rename(from, to);
+        if (fs.existsSync(${JSON.stringify(target)}) && to === fs.readFileSync(${JSON.stringify(target)}, "utf8")) written = true;
+      };
+    `);
+    let core = new CoreHarness(dir, { ...env(dir), NODE_OPTIONS: "--require " + JSON.stringify(preload) });
+    const setFast = (fast: boolean) => core.call({ type: "settings.set", change: { key: "codexWorkers", value: { model: null, effort: null, fast } } });
+    const local = (botId: string, fast: boolean) => core.call({ type: "bot.configure", botId, codexWorkerFast: fast });
+    const speed = async (botId: string) => (await core.call({ type: "bot.settings", botId })).codexWorkers.fast;
+    try {
+      await core.call({ type: "boot.commit" });
+      const a = (await core.call({ type: "projects.add", folder: tempDir("crash-worker-a") })).botId;
+      const b = (await core.call({ type: "projects.add", folder: tempDir("crash-worker-b") })).botId;
+      await core.call({ type: "settings.set", change: { key: "workerDefault", value: { provider: "codex", model: null, effort: null } } });
+      await core.call({ type: "settings.set", change: { key: "codexWorkersFollow", value: false } });
+      await local(a, false);
+      await local(b, false);
+      writeFileSync(target, join(Layout.bot(dir, a), "bot.json"));
+      await expect(setFast(true)).rejects.toThrow(/SIGKILL/);
+      await core.kill();
+      core = new CoreHarness(dir, env(dir));
+      await core.call({ type: "boot.commit" });
+      expect([await speed(a), await speed(b)]).toEqual([true, false]);
+      if (action === "new value") {
+        await local(b, true);
+        await setFast(false);
+        expect([await speed(a), await speed(b)]).toEqual([false, false]);
+        return;
+      }
+      await local(a, false);
+      await core.kill();
+      core = new CoreHarness(dir, env(dir));
+      await core.call({ type: "boot.commit" });
+      await setFast(true);
+      expect([await speed(a), await speed(b)]).toEqual([false, true]);
     } finally { await core.kill(); }
   }, 60_000);
 

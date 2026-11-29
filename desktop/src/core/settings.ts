@@ -29,11 +29,14 @@ export const STALL_CHOICES = [5, 10, 15, 30, 60, 0];
 
 export type RawSettings = Record<string, unknown>;
 
-export function readSettings(file: string): RawSettings {
+export function readSettings(file: string, requireReadable = false): RawSettings {
   try {
     const value = JSON.parse(readFileSync(file, "utf8"));
-    return value && typeof value === "object" && !Array.isArray(value) ? value as RawSettings : {};
-  } catch {
+    if (value && typeof value === "object" && !Array.isArray(value)) return value as RawSettings;
+    if (requireReadable) throw new Error("Invalid settings object.");
+    return {};
+  } catch (error) {
+    if (requireReadable && (error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Could not read the current app settings.");
     return {};
   }
 }
