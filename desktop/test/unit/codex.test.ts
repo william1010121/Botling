@@ -44,7 +44,7 @@ describe("Codex head: one coordinator thread", () => {
     const thread = out.params("thread/start");
     expect(thread).toMatchObject({ cwd: "/tmp/bot", approvalPolicy: "on-request", approvalsReviewer: "auto_review", sandbox: "workspace-write", developerInstructions: "You are a test bot.", environments: [] });
     expect(thread.config).toEqual({ "features.multi_agent": false, "agents.enabled": false, "features.shell_tool": false, web_search: "disabled", "auto_review.extra_policy": expect.any(String) });
-    expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"]);
+    expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_pipeline_preflight", "app_pipeline_run", "app_pipeline_status", "app_pipeline_cancel", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"]);
     expect(out.all.find((o) => o.kind === "thread")).toEqual({ kind: "thread", id: "01a1640c-e2db-7742-998a-553a14d4336f" });
     expect(out.params("turn/start")).toMatchObject({ input: [{ type: "text", text: "Reply with the single word: hello" }], effort: "high" });
   });
@@ -840,4 +840,44 @@ it.each([
   const turn = started.writes.find(w => w.method === "turn/start");
   const active = new Out(session.receive(JSON.stringify({ id: turn.id, result: { turn: { id: "worker-turn" } } })));
   expect(active.of("subagentRuntime")).toMatchObject([{ id: accepted.task_id, runtime: { reasoningEffort: expectedEffort } }]);
+});
+
+describe("pipeline worker sandbox", () => {
+  function start(access: "read" | "write", configResult: unknown) {
+    const session = new CodexSession(config({
+      pipelineAccess: access, workerInstructions: null, workerNotify: () => {},
+      bypassPermissions: true, writableRoots: ["/outside"],
+    }));
+    session.start();
+    session.send("Run the approved task");
+    const configRead = new Out(session.receive(recordings.helloAndApproval![0]!)).writes.find(w => w.method === "config/read");
+    expect(configRead.params).toEqual({ cwd: "/tmp/bot" });
+    const response = new Out(session.receive(JSON.stringify({ id: configRead.id, result: configResult })));
+    return { session, response };
+  }
+
+  it("refuses missing or active external MCP configuration before starting a native thread", () => {
+    for (const configResult of [{}, { config: { mcp_servers: { custom: { enabled: true } } } }]) {
+      const { response } = start("write", configResult);
+      expect(response.writes).toEqual([]);
+      expect(response.all[0]).toMatchObject({ kind: "failed" });
+    }
+  });
+
+  it.each(["read", "write"] as const)("opens a %s thread with an explicit sandbox and no inherited writable roots or escalation", access => {
+    const { response, session } = start(access, { config: { mcp_servers: { disabled: { enabled: false } } } });
+    const launch = response.writes.find(write => write.method === "thread/start");
+    expect(launch.params).toMatchObject({
+      approvalPolicy: "never", approvalsReviewer: "user",
+      sandbox: access === "read" ? "read-only" : "workspace-write",
+      config: { "features.hooks": false, "features.apps": false, "features.plugins": false, "features.shell_tool": access === "write",
+        sandbox_workspace_write: { writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true } },
+    });
+    expect(launch.params.dynamicTools.map((tool: { name: string }) => tool.name)).toEqual(access === "read" ? ["app_read"] : []);
+    const turn = new Out(session.receive(JSON.stringify({ id: launch.id, result: { thread: { id: "pipeline-thread" } } }))).params("turn/start");
+    expect(turn).toMatchObject({
+      approvalPolicy: "never", approvalsReviewer: "user", sandboxPolicy: access === "read" ? { type: "readOnly", networkAccess: false } :
+        { type: "workspaceWrite", writableRoots: ["/tmp/bot"], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true },
+    });
+  });
 });

@@ -102,6 +102,7 @@ export interface BotOptions {
   emit: (event: Event) => void;
   log: (line: string) => void;
   /** No answer in this time counts as "Don't allow" (1.x: 10 minutes). */
+  pipelineTool?: (name: import("../pipeline-runner/tools").PipelineTool, args: Record<string, unknown>, current: () => boolean) => Promise<unknown>;
   approvalTimeoutMs: number;
   /** An idle head tidies and goes to sleep after this long. */
   idleMs: number;

@@ -419,6 +419,11 @@ export class AgyAcpProtocol {
       this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "cancelled" } } }); return;
     }
     const tool = obj(p.toolCall), toolName = str(tool.name), toolTitle = str(tool.title), bName = extractBotlingToolName(toolName, toolTitle);
+    if (this.config.pipelineReadOnly) {
+      const allowed = bName === "app_read" || (!bName && toolName === "finish");
+      this.write({ jsonrpc: "2.0", id: message.id, result: { outcome: { outcome: "selected", optionId: allowed ? allow.optionId : deny.optionId } } });
+      return;
+    }
     // ACP 1.5.x runs on wireMode "default" (mode=yolo removed): enforce Botling's policy and Full permission client-side.
     if (this.acpVersion === "1.5") {
       const action = agy15PermissionAction({ toolName, botlingName: bName, autoApp: !!bName && (AGY_AUTO_ALLOWED_TOOLS.has(bName) || isBotTool(bName) || bName === "app_routines" || bName === "app_notify_owner"), isLocalBridge: !!bName && AGY_LOCAL_TOOLS.some((t) => t.name === bName), worker: this.config.worker === true, full: this.mode === "yolo", fullPermissionActive: this.fullPermissionActive });
@@ -656,7 +661,7 @@ export class AgyAcpHead {
       (config, handlers) => createAgyWorkerHead(config, handlers, (c,h) => new AgyAcpHead(c,h,this.tree)), this.wiring.core);
     this.bridge = new AgyMcpBridge(cwd, home, this.workers ? (name,args) => this.workers!.tool(name,args) : undefined, this.config.processStarted, helperPath, () => this.protocol?.fullPermissionActive === true, item => this.handlers.onItem(item), this.config.addDirs,
       this.config.worker === true ? this.config.workerNotify : undefined,
-      this.config.browser ? (name, args) => this.config.browser!(name, args, this.config.worker === true ? "worker" : "coordinator") : undefined, this.config.worker === true ? undefined : this.config.routines);
+      this.config.browser ? (name, args) => this.config.browser!(name, args, this.config.worker === true ? "worker" : "coordinator") : undefined, this.config.worker === true ? undefined : this.config.routines, this.config.pipelineReadOnly);
     this.bridge.attach = () => this.takeInserts();
     return this.bridge.start().then(server => [server]);
   }

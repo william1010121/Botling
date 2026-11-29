@@ -168,6 +168,74 @@
   }
  },
  {
+  "name": "app_pipeline_preflight",
+  "description": "Validate a PipelineSpec and resolve exact runtime models in this bot's workspace. Returns a pipeline_id. No steps start.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "spec": {
+     "type": "object",
+     "description": "Version 1 PipelineSpec. Use the pipeline-runner skill for its step schema."
+    }
+   },
+   "required": [
+    "spec"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "app_pipeline_run",
+  "description": "Show the user the approval card for a preflighted pipeline_id. Only the user's approval starts the pipeline.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "pipeline_id": {
+     "type": "string",
+     "format": "uuid"
+    }
+   },
+   "required": [
+    "pipeline_id"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "app_pipeline_status",
+  "description": "Read the state and step results of a pipeline owned by this bot.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "pipeline_id": {
+     "type": "string",
+     "format": "uuid"
+    }
+   },
+   "required": [
+    "pipeline_id"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "app_pipeline_cancel",
+  "description": "Cancel a pipeline owned by this bot and stop its active workers.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "pipeline_id": {
+     "type": "string",
+     "format": "uuid"
+    }
+   },
+   "required": [
+    "pipeline_id"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
   "name": "app_component_usage",
   "description": "List available in-chat components (omit name or pass \"*\" for a 1-line summary of your own and shared library components), or read the full usage (about.md: data format, options, examples) of one component by name. Call it before you fill a component's JSON or use one of its options; a component listed as (command) needs no JSON.",
   "inputSchema": {

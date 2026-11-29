@@ -1,0 +1,218 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { afterEach, expect, it, vi } from "vitest";
+import { ClaudeHead, headArguments } from "../../src/core/agent/head";
+import { ClaudeWorkerAdapter } from "../../src/core/agent/claude-workers";
+import { saveProjectRow } from "../../src/core/projects";
+import { Core } from "../../src/core/server";
+import { writeSettings } from "../../src/core/settings";
+import { Layout } from "../../src/core/store/workspace";
+import { WorkerCore, WorkerLedger, type WorkerLedgerRecord } from "../../src/core/worker-core";
+import type { ResolvedStep } from "../../src/core/pipeline-runner/spec";
+import { tempDir } from "../helpers";
+
+const data = new Set<Core>();
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const core of data) await core.shutdown();
+  data.clear();
+});
+
+const model = "sonnet";
+const spec = { version: 1, steps: [{ id: "inspect", model: `claude:${model}`, task: "Inspect the workspace" }] };
+const step: ResolvedStep = {
+  id: "inspect", engine: "claude", model, effort: null, task: "Inspect the workspace", needs: [], access: "read",
+};
+
+function fixture() {
+  const dataDir = tempDir("pipeline-app");
+  const folder = tempDir("pipeline-workspace");
+  const id = randomUUID().toUpperCase();
+  saveProjectRow(dataDir, { id, name: "Pipeline project", folder, avatar: "triangle" });
+  writeSettings(Layout.settings(dataDir), { agyBypassPermissions: true });
+  const agyConfig = vi.fn<NonNullable<ConstructorParameters<typeof Core>[0]["agyConfig"]>>(() => {
+    throw new Error("Test ends at runtime configuration");
+  });
+  const core = new Core({
+    dataDir, deferStartup: true, routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0,
+    headConfig: (profile, session) => ({
+      command: "test-only", cwd: profile.folder, sessionId: session.sessionId, resume: session.resume,
+      allowedTools: ["Bash"], autoMode: true, bypassPermissions: true, pluginDirs: ["/example/plugin"],
+      engineLayer: true, externalMcp: { external: { command: "test-only" } },
+    }),
+    engineModels: async () => ({
+      status: "ready", models: [{ id: model, name: "Sonnet", isDefault: true, efforts: null }], source: "test", message: "",
+    }),
+    agyConfig, emit() {},
+  });
+  data.add(core);
+  core.pipelines.activate();
+  const bot = core.bots.get(id)!;
+  const preflight = async () => {
+    const result = await core.pipelines.tool(id, "app_pipeline_preflight", { spec }, () => true) as { pipeline_id: string };
+    return { pipeline_id: result.pipeline_id };
+  };
+  const showCard = async (args: Awaited<ReturnType<typeof preflight>>) => {
+    await core.pipelines.tool(id, "app_pipeline_run", args, () => true);
+    const card = bot.lines().findLast(line => line.choices?.[0]?.label === "Run pipeline");
+    expect(card?.choices?.map(choice => choice.label)).toEqual(["Run pipeline", "Decline"]);
+    return card!.id;
+  };
+  return { core, bot, agyConfig, dataDir, folder, id, preflight, showCard };
+}
+
+it("declines through the real appNotice choice and leaves the worker unstarted", async () => {
+  const { core, bot, id, preflight, showCard } = fixture();
+  const worker = vi.spyOn(bot.workers, "pipelineWorker").mockImplementation(() => { throw new Error("Unexpected pipeline worker"); });
+  const args = await preflight();
+  expect(bot.choose(await showCard(args), 1)).toEqual({ accepted: true });
+  expect(await core.pipelines.tool(id, "app_pipeline_status", args, () => true)).toMatchObject({ state: "denied" });
+  expect(worker).not.toHaveBeenCalled();
+});
+
+it("starts cancellation while the owner is still registered and stops the running worker on removal", async () => {
+  const { core, bot, id, preflight, showCard } = fixture();
+  let started!: () => void;
+  const running = new Promise<void>(resolve => { started = resolve; });
+  const stop = vi.fn(() => ({ cleaned: true }));
+  vi.spyOn(bot.workers, "pipelineWorker").mockImplementation((_step, workerId, _cwd, _directory, projected) =>
+    new WorkerCore({
+      store: { load: () => [], save: () => {} }, port: { ack: "none", deliver: () => "taken" }, sink: { item: () => {} },
+      newId: () => workerId, ownerSessionId: () => workerId, projected, log: () => {},
+      adapters: [{ engine: "claude", kind: "claude-process", steersRunning: false, start: () => started(),
+        stop, answer: () => {}, recover: () => ({ state: "clean" }), close: async () => {} }],
+    }));
+  const args = await preflight();
+  expect(bot.choose(await showCard(args), 0)).toEqual({ accepted: true });
+  await running;
+  expect(await core.pipelines.tool(id, "app_pipeline_status", args, () => true)).toMatchObject({ state: "running" });
+
+  const cancelOwner = core.pipelines.cancelOwner.bind(core.pipelines);
+  vi.spyOn(core.pipelines, "cancelOwner").mockImplementation(owner => {
+    expect(core.bots.get(owner)).toBe(bot);
+    return cancelOwner(owner);
+  });
+  expect(await core.removeBot(id, { quiet: true })).toEqual({ removed: true });
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(await core.pipelines.tool(id, "app_pipeline_status", args, () => true)).toMatchObject({ state: "cancelled" });
+});
+
+it("admits only active coordinator calls from ordinary turns", async () => {
+  const { core, bot, id } = fixture();
+  const route = vi.spyOn(core.pipelines, "tool").mockResolvedValue("admitted");
+  const turn = bot.newTurn("user", "Run a pipeline", null);
+  bot.turn = turn;
+  const call = () => bot.workers.botTool("app_pipeline_status", {});
+  expect(await call()).toBe("admitted");
+  expect(route).toHaveBeenCalledWith(id, "app_pipeline_status", {}, expect.any(Function));
+
+  const refused = async () => { await expect(call()).rejects.toThrow("active coordinator"); };
+  try {
+    await expect(bot.workers.botTool("app_pipeline_status", {}, "worker")).rejects.toThrow("active coordinator");
+    turn.plugin = "plugin";
+    await refused();
+    delete turn.plugin;
+    turn.guest = true;
+    await refused();
+    delete turn.guest;
+    turn.origin = "tidy";
+    await refused();
+    turn.origin = "user";
+    bot.shuttingDown = true;
+    await refused();
+    expect(route).toHaveBeenCalledTimes(1);
+  } finally {
+    bot.turn = null;
+    bot.shuttingDown = false;
+  }
+});
+
+it.each([{ plugin: "test-plugin" }, { ephemeral: true }])("refuses pipeline ownership for %j", async flags => {
+  const { bot, preflight } = fixture();
+  Object.assign(bot.profile, flags);
+  try { await expect(preflight()).rejects.toThrow("pipeline owner is unavailable"); }
+  finally { delete bot.profile.plugin; delete bot.profile.ephemeral; }
+});
+
+function ledgerRecord(id: string, patch: Partial<WorkerLedgerRecord> = {}): WorkerLedgerRecord {
+  return {
+    v: 3, id, ownerSessionId: id, engine: "claude", adapter: "claude-process", name: "inspect", instructions: step.task,
+    type: null, run: 1, status: "done", conversationId: id, processes: [], createdAt: 1, runStartedAt: 1, endedAt: 2,
+    report: { state: "acknowledged", text: "Complete", status: "done", attempts: 0 }, engineData: {}, ...patch,
+  };
+}
+
+it("loads only a single ledger record bound to the pipeline worker, owner and adapter", async () => {
+  const { bot, folder, dataDir } = fixture();
+  const id = randomUUID();
+  const directory = join(dataDir, id);
+  const ledger = new WorkerLedger(join(directory, "worker-ledger.json"));
+  const open = () => bot.workers.pipelineWorker(step, id, folder, directory, () => {}, () => {});
+  ledger.save([ledgerRecord(id)]);
+  const valid = open();
+  expect(valid.get(id)?.status).toBe("done");
+  await valid.close();
+  for (const rows of [
+    [ledgerRecord("other")], [ledgerRecord(id, { ownerSessionId: "other" })],
+    [ledgerRecord(id, { engine: "codex" })], [ledgerRecord(id, { adapter: "codex-thread" })],
+    [ledgerRecord(id), ledgerRecord(id)],
+  ]) {
+    ledger.save(rows);
+    expect(open).toThrow("ledger identity mismatch");
+  }
+});
+
+it("denies a native worker permission request on the same run", async () => {
+  const { bot, dataDir, folder } = fixture();
+  const id = randomUUID();
+  const input = { command: "true" };
+  vi.spyOn(ClaudeWorkerAdapter.prototype, "start").mockImplementation((_record, _words, run) =>
+    run.emit({ type: "permission", nativeId: "test-permission", tool: "Bash", summary: "test command", input }));
+  const answer = vi.spyOn(ClaudeWorkerAdapter.prototype, "answer").mockImplementation(() => {});
+  const worker = bot.workers.pipelineWorker(step, id, folder, join(dataDir, id), () => {}, () => {});
+  try {
+    await worker.handoff("claude-process", { model, task: step.task });
+    expect(answer).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id, run: 1 }), "test-permission", false,
+      input, "Outside the approved pipeline tool scope.");
+  } finally { await worker.close(); }
+});
+
+it("launches Claude pipeline workers with an empty builtin inventory and strict workspace MCP", async () => {
+  const { bot, dataDir, folder } = fixture();
+  const id = randomUUID();
+  let args: string[] = [];
+  const start = vi.spyOn(ClaudeHead.prototype, "start").mockImplementation(function (this: ClaudeHead) {
+    args = headArguments(this.config);
+    expect(this.config.appMcp?.tools.map(tool => tool.name)).toEqual(["app_read"]);
+  });
+  vi.spyOn(ClaudeHead.prototype, "send").mockImplementation(() => {});
+  const worker = bot.workers.pipelineWorker(step, id, folder, join(dataDir, id), () => {}, () => {});
+  try {
+    await worker.handoff("claude-process", { model, task: step.task });
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(args).toContain("--strict-mcp-config");
+    expect(args).toContain('{"disableAllHooks":true}');
+    expect(args).not.toContain("--plugin-dir");
+    expect(args.slice(args.indexOf("--tools"), args.indexOf("--tools") + 2)).toEqual(["--tools", ""]);
+    const mcpConfig = JSON.parse(args[args.indexOf("--mcp-config") + 1]!);
+    expect(Object.keys(mcpConfig.mcpServers)).toEqual(["botling"]);
+  } finally { await worker.close(); }
+});
+
+it("keeps Antigravity approval mode despite the bot's Full permission setting", async () => {
+  const { bot, agyConfig, folder, dataDir } = fixture();
+  const id = randomUUID();
+  const worker = bot.workers.pipelineWorker({ ...step, engine: "agy" }, id, folder, join(dataDir, id), () => {}, () => {});
+  try {
+    await expect(worker.handoff("agy-acp", { model, task: step.task })).rejects.toThrow("ends at runtime configuration");
+    expect(agyConfig).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ worker: true, bypassPermissions: false }));
+  } finally { await worker.close(); }
+});
+
+it("requires Claude session confirmation on resume and accepts other adapter records", () => {
+  const { bot, id } = fixture();
+  expect(bot.workers.pipelineCanResume(ledgerRecord(id))).toBe(false);
+  expect(bot.workers.pipelineCanResume(ledgerRecord(id, { engineData: { sessionStarted: false } }))).toBe(false);
+  expect(bot.workers.pipelineCanResume(ledgerRecord(id, { engineData: { sessionStarted: true } }))).toBe(true);
+  expect(bot.workers.pipelineCanResume(ledgerRecord(id, { engine: "codex", adapter: "codex-thread" }))).toBe(true);
+});

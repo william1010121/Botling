@@ -10,6 +10,7 @@ import { tmpdir, homedir } from 'node:os';
 import { resolve, relative, isAbsolute, join } from 'node:path';
 import { processTreeAdapter, type ManagedProcess } from '../process/tree';
 import { appTools, workerAppTools } from '../app-tools/registry';
+import { workspaceRead } from '../app-tools/read';
 import { isBotTool, type BotToolName } from '../bot-tools';
 import { shippedHelperSha } from './agy-helper-trust';
 import { extractBotlingToolName } from './agy-worker-policy';
@@ -85,14 +86,18 @@ export class AgyMcpBridge {
   private scratch: string | undefined;
   readonly tools: AgyTool[];
   private base: string;
+  private pipelineRead?: ReturnType<typeof workspaceRead>;
   private extra: { raw: string; real: string }[];
   private rootIdentity: string[];
   private protectedIdentity: string[];
-  constructor(private cwd: string, private protectedPath: string, private delegate?: (name: string, args: Args) => Promise<unknown>, private processStarted?: (pid:number)=>void, private helperPath?: string, private fullPermissionActive: () => boolean = () => false, private onToolEvent?: (item: StreamItem) => void, extraRoots: string[] = [], private notify?: (args: Args) => unknown, private browser?: (name: BotToolName, args: Args) => Promise<unknown>, private routines?: (args: Args) => unknown) {
+  constructor(private cwd: string, private protectedPath: string, private delegate?: (name: string, args: Args) => Promise<unknown>, private processStarted?: (pid:number)=>void, private helperPath?: string, private fullPermissionActive: () => boolean = () => false, private onToolEvent?: (item: StreamItem) => void, extraRoots: string[] = [], private notify?: (args: Args) => unknown, private browser?: (name: BotToolName, args: Args) => Promise<unknown>, private routines?: (args: Args) => unknown, pipelineReadOnly = false) {
     // The project's .bot when the session starts in an app worktree (the same extra folder Claude and Codex get).
     this.extra = extraRoots.flatMap(dir => { try { return [{ raw: resolve(dir), real: realpathSync(dir) }]; } catch { return []; } });
     // Worker transport is deliberately unavailable until live isolation/recovery validation.
-    this.tools = delegate && agyWorkerRuntimeEnabled()
+    if (pipelineReadOnly) this.pipelineRead = workspaceRead(cwd);
+    this.tools = pipelineReadOnly
+      ? appTools('codex').filter(tool => tool.name === 'app_read')
+      : delegate && agyWorkerRuntimeEnabled()
       ? appTools('agy')
       : notify ? [...AGY_LOCAL_TOOLS, ...workerAppTools('agy')] : [...AGY_LOCAL_TOOLS];
     this.base = realpathSync(cwd);
@@ -201,6 +206,11 @@ export class AgyMcpBridge {
   async invoke(name:string,args:Args):Promise<unknown> {
     if(this.stopped)throw new Error('Tool bridge closed.');
     const tool=this.tools.find(t=>t.name===name);if(!tool)throw new Error('Unsupported tool.');
+    if (this.pipelineRead) {
+      const result = this.pipelineRead(args);
+      if (!result.success) throw new Error("Path unavailable in the approved workspace.");
+      return result.payload;
+    }
     args = normalizeFileArgs(name, args);
     const key=name+':'+canonical(args),grants=(this.grants.get(key)??[]).filter(deadline=>deadline>Date.now());
     const full = AGY_LOCAL_TOOLS.some(t=>t.name===name) && this.fullTurn && this.fullPermissionActive();

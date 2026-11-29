@@ -2,6 +2,7 @@
 // (a bot of its own, a plugin's bot), attaching and removing one, the machine a tag names, and the main bot's <new-bot>. Same bridge convention
 // as `CoreWatch` (core/server/watch.ts, in its header): a block of one-line forwarders to `host` first, then the members as they were in `Core`,
 // byte for byte (a member that `Core` or another collaborator calls lost its `private`).
+import type { PipelineOwner } from "../pipeline-runner/service";
 import { botCreated } from "../prompt-arch/notes";
 import { type BotMaking, type Core } from "../server";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -76,6 +77,28 @@ export class CoreBots {
 
   newBot!: (profile: BotProfile) => Bot;
 
+  pipelineOwner(id: string): PipelineOwner | undefined {
+    const bot = this.bots.get(id);
+    const query = this.options.engineModels;
+    if (!bot || !query || bot.shuttingDown || bot.problem || bot.profile.problem || bot.profile.plugin || bot.profile.ephemeral) return;
+    return {
+      folder: () => bot.options.worktree?.()?.cwd ?? bot.commandFolder,
+      models: engine => query(engine, bot.profile),
+      worker: (step, workerId, cwd, projected, observed) => bot.workers.pipelineWorker(step, workerId, cwd,
+        join(this.options.dataDir, "pipeline-workers", workerId), projected, observed),
+      report: (pipelineId, text) => {
+        const key = `pipeline:${pipelineId}`;
+        if (!bot.lines().some(line => line.moveNotice === key)) bot.appNotice(text, undefined, undefined, { moveNotice: key });
+      },
+      canResume: record => bot.workers.pipelineCanResume(record),
+      approve: (text, choose) => {
+        const message = bot.appNotice(text, [{ label: "Run pipeline", recommended: true }, { label: "Decline" }],
+          index => choose(index === 0));
+        return { close: outcome => bot.settleAppQuestion(message, { answer: outcome }) };
+      },
+    };
+  }
+
   /** Makes the `Bot` for a profile (`newBot` adds it to `bots`): what it is given from the core's options and the plugins, every callback reading the core when asked. */
   build(profile: BotProfile, threads: CodexThreads, editorBinding: ReturnType<typeof maintainerEditorBinding>): Bot {
     const options = this.options;
@@ -87,6 +110,7 @@ export class CoreBots {
       ...(this.host.buildTally ? { buildTally: this.host.buildTally } : {}),
       headConfig: options.headConfig,
       engineModels: options.engineModels,
+      pipelineTool: (name, args, current) => this.host.pipelines.tool(profile.id, name, args, current),
       agyConfig: options.agyConfig ? (p, config) => options.agyConfig!(p, { ...config, rules: () => this.host.orchestrationRules() }) : options.agyConfig,
       orchestrationRules: () => this.host.orchestrationRules(),
       shotCommand: () => options.shotCommand ?? null,
@@ -362,6 +386,8 @@ export class CoreBots {
     this.removed.add(id);
     this.profiles = this.profiles.filter((candidate) => candidate.id !== id);
     this.order = this.order.filter((candidate) => candidate !== id);
+    // Start cancellation before removing access to this bot. The rest of removal can proceed while workers stop.
+    const pipelineCancellation = this.host.pipelines.cancelOwner(id);
     this.bots.delete(id);
     removeProjectRow(this.options.dataDir, id);
     if (profile.plugin) {
@@ -395,6 +421,7 @@ export class CoreBots {
     this.log(`removed ${profile.role === "bot" ? "the bot" : "the project"} ${profile.name} (${profile.folder} kept)`);
     // It stops at once (no tidy); its chat files stay where they are.
     await bot?.shutdown({ tidy: false }).catch((error) => this.log(`stopping ${profile.name}: ${(error as Error).message}`));
+    await pipelineCancellation;
     return { removed: true };
   }
 }

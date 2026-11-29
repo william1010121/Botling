@@ -69,6 +69,8 @@ export interface HeadConfig {
    */
   harmless?: boolean;
   harmlessTools?: string[];
+  /** Read-only pipeline workers exclude custom settings, hooks, plugins and MCP servers. */
+  pipelineReadOnly?: boolean;
   /** Plugins' Claude parts (`--plugin-dir`); none in harmless mode. */
   pluginDirs?: string[];
   /** false: nothing is asked about (`asksPermission` off): no permission prompt tool. */
@@ -171,6 +173,7 @@ export function headArguments(config: HeadConfig): string[] {
   const external = layer ? safeExternalMcpForLaunch(config.externalMcp, config.pluginMcp, app?.server) : {};
   const servers = { ...external, ...(layer ? config.pluginMcp ?? {} : {}), ...(app ? { [app.server]: { type: "sdk", name: app.server } } : {}) };
   if (app || (layer && Object.keys(servers).length)) args.push("--mcp-config", JSON.stringify({ mcpServers: servers }));
+  if (config.pipelineReadOnly) args.push("--strict-mcp-config", "--disable-slash-commands", "--setting-sources", "", "--settings", '{"disableAllHooks":true}');
   if (config.harmless) {
     args.push("--safe-mode", "--strict-mcp-config", "--no-session-persistence", "--tools", (config.harmlessTools ?? []).join(","));
   }

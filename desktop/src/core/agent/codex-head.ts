@@ -117,6 +117,7 @@ export interface CodexHeadConfig {
   threads: CodexThreads;
   instructions: string;
   workerInstructions: string | null;
+  pipelineAccess?: "read" | "write";
   workerNotify?: (args: Record<string, unknown>) => unknown;
   workerInstructionsFor?: () => string;
   model?: string | null;
@@ -183,7 +184,7 @@ export class CodexHead {
     this.session = new CodexSession({
       cwd: config.cwd, ...(config.skillRoots?.length ? { skillRoots: config.skillRoots } : {}), instructions: config.instructions + recovery, workerInstructions: config.workerInstructions, ...(config.workerInstructionsFor ? { workerInstructionsFor: config.workerInstructionsFor } : {}), resumeThread,
       model: config.model ?? null, workerModel: config.workerModel ?? null, effort: config.effort ?? null,
-      workerNotify: config.workerNotify, asyncOutput: outputs => this.perform(outputs),
+      workerNotify: config.workerNotify, pipelineAccess: config.pipelineAccess, asyncOutput: outputs => this.perform(outputs),
       workerEffort: config.workerEffort ?? null, workerFast: config.workerFast ?? null,
       restartWorkers: config.restartWorkers, restartRecovery: config.restartRecovery, strictResume:config.strictResume, restartTurn:config.restartTurn,
       restoredWorkers: config.workerInstructions && !config.workerCore ? config.threads.workers(config.sessionId) : [],

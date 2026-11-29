@@ -10,6 +10,7 @@
     "kernel": 1,
     "provides": { "services": [], "slots": [] },
     "requires": { "services": [] },
-    "uses": { "services": [] }
+    "uses": { "services": [] },
+    "contributes": { "skills": "skills" }
   }
 }

@@ -333,7 +333,7 @@ export class WorkerCore implements WorkerHost {
    * After an explicit restart: the interrupted run goes on as the same run (its task id and run stay what the
    * coordinator was told), once its old processes are gone. Nothing is replayed: `words` say how to continue.
    */
-  resumeRun(id: string, words: string): Maybe<WorkerSendResult> {
+  resumeRun(id: string, words: string, beforeLaunch?: () => void): Maybe<WorkerSendResult> {
     const r = this.find(id);
     if (!r || this.closed) return { ok: false, reason: "No such worker." };
     if (r.status !== "interrupted" || r.interruptedBy !== "restart") return { ok: false, reason: "Only a run interrupted by a restart resumes as the same run." };
@@ -344,6 +344,7 @@ export class WorkerCore implements WorkerHost {
     return this.exclusive(r.id, () => then(this.recover(r, adapter), (blocker) => {
       if (blocker) return { ok: false, reason: blocker };
       if (this.closed || this.records.get(r.id) !== r || r.run !== run || r.status !== "interrupted") return WorkerCore.BUSY;
+      beforeLaunch?.();
       return then(this.launch(r, words, false, true), (error): WorkerSendResult => (error ? { ok: false, reason: error } : { ok: true, how: "newRun", run: r.run }));
     }), () => WorkerCore.BUSY);
   }
@@ -376,6 +377,19 @@ export class WorkerCore implements WorkerHost {
       if (this.closed || this.records.get(r.id) !== r || r.run !== run || r.status !== "running") return false;
       return then(this.stop(r), () => true);
     }, "wait"));
+  }
+
+  /** Cancel a privately owned worker and confirm cleanup, including after an interrupted shutdown. */
+  async cancelManaged(id: string): Promise<boolean> {
+    const record = this.find(id);
+    if (!record) return true;
+    await this.stopWorker(id);
+    return this.exclusive(id, async () => {
+      const adapter = this.adapterOf(record);
+      if (!adapter || this.closed || this.records.get(id) !== record || record.status === "running") return false;
+      if (record.recovery === "required" || record.cleanup === "failed") return (await this.recover(record, adapter)) === null;
+      return record.cleanup !== "pending";
+    }, "wait");
   }
 
   setWorkerOwner(id: string, owner: WorkerOwner | null): WorkerOwnerResult {
