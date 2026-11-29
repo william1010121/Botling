@@ -1,8 +1,4 @@
-// The ⚙ popover beside the send button (Botling 3's compact redesign): this bot's Head and Workers models and efforts,
-// where its workers run, and the other engines' workers folded in one row, in a grid (label | model ▾ | effort ▾).
-// There is no session-only backend: every change is written to the bot's own settings, with the calls the bot settings page
-// makes (`bot.configure`, through `composerHost.configureModels`), which is why the title says "This bot". "Full settings…"
-// opens that page. No skills here, and the engines' own pickers in the "Answer with" row stay as they are.
+// Head settings beside the composer. Full settings opens this bot’s worker preferences.
 import { composerHost, type ModelCatalog, type ModelChange, type ModelEngine, type ModelPreferences } from "./composer-host";
 import { t } from "./i18n";
 import { ENGINE_ICONS, ENGINE_NAMES } from "./engine-icons";

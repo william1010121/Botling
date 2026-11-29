@@ -280,8 +280,44 @@ describe("Settings' model, effort and permission choices", () => {
       expect(sent.at(-1)).toMatchObject({ type: "settings.set", change: { key: "workerDefault", value: { provider: "agy", effort: "low" } } });
       await pick(host, "Worker effort", "Default");
       expect(sent.at(-1)).toMatchObject({ type: "settings.set", change: { key: "workerDefault", value: { provider: "agy", effort: null } } });
-      expect(select(host, "Worker model").options[0].textContent).toBe("Provider default");
+      expect(select(host, "Worker model").options[0].textContent).toBe("Default");
     } finally { await done(); }
+  });
+
+  it("drops effort unsupported by the newly selected worker model", async () => {
+    const sent: any[] = [];
+    const base = fakeClient({}, sent);
+    const client = { request: (cmd: any) => cmd.type === "engine.models"
+      ? Promise.resolve({ status: "ready", source: "test", message: "", models: [
+        { id: "gpt-a", name: "Model A", isDefault: false, efforts: ["high"] },
+        { id: "gpt-b", name: "Model B", isDefault: false, efforts: [] },
+      ] }) : base.request(cmd) } as unknown as Client;
+    const { host, done } = await render(createElement(SettingsSheet, { client, settings: null, bot: { id: "main" } as BotView, plugins: null, initialSection: "models", onClose() {} }));
+    try {
+      await choose(select(host, "Worker provider"), "codex");
+      await choose(select(host, "Worker model"), "gpt-a");
+      expect(radios(host, "Worker effort").map(option => option.textContent)).toEqual(["Default", "High"]);
+      await pick(host, "Worker effort", "High");
+      await choose(select(host, "Worker model"), "gpt-b");
+      expect(sent.at(-1)).toMatchObject({ change: { value: { provider: "codex", model: "gpt-b", effort: null } } });
+      expect(host.querySelector('[aria-label="Worker effort"]')).toBeNull();
+    } finally { await done(); }
+  });
+
+  it("renders the shared and per-bot worker controls in Traditional Chinese", async () => {
+    const client = fakeClient({}, [], { botId: "main", engines: ["claude"], model: null, effort: null, subagentModel: null, codexModel: null });
+    const settings = settingsView({}, "zh-Hant");
+    const global = await render(createElement(SettingsSheet, { client, settings, bot: null, plugins: null, initialSection: "models", onClose() {} }));
+    try {
+      expect(global.host.textContent).toContain("首次儲存前");
+      expect(select(global.host, "Worker 引擎").options[0].textContent).toBe("沿用主控引擎");
+    } finally { await global.done(); }
+    const local = await render(createElement(BotSettings, { client, settings, bot: { id: "main", heads: ["claude"] } as BotView }));
+    try {
+      expect(select(local.host, "Worker 設定").selectedOptions[0].textContent).toBe("跟隨全域");
+      await choose(select(local.host, "Worker 設定"), "custom");
+      expect(options(select(local.host, "Worker 引擎"))).toEqual(["", "claude", "codex", "agy"]);
+    } finally { await local.done(); }
   });
 
   it("Models & workers: the summary model is picked from every engine's models, grouped by engine", async () => {

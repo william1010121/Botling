@@ -249,7 +249,7 @@ describe("the ⚙ popover", () => {
     pick(panel().querySelector('[data-field="claude.head.model"]')!, "sonnet");
     expect(session.blocked("B")).toBe(true);
     void session.save({ model: "opus" });
-    void session.save({ subagentModel: null });
+    void session.save({ effort: null });
     expect(calls).toEqual([{ model: "sonnet" }]);
     release(settings({ model: "sonnet" }));
     await flush();

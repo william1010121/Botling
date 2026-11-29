@@ -5,7 +5,7 @@ import React, { useEffect, useState } from "react";
 import type { BotSettingsView, BotView, SettingsView } from "../contract";
 import type { Client } from "./client";
 import { ModelPicker, useModelDiscovery } from "./ModelPicker";
-import { FOLLOW_HEAD, WorkerFields } from "./ModelsWorkers";
+import { FOLLOW_HEAD, WorkerFields, workerWords } from "./ModelsWorkers";
 import { BotSkills } from "./BotSkills";
 import { BotExternalMcp } from "./BotExternalMcp";
 import { Group, Row, SelectSetting, Toggle, claudeCustom, effortOptions, why } from "./settings-controls";
@@ -43,6 +43,7 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
     void client.request({ type: "heads.set", botId: bot.id, engines: next }).then(() => client.request({ type: "bot.settings", botId: bot.id })).then(setView, (failure) => onProblem(why(failure)));
   };
   if (!view) return null;
+  const words = workerWords(settings?.effectiveLanguage);
   const two = view.engines.length > 1;
   /** The control of one row: what it shows and the change it makes. */
   const control = (row: ChoiceRow): React.ReactNode => {
@@ -79,12 +80,12 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
           </Row>
         </Group>
       )}
-      <Group title="Workers for this bot">
-        <Row label="Worker settings"><select aria-label="Worker settings" value={view.workerOverride ? "custom" : "global"}
+      <Group title={words.own}>
+        <Row label={words.mode}><select aria-label={words.mode} value={view.workerOverride ? "custom" : "global"}
           onChange={event => configure({ workerOverride: event.target.value === "custom" ? settings?.workerDefault ?? FOLLOW_HEAD : null })}>
-          <option value="global">Follow app default</option><option value="custom">Custom</option>
+          <option value="global">{words.global}</option><option value="custom">{words.custom}</option>
         </select></Row>
-        {view.workerOverride && <WorkerFields client={client} botId={bot.id} value={view.workerOverride} save={workerOverride => configure({ workerOverride })} />}
+        {view.workerOverride && <WorkerFields words={words} client={client} botId={bot.id} value={view.workerOverride} save={workerOverride => configure({ workerOverride })} />}
       </Group>
       {view.engines.map((engine) => {
         const rows = engineChoices(view, settings, engine).filter(row => row.field !== "workerModel" && row.field !== "workerEffort");

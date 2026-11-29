@@ -107,6 +107,17 @@ export function defaultsChange(view: BotSettingsView, settings: SettingsView, en
     Object.assign(change, { codexModel: defaults.models.codex, codexWorkers: app.model || app.effort || app.fast !== null ? app : null });
   }
   if (engines.includes("agy")) Object.assign(change, { agyModel: defaults.models.agy, agyWorkerModel: settings.agyWorkerModel, agyWorkerEffort: settings.agyWorkerEffort });
+  // Once the unified preference is in use, head resets may still reset speed, but never legacy worker choices.
+  if (settings.workerDefault || view.workerOverride) {
+    delete change.subagentModel;
+    delete change.subagentEffort;
+    delete change.agyWorkerModel;
+    delete change.agyWorkerEffort;
+    if ("codexWorkers" in change) {
+      change.codexWorkerFast = appCodexWorkers(settings).fast;
+      delete change.codexWorkers;
+    }
+  }
   if (!engine) { change.primary = null; change.workerOverride = null; }
   return change;
 }

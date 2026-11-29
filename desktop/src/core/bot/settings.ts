@@ -133,8 +133,8 @@ export class BotSettings {
   workerRoute(coordinator: Engine) {
     const launch = this.options.launch?.();
     const preference = this.workerOverride(this.owner.store.loadSettings(), launch) ?? launch?.workerDefault;
-    return preference ? { engine: preference.provider ?? coordinator, model: preference.model, effort: preference.effort }
-      : launch?.workerRoutes?.[coordinator];
+    if (preference) return { engine: preference.provider ?? coordinator, model: preference.model, effort: preference.effort, configured: true };
+    return launch?.workerRoutes?.[coordinator];
   }
 
   /** Its own choices in bot.json (1.x's `model`, `effort`, `subagentModel`, `codexWorkers`). */
@@ -149,7 +149,12 @@ export class BotSettings {
       if (!unified) return true;
       if (settings.workerOverride !== undefined || !baseline || typeof baseline !== "object") return false;
       // If more than one provider differed, an explicit handoff to another provider retains its old choices.
-      return unified.provider !== engine && Object.hasOwn(baseline, engine);
+      if (unified.provider === engine || !Object.hasOwn(baseline, engine)) return false;
+      const old = (baseline as Record<string, unknown>)[engine];
+      if (!old || typeof old !== "object" || !("model" in old) || !("effort" in old)) return false;
+      const model = engine === "claude" ? settings.subagentModel : engine === "agy" ? settings.agyWorkerModel : workers.model;
+      const effort = engine === "claude" ? settings.subagentEffort : engine === "agy" ? settings.agyWorkerEffort : workers.effort;
+      return (model ?? null) !== old.model || (effort ?? null) !== old.effort;
     };
     if (!keepLegacy("codex")) {
       // Unified model/effort travel with each new handoff. Native launch fallbacks must not revive copied defaults.

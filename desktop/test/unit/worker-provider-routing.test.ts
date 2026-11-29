@@ -7,6 +7,7 @@ import { AgyWorkers } from "../../src/core/agent/agy-workers";
 import { ClaudeWorkers } from "../../src/core/agent/claude-workers";
 import { CodexSession, CodexThreads, type CodexOutput } from "../../src/core/agent/codex";
 import { WorkerCore, type WorkerAdapter, type WorkerCoreFactory } from "../../src/core/worker-core";
+import { WorkerPreference } from "../../src/contract/views-settings";
 import { applySetting, launchSettings, readSettings, writeSettings } from "../../src/core/settings";
 import { mainProfile } from "../../src/core/store/workspace";
 import { ProcessLedger } from "../../src/core/process/ledger";
@@ -93,6 +94,14 @@ for (const coordinator of engines) it(`${coordinator} dispatches the default or 
   await bot.shutdown({ tidy: false });
 });
 
+it("requires a fixed provider for model and effort, with max available only on Claude", () => {
+  for (const value of [{ provider: null, model: "opus", effort: null }, { provider: null, model: null, effort: "low" },
+    { provider: "codex", model: null, effort: "max" }, { provider: "agy", model: null, effort: "max" }]) {
+    expect(WorkerPreference.safeParse(value).success).toBe(false);
+  }
+  expect(WorkerPreference.safeParse({ provider: "claude", model: "opus", effort: "max" }).success).toBe(true);
+});
+
 function agyCodexFixture() {
   const dir = tempDir("agy-codex"), profile = mainProfile(dir);
   mkdirSync(profile.storeDir,{recursive:true});
@@ -104,7 +113,7 @@ function agyCodexFixture() {
   const native = coreProcessOptions({ env: { BOTLING_AGENT:"fake", BOTLING_FAKE_CODEX:join(__dirname,"../fixtures/fake-codex.mjs") },
     dataDir:dir, outDir:dir, emit(){}, log(){}, node:null, sealer:null, app:undefined as never });
   const launches: { model: string | null; resume: boolean }[] = [];
-  const bot = new Bot({engineModels:async()=>({status:"ready",source:"test runtime",message:"Catalog",models:[{id:"runtime/CaseSensitive",name:"Preview",isDefault:false,efforts:null}]}),prompts: () => ({system:"test",codexWorkerSystem:"worker",headsRule:"",wake:"",tidy:"",handoff:"",resume:""}), profile,deferStartup:true,ledger:new ProcessLedger(join(dir,"ledger.json")),
+  const openBot = () => new Bot({engineModels:async()=>({status:"ready",source:"test runtime",message:"Catalog",models:[{id:"runtime/CaseSensitive",name:"Preview",isDefault:false,efforts:null}]}),prompts: () => ({system:"test",codexWorkerSystem:"worker",headsRule:"",wake:"",tidy:"",handoff:"",resume:""}), profile,deferStartup:true,ledger:new ProcessLedger(join(dir,"ledger.json")),
     launch: () => launchSettings(readSettings(settings)), headConfig() {throw Error("unexpected Claude launch");},
     codexConfig(_p,c) {
       launches.push({ model:c.codexModel, resume:c.resume });
@@ -112,16 +121,17 @@ function agyCodexFixture() {
       return { ...config, env:{ ...config.env, FAKE_CODEX_INPUT:inputLog, FAKE_CODEX_LOG_MODEL:"1",
         FAKE_CODEX_STANDALONE_WORKER:"1", FAKE_CODEX_WORKER_GATE:join(dir,"finish"), FAKE_CODEX_REJECT_STEER:"deliver next run" } };
     }, codexWorkerInstructions: () => "Test worker", emit(){},log(){},approvalTimeoutMs:100,idleMs:60000,interruptGraceMs:10 });
+  const bot = openBot();
   const reports: {id:string;text:string;run:number}[] = [];
   const make = () => new AgyWorkers({command:"unused",cwd:dir,acpHome:dir,sessionId:"owner",resume:true,model:"agy-head"},
     ()=>{}, (id,text,run)=>reports.push({id,text,run}), ()=>{throw Error("unexpected ACP launch");}, bot.workers.workerCore);
   const wire = (): {kind:string; text:string; thread:string}[] => existsSync(inputLog)
     ? readFileSync(inputLog,"utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
-  return { dir, settings, launches, bot, reports, make, wire };
+  return { dir, settings, launches, bot, reports, make, wire, openBot };
 }
 
 it("adopts a shared default without losing a legacy bot choice, and persists explicit inheritance through reload", async () => {
-  const { bot, settings, make, wire, reports, dir } = agyCodexFixture();
+  const { bot, settings, make, wire, reports, dir, openBot } = agyCodexFixture();
   writeFileSync(join(dir, "finish"), "");
   bot.configure({ codexWorkers: { model: "gpt-6.1-sol", effort: "medium", fast: false } });
   const global = (model: string) => writeSettings(settings, applySetting(readSettings(settings), {
@@ -147,8 +157,16 @@ it("adopts a shared default without losing a legacy bot choice, and persists exp
     expect(await run()).toEqual({ model: "gpt-6.2-sol", effort: "high" });
     bot.configure({ workerOverride: null });
     expect(await run()).toEqual({ model: "gpt-6-sol", effort: "high" });
+    global("runtime/CaseSensitive");
+    expect(await run()).toEqual({ model: "runtime/CaseSensitive", effort: "high" });
+    global("gpt-6-sol");
     expect(bot.store.loadSettings().workerOverride).toBe("global");
   } finally { await host.close(); await bot.shutdown({ tidy: false }); }
+  const reopened = openBot();
+  try {
+    expect(reopened.settingsView().workerOverride).toBeNull();
+    expect(reopened.settings.workerRoute("agy")).toMatchObject({ engine: "codex", model: "gpt-6-sol", effort: "high" });
+  } finally { await reopened.shutdown({ tidy: false }); }
 });
 
 it("an Antigravity handoff steers a Codex worker, carries only unacknowledged words, and resumes its thread after restart", async () => {

@@ -383,22 +383,23 @@ export class CoreCommands {
       this.plugins.event("developerChanged", { before: developerBefore?.id ?? null, now: developerNow?.id ?? null, turnedOn: change.key === "developerMode" && change.value === true });
     }
     // The engine defaults go to every bot at once (`setSubagentModelDefault`, `setCodexWorkerDefaults`).
-    const model = settingsView(next).subagentModel;
-    if (change.key === "subagentModel" && model !== settingsView(before).subagentModel) {
+    const current = settingsView(next);
+    const model = current.subagentModel;
+    if (!current.workerDefault && change.key === "subagentModel" && model !== settingsView(before).subagentModel) {
       for (const bot of this.bots.values()) bot.applyEngineDefaults({ subagentModel: model });
     }
     const subagentEffort = settingsView(next).subagentEffort;
-    if (change.key === "subagentEffort" && subagentEffort !== settingsView(before).subagentEffort) {
+    if (!current.workerDefault && change.key === "subagentEffort" && subagentEffort !== settingsView(before).subagentEffort) {
       for (const bot of this.bots.values()) bot.applyEngineDefaults({ subagentEffort });
     }
     const workers = appliedCodexWorkers(next);
     if ((change.key === "codexWorkers" || change.key === "codexWorkersFollow") && JSON.stringify(workers) !== JSON.stringify(appliedCodexWorkers(before))) {
-      for (const bot of this.bots.values()) bot.applyEngineDefaults(settingsView(next).workerDefault ? { codexWorkerFast: workers.fast } : { codexWorkers: codexWorkersJSON(workers) });
+      for (const bot of this.bots.values()) bot.applyEngineDefaults(current.workerDefault ? { codexWorkerFast: workers.fast } : { codexWorkers: codexWorkersJSON(workers) });
     }
     // The Antigravity workers' defaults go to every bot as the Claude subagents' do (each worker reads its bot's at its start).
     for (const key of ["agyWorkerModel", "agyWorkerEffort"] as const) {
       const now = settingsView(next)[key];
-      if (change.key === key && now !== settingsView(before)[key]) for (const bot of this.bots.values()) bot.applyEngineDefaults({ [key]: now });
+      if (!current.workerDefault && change.key === key && now !== settingsView(before)[key]) for (const bot of this.bots.values()) bot.applyEngineDefaults({ [key]: now });
     }
     if (change.key === "defaultPrimaryEngine" || change.key === "defaultEngines") for (const bot of this.bots.values()) bot.views.appPrimaryChanged();
     if (change.key === "claudeWorkerLimit") for (const bot of this.bots.values()) bot.views.claudeWorkerLimitChanged();

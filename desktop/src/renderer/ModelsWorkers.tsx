@@ -1,14 +1,9 @@
-// Settings → Models & workers: the one place for which model does what. Pick an engine (Claude | Codex | Antigravity)
-// and see only its defaults: a Bot head × Workers table of model and effort, with a short model guide; then what new
-// bots start with, one folded line for the bots that use their own settings (changed in each bot's panel), and the
-// special jobs (summaries, the component editor). The defaults reach bots as before: new bots
-// start with them, and the workers' ones go to every bot when changed (server.ts).
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { BotSettingsView, BotView, PluginsView, SettingsChange, SettingsView } from "../contract";
 import type { Client } from "./client";
 import { useModelDiscovery } from "./ModelPicker";
 import { workerLimitWords } from "./worker-limit-text";
-import { CLAUDE_MODELS, claudeCustom, EFFORTS, EffortControl, Group, ModelSelect, Row, SelectSetting, Toggle, why } from "./settings-controls";
+import { CLAUDE_MODELS, claudeCustom, EFFORTS, EffortControl, Group, Segmented, effortOptions, ModelSelect, Row, SelectSetting, Toggle, why } from "./settings-controls";
 import { defaultsChange, ENGINE_NAMES, ownChoices, tokensLabel, type EngineId } from "./bot-defaults";
 import { SummaryModelRow, type CodexModelOption } from "./chat-summaries";
 import type { SettingsSection } from "./settings-pages";
@@ -37,21 +32,42 @@ const effortName = (id: string | null | undefined) => EFFORTS.find((effort) => e
 export const FOLLOW_HEAD = { provider: null, model: null, effort: null } as const;
 type Preference = NonNullable<SettingsView["workerDefault"]>;
 
-export function WorkerFields({ client, botId, value, save, codexModels = [] }: {
-  client: Client; botId: string | null; value: Preference; save: (value: Preference) => void; codexModels?: CodexModelOption[];
+export function workerWords(language?: string | null) {
+  return language === "zh-Hant" ? {
+    group: "Worker 預設", provider: "Worker 引擎", same: "沿用主控引擎", model: "Worker 模型", effort: "Worker 思考強度",
+    fallback: "沿用引擎設定", global: "跟隨全域", custom: "自訂", mode: "Worker 設定", own: "此 bot 的 worker",
+    active: "供跟隨全域設定的 bot 使用。", legacy: "首次儲存前，派工會沿用既有的 worker 設定與路由。", adopt: "將沿用主控引擎設為預設",
+  } : {
+    group: "Worker default", provider: "Worker provider", same: "Same as coordinating engine", model: "Worker model", effort: "Worker effort",
+    fallback: "Default", global: "Follow app default", custom: "Custom", mode: "Worker settings", own: "Workers for this bot",
+    active: "Used by bots that follow the app default.", legacy: "Existing worker settings and dispatch routes apply until you save this default.", adopt: "Use coordinating engine for workers",
+  };
+}
+
+export function WorkerFields({ client, botId, value, save, words, codexModels = [] }: {
+  client: Client; botId: string | null; value: Preference; save: (value: Preference) => void;
+  words: ReturnType<typeof workerWords>; codexModels?: CodexModelOption[];
 }) {
   const { provider } = value;
   const discovery = useModelDiscovery(client, botId ?? "", provider ?? "claude", !!botId && !!provider);
+  const models = discovery.result?.status === "ready" ? discovery.result.models : [];
+  const levelsFor = (id: string | null) => models.find(model => id ? model.id === id : model.isDefault)?.efforts;
+  const levels = levelsFor(value.model);
+  const efforts = provider ? effortOptions(provider).filter(level => !levels || levels.includes(level.id)) : [];
   return <>
-    <Row label="Worker provider"><SelectSetting label="Worker provider" value={provider} blank="Same as coordinating engine"
+    <Row label={words.provider}><SelectSetting label={words.provider} value={provider} blank={words.same}
       options={Object.entries(ENGINE_NAMES).map(([id, label]) => ({ id, label }))}
       onChange={id => save({ ...FOLLOW_HEAD, provider: id as EngineId | null })} /></Row>
     {provider && <>
-      <Row label="Worker model"><ModelSelect label="Worker model" blank="Provider default" value={value.model}
+      <Row label={words.model}><ModelSelect label={words.model} blank={words.fallback} value={value.model}
         discovery={discovery.result} options={provider === "claude" ? CLAUDE_MODELS : provider === "codex" ? codexModels.map(model => ({ id: model.id, label: model.name })) : []}
-        custom={provider === "claude" ? claudeCustom : undefined} onChange={model => save({ ...value, model })} /></Row>
-      <Row label="Worker effort"><EffortControl label="Worker effort" engine={provider} blank="Default" value={value.effort}
-        onChange={effort => save({ ...value, effort })} /></Row>
+        custom={provider === "claude" ? claudeCustom : undefined} onChange={model => {
+          const supported = levelsFor(model);
+          save({ ...value, model, effort: supported && value.effort && !supported.includes(value.effort) ? null : value.effort });
+        }} /></Row>
+      {efforts.length > 0 && <Row label={words.effort}><Segmented label={words.effort} className="effort-segmented"
+        options={[{ id: "", label: words.fallback }, ...efforts]} value={value.effort ?? ""}
+        onChange={id => save({ ...value, effort: (id || null) as Preference["effort"] })} /></Row>}
     </>}
   </>;
 }
@@ -62,6 +78,7 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
 }) {
   const defaults = settings.engineDefaults;
   const [engine, setEngine] = useState<EngineId>(defaults.engines[0] ?? "claude");
+  const words = workerWords(settings.effectiveLanguage);
   const id = modelBotId ?? "";
   const discovery = {
     claude: useModelDiscovery(client, id, "claude", !!modelBotId && engine === "claude"),
@@ -80,10 +97,10 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
           <div><strong>Workers</strong><p>Do the handed-off task in the background, several at once. Claude calls them subagents.</p></div>
         </div>
       </div>
-      <Group title="Worker default" note={settings.workerDefault ? "Used by bots that follow the app default." : "Existing worker settings and dispatch routes apply until you save this default."}>
-        <WorkerFields client={client} botId={modelBotId} value={settings.workerDefault ?? FOLLOW_HEAD} codexModels={codexModels}
+      <Group title={words.group} note={settings.workerDefault ? words.active : words.legacy}>
+        <WorkerFields words={words} client={client} botId={modelBotId} value={settings.workerDefault ?? FOLLOW_HEAD} codexModels={codexModels}
           save={value => void change({ key: "workerDefault", value })} />
-        {!settings.workerDefault && <button type="button" className="settings-link" onClick={() => void change({ key: "workerDefault", value: FOLLOW_HEAD })}>Use coordinating engine for workers</button>}
+        {!settings.workerDefault && <button type="button" className="settings-link" onClick={() => void change({ key: "workerDefault", value: FOLLOW_HEAD })}>{words.adopt}</button>}
       </Group>
       <div className="mw-picker">
         <div className="mw-tabs" role="tablist" aria-label="Engine">
