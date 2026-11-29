@@ -389,6 +389,11 @@ export const NOTE_CONTINUE = "(App: Botling replaced its core process while you 
 /** kind: restart */
 export const NOTE_ADOPTED_RUN = "(App: this worker's turn completed before the app restarted; its answer is reported as it was. Nothing was sent to it again.)";
 
+/** kind: restart */
+export function restartInterruptedWorkers(taskIds: readonly string[]): string {
+  return `(App: Worker tasks interrupted by the restart: ${JSON.stringify(taskIds)}. Each had a pending approval, tool execution, or unconfirmed delivery. Reconcile the original tasks before deciding how to proceed.)`;
+}
+
 // ---- worker-note -----------------------------------------------------------
 /** kind: worker-note.tail */
 export function agyWorkersBusy(count: number, names: string): string {
@@ -778,6 +783,7 @@ export const NOTE_KINDS = {
   NOTE_RESTART: "restart",
   nativeChildRecovery: "restart",
   nativeChildrenLost: "restart",
+  restartInterruptedWorkers: "restart",
   restartedNote: "restart",
   NOTE_RESUME: "resume",
   routineWake: "routine",

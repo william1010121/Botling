@@ -9,6 +9,7 @@
 import { ContractError } from "../../contract";
 import { createHash } from "node:crypto";
 import { nativeRestartContext } from "../claude-restart";
+import { restartInterruptedWorkers } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
 import { CodexHead } from "../agent/codex";
 import { ClaudeHead } from "../agent/head";
@@ -352,7 +353,7 @@ export class BotRestart {
       const queued=bot.queue.filter(t=>t.open&&!t.sent&&t.origin!=="tidy").map(t=>({...queuedSnapshot(t),turnId:t.id,messageId:t.messageId,handoffId:t.handoffId,conducted:t.conducted}));
       if (!active && !queued.length && !bot.managedPending && !bot.subagents.running.length) return [];
       const blocked = bot.readOnly ? "The conversation store is read-only."
-        : bot.approvals.size ? "A permission decision was pending. Review the original request before continuing."
+        : [...bot.approvals.values()].some(approval => !workers || !approval.requestId.startsWith("worker:")) ? "A permission decision was pending. Review the original request before continuing."
         : bot.engine === "agy" && bot.managedPending ? "Antigravity worker execution reconciliation is not supported; original worker identities are retained."
         : bot.head instanceof CodexHead && bot.head.restartBlocker ? bot.head.restartBlocker
         : active && bot.head instanceof CodexHead && !bot.head.restartTurn ? "Coordinator turn delivery is unconfirmed; reconcile the original thread."
@@ -362,7 +363,6 @@ export class BotRestart {
         : bot.deferred || bot.paused || bot.claimHold ? "Paused or deferred work needs explicit reconciliation."
         : nativeChildren?.some(child=>!child.agentId) ? "Native child lacks an observed agent ID. Original assignment remains in subagent history; no replacement was started."
         : bot.subagents.running.some(child=>!ownProcessWorker(child.type)) && !workers?.length && !nativeChildren?.length ? "This child transport has no safe restart contract."
-        : workers?.some(w => w.wasActive && (!w.restartSafe || !w.thread)) ? "A worker has pending approval, tool execution, or unconfirmed delivery. Reconcile the original task."
         : active && !bot.session.started ? "Provider session creation was not confirmed." : undefined;
       // Its workers are not written here: the member's ledger keeps what each needs to go on (`restartedAt` finds them).
       return [{botId:this.owner.id,engine:bot.engine,sessionId:bot.session.sessionId,sessionStarted:bot.session.started,
@@ -419,7 +419,8 @@ export class BotRestart {
     bot.restarts?.restartAdopted(entry.workers,entry.restartedAt,entry.providerTurnId);
     // The coordinator's own app workers (own processes) are told; a Codex head's workers the app reconciles itself.
     const ownWorkers=[...(entry.claudeWorkers ?? []), ...restarted.filter(r=>r.adapter==="claude-process").map(r=>r.id)];
-    const reconciled=[...(entry.workers ?? []).map(w=>w.id), ...restarted.filter(r=>r.adapter!=="claude-process").map(r=>r.id)];
+    const interrupted = restarted.filter(r => r.engineData.restartSafe === false).map(r => r.id);
+    const reconciled=[...(entry.workers ?? []).map(w=>w.id), ...restarted.filter(r=>r.adapter!=="claude-process" && r.engineData.restartSafe!==false).map(r=>r.id)];
     const nativeContext=entry.nativeChildren?.length?nativeRestartContext(entry.nativeChildren,{cwd:entry.nativeCwd??bot.commandFolder,configDir:entry.nativeConfigDir,sessionId:entry.sessionId!}):"";
     if(entry.continue){
       const turn=bot.newTurn(entry.userId ? "user" : "app",RESTART_NOTE+nativeContext+(reconciled.length ? "\nExisting worker task IDs (the app reconciles these; do not create replacements): "+reconciled.join(", ") : "")
@@ -438,6 +439,12 @@ export class BotRestart {
       Object.assign(turn, restoredRoutine(saved));
       if(saved.plugin)turn.plugin=saved.plugin;
       bot.queue.push(turn);
+    }
+    if (interrupted.length) {
+      // Give the report its own app turn. Reconciliation can consume the continuation prompt when the old turn already ended.
+      const report = bot.newTurn("app", restartInterruptedWorkers(interrupted), null);
+      report.retried = true;
+      bot.queue.push(report);
     }
     if(bot.queue.length)bot.next();
     // A Codex head's workers live in it: it starts to check and resume them (and hand over reports they still owe).

@@ -35,9 +35,49 @@ it('cancelled and completed children do not resume; uncertain reports do not wak
  const {read}=boot([{...record,wasActive:false,reportPending:false},{...record,id:'uncertain-report',wasActive:false,reportPending:true,reportDispatching:true,report:'Already sent?',status:'completed'}]);
  expect(read).toBeUndefined();
 });
-it('does not retry a command that started after the shutdown snapshot but has no confirmed result',()=>{
- const {answer,read}=boot();const out=answer(read.id,{thread:{id:'original-worker',turns:[{id:'old-turn',status:'interrupted',items:[{type:'commandExecution',id:'late-command',status:'inProgress'}]}]}});
- expect(writes(out)).toEqual([]);expect(items(out)).toContainEqual(expect.objectContaining({kind:'subagentEnded',status:'interrupted'}));
+const unconfirmedHistory = [
+ ...['commandExecution', 'mcpToolCall', 'fileChange', 'dynamicToolCall'].flatMap(type =>
+   [undefined, 'inProgress'].map(status => ({
+     label: `${type} / ${status ?? 'missing status'}`,
+     history: { items: [{ type, id: 'late-tool', ...(status ? { status } : {}) }] },
+   })),
+ ),
+ { label: 'missing items', history: {} },
+];
+it.each(unconfirmedHistory)('refuses to replay either interrupted turn with $label', ({ history }) => {
+ const head = boot([], { strictResume: true, restartTurn: 'coordinator-turn' });
+ const headOut = head.answer(head.read.id, { thread: { id: 'original-owner', turns: [
+   { id: 'coordinator-turn', status: 'interrupted', ...history },
+ ] } });
+ expect(writes(headOut)).toEqual([]);
+ expect(items(headOut)).toContainEqual(expect.objectContaining({ kind: 'result', ok: false, error: expect.stringContaining('unconfirmed') }));
+
+ const worker = boot();
+ const workerOut = worker.answer(worker.read.id, { thread: { id: 'original-worker', turns: [
+   { id: 'old-turn', status: 'interrupted', ...history },
+ ] } });
+ expect(writes(workerOut)).toEqual([]);
+ expect(items(workerOut)).toContainEqual(expect.objectContaining({ kind: 'subagentEnded', id: record.id, status: 'interrupted' }));
+ expect(worker.s.core.get(record.id)).toMatchObject({ status: 'interrupted', run: record.run });
+});
+it('resumes both interrupted turns when history only contains a userMessage', () => {
+ const history = [{ type: 'userMessage', id: 'original-input', content: [{ type: 'text', text: 'Continue research' }] }];
+ const head = boot([], { strictResume: true, restartTurn: 'coordinator-turn' });
+ const headOut = head.answer(head.read.id, { thread: { id: 'original-owner', turns: [
+   { id: 'coordinator-turn', status: 'interrupted', items: history },
+ ] } });
+ expect(writes(headOut)).toContainEqual(expect.objectContaining({ method: 'turn/start', params: expect.objectContaining({ threadId: 'original-owner' }) }));
+
+ const worker = boot();
+ const workerOut = worker.answer(worker.read.id, { thread: { id: 'original-worker', turns: [
+   { id: 'old-turn', status: 'interrupted', items: history },
+ ] } });
+ const resumed = writes(workerOut).find(call => call.method === 'thread/resume');
+ expect(resumed.params.threadId).toBe('original-worker');
+ const injected = writes(worker.answer(resumed.id, { thread: { id: 'original-worker' } })).find(call => call.method === 'thread/inject_items');
+ expect(writes(worker.answer(injected.id, {}))).toContainEqual(expect.objectContaining({
+   method: 'turn/start', params: expect.objectContaining({ threadId: 'original-worker' }),
+ }));
 });
 it('does not substitute a new worker conversation when resume returns another ID',()=>{
  const {answer,read}=boot();const resumed=answer(read.id,{thread:{id:'original-worker',turns:[{id:'old-turn',status:'interrupted',items:[]}]}});

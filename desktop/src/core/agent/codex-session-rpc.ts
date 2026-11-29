@@ -13,6 +13,13 @@ import { monitorPayload, type CommandMonitor } from "./monitors";
 import { codexRateLimits, codexTokens, isEmptyLimits, type TokenUsage } from "../usage";
 import { INTERRUPTED_REPORT, type RunEnd, type WorkerCore } from "../worker-core";
 
+/** A history item without a terminal status is safe only if it represents no tool execution. */
+function hasUnconfirmedRestartItems(items: unknown): boolean {
+  return !Array.isArray(items) || items.some(item => !item
+    || (!["userMessage", "agentMessage", "reasoning", "plan", "contextCompaction"].includes(item.type)
+      && !["completed", "failed", "declined"].includes(item.status)));
+}
+
 /** What `CodexSessionRpc` borrows from `CodexSession`: its shared state and the turn and tool half. */
 export interface CodexSessionHost {
   readonly config: CodexConfig;
@@ -285,8 +292,7 @@ export class CodexSessionRpc {
         if(this.stopped)return [];
         const turns=result?.thread?.turns;
         const turn=Array.isArray(turns)?turns.find((t:any)=>t.id===call.turn):null;
-        const uncertain=turn?.status==="interrupted" && (!Array.isArray(turn.items) || turn.items.some((i:any)=>
-          !["agentMessage","reasoning","plan","contextCompaction"].includes(i.type) && !["completed","failed","declined"].includes(i.status)));
+        const uncertain = turn?.status === "interrupted" && hasUnconfirmedRestartItems(turn.items);
         if(error || result?.thread?.id!==this.threadId || !turn || turns.at(-1)?.id!==call.turn || uncertain || !["completed","interrupted"].includes(turn.status)){
           this.inbox.shift();
           return [this.result(false,"Restart continuation paused: the original coordinator turn outcome is unconfirmed. No prompt was replayed."),...this.next()];
@@ -305,9 +311,7 @@ export class CodexSessionRpc {
         if (!worker || !record || worker.status !== "interrupted" || this.stopped) return this.pendingChanged();
         const turns=result?.thread?.turns;
         const turn=Array.isArray(turns)?turns.find((t:any)=>t.id===call.turn):null;
-        const unresolvedItems = turn?.status === "interrupted" && (!Array.isArray(turn.items) || turn.items.some((item:any) =>
-          !["agentMessage", "reasoning", "plan", "contextCompaction"].includes(item.type)
-          && !["completed", "failed", "declined"].includes(item.status)));
+        const unresolvedItems = turn?.status === "interrupted" && hasUnconfirmedRestartItems(turn.items);
         if(error || result?.thread?.id!==worker.conversationId || !turn || turns.at(-1)?.id!==call.turn || unresolvedItems || !["completed","interrupted"].includes(turn.status)){
           return [this.item({kind:"subagentEnded",id:worker.id,status:"interrupted",summary:"Restart recovery could not confirm the original worker turn outcome. No task was replayed; reconcile this task and thread."}),...this.pendingChanged()];
         }

@@ -127,6 +127,7 @@
     "removeAsked": { "args": [["«name»","«folder»"]], "sha": "637e1d2e1af202f9" },
     "removeConfirmed": { "args": [["«name»","«folder»"]], "sha": "a0ad12c5a5dc4cc0" },
     "removeKept": { "args": [["«name»"]], "sha": "e1cc1610e2e90b1b" },
+    "restartInterruptedWorkers": { "args": [[["«task-id»","«other-task-id»"]]], "sha": "030fe167f8acc5e8" },
     "restartedNote": { "args": [["«told»","«briefing»"]], "sha": "d898f0bf1276b486" },
     "routineWake": { "args": [["«title»","«ask»"]], "sha": "c63886ec6aaef499" },
     "routineWakeMain": { "args": [["«title»","«ask»"]], "sha": "bfd7cd905b665e74" },

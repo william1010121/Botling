@@ -80,7 +80,13 @@ it('running Claude app workers (own processes) do not block the coordinator; the
  expect(idle.blocked).toBeUndefined();expect(idle.continue).toBe(true);
  const words:string[]=[];
  const bot={queue:[] as unknown[],commandFolder:'/work',engine:'claude',newTurn:(_origin:string,text:string)=>{words.push(text);return {};},next:vi.fn(),
-   restartedWorkers:()=>[{id:'worker-task',adapter:'claude-process',status:'interrupted',interruptedBy:'restart'}]};
+   restartedWorkers:()=>[
+     {id:'worker-task',adapter:'claude-process',status:'interrupted',interruptedBy:'restart',engineData:{}},
+     {id:'unsafe-task',adapter:'codex-thread',status:'interrupted',interruptedBy:'restart',engineData:{restartSafe:false}},
+   ]};
  Bot.prototype.adoptRestart.call({retainRestartIdentity:()=>bot} as unknown as Bot,{...entry,sessionId:'parent'});
- expect(words).toHaveLength(1);expect(words[0]).toContain('worker-task');expect(words[0]).toContain('app_send_message');
+ expect(words).toHaveLength(2);
+ expect(words[0]).toContain('worker-task');expect(words[0]).toContain('app_send_message');
+ expect(words[0]).not.toContain('unsafe-task');
+ expect(words[1]).toContain('Worker tasks interrupted by the restart: ["unsafe-task"]');
 });
