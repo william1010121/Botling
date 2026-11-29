@@ -539,7 +539,8 @@ describe("shared chat catch-up", () => {
     expect(Buffer.byteLength(JSON.stringify(block))).toBeLessThanOrEqual(8192);
     expect(block).toContain("item-24:");
     expect(block).not.toContain("item-0:");
-    expect(block).not.toContain("字".repeat(300));
+    const newestExcerpt = JSON.stringify(history.at(-1)!.text.slice(0, 512) + "…").replace(/\u2028/g, "\\u2028");
+    expect(block).toContain(newestExcerpt);
     for (const [i, record] of history.entries()) {
       expect(record.seenBy?.includes("codex") ?? false).toBe(block.includes(`item-${i}:`));
     }
