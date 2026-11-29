@@ -2,7 +2,7 @@
   "name": "botling.report",
   "displayName": "Reports",
   "version": "1.0.0",
-  "description": "Report pages for the bots: a skill (the ReportSpec v2 guide) and a command (Botling 2 --render-report spec.json page.html) that renders one, with the rule that tells every bot to use them.",
+  "description": "Report pages for the bots: a skill (the free-form HTML report guide, shell and chart/diagram kit) and a command (Botling --build-report body.html page.html) that assembles and checks one, with the rule that tells every bot to use them.",
   "license": "GPL-3.0-or-later",
   "publisher": "Botling",
   "engines": {
@@ -17,10 +17,15 @@
       "skills": "skills",
       "agentCommands": [
         {
+          "id": "botling.report.build",
+          "script": "build-report.cjs",
+          "flag": "--build-report",
+          "docs": "skills/report/guide.md"
+        },
+        {
           "id": "botling.report.render",
           "script": "report.cjs",
-          "flag": "--render-report",
-          "docs": "skills/report/report-blocks.md"
+          "flag": "--render-report"
         }
       ],
       "promptSlots": [
@@ -28,9 +33,9 @@
           "id": "botling.report.page",
           "slot": "reply.output",
           "roles": ["main", "manager", "bot"],
-          "command": "botling.report.render",
+          "command": "botling.report.build",
           "skill": "botling.report:report",
-          "line": "A report page is built from a ReportSpec v2 JSON, not written as HTML by hand: before writing one, load the report skill (botling.report); it reads {{docs}} for the format and runs {{command}} spec.json {{artifacts:<english-name>.html}} (--slides for a 16:9 deck), then fixes what the command reports."
+          "line": "A report page is written as free-form HTML in Botling's shell: before writing one, load the report skill (botling.report); it reads {{docs}} for the rules, shell, and chart/diagram kit, runs {{command}} body.html {{artifacts:<english-name>.html}}, and fixes its warnings."
         }
       ]
     }

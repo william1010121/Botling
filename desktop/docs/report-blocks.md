@@ -1,4 +1,6 @@
-# Botling report blocks (ReportSpec v2)
+# Botling report blocks (ReportSpec v2 — Legacy)
+
+> **Legacy (ReportSpec v2):** Botling now writes report pages as free-form HTML inside a fixed shell via the `botling.report` skill (`skills/report/guide.md`) and `--build-report`. This document describes the legacy ReportSpec v2 JSON renderer (`--render-report`), kept for older specs.
 
 > Generated from `desktop/reports/v2/promptdoc.ts` and `desktop/reports/v2/blocks` by `node desktop/scripts/report.mjs --docs`. Do not edit by hand.
 

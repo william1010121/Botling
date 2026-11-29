@@ -447,7 +447,7 @@ describe("Plugins: reply tags, prompt sections and approvals", () => {
     expect(ofKind(read.contributions, "promptSlot")).toEqual([{ kind: "promptSlot", plugin: "botling.x", id: "botling.x.rule", slot: "reply.output", line: "x", roles: ["main", "manager", "bot"], command: "botling.x.run" }]);
     expect(read.problems).toEqual([
       'Agent command "botling.x.out": script and docs must be relative paths inside the plugin folder.',
-      'Agent command "botling.x.bad": flag "run" must look like --render-report.',
+      'Agent command "botling.x.bad": flag "run" must look like --build-report.',
       'Agent command "other.run" must start with "botling.x.".',
     ]);
   });

@@ -21,7 +21,7 @@ export interface HeadsSettings {
   limits: { discussion: number; review: number; handoffs: number };
 }
 
-/** A command a plugin gives the bots and its guide (botling.report: `Botling --render-report`, its report-blocks.md). */
+/** A command a plugin gives the bots and its guide (botling.report: `Botling --build-report`, its guide.md). */
 export interface ReportTool { command: string; docs: string }
 
 /** Maintainer's dynamic per-install facts rendered inside v2 <bot> (keeping sections 1–7 static-prefix neutral, B14). */

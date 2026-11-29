@@ -38,7 +38,7 @@ import { REPORT_SLOT } from "../report-section";
 import { desktop, tempDir, until } from "../helpers";
 
 const recordings: Record<string, string[]> = JSON.parse(readFileSync(join(desktop, "test", "fixtures", "codex-recordings.json"), "utf8"));
-const REPORT = { plugin: "botling.report", id: REPORT_SLOT.id, slot: REPORT_SLOT.slot, line: REPORT_SLOT.line, roles: REPORT_SLOT.roles, tool: { command: "'/Apps/Botling 3' --render-report", docs: "/x/report-blocks.md" } };
+const REPORT = { plugin: "botling.report", id: REPORT_SLOT.id, slot: REPORT_SLOT.slot, line: REPORT_SLOT.line, roles: REPORT_SLOT.roles, tool: { command: "'/Apps/Botling 3' --build-report", docs: "/x/guide.md" } };
 
 function makeProfile(folder: string): BotProfile {
   return {
@@ -136,7 +136,7 @@ describe("Codex session: new + resumed v2 delivery and skill roots", () => {
 
   it("MANAGED_TOOL_SIGNATURE stays unchanged on M7 (zero unintended Codex coordinator thread restarts)", () => {
     const hash = createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex");
-    expect(hash).toBe("4ce335122359332048be7275d7caac507e1f9a541715be35b7f709f82ffe6f38");
+    expect(hash).toBe("a4804d36adeeeeda50c8f80bec0aecd78dba5ca9b3675709e2a61a0a83d8e912");
   });
 
   it("new session sends skills/extraRoots/set before thread/start with v2 developerInstructions once and no legacy delegation policy", () => {

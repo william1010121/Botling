@@ -55,14 +55,18 @@ describe("the built-in plugins as shipped", () => {
     }
   });
 
-  it("bring botling.report: the report command, its guide as the report skill, and the licence notices beside the command", () => {
+  it("bring botling.report: the free-form build command, shell, kit, skill, legacy renderer, and licence notices", () => {
     const folder = join(built, "botling.report");
-    for (const file of ["report.cjs", "NOTICE", "THIRD_PARTY_LICENSES.txt", "skills/report/SKILL.md", "skills/report/report-blocks.md"]) expect(existsSync(join(folder, file)), file).toBe(true);
-    expect(readFileSync(join(folder, "skills", "report", "report-blocks.md"), "utf8")).toBe(readFileSync(new URL("../../docs/report-blocks.md", import.meta.url), "utf8"));
+    for (const file of [
+      "build-report.cjs", "report.cjs", "NOTICE", "THIRD_PARTY_LICENSES.txt",
+      "skills/report/SKILL.md", "skills/report/guide.md", "skills/report/ml-experiments.md",
+      "skills/report/shell.html", "skills/report/kit/mkfig.py", "skills/report/kit/shot.py", "skills/report/kit/diagram.mjs",
+    ]) expect(existsSync(join(folder, file)), file).toBe(true);
     expect(readFileSync(join(folder, "skills", "report", "SKILL.md"), "utf8")).toMatch(/^---\nname: report\ndescription: ".+"\n---\n/);
     const notices = readFileSync(join(folder, "THIRD_PARTY_LICENSES.txt"), "utf8");
     expect(notices).toMatch(/^katex [\d.]+ — MIT$/m);
     expect(notices).toContain("Eclipse Public License - v 2.0");
+    expect(appCommandScript(built, "--build-report")).toBe(join(folder, "build-report.cjs"));
     expect(appCommandScript(built, "--render-report")).toBe(join(folder, "report.cjs"));
   });
 

@@ -12,7 +12,7 @@ import { REPORT_SLOT } from "../report-section";
 export const MAINTAINER_ID = "DEC0DE00-0000-4000-8000-00000000DEC0";
 const FOLDER = "/p/repo";
 const TREE = "/w/repo-fix";
-const TOOL = { command: "'/Apps/Botling 3' --render-report", docs: "/x/report-blocks.md" };
+const TOOL = { command: "'/Apps/Botling 3' --build-report", docs: "/x/guide.md" };
 const ENGINES: Engine[] = ["claude", "codex", "agy"];
 
 type Role = "main" | "manager" | "bot";

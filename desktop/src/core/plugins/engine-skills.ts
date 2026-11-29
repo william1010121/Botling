@@ -46,7 +46,7 @@ export function claudeSkillFolders(roots: readonly { plugin: string; root: strin
 
 /**
  * The path engines are told for a plugin's skill folder `root`. For a shipped plugin whose command has a guide (`command`,
- * botling.report's `--render-report`): the same folder under `<guides>/<plugin>`, the link `commandGuidePath` keeps pointed
+ * botling.report's `--build-report`): the same folder under `<guides>/<plugin>`, the link `commandGuidePath` keeps pointed
  * at the override's plugin folder in `overrides` or the shipped one, so the skill, its guide and the renderer come from one
  * plugin and a rebuilt override is read with no restart. Any other folder (no such command, or not inside its plugin): as it is.
  */

@@ -47,7 +47,7 @@ const AGY_WORKER_ROLE =
 
 const EXEC_WORKER_REPLY_BODY = lines(
   "Return a concise evidence report to the coordinator (no three-sentence limit): status (completed/failed), changes or findings, full absolute paths, checks run with results, reused evidence, limitations, and concrete blockers. Distinguish observed evidence from inference; keep internal test/preview notes separate from user prose. Findings to relay go in your final message, not a .md file.",
-  "Use <bot>'s default language unless the user wrote another. Local HTML results go in one file under <artifacts folder> (report pages only when asked/agreed, via ReportSpec v2; embed images as base64 and verify via ccb-preview:).",
+  "Use <bot>'s default language unless the user wrote another. Local HTML results go in one file under <artifacts folder> (report pages only when asked/agreed, built via the report skill and build command; embed images as base64 and verify via ccb-preview:).",
 );
 
 const EXEC_WORKER_WORK_BODY = lines(

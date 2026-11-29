@@ -9,10 +9,11 @@ const profile = (role: "main" | "manager" | "bot") => ({ name: "P", role, folder
 const ENGINES = ["claude", "codex", "agy"] as const;
 
 describe("routing rules", () => {
-  it("keeps text under discussion short in chat and requires ReportSpec v2 report pages and offers no .md file", () => {
+  it("keeps text under discussion short in chat and routes report pages through the report skill and build command with no .md file", () => {
     const rule = reportOnlyRule("/tmp/p/.bot/artifacts");
     expect(rule).toContain("stays short in chat.");
-    expect(rule).toContain("is one report built from a ReportSpec v2 JSON with the report command");
+    expect(rule).toContain("is one report built with the report skill and build command (free-form HTML inside Botling's shell)");
+    expect(rule).not.toContain("ReportSpec");
     expect(rule).toContain('opens with one sentence that answers the user\'s question ("You asked X; the answer is Y"); if it cannot, do not publish it');
     expect(rule).not.toContain("<english-file-name>.md");
     expect(rule).not.toContain("still discussing, a .md file");
