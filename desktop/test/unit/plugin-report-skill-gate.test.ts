@@ -185,6 +185,10 @@ describe("the gate refuses and writes no snapshot", () => {
     ["another plugin of the official repository", official("botling.whiteboard")],
     ["a path beyond the plugin", official(NAME) + "-copy"],
     ["a branch, not a commit", `https://github.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/main/${NAME}`],
+    ["a 40-character ref that is not a commit hash", `https://github.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/${"z".repeat(40)}/${NAME}`],
+    ["an owner whose name is as long as the official one", `https://github.com/${"x".repeat(OFFICIAL.owner.length)}/${OFFICIAL.repo}/tree/${"a".repeat(40)}/${NAME}`],
+    ["a repository whose name is as long as the official one", `https://github.com/${OFFICIAL.owner}/${"y".repeat(OFFICIAL.repo.length)}/tree/${"a".repeat(40)}/${NAME}`],
+    ["another host whose name is as long as github.com", `https://gitlab.com/${OFFICIAL.owner}/${OFFICIAL.repo}/tree/${"a".repeat(40)}/${NAME}`],
     ["no source", ""],
   ])("when it was installed from %s", (_label, source) => {
     const t = fixture();
