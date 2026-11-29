@@ -65,11 +65,16 @@ export class AdapterEntries {
     const model = botId ? this.models.get(botId) : undefined;
     if (!model) return;
     const parsed = BotSnapView.safeParse(snap.view);
-    const view = parsed.success ? parsed.data : { bot: null, messages: [], history: { hasMore: false, older: 0 }, cards: [] };
-    if (!parsed.success) this.audit(`snap of ${snap.stream}: not a bot view; shown empty`);
+    if (!parsed.success) {
+      model.followFailed = true;
+      this.audit(`snap of ${snap.stream}: not a bot view`);
+      return;
+    }
+    const view = parsed.data;
     const replaced = model.ready || model.servedFallback;
     model.ready = true;
     model.servedFallback = false;
+    model.followFailed = false;
     model.chat = { ...emptyChat(model.botId), messages: view.messages, ...(view.history.hasMore ? { history: view.history } : {}) };
     model.known = new Set(view.messages.map((message) => message.id));
     model.committed = new Map(view.messages.map((message) => [message.id, message.text]));
@@ -79,7 +84,6 @@ export class AdapterEntries {
     // Pending lines of this chat are drawn again over the new lines.
     for (const [key, line] of this.lines) if (line.botId === model.botId) this.lines.delete(key);
     if (this.notice?.botId === model.botId) this.notice = null;
-    for (const done of model.waiters.splice(0)) done();
     if (replaced) this.bumpEpoch();
     this.reconcile();
     this.renderNotice();
@@ -262,7 +266,11 @@ export class AdapterEntries {
       if (item.cmd.type !== "chat.send") continue;
       const botId = item.cmd.botId;
       const model = this.models.get(botId);
-      if (!model?.ready || this.swapped.has(item.key)) continue;
+      if (!model || this.swapped.has(item.key)) continue;
+      if (item.confirmedMessageId) {
+        const messages = model.ready ? model.chat.messages : this.chatBase.get(botId)?.messages;
+        if (messages?.some((message) => message.id === item.confirmedMessageId)) continue;
+      }
       present.add(item.key);
       const message = pendingLine(item);
       const rendered = JSON.stringify(message);

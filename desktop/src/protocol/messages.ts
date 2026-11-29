@@ -102,6 +102,8 @@ export const Batch = msg("batch", {
     if (entry.seq !== batch.from + index) ctx.addIssue({ code: "custom", path: ["entries", index, "seq"], message: "seq out of order" });
   });
 });
+/** This local subscription ended before it could supply a usable view. Other streams stay attached. */
+export const SubError = msg("sub.error", { stream: StreamId.refine((stream) => stream.startsWith("bot:")), code: z.enum(["not_found", "forbidden", "too_large", "internal"]) });
 /** The read model at `seq` (newest page of messages, open cards, bot state), then entries after it (§8.4). */
 export const Snap = msg("snap", { stream: StreamId, logId: LogId, seq: Seq, hash: EntryHash, view: z.record(z.string().max(100), z.unknown()) });
 /**
@@ -218,7 +220,7 @@ export const Bye = msg("bye", { reason: z.enum(["role", "malformed", "too-large"
 export const MESSAGES = {
   hello: Hello, welcome: Welcome,
   sub: Sub, unsub: Unsub, ack: Ack, history: History, "history.page": HistoryPage,
-  batch: Batch, snap: Snap, reset: Reset,
+  batch: Batch, snap: Snap, reset: Reset, "sub.error": SubError,
   live: Live, "live.resync": LiveResync,
   cmd: Cmd, cancel: Cancel, "cmd.result": CmdResult, "cmd.retry": CmdRetry,
   "cancel.noted": CancelNoted,

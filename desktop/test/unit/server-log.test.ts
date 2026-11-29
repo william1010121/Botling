@@ -5,10 +5,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BotSnapView, Entry, GENESIS_HASH, MESSAGES, type Message, type StreamId } from "../../src/protocol";
+import { BotSnapView, Entry, FRAME_LIMIT, GENESIS_HASH, MESSAGES, type Message, type StreamId } from "../../src/protocol";
 import {
   appendEntries, ENTRY_BYTES_LIMIT, ensureStream, evictEntries, hashEntry, listRetired, LogHub, LogError, nextHlc, readEntries,
-  readHistory, readSnap, readStream, retireStream, verifyChain, verifyStream,
+  readHistory, readSnap, readStream, retireStream, SnapTooLargeError, verifyChain, verifyStream,
 } from "../../src/server/log";
 import { openServerStore } from "../../src/server/store";
 import { FakeFe, message, quickStore, type QuickStore } from "./server-log-helpers";
@@ -378,6 +378,68 @@ describe("snap and history paging (§8.4)", () => {
     expect(seen).toEqual(Array.from({ length: 20 }, (_, i) => `m${i}`));
     expect(readHistory(store.db, { t: "history", req: "r2", stream: A, before: "nope" })).toBeNull();
     expect(readHistory(store.db, { t: "history", req: "r3", stream: "bot:none" as StreamId, before: "m1" })).toBeNull();
+  });
+
+  it("leaves an oversized card body and settings on disk while preserving the full history line", async () => {
+    const { store, hub } = setup();
+    await open(store, A);
+    const card = { ...message("card", "問題\n".repeat(30_000)), choices: [{ label: "Yes", detail: null, recommended: false, action: null }] };
+    const settings = JSON.stringify({ note: "字\n".repeat(60_000) });
+    await hub.append(A, [{ kind: "message.added", body: { botId: "alpha", message: card } }]);
+    await hub.append(A, [added("alpha", "m1", "字\n".repeat(20_000))]);
+    await store.submit((db) => {
+      db.prepare("INSERT INTO bots (botId, settings) VALUES ('alpha', ?)").run(settings);
+      // A legacy card record can hold more than its chat line.
+      db.prepare("UPDATE cards SET body = ? WHERE botId = 'alpha' AND cardId = 'card'").run(settings);
+    });
+    const snap = readSnap(store.db, A)!.frame;
+    const view = BotSnapView.parse(snap.view);
+    expect(Buffer.byteLength(JSON.stringify(snap))).toBeLessThan(FRAME_LIMIT);
+    expect(view.bot?.settings).toBeNull();
+    expect(view.cards).toEqual([{ cardId: "card", rev: 1, state: "open", body: null }]);
+    expect(view.messages.map((line) => line.id)).toEqual(["m1"]);
+    expect(view.history).toEqual({ hasMore: true, older: 1 });
+    expect(readHistory(store.db, { t: "history", req: "r1", stream: A, before: "m1" })?.messages).toEqual([card]);
+    expect(store.db.prepare("SELECT body FROM cards WHERE botId = 'alpha' AND cardId = 'card'").get()?.body).toBe(settings);
+    expect(store.db.prepare("SELECT settings FROM bots WHERE botId = 'alpha'").get()?.settings).toBe(settings);
+  });
+
+  it("accepts a single schema-valid line one byte under the snap limit and refuses equality", async () => {
+    const { store } = setup();
+    const maxStream = `bot:${"a".repeat(64)}` as StreamId;
+    await open(store, maxStream);
+    const botId = maxStream.slice(4);
+    const id = "m".repeat(64);
+    const line = message(id, "字\n".repeat(45_000));
+    const write = (body: typeof line) => store.submit((db) => db.prepare(
+      "INSERT OR REPLACE INTO messages (botId, msgId, rev, seq, body) VALUES (?, ?, 1, 1, ?)",
+    ).run(botId, id, JSON.stringify(body)));
+    await write(line);
+    const bytes = Buffer.byteLength(JSON.stringify(readSnap(store.db, maxStream)!.frame));
+    line.text += "x".repeat(FRAME_LIMIT - 1 - bytes);
+    await write(line);
+    const frame = readSnap(store.db, maxStream)!.frame;
+    expect(BotSnapView.parse(frame.view).messages).toEqual([line]);
+    expect(Buffer.byteLength(JSON.stringify(frame))).toBe(FRAME_LIMIT - 1);
+    await write({ ...line, text: line.text + "x" });
+    expect(() => readSnap(store.db, maxStream)).toThrow(SnapTooLargeError);
+  });
+
+  it("preserves a paging anchor at the message array limit", async () => {
+    const { store } = setup();
+    await open(store, A);
+    await store.submit((db) => {
+      const insert = db.prepare("INSERT INTO messages (botId, msgId, rev, seq, body) VALUES ('alpha', ?, ?, ?, ?)");
+      for (let seq = 1; seq <= 2_001; seq++) {
+        const id = `m${seq}`;
+        insert.run(id, seq, seq, JSON.stringify(message(id, "")));
+      }
+    });
+    const view = BotSnapView.parse(readSnap(store.db, A)!.frame.view);
+    expect(view.messages).toHaveLength(2_000);
+    expect(view.messages[0].id).toBe("m2");
+    expect(view.history).toEqual({ hasMore: true, older: 1 });
+    expect(readHistory(store.db, { t: "history", req: "r1", stream: A, before: "m2" })?.messages[0].id).toBe("m1");
   });
 
   it("a snap of a long chat fits one frame and says how many older lines wait", async () => {

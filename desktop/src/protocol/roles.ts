@@ -26,6 +26,7 @@ const ROLE_ROWS = {
   "history.page": rule(false, true),
   batch: rule(false, true),
   snap: rule(false, true),
+  "sub.error": rule(false, true, { localOnly: true }),
   reset: rule(false, true),
   live: rule(false, true),
   "live.resync": rule(true, false),

@@ -95,6 +95,8 @@ export interface PendingView {
   reasonText?: string;
   /** "delivered, then lost when this machine's history was restored" (D50). */
   lost: boolean;
+  /** The durable outcome identifies this line even if its entry was folded into a snap. */
+  confirmedMessageId?: string;
   /** Show the "sending" marker (waiting longer than ~150 ms). */
   sending: boolean;
   /** The owner committed this item's cancel (D59 `cancel.noted`). */

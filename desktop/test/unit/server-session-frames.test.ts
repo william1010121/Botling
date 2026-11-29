@@ -10,6 +10,8 @@ import {
   decodeFrame, encodeFrame, encodeResFrames, FRAME_LIMIT, FrameSplitter,
   packFrame, RES_PART_CHARS, ResAssembler, type Message, type MessageOf,
 } from "../../src/protocol";
+import { ensureStream, LogHub, readStream, retireStream } from "../../src/server/log";
+import { message, quickStore } from "./server-log-helpers";
 import { Session, type SessionHost } from "../../src/server/session/session";
 
 const TOKEN = "t".repeat(32);
@@ -158,6 +160,94 @@ describe("slot.result: the result the owner kept for a slot too large for its cm
   });
 });
 
+describe("subscription frames", () => {
+  const stream = "bot:alpha";
+  const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  it("sends a bounded snap for 47 large open cards, then pushes new entries", async () => {
+    const store = quickStore();
+    const hub = new LogHub(store);
+    const { socket, session } = open(async () => null, { hub });
+    try {
+      const settings = JSON.stringify({ note: "x".repeat(8_950) });
+      const cards = Array.from({ length: 47 }, (_, i) => {
+        const text = "卡\n".repeat(1_000);
+        const body = JSON.stringify({ text });
+        const bytes = i === 46 ? 5_178 : 5_167;
+        return JSON.stringify({ text: text + "x".repeat(bytes - Buffer.byteLength(body)) });
+      });
+      expect(Buffer.byteLength(settings)).toBe(8_961);
+      expect(cards.reduce((sum, body) => sum + Buffer.byteLength(body), 0)).toBe(242_860);
+      await store.submit((db) => {
+        ensureStream(db, stream);
+        db.prepare("INSERT INTO bots (botId, settings) VALUES ('alpha', ?)").run(settings);
+        const insert = db.prepare("INSERT INTO cards (botId, cardId, rev, state, body) VALUES ('alpha', ?, ?, 'open', ?)");
+        cards.forEach((body, i) => insert.run(`c${i}`, i, body));
+      });
+      const first = message("m1", "字\n".repeat(2_300));
+      await hub.append(stream, [{ kind: "message.added", body: { botId: "alpha", message: first } }]);
+      socket.feed({ t: "sub", stream, cursor: null });
+      await nextTurn();
+      const snap = socket.frames().find((frame) => frame.t === "snap");
+      expect(snap).toMatchObject({ stream, seq: 1, view: { messages: [first], bot: { settings: JSON.parse(settings) } } });
+      expect(Buffer.byteLength(JSON.stringify(snap))).toBeLessThan(FRAME_LIMIT);
+      const view = snap!.view as { cards: Array<{ cardId: string; rev: number; state: string; body: unknown }> };
+      const full = { ...snap, view: { ...snap!.view, cards: cards.map((body, rev) => ({ cardId: `c${rev}`, rev, state: "open", body: JSON.parse(body) })) } };
+      expect(Buffer.byteLength(JSON.stringify(full))).toBeGreaterThan(FRAME_LIMIT);
+      expect(view.cards).toHaveLength(47);
+      expect(view.cards.some((card) => card.body === null)).toBe(true);
+      expect(store.db.prepare("SELECT body FROM cards WHERE botId = 'alpha' ORDER BY rev").all().map((row) => row.body)).toEqual(cards);
+      await hub.append(stream, [{ kind: "message.added", body: { botId: "alpha", message: message("m2") } }]);
+      expect(socket.frames().at(-1)).toMatchObject({ t: "batch", stream, from: 2, to: 2 });
+    } finally {
+      session.close();
+      hub.close();
+      await store.close();
+    }
+  });
+
+  it("reports an unusable subscription without ending the session and accepts a later sub", async () => {
+    const store = quickStore();
+    const hub = new LogHub(store);
+    const { socket, session, log } = open(async () => null, { hub });
+    try {
+      await store.submit((db) => {
+        ensureStream(db, stream);
+        // Read-model rows can outgrow the normal entry limit, for example after an import.
+        const body = JSON.stringify(message("m1", "字\n".repeat(80_000)));
+        db.prepare("INSERT INTO messages (botId, msgId, rev, seq, body) VALUES ('alpha', 'm1', 1, 1, ?)").run(body);
+      });
+      socket.feed({ t: "sub", stream, cursor: null });
+      await nextTurn();
+      expect(socket.frames().map((frame) => frame.t)).toEqual(["welcome", "sub.error"]);
+      expect(socket.frames().at(-1)).toEqual({ t: "sub.error", stream, code: "too_large" });
+      expect(log).toContainEqual(expect.stringContaining("a frame is at most"));
+      expect(session.isOpen).toBe(true);
+      await store.submit((db) => db.prepare("DELETE FROM messages WHERE botId = 'alpha'").run());
+      socket.feed({ t: "sub", stream, cursor: null });
+      await nextTurn();
+      expect(socket.frames().at(-1)).toMatchObject({ t: "snap", stream });
+      socket.feed({ t: "sub", stream: "bot:absent", cursor: null });
+      await nextTurn();
+      expect(socket.frames().at(-1)).toEqual({ t: "sub.error", stream: "bot:absent", code: "not_found" });
+      const old = readStream(store.db, stream)!.logId;
+      await store.submit((db) => {
+        retireStream(db, stream, "rewind");
+        db.prepare("INSERT INTO messages (botId, msgId, rev, seq, body) VALUES ('alpha', 'm2', 1, 1, ?)")
+          .run(JSON.stringify(message("m2", "字\n".repeat(80_000))));
+      });
+      // The same failure during an already-followed stream's reset is scoped to that subscriber too.
+      hub.retiredUnder([[stream, old]]);
+      expect(socket.frames().slice(-2)).toMatchObject([{ t: "reset", stream }, { t: "sub.error", stream, code: "too_large" }]);
+      expect(session.isOpen).toBe(true);
+    } finally {
+      session.close();
+      hub.close();
+      await store.close();
+    }
+  });
+});
+
 describe("any other frame over the limit", () => {
   it("is never written: send says false and the log names the frame, what it was for and why", () => {
     const { socket, session, log } = open(async () => null);
@@ -182,7 +272,7 @@ describe("no frame over the limit is attempted silently", () => {
     const batch = { t: "batch", stream, logId: "logAAAAAAAAA", from: 1, to: 1, prevHash: "0".repeat(64), more: false,
       entries: [{ logId: "logAAAAAAAAA", seq: 1, hash: "b".repeat(64), kind: "message.added", body, at: 0 }] } as unknown as Message;
     expect(hubSend).not.toBeNull();
-    hubSend!(batch);
+    expect(() => hubSend!(batch)).toThrow("cannot send log frame");
     expect(socket.writes.length).toBe(before);
     expect(log).toEqual([expect.stringMatching(new RegExp(`^session: cannot send batch \\(${stream}\\): .+`))]);
     session.close();

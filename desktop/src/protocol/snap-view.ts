@@ -12,12 +12,14 @@ export const BotSnapState = z.strictObject({
   head: Seq,
   unread: z.number().int().nonnegative(),
   model: z.string().max(200).nullable(),
+  /** Null if missing or too large for this frame. Full settings are available via bot.settings. */
   settings: z.unknown().nullable(),
+  /** The live channel supplies the checkpoint if it is too large for this frame. */
   live: z.strictObject({ turnId: Id, text: z.string(), at: z.number().int().nonnegative() }).nullable(),
 });
 export type BotSnapState = z.infer<typeof BotSnapState>;
 
-/** An open card (approval, question) as the `cards` read model keeps it. */
+/** An open card reference. Its body may be null when the frame is full; chat reads still carry the full line. */
 export const SnapCard = z.strictObject({ cardId: Id, rev: z.number().int().nonnegative(), state: z.string().min(1).max(40), body: z.unknown() });
 export type SnapCard = z.infer<typeof SnapCard>;
 
@@ -28,6 +30,7 @@ export const BotSnapView = z.strictObject({
   messages: z.array(MessageView).max(2_000),
   /** Whether older lines wait (`history{before: messages[0].id}`), and how many. */
   history: z.strictObject({ hasMore: z.boolean(), older: z.number().int().nonnegative() }),
+  /** Open cards that fit after the chat page. */
   cards: z.array(SnapCard).max(500),
 });
 export type BotSnapView = z.infer<typeof BotSnapView>;

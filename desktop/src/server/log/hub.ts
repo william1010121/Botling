@@ -66,7 +66,11 @@ export class LogReader {
   private readonly subs = new Map<StreamId, Subscription>();
   private closed = false;
 
-  constructor(private readonly hub: LogHub, private readonly send: (message: Message) => void) {}
+  constructor(
+    private readonly hub: LogHub,
+    private readonly send: (message: Message) => void,
+    private readonly onFailure?: (stream: StreamId, error: unknown) => void,
+  ) {}
 
   get isClosed(): boolean { return this.closed; }
 
@@ -111,7 +115,7 @@ export class LogReader {
     if (cursor.seq > sub.sent || cursor.seq <= sub.acked) return;
     sub.acked = cursor.seq;
     while (sub.inflight.length && sub.inflight[0][0] <= cursor.seq) sub.inflightBytes -= sub.inflight.shift()![1];
-    this.pump(sub);
+    this.push(stream, () => this.pump(sub));
   }
 
   unsub(stream: StreamId): void {
@@ -132,7 +136,7 @@ export class LogReader {
   /** New entries were committed on `stream` (or it was evicted): push to a reader that has room. */
   notify(stream: StreamId): void {
     const sub = this.subs.get(stream);
-    if (sub && !sub.busy) this.pump(sub);
+    if (sub && !sub.busy) this.push(stream, () => this.pump(sub));
   }
 
   /** The stream got a new logId under this reader: it moves only through `reset` + `snap` (D50). */
@@ -140,7 +144,18 @@ export class LogReader {
     const sub = this.subs.get(stream);
     if (!sub || sub.busy || sub.logId !== oldLogId) return;
     this.subs.delete(stream);
-    this.resetAndSnap(stream, oldLogId);
+    this.push(stream, () => this.resetAndSnap(stream, oldLogId));
+  }
+
+  /** A failed push ends this subscription without affecting other readers of the commit. */
+  private push(stream: StreamId, send: () => void): void {
+    try {
+      send();
+    } catch (error) {
+      this.subs.delete(stream);
+      if (!this.onFailure) throw error;
+      this.onFailure(stream, error);
+    }
   }
 
   private emit(message: Message): void {
@@ -244,8 +259,8 @@ export class LogHub {
     return this.db;
   }
 
-  attach(send: (message: Message) => void): LogReader {
-    const reader = new LogReader(this, send);
+  attach(send: (message: Message) => void, onFailure?: (stream: StreamId, error: unknown) => void): LogReader {
+    const reader = new LogReader(this, send, onFailure);
     this.readers.add(reader);
     return reader;
   }

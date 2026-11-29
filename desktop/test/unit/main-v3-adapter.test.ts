@@ -73,13 +73,14 @@ async function rig(setup: (server: FakeServer) => void = () => undefined, option
     if (message.t === "req") {
       reqs.push(message.cmd);
       if (message.cmd.type === "chat.snapshot") {
+        const botId = message.cmd.botId ?? "b1";
         const result = {
           epoch: "server", seq: 0, bots: [bot], imported: null,
           ...(options.components
             ? (message.cmd.haveComponents === options.components.stamp ? { components: {}, componentsStamp: options.components.stamp, componentsUnchanged: true } : { components: options.components.list, componentsStamp: options.components.stamp })
             : { components: {} }),
           plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
-          chat: { botId: "b1", messages: linesOf(server, BOT).slice(-page), running: null, live: [], runs: [], heads: null },
+          chat: { botId, messages: linesOf(server, `bot:${botId}`).slice(-page), running: null, live: [], runs: [], heads: null },
         };
         server.send({ t: "res", req: message.req, ok: true, result });
       } else server.send({ t: "res", req: message.req, ok: true, result: { read: message.cmd.type } });
@@ -115,6 +116,20 @@ async function rig(setup: (server: FakeServer) => void = () => undefined, option
   return { server, clock, link, adapter, store, events, reqs, chat, ids: () => chat().map((m) => m.id) };
 }
 
+/** Open through the fast snapshot, then let tests of the stream start after hydration. */
+async function openLiveChat(r: Rig): Promise<void> {
+  const snapped = new Promise<void>((resolve) => {
+    const off = r.link.on((event) => {
+      if (event.type !== "snap" || event.snap.stream !== BOT) return;
+      off();
+      resolve();
+    });
+  });
+  await r.store.resync();
+  await snapped;
+  await flush();
+}
+
 /** Lets the renderer's resyncs (after a new epoch) finish. */
 async function settle(r: Rig): Promise<void> {
   await flush();
@@ -124,12 +139,18 @@ async function settle(r: Rig): Promise<void> {
 
 const types = (events: EventEnvelope[]) => events.map((e) => e.event.type);
 
+/** Hold individual replies while the transport and fake clock keep their normal behavior. */
+function intercept(server: FakeServer, handle: (frame: Message, send: (frame: Message) => void) => void): void {
+  const send = server.send.bind(server);
+  server.send = (frame) => handle(frame, send);
+}
+
 describe("snapshots", () => {
   it("asks the server with the component list version it holds and leaves the templates out of the renderer's answer while both hold it; a library event drops that version", async () => {
     const tpl = { template: "<div>a</div>", version: 0, updated: false, sizes: [], icon: null, title: null };
     const r = await rig(undefined, { components: { stamp: "server:1", list: { a: tpl } } });
-    await r.store.resync();
-    expect(r.reqs.at(-1)).toEqual({ type: "chat.snapshot" });
+    await openLiveChat(r);
+    expect(r.reqs[0]).toEqual({ type: "chat.snapshot" });
     expect(Object.keys(r.store.getView().components)).toEqual(["a"]);
     const held = r.store.getView().components;
     await r.store.resync();
@@ -159,7 +180,7 @@ describe("snapshots", () => {
       const answer = server.onMessage;
       server.onMessage = (message: Message) => { if (message.t === "req" && message.cmd.type === "chat.snapshot") during?.(); answer?.(message); };
     }, { components: { stamp: "server:1", list: { a: tpl } } });
-    await r.store.resync();
+    await openLiveChat(r);
     // The event reaches the adapter after the request left and before the answer: the answer may be older than the event.
     during = () => (r.adapter as unknown as { emitEvent(event: unknown): void }).emitEvent({ type: "components.updated", components: { a: { ...tpl, template: "<div>b</div>" } } });
     const racing = (await r.adapter.request({ type: "chat.snapshot" }) as { result: ResultOf<"chat.snapshot"> }).result;
@@ -173,13 +194,91 @@ describe("snapshots", () => {
     expect(next.componentsStamp).toBe("server:1");
   });
 
+  it("paints the first sidebar selection while the stream snap is still withheld, then hydrates live entries", async () => {
+    let release: (() => void) | undefined;
+    const r = await rig((server) => {
+      server.append(BOT, "message.added", { botId: "b1", message: line("fallback") });
+      intercept(server, (frame, send) => {
+        if (frame.t === "snap" && frame.stream === BOT) release = () => send(frame);
+        else send(frame);
+      });
+    });
+    const started = r.clock.now();
+    const selection = r.store.select("b1");
+    await flush();
+    expect(release).toBeDefined(); // The live subscription is in flight.
+    expect(r.ids()).toEqual(["fallback"]); // Paint precedes the withheld snap.
+    expect(r.clock.now()).toBe(started);
+    await selection;
+    release!();
+    await flush();
+    r.server.append(BOT, "message.added", { botId: "b1", message: line("live") });
+    await flush();
+    expect(r.ids()).toEqual(["fallback", "live"]);
+  });
+
+  it("keeps the final A selected when A → B → A replies arrive out of order", async () => {
+    let releaseB: (() => void) | undefined;
+    const r = await rig((server) => {
+      server.append(BOT, "message.added", { botId: "b1", message: line("a1") });
+      server.append("bot:b2", "message.added", { botId: "b2", message: line("b1") });
+      intercept(server, (frame, send) => {
+        const snapshot = frame.t === "res" && frame.ok ? frame.result as ResultOf<"chat.snapshot"> : null;
+        if (snapshot?.chat?.botId === "b2") releaseB = () => send(frame);
+        else send(frame);
+      });
+    });
+    const started = r.clock.now();
+    await r.store.select("b1");
+    const b = r.store.select("b2");
+    await flush();
+    expect(releaseB).toBeDefined();
+    await r.store.select("b1");
+    releaseB!();
+    await b;
+    expect(r.store.selected).toBe("b1");
+    expect(r.adapter.shownBot).toBe("b1");
+    expect(r.ids()).toEqual(["a1"]);
+    expect(r.clock.now()).toBe(started);
+  });
+
+  it("retries a failed bot subscription on reselection and keeps the confirmation already in the snap", async () => {
+    let refuse = true;
+    const r = await rig((server) => {
+      intercept(server, (frame, send) => {
+        if (refuse && frame.t === "snap" && frame.stream === BOT) send({ t: "sub.error", stream: BOT, code: "internal" });
+        else if (!refuse || frame.t !== "batch" || frame.stream !== BOT) send(frame);
+      });
+    });
+    await r.store.select("b1");
+    await flush();
+    expect(r.link.status.state).toBe("live");
+    expect(r.link.cursor(BOT)).toBeNull();
+    const answer = await r.adapter.request({ type: "chat.send", botId: "b1", text: "durable" });
+    const pending = (answer as { result: { messageId: string } }).result.messageId;
+    expect(r.ids()).toEqual([pending]);
+    await flush();
+    expect(r.link.pending(BOT)[0]).toMatchObject({ state: "delivered", confirmedMessageId: "u-1" });
+    expect(r.ids()).toEqual([pending]);
+    refuse = false;
+    const snapshots: string[][] = [];
+    const unsubscribe = r.store.subscribe(() => { snapshots.push(r.ids()); });
+    await r.store.select("b1");
+    await flush();
+    unsubscribe();
+    expect(r.server.received.filter((frame) => frame.t === "sub" && frame.stream === BOT)).toHaveLength(2);
+    expect(r.ids()).toEqual(["u-1"]);
+    expect(snapshots).not.toContainEqual(["u-1", pending]);
+    expect(r.link.pending(BOT)).toEqual([]);
+  });
+
   it("answers chat.snapshot with the server's workspace and the bot stream's lines; events after it keep the seq", async () => {
     const r = await rig((s) => { s.append(BOT, "message.added", { botId: "b1", message: line("m1") }); s.append(BOT, "message.added", { botId: "b1", message: line("m2") }); });
-    await r.store.resync();
+    await openLiveChat(r);
     expect(r.store.getView().bots.map((b) => b.id)).toEqual(["b1"]);
     expect(r.ids()).toEqual(["m1", "m2"]);
     expect(r.adapter.followed()).toEqual(["b1"]);
-    expect(r.reqs.map((c) => c.type)).toEqual(["chat.snapshot"]);
+    expect(r.reqs.map((c) => c.type)).toEqual(["chat.snapshot", "chat.snapshot"]);
     const resyncs = r.store.getView().resyncs;
     r.server.append(BOT, "message.added", { botId: "b1", message: line("m3") });
     r.server.append(BOT, "message.updated", { botId: "b1", message: line("m1", "edited") });
@@ -194,7 +293,7 @@ describe("snapshots", () => {
 
   it("a later snapshot is exactly the renderer's view at that seq (the mirror runs the renderer's reducer)", async () => {
     const r = await rig((s) => s.append(BOT, "message.added", { botId: "b1", message: line("m1") }));
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.append(BOT, "message.added", { botId: "b1", message: line("m2") });
     r.server.append(BOT, "message.removed", { botId: "b1", messageId: "m1" });
     await flush();
@@ -207,7 +306,7 @@ describe("snapshots", () => {
 
   it("a restore (reset + snap) makes a new epoch: the renderer takes a fresh snapshot with the restored lines", async () => {
     const r = await rig((s) => s.append(BOT, "message.added", { botId: "b1", message: line("m1") }));
-    await r.store.resync();
+    await openLiveChat(r);
     const epoch = r.adapter.currentEpoch;
     r.server.restore();
     await settle(r);
@@ -219,7 +318,7 @@ describe("snapshots", () => {
 describe("history", () => {
   it("chat.history pages the bot stream; `until` reads back page by page to that line", async () => {
     const r = await rig((s) => { for (let i = 1; i <= 7; i += 1) s.append(BOT, "message.added", { botId: "b1", message: line(`m${i}`) }); }, { snapPage: 2 });
-    await r.store.resync();
+    await openLiveChat(r);
     expect(r.ids()).toEqual(["m6", "m7"]);
     expect(r.store.getView().chat!.history).toEqual({ hasMore: true, older: 5 });
     await r.store.loadOlder();
@@ -232,7 +331,7 @@ describe("history", () => {
 
   it("a line from an older page gets its later updates (the renderer appends nothing twice)", async () => {
     const r = await rig((s) => { for (let i = 1; i <= 4; i += 1) s.append(BOT, "message.added", { botId: "b1", message: line(`m${i}`) }); }, { snapPage: 2 });
-    await r.store.resync();
+    await openLiveChat(r);
     await r.store.loadOlder();
     r.server.append(BOT, "message.updated", { botId: "b1", message: line("m1", "changed") });
     await flush();
@@ -246,7 +345,7 @@ describe("live text", () => {
 
   it("live frames grow the reply as turn.delta; a new segment adds to the earlier ones; turn.finished sets the text", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
     await flush();
     live(r, 0, 0, 0, "Hel");
@@ -273,7 +372,7 @@ describe("live text", () => {
       s.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
       s.append(BOT, "message.added", { botId: "b1", message: line("r1", "First part.", { turnId: "t1", state: "streaming" }) });
     });
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.append(BOT, "turn.steps", { botId: "b1", turnId: "t1", messageId: "r1", steps: [] });
     await flush();
     // The snap does not say which turn runs (no runs in M1's snap view): the reply line is known by the turn.started
@@ -287,7 +386,7 @@ describe("live text", () => {
 
   it("turn.interrupted shows the checkpoint text as 2.x shows a reply its core died during (failed, with the note)", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
     await flush();
     live(r, 0, 0, 0, "partial answ");
@@ -319,7 +418,7 @@ describe("a reply with nothing to show (2.x draws no line for it)", () => {
     const core = verdict([{ kind: "textBlock" }, { kind: "delta", text: "<no-reply/>" }] as StreamItem[], "app", 2);
     expect(core.shows).toBe(false);
     const r = await rig((s) => s.append(BOT, "message.added", { botId: "b1", message: line("m1", "the worker's question", { role: "user" }) }));
-    await r.store.resync();
+    await openLiveChat(r);
     // What the core sends for it: the turn, its steps, and its end with no text (no message.added: it never had words).
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
     r.server.append(BOT, "turn.steps", { botId: "b1", turnId: "t1", messageId: "r1", steps: [step("s1"), step("s2")] });
@@ -333,7 +432,7 @@ describe("a reply with nothing to show (2.x draws no line for it)", () => {
 
   it("a line the core drew and then took away (message.removed) does not come back when the turn ends with no text", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
     r.server.append(BOT, "message.added", { botId: "b1", message: line("r1", "", { turnId: "t1", state: "streaming" }) });
     r.server.append(BOT, "message.removed", { botId: "b1", messageId: "r1" });
@@ -349,7 +448,7 @@ describe("a reply with nothing to show (2.x draws no line for it)", () => {
 
   it("a line only the live frames drew goes when the turn ends with no text and no line in the log", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
     await flush();
     r.server.send({ t: "live", stream: BOT, turnId: "t1", seg: 0, rev: 0, at: 0, text: " " });
@@ -363,7 +462,7 @@ describe("a reply with nothing to show (2.x draws no line for it)", () => {
 
   it("blank text, and a message the server ended with a turn it was read into, draw no line either", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     // A stop of a turn with no line: the core sends the reply's raw body, which may be only blank.
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
     r.server.append(BOT, "turn.finished", { botId: "b1", turnId: "t1", messageId: "r1", status: "stopped", text: " \n\n" });
@@ -376,7 +475,7 @@ describe("a reply with nothing to show (2.x draws no line for it)", () => {
 
   it("a reply the core keeps with no words (only its tool steps) stays where it is when the turn ends with no text", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
     r.server.append(BOT, "message.added", { botId: "b1", message: line("r1", "", { turnId: "t1", state: "streaming" }) });
     r.server.append(BOT, "message.added", { botId: "b1", message: line("m2", "a later line") });
@@ -391,7 +490,7 @@ describe("a reply with nothing to show (2.x draws no line for it)", () => {
 
   it("a failed turn with no line still shows one (the server's own turn.finished for a turn the core never ended)", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
     r.server.append(BOT, "turn.finished", { botId: "b1", turnId: "t1", messageId: "r1", status: "failed", text: "", error: "the engine went away" });
     await flush();
@@ -400,7 +499,7 @@ describe("a reply with nothing to show (2.x draws no line for it)", () => {
 
   it("turns absorbed into a failed main turn end failed with no text and no error: no empty failed bubble for them", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t2", messageId: "r2" });
     r.server.append(BOT, "turn.finished", { botId: "b1", turnId: "t1", messageId: "r1", status: "failed", text: "", error: "the engine went away" });
@@ -412,7 +511,7 @@ describe("a reply with nothing to show (2.x draws no line for it)", () => {
 
   it("a failed turn with no text and no error still shows when the server log holds a line for it", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
     r.server.append(BOT, "message.added", { botId: "b1", message: line("r1", "", { turnId: "t1", state: "failed" }) });
     r.server.append(BOT, "turn.finished", { botId: "b1", turnId: "t1", messageId: "r1", status: "failed", text: "" });
@@ -422,7 +521,7 @@ describe("a reply with nothing to show (2.x draws no line for it)", () => {
 
   it("a failed turn that carries text still shows (the ordinary failed reply)", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
     r.server.append(BOT, "turn.finished", { botId: "b1", turnId: "t1", messageId: "r1", status: "failed", text: "half an answer" });
     await flush();
@@ -442,7 +541,7 @@ describe("a reply with nothing to show (2.x draws no line for it)", () => {
     expect(core.text).toBe(said);
     expect(core.choices.map((c) => c.label)).toEqual(["Deploy now", "Wait"]);
     const r = await rig((s) => s.append(BOT, "message.added", { botId: "b1", message: line("u1", "is it done?", { role: "user" }) }));
-    await r.store.resync();
+    await openLiveChat(r);
     // The core's events: the words stream (its tags held back), the line is placed, a tool call, and the end.
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
     await flush();
@@ -467,9 +566,35 @@ describe("a reply with nothing to show (2.x draws no line for it)", () => {
 });
 
 describe("pending lines → delivered by slot", () => {
+  it("paints a pending line over the fallback and swaps it once the live entry arrives", async () => {
+    let release: (() => void) | undefined;
+    const r = await rig((server) => {
+      server.partitioned = true;
+      server.peerTargets.add(BOT);
+      intercept(server, (frame, send) => {
+        if (!release && frame.t === "snap" && frame.stream === BOT) release = () => send(frame);
+        else send(frame);
+      });
+    });
+    await r.store.select("b1");
+    const sent = await r.adapter.request({ type: "chat.send", botId: "b1", text: "from fallback" });
+    const pending = (sent as { result: { messageId: string } }).result.messageId;
+    expect(r.chat()).toMatchObject([{ id: pending, text: "from fallback", role: "user" }]);
+    await flush();
+    expect(release).toBeDefined();
+    release!();
+    await flush();
+    expect(r.ids()).toEqual([pending]);
+    await r.server.heal();
+    await flush();
+    expect(r.ids()).toEqual(["u-1"]);
+    const liveAdds = r.events.filter(({ event }) => event.type === "message.added" && event.message.id === "u-1");
+    expect(liveAdds).toHaveLength(1);
+  });
+
   it("chat.send answers once durable, shows a pending line, and swaps it for the line carrying its slot", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     const answer = await r.adapter.request({ type: "chat.send", botId: "b1", text: "hi there" });
     expect(answer.ok).toBe(true);
     const pendingId = (answer as { result: { messageId: string } }).result.messageId;
@@ -490,7 +615,7 @@ describe("pending lines → delivered by slot", () => {
 
   it("offline: the line waits with the sending marker after 150 ms, then is delivered on reconnect with no duplicate", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.refuse = true;
     r.server.kill();
     await flush();
@@ -511,7 +636,7 @@ describe("pending lines → delivered by slot", () => {
 
   it("a refused send turns its line into a 'not sent' line; the next send clears it", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     const answer = await r.adapter.request({ type: "chat.send", botId: "b1", text: "refuse me" });
     const pendingId = (answer as { result: { messageId: string } }).result.messageId;
     await flush();
@@ -523,7 +648,7 @@ describe("pending lines → delivered by slot", () => {
 
   it("other commands answer with their outcome; reads go as requests with no slot", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     expect(await r.adapter.request({ type: "chat.react", botId: "b1", messageId: "m1", emoji: "👍", present: true })).toEqual({ ok: true, result: { n: 1 } });
     const refused = await r.adapter.request({ type: "chat.react", botId: "b1", messageId: "m1", emoji: "✗", present: true });
     expect(refused).toMatchObject({ ok: false, error: { code: "conflict" } });
@@ -535,7 +660,7 @@ describe("pending lines → delivered by slot", () => {
 
   it("plugins.panel goes as a request with no slot (a slot's cmd.applied cannot hold a large panel; 2026-11-15 hang)", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     expect(await r.adapter.request({ type: "plugins.panel", name: "note", panel: "main" })).toEqual({ ok: true, result: { read: "plugins.panel" } });
     expect(r.reqs.map((c) => c.type)).toContain("plugins.panel");
     expect(r.server.copies).toEqual([]);
@@ -602,7 +727,7 @@ describe("connection states in the renderer", () => {
 
   it("connecting shows (after a short delay) as a notice line; offline after 10 s; it goes when live again", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.refuse = true;
     r.server.kill();
     await flush();
@@ -624,13 +749,13 @@ describe("connection states in the renderer", () => {
 
   it("a normal attach never flashes the notice", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     expect(r.events.some((e) => (e.event as { message?: MessageView }).message?.id === NOTICE_ID)).toBe(false);
   });
 
   it("history restored shows at once and stays until the user sends again", async () => {
     const r = await rig((s) => s.append(BOT, "message.added", { botId: "b1", message: line("m1") }));
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.restore();
     await settle(r);
     expect(r.link.status.state).toBe("history restored");
@@ -661,7 +786,7 @@ describe("what a re-bind asks again", () => {
 
   it("plugins.web is asked of the server once, then again only after plugins.updated, a plugins command or a re-attach", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     for (let i = 0; i < 5; i += 1) expect(await r.adapter.request({ type: "plugins.web" })).toEqual({ ok: true, result: { read: "plugins.web" } });
     expect(webReqs(r)).toBe(1);
     // The fake server's srv: stream does not carry appended entries; the event reaches the adapter the same way on a
@@ -685,7 +810,7 @@ describe("what a re-bind asks again", () => {
 
   it("a line entry that changes nothing the renderer holds is not sent again (its row is not drawn anew)", async () => {
     const r = await rig((s) => s.append(BOT, "message.added", { botId: "b1", message: line("m1", "![v](file:///v.mp4)") }));
-    await r.store.resync();
+    await openLiveChat(r);
     const before = r.events.length;
     r.server.append(BOT, "message.updated", { botId: "b1", message: line("m1", "![v](file:///v.mp4)") });
     await flush();
@@ -698,7 +823,7 @@ describe("what a re-bind asks again", () => {
 
   it("a checkpoint of the text the live frames already showed sends nothing", async () => {
     const r = await rig();
-    await r.store.resync();
+    await openLiveChat(r);
     r.server.append(BOT, "turn.started", { botId: "b1", turnId: "t1", messageId: "r1" });
     await flush();
     r.server.send({ t: "live", stream: BOT, turnId: "t1", seg: 0, rev: 0, at: 0, text: "Hello" });

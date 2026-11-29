@@ -4,7 +4,7 @@ import type { Command, CommandType } from "../../contract";
 import { encodeFrame, encodeResFrames, encodeWireFrame, PROTOCOL_VERSION, type CmdBody, type Message, type MessageOf, type Scope, type SessionKind, Slot, type StreamId, type WelcomeServer, type WireMessage } from "../../protocol";
 import { routeOf } from "../intents";
 import type { LiveSubscription } from "../live";
-import { readStream, type LogReader } from "../log";
+import { readStream, SnapTooLargeError, type LogReader } from "../log";
 import { LiveGate } from "./live-gate";
 import { errorText, SessionCommands } from "./session-commands";
 import { ownTableFrame, type SessionHost, type SessionOptions } from "./session-types";
@@ -190,7 +190,10 @@ export abstract class SessionCore {
     if (refused) { this.bye(refused.reason, refused.detail); return; }
     this.state = "open";
     this.deviceId = hello.deviceId;
-    this.reader = this.host.hub.attach((message) => { this.send(message, streamOf(message)); this.onLogFrame(message); });
+    this.reader = this.host.hub.attach((message) => {
+      if (!this.send(message, streamOf(message))) throw new Error("cannot send log frame");
+      this.onLogFrame(message);
+    }, (stream, error) => this.subFailed(stream, error));
     let next: Record<string, number> = {};
     try { next = this.host.nextFor(hello.deviceId, hello.originEpoch); } catch (error) { this.host.log(`session: next for ${hello.deviceId}: ${errorText(error)}`); }
     this.send({
@@ -206,19 +209,36 @@ export abstract class SessionCore {
   }
 
   private queueSub(stream: StreamId, cursor: MessageOf<"sub">["cursor"]): void {
-    this.subChain = this.subChain.then(() => this.sub(stream, cursor)).catch((error) => this.host.log(`session: sub ${stream}: ${errorText(error)}`));
+    this.subChain = this.subChain.then(() => this.sub(stream, cursor)).catch((error) => this.subFailed(stream, error));
+  }
+
+  private subFailed(stream: StreamId, error: unknown): void {
+    const overLimit = error instanceof SnapTooLargeError;
+    this.host.log(`session: sub ${stream}: ${overLimit ? error.message : "could not supply the stream"}`);
+    this.refuseSub(stream, overLimit ? "too_large" : "internal");
+  }
+
+  private refuseSub(stream: StreamId, code: MessageOf<"sub.error">["code"]): void {
+    if (this.state !== "open") return;
+    this.unsub(stream);
+    if (this.kind.local && stream.startsWith("bot:")) {
+      this.send({ t: "sub.error", stream, code }, stream);
+    } else {
+      this.bye(code === "too_large" ? "too-large" : "closing", `subscription failed: ${stream}`);
+    }
   }
 
   private async sub(stream: StreamId, cursor: MessageOf<"sub">["cursor"]): Promise<void> {
     const reader = this.reader;
     if (!reader || this.state !== "open") return;
     const refused = this.subRefusal(stream);
-    if (refused) { this.host.log(`session: sub ${stream} refused (${refused})`); return; }
+    if (refused) { this.refuseSub(stream, "forbidden"); return; }
     let result = await reader.sub(stream, cursor);
     if (!result.ok && result.reason === "unknown stream" && stream.startsWith("bot:")) {
       if (await this.host.ensureBotStream(stream.slice(4))) result = await reader.sub(stream, cursor);
     }
-    if (!result.ok) { this.host.log(`session: sub ${stream} refused (${result.reason})`); return; }
+    if (!this.isOpen) return;
+    if (!result.ok) { this.refuseSub(stream, result.reason === "unknown stream" ? "not_found" : "forbidden"); return; }
     const tables = this.host.tables;
     if (tables?.isOwnTable?.(stream)) {
       this.ownFeeds.get(stream)?.close();

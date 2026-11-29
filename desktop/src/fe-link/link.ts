@@ -187,6 +187,10 @@ export class FeLink {
       const key = slotKey(item.slot);
       const shown = this.visibleAt.get(key) ?? item.createdAt;
       const stopped = this.unsettledStopped.has(key) && (item.state === "waiting" || item.state === "held");
+      const result = item.cmd.type === "chat.send" && item.state === "delivered" && !item.lost && item.outcome?.kind === "applied"
+        ? item.outcome.result : null;
+      const messageId = result && typeof result === "object" && Object.hasOwn(result, "messageId")
+        ? (result as { messageId: unknown }).messageId : undefined;
       return {
         key, slot: item.slot, cmd: item.cmd, ...(item.basis ? { basis: item.basis } : {}),
         state: item.state, ...(item.heldAt ? { heldAt: item.heldAt } : {}),
@@ -194,6 +198,7 @@ export class FeLink {
         ...(item.state === "not sent" && item.outcome?.kind === "refused" && REFUSE_REASON_TEXT[item.outcome.reason] ? { reasonText: REFUSE_REASON_TEXT[item.outcome.reason] } : {}),
         ...(item.state === "not sent" && item.unsendable ? { reasonText: item.unsendable } : {}),
         lost: item.lost === true,
+        ...(typeof messageId === "string" ? { confirmedMessageId: messageId } : {}),
         sending: item.state === "waiting" && !stopped && now - shown >= this.markerMs,
         ...(this.cancelNoted.has(key) && (item.state === "waiting" || item.state === "held") ? { cancelNoted: true as const } : {}),
         ...(stopped ? { stopped: true as const } : {}),
@@ -318,6 +323,7 @@ export class FeLink {
       case "welcome": if (!session.welcomed) this.onWelcome(session, message); return;
       case "batch": this.onBatch(session, message); return;
       case "snap": this.onSnap(session, message); return;
+      case "sub.error": this.half.onSubError(message); return;
       case "reset": this.onReset(session, message); return;
       case "live": this.onLive(session, message); return;
       case "cmd.result": this.onResult(message); return;

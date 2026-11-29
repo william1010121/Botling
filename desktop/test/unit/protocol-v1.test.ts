@@ -46,6 +46,7 @@ const samples: { [T in Exclude<MessageType, M2Type>]: { message: Extract<Message
   "history.page": { sender: "server", message: { t: "history.page", req: "h1", stream, logId: logA, messages: [{ id: "m0", role: "bot", text: "older", time: "2026-11-13T00:00:00.000Z" }], hasMore: false, older: 0 } },
   batch: { sender: "server", message: { t: "batch", stream, logId: logA, from: 1, to: entries.length, prevHash: GENESIS_HASH, entries, more: false } as never },
   snap: { sender: "server", message: { t: "snap", stream, logId: logA, seq: 8, hash: hash("8"), view: { messages: [], running: null } } },
+  "sub.error": { sender: "server", session: { local: true }, message: { t: "sub.error", stream, code: "too_large" } },
   reset: { sender: "server", message: { t: "reset", stream, logId: logB, retired: [{ logId: logA, keptSeq: 5 }], reason: "restored" } },
   live: { sender: "server", message: { t: "live", stream, turnId: "t1", seg: 0, rev: 3, at: 12, text: " more" } },
   "live.resync": { sender: "fe", message: { t: "live.resync", stream } },
@@ -102,6 +103,14 @@ describe("protocol v1: round trips", () => {
     expect(decoded.message).toEqual(message);
     const bytes = decodeFrame(new TextEncoder().encode(encoded.text), sender, session ?? local);
     expect(bytes.ok && bytes.message).toEqual(message);
+  });
+
+  it("only accepts a bot subscription error from a server on the local session", () => {
+    const frame = samples["sub.error"].message;
+    expect(encodeFrame(frame, "server", { local: true }).ok).toBe(true);
+    expect(encodeFrame(frame, "fe", { local: true })).toMatchObject({ ok: false, reason: "role" });
+    expect(encodeFrame(frame, "server", { local: false })).toMatchObject({ ok: false, reason: "role" });
+    expect(encodeFrame({ ...frame, stream: "srv:server-1" }, "server", { local: true })).toMatchObject({ ok: false, reason: "malformed" });
   });
 
   it("round-trips every message over a byte stream cut at random places", () => {

@@ -48,8 +48,8 @@ function pageBefore(db: Db, botId: string, beforeSeq: number, bytes: number): Pa
     if (!rows.length) break;
     for (const row of rows) {
       const text = String(row.body);
-      const size = Buffer.byteLength(text);
-      if (picked.length > 0 && total + size > bytes) break outer;
+      const size = Buffer.byteLength(text) + (picked.length ? 1 : 0); // JSON array separator
+      if (picked.length >= 2_000 || (picked.length > 0 && total + size > bytes)) break outer;
       picked.push(JSON.parse(text) as MessageView);
       total += size;
       lowest = Number(row.seq);
@@ -75,9 +75,31 @@ function readBot(db: Db, botId: string, head: number): BotSnapView["bot"] {
   };
 }
 
-function readCards(db: Db, botId: string): SnapCard[] {
-  return db.prepare("SELECT cardId, rev, state, body FROM cards WHERE botId = ? AND state = 'open' ORDER BY rev LIMIT 500").all(botId)
-    .map((row) => ({ cardId: String(row.cardId), rev: Number(row.rev), state: String(row.state), body: JSON.parse(String(row.body)) }));
+/** Keeps full cards when they fit; a reference still carries the revision needed for basis checks. */
+function readCards(db: Db, botId: string, budget: number): SnapCard[] {
+  const cards: SnapCard[] = [];
+  const bodies: string[] = [];
+  const rows = db.prepare("SELECT cardId, rev, state, body FROM cards WHERE botId = ? AND state = 'open' ORDER BY rev, cardId LIMIT 500");
+  for (const row of rows.all(botId)) {
+    const card: SnapCard = { cardId: String(row.cardId), rev: Number(row.rev), state: String(row.state), body: null };
+    const bytes = jsonBytes(card) + (cards.length ? 1 : 0);
+    if (bytes > budget) continue;
+    budget -= bytes;
+    cards.push(card);
+    bodies.push(String(row.body));
+  }
+  // Reserve room for the references first, then add the bodies that fit.
+  for (const [index, body] of bodies.entries()) {
+    const extra = Buffer.byteLength(body) - 4; // replaces JSON null
+    if (extra > budget) continue;
+    cards[index].body = JSON.parse(body);
+    budget -= extra;
+  }
+  return cards;
+}
+
+function jsonBytes(value: unknown): number {
+  return Buffer.byteLength(JSON.stringify(value));
 }
 
 export interface Snap {
@@ -104,23 +126,38 @@ export function readSnap(db: Db, stream: StreamId): Snap | null {
   return inRead(db, () => {
     const row = readStream(db, stream);
     if (!row) return null;
-    if (stream.startsWith("srv:")) {
-      const frame: MessageOf<"snap"> = { t: "snap", stream, logId: row.logId, seq: row.head, hash: row.headHash, view: { ...readServerView(db, row) } };
-      return { frame, row };
-    }
-    const botId = botIdOf(stream);
-    if (!botId) throw new Error(`readSnap: ${stream} is not a bot stream`);
-    const bot = readBot(db, botId, row.head);
-    const cards = readCards(db, botId);
-    const shell = { t: "snap", stream, logId: row.logId, seq: row.head, hash: row.headHash, view: { bot, cards, history: { hasMore: true, older: Number.MAX_SAFE_INTEGER }, messages: [] } };
-    const budget = Math.min(PAGE_BYTES, FRAME_LIMIT - FRAME_SLACK - Buffer.byteLength(JSON.stringify(shell)));
-    const page = pageBefore(db, botId, Number.MAX_SAFE_INTEGER, Math.max(0, budget));
-    const view: BotSnapView = { bot, messages: page.messages, history: { hasMore: page.hasMore, older: page.older }, cards };
-    const frame: MessageOf<"snap"> = { t: "snap", stream, logId: row.logId, seq: row.head, hash: row.headHash, view };
-    const bytes = Buffer.byteLength(JSON.stringify(frame));
-    if (bytes > FRAME_LIMIT) throw new SnapTooLargeError(stream, bytes);
+    const header = { t: "snap", stream, logId: row.logId, seq: row.head, hash: row.headHash } as const;
+    const frame: MessageOf<"snap"> = { ...header, view: stream.startsWith("srv:")
+      ? { ...readServerView(db, row) }
+      : readBotView(db, header) };
+    const bytes = jsonBytes(frame);
+    if (bytes >= FRAME_LIMIT) throw new SnapTooLargeError(stream, bytes);
     return { frame, row };
   });
+}
+
+/** The chat page takes priority over duplicated card bodies and optional bot metadata. */
+function readBotView(db: Db, header: Omit<MessageOf<"snap">, "view">): BotSnapView {
+  const botId = botIdOf(header.stream);
+  if (!botId) throw new Error("readSnap: expected a bot stream");
+
+  const state = readBot(db, botId, header.seq);
+  const bot: BotSnapView["bot"] = state && { ...state, settings: null, live: null };
+  const view: BotSnapView = { bot, messages: [], history: { hasMore: false, older: Number.MAX_SAFE_INTEGER }, cards: [] };
+  const budget = FRAME_LIMIT - 1 - jsonBytes({ ...header, view });
+  const page = pageBefore(db, botId, Number.MAX_SAFE_INTEGER, Math.min(PAGE_BYTES, budget));
+  view.messages = page.messages;
+  view.history = { hasMore: page.hasMore, older: page.older };
+
+  let remaining = FRAME_LIMIT - 1 - jsonBytes({ ...header, view });
+  if (bot && state) {
+    const settings = jsonBytes(state.settings) - 4;
+    if (settings <= remaining) { bot.settings = state.settings; remaining -= settings; }
+    const live = jsonBytes(state.live) - 4;
+    if (live <= remaining) { bot.live = state.live; remaining -= live; }
+  }
+  view.cards = readCards(db, botId, remaining);
+  return view;
 }
 
 /**

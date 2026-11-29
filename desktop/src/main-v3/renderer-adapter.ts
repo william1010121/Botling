@@ -63,6 +63,7 @@ export class RendererAdapter {
   /** The server's last chat part per bot (decorations, plugin data, heads… that the log does not carry in M1). */
   private readonly chatBase = new Map<string, ChatSnapshot>();
   private shown: string | null = null;
+  private snapshotGeneration = 0;
   private wasAttached = false;
   private everAttached = false;
   /** A snapshot was answered, so the renderer holds an epoch to keep in step with. */
@@ -289,6 +290,7 @@ export class RendererAdapter {
    * holds, and the renderer's copy is left out of the answer when both are the same version (the list is 750 KB of templates).
    */
   async snapshot(botId?: string, haveComponents?: string): Promise<Snapshot> {
+    const generation = ++this.snapshotGeneration;
     let fresh = false;
     if (this.attached() || !this.base) {
       if (!this.attached()) await this.whenAttached();
@@ -299,6 +301,8 @@ export class RendererAdapter {
         const { epoch: _epoch, seq: _seq, chat, componentsStamp, componentsUnchanged, ...rest } = answer;
         // Left out because this adapter holds that version: the list it holds stays (it is what the events kept up to date).
         const components = componentsUnchanged && this.base ? this.base.components : rest.components;
+        // The renderer drops obsolete replies. Keep their chat selection and workspace out of the adapter too.
+        if (generation !== this.snapshotGeneration) return { ...rest, components, epoch: this.epoch, seq: this.seq, chat };
         this.base = { ...rest, components };
         this.componentsStamp = componentsStamp && this.componentEvents === eventsBefore ? componentsStamp : null;
         if (chat) this.chatBase.set(chat.botId, chat);
@@ -309,18 +313,9 @@ export class RendererAdapter {
       }
     }
     const chatId = botId ?? this.shown ?? this.chatBase.keys().next().value ?? null;
-    if (chatId) {
-      this.show(chatId);
-      const model = this.models.get(chatId);
-      if (model && !model.ready && this.attached()) {
-        await new Promise<void>((resolve) => {
-          const timer = this.options.clock.setTimeout(() => { model.waiters = model.waiters.filter((w) => w !== done); resolve(); }, this.options.snapWaitMs ?? 3_000);
-          const done = () => { this.options.clock.clearTimeout(timer); resolve(); };
-          model.waiters.push(done);
-        });
-      }
-    }
-    const chat = chatId ? this.chatOf(chatId, fresh) : null;
+    const current = generation === this.snapshotGeneration;
+    if (chatId && current) this.show(chatId);
+    const chat = chatId ? (current ? this.chatOf(chatId, fresh) : this.chatBase.get(chatId) ?? null) : null;
     this.served = true;
     const answer: Snapshot = { ...this.base!, epoch: this.epoch, seq: this.seq, chat };
     if (this.componentsStamp) {
@@ -335,14 +330,16 @@ export class RendererAdapter {
     const model = this.models.get(botId);
     const server = this.chatBase.get(botId) ?? null;
     if (!model?.ready) {
-      if (!server) return null;
       if (model) model.servedFallback = true;
-      return server;
+      if (!server || !model) return server;
+      this.reconcile();
+      return { ...server, messages: [...server.messages, ...model.chat.messages] };
     }
     const mirror = model.chat;
     const runs = fresh && server ? server.runs : (mirror.runs ?? []);
+    const { history: _history, ...rest } = server ?? { heads: null, history: undefined };
     return {
-      ...(server ?? { heads: null }),
+      ...rest,
       botId,
       messages: mirror.messages,
       ...(mirror.history?.hasMore ? { history: mirror.history } : {}),
@@ -355,6 +352,9 @@ export class RendererAdapter {
 
   private async history(cmd: Extract<Command, { type: "chat.history" }>): Promise<ResultOf<"chat.history">> {
     if (!this.attached()) throw Object.assign(new Error("not attached"), { wire: { code: "core_unavailable", message: "The Botling server is not connected." } satisfies WireError });
+    if (!this.models.get(cmd.botId)?.ready) {
+      return await this.options.link.request(cmd) as ResultOf<"chat.history">;
+    }
     const stream = streamOf(cmd.botId);
     let before = cmd.before;
     let messages: MessageView[] = [];
@@ -388,19 +388,30 @@ export class RendererAdapter {
 
   private follow(botId: string): BotModel {
     let model = this.models.get(botId);
-    if (model) { model.shownAt = this.options.clock.now(); return model; }
+    if (model) {
+      model.shownAt = this.options.clock.now();
+      if (model.followFailed) this.subscribe(model);
+      return model;
+    }
     model = {
       botId, stream: streamOf(botId), ready: false, chat: emptyChat(botId), known: new Set(), committed: new Map(), turns: new Map(),
-      live: null, liveWaiting: null, servedFallback: false, waiters: [], shownAt: this.options.clock.now(),
+      live: null, liveWaiting: null, servedFallback: false, followFailed: false, shownAt: this.options.clock.now(),
     };
     this.models.set(botId, model);
-    const stream = model.stream;
-    // This adapter holds no cache of the stream yet: forget the stored cursor first, so the sub asks for a snap.
-    void this.options.link.dropCache(stream).then(() => {
-      if (this.models.get(botId) === model) this.options.link.subscribe(stream);
-    }, (error) => this.audit(`follow ${stream}: ${String(error)}`));
+    this.subscribe(model);
     this.evict();
     return model;
+  }
+
+  private subscribe(model: BotModel): void {
+    model.followFailed = false;
+    // This adapter needs a full view; the stored cursor alone cannot seed the mirror.
+    void this.options.link.dropCache(model.stream).then(() => {
+      if (this.models.get(model.botId) === model) this.options.link.subscribe(model.stream);
+    }, () => {
+      model.followFailed = true;
+      this.audit(`follow ${model.stream}: could not clear the stored cursor`);
+    });
   }
 
   private evict(): void {
@@ -422,6 +433,14 @@ export class RendererAdapter {
     switch (event.type) {
       case "state": this.onState(event.status); return;
       case "snap": this.onSnap(event.snap); return;
+      case "message": {
+        if (event.message.t !== "sub.error") return;
+        const { stream, code } = event.message;
+        const model = this.models.get(botOfStream(stream) ?? "");
+        if (model) model.followFailed = true;
+        this.audit(`follow ${stream}: ${code}`);
+        return;
+      }
       case "entries": this.onEntries(event.stream, event.entries); return;
       case "live": if (!event.stale) this.onLive(event.stream, event.view); return;
       case "pending": this.reconcile(); this.renderNotice(); return;

@@ -216,6 +216,16 @@ export class LinkStreams {
     }
   }
 
+  onSubError(message: MessageOf<"sub.error">): void {
+    if (!this.subs.has(message.stream)) return;
+    // Retry or reconnect from a full view even when this failed after a cursor was stored.
+    this.cursors.drop(message.stream);
+    this.persistCursor(message.stream, null);
+    this.dropLive(message.stream);
+    this.emit({ type: "message", message });
+    this.updateCatching();
+  }
+
   onSnap(session: Session, snap: MessageOf<"snap">): void {
     if (!this.followed(snap.stream)) return;
     if (!this.cursors.onSnap(snap)) return;

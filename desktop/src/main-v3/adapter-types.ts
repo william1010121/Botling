@@ -45,8 +45,6 @@ export interface RendererAdapterOptions {
   newEpoch?: () => string;
   /** Bot streams followed at once (the shown one, recently shown ones, and any with pending lines). Default 8. */
   followLimit?: number;
-  /** How long a snapshot waits for the bot stream's `snap` before it answers from the server's chat (default 3 s). */
-  snapWaitMs?: number;
   /** Before the first attach, how long reads wait for it (default 15 s); later, reads fail at once while detached. */
   firstAttachWaitMs?: number;
   /** "connecting" / "offline" / "catching up" show only after this long (default 400 ms). */
@@ -180,7 +178,8 @@ export interface BotModel {
   liveWaiting: { turnId: string; seg: number; text: string } | null;
   /** A snapshot answered without this stream's snap: the snap, when it comes, makes a new epoch. */
   servedFallback: boolean;
-  waiters: Array<() => void>;
+  /** The stream can be followed again on the next selection. */
+  followFailed: boolean;
   shownAt: number;
 }
 
