@@ -170,6 +170,11 @@ it.each(["claude", "agy"] as const)("sends the %s head's Codex model and effort 
     writeSettings(settings, { workerRoutes: { [coordinator]: { engine: "codex", model: null, effort } } });
     expect(await dispatch({ model: other })).toEqual({ model: other, effort });
     expect(await dispatch({ model })).toEqual({ model, effort: "low" });
+    writeSettings(settings, { workerRoutes: { [coordinator]: { engine: "codex", model: alias, effort } } });
+    // The foreign adapter already trims before checking for an exact advertised ID.
+    expect(await dispatch({ model: alias })).toEqual({ model: alias, effort });
+    expect(await dispatch({ model: ` ${alias} ` })).toEqual({ model: alias, effort });
+    expect(await dispatch({ model })).toEqual({ model, effort: "low" });
   } finally { await host.close(); await bot.shutdown({ tidy: false }); }
 });
 

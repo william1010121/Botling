@@ -648,15 +648,21 @@ it.each([
   { requested: "gpt-6-luna", expectedModel: "gpt-6-luna", expectedEffort: "high" },
   { requested: "gpt-other", expectedModel: "gpt-other", expectedEffort: "low" },
   { requested: "Other", expectedModel: "gpt-other", expectedEffort: "low" },
+  { configuredModel: "Luna", requested: "Luna", expectedModel: "Luna", expectedEffort: "high" },
+  { configuredModel: "Luna", requested: " Luna ", expectedModel: "gpt-6-luna", expectedEffort: "low" },
+  { configuredModel: "Luna", requested: " Luna ", explicitEffort: "xhigh", expectedModel: "gpt-6-luna", expectedEffort: "xhigh" },
+  { configuredModel: "Luna", requested: undefined, expectedModel: "Luna", expectedEffort: "high" },
+  { configuredModel: null, requested: "Other", expectedModel: "gpt-other", expectedEffort: "high" },
+  { noRoute: true, requested: " Luna ", expectedModel: "gpt-6-luna", expectedEffort: "medium" },
   { requested: "Runtime/ExactCase", expectedModel: "Runtime/ExactCase", expectedEffort: "low" },
   { requested: "Luna", explicitEffort: "medium", expectedModel: "gpt-6-luna", expectedEffort: "medium" },
-])("matches the receipt, ledger and wire for $requested at $expectedEffort", ({ requested, explicitEffort, expectedModel, expectedEffort }) => {
+])("matches the receipt, ledger and wire for $requested at $expectedEffort", ({ configuredModel = "gpt-6-luna", noRoute, requested, explicitEffort, expectedModel, expectedEffort }) => {
   const session = new CodexSession(config({
     model: "gpt-head", effort: "medium",
     workerModels: () => ["gpt-6-luna", "gpt-other"].map(slug => ({ slug, displayName: slug, listed: true })),
     workerCore: options => new WorkerCore({ ...options,
       advertisedModel: (_, id) => id === "Runtime/ExactCase",
-      workerRoute: () => ({ engine: "codex", model: "gpt-6-luna", effort: "high" }),
+      workerRoute: () => noRoute ? undefined : { engine: "codex", model: configuredModel, effort: "high" },
       alternateWorkerDefaults: () => ({ model: "gpt-other", effort: "low" }),
     }),
   }));
