@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { Event } from "../../contract";
 import { attachmentKind, imageMediaType, namesPath } from "../attachments";
-import { reactionIntro, reactionUpdate, recentChat, seenReactions } from "../briefing";
+import { reactionIntro, reactionUpdate, recentChat, RECENT_LINES, seenReactions } from "../briefing";
 import type { Bot, Status } from "../bot";
 import { lineMediaCopy } from "../chat-media";
 import { displayName, isEngine, type Engine, type Heads } from "../heads";
@@ -71,7 +71,7 @@ export class BotDelivery {
   private finishTurn(turn: Turn, status: Status, error?: string) { return this.host.finishTurn(turn, status, error); }
   private get startedFresh() { return this.host.startedFresh; }
   private componentNote() { return this.host.componentNote(); }
-  private withSavedMemory(prompt: string) { return this.host.decisions.withSavedMemory(prompt, this.briefingChat()); }
+  private withSavedMemory(prompt: string) { return this.host.decisions.withSavedMemory(prompt); }
   private get briefing() { return this.host.briefing; }
   private briefingGiven() { this.host.headRun.briefingGiven(); }
   private noteProgress() { return this.host.progress.noteProgress(); }
@@ -154,18 +154,22 @@ export class BotDelivery {
       // briefing) goes with the note, and a Codex head gets its saved memory too, as in 1.x.
       const briefing = [this.wakeNote(), this.componentNote()].filter(Boolean).join("\n\n");
       const note = restartedNote(restarted.told, briefing);
-      turn.words = `${this.withSavedMemory(note)}\n\n${turn.words}`;
+      const { words, briefed } = this.withSavedMemory(note);
+      turn.words = `${words}\n\n${turn.words}`;
+      turn.briefed = briefed;
     }
     const brief = waking && this.briefing;
     try {
       const words = this.compose(turn, brief);
-      const { note, ids } = this.sharedHistory(turn);
-      turn.catchUp = ids;
-      head.send(note ? `${note}\n\n${words}` : words, turn.userId ?? turn.messageId, this.turnImages(turn));
+      const history = !brief && !restarted ? this.sharedHistory(turn) : null;
+      turn.catchUp = history?.ids;
+      head.send(history?.note ? `${history.note}\n\n${words}` : words, turn.userId ?? turn.messageId, this.turnImages(turn));
     } catch (error) { this.finishTurn(turn, "failed", (error as Error).message); return; }
     if (brief) this.briefingGiven();
     this.noteProgress();
-    this.markSeen([...turn.about, ...(turn.userId ? [turn.userId] : [])], this.engine);
+    const seen = [...(turn.briefed ?? []), ...turn.about, ...(turn.userId ? [turn.userId] : [])];
+    if (brief) seen.push(...this.chat.slice(-RECENT_LINES).map(row => row.id));
+    this.markSeen(seen, this.engine);
   }
 
   /**
@@ -234,14 +238,9 @@ export class BotDelivery {
     return isEngine(engine) && engine !== this.engine ? engine : null;
   }
 
-  /** Peer excerpts go through the bounded historical note, including on wake. */
-  private briefingChat(): ChatRecord[] {
-    return this.sharesChat ? this.chat.filter(row => !this.historyPeer(row)) : this.chat;
-  }
-
   private sharedHistory(turn: Turn): { note: string; ids: string[] } {
     if (!this.sharesChat || turn.origin === "tidy" || turn.guest) return { note: "", ids: [] };
-    const excluded = new Set([...turn.about, turn.userId, turn.messageId]);
+    const excluded = new Set([...(turn.briefed ?? []), ...turn.about, turn.userId, turn.messageId]);
     const chat = this.chat;
     const decisions = new Set(chat.filter(historyHasDecision).map(row => row.id));
     const peers = new Set(this.owner.members.map(member => member.engine));
@@ -252,15 +251,15 @@ export class BotDelivery {
       const row = chat[i]!;
       const peer = this.historyPeer(row);
       if (!peer || !peers.has(peer) || !row.text || excluded.has(row.id) || row.seenBy?.includes(this.engine)) continue;
-      if (row.via || row.sourceID || row.sourceMessageID || row.privateDecision || historyHasDecision(row)) continue;
+      if (row.via || row.sourceID || row.sourceMessageID || historyHasDecision(row)) continue;
       if (row.replyTo && decisions.has(row.replyTo)) continue;
       if (row.role === "bot" && row.state && row.state !== "done") continue;
 
       const label = row.role === "user" ? `User to ${displayName(peer)}` : displayName(peer);
       const excerpt = row.text.slice(0, SHARED_HISTORY_EXCERPT) + (row.text.length > SHARED_HISTORY_EXCERPT ? "…" : "");
       // JSON quotes C0 controls; also escape C1, Unicode line breaks and bidi controls.
-      const quoted = JSON.stringify(excerpt).replace(/[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/g,
-        ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`);
+      const quoted = JSON.stringify(excerpt).replace(/[\u007f-\u009f\u061c\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u{e0000}-\u{e007f}]/gu,
+        ch => ch.split("").map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4, "0")}`).join(""));
       const line = `${label}: ${quoted}`;
       const candidate = historicalChatNote([line, ...lines].join("\n"));
       if (Buffer.byteLength(JSON.stringify(candidate)) > SHARED_HISTORY_BYTES) break;
@@ -284,7 +283,7 @@ export class BotDelivery {
     for (const id of turn.about) turn.peer.add(id);
     if (turn.guest && brief) {
       // Woken for a turn in another chat (1.x's `wake(with:)`): its wake briefing first.
-      const recent = recentChat(this.briefingChat(), { archive: this.paths.archive, leavingOut: null, head: this.sharesChat ? this.engine : null });
+      const recent = recentChat(this.chat, { archive: this.paths.archive, leavingOut: null, head: this.sharesChat ? this.engine : null });
       return [this.wakeLine(turn, () => recent), this.wakeNote(), this.componentNote(), this.takeInterruptedNote(), this.engine === "claude" ? recent : "", words].filter(Boolean).join("\n\n");
     }
     if (turn.origin === "tidy") {
@@ -311,7 +310,7 @@ export class BotDelivery {
       const note = this.componentNote();
       if (note) words = `${note}\n\n${words}`;
     }
-    const recent = (leavingOut: string | null) => recentChat(this.briefingChat(), { archive: this.paths.archive, leavingOut, head: this.sharesChat ? this.engine : null });
+    const recent = (leavingOut: string | null) => recentChat(this.chat, { archive: this.paths.archive, leavingOut, head: this.sharesChat ? this.engine : null });
     // Preserve reaction targets and updates without duplicating peer excerpts outside the historical note.
     const chat = this.chat;
     const reactionChat = this.sharesChat ? chat.map(row => this.historyPeer(row) ? { ...row, text: "" } : row) : chat;

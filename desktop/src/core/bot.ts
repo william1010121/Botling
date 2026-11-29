@@ -667,7 +667,7 @@ export class Bot {
 
   sleep(options: { tidyMs?: number } = {}): Promise<void> { return this.headRun.sleep(options); }
 
-  maintenance(text: string, timeoutMs: number, head: AgentHead): Promise<string | null> { return this.headRun.maintenance(text, timeoutMs, head); }
+  maintenance(...args: Parameters<BotHead["maintenance"]>): Promise<string | null> { return this.headRun.maintenance(...args); }
 
   // ------------------------------------------------------------------------------------------
   // Routines (Routines.swift, ScheduledRoutines.swift; the clock is the core's, `Core.checkRoutines`)

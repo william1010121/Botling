@@ -46,12 +46,12 @@ export class BotSettings {
   private add(record: ChatRecord, options?: { archive?: boolean }) { return this.host.add(record, options); }
   private newSession() { return this.host.newSession(); }
   private clearIdle() { return this.host.clearIdle(); }
-  private maintenance(text: string, timeoutMs: number, head: AgentHead): Promise<string | null> { return this.host.maintenance(text, timeoutMs, head); }
+  private maintenance(...args: Parameters<Bot["maintenance"]>) { return this.host.maintenance(...args); }
   private ensureHead(): AgentHead { return this.host.ensureHead(); }
   private wakeNote(): string { return this.host.delivery.wakeNote(); }
   private componentNote(): string { return this.host.componentNote(); }
   private prompts(): BotPrompts { return this.host.prompts(); }
-  private withSavedMemory(prompt: string): string { return this.host.decisions.withSavedMemory(prompt); }
+  private withSavedMemory(prompt: string) { return this.host.decisions.withSavedMemory(prompt); }
   private showAppReply(raw: string) { return this.host.showAppReply(raw); }
   private scheduleIdle() { return this.host.headRun.scheduleIdle(); }
   private next(): void { return this.host.next(); }
@@ -327,7 +327,8 @@ export class BotSettings {
       this.briefingGiven();
       const briefing = [this.wakeNote(), this.componentNote()].filter(Boolean).join("\n\n");
       const resume = this.prompts().resume;
-      const reply = await this.maintenance(this.withSavedMemory(briefing ? `${resume}\n\n${briefing}` : resume), timeout, head);
+      const { words, briefed } = this.withSavedMemory(briefing ? `${resume}\n\n${briefing}` : resume);
+      const reply = await this.maintenance(words, timeout, head, briefed);
       if (reply && !isPlainOK(reply) && !this.shuttingDown) this.showAppReply(reply);
       if (head.running) this.scheduleIdle();
     } finally {
