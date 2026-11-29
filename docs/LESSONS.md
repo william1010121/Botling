@@ -4,7 +4,7 @@ Every night a worker looks back at the day's commits and reviews and writes down
 mistake is not made a fourth time. The procedure is in [`lessons-retro.md`](lessons-retro.md). Hard rules that came
 out of this file are in [`code-standards.md`](code-standards.md).
 
-Last run: 2026-11-29T17:22+0800 (main at `13c4c8de0`; 87 main commits and 94 commits across all refs since 2026-11-27T03:04+0800, and 93 files in `.bot/remote-test-logs/` changed in the window, not read in full. No review, fix-round, card or batch file changed in the window; evidence comes from commit messages.)
+Last run: 2026-11-29T17:27+0800 (main at `13c4c8de0`; 87 main commits and 94 commits across all refs since 2026-11-27T03:04+0800, 7 of them on other refs; 92 regular files in `.bot/remote-test-logs/` changed in the window, all searched for failures and mutation summaries (14 logs read). No review, fix-round, card or batch file changed in the window; evidence comes from commit messages and those logs.)
 
 ## What goes in
 
@@ -156,7 +156,7 @@ Three kinds of mistakes, one category per evidence line:
   revoked module kept running, a removed requester kept receiving chunks, the window showed a stale grant, and a
   reload put a removed secret back.
 - Tags: grant, wire
-- Status: promoted → CS-02 (days 6: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-25, 2026-11-26, 2026-11-27)
+- Status: promoted → CS-02 (days 6: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-25, 2026-11-26, 2026-11-27); seen on 3 more days after promotion on 2026-11-18 (2026-11-25, 2026-11-26, 2026-11-27); a mechanical guard is proposed in the 2026-11-29 report, the coordinator has not decided yet
 - Evidence:
   - 2026-11-15 | thin-check | `M5-18a-review.md` F1 F2 (a crash restart loads code changed after the grant check; a revoke does not stop the module) | fix `1e4f4f30`, merge `be8be56b`
   - 2026-11-15 | thin-check | `M5-14d-review.md` F1 (the shown grant goes stale after a hot swap) | fix `6887f7cc`
@@ -207,7 +207,7 @@ Three kinds of mistakes, one category per evidence line:
   related test files only, records pass/fail, then restores with `git checkout -- <file>`. The review's whole budget is this one connection: related tests and the mutation batch together. No commit and no separate
   queue entry per mutant. A mutant whose tests still pass is a finding (a guard no test protects).
 - Tags: test
-- Status: promoted → CS-03 (days 9: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-27; seen on 4 more days after promotion; mechanical guard proposed in the 2026-11-22 report, the coordinator has not decided yet); policy updated 2026-11-26: CS-03 narrowed to security/permission/file-write/persistence/protocol boundaries (UI/CSS/prompts/docs/non-security plugins exempt)
+- Status: promoted → CS-03 (days 9: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-27; seen on 5 more days after promotion (2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-27); mechanical guard proposed in the 2026-11-22 report, the coordinator has not decided yet); policy updated 2026-11-26: CS-03 narrowed to security/permission/file-write/persistence/protocol boundaries (UI/CSS/prompts/docs/non-security plugins exempt)
 - Evidence:
   - 2026-11-15 | thin-check | `M5-07b-review.md` F2 (nine guards survive mutation, the wrong-peer guard included) | tests in `3ed7e622`
   - 2026-11-15 | thin-check | `M5-15-review.md` F3 (mutants M1 and M9 survive; test 5's assertion is vacuous) | fix `912d34c5`
@@ -224,7 +224,8 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-22 | thin-check | (no review file; commit messages) review batches again left mutants alive: notes board 6 of 51 (hidden child, rename redraw, byline speed, question height cap, avatar, row gap), board-summary 2 real survivors of 65 (G11, H7; 11 of 13 equivalent) and unprotected guards, board-manual-summary 15 of 92 survivors; the board-adjust container, at-name-match (E4) and board-manual-summary (B2) needed probes, some "not run, budget spent" | probes `a328b6869`, `55da2e0b3`, `a494cab8e`, `d17963dbd`, `f20bf8605`, `c87ccf11c`, `5e31cbddb`, merges `763a660c3`, `c46544e70`, `5891db974`
   - 2026-11-23 | thin-check | (no review file; commit messages) the /discuss review found the P5 survivor (`saveProjectRow` keeps `ephemeral` on a sub row only) and survivors in the survivor-probe round; the chart-fold CSS had mutants alive (clip rule without `:not(.charts-hidden)`, the `::after` rule removed or losing its `:not`) | `b662a0e78`, `f169ee039`, `5596a199a`, merges `0fd6c1a6d`, `1b08bf993`
   - 2026-11-23 | thin-check | (no review file; commit messages) checkpoint-msg review: 6 of 29 mutants survived the implementer's tests (Q2 Q3 K2 K4 N1 N5: null and number kinds, the 40-character cut, the arguments hint) and agy-worker-full review: 2 of 43 survived (C2 head exclusion only for `worker:false`, C6 default spec writers); each was killed only by a review probe | probes `92c071b66`, `d1a96927b`, merges `81ddfa59f`, `68b8504bf`
-  - 2026-11-27 | thin-check | (no review file; commit messages) slim2-charac: trimming overlapping characterization tests removed the only tests that killed two mutants (a one-entry gap in fe-link, the re-armed worker send reaching its port); the review's mutation batch found them and the assertions were restored, and the Antigravity "insert not delivered" withdraw assertion was restored the same way | fix `87ec36772`, `d068ac4a1`, merge `a8a966301`
+  - 2026-11-27 | thin-check | (no review file; `.bot/remote-test-logs/20261127-112816-4418-b76d1e00.log` lines 22, 49, 54–55) slim2-charac trimmed overlapping tests and the review's mutation batch (35 mutants, 3 survived) found F3 (fe-link gap threshold off by one), V4 (envelope always has a `via` key) and O3 (a send does not reach the port); F3 and O3 were restored as assertions, V4 was not addressed in the window | fix `87ec36772`, merge `a8a966301`
+  - 2026-11-27 | thin-check | (no review file; commit message) `d068ac4a1` restored the Antigravity "insert not delivered" withdraw assertion that the trimmed tests had been the only ones to make; it was committed before the batch above and is listed separately (mutant W1 in that batch was killed) | fix `d068ac4a1`
 
 ## L-011 · Run both sides' related tests on the merged tree before merging, and sweep a cause across all tests
 - Rule: before review, merge the base (main or the open batch) into the branch; the related tests of both sides
@@ -235,7 +236,7 @@ Three kinds of mistakes, one category per evidence line:
   Maintainer ids are made, tests on main failed; the first fix repaired two of them, five more with the same cause
   failed until a second fix, and a later merge (`be8be56b`) was blamed in the meantime.
 - Tags: merge, test
-- Status: promoted → CS-04 (days 11: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-24, 2026-11-26; mechanical guard proposed in the 2026-11-19 report, the coordinator has not decided yet); policy updated 2026-11-26: mechanical check:lines gate retired and top brittle hash/count assertions converted to semantic checks
+- Status: promoted → CS-04 (days 13: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-24, 2026-11-26, 2026-11-27, 2026-11-28; mechanical guard proposed in the 2026-11-19 report, the coordinator has not decided yet); policy updated 2026-11-26: mechanical check:lines gate retired and top brittle hash/count assertions converted to semantic checks
 - Evidence:
   - 2026-11-15 | bad-merge | `fix-main-tests-review.md` (tests failing on main since M5-04g `ff352ce8` and M5-13a) | fix `8f296801`, merge `5159a781`
   - 2026-11-15 | bad-merge | (no review file; commit message) five more botlingd tests failing on main since `ff352ce8`, first blamed on M5-18a `be8be56b` | fix `fad57516`, merge `4dbe4909`
@@ -254,6 +255,8 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-23 | bad-merge | (no review file; commit message) the /discuss final confirmation after the merges found two stale assertions (a project bot's folder is made at head start; the wake message no longer carries a component list since `6f466bf39`) | fix `a9fa7c57a`, merges `1b08bf993`, `355f1a423`
   - 2026-11-24 | bad-merge | (no review file; remote-test logs `.bot/remote-test-logs/20261124-161548-54115-3026cc80.log`, `.bot/remote-test-logs/20261124-161756-58682-3026cc80.log`) `test:changed` on `3026cc80c` surfaced two test files still broken on main since `22a2529df` (merge `71d66e078`, 2026-11-21): `codex-session-characterization.test.ts` (3 tests pinned the old 3720/3708-char worker prompt after `v2-workers.ts` grew by 60 chars) and `parity-checklist.test.ts` (test 5 still expected `preview.src` on a linked artifacts report after `linkedCards` stopped setting `src`); still unfixed at `4dc683911`
   - 2026-11-26 | rework | the Kit manifest moved to the terminal-compat branch and commit in `e873c1ae4`; the chassis test still expected the earlier replay pin and needed a separate update | fix `5530ce490`
+  - 2026-11-27 | bad-merge | (no review file; `.bot/remote-test-logs/20261127-113317-9208-a8a96630.log` lines 114 and 166) the run on merge `a8a966301` failed `app-routines-engines.test.ts` (the one-tool-for-three-coordinators byte-for-byte test); the test had to follow Claude's intentional description | fix `7c7e4fecf`, merge `55bb0e4d0`
+  - 2026-11-28 | rework | (no review file; `.bot/remote-test-logs/20261128-171710-92032-f1966764.log`) the plugin API bump to 2.9 in `f1966764b` left `plugin-chat-link.test.ts` expecting "this Botling: 2.8"; the same cause was not swept across all tests | fix `bbfc00e1e`
 
 ## L-012 · A fix commit gets its own probe tests and a fresh mutation check
 - Rule: each fix in a review round comes with the probe that failed before it, and the fix round's single
@@ -282,7 +285,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-22 | rework | (no review file; commit messages) board-manual-summary: the first commit's press stayed busy and then said "failed" after a dropped summary, the 120 s limit was read only when the page sorted, a stale summary that arrived answered nothing, and "stale" counted a reply between a summary's own lines; the review fixes needed 15 survivor probes | fixes `83d36d0ff`, `1ea86b791`, `5e31cbddb`, from `1d29469e0`, `756092a5d` (the latter for the two stale cases), merge `5891db974`
   - 2026-11-22 | rework | (no review file; commit messages) the worker's background-command hold needed two follow-ups: the live row still said "not delivered yet", and a failed turn's report still named only a Monitor; traffic-gap first read the zoom from `outerWidth / innerWidth` and had to move to `webFrame.getZoomFactor()` and a macOS-only layout; board-adjust's container needed wheel, empty-board and place fixes | fixes `a473b01fa`, `6cc603852`, `41371eb90`, `e8a96f537`, `f20bf8605`, `4d2997a1a`, from `52b31cefc`, `afddba903`, `1c491cbf2`, `f21a19fb4`, merges `4381b1fc7`, `e69b46edb`, `119f66578`
   - 2026-11-23 | rework | (no review file; commit messages) /discuss: after the first core and renderer commits came fixes for a room taking workers (`agent.move` to a room), a closed room briefing the main bot, /discuss under a bot that is not a project bot, per-entry delete, and the dialog text | fixes `3da89cbfe`, `20804add6`, `b662a0e78`, `f169ee039`, from `ff32863f4`, `b68d17f44`
-  - 2026-11-27 | rework | (no review file; commit messages) routine routing across engines and handover: reproduction `218a46be1` and fix `6191b9a19` (persist the creating head) were followed by three more reproduce-then-fix rounds (handover recipients and watch wakes; creator through cold wake and journal recovery; queued routine after persisted heads change) | fixes `6191b9a19`, `c27a55bce`, `6e0ed1fe6`, `0c0c64c3d`
+  - 2026-11-27 | rework | (no review file; commit messages) routine routing across engines and handover: reproduction `218a46be1` and fix `6191b9a19` (persist the creating head) were followed by three more reproduce-then-fix rounds (handover recipients and watch wakes; creator through cold wake and journal recovery; queued routine after persisted heads change) | fixes `6191b9a19`, `c27a55bce`, `6e0ed1fe6`, `0c0c64c3d`; every round already carried its reproduction test, so a probe per fix would not have prevented it (the reason CS-05 was dropped on 2026-11-18)
 
 ## L-013 · A branch that runs only in the packaged app gets a test that simulates packaged mode
 - Rule: when code behaves differently when packaged (`app.isPackaged`, Electron fuses, `ELECTRON_RUN_AS_NODE`,
@@ -426,7 +429,7 @@ Three kinds of mistakes, one category per evidence line:
   that lacked a value the code writes (`TraceData.by`), a nullable id, a storage type that asked for more than it
   needs, an untyped test dependency fixed twice, an import name that clashed with an export of the same file.
 - Tags: build, test
-- Status: promoted → CS-06 (days 9: 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-26, 2026-11-27) · pre-merge remote typecheck adopted in CS-06 on 2026-11-26
+- Status: promoted → CS-06 (days 10: 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-19, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-26, 2026-11-27, 2026-11-28) · pre-merge remote typecheck adopted in CS-06 on 2026-11-26
 - Evidence:
   - 2026-11-16 | bad-merge | (no review file; commit messages) a line id can be null in `shell-fallback.test.ts`; the layout store's storage type asked for more than get and set | fix `c42bd5c5`, `81625739`
   - 2026-11-17 | bad-merge | `board-empty-plus-review.md` F1 (`subagent: true` is a type error, found by reading); `TraceData.by` lacked "app" ("typecheck failed after the merge"); `phase3a.spec` missed an import and the prompt helper's profile types | fix `860007e0`, `7ae93822`
@@ -439,6 +442,8 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-22 | bad-merge | (no review file; commit message) the board-summary test used `closest(...)` untyped so tsc rejected `.hidden` ("the typecheck found it after the merge") | fix `cb48b52d3`, merge `c46544e70`
   - 2026-11-26 | rework | Claude opt-in transport (nullable MCP fields went to optional configuration slots; production and fixture code also used Promise.withResolvers outside the ES2023 target) | fixes `07aadb333`, `c34eca69b`
   - 2026-11-27 | thin-check | `20261127-004708-58623-e65cb5c1.log` lines 74–82 (the PDF import test called includes on an absent esbuild metafile original field; the revision uses the resolved path and guards the optional original) | failing revision `e65cb5c1`, fix `9fa2cc6fb`
+  - 2026-11-27 | thin-check | `20261127-034703-75638-70d4b640.log` line 8 (`cold-report.ts(55,69)`: a `string | null` revision passed where `string` is required) | failing revision `70d4b6401`, fixes `0f54f7d01`, `386f985d9`
+  - 2026-11-28 | thin-check | `20261128-171710-92031-f1966764.log` line 8 (`test/fixtures/chat-edge.ts(38,7)`: fixture `startedAt` was a string where `SubagentHeaderView` needs a number) | failing revision `f1966764b`, fix `bbfc00e1e`
 
 ## L-023 · A sentence in a prompt or brief that names an ability is true for every engine that receives it
 - Rule: a sentence in a bot prompt, worker brief or guide that names a tool, script, block kind or ability is checked
@@ -563,12 +568,13 @@ Three kinds of mistakes, one category per evidence line:
   nothing; a worker that ended its turn with a background command running was reported done and its real report went
   to nobody.
 - Tags: ui, test
-- Status: proposed → CS-13 (days 3 of 3: 2026-11-18, 2026-11-22, 2026-11-26)
+- Status: proposed → CS-13 (days 4: 2026-11-18, 2026-11-22, 2026-11-26, 2026-11-28)
 - Evidence:
   - 2026-11-18 | rework | (no review file; commit messages) the Monitor report fix: a timer cut off a wake turn that was still working, then a held report was lost to a failed turn or an API retry | fixes `0ea2a290`, `2e1bba6b`, `128a112a`, merge `99d59ba5`
   - 2026-11-22 | rework | (no review file; commit messages) a worker's background command ended the turn as completed and the wake turn went to nobody; the live row said "not delivered yet" for a command | fixes `52b31cefc`, `a473b01fa`, merge `4381b1fc7`
   - 2026-11-22 | rework | (no review file; commit messages) board-manual-summary review: a dropped summary left the press busy then "failed", the 120 s limit was never read without a sort, a stale-on-arrival summary answered nothing | fixes `83d36d0ff`, `1ea86b791`, merge `5891db974`
   - 2026-11-26 | rework | native Claude worker (a verified command could complete without a terminal report; reconciliation now handles expiry, late report, stop and supersession for that command) | fix `db87048fe`
+  - 2026-11-28 | rework | (no review file; commit message and diff) source preview over the native transport: a request the transport refused to send left the run busy; it now settles so the press can send again, and a test drives both chat transports | fix `bbfc00e1e`
 
 ## L-032 · Verify an external CLI's file-discovery and path-containment contract against the real binary, not only unit tests of our own writer
 - Rule: when Botling writes config, skill or profile files for an external runtime or CLI (Claude, Codex, Antigravity
