@@ -4,7 +4,7 @@ import { appNote } from "../prompt-arch/notes";
 import { CodexRequestTracker } from "../token-speed";
 import { composeCodexWorkerStandalone } from "../prompt-arch/compose";
 import { approveIsolatedGit, type IsolatedGitOwnership } from "./isolated-git";
-import { readCodexModels, resolveCodexModel } from "./codex-models";
+import { readCodexModels, resolveCodexModel, type CodexModelEntry } from "./codex-models";
 import { codexAutoRiskConfig } from "./auto-risk-policy";
 import { codexWorkerTier, codexEffort, writableRootsConfig, type CodexItem, type CodexConfig, type Approval, WORKER_TOOLS, isolatedGitOwners, message, json, codexToolStarted } from "./codex-types";
 import type { SubagentExecution } from "../subagents";
@@ -230,7 +230,7 @@ export class CodexThreadAdapter implements WorkerAdapter {
   }
 
   resolveModel(args: HandoffArgs, raw: string, isAdvertised: AdvertisedModel) {
-    let catalog: ReturnType<typeof readCodexModels> | undefined;
+    let catalog: readonly CodexModelEntry[] | null | undefined;
     return resolveHandoffModel(args, raw, id => {
       if (isAdvertised(id)) return { model: id };
       if (catalog === undefined) catalog = (this.o.config.workerModels ?? readCodexModels)();
