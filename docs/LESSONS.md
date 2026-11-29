@@ -4,7 +4,7 @@ Every night a worker looks back at the day's commits and reviews and writes down
 mistake is not made a fourth time. The procedure is in [`lessons-retro.md`](lessons-retro.md). Hard rules that came
 out of this file are in [`code-standards.md`](code-standards.md).
 
-Last run: 2026-11-27T03:04+0800 (main at `ec4c1e660`; 69 main commits after `4dc683911`, 116 commits across all refs since 2026-11-25T03:09+0800, and 32 logs in `.bot/remote-test-logs/`. No review, fix-round, card or batch file changed in the window.)
+Last run: 2026-11-29T17:22+0800 (main at `13c4c8de0`; 87 main commits and 94 commits across all refs since 2026-11-27T03:04+0800, and 93 files in `.bot/remote-test-logs/` changed in the window, not read in full. No review, fix-round, card or batch file changed in the window; evidence comes from commit messages.)
 
 ## What goes in
 
@@ -173,6 +173,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-25 | rework | Claude approval (an answer could settle before an interrupt in the same tick; approval now rechecks its captured generation when consuming the answer) | fix `25fa0539d`
   - 2026-11-26 | rework | worker steer receipt (the owner and query can change while a steer waits for the native queue; acceptance now checks both) | fix `de7b513e2`
   - 2026-11-27 | rework | catalog installation (the destination check preceded copying and hashing the staged plugin; it moved beside the final swap) | fix `dc230a931`
+  - 2026-11-27 | rework | (no review file; commit messages) report host and plugin worker: closed-profile authority had to be rechecked as the one-shot host loads, and plugin task ownership after the send approval | fix `5c802f203`, `6158063bc`
 
 ## L-009 · A check that errors, or meets a missing value, refuses
 - Rule: a check that throws, a null, unknown or missing value, a missing config, a timeout or a failed send refuses
@@ -181,7 +182,7 @@ Three kinds of mistakes, one category per evidence line:
 - Why: a corrupt row gave 500 instead of 403; a missing `dataDir` silently turned the data-folder check off; a chunk
   before the grant was accepted; a failed send was ignored and chunks still flowed.
 - Tags: grant, fs, wire
-- Status: proposed → CS-12 (days 3 of 3: 2026-11-15, 2026-11-16, 2026-11-25)
+- Status: proposed → CS-12 (days 4: 2026-11-15, 2026-11-16, 2026-11-25, 2026-11-27)
 - Evidence:
   - 2026-11-15 | thin-check | `M5-17-review.md` L1 (a corrupt row or reader failure gives 500 / `gone{offline}`) | fix `da729e90`
   - 2026-11-15 | thin-check | `M5-06a-review.md` item 2 (`isDeniedPath` fails open) | fix `de449fb7`, merge `49a5cd51`
@@ -191,6 +192,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-16 | thin-check | `M7-12a-review.md` F2 (found at the re-check of the F1 fix: a `local` command whose origin was not `desktop` returned early, before the machine-only refusal) | fix `0d7388d9`, merge `37e263db`
   - 2026-11-16 | thin-check | `M7-08-review.md` (a refused `botling.chat` in direct mode left the chat column instead of drawing the fallback) | fix `98e63e3d`
   - 2026-11-25 | rework | native Claude dispatch (fresh sessions passed the ready check after setup without a confirmed session ID; turn output and dispatch now require confirmation) | fix `d42f1f6e7`
+  - 2026-11-27 | rework | (no review file; commit messages) external report enablement: a damaged enablement record had to fail closed instead of passing | fix `bd9033cef`
 
 ## L-010 · Every guard has a test that fails when the guard is removed
 - Rule: write a test that fails when each guard you added is removed; an assertion that passes either way is
@@ -205,7 +207,7 @@ Three kinds of mistakes, one category per evidence line:
   related test files only, records pass/fail, then restores with `git checkout -- <file>`. The review's whole budget is this one connection: related tests and the mutation batch together. No commit and no separate
   queue entry per mutant. A mutant whose tests still pass is a finding (a guard no test protects).
 - Tags: test
-- Status: promoted → CS-03 (days 8: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23; seen on 4 more days after promotion; mechanical guard proposed in the 2026-11-22 report, the coordinator has not decided yet); policy updated 2026-11-26: CS-03 narrowed to security/permission/file-write/persistence/protocol boundaries (UI/CSS/prompts/docs/non-security plugins exempt)
+- Status: promoted → CS-03 (days 9: 2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-27; seen on 4 more days after promotion; mechanical guard proposed in the 2026-11-22 report, the coordinator has not decided yet); policy updated 2026-11-26: CS-03 narrowed to security/permission/file-write/persistence/protocol boundaries (UI/CSS/prompts/docs/non-security plugins exempt)
 - Evidence:
   - 2026-11-15 | thin-check | `M5-07b-review.md` F2 (nine guards survive mutation, the wrong-peer guard included) | tests in `3ed7e622`
   - 2026-11-15 | thin-check | `M5-15-review.md` F3 (mutants M1 and M9 survive; test 5's assertion is vacuous) | fix `912d34c5`
@@ -222,6 +224,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-22 | thin-check | (no review file; commit messages) review batches again left mutants alive: notes board 6 of 51 (hidden child, rename redraw, byline speed, question height cap, avatar, row gap), board-summary 2 real survivors of 65 (G11, H7; 11 of 13 equivalent) and unprotected guards, board-manual-summary 15 of 92 survivors; the board-adjust container, at-name-match (E4) and board-manual-summary (B2) needed probes, some "not run, budget spent" | probes `a328b6869`, `55da2e0b3`, `a494cab8e`, `d17963dbd`, `f20bf8605`, `c87ccf11c`, `5e31cbddb`, merges `763a660c3`, `c46544e70`, `5891db974`
   - 2026-11-23 | thin-check | (no review file; commit messages) the /discuss review found the P5 survivor (`saveProjectRow` keeps `ephemeral` on a sub row only) and survivors in the survivor-probe round; the chart-fold CSS had mutants alive (clip rule without `:not(.charts-hidden)`, the `::after` rule removed or losing its `:not`) | `b662a0e78`, `f169ee039`, `5596a199a`, merges `0fd6c1a6d`, `1b08bf993`
   - 2026-11-23 | thin-check | (no review file; commit messages) checkpoint-msg review: 6 of 29 mutants survived the implementer's tests (Q2 Q3 K2 K4 N1 N5: null and number kinds, the 40-character cut, the arguments hint) and agy-worker-full review: 2 of 43 survived (C2 head exclusion only for `worker:false`, C6 default spec writers); each was killed only by a review probe | probes `92c071b66`, `d1a96927b`, merges `81ddfa59f`, `68b8504bf`
+  - 2026-11-27 | thin-check | (no review file; commit messages) slim2-charac: trimming overlapping characterization tests removed the only tests that killed two mutants (a one-entry gap in fe-link, the re-armed worker send reaching its port); the review's mutation batch found them and the assertions were restored, and the Antigravity "insert not delivered" withdraw assertion was restored the same way | fix `87ec36772`, `d068ac4a1`, merge `a8a966301`
 
 ## L-011 · Run both sides' related tests on the merged tree before merging, and sweep a cause across all tests
 - Rule: before review, merge the base (main or the open batch) into the branch; the related tests of both sides
@@ -258,7 +261,7 @@ Three kinds of mistakes, one category per evidence line:
   result and the diff; the mutation batch (L-010) is not repeated unless the coordinator asks for one more run.
 - Why: fixes brought new findings or were only half done, so cards needed a second or third review.
 - Tags: test
-- Status: open · days 8 (2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23); CS-05 proposal dropped at the second review
+- Status: open · days 9 (2026-11-15, 2026-11-16, 2026-11-17, 2026-11-18, 2026-11-20, 2026-11-21, 2026-11-22, 2026-11-23, 2026-11-27); CS-05 proposal dropped at the second review
   (2026-11-18): 8 of the 9 reworked fixes already carried tests, so "a probe per fix" would not have prevented them.
   The repeated mistake is a fix that is wrong or half done although tested; it needs a narrower rule before it is
   proposed again. Not re-proposed in the 2026-11-23 retro: the new rework cases are again mostly a missing end state (see L-031) or a missing entity kind,
@@ -279,6 +282,7 @@ Three kinds of mistakes, one category per evidence line:
   - 2026-11-22 | rework | (no review file; commit messages) board-manual-summary: the first commit's press stayed busy and then said "failed" after a dropped summary, the 120 s limit was read only when the page sorted, a stale summary that arrived answered nothing, and "stale" counted a reply between a summary's own lines; the review fixes needed 15 survivor probes | fixes `83d36d0ff`, `1ea86b791`, `5e31cbddb`, from `1d29469e0`, `756092a5d` (the latter for the two stale cases), merge `5891db974`
   - 2026-11-22 | rework | (no review file; commit messages) the worker's background-command hold needed two follow-ups: the live row still said "not delivered yet", and a failed turn's report still named only a Monitor; traffic-gap first read the zoom from `outerWidth / innerWidth` and had to move to `webFrame.getZoomFactor()` and a macOS-only layout; board-adjust's container needed wheel, empty-board and place fixes | fixes `a473b01fa`, `6cc603852`, `41371eb90`, `e8a96f537`, `f20bf8605`, `4d2997a1a`, from `52b31cefc`, `afddba903`, `1c491cbf2`, `f21a19fb4`, merges `4381b1fc7`, `e69b46edb`, `119f66578`
   - 2026-11-23 | rework | (no review file; commit messages) /discuss: after the first core and renderer commits came fixes for a room taking workers (`agent.move` to a room), a closed room briefing the main bot, /discuss under a bot that is not a project bot, per-entry delete, and the dialog text | fixes `3da89cbfe`, `20804add6`, `b662a0e78`, `f169ee039`, from `ff32863f4`, `b68d17f44`
+  - 2026-11-27 | rework | (no review file; commit messages) routine routing across engines and handover: reproduction `218a46be1` and fix `6191b9a19` (persist the creating head) were followed by three more reproduce-then-fix rounds (handover recipients and watch wakes; creator through cold wake and journal recovery; queued routine after persisted heads change) | fixes `6191b9a19`, `c27a55bce`, `6e0ed1fe6`, `0c0c64c3d`
 
 ## L-013 · A branch that runs only in the packaged app gets a test that simulates packaged mode
 - Rule: when code behaves differently when packaged (`app.isPackaged`, Electron fuses, `ELECTRON_RUN_AS_NODE`,
