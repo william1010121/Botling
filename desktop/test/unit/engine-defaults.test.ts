@@ -1,6 +1,6 @@
 // Engine defaults: the primary engine per bot (bot's own choice > the app's default > the first engine it
 // has), the app-wide engine set / models / effort a new bot starts with, and "apply to all bots".
-import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeHeads, readHeads, headsJSON, resolvePrimary } from "../../src/core/heads";
@@ -169,6 +169,68 @@ describe("through the core", () => {
       await core.call({ type: "settings.set", change: { key: "codexWorkers", value: { model: null, effort: null, fast: false } } });
       await core.call(change);
       for (const botId of [first.botId, second.botId, third.botId]) expect(await fast(botId)).toBe(true);
+    } finally { await core.kill(); }
+  }, 60_000);
+
+  it("keeps a writable bot.json and its pending entry intact when reads fail during retry", async () => {
+    const dir = tempDir("worker-speed-read-error");
+    const target = join(dir, "unreadable");
+    const preload = join(dir, "fail-bot-read.cjs");
+    writeFileSync(preload, `
+      const fs = require("node:fs");
+      const read = fs.readFileSync;
+      const target = ${JSON.stringify(target)};
+      fs.readFileSync = (file, ...args) => {
+        if (fs.existsSync(target) && file === read(target, "utf8")) {
+          throw Object.assign(new Error("injected read failure"), { code: "EIO" });
+        }
+        return read(file, ...args);
+      };
+    `);
+    const core = new CoreHarness(dir, { ...env(dir), NODE_OPTIONS: "--require " + JSON.stringify(preload) });
+    const retry = () => core.call({ type: "settings.set", change: { key: "codexWorkers", value: { model: null, effort: null, fast: true } } });
+    const pending = () => JSON.parse(readFileSync(Layout.settings(dir), "utf8")).pendingCodexWorkerDefaults;
+    try {
+      await core.call({ type: "boot.commit" });
+      const a = (await core.call({ type: "projects.add", folder: tempDir("read-error-a") })).botId;
+      const b = (await core.call({ type: "projects.add", folder: tempDir("read-error-b") })).botId;
+      const fileA = join(Layout.bot(dir, a), "bot.json");
+      const fileB = join(Layout.bot(dir, b), "bot.json");
+      await core.call({ type: "settings.set", change: { key: "workerDefault", value: { provider: "codex", model: null, effort: null } } });
+      await core.call({ type: "settings.set", change: { key: "codexWorkersFollow", value: false } });
+      await core.call({ type: "bot.configure", botId: b, codexWorkers: { model: "existing", effort: "low", fast: false } });
+
+      renameSync(fileB, fileB + ".original");
+      mkdirSync(fileB);
+      try { await expect(retry()).rejects.toThrow(); }
+      finally { rmdirSync(fileB); renameSync(fileB + ".original", fileB); }
+      expect(pending()).toEqual({ fastOnly: true, remaining: [b] });
+      await core.call({ type: "bot.configure", botId: a, codexWorkerFast: false });
+      const override = { provider: "claude", model: "sonnet", effort: "high" };
+      await core.call({ type: "bot.configure", botId: b, workerOverride: override });
+      const before = readFileSync(fileB, "utf8");
+      expect(JSON.parse(before).workerOverride).toEqual(override);
+      const inodeA = statSync(fileA).ino;
+      const inodeB = statSync(fileB).ino;
+
+      writeFileSync(target, fileB);
+      await expect(retry()).rejects.toThrow(/bot\.json/);
+      await expect(core.call({ type: "bot.configure", botId: b, workerOverride: null })).rejects.toThrow(/bot\.json/);
+      expect(readFileSync(fileB, "utf8")).toBe(before);
+      expect(statSync(fileB).ino).toBe(inodeB);
+      expect(pending()).toEqual({ fastOnly: true, remaining: [b] });
+      unlinkSync(target);
+
+      await retry();
+      expect(pending()).toBeUndefined();
+      const saved = JSON.parse(before);
+      expect(JSON.parse(readFileSync(fileB, "utf8"))).toEqual({ ...saved, codexWorkers: { ...saved.codexWorkers, fast: true } });
+      // Even a request to inherit speed must read it first: an unreadable value cannot compare equal to null.
+      writeFileSync(target, fileA);
+      await expect(core.call({ type: "bot.configure", botId: a, codexWorkerFast: null })).rejects.toThrow(/bot\.json/);
+      unlinkSync(target);
+      expect(statSync(fileA).ino).toBe(inodeA);
+      expect(JSON.parse(readFileSync(fileA, "utf8")).codexWorkers.fast).toBe(false);
     } finally { await core.kill(); }
   }, 60_000);
 

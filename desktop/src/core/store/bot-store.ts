@@ -7,7 +7,7 @@
 //   head.json        2.0 only: the claude session its head resumes
 // Every write is atomic. A file that exists but cannot be read is never replaced: the bot is
 // reported as broken instead, and the file stays for the user (or 1.x) to look at.
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../durable/atomic";
 import { SubagentStore, type SubagentHistory, type SubagentLine } from "./subagent-store";
@@ -55,7 +55,7 @@ export interface BotStore {
   readonly directory: string;
   loadMessages(): { records: ChatRecord[]; dropped: number };
   saveMessages(records: ChatRecord[]): void;
-  loadSettings(): Record<string, unknown>;
+  loadSettings(requireReadable?: boolean): Record<string, unknown>;
   saveSetting(key: string, value: unknown): void;
   loadAlwaysAllowed(): string[];
   loadUnread(): number;
@@ -100,19 +100,23 @@ export class FileBotStore implements BotStore {
     writeFileAtomic(this.path("chat.json"), JSON.stringify(records.slice(-HISTORY_LIMIT)));
   }
 
-  /** bot.json as an object (empty when missing; 1.x reads a broken one as empty too). */
-  loadSettings(): Record<string, unknown> {
+  /** Read-only views retain the 1.x fallback. A write needs the object's existing keys. */
+  loadSettings(requireReadable = false): Record<string, unknown> {
+    const file = this.path("bot.json");
     try {
-      const value = readJSON(this.path("bot.json"));
-      return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-    } catch {
-      return {};
+      const value: unknown = JSON.parse(readFileSync(file, "utf8"));
+      if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+    } catch (error) {
+      // A dangling link occupies the destination too. Only a genuinely absent file can start empty.
+      if (requireReadable && (error as NodeJS.ErrnoException).code === "ENOENT" && !lstatSync(file, { throwIfNoEntry: false })) return {};
     }
+    if (requireReadable) throw new StoreError(file, "could not read a valid settings object");
+    return {};
   }
 
   /** Sets one key of bot.json, keeping every other key as it was. */
   saveSetting(key: string, value: unknown) {
-    const settings = this.loadSettings();
+    const settings = this.loadSettings(true);
     if (value === undefined) delete settings[key];
     else settings[key] = value;
     writeFileAtomic(this.path("bot.json"), JSON.stringify(settings));

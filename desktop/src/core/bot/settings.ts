@@ -208,7 +208,7 @@ export class BotSettings {
   }
 
   private saveWorkerFast(store: BotStore, fast: boolean | null) {
-    const current = codexWorkerDefaults(store.loadSettings().codexWorkers);
+    const current = codexWorkerDefaults(store.loadSettings(true).codexWorkers);
     if (current.fast !== fast) store.saveSetting("codexWorkers", codexWorkersJSON({ ...current, fast }));
   }
 
@@ -273,7 +273,7 @@ export class BotSettings {
       else if (claude) owner.add({ id: newId(), role: "divider", text: `Switched to ${model}`, date: toSwiftDate() });
     }
     if (change.efforts) {
-      const saved = owner.store.loadSettings().efforts;
+      const saved = owner.store.loadSettings(true).efforts;
       const merged: Record<string, unknown> = { ...(saved && typeof saved === "object" && !Array.isArray(saved) ? saved as Record<string, unknown> : {}) };
       for (const [engine, level] of Object.entries(change.efforts)) { if (level === undefined) continue; if (level === null) delete merged[engine]; else merged[engine] = level; }
       owner.store.saveSetting("efforts", Object.keys(merged).length ? merged : undefined);

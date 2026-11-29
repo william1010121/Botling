@@ -1,11 +1,12 @@
 // The BotStore interface, the same assertions against 2.x's files and Botling 3's server.db rows; then what only the
 // db store promises (row diffs by id and revision, read-your-writes before commit, failures, the .jsonl tail rule).
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, lstatSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BOT_STORES, useBotStores } from "../bot-store-impls";
 import { HISTORY_LIMIT, type ChatRecord } from "../../src/core/store/records";
+import { FileBotStore } from "../../src/core/store/bot-store";
 import { SubagentStore } from "../../src/core/store/subagent-store";
 import { DbBotStores, type BotStoreBackend } from "../../src/server/botstore";
 import { openServerStore, type Db, type ServerStore } from "../../src/server/store";
@@ -17,6 +18,28 @@ const uuid = (n: number) => `A0000000-0000-4000-8000-${String(n).padStart(12, "0
 const line = (n: number, extra: object = {}): ChatRecord => ({ id: uuid(n), role: n % 2 ? "user" : "bot", text: `line ${n}`, date: 800_000_000 + n, ...extra } as ChatRecord);
 const step = (id: string, extra: object = {}) => ({ id, kind: "tool" as const, tool: "Read", title: id, failed: false, done: true, ...extra });
 const base = { description: "", prompt: "", status: "completed", background: false, startedAt: 1 };
+
+describe("bot.json settings writes", () => {
+  it.each(["{bad-json", "", "null", "[]", "false", "7", '"value"'])("preserves an invalid existing settings file (%j)", (contents) => {
+    const store = new FileBotStore(folder());
+    const file = join(store.directory, "bot.json");
+    writeFileSync(file, contents);
+    expect(store.loadSettings()).toEqual({});
+    expect(() => store.saveSetting("model", "opus")).toThrow(/bot\.json/);
+    expect(readFileSync(file, "utf8")).toBe(contents);
+  });
+
+  it("initializes a missing file but preserves an existing dangling link", () => {
+    const store = new FileBotStore(folder());
+    const file = join(store.directory, "bot.json");
+    symlinkSync(join(store.directory, "missing"), file);
+    expect(() => store.saveSetting("model", "opus")).toThrow(/bot\.json/);
+    expect(lstatSync(file).isSymbolicLink()).toBe(true);
+    rmSync(file);
+    store.saveSetting("model", "opus");
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ model: "opus" });
+  });
+});
 
 describe.each(BOT_STORES)("$name store", (impl) => {
   useBotStores();
