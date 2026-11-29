@@ -183,7 +183,7 @@ export class PipelineService {
     const id = entry.run.id;
     if (this.cards.has(id)) return;
     const fields = entry.run.plan.steps.map(step =>
-      `${step.id} · ${step.engine}:${step.model}${step.effort ? ` (${step.effort})` : ""} · ${step.access === "write" ? "Workspace write" : "Read only"}` +
+      `${step.id} · ${step.engine}:${step.model}${step.effort ? ` (${step.effort})` : ""} · ${pipelineAccessLabel(step)}` +
       (step.needs.length ? ` · waits for ${step.needs.join(", ")}` : "") +
       (step.monitor ? ` · monitor up to ${step.monitor.maxMinutes} minutes, stops when task ends` : "") +
       `\n  ${JSON.stringify(step.task)}`);
@@ -235,8 +235,11 @@ export class PipelineService {
 
   private view(entry: Entry) {
     const { run, scope, expires, requested } = entry;
+    const steps = run.plan.steps.map(step => step.access === "read" ? step : {
+      ...step, workspaceWrite: pipelineCapabilities(step.engine).workspaceWrite,
+    });
     return { pipeline_id: run.id, state: run.state, workspace: scope.path, approval_requested: requested,
-      expires_at: expires, plan: run.plan, steps: run.steps, report: run.report ?? null };
+      expires_at: expires, plan: { ...run.plan, steps }, steps: run.steps, report: run.report ?? null };
   }
 }
 
@@ -244,8 +247,16 @@ function active(run: PipelineRun): boolean {
   return run.state === "running" || run.state === "cancelling" || run.state === "ready";
 }
 
+function pipelineAccessLabel(step: ResolvedStep): string {
+  if (step.access === "read") return "Read only";
+  switch (pipelineCapabilities(step.engine).workspaceWrite) {
+    case "sandboxed": return "Workspace write (sandboxed)";
+    case "unsandboxed": return "Workspace write (no sandbox, auto-approved)";
+    case false: return "Workspace write (unavailable)";
+  }
+}
 
 function pipelineAccessAllowed(step: ResolvedStep): boolean {
-  return step.access === "read" || pipelineCapabilities(step.engine).workspaceWrite;
+  return step.access === "read" || Boolean(pipelineCapabilities(step.engine).workspaceWrite);
 }
 function pipelinePlanAllowed(run: PipelineRun): boolean { return run.plan.steps.every(pipelineAccessAllowed); }

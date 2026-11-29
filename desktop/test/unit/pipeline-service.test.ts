@@ -153,7 +153,7 @@ it("refuses an expired card and records denial after a card is restored", async 
   expect(fx.started).toEqual([]);
 });
 
-it("rejects a stale preflight callback and unsupported workspace writes without publishing approval", async () => {
+it("rejects a stale preflight callback without publishing approval", async () => {
   const fx = fixture();
   const { promise, resolve } = deferred<ModelDiscovery>();
   fx.owner.models = () => promise;
@@ -162,10 +162,41 @@ it("rejects a stale preflight callback and unsupported workspace writes without 
   current = false;
   resolve(modelCatalog);
   await expect(result).rejects.toThrow("coordinator changed");
-  await expect(fx.tool("app_pipeline_preflight", { spec: { version: 1, steps: [{ ...step("a"), model: "agy:exact-model", access: "write" }] } }))
-    .rejects.toThrow("cannot write");
   expect(fx.cards).toEqual([]);
   expect(() => readFileSync(join(fx.data, "pipelines.json"))).toThrow();
+});
+
+it("refuses preflight if the engine lacks workspace write capability", async () => {
+  const fx = fixture();
+  const capabilities = vi.spyOn(pipelineAccess, "pipelineCapabilities").mockReturnValue({ workspaceWrite: false });
+  try {
+    await expect(fx.prepare({ ...step("write"), access: "write" })).rejects.toThrow("cannot write");
+  } finally { capabilities.mockRestore(); }
+  expect(fx.cards).toEqual([]);
+  expect(() => readFileSync(join(fx.data, "pipelines.json"))).toThrow();
+});
+
+it("discloses each write mode in preflight and on the approval card before any step starts", async () => {
+  const fx = fixture();
+  const preflight = await fx.prepare(
+    { ...step("codex-write"), access: "write" },
+    { ...step("claude-write"), model: "claude:exact-model", access: "write" },
+    { ...step("agy-write"), model: "agy:exact-model", access: "write" },
+    { ...step("claude-read"), model: "claude:exact-model" },
+  );
+  expect(preflight).toMatchObject({ state: "ready", plan: { steps: [
+    { id: "codex-write", workspaceWrite: "sandboxed" },
+    { id: "claude-write", workspaceWrite: "unsandboxed" },
+    { id: "agy-write", workspaceWrite: "unsandboxed" },
+    { id: "claude-read", access: "read" },
+  ] } });
+  await fx.tool("app_pipeline_run", { pipeline_id: preflight.pipeline_id });
+  const card = fx.cards[0]!.text;
+  expect(card).toContain("codex-write · codex:exact-model · Workspace write (sandboxed)");
+  expect(card).toContain("claude-write · claude:exact-model · Workspace write (no sandbox, auto-approved)");
+  expect(card).toContain("agy-write · agy:exact-model · Workspace write (no sandbox, auto-approved)");
+  expect(card).toContain("claude-read · claude:exact-model · Read only");
+  expect(fx.started).toEqual([]);
 });
 
 const monitored = {
@@ -178,13 +209,14 @@ const end = (handle: RunHandle, text: string, ok = true) => {
   handle.emit({ type: "end", end: { how: ok ? "normal" : "error", finalText: text, error: ok ? null : text, detail: ok ? "success" : "error" } });
 };
 
-it("executes the five-step cross-engine workflow and passes the completed monitor summary to the report", async () => {
+it.each(["codex", "claude", "agy"])("passes the %s write step’s monitor summary to the report in a cross-engine workflow", async engine => {
   const fx = fixture();
   const reportReady = deferred<string>();
   fx.owner.report = (_id, text) => reportReady.resolve(text);
   const { pipeline_id } = await fx.tool("app_pipeline_preflight", { spec: { version: 1, report: "report", steps: [
     { ...step("research"), model: "agy:exact-model" }, step("inspect"),
-    { ...step("synthesize", ["research", "inspect"]), model: "claude:exact-model" }, monitored,
+    { ...step("synthesize", ["research", "inspect"]), model: "claude:exact-model" },
+    { ...monitored, model: `${engine}:exact-model` },
     { ...step("report", ["implement"]), model: "agy:exact-model" },
   ] } });
   await fx.tool("app_pipeline_run", { pipeline_id });
