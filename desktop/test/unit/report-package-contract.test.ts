@@ -26,6 +26,12 @@ describe("report package content", () => {
     expect(skill).toContain("shot.py");
     expect(skill).toContain("(at most twice)");
     expect(skill).toContain("The chat reply carries only a brief conclusion and the link");
+    // Policy the free-form switch must not change: the inline-block alternative and delivery through the results rule
+    // (Artifact unless sensitive / local), never a fixed file:// link.
+    expect(skill).toContain("Without that, the result stays in chat as text (or as inline blocks, below)");
+    expect(skill).toContain('goes into ONE inline report block in the chat reply (`<show name="inline-report-block">`) and needs no page');
+    expect(skill).toContain("as the results rule says");
+    expect(skill).not.toContain("file://");
     expect(skill).toContain("Run the report command your instructions name, exactly as quoted (");
     expect(skill).toContain("never paste the report body into chat");
     for (const rel of ["guide.md", "ml-experiments.md", "shell.html", "kit/mkfig.py", "kit/shot.py", "kit/diagram.mjs"]) {

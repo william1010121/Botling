@@ -5,7 +5,7 @@ description: "Write a standalone Botling report page as free-form HTML inside Bo
 
 # Report pages (free-form HTML in Botling's fixed shell)
 
-A report page is made ONLY when the user explicitly asks for a report or a page, or after you asked in the chat ("Do you want this as a report page?") and they said yes — never on your own, however long or visual the result is.
+A report page is made ONLY when the user explicitly asks for a report or a page, or after you asked in the chat ("Do you want this as a report page?") and they said yes — never on your own, however long or visual the result is. Without that, the result stays in chat as text (or as inline blocks, below); text still being discussed or explained stays short in chat. When your instructions carry the inline blocks rule, one table, KPI row, comparison, timeline or flow goes into ONE inline report block in the chat reply (`<show name="inline-report-block">`) and needs no page.
 
 The page opens with one sentence that answers the user's question ("You asked X; the answer is Y"); if it cannot, do not make a page — answer in chat.
 
@@ -29,4 +29,4 @@ Every report page is written as free-form HTML (`body.html`) inside Botling's fi
    python3 '<skill-dir>/kit/shot.py' /abs/path/artifacts/<english-name>.html /tmp/report-check
    ```
    Inspect both `/tmp/report-check-light.png` and `/tmp/report-check-dark.png` to confirm zero text overlap, readable labels (≥ 12 px), clean diagrams, and no blank/broken images.
-6. **Reply in chat:** The chat reply carries only a brief conclusion and the link (`[Title](file://...)`); never paste the report body into chat.
+6. **Deliver:** Deliver the page the command wrote as the results rule says. The chat reply carries only a brief conclusion and the link; never paste the report body into chat.
