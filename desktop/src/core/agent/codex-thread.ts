@@ -4,6 +4,7 @@ import { appNote } from "../prompt-arch/notes";
 import { CodexRequestTracker } from "../token-speed";
 import { composeCodexWorkerStandalone } from "../prompt-arch/compose";
 import { approveIsolatedGit, type IsolatedGitOwnership } from "./isolated-git";
+import { readCodexModels, resolveCodexModel } from "./codex-models";
 import { codexAutoRiskConfig } from "./auto-risk-policy";
 import { codexWorkerTier, codexEffort, writableRootsConfig, type CodexItem, type CodexConfig, type Approval, WORKER_TOOLS, isolatedGitOwners, message, json, codexToolStarted } from "./codex-types";
 import type { SubagentExecution } from "../subagents";
@@ -225,6 +226,10 @@ export class CodexThreadAdapter implements WorkerAdapter {
     w.run = null;
     this.drop(w, () => true, false);
     run.emit({ type: "end", end: { how: "error", finalText: null, error, detail: "app-server" } });
+  }
+
+  resolveModel(id: string, advertised: boolean) {
+    return advertised ? { model: id } : resolveCodexModel(id, (this.o.config.workerModels ?? readCodexModels)());
   }
 
   prepare(request: HandoffRequest) {

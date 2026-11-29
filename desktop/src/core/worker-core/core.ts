@@ -444,6 +444,15 @@ export class WorkerCore implements WorkerHost {
     return choice?.effort !== undefined && choice.engine === engine && choice.model === id;
   }
 
+  private sameWorkerModel(adapter: WorkerAdapter, requested: string, routeModel: string | null | undefined): boolean {
+    if (requested === routeModel) return true;
+    if (!routeModel || !adapter.resolveModel || this.inPluginTurn) return false;
+    const selected = adapter.resolveModel(requested, this.isAdvertisedModel(adapter.engine, requested));
+    if ("error" in selected) return false;
+    const configured = adapter.resolveModel(routeModel, this.isAdvertisedModel(adapter.engine, routeModel));
+    return "model" in configured && configured.model === selected.model;
+  }
+
   /** Resolve the destination before the provider validates its own arguments. Continuations use the ledger. */
   route(args: HandoffArgs, coordinatorModel?: string | null) {
     const fallback = this.options.workerRoute?.();
@@ -461,7 +470,11 @@ export class WorkerCore implements WorkerHost {
     const headModel = engine === coordinator && coordinatorModel !== undefined ? coordinatorModel : alternateDefaults?.headModel;
     const routeModel = route?.model ?? alternateDefaults?.model ?? headModel;
     // The route's effort belongs to its selected model. An independent adapter fallback still applies.
-    const effort = args.effort ?? (args.model == null || (typeof args.model === "string" && args.model.trim() === routeModel) ? route?.effort : undefined);
+    let effort = args.effort;
+    if (effort == null && route?.effort) {
+      const usesRouteModel = args.model == null || (typeof args.model === "string" && this.sameWorkerModel(adapter, args.model.trim(), routeModel));
+      if (usesRouteModel) effort = route.effort;
+    }
     return { kind: adapter.kind, configured, alternateDefaults, args: { ...args, engine, ...(model ? { model } : {}), ...(effort ? { effort } : {}) } };
   }
 

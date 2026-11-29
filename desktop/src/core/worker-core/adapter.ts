@@ -41,6 +41,8 @@ export interface WorkerAdapter {
   readonly steersRunning: boolean;
   /** The subagent type its workers are listed with (default `<engine>-worker`; the component editor: its own). */
   readonly subagentType?: string;
+  /** Provider model identity at handoff. Providers without alternate names use the requested ID verbatim. */
+  resolveModel?(id: string, advertised: boolean): { model: string } | { error: string };
   /**
    * A handoff's engine-specific checks (agent definition, model name), before anything is recorded or emitted.
    * Throws the refusal (nothing started). Returns the new worker's initial engineData, and its engine when it is not

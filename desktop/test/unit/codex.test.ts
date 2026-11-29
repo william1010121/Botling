@@ -648,12 +648,14 @@ it.each([
   { requested: "gpt-6-luna", expectedModel: "gpt-6-luna", expectedEffort: "high" },
   { requested: "gpt-other", expectedModel: "gpt-other", expectedEffort: "low" },
   { requested: "Other", expectedModel: "gpt-other", expectedEffort: "low" },
+  { requested: "Runtime/ExactCase", expectedModel: "Runtime/ExactCase", expectedEffort: "low" },
   { requested: "Luna", explicitEffort: "medium", expectedModel: "gpt-6-luna", expectedEffort: "medium" },
 ])("matches the receipt, ledger and wire for $requested at $expectedEffort", ({ requested, explicitEffort, expectedModel, expectedEffort }) => {
   const session = new CodexSession(config({
     model: "gpt-head", effort: "medium",
     workerModels: () => ["gpt-6-luna", "gpt-other"].map(slug => ({ slug, displayName: slug, listed: true })),
     workerCore: options => new WorkerCore({ ...options,
+      advertisedModel: (_, id) => id === "Runtime/ExactCase",
       workerRoute: () => ({ engine: "codex", model: "gpt-6-luna", effort: "high" }),
       alternateWorkerDefaults: () => ({ model: "gpt-other", effort: "low" }),
     }),
@@ -670,4 +672,7 @@ it.each([
   expect(session.core.get(accepted.task_id)?.engineData).toMatchObject(expected);
   expect(start.params.model).toBe(expectedModel);
   expect(started.params("turn/start").effort).toBe(expectedEffort);
+  const turn = started.writes.find(w => w.method === "turn/start");
+  const active = new Out(session.receive(JSON.stringify({ id: turn.id, result: { turn: { id: "worker-turn" } } })));
+  expect(active.of("subagentRuntime")).toMatchObject([{ id: accepted.task_id, runtime: { reasoningEffort: expectedEffort } }]);
 });

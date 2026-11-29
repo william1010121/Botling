@@ -90,6 +90,12 @@ export class AgyAcpAdapter implements WorkerAdapter {
     this.sink=options.item;
     this.defaults=options.defaults??(()=>agyWorkerModelEffort(config,this.engine));
   }
+  resolveModel(id: string, advertised: boolean) {
+    if (this.engine !== "codex" || advertised) return { model: id };
+    // A full GPT id comes from model/list. A stale CLI cache must not reject a newer advertised id.
+    return resolveCodexModel(id, /^gpt-[a-z0-9.-]+$/.test(id) ? null : readCodexModels());
+  }
+
   /** An Antigravity coordinator's workers run over ACP; agy-worker-router.ts decides which engines may. */
   prepare(request:HandoffRequest){
     const engine=this.engine;
@@ -98,12 +104,11 @@ export class AgyAcpAdapter implements WorkerAdapter {
     const rawEffort=typeof request.args.effort==='string'?request.args.effort.trim():'';
     if(rawEffort&&!AGY_WORKER_EFFORTS.includes(rawEffort))throw new Error(`Unsupported ${engine==='codex'?'Codex':'Antigravity'} worker effort: ${rawEffort}. Choose low, medium, high, or xhigh.`);
     const engineData:{model?:string;effort?:string}={};
-    if(rawModel && this.engine === 'codex' && !request.advertisedModel){
-      // A full GPT id comes from model/list. A stale CLI cache must not reject a newer advertised id.
-      const resolved=resolveCodexModel(rawModel,/^gpt-[a-z0-9.-]+$/.test(rawModel)?null:readCodexModels());
+    if(rawModel){
+      const resolved=this.resolveModel(rawModel,request.advertisedModel === true);
       if('error' in resolved)throw new Error(resolved.error);
       engineData.model=resolved.model;
-    }else if(rawModel)engineData.model=rawModel;
+    }
     if(rawEffort)engineData.effort=rawEffort;
     return {engine:engine as 'agy'|'codex',...(Object.keys(engineData).length?{engineData}:{})};
   }

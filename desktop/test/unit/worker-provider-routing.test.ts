@@ -173,6 +173,22 @@ it.each(["claude", "agy"] as const)("sends the %s head's Codex model and effort 
   } finally { await host.close(); await bot.shutdown({ tidy: false }); }
 });
 
+it("treats a Codex short name as a literal ID at an Antigravity destination", async () => {
+  const dir = tempDir("route-literal");
+  vi.stubEnv("CODEX_HOME", dir);
+  writeFileSync(join(dir, "models_cache.json"), JSON.stringify({ models: [{ slug: "gpt-6-luna", visibility: "list" }] }));
+  const starts: unknown[] = [];
+  const host = new AgyWorkers({ command: "unused", cwd: dir, acpHome: dir, sessionId: "owner", resume: false, effort: "low" },
+    () => {}, () => {}, config => {
+      starts.push([config.model, config.effort]);
+      return { start() {}, send() {}, answer() {}, async terminate() { return { killed: [], forced: false }; } };
+    }, options => new WorkerCore({ ...options, workerRoute: () => ({ engine: "agy", model: "gpt-6-luna", effort: "high" }) }));
+  try {
+    await host.tool("app_handoff", { instructions: "probe", model: "Luna" });
+    expect(starts).toEqual([["Luna", "low"]]);
+  } finally { await host.close(); }
+});
+
 it("an Antigravity handoff steers a Codex worker, carries only unacknowledged words, and resumes its thread after restart", async () => {
   const { dir, settings, launches, bot, reports, make, wire } = agyCodexFixture();
   let host = make();
