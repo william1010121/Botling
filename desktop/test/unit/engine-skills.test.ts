@@ -23,12 +23,12 @@ describe("placedSkillRoot", () => {
   it("names the skill folder through the guide link, which follows an override and comes back", () => {
     const shipped = report(tempDir("skills-shipped"), "shipped"), overrides = tempDir("skills-overrides"), guides = join(tempDir("skills-data"), "plugin-guides");
     const command = { plugin: "botling.report", folder: shipped, flag: "--build-report" };
-    const placed = placedSkillRoot(join(shipped, "skills"), command, guides, overrides);
+    const placed = placedSkillRoot(join(shipped, "skills"), command, guides);
     expect(placed).toBe(join(guides, "botling.report", "skills"));
     expect(readFileSync(join(placed, "report", "SKILL.md"), "utf8")).toContain("shipped");
     // A rebuilt override: the same path, its files.
-    report(overrides, "rebuilt");
-    expect(placedSkillRoot(join(shipped, "skills"), command, guides, overrides)).toBe(placed);
+    const target = report(overrides, "rebuilt");
+    expect(placedSkillRoot(join(shipped, "skills"), command, guides, target)).toBe(placed);
     expect(readFileSync(join(placed, "report", "SKILL.md"), "utf8")).toContain("rebuilt");
     expect(readFileSync(join(guides, "botling.report", DOCS), "utf8")).toBe("rebuilt");
   });

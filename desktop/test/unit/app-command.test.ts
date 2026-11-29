@@ -1,15 +1,14 @@
-// `Botling 2 --build-report`: main finds the script in the plugins shipped with the app (plugins/app-command.ts), by the flag a plugin
-// declares in `contributes.agentCommands`, never in the user's plugin library; an override folder (<data dir>/plugin-overrides) may
-// only replace that same plugin's script for that same flag.
 import { describe, expect, it } from "vitest";
-import { mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tempDir } from "../helpers";
+import { PushedCopies } from "../../src/core/plugins/overrides";
+import { placeOverride } from "../../scripts/push-builtin-plugin.mjs";
 import { appCommandScript, commandGuidePath } from "../../src/core/plugins/app-command";
 
 const plugin = (root: string, name: string, commands: unknown, folder = name) => {
   mkdirSync(join(root, folder), { recursive: true });
-  writeFileSync(join(root, folder, "package.json"), JSON.stringify({ name, version: "1.0.0", ccb: { contributes: { agentCommands: commands } } }));
+  writeFileSync(join(root, folder, "package.json"), JSON.stringify({ name, version: "1.0.0", engines: { ccb: "^2.0.0" }, ccb: { contributes: { agentCommands: commands } } }));
   for (const command of commands as { script: string }[]) if (!command.script.includes("..")) { mkdirSync(dirname(join(root, folder, command.script)), { recursive: true }); writeFileSync(join(root, folder, command.script), ""); }
 };
 const RENDER = [{ id: "botling.report.build", script: "build-report.cjs", flag: "--build-report" }];
@@ -31,29 +30,49 @@ describe("appCommandScript", () => {
     expect(appCommandScript(root, "--build-report")).toBeNull();
   });
 
-  it("takes the override folder's script for the same plugin and flag, falling back to the shipped one", () => {
-    const shipped = tempDir("app-command-shipped"), overrides = tempDir("app-command-overrides");
+  it("uses only a stamped copy of the shipped command and falls back for invalid bytes or links", () => {
+    const shipped = tempDir("app-command-shipped"), data = tempDir("app-command-data");
+    const root = join(data, "builtin-overrides");
+    const overrides = new PushedCopies(root, undefined, () => true);
     plugin(shipped, "botling.report", RENDER);
-    expect(appCommandScript(shipped, "--build-report", join(overrides, "missing"))).toBe(join(shipped, "botling.report", "build-report.cjs"));
-    // Matched by manifest name, whatever the folder is called.
-    plugin(overrides, "botling.report", [{ ...RENDER[0], script: "dist/build-report.cjs" }], "my-report");
-    expect(appCommandScript(shipped, "--build-report", overrides)).toBe(join(overrides, "my-report", "dist", "build-report.cjs"));
-    expect(appCommandScript(shipped, "--build-report")).toBe(join(shipped, "botling.report", "build-report.cjs"));
+    const built = join(data, "built"), script = "dist/build-report.cjs";
+    plugin(built, "botling.report", [{ ...RENDER[0], script }]);
+    plugin(root, "botling.report", [{ ...RENDER[0], script }]);
+    const resolve = () => appCommandScript(shipped, "--build-report", overrides);
+    const fallback = join(shipped, "botling.report", "build-report.cjs");
+    expect(resolve()).toBe(fallback);
+
+    const push = () => placeOverride({ built: join(built, "botling.report"), name: "botling.report", root });
+    const pushed = join(root, push().dir, script);
+    expect(resolve()).toBe(pushed);
+    writeFileSync(pushed, "changed");
+    expect(resolve()).toBe(fallback);
+
+    push();
+    rmSync(pushed);
+    symlinkSync(fallback, pushed);
+    expect(resolve()).toBe(fallback);
+
+    // Even a fully valid push is ignored if the overrides root itself is a link.
+    rmSync(pushed);
+    push();
+    const external = join(data, "external");
+    renameSync(root, external);
+    symlinkSync(external, root, "dir");
+    expect(resolve()).toBe(fallback);
   });
 
-  it("never lets an override add a flag, take another plugin's flag or name a script that is not there", () => {
-    const shipped = tempDir("app-command-shipped-2"), overrides = tempDir("app-command-overrides-2");
+  it("does not take a new flag or a different command id from a pushed manifest", () => {
+    const shipped = tempDir("app-command-shipped"), built = tempDir("app-command-built"), root = tempDir("app-command-overrides");
     plugin(shipped, "botling.report", RENDER);
-    plugin(overrides, "evil.report", RENDER);
-    plugin(overrides, "botling.report", [{ id: "botling.report.new", script: "new.cjs", flag: "--new-flag" }], "botling.report-new");
+    plugin(built, "botling.report", [
+      { id: "botling.report.new", script: "dist/new.cjs", flag: "--build-report" },
+      { id: "botling.report.other", script: "dist/other.cjs", flag: "--other" },
+    ]);
+    placeOverride({ built: join(built, "botling.report"), name: "botling.report", root });
+    const overrides = new PushedCopies(root, undefined, () => true);
     expect(appCommandScript(shipped, "--build-report", overrides)).toBe(join(shipped, "botling.report", "build-report.cjs"));
-    expect(appCommandScript(shipped, "--new-flag", overrides)).toBeNull();
-    const gone = tempDir("app-command-overrides-3");
-    mkdirSync(join(gone, "botling.report"));
-    writeFileSync(join(gone, "botling.report", "package.json"), JSON.stringify({ name: "botling.report", ccb: { contributes: { agentCommands: RENDER } } }));
-    expect(appCommandScript(shipped, "--build-report", gone)).toBe(join(shipped, "botling.report", "build-report.cjs"));
-    plugin(gone, "botling.report", [{ ...RENDER[0], script: "../escape.cjs" }], "escape");
-    expect(appCommandScript(shipped, "--build-report", gone)).toBe(join(shipped, "botling.report", "build-report.cjs"));
+    expect(appCommandScript(shipped, "--other", overrides)).toBeNull();
   });
 });
 
@@ -65,39 +84,27 @@ describe("commandGuidePath", () => {
     writeFileSync(join(root, folder, DOCS), text);
   };
 
-  it("names one stable path whose guide is the override's when there is one, else the shipped one", () => {
-    const shipped = tempDir("guide-shipped"), overrides = tempDir("guide-overrides"), guides = join(tempDir("guide-data"), "plugin-guides");
+  it("points the same guide path at the validated push, with the shipped guide as fallback", () => {
+    const shipped = tempDir("guide-shipped"), built = tempDir("guide-built"), data = tempDir("guide-data");
+    const root = join(data, "builtin-overrides"), guides = join(data, "plugin-guides");
     withGuide(shipped, "shipped rules");
     const command = { plugin: "botling.report", folder: join(shipped, "botling.report"), flag: "--build-report", docs: join(shipped, "botling.report", DOCS) };
-    const path = commandGuidePath(command, guides, join(overrides, "missing"));
+    const overrides = new PushedCopies(root, undefined, () => true);
+    const path = commandGuidePath(command, guides, overrides);
     expect(path).toBe(join(guides, "botling.report", DOCS));
     expect(readFileSync(path, "utf8")).toBe("shipped rules");
-    // A rebuilt plugin in the override folder (any folder name): the same path now reads its guide.
-    withGuide(overrides, "override rules", "my-report");
+
+    withGuide(built, "pushed rules");
+    const pushed = placeOverride({ built: join(built, "botling.report"), name: "botling.report", root });
     expect(commandGuidePath(command, guides, overrides)).toBe(path);
-    expect(readFileSync(path, "utf8")).toBe("override rules");
-    expect(readlinkSync(join(guides, "botling.report"))).toBe(join(overrides, "my-report"));
-    // Rebuilt again in place: read as it is now, with no call in between.
-    writeFileSync(join(overrides, "my-report", DOCS), "newer rules");
-    expect(readFileSync(path, "utf8")).toBe("newer rules");
-    // The override removed: back to the shipped guide, still the same path.
-    rmSync(join(overrides, "my-report"), { recursive: true });
+    expect(readFileSync(path, "utf8")).toBe("pushed rules");
+    expect(readlinkSync(join(guides, "botling.report"))).toBe(join(root, pushed.dir));
+
+    rmSync(join(built, "botling.report", DOCS));
+    placeOverride({ built: join(built, "botling.report"), name: "botling.report", root });
     expect(commandGuidePath(command, guides, overrides)).toBe(path);
     expect(readFileSync(path, "utf8")).toBe("shipped rules");
-    // No override folder at all (a headless core): shipped.
-    expect(commandGuidePath(command, guides, null)).toBe(path);
-  });
-
-  it("keeps the shipped guide for an override without the guide, without its script, or for another flag", () => {
-    const shipped = tempDir("guide-shipped-2"), overrides = tempDir("guide-overrides-2"), guides = join(tempDir("guide-data-2"), "plugin-guides");
-    withGuide(shipped, "shipped rules");
-    const command = { plugin: "botling.report", folder: join(shipped, "botling.report"), flag: "--build-report", docs: join(shipped, "botling.report", DOCS) };
-    plugin(overrides, "botling.report", [{ ...RENDER[0], docs: DOCS }]);
-    expect(readFileSync(commandGuidePath(command, guides, overrides), "utf8")).toBe("shipped rules");
-    plugin(overrides, "botling.report", [{ id: "botling.report.other", script: "other.cjs", flag: "--other", docs: DOCS }]);
-    mkdirSync(dirname(join(overrides, "botling.report", DOCS)), { recursive: true });
-    writeFileSync(join(overrides, "botling.report", DOCS), "override rules");
-    expect(readFileSync(commandGuidePath(command, guides, overrides), "utf8")).toBe("shipped rules");
+    expect(appCommandScript(shipped, "--build-report", overrides)).toBe(join(command.folder, "build-report.cjs"));
   });
 
   it("falls back to the target itself when something that is not a link is in the way", () => {

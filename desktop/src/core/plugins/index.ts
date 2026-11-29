@@ -172,7 +172,7 @@ export class Plugins {
     return plugin ? title(plugin.manifest) : name;
   }
 
-  /** The library is looked at again (the core's 1.5 s clock). */
+  /** The plugin library and pushed built-ins are checked again. */
   scan() {
     this.registry.rescan();
   }

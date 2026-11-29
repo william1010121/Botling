@@ -1,6 +1,5 @@
 // Plugins' skills for every engine (plugin-platform.md §4.4; agent-contributions.ts lists them). Each engine is pointed at
-// the plugin's own skill folder in its native way, never at a copy, so a rebuilt skill (botling.report's, from
-// <data dir>/plugin-overrides) is what the next turn reads:
+// the plugin's skill folder in its native way:
 //   Claude       a small Claude plugin folder per skill folder, handed over with --plugin-dir: `.claude-plugin/plugin.json`
 //                and `skills`, a link to the plugin's folder (`claudeSkillFolders`). A Claude part (`ccb.claude`) needs none.
 //   Codex        `skills/extraRoots/set` on its app-server, before the first thread (codex.ts `skillRoots`), so the
@@ -10,7 +9,7 @@
 // A plugin turned off is in none of them: its folders leave the list, and the stamp change restarts heads once free.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import { appCommandFolder, guideLink } from "./app-command";
+import { guideLink } from "./app-command";
 
 /** A Claude plugin name for a Botling plugin's (`botling.report` → `botling-report`): kebab case, as `claude plugin validate` asks. */
 export function claudePluginName(plugin: string): string {
@@ -47,14 +46,13 @@ export function claudeSkillFolders(roots: readonly { plugin: string; root: strin
 /**
  * The path engines are told for a plugin's skill folder `root`. For a shipped plugin whose command has a guide (`command`,
  * botling.report's `--build-report`): the same folder under `<guides>/<plugin>`, the link `commandGuidePath` keeps pointed
- * at the override's plugin folder in `overrides` or the shipped one, so the skill, its guide and the renderer come from one
- * plugin and a rebuilt override is read with no restart. Any other folder (no such command, or not inside its plugin): as it is.
+ * at the validated pushed plugin folder (`target`) or the shipped one. Any other folder (no such command, or not inside its plugin): as it is.
  */
-export function placedSkillRoot(root: string, command: { plugin: string; folder: string; flag: string } | undefined, guides: string, overrides?: string | null): string {
-  if (!command) return root;
+export function placedSkillRoot(root: string, command: { plugin: string; folder: string; flag: string } | undefined, guides: string, target = command?.folder): string {
+  if (!command || !target) return root;
   const inside = relative(command.folder, root);
   if (!inside || inside.split(/[\\/]/)[0] === ".." || isAbsolute(inside)) return root;
-  return join(guideLink(join(guides, command.plugin), appCommandFolder(command.folder, command.plugin, command.flag, overrides)), inside);
+  return join(guideLink(join(guides, command.plugin), target), inside);
 }
 
 /** The plugin name the app-managed common skill folder is listed under (Claude: `botling-common:<skill>`). */

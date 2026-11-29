@@ -3,7 +3,7 @@
 // The shipped copy (the app build's own `builtin-plugins`) stays the default. A newer build of one shipped plugin may be pushed into
 // `<core data>/builtin-overrides` (Plugins in plugins/index.ts: always that one folder, never one the environment names) by `desktop/scripts/push-builtin-plugin.sh <name>` (scripts/push-builtin-plugin.mjs, run by the
 // developer after a merge); the registry then runs that copy in place of the shipped one, with the shipped one's rights (it is a
-// built-in), and the plugin reloads the way a library plugin does: the next 1.5 s scan sees new files, the program part is swapped
+// built-in), and the plugin reloads the way a library plugin does: the folder watch or the reconciliation scan sees new files, the program part is swapped
 // in the plugin host, the chat page loads only that web part again and an open frame loads its new source in the same slot.
 //
 // Layout (the script writes it, the core only reads it, and removes what is stale):
@@ -107,13 +107,13 @@ export function dropPush(root: string, name: string): void {
   }
 }
 
-/** What the last look at a pushed folder found, by its stat signature (so a scan every 1.5 s does not hash every file again). */
+/** What the last look at a pushed folder found, by its stat signature (so a repeat scan does not hash every file again). */
 interface Look { dir: string; signature: string; hash: string; ok: boolean }
 
-/** Reads the overrides folder for the registry: one plugin's pushed copy, or null (the shipped copy runs). */
+/** Reads the overrides folder for the registry and app commands: one plugin's pushed copy, or null (the shipped copy runs). */
 export class PushedCopies {
   private looks = new Map<string, Look>();
-  /** The problems already said, by plugin, so a scan every 1.5 s says each once. */
+  /** The problems already said, by plugin, so repeat scans say each once. */
   private said = new Map<string, string>();
 
   /** `developerMode`: whether the app's developer mode is on, asked at each scan that finds a stamp; a throw counts as off. */
@@ -123,8 +123,15 @@ export class PushedCopies {
    * The pushed copy that may run in place of shipped plugin `name` (`shippedFolder`; `shippedVersion`: its manifest's version, null when
    * it cannot be read, and only asked once a stamp is there), or null.
    */
-  find(name: string, shippedFolder: string, shippedVersion: () => string | null): PushedCopy | null {
+  find(name: string, shippedFolder: string, shippedVersion = () => {
+    const shipped = loadPlugin(shippedFolder, "builtIn");
+    return shipped.ok && shipped.manifest.name === name ? shipped.manifest.version : null;
+  }): PushedCopy | null {
     if (!NAME.test(name) || CORE_FIXED_PLUGINS.includes(name)) return null;
+    try {
+      const root = lstatSync(this.root);
+      if (!root.isDirectory() || !ownedAndClosed(root)) return null;
+    } catch { return null; }
     const stamp = readStamp(join(this.root, stampFile(name)), name);
     if (!stamp) return null;
     // Developer mode off: nothing of the push is touched (not even dropped), the build's copy runs, the log says so once.

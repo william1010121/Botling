@@ -425,8 +425,9 @@ describe("M6-07c re-review H1: packaged botlingd names this build's own commands
       emit: () => undefined, log: () => undefined, node: null, sealer: null, app: undefined as never,
     });
     const report = options.runCommand?.({ script: "/x/build-report.cjs", flag: "--build-report" }) ?? "";
+    expect(options.checkCommand?.startsWith(self)).toBe(true);
+    expect(report).toBe(`env BOTLING_SERVER_DATA_DIR='${options.dataDir}' ${self} --build-report`);
     for (const line of [options.checkCommand ?? "", report]) {
-      expect(line.startsWith(self)).toBe(true);
       expect(line).not.toContain("ELECTRON_RUN_AS_NODE=1");
     }
   });

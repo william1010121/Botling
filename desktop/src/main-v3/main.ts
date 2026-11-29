@@ -150,7 +150,9 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
     const root = resolve(__dirname, "..", "..");
     const builtIns = app.isPackaged ? join(process.resourcesPath, "builtin-plugins") : join(root, "out", "builtin-plugins");
     const { runBuildReportCommand } = require("./report-cli") as typeof import("./report-cli");
-    const code = runBuildReportCommand(argv.slice(buildReportAt + 1), builtIns, process.env);
+    const appData = resolve(process.env.BOTLING_APP_DATA_DIR || process.env.BOTLING_DATA_DIR ||
+      (app.isPackaged ? join(app.getPath("appData"), "Botling 3") : join(root, ".data-v3")));
+    const code = runBuildReportCommand(argv.slice(buildReportAt + 1), builtIns, { ...process.env, BOTLING_APP_DATA_DIR: appData });
     // Electron can return from process.exit while it schedules quit. Never fall through to the window.
     return process.exit(code);
   }

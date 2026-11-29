@@ -216,7 +216,7 @@ export class PluginRegistry {
   /** The newer builds of shipped plugins pushed into `overrides` (none: the shipped copies always run). */
   // A verified catalog copy of Cards supplies defaults at the same priority as its shipped copy.
   private externalDefaultCards = false;
-  private readonly pushedCopies: PushedCopies | null;
+  readonly pushedCopies: PushedCopies | null;
 
   /** Why a pushed copy of a built-in plugin was ignored or dropped (overrides.ts): said in the log. What the first scan found is said when this is set. */
   set onPushedNote(say: (text: string) => void) { this.pushedNote = say; for (const text of this.startupNotes.splice(0)) say(text); }
@@ -680,10 +680,7 @@ export class PluginRegistry {
       let pushed: InstalledPlugin["pushed"];
       if (builtIn && this.pushedCopies) {
         // The shipped manifest is read only when a stamp is there (the plugin check walks the folder: not at every scan for every plugin).
-        const copy = this.pushedCopies.find(name, shippedFolder, () => {
-          const shipped = loadPlugin(shippedFolder, "builtIn");
-          return shipped.ok && shipped.manifest.name === name ? shipped.manifest.version : null;
-        });
+        const copy = this.pushedCopies.find(name, shippedFolder);
         if (copy) { folder = copy.folder; pushed = { shippedVersion: copy.shippedVersion, pushedAt: copy.pushedAt }; }
       }
       // The folder it is read from decides the name rule, never the name the manifest claims.

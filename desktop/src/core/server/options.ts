@@ -86,11 +86,6 @@ export interface CoreOptions {
    * for its script and the app's `flag`, null when this core has no way to (a section that names the command is then not told).
    */
   runCommand?: ((command: { script: string; flag: string }) => string | null) | null;
-  /**
-   * Where rebuilt shipped plugins go (`<data dir>/plugin-overrides`, app-command.ts) when the command `runCommand` gives runs the
-   * app's own flag, which takes an override's script from there; a command's guide then comes from there too (null: shipped only).
-   */
-  pluginOverrides?: string | null;
   /** Tests: how long the first chat.snapshot is held (the page then shows its input box before any state). */
   firstSnapshotDelayMs?: number;
   /**

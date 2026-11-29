@@ -84,10 +84,14 @@ export class CoreWatch {
   /** The plugins' Claude parts as bots last heard of them (`followClaudeParts`). */
   loadedClaudeParts = "[]";
 
-  /** What the library watch looks at: the plugin library (with every plugin's components), and plugins linked in from elsewhere. */
+  /** The plugin library and its linked plugins, plus pushes under the core data folder. */
   libraryTargets(): WatchTarget[] {
     const plugins = join(this.options.dataDir, "plugins");
-    const targets: WatchTarget[] = [{ path: plugins, recursive: true }];
+    const overrides = join(this.options.dataDir, "builtin-overrides");
+    const targets: WatchTarget[] = [{ path: plugins, recursive: true }, { path: overrides, file: true }];
+    try {
+      if (lstatSync(overrides).isDirectory()) targets.push({ path: overrides, recursive: true });
+    } catch { /* The parent watch will see the first push create it. */ }
     let names: string[] = [];
     try { names = readdirSync(plugins); } catch { return targets; }
     for (const name of names) {
@@ -115,7 +119,11 @@ export class CoreWatch {
 
   /** A template or about.md changed on disk: the page draws it anew; bots hear what changed with their next message. */
   scanComponents() {
+    const commands = this.plugins.agentCommands();
     this.plugins.scan();
+    this.libraryWatch?.sync(true);
+    // Keep paths already given to running heads up to date, including when a push drops a flag.
+    for (const command of commands) if (command.docs) this.host.commandGuide(command);
     const before = this.components.library.names.join("\n");
     const catalogChanged = this.components.library.rescan();
     if (catalogChanged) for (const bot of this.bots.values()) bot.cards.componentsChanged();

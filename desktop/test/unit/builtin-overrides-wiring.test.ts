@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { Core } from "../../src/core/server";
 import { writeSettings } from "../../src/core/settings";
 import { Layout } from "../../src/core/store/workspace";
-// @ts-expect-error The push CLI is an untyped ES module.
 import { placeOverride } from "../../scripts/push-builtin-plugin.mjs";
 import { runBuildReportCommand } from "../../src/main-v3/report-cli";
 import { tempDir } from "../helpers";
@@ -43,10 +42,11 @@ it("uses a valid pushed report command and its guide in a running core, then res
     mkdirSync(join(folder, "skills", "report"), { recursive: true });
     writeFileSync(join(folder, "package.json"), JSON.stringify({
       name: "botling.report", version: "1.0.0", engines: { ccb: "^2.0.0" },
-      ccb: { contributes: { agentCommands: [{ id: "botling.report.build", script: "build-report.cjs", flag: "--build-report", docs }] } },
+      ccb: { contributes: { skills: "skills", agentCommands: [{ id: "botling.report.build", script: "build-report.cjs", flag: "--build-report", docs }] } },
     }));
     writeFileSync(join(folder, "build-report.cjs"), `exports.runCli = (_, io) => { io.stdout(${JSON.stringify(message)}); return 0; };`);
     writeFileSync(join(folder, docs), message);
+    writeFileSync(join(folder, "skills", "report", "SKILL.md"), `---\nname: report\ndescription: ${message}\n---\n`);
     return folder;
   };
   writeReport(builtIns, "shipped");
@@ -58,17 +58,19 @@ it("uses a valid pushed report command and its guide in a running core, then res
   });
   const command = made.plugins.agentCommands()[0]!;
   const guide = made.commandGuide(command);
-  const run = () => {
+  const run = (env: NodeJS.ProcessEnv = { BOTLING_APP_DATA_DIR: appData }) => {
     let out = "";
-    expect(runBuildReportCommand([], builtIns, { BOTLING_APP_DATA_DIR: appData }, { stdout: (s) => { out += s; }, stderr: () => {} })).toBe(0);
+    expect(runBuildReportCommand([], builtIns, env, { stdout: (s) => { out += s; }, stderr: () => {} })).toBe(0);
     return out;
   };
   expect(run()).toBe("shipped");
   expect(readFileSync(guide, "utf8")).toBe("shipped");
   placeOverride({ built: writeReport(join(appData, "rebuilt"), "pushed"), name: "botling.report", root: join(dir, "builtin-overrides") });
   expect(run()).toBe("pushed");
+  expect(run({ BOTLING_SERVER_DATA_DIR: dir, BOTLING_APP_DATA_DIR: join(appData, "other") })).toBe("pushed");
   made.scanComponents();
   expect(readFileSync(guide, "utf8")).toBe("pushed");
+  expect(made.agentWiring().skillRoots).toContain(join(dir, "plugin-guides", "botling.report", "skills"));
 
   made.changeSetting({ key: "developerMode", value: false });
   expect(run()).toBe("shipped");

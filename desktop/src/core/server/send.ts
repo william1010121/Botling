@@ -1,8 +1,8 @@
 // M7-S66: `CoreSend` cut out of `Core` (core/server.ts). `chat.send` through the plugins' beforeSend hooks, `applyNow`, and what the prompts, the settings file and the plugin wiring give a bot. Same bridge convention as `CoreWatch` (core/server/watch.ts, in its header): a block of one-line
 // forwarders to `host` first, then the members as they were in `Core`, byte for byte (a member that `Core` or another collaborator calls lost its `private`).
 import type { Core, ApplyNowCommand } from "../server";
-import { dirname, join } from "node:path";
-import { commandGuidePath } from "../plugins/app-command";
+import { dirname, join, relative } from "node:path";
+import { appCommandFolder, commandGuidePath } from "../plugins/app-command";
 import { rmSync } from "node:fs";
 import { linkIncoming, servedType, writeIncoming } from "../attachments";
 import { claudeWorkersMode, orchestrationPlugin, orchestrationPluginSha256 } from "../settings";
@@ -295,10 +295,26 @@ export class CoreSend {
   /** The path engines are told for a plugin's skill folder (engine-skills.ts `placedSkillRoot`). */
   skillPlace(plugin: string, root: string): string {
     const command = this.plugins.agentCommands().find((candidate) => candidate.plugin === plugin && candidate.docs);
-    return placedSkillRoot(root, command, join(this.options.dataDir, "plugin-guides"), this.options.pluginOverrides ?? null);
+    if (!command) return root;
+    const { folder, overrides } = this.commandSource(command);
+    const target = appCommandFolder(folder, command.plugin, command.flag, overrides);
+    return placedSkillRoot(root, command, join(this.options.dataDir, "plugin-guides"), target);
   }
 
   commandGuide(command: { plugin: string; folder: string; flag: string; docs: string | null }): string {
-    return commandGuidePath({ ...command, docs: command.docs! }, join(this.options.dataDir, "plugin-guides"), this.options.pluginOverrides ?? null);
+    const { folder, overrides } = this.commandSource(command);
+    const docs = join(folder, relative(command.folder, command.docs!));
+    return commandGuidePath({ ...command, folder, docs }, join(this.options.dataDir, "plugin-guides"), overrides);
+  }
+
+  private commandSource(command: { plugin: string; folder: string }) {
+    const { builtIns, pushedCopies } = this.plugins.registry;
+    const shipped = builtIns && join(builtIns, command.plugin);
+    // The registry may still describe the previous push until it rescans. Always resolve its
+    // command against the shipped declaration and the stamp on disk.
+    if (shipped && (command.folder === shipped || dirname(command.folder) === join(this.options.dataDir, "builtin-overrides"))) {
+      return { folder: shipped, overrides: pushedCopies };
+    }
+    return { folder: command.folder, overrides: null };
   }
 }
