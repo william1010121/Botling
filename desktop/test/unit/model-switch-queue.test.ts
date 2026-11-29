@@ -241,7 +241,7 @@ it('sends the held message once when the last Antigravity report turn fails', as
  }, (_config, handlers) => {
   worker = handlers;
   return {start() {}, send() {}, answer() {}, async terminate() { return {killed: [], forced: false}; }};
- });
+ }, b.workers.workerCore);
  let failReport!: () => void;
  const protocol = {send: () => new Promise<boolean>(resolve => { failReport = () => {
   first.handlers.onItem({kind: 'result', ok: false, text: '', error: 'report cancelled', subtype: 'cancelled'});
@@ -260,6 +260,9 @@ it('sends the held message once when the last Antigravity report turn fails', as
   expect(first.stops).toBe(0);
   expect(first.sent).toHaveLength(1);
   failReport();
+  await settle();
+  expect(b.managedPending).toBe(false);
+  expect(b.restartWorkRunning).toBe(false);
   await until(() => fixture.heads[1]?.sent.length);
   expect(reports).toEqual([task_id]);
   expect(first.stops).toBe(1);
