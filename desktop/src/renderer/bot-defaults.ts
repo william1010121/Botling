@@ -74,11 +74,10 @@ export function engineChoices(view: BotSettingsView, settings: SettingsView | nu
 /** What a bot sets its own way, in short ("Claude workers’ model: Sonnet"), for the engines it has and its primary. */
 export function ownChoices(view: BotSettingsView, settings: SettingsView): string[] {
   const words: string[] = [];
-  if (view.workerOverride) words.push("Custom worker settings");
   if (view.primary) words.push(`Primary: ${ENGINE_NAMES[view.primary]}`);
   for (const engine of view.engines) {
     for (const choice of engineChoices(view, settings, engine)) {
-      if (choice.field === "workerModel" || choice.field === "workerEffort") continue;
+      if (choice.field !== "model" && choice.field !== "effort") continue;
       if (choice.own) words.push(`${ENGINE_NAMES[engine]} ${FIELD_LABELS[choice.field].toLowerCase()}: ${choiceLabel(engine, choice.field, choice.value)}`);
     }
   }
@@ -101,6 +100,8 @@ export function defaultsChange(view: BotSettingsView, settings: SettingsView, en
   }
   for (const one of engines) efforts[one] = defaults.efforts[one];
   change.efforts = efforts;
+  // The global New bots page may reset head choices only.
+  if (!engine) return { ...change, model: defaults.models.claude, codexModel: defaults.models.codex, agyModel: defaults.models.agy, primary: null };
   if (engines.includes("claude")) Object.assign(change, { model: defaults.models.claude, subagentModel: settings.subagentModel, subagentEffort: settings.subagentEffort });
   if (engines.includes("codex")) {
     const app = appCodexWorkers(settings);
@@ -118,7 +119,6 @@ export function defaultsChange(view: BotSettingsView, settings: SettingsView, en
       delete change.codexWorkers;
     }
   }
-  if (!engine) { change.primary = null; change.workerOverride = null; }
   return change;
 }
 

@@ -138,7 +138,7 @@ export class BotSettings {
   }
 
   /** Its own choices in bot.json (1.x's `model`, `effort`, `subagentModel`, `codexWorkers`). */
-  choices(): { model: string | null; effort: string | null; efforts: EngineEfforts; subagentModel: string | null; subagentEffort: string | null; codexWorkers: { model: string | null; effort: string | null; fast: boolean | null } | null; agyWorkerModel: string | null; agyWorkerEffort: string | null } {
+  choices(appManaged = false): { model: string | null; effort: string | null; efforts: EngineEfforts; subagentModel: string | null; subagentEffort: string | null; codexWorkers: { model: string | null; effort: string | null; fast: boolean | null } | null; agyWorkerModel: string | null; agyWorkerEffort: string | null } {
     const settings = this.store.loadSettings();
     const pick = (value: unknown, list: readonly string[]) => (typeof value === "string" && list.includes(value) ? value : null);
     const workers = codexWorkerDefaults(settings.codexWorkers);
@@ -146,7 +146,7 @@ export class BotSettings {
     const unified = this.workerOverride(settings, launch) ?? launch?.workerDefault;
     const baseline = launch?.previousWorkerDefaults;
     const keepLegacy = (engine: Engine) => {
-      if (!unified) return true;
+      if (!unified || (engine === "claude" && !appManaged && launch?.claudeWorkers === "native")) return true;
       if (settings.workerOverride !== undefined || !baseline || typeof baseline !== "object") return false;
       // If more than one provider differed, an explicit handoff to another provider retains its old choices.
       if (unified.provider === engine || !Object.hasOwn(baseline, engine)) return false;
@@ -209,7 +209,7 @@ export class BotSettings {
 
   private saveWorkerFast(store: BotStore, fast: boolean | null) {
     const current = codexWorkerDefaults(store.loadSettings().codexWorkers);
-    store.saveSetting("codexWorkers", codexWorkersJSON({ ...current, fast }));
+    if (current.fast !== fast) store.saveSetting("codexWorkers", codexWorkersJSON({ ...current, fast }));
   }
 
   /** What the bot's settings page shows. */

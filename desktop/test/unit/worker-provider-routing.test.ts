@@ -68,6 +68,7 @@ for (const coordinator of engines) it(`${coordinator} dispatches the default or 
   expect(starts.pop()).toEqual([coordinator, null]);
   for (const target of engines) {
     writeSettings(file, applySetting(readSettings(file), { key: "workerRoute", value: { coordinator, route: { engine: target, model: "selected" } } }));
+    expect(core.isAdvertisedModel(target, "selected")).toBe(false);
     await send({});
     const other = engines.find(engine => engine !== target)!;
     await send({ engine: other });
@@ -80,7 +81,10 @@ for (const coordinator of engines) it(`${coordinator} dispatches the default or 
     writeSettings(file, applySetting(readSettings(file), { key: "workerDefault", value: shared }));
     await send({});
     expect(starts.pop()).toEqual([target, "shared"]);
+    expect(core.isAdvertisedModel(target, "shared")).toBe(true);
+    expect(core.isAdvertisedModel(target, "different")).toBe(false);
     const other = engines.find(engine => engine !== target)!;
+    expect(core.isAdvertisedModel(other, "shared")).toBe(false);
     bot.configure({ workerOverride: { provider: other, model: "custom", effort: "medium" } });
     await send({});
     await send({ engine: target, model: "single", effort: "low" });
@@ -309,4 +313,31 @@ it("a Codex coordinator receives a worker's report on a discovered Claude model,
     expect(savedArgs[savedArgs.indexOf("--model")+1]).toBe("sonnet");
     expect(savedArgs[savedArgs.indexOf("--effort")+1]).toBe("medium");
   } finally { await session.core.close(); await bot.shutdown({tidy:false}); }
+});
+
+it("keeps the native Claude subagent model through worker adoption and restart", async () => {
+  const { bot, settings, openBot } = agyCodexFixture();
+  const native = { claudeWorkers: "native", subagentModelDefault: "sonnet" };
+  writeSettings(settings, native);
+  bot.configure({ subagentModel: "sonnet" });
+  const start = (owner: Bot) => owner.headRun.sessionStart(false, owner.prompts());
+  try {
+    expect(start(bot).subagentModel).toBe("sonnet");
+    writeSettings(settings, applySetting(native, { key: "workerDefault", value: { provider: "codex", model: null, effort: null } }));
+    expect(start(bot).subagentModel).toBe("sonnet");
+    expect(bot.settings.workerRoute("claude")).toMatchObject({ engine: "codex" });
+  } finally { await bot.shutdown({ tidy: false }); }
+  const reopened = openBot();
+  try { expect(start(reopened).subagentModel).toBe("sonnet"); }
+  finally { await reopened.shutdown({ tidy: false }); }
+});
+
+it("ignores a malformed legacy Antigravity baseline during adoption", async () => {
+  const { bot, settings } = agyCodexFixture();
+  try {
+    bot.configure({ subagentModel: "haiku", agyWorkerModel: "gemini" });
+    const raw = applySetting({}, { key: "workerDefault", value: { provider: "codex", model: null, effort: null } });
+    writeSettings(settings, { ...raw, previousWorkerDefaults: { claude: { model: null, effort: null }, agy: null } });
+    expect(bot.settingsView()).toMatchObject({ workerOverride: { provider: "claude", model: "haiku" }, agyWorkerModel: null });
+  } finally { await bot.shutdown({ tidy: false }); }
 });

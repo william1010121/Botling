@@ -248,6 +248,13 @@ export class BotWorkers {
       ...options, adapters: [...options.adapters, ...extra],
       advertisedModel: (engine, id) => this.advertisedModels.get(engine)?.has(id) === true,
       workerRoute: () => this.owner.settings.workerRoute(coordinator),
+      alternateWorkerDefaults: engine => {
+        const choices = this.owner.settings.choices(true);
+        if (engine === "claude") return { model: choices.subagentModel, effort: choices.subagentEffort };
+        if (engine === "agy") return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort };
+        const { workerModel, workerEffort } = codexWorkerConfig(choices.codexWorkers);
+        return { model: workerModel ?? null, effort: workerEffort ?? null };
+      },
       store: new WorkerLedger(this.workerLedgerFile, legacy),
       projected: (record) => this.projectWorker(record),
       note: (note, text) => this.host.workerNote(note, text),
@@ -314,8 +321,8 @@ export class BotWorkers {
       rules: () => this.options.orchestrationRules?.(),
       shotCommand: () => this.options.shotCommand?.() ?? null,
       coordinatorName: () => this.profile.name,
-      subagentModel: () => this.owner.choices().subagentModel,
-      subagentEffort: () => this.owner.choices().subagentEffort,
+      subagentModel: () => this.owner.settings.choices(true).subagentModel,
+      subagentEffort: () => this.owner.settings.choices(true).subagentEffort,
       pluginDirs: () => this.options.plugins?.().dirs ?? [],
       processStarted: (pid) => this.options.ledger.record(pid),
       maxRunning: () => this.options.launch?.().claudeWorkerLimit ?? DEFAULT_CLAUDE_WORKER_LIMIT,

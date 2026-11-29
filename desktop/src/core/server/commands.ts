@@ -374,6 +374,12 @@ export class CoreCommands {
     const developerBefore = this.developerProject();
     if (change.key === "agyAcpPath" && change.value?.trim()) validateAgyRuntimePath(change.value.trim(), this.options.dataDir);
     const next = applySetting(before, change);
+    const codexChange = change.key === "codexWorkers" || change.key === "codexWorkersFollow";
+    const workers = appliedCodexWorkers(next);
+    const synchronizeCodex = codexChange && (before.pendingCodexWorkerDefaults === true ||
+      JSON.stringify(workers) !== JSON.stringify(appliedCodexWorkers(before)));
+    // Commit the fan-out intent alongside the new default. A failed bot write can then be retried after restart.
+    if (synchronizeCodex) next.pendingCodexWorkerDefaults = true;
     writeSettings(file, next);
     if (change.key === "agyBypassPermissions" && before.agyBypassPermissions !== change.value) changeAgyPermissions(change.value);
     // botling.dev gives builds a fresh start after failures when developer mode is turned on again, and tells the developer
@@ -392,9 +398,10 @@ export class CoreCommands {
     if (!current.workerDefault && change.key === "subagentEffort" && subagentEffort !== settingsView(before).subagentEffort) {
       for (const bot of this.bots.values()) bot.applyEngineDefaults({ subagentEffort });
     }
-    const workers = appliedCodexWorkers(next);
-    if ((change.key === "codexWorkers" || change.key === "codexWorkersFollow") && JSON.stringify(workers) !== JSON.stringify(appliedCodexWorkers(before))) {
+    if (synchronizeCodex) {
       for (const bot of this.bots.values()) bot.applyEngineDefaults(current.workerDefault ? { codexWorkerFast: workers.fast } : { codexWorkers: codexWorkersJSON(workers) });
+      delete next.pendingCodexWorkerDefaults;
+      writeSettings(file, next);
     }
     // The Antigravity workers' defaults go to every bot as the Claude subagents' do (each worker reads its bot's at its start).
     for (const key of ["agyWorkerModel", "agyWorkerEffort"] as const) {

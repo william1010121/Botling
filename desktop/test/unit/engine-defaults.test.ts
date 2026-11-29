@@ -1,12 +1,13 @@
 // Engine defaults: the primary engine per bot (bot's own choice > the app's default > the first engine it
 // has), the app-wide engine set / models / effort a new bot starts with, and "apply to all bots".
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { makeHeads, readHeads, headsJSON, resolvePrimary } from "../../src/core/heads";
 import { applySetting, settingsView, seedEngineDefaults } from "../../src/core/settings";
 import { engineDefaultsFor, botChoicesFromDefaults } from "../../src/core/engine-defaults";
 import { SettingsChange, Command } from "../../src/contract";
+import { Layout } from "../../src/core/store/workspace";
 import { CoreHarness } from "../core-harness";
 import { tempDir } from "../helpers";
 
@@ -121,6 +122,38 @@ describe("new bots take the app's defaults", () => {
 
 describe("through the core", () => {
   const env = (dir: string) => ({ BOTLING_ROUTINE_TICK_MS: "0", BOTLING_COMPONENT_SCAN_MS: "0", BOTLING_IMPORT_FROM: join(dir, "no-import"), HOME: dir });
+  it("repairs a partially saved worker speed when the same settings.set is retried after restart", async () => {
+    const dir = tempDir("worker-speed-retry");
+    let core = new CoreHarness(dir, env(dir));
+    const change = { type: "settings.set", change: { key: "codexWorkers", value: { model: null, effort: null, fast: true } } };
+    try {
+      await core.call({ type: "boot.commit" });
+      const first = await core.call({ type: "projects.add", folder: tempDir("worker-speed-first") });
+      const second = await core.call({ type: "projects.add", folder: tempDir("worker-speed-second") });
+      await core.call({ type: "settings.set", change: { key: "workerDefault", value: { provider: "codex", model: null, effort: null } } });
+      await core.call({ type: "settings.set", change: { key: "codexWorkersFollow", value: false } });
+      await core.call({ type: "bot.configure", botId: second.botId, codexWorkerFast: false });
+      const file = join(Layout.bot(dir, second.botId), "bot.json");
+      renameSync(file, file + ".original");
+      mkdirSync(file);
+      try { await expect(core.call(change)).rejects.toThrow(); }
+      finally { rmdirSync(file); renameSync(file + ".original", file); }
+      const fast = async (botId: string) => (await core.call({ type: "bot.settings", botId })).codexWorkers?.fast;
+      expect(await fast(first.botId)).toBe(true);
+      expect(await fast(second.botId)).toBe(false);
+      expect((await core.call({ type: "settings.get" })).codexWorkers.fast).toBe(true);
+      await core.kill();
+      core = new CoreHarness(dir, env(dir));
+      await core.call({ type: "boot.commit" });
+      await core.call(change);
+      expect(await fast(first.botId)).toBe(true);
+      expect(await fast(second.botId)).toBe(true);
+      await core.call({ type: "bot.configure", botId: second.botId, codexWorkerFast: false });
+      await core.call(change);
+      expect(await fast(second.botId)).toBe(false);
+    } finally { await core.kill(); }
+  }, 60_000);
+
   it("a project added after the defaults are set starts with them; apply-to-all resets older bots; the primary is the bot's own, else the app's", async () => {
     const dir = tempDir("engine-defaults");
     const c = new CoreHarness(dir, env(dir));

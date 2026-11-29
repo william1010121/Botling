@@ -60,6 +60,8 @@ export interface WorkerCoreOptions {
   /** IDs returned by this bot's last successful discovery of the destination engine. */
   advertisedModel?: (engine: Engine, id: string) => boolean;
   workerRoute?: () => { engine: Engine; model: string | null; effort?: string | null; configured?: boolean } | undefined;
+  /** Live choices for a different destination, when the coordinator's own adapter cached its launch settings. */
+  alternateWorkerDefaults?: (engine: Engine) => { model: string | null; effort: string | null };
   /** M7-O04 (F6): called around every app_handoff with the handoff itself as `run`; it may refuse (throw) or change `args`. Absent: `run`. */
   admit?(kind: WorkerAdapterKind, args: HandoffArgs, run: (startedBy?: StartedBy) => Promise<HandoffResult>): Promise<HandoffResult>;
   /** M7-O05 (item 5): called with every app_send_message once the worker is found. Undefined: not gated, the message goes on as the coordinator's own. Else the
@@ -450,7 +452,8 @@ export class WorkerCore implements WorkerHost {
     if (!adapter) throw new Error("Unsupported worker engine.");
     const model = args.model ?? (engine === fallback?.engine ? fallback?.model : undefined);
     const effort = args.effort ?? (engine === fallback?.engine ? fallback?.effort : undefined);
-    return { kind: adapter.kind, args: { ...args, engine, ...(model ? { model } : {}), ...(effort ? { effort } : {}) } };
+    const alternateDefaults = fallback?.configured && adapter.engine !== fallback.engine ? this.options.alternateWorkerDefaults?.(adapter.engine) : undefined;
+    return { kind: adapter.kind, configured: fallback?.configured === true, alternateDefaults, args: { ...args, engine, ...(model ? { model } : {}), ...(effort ? { effort } : {}) } };
   }
 
   /** app_handoff: a new worker on `adapter`, its first run started. Throws the refusal (nothing recorded). */

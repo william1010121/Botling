@@ -75,7 +75,7 @@ describe("a bot's choices against the app's defaults", () => {
     expect(defaultsChange(view(), app, "claude")).toEqual({ efforts: { claude: "high" }, model: "opus", subagentModel: "sonnet", subagentEffort: null });
     expect(defaultsChange(view(), app, "codex")).toEqual({ efforts: { codex: null }, codexModel: null, codexWorkers: { model: "gpt-6-luna", effort: "low", fast: true } });
     expect(defaultsChange(view(), app, "agy")).toEqual({ efforts: { agy: null }, agyModel: null, agyWorkerModel: "gemini-flash", agyWorkerEffort: null });
-    expect(defaultsChange(view(), app)).toMatchObject({ primary: null, efforts: { claude: "high", codex: null, agy: null }, model: "opus", codexWorkers: { model: "gpt-6-luna" }, agyWorkerModel: "gemini-flash" });
+    expect(defaultsChange(view(), app)).toMatchObject({ primary: null, efforts: { claude: "high", codex: null, agy: null }, model: "opus", codexModel: null, agyModel: null });
     // Codex workers with nothing chosen clear the bot's own choice.
     expect(defaultsChange(view(), settingsView({ codexWorkersFollow: true }), "codex").codexWorkers).toBeNull();
   });

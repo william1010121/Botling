@@ -264,7 +264,7 @@ function NewBots({ client, settings, change, bots, onOpenBot }: { client: Client
       </Row>
       <div className="mw-own">
         <button type="button" className="mw-own-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span>{own.length === 1 ? "1 bot uses its own settings" : `${own.length} bots use their own settings`}<span className="settings-hint">Change those in each bot’s panel. They are not shown here one by one.</span></span>
+          <span>{own.length === 1 ? "1 bot uses its own settings" : `${own.length} bots use their own settings`}<span className="settings-hint">Head choices that differ from the new bot defaults.</span></span>
           <span className="settings-hint">{open ? "Hide ▴" : "Show ▾"}</span>
         </button>
         {open && <div className="mw-own-list">
@@ -273,7 +273,7 @@ function NewBots({ client, settings, change, bots, onOpenBot }: { client: Client
               <span><strong>{entry.bot.name}</strong> <span className="settings-hint mw-own-diff">· {entry.words.join(" · ")}</span></span>
               <span className="mw-own-actions">
                 {onOpenBot && <button type="button" className="settings-link" onClick={() => onOpenBot(entry.bot.id)}>Open</button>}
-                <button type="button" className="settings-link" onClick={() => void useDefaults(entry)}>Use defaults</button>
+                <button type="button" className="settings-link" onClick={() => void useDefaults(entry)}>Use head defaults</button>
               </span>
             </div>
           ))}

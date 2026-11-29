@@ -51,6 +51,9 @@ const phaseOf = (phase: string | null): "commentary" | "final" | null => (phase 
 // Git requests, and the thread's tokens as differences; it turns the thread's notifications into the shared core's
 // WorkerEvents. The worker's state, its text, how its run ended, its report and the approvals table are the core's.
 
+/** Set by the coordinator after routing. A tool caller cannot supply this marker. */
+export const RESOLVED_WORKER_DEFAULTS = Symbol("resolved Codex worker defaults");
+
 /** What a Codex worker adapter uses of the app-server connection its coordinator owns. */
 export interface CodexWire {
   /** A JSON-RPC request; `reply` gets its result or error. */
@@ -157,8 +160,9 @@ export class CodexThreadAdapter implements WorkerAdapter {
     }
     w.thread ??= record.conversationId;
     w.isolatedGit = record.engineData.isolatedGit as IsolatedGitOwnership | undefined;
-    w.effort = codexEffort(record.engineData.effort);
-    w.chosenModel = typeof record.engineData.model === "string" && record.engineData.model ? record.engineData.model : null;
+    w.effort = this.effortOf(record);
+    w.chosenModel = typeof record.engineData.model === "string" ? record.engineData.model :
+      record.engineData.resolvedDefaults === true ? null : this.o.config.workerModel ?? this.o.config.model;
     return w;
   }
 
@@ -227,12 +231,19 @@ export class CodexThreadAdapter implements WorkerAdapter {
     const isolatedGit = request.args.isolatedGit;
     const effort = codexEffort(request.args.effort);
     const model = typeof request.args.model === "string" && request.args.model ? request.args.model : null;
+    const defaults = (request.args as { [RESOLVED_WORKER_DEFAULTS]?: { model: string | null; effort: string | null } })[RESOLVED_WORKER_DEFAULTS];
+    if (defaults) {
+      // Freeze the selected values, including an empty engine default, for this worker and its continuations.
+      return { engineData: { ...(isolatedGit ? { isolatedGit } : {}), resolvedDefaults: true,
+        model: model ?? defaults.model, effort: effort ?? defaults.effort } };
+    }
     return { engineData: { ...(isolatedGit ? { isolatedGit } : {}), ...(effort ? { effort } : {}), ...(model ? { model } : {}) } };
   }
 
   /** A worker's turn effort: its handoff's, else the Codex workers' setting, else the coordinator's. */
   private effortOf(record: Readonly<WorkerLedgerRecord>): string | null {
-    return codexEffort(record.engineData.effort) ?? this.o.config.workerEffort ?? this.o.config.effort ?? null;
+    return codexEffort(record.engineData.effort) ??
+      (record.engineData.resolvedDefaults === true ? null : this.o.config.workerEffort ?? this.o.config.effort ?? null);
   }
 
   runtime(record: Readonly<WorkerLedgerRecord>) {
@@ -273,7 +284,7 @@ export class CodexThreadAdapter implements WorkerAdapter {
       // The workers write where the coordinator may, as in 1.x (`writable_roots`).
       config: { "features.multi_agent": false, "agents.enabled": false, ...codexAutoRiskConfig(c.autoMode, c.bypassPermissions), ...writableRootsConfig(c.writableRoots) },
     };
-    const model = w.chosenModel ?? c.workerModel ?? c.model;
+    const model = w.chosenModel;
     if (model) params.model = model;
     // Fast mode: the priority service tier (`CodexWorkerDefaults.fast`).
     Object.assign(params, codexWorkerTier(c.workerFast));
@@ -314,7 +325,7 @@ export class CodexThreadAdapter implements WorkerAdapter {
     w.turnId = null;
     w.said = [];
     const params: Record<string, unknown> = { threadId: w.thread, input: [{ type: "text", text }] };
-    const effort = w.effort ?? this.o.config.workerEffort ?? this.o.config.effort;
+    const effort = w.effort;
     if (effort) params.effort = effort;
     if (w.reviewerNext) {
       params.approvalsReviewer = w.reviewerNext;
