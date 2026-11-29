@@ -19,7 +19,7 @@
    會自動套進 `shell.html`、展開 `data-diagram`、把本機圖片轉 base64、排版離線 KaTeX 數學、加點圖放大與 `aria-label`、**擋掉外連 URL／`<script>`／路徑越界**，並印出警告。把警告處理掉再交（最多修兩輪）。
 5. **交件前必做淺色＋深色截圖自檢**：
    `python3 '<skill-dir>/kit/shot.py' /絕對路徑/.bot/artifacts/<english-name>.html /tmp/report-check`
-   親自打開 `-light.png` 與 `-dark.png` 檢查：無重疊、無空白圖、無被截斷標籤、深淺色皆清晰可讀。
+   親自打開 `-light.png` 與 `-dark.png`。第三個參數可指定寬度，建議桌面用 `1280`，窄窗加驗 `420` 與 `680`。檢查表格與圖的捲動、展開細節後的留白、文字對比與標籤是否截斷。
 
 ## 寫作規則（為什麼：讀者只掃結論卡和各節標題）
 - **答案先行，第一句精簡。** 結論卡 `.vline` 第一句就是答案（「你問 X，答案是 Y」），**控制在約 80 個中文字（units）內**，不是背景、不是「本報告…」。只讀結論卡和各節標題，就要知道結論、意義、需要誰決定什麼。
@@ -28,14 +28,14 @@
   2. 影響（`.vimpact`，用讀者的單位：使用者、時間、金額、研究問題）；
   3. 最大風險與因應（`.vrisk`，**全卡最多 2 條**；風險句**不可與頁內圖表或數字矛盾**）；
   4. **「接下來」（`.plan`）**：只放**作者或團隊自己要做**的事（最多 3 步），不放要讀者決定的事；
-  5. **「需要你」（`.asks`）**：只放**必須由讀者拍板或幫忙**的決定（含對象與期限，不可與「接下來」重複）；沒有就寫 `<p class="noask">不需要你處理。</p>`。
+  5. **「需要你」（`.asks`）**：只放**必須由讀者拍板或幫忙**的決定（含對象與期限，不可與「接下來」重複）；沒有就寫 `<section class="asks noask" aria-label="需要你">不需要你處理。</section>`，以一行呈現並保留建置器的 `.asks` 檢查。
 - **結論卡數字可追溯。** 結論卡出現的每一個關鍵數字，都必須在正文圖表或收合區 `<details class="more">` 裡找得到出處與口徑，不可憑空冒出。
 - **副標定義口徑。** `.subtitle` 要交代統計範圍與口徑（例如「測試」算檔案還是案例、「行數」是否含測試與 git rename、資料時間窗或 commit 範圍）。
 - **兩份資料來源對不上時**：每一節只選**一個主要口徑／來源**，並把差異原因用一句話寫在收合區 `<details class="more">`，不要在正文讓兩個打架的數字並排。
 - **標題就是結論。** 每節 `<h2>` 寫成一句結論（約 22 字內，調查／說明類最多約 48 單位），例如「登入延後 1 週，原因是 API 限流」；`kicker` 才放主題。只讀各節標題要能串出整個論證。
-- **以圖為主，細節收起來。** 主體是「一張圖＋圖下一兩句說明」；基準檢查、限制、精確數值表、名詞表、重現方式、來源放進 `<details class="more">`。
+- **以圖為主，細節收起來。** 用圖和簡短比較卡直接呈現結論所需的證據。基準檢查、完整限制、精確數值表、名詞表、重現方式與來源放進 `<details class="more">`。
   - 主體不放數字表或文字長表（改成圖，精確值放收合區）；**唯一例外：純符號能力矩陣（只用 `●○◐✓✗—`，不含數字）可放主體**。
-  - **KPI 與圖可同節，但 KPI 不可重複圖裡已有的數字；全頁最多 1 組 `.blk-kpi`**。
+  - **KPI 與圖可同節，但 KPI 不可重複圖裡已有的數字；全頁最多 1 組 `.kpi-grid` 或 `.blk-kpi`**。
   - 主體每個清單最多 3 點、最多 1 個 callout、一節最多 2 張圖、全頁最多 8 張。一節一個重點。
 - **先講人話，術語首次定義（附白名單）。** 專案專有縮寫、模型或資料集名稱、指標符號第一次出現時，用白話括號定義（「留一受試者驗證（LOSO）」）或放進名詞表；**在結論卡內寫的括號定義算數**。常見通用縮寫（`HTML`、`CSS`、`JS`、`TS`、`JSON`、`API`、`CLI`、`URL`、`PNG`、`SVG`、`KB`、`MB`、`GB`、`HTTP`、`SQL`、`CPU`、`GPU`、`RAM`、`SSD`、`OS`、`UI`、`UX`、`PR`、`CI`、`CD`、`PDF`、`CSV`、`AI`、`ML`、`LLM`、`MCP`、`ACP`、`SDK`、`KPI`、`P50`/`P95`/`P99` 等）列入白名單，不需定義。同一件事全篇用同一個詞。
 - **每個數字有對照與意義。** 給比較基準（計畫、上一版、上週、隨機水準、論文分數）和單位，再說差距對讀者代表什麼：不是「準確率 92%」，而是「92%（現行 85%）：每 100 張多抓對 7 張」。能說「完成／未完成＋日期」就不要說「完成 80%」。
@@ -51,9 +51,13 @@
 ```html
 <main class="rp" lang="zh-Hant">
 <header class="rp-head">
-  <p class="eyebrow">Botling 報告 · 資料截至 2026-11-30</p>
+  <p class="eyebrow">Botling 技術報告</p>
   <h1>標題</h1>
   <p class="subtitle">口徑與範圍（例如：統計 2026-11-01–11-30 主幹提交，行數以 git --find-renames 計算、不含產生檔）</p>
+  <div class="rp-meta"><span class="pill">2026-11-30</span><span class="pill">App 3.3.0</span></div>
+  <div class="rp-tools">
+    <nav class="rp-jump" aria-label="跳轉章節"><a href="#findings">主要發現</a><a href="#checks">查核細節</a></nav>
+  </div>
 </header>
 <section class="verdict t-warn" aria-label="結論">
   <p class="vlabel"><span>結論</span><span class="pill t-warn">有風險</span><span class="vreason">一句原因</span></p>
@@ -69,11 +73,11 @@
 </section>
 <section class="asks"><h2>需要你</h2>
   <ol><li><i>1</i><p><b>只有要讀者自己決定的事</b><span>你 · 期限</span></p></li></ol>
-</section> <!-- 沒有就寫 <p class="noask">不需要你處理。</p> -->
+</section> <!-- 沒有就寫 <section class="asks noask" aria-label="需要你">不需要你處理。</section> -->
 
-<section class="sec">
+<section class="sec" id="findings">
   <header class="sh"><p class="kicker">主題</p><h2>這一節的結論</h2></header>
-  <figure class="blk blk-figure">
+  <figure class="blk blk-figure figure-card">
     <header class="bh"><h3>圖的行動標題</h3></header>
     <div class="fg">
       <img class="fg-l" alt="圖的文字描述" src="figs/x-light.png">
@@ -85,12 +89,20 @@
 </section>
 
 <p class="more-h">細節</p>
-<details class="more"><summary><span class="kicker">主題</span><h2>收合節結論</h2></summary>
+<details class="more" id="checks"><summary><span class="kicker">主題</span><h2>收合節結論</h2></summary>
   <section class="sec">…精確數值表、口徑差異說明、名詞表、來源…</section>
 </details>
 <footer class="rp-foot">Botling · 資料來源簡述</footer>
 </main>
 ```
+
+### 頁首、比較與圖文並排
+
+- **頁首**：`.eyebrow` 放文件類型，`.subtitle` 放口徑，`.rp-meta` 的 `.pill` 放日期、版本等查閱資訊。可在 `.rp-tools` 裡用 `.rp-jump` 放頁內連結（`href="#id"`）。外殼會在 `.rp-head` 補上展開／收合與深色切換，初始配色依 App 設定或系統偏好，切換只作用於當前頁面。
+- **比較卡**：用 `.grid-2` 或 `.grid-3` 直接排列 `<article class="layout-card">`，每張放一個標題和少量比較依據。窄窗會依欄數改成直排。需要不等寬欄位時用 `.row` 的 12 欄格線與 `.cell`，以 `style="--span:7"` 設寬度，其餘欄使用 `--span:5`。小節主題用 `.kicker`，有閱讀順序時可加 `<span class="sec-index">01</span>`。
+- **KPI 快覽**：可接在結論下方，用 `<dl class="kpi-grid"><div class="kpi"><dt>指標名稱</dt><dd class="kv"><b>3</b><small>階段</small></dd><dd class="kd"><span class="tg">口徑或對照</span></dd></div></dl>`。每頁一組，最多四項。舊的 `.blk-kpi .kpis` 仍可使用。
+- **圖表**：在 `.blk-figure` 加上 `.figure-card`，用 `.bh` 放圖名、`figcaption` 放讀圖要點。直向流程圖可用 `<div class="split-fig"><figure class="blk blk-figure figure-card">…</figure><aside class="layout-card">…</aside></div>` 並排圖與說明。窄窗自動改成直排。原生 SVG 放在 `.fl-wrap` 或 `.sq-wrap`，保留原圖尺寸，容器較窄時橫向捲動，點圖可放大。
+- **細節與表格**：`<details class="more">` 的 `summary` 後可直接放 `p`、`ul`、`pre`、`nav` 或 `.tbl-scroll`，也支援 `.sec` 和 `.overview`。表格使用 `.tbl-scroll > .tbl`，數字欄用 `.r`，置中欄用 `.c`。狀態用 `<span class="badge warn">有限</span>`，色調可選 `ok`、`warn`、`err`、`info` 或原本的 `t-*`。保留文字狀態，讓讀者也能在單色模式理解。
 
 其他可用區塊（放在 `.sec` 裡）：
 - **KPI 列**（全頁最多 1 組、最多 4 項，不重複圖內數字）：`<figure class="blk blk-kpi n4"><dl class="kpis"><div class="kpi"><dt>名稱</dt><dd class="kv"><b>1,172</b><small>秒</small></dd><dd class="kd"><span class="dl t-bad">+152s</span><span class="tg">對照說明</span></dd></div>…</dl></figure>`
