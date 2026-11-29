@@ -551,7 +551,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
     const dir = tempDir("send-m6-");
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ languageChoice: "en", promptLayout: { v2: "all" } }));
     const host = {
-      options: { dataDir: dir, languages: ["en"], plugins: null, runCommand: () => null, pluginOverrides: null },
+      options: { dataDir: dir, languages: ["en"], plugins: null, runCommand: () => null },
       profiles: [],
       plugins: { agentCommands: () => [], promptSlots: () => [], registry: { plugin: () => undefined } },
     };

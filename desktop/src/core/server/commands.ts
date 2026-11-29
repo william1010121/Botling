@@ -418,6 +418,7 @@ export class CoreCommands {
       else delete next.pendingCodexWorkerDefaults;
     }
     writeSettings(file, next);
+    if (change.key === "developerMode") this.host.scanComponents();
     if (change.key === "agyBypassPermissions" && before.agyBypassPermissions !== change.value) changeAgyPermissions(change.value);
     // botling.dev gives builds a fresh start after failures when developer mode is turned on again, and tells the developer
     // project's manager at once if awake, else at its next wake (`setDeveloperMode`).

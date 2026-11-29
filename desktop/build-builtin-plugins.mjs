@@ -16,9 +16,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const SOURCES_ONLY = new Set(["src", "test", "build.json", "node_modules"]);
 
 /**
- * `only` (plugin folder names): build just those, replacing only their folders in `outdir` and keeping the rest, e.g. botling.report
- * into <data dir>/plugin-overrides, which `Botling --build-report` uses from its next call on, and whose guide bots read from
- * their next report on (src/core/plugins/app-command.ts).
+ * `only` builds the named plugins into `outdir` and keeps the other folders there.
+ * To apply a build to the running app, use `desktop/scripts/push-builtin-plugin.sh botling.report` with Developer mode on.
  */
 export async function buildBuiltinPlugins({ root = here, outdir = join(root, "out/builtin-plugins"), browser = "chrome130", only = null } = {}) {
   root = resolve(root);

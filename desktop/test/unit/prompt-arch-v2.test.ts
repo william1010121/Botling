@@ -604,7 +604,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
       expect(ensureMaintainerSkill(dir)).toBeNull();
       const fake = {
         maintainerId: MAINTAINER_ID,
-        options: { dataDir: dir, pluginOverrides: null },
+        options: { dataDir: dir },
         plugins: { registry: { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] }, agentCommands: () => [] },
         skillPlace: CoreSend.prototype.skillPlace,
         specialSkillsReady: () => ({ dirs: [], linked: [] }),
@@ -620,7 +620,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
     try {
       const fake = {
         maintainerId: MAINTAINER_ID,
-        options: { dataDir: dir, pluginOverrides: null },
+        options: { dataDir: dir },
         plugins: { registry: { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] }, agentCommands: () => [] },
         skillPlace: CoreSend.prototype.skillPlace,
         specialSkillsReady: () => ({ dirs: [], linked: [] }),
@@ -662,7 +662,6 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
           checkCommand: "'/Apps/Botling 3' --check-plugin",
           shotCommand: "'/Apps/Botling 3' --component-shot",
           languages: ["en"],
-          pluginOverrides: null,
           ...(appDataDir ? { app: { pid: null, dataDir: appDataDir, bundle: null, request: async () => ({ ok: true }) } } : {}),
         },
         profiles: [],

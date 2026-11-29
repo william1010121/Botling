@@ -582,7 +582,7 @@ describe("when a push counts as older than the build (the shipped folder's time 
 });
 
 describe("push-builtin-plugin and a plugin with agent commands", () => {
-  it("says that the app's own flags run the build's copy of those commands", async () => {
+  it("says when the pushed app commands take effect", async () => {
     const desktop = tempDir("push-agent-desktop");
     plugin(join(desktop, "builtin-plugins"), "botling.report", "1.0.0", "src");
     const dataDir = tempDir("push-agent-data");
@@ -593,7 +593,7 @@ describe("push-builtin-plugin and a plugin with agent commands", () => {
       return folder;
     };
     await pushBuiltinPlugin({ name: "botling.report", desktopDir: desktop, dataDir, build, check: () => [], log: (line) => lines.push(line) });
-    expect(lines.some((line) => line.includes("agent commands"))).toBe(true);
+    expect(lines.some((line) => line.includes("agent commands") && line.includes("Developer mode") && line.includes("next invocation"))).toBe(true);
     const quiet: string[] = [];
     await pushBuiltinPlugin({ name: "botling.report", desktopDir: desktop, dataDir, build: async (name) => plugin(tempDir("push-agent-plain"), name, "1.0.0", "p"), check: () => [], log: (line) => quiet.push(line) });
     expect(quiet.some((line) => line.includes("agent commands"))).toBe(false);

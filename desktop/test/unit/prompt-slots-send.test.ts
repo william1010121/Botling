@@ -29,7 +29,7 @@ function send(run: (command: unknown) => string | null, known: unknown[] = comma
   const dataDir = tempDir("prompt-slots-send");
   if (settings) writeFileSync(Layout.settings(dataDir), JSON.stringify(settings));
   const host = {
-    options: { dataDir, languages: ["en"], plugins: null, runCommand: run, pluginOverrides: null },
+    options: { dataDir, languages: ["en"], plugins: null, runCommand: run },
     profiles: [],
     plugins: { agentCommands: () => known, promptSlots: () => slotEntries, registry: { plugin: () => undefined } },
   };

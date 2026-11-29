@@ -1,41 +1,34 @@
-// A command a plugin shipped with the app gives the bots (`contributes.agentCommands`, contributions.ts) and that the app runs as one
-// of its own flags (`Botling 3 --build-report body.html page.html`): the script that flag names, found in the built-in plugins.
-// Read before the app is ready, with no registry: only the shipped folder is looked in, never the user's plugin library.
-//
-// One exception, so a command's code can change without rebuilding or restarting the app: an override folder (main passes
-// `<data dir>/plugin-overrides`) laid out as the shipped one. A plugin there replaces the shipped plugin's script for a flag
-// only when it has the same name and declares the same flag as the shipped one: it can change how a command a shipped plugin
-// already gives works, never add a command or a flag. The script is required afresh by each run (one process per call), so a
-// rebuilt override takes effect on the next call (`node build-builtin-plugins.mjs --only botling.report --out <folder>`).
-//
-// The command's guide (its `docs`, botling.report's guide.md) comes from the same plugin as the script that runs, so the
-// rules a bot reads match the command it runs. Bots are told one stable path for it (`guideLink`, a symlink the core points at the
-// override's plugin folder or the shipped one), so the system prompt stays the same when an override comes or goes, and a rebuilt
-// guide is what the next report a bot writes reads: no new app build, no restart, no new Claude session.
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+// The app handles flags declared by shipped plugins before the registry starts. A pushed copy can
+// replace that same command and guide only after the registry's built-in override checks pass.
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { insidePlugin } from "./contributions";
+import type { PushedCopies } from "./overrides";
 import { isRegularFile } from "./types";
 
-interface Found { name: string; folder: string; script: string; docs: string | null }
+interface Found { name: string; id: string; folder: string; script: string; docs: string | null }
 
-/** The plugin in `root` that declares `flag` (its manifest name and absolute script path), with `name` only that one plugin. */
-function findCommand(root: string, flag: string, name?: string): Found | null {
-  let folders: string[] = [];
-  try { folders = readdirSync(root).filter((entry) => !entry.startsWith(".")).sort(); } catch { return null; }
-  for (const folder of folders) {
-    try {
-      const manifest = JSON.parse(readFileSync(join(root, folder, "package.json"), "utf8")) as { name?: unknown; ccb?: { contributes?: { agentCommands?: { flag?: unknown; script?: unknown; docs?: unknown }[] } } };
-      if (name !== undefined && manifest.name !== name) continue;
-      for (const command of manifest.ccb?.contributes?.agentCommands ?? []) {
-        if (command.flag === flag && typeof command.script === "string" && insidePlugin(command.script)) {
-          const docs = typeof command.docs === "string" && insidePlugin(command.docs) ? join(root, folder, command.docs) : null;
-          return { name: typeof manifest.name === "string" ? manifest.name : folder, folder: join(root, folder), script: join(root, folder, command.script), docs };
-        }
+function commandIn(folder: string, flag: string): Found | null {
+  try {
+    const manifest = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { name?: unknown; ccb?: { contributes?: { agentCommands?: { id?: unknown; flag?: unknown; script?: unknown; docs?: unknown }[] } } };
+    if (typeof manifest.name !== "string") return null;
+    for (const command of manifest.ccb?.contributes?.agentCommands ?? []) {
+      if (command.flag === flag && typeof command.id === "string" && typeof command.script === "string" &&
+          insidePlugin(command.script) && regularPluginFile(folder, command.script)) {
+        const docs = typeof command.docs === "string" && insidePlugin(command.docs) ? join(folder, command.docs) : null;
+        return { name: manifest.name, id: command.id, folder, script: join(folder, command.script), docs };
       }
-    } catch { /* not a plugin */ }
-  }
+    }
+  } catch { /* not a readable command */ }
   return null;
+}
+
+function regularPluginFile(folder: string, file: string): boolean {
+  try {
+    const path = join(folder, file);
+    const inside = relative(realpathSync.native(folder), realpathSync.native(path));
+    return inside.length > 0 && !isAbsolute(inside) && inside.split(sep)[0] !== ".." && isRegularFile(path);
+  } catch { return false; }
 }
 
 /**
@@ -51,26 +44,29 @@ export function shipsCommand(folder: string, id: string, flag: string): boolean 
   } catch { return false; }
 }
 
-/** The override of shipped plugin `name`'s `flag` in `overrides`, when it has one whose script is there (null: none). */
-function overrideOf(overrides: string | null | undefined, flag: string, name: string): Found | null {
-  const override = overrides ? findCommand(overrides, flag, name) : null;
-  return override && existsSync(override.script) ? override : null;
+function activeCommand(shipped: Found, flag: string, overrides?: PushedCopies | null): Found {
+  const pushed = overrides?.find(shipped.name, shipped.folder);
+  const command = pushed && commandIn(pushed.folder, flag);
+  if (command && command.id === shipped.id &&
+      (!shipped.docs || (command.docs && regularPluginFile(command.folder, relative(command.folder, command.docs))))) return command;
+  return shipped;
 }
 
-/** The script for `flag`: an override's for the same shipped plugin when there is one, else the shipped plugin's (null: none ships it). */
-export function appCommandScript(builtIns: string, flag: string, overrides?: string | null): string | null {
-  const shipped = findCommand(builtIns, flag);
-  if (!shipped) return null;
-  return overrideOf(overrides, flag, shipped.name)?.script ?? shipped.script;
+/** Resolves an existing shipped flag to an app command; the library cannot supply flags. */
+export function appCommandScript(builtIns: string, flag: string, overrides?: PushedCopies | null): string | null {
+  let folders: string[];
+  try { folders = readdirSync(builtIns).filter((entry) => !entry.startsWith(".")).sort(); } catch { return null; }
+  for (const name of folders) {
+    const shipped = commandIn(join(builtIns, name), flag);
+    if (shipped?.name === name) return activeCommand(shipped, flag, overrides).script;
+  }
+  return null;
 }
 
-/**
- * The plugin folder whose guide goes with `flag` of shipped plugin `plugin` (its folder `shippedFolder`): the override's, when
- * `overrides` has one for it (its script and guide both there), else the shipped one.
- */
-export function appCommandFolder(shippedFolder: string, plugin: string, flag: string, overrides?: string | null): string {
-  const override = overrideOf(overrides, flag, plugin);
-  return override?.docs && existsSync(override.docs) ? override.folder : shippedFolder;
+/** The folder of the shipped or validated pushed command. */
+export function appCommandFolder(shippedFolder: string, plugin: string, flag: string, overrides?: PushedCopies | null): string {
+  const shipped = commandIn(shippedFolder, flag);
+  return shipped?.name === plugin ? activeCommand(shipped, flag, overrides).folder : shippedFolder;
 }
 
 /**
@@ -97,13 +93,11 @@ export function guideLink(link: string, target: string): string {
   }
 }
 
-/**
- * The path bots are told for a shipped command's guide (`docs`, absolute, inside the shipped plugin `folder`):
- * `<guides>/<plugin>/<docs inside the plugin>`, through a link to the plugin folder whose script the command runs (an override's
- * in `overrides`, else the shipped one), re-pointed on every call. The path stays the same when an override comes or goes, so the
- * prompt that names it does too.
- */
-export function commandGuidePath(command: { plugin: string; folder: string; flag: string; docs: string }, guides: string, overrides?: string | null): string {
-  const target = appCommandFolder(command.folder, command.plugin, command.flag, overrides);
-  return join(guideLink(join(guides, command.plugin), target), relative(command.folder, command.docs));
+/** The guide goes through a stable link to the folder of the command that runs. */
+export function commandGuidePath(command: { plugin: string; folder: string; flag: string; docs: string }, guides: string, overrides?: PushedCopies | null): string {
+  const shipped = commandIn(command.folder, command.flag);
+  const active = shipped?.name === command.plugin ? activeCommand(shipped, command.flag, overrides) : null;
+  const target = active?.folder ?? command.folder;
+  const docs = active?.docs ?? command.docs;
+  return join(guideLink(join(guides, command.plugin), target), relative(target, docs));
 }

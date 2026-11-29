@@ -300,7 +300,7 @@ describe("botling.report free-form builder and native diagram tool", () => {
     expect(existsSync(outPath)).toBe(false);
   });
 
-  it("wires --build-report through runBuildReportCommand (including plugin-overrides)", () => {
+  it("wires --build-report through runBuildReportCommand (ignoring the old unstamped override folder)", () => {
     const dir = tempDir("report-cli-wire");
     const builtIns = join(dir, "builtins");
     const pluginDir = join(builtIns, "botling.report");
@@ -316,7 +316,7 @@ describe("botling.report free-form builder and native diagram tool", () => {
     expect(code1).toBe(0);
     expect(out).toBe("shipped:body.html,out.html");
 
-    // Override takes precedence when BOTLING_APP_DATA_DIR is set.
+    // The old override path has no stamp and must never supply executable code.
     const dataDir = join(dir, "data");
     const overDir = join(dataDir, "plugin-overrides", "botling.report");
     mkdirSync(overDir, { recursive: true });
@@ -329,7 +329,7 @@ describe("botling.report free-form builder and native diagram tool", () => {
     out = "";
     const code2 = runBuildReportCommand(["--diagram", "a.json"], builtIns, { BOTLING_APP_DATA_DIR: dataDir }, { stdout: (s) => { out += s; }, stderr: () => {} });
     expect(code2).toBe(0);
-    expect(out).toBe("override:--diagram,a.json");
+    expect(out).toBe("shipped:--diagram,a.json");
 
     const hiddenSource = readFileSync(join(desktop, "src", "main", "hidden-mode.ts"), "utf8");
     expect(hiddenSource).toContain("--build-report");

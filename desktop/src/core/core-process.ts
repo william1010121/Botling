@@ -208,9 +208,8 @@ export function coreProcessOptions(parts: CoreProcessParts): CoreOptions {
   // (main names itself in BOTLING_APP_COMMAND), or Node on the plugin's script in a headless core.
   const appCommand = env.BOTLING_APP_COMMAND || null;
   const nodeLine = (script: string) => `${checkNode.env?.ELECTRON_RUN_AS_NODE ? "ELECTRON_RUN_AS_NODE=1 " : ""}${quote(checkNode.command)} ${quote(script)}`;
-  const runCommand = ({ script, flag }: { script: string; flag: string }) => (appCommand ? `${appCommand} ${flag}` : nodeLine(script));
-  // The app's flag takes a rebuilt plugin's script from <data dir>/plugin-overrides (main/main.ts); its guide comes from there too.
-  const pluginOverrides = appCommand && env.BOTLING_APP_DATA_DIR ? join(env.BOTLING_APP_DATA_DIR, "plugin-overrides") : null;
+  const runCommand = ({ script, flag }: { script: string; flag: string }) =>
+    appCommand ? `env BOTLING_SERVER_DATA_DIR=${quote(dataDir)} ${appCommand} ${flag}` : nodeLine(script);
   // The plugins shipped with the app (step M11): main names them, a headless core reads out/builtin-plugins.
   const builtinPlugins = env.BOTLING_BUILTIN_PLUGINS || join(outDir, "builtin-plugins");
   const checkCommand = env.BOTLING_CHECK_COMMAND ? env.BOTLING_CHECK_COMMAND : nodeLine(checkScript);
@@ -263,7 +262,6 @@ export function coreProcessOptions(parts: CoreProcessParts): CoreOptions {
     checkCommand,
     shotCommand: env.BOTLING_SHOT_COMMAND || null,
     runCommand,
-    pluginOverrides,
     // Tests: hold the first chat.snapshot this long, so the page shows its input box before its first state.
     firstSnapshotDelayMs: envNumber(env.BOTLING_TEST_FIRST_SNAPSHOT_MS, 0),
     languages: env.BOTLING_LANGUAGES ? env.BOTLING_LANGUAGES.split(",").filter(Boolean) : undefined,

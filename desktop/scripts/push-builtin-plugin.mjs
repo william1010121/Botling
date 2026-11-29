@@ -1,7 +1,7 @@
 // `desktop/scripts/push-builtin-plugin.sh <name> [--data-dir <core data folder>]`: update a built-in plugin (desktop/builtin-plugins/<name>)
 // in the running app, with no rebuild of the app and no restart. It builds the plugin from this checkout, checks the built folder with
 // the plugin check, and puts it into `<core data>/builtin-overrides` (src/core/plugins/overrides.ts holds the rules and the layout);
-// the app takes it at its next 1.5 s scan: program part swapped in the plugin host, web part loaded again in the chat page, open frames
+// the app takes it when its folder watch notices the push: program part swapped in the plugin host, web part loaded again in the chat page, open frames
 // loaded again in place. `--remove` brings the app's own copy back. Only a plugin the app ships can be pushed; the core is not.
 //
 // The default core data folder is Botling 3's (`~/Library/Application Support/Botling 3/server`); another one (a dev trial, a test) goes
@@ -163,9 +163,7 @@ export async function pushBuiltinPlugin({ name, desktopDir, dataDir, build, chec
     const problems = (check ?? ((folder) => checkWithCli(desktopDir, folder)))(built);
     if (problems.length) throw new Error(`${name}: the built plugin fails the plugin check, nothing was pushed:\n  ${problems.join("\n  ")}`);
     const placed = placeOverride({ built, name, root: join(dataDir, "builtin-overrides"), ...(now !== undefined ? { now } : {}) });
-    // A command the app runs as its own flag (botling.report's --build-report) is found in the build's own folder before the app is
-    // ready, with no registry: a push does not move it (src/core/plugins/app-command.ts has its own override folder for that).
-    if (agentCommandsOf(built) > 0) log(`${name}: it declares agent commands that the app runs from its own build's folder; a push does not change those (see src/core/plugins/app-command.ts, plugin-overrides). Its panels and program part are updated.`);
+    if (agentCommandsOf(built) > 0) log(`${name}: with Developer mode on, the shipped agent commands use the validated push on the next invocation and the core refreshes their guides on its next scan.`);
     return placed;
   } finally {
     done();
@@ -188,13 +186,13 @@ async function main(argv) {
   const root = join(dataDir, "builtin-overrides");
   if (remove) {
     removeOverride({ name, root });
-    console.log(`${name}: the pushed copy is removed; the app's own copy runs again from its next scan (about 2 s).`);
+    console.log(`${name}: the pushed copy is removed; the app's own copy runs again on its next scan.`);
     return;
   }
   const desktopDir = resolve(here, "..");
   const result = await pushBuiltinPlugin({ name, desktopDir, dataDir });
   console.log(`${name}: ${result.changed ? "pushed" : "already pushed (same build)"} ${result.dir} to ${root}`);
-  console.log("The running app takes it at its next scan (about 2 s): no rebuild, no restart. It runs only while the app's Developer mode (Settings) is on. A newer app build drops it by itself; --remove drops it now.");
+  console.log("The folder watch applies it without an app rebuild or restart. The reconciliation scan runs every 60 s by default. It runs only while the app's Developer mode (Settings) is on. A newer app build drops it by itself; --remove drops it now.");
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
