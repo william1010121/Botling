@@ -250,10 +250,10 @@ export class BotWorkers {
       workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
       alternateWorkerDefaults: engine => {
         const choices = this.owner.choices();
-        if (engine === "claude") return { model: choices.subagentModel, effort: choices.subagentEffort };
-        if (engine === "agy") return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort };
+        if (engine === "claude") return { model: choices.subagentModel, effort: choices.subagentEffort, headModel: choices.model };
+        if (engine === "agy") return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort, headModel: this.owner.settingsView().agyModel };
         const { workerModel, workerEffort } = codexWorkerConfig(choices.codexWorkers);
-        return { model: workerModel ?? null, effort: workerEffort ?? null };
+        return { model: workerModel ?? null, effort: workerEffort ?? null, headModel: this.ctx.heads.codexModel };
       },
       store: new WorkerLedger(this.workerLedgerFile, legacy),
       projected: (record) => this.projectWorker(record),

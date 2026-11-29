@@ -60,8 +60,8 @@ export interface WorkerCoreOptions {
   /** IDs returned by this bot's last successful discovery of the destination engine. */
   advertisedModel?: (engine: Engine, id: string) => boolean;
   workerRoute?: () => { engine: Engine; model: string | null; effort?: string | null } | undefined;
-  /** Current bot preferences for an awake Codex coordinator whose adapter cached its launch settings. */
-  alternateWorkerDefaults?: (engine: Engine) => { model: string | null; effort: string | null };
+  /** Destination preferences used when the route inherits its model or an awake Codex adapter needs fresh defaults. */
+  alternateWorkerDefaults?: (engine: Engine) => { model: string | null; effort: string | null; headModel?: string | null };
   /** M7-O04 (F6): called around every app_handoff with the handoff itself as `run`; it may refuse (throw) or change `args`. Absent: `run`. */
   admit?(kind: WorkerAdapterKind, args: HandoffArgs, run: (startedBy?: StartedBy) => Promise<HandoffResult>): Promise<HandoffResult>;
   /** M7-O05 (item 5): called with every app_send_message once the worker is found. Undefined: not gated, the message goes on as the coordinator's own. Else the
@@ -445,16 +445,23 @@ export class WorkerCore implements WorkerHost {
   }
 
   /** Resolve the destination before the provider validates its own arguments. Continuations use the ledger. */
-  route(args: HandoffArgs) {
+  route(args: HandoffArgs, coordinatorModel?: string | null) {
     const fallback = this.options.workerRoute?.();
-    const engine = args.engine === undefined ? fallback?.engine ?? this.options.adapters[0]!.engine : args.engine;
+    const coordinator = this.options.adapters[0]!.engine;
+    const engine = args.engine === undefined ? fallback?.engine ?? coordinator : args.engine;
     const adapter = this.options.adapters.find(candidate => candidate.engine === engine && candidate.kind !== "component-editor");
     if (!adapter) throw new Error("Unsupported worker engine.");
-    const model = args.model ?? (engine === fallback?.engine ? fallback?.model : undefined);
-    const effort = args.effort ?? (engine === fallback?.engine ? fallback?.effort : undefined);
+    const route = fallback?.engine === engine ? fallback : undefined;
+    const model = args.model ?? route?.model;
     // 3.2.3 routes omit effort and keep the original adapter fallback. Edited routes carry an explicit effort or null.
     const configured = fallback?.effort !== undefined;
-    const alternateDefaults = configured && adapter.kind === "codex-thread" ? this.options.alternateWorkerDefaults?.(adapter.engine) : undefined;
+    const compareInheritedModel = route?.effort && !route.model && typeof args.model === "string";
+    const alternateDefaults = configured && (adapter.kind === "codex-thread" || compareInheritedModel)
+      ? this.options.alternateWorkerDefaults?.(adapter.engine) : undefined;
+    const headModel = engine === coordinator && coordinatorModel !== undefined ? coordinatorModel : alternateDefaults?.headModel;
+    const routeModel = route?.model ?? alternateDefaults?.model ?? headModel;
+    // The route's effort belongs to its selected model. An independent adapter fallback still applies.
+    const effort = args.effort ?? (args.model == null || (typeof args.model === "string" && args.model.trim() === routeModel) ? route?.effort : undefined);
     return { kind: adapter.kind, configured, alternateDefaults, args: { ...args, engine, ...(model ? { model } : {}), ...(effort ? { effort } : {}) } };
   }
 

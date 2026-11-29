@@ -161,6 +161,9 @@ it.each(["claude", "agy"] as const)("sends the %s head's Codex model and effort 
     expect(await dispatch({ model })).toEqual({ model, effort });
     expect(await dispatch({ model: other })).toEqual({ model: other, effort: "low" });
     expect(await dispatch({ model: other, effort: "xhigh" })).toEqual({ model: other, effort: "xhigh" });
+    writeSettings(settings, { workerRoutes: { [coordinator]: { engine: "codex", model: null, effort } } });
+    expect(await dispatch({ model: other })).toEqual({ model: other, effort });
+    expect(await dispatch({ model })).toEqual({ model, effort: "low" });
   } finally { await host.close(); await bot.shutdown({ tidy: false }); }
 });
 

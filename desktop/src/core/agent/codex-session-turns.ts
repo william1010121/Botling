@@ -559,7 +559,7 @@ export class CodexSessionTurns {
       let defaultModel = this.config.workerModel ?? this.config.model;
       if (!args.role) {
         let route;
-        try { route = this.core.route(args); }
+        try { route = this.core.route(args, this.config.model); }
         catch (error) { return [{ kind: "write", value: reply({ error: (error as Error).message }, false) }]; }
         configured = route.configured;
         if (configured && route.kind === "codex-thread") {
