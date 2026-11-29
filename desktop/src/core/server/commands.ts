@@ -393,7 +393,7 @@ export class CoreCommands {
     }
     const workers = appliedCodexWorkers(next);
     if ((change.key === "codexWorkers" || change.key === "codexWorkersFollow") && JSON.stringify(workers) !== JSON.stringify(appliedCodexWorkers(before))) {
-      for (const bot of this.bots.values()) bot.applyEngineDefaults({ codexWorkers: codexWorkersJSON(workers) });
+      for (const bot of this.bots.values()) bot.applyEngineDefaults(settingsView(next).workerDefault ? { codexWorkerFast: workers.fast } : { codexWorkers: codexWorkersJSON(workers) });
     }
     // The Antigravity workers' defaults go to every bot as the Claude subagents' do (each worker reads its bot's at its start).
     for (const key of ["agyWorkerModel", "agyWorkerEffort"] as const) {

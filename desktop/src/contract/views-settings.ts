@@ -165,6 +165,11 @@ export const Effort = z.enum(["low", "medium", "high", "xhigh", "max"]);
 export const ModelId = z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:\/\[\]-]+$/);
 /** A bot's settled face colour: #RRGGBB and the avatar shape it was settled on. */
 export const HeldBotColor = z.strictObject({ avatar: z.string().max(40), color: z.string().regex(/^#[0-9A-Fa-f]{6}$/) });
+export const WorkerPreference = z.strictObject({
+  provider: Engine.nullable(), model: ModelId.nullable(), effort: Effort.nullable(),
+}).refine(value => value.provider === null ? value.model === null && value.effort === null
+  : value.provider === "claude" || value.effort !== "max", "Choose a model and effort supported by the worker provider.");
+export type WorkerPreference = z.infer<typeof WorkerPreference>;
 export const WorkerRoute = z.strictObject({ engine: Engine, model: ModelId.nullable() });
 export const WorkerRoutes = z.strictObject({ claude: WorkerRoute.optional(), codex: WorkerRoute.optional(), agy: WorkerRoute.optional() });
 export type WorkerRoutes = z.infer<typeof WorkerRoutes>;
@@ -199,6 +204,7 @@ export const SettingsView = z.strictObject({
   codexWorkersFollow: z.boolean(),
   codexWorkers: z.strictObject({ model: z.string().max(200).nullable(), effort: Effort.nullable(), fast: z.boolean().nullable() }),
   /** Antigravity workers' model new bots start with (settings.json `agyWorkerModelDefault`); null: the same as the head. */
+  workerDefault: WorkerPreference.optional(),
   workerRoutes: WorkerRoutes.optional(),
   agyWorkerModel: z.string().max(200).nullable().default(null),
   /** Antigravity workers' effort new bots start with (`agyWorkerEffortDefault`; low, medium or high); null: the head's. */
@@ -262,6 +268,7 @@ export const SettingsChange = z.discriminatedUnion("key", [
   z.strictObject({ key: z.literal("agyBypassPermissions"), value: z.boolean() }),
   z.strictObject({ key: z.literal("codexWorkersFollow"), value: z.boolean() }),
   z.strictObject({ key: z.literal("codexWorkers"), value: z.strictObject({ model: ModelId.nullable(), effort: Effort.nullable(), fast: z.boolean().nullable() }) }),
+  z.strictObject({ key: z.literal("workerDefault"), value: WorkerPreference }),
   z.strictObject({ key: z.literal("workerRoute"), value: z.strictObject({ coordinator: Engine, route: WorkerRoute }) }),
   z.strictObject({ key: z.literal("agyWorkerModel"), value: ModelId.nullable() }),
   z.strictObject({ key: z.literal("agyWorkerEffort"), value: Effort.nullable() }),
@@ -351,6 +358,7 @@ export type UsageView = z.infer<typeof UsageView>;
 /** A bot's own choices (bot.json): its heads, its model and effort, its subagents' model, Codex's model. */
 
 export const BotSettingsView = z.strictObject({
+  workerOverride: WorkerPreference.nullable().optional(),
   botId: id,
   engines: z.array(z.enum(["claude", "codex", "agy"])).min(1).max(3),
   /** The bot's own primary engine; null: it follows the app's default. */

@@ -74,9 +74,11 @@ export function engineChoices(view: BotSettingsView, settings: SettingsView | nu
 /** What a bot sets its own way, in short ("Claude workers’ model: Sonnet"), for the engines it has and its primary. */
 export function ownChoices(view: BotSettingsView, settings: SettingsView): string[] {
   const words: string[] = [];
+  if (view.workerOverride) words.push("Custom worker settings");
   if (view.primary) words.push(`Primary: ${ENGINE_NAMES[view.primary]}`);
   for (const engine of view.engines) {
     for (const choice of engineChoices(view, settings, engine)) {
+      if (choice.field === "workerModel" || choice.field === "workerEffort") continue;
       if (choice.own) words.push(`${ENGINE_NAMES[engine]} ${FIELD_LABELS[choice.field].toLowerCase()}: ${choiceLabel(engine, choice.field, choice.value)}`);
     }
   }
@@ -105,7 +107,7 @@ export function defaultsChange(view: BotSettingsView, settings: SettingsView, en
     Object.assign(change, { codexModel: defaults.models.codex, codexWorkers: app.model || app.effort || app.fast !== null ? app : null });
   }
   if (engines.includes("agy")) Object.assign(change, { agyModel: defaults.models.agy, agyWorkerModel: settings.agyWorkerModel, agyWorkerEffort: settings.agyWorkerEffort });
-  if (!engine) change.primary = null;
+  if (!engine) { change.primary = null; change.workerOverride = null; }
   return change;
 }
 

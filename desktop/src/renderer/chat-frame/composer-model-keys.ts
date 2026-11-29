@@ -6,7 +6,7 @@
  */
 export const COMPOSER_MODEL_KEYS: readonly string[] = [
   "model", "codexModel", "agyModel", "effort",
-  "subagentModel", "subagentEffort", "codexWorkers", "agyWorkerModel", "agyWorkerEffort", "efforts",
+  "efforts",
 ];
 
 /**

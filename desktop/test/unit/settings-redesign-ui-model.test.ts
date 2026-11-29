@@ -52,7 +52,7 @@ describe("a bot's choices against the app's defaults", () => {
     const own = view({ model: "haiku", efforts: { claude: "high", codex: null, agy: null }, subagentModel: "sonnet", codexWorkers: { model: "gpt-6-luna", effort: "low", fast: true }, agyWorkerModel: null, agyWorkerEffort: "low", primary: "codex" });
     expect(engineChoices(own, app, "claude").filter((row) => row.own)).toEqual([{ engine: "claude", field: "model", value: "haiku", appDefault: "opus", own: true }]);
     expect(engineChoices(own, app, "agy").filter((row) => row.own).map((row) => row.field)).toEqual(["workerModel", "workerEffort"]);
-    expect(ownChoices(own, app)).toEqual(["Primary: Codex", "Claude head model: Haiku", "Antigravity workers’ model: Same as head", "Antigravity workers’ effort: Low"]);
+    expect(ownChoices(own, app)).toEqual(["Primary: Codex", "Claude head model: Haiku"]);
   });
 
   it("compares Codex workers with none while the app follows config.toml", () => {

@@ -126,26 +126,22 @@ describe("Settings' model, effort and permission choices", () => {
     const { host, done } = await render(createElement(SettingsSheet, { client: fakeClient(raw, sent, undefined, { claudeAutoCompactWindow: 300_000 }), settings: null, bot: null, plugins: null, initialSection: "models", onClose() {} }));
     try {
       expect(host.querySelector('input[type="text"]')).toBeNull();
-      expect(options(select(host, "Claude workers model"))).toEqual(["", "haiku", "sonnet", "opus", "__custom__"]);
-      expect(radios(host, "Claude workers effort").map((radio) => radio.textContent)).toEqual(["Same", "Low", "Medium", "High", "Extra high", "Max"]);
-      await pick(host, "Claude workers effort", "High");
-      expect(sent.at(-1)).toMatchObject({ type: "settings.set", change: { key: "subagentEffort", value: "high" } });
-      // The auto-compact window from ~/.claude/settings.json, read-only.
+      expect(host.textContent).toContain("Existing worker settings");
+      await choose(select(host, "Worker provider"), "claude");
+      expect(options(select(host, "Worker model"))).toEqual(["", "haiku", "sonnet", "opus", "__custom__"]);
+      await pick(host, "Worker effort", "High");
+      expect(sent.at(-1)).toMatchObject({ change: { key: "workerDefault", value: { provider: "claude", model: null, effort: "high" } } });
       expect(host.querySelector('[aria-label="Auto-compact window"]')?.textContent).toBe("300K");
       await tab(host, "Codex");
-      // The Codex list, after "Same as head", and the saved model it does not have.
-      const workers = select(host, "Codex workers model");
-      expect(options(workers)).toEqual(["", "gpt-6-luna", "gpt-6-sol", "gpt-5-old"]);
-      expect(workers.value).toBe("gpt-5-old");
-      expect(workers.options[1].textContent).toBe("GPT-6 Luna (default)");
-      await choose(workers, "gpt-6-sol");
-      expect(sent.at(-1)).toMatchObject({ type: "settings.set", change: { key: "codexWorkers", value: { model: "gpt-6-sol" } } });
-      expect(select(host, "Codex workers model").value).toBe("gpt-6-sol");
-      expect(radios(host, "Codex workers effort").map((radio) => radio.textContent)).toEqual(["Same", "Low", "Medium", "High", "Extra high"]);
-      await pick(host, "Codex workers effort", "Extra high");
-      expect(sent.at(-1)).toMatchObject({ change: { key: "codexWorkers", value: { model: "gpt-6-sol", effort: "xhigh" } } });
+      expect(select(host, "Worker provider").value).toBe("claude");
+      await choose(select(host, "Worker provider"), "codex");
+      expect(radios(host, "Worker effort").map(radio => radio.textContent)).toEqual(["Default", "Low", "Medium", "High", "Extra high"]);
+      expect(host.querySelectorAll('select[aria-label="Worker model"]')).toHaveLength(1);
+      await choose(select(host, "Worker model"), "gpt-6-sol");
+      await pick(host, "Worker effort", "Extra high");
+      expect(sent.at(-1)).toMatchObject({ change: { key: "workerDefault", value: { provider: "codex", model: "gpt-6-sol", effort: "xhigh" } } });
       await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Codex workers fast mode"]')!.click());
-      expect(sent.at(-1)).toMatchObject({ change: { key: "codexWorkers", value: { model: "gpt-6-sol", effort: "xhigh", fast: true } } });
+      expect(sent.at(-1)).toMatchObject({ change: { key: "codexWorkers", value: { fast: true } } });
       expect(options(select(host, "Component editor's model"))).toEqual(["haiku", "sonnet", "opus", "__custom__"]);
       await choose(select(host, "Component editor's model"), "opus");
       expect(sent.at(-1)).toMatchObject({ change: { key: "componentEditorModel", value: "opus" } });
@@ -155,29 +151,29 @@ describe("Settings' model, effort and permission choices", () => {
   it("Models & workers: any Claude model id can be typed in (workers, head, component editor); a bad one is refused and not sent", async () => {
     const sent: any[] = [];
     const type = async (input: HTMLInputElement, text: string, key: string) => { await typeInto(input, text); await press(input, key); };
-    const { host, done } = await render(createElement(SettingsSheet, { client: fakeClient({ subagentModelDefault: "claude-fable-5-2" }, sent), settings: null, bot: null, plugins: null, initialSection: "models", onClose() {} }));
+    const { host, done } = await render(createElement(SettingsSheet, { client: fakeClient({ workerDefault: {provider:"claude",model:"claude-fable-5-2",effort:null} }, sent), settings: null, bot: null, plugins: null, initialSection: "models", onClose() {} }));
     try {
       // A saved custom id shows as itself, beside the three quick picks.
-      const workers = select(host, "Claude workers model");
+      const workers = select(host, "Worker model");
       expect(workers.value).toBe("claude-fable-5-2");
       expect(options(workers)).toEqual(["", "haiku", "sonnet", "opus", "claude-fable-5-2", "__custom__"]);
       expect(host.querySelector('input[type="text"]')).toBeNull();
       // "Custom model…" opens a box; a value that is not a Claude model is refused with the reason and nothing is sent.
       const before = sent.length;
       await choose(workers, "__custom__");
-      const box = () => host.querySelector<HTMLInputElement>('input[aria-label="Claude workers model: custom model id"]')!;
+      const box = () => host.querySelector<HTMLInputElement>('input[aria-label="Worker model: custom model id"]')!;
       expect(box().value).toBe("claude-fable-5-2");
       await type(box(), "gpt-6-luna", "Enter");
       expect(host.querySelector('[role="alert"]')?.textContent).toMatch(/Not a Claude model/);
       expect(sent.slice(before).filter((cmd) => cmd.type === "settings.set")).toEqual([]);
       // A full id is saved and the box closes, and the saved value is the list's selection.
       await type(box(), "claude-haiku-5-5", "Enter");
-      expect(sent.at(-1)).toMatchObject({ type: "settings.set", change: { key: "subagentModel", value: "claude-haiku-5-5" } });
+      expect(sent.at(-1)).toMatchObject({ type: "settings.set", change: { key: "workerDefault", value: { provider: "claude", model: "claude-haiku-5-5" } } });
       expect(host.querySelector('input[type="text"]')).toBeNull();
-      expect(select(host, "Claude workers model").value).toBe("claude-haiku-5-5");
+      expect(select(host, "Worker model").value).toBe("claude-haiku-5-5");
       // Escape closes the box without saving.
       const count = sent.length;
-      await choose(select(host, "Claude workers model"), "__custom__");
+      await choose(select(host, "Worker model"), "__custom__");
       await type(box(), "claude-opus-5-5", "Escape");
       expect(host.querySelector('input[type="text"]')).toBeNull();
       expect(sent.length).toBe(count);
@@ -196,12 +192,13 @@ describe("Settings' model, effort and permission choices", () => {
     const { host, done } = await render(createElement(SettingsSheet, { client: fakeClient({}, sent), settings: null, bot: null, plugins: null, initialSection: "models", onClose() { closed++; } }));
     try {
       const saved = () => sent.filter((cmd) => cmd.type === "settings.set");
-      const label = "Claude workers model";
+      await choose(select(host, "Worker provider"), "claude");
+      const label = "Worker model";
       // Leaving the box with a valid id saves it; with one that is not Claude's saves nothing and says why.
       await choose(select(host, label), "__custom__");
       await typeInto(box(host, label)!, "claude-opus-5-5[1m]");
       await leave(box(host, label)!);
-      expect(saved().at(-1)).toMatchObject({ change: { key: "subagentModel", value: "claude-opus-5-5[1m]" } });
+      expect(saved().at(-1)).toMatchObject({ change: { key: "workerDefault", value: { provider: "claude", model: "claude-opus-5-5[1m]" } } });
       expect(box(host, label)).toBeNull();
       const count = saved().length;
       await choose(select(host, label), "__custom__");
@@ -215,7 +212,7 @@ describe("Settings' model, effort and permission choices", () => {
       expect(saved().length).toBe(count);
       expect(box(host, label)).not.toBeNull();
       await press(box(host, label)!, "Enter");
-      expect(saved().at(-1)).toMatchObject({ change: { key: "subagentModel", value: "claude-haiku-5-5" } });
+      expect(saved().at(-1)).toMatchObject({ change: { key: "workerDefault", value: { provider: "claude", model: "claude-haiku-5-5" } } });
       // Esc in the box closes the box and does not reach Settings' own Esc (which closes the sheet).
       await choose(select(host, label), "__custom__");
       await press(box(host, label)!, "Escape");
@@ -248,7 +245,7 @@ describe("Settings' model, effort and permission choices", () => {
       expect([...host.querySelectorAll('[aria-label="From config.toml"]')].map((cell) => cell.textContent)).toEqual(["gpt-6-sol", "High", "Fast"]);
       await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Follow ~/.codex/config.toml"]')!.click());
       expect(sent.at(-1)).toMatchObject({ change: { key: "codexWorkersFollow", value: false } });
-      expect(host.querySelector('select[aria-label="Codex workers model"]')).not.toBeNull();
+      expect(host.querySelector('input[aria-label="Codex workers fast mode"]')).not.toBeNull();
     } finally { await done(); }
   });
 
@@ -257,17 +254,17 @@ describe("Settings' model, effort and permission choices", () => {
     const { host, done } = await render(createElement(SettingsSheet, { client: fakeClient({}, sent), settings: null, bot: null, plugins: null, initialSection: "models", onClose() {} }));
     try {
       await tab(host, "Antigravity");
-      await choose(select(host, "Default worker provider"), "codex");
-      const model = select(host, "Default worker model");
+      await choose(select(host, "Worker provider"), "codex");
+      const model = select(host, "Worker model");
       expect(options(model)).toContain("gpt-6-sol");
       await choose(model, "gpt-6-sol");
       expect(sent.filter(command => command.type === "settings.set").at(-1).change).toEqual({
-        key: "workerRoute", value: { coordinator: "agy", route: { engine: "codex", model: "gpt-6-sol" } },
+        key: "workerDefault", value: { provider: "codex", model: "gpt-6-sol", effort: null },
       });
       await tab(host, "Codex");
-      expect(select(host, "Default worker provider").value).toBe("codex");
+      expect(select(host, "Worker provider").value).toBe("codex");
       await tab(host, "Antigravity");
-      expect(select(host, "Default worker model").value).toBe("gpt-6-sol");
+      expect(select(host, "Worker model").value).toBe("gpt-6-sol");
     } finally { await done(); }
   });
 
@@ -277,12 +274,13 @@ describe("Settings' model, effort and permission choices", () => {
     try {
       await tab(host, "Antigravity");
       expect(host.textContent).toContain("Workers: Preview");
-      expect(radios(host, "Antigravity workers effort").map((radio) => radio.textContent)).toEqual(["Same", "Low", "Medium", "High", "Extra high"]);
-      await pick(host, "Antigravity workers effort", "Low");
-      expect(sent.at(-1)).toMatchObject({ type: "settings.set", change: { key: "agyWorkerEffort", value: "low" } });
-      await pick(host, "Antigravity workers effort", "Same");
-      expect(sent.at(-1)).toMatchObject({ type: "settings.set", change: { key: "agyWorkerEffort", value: null } });
-      expect(select(host, "Antigravity workers model").options[0].textContent).toBe("Same as head");
+      await choose(select(host, "Worker provider"), "agy");
+      expect(radios(host, "Worker effort").map((radio) => radio.textContent)).toEqual(["Default", "Low", "Medium", "High", "Extra high"]);
+      await pick(host, "Worker effort", "Low");
+      expect(sent.at(-1)).toMatchObject({ type: "settings.set", change: { key: "workerDefault", value: { provider: "agy", effort: "low" } } });
+      await pick(host, "Worker effort", "Default");
+      expect(sent.at(-1)).toMatchObject({ type: "settings.set", change: { key: "workerDefault", value: { provider: "agy", effort: null } } });
+      expect(select(host, "Worker model").options[0].textContent).toBe("Provider default");
     } finally { await done(); }
   });
 
@@ -397,12 +395,10 @@ describe("Settings' model, effort and permission choices", () => {
     const { host, done } = await render(createElement(BotSettings, { client: fakeClient({}, sent, view), bot }));
     try {
       expect(host.querySelectorAll(".segmented")).toHaveLength(0);
-      expect(headings(host)).toEqual(["Engines in this bot", "Primary engine", "Claude", "Codex"]);
+      expect(headings(host)).toEqual(["Engines in this bot", "Primary engine", "Workers for this bot", "Claude", "Codex"]);
       const where = (label: string) => select(host, label).closest("section")?.getAttribute("aria-label");
       expect(where("Claude head model")).toBe("Claude");
-      expect(where("Claude workers' model")).toBe("Claude");
       expect(where("Codex head model")).toBe("Codex");
-      expect(where("Codex workers' model")).toBe("Codex");
       expect(where("Claude head effort")).toBe("Claude");
       expect(where("Codex head effort")).toBe("Codex");
       expect(options(select(host, "Codex head effort"))).toEqual(["", "low", "medium", "high", "xhigh"]);
@@ -410,16 +406,18 @@ describe("Settings' model, effort and permission choices", () => {
       // The old single effort shows for each engine that has none of its own.
       expect(select(host, "Claude head effort").value).toBe("high");
       expect(select(host, "Codex head effort").value).toBe("high");
-      expect(options(select(host, "Claude workers' model"))).toEqual(["", "haiku", "sonnet", "opus", "__custom__"]);
+      await choose(select(host, "Worker settings"), "custom");
+      await choose(select(host, "Worker provider"), "claude");
+      expect(options(select(host, "Worker model"))).toEqual(["", "haiku", "sonnet", "opus", "__custom__"]);
       // A bot's own models take any Claude id too, a [1m] suffix included; one that is not Claude's is refused.
       await choose(select(host, "Claude head model"), "__custom__");
       await typeInto(box(host, "Claude head model")!, "claude-fable-5-2");
       await press(box(host, "Claude head model")!, "Enter");
       expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", model: "claude-fable-5-2" });
-      await choose(select(host, "Claude workers' model"), "__custom__");
-      await typeInto(box(host, "Claude workers' model")!, "opus[1m]");
-      await press(box(host, "Claude workers' model")!, "Enter");
-      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", subagentModel: "opus[1m]" });
+      await choose(select(host, "Worker model"), "__custom__");
+      await typeInto(box(host, "Worker model")!, "opus[1m]");
+      await press(box(host, "Worker model")!, "Enter");
+      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", workerOverride: { provider: "claude", model: "opus[1m]", effort: null } });
       await choose(select(host, "Claude head model"), "__custom__");
       const asked = sent.length;
       await typeInto(box(host, "Claude head model")!, "gpt-6-luna");
@@ -430,10 +428,10 @@ describe("Settings' model, effort and permission choices", () => {
       expect(options(select(host, "Codex head model"))).toEqual(["", "gpt-5-old", "gpt-6-luna", "gpt-6-sol"]);
       await choose(select(host, "Claude head model"), "opus");
       expect(sent.at(-1)).toMatchObject({ type: "bot.configure", model: "opus" });
-      await choose(select(host, "Claude workers' model"), "sonnet");
-      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", subagentModel: "sonnet" });
-      await choose(select(host, "Claude workers' model"), "");
-      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", subagentModel: null });
+      await choose(select(host, "Worker model"), "sonnet");
+      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", workerOverride: { provider: "claude", model: "sonnet", effort: null } });
+      await choose(select(host, "Worker model"), "");
+      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", workerOverride: { provider: "claude", model: null, effort: null } });
       await choose(select(host, "Codex head model"), "gpt-6-sol");
       expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", codexModel: "gpt-6-sol" });
       await choose(select(host, "Codex head model"), "");
@@ -442,16 +440,10 @@ describe("Settings' model, effort and permission choices", () => {
       expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", efforts: { codex: null } });
       await choose(select(host, "Claude head effort"), "max");
       expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", efforts: { claude: "max" } });
-      expect(options(select(host, "Claude workers' effort"))).toEqual(["", "low", "medium", "high", "xhigh", "max"]);
-      await choose(select(host, "Claude workers' effort"), "xhigh");
-      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", subagentEffort: "xhigh" });
-      await choose(select(host, "Claude workers' effort"), "");
-      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", subagentEffort: null });
-      // The Codex workers' own choice, as one value.
-      await choose(select(host, "Codex workers' model"), "gpt-6-luna");
-      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", codexWorkers: { model: "gpt-6-luna", effort: null, fast: null } });
+      await pick(host, "Worker effort", "Extra high");
+      expect(sent.at(-1)).toMatchObject({ workerOverride: { provider: "claude", effort: "xhigh" } });
       await choose(select(host, "Codex workers' fast mode"), "fast");
-      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", codexWorkers: { model: "gpt-6-luna", effort: null, fast: true } });
+      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", codexWorkerFast: true });
     } finally { await done(); }
   });
 
@@ -463,15 +455,14 @@ describe("Settings' model, effort and permission choices", () => {
     try {
       const section = host.querySelector('section[aria-label="Antigravity"]')!;
       expect(section.textContent).toContain("Workers: Preview");
-      expect(options(select(host, "Antigravity workers' effort"))).toEqual(["", "low", "medium", "high", "xhigh"]);
-      // The app gives workers High; this bot has none, so it is its own choice against that default.
-      expect(select(host, "Antigravity workers' effort").closest(".settings-row")!.textContent).toContain("Own · app default: High");
-      await choose(select(host, "Antigravity workers' effort"), "low");
-      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", agyWorkerEffort: "low" });
-      await choose(select(host, "Antigravity workers' model"), "gpt-6-sol");
-      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", agyWorkerModel: "gpt-6-sol" });
-      await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Antigravity: use app defaults"]')!.click());
-      expect(sent.at(-1)).toMatchObject({ type: "bot.configure", botId: "main", agyModel: null, agyWorkerModel: null, agyWorkerEffort: "high", efforts: { agy: null } });
+      expect(select(host, "Worker settings").value).toBe("global");
+      await choose(select(host, "Worker settings"), "custom");
+      expect(options(select(host, "Worker provider"))).toEqual(["", "claude", "codex", "agy"]);
+      await choose(select(host, "Worker provider"), "codex");
+      await choose(select(host, "Worker model"), "gpt-6-sol");
+      expect(sent.at(-1)).toMatchObject({ workerOverride: { provider: "codex", model: "gpt-6-sol" } });
+      await choose(select(host, "Worker settings"), "global");
+      expect(sent.at(-1)).toEqual({ type: "bot.configure", botId: "main", workerOverride: null });
     } finally { await done(); }
   });
 
@@ -483,7 +474,7 @@ describe("Settings' model, effort and permission choices", () => {
     const view: BotSettingsView = { botId: "main", engines: [engine], model: "opus", effort: "medium", subagentModel: null, codexModel: null };
     const { host, done } = await render(createElement(BotSettings, { client: fakeClient({}, sent, view), bot }));
     try {
-      expect(headings(host)).toEqual(["Engines in this bot", name(engine)]);
+      expect(headings(host)).toEqual(["Engines in this bot", "Workers for this bot", name(engine)]);
       const active = host.querySelector<HTMLInputElement>(`input[aria-label="${name(engine)}"]`)!;
       const inactive = host.querySelector<HTMLInputElement>(`input[aria-label="${name(other)}"]`)!;
       expect(active.checked).toBe(true);

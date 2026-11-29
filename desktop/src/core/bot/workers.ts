@@ -247,7 +247,7 @@ export class BotWorkers {
     const core = new WorkerCore({
       ...options, adapters: [...options.adapters, ...extra],
       advertisedModel: (engine, id) => this.advertisedModels.get(engine)?.has(id) === true,
-      workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
+      workerRoute: () => this.owner.settings.workerRoute(coordinator),
       store: new WorkerLedger(this.workerLedgerFile, legacy),
       projected: (record) => this.projectWorker(record),
       note: (note, text) => this.host.workerNote(note, text),

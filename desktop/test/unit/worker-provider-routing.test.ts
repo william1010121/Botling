@@ -19,6 +19,12 @@ const kinds = { claude: "claude-process", codex: "codex-thread", agy: "agy-acp" 
 
 for (const coordinator of engines) it(`${coordinator} dispatches the default or an explicit provider and model`, async () => {
   const file = join(tempDir("routes"), "settings.json");
+  const profile = mainProfile(tempDir("route-owner"));
+  mkdirSync(profile.storeDir, { recursive: true });
+  const bot = new Bot({ profile, deferStartup: true, ledger: new ProcessLedger(join(profile.storeDir, "ledger.json")),
+    launch: () => launchSettings(readSettings(file)), headConfig() { throw Error("unexpected spawn"); },
+    prompts: () => ({ system: "", codexWorkerSystem: "", headsRule: "", wake: "", tidy: "", handoff: "", resume: "" }), emit() {}, log() {},
+    approvalTimeoutMs: 100, idleMs: 60000, interruptGraceMs: 10 });
   const starts: unknown[] = [];
   const adapters = [coordinator, ...engines.filter(engine => engine !== coordinator)].map((engine): WorkerAdapter => ({
     kind: kinds[engine], engine, steersRunning: false,
@@ -29,7 +35,7 @@ for (const coordinator of engines) it(`${coordinator} dispatches the default or 
   let core!: WorkerCore;
   const workerCore: WorkerCoreFactory = options => core = new WorkerCore({ ...options, adapters,
     store: { load: () => [], save() {} }, maxRunning: () => 100,
-    workerRoute: () => launchSettings(readSettings(file)).workerRoutes?.[coordinator] });
+    workerRoute: () => bot.settings.workerRoute(coordinator) });
   const home = tempDir("worker-entry");
   let call: (args: Record<string,unknown>) => Promise<unknown>;
   if (coordinator === "agy") {
@@ -68,7 +74,23 @@ for (const coordinator of engines) it(`${coordinator} dispatches the default or 
     await send({});
     expect(starts.splice(0)).toEqual([[target,"selected"],[other,null],[other,"override"],[target,"selected"]]);
   }
+  for (const target of engines) {
+    const shared = { provider: target, model: "shared", effort: "high" } as const;
+    writeSettings(file, applySetting(readSettings(file), { key: "workerDefault", value: shared }));
+    await send({});
+    expect(starts.pop()).toEqual([target, "shared"]);
+    const other = engines.find(engine => engine !== target)!;
+    bot.configure({ workerOverride: { provider: other, model: "custom", effort: "medium" } });
+    await send({});
+    await send({ engine: target, model: "single", effort: "low" });
+    await send({});
+    expect(starts.splice(0)).toEqual([[other, "custom"], [target, "single"], [other, "custom"]]);
+    bot.configure({ workerOverride: null });
+    await send({});
+    expect(starts.pop()).toEqual([target, "shared"]);
+  }
   await core.close();
+  await bot.shutdown({ tidy: false });
 });
 
 function agyCodexFixture() {
@@ -97,6 +119,37 @@ function agyCodexFixture() {
     ? readFileSync(inputLog,"utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line)) : [];
   return { dir, settings, launches, bot, reports, make, wire };
 }
+
+it("adopts a shared default without losing a legacy bot choice, and persists explicit inheritance through reload", async () => {
+  const { bot, settings, make, wire, reports, dir } = agyCodexFixture();
+  writeFileSync(join(dir, "finish"), "");
+  bot.configure({ codexWorkers: { model: "gpt-6.1-sol", effort: "medium", fast: false } });
+  const global = (model: string) => writeSettings(settings, applySetting(readSettings(settings), {
+    key: "workerDefault", value: { provider: "codex", model, effort: "high" },
+  }));
+  const host = make();
+  const run = async (args = {}) => {
+    const receipt = await host.tool("app_handoff", { instructions: "probe", ...args });
+    await until(() => reports.some(row => row.id === receipt.task_id));
+    const start = wire().filter(row => row.kind === "worker-start").at(-1)!;
+    const turn = wire().find(row => row.thread === start.thread && row.kind === "turn-settings")!;
+    return { model: JSON.parse(start.text).model, effort: JSON.parse(turn.text).effort };
+  };
+  try {
+    global("gpt-6.2-sol");
+    expect(bot.settingsView().workerOverride).toEqual({ provider: "codex", model: "gpt-6.1-sol", effort: "medium" });
+    expect(await run()).toEqual({ model: "gpt-6.1-sol", effort: "medium" });
+    bot.configure({ workerOverride: null });
+    expect(await run()).toEqual({ model: "gpt-6.2-sol", effort: "high" });
+    bot.configure({ workerOverride: { provider: "codex", model: "gpt-6.2-sol", effort: "high" } });
+    global("gpt-6-sol");
+    expect(await run({ model: "gpt-6.2-astra", effort: "low" })).toEqual({ model: "gpt-6.2-astra", effort: "low" });
+    expect(await run()).toEqual({ model: "gpt-6.2-sol", effort: "high" });
+    bot.configure({ workerOverride: null });
+    expect(await run()).toEqual({ model: "gpt-6-sol", effort: "high" });
+    expect(bot.store.loadSettings().workerOverride).toBe("global");
+  } finally { await host.close(); await bot.shutdown({ tidy: false }); }
+});
 
 it("an Antigravity handoff steers a Codex worker, carries only unacknowledged words, and resumes its thread after restart", async () => {
   const { dir, settings, launches, bot, reports, make, wire } = agyCodexFixture();

@@ -10,28 +10,21 @@ import { ENGINE_ICONS, ENGINE_NAMES } from "./engine-icons";
 const EFFORT_NAMES: Record<string, string> = { low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" };
 const BASE_EFFORTS = ["low", "medium", "high"];
 const gearIcon = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>`;
-const chevronRight = `<svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>`;
 
 /** One row of the grid: which engine and which side (its head, or its workers), and the settings fields it edits. */
 interface Row { engine: ModelEngine; side: "head" | "workers"; model: string | null; effort: string | null; modelChange(value: string | null): ModelChange; effortChange(value: string | null): ModelChange }
 
 /** The bot's rows, from its settings view: the head and workers of the primary engine, then the other engines' workers. */
-export function sessionRows(settings: ModelPreferences): { head: Row; workers: Row; others: Row[] } {
+export function sessionRows(settings: ModelPreferences): { head: Row } {
   const engine = settings.primaryEffective && settings.engines.includes(settings.primaryEffective) ? settings.primaryEffective : settings.engines[0] ?? "claude";
   const headModel = (e: ModelEngine) => (e === "claude" ? settings.model : e === "codex" ? settings.codexModel : settings.agyModel ?? null);
   const headEffort = (e: ModelEngine) => settings.efforts?.[e] ?? settings.effort ?? null;
-  const own = settings.codexWorkers ?? { model: null, effort: null, fast: null };
   const headOf = (e: ModelEngine): Row => ({
     engine: e, side: "head", model: headModel(e), effort: headEffort(e),
     modelChange: (value) => (e === "claude" ? { model: value } : e === "codex" ? { codexModel: value } : { agyModel: value }),
     effortChange: (value) => ({ efforts: { [e]: value } }),
   });
-  const workersOf = (e: ModelEngine): Row => e === "claude"
-    ? { engine: e, side: "workers", model: settings.subagentModel ?? null, effort: settings.subagentEffort ?? null, modelChange: (value) => ({ subagentModel: value }), effortChange: (value) => ({ subagentEffort: value }) }
-    : e === "codex"
-      ? { engine: e, side: "workers", model: own.model, effort: own.effort, modelChange: (value) => ({ codexWorkers: { ...own, model: value } }), effortChange: (value) => ({ codexWorkers: { ...own, effort: value } }) }
-      : { engine: e, side: "workers", model: settings.agyWorkerModel ?? null, effort: settings.agyWorkerEffort ?? null, modelChange: (value) => ({ agyWorkerModel: value }), effortChange: (value) => ({ agyWorkerEffort: value }) };
-  return { head: headOf(engine), workers: workersOf(engine), others: settings.engines.filter((other) => other !== engine).map(workersOf) };
+  return { head: headOf(engine) };
 }
 
 /** The effort levels an engine's model offers: what the model reports, else the three every engine takes. */
@@ -52,7 +45,6 @@ export class SessionSettings {
   private catalogs: Partial<Record<ModelEngine, ModelCatalog>> = {};
   private error = "";
   private loading = false;
-  private othersOpen = false;
   /** A save in flight, by bot: a second change waits for its answer (the `configure` answer carries the newest view). */
   private readonly pending = new Set<string>();
   readonly button: HTMLButtonElement;
@@ -225,32 +217,12 @@ export class SessionSettings {
     panel.append(title);
     const settings = this.settings;
     if (settings) {
-      const { head, workers, others } = sessionRows(settings);
+      const { head } = sessionRows(settings);
       const grid = document.createElement("div");
       grid.className = "session-grid";
-      grid.append(...this.rowElement(head, busy), ...this.rowElement(workers, busy));
+      grid.append(...this.rowElement(head, busy));
       panel.append(grid);
-      if (others.length) {
-        const more = document.createElement("div");
-        more.className = "session-more";
-        const toggle = document.createElement("button");
-        toggle.type = "button";
-        toggle.className = "session-more-toggle";
-        toggle.setAttribute("aria-expanded", String(this.othersOpen));
-        toggle.title = t("session.otherWorkers");
-        toggle.innerHTML = `<span class="session-chev">${chevronRight}</span>${others.map((row) => ENGINE_ICONS[row.engine].replace("<svg ", `<svg data-engine="${row.engine}" `)).join("")}<span class="session-more-label"></span><span class="session-more-note"></span>`;
-        toggle.querySelector(".session-more-label")!.textContent = t("session.workers");
-        toggle.querySelector(".session-more-note")!.textContent = others.every((row) => !row.model && !row.effort) ? t("session.sameAsHead") : others.map((row) => [row.model, row.effort].filter(Boolean).join(" ")).join(" · ");
-        toggle.addEventListener("click", () => { this.othersOpen = !this.othersOpen; this.draw(); });
-        more.append(toggle);
-        if (this.othersOpen) {
-          const rows = document.createElement("div");
-          rows.className = "session-grid session-others";
-          for (const row of others) rows.append(...this.rowElement(row, busy));
-          more.append(rows);
-        }
-        panel.append(more);
-      }
+
     }
     const message = busy ? t("session.saving") : this.error || (this.loading ? t("session.loading") : "");
     if (message) {

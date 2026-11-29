@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { writeFileAtomic } from "./durable/atomic";
 import type { SettingsChange, SettingsView } from "../contract";
-import { WorkerRoutes } from "../contract/views-settings";
+import { WorkerPreference, WorkerRoutes } from "../contract/views-settings";
 import { normalizeOverrides } from "../contract/shortcuts";
 import { savedLanguage } from "./prompts";
 import { changeEngineDefaults, EFFORTS_BY_ENGINE, engineDefaultsFor, seedBotChoices } from "./engine-defaults";
@@ -55,6 +55,7 @@ export function codexWorkerDefaults(value: unknown): { model: string | null; eff
 
 /** What the Settings page shows (every value with its default filled in). */
 export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES)[number] = "en"): SettingsView {
+  const preference = WorkerPreference.safeParse(raw.workerDefault);
   const routes = WorkerRoutes.safeParse(raw.workerRoutes);
   const size = int(raw.chatAvatarSizeChoice);
   const stall = int(raw.stallReminderMinutes);
@@ -80,6 +81,7 @@ export function settingsView(raw: RawSettings, systemLanguage: (typeof LANGUAGES
     agyPermissionSessions: [],
     codexWorkersFollow: bool(raw.codexWorkersFollow, true),
     codexWorkers: codexWorkerDefaults(raw.codexWorkerChoice),
+    ...(preference.success ? { workerDefault: preference.data } : {}),
     ...(routes.success ? { workerRoutes: routes.data } : {}),
     agyWorkerModel: text(raw.agyWorkerModelDefault)?.trim().slice(0, 200) ?? null,
     agyWorkerEffort: oneOf(EFFORTS_BY_ENGINE.agy, raw.agyWorkerEffortDefault),
@@ -219,6 +221,20 @@ export function applySetting(raw: RawSettings, change: SettingsChange): RawSetti
       break;
     }
     case "defaultEngines": case "defaultPrimaryEngine": case "defaultEngineModel": case "defaultEffort": return changeEngineDefaults(raw, change);
+    case "workerDefault": {
+      if (!settingsView(raw).workerDefault) {
+        const view = settingsView(raw);
+        const codex = appliedCodexWorkers(raw);
+        set("previousWorkerDefaults", {
+          claude: { model: view.subagentModel, effort: view.subagentEffort },
+          codex: { model: codex.model, effort: codex.effort },
+          agy: { model: view.agyWorkerModel, effort: view.agyWorkerEffort },
+          preferred: change.value.provider,
+        });
+      }
+      set("workerDefault", change.value);
+      break;
+    }
     case "workerRoute": set("workerRoutes", { ...settingsView(raw).workerRoutes, [change.value.coordinator]: change.value.route }); break;
     case "agyWorkerModel": set("agyWorkerModelDefault", change.value?.trim() || null); break;
     // Antigravity takes low, medium or high only; another level is refused (kept as it was).
@@ -267,7 +283,8 @@ export function applySetting(raw: RawSettings, change: SettingsChange): RawSetti
  */
 export function launchSettings(raw: RawSettings) {
   // 1.x's `autoApprove` (AppSettings.autoApprovesSafeActions), on unless turned off; settings.json comes over from 1.x as it is.
-  return { ...(raw.workerRoutes ? { workerRoutes: settingsView(raw).workerRoutes } : {}), subagentHourCache: settingsView(raw).subagentHourCache, defaultPrimaryEngine: engineDefaultsFor(raw).primary, autoMode: bool(raw.autoApprove, true),
+  const view = settingsView(raw);
+  return { workerDefault: view.workerDefault, previousWorkerDefaults: raw.previousWorkerDefaults, ...(raw.workerRoutes ? { workerRoutes: settingsView(raw).workerRoutes } : {}), subagentHourCache: settingsView(raw).subagentHourCache, defaultPrimaryEngine: engineDefaultsFor(raw).primary, autoMode: bool(raw.autoApprove, true),
     claudeBypassPermissions: bool(raw.claudeBypassPermissions, false), codexBypassPermissions: bool(raw.codexBypassPermissions, false), agyBypassPermissions: bool(raw.agyBypassPermissions, false),
     // Antigravity's app-managed workers: the user's explicit choice above when there is one, else AGY_WORKERS_FULL_BY_DEFAULT; a value that is not a boolean is approval.
     agyWorkerBypassPermissions: raw.agyBypassPermissions === undefined || raw.agyBypassPermissions === null ? AGY_WORKERS_FULL_BY_DEFAULT : raw.agyBypassPermissions === true,
@@ -336,6 +353,7 @@ export function codexWorkersJSON(value: { model: string | null; effort: string |
  * is not "follow Codex's config".
  */
 export function seedEngineDefaults(raw: RawSettings, setSetting: (key: string, value: unknown) => void) {
+  if (settingsView(raw).workerDefault) setSetting("workerOverride", "global");
   const model = settingsView(raw).subagentModel;
   if (model) setSetting("subagentModel", model);
   const effort = settingsView(raw).subagentEffort;
