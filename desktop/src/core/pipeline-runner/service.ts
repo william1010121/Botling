@@ -5,6 +5,8 @@ import type { ModelDiscovery, ModelEngine } from "../../contract/model-discovery
 import { pipelineCapabilities } from "../agent/pipeline-access";
 import { writeFileAtomic } from "../durable/atomic";
 import type { WorkerCore, WorkerLedgerRecord } from "../worker-core";
+import { monitorStateSchema, type MonitorEvent } from "./monitor";
+import { pipelineText } from "./report";
 import { PipelineRunner, pipelineRun, type PipelineRun } from "./runner";
 import { pipelineScope } from "./scope";
 import { pipelinePlanSchema, preflightPipeline, validateGraph, type ResolvedStep } from "./spec";
@@ -18,7 +20,9 @@ const savedRun = z.object({
     id: z.string(), workerId: token,
     state: z.enum(["waiting", "running", "done", "failed", "skipped", "cancelled"]),
     result: z.string().max(2_000).nullable(),
+    monitor: monitorStateSchema.optional(),
   }).strict()).min(1).max(16),
+  report: z.string().optional(),
 }).strict();
 const savedEntry = z.object({
   owner: z.string(), scope: z.object({ path: z.string(), identity: z.string() }).strict(),
@@ -30,9 +34,11 @@ type Card = { close(outcome: string): void };
 export interface PipelineOwner {
   folder(): string;
   models(engine: ModelEngine): Promise<ModelDiscovery>;
-  worker(step: ResolvedStep, id: string, path: string, projected: (record: WorkerLedgerRecord) => void): WorkerCore;
+  worker(step: ResolvedStep, id: string, path: string, projected: (record: WorkerLedgerRecord) => void,
+    observed: (event: MonitorEvent) => void): WorkerCore;
   canResume(record: WorkerLedgerRecord): boolean;
   approve(text: string, choose: (allow: boolean) => void): Card;
+  report(id: string, text: string): void;
 }
 
 const PLAN_LIFETIME = 10 * 60_000;
@@ -63,8 +69,9 @@ export class PipelineService {
       saved = z.object({ version: z.literal(1), entries: z.array(savedEntry) }).strict().parse(JSON.parse(raw)).entries;
       if (new Set(saved.map(entry => entry.run.id)).size !== saved.length) throw new Error();
       for (const { run } of saved) {
-        validateGraph(run.plan.steps);
-        if (run.steps.length !== run.plan.steps.length || run.steps.some((row, i) => row.id !== run.plan.steps[i]?.id) ||
+        validateGraph(run.plan.steps, run.plan.report);
+        if (run.steps.length !== run.plan.steps.length || run.steps.some((row, i) => row.id !== run.plan.steps[i]?.id ||
+              (row.monitor && (!run.plan.steps[i]?.monitor || (row.state === "done" && !row.monitor.reason)))) ||
             new Set(run.steps.map(row => row.workerId)).size !== run.steps.length) throw new Error();
       }
     } catch { throw new Error("Pipeline state could not be validated."); }
@@ -79,6 +86,7 @@ export class PipelineService {
           if (entry.requested) this.showCard(entry);
         }
       } else if (entry.run.state === "running" || entry.run.state === "cancelling") this.runner(entry).restore();
+      else this.deliver(entry);
     }
   }
 
@@ -149,7 +157,10 @@ export class PipelineService {
       runner = new PipelineRunner(structuredClone(entry.run), {
         changed: run => {
           this.persist({ ...entry, run });
-          if (!active(run)) this.runners.delete(run.id);
+          if (!active(run)) {
+            this.runners.delete(run.id);
+            this.deliver({ ...entry, run });
+          }
         },
         verify: async step => {
           const catalog = await this.requireOwner(entry.owner).models(step.engine);
@@ -160,7 +171,7 @@ export class PipelineService {
           if (!this.accepting || !pipelinePlanAllowed(entry.run)) throw new Error("Pipeline execution unavailable.");
           this.assertScope(entry.owner, entry.scope);
         },
-        worker: (step, id, projected) => this.requireOwner(entry.owner).worker(step, id, entry.scope.path, projected),
+        worker: (step, id, projected, observed) => this.requireOwner(entry.owner).worker(step, id, entry.scope.path, projected, observed),
         canResume: record => this.requireOwner(entry.owner).canResume(record),
       });
       this.runners.set(entry.run.id, runner);
@@ -173,10 +184,11 @@ export class PipelineService {
     if (this.cards.has(id)) return;
     const fields = entry.run.plan.steps.map(step =>
       `${step.id} · ${step.engine}:${step.model}${step.effort ? ` (${step.effort})` : ""} · ${step.access === "write" ? "Workspace write" : "Read only"}` +
-      (step.needs.length ? ` · waits for ${step.needs.join(", ")}` : "") + `\n  ${JSON.stringify(step.task)}`);
+      (step.needs.length ? ` · waits for ${step.needs.join(", ")}` : "") +
+      (step.monitor ? ` · monitor up to ${step.monitor.maxMinutes} minutes, stops when task ends` : "") +
+      `\n  ${JSON.stringify(step.task)}`);
     const details = [`Workspace: ${JSON.stringify(entry.scope.path)}`, ...fields].join("\n");
-    const fence = "~".repeat(Math.max(3, ...Array.from(details.matchAll(/~+/g), match => match[0].length + 1)));
-    const card = this.requireOwner(entry.owner).approve(`Pipeline approval\n\n${fence}\n${details}\n${fence}`, allow => {
+    const card = this.requireOwner(entry.owner).approve(`Pipeline approval\n\n${pipelineText(details)}`, allow => {
       const current = this.entries.get(id);
       if (!this.accepting || !current || current.run.state !== "ready" || !current.requested || !this.cards.has(id)) return;
       this.dismiss(id, allow ? "Approved" : "Declined");
@@ -216,10 +228,15 @@ export class PipelineService {
     this.entries.set(entry.run.id, entry);
   }
 
+  private deliver({ owner, run }: Entry): void {
+    if (!run.report) return;
+    try { this.owner(owner)?.report(run.id, run.report); } catch { /* The durable report remains available via status and is retried at boot. */ }
+  }
+
   private view(entry: Entry) {
     const { run, scope, expires, requested } = entry;
     return { pipeline_id: run.id, state: run.state, workspace: scope.path, approval_requested: requested,
-      expires_at: expires, plan: run.plan, steps: run.steps };
+      expires_at: expires, plan: run.plan, steps: run.steps, report: run.report ?? null };
   }
 }
 

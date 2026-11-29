@@ -11,8 +11,9 @@ const stepSchema = z.object({
   task: z.string().trim().min(1).max(4_000),
   needs: z.array(identifier).max(16).default([]),
   access: z.enum(["read", "write"]).default("read"),
+  monitor: z.object({ maxMinutes: z.number().int().min(1).max(30), stopOn: z.literal("task-terminal") }).strict().optional(),
 }).strict();
-const specSchema = z.object({ version: z.literal(1), steps: z.array(stepSchema).min(1).max(16) }).strict();
+const specSchema = z.object({ version: z.literal(1), steps: z.array(stepSchema).min(1).max(16), report: identifier.optional() }).strict();
 
 export type PipelineSpec = z.output<typeof specSchema>;
 type Step = PipelineSpec["steps"][number];
@@ -32,7 +33,7 @@ const aliases = new Map<string, { engine: ModelEngine; id: string }>([
   ["codex 6.2 sol", { engine: "codex", id: "gpt-6.2-sol" }],
 ]);
 
-export function validateGraph(steps: Pick<Step, "id" | "needs">[]) {
+export function validateGraph(steps: Pick<Step, "id" | "needs" | "monitor" | "access">[], report?: string) {
   const byId = new Map(steps.map(step => [step.id, step]));
   if (byId.size !== steps.length) throw new Error("Pipeline step IDs must be unique.");
   const visited = new Set<string>();
@@ -48,7 +49,16 @@ export function validateGraph(steps: Pick<Step, "id" | "needs">[]) {
     visiting.delete(id);
     visited.add(id);
   }
-  steps.forEach(step => visit(step.id));
+  for (const step of steps) {
+    if (step.monitor && step.access !== "write") throw new Error("Task monitoring requires a workspace write step.");
+    visit(step.id);
+  }
+  if (report) {
+    if (byId.get(report)?.access !== "read") throw new Error("The designated report step must exist and be read only.");
+    visited.clear();
+    visit(report);
+    if (visited.size !== steps.length) throw new Error("The designated report step must depend on all other steps.");
+  }
 }
 
 const normalized = (text: string) => text.toLowerCase().replace(/[\s_.-]+/g, " ").trim();
@@ -82,7 +92,7 @@ export async function preflightPipeline(input: unknown, discover: Discover): Pro
   }
   if (Buffer.byteLength(JSON.stringify(parsed.data), "utf8") > 16_000) throw new Error("Pipeline specification exceeds 16 KB.");
   const { steps } = parsed.data;
-  validateGraph(steps);
+  validateGraph(steps, parsed.data.report);
   const required = new Set(steps.flatMap(step => {
     const { prefix } = modelQuery(step.model);
     return prefix ? [prefix] : [...engines];
@@ -91,5 +101,5 @@ export async function preflightPipeline(input: unknown, discover: Discover): Pro
     const found = await discover(engine);
     return found.status === "ready" ? found.models.map(model => ({ engine, model })) : [];
   }))).flat();
-  return pipelinePlanSchema.parse({ version: 1, steps: steps.map(step => resolve(step, catalog)) });
+  return pipelinePlanSchema.parse({ ...parsed.data, steps: steps.map(step => resolve(step, catalog)) });
 }

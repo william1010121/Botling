@@ -84,8 +84,12 @@ export class CoreBots {
     return {
       folder: () => bot.options.worktree?.()?.cwd ?? bot.commandFolder,
       models: engine => query(engine, bot.profile),
-      worker: (step, workerId, cwd, projected) => bot.workers.pipelineWorker(step, workerId, cwd,
-        join(this.options.dataDir, "pipeline-workers", workerId), projected),
+      worker: (step, workerId, cwd, projected, observed) => bot.workers.pipelineWorker(step, workerId, cwd,
+        join(this.options.dataDir, "pipeline-workers", workerId), projected, observed),
+      report: (pipelineId, text) => {
+        const key = `pipeline:${pipelineId}`;
+        if (!bot.lines().some(line => line.moveNotice === key)) bot.appNotice(text, undefined, undefined, { moveNotice: key });
+      },
       canResume: record => bot.workers.pipelineCanResume(record),
       approve: (text, choose) => {
         const message = bot.appNotice(text, [{ label: "Run pipeline", recommended: true }, { label: "Decline" }],

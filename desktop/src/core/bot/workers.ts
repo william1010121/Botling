@@ -13,6 +13,7 @@ import { ClaudeWorkerAdapter, type ClaudeWorkersOptions, ClaudeWorkers, DEFAULT_
 import { hostKind, type ApprovalAnswerer, type HostFacts, type StartupHost } from "../agent-registry";
 import type { BackgroundKind } from "../background-tasks";
 import type { Bot, Status } from "../bot";
+import type { MonitorEvent } from "../pipeline-runner/monitor";
 import type { ResolvedStep } from "../pipeline-runner/spec";
 import { isPipelineTool } from "../pipeline-runner/tools";
 import { COMPONENT_USAGE_TOOL, LIST_MODELS_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
@@ -334,8 +335,10 @@ export class BotWorkers {
     };
   }
 
-  pipelineWorker(step: ResolvedStep, id: string, cwd: string, directory: string, projected: (record: WorkerLedgerRecord) => void): WorkerCore {
+  pipelineWorker(step: ResolvedStep, id: string, cwd: string, directory: string, projected: (record: WorkerLedgerRecord) => void,
+    observed: (event: MonitorEvent) => void): WorkerCore {
     const sink = (item: CodexItem) => {
+      if (item.kind === "toolResult") observed({ failed: item.failed });
       if (item.kind === "permission") core.answer(item.requestId, false, item.input, "Outside the approved pipeline tool scope.");
     };
     const adapter = this.foreignAdapter(step.engine, () => id, sink, { step, cwd, directory });
@@ -368,12 +371,13 @@ export class BotWorkers {
       const options = this.claudeOptions();
       if (!pipeline) return new ClaudeWorkerAdapter(options, (c,h) => new ClaudeHead(c,h));
       const tools = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"];
-      return new ClaudeWorkerAdapter({ ...options, cwd: () => pipeline.cwd, keepAliveMs: 1, extraDirs: () => [] },
+      const adapter = new ClaudeWorkerAdapter({ ...options, cwd: () => pipeline.cwd, keepAliveMs: 1, extraDirs: () => [] },
         (config, handlers) => new ClaudeHead({
           ...config, tools, allowedTools: tools, harmlessTools: tools, pipelineReadOnly: true,
           appMcp: null, pluginDirs: [], addDirs: [], userSettings: null, engineLayer: false,
           autoMode: false, bypassPermissions: false, allowRules: [], effort: pipeline.step.effort,
         }, handlers));
+      return Object.assign(adapter, { cleanup: async (record: Readonly<WorkerLedgerRecord>) => adapter.stop(record) });
     }
     const home = pipeline?.directory ?? join(this.store.directory, "worker-profiles", engine);
     return new AgyAcpAdapter({

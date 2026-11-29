@@ -16,7 +16,7 @@ const modelCatalog: ModelDiscovery = { status: "ready", message: "", source: "te
   models: [{ id: "exact-model", name: "Exact model", isDefault: false, efforts: ["high"] }] };
 const step = (id: string, needs: string[] = []) => ({ id, model: "codex:exact-model", task: id, needs });
 
-type Result = { pipeline_id: string; state: string; approval_requested: boolean; steps: { id: string; state: string }[] };
+type Result = { pipeline_id: string; state: string; approval_requested: boolean; steps: { id: string; state: string }[]; report: string | null };
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); vi.useRealTimers(); });
@@ -32,12 +32,14 @@ function fixture() {
   const started: { name: string; run: number; words: string; handle: RunHandle }[] = [];
   const ways = new Map<string, ReturnType<typeof deferred<void>>>();
   const stops: string[] = [];
+  const reports = new Map<string, string>();
   const owner: PipelineOwner = {
     folder: () => workspace,
     models: async () => modelCatalog,
     approve: (text, choose) => { const card = { text, choose, close: vi.fn() }; cards.push(card); return card; },
     canResume: () => true,
-    worker: (step, id, _cwd, projected) => new WorkerCore({
+    report: (id, text) => { reports.set(id, text); },
+    worker: (step, id, _cwd, projected, observed) => new WorkerCore({
       store: new WorkerLedger(join(data, id, "worker-ledger.json"), {}, true),
       adapters: [{
         kind: "codex-thread", engine: step.engine, steersRunning: false,
@@ -49,7 +51,7 @@ function fixture() {
         stop: () => { stops.push(step.id); return { cleaned: true }; },
         answer: () => {}, recover: () => ({ state: "clean" }), close: async () => {},
       }],
-      sink: { item: () => {} }, port: { ack: "none", deliver: () => "taken" }, log: () => {},
+      sink: { item: item => { if (item.kind === "toolResult") observed({ failed: item.failed }); } }, port: { ack: "none", deliver: () => "taken" }, log: () => {},
       newId: () => id, ownerSessionId: () => id, closeReason: () => "restart", projected,
     }),
   };
@@ -63,7 +65,7 @@ function fixture() {
   const tool = (name: PipelineTool, args: Record<string, unknown>, id = "owner", current = () => true) =>
     service.tool(id, name, args, current) as Promise<Result>;
   return {
-    root, data, workspace, cards, started, stops, owner, tool,
+    root, data, workspace, cards, started, stops, reports, owner, tool,
     prepare: (...steps: ReturnType<typeof step>[]) => tool("app_pipeline_preflight", { spec: { version: 1, steps } }),
     waitStart(id: string) { const waiting = deferred<void>(); ways.set(id, waiting); return waiting.promise; },
     async restart() { await service.close(); return start(); },
@@ -161,4 +163,94 @@ it("rejects a stale preflight callback and unsupported workspace writes without 
     .rejects.toThrow("cannot write");
   expect(fx.cards).toEqual([]);
   expect(() => readFileSync(join(fx.data, "pipelines.json"))).toThrow();
+});
+
+const monitored = {
+  ...step("implement", ["synthesize"]), access: "write",
+  monitor: { maxMinutes: 1, stopOn: "task-terminal" },
+};
+
+const end = (handle: RunHandle, text: string, ok = true) => {
+  handle.emit({ type: "textWhole", text, phase: null });
+  handle.emit({ type: "end", end: { how: ok ? "normal" : "error", finalText: text, error: ok ? null : text, detail: null } });
+};
+
+it("executes the five-step cross-engine workflow and passes the completed monitor summary to the report", async () => {
+  const fx = fixture();
+  const reportReady = deferred<string>();
+  fx.owner.report = (_id, text) => reportReady.resolve(text);
+  const { pipeline_id } = await fx.tool("app_pipeline_preflight", { spec: { version: 1, report: "report", steps: [
+    { ...step("research"), model: "agy:exact-model" }, step("inspect"),
+    { ...step("synthesize", ["research", "inspect"]), model: "claude:exact-model" }, monitored,
+    { ...step("report", ["implement"]), model: "agy:exact-model" },
+  ] } });
+  await fx.tool("app_pipeline_run", { pipeline_id });
+  expect(fx.cards[0]!.text).toContain("monitor up to 1 minutes");
+  const roots = Promise.all([fx.waitStart("research"), fx.waitStart("inspect")]);
+  fx.cards[0]!.choose(true);
+  await roots;
+  const synthesis = fx.waitStart("synthesize");
+  end(fx.started[0]!.handle, "Research");
+  end(fx.started[1]!.handle, "Inspection");
+  await synthesis;
+  const implementation = fx.waitStart("implement");
+  end(fx.started[2]!.handle, "Plan");
+  await implementation;
+  expect(fx.started.map(row => row.name)).toEqual(["research", "inspect", "synthesize", "implement"]);
+  const report = fx.waitStart("report");
+  const handle = fx.started[3]!.handle;
+  handle.emit({ type: "toolUse", id: "check", tool: "bash", title: "check", detail: "", input: {} });
+  handle.emit({ type: "toolResult", id: "check", output: "pass", failed: false });
+  end(handle, "Code and checks complete");
+  await report;
+  expect(fx.started.at(-1)!.words).toContain("task ended; 1 tool results, 0 failed.");
+  end(fx.started.at(-1)!.handle, "Final evidence");
+  expect(await reportReady.promise).toContain("Final evidence");
+  expect((await fx.tool("app_pipeline_status", { pipeline_id })).state).toBe("done");
+});
+
+it.each(["failed", "cancelled"] as const)("stops the monitor on a %s write step and publishes a terminal report", async outcome => {
+  const fx = fixture();
+  const ready = deferred<string>();
+  fx.owner.report = (_id, text) => ready.resolve(text);
+  const { pipeline_id } = await fx.tool("app_pipeline_preflight", { spec: { version: 1, report: "report", steps: [
+    { ...monitored, needs: [] }, step("report", ["implement"]),
+  ] } });
+  const args = { pipeline_id };
+  await fx.tool("app_pipeline_run", args);
+  const writing = fx.waitStart("implement");
+  fx.cards[0]!.choose(true);
+  await writing;
+  if (outcome === "failed") end(fx.started[0]!.handle, "Implementation error", false);
+  else await fx.tool("app_pipeline_cancel", args);
+  expect(await ready.promise).toContain("task ended");
+  const result = await fx.tool("app_pipeline_status", args);
+  expect(result.state).toBe(outcome);
+  expect(result.report).toContain(`implement · ${outcome}`);
+  expect(fx.started.map(row => row.name)).toEqual(["implement"]);
+});
+
+it("keeps the monitor's original deadline across restart and gates the report on successful writing after timeout", async () => {
+  vi.useFakeTimers();
+  const fx = fixture();
+  const { pipeline_id } = await fx.tool("app_pipeline_preflight", { spec: { version: 1, report: "report", steps: [
+    { ...monitored, needs: [] }, step("report", ["implement"]),
+  ] } });
+  await fx.tool("app_pipeline_run", { pipeline_id });
+  const writing = fx.waitStart("implement");
+  fx.cards[0]!.choose(true);
+  await writing;
+  await vi.advanceTimersByTimeAsync(35_000);
+  const resumed = fx.waitStart("implement");
+  await fx.restart();
+  await resumed;
+  await vi.advanceTimersByTimeAsync(25_000);
+  const status = await fx.tool("app_pipeline_status", { pipeline_id });
+  expect(status.steps[0]).toMatchObject({ state: "running", monitor: { reason: "timeout" } });
+  expect(status.report).toBeNull();
+  expect(fx.started.map(row => row.name)).toEqual(["implement", "implement"]);
+  const report = fx.waitStart("report");
+  end(fx.started.at(-1)!.handle, "Implementation completed");
+  await report;
+  expect(fx.started.at(-1)!.words).toContain("time limit reached");
 });
