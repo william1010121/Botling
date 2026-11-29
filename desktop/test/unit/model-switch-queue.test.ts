@@ -225,3 +225,47 @@ it('resumes an Antigravity session with an uncertain old report and accepts a mo
   expect(workers.beginReport(id, 1)).toBe(false);
  } finally { await acp.terminate(); }
 });
+
+it('sends the held message once when the last Antigravity report turn fails', async () => {
+ const b = make('agy');
+ const first = await idleFirstTurn(b);
+ const config = {...first.config, acpHome: tempDir('agy-report-hold')};
+ const {AgyAcpHead} = await vi.importActual<typeof import('../../src/core/agent/agy-acp')>('../../src/core/agent/agy-acp');
+ const acp = new AgyAcpHead(config, first.handlers);
+ let worker!: Parameters<ConstructorParameters<typeof AgyWorkers>[3]>[1];
+ const reports: string[] = [];
+ const workers = new AgyWorkers(config, event => b.workers.onWorkerOutput(event), (taskId, text, taskRun) => {
+  reports.push(taskId);
+  acp['queue'].push({taskId, taskRun, text, uuid: 'report', images: []});
+  void acp['drain']();
+ }, (_config, handlers) => {
+  worker = handlers;
+  return {start() {}, send() {}, answer() {}, async terminate() { return {killed: [], forced: false}; }};
+ });
+ let failReport!: () => void;
+ const protocol = {send: () => new Promise<boolean>(resolve => { failReport = () => {
+  first.handlers.onItem({kind: 'result', ok: false, text: '', error: 'report cancelled', subtype: 'cancelled'});
+  resolve(false);
+ }; }), close() {}};
+ Object.assign(acp, {workers, protocol});
+ try {
+  const {task_id} = await workers.tool('app_handoff', {instructions: 'work'});
+  b.configure({agyModel: 'new-model'});
+  b.send('queued for the new model');
+  await settle();
+  expect(texts(b).join('\n')).toContain('waiting for active work');
+  worker.onItem({kind: 'result', ok: true, text: 'finished', error: '', subtype: 'end_turn'});
+  await until(() => failReport);
+  expect(workers.hostedLive).toEqual([task_id]);
+  expect(first.stops).toBe(0);
+  expect(first.sent).toHaveLength(1);
+  failReport();
+  await until(() => fixture.heads[1]?.sent.length);
+  expect(reports).toEqual([task_id]);
+  expect(first.stops).toBe(1);
+  expect(fixture.heads[1].config.model).toBe('new-model');
+  expect(fixture.heads[1].sent).toHaveLength(1);
+  expect(fixture.heads[1].sent[0]).toContain('queued for the new model');
+  expect(texts(b).join('\n')).not.toContain('waiting for active work');
+ } finally { await acp.terminate(); }
+});

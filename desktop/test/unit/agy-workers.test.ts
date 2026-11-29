@@ -9,11 +9,11 @@ import type {AgyConfig} from '../../src/core/agent/agy';
 const managers:AgyWorkers[]=[];
 const settle=()=>new Promise<void>(r=>setImmediate(r));
 afterEach(async()=>{for(const m of managers.splice(0))await m.close();});
-function harness(home=mkdtempSync(join(tmpdir(),'botling-agy-workers-')),resume=false){
+function harness(home=mkdtempSync(join(tmpdir(),'botling-agy-workers-')),resume=false, onStart?: () => void){
  const events:any[]=[],reports:any[]=[],starts:{config:AgyConfig,h:HeadHandlers,sent:any[],answers:any[],stopped:boolean,cleanup?:Promise<void>,cleanupError?:boolean}[]=[];
  const m=new AgyWorkers({command:'not-executed',cwd:home,acpHome:home,sessionId:'owner',resume,systemPrompt:'You are the coordinator',workerInstructions:'Execution fixture context'},i=>events.push(i),(id,text)=>reports.push({id,text}),(config,h)=>{
   const state:{config:AgyConfig,h:HeadHandlers,sent:any[],answers:any[],stopped:boolean,cleanup?:Promise<void>,cleanupError?:boolean}={config,h,sent:[],answers:[],stopped:false};starts.push(state);
-  const head:AgyWorkerHead={start(){},send(...args){state.sent.push(args);},answer(...args){state.answers.push(args);},async terminate(){state.stopped=true;await state.cleanup;if(state.cleanupError)throw Error("fixture cleanup failed");return {killed:[],forced:false};}};return head;
+  const head:AgyWorkerHead={start(){onStart?.();},send(...args){state.sent.push(args);},answer(...args){state.answers.push(args);},async terminate(){state.stopped=true;await state.cleanup;if(state.cleanupError)throw Error("fixture cleanup failed");return {killed:[],forced:false};}};return head;
  });managers.push(m);return {m,events,reports,starts,home};
 }
 it('worker tools launch only dedicated ACP sessions and forward permission/refusal/report identity',async()=>{
@@ -483,4 +483,30 @@ it('signals idle when the last active report turn fails, retaining its uncertain
  h.m.finishReport(id, 1, true);
  expect(h.reports).toHaveLength(1);
  expect(h.m.beginReport(id, 1)).toBe(false);
+});
+
+it.each(['active', 'interrupted', 'completed'] as const)('a failed continuation preserves the %s report disposition', async disposition => {
+ let failStart: (() => void) | undefined;
+ const h = harness(undefined, false, () => failStart?.());
+ const {task_id: id} = await h.m.tool('app_handoff', {instructions: 'run'});
+ h.starts[0]!.h.onItem({kind: 'result', ok: true, text: 'report', error: '', subtype: 'end_turn'});
+ await settle();
+ expect(h.m.beginReport(id, 1)).toBe(true);
+ failStart = () => {
+  if (disposition !== 'active') {
+   h.m.finishReport(id, 1, disposition === 'completed');
+   h.m.finishReport(id, 1, disposition !== 'completed'); // Duplicate terminal event.
+  }
+  throw Error('continuation start failed');
+ };
+ await expect(h.m.tool('app_send_message', {task_id: id, run: 1, message: 'continue'})).rejects.toThrow('continuation start failed');
+ expect(h.m.hostedLive).toEqual(disposition === 'interrupted' ? [] : [id]);
+ expect(h.events.filter(event => event.kind === 'managedPending').map(event => event.pending)).toEqual(disposition === 'interrupted' ? [true, false] : [true]);
+ expect(h.reports).toHaveLength(disposition === 'completed' ? 2 : 1);
+ if (disposition === 'active') h.m.finishReport(id, 1, false);
+ if (disposition === 'completed') {
+  expect(h.m.beginReport(id, 1)).toBe(true);
+  await h.m.tool('app_task_checkpoint', {task_id: id, run: 1, outcome: 'complete', evidence: 'report reviewed'});
+ }
+ expect(h.m.hostedLive).toEqual([]);
 });
