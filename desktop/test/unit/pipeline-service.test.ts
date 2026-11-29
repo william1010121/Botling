@@ -1,7 +1,8 @@
-import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import * as pipelineAccess from "../../src/core/agent/pipeline-access";
 import type { ModelDiscovery } from "../../src/contract/model-discovery";
 import { PipelineService, type PipelineOwner } from "../../src/core/pipeline-runner/service";
 import type { PipelineTool } from "../../src/core/pipeline-runner/tools";
@@ -66,9 +67,9 @@ function fixture() {
     service.tool(id, name, args, current) as Promise<Result>;
   return {
     root, data, workspace, cards, started, stops, reports, owner, tool,
-    prepare: (...steps: ReturnType<typeof step>[]) => tool("app_pipeline_preflight", { spec: { version: 1, steps } }),
+    prepare: (...steps: (ReturnType<typeof step> & { access?: "read" | "write" })[]) => tool("app_pipeline_preflight", { spec: { version: 1, steps } }),
     waitStart(id: string) { const waiting = deferred<void>(); ways.set(id, waiting); return waiting.promise; },
-    async restart() { await service.close(); return start(); },
+    async restart(beforeRestore?: () => void) { await service.close(); beforeRestore?.(); return start(); },
     cancelOwner: () => service.cancelOwner("owner"),
   };
 }
@@ -255,4 +256,94 @@ it("keeps the monitor's original deadline across restart and gates the report on
   end(fx.started.at(-1)!.handle, "Implementation completed");
   await report;
   expect(fx.started.at(-1)!.words).toContain("time limit reached");
+});
+
+it("rechecks workspace identity after preflight model discovery resolves", async () => {
+  const fx = fixture();
+  const catalog = deferred<ModelDiscovery>();
+  fx.owner.models = vi.fn(() => catalog.promise);
+  const result = fx.prepare(step("a"));
+  expect(fx.owner.models).toHaveBeenCalledWith("codex");
+  renameSync(fx.workspace, join(fx.root, "previous"));
+  mkdirSync(fx.workspace);
+  catalog.resolve(modelCatalog);
+  await expect(result).rejects.toThrow("workspace identity changed");
+  expect(() => readFileSync(join(fx.data, "pipelines.json"))).toThrow();
+});
+
+it("refuses to show an approval card for a replaced workspace", async () => {
+  const fx = fixture();
+  const { pipeline_id } = await fx.prepare(step("a"));
+  renameSync(fx.workspace, join(fx.root, "previous"));
+  mkdirSync(fx.workspace);
+  await expect(fx.tool("app_pipeline_run", { pipeline_id })).rejects.toThrow("workspace identity changed");
+  expect(fx.cards).toEqual([]);
+});
+
+it.each(["write capability", "approved model"] as const)("refuses dispatch when %s disappears after preflight", async revoked => {
+  const fx = fixture();
+  const capabilities = vi.spyOn(pipelineAccess, "pipelineCapabilities");
+  try {
+    const { pipeline_id } = await fx.prepare({ ...step("write"), access: "write" });
+    const args = { pipeline_id };
+    await fx.tool("app_pipeline_run", args);
+    if (revoked === "write capability") capabilities.mockReturnValue({ workspaceWrite: false });
+    else fx.owner.models = async () => ({ ...modelCatalog, models: [{ ...modelCatalog.models[0]!, id: "replacement" }] });
+    const terminal = deferred<string>();
+    fx.owner.report = (_id, text) => terminal.resolve(text);
+    const unexpected = fx.waitStart("write").then(() => "Worker started");
+    fx.cards[0]!.choose(true);
+    expect(await Promise.race([terminal.promise, unexpected])).toContain("approved model or scope is unavailable");
+    expect((await fx.tool("app_pipeline_status", args)).state).toBe("failed");
+    expect(fx.started).toHaveLength(0);
+  } finally { capabilities.mockRestore(); }
+});
+
+it("adopts a completed ledger record while the saved pipeline row still says running", async () => {
+  const fx = fixture();
+  const { pipeline_id } = await fx.prepare(step("a"));
+  const args = { pipeline_id };
+  await fx.tool("app_pipeline_run", args);
+  const began = fx.waitStart("a");
+  fx.cards[0]!.choose(true);
+  await began;
+  const file = join(fx.data, "pipelines.json");
+  const staleSnapshot = readFileSync(file, "utf8");
+  expect((await fx.tool("app_pipeline_status", args)).steps[0]?.state).toBe("running");
+  const initial = deferred<string>();
+  fx.owner.report = (_id, text) => initial.resolve(text);
+  end(fx.started[0]!.handle, "Evidence already in the worker ledger");
+  await initial.promise;
+
+  const adopted = deferred<string>();
+  fx.owner.report = (_id, text) => adopted.resolve(text);
+  const unexpected = fx.waitStart("a").then(() => "Worker started again");
+  await fx.restart(() => writeFileSync(file, staleSnapshot));
+  expect(await Promise.race([adopted.promise, unexpected])).toContain("Evidence already in the worker ledger");
+  expect((await fx.tool("app_pipeline_status", args)).steps[0]).toMatchObject({ state: "done" });
+  expect(fx.started).toHaveLength(1);
+});
+
+it.each(["unconfirmed session", "crashed worker"] as const)("does not resume an interrupted %s", async reason => {
+  const fx = fixture();
+  const { pipeline_id } = await fx.prepare(step("a"));
+  const args = { pipeline_id };
+  await fx.tool("app_pipeline_run", args);
+  const began = fx.waitStart("a");
+  fx.cards[0]!.choose(true);
+  await began;
+  const workerId = fx.started[0]!.handle.workerId;
+  const ledger = new WorkerLedger(join(fx.data, workerId, "worker-ledger.json"));
+  fx.owner.canResume = () => reason !== "unconfirmed session";
+  const models = vi.spyOn(fx.owner, "models");
+  const terminal = deferred<string>();
+  fx.owner.report = (_id, text) => terminal.resolve(text);
+  const unexpected = fx.waitStart("a").then(() => "Worker started again");
+  await fx.restart(() => {
+    if (reason === "crashed worker") ledger.save(ledger.load().map(row => ({ ...row, interruptedBy: "crash" })));
+  });
+  expect(await Promise.race([terminal.promise, unexpected])).toContain("Worker restart could not be confirmed");
+  expect(models).not.toHaveBeenCalled();
+  expect((await fx.tool("app_pipeline_status", args)).state).toBe("failed");
+  expect(fx.started).toHaveLength(1);
 });

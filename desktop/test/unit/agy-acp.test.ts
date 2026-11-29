@@ -11,9 +11,9 @@ import {AgyAcpProtocol,AgyAcpHead,AGY_CONVERSATION_GONE,isAgyConversationGone,AG
 const clients:AgyAcpProtocol[]=[];
 afterEach(()=>{gate.workers=true;clients.splice(0).forEach(c=>c.close());});
 const tick=async()=>{for(let i=0;i<15;i++)await Promise.resolve();};
-function harness(resume=false, full=false, localToolEvents=false, worker=false){
+function harness(resume=false, full=false, localToolEvents=false, worker=false, pipelineReadOnly=false){
  const frames:any[]=[],items:any[]=[],errors:Error[]=[];
- const client=new AgyAcpProtocol({command:'never-launched',cwd:'/owned',sessionId:'old',resume,bypassPermissions:full,worker},m=>frames.push(m),i=>items.push(i),e=>errors.push(e),{localToolEvents});clients.push(client);
+ const client=new AgyAcpProtocol({command:'never-launched',cwd:'/owned',sessionId:'old',resume,bypassPermissions:full,worker,pipelineReadOnly},m=>frames.push(m),i=>items.push(i),e=>errors.push(e),{localToolEvents});clients.push(client);
  const reply=(result:any)=>client.receive({jsonrpc:'2.0',id:frames.findLast(f=>f.method&&f.id).id,result});
  const policy=()=>reply({configOptions:[{id:'mode',currentValue:full?'yolo':'default'}]});
  const init=async()=>{reply({protocolVersion:1,agentInfo:{name:'antigravity-acp',version:'1.4.3'},agentCapabilities:{loadSession:true}});await tick();reply({sessionId:resume?'old':'new'});await tick();policy();await tick();policy();await tick();};
@@ -327,4 +327,25 @@ it('names the model its conversation runs on: the one it set, else the one ACP s
  h.policy();await tick();h.policy();await tick();
  expect(h.items.find(i=>i.kind==='init')).toEqual({kind:'init',sessionId:'new',model:'gemini-3.8-flash-high'});
  h.client.close();await done.catch(()=>undefined);
+});
+
+it("restricts read-only pipeline approvals to app_read and finish", async () => {
+ const h = harness(false, false, false, true, true);
+ const sent = h.client.send('inspect the workspace', 'pipeline');
+ await h.init();
+ h.policy();
+ await tick();
+ expect(h.frames.at(-1).method).toBe('session/prompt');
+ const promptId = h.frames.at(-1).id;
+ const cases = [['mcp_botling_app_read', 'allow'], ['finish', 'allow'], ['edit_file', 'deny'], ['mcp_botling_run_command', 'deny']];
+ for (const [index, [name, optionId]] of cases.entries()) {
+  const id = 100 + index;
+  h.client.receive({ jsonrpc: '2.0', id, method: 'session/request_permission', params: {
+   sessionId: 'new', toolCall: { name }, options: [{ kind: 'allow_once', optionId: 'allow' }, { kind: 'reject_once', optionId: 'deny' }],
+  } });
+  expect(h.frames.at(-1)).toMatchObject({ id, result: { outcome: { outcome: 'selected', optionId } } });
+ }
+ expect(h.items.filter(item => item.kind === 'permission')).toEqual([]);
+ h.client.receive({ jsonrpc: '2.0', id: promptId, result: { stopReason: 'end_turn' } });
+ await sent;
 });
