@@ -71,7 +71,9 @@ const threadState = process.env.FAKE_CODEX_THREAD_STATE;
 if (threadState) mkdirSync(threadState, { recursive: true });
 const turnFile = (thread) => join(threadState, `${thread}.json`);
 function saveTurn(thread) {
-  if (threadState) writeFileSync(turnFile(thread), JSON.stringify({ ...threads.get(thread).turn.snapshot, items: [...threads.get(thread).turn.snapshot.items.values()] }));
+  if (!threadState) return;
+  const { id, status, items } = threads.get(thread).turn.snapshot;
+  writeFileSync(turnFile(thread), JSON.stringify({ id, status, items: [...items.values()] }));
 }
 if (process.env.FAKE_CODEX_LOG) appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify({ pid: process.pid, args: process.argv.slice(2), cwd: process.cwd() }) + "\n");
 const workerMs = Number(process.env.FAKE_CODEX_WORKER_MS ?? 300);
@@ -246,11 +248,7 @@ async function coordinatorTurn(thread, turn, text) {
     const answer = await ask("item/commandExecution/requestApproval", { threadId: thread, turnId: turn, itemId: id, command: `/bin/zsh -lc '${command}'`, reason: "Run it?" });
     if (state.turn?.interrupted) return complete(thread, turn, "interrupted");
     const allowed = answer?.decision === "accept";
-    if (text.includes("/holdtool")) {
-    while (!state.turn?.interrupted) await sleep(20);
-    return complete(thread, turn, "interrupted");
-  }
-  item(thread, turn, "completed", { type: "commandExecution", id, command: `/bin/zsh -lc '${command}'`, commandActions: [{ type: "unknown", command }], status: allowed ? "completed" : "declined", exitCode: allowed ? 0 : null, aggregatedOutput: allowed ? `ran: ${command}` : null });
+    item(thread, turn, "completed", { type: "commandExecution", id, command: `/bin/zsh -lc '${command}'`, commandActions: [{ type: "unknown", command }], status: allowed ? "completed" : "declined", exitCode: allowed ? 0 : null, aggregatedOutput: allowed ? `ran: ${command}` : null });
     say(thread, turn, allowed ? `Allowed: ran ${command}` : "Denied: not run.");
     return complete(thread, turn);
   }
@@ -324,9 +322,17 @@ async function workerTurn(thread, turn, text) {
     return complete(thread, turn);
   }
   const id = `exec-${randomUUID().slice(0, 8)}`;
+  if (text.includes("/holdapproval")) {
+    await ask("item/commandExecution/requestApproval", { threadId: thread, turnId: turn, itemId: id, command: "echo restart-worker-approval", reason: "Run it?" });
+    return complete(thread, turn, "interrupted");
+  }
   // "/failtool": its command fails on the way; it reports anyway.
   const failing = text.includes("/failtool");
   item(thread, turn, "started", { type: "commandExecution", id, command: "/bin/zsh -lc 'ls'", commandActions: [{ type: "listFiles", command: "ls" }], status: "inProgress" });
+  if (text.includes("/holdtool")) {
+    while (!state.turn?.interrupted) await sleep(20);
+    return complete(thread, turn, "interrupted");
+  }
   item(thread, turn, "completed", { type: "commandExecution", id, command: "/bin/zsh -lc 'ls'", commandActions: [{ type: "listFiles", command: "ls" }], status: failing ? "failed" : "completed", exitCode: failing ? 1 : 0, aggregatedOutput: failing ? "ls: no such file\n" : "a.txt\n" });
   say(thread, turn, "Looking into it.", "commentary");
   if (text.includes("/slowworker")) {
@@ -349,7 +355,10 @@ function startTurn(rpcId, params) {
   if (state.turn) return out({ id: rpcId, error: { code: -32600, message: "a turn is already running" } });
   const turn = randomUUID();
   state.turn = { id: turn, interrupted: false, steers: [], snapshot: { id: turn, status: "inProgress", items: new Map() } };
-  saveTurn(thread);
+  if (threadState) {
+    state.turn.snapshot.items.set("user", { type: "userMessage", id: "user", content: params.input ?? [] });
+    saveTurn(thread);
+  }
   out({ id: rpcId, result: { turn: { id: turn, status: "inProgress", items: [] } } });
   notify("turn/started", { threadId: thread, turn: { id: turn, status: "inProgress", items: [] } });
   const text = (params.input ?? []).filter((part) => part?.type === "text").map((part) => part.text).join("\n");
@@ -422,6 +431,8 @@ lines.on("line", (line) => {
         return out({ id, error: { code: -32600, message: "no saved turn" } });
       }
       const turn = JSON.parse(readFileSync(turnFile(params.threadId), "utf8"));
+      // Codex projects an inactive turn without a terminal record as interrupted.
+      if (turn.status === "inProgress" && !threads.get(params.threadId)?.turn) turn.status = "interrupted";
       return out({ id, result: { thread: { id: params.threadId, turns: params.includeTurns ? [turn] : [] } } });
     }
     case "thread/inject_items":

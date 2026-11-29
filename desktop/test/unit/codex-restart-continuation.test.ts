@@ -13,7 +13,7 @@ function fixture() {
   const dir = tempDir("codex-restart-continuation");
   const input = join(dir, "codex-input.jsonl");
   mkdirSync(join(dir, "main"));
-  writeFileSync(join(dir, "main", "bot.json"), JSON.stringify({ engine: "codex" }));
+  writeFileSync(join(dir, "main", "bot.json"), JSON.stringify({ engine: "codex", heads: { engines: ["codex"], answerWith: "codex" } }));
   const boot = () => {
     const core = new CoreHarness(dir, {
       FAKE_CODEX_INPUT: input, FAKE_CODEX_THREAD_STATE: join(dir, "provider"),
@@ -35,7 +35,7 @@ const finished = (core: CoreHarness, turnId: string) => until(
 );
 async function startRestart(core: CoreHarness) {
   const { turnId } = await send(core, "/slow");
-  await until(() => core.of("turn.delta").some(({ event }) => event.type === "turn.delta" && event.turnId === turnId),
+  await until(() => core.of("turn.steps").some(({ event }) => event.type === "turn.steps" && event.turnId === turnId && event.steps.some(step => step.title === "still working 0")),
     { what: "coordinator output from confirmed provider turn" });
   core.post({ botling: "prepareRestart", id: 900 });
   expect(await until(() => core.responses.get(900 as unknown as string), { what: "restart checkpoint" })).toMatchObject({ ok: true });
@@ -55,20 +55,27 @@ it("resumes a confirmed Codex head turn in its original thread", async () => {
   expect(f.calls().filter(call => call.text.includes("explicitly approved restarting"))).toMatchObject([{ thread: original, kind: "turn" }]);
 });
 
-it("isolates a worker with an unfinished tool and continues the head and queue exactly once", async () => {
+it.each(["/holdtool", "/holdapproval"])("isolates an unsafe worker (%s) and continues the head and queue exactly once", async (task) => {
   const f = fixture();
   const a = f.boot();
   await send(a, "/worker completed evidence");
   const completed = await until(() => ledgerRecords(f.dir).find(r => r.instructions === "completed evidence" && r.report.state === "acknowledged"),
     { what: "completed worker checkpoint" });
-  const handoff = await send(a, "/worker /holdtool");
+  const handoff = await send(a, `/worker ${task}`);
   await finished(a, handoff.turnId);
-  const worker = await until(() => ledgerRecords(f.dir).find(r => r.instructions === "/holdtool" && r.conversationId),
+  const worker = await until(() => ledgerRecords(f.dir).find(r => r.instructions === task && r.conversationId),
     { what: "worker with a provider thread" });
-  await until(() => {
-    const path = join(f.dir, "provider", `${worker.conversationId}.json`);
-    return existsSync(path) && readFileSync(path, "utf8").includes('"type":"commandExecution"');
-  }, { what: "unfinished worker tool" });
+  if (task === "/holdtool") {
+    await until(() => {
+      const path = join(f.dir, "provider", `${worker.conversationId}.json`);
+      return existsSync(path) && readFileSync(path, "utf8").includes('"type":"commandExecution"');
+    }, { what: "unfinished worker tool" });
+  } else {
+    await until(async () => {
+      const chat = JSON.stringify(await a.chat());
+      return chat.includes("Allow once") && chat.includes("restart-worker-approval");
+    }, { what: "worker approval card" });
+  }
   await startRestart(a);
   const queued = await send(a, "queued after restart");
   await a.kill();
@@ -76,6 +83,8 @@ it("isolates a worker with an unfinished tool and continues the head and queue e
   expect(ledgerRecords(f.dir).find(r => r.id === worker.id)).toMatchObject({ status: "interrupted", interruptedBy: "restart", run: 1 });
   const b = f.boot();
   expect(await finished(b, queued.turnId)).toMatchObject({ text: expect.stringContaining("queued after restart") });
+  await until(() => ledgerRecords(f.dir).find(r => r.id === worker.id && r.report.state === "acknowledged"),
+    { what: "the coordinator's checkpoint on the interrupted worker report" });
   const inputs = f.calls();
   expect(inputs.filter(call => call.kind === "turn" && call.text.includes("explicitly approved restarting"))).toHaveLength(1);
   expect(inputs.filter(call => call.kind === "turn" && call.text.includes("queued after restart"))).toHaveLength(1);
