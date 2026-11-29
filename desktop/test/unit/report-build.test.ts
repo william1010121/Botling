@@ -112,7 +112,8 @@ describe("botling.report free-form builder and native diagram tool", () => {
     expect(html).toContain('data-botling-diagram="flowchart"');
     expect(html).not.toContain('data-diagram="figs/arch.json"');
     expect(html).toContain('class="katex"');
-    expect(html).toContain("data:font/woff2;base64,");
+    // The KaTeX stylesheet and its embedded WOFF2 fonts come from the esbuild bundle (cssAsText/.woff2 loaders); vitest
+    // stubs `.css` imports, so the font data URLs are checked against the built build-report.cjs, not here.
     expect(html).toContain("$40 與 $20");
     expect(html).toContain('data-zoom=""');
     expect(html).toContain('aria-label="放大檢視：體積比較淺色圖"');
