@@ -137,9 +137,12 @@ it.each(["claude", "agy"] as const)("sends the %s head's Codex model and effort 
   const { bot, settings, dir, reports, wire, make } = agyCodexFixture();
   writeFileSync(join(dir, "finish"), "");
   const routes = {
-    claude: { engine: "codex", model: "gpt-6.1-sol", effort: "medium" },
+    claude: { engine: "codex", model: "gpt-6-luna", effort: "medium" },
     agy: { engine: "codex", model: "gpt-6.2-sol", effort: "high" },
   } as const;
+  writeFileSync(join(dir, "models_cache.json"), JSON.stringify({ models: [
+    { slug: "gpt-6-luna", visibility: "list" }, { slug: "gpt-6.2-sol", visibility: "list" },
+  ] }));
   writeSettings(settings, { workerRoutes: routes });
   const host = coordinator === "agy" ? make() : new ClaudeWorkers({
     file: join(dir, "workers.json"), ownerSessionId: () => "owner", cwd: () => dir,
@@ -159,6 +162,9 @@ it.each(["claude", "agy"] as const)("sends the %s head's Codex model and effort 
     bot.configure({ codexWorkers: { model: other, effort: "low", fast: false } });
     expect(await dispatch({})).toEqual({ model, effort });
     expect(await dispatch({ model })).toEqual({ model, effort });
+    const alias = coordinator === "claude" ? "Luna" : "Sol";
+    expect(await dispatch({ model: alias })).toEqual({ model, effort });
+    expect(await dispatch({ model: alias, effort: "xhigh" })).toEqual({ model, effort: "xhigh" });
     expect(await dispatch({ model: other })).toEqual({ model: other, effort: "low" });
     expect(await dispatch({ model: other, effort: "xhigh" })).toEqual({ model: other, effort: "xhigh" });
     writeSettings(settings, { workerRoutes: { [coordinator]: { engine: "codex", model: null, effort } } });

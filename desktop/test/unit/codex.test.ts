@@ -644,23 +644,30 @@ it.each([
 );
 
 it.each([
-  { requested: "gpt-route", effectiveEffort: "high" },
-  { requested: "gpt-other", effectiveEffort: "low" },
-])("matches the receipt and wire effort when a Codex handoff requests $requested", ({ requested, effectiveEffort }) => {
+  { requested: "Luna", expectedModel: "gpt-6-luna", expectedEffort: "high" },
+  { requested: "gpt-6-luna", expectedModel: "gpt-6-luna", expectedEffort: "high" },
+  { requested: "gpt-other", expectedModel: "gpt-other", expectedEffort: "low" },
+  { requested: "Other", expectedModel: "gpt-other", expectedEffort: "low" },
+  { requested: "Luna", explicitEffort: "medium", expectedModel: "gpt-6-luna", expectedEffort: "medium" },
+])("matches the receipt, ledger and wire for $requested at $expectedEffort", ({ requested, explicitEffort, expectedModel, expectedEffort }) => {
   const session = new CodexSession(config({
-    model: "gpt-head", effort: "medium", workerModels: () => null,
+    model: "gpt-head", effort: "medium",
+    workerModels: () => ["gpt-6-luna", "gpt-other"].map(slug => ({ slug, displayName: slug, listed: true })),
     workerCore: options => new WorkerCore({ ...options,
-      workerRoute: () => ({ engine: "codex", model: "gpt-route", effort: "high" }),
+      workerRoute: () => ({ engine: "codex", model: "gpt-6-luna", effort: "high" }),
       alternateWorkerDefaults: () => ({ model: "gpt-other", effort: "low" }),
     }),
   }));
   ready(session);
   session.send("dispatch");
   session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
-  const handed = new Out(session.receive(toolCall("app_handoff", { instructions: "report", model: requested })));
+  const handed = new Out(session.receive(toolCall("app_handoff", { instructions: "report", model: requested, effort: explicitEffort })));
   const start = handed.writes.find(w => w.method === "thread/start");
   const started = new Out(session.receive(JSON.stringify({ id: start.id, result: { thread: { id: "worker" } } })));
-  expect(receipt(handed)).toMatchObject({ model: requested, effort: effectiveEffort });
-  expect(start.params.model).toBe(requested);
-  expect(started.params("turn/start").effort).toBe(effectiveEffort);
+  const expected = { model: expectedModel, effort: expectedEffort };
+  const accepted = receipt(handed);
+  expect(accepted).toMatchObject(expected);
+  expect(session.core.get(accepted.task_id)?.engineData).toMatchObject(expected);
+  expect(start.params.model).toBe(expectedModel);
+  expect(started.params("turn/start").effort).toBe(expectedEffort);
 });
