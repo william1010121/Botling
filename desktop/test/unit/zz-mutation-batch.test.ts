@@ -1,4 +1,4 @@
-// TEMPORARY (L-010 / CS-03 batch mutation check for the bot/report-free review; removed in the next commit).
+// TEMPORARY (L-010 / CS-03 batch mutation check for the bot/report-free fix round; removed in the next commit).
 // Copies the worktree, then for each mutant patches one src file in the copy and runs vitest on report-build.test.ts there.
 // report-build.test.ts imports the plugin sources directly and reads no out/ (L-017), so nothing is rebuilt per mutant.
 import { it } from "vitest";
@@ -16,42 +16,33 @@ const BC = "builtin-plugins/botling.report/src/build-cli.ts";
 
 // [name, file (relative to desktop/), find, replace]
 const M: [string, string, string, string][] = [
-  ["B1 resolveInside scheme guard removed", BR, 'if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith("//")) {', "if (false) {"],
-  ["B2 containment check removed", BR, "if (real !== rootReal && !real.startsWith(rootReal + sep)) {", "if (false) {"],
+  // Survivors of the review batch (run 20261130-011149-82269-239f8ad6), now with probes:
   ["B3 containment without separator (sibling prefix)", BR, "!real.startsWith(rootReal + sep)", "!real.startsWith(rootReal)"],
-  ["B4 no realpath (symlink followed unchecked)", BR, "real = realpathSync.native(candidate);", "real = candidate;"],
-  ["B5 existence check removed", BR, "if (!existsSync(candidate)) {", "if (false) {"],
-  ["B6 author <script> allowed", BR, "if (/<script\\b/i.test(body)) {", "if (false) {"],
-  ["B7 http(s) and // URLs allowed", BR, "if (/^(https?:|\\/\\/|javascript:)/i.test(val)) {", "if (/^(javascript:)/i.test(val)) {"],
-  ["B8 javascript: URLs allowed", BR, "if (/^(https?:|\\/\\/|javascript:)/i.test(val)) {", "if (/^(https?:|\\/\\/)/i.test(val)) {"],
-  ["B9 file: src allowed", BR, '} else if (attr === "src" && /^file:/i.test(val)) {', "} else if (false) {"],
-  ["B10 CSS url() external allowed", BR, "if (/^(https?:|\\/\\/|file:|javascript:)/i.test(val)) {\n      addErr(`external or unsafe CSS", "if (false) {\n      addErr(`external or unsafe CSS"],
-  ["B11 diagram path error swallowed", BR, "addErr(checked.error ?? `diagram error: ${rel}`);", ""],
-  ["B12 image path error swallowed", BR, "addErr(checked.error ?? `image not found: ${rawSrc}`);", ""],
   ["B13 image extension (MIME) guard removed", BR, "if (!mime) {\n      addErr(`unsupported image format", "if (false) {\n      addErr(`unsupported image format"],
   ["B14 non-image data: URI accepted", BR, "if (/^data:/i.test(rawSrc)) addErr(", "if (false) addErr("],
-  ["B15 errors do not stop assembly", BR, "if (errors.length > 0) {\n    return {", "if (false) {\n    return {"],
-  ["B16 --strict not enforced", BR, "const strictFailed = Boolean(opts.strict && warnings.length > 0);", "const strictFailed = false;"],
   ["B17 invalid diagram JSON swallowed", BR, "addErr(`diagram \"${rel}\" failed: ${err instanceof Error ? err.message : String(err)}`);", ""],
-  ["C1 output extension check removed", BC, "if (!allowedExts.includes(ext)) {", "if (false) {"],
-  ["C2 first symlink refusal removed", BC, "if (existing.isSymbolicLink()) {", "if (false) {"],
-  ["C3 pre-rename symlink refusal removed", BC, "if (existsSync(finalDest) && lstatSync(finalDest).isSymbolicLink()) {", "if (false) {"],
-  ["C4 non-file overwrite refusal removed", BC, "if (!existing.isFile()) {", "if (false) {"],
   ["C5 temp open without O_EXCL/O_NOFOLLOW", BC, "constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW", "constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC"],
   ["C6 any missing parent folder is created", BC, 'if (basename(parent) === "artifacts" && existsSync(grand) && statSync(grand).isDirectory()) {', "if (existsSync(grand)) {"],
   ["C7 a failed (strict) build still writes", BC, "if (!result.ok || !result.html) {", "if (!result.html) {"],
+  // Guards added by the fix round (readInside):
+  ["R1 readInside regular-file check removed", BR, "if (!opened.isFile()) return {", "if (false) return {"],
+  ["R2 readInside re-resolve error ignored", BR, "if (again.error) return { error: again.error };", ""],
+  ["R3 readInside path/dev:ino recheck removed", BR, "if (again.path !== checkedReal || now.dev !== opened.dev || now.ino !== opened.ino) {", "if (false) {"],
+  ["R4 readInside blocks on a FIFO (no O_NONBLOCK)", BR, " | (constants.O_NONBLOCK ?? 0));", ");"],
+  ["R5 readInside reads the path again, not the open file", BR, "return { bytes: readFileSync(fd) };", "return { bytes: readFileSync(checkedReal) };"],
+  ["R6 image read error swallowed", BR, "addErr(read.error ?? `image cannot be read: ${rawSrc}`);", ""],
 ];
 
 const env = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("VITEST"))) as NodeJS.ProcessEnv;
 
-function runVitest(cwd: string, filters: string[]) {
+function runVitest(cwd: string, filters: string[], timeout = 900_000) {
   const out = join(cwd, "mutant-report.json");
   rmSync(out, { force: true });
-  const r = spawnSync(process.execPath, [join(desktop, "node_modules/vitest/vitest.mjs"), "run", "--reporter=json", `--outputFile=${out}`, "--maxWorkers=2", ...filters], { cwd, env: env(), encoding: "utf8", timeout: 900_000 });
+  const r = spawnSync(process.execPath, [join(desktop, "node_modules/vitest/vitest.mjs"), "run", "--reporter=json", `--outputFile=${out}`, "--maxWorkers=2", ...filters], { cwd, env: env(), encoding: "utf8", timeout });
   let json: any = null;
   try { json = JSON.parse(readFileSync(out, "utf8")); } catch { /* no report */ }
   const failed: string[] = json ? json.testResults.flatMap((f: any) => f.assertionResults.filter((a: any) => a.status === "failed").map((a: any) => a.title)) : [];
-  return { code: r.status, total: json?.numTotalTests ?? 0, failed, files: json?.testResults?.length ?? 0, tail: json ? "" : `${r.stdout}\n${r.stderr}`.slice(-1500) };
+  return { timedOut: r.signal !== null, code: r.status, total: json?.numTotalTests ?? 0, failed, files: json?.testResults?.length ?? 0, tail: json ? "" : `${r.stdout}\n${r.stderr}`.slice(-1500) };
 }
 
 it("batch mutation check", () => {
@@ -73,12 +64,17 @@ it("batch mutation check", () => {
       const n = original.split(find).length - 1;
       if (n !== 1) { console.log(`MUTANT ${name}: PATCH FAILED (found ${n}x)`); continue; }
       writeFileSync(target, original.replace(find, () => replace));
-      const r = runVitest(cwd, T);
+      const r = runVitest(cwd, T, 180_000);
       writeFileSync(target, original);
-      const verdict = r.total === 0 ? "NOT EVALUATED" : r.failed.length ? "KILLED" : r.code === 0 ? "SURVIVED" : "KILLED(exit only)";
+      const verdict = r.timedOut ? "KILLED(timeout: the test hung)" : r.total === 0 ? "NOT EVALUATED" : r.failed.length ? "KILLED" : r.code === 0 ? "SURVIVED" : "KILLED(exit only)";
       if (verdict === "SURVIVED") survived += 1;
       console.log(`MUTANT ${name}: ${verdict} (${r.total} tests, failed ${r.failed.length}: ${r.failed.slice(0, 3).join(" | ")})${r.tail}`);
     }
     console.log(`MUTANT summary: ${M.length} mutants, ${survived} survived`);
+    // Flake probe for settings-plugin-cycles (failed once in the review run; nothing it reads changed on this branch but the
+    // botling.report description in plugins-list.json): 5 rounds on this tree.
+    let passes = 0;
+    for (let round = 0; round < 5; round++) { const f = runVitest(cwd, ["test/unit/settings-plugin-cycles.test.ts"]); if (f.code === 0 && !f.failed.length && f.total > 0) passes += 1; else console.log(`FLAKE settings-plugin-cycles round ${round}: failed ${f.failed.join(" | ")}${f.tail}`); }
+    console.log(`FLAKE settings-plugin-cycles: ${passes}/5 rounds passed`);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }, 3_300_000);
