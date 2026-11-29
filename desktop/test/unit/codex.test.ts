@@ -44,7 +44,7 @@ describe("Codex head: one coordinator thread", () => {
     const thread = out.params("thread/start");
     expect(thread).toMatchObject({ cwd: "/tmp/bot", approvalPolicy: "on-request", approvalsReviewer: "auto_review", sandbox: "workspace-write", developerInstructions: "You are a test bot.", environments: [] });
     expect(thread.config).toEqual({ "features.multi_agent": false, "agents.enabled": false, "features.shell_tool": false, web_search: "disabled", "auto_review.extra_policy": expect.any(String) });
-    expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"]);
+    expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"]);
     expect(out.all.find((o) => o.kind === "thread")).toEqual({ kind: "thread", id: "01a1640c-e2db-7742-998a-553a14d4336f" });
     expect(out.params("turn/start")).toMatchObject({ input: [{ type: "text", text: "Reply with the single word: hello" }], effort: "high" });
   });
@@ -257,10 +257,11 @@ describe("Codex head: app_read", () => {
     const file = join(outside, "secret.txt");
     writeFileSync(file, "outside contents");
     writeFileSync(join(cwd, "local.txt"), "local");
+    symlinkSync(join(cwd, "local.txt"), join(outside, "local-link"));
     mkdirSync(join(cwd, "sub"));
     symlinkSync(file, join(cwd, "file-link"));
     symlinkSync(outside, join(cwd, "dir-link"), "dir");
-    for (const path of [file, outside, "../bot-sibling/secret.txt", "sub/../local.txt", "file-link", "dir-link", "dir-link/secret.txt"]) {
+    for (const path of [file, outside, join(outside, "local-link"), "../bot-sibling/secret.txt", "sub/../local.txt", "file-link", "dir-link", "dir-link/secret.txt"]) {
       expect(read({ path })).toMatchObject({ success: false, payload: { error: expect.any(String) } });
     }
   });
@@ -467,6 +468,10 @@ describe("codex-threads (1.x's layout)", () => {
     threads.markManaged("thread-2", session);
     expect(threads.isManaged(session, "thread-2")).toBe(true);
     expect(JSON.parse(readFileSync(join(dir, "codex-threads", `${session.toLowerCase()}.managed`), "utf8")).tools).toBe(MANAGED_TOOL_SIGNATURE);
+    const priorTools = JSON.stringify(JSON.parse(MANAGED_TOOL_SIGNATURE).filter((tool: { name: string }) => tool.name !== "app_read"));
+    writeFileSync(join(dir, "codex-threads", `${session.toLowerCase()}.managed`), JSON.stringify({ thread: "thread-2", tools: priorTools }));
+    expect(threads.isManaged(session, "thread-2")).toBe(true);
+    expect(threads.isManaged(session, "thread-1")).toBe(false);
     // A stamp from other tools (an older build) is not this coordinator.
     writeFileSync(join(dir, "codex-threads", `${session.toLowerCase()}.managed`), JSON.stringify({ thread: "thread-2", tools: "[]" }));
     expect(threads.isManaged(session, "thread-2")).toBe(false);

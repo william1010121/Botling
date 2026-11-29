@@ -3,7 +3,7 @@
 import { monitorUnconfirmed } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
 import { inspectClaudeRestart } from "../claude-restart";
-import { MANAGED_TOOL_SIGNATURE, type CodexItem, type CodexOutput, type WorkerDependency, type WorkerRecord } from "./codex-types";
+import { MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, type CodexItem, type CodexOutput, type WorkerDependency, type WorkerRecord } from "./codex-types";
 import { CodexSession } from "./codex";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -28,6 +28,9 @@ export function reply(said: { text: string; phase: string | null }[]): string {
 // ---------------------------------------------------------------------------------------------
 // Which Codex thread each bot session is (`CodexThreads`): codex names its threads itself, while a
 // bot names its session (a UUID) before it starts. Under <core>/codex-threads/, as 1.x.
+
+// app_read is additive. A coordinator that predates it can still resume its fixed tool list.
+const PRE_READ_TOOL_SIGNATURE = JSON.stringify(MANAGED_TOOLS.filter(tool => tool.name !== "app_read"));
 
 export class CodexThreads {
   constructor(readonly folder: string) {}
@@ -60,7 +63,7 @@ export class CodexThreads {
   isManaged(session: string, thread: string): boolean {
     try {
       const stamp = JSON.parse(readFileSync(this.file(session, ".managed"), "utf8"));
-      return stamp?.thread === thread && stamp?.tools === MANAGED_TOOL_SIGNATURE;
+      return stamp?.thread === thread && (stamp.tools === MANAGED_TOOL_SIGNATURE || stamp.tools === PRE_READ_TOOL_SIGNATURE);
     } catch {
       return false;
     }
@@ -304,7 +307,9 @@ export class CodexHead {
         case "thread":
           if (this.config.workerNotify) { this.handlers.onItem({ kind: "init", sessionId: output.id }); break; }
           this.config.threads.save(output.id, this.config.sessionId);
-          if (this.config.workerInstructions) this.config.threads.markManaged(output.id, this.config.sessionId);
+          if (this.config.workerInstructions && !this.config.threads.isManaged(this.config.sessionId, output.id)) {
+            this.config.threads.markManaged(output.id, this.config.sessionId);
+          }
           this.handlers.onItem({ kind: "init", sessionId: this.config.sessionId });
           break;
         case "recoverEditor": {

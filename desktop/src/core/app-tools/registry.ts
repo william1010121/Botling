@@ -6,16 +6,14 @@
 // `appMcp`) and the agy bridge (agy-mcp.ts `AgyMcpBridge.tools`) take MCP tools, Codex takes dynamic tools on
 // `thread/start` (codex.ts `MANAGED_TOOLS`).
 //
-// Step 1 only moves the definitions here: every engine keeps its own tool set, wording and parameters, rendered byte
-// for byte as before (test/unit/app-tools-registry.test.ts). Codex's tools are fixed when a coordinator thread starts,
-// so any change to what `codexDynamicTools` renders changes MANAGED_TOOL_SIGNATURE and restarts every Codex coordinator
-// thread: unify the wording in one planned Codex tool update, not piecemeal.
+// Each engine's inventory is pinned in test/unit/app-tools-registry.test.ts. Codex's tools are fixed at thread/start.
+// Existing coordinators keep their pre-app_read inventory on resume.
 
 export type AppToolProvider = "claude" | "agy" | "codex";
 export type AppToolName =
   | "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
-  | "app_list_models" | "app_notify_owner" | "app_component_usage"
+  | "app_read" | "app_list_models" | "app_notify_owner" | "app_component_usage"
   | "app_browser_tabs" | "app_browser_open" | "app_browser_requests" | "app_browser_extract"
   | "app_note_outline" | "app_note_read" | "app_note_search"
   | "app_note_edit" | "app_note_insert" | "app_note_delete" | "app_note_move" | "app_note_split" | "app_note_merge" | "app_note_branch";
@@ -31,12 +29,15 @@ export interface AppToolOptions {
 }
 
 import { EFFORT_LEVELS } from "../../contract/efforts";
+import { APP_READ_PAGE_LIMIT, APP_READ_PATH_LIMIT } from "./read";
 
 const text = { type: "string" };
 const run = { type: "integer", minimum: 1 };
 const PARAMS = {
   instructions: () => text,
   name: () => text,
+  path: () => ({ type: "string", minLength: 1, maxLength: APP_READ_PATH_LIMIT, description: "A path relative to this bot's working folder, or an absolute path inside that folder. Use . to list the folder itself." }),
+  offset: () => ({ type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER, description: "File only. Zero-based Unicode character offset (default 0). Continue from next_offset until it is null." }),
   group: () => ({ type: "string", description: "The job this worker is for, a short name (e.g. \"Compare GPU clouds\"). Give every worker you start for the same job the same group, so the app lists them as one job." }),
   subagent_type: () => text,
   model: () => text,
@@ -120,6 +121,11 @@ const listModelsForm: ToolForm = {
 };
 
 const APP_TOOLS: readonly AppToolDef[] = [
+  { name: "app_read", forms: { codex: {
+    description: "Read a UTF-8 text file or list one level of a directory in this bot's working folder. Use this to inspect the workspace directly. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay in this folder after resolving symlinks. Secret-like names are blocked.",
+    params: ["path", "offset", "limit"], required: ["path"],
+    schemas: { limit: { type: "integer", minimum: 1, maximum: APP_READ_PAGE_LIMIT, description: "File only. Maximum Unicode characters to return (default 4096)." } },
+  } } },
   { name: "app_handoff", forms: {
     claude: { description: "Start an app-managed worker on the configured provider in its own session in this bot's folder and reports back to you. Use it wherever you would use the Agent tool (which is off here): give a short name and complete, self-contained instructions; engine selects claude, codex or agy for this task. Use a model and effort offered by that provider. For Claude, subagent_type picks a .claude/agents definition. Returns task_id and run at once; the worker's report arrives later as an app message (<app_task_result>). Finish your turn instead of waiting or polling.",
       params: ["name", "instructions", "group", "engine", "subagent_type", "model", "effort", "artifact"], required: ["instructions"] },
@@ -303,7 +309,7 @@ function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
 const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
   claude: ["app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
   agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
-  codex: ["app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
+  codex: ["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
 };
 
 /** The tools an app-managed worker gets (never a coordinator): app_notify_owner, the browser tools and the Note read tools. */
