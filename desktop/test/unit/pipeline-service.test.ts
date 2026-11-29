@@ -190,6 +190,7 @@ it("discloses each write mode in preflight and on the approval card before any s
     { id: "agy-write", workspaceWrite: "unsandboxed" },
     { id: "claude-read", access: "read" },
   ] } });
+  expect(preflight).not.toHaveProperty("plan.steps.3.workspaceWrite");
   await fx.tool("app_pipeline_run", { pipeline_id: preflight.pipeline_id });
   const card = fx.cards[0]!.text;
   expect(card).toContain("codex-write · codex:exact-model · Workspace write (sandboxed)");
