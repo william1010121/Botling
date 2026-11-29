@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { tempDir } from "../helpers";
 import { PushedCopies } from "../../src/core/plugins/overrides";
@@ -27,6 +27,11 @@ describe("appCommandScript", () => {
     expect(appCommandScript(join(root, "missing"), "--build-report")).toBeNull();
     plugin(root, "botling.bad", [{ id: "botling.bad.x", script: "../escape.cjs", flag: "--build-report" }]);
     mkdirSync(join(root, "not-a-plugin"));
+    plugin(root, "botling.report", RENDER);
+    const script = join(root, "botling.report", RENDER[0].script);
+    const external = join(tempDir("app-command-external"), "build-report.cjs");
+    renameSync(script, external);
+    symlinkSync(external, script);
     expect(appCommandScript(root, "--build-report")).toBeNull();
   });
 
@@ -44,6 +49,8 @@ describe("appCommandScript", () => {
 
     const push = () => placeOverride({ built: join(built, "botling.report"), name: "botling.report", root });
     const pushed = join(root, push().dir, script);
+    // The push script inherits the umask for the root and closes the stamp and payload itself.
+    if (process.platform !== "win32") chmodSync(root, 0o775);
     expect(resolve()).toBe(pushed);
     writeFileSync(pushed, "changed");
     expect(resolve()).toBe(fallback);

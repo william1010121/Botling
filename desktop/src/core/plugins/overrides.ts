@@ -129,8 +129,8 @@ export class PushedCopies {
   }): PushedCopy | null {
     if (!NAME.test(name) || CORE_FIXED_PLUGINS.includes(name)) return null;
     try {
-      const root = lstatSync(this.root);
-      if (!root.isDirectory() || !ownedAndClosed(root)) return null;
+      // The stamp and pushed folder must be under the core data folder, even when valid elsewhere.
+      if (!lstatSync(this.root).isDirectory()) return null;
     } catch { return null; }
     const stamp = readStamp(join(this.root, stampFile(name)), name);
     if (!stamp) return null;
