@@ -642,3 +642,25 @@ it.each([
     expect(receipt(handed)).toMatchObject(expected);
   },
 );
+
+it.each([
+  { requested: "gpt-route", effectiveEffort: "high" },
+  { requested: "gpt-other", effectiveEffort: "low" },
+])("matches the receipt and wire effort when a Codex handoff requests $requested", ({ requested, effectiveEffort }) => {
+  const session = new CodexSession(config({
+    model: "gpt-head", effort: "medium", workerModels: () => null,
+    workerCore: options => new WorkerCore({ ...options,
+      workerRoute: () => ({ engine: "codex", model: "gpt-route", effort: "high" }),
+      alternateWorkerDefaults: () => ({ model: "gpt-other", effort: "low" }),
+    }),
+  }));
+  ready(session);
+  session.send("dispatch");
+  session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+  const handed = new Out(session.receive(toolCall("app_handoff", { instructions: "report", model: requested })));
+  const start = handed.writes.find(w => w.method === "thread/start");
+  const started = new Out(session.receive(JSON.stringify({ id: start.id, result: { thread: { id: "worker" } } })));
+  expect(receipt(handed)).toMatchObject({ model: requested, effort: effectiveEffort });
+  expect(start.params.model).toBe(requested);
+  expect(started.params("turn/start").effort).toBe(effectiveEffort);
+});

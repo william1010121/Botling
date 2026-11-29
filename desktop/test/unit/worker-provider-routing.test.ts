@@ -91,6 +91,11 @@ for (const coordinator of engines) it(`${coordinator} dispatches the default or 
   await send({});
   expect(starts.splice(0)).toEqual([[expected.engine, expected.model], [expected.engine, "single"], [expected.engine, expected.model]]);
   expect(launchedEfforts.slice(-3)).toEqual([expected.effort, "low", expected.effort]);
+  await send({ model: "single" });
+  expect(starts.pop()).toEqual([expected.engine, "single"]);
+  expect(launchedEfforts.at(-1)).toBeUndefined();
+  await send({ model: expected.model });
+  expect(launchedEfforts.at(-1)).toBe(expected.effort);
   await core.close();
   await bot.shutdown({ tidy: false });
 });
@@ -140,14 +145,22 @@ it.each(["claude", "agy"] as const)("sends the %s head's Codex model and effort 
     file: join(dir, "workers.json"), ownerSessionId: () => "owner", cwd: () => dir,
     subagentModel: () => null, base: () => null, core: bot.workers.workerCore,
   }, () => {}, (id, text, run) => { reports.push({ id, text, run }); return true; }, () => { throw Error("unexpected native launch"); });
-  try {
-    const receipt = await host.tool("app_handoff", { instructions: "probe" }) as { task_id: string; run: number };
+  const dispatch = async (args: { model?: string; effort?: string }) => {
+    const receipt = await host.tool("app_handoff", { instructions: "probe", ...args }) as { task_id: string; run: number };
     expect(receipt).toMatchObject({ task_id: expect.any(String), run: 1 });
     await until(() => reports.some(row => row.id === receipt.task_id));
-    const start = wire().find(row => row.kind === "worker-start")!;
+    const start = wire().filter(row => row.kind === "worker-start").at(-1)!;
     const turn = wire().find(row => row.thread === start.thread && row.kind === "turn-settings")!;
-    expect(JSON.parse(start.text).model).toBe(routes[coordinator].model);
-    expect(JSON.parse(turn.text).effort).toBe(routes[coordinator].effort);
+    return { model: JSON.parse(start.text).model, effort: JSON.parse(turn.text).effort };
+  };
+  try {
+    const { model, effort } = routes[coordinator];
+    const other = "gpt-6.2-astra";
+    bot.configure({ codexWorkers: { model: other, effort: "low", fast: false } });
+    expect(await dispatch({})).toEqual({ model, effort });
+    expect(await dispatch({ model })).toEqual({ model, effort });
+    expect(await dispatch({ model: other })).toEqual({ model: other, effort: "low" });
+    expect(await dispatch({ model: other, effort: "xhigh" })).toEqual({ model: other, effort: "xhigh" });
   } finally { await host.close(); await bot.shutdown({ tidy: false }); }
 });
 
