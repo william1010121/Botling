@@ -4,10 +4,11 @@
 // Codex's are fixed when a coordinator thread starts: any change to them changes MANAGED_TOOL_SIGNATURE and restarts
 // incompatible Codex coordinator threads, so the signature's hash is pinned too. Change a golden only on purpose.
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { PIPELINE_TOOLS } from "../../src/core/pipeline-runner/tools";
 import { workerAppTools } from "../../src/core/app-tools/registry";
 import { CLAUDE_APP_TOOLS } from "../../src/core/agent/claude-workers";
 import { AGY_APP_TOOLS, AgyMcpBridge } from "../../src/core/agent/agy-mcp";
@@ -67,9 +68,35 @@ describe("app tools, byte for byte", () => {
     expect(AGY_APP_TOOLS.map((tool) => tool.name)).not.toContain("app_read");
     expect(MANAGED_TOOLS.map((tool) => tool.name)).toContain("app_read");
   });
+  it("limits pipeline coordination to coordinators of each engine", () => {
+    for (const engine of ["claude", "agy", "codex"] as const) {
+      for (const tool of PIPELINE_TOOLS) expect(workerAppTools(engine).map(entry => entry.name)).not.toContain(tool);
+    }
+    for (const tools of [AGY_APP_TOOLS, CLAUDE_APP_TOOLS, MANAGED_TOOLS]) {
+      expect(tools.map(tool => tool.name)).toEqual(expect.arrayContaining([...PIPELINE_TOOLS]));
+    }
+  });
+
+  it("limits the pipeline ACP bridge to paths read through the approved workspace", async () => {
+    const root = mkdtempSync(join(tmpdir(), "botling-pipeline-acp-"));
+    dirs.push(root);
+    const cwd = join(root, "workspace");
+    const profile = join(root, "profile");
+    mkdirSync(cwd);
+    mkdirSync(profile);
+    writeFileSync(join(cwd, "source.txt"), "read me");
+    const bridge = new AgyMcpBridge(cwd, profile, undefined, undefined, undefined, undefined, undefined,
+      [], undefined, undefined, undefined, true);
+    expect(bridge.tools.map(tool => tool.name)).toEqual(["app_read"]);
+    expect(await bridge.invoke("app_read", { path: "source.txt" })).toEqual({ text: "read me", next_offset: null });
+    await expect(bridge.invoke("app_read", { path: "../profile" })).rejects.toThrow("approved workspace");
+    await expect(bridge.invoke("run_command", { command: "false" })).rejects.toThrow("Unsupported tool");
+    await expect(bridge.invoke("write_file", { path: "source.txt", content: "changed" })).rejects.toThrow("Unsupported tool");
+  });
+
   it("Codex's dynamic tools and their signature", () => {
     expect(pretty(MANAGED_TOOLS)).toBe(golden("codex"));
     expect(MANAGED_TOOL_SIGNATURE).toBe(JSON.stringify(JSON.parse(golden("codex"))));
-    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("bb27bee25984ba0345e801de0daffbd0e261f4f34ca1d82f84d442f1650d8218");
+    expect(createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex")).toBe("2619c41c9fae218217a613b3d55fbbf7684949d5491f257135d89cb6302fe00f");
   });
 });

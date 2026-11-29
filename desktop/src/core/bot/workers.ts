@@ -3,6 +3,8 @@ import { existsSync } from "node:fs";
 import { join, basename } from "node:path";
 import { type SubagentRowView, type Event } from "../../contract";
 import { ClaudeHead } from "../agent/head";
+import { appTools } from "../app-tools/registry";
+import { workspaceRead } from "../app-tools/read";
 import { AgyAcpAdapter } from "../agent/agy-workers";
 import { AgyAcpHead } from "../agent/agy-acp";
 import { codexWorkerConfig } from "../agent/codex-types";
@@ -370,13 +372,22 @@ export class BotWorkers {
     if (engine === "claude") {
       const options = this.claudeOptions();
       if (!pipeline) return new ClaudeWorkerAdapter(options, (c,h) => new ClaudeHead(c,h));
-      const tools = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"];
+      const read = workspaceRead(pipeline.cwd);
+      const tools = appTools("codex").filter(tool => tool.name === "app_read");
       const adapter = new ClaudeWorkerAdapter({ ...options, cwd: () => pipeline.cwd, keepAliveMs: 1, extraDirs: () => [] },
         (config, handlers) => new ClaudeHead({
-          ...config, tools, allowedTools: tools, harmlessTools: tools, pipelineReadOnly: true,
-          appMcp: null, pluginDirs: [], addDirs: [], userSettings: null, engineLayer: false,
+          ...config, tools: [], allowedTools: [], harmlessTools: [], pipelineReadOnly: true,
+          appMcp: { server: "botling", tools }, pluginDirs: [], addDirs: [], userSettings: null, engineLayer: false,
           autoMode: false, bypassPermissions: false, allowRules: [], effort: pipeline.step.effort,
-        }, handlers));
+        }, {
+          ...handlers,
+          onAppTool: async (name, args) => {
+            if (name !== "app_read") throw new Error("Unavailable to pipeline workers.");
+            const { success, payload } = read(args);
+            if (!success) throw new Error("Path unavailable in the approved workspace.");
+            return payload;
+          },
+        }));
       return Object.assign(adapter, { cleanup: async (record: Readonly<WorkerLedgerRecord>) => adapter.stop(record) });
     }
     const home = pipeline?.directory ?? join(this.store.directory, "worker-profiles", engine);
@@ -411,7 +422,13 @@ export class BotWorkers {
           pipelineAccess: pipeline.step.access, autoMode: false, bypassPermissions: false, effort: pipeline.step.effort,
           writableRoots: [], skillRoots: [], browser: undefined, workerFast: null,
         } : {}),
-      }, { ...handlers, onItem: item => {
+      }, { ...handlers,
+        onExit: pipeline ? exit => handlers.onExit({ ...exit, stderr: null }) : handlers.onExit,
+        onItem: item => {
+          if (pipeline && item.kind === "result" && !item.ok) {
+            handlers.onItem({ ...item, error: "Pipeline worker turn failed.", text: "" });
+            return;
+          }
           if (item.kind === "inserted" || item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission" || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);
         } });
       return {

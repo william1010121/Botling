@@ -30,7 +30,7 @@ const aliases = new Map<string, { engine: ModelEngine; id: string }>([
   ["neon", { engine: "agy", id: "gemini-4-neon-high" }],
   ["sol", { engine: "codex", id: "gpt-6-sol" }],
   ["claude sonnet", { engine: "claude", id: "sonnet" }],
-  ["codex 6.2 sol", { engine: "codex", id: "gpt-6.2-sol" }],
+  ["codex 6 2 sol", { engine: "codex", id: "gpt-6.2-sol" }],
 ]);
 
 export function validateGraph(steps: Pick<Step, "id" | "needs" | "monitor" | "access">[], report?: string) {

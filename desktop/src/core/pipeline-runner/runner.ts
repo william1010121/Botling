@@ -107,12 +107,14 @@ export class PipelineRunner {
 
   private advance(): void {
     if (this.paused || this.run.state !== "running") return;
+    let progressed = false;
     for (const step of this.run.plan.steps) {
       const row = this.steps.get(step.id)!;
       if (row.state !== "waiting") continue;
       const inputs = step.needs.map(id => this.steps.get(id)!);
       if (inputs.some(input => input.state === "failed" || input.state === "skipped")) {
         row.state = "skipped";
+        progressed = true;
         this.save();
       } else if (inputs.every(input => input.state === "done" && (!input.monitor || !!input.monitor.reason))) {
         row.state = "running";
@@ -121,7 +123,10 @@ export class PipelineRunner {
       }
     }
     if (this.run.steps.some(row => row.state === "running")) return;
-    if (this.run.steps.some(row => row.state === "waiting")) return this.advance();
+    if (this.run.steps.some(row => row.state === "waiting")) {
+      if (progressed) return this.advance();
+      for (const row of this.run.steps) if (row.state === "waiting") row.state = "skipped";
+    }
     this.closing ??= this.closeWorkers().then(() => {
       this.finish(this.run.steps.every(row => row.state === "done") ? "done" : "failed");
     });
@@ -186,7 +191,7 @@ export class PipelineRunner {
       this.save();
     }
     if (record.status === "running") { this.monitor(row)?.arm(); return; }
-    if (record.status === "new") return;
+    if (record.status === "new" || record.status === "interrupted") return;
     this.finishMonitor(row, record.endedAt ?? undefined);
     if (record.cleanup === "pending") return;
     const state = record.status === "done" && !record.cleanup && !record.recovery ? "done" : "failed";

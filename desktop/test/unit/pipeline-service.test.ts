@@ -121,13 +121,15 @@ it("refuses launch after the approved directory is replaced while discovery is r
   const fx = fixture();
   const { pipeline_id } = await fx.prepare(step("a"));
   await fx.tool("app_pipeline_run", { pipeline_id });
+  const terminal = deferred<string>();
+  fx.owner.report = (_id, report) => terminal.resolve(report);
   const catalog = deferred<ModelDiscovery>();
   fx.owner.models = () => catalog.promise;
   fx.cards[0]!.choose(true);
   renameSync(fx.workspace, join(fx.root, "old"));
   mkdirSync(fx.workspace);
   catalog.resolve(modelCatalog);
-  await catalog.promise;
+  expect(await terminal.promise).toContain("approved model or scope is unavailable");
   expect((await fx.tool("app_pipeline_status", { pipeline_id })).state).toBe("failed");
   expect(fx.started).toEqual([]);
 });

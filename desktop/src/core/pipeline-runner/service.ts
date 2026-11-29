@@ -110,11 +110,11 @@ export class PipelineService {
     const entry = this.entries.get(parsed.data.pipeline_id);
     if (!entry || entry.owner !== owner) throw new Error("Unknown pipeline_id.");
     if (name === "app_pipeline_run") {
-      if (entry.run.state === "ready" && !entry.requested) {
-        this.assertScope(owner, entry.scope);
+      if (entry.run.state === "ready") {
         if (entry.expires <= Date.now()) this.refuse(entry, "expired");
         else {
-          this.persist({ ...entry, requested: true });
+          this.assertScope(owner, entry.scope);
+          if (!entry.requested) this.persist({ ...entry, requested: true });
           this.showCard(this.entries.get(entry.run.id)!);
         }
       }

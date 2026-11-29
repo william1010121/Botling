@@ -6,7 +6,7 @@ import { appNote } from "../prompt-arch/notes";
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { RESTART_NOTE } from '../restart-continuation';
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { type CodexItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKER_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
+import { type CodexItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKER_TOOLS, PIPELINE_READ_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
 import { type CodexThreadAdapter, reviewerOf } from "./codex-thread";
 import { randomUUID } from "node:crypto";
 import { monitorPayload, type CommandMonitor } from "./monitors";
@@ -325,10 +325,23 @@ export class CodexSessionRpc {
       case "initialize": {
         if (error) return [{ kind: "failed", message: message(error) }];
         const initialized: CodexOutput = { kind: "write", value: { jsonrpc: "2.0", method: "initialized" } };
+        if (this.config.pipelineAccess) {
+          return [initialized, this.request("config/read", { cwd: this.config.cwd }, { kind: "pipelineConfig" })];
+        }
         const roots = this.config.skillRoots ?? [];
         // The plugins' skills first, so the thread starts with them (the answer, or a refusal, starts it).
         if (roots.length) return [initialized, this.request("skills/extraRoots/set", { extraRoots: [...roots] }, { kind: "skillRoots" })];
         return [initialized, this.startThread()];
+      }
+      case "pipelineConfig": {
+        const config = result?.config;
+        const servers = config?.mcp_servers;
+        if (error || !config || typeof config !== "object" ||
+            (servers != null && (typeof servers !== "object" || Array.isArray(servers) ||
+              Object.values(servers).some(server => !server || typeof server !== "object" || !("enabled" in server) || server.enabled !== false)))) {
+          return [{ kind: "failed", message: "Pipeline cannot start with unverified Codex MCP configuration." }];
+        }
+        return [this.startThread()];
       }
       case "skillRoots":
         // An app-server that does not know the method (an older Codex): the thread starts without the plugins' skills.
@@ -573,18 +586,19 @@ export class CodexSessionRpc {
       params.approvalPolicy = "never";
       params.approvalsReviewer = "user";
       params.sandbox = this.config.pipelineAccess === "read" ? "read-only" : "workspace-write";
-      params.dynamicTools = [];
+      params.dynamicTools = this.config.pipelineAccess === "read" ? PIPELINE_READ_TOOLS : [];
       params.config = {
-        "features.multi_agent": false, "agents.enabled": false, web_search: "disabled",
-        "sandbox_workspace_write.writable_roots": [],
-        "sandbox_workspace_write.network_access": false,
-        "sandbox_workspace_write.exclude_tmpdir_env_var": true,
-        "sandbox_workspace_write.exclude_slash_tmp": true,
+        "features.multi_agent": false, "features.multi_agent_v2": false, "agents.enabled": false,
+        "features.plugins": false, "features.apps": false, "features.hooks": false, web_search: "disabled",
+        "features.shell_tool": this.config.pipelineAccess === "write",
+        sandbox_workspace_write: {
+          writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true,
+        },
       };
     }
     if (this.config.model) params.model = this.config.model;
     // Its other folders are writable too, as in 1.x (`sandbox_workspace_write.writable_roots`).
-    if (this.config.writableRoots?.length) params.config = { ...(params.config as Record<string, unknown> | undefined), ...writableRootsConfig(this.config.writableRoots) };
+    if (!this.config.pipelineAccess && this.config.writableRoots?.length) params.config = { ...(params.config as Record<string, unknown> | undefined), ...writableRootsConfig(this.config.writableRoots) };
     if (this.config.resumeThread) {
       // Tools are fixed when a thread starts; resume cannot change them.
       delete params.dynamicTools;

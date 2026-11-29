@@ -73,7 +73,7 @@ export class CodexSessionTurns {
   constructor(private readonly host: CodexTurnsHost) {}
 
   prepareWorkspaceRead() {
-    if (this.managed && !this.config.workerNotify) this.readWorkspace = workspaceRead(this.config.cwd);
+    if ((this.managed && !this.config.workerNotify) || this.config.pipelineAccess === "read") this.readWorkspace = workspaceRead(this.config.cwd);
   }
 
   // ------------------------------------------------------------------------------------------
@@ -141,6 +141,14 @@ export class CodexSessionTurns {
     if (this.managed) params.environments = [];
     this.turnSettings(params);
     this.nextReviewer(params);
+    if (this.config.pipelineAccess) {
+      params.approvalPolicy = "never";
+      params.approvalsReviewer = "user";
+      params.sandboxPolicy = this.config.pipelineAccess === "read" ? { type: "readOnly", networkAccess: false } : {
+        type: "workspaceWrite", writableRoots: [this.config.cwd], networkAccess: false,
+        excludeTmpdirEnvVar: true, excludeSlashTmp: true,
+      };
+    }
     return [this.request("turn/start", params, { kind: "turn" })];
   }
 
@@ -481,8 +489,14 @@ export class CodexSessionTurns {
       return [];
     };
     if (this.config.workerNotify) {
-      if (this.config.pipelineAccess) return [{ kind: "write", value: reply({ error: "Unavailable to pipeline workers." }, false) }];
       if (this.stopped || !this.threadId || params.threadId !== this.threadId || !this.turn?.id || params.turnId !== this.turn.id) return [{ kind: "write", value: reply({ error: "Inactive worker." }, false) }];
+      if (this.config.pipelineAccess) {
+        if (tool === "app_read" && this.config.pipelineAccess === "read" && this.readWorkspace && !this.turn.interruptAsked) {
+          const { success, payload } = this.readWorkspace(args);
+          return [{ kind: "write", value: reply(payload, success) }];
+        }
+        return [{ kind: "write", value: reply({ error: "Unavailable to pipeline workers." }, false) }];
+      }
       if (tool === "app_notify_owner") {
         const previous = replay();
         if (previous) return previous;
