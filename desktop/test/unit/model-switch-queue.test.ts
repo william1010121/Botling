@@ -20,6 +20,7 @@ const fixture=vi.hoisted(()=>{
 vi.mock('../../src/core/agent/head',async original=>({...await original<any>(),ClaudeHead:class extends fixture.Head{}}));
 vi.mock('../../src/core/agent/codex',async original=>({...await original<any>(),CodexHead:class extends fixture.Head{}}));
 vi.mock('../../src/core/agent/agy-acp',()=>({verifyAcpRuntime(){},AgyAcpHead:class extends fixture.Head{}}));
+import {AgyWorkers} from '../../src/core/agent/agy-workers';
 import {Bot} from '../../src/core/bot';
 import {mainProfile} from '../../src/core/store/workspace';
 import {botPrompts} from '../../src/core/prompts';
@@ -187,4 +188,40 @@ it('an in-head subagent beside an own-process worker still holds',async()=>{
  expect(first.stops).toBe(0);
  const card=texts(b).find(t=>t.includes('waiting for active work'))!;
  expect(card).toContain('1 subagent');
+});
+
+it('resumes an Antigravity session with an uncertain old report and accepts a model switch exactly once', async () => {
+ const b = make('agy');
+ b.send('first turn');
+ await until(() => fixture.heads[0]?.sent.length);
+ const first = fixture.heads[0];
+ const home = tempDir('agy-model-switch');
+ const id = '11111111-2222-4333-8444-555555555555';
+ const config = {...first.config, acpHome: home, resume: true};
+ writeFileSync(join(home, 'workers.json'), JSON.stringify({version: 2, ownerSessionId: config.sessionId, workers: [{
+  id, sessionId: id, run: 1, name: 'ended', instructions: 'work', status: 'completed', active: false, cleaning: false,
+  reportPending: true, reportDispatching: true, report: 'uncertain delivery',
+ }]}));
+ const reports = vi.fn();
+ const workers = new AgyWorkers(config, first.handlers.onItem, reports, () => { throw Error('unexpected launch'); });
+ const {AgyAcpHead} = await vi.importActual<typeof import('../../src/core/agent/agy-acp')>('../../src/core/agent/agy-acp');
+ const acp = new AgyAcpHead(config, first.handlers);
+ // Run the real end-of-turn managedPending calculation against the restored worker ledger.
+ Object.assign(acp, {workers, protocol: {send: async () => { first.endTurn(); return true; }, close() {}}});
+ try {
+  acp.send('first turn', 'turn-id');
+  await settle();
+  b.configure({agyModel: 'new-model'});
+  b.send('on the new model');
+  await settle();
+  expect(texts(b).join('\n')).not.toContain('waiting for active work');
+  await until(() => fixture.heads[1]?.sent.length);
+  expect(first.stops).toBe(1);
+  expect(fixture.heads[1].config.model).toBe('new-model');
+  expect(fixture.heads[1].sent).toHaveLength(1);
+  expect(fixture.heads[1].sent[0]).toContain('on the new model');
+  expect(reports).not.toHaveBeenCalled();
+  expect(workers.completionDependencies).toMatchObject([{id, run: 1, state: 'reportQueued'}]);
+  expect(workers.beginReport(id, 1)).toBe(false);
+ } finally { await acp.terminate(); }
 });

@@ -462,3 +462,25 @@ it('a request timed while the worker runs reaches its row at once, scoped to the
  expect(h.m.running).toEqual([a.task_id]);
  expect(h.events.filter(e=>e.kind==='request')).toEqual([{kind:'request',request:{scope:a.task_id,id:'turn',estimated:true,sample:{outputTokens:2000,startMs:0,endMs:20000,complete:true,segmentsMs:[20000]}}}]);
 });
+
+it('signals idle when the last active report turn fails, retaining its uncertain delivery', async () => {
+ const h = harness();
+ const {task_id: id} = await h.m.tool('app_handoff', {instructions: 'run'});
+ const pending = () => h.events.filter(event => event.kind === 'managedPending').map(event => event.pending);
+ expect(pending().at(-1)).toBe(true);
+ h.starts[0]!.h.onItem({kind: 'result', ok: true, text: 'report', error: '', subtype: 'end_turn'});
+ await settle();
+ expect(h.reports).toHaveLength(1);
+ expect(h.m.hostedLive).toEqual([id]);
+ expect(h.m.beginReport(id, 1)).toBe(true);
+ h.m.finishReport(id, 99, false);
+ expect(h.m.hostedLive).toEqual([id]);
+ expect(pending().at(-1)).toBe(true);
+ h.m.finishReport(id, 1, false);
+ expect(pending().at(-1)).toBe(false);
+ expect(h.m.hostedLive).toEqual([]);
+ expect(h.m.completionDependencies).toMatchObject([{id, run: 1, state: 'reportQueued'}]);
+ h.m.finishReport(id, 1, true);
+ expect(h.reports).toHaveLength(1);
+ expect(h.m.beginReport(id, 1)).toBe(false);
+});
