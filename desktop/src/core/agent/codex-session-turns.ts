@@ -574,13 +574,14 @@ export class CodexSessionTurns {
       // A model names one Codex offers (slug, display name or short name such as "luna"); any other is refused.
       let model: string | null = null;
       if (args.role !== "component-editor" && typeof args.model === "string" && args.model.trim()) {
-        const resolved = this.threads.resolveModel(args.model, this.core.isAdvertisedModel("codex", args.model));
+        const resolved = this.threads.resolveModel(args, args.model, id => this.core.isAdvertisedModel("codex", id));
         if ("error" in resolved) {
           const refused = reply({ error: `${resolved.error} No worker was started.` }, false);
           this.toolReplies.set(cacheKey, { intent, response: refused });
           return [{ kind: "write", value: refused }];
         }
         model = resolved.model;
+        args = { ...args, effort: resolved.effort };
       }
       const task = randomUUID().toLowerCase();
       const name = typeof args.name === "string" && args.name ? args.name : firstLine(args.instructions);

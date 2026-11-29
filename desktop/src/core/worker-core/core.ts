@@ -18,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import type { CodexItem, WorkerDependency } from "../agent/codex";
 import { movedTaskError, type WorkerHost, type WorkerInfo, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
 import type { Engine } from "../heads";
-import type { HandoffArgs, HandoffRequest, RecoverResult, WorkerAdapter } from "./adapter";
+import { ROUTE_MODEL_EFFORT, type HandoffArgs, type HandoffRequest, type RecoverResult, type WorkerAdapter } from "./adapter";
 import { classifyRun, ENGINE_NAMES, INTERRUPTED_REPORT } from "./classify";
 import type { WorkerAdapterKind, WorkerEvent } from "./events";
 import type { WorkerLedgerRecord, WorkerStore } from "./ledger";
@@ -444,15 +444,6 @@ export class WorkerCore implements WorkerHost {
     return choice?.effort !== undefined && choice.engine === engine && choice.model === id;
   }
 
-  private sameWorkerModel(adapter: WorkerAdapter, requested: string, routeModel: string | null | undefined): boolean {
-    if (requested === routeModel) return true;
-    if (!routeModel || !adapter.resolveModel || this.inPluginTurn) return false;
-    const selected = adapter.resolveModel(requested, this.isAdvertisedModel(adapter.engine, requested));
-    if ("error" in selected) return false;
-    const configured = adapter.resolveModel(routeModel, this.isAdvertisedModel(adapter.engine, routeModel));
-    return "model" in configured && configured.model === selected.model;
-  }
-
   /** Resolve the destination before the provider validates its own arguments. Continuations use the ledger. */
   route(args: HandoffArgs, coordinatorModel?: string | null) {
     const fallback = this.options.workerRoute?.();
@@ -469,13 +460,16 @@ export class WorkerCore implements WorkerHost {
       ? this.options.alternateWorkerDefaults?.(adapter.engine) : undefined;
     const headModel = engine === coordinator && coordinatorModel !== undefined ? coordinatorModel : alternateDefaults?.headModel;
     const routeModel = route?.model ?? alternateDefaults?.model ?? headModel;
-    // The route's effort belongs to its selected model. An independent adapter fallback still applies.
-    let effort = args.effort;
-    if (effort == null && route?.effort) {
-      const usesRouteModel = args.model == null || (typeof args.model === "string" && this.sameWorkerModel(adapter, args.model.trim(), routeModel));
-      if (usesRouteModel) effort = route.effort;
+    const routedArgs: HandoffArgs = { ...args, engine, ...(model ? { model } : {}) };
+    if (args.effort == null && route?.effort) {
+      if (args.model == null) routedArgs.effort = route.effort;
+      else if (routeModel && typeof args.model === "string") {
+        if (adapter.resolveModel) {
+          routedArgs[ROUTE_MODEL_EFFORT] = { model: routeModel, effort: route.effort };
+        } else if (args.model.trim() === routeModel) routedArgs.effort = route.effort;
+      }
     }
-    return { kind: adapter.kind, configured, alternateDefaults, args: { ...args, engine, ...(model ? { model } : {}), ...(effort ? { effort } : {}) } };
+    return { kind: adapter.kind, configured, alternateDefaults, args: routedArgs };
   }
 
   /** app_handoff: a new worker on `adapter`, its first run started. Throws the refusal (nothing recorded). */
@@ -500,6 +494,7 @@ export class WorkerCore implements WorkerHost {
       type: firstText(args.subagent_type)?.trim() ?? null, model: firstText(args.model)?.trim() ?? null,
       engine: typeof args.engine === "string" ? args.engine : null, args,
     };
+    if (args[ROUTE_MODEL_EFFORT]) request.isAdvertisedModel = id => !by && this.isAdvertisedModel(adapter.engine, id);
     if (!by && request.model && this.isAdvertisedModel(adapter.engine, request.model)) request.advertisedModel = true;
     const prepared = adapter.prepare?.(request) ?? {};
     const r: WorkerLedgerRecord = {

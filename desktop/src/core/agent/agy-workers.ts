@@ -13,6 +13,7 @@ import type {HeadHandlers} from './head';
 import type {StreamItem} from './stream';
 import type {CodexItem} from './codex';
 import type {AgyConfig} from './agy';
+import {resolveHandoffModel, type HandoffArgs, type AdvertisedModel} from "../worker-core/adapter";
 import {readCodexModels,resolveCodexModel} from "./codex-models";
 import {agyWorkerBypass} from './agy-worker-policy';
 import {groupAlive,processStartTime} from '../process/kill-tree';
@@ -90,25 +91,33 @@ export class AgyAcpAdapter implements WorkerAdapter {
     this.sink=options.item;
     this.defaults=options.defaults??(()=>agyWorkerModelEffort(config,this.engine));
   }
-  resolveModel(id: string, advertised: boolean) {
-    if (this.engine !== "codex" || advertised) return { model: id };
-    // A full GPT id comes from model/list. A stale CLI cache must not reject a newer advertised id.
-    return resolveCodexModel(id, /^gpt-[a-z0-9.-]+$/.test(id) ? null : readCodexModels());
+  resolveModel(args: HandoffArgs, raw: string, isAdvertised: AdvertisedModel) {
+    let catalog: ReturnType<typeof readCodexModels> | undefined;
+    return resolveHandoffModel(args, raw, input => {
+      const id = input.trim();
+      if (this.engine !== "codex" || isAdvertised(id)) return { model: id };
+      // A full GPT id was always accepted here, even with a stale local cache.
+      if (/^gpt-[a-z0-9.-]+$/.test(id)) return resolveCodexModel(id, null);
+      if (catalog === undefined) catalog = readCodexModels();
+      return resolveCodexModel(id, catalog);
+    });
   }
 
   /** An Antigravity coordinator's workers run over ACP; agy-worker-router.ts decides which engines may. */
   prepare(request:HandoffRequest){
     const engine=this.engine;
     if(request.args.engine!==undefined && request.args.engine!==engine)throw new Error('Worker provider does not match this adapter.');
-    const rawModel=typeof request.args.model==='string'?request.args.model.trim():'';
-    const rawEffort=typeof request.args.effort==='string'?request.args.effort.trim():'';
-    if(rawEffort&&!AGY_WORKER_EFFORTS.includes(rawEffort))throw new Error(`Unsupported ${engine==='codex'?'Codex':'Antigravity'} worker effort: ${rawEffort}. Choose low, medium, high, or xhigh.`);
+    const rawModel=request.args.model;
     const engineData:{model?:string;effort?:string}={};
-    if(rawModel){
-      const resolved=this.resolveModel(rawModel,request.advertisedModel === true);
+    let effort=request.args.effort;
+    if(typeof rawModel==='string' && rawModel.trim()){
+      const resolved=this.resolveModel(request.args,rawModel,request.isAdvertisedModel ?? (()=>request.advertisedModel === true));
       if('error' in resolved)throw new Error(resolved.error);
       engineData.model=resolved.model;
+      effort=resolved.effort;
     }
+    const rawEffort=typeof effort==='string'?effort.trim():'';
+    if(rawEffort&&!AGY_WORKER_EFFORTS.includes(rawEffort))throw new Error(`Unsupported ${engine==='codex'?'Codex':'Antigravity'} worker effort: ${rawEffort}. Choose low, medium, high, or xhigh.`);
     if(rawEffort)engineData.effort=rawEffort;
     return {engine:engine as 'agy'|'codex',...(Object.keys(engineData).length?{engineData}:{})};
   }

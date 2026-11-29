@@ -154,7 +154,11 @@ it.each(["claude", "agy"] as const)("sends the %s head's Codex model and effort 
     await until(() => reports.some(row => row.id === receipt.task_id));
     const start = wire().filter(row => row.kind === "worker-start").at(-1)!;
     const turn = wire().find(row => row.thread === start.thread && row.kind === "turn-settings")!;
-    return { model: JSON.parse(start.text).model, effort: JSON.parse(turn.text).effort };
+    const launched = { model: JSON.parse(start.text).model, effort: JSON.parse(turn.text).effort };
+    const row = bot.workers.workerViews.get(receipt.task_id);
+    expect(row?.engineData.model).toBe(launched.model);
+    if (row?.engineData.effort !== undefined) expect(row.engineData.effort).toBe(launched.effort);
+    return launched;
   };
   try {
     const { model, effort } = routes[coordinator];

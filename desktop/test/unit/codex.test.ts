@@ -657,9 +657,13 @@ it.each([
   { requested: "Runtime/ExactCase", expectedModel: "Runtime/ExactCase", expectedEffort: "low" },
   { requested: "Luna", explicitEffort: "medium", expectedModel: "gpt-6-luna", expectedEffort: "medium" },
 ])("matches the receipt, ledger and wire for $requested at $expectedEffort", ({ configuredModel = "gpt-6-luna", noRoute, requested, explicitEffort, expectedModel, expectedEffort }) => {
+  let catalogReads = 0;
   const session = new CodexSession(config({
     model: "gpt-head", effort: "medium",
-    workerModels: () => ["gpt-6-luna", "gpt-other"].map(slug => ({ slug, displayName: slug, listed: true })),
+    workerModels: () => {
+      catalogReads++;
+      return ["gpt-6-luna", "gpt-other"].map(slug => ({ slug, displayName: slug, listed: true }));
+    },
     workerCore: options => new WorkerCore({ ...options,
       advertisedModel: (_, id) => id === "Runtime/ExactCase",
       workerRoute: () => noRoute ? undefined : { engine: "codex", model: configuredModel, effort: "high" },
@@ -675,7 +679,10 @@ it.each([
   const expected = { model: expectedModel, effort: expectedEffort };
   const accepted = receipt(handed);
   expect(accepted).toMatchObject(expected);
-  expect(session.core.get(accepted.task_id)?.engineData).toMatchObject(expected);
+  const data = session.core.get(accepted.task_id)?.engineData;
+  expect(data?.model).toBe(expectedModel);
+  expect(data?.effort).toBe(noRoute ? undefined : expectedEffort);
+  expect(catalogReads).toBeLessThanOrEqual(1);
   expect(start.params.model).toBe(expectedModel);
   expect(started.params("turn/start").effort).toBe(expectedEffort);
   const turn = started.writes.find(w => w.method === "turn/start");

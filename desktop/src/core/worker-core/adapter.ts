@@ -5,6 +5,23 @@ import type { Engine } from "../heads";
 import type { RunHandle, WorkerAdapterKind } from "./events";
 import type { WorkerLedgerRecord } from "./ledger";
 
+/** Local route metadata, consumed when the destination resolves the actual handoff model. */
+export const ROUTE_MODEL_EFFORT = Symbol("route model effort");
+export type AdvertisedModel = (id: string) => boolean;
+type ModelIdentity = { model: string } | { error: string };
+
+export function resolveHandoffModel(args: HandoffArgs, raw: string, resolve: (raw: string) => ModelIdentity) {
+  const selected = resolve(raw);
+  if ("error" in selected) return selected;
+  let effort = args.effort;
+  const route = args[ROUTE_MODEL_EFFORT];
+  if (effort == null && route) {
+    const configured = resolve(route.model);
+    if ("model" in configured && configured.model === selected.model) effort = route.effort;
+  }
+  return { model: selected.model, effort };
+}
+
 /**
  * The union of the three coordinators' app_handoff arguments (app-tools/registry.ts): the
  * schemas stay as they are, the core accepts any of their names.
@@ -21,6 +38,7 @@ export interface HandoffArgs {
   /** Its thinking effort (Claude's app_handoff; an engine that takes none ignores it). */
   effort?: unknown;
   engine?: unknown;
+  [ROUTE_MODEL_EFFORT]?: { model: string; effort: string };
   [key: string]: unknown;
 }
 
@@ -29,6 +47,8 @@ export interface HandoffRequest {
   instructions: string; name: string; type: string | null; model: string | null; engine: string | null; args: HandoffArgs;
   /** The host matched this exact model against the destination runtime's catalog for this coordinator. */
   advertisedModel?: boolean;
+  /** For a routed comparison, check both IDs with this handoff's destination and caller. */
+  isAdvertisedModel?: AdvertisedModel;
 }
 
 /** Whether an interrupted worker's old processes / turns are gone. "blocked" keeps follow-ups refused, with the reason. */
@@ -42,7 +62,7 @@ export interface WorkerAdapter {
   /** The subagent type its workers are listed with (default `<engine>-worker`; the component editor: its own). */
   readonly subagentType?: string;
   /** Provider model identity at handoff. Providers without alternate names use the requested ID verbatim. */
-  resolveModel?(id: string, advertised: boolean): { model: string } | { error: string };
+  resolveModel?(args: HandoffArgs, id: string, advertised: AdvertisedModel): ReturnType<typeof resolveHandoffModel>;
   /**
    * A handoff's engine-specific checks (agent definition, model name), before anything is recorded or emitted.
    * Throws the refusal (nothing started). Returns the new worker's initial engineData, and its engine when it is not

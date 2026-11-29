@@ -10,6 +10,7 @@ import { codexWorkerTier, codexEffort, writableRootsConfig, type CodexItem, type
 import type { SubagentExecution } from "../subagents";
 import { randomUUID } from "node:crypto";
 import { codexTokens, minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
+import { resolveHandoffModel, ROUTE_MODEL_EFFORT, type AdvertisedModel, type HandoffArgs } from "../worker-core/adapter";
 import type { HandoffRequest, RecoverResult, RunEnd, RunHandle, WorkerAdapter, WorkerLedgerRecord } from "../worker-core";
 
 /** A Codex tool call done: its result (words it said are not one). */
@@ -228,14 +229,21 @@ export class CodexThreadAdapter implements WorkerAdapter {
     run.emit({ type: "end", end: { how: "error", finalText: null, error, detail: "app-server" } });
   }
 
-  resolveModel(id: string, advertised: boolean) {
-    return advertised ? { model: id } : resolveCodexModel(id, (this.o.config.workerModels ?? readCodexModels)());
+  resolveModel(args: HandoffArgs, raw: string, isAdvertised: AdvertisedModel) {
+    let catalog: ReturnType<typeof readCodexModels> | undefined;
+    return resolveHandoffModel(args, raw, id => {
+      if (isAdvertised(id)) return { model: id };
+      if (catalog === undefined) catalog = (this.o.config.workerModels ?? readCodexModels)();
+      return resolveCodexModel(id, catalog);
+    });
   }
 
   prepare(request: HandoffRequest) {
     const isolatedGit = request.args.isolatedGit;
-    const effort = codexEffort(request.args.effort);
     const model = typeof request.args.model === "string" && request.args.model ? request.args.model : null;
+    // Direct thread handoffs (including plugin turns) pass literal IDs to this adapter.
+    const route = request.args[ROUTE_MODEL_EFFORT];
+    const effort = codexEffort(request.args.effort ?? (route && route.model === model ? route.effort : null));
     const defaults = (request.args as { [RESOLVED_WORKER_DEFAULTS]?: { model: string | null; effort: string | null } })[RESOLVED_WORKER_DEFAULTS];
     if (defaults) {
       // Freeze the selected values, including an empty engine default, for this worker and its continuations.
