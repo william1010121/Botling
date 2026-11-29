@@ -31,8 +31,7 @@ interface Message {
 
 type Activate = (api: BotlingApi) => void | Dispose | Promise<void | Dispose>;
 
-type RunReportCli = (args: string[], io: { stdout(text: string): void; stderr(text: string): void }) => number;
-type ImportedPlugin = { activate: Activate; runCli?: RunReportCli };
+type ImportedPlugin = { activate: Activate };
 
 export interface HostOptions {
   /** How long one async disposer may take at unload before it counts as failed (default 5 s). */
@@ -59,7 +58,6 @@ class HostKernel extends Kernel {
 }
 
 export class Host {
-  private readonly reportRenderers = new WeakMap<Loaded, RunReportCli>();
   private readonly plugins = new Map<string, Loaded>();
   /** Each loaded plugin's kernel generation (which instance its registrations belong to). */
   private readonly generations = new WeakMap<Loaded, number>();
@@ -160,17 +158,6 @@ export class Host {
         if (!owner) throw new Error(`No command "${params.id}".`);
         return this.runAsync(owner.spec.name, () => owner.commands.get(params.id)!(...(params.args ?? [])));
       }
-      case "report.render": {
-        const plugin = this.plugins.get("botling.report");
-        const render = plugin && this.reportRenderers.get(plugin);
-        if (!render || this.plugins.size !== 1 || !Array.isArray(params.args) || !params.args.every((v: unknown) => typeof v === "string")) {
-          throw new Error("Report renderer unavailable.");
-        }
-        let stdout = "", stderr = "";
-        const code = render(params.args, { stdout: text => { stdout += text; }, stderr: text => { stderr += text; } });
-        if (code !== 0 && code !== 1) throw new Error("Invalid report exit code.");
-        return { code, stdout, stderr };
-      }
       case "web": {
         const plugin = this.plugins.get(params.plugin);
         const handler = plugin?.web.get(params.method);
@@ -196,7 +183,7 @@ export class Host {
    * kernel's time limit per disposer) before anything loads; `unloadFailed` (only when there are some) names the
    * disposers that failed since the last answer.
    */
-  async sync(specs: HostPluginSpec[]): Promise<{ loaded: string[]; reportRenderer?: true; failed: { name: string; message: string }[]; timings: Record<string, number>; unloadFailed?: { name: string; message: string }[] }> {
+  async sync(specs: HostPluginSpec[]): Promise<{ loaded: string[]; failed: { name: string; message: string }[]; timings: Record<string, number>; unloadFailed?: { name: string; message: string }[] }> {
     const ticket = ++this.syncs;
     const wanted = new Map(specs.map((spec) => [spec.name, spec]));
     const unloading: Promise<void>[] = [];
@@ -290,8 +277,7 @@ export class Host {
     for (const spec of waiting) failed.push({ name: spec.name, message: `It needs ${this.kernel.waitingFor(spec.name).join(", ")}, which no loaded plugin provides.` });
     this.announce();
     const unloadFailed = this.unloadFailures.splice(0);
-    const report = this.plugins.get("botling.report");
-    return { loaded: [...this.plugins.keys()], ...(report && this.reportRenderers.has(report) ? { reportRenderer: true } : {}), failed, timings, ...(unloadFailed.length ? { unloadFailed } : {}) };
+    return { loaded: [...this.plugins.keys()], failed, timings, ...(unloadFailed.length ? { unloadFailed } : {}) };
   }
 
   /** Gives the kernel the plugin's declaration (once per load); whether it depends on another (requires, slot contributions). */
@@ -335,7 +321,6 @@ export class Host {
     for (const service of this.kernel.declaration(spec.name)?.provides?.services ?? []) this.kernel.provide(spec.name, service, spec.name);
     for (const slot of this.kernel.declaration(spec.name)?.provides?.slots ?? []) this.kernel.provideSlot(spec.name, slot);
     this.kernel.activate(spec.name);
-    if (spec.name === "botling.report" && typeof imported !== "function" && imported.runCli) this.reportRenderers.set(plugin, imported.runCli);
   }
 
   /**
@@ -454,13 +439,9 @@ export class Host {
 async function importPlugin(spec: HostPluginSpec): Promise<ImportedPlugin> {
   // The fingerprint in the URL makes an edited plugin load fresh instead of from Node's cache.
   const url = `${pathToFileURL(spec.main).href}?v=${encodeURIComponent(spec.fingerprint)}`;
-  const module = (await import(url)) as { activate?: Activate; runCli?: RunReportCli; default?: Partial<ImportedPlugin> };
+  const module = (await import(url)) as { activate?: Activate; default?: Partial<ImportedPlugin> };
   const activate = module.activate ?? module.default?.activate;
   if (typeof activate !== "function") throw new Error("The program part does not export activate(api).");
-  if (spec.name === "botling.report") {
-    const runCli = module.runCli ?? module.default?.runCli;
-    if (typeof runCli === "function") return { activate, runCli };
-  }
   return { activate };
 }
 

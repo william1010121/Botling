@@ -15,6 +15,7 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { insidePlugin } from "./contributions";
+import { isRegularFile } from "./types";
 
 interface Found { name: string; folder: string; script: string; docs: string | null }
 
@@ -35,6 +36,19 @@ function findCommand(root: string, flag: string, name?: string): Found | null {
     } catch { /* not a plugin */ }
   }
   return null;
+}
+
+/**
+ * Whether the plugin folder `folder` declares agent command `id` under `flag` and holds its script as a regular file. Fails closed
+ * (an unreadable or odd package.json, a script outside the folder or missing: false). Pass a verified copy, not the library folder.
+ */
+export function shipsCommand(folder: string, id: string, flag: string): boolean {
+  try {
+    const manifest = JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as { ccb?: { contributes?: { agentCommands?: unknown } } };
+    const commands = manifest.ccb?.contributes?.agentCommands;
+    return Array.isArray(commands) && commands.some((command: { id?: unknown; flag?: unknown; script?: unknown } | null) =>
+      !!command && command.id === id && command.flag === flag && typeof command.script === "string" && insidePlugin(command.script) && isRegularFile(join(folder, command.script)));
+  } catch { return false; }
 }
 
 /** The override of shipped plugin `name`'s `flag` in `overrides`, when it has one whose script is there (null: none). */

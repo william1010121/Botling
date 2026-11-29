@@ -11,7 +11,7 @@ import { desktop } from "../helpers";
 
 /** What start did, in order: `log <tag>`, `interval <ms>`, `timeout <ms>`, `listen <kind>`, `files +a +b` (new in the data folder). */
 const EXPECTED_START: string[] = [
-  "files +core.lock +server-keys.json +server.db",
+  "files +core.lock +server.db",
   "log identity",
   "files +agents.json +component-editor.json +main +plugins",
   "interval 60000",
@@ -19,25 +19,20 @@ const EXPECTED_START: string[] = [
   "interval 20000",
   "interval 60000",
   "log recovery",
-  // M7-09a (9d2c2160): the first read of the installed plugins (the machine row's digest, run by the summary reconcile)
-  // keeps each plugin's web part as a content bundle, which creates the folder. Nothing before it needs the folder, and
-  // the plugin rows (startContent) come after it, so every row names a bundle that is already kept.
-  "files +plugin-bundles",
-  "log summary rows",
-  "timeout 3600000",
-  "files +children.json +plugin-data",
+  // M7-09a (9d2c2160): the first read of the installed plugins keeps each plugin's web part as a content bundle, which
+  // creates the folder. The summary rows (and their log line between) went with stage 3b-3a (a3b968bbb), so the folder now
+  // appears in the same step as the core's own folders; the plugin rows (startContent) still come after it, so every row
+  // names a bundle that is already kept.
+  "files +children.json +plugin-bundles +plugin-data",
   "log core",
   "interval 60000",
   "log content recovery",
-  "files +peer-chunks",
+  // The own table's poll (feeds.start in startSessions), then the token file, then the one Unix socket: a single-machine
+  // server has no TCP listener, listen file, peer cache or cluster keys any more (stage 3b-3a).
   "interval 1000",
   "files +botlingd.token",
   "listen path",
   "files +botlingd.sock",
-  "listen port",
-  "log listener",
-  "files +botlingd.listen.json",
-  "interval 5000",
   "interval 3000",
   "log daily backups are off ",
   // store/compaction.ts: the one-time background prune of an oversized server.db starts PRUNE_DELAY_MS after listening.
@@ -52,9 +47,7 @@ const EXPECTED_STOP: string[] = [
   "clear interval 10000",
   "clear interval 60000",
   "files -botlingd.sock",
-  "clear interval 5000",
   "clear interval 1000",
-  "files -botlingd.listen.json",
   "clear interval 15000",
   "clear interval 20000",
   "clear interval 60000",
@@ -154,8 +147,8 @@ describe("M7-S84: Botlingd start / stop order", () => {
     }
     expect(runs[0].start).toEqual(EXPECTED_START);
     expect(runs[0].stop).toEqual(EXPECTED_STOP);
-    // The startup phases say where the time went (core/phase-marks.ts): startCore, startRuntime, startSummaries and the core itself.
-    for (const label of ["startCore: new Core", "startRuntime: runtime.start", "startSummaries: reconcile summary rows", "core construct: constructor total", "core activate: activate total"]) {
+    // The startup phases say where the time went (core/phase-marks.ts): startCore, startRuntime and the core itself.
+    for (const label of ["startCore: new Core", "startRuntime: intent runtime (built)", "startRuntime: runtime.start", "core construct: constructor total", "core activate: activate total"]) {
       expect(runs[0].timing.some((line) => line.startsWith(`timing: ${label}`)), label).toBe(true);
     }
   }, 120_000);
