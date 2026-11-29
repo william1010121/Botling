@@ -55,6 +55,7 @@ export interface LivesHost {
   limit(): number;
   busy(): number;
   save(): void;
+  signal(): void;
   now(): number;
   emit(item: CodexItem): void;
   adapterOf(r: Pick<WorkerLedgerRecord, "adapter">): WorkerAdapter | undefined;
@@ -109,7 +110,12 @@ export class WorkerLives {
     if (this.activeReports.get(id) !== run) return;
     this.activeReports.delete(id);
     const r = this.records.get(id);
-    if (this.closed || !r || r.run !== run || r.report.state !== "dispatching" || !completed) return;
+    if (this.closed || !r || r.run !== run || r.report.state !== "dispatching") return;
+    if (!completed) {
+      // The ledger keeps the uncertain delivery for explicit reconciliation. Only its live turn ended.
+      this.host.signal();
+      return;
+    }
     this.undecided(r);
   }
 
@@ -149,7 +155,14 @@ export class WorkerLives {
    * unresolved report is not one: the coordinator was shown it and decided nothing, and waiting would keep it awake for good.
    */
   get hostedLive(): string[] {
-    return [...this.records.values()].filter((r) => this.visible(r) && (r.status === "running" || !!r.cleanup || (!r.owner && reportOwed(r.report.state)))).map((r) => r.id);
+    return [...this.records.values()].filter((r) => {
+      if (!this.visible(r)) return false;
+      if (r.status === "running" || r.cleanup) return true;
+      if (r.owner) return false;
+      // A restored or interrupted dispatch has no turn left to wait for. Its report is still owed.
+      if (r.report.state === "dispatching") return this.activeReports.get(r.id) === r.run;
+      return reportOwed(r.report.state);
+    }).map((r) => r.id);
   }
 
   /** What the coordinator still waits for (its own workers only): runs under way and reports it has not been shown or decided on (an unresolved one is not waited for). */

@@ -167,7 +167,7 @@ export class WorkerCore implements WorkerHost {
     this.workerHostKind = first.kind;
     this.steersRunning = first.steersRunning;
     this.runs = new WorkerLives({
-      options, records: this.records, closed: () => this.closed, limit: () => this.limit, busy: () => this.busy, save: () => this.save(), now: () => this.now(),
+      options, records: this.records, closed: () => this.closed, limit: () => this.limit, busy: () => this.busy, save: () => this.save(), signal: () => this.signal(), now: () => this.now(),
       emit: (item) => this.emit(item), adapterOf: (r) => this.adapterOf(r), visible: (r) => this.visible(r),
       exclusive: (id, op, busy) => this.exclusive(id, op, busy), track: (id, work) => this.track(id, work),
     });
