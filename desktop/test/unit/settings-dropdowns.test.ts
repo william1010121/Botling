@@ -249,23 +249,35 @@ describe("Settings' model, effort and permission choices", () => {
     } finally { await done(); }
   });
 
-  it("selects a Codex model for Antigravity workers without changing the Codex defaults", async () => {
-    const sent: any[] = [];
-    const { host, done } = await render(createElement(SettingsSheet, { client: fakeClient({}, sent), settings: null, bot: null, plugins: null, initialSection: "models", onClose() {} }));
+  it("reopens one independent worker choice per coordinating engine", async () => {
+    const client = fakeClient({}, []);
+    const open = () => render(createElement(SettingsSheet, { client, settings: null, bot: null, plugins: null, initialSection: "models", onClose() {} }));
+    const pages = [
+      ["Antigravity", "codex", "gpt-6-sol", "High"],
+      ["Claude", "codex", "gpt-6-luna", "Low"],
+      ["Codex", "claude", "sonnet", "Medium"],
+    ] as const;
+    const first = await open();
     try {
-      await tab(host, "Antigravity");
-      await choose(select(host, "Worker provider"), "codex");
-      const model = select(host, "Worker model");
-      expect(options(model)).toContain("gpt-6-sol");
-      await choose(model, "gpt-6-sol");
-      expect(sent.filter(command => command.type === "settings.set").at(-1).change).toEqual({
-        key: "workerDefault", value: { provider: "codex", model: "gpt-6-sol", effort: null },
-      });
-      await tab(host, "Codex");
-      expect(select(host, "Worker provider").value).toBe("codex");
-      await tab(host, "Antigravity");
-      expect(select(host, "Worker model").value).toBe("gpt-6-sol");
-    } finally { await done(); }
+      for (const [head, provider, model, effort] of pages) {
+        await tab(first.host, head);
+        const providerSelect = select(first.host, "Worker provider");
+        expect(providerSelect.value).toBe(head === "Antigravity" ? "agy" : head.toLowerCase());
+        await choose(providerSelect, provider);
+        expect(first.host.querySelectorAll('select[aria-label*="worker" i][aria-label*="model" i]')).toHaveLength(1);
+        await choose(select(first.host, "Worker model"), model);
+        await pick(first.host, "Worker effort", effort);
+      }
+    } finally { await first.done(); }
+    const reopened = await open();
+    try {
+      for (const [head, provider, model, effort] of pages) {
+        await tab(reopened.host, head);
+        expect(select(reopened.host, "Worker provider").value).toBe(provider);
+        expect(select(reopened.host, "Worker model").value).toBe(model);
+        expect(radios(reopened.host, "Worker effort").find(r => r.getAttribute("aria-checked") === "true")?.textContent).toBe(effort);
+      }
+    } finally { await reopened.done(); }
   });
 
   it("Models & workers: Antigravity's workers have their own model and effort (Antigravity's levels only)", async () => {
