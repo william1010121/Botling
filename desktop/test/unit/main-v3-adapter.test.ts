@@ -270,6 +270,70 @@ describe("snapshots", () => {
     expect(r.events.filter(({ event }) => event.type === "message.added" && event.message.id === "u-1")).toHaveLength(1);
   });
 
+  it.each(["outside", "inside"] as const)("settles a confirmation found in history %s the visible page without aging the bot", async (position) => {
+    const first = line("first", "first", { time: new Date(999_000).toISOString() });
+    const confirmed = line("u-1", "already committed", { role: "user", time: new Date(999_500).toISOString() });
+    const latest = line("latest", "latest", { time: new Date(1_000_000).toISOString() });
+    const inside = position === "inside";
+    let snapshots = 0;
+    const r = await rig((server) => {
+      for (const message of [first, confirmed, latest]) server.append(BOT, "message.added", { botId: "b1", message });
+      server.applyHook = ({ cmd }) => {
+        if (cmd.type === "chat.send") return { result: { messageId: confirmed.id, turnId: null } };
+      };
+      const answer = server.onMessage;
+      server.onMessage = (frame) => {
+        if (frame.t === "req" && frame.cmd.type === "chat.history") {
+          expect(frame.cmd).toMatchObject({ botId: "b1", before: latest.id, until: confirmed.id });
+          server.send({ t: "res", req: frame.req, ok: true, result: {
+            messages: [first, confirmed], hasMore: false, older: 0, found: true,
+          } satisfies ResultOf<"chat.history"> });
+        } else answer?.(frame);
+      };
+      intercept(server, (frame, send) => {
+        if (frame.t === "snap" && frame.stream === BOT) {
+          send({ t: "sub.error", stream: BOT, code: "too_large" });
+          return;
+        }
+        if (frame.t === "batch" && frame.stream === BOT) return;
+        const snapshot = frame.t === "res" && frame.ok ? frame.result as ResultOf<"chat.snapshot"> : null;
+        if (snapshot?.chat && frame.t === "res" && frame.ok) {
+          const narrow = ++snapshots === 2 || !inside;
+          send({ ...frame, result: {
+            ...snapshot,
+            bots: [{ ...bot, lastActivity: latest.time }],
+            chat: { ...snapshot.chat, messages: narrow ? [latest] : [first, latest],
+              ...(narrow ? { history: { hasMore: true, older: 2 } } : {}) },
+          } });
+        } else send(frame);
+      });
+    });
+    await r.store.select("b1");
+    await flush();
+    const ids = () => r.ids().filter((id) => id !== NOTICE_ID);
+    expect(ids()).toEqual(inside ? [first.id, latest.id] : [latest.id]);
+    expect(r.store.getView().bots[0]?.lastActivity).toBe(latest.time);
+
+    const answer = await r.adapter.request({ type: "chat.send", botId: "b1", text: confirmed.text });
+    const pending = (answer as { result: { messageId: string } }).result.messageId;
+    expect(ids()).toContain(pending);
+    const activities: Array<BotView["lastActivity"]> = [];
+    const off = r.store.subscribe(() => activities.push(r.store.getView().bots[0]?.lastActivity));
+    const expected = inside ? [first.id, confirmed.id, latest.id] : [latest.id];
+    await expect.poll(ids).toEqual(expected);
+    expect(r.store.getView().bots[0]?.lastActivity).toBe(latest.time);
+    expect(r.events.filter(({ event }) => event.type === "message.removed" && event.messageId === pending)).toHaveLength(1);
+    expect(r.events.some(({ event }) => event.type === "message.added" && event.message.id === confirmed.id)).toBe(false);
+
+    await r.store.select("b1");
+    await flush();
+    off();
+    expect(ids()).toEqual(expected);
+    expect(r.store.getView().bots[0]?.lastActivity).toBe(latest.time);
+    expect(activities).not.toContain(confirmed.time);
+    expect(r.server.received.filter((frame) => frame.t === "req" && frame.cmd.type === "chat.history")).toHaveLength(1);
+  });
+
   it("invalidates a ready mirror after reset and sub.error, then recovers streaming on reselection", async () => {
     let refuse = false;
     const r = await rig((server) => {

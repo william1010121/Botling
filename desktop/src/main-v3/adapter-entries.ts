@@ -46,6 +46,7 @@ export class AdapterEntries {
   private readonly lines = new Map<string, PendingLine>();
   private readonly swapped = new Set<string>();
   private readonly confirmationReads = new Map<string, Set<string>>();
+  private readonly confirmationAnchors = new WeakMap<BotModel, Map<string, string>>();
   notice: { botId: string; text: string } | null = null;
   noticeTimer: unknown;
 
@@ -74,6 +75,7 @@ export class AdapterEntries {
     const view = parsed.data;
     const replaced = model.ready || model.servedFallback;
     this.confirmationReads.delete(model.botId);
+    this.confirmationAnchors.delete(model);
     model.ready = true;
     model.servedFallback = false;
     model.followFailed = false;
@@ -339,8 +341,31 @@ export class AdapterEntries {
   }
 
   private missingConfirmations(model: BotModel): Set<string> {
-    return new Set(this.options.link.pending(model.stream).flatMap(({ confirmedMessageId }) =>
-      confirmedMessageId && !this.hasLine(model, confirmedMessageId) ? [confirmedMessageId] : []));
+    return new Set(this.options.link.pending(model.stream).flatMap(({ key, confirmedMessageId }) =>
+      confirmedMessageId && !this.swapped.has(key) && !this.hasLine(model, confirmedMessageId) ? [confirmedMessageId] : []));
+  }
+
+  /** Keep the server's log order and insert recovered confirmations before their known successor. */
+  fallbackMessages(model: BotModel, server: ChatSnapshot): MessageView[] {
+    const messages = this.fallbackCommitted(model, server);
+    const known = new Set(messages.map(({ id }) => id));
+    return [...messages, ...model.chat.messages.filter(({ id }) => !known.has(id) && !model.committed.has(id))];
+  }
+
+  private fallbackCommitted(model: BotModel, server: ChatSnapshot): MessageView[] {
+    const messages = [...server.messages];
+    const known = new Set(messages.map(({ id }) => id));
+    const anchors = this.confirmationAnchors.get(model);
+    for (const message of model.chat.messages) {
+      if (known.has(message.id) || !model.committed.has(message.id)) continue;
+      const anchor = anchors?.get(message.id);
+      const anchored = anchor ? messages.findIndex(({ id }) => id === anchor) : -1;
+      const first = server.messages[0];
+      if (server.history?.hasMore && first && (anchored === 0 || (anchored === -1 && message.time < first.time))) continue;
+      const before = anchored === -1 ? messages.findIndex(({ time }) => time > message.time) : anchored;
+      messages.splice(before === -1 ? messages.length : before, 0, message);
+    }
+    return messages;
   }
 
   private async readConfirmations(model: BotModel, ids: Set<string>): Promise<void> {
@@ -350,24 +375,56 @@ export class AdapterEntries {
     const snapshot = await link.request({ type: "chat.snapshot", botId, ...(this.componentsStamp ? { haveComponents: this.componentsStamp } : {}) }) as Snapshot;
     const chat = snapshot.chat;
     if (!current() || chat?.botId !== botId) return;
-    const found = new Map(chat.messages.filter((message) => ids.has(message.id)).map((message) => [message.id, message]));
+    const order = new Map<string, number>();
+    const found = new Map<string, MessageView>();
+    const notePage = (messages: MessageView[], older: number) => {
+      messages.forEach((message, index) => {
+        order.set(message.id, older + index);
+        if (ids.has(message.id)) found.set(message.id, message);
+      });
+    };
+    notePage(chat.messages, chat.history?.older ?? 0);
     const before = chat.messages[0]?.id;
     if (before && chat.history?.hasMore) {
       for (const id of ids) {
         if (found.has(id)) continue;
         const page = await link.request({ type: "chat.history", botId, before, until: id }) as ResultOf<"chat.history">;
         if (!current()) return;
-        for (const message of page.messages) if (ids.has(message.id)) found.set(message.id, message);
+        notePage(page.messages, page.older);
       }
     }
+    const server = this.chatBase.get(botId);
+    if (!server) return;
+    const recovered = [...found.values()].sort((a, b) => order.get(a.id)! - order.get(b.id)!);
+    const visible = this.fallbackCommitted(model, server);
+    const precedes = (a: MessageView, b: MessageView): boolean => {
+      const left = order.get(a.id);
+      const right = order.get(b.id);
+      return a.time < b.time || (left !== undefined && right !== undefined && left < right);
+    };
     const missing = this.missingConfirmations(model);
-    for (const item of link.pending(model.stream)) {
-      const id = item.confirmedMessageId;
-      const message = id && missing.has(id) ? found.get(id) : undefined;
-      if (!message) continue;
-      this.swapPending(model, item.slot);
-      this.emitEvent({ type: "message.added", botId, message }, model);
+    for (const { confirmedMessageId, slot } of link.pending(model.stream)) {
+      if (confirmedMessageId && missing.has(confirmedMessageId) && found.has(confirmedMessageId)) this.swapPending(model, slot);
     }
+    let refresh = false;
+    for (const message of recovered) {
+      if (!missing.has(message.id)) continue;
+      if (server.history?.hasMore && visible[0] && precedes(message, visible[0])) continue;
+
+      model.committed.set(message.id, message.text);
+      const successor = visible.find((held) => precedes(message, held));
+      if (!successor) {
+        this.emitEvent({ type: "message.added", botId, message }, model);
+        continue;
+      }
+      const anchors = this.confirmationAnchors.get(model) ?? new Map<string, string>();
+      anchors.set(message.id, successor.id);
+      this.confirmationAnchors.set(model, anchors);
+      model.chat.messages = [...model.chat.messages, message];
+      refresh = true;
+    }
+    // The renderer appends added events. A snapshot can insert a recovered line without replaying it as activity.
+    if (refresh && this.shown === botId) this.bumpEpoch();
   }
 
   onOutcome(item: OutboxItem): void {

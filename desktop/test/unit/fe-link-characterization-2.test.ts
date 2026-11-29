@@ -1,7 +1,7 @@
 // M7-S93b: a second characterization file for `src/fe-link/link.ts`, written before M7-S94 moves the stream half out of
 // it. The first file (fe-link-characterization.test.ts, M7-S93) left branches of the methods S94 moves unpinned (found
 // by the S93 review, 95 one-line mutants of link.ts: 42 survived). This file pins today's behaviour of each of them,
-// same style: `FakeClock` and a scripted wire, only FeLink's public methods and the types link.ts exports, goldens
+// same style: `FakeClock` and a scripted wire, goldens
 // written in the test body, no real timers.
 //
 //   table reset      `onTableReset`: outbox.markLost, reviveLost, `settledRecent` reassigned through this path
@@ -17,7 +17,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { FeLink, type Dial, type FeLinkEvent, type FeLinkOptions, type FeSocket, type SocketHandlers } from "../../src/fe-link/link";
 import { MemoryFeStorage } from "../../src/fe-link/storage";
-import { encodeFrame, encodeWireFrame, type Message, type Slot, type StreamId } from "../../src/protocol";
+import { encodeFrame, encodeWireFrame, RES_PART_CHARS, RES_PARTS_MAX, type Message, type MessageOf, type Slot, type StreamId } from "../../src/protocol";
 import { FakeClock, flush } from "./fe-link-harness";
 
 // ---------------------------------------------------------------------------------------------
@@ -407,6 +407,52 @@ describe("a res too large for one frame: res.part (onResPart)", () => {
     r.wire.deliver({ t: "res.part", req: "r2", i: 1, n: 2, text: "{}" });
     await expect(page).rejects.toThrow("out of order");
     expect(r.seen()).toEqual([]);
+  });
+
+  it.each(["history.page", "res"] as const)("drops buffered history parts when a single %s completes the request", async (kind) => {
+    const r = await rig();
+    await attach(r);
+    const answer = r.link.history(BOT, "m5");
+    const page: MessageOf<"history.page"> = {
+      t: "history.page", req: "r1", stream: BOT, logId: BOT_LOG, messages: [], hasMore: false, older: 0,
+    };
+    r.wire.deliver({ t: "res.part", req: page.req, i: 0, n: 2, text: "{" });
+    // Observe the buffer immediately. A later packet for the same req would also clear it.
+    expect(r.link["resParts"].pending).toBe(1);
+    r.wire.deliver(kind === "history.page" ? page : { t: "res", req: page.req, ok: true, result: page });
+    await expect(answer).resolves.toEqual(page);
+    expect(r.link["resParts"].pending).toBe(0);
+  });
+
+  it("caps combined res.part text and releases the rejected request's buffered space", async () => {
+    const r = await rig();
+    await attach(r);
+    const first = r.link.history(BOT, "m5");
+    const second = r.link.history(BOT, "m6");
+    const rejected = expect(second).rejects.toMatchObject({
+      wire: { code: "internal", message: "res.part exceeds the connection's response buffer limit" },
+    });
+    const text = "x".repeat(RES_PART_CHARS);
+    for (let i = 0; i < RES_PARTS_MAX - 1; i++) {
+      r.wire.deliver({ t: "res.part", req: "r1", i, n: RES_PARTS_MAX, text });
+    }
+    r.wire.deliver({ t: "res.part", req: "r2", i: 0, n: 2, text });
+    expect(r.link["resParts"].pending).toBe(2); // exactly at the connection limit
+    r.wire.deliver({ t: "res.part", req: "r2", i: 1, n: 2, text: "x" });
+    await rejected;
+    expect(r.link["resParts"].pending).toBe(1);
+
+    const next = r.link.request({ type: "plugins.web" } as never);
+    const reply = resText("r3", { ok: true });
+    for (const part of parts("r3", reply, [10, reply.length - 10])) r.wire.deliver(part);
+    await expect(next).resolves.toEqual({ ok: true });
+    expect(r.link["resParts"].pending).toBe(1); // the other request kept its parts
+    const page: MessageOf<"history.page"> = {
+      t: "history.page", req: "r1", stream: BOT, logId: BOT_LOG, messages: [], hasMore: false, older: 0,
+    };
+    r.wire.deliver(page);
+    await expect(first).resolves.toEqual(page);
+    expect(r.link["resParts"].pending).toBe(0);
   });
 
   it("the session ends with a part in: the request rejects, and a res of the next request is joined from its own parts", async () => {

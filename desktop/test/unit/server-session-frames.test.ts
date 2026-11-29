@@ -206,6 +206,35 @@ describe("subscription frames", () => {
     }
   });
 
+  it("subscribes with 501 open cards and keeps pushing new entries", async () => {
+    const store = quickStore();
+    const hub = new LogHub(store);
+    const { socket, session } = open(async () => null, { hub });
+    try {
+      await store.submit((db) => {
+        ensureStream(db, stream);
+        const insert = db.prepare("INSERT INTO cards (botId, cardId, rev, state, body) VALUES ('alpha', ?, ?, 'open', 'null')");
+        for (let rev = 0; rev < 501; rev++) insert.run(`c${rev}`, rev);
+      });
+      const first = message("m1");
+      await hub.append(stream, [{ kind: "message.added", body: { botId: "alpha", message: first } }]);
+      socket.feed({ t: "sub", stream, cursor: null });
+      await expect.poll(() => socket.frames().at(-1)?.t).toBe("snap");
+      const snap = socket.frames().at(-1);
+      if (snap?.t !== "snap") throw new Error("missing snap");
+      expect(Buffer.byteLength(JSON.stringify(snap))).toBeLessThanOrEqual(FRAME_LIMIT);
+      const view = BotSnapView.parse(snap.view);
+      expect(view.messages).toEqual([first]);
+      expect(view.cards.map(({ cardId }) => cardId)).toEqual(Array.from({ length: 500 }, (_, rev) => `c${rev}`));
+      await hub.append(stream, [{ kind: "message.added", body: { botId: "alpha", message: message("m2") } }]);
+      expect(socket.frames().at(-1)).toMatchObject({ t: "batch", stream, from: 2, to: 2 });
+    } finally {
+      session.close();
+      hub.close();
+      await store.close();
+    }
+  });
+
   it("reads back a truncated card intact through a real chunked history RPC", async () => {
     const store = quickStore();
     const hub = new LogHub(store);

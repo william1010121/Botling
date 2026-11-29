@@ -70,15 +70,6 @@ function readBot(db: Db, botId: string, head: number): BotSnapView["bot"] {
   };
 }
 
-/** The index is reserved in full before allocating space to chat, metadata and duplicated card bodies. */
-function readCards(db: Db, botId: string) {
-  const rows = db.prepare("SELECT cardId, rev, state, body FROM cards WHERE botId = ? AND state = 'open' ORDER BY rev, cardId LIMIT ?");
-  return rows.all(botId, SNAP_CARD_LIMIT + 1).map((row) => {
-    const ref: SnapCard = { cardId: String(row.cardId), rev: Number(row.rev), state: String(row.state), body: null };
-    return { ref, body: String(row.body) };
-  });
-}
-
 function jsonBytes(value: unknown): number {
   return Buffer.byteLength(JSON.stringify(value));
 }
@@ -117,29 +108,39 @@ export function readSnap(db: Db, stream: StreamId): Snap | null {
   });
 }
 
-/** The chat page takes priority over duplicated card bodies and optional bot metadata. */
+/** Fit the chat page first, then open card references, bot metadata and duplicated card bodies. */
 function readBotView(db: Db, header: Omit<MessageOf<"snap">, "view">): BotSnapView {
   const botId = botIdOf(header.stream);
   if (!botId) throw new Error("readSnap: expected a bot stream");
 
   const state = readBot(db, botId, header.seq);
   const bot: BotSnapView["bot"] = state && { ...state, settings: null, live: null };
-  const cards = readCards(db, botId);
-  const view: BotSnapView = { bot, messages: [], history: { hasMore: false, older: 0 }, cards: cards.map(({ ref }) => ref) };
+  const view: BotSnapView = { bot, messages: [], history: { hasMore: false, older: 0 }, cards: [] };
   const baseBytes = jsonBytes({ ...header, view });
-  if (cards.length > SNAP_CARD_LIMIT) throw new Error("snap card index exceeds its schema limit");
   const page = pageBefore(db, botId, Number.MAX_SAFE_INTEGER, (older) => Math.min(PAGE_BYTES, FRAME_LIMIT - baseBytes - olderBytes(older)));
   view.messages = page.messages;
   view.history = { hasMore: page.hasMore, older: page.older };
 
   let remaining = FRAME_LIMIT - jsonBytes({ ...header, view });
+  if (remaining <= 0) return view;
+
+  const index = db.prepare("SELECT cardId, rev, state FROM cards WHERE botId = ? AND state = 'open' ORDER BY rev, cardId LIMIT ?");
+  for (const row of index.all(botId, SNAP_CARD_LIMIT)) {
+    const ref: SnapCard = { cardId: String(row.cardId), rev: Number(row.rev), state: String(row.state), body: null };
+    const size = jsonBytes(ref) + (view.cards.length ? 1 : 0);
+    if (size > remaining) continue;
+    view.cards.push(ref);
+    remaining -= size;
+  }
   if (bot && state) {
     const settings = jsonBytes(state.settings) - 4;
     if (settings <= remaining) { bot.settings = state.settings; remaining -= settings; }
     const live = jsonBytes(state.live) - 4;
     if (live <= remaining) { bot.live = state.live; remaining -= live; }
   }
-  for (const { ref, body } of cards) {
+  const cardBody = db.prepare("SELECT body FROM cards WHERE botId = ? AND cardId = ?");
+  for (const ref of view.cards) {
+    const body = String(cardBody.get(botId, ref.cardId)!.body);
     const extra = Buffer.byteLength(body) - 4; // replaces JSON null
     if (extra > remaining) continue;
     ref.body = JSON.parse(body);

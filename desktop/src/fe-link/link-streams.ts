@@ -369,14 +369,19 @@ export class LinkStreams {
     if (!session?.welcomed) return Promise.reject(new Error("fe-link: not attached"));
     return new Promise((resolve, reject) => {
       this.requests.set(message.req, { resolve: resolve as (value: never) => void, reject, kind, stream });
-      if (!this.send(session, message)) { this.requests.delete(message.req); reject(new Error("fe-link: not sent")); }
+      if (!this.send(session, message)) { this.finishRequest(message.req); reject(new Error("fe-link: not sent")); }
     });
+  }
+
+  private finishRequest(req: string): void {
+    this.requests.delete(req);
+    this.resParts.drop(req);
   }
 
   onContentAnswer(message: ContentAnswer): void {
     const pending = this.requests.get(message.req);
     if (!pending || pending.kind !== "content") return;
-    this.requests.delete(message.req);
+    this.finishRequest(message.req);
     pending.resolve(message as never);
   }
 
@@ -385,7 +390,7 @@ export class LinkStreams {
     if (!pending || pending.kind === "content") { this.resParts.drop(part.req); return; }
     const joined = this.resParts.push(part, { local: this.local });
     if (!joined.ok) {
-      this.requests.delete(part.req);
+      this.finishRequest(part.req);
       pending.reject(Object.assign(new Error(`fe-link: ${joined.detail}`), { wire: { code: "internal", message: joined.detail.slice(0, 2_000) } }));
       return;
     }
@@ -395,7 +400,7 @@ export class LinkStreams {
   onAnswer(message: MessageOf<"res"> | MessageOf<"history.page">): void {
     const pending = this.requests.get(message.req);
     if (!pending || pending.kind === "content" || (message.t === "history.page" && pending.kind !== message.t)) return;
-    this.requests.delete(message.req);
+    this.finishRequest(message.req);
     if (message.t === "res" && !message.ok) {
       pending.reject(Object.assign(new Error(message.error.message), { wire: message.error }));
     } else if (pending.kind === "history.page") {
@@ -425,7 +430,7 @@ export class LinkStreams {
     if (this.session === session) this.session = null;
     this.clearTimer("ping");
     this.clearTimer("dead");
-    for (const [req, pending] of this.requests) { this.requests.delete(req); pending.reject(new Error("fe-link: the session ended")); }
+    for (const [req, pending] of this.requests) { this.finishRequest(req); pending.reject(new Error("fe-link: the session ended")); }
     this.resParts.drop();
     this.cursors.detach();
     this.ownRows.detach();

@@ -429,6 +429,36 @@ describe("snap and history paging (§8.4)", () => {
     expect(() => readSnap(store.db, maxStream)).toThrow(SnapTooLargeError);
   });
 
+  it("keeps the latest message and paging anchor when one card reference would overflow the snap", async () => {
+    const { store, hub } = setup();
+    await open(store, A);
+    const older = message("older", "卡".repeat(45_000), "bot");
+    const latest = message("latest", "字\n".repeat(45_000));
+    await hub.append(A, [added("alpha", older.id), added("alpha", latest.id)]);
+    await store.submit((db) => {
+      const update = db.prepare("UPDATE messages SET body = ? WHERE botId = 'alpha' AND msgId = ?");
+      update.run(JSON.stringify(older), older.id);
+      update.run(JSON.stringify(latest), latest.id);
+    });
+    const before = readSnap(store.db, A)!.frame;
+    expect(BotSnapView.parse(before.view).history).toEqual({ hasMore: true, older: 1 });
+    latest.text += "x".repeat(FRAME_LIMIT - Buffer.byteLength(JSON.stringify(before)));
+    await store.submit((db) => {
+      db.prepare("UPDATE messages SET body = ? WHERE botId = 'alpha' AND msgId = 'latest'").run(JSON.stringify(latest));
+      db.prepare("INSERT INTO cards (botId, cardId, rev, state, body) VALUES ('alpha', 'older', 1, 'open', ?)").run(JSON.stringify(older));
+    });
+    const fe = new FakeFe("fe");
+    await hub.attach(fe.receive).sub(A, null);
+    const snap = fe.frames[0];
+    if (snap?.t !== "snap") throw new Error("missing snap");
+    expect(Buffer.byteLength(JSON.stringify(snap))).toBe(FRAME_LIMIT);
+    expect(BotSnapView.parse(snap.view)).toMatchObject({ messages: [latest], cards: [], history: { hasMore: true, older: 1 } });
+    expect(readHistory(store.db, { t: "history", req: "r1", stream: A, before: latest.id })?.messages).toEqual([older]);
+    await hub.append(A, [added("alpha", "after")]);
+    expect(fe.frames.at(-1)?.t).toBe("batch");
+    expect(fe.violations).toEqual([]);
+  });
+
   it("counts the separator at the history byte budget and keeps the first omitted line pageable", async () => {
     const { store, hub } = setup();
     await open(store, A);
@@ -442,7 +472,7 @@ describe("snap and history paging (§8.4)", () => {
     expect(readHistory(store.db, { ...request, before: second.id })?.messages).toEqual([first]);
   });
 
-  it("reserves every card reference before metadata and includes a live checkpoint that fits exactly", async () => {
+  it("caps the open card index before fitting settings and an exact-size live checkpoint", async () => {
     const { store } = setup();
     await open(store, A);
     await store.submit((db) => {
@@ -468,7 +498,10 @@ describe("snap and history paging (§8.4)", () => {
     expect(view.cards).toEqual(Array.from({ length: 500 }, (_, rev) => ({ cardId: `card-${rev}`, rev, state: "open", body: null })));
     expect(view.bot).toMatchObject({ settings: null, live: checkpoint });
     await store.submit((db) => db.prepare("INSERT INTO cards (botId, cardId, rev, state, body) VALUES ('alpha', 'overflow', 501, 'open', 'null')").run());
-    expect(() => readSnap(store.db, A)).toThrow("snap card index exceeds its schema limit");
+    const capped = readSnap(store.db, A)!.frame;
+    expect(BotSnapView.parse(capped.view).cards).toEqual(view.cards);
+    expect(Buffer.byteLength(JSON.stringify(capped))).toBe(FRAME_LIMIT);
+    expect(encodeFrame(capped, "server", { local: true }).ok).toBe(true);
   });
 
   it("preserves a paging anchor at the message array limit", async () => {

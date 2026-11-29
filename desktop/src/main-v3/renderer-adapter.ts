@@ -334,8 +334,7 @@ export class RendererAdapter {
       if (!server || !model) return server;
       this.reconcile();
       this.entries.refreshConfirmed();
-      const known = new Set(server.messages.map((message) => message.id));
-      return { ...server, messages: [...server.messages, ...model.chat.messages.filter((message) => !known.has(message.id))] };
+      return { ...server, messages: this.entries.fallbackMessages(model, server) };
     }
     const mirror = model.chat;
     const runs = fresh && server ? server.runs : (mirror.runs ?? []);

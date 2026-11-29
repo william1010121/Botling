@@ -116,19 +116,32 @@ export function encodeResFrames(message: MessageOf<"res">, sender: Sender, sessi
   return { ok: true, texts };
 }
 
+// One connection can buffer at most as much response text as the largest valid single response.
+const MAX_REASSEMBLED_RES_CHARS = RES_PARTS_MAX * RES_PART_CHARS;
+
 /** Joins the `res.part`s of answers back into their `res` (one `req` at a time each; parts in order). */
 export class ResAssembler {
-  private readonly open = new Map<string, { n: number; texts: string[] }>();
+  private readonly open = new Map<string, { n: number; texts: string[]; chars: number }>();
+  private bufferedChars = 0;
 
   push(part: MessageOf<"res.part">, session: SessionKind): { ok: true; message: MessageOf<"res"> | null } | { ok: false; detail: string } {
-    const held = this.open.get(part.req) ?? { n: part.n, texts: [] };
+    const held = this.open.get(part.req) ?? { n: part.n, texts: [], chars: 0 };
     if (held.n !== part.n || part.i !== held.texts.length) {
-      this.open.delete(part.req);
+      this.drop(part.req);
       return { ok: false, detail: `res.part ${part.i + 1}/${part.n} of ${part.req} out of order` };
     }
+    if (this.bufferedChars + part.text.length > MAX_REASSEMBLED_RES_CHARS) {
+      this.drop(part.req);
+      return { ok: false, detail: "res.part exceeds the connection's response buffer limit" };
+    }
     held.texts.push(part.text);
-    if (held.texts.length < held.n) { this.open.set(part.req, held); return { ok: true, message: null }; }
-    this.open.delete(part.req);
+    if (held.texts.length < held.n) {
+      held.chars += part.text.length;
+      this.bufferedChars += part.text.length;
+      this.open.set(part.req, held);
+      return { ok: true, message: null };
+    }
+    this.drop(part.req);
     let value: unknown;
     try { value = JSON.parse(held.texts.join("")); } catch { return { ok: false, detail: `the parts of ${part.req} are not JSON` }; }
     const checked = checkMessage(value, "server", session);
@@ -138,7 +151,17 @@ export class ResAssembler {
   }
 
   /** Forgets the parts of `req` (its request ended), or all of them. */
-  drop(req?: string): void { if (req === undefined) this.open.clear(); else this.open.delete(req); }
+  drop(req?: string): void {
+    if (req === undefined) {
+      this.open.clear();
+      this.bufferedChars = 0;
+      return;
+    }
+    const held = this.open.get(req);
+    if (!held) return;
+    this.bufferedChars -= held.chars;
+    this.open.delete(req);
+  }
 
   get pending(): number { return this.open.size; }
 }
