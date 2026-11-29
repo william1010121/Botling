@@ -368,7 +368,7 @@ describe("briefing: every write", () => {
     expect(head.sent).toHaveLength(1);
     expect(head.sent[0]).toContain("You just took over with a new model");
     expect(head.sent[0]).toContain("Saved memory snapshot from");
-    r.b.send("continue after handover");
+    r.b.send("continue after handover", { to: "codex" });
     await waitFor("the first user message after handover", () => head.sent.length === 2);
     expect(head.sent[1]).toContain("continue after handover");
     expect(head.sent[1]).not.toMatch(/You just took over|You were just woken up|Saved memory snapshot from/);

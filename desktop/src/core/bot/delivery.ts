@@ -311,8 +311,10 @@ export class BotDelivery {
       const note = this.componentNote();
       if (note) words = `${note}\n\n${words}`;
     }
-    const chat = this.briefingChat();
-    const recent = (leavingOut: string | null) => recentChat(chat, { archive: this.paths.archive, leavingOut, head: this.sharesChat ? this.engine : null });
+    const recent = (leavingOut: string | null) => recentChat(this.briefingChat(), { archive: this.paths.archive, leavingOut, head: this.sharesChat ? this.engine : null });
+    // Preserve reaction targets and updates without duplicating peer excerpts outside the historical note.
+    const chat = this.chat;
+    const reactionChat = this.sharesChat ? chat.map(row => this.historyPeer(row) ? { ...row, text: "" } : row) : chat;
     const parts: string[] = [];
     if (brief && turn.origin === "app") {
       // Woken by the app (work the other head handed over): its wake briefing, then the note.
@@ -325,9 +327,9 @@ export class BotDelivery {
       // 1.x's order: wake line, note, components, the background work cut off, the recent chat.
       parts.push(this.wakeLine(turn, recent), this.wakeNote(), this.componentNote(), this.takeInterruptedNote());
       if (this.engine === "claude") parts.push(recent(turn.userId));
-      parts.push(reactionIntro(chat, turn.userId), words);
+      parts.push(reactionIntro(reactionChat, turn.userId), words);
     } else {
-      parts.push(words, this.reactionsSeen ? reactionUpdate(chat, this.reactionsSeen, turn.userId) : reactionIntro(chat, turn.userId));
+      parts.push(words, this.reactionsSeen ? reactionUpdate(reactionChat, this.reactionsSeen, turn.userId) : reactionIntro(reactionChat, turn.userId));
     }
     this.host.recordsBook.seeReactions(seenReactions(chat));
     return parts.filter(Boolean).join("\n\n");
