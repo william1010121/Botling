@@ -416,26 +416,14 @@ export class WorkerCore implements WorkerHost {
     const by = this.options.closeReason?.() ?? "quit";
     for (const r of this.records.values()) {
       if (r.status !== "running") continue;
-      let reportRestartInterruption = false;
       if (by === "restart") {
-        try {
-          const restart = this.adapterOf(r)?.restartData?.(r);
-          Object.assign(r.engineData, restart ?? {});
-          reportRestartInterruption = restart?.restartSafe === false;
-        } catch (error) { this.options.log(`worker ${r.id}: restart data: ${(error as Error).message}`); }
+        try { Object.assign(r.engineData, this.adapterOf(r)?.restartData?.(r) ?? {}); } catch (error) { this.options.log(`worker ${r.id}: restart data: ${(error as Error).message}`); }
       }
       const live = this.lives.get(r.id);
       if (live) { live.done = true; live.waiting = undefined; live.pipeline.flush(); this.cancelApprovals(r, live); }
       const verdict = classifyRun({ end: null, reply: "", stoppedByApp: false, interruptedBy: by, requireReply: true, failedTools: 0 });
-      const report = noReport();
-      report.status = "interrupted";
-      report.text = verdict.report;
-      if (reportRestartInterruption) {
-        report.state = "pending";
-        report.text = "This worker was interrupted by the restart with a pending approval, tool execution, or unconfirmed delivery. Check the original task and reconcile its outcome before deciding how to proceed.";
-      }
-      Object.assign(r, { status: "interrupted", interruptedBy: by, recovery: "required", endedAt: this.now(), report });
-      this.emit({ kind: "subagentEnded", id: r.id, status: wireStatus("interrupted"), summary: report.text });
+      Object.assign(r, { status: "interrupted", interruptedBy: by, recovery: "required", endedAt: this.now(), report: { ...noReport(), text: verdict.report, status: "interrupted" } });
+      this.emit({ kind: "subagentEnded", id: r.id, status: wireStatus("interrupted"), summary: verdict.report });
     }
     this.closed = true;
     this.save();

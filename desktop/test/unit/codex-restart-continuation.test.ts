@@ -50,7 +50,8 @@ it("resumes a confirmed Codex head turn in its original thread", async () => {
   expect(f.entry().blocked).toBeUndefined();
   const original = f.calls().find(call => call.kind === "coordinator-start")!.thread;
   const b = f.boot();
-  await until(() => b.of("turn.finished").length, { what: "coordinator recovery result" });
+  const recovered = await until(() => b.of("turn.finished")[0], { what: "coordinator recovery result" });
+  expect(recovered.event).toMatchObject({ status: "done" });
   expect(f.calls().filter(call => call.kind === "resume").map(call => call.thread)).toEqual([original]);
   expect(f.calls().filter(call => call.text.includes("explicitly approved restarting"))).toMatchObject([{ thread: original, kind: "turn" }]);
 });
@@ -82,12 +83,13 @@ it.each(["/holdtool", "/holdapproval"])("isolates an unsafe worker (%s) and cont
   expect(f.entry().blocked).toBeUndefined();
   expect(ledgerRecords(f.dir).find(r => r.id === worker.id)).toMatchObject({ status: "interrupted", interruptedBy: "restart", run: 1 });
   const b = f.boot();
-  expect(await finished(b, queued.turnId)).toMatchObject({ text: expect.stringContaining("queued after restart") });
-  await until(() => ledgerRecords(f.dir).find(r => r.id === worker.id && r.report.state === "acknowledged"),
-    { what: "the coordinator's checkpoint on the interrupted worker report" });
+  expect(await finished(b, queued.turnId)).toMatchObject({ status: "done", text: expect.stringContaining("queued after restart") });
+  const isInterruptedReport = (call: ReturnType<typeof f.calls>[number]) =>
+    call.kind === "turn" && call.text.includes(worker.id) && call.text.includes("interrupted by the restart");
+  await until(() => f.calls().find(isInterruptedReport), { what: "the head receives the interrupted worker report" });
   const inputs = f.calls();
   expect(inputs.filter(call => call.kind === "turn" && call.text.includes("explicitly approved restarting"))).toHaveLength(1);
-  expect(inputs.filter(call => call.kind === "turn" && call.text.includes("queued after restart"))).toHaveLength(1);
-  expect(inputs.filter(call => ["turn", "report"].includes(call.kind) && call.text.includes(worker.id) && call.text.includes("interrupted by the restart"))).toHaveLength(1);
+  expect(inputs.filter(call => call.kind === "turn" && call.text.split("\n\n").includes("queued after restart"))).toHaveLength(1);
+  expect(inputs.filter(isInterruptedReport)).toHaveLength(1);
   expect(inputs.filter(call => [worker.conversationId, completed.conversationId].includes(call.thread) && call.kind === "worker")).toHaveLength(2);
 });

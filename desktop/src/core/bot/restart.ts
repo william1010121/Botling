@@ -9,6 +9,7 @@
 import { ContractError } from "../../contract";
 import { createHash } from "node:crypto";
 import { nativeRestartContext } from "../claude-restart";
+import { appNote } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
 import { CodexHead } from "../agent/codex";
 import { ClaudeHead } from "../agent/head";
@@ -418,6 +419,7 @@ export class BotRestart {
     bot.restarts?.restartAdopted(entry.workers,entry.restartedAt,entry.providerTurnId);
     // The coordinator's own app workers (own processes) are told; a Codex head's workers the app reconciles itself.
     const ownWorkers=[...(entry.claudeWorkers ?? []), ...restarted.filter(r=>r.adapter==="claude-process").map(r=>r.id)];
+    const interrupted = restarted.filter(r => r.engineData.restartSafe === false).map(r => r.id);
     const reconciled=[...(entry.workers ?? []).map(w=>w.id), ...restarted.filter(r=>r.adapter!=="claude-process" && r.engineData.restartSafe!==false).map(r=>r.id)];
     const nativeContext=entry.nativeChildren?.length?nativeRestartContext(entry.nativeChildren,{cwd:entry.nativeCwd??bot.commandFolder,configDir:entry.nativeConfigDir,sessionId:entry.sessionId!}):"";
     if(entry.continue){
@@ -437,6 +439,14 @@ export class BotRestart {
       Object.assign(turn, restoredRoutine(saved));
       if(saved.plugin)turn.plugin=saved.plugin;
       bot.queue.push(turn);
+    }
+    if (interrupted.length) {
+      // Give the report its own app turn. Reconciliation can consume the continuation prompt when the old turn already ended.
+      const report = bot.newTurn("app", appNote(
+        `Worker tasks interrupted by the restart: ${JSON.stringify(interrupted)}. Each had a pending approval, tool execution, or unconfirmed delivery. Reconcile the original tasks before deciding how to proceed.`,
+      ), null);
+      report.retried = true;
+      bot.queue.push(report);
     }
     if(bot.queue.length)bot.next();
     // A Codex head's workers live in it: it starts to check and resume them (and hand over reports they still owe).

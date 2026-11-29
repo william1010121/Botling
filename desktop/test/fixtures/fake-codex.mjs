@@ -40,7 +40,7 @@
 // FAKE_CODEX_THREAD_STATE: a directory for reading the last turn across app-server restarts.
 // FAKE_CODEX_INPUT: a file it appends {thread, kind, text} to for every turn input and steer.
 // FAKE_CODEX_LOG: a file it appends {pid, args, cwd} to per start.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { safeWritePath } from "./safe-write.mjs";
 import { randomUUID } from "node:crypto";
@@ -73,7 +73,10 @@ const turnFile = (thread) => join(threadState, `${thread}.json`);
 function saveTurn(thread) {
   if (!threadState) return;
   const { id, status, items } = threads.get(thread).turn.snapshot;
-  writeFileSync(turnFile(thread), JSON.stringify({ id, status, items: [...items.values()] }));
+  const path = turnFile(thread);
+  const pending = `${path}.tmp`;
+  writeFileSync(pending, JSON.stringify({ id, status, items: [...items.values()] }));
+  renameSync(pending, path);
 }
 if (process.env.FAKE_CODEX_LOG) appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify({ pid: process.pid, args: process.argv.slice(2), cwd: process.cwd() }) + "\n");
 const workerMs = Number(process.env.FAKE_CODEX_WORKER_MS ?? 300);
