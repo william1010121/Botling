@@ -119,6 +119,8 @@ export interface ChatRecord {
   seenBy?: string[];
   /** A question shared between the heads: its stable id (the source question's id). */
   decisionID?: string;
+  /** A user answer routed only to the head that owns a shared decision. */
+  privateDecision?: boolean;
   /** 1.x's: the project or bot a line came from, and the question this line is a copy of (<open-question>). */
   sourceID?: string;
   sourceMessageID?: string;

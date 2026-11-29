@@ -444,6 +444,7 @@ export class HeadEvents {
       this.settleTurnApprovals();
       return; // sleep() goes on from here.
     }
+    if (status === "done" && turn.catchUp?.length) this.host.recordsBook.markSeen(turn.catchUp, this.engine);
     const raw = turn.reply.text;
     const parsed = parseReply(raw);
     // A hand-off to the other head is the app's, not the chat's.

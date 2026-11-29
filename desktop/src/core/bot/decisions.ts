@@ -37,13 +37,13 @@ export class BotDecisions {
   // ---- Moved from `Bot` ----
 
   /** 1.x's `withSavedMemory`: a Codex head is given its saved memory and the recent chat with a prompt. */
-  withSavedMemory(prompt: string): string {
+  withSavedMemory(prompt: string, chat = this.chat): string {
     if (this.engine === "claude") return prompt;
     const parts = [prompt];
     let memory = "";
     try { memory = readFileSync(this.paths.memoryFile, "utf8"); } catch { /* none yet */ }
     parts.push(savedMemoryNote(this.paths.memoryFile, memory ? [...memory].slice(0, 8_000).join("") : "(No saved memory.)"));
-    const recent = recentChat(this.chat, { archive: this.paths.archive, leavingOut: null, head: null });
+    const recent = recentChat(chat, { archive: this.paths.archive, leavingOut: null, head: null });
     if (recent) parts.push(historicalChatNote([...recent].slice(-6_000).join("")));
     return parts.filter(Boolean).join("\n\n");
   }

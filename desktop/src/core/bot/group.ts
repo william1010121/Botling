@@ -128,6 +128,7 @@ export class BotGroup {
     if (!words && !kept.length) throw new ContractError("bad_request", "The files could not be read.");
     const two = hasTwo(this.headsSettings);
     const { record: made, target, quoted } = this.userRecord(ids?.userId ?? newId(), words, toSwiftDate(), { replyTo, to: decisionOwner ?? to, via });
+    if (decisionOwner) made.privateDecision = true;
     if (kept.length) made.attachments = kept.map((file) => ({ url: file.url, kind: file.kind }));
     // Botling 3's server put the line in the chat already, with its intent (`presetUserLine`): it is that line, brought
     // up to date (a plugin's words, the files that went with it), never a second one. 2.x never passes such an id.
@@ -181,7 +182,7 @@ export class BotGroup {
   /** `line` (already in the chat) takes what `made` says of it now, keeping its id and date; drawn again if it changed. */
   updateUserLine(line: ChatRecord, made: ChatRecord) {
     const before = JSON.stringify(line);
-    for (const key of ["text", "to", "via", "attachments", "replyTo", "replyPreview"] as const) {
+    for (const key of ["text", "to", "via", "privateDecision", "attachments", "replyTo", "replyPreview"] as const) {
       if (made[key] === undefined) delete line[key];
       else (line as Record<string, unknown>)[key] = made[key];
     }

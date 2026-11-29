@@ -364,6 +364,14 @@ describe("briefing: every write", () => {
     expect(r.peek.head?.running).toBe(true);
     expect(r.peek.briefing).toBe(false);
     expect(r.peek.switching).toBe(false);
+    const head = fixture.heads.at(-1);
+    expect(head.sent).toHaveLength(1);
+    expect(head.sent[0]).toContain("You just took over with a new model");
+    expect(head.sent[0]).toContain("Saved memory snapshot from");
+    r.b.send("continue after handover");
+    await waitFor("the first user message after handover", () => head.sent.length === 2);
+    expect(head.sent[1]).toContain("continue after handover");
+    expect(head.sent[1]).not.toMatch(/You just took over|You were just woken up|Saved memory snapshot from/);
   });
 });
 
@@ -418,11 +426,11 @@ describe("tidying: set while it tidies, put back after", () => {
 describe("shared chat catch-up", () => {
   async function exchange(bot: Bot, engine: Engine, text: string, reply = "") {
     const { turnId } = bot.send(text, { to: engine });
-    const target = bot.botFor(engine)!;
+    const target = bot.members.find(member => member.engine === engine)!;
     await waitFor("the routed message to reach its head", () => target.turn?.id === turnId && target.turn.sent);
     const turn = target.turn!;
     const prompt: string = fixture.heads.find(head => head === turn.head)!.sent.at(-1);
-    if (reply) target.headRun.place(turn).text = reply;
+    turn.reply.text = reply;
     target.finishTurn(turn, "done");
     return prompt;
   }
@@ -432,9 +440,9 @@ describe("shared chat catch-up", () => {
   });
 
   it.each([
-    ["claude", "codex", "Claude", "Codex"],
-    ["agy", "codex", "Antigravity", "Codex"],
-    ["codex", "agy", "Codex", "Antigravity"],
+    ["codex", "claude", "Codex"],
+    ["agy", "codex", "Antigravity"],
+    ["claude", "agy", "Claude"],
   ] as const)("delivers %s's exchanges on %s's next turn once", async (source, target, sourceName) => {
     const { b } = rig([source, target]);
     expect(await exchange(b, target, "target starts", "target own reply")).not.toContain("Historical chat context");
@@ -482,6 +490,20 @@ describe("shared chat catch-up", () => {
     for (const [i, record] of history.entries()) {
       expect(record.seenBy?.includes("codex") ?? false).toBe(block.includes(`item-${i}:`));
     }
+  });
+
+  it("keeps history unseen when the provider turn fails", async () => {
+    const { b } = rig(["agy", "codex"]);
+    const peer = row({ text: "history for retry" });
+    b.add(peer);
+    const target = b.members.find(member => member.engine === "codex")!;
+    const { turnId } = b.send("first attempt", { to: "codex" });
+    await waitFor("the first attempt to reach the head", () => target.turn?.id === turnId && target.turn.sent);
+    expect(fixture.heads.at(-1).sent.at(-1)).toContain("history for retry");
+    target.finishTurn(target.turn!, "failed");
+    expect(peer.seenBy).toBeUndefined();
+    expect(await exchange(b, "codex", "try again")).toContain("history for retry");
+    expect(peer.seenBy).toContain("codex");
   });
 
   it("excludes private, attributed, and unfinished lines", async () => {
