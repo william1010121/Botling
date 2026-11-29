@@ -169,11 +169,11 @@ export async function run(o) {
   }
   const app = o.app ?? (existsSync(${JSON.stringify(DEFAULT_APP)}) ? ${JSON.stringify(DEFAULT_APP)} : null);
   const quote = (t) => "'" + t.replaceAll("'", "'\\\\''") + "'";
-  const runCommand = ({ script, flag }) => app ? "env -u ELECTRON_RUN_AS_NODE " + quote(app) + " " + flag : "node " + quote(script);
+  const runCommand = ({ script, flag }) => app ? "env BOTLING_SERVER_DATA_DIR=" + quote(o.data) + " env -u ELECTRON_RUN_AS_NODE " + quote(app) + " " + flag : "node " + quote(script);
   const languages = process.env.BOTLING_LANGUAGES ? process.env.BOTLING_LANGUAGES.split(",").filter(Boolean) : undefined;
   const host = {
     maintainerId: MAINTAINER_ID,
-    options: { dataDir: o.data, languages, plugins: existsSync(builtIns) ? { builtIns } : null, runCommand, pluginOverrides: null },
+    options: { dataDir: o.data, languages, plugins: existsSync(builtIns) ? { builtIns } : null, runCommand },
     profiles: all,
     plugins: { agentCommands: () => commands, promptSections: () => entries, promptSlots: () => slotEntries, registry: { plugin: () => undefined } },
   };

@@ -70,7 +70,9 @@ it("uses a valid pushed report command and its guide in a running core, then res
   expect(run({ BOTLING_SERVER_DATA_DIR: dir, BOTLING_APP_DATA_DIR: join(appData, "other") })).toBe("pushed");
   made.scanComponents();
   expect(readFileSync(guide, "utf8")).toBe("pushed");
-  expect(made.agentWiring().skillRoots).toContain(join(dir, "plugin-guides", "botling.report", "skills"));
+  const skillRoot = join(dir, "plugin-guides", "botling.report", "skills");
+  expect(made.agentWiring().skillRoots).toContain(skillRoot);
+  expect(readFileSync(join(skillRoot, "report", "SKILL.md"), "utf8")).toContain("description: pushed");
 
   made.changeSetting({ key: "developerMode", value: false });
   expect(run()).toBe("shipped");
