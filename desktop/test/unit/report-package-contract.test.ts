@@ -10,19 +10,32 @@ describe("report package content", () => {
     expect(manifest.ccb.contributes.promptSlots).toEqual([REPORT_SLOT]);
   });
 
-  it("keeps the rest of the plugin's former text in its skill, which the line sends the bot to", () => {
-    const skill = readFileSync(new URL("../../builtin-plugins/botling.report/skills/report/SKILL.md", import.meta.url), "utf8");
+  it("ships the free-form skill, guide, shell, ML appendix, and kit with the policy rules preserved", () => {
+    const folder = new URL("../../builtin-plugins/botling.report/skills/report/", import.meta.url);
+    const skill = readFileSync(new URL("SKILL.md", folder), "utf8");
     expect(skill).toMatch(/A report page is made ONLY when the user explicitly asks for a report or a page, or after you asked in the chat/);
     expect(skill).toContain("never on your own, however long or visual the result is");
     expect(skill).toContain("The page opens with one sentence that answers the user's question");
-    expect(skill).toContain("never by writing HTML");
-    expect(skill).toMatch(/read `report-blocks.md` in this folder/);
-    expect(skill).toContain("`{ok, errors, warnings, htmlPath, link}`");
+    expect(skill).toContain("free-form HTML");
+    expect(skill).not.toContain("ReportSpec");
+    expect(skill).toContain("guide.md");
+    expect(skill).toContain("ml-experiments.md");
+    expect(skill).toContain("--build-report");
+    expect(skill).toContain("--diagram");
+    expect(skill).toContain("mkfig.py");
+    expect(skill).toContain("shot.py");
     expect(skill).toContain("(at most twice)");
-    expect(skill).toContain("add `--slides` for a 16:9 deck, `--force` to replace a page");
     expect(skill).toContain("The chat reply carries only a brief conclusion and the link");
     expect(skill).toContain("Run the report command your instructions name, exactly as quoted (");
     expect(skill).toContain("never paste the report body into chat");
+    for (const rel of ["guide.md", "ml-experiments.md", "shell.html", "kit/mkfig.py", "kit/shot.py", "kit/diagram.mjs"]) {
+      expect(existsSync(new URL(rel, folder)), rel).toBe(true);
+    }
+    const freeGuide = readFileSync(new URL("guide.md", folder), "utf8");
+    expect(freeGuide).toContain("白名單");
+    expect(freeGuide).toContain("--diagram");
+    expect(freeGuide).toContain("shot.py");
+    expect(freeGuide).toContain("ml-experiments.md");
   });
 
   it("keeps in the guide every writing rule the prompt line used to carry", () => {

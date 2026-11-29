@@ -108,7 +108,7 @@ export class Plugins {
       if (this.hostMeta.get(name)?.dir !== dir || !this.registry.reportInstallMatches(revision)
         || !this.registry.revisionVerified(name, dir, true, revision)) return null;
       const root = join(dir, "skills");
-      return isRegularFile(join(root, "report", "SKILL.md")) && isRegularFile(join(root, "report", "report-blocks.md")) ? root : null;
+      return isRegularFile(join(root, "report", "SKILL.md")) && (isRegularFile(join(root, "report", "guide.md")) || isRegularFile(join(root, "report", "report-blocks.md"))) ? root : null;
     };
     this.held = new PendingTags(join(dataDir, "plugin-pending-tags.json"));
     this.folders = new SessionFolders(join(dataDir, "plugin-session-folders.json"));

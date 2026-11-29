@@ -398,14 +398,22 @@
     "plugin": "botling.report",
     "id": "botling.report.page",
     "slot": "reply.output",
-    "line": "A report page is built from a ReportSpec v2 JSON, not written as HTML by hand: before writing one, load the report skill (botling.report); it reads {{docs}} for the format and runs {{command}} spec.json {{artifacts:<english-name>.html}} (--slides for a 16:9 deck), then fixes what the command reports.",
+    "line": "A report page is written as free-form HTML in Botling's shell: before writing one, load the report skill (botling.report); it reads {{docs}} for the rules, shell, and chart/diagram kit, runs {{command}} body.html {{artifacts:<english-name>.html}}, and fixes its warnings.",
     "roles": [
       "main",
       "manager",
       "bot"
     ],
     "skill": "botling.report:report",
-    "command": "botling.report.render"
+    "command": "botling.report.build"
+  },
+  {
+    "kind": "agentCommand",
+    "plugin": "botling.report",
+    "id": "botling.report.build",
+    "script": "build-report.cjs",
+    "flag": "--build-report",
+    "docs": "skills/report/guide.md"
   },
   {
     "kind": "agentCommand",
@@ -413,7 +421,7 @@
     "id": "botling.report.render",
     "script": "report.cjs",
     "flag": "--render-report",
-    "docs": "skills/report/report-blocks.md"
+    "docs": null
   },
   {
     "kind": "agent",

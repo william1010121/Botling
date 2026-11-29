@@ -92,8 +92,8 @@ Draws one lightweight interactive chart from JSON (no Python, follows light/dark
   <show name="inline-chart">{"kind":"bars","title":"Throughput comparison","unit":"req/s","better":"higher","base":"Baseline","items":[{"label":"New","value":182},{"label":"Baseline","value":58}]}</show>
   ```
 
-### `inline-report-block` (`Sizes: 2x2`, `Icon: chart.bar.doc.horizontal`, `Built-in: yes`)
-Draws ONE ReportSpec v2 block inside chat with the same visual style as a report page (no `ccb.answer`).
+### `inline-report-block` (`Sizes: 2x2`, `Icon: chart.bar.doc.horizontal`, `Built-in: yes`, **Legacy**)
+**Legacy (tied to ReportSpec v2):** kept for existing cards only; full report pages now use free-form HTML in Botling's shell (`botling.report`). Draws ONE legacy ReportSpec v2 block inside chat (no `ccb.answer`).
 - **Supported `type`s:** `kpi`, `table`, `options`, `proscons`, `checklist`, `progress`, `timeline` (event log or Gantt), `roadmap`, `steps`, `callout`, `matrix`, `flowchart` (`flow`), `sequence`, `prose`, `quote`, `glossary`, `sources`, `image` (PNG/JPEG data URI or local path).
 - **Common fields:** `type` (required), `title`, `note`, `lang` (`"zh-Hant"` | `"en"`), `status` (`done | active | pending | blocked | risk | unverified | skipped`), `tone` (`good | warn | bad | info | neutral`).
 - **Not supported here:** `figure`, `experiment`, retired native chart types (`bar`, `trend`, `donut`, `beforeafter`, `quadrant`), or a full multi-section report spec.

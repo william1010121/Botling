@@ -1,0 +1,283 @@
+// Free-form report builder, native flowchart/sequence diagram tool, security boundaries (L-001/L-002/CS-01/CS-03),
+// editorial checks, and --build-report app wiring.
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { buildReport, parsePngInfo } from "../../builtin-plugins/botling.report/src/build-report";
+import { runCli, writeFileAtomicSafe } from "../../builtin-plugins/botling.report/src/build-cli";
+import { renderDiagram } from "../../builtin-plugins/botling.report/src/diagram";
+import { runBuildReportCommand } from "../../src/main-v3/report-cli";
+import { desktop, tempDir } from "../helpers";
+
+const SHELL = join(desktop, "builtin-plugins", "botling.report", "skills", "report", "shell.html");
+
+/** Build a valid minimal PNG buffer with specified pixel dimensions and DPI in pHYs. */
+function fakePng(width: number, height: number, dpi = 144): Buffer {
+  const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const kind = Buffer.from(type, "ascii");
+    const crc = Buffer.alloc(4); // parser only reads IHDR/pHYs fields
+    return Buffer.concat([len, kind, data, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 6; // RGBA
+  const phys = Buffer.alloc(9);
+  const ppu = Math.round(dpi * 39.37007874);
+  phys.writeUInt32BE(ppu, 0);
+  phys.writeUInt32BE(ppu, 4);
+  phys[8] = 1; // meters
+  return Buffer.concat([sig, chunk("IHDR", ihdr), chunk("pHYs", phys), chunk("IEND", Buffer.alloc(0))]);
+}
+
+function validBody(extra = "", verdictExtra = "", vline = "新版建置比舊版快 40%，而且保留完整 HTML 檢查。"): string {
+  return `<main class="rp" lang="zh-Hant">
+<header class="rp-head"><p class="eyebrow">Botling 報告 · 2026-11-30</p><h1>建置流程切換結果</h1><p class="subtitle">口徑：本機與 Linux 測試主機 20 支單元測試。</p></header>
+<section class="verdict t-good" aria-label="結論">
+  <p class="vlabel"><span>結論</span><span class="pill t-good">通過</span><span class="vreason">無迴歸</span></p>
+  <p class="vline">${vline}</p>
+  <dl class="vmore">
+    <div class="vimpact"><dt>影響</dt><dd>頁面產出更快，不需手寫 JSON。</dd></div>
+    <div class="vrisk"><dt>最大風險</dt><dd>舊版投影片模式不再支援。<span class="vplan">因應：保留舊指令給既有檔案。</span></dd></div>
+    ${verdictExtra}
+  </dl>
+  <div class="plan"><span class="plabel">接下來</span><span class="pstep-wrap"><span class="pstep"><i>1</i>送交審查</span></span></div>
+</section>
+<section class="asks"><h2>需要你</h2><p class="noask">不需要你處理。</p></section>
+${extra}
+<footer class="rp-foot">Botling · 測試資料</footer>
+</main>`;
+}
+
+function captureCli(args: string[]) {
+  let stdout = "";
+  let stderr = "";
+  const code = runCli(args, { stdout: (s) => { stdout += s; }, stderr: (s) => { stderr += s; } });
+  return { code, stdout, stderr };
+}
+
+describe("botling.report free-form builder and native diagram tool", () => {
+  it("builds a complete self-contained HTML with base64 PNGs, offline KaTeX math, native diagram SVG, lightbox, and zero warnings", () => {
+    const dir = tempDir("report-build-full");
+    mkdirSync(join(dir, "figs"), { recursive: true });
+    writeFileSync(join(dir, "figs", "perf-light.png"), fakePng(1224, 480, 144)); // 8.5 in at 144 dpi -> est text ~17.2px
+    writeFileSync(join(dir, "figs", "perf-dark.png"), fakePng(1224, 480, 144));
+    writeFileSync(join(dir, "figs", "arch.json"), JSON.stringify({
+      type: "flowchart",
+      title: "建置管線",
+      dir: "LR",
+      nodes: [
+        { id: "body", label: "寫 body.html", status: "done" },
+        { id: "build", label: "建置與檢查", status: "active" },
+        { id: "out", label: "單一 HTML", kind: "end" },
+      ],
+      edges: [{ from: "body", to: "build" }, { from: "build", to: "out", label: "輸出" }],
+    }));
+    const bodyPath = join(dir, "body.html");
+    const outPath = join(dir, "artifacts", "demo.html");
+    writeFileSync(bodyPath, validBody(`
+<section class="sec"><header class="sh"><p class="kicker">效能</p><h2>平均檔案大小降 65%，延遲從 $1.8\\text{s}$ 降到 $0.6\\text{s}$</h2></header>
+  <figure class="blk blk-figure"><header class="bh"><h3>單頁產出體積比較</h3></header>
+    <div class="fg"><img class="fg-l" alt="體積比較淺色圖" src="figs/perf-light.png"><img class="fg-d" alt="體積比較深色圖" src="figs/perf-dark.png"></div>
+    <figcaption><p>藍條為新版，灰條為舊版；預算上限 $40 與 $20 保持純文字。</p></figcaption></figure>
+  <div class="blk blk-prose"><div class="md"><p>套用量化公式 $$r = \\frac{s_{\\text{new}}}{s_{\\text{old}}}$$ 後體積明顯下降。</p></div></div>
+</section>
+<section class="sec"><header class="sh"><p class="kicker">架構</p><h2>流程圖改由工具從 JSON 產生</h2></header>
+  <figure class="blk blk-figure"><header class="bh"><h3>建置管線</h3></header>
+    <div class="fl-wrap" data-diagram="figs/arch.json"></div>
+    <figcaption><p>由原生工具自動排版。</p></figcaption></figure>
+</section>
+<section class="sec"><header class="sh"><p class="kicker">能力</p><h2>三引擎功能矩陣</h2></header>
+  <div class="blk"><div class="tbl-scroll"><table class="tbl"><thead><tr><th>項目</th><th class="c">Claude</th><th class="c">Codex</th><th class="c">Agy</th></tr></thead>
+  <tbody><tr><th scope="row">自由 HTML 報告</th><td class="c">●</td><td class="c">●</td><td class="c">◐</td></tr></tbody></table></div></div>
+</section>
+<details class="more"><summary><span class="kicker">明細</span><h2>精確數值表</h2></summary>
+  <section class="sec"><div class="blk"><table class="tbl"><thead><tr><th>項</th><th class="r">值</th></tr></thead><tbody><tr><th>大小</th><td class="r">120 KB</td></tr></tbody></table></div></section>
+</details>
+`));
+
+    const res = captureCli([bodyPath, outPath, "--shell", SHELL]);
+    expect(res.code).toBe(0);
+    expect(res.stderr).toBe("");
+    expect(res.stdout).toContain("built ");
+    expect(res.stdout).toContain("link: [建置流程切換結果](file://");
+    expect(res.stdout).not.toContain("warn:");
+
+    const html = readFileSync(outPath, "utf8");
+    expect(html).toContain("data:image/png;base64,");
+    expect(html).toContain('data-botling-diagram="flowchart"');
+    expect(html).not.toContain('data-diagram="figs/arch.json"');
+    expect(html).toContain('class="katex"');
+    expect(html).toContain("data:font/woff2;base64,");
+    expect(html).toContain("$40 與 $20");
+    expect(html).toContain('data-zoom=""');
+    expect(html).toContain('aria-label="放大檢視：體積比較淺色圖"');
+    expect(html).toContain("className='lb'");
+  });
+
+  it("renders flowchart and sequence JSON via --diagram (string names, 0-based indices, and prototype-key safety)", () => {
+    const dir = tempDir("report-diagram-cli");
+    const seqPath = join(dir, "seq.json");
+    const seqOut = join(dir, "seq.svg");
+    writeFileSync(seqPath, JSON.stringify({
+      actors: ["constructor", "toString", "__proto__"],
+      steps: [
+        { from: 0, to: 1, label: "請求" },
+        { from: "toString", to: "__proto__", label: "轉交", tone: "warn" },
+        { from: 2, to: 0, label: "回覆", reply: true },
+      ],
+    }));
+
+    const res = captureCli(["--diagram", seqPath, seqOut]);
+    expect(res.code).toBe(0);
+    expect(res.stderr).toBe("");
+    const svg = readFileSync(seqOut, "utf8");
+    expect(svg).toContain('data-botling-diagram="sequence"');
+    expect(svg).toContain('data-zoom=""');
+    expect(svg).toContain("constructor");
+    expect(svg).toContain("__proto__");
+    expect(svg).toContain("sq-arr dash");
+
+    // Prototype-key flowchart node IDs work safely (CS-01).
+    const flow = renderDiagram({
+      nodes: [{ id: "constructor", label: "Start", kind: "start" }, { id: "toString", label: "End", status: "done" }],
+      edges: [{ from: "constructor", to: "toString", label: "ok" }],
+    });
+    expect(flow.kind).toBe("flowchart");
+    expect(flow.svg).toContain('data-botling-diagram="flowchart"');
+
+    // Unknown edge target fails clearly.
+    expect(() => renderDiagram({
+      nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+      edges: [{ from: "a", to: "missing" }],
+    })).toThrow(/unknown node id "missing"/);
+  });
+
+  it("enforces all editorial checks: acronym whitelist + verdict def, .vline length, max 2 .vrisk, max 1 KPI, main tables, hand SVG, PNG width/text", () => {
+    const dir = tempDir("report-checks");
+    mkdirSync(join(dir, "figs"), { recursive: true });
+    // Oversized 14 in wide PNG -> triggers both width > 9.5 in AND estTextPx < 12 px!
+    writeFileSync(join(dir, "figs", "wide-light.png"), fakePng(2016, 400, 144));
+    writeFileSync(join(dir, "figs", "wide-dark.png"), fakePng(2016, 400, 144));
+    expect(parsePngInfo(readFileSync(join(dir, "figs", "wide-light.png")))).toMatchObject({ widthPx: 2016, heightPx: 400, hasPhys: true });
+
+    const bodyPath = join(dir, "body.html");
+    const longVline = "這是一段故意寫得非常長的結論卡第一句，包含未定義縮寫 FOOBAR、TLA+（系統規格語言）與已定義縮寫（BARBAZ）以及白名單縮寫 API 與 JSON，測試長度超過八十個中文字的時候是否會正確發出警告給作者修改。";
+    const extraRisks = `<div class="vrisk"><dt>風險二</dt><dd>二</dd></div><div class="vrisk"><dt>風險三</dt><dd>三</dd></div>`;
+    writeFileSync(bodyPath, validBody(`
+<section class="sec"><header class="sh"><p class="kicker">KPI</p><h2>第一組 KPI</h2></header>
+  <figure class="blk blk-kpi n2"><dl class="kpis"><div class="kpi"><dt>A</dt><dd class="kv"><b>1</b></dd></div></dl></figure>
+  <figure class="blk blk-kpi n2"><dl class="kpis"><div class="kpi"><dt>B</dt><dd class="kv"><b>2</b></dd></div></dl></figure>
+</section>
+<section class="sec"><header class="sh"><p class="kicker">圖表</p><h2>太寬的圖與手寫圖</h2></header>
+  <figure class="blk blk-figure"><div class="fg"><img class="fg-l" alt="寬圖" src="figs/wide-light.png"><img class="fg-d" alt="寬圖" src="figs/wide-dark.png"></div></figure>
+  <svg width="20" height="20"><rect width="20" height="20"/></svg>
+  <table class="tbl"><tbody><tr><th>指標</th><td>99%</td></tr></tbody></table>
+</section>
+`, extraRisks, longVline));
+
+    const result = buildReport({ bodyPath, shellPath: SHELL });
+    expect(result.ok).toBe(true);
+    const joined = result.warnings.join("\n");
+    expect(joined).toContain("longer than ~80 CJK chars");
+    expect(joined).toContain("3 .vrisk items (max 2)");
+    expect(joined).toContain("2 KPI rows (.blk-kpi)");
+    expect(joined).toContain("hand-written <svg>");
+    expect(joined).toContain("numeric/prose table(s)");
+    expect(joined).toContain("14.0 in wide");
+    expect(joined).toContain("< 12 px at page width");
+    expect(joined).toContain('"FOOBAR" is used in the verdict card without a definition');
+    // Whitelisted acronyms and bracket-defined acronyms inside verdict must NOT warn.
+    expect(joined).not.toContain('"API"');
+    expect(joined).not.toContain('"JSON"');
+    expect(joined).not.toContain('"HTML"');
+    expect(joined).not.toContain('"BARBAZ"');
+    expect(joined).not.toContain('"TLA"');
+
+    // --strict fails on warnings.
+    const strictRes = captureCli(["--check", "--strict", bodyPath, "--shell", SHELL]);
+    expect(strictRes.code).toBe(1);
+    expect(strictRes.stderr).toContain("--strict failed");
+  });
+
+  it("blocks security violations: author <script>, external URLs, file:// img src, path traversal, symlink escapes, and symlink overwrite (L-001/L-002)", () => {
+    const dir = tempDir("report-security");
+    const outside = tempDir("report-security-outside");
+    writeFileSync(join(outside, "secret.png"), fakePng(400, 200, 144));
+    writeFileSync(join(outside, "secret.json"), JSON.stringify({ nodes: [{ id: "a", label: "A" }, { id: "b", label: "B" }], edges: [] }));
+    mkdirSync(join(dir, "figs"), { recursive: true });
+    symlinkSync(join(outside, "secret.png"), join(dir, "figs", "link.png"));
+    symlinkSync(join(outside, "secret.json"), join(dir, "figs", "link.json"));
+
+    const cases: Array<[string, string, RegExp]> = [
+      ["script", validBody("<script>alert(1)</script>"), /author <script> tag is not allowed/],
+      ["https img", validBody('<img alt="x" src="https://example.com/a.png">'), /external or unsafe URL/],
+      ["protocol-relative", validBody('<a href="//evil.example/x">x</a>'), /external or unsafe URL/],
+      ["javascript href", validBody('<a href="javascript:alert(1)">x</a>'), /external or unsafe URL/],
+      ["file img", validBody('<img alt="x" src="file:///tmp/a.png">'), /file:\/\/ URL in src/],
+      ["css url", validBody('<div style="background:url(https://evil.example/bg.png)"></div>'), /external or unsafe CSS url/],
+      ["img traversal", validBody('<img alt="x" src="../report-security-outside/secret.png">'), /escapes the body directory|not found/],
+      ["img symlink escape", validBody('<img alt="x" src="figs/link.png">'), /escapes the body directory/],
+      ["diagram symlink escape", validBody('<div data-diagram="figs/link.json"></div>'), /escapes the body directory/],
+    ];
+    for (const [name, html, pattern] of cases) {
+      const bodyPath = join(dir, `bad-${name.replace(/\s+/g, "-")}.html`);
+      const outPath = join(dir, `out-${name.replace(/\s+/g, "-")}.html`);
+      writeFileSync(bodyPath, html);
+      const res = captureCli([bodyPath, outPath, "--shell", SHELL]);
+      expect(res.code, name).toBe(1);
+      expect(res.stderr, name).toMatch(pattern);
+      expect(existsSync(outPath), `${name} must not write output`).toBe(false);
+    }
+
+    // L-002: refuse non-.html output and refuse overwriting a pre-existing symlink.
+    const victim = join(outside, "victim.html");
+    writeFileSync(victim, "KEEP");
+    const linkDest = join(dir, "out-link.html");
+    symlinkSync(victim, linkDest);
+    expect(() => writeFileAtomicSafe(join(dir, "bad.txt"), "hi", [".html"])).toThrow(/must end with \.html/);
+    expect(() => writeFileAtomicSafe(linkDest, "OVERWRITE", [".html"])).toThrow(/refusing to overwrite symlink/);
+    expect(readFileSync(victim, "utf8")).toBe("KEEP");
+  });
+
+  it("wires --build-report through runBuildReportCommand (including plugin-overrides)", () => {
+    const dir = tempDir("report-cli-wire");
+    const builtIns = join(dir, "builtins");
+    const pluginDir = join(builtIns, "botling.report");
+    mkdirSync(pluginDir, { recursive: true });
+    writeFileSync(join(pluginDir, "package.json"), JSON.stringify({
+      name: "botling.report", version: "1.0.0",
+      ccb: { contributes: { agentCommands: [{ id: "botling.report.build", script: "build-report.cjs", flag: "--build-report", docs: "skills/report/guide.md" }] } },
+    }));
+    writeFileSync(join(pluginDir, "build-report.cjs"), "module.exports = { runCli(args, io) { io.stdout('shipped:' + args.join(',')); return 0; } };");
+
+    let out = "";
+    const code1 = runBuildReportCommand(["body.html", "out.html"], builtIns, {}, { stdout: (s) => { out += s; }, stderr: () => {} });
+    expect(code1).toBe(0);
+    expect(out).toBe("shipped:body.html,out.html");
+
+    // Override takes precedence when BOTLING_APP_DATA_DIR is set.
+    const dataDir = join(dir, "data");
+    const overDir = join(dataDir, "plugin-overrides", "botling.report");
+    mkdirSync(overDir, { recursive: true });
+    writeFileSync(join(overDir, "package.json"), JSON.stringify({
+      name: "botling.report", version: "1.0.0",
+      ccb: { contributes: { agentCommands: [{ id: "botling.report.build", script: "build-report.cjs", flag: "--build-report" }] } },
+    }));
+    writeFileSync(join(overDir, "build-report.cjs"), "module.exports = { runCli(args, io) { io.stdout('override:' + args.join(',')); return 0; } };");
+
+    out = "";
+    const code2 = runBuildReportCommand(["--diagram", "a.json"], builtIns, { BOTLING_APP_DATA_DIR: dataDir }, { stdout: (s) => { out += s; }, stderr: () => {} });
+    expect(code2).toBe(0);
+    expect(out).toBe("override:--diagram,a.json");
+
+    const hiddenSource = readFileSync(join(desktop, "src", "main", "hidden-mode.ts"), "utf8");
+    expect(hiddenSource).toContain("--build-report");
+    const mainV3Source = readFileSync(join(desktop, "src", "main-v3", "main.ts"), "utf8");
+    expect(mainV3Source).toContain("--build-report");
+  });
+});

@@ -7,15 +7,17 @@ import { spawnSync } from "node:child_process";
 import { botPrompts, desktopPrompts, codexLocalReportRule, codexWorkerInstructions, shellQuote, type ReportTool } from "../../src/core/prompts";
 import { REPORT_SLOT, reportPageLine, reportSlots } from "../report-section";
 
-const tool: ReportTool = { command: "env -u ELECTRON_RUN_AS_NODE '/Applications/Botling 2.app/Contents/MacOS/Botling 2' --render-report", docs: "/Applications/Botling 2.app/Contents/Resources/report/report-blocks.md" };
+const tool: ReportTool = { command: "env -u ELECTRON_RUN_AS_NODE '/Applications/Botling 3.app/Contents/MacOS/Botling 3' --build-report", docs: "/Applications/Botling 3.app/Contents/Resources/report/guide.md" };
 const profile = (role: "main" | "manager" | "bot") => ({ name: "P", role, folder: "/tmp/p", memoryPath: role === "main" ? "memory.md" : ".bot/memory.md", job: role === "bot" ? "News" : null });
 
 describe("the report page rule as botling.report gives it", () => {
   const paths = ["/tmp/p/artifacts", "/tmp/p/.bot/artifacts", "/x/My Project's/.bot/artifacts", "<your artifacts folder>"];
-  const tools: ReportTool[] = [tool, { command: "ELECTRON_RUN_AS_NODE=1 '/usr/bin/node' '/a b/report.cjs'", docs: "/a b/it's/report-blocks.md" }];
+  const tools: ReportTool[] = [tool, { command: "ELECTRON_RUN_AS_NODE=1 '/usr/bin/node' '/a b/build-report.cjs'", docs: "/a b/it's/guide.md" }];
   it("is the contribution's one line, with the command, the guide and the artifacts folder filled in, for any of them", () => {
     for (const t of tools) for (const artifacts of paths) {
-      expect(reportPageLine(t, artifacts)).toBe(`- A report page is built from a ReportSpec v2 JSON, not written as HTML by hand: before writing one, load the report skill (botling.report); it reads ${shellQuote(t.docs)} for the format and runs ${t.command} spec.json ${shellQuote(`${artifacts}/<english-name>.html`)} (--slides for a 16:9 deck), then fixes what the command reports.`);
+      const rendered = reportPageLine(t, artifacts);
+      expect(rendered).toBe(`- A report page is written as free-form HTML in Botling's shell: before writing one, load the report skill (botling.report); it reads ${shellQuote(t.docs)} for the rules, shell, and chart/diagram kit, runs ${t.command} body.html ${shellQuote(`${artifacts}/<english-name>.html`)}, and fixes its warnings.`);
+      expect(rendered).not.toContain("ReportSpec");
     }
   });
   for (const role of ["main", "manager", "bot"] as const) {
@@ -32,9 +34,9 @@ describe("the report page rule as botling.report gives it", () => {
     });
   }
   it("the contribution's slot, command and skill agree, and the guide is shell-quoted", () => {
-    expect(REPORT_SLOT).toMatchObject({ slot: "reply.output", command: "botling.report.render", skill: "botling.report:report" });
+    expect(REPORT_SLOT).toMatchObject({ slot: "reply.output", command: "botling.report.build", skill: "botling.report:report" });
     expect(REPORT_SLOT.line.length).toBeLessThanOrEqual(400);
-    expect(reportPageLine(tool, "/x")).toContain(`it reads ${shellQuote(tool.docs)} for the format`);
+    expect(reportPageLine(tool, "/x")).toContain(`it reads ${shellQuote(tool.docs)} for the rules, shell, and chart/diagram kit`);
   });
 });
 
@@ -50,7 +52,8 @@ describe("the report page rule", () => {
         expect(reply.split("\n")).toContain(line);
         expect(ours.system.split("\n").filter((l) => l !== line).join("\n")).toBe(bare.system);
         expect(ours.codexWorkerSystem.split("\n")).toContain(line);
-        expect(line).toContain(`${tool.command} spec.json '<artifacts folder>/<english-name>.html' (--slides`);
+        expect(line).toContain(`${tool.command} body.html '<artifacts folder>/<english-name>.html'`);
+        expect(line).not.toContain("ReportSpec");
         expect(line).toContain(`it reads '${tool.docs}'`);
       });
     }
@@ -68,7 +71,8 @@ describe("the report page rule", () => {
       for (const role of ["main", "manager", "bot"] as const) {
         const ours = desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), engine, true, reportSlots(tool));
         expect(ours.system).toContain("a page is made only when the user asked or agreed (invariant 6)");
-        expect(ours.system).toContain("A report page is built from a ReportSpec v2 JSON, not written as HTML by hand");
+        expect(ours.system).toContain("A report page is written as free-form HTML in Botling's shell");
+        expect(ours.system).not.toContain("ReportSpec");
         expect(ours.system).not.toMatch(/never on your own|never paste the report body|Do you want this as a report page/);
       }
     });
@@ -94,12 +98,12 @@ describe("the report page line as a shell command", () => {
     chmodSync(binary, 0o755);
     const quoted = `'${binary.replaceAll("'", "'\\''")}'`;
     const artifacts = join(base, "My Project's", ".bot", "artifacts");
-    const line = reportPageLine({ command: `${quoted} --render-report`, docs: join(base, "Botling 2.app", "Contents", "Resources", "report", "report-blocks.md") }, artifacts);
-    const found = / and runs (.*) spec\.json (.*) \(--slides/.exec(line)!;
-    const command = `${found[1]} spec.json ${found[2]}`.replace("<english-name>", "a b");
+    const line = reportPageLine({ command: `${quoted} --build-report`, docs: join(base, "Botling 3.app", "Contents", "Resources", "report", "guide.md") }, artifacts);
+    const found = /, runs (.*) body\.html (.*), and fixes/.exec(line)!;
+    const command = `${found[1]} body.html ${found[2]}`.replace("<english-name>", "a b");
     const argv = JSON.parse(execFileSync("zsh", ["-f", "-c", command], { encoding: "utf8" }));
-    expect(argv).toEqual(["--render-report", "spec.json", join(artifacts, "a b.html")]);
-    expect(line).toContain(`it reads '${join(base, "Botling 2.app", "Contents", "Resources", "report", "report-blocks.md")}'`);
+    expect(argv).toEqual(["--build-report", "body.html", join(artifacts, "a b.html")]);
+    expect(line).toContain(`it reads '${join(base, "Botling 3.app", "Contents", "Resources", "report", "guide.md")}'`);
   });
 });
 
@@ -109,7 +113,7 @@ describe("report writing guidance", () => {
   it("keeps the prompt line to one short line and sends the bot to the skill and the guide for every rule", () => {
     const line = reportPageLine(tool, "/x/artifacts");
     expect(line.length).toBeLessThan(600);
-    expect(line).toContain(`it reads ${shellQuote(tool.docs)} for the format`);
+    expect(line).toContain(`it reads ${shellQuote(tool.docs)} for the rules, shell, and chart/diagram kit`);
     expect(line).toContain("load the report skill (botling.report)");
     for (const moved of ["ASD-STE100", "mechanical confidence", "first page carries", "flow plus a table"]) expect(line).not.toContain(moved);
   });

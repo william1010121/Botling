@@ -1,16 +1,32 @@
 ---
 name: report
-description: "Build a report page (status, decision, investigation, comparison, plan, results, explainer, experiment, or a 16:9 deck) from a ReportSpec v2 JSON with the app's report command."
+description: "Write a standalone Botling report page as free-form HTML inside Botling's fixed shell, with matplotlib figures, native flowcharts/sequence diagrams, offline math, and light/dark self-check."
 ---
 
-# Report pages
+# Report pages (free-form HTML in Botling's fixed shell)
 
-A report page is made ONLY when the user explicitly asks for a report or a page, or after you asked in the chat and the user agreed; never on your own, however long or visual the result is. Without that, the result stays in chat as text (or as inline blocks, below); text still being discussed or explained stays short in chat. When your instructions carry the inline blocks rule, one table, KPI row, comparison, timeline or flow goes into ONE inline report block in the chat reply (`<show name="inline-report-block">`) and needs no page. Every result page is a ReportSpec v2 report. The page opens with one sentence that answers the user's question ("You asked X; the answer is Y"); if it cannot, do not publish it: answer in chat. Build the page from a ReportSpec v2 JSON, never by writing HTML.
+A report page is made ONLY when the user explicitly asks for a report or a page, or after you asked in the chat ("Do you want this as a report page?") and they said yes — never on your own, however long or visual the result is.
 
-1. Each time, before you write a spec, read `report-blocks.md` in this folder. It is the one place for the rules: the format, the blocks, the template for each report `kind`, the writing rules (first page, takeaways, plain language, baselines, uncertainty), the experiment order and the chart rules. Every chart is drawn by Python: a `figure` block (your matplotlib `.py`, reading the result files); the renderer draws no chart of its own and SVG is disabled. The page is charts with a short explanation under each, opening with one or more flowcharts (`role: "flowchart"`); supporting detail goes in collapsed sections. Every chart follows the guide's "Chart design" rules (one message per chart, no empty panels, small multiples, direct labels). Templates in this folder: `flowchart.py` (clean flowcharts from a JSON), `per_subject.py` (complete results: before → after per unit, one panel per model), `paired.py` (an experiment card's chart: each unit's gain with the mean and its 95% interval). The guide can change between reports, so do not work from memory.
-2. Write the spec as `spec.json`.
-3. Run the report command your instructions name, exactly as quoted (`Botling 2 --render-report spec.json <artifacts folder>/<english-name>.html`; add `--slides` for a 16:9 deck, `--force` to replace a page). It prints one JSON line `{ok, errors, warnings, htmlPath, link}`.
-4. Fix each error (it gives a path and a valid example) and the warnings you can, and run it again (at most twice).
-5. Deliver the page at `htmlPath` as the results rule says. The chat reply carries only a brief conclusion and the link; never paste the report body into chat.
+The page opens with one sentence that answers the user's question ("You asked X; the answer is Y"); if it cannot, do not make a page — answer in chat.
 
-The one line that tells every bot to load this skill comes with this plugin (its `promptSlots`, slot `reply.output`), and so does the command (its `agentCommands`). The guide and the renderer come from the same plugin folder: the shipped one, or a rebuilt one in `<data dir>/plugin-overrides/botling.report` (`npm run build:plugins -- --only botling.report --out <data dir>/plugin-overrides`), which bots read and run from their next report on, with no restart.
+Every report page is written as free-form HTML (`body.html`) inside Botling's fixed shell (`shell.html`, which handles light/dark theme, typography, collapsed details, click-to-zoom, and offline KaTeX math) and assembled with the app's report build command (`--build-report`). Do NOT write custom CSS or `<script>`, and do NOT hand-write SVG charts.
+
+## Steps
+
+1. **Read `guide.md` in this folder** (the exact path is given in your instructions; `<skill-dir>` is its parent folder). If this is an ML or benchmark experiment report, also read `ml-experiments.md` in this folder.
+2. **Generate visuals before writing `body.html`:**
+   - **Data charts (matplotlib PNG):** write a small `.py` script that reads data from files, then run `python3 '<skill-dir>/kit/mkfig.py' figs/<name> script.py [args...]` (plain `python3`, NOT `python3 -I`) to get `<name>-light.png` and `<name>-dark.png` (144 dpi, quantized).
+   - **Flowcharts & sequence diagrams (native inline SVG):** write a small declarative JSON (`nodes`/`edges` or `actors`/`messages`), then reference it in `body.html` with `<div class="fl-wrap" data-diagram="figs/flow.json"></div>` or render it directly with `<report command> --diagram figs/flow.json figs/flow.svg`. Never hand-compute coordinates or hand-write SVG.
+3. **Write `body.html`** (`<main class="rp">…</main>`) following every writing and layout rule in `guide.md`.
+4. **Assemble and check:** Run the report command your instructions name, exactly as quoted (`env -u ELECTRON_RUN_AS_NODE … --build-report`), passing `body.html` and the output path inside your artifacts folder:
+   ```sh
+   <report command> body.html /abs/path/artifacts/<english-name>.html
+   ```
+   Useful flags: `--check body.html` (check without writing), `--strict` (exit 1 on any warning), `--json` (machine-readable output), `--diagram diagram.json [out.svg]`.
+   Fix any errors and warnings and re-run (at most twice).
+5. **Visual self-check (light + dark):** Run headless screenshots before delivery:
+   ```sh
+   python3 '<skill-dir>/kit/shot.py' /abs/path/artifacts/<english-name>.html /tmp/report-check
+   ```
+   Inspect both `/tmp/report-check-light.png` and `/tmp/report-check-dark.png` to confirm zero text overlap, readable labels (≥ 12 px), clean diagrams, and no blank/broken images.
+6. **Reply in chat:** The chat reply carries only a brief conclusion and the link (`[Title](file://...)`); never paste the report body into chat.

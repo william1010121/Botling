@@ -141,6 +141,19 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
   }
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   require("./guard");
+  const buildReportAt = argv.indexOf("--build-report");
+  if (buildReportAt >= 0 && !argv.includes("--check-plugin") && !argv.includes("--inspect-plugins")) {
+    const { app } = require("electron") as typeof import("electron");
+    const { configureHiddenApp } = require("../main/hidden-mode") as typeof import("../main/hidden-mode");
+    configureHiddenApp(app);
+    scrubEnvironment(process.env, app.isPackaged);
+    const root = resolve(__dirname, "..", "..");
+    const builtIns = app.isPackaged ? join(process.resourcesPath, "builtin-plugins") : join(root, "out", "builtin-plugins");
+    const { runBuildReportCommand } = require("./report-cli") as typeof import("./report-cli");
+    const code = runBuildReportCommand(argv.slice(buildReportAt + 1), builtIns, process.env);
+    // Electron can return from process.exit while it schedules quit. Never fall through to the window.
+    return process.exit(code);
+  }
   const reportAt = argv.indexOf("--render-report");
   if (reportAt >= 0 && !argv.includes("--check-plugin") && !argv.includes("--inspect-plugins")) {
     const { app } = require("electron") as typeof import("electron");

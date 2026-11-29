@@ -164,8 +164,8 @@ export function resultsRule(choice: ResultPublishing, folder: string, reportComm
 }
 
 /**
- * Where text goes (2026-11-06, the user: everyone on ReportSpec v2): what is still being discussed stays short in
- * chat; every result page is a ReportSpec v2 report (also the local fallback).
+ * Where text goes (2026-11-30, the user: free-form HTML in Botling's shell): what is still being discussed stays short in
+ * chat; every result page is built with the report skill and build command (also the local fallback).
  */
 export function reportOnlyRule(_folder: string): string {
   return `${DISCUSS_IN_CHAT} ${REPORT_PAGE_SENTENCES}`;
@@ -173,7 +173,7 @@ export function reportOnlyRule(_folder: string): string {
 /** What stays in chat (results rule). */
 export const DISCUSS_IN_CHAT = "Text still being discussed or explained (explanations, how to read a figure, research reasoning, drafts, translations) stays short in chat.";
 /** What the results rule says of a result page (botling.report's line only says how a report is built; its skill holds the rest). */
-export const REPORT_PAGE_SENTENCES = `Every result page, the local fallback included, is one report built from a ReportSpec v2 JSON with the report command. A page opens with one sentence that answers the user's question ("You asked X; the answer is Y"); if it cannot, do not publish it: answer in chat.`;
+export const REPORT_PAGE_SENTENCES = `Every result page, the local fallback included, is one report built with the report skill and build command (free-form HTML inside Botling's shell). A page opens with one sentence that answers the user's question ("You asked X; the answer is Y"); if it cannot, do not publish it: answer in chat.`;
 
 /** What a bot does first when the user's message signals confusion or doubt (approved 2026-11-04). */
 export const RESTATE_TEXT = "When the user's message signals confusion or doubt (\"why\", \"seems wrong\", \"I don't understand\", 怪怪的, 為什麼, 看不懂), first restate in one or two sentences what they are asking and your working hypothesis, then wait for them to confirm before making a page or starting a worker.";
@@ -254,7 +254,7 @@ export function fillSection(text: string, tool: ReportTool | undefined, artifact
 }
 export const REPORT_SECTION_ID = "botling.report.page";
 export const HAND_WRITTEN_PAGE = `one HTML page: a single file with its styles inline, starting with <!doctype html><meta charset="utf-8">,`;
-export const REPORT_FIRST_PAGE = `one HTML page (a report page as the report page rule says, never written by hand; any other page is a single file with its styles inline, starting with <!doctype html><meta charset="utf-8">),`;
+export const REPORT_FIRST_PAGE = `one HTML page (a report page built with the report skill and build command as the report page rule says; any other page is a single file with its styles inline, starting with <!doctype html><meta charset="utf-8">),`;
 /** The main bot's 1.x line (kept byte for byte in the Swift goldens) that sent the user to the left column to remove a bot. */
 export const MAIN_REMOVE_LINE = "To remove or rename a bot, tell the user to right-click it in the left column.";
 /**

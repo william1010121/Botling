@@ -437,7 +437,7 @@
       "name": "botling.report",
       "title": "Reports",
       "version": "1.0.0",
-      "description": "Report pages for the bots: a skill (the ReportSpec v2 guide) and a command (Botling 2 --render-report spec.json page.html) that renders one, with the rule that tells every bot to use them.",
+      "description": "Report pages for the bots: a skill (the free-form HTML report guide, shell and chart/diagram kit) and a command (Botling --build-report body.html page.html) that assembles and checks one, with the rule that tells every bot to use them.",
       "enabled": true,
       "failure": null,
       "hostState": "none",

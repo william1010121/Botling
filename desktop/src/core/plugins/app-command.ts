@@ -1,5 +1,5 @@
 // A command a plugin shipped with the app gives the bots (`contributes.agentCommands`, contributions.ts) and that the app runs as one
-// of its own flags (`Botling 2 --render-report spec.json page.html`): the script that flag names, found in the built-in plugins.
+// of its own flags (`Botling 3 --build-report body.html page.html`, or legacy `--render-report`): the script that flag names, found in the built-in plugins.
 // Read before the app is ready, with no registry: only the shipped folder is looked in, never the user's plugin library.
 //
 // One exception, so a command's code can change without rebuilding or restarting the app: an override folder (main passes
@@ -8,7 +8,7 @@
 // already gives works, never add a command or a flag. The script is required afresh by each run (one process per call), so a
 // rebuilt override takes effect on the next call (`node build-builtin-plugins.mjs --only botling.report --out <folder>`).
 //
-// The command's guide (its `docs`, botling.report's report-blocks.md) comes from the same plugin as the script that runs, so the
+// The command's guide (its `docs`, botling.report's guide.md) comes from the same plugin as the script that runs, so the
 // rules a bot reads match the renderer it runs. Bots are told one stable path for it (`guideLink`, a symlink the core points at the
 // override's plugin folder or the shipped one), so the system prompt stays the same when an override comes or goes, and a rebuilt
 // guide is what the next report a bot writes reads: no new app build, no restart, no new Claude session.
