@@ -4,11 +4,13 @@ import { appNote } from "../prompt-arch/notes";
 import { CodexRequestTracker } from "../token-speed";
 import { composeCodexWorkerStandalone } from "../prompt-arch/compose";
 import { approveIsolatedGit, type IsolatedGitOwnership } from "./isolated-git";
+import { readCodexModels, resolveCodexModel, type CodexModelEntry } from "./codex-models";
 import { codexAutoRiskConfig } from "./auto-risk-policy";
 import { codexWorkerTier, codexEffort, writableRootsConfig, type CodexItem, type CodexConfig, type Approval, WORKER_TOOLS, isolatedGitOwners, message, json, codexToolStarted } from "./codex-types";
 import type { SubagentExecution } from "../subagents";
 import { randomUUID } from "node:crypto";
 import { codexTokens, minusTokens, noTokens, totalTokens, type TokenUsage } from "../usage";
+import { resolveHandoffModel, ROUTE_MODEL_EFFORT, type AdvertisedModel, type HandoffArgs } from "../worker-core/adapter";
 import type { HandoffRequest, RecoverResult, RunEnd, RunHandle, WorkerAdapter, WorkerLedgerRecord } from "../worker-core";
 
 /** A Codex tool call done: its result (words it said are not one). */
@@ -227,10 +229,21 @@ export class CodexThreadAdapter implements WorkerAdapter {
     run.emit({ type: "end", end: { how: "error", finalText: null, error, detail: "app-server" } });
   }
 
+  resolveModel(args: HandoffArgs, raw: string, isAdvertised: AdvertisedModel) {
+    let catalog: readonly CodexModelEntry[] | null | undefined;
+    return resolveHandoffModel(args, raw, id => {
+      if (isAdvertised(id)) return { model: id };
+      if (catalog === undefined) catalog = (this.o.config.workerModels ?? readCodexModels)();
+      return resolveCodexModel(id, catalog);
+    });
+  }
+
   prepare(request: HandoffRequest) {
     const isolatedGit = request.args.isolatedGit;
-    const effort = codexEffort(request.args.effort);
     const model = typeof request.args.model === "string" && request.args.model ? request.args.model : null;
+    // Direct thread handoffs (including plugin turns) pass literal IDs to this adapter.
+    const route = request.args[ROUTE_MODEL_EFFORT];
+    const effort = codexEffort(request.args.effort ?? (route && route.model === model ? route.effort : null));
     const defaults = (request.args as { [RESOLVED_WORKER_DEFAULTS]?: { model: string | null; effort: string | null } })[RESOLVED_WORKER_DEFAULTS];
     if (defaults) {
       // Freeze the selected values, including an empty engine default, for this worker and its continuations.

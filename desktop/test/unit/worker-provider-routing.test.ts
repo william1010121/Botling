@@ -7,7 +7,7 @@ import { AgyWorkers } from "../../src/core/agent/agy-workers";
 import { ClaudeWorkers } from "../../src/core/agent/claude-workers";
 import { CodexSession, CodexThreads, type CodexOutput } from "../../src/core/agent/codex";
 import { WorkerCore, type WorkerAdapter, type WorkerCoreFactory } from "../../src/core/worker-core";
-import { WorkerPreference } from "../../src/contract/views-settings";
+import { WorkerRoute } from "../../src/contract/views-settings";
 import { applySetting, launchSettings, readSettings, writeSettings } from "../../src/core/settings";
 import { mainProfile } from "../../src/core/store/workspace";
 import { ProcessLedger } from "../../src/core/process/ledger";
@@ -27,16 +27,17 @@ for (const coordinator of engines) it(`${coordinator} dispatches the default or 
     prompts: () => ({ system: "", codexWorkerSystem: "", headsRule: "", wake: "", tidy: "", handoff: "", resume: "" }), emit() {}, log() {},
     approvalTimeoutMs: 100, idleMs: 60000, interruptGraceMs: 10 });
   const starts: unknown[] = [];
+  const launchedEfforts: unknown[] = [];
   const adapters = [coordinator, ...engines.filter(engine => engine !== coordinator)].map((engine): WorkerAdapter => ({
     kind: kinds[engine], engine, steersRunning: false,
-    prepare: request => ({ engineData: { model: request.model } }),
-    start: record => { starts.push([engine, record.engineData.model]); },
+    prepare: request => ({ engineData: { model: request.model, effort: request.args.effort } }),
+    start: record => { launchedEfforts.push(record.engineData.effort); starts.push([engine, record.engineData.model]); },
     recover: () => ({ state: "clean" }), stop: () => ({ cleaned: true }), answer() {}, async close() {},
   }));
   let core!: WorkerCore;
   const workerCore: WorkerCoreFactory = options => core = new WorkerCore({ ...options, adapters,
     store: { load: () => [], save() {} }, maxRunning: () => 100,
-    workerRoute: () => bot.settings.workerRoute(coordinator) });
+    workerRoute: () => launchSettings(readSettings(file)).workerRoutes?.[coordinator] });
   const home = tempDir("worker-entry");
   let call: (args: Record<string,unknown>) => Promise<unknown>;
   if (coordinator === "agy") {
@@ -76,34 +77,32 @@ for (const coordinator of engines) it(`${coordinator} dispatches the default or 
     await send({});
     expect(starts.splice(0)).toEqual([[target,"selected"],[other,null],[other,"override"],[target,"selected"]]);
   }
-  for (const target of engines) {
-    const shared = { provider: target, model: "shared", effort: "high" } as const;
-    writeSettings(file, applySetting(readSettings(file), { key: "workerDefault", value: shared }));
-    await send({});
-    expect(starts.pop()).toEqual([target, "shared"]);
-    expect(core.isAdvertisedModel(target, "shared")).toBe(true);
-    expect(core.isAdvertisedModel(target, "different")).toBe(false);
-    const other = engines.find(engine => engine !== target)!;
-    expect(core.isAdvertisedModel(other, "shared")).toBe(false);
-    bot.configure({ workerOverride: { provider: other, model: "custom", effort: "medium" } });
-    await send({});
-    await send({ engine: target, model: "single", effort: "low" });
-    await send({});
-    expect(starts.splice(0)).toEqual([[other, "custom"], [target, "single"], [other, "custom"]]);
-    bot.configure({ workerOverride: null });
-    await send({});
-    expect(starts.pop()).toEqual([target, "shared"]);
-  }
+  const pages = {
+    agy: { engine: "codex", model: "model-a", effort: "high" },
+    claude: { engine: "codex", model: "model-b", effort: "low" },
+    codex: { engine: "claude", model: "sonnet", effort: "medium" },
+  } as const;
+  for (const head of engines) writeSettings(file, applySetting(readSettings(file), {
+    key: "workerRoute", value: { coordinator: head, route: pages[head] },
+  }));
+  const expected = pages[coordinator];
+  await send({});
+  await send({ model: "single", effort: "low" });
+  await send({});
+  expect(starts.splice(0)).toEqual([[expected.engine, expected.model], [expected.engine, "single"], [expected.engine, expected.model]]);
+  expect(launchedEfforts.slice(-3)).toEqual([expected.effort, "low", expected.effort]);
+  await send({ model: "single" });
+  expect(starts.pop()).toEqual([expected.engine, "single"]);
+  expect(launchedEfforts.at(-1)).toBeUndefined();
+  await send({ model: expected.model });
+  expect(launchedEfforts.at(-1)).toBe(expected.effort);
   await core.close();
   await bot.shutdown({ tidy: false });
 });
 
-it("requires a fixed provider for model and effort, with max available only on Claude", () => {
-  for (const value of [{ provider: null, model: "opus", effort: null }, { provider: null, model: null, effort: "low" },
-    { provider: "codex", model: null, effort: "max" }, { provider: "agy", model: null, effort: "max" }]) {
-    expect(WorkerPreference.safeParse(value).success).toBe(false);
-  }
-  expect(WorkerPreference.safeParse({ provider: "claude", model: "opus", effort: "max" }).success).toBe(true);
+it("validates effort against the destination and accepts a 3.2.3 route", () => {
+  expect(WorkerRoute.safeParse({ engine: "agy", model: null }).success).toBe(true);
+  for (const engine of engines) expect(WorkerRoute.safeParse({ engine, model: null, effort: "max" }).success).toBe(engine === "claude");
 });
 
 function agyCodexFixture() {
@@ -134,43 +133,69 @@ function agyCodexFixture() {
   return { dir, settings, launches, bot, reports, make, wire, openBot };
 }
 
-it("adopts a shared default without losing a legacy bot choice, and persists explicit inheritance through reload", async () => {
-  const { bot, settings, make, wire, reports, dir, openBot } = agyCodexFixture();
+it.each(["claude", "agy"] as const)("sends the %s head's Codex model and effort on the wire", async coordinator => {
+  const { bot, settings, dir, reports, wire, make } = agyCodexFixture();
   writeFileSync(join(dir, "finish"), "");
-  bot.configure({ codexWorkers: { model: "gpt-6.1-sol", effort: "medium", fast: false } });
-  const global = (model: string) => writeSettings(settings, applySetting(readSettings(settings), {
-    key: "workerDefault", value: { provider: "codex", model, effort: "high" },
-  }));
-  const host = make();
-  const run = async (args = {}) => {
-    const receipt = await host.tool("app_handoff", { instructions: "probe", ...args });
+  const routes = {
+    claude: { engine: "codex", model: "gpt-6-luna", effort: "medium" },
+    agy: { engine: "codex", model: "gpt-6.2-sol", effort: "high" },
+  } as const;
+  writeFileSync(join(dir, "models_cache.json"), JSON.stringify({ models: [
+    { slug: "gpt-6-luna", visibility: "list" }, { slug: "gpt-6.2-sol", visibility: "list" },
+  ] }));
+  writeSettings(settings, { workerRoutes: routes });
+  const host = coordinator === "agy" ? make() : new ClaudeWorkers({
+    file: join(dir, "workers.json"), ownerSessionId: () => "owner", cwd: () => dir,
+    subagentModel: () => null, base: () => null, core: bot.workers.workerCore,
+  }, () => {}, (id, text, run) => { reports.push({ id, text, run }); return true; }, () => { throw Error("unexpected native launch"); });
+  const dispatch = async (args: { model?: string; effort?: string }) => {
+    const receipt = await host.tool("app_handoff", { instructions: "probe", ...args }) as { task_id: string; run: number };
+    expect(receipt).toMatchObject({ task_id: expect.any(String), run: 1 });
     await until(() => reports.some(row => row.id === receipt.task_id));
     const start = wire().filter(row => row.kind === "worker-start").at(-1)!;
     const turn = wire().find(row => row.thread === start.thread && row.kind === "turn-settings")!;
-    return { model: JSON.parse(start.text).model, effort: JSON.parse(turn.text).effort };
+    const launched = { model: JSON.parse(start.text).model, effort: JSON.parse(turn.text).effort };
+    const row = bot.workers.workerViews.get(receipt.task_id);
+    expect(row?.engineData.model).toBe(launched.model);
+    if (row?.engineData.effort !== undefined) expect(row.engineData.effort).toBe(launched.effort);
+    return launched;
   };
   try {
-    global("gpt-6.2-sol");
-    expect(bot.settingsView().workerOverride).toEqual({ provider: "codex", model: "gpt-6.1-sol", effort: "medium" });
-    expect(await run()).toEqual({ model: "gpt-6.1-sol", effort: "medium" });
-    bot.configure({ workerOverride: null });
-    expect(await run()).toEqual({ model: "gpt-6.2-sol", effort: "high" });
-    bot.configure({ workerOverride: { provider: "codex", model: "gpt-6.2-sol", effort: "high" } });
-    global("gpt-6-sol");
-    expect(await run({ model: "gpt-6.2-astra", effort: "low" })).toEqual({ model: "gpt-6.2-astra", effort: "low" });
-    expect(await run()).toEqual({ model: "gpt-6.2-sol", effort: "high" });
-    bot.configure({ workerOverride: null });
-    expect(await run()).toEqual({ model: "gpt-6-sol", effort: "high" });
-    global("runtime/CaseSensitive");
-    expect(await run()).toEqual({ model: "runtime/CaseSensitive", effort: "high" });
-    global("gpt-6-sol");
-    expect(bot.store.loadSettings().workerOverride).toBe("global");
+    const { model, effort } = routes[coordinator];
+    const other = "gpt-6.2-astra";
+    bot.configure({ codexWorkers: { model: other, effort: "low", fast: false } });
+    expect(await dispatch({})).toEqual({ model, effort });
+    expect(await dispatch({ model })).toEqual({ model, effort });
+    const alias = coordinator === "claude" ? "Luna" : "Sol";
+    expect(await dispatch({ model: alias })).toEqual({ model, effort });
+    expect(await dispatch({ model: alias, effort: "xhigh" })).toEqual({ model, effort: "xhigh" });
+    expect(await dispatch({ model: other })).toEqual({ model: other, effort: "low" });
+    expect(await dispatch({ model: other, effort: "xhigh" })).toEqual({ model: other, effort: "xhigh" });
+    writeSettings(settings, { workerRoutes: { [coordinator]: { engine: "codex", model: null, effort } } });
+    expect(await dispatch({ model: other })).toEqual({ model: other, effort });
+    expect(await dispatch({ model })).toEqual({ model, effort: "low" });
+    writeSettings(settings, { workerRoutes: { [coordinator]: { engine: "codex", model: alias, effort } } });
+    // The foreign adapter already trims before checking for an exact advertised ID.
+    expect(await dispatch({ model: alias })).toEqual({ model: alias, effort });
+    expect(await dispatch({ model: ` ${alias} ` })).toEqual({ model: alias, effort });
+    expect(await dispatch({ model })).toEqual({ model, effort: "low" });
   } finally { await host.close(); await bot.shutdown({ tidy: false }); }
-  const reopened = openBot();
+});
+
+it("treats a Codex short name as a literal ID at an Antigravity destination", async () => {
+  const dir = tempDir("route-literal");
+  vi.stubEnv("CODEX_HOME", dir);
+  writeFileSync(join(dir, "models_cache.json"), JSON.stringify({ models: [{ slug: "gpt-6-luna", visibility: "list" }] }));
+  const starts: unknown[] = [];
+  const host = new AgyWorkers({ command: "unused", cwd: dir, acpHome: dir, sessionId: "owner", resume: false, effort: "low" },
+    () => {}, () => {}, config => {
+      starts.push([config.model, config.effort]);
+      return { start() {}, send() {}, answer() {}, async terminate() { return { killed: [], forced: false }; } };
+    }, options => new WorkerCore({ ...options, workerRoute: () => ({ engine: "agy", model: "gpt-6-luna", effort: "high" }) }));
   try {
-    expect(reopened.settingsView().workerOverride).toBeNull();
-    expect(reopened.settings.workerRoute("agy")).toMatchObject({ engine: "codex", model: "gpt-6-sol", effort: "high" });
-  } finally { await reopened.shutdown({ tidy: false }); }
+    await host.tool("app_handoff", { instructions: "probe", model: "Luna" });
+    expect(starts).toEqual([["Luna", "low"]]);
+  } finally { await host.close(); }
 });
 
 it("an Antigravity handoff steers a Codex worker, carries only unacknowledged words, and resumes its thread after restart", async () => {
@@ -265,7 +290,10 @@ it("a Codex coordinator receives a worker's report on a discovered Claude model,
   mkdirSync(profile.storeDir,{recursive:true});
   const log = join(dir,"claude.jsonl");
   const out: CodexOutput[] = [];
-  const bot = new Bot({ profile,deferStartup:true,ledger:new ProcessLedger(join(dir,"ledger.json")),
+  const settings = join(dir, "settings.json");
+  // The original fixture had no launch settings and required ACP approval. Preserve that choice.
+  writeSettings(settings, { agyBypassPermissions: false, workerRoutes: { codex: { engine: "claude", model: "provider-preview", effort: "max" } } });
+  const bot = new Bot({ launch: () => launchSettings(readSettings(settings)), profile,deferStartup:true,ledger:new ProcessLedger(join(dir,"ledger.json")),
     prompts:()=>({system:"test",codexWorkerSystem:"worker",headsRule:"",wake:"",tidy:"",handoff:"",resume:""}),
     headConfig:(_p,c)=>({...c,cwd:dir,command:process.execPath,prefixArgs:[join(__dirname,"../fixtures/fake-claude.mjs")],allowedTools:[],env:{FAKE_CLAUDE_LOG:log}}),
     engineModels:async()=>({status:"ready",source:"test runtime",message:"Catalog",models:[{id:"provider-preview",name:"Preview",isDefault:false,efforts:null}]}),
@@ -274,7 +302,7 @@ it("a Codex coordinator receives a worker's report on a discovered Claude model,
   const session = new CodexSession({cwd:dir,instructions:"test",workerInstructions:"worker",model:"gpt-6.2-sol",effort:"xhigh",
     resumeThread:null,workerModel:null,restoredWorkers:[],ownerSession:"owner",workerCore:options => bot.workers.workerCore(options,{}),asyncOutput:items=>out.push(...items)});
   let seq=100;
-  const dispatch = async (engine:string, model?:string, effort?:string) => {
+  const dispatch = async (engine?:string, model?:string, effort?:string) => {
     const id = ++seq;
     out.push(...session.receive(JSON.stringify({id,method:"item/tool/call",params:{threadId:"coord",turnId:"t1",callId:String(id),tool:"app_handoff",arguments:{name:"check",instructions:"/say route verified",engine,model,effort}}})));
     const receipt = await until(()=>out.find(item=>item.kind==="write" && item.value.id===id));
@@ -289,7 +317,7 @@ it("a Codex coordinator receives a worker's report on a discovered Claude model,
     const catalog=await bot.botTool("app_list_models",{engine:"claude"}) as {models:{id:string}[]};
     await expect(session.core.handoff("claude-process", {instructions:"plugin request",model:catalog.models[0].id},
       {plugin:"example",hash:"1234abcd"})).rejects.toThrow("Unknown model");
-    const receipt = await dispatch("claude",catalog.models[0].id,"max");
+    const receipt = await dispatch();
     expect(receipt.success).toBe(true);
     const {task_id} = JSON.parse(receipt.contentItems[0]!.text);
     const result = await until(()=>out.find(item=>item.kind==="write" && item.value.method==="turn/start"));
@@ -305,6 +333,7 @@ it("a Codex coordinator receives a worker's report on a discovered Claude model,
     expect(refused.success).toBe(false);
     expect(refused.contentItems[0]!.text).toContain("ACP unavailable in fixture");
     expect(session.core.all()).toHaveLength(1);
+    writeSettings(settings, { agyBypassPermissions: false });
     expect((await dispatch("claude")).success).toBe(true);
     const savedArgs = await until(() => {
       const second = readFileSync(log,"utf8").trim().split("\n")[1];
@@ -315,7 +344,7 @@ it("a Codex coordinator receives a worker's report on a discovered Claude model,
   } finally { await session.core.close(); await bot.shutdown({tidy:false}); }
 });
 
-it("keeps the native Claude subagent model through worker adoption and restart", async () => {
+it("keeps the native Claude subagent model through a worker route change and restart", async () => {
   const { bot, settings, openBot } = agyCodexFixture();
   const native = { claudeWorkers: "native", subagentModelDefault: "sonnet" };
   writeSettings(settings, native);
@@ -323,21 +352,11 @@ it("keeps the native Claude subagent model through worker adoption and restart",
   const start = (owner: Bot) => owner.headRun.sessionStart(false, owner.prompts());
   try {
     expect(start(bot).subagentModel).toBe("sonnet");
-    writeSettings(settings, applySetting(native, { key: "workerDefault", value: { provider: "codex", model: null, effort: null } }));
+    writeSettings(settings, applySetting(native, { key: "workerRoute", value: { coordinator: "claude", route: { engine: "codex", model: null } } }));
     expect(start(bot).subagentModel).toBe("sonnet");
-    expect(bot.settings.workerRoute("claude")).toMatchObject({ engine: "codex" });
+    expect(launchSettings(readSettings(settings)).workerRoutes?.claude).toMatchObject({ engine: "codex" });
   } finally { await bot.shutdown({ tidy: false }); }
   const reopened = openBot();
   try { expect(start(reopened).subagentModel).toBe("sonnet"); }
   finally { await reopened.shutdown({ tidy: false }); }
-});
-
-it("ignores a malformed legacy Antigravity baseline during adoption", async () => {
-  const { bot, settings } = agyCodexFixture();
-  try {
-    bot.configure({ subagentModel: "haiku", agyWorkerModel: "gemini" });
-    const raw = applySetting({}, { key: "workerDefault", value: { provider: "codex", model: null, effort: null } });
-    writeSettings(settings, { ...raw, previousWorkerDefaults: { claude: { model: null, effort: null }, agy: null } });
-    expect(bot.settingsView()).toMatchObject({ workerOverride: { provider: "claude", model: "haiku" }, agyWorkerModel: null });
-  } finally { await bot.shutdown({ tidy: false }); }
 });

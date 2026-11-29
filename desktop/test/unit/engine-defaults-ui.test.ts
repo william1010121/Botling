@@ -72,12 +72,12 @@ it('lists the bots with their own settings, and "Use defaults" puts one back on 
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   const calls: any[] = [];
   const plain = { botId: 'B1', engines: ['claude'], primary: null, primaryEffective: 'claude', model: null, effort: null, efforts: { claude: null, codex: null, agy: null }, subagentModel: null, codexModel: null };
-  const own = { ...plain, botId: 'B2', model: 'opus', subagentModel: 'sonnet', workerOverride: { provider: 'agy', model: 'gemini', effort: 'high' } };
+  const own = { ...plain, botId: 'B2', model: 'opus', subagentModel: 'sonnet' };
   const opened: string[] = [];
   const client = { request: async (cmd: any) => {
     calls.push(cmd);
     if (cmd.type === 'bot.settings') return cmd.botId === 'B2' ? own : plain;
-    if (cmd.type === 'bot.configure') return { ...own, ...cmd };
+    if (cmd.type === 'bot.configure') return { ...own, model: null, subagentModel: null };
     return { models: [], status: 'error', source: '', message: 'x' };
   } } as unknown as Client;
   try {
@@ -89,8 +89,8 @@ it('lists the bots with their own settings, and "Use defaults" puts one back on 
     expect(row.textContent).not.toContain('Plain');
     await click([...row.querySelectorAll('button')].find(b => b.textContent === 'Open')!);
     expect(opened).toEqual(['B2']);
-    await click([...row.querySelectorAll('button')].find(b => b.textContent === 'Use head defaults')!);
-    expect(calls.find(c => c.type === 'bot.configure')).toEqual({ type: 'bot.configure', botId: 'B2', model: null, codexModel: null, agyModel: null, primary: null, efforts: { claude: null, codex: null, agy: null } });
+    await click([...row.querySelectorAll('button')].find(b => b.textContent === 'Use defaults')!);
+    expect(calls.find(c => c.type === 'bot.configure')).toMatchObject({ botId: 'B2', model: null, subagentModel: null, primary: null });
     expect(host.querySelector('.mw-own-row')).toBeNull();
   } finally { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; }
 });

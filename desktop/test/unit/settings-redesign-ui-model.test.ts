@@ -52,7 +52,7 @@ describe("a bot's choices against the app's defaults", () => {
     const own = view({ model: "haiku", efforts: { claude: "high", codex: null, agy: null }, subagentModel: "sonnet", codexWorkers: { model: "gpt-6-luna", effort: "low", fast: true }, agyWorkerModel: null, agyWorkerEffort: "low", primary: "codex" });
     expect(engineChoices(own, app, "claude").filter((row) => row.own)).toEqual([{ engine: "claude", field: "model", value: "haiku", appDefault: "opus", own: true }]);
     expect(engineChoices(own, app, "agy").filter((row) => row.own).map((row) => row.field)).toEqual(["workerModel", "workerEffort"]);
-    expect(ownChoices(own, app)).toEqual(["Primary: Codex", "Claude head model: Haiku"]);
+    expect(ownChoices(own, app)).toEqual(["Primary: Codex", "Claude head model: Haiku", "Antigravity workers’ model: Same as head", "Antigravity workers’ effort: Low"]);
   });
 
   it("compares Codex workers with none while the app follows config.toml", () => {
@@ -75,7 +75,7 @@ describe("a bot's choices against the app's defaults", () => {
     expect(defaultsChange(view(), app, "claude")).toEqual({ efforts: { claude: "high" }, model: "opus", subagentModel: "sonnet", subagentEffort: null });
     expect(defaultsChange(view(), app, "codex")).toEqual({ efforts: { codex: null }, codexModel: null, codexWorkers: { model: "gpt-6-luna", effort: "low", fast: true } });
     expect(defaultsChange(view(), app, "agy")).toEqual({ efforts: { agy: null }, agyModel: null, agyWorkerModel: "gemini-flash", agyWorkerEffort: null });
-    expect(defaultsChange(view(), app)).toMatchObject({ primary: null, efforts: { claude: "high", codex: null, agy: null }, model: "opus", codexModel: null, agyModel: null });
+    expect(defaultsChange(view(), app)).toMatchObject({ primary: null, efforts: { claude: "high", codex: null, agy: null }, model: "opus", codexWorkers: { model: "gpt-6-luna" }, agyWorkerModel: "gemini-flash" });
     // Codex workers with nothing chosen clear the bot's own choice.
     expect(defaultsChange(view(), settingsView({ codexWorkersFollow: true }), "codex").codexWorkers).toBeNull();
   });

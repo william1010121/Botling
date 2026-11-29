@@ -18,7 +18,7 @@ export interface ModelPreferences {
   subagentModel?: string | null; subagentEffort?: string | null; codexWorkers?: CodexWorkerSettings | null;
   agyWorkerModel?: string | null; agyWorkerEffort?: string | null;
 }
-export type ModelChange = Partial<Pick<ModelPreferences, 'model' | 'codexModel' | 'agyModel' | 'effort' | 'efforts'>>;
+export type ModelChange = Partial<Pick<ModelPreferences, 'model' | 'codexModel' | 'agyModel' | 'effort' | 'subagentModel' | 'subagentEffort' | 'codexWorkers' | 'agyWorkerModel' | 'agyWorkerEffort' | 'efforts'>>;
 export interface ModelCatalog { status: string; message: string; models: {id: string; name: string; isDefault: boolean; efforts: string[] | null}[] }
 export interface ComposerHost {
   modelSettings?(botID: string): Promise<ModelPreferences>;

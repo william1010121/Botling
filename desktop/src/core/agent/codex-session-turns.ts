@@ -19,7 +19,6 @@ import { type ComponentEditorAdapter } from "./component-editor";
 import { WORKER_TOOLS } from "./codex-types";
 import { isBotTool, LIST_MODELS_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
-import { readCodexModels, resolveCodexModel } from "./codex-models";
 import { appRoutinesCall } from "../routines";
 import { bounded, isActive as monitorActive, MONITOR_OUTPUT_LIMIT, monitorPayload, monitorSummary, type CommandMonitor } from "./monitors";
 import { toSwiftDate } from "../store/records";
@@ -559,7 +558,7 @@ export class CodexSessionTurns {
       let defaultModel = this.config.workerModel ?? this.config.model;
       if (!args.role) {
         let route;
-        try { route = this.core.route(args); }
+        try { route = this.core.route(args, this.config.model); }
         catch (error) { return [{ kind: "write", value: reply({ error: (error as Error).message }, false) }]; }
         configured = route.configured;
         if (configured && route.kind === "codex-thread") {
@@ -575,13 +574,14 @@ export class CodexSessionTurns {
       // A model names one Codex offers (slug, display name or short name such as "luna"); any other is refused.
       let model: string | null = null;
       if (args.role !== "component-editor" && typeof args.model === "string" && args.model.trim()) {
-        const resolved = this.core.isAdvertisedModel("codex", args.model) ? { model: args.model } : resolveCodexModel(args.model, (this.config.workerModels ?? readCodexModels)());
+        const resolved = this.threads.resolveModel(args, args.model, id => this.core.isAdvertisedModel("codex", id));
         if ("error" in resolved) {
           const refused = reply({ error: `${resolved.error} No worker was started.` }, false);
           this.toolReplies.set(cacheKey, { intent, response: refused });
           return [{ kind: "write", value: refused }];
         }
         model = resolved.model;
+        args = { ...args, effort: resolved.effort };
       }
       const task = randomUUID().toLowerCase();
       const name = typeof args.name === "string" && args.name ? args.name : firstLine(args.instructions);
