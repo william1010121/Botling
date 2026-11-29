@@ -20,7 +20,7 @@ const slotEntries = [
   { kind: "promptSlot", plugin: "botling.report", ...REPORT_ENTRY },
   { kind: "promptSlot", plugin: "botling.whiteboard", ...WHITEBOARD_ENTRY },
 ];
-const commands = [{ plugin: "botling.report", id: REPORT_ENTRY.command, folder: "/plugins/botling.report", script: "/plugins/botling.report/report.cjs", flag: "--render-report", docs: "/plugins/botling.report/skills/report/report-blocks.md" }];
+const commands = [{ plugin: "botling.report", id: REPORT_ENTRY.command, folder: "/plugins/botling.report", script: "/plugins/botling.report/build-report.cjs", flag: "--build-report", docs: "/plugins/botling.report/skills/report/guide.md" }];
 
 const profile = { id: "mgr", name: "P", role: "manager" as const, avatar: "", folder: "/tmp/p", memoryPath: ".bot/memory.md", storeDir: "/tmp/p/.bot", tools: [], job: null, problem: null, instructions: null };
 
@@ -34,7 +34,7 @@ function send(run: (command: unknown) => string | null, known: unknown[] = comma
     plugins: { agentCommands: () => known, promptSlots: () => slotEntries, registry: { plugin: () => undefined } },
   };
   class Stub extends CoreSend {
-    commandGuide(command: { plugin: string }) { return join("/data/plugin-guides", command.plugin, "report-blocks.md"); }
+    commandGuide(command: { plugin: string }) { return join("/data/plugin-guides", command.plugin, "guide.md"); }
   }
   return new Stub(host as never);
 }
@@ -53,14 +53,15 @@ describe("CoreSend.promptSlots(): what an entry's engines and abilities do on th
     const given = send(() => "report-cmd").promptSlots().find((entry: { id: string }) => entry.id === REPORT_ENTRY.id)!;
     expect(given).not.toHaveProperty("engines");
     expect(given).not.toHaveProperty("requires");
-    expect((given as { tool?: unknown }).tool).toEqual({ command: "report-cmd", docs: "/data/plugin-guides/botling.report/report-blocks.md" });
-    for (const engine of ["claude", "codex", "agy"] as const) expect(send(() => "report-cmd").prompts(profile as never, engine).system, engine).toContain("runs report-cmd spec.json");
-    expect(send(() => "report-cmd").prompts(profile as never, "claude").system).toContain("A report page is built from a ReportSpec v2 JSON");
+    expect((given as { tool?: unknown }).tool).toEqual({ command: "report-cmd", docs: "/data/plugin-guides/botling.report/guide.md" });
+    for (const engine of ["claude", "codex", "agy"] as const) expect(send(() => "report-cmd").prompts(profile as never, engine).system, engine).toContain("runs report-cmd body.html");
+    expect(send(() => "report-cmd").prompts(profile as never, "claude").system).toContain("A report page is written as free-form HTML in Botling's shell");
+    expect(send(() => "report-cmd").prompts(profile as never, "claude").system).not.toContain("ReportSpec");
   });
   it("an entry whose command cannot be resolved is dropped whole: no line, no literal placeholder, no report slot", () => {
     for (const [name, core] of [["the command runs to nothing", send(() => null)], ["the plugin lists no such command", send(() => "report-cmd", [])]] as const) {
       expect(core.promptSlots().map((entry: { id: string }) => entry.id), name).not.toContain(REPORT_ENTRY.id);
-      expect(core.prompts(profile as never, "claude").system, name).not.toContain("A report page is built from a ReportSpec v2 JSON");
+      expect(core.prompts(profile as never, "claude").system, name).not.toContain("A report page is written as free-form HTML in Botling's shell");
       for (const engine of ["claude", "codex", "agy"] as const) {
         const system = core.prompts(profile as never, engine).system;
         expect(system, `${name} ${engine}`).not.toContain("{{command}}");

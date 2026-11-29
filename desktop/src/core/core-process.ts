@@ -204,7 +204,7 @@ export function coreProcessOptions(parts: CoreProcessParts): CoreOptions {
   // The plugin check Maintainer runs is a shell command, so it needs a Node it can name (Electron as Node in development).
   const checkNode = plainHostNode(env);
   // Under Electron, main names the app's own `--check-plugin` (BOTLING_CHECK_COMMAND); a headless core runs the script.
-  // How a bot runs a command a shipped plugin gives it (botling.report's `--render-report`): the app's own flag
+  // How a bot runs a command a shipped plugin gives it (botling.report's `--build-report`): the app's own flag
   // (main names itself in BOTLING_APP_COMMAND), or Node on the plugin's script in a headless core.
   const appCommand = env.BOTLING_APP_COMMAND || null;
   const nodeLine = (script: string) => `${checkNode.env?.ELECTRON_RUN_AS_NODE ? "ELECTRON_RUN_AS_NODE=1 " : ""}${quote(checkNode.command)} ${quote(script)}`;

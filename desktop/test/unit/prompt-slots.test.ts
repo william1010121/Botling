@@ -15,7 +15,7 @@ const profile = (role: Role) => ({ name: "P", role, folder: "/tmp/p", memoryPath
 const render = (role: Role, engine: Engine, slots: readonly SlotEntry[], workers = true) => desktopPrompts(botPrompts({ profile: profile(role), engine }), profile(role), engine, workers, slots);
 const entry = (id: string, slot: Entry["slot"], extra: Partial<Entry> = {}): Entry => ({ plugin: "acme", id: `acme.${id}`, slot, line: `ACME-${id}`, roles: ["main", "manager", "bot"], ...extra });
 const lines = (text: string) => text.split("\n");
-const REPORT_TOOL = { command: "report-cmd", docs: "/x/report-blocks.md" };
+const REPORT_TOOL = { command: "report-cmd", docs: "/x/guide.md" };
 
 const sectionOf = (text: string, name: string) => {
   const open = `<${name}>\n`, close = `\n</${name}>`;
@@ -154,7 +154,7 @@ describe("which lines a text is told", () => {
 
 describe("flags.reportCommand: the report line is emitted in <reply> only when resolved and eligible", () => {
   const report = (extra: Partial<Entry> = {}): Entry => ({ plugin: "botling.report", id: REPORT_SLOT.id, slot: "reply.output", line: REPORT_SLOT.line, roles: REPORT_SLOT.roles, tool: REPORT_TOOL, ...extra });
-  const REPORT_MARK = "A report page is built from a ReportSpec v2 JSON";
+  const REPORT_MARK = "A report page is written as free-form HTML in Botling's shell";
 
   it("with a resolved report command the report slot line appears in <reply> for every role and engine", () => {
     for (const engine of ["claude", "codex", "agy"] as const) for (const role of ["main", "manager", "bot"] as const) {

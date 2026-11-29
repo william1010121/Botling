@@ -5,9 +5,9 @@ export const REPORT_SLOT = {
   "id": "botling.report.page",
   "slot": "reply.output",
   "roles": ["main", "manager", "bot"],
-  "command": "botling.report.render",
+  "command": "botling.report.build",
   "skill": "botling.report:report",
-  "line": "A report page is built from a ReportSpec v2 JSON, not written as HTML by hand: before writing one, load the report skill (botling.report); it reads {{docs}} for the format and runs {{command}} spec.json {{artifacts:<english-name>.html}} (--slides for a 16:9 deck), then fixes what the command reports."
+  "line": "A report page is written as free-form HTML in Botling's shell: before writing one, load the report skill (botling.report); it reads {{docs}} for the rules, shell, and chart/diagram kit, runs {{command}} body.html {{artifacts:<english-name>.html}}, and fixes its warnings."
 } as const;
 const entry = (tool?: ReportTool): SlotEntry & { plugin: string } => ({ plugin: "botling.report", id: REPORT_SLOT.id, slot: REPORT_SLOT.slot, line: REPORT_SLOT.line, roles: REPORT_SLOT.roles, ...(tool ? { tool } : {}) });
 /** The slot lines of a core whose plugins include botling.report, the command resolved to `tool` (none: not resolved, so no line). */

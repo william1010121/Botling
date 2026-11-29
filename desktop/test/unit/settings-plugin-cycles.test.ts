@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PluginsView } from "../../src/contract";
 import { feBuildManifestFile } from "../../fe-build-manifest.mjs";
 import { rendererKernel } from "../../src/renderer/renderer-kernel";
+import { SETTINGS_GROUPS } from "../../src/renderer/plugins/settings/pages";
 import { SETTINGS_PLUGIN } from "../../src/renderer/settings-names";
 import { InPageHost } from "../../src/renderer/shell/inpage-host";
 import { parseFeManifest } from "../../src/renderer/shell/inpage-loader";
@@ -36,19 +37,22 @@ describe("owner cycles with the feed (the feed's refresh after each load and unl
   it("six unload/load cycles of botling.settings leave exactly the registrations of the first load: no double registration, no leak", async () => {
     const view = fixture();
     const settingsRows = (view.settingsSections ?? []).length + (view.quickSettings ?? []).length;
+    // The core pages botling.settings registers (pages.ts), counted rather than pinned: 11 since the Machines page went.
+    const corePages = SETTINGS_GROUPS.reduce((sum, group) => sum + group.pages.length, 0);
+    expect(corePages).toBeGreaterThan(0);
     expect(settingsRows).toBeGreaterThan(0);
     reconcileView(view);
     const one = host();
     await one.start();
     const base = census();
     expect(new Set(base.ids).size).toBe(base.ids.length);
-    expect(base.total).toBeGreaterThan(12 + settingsRows);
+    expect(base.total).toBeGreaterThan(corePages + settingsRows);
     for (let cycle = 0; cycle < 6; cycle++) {
       expect(one.unload(SETTINGS_PLUGIN), `cycle ${cycle}`).toBe(true);
       await gone();
       const away = census();
-      // Away: the 12 core pages and every plugin's settings/quick rows are gone; every other registration is exactly as before.
-      expect(away.total, `cycle ${cycle} away`).toBe(base.total - 12 - settingsRows);
+      // Away: the core pages and every plugin's settings/quick rows are gone; every other registration is exactly as before.
+      expect(away.total, `cycle ${cycle} away`).toBe(base.total - corePages - settingsRows);
       expect(new Set(away.ids).size, `cycle ${cycle} away ids`).toBe(away.ids.length);
       for (const [key, count] of away.counts) expect(count, key).toBe(base.counts.get(key));
       expect(away.plugins).toEqual(base.plugins.filter((name) => name !== SETTINGS_PLUGIN));

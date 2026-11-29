@@ -175,7 +175,8 @@ function fieldLines(schema: Record<string, any>, indent = ''): string[] {
 
 export function promptDoc(): string {
   const out: string[] = [];
-  out.push('# Botling report blocks (ReportSpec v2)', '');
+  out.push('# Botling report blocks (ReportSpec v2 — Legacy)', '');
+  out.push("> **Legacy (ReportSpec v2):** Botling now writes report pages as free-form HTML inside a fixed shell via the `botling.report` skill (`skills/report/guide.md`) and `--build-report`. This document describes the legacy ReportSpec v2 JSON renderer (`--render-report`), kept for older specs.", '');
   out.push('> Generated from `desktop/reports/v2/promptdoc.ts` and `desktop/reports/v2/blocks` by `node desktop/scripts/report.mjs --docs`. Do not edit by hand.', '');
   out.push('A report is JSON: header + `tldr` + `sections[] → blocks[]` + `asks`. You pick the blocks; layout, colours, fonts and the slide version are decided by the renderer. Write key points only.', '');
   out.push('## Rules', '');

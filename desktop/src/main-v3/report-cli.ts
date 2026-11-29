@@ -14,6 +14,17 @@ import { serverPaths } from "./server-client";
 
 const reply = z.strictObject({ code: z.union([z.literal(0), z.literal(1)]), stdout: z.string(), stderr: z.string() });
 
+export function runBuildReportCommand(args: string[], builtIns: string, env: NodeJS.ProcessEnv, io: { stdout(text: string): void; stderr(text: string): void } = { stdout: (s: string) => writeSync(1, s), stderr: (s: string) => writeSync(2, s) }): number {
+  const appData = env.BOTLING_APP_DATA_DIR || env.BOTLING_DATA_DIR;
+  const shipped = appCommandScript(builtIns, "--build-report", appData ? join(appData, "plugin-overrides") : null);
+  if (!shipped) {
+    io.stderr("report: --build-report command is not installed.\n");
+    return 1;
+  }
+  const builder = createRequire(__filename)(shipped) as { runCli(args: string[], io: { stdout(s: string): void; stderr(s: string): void }): number };
+  return builder.runCli(args, io);
+}
+
 export async function runReportCommand(args: string[], builtIns: string, env: NodeJS.ProcessEnv, io: { stdout(text: string): void; stderr(text: string): void } = { stdout: (s: string) => writeSync(1, s), stderr: (s: string) => writeSync(2, s) }, outDir = dirname(builtIns)): Promise<number> {
   const appData = env.BOTLING_APP_DATA_DIR || env.BOTLING_DATA_DIR;
   if (!appData) throw new Error("Report command needs its app data directory.");
