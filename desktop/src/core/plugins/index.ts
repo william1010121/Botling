@@ -31,6 +31,7 @@ import { ofKind, type Contribution } from "./contributions";
 import { PluginHostClient, DEFAULT_TIMING } from "./host-client";
 import { folderHash } from "./catalog";
 import { presentNameWarning, title, type JSONValue } from "./manifest";
+import { shipsCommand } from "./app-command";
 import { PluginRegistry, type HostSpec, type InstalledPlugin } from "./registry";
 import { SealedSecretStore } from "./secrets";
 import { WORKSPACE_EVENT, type WorkspaceChange } from "../workspace";
@@ -101,14 +102,15 @@ export class Plugins {
     this.dataRoot = join(dataDir, "plugin-data");
     this.snapshotRoot = join(dataDir, "plugin-snapshots");
     this.registry.reportSkillRoot = () => {
-      const name = "botling.report";
-      const revision = this.options.approvedReportRevision?.();
-      if (!revision || !this.hosts.get(name)?.runsReport()) return null;
-      const dir = join(this.snapshotRoot, revision);
-      if (this.hostMeta.get(name)?.dir !== dir || !this.registry.reportInstallMatches(revision)
-        || !this.registry.revisionVerified(name, dir, true, revision)) return null;
-      const root = join(dir, "skills");
-      return isRegularFile(join(root, "report", "SKILL.md")) && isRegularFile(join(root, "report", "guide.md")) ? root : null;
+      try {
+        // The server's live approval, the official install record, and the copy's own bytes must all name the same revision.
+        const revision = this.options.separateHosts ? this.options.approvedReportRevision?.() : null;
+        if (!revision || !this.registry.reportInstallMatches(revision)) return null;
+        const dir = this.reportSnapshot(revision);
+        if (!dir || !shipsCommand(dir, "botling.report.build", "--build-report")) return null;
+        const root = join(dir, "skills");
+        return isRegularFile(join(root, "report", "SKILL.md")) && isRegularFile(join(root, "report", "guide.md")) ? root : null;
+      } catch { return null; }
     };
     this.held = new PendingTags(join(dataDir, "plugin-pending-tags.json"));
     this.folders = new SessionFolders(join(dataDir, "plugin-session-folders.json"));
@@ -209,7 +211,7 @@ export class Plugins {
     if (owner === "botling.report") client.beforeLoad = () => {
       const revision = this.options.approvedReportRevision?.();
       if (!revision || this.hostMeta.get(owner)?.dir !== join(this.snapshotRoot, revision)
-        || !this.registry.reportInstallMatches(revision) || !snapshotIntact(join(this.snapshotRoot, revision), revision)) throw new Error("Report renderer unavailable.");
+        || !this.registry.reportInstallMatches(revision) || !snapshotIntact(join(this.snapshotRoot, revision), revision)) throw new Error("Report package unavailable.");
     };
     if (options.mayRunServerPart) client.beforeRestart = () => this.sync();
     return client;
@@ -258,6 +260,23 @@ export class Plugins {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * The verified copy of the approved report package at `revision` (`<snapshotRoot>/<revision>`). A package with no program part
+   * gets no copy from `sync`, so it is made here from the library folder, only when that folder hashes to `revision` now; null:
+   * no folder, a different hash, or a copy that does not verify.
+   */
+  private reportSnapshot(revision: string): string | null {
+    const name = "botling.report";
+    const dir = join(this.snapshotRoot, revision);
+    if (this.registry.revisionVerified(name, dir, true, revision)) return dir;
+    const folder = this.registry.plugin(name)?.folder;
+    if (!folder) return null;
+    const snapshot = readPluginSnapshot(folder);
+    if (snapshot.codeHash !== revision) return null;
+    materializeSnapshot(this.snapshotRoot, revision, snapshot.files);
+    return this.registry.revisionVerified(name, dir, true, revision) ? dir : null;
   }
 
   whiteboardRevision(): string | null {
@@ -374,7 +393,14 @@ export class Plugins {
       }
     }
     marks.lap("start or update hosts");
-    if (this.options.separateHosts) pruneSnapshots(this.snapshotRoot, activeSnapshots);
+    if (this.options.separateHosts) {
+      // The report package has no host spec above, so its copy (`reportSnapshot`) stays only while it is still the approved, official install.
+      try {
+        const report = this.options.approvedReportRevision?.();
+        if (report && this.registry.reportInstallMatches(report)) activeSnapshots.add(report);
+      } catch { /* not approved now: its copy goes */ }
+      pruneSnapshots(this.snapshotRoot, activeSnapshots);
+    }
     marks.lap("prune snapshots");
     for (const name of [...this.status.keys()]) if (!this.loaded(name)) this.status.delete(name);
     if (this.takeover && !this.drawing(this.takeover.plugin)) this.takeover = null;

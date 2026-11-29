@@ -91,7 +91,6 @@ export class PluginHostClient {
 
   private specs: HostSpec[] = [];
   /** The plugins the host's last load ran (not the ones that failed). */
-  private reportRenderer = false;
   private loaded = new Set<string>();
   /** Loads asked of the host so far (the newest one's answer says what runs). */
   private loads = 0;
@@ -199,10 +198,6 @@ export class PluginHostClient {
   /** Whether the host runs `plugin` now (it has loaded it, and a tag or call for it is heard). */
   runs(plugin: string): boolean {
     return this.running && this.loaded.has(plugin);
-  }
-
-  runsReport(): boolean {
-    return this.owner === "botling.report" && this.runs(this.owner) && this.reportRenderer;
   }
 
   /** Hands a reply's tag to the plugin that declared it (`replyTags.on`); dropped while the host is not running. */
@@ -488,7 +483,6 @@ export class PluginHostClient {
       this.log(`plugin host: a cleanup of ${typeof name === "string" ? name : "?"} failed: ${typeof message === "string" ? message.slice(0, 500) : ""}`);
     }
     if (this.stopping) return;
-    if (latest) this.reportRenderer = (result as { reportRenderer?: unknown })?.reportRenderer === true;
     this.loaded = loaded;
     this.running = true;
     const early = this.early.splice(0).filter((event) => Date.now() - event.at < 30_000);

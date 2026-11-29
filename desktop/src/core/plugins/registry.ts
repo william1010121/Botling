@@ -188,7 +188,7 @@ export class PluginRegistry {
   /** A non-built-in plugin was added or edited on disk outside user-initiated store installs/removals. */
   onPluginWritten: (name: string) => void = () => {};
 
-  /** A retired report package contributes its skill only through the approved host's verified snapshot. */
+  /** An externally installed report package contributes its skill only from a verified snapshot of the approved, official release (Plugins.reportSnapshot). */
   reportSkillRoot: () => string | null = () => null;
 
   private state: State;
