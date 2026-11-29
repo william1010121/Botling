@@ -21,11 +21,6 @@
           "script": "build-report.cjs",
           "flag": "--build-report",
           "docs": "skills/report/guide.md"
-        },
-        {
-          "id": "botling.report.render",
-          "script": "report.cjs",
-          "flag": "--render-report"
         }
       ],
       "promptSlots": [

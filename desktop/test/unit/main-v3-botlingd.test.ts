@@ -418,13 +418,13 @@ describe("M6-07c re-review H1: packaged botlingd names this build's own commands
     expect(env.BOTLING_SHOT_COMMAND).not.toContain(" ");
     expect(readFileSync(env.BOTLING_SHOT_COMMAND!, "utf8")).toContain(`${self.replace("env -u ELECTRON_RUN_AS_NODE ", "exec env -u ELECTRON_RUN_AS_NODE ")} --component-shot "$@"`);
 
-    // What the core makes of that environment (Maintainer's plugin check, the bots' --render-report).
+    // What the core makes of that environment (Maintainer's plugin check, the bots' --build-report).
     const { coreProcessOptions } = await import("../../src/core/core-process");
     const options = coreProcessOptions({
       env: { ...env, BOTLING_CORE_PROBE: "1" } as NodeJS.ProcessEnv, dataDir: tempDir("pkg-cmds-core"), outDir: "/app.asar/out",
       emit: () => undefined, log: () => undefined, node: null, sealer: null, app: undefined as never,
     });
-    const report = options.runCommand?.({ script: "/x/report.cjs", flag: "--render-report" }) ?? "";
+    const report = options.runCommand?.({ script: "/x/build-report.cjs", flag: "--build-report" }) ?? "";
     for (const line of [options.checkCommand ?? "", report]) {
       expect(line.startsWith(self)).toBe(true);
       expect(line).not.toContain("ELECTRON_RUN_AS_NODE=1");

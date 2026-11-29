@@ -236,7 +236,7 @@ describe("M6 Codex execution worker", () => {
       slot: "reply.output",
       roles: ["manager", "bot"],
       line: "Build reports with {{command}} spec.json {{artifacts:out.html}} via {{docs}}.",
-      tool: { command: "render-report", docs: "/guides/report.md" },
+      tool: { command: "build-report", docs: "/guides/report.md" },
     };
     const claudeOnlySlot: SlotEntry & { plugin: string } = {
       plugin: "test.claude",
@@ -261,8 +261,8 @@ describe("M6 Codex execution worker", () => {
     const agyA = composeAgyWorker(workerCtx({ engine: "agy", folder: "/proj/a", slots }));
 
     // Universal slot appears in both with neutral <artifacts folder>, preserving T0 static prefix.
-    expect(codexA.text).toContain("Build reports with render-report spec.json '<artifacts folder>/out.html' via '/guides/report.md'.");
-    expect(agyA.text).toContain("Build reports with render-report spec.json '<artifacts folder>/out.html' via '/guides/report.md'.");
+    expect(codexA.text).toContain("Build reports with build-report spec.json '<artifacts folder>/out.html' via '/guides/report.md'.");
+    expect(agyA.text).toContain("Build reports with build-report spec.json '<artifacts folder>/out.html' via '/guides/report.md'.");
     expect(beforeBotSection(codexA.text)).toBe(beforeBotSection(codexB.text));
     expect(beforeBotSection(codexA.text)).not.toContain("/proj/a");
     expect(codexA.text.length).toBeLessThanOrEqual(V2_CODEX_WORKER_BUDGET);

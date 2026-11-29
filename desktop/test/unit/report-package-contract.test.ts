@@ -4,7 +4,6 @@ import { SLOT_CAPS } from "../../src/core/prompt-arch/schema";
 import { REPORT_SLOT } from "../report-section";
 
 describe("report package content", () => {
-  const guide = readFileSync(new URL("../../docs/report-blocks.md", import.meta.url), "utf8");
   it("ships the contribution used in the host prompt matrix", () => {
     const manifest = JSON.parse(readFileSync(new URL("../../builtin-plugins/botling.report/package.json", import.meta.url), "utf8"));
     expect(manifest.ccb.contributes.promptSlots).toEqual([REPORT_SLOT]);
@@ -26,10 +25,11 @@ describe("report package content", () => {
     expect(skill).toContain("shot.py");
     expect(skill).toContain("(at most twice)");
     expect(skill).toContain("The chat reply carries only a brief conclusion and the link");
-    // Policy the free-form switch must not change: the inline-block alternative and delivery through the results rule
-    // (Artifact unless sensitive / local), never a fixed file:// link.
-    expect(skill).toContain("Without that, the result stays in chat as text (or as inline blocks, below)");
-    expect(skill).toContain('goes into ONE inline report block in the chat reply (`<show name="inline-report-block">`) and needs no page');
+    // Policy the free-form switch must not change: without a yes the result stays in chat (no inline report block), and delivery
+    // goes through the results rule (Artifact unless sensitive / local), never a fixed file:// link.
+    expect(skill).toContain("Without that, keep it in chat as text");
+    expect(skill).not.toContain("inline-report-block");
+    expect(skill).not.toMatch(/inline (report )?block/i);
     expect(skill).toContain("as the results rule says");
     expect(skill).not.toContain("file://");
     expect(skill).toContain("Run the report command your instructions name, exactly as quoted (");
@@ -42,54 +42,6 @@ describe("report package content", () => {
     expect(freeGuide).toContain("--diagram");
     expect(freeGuide).toContain("shot.py");
     expect(freeGuide).toContain("ml-experiments.md");
-  });
-
-  it("keeps in the guide every writing rule the prompt line used to carry", () => {
-    expect(guide).toContain("ASD-STE100-informed plain language");
-    expect(guide).toMatch(/Active voice, direct verbs/);
-    expect(guide).toContain("consistent terms");
-    expect(guide).toContain("keep a cause and its effect in one sentence");
-    expect(guide).not.toContain("30 Chinese characters");
-    expect(guide).toContain("The first page holds five things");
-    expect(guide).toContain("writing guidelines, not renderer checks or formal ASD-STE100 compliance for Chinese");
-    expect(guide).toContain("Keep useful technical names");
-    expect(guide).toContain("gets one plain sentence or everyday analogy the first time it appears");
-    expect(guide).toContain("Every number has a reference point and a meaning");
-    for (const kind of ["status", "experiment", "investigation", "explainer"]) expect(guide).toContain(`### ${kind}`);
-  });
-
-  it("explains uncertainty without inventing confidence or hiding failed checks", () => {
-    expect(guide).toContain("Separate verified facts from pending inferences");
-    expect(guide).toContain("Do not assign mechanical confidence percentages");
-    expect(guide).toContain("Omit routine defensive boilerplate");
-    expect(guide).toContain("material uncertainty and failed checks");
-    expect(guide).toContain("Never conceal defects or claim unperformed validation");
-    expect(guide).toContain("prefer a flowchart plus a table of evidence");
-    expect(guide).toContain("test commands, and preview-tool details in the internal handback");
-    expect(guide).toContain("no long paths, hashes or logs in prose");
-  });
-});
-
-describe("generated report writing guide", () => {
-  it("ships reasoned uncertainty and causal explanations without mechanical probability bands", async () => {
-    // The generator belongs to the optional report sources. Load it for this integration check.
-    const generator = new URL("../../reports/v2/promptdoc.ts", import.meta.url);
-    const { promptDoc } = await import(generator.href);
-    const generated = promptDoc();
-    const shipped = readFileSync(new URL("../../docs/report-blocks.md", import.meta.url), "utf8");
-    expect(shipped).toBe(generated);
-    expect(shipped).toContain("Separate verified facts from pending inferences");
-    expect(shipped).toContain("Give the reason for each inference and state what remains unchecked");
-    expect(shipped).toContain("Do not assign mechanical confidence percentages");
-    expect(shipped).not.toMatch(/Uncertainty with words \+ %|likelihood words \+ %|95–99|80–95|55–80|45–55|20–45|5–20/);
-    expect(shipped).toContain("prefer a flowchart plus a table of evidence");
-    expect(shipped).toContain("Distinguish observed links from pending inferences");
-    expect(shipped).toContain("ASD-STE100-informed plain language");
-    expect(shipped).toContain("keep a cause and its effect in one sentence");
-    expect(shipped).not.toContain("30 Chinese characters");
-    expect(shipped).toContain("not renderer checks or formal ASD-STE100 compliance for Chinese");
-    expect(shipped).toContain("State material uncertainty and failed checks that affect the decision");
-    expect(shipped).toContain("Never conceal defects or claim unperformed validation");
   });
 });
 

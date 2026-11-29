@@ -25,8 +25,8 @@ function closingDollar(src: string, open: number, limit: number): number {
 /** A formula never crosses a blank line (a paragraph break): where the paragraph that holds `from` ends. */
 const nextBreak = (src: string, from: number) => { const m = /\n[ \t]*\n/g; m.lastIndex = from; return m.exec(src)?.index ?? src.length; };
 
-/** Split text into plain text, `\$` and formulas. `skipCode` leaves backtick code spans alone (Markdown source). */
-export function splitMath(src: string, skipCode = false): Segment[] {
+/** Split text into plain text, `\$` and formulas. */
+export function splitMath(src: string): Segment[] {
   const out: Segment[] = [];
   let text = '';
   const flush = () => { if (text) { out.push({ kind: 'text', raw: text }); text = ''; } };
@@ -35,14 +35,6 @@ export function splitMath(src: string, skipCode = false): Segment[] {
   while (i < src.length) {
     const c = src[i], n = src[i + 1];
     if (i >= limit) limit = nextBreak(src, i);
-    if (skipCode && c === '`') {
-      let run = 1;
-      while (src[i + run] === '`') run++;
-      const fence = '`'.repeat(run);
-      const close = src.indexOf(fence, i + run);
-      if (close !== -1) { text += src.slice(i, close + run); i = close + run; continue; }
-      text += src.slice(i, i + run); i += run; continue;
-    }
     if (c === '\\' && n === '$') { flush(); out.push({ kind: 'dollar', raw: '\\$' }); i += 2; continue; }
     if (c === '\\' && (n === '(' || n === '[')) {
       const display = n === '[', close = src.indexOf(display ? '\\]' : '\\)', i + 2);
@@ -95,17 +87,6 @@ export function typesetHtml(html: string): string {
     }
     return stack.length ? part : typesetText(part);
   }).join('');
-}
-
-/** Markdown must not see formulas (`_`, `*`, `\(` would be eaten): swap each for a placeholder, then put the source back. */
-export function shieldMath(text: string): { text: string; restore: (html: string) => string } {
-  const kept: string[] = [];
-  const shielded = splitMath(text, true).map(s => {
-    if (s.kind === 'text') return s.raw;
-    kept.push(s.raw);
-    return `\u0005${kept.length - 1}\u0006`;
-  }).join('');
-  return { text: shielded, restore: html => kept.length ? html.replace(/\u0005(\d+)\u0006/g, (_, i) => escapeHtml(kept[+i])) : html };
 }
 
 /** Muted source for TeX that does not parse; display math sits on its own line and scrolls sideways instead of widening the page. */

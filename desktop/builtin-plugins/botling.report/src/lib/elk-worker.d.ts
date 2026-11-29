@@ -1,5 +1,5 @@
 // elkjs 0.12.0 exposes this in-process FakeWorker at runtime, but ships no
-// declaration for the minified entry. Describe only the protocol reports use;
+// declaration for the minified entry. Describe only the protocol the report build uses;
 // the public elk-api constructor is asynchronous and is not this constructor.
 declare module 'elkjs/lib/elk-worker.min.js' {
   import type { ElkNode } from 'elkjs/lib/elk-api';

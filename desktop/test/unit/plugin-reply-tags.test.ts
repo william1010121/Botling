@@ -411,8 +411,8 @@ describe("Plugins: reply tags, prompt sections and approvals", () => {
 
   it("a command bots run, and the slot line that names it, come from a plugin shipped with the app only", async () => {
     const report = { contributes: {
-      agentCommands: [{ id: "botling.report.render", script: "report.cjs", flag: "--render-report", docs: "skills/report/report-blocks.md" }],
-      promptSlots: [{ id: "botling.report.page", slot: "reply.output", command: "botling.report.render", line: "RULE {{command}} {{docs}}" }, { id: "botling.report.note", slot: "actions.tags", line: "NOTE" }],
+      agentCommands: [{ id: "botling.report.build", script: "build-report.cjs", flag: "--build-report", docs: "skills/report/guide.md" }],
+      promptSlots: [{ id: "botling.report.page", slot: "reply.output", command: "botling.report.build", line: "RULE {{command}} {{docs}}" }, { id: "botling.report.note", slot: "actions.tags", line: "NOTE" }],
     } };
     const library = tempDir("plugin-command");
     plugin(library, "botling.report", report);
@@ -425,8 +425,8 @@ describe("Plugins: reply tags, prompt sections and approvals", () => {
     plugin(shipped, "botling.report", report, join(shipped, "app-plugins"));
     const builtIn = await setup(shipped, join(shipped, "app-plugins"));
     const folder = join(shipped, "app-plugins", "botling.report");
-    expect(builtIn.plugins.agentCommands()).toEqual([{ plugin: "botling.report", id: "botling.report.render", folder, script: join(folder, "report.cjs"), flag: "--render-report", docs: join(folder, "skills/report/report-blocks.md") }]);
-    expect(builtIn.plugins.promptSlots().map((entry) => [entry.id, entry.command])).toEqual([["botling.report.page", "botling.report.render"], ["botling.report.note", undefined]]);
+    expect(builtIn.plugins.agentCommands()).toEqual([{ plugin: "botling.report", id: "botling.report.build", folder, script: join(folder, "build-report.cjs"), flag: "--build-report", docs: join(folder, "skills/report/guide.md") }]);
+    expect(builtIn.plugins.promptSlots().map((entry) => [entry.id, entry.command])).toEqual([["botling.report.page", "botling.report.build"], ["botling.report.note", undefined]]);
     // Turned off, the rule and the command go together.
     builtIn.plugins.setEnabled("botling.report", false);
     expect(builtIn.plugins.agentCommands()).toEqual([]);

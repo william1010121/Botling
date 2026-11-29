@@ -1,43 +1,34 @@
 // Host schema coverage. The package-rendering cases for the cards Maintainer are in
 // b04c3eeb898cdfda927fa0a9520d34d6ffcb2eeb:desktop/test/unit/card-validate.test.ts.
-// Run its drawn() cases and KINDS/TYPES parity against the package's inline-chart
-// and inline-report-block templates when changing those components.
+// Run its drawn() cases and KINDS parity against the package's inline-chart
+// template when changing that component.
 import { describe, expect, it } from "vitest";
 import { liveList, unknownComponentError, validateCardShow } from "../../src/core/card-validate";
 
 const examples = [
-  JSON.stringify({ type: "kpi", title: "Overview", items: [{ label: "Done", value: "12" }, { label: "Left", value: "3" }] }),
-  JSON.stringify({ type: "table", title: "Status", columns: ["Name", "State"], rows: [["API", "OK"], ["Web", "OK"]] }),
   JSON.stringify({ kind: "bars", title: "Counts", items: [{ label: "A", value: 10 }, { label: "B", value: 20 }] }),
   JSON.stringify({ kind: "line", title: "Trend", x: ["Mon", "Tue"], series: [{ name: "s", values: [1, 3] }] }),
 ];
 const BARS = { kind: "bars", title: "t", items: [{ label: "a", value: 1 }, { label: "b", value: 2 }] };
 
 describe("validateCardShow: fallback schema and live declarations", () => {
-  it("recognizes the host's fallback report block types", () => {
-    for (const type of ["kpi", "table", "options", "proscons", "checklist", "timeline", "roadmap",
-      "steps", "callout", "matrix", "flowchart", "sequence", "prose", "quote", "glossary", "sources", "image"]) {
-      expect(validateCardShow("inline-report-block", JSON.stringify({ type })), type).toBeNull();
-    }
-    expect(validateCardShow("inline-report-block", '{"type":"progress","items":[{"label":"a","value":1}]}')).toBeNull();
+  it("no longer checks inline-report-block: its own drawer shows its error card, the host says nothing", () => {
+    expect(validateCardShow("inline-report-block", '{"type":"progress","items":[{"label":"p50","value":120,"max":100}]}')).toBeNull();
+    expect(validateCardShow("inline-report-block", '{"type":"bar","items":[]}')).toBeNull();
+    expect(validateCardShow("inline-report-block", "[{},{}]")).toBeNull();
   });
 
-  it("liveList reads the KINDS / TYPES list a template names, and nothing when there is none", () => {
+  it("liveList reads the KINDS list a template names, and nothing when there is none", () => {
     expect(liveList("var MAX = 12, KINDS = ['bars', \"gantt\" , 'targets'];", "KINDS")).toEqual(["bars", "gantt", "targets"]);
-    expect(liveList("var TYPES = ['kpi', 'table'];", "TYPES")).toEqual(["kpi", "table"]);
     expect(liveList("var TYPES = ['kpi'];", "KINDS")).toBeNull();
     expect(liveList("var MYKINDS = ['a'];", "KINDS")).toBeNull();
     expect(liveList("KINDS = [];", "KINDS")).toBeNull();
     expect(liveList(null, "KINDS")).toBeNull();
-    expect(liveList(undefined, "TYPES")).toBeNull();
+    expect(liveList(undefined, "KINDS")).toBeNull();
   });
 
-  it("accepts representative chart and report payloads", () => {
-    for (const example of examples) {
-      const json = JSON.parse(example) as { kind?: string };
-      const name = json.kind ? "inline-chart" : "inline-report-block";
-      expect(validateCardShow(name, example), example).toBeNull();
-    }
+  it("accepts representative chart payloads", () => {
+    for (const example of examples) expect(validateCardShow("inline-chart", example), example).toBeNull();
   });
 });
 
@@ -150,51 +141,9 @@ describe("validateCardShow: the live inline-chart (the library's copy: `items` o
     expect(check({ kind: "heatmap" })).toMatch(/kind "heatmap" is unknown \(bars \/ waterfall \/ dumbbell \/ line \/ targets \/ stacked \/ columns \/ grouped \/ meter\)/);
     expect(check({ kind: "heatmap" }, "no list in this one")).toMatch(/kind "heatmap" is unknown/);
   });
-
-  it("the report block types are the live template's own too: a type it lists is known, any other is not", () => {
-    const template = "var TYPES = ['kpi', 'gantt'];";
-    expect(validateCardShow("inline-report-block", '{"type":"gantt","items":[]}', template)).toBeNull();
-    expect(validateCardShow("inline-report-block", '{"type":"table"}', template)).toMatch(/type "table" is unknown \(kpi, gantt\)/);
-    expect(validateCardShow("inline-report-block", '{"items":[]}', template)).toMatch(/type is missing \(kpi, gantt\)/);
-    expect(validateCardShow("inline-report-block", '{"type":"gantt"}')).toMatch(/type "gantt" is unknown/);
-  });
 });
 
-describe("validateCardShow: inline-report-block", () => {
-  it("a progress value above its max is wrong (the first worker forced a progress bar with value > max): the error names the field and says what to do", () => {
-    const message = validateCardShow("inline-report-block", JSON.stringify({ type: "progress", items: [{ label: "p50", value: 120, max: 100 }] }))!;
-    expect(message).toContain("items[0].value 120 is more than its max 100");
-    expect(message).toContain("value must be ≤ max");
-    expect(message).toContain("<component>");
-  });
-
-  it("without max the value is a percent: above 100 is wrong, 100 is fine; value equal to max is fine", () => {
-    expect(validateCardShow("inline-report-block", JSON.stringify({ type: "progress", items: [{ label: "a", value: 101 }] }))).toMatch(/more than 100 \(without max the value is a percent\)/);
-    expect(validateCardShow("inline-report-block", JSON.stringify({ type: "progress", items: [{ label: "a", value: 100 }] }))).toBeNull();
-    expect(validateCardShow("inline-report-block", JSON.stringify({ type: "progress", items: [{ label: "a", value: 52, max: 52 }] }))).toBeNull();
-  });
-
-  it("the other progress rules: 1–8 items, a label, a number ≥ 0, a max above 0", () => {
-    const check = (items: unknown) => validateCardShow("inline-report-block", JSON.stringify({ type: "progress", items }));
-    expect(check([])).toMatch(/needs at least 1 entry/);
-    expect(check(Array.from({ length: 9 }, () => ({ label: "a", value: 1 })))).toMatch(/at most 8 bars/);
-    expect(check([{ value: 1 }])).toMatch(/items\[0\]\.label is missing/);
-    expect(check([{ label: "a", value: "5" }])).toMatch(/items\[0\]\.value must be a number/);
-    expect(check([{ label: "a", value: -1 }])).toMatch(/must not be negative/);
-    expect(check([{ label: "a", value: 1, max: 0 }])).toMatch(/items\[0\]\.max must be a number above 0/);
-    expect(check("x")).toMatch(/items must be an array/);
-    expect(check([5])).toMatch(/items\[0\] must be an object/);
-  });
-
-  it("rejects missing and unknown types, accepts the flow alias, and validates wrapped blocks", () => {
-    expect(validateCardShow("inline-report-block", '{"items":[]}')).toMatch(/type is missing/);
-    expect(validateCardShow("inline-report-block", '{"type":"bar","items":[]}')).toMatch(/type "bar" is unknown/);
-    expect(validateCardShow("inline-report-block", '{"type":"flow"}')).toBeNull();
-    expect(validateCardShow("inline-report-block", '[{"type":"progress","items":[{"label":"a","value":9,"max":3}]}]')).toMatch(/more than its max/);
-    expect(validateCardShow("inline-report-block", '{"block":{"type":"progress","items":[{"label":"a","value":9,"max":3}]}}')).toMatch(/more than its max/);
-    expect(validateCardShow("inline-report-block", "[{},{}]")).toMatch(/an array of 2 blocks/);
-  });
-
+describe("validateCardShow: other components", () => {
   it("a component without a schema here is never rejected, whatever its data", () => {
     expect(validateCardShow("gpu-monitor", "{not json")).toBeNull();
     expect(validateCardShow("anything", '{"value":999,"max":1}')).toBeNull();
@@ -212,14 +161,11 @@ describe("unknownComponentError: a name that is not in the library", () => {
   });
 
   it("hints at the component and field that mean the name, only when the library has that component (V5, V6)", () => {
-    const both = ["inline-chart", "inline-report-block"];
-    expect(unknownComponentError("progress", both, both)).toContain('for a progress block use inline-report-block with type "progress"');
-    expect(unknownComponentError("bars", both, both)).toContain('for a bars chart use inline-chart with "kind": "bars"');
+    expect(unknownComponentError("bars", ["inline-chart"], ["inline-chart"])).toContain('for a bars chart use inline-chart with "kind": "bars"');
+    // A report block type is no longer pointed at inline-report-block, with or without that component in the library.
+    expect(unknownComponentError("progress", ["inline-chart", "inline-report-block"], ["inline-chart", "inline-report-block"])).not.toContain("with type");
     // The component it would point to is not there: no hint to a component the worker cannot use.
-    expect(unknownComponentError("progress", ["status"], ["status"])).not.toContain("inline-report-block");
-    expect(unknownComponentError("progress", ["inline-chart"], ["inline-chart"])).not.toContain("with type");
     expect(unknownComponentError("bars", ["status"], ["status"])).not.toContain("inline-chart");
-    expect(unknownComponentError("bars", ["inline-report-block"], ["inline-report-block"])).not.toContain("with");
   });
 
   it("lists at most 40 names and counts the rest (V7); exactly 40 is listed whole", () => {

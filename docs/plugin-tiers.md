@@ -19,7 +19,7 @@ Actively maintained, refined, and evolved alongside Botling 3 core.
 | Plugin | Scope |
 |---|---|
 | `botling.orchestration` | Default orchestration rule manifest (`rules.json`). |
-| `botling.report` | ReportSpec v2 `report` skill, guide, and `--render-report` command wiring. |
+| `botling.report` | Free-form HTML `report` skill (guide, shell, chart/diagram kit) and `--build-report` command wiring. |
 | `botling.design` | Lightweight `/design` slash command manifest. |
 
 ## Tier 2 — Maintenance-Frozen (10 built-in plugins + distributed surfaces)

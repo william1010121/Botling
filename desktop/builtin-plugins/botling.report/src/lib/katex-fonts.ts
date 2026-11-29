@@ -1,4 +1,4 @@
-// KaTeX's woff2 fonts as base64 (esbuild `.woff2` loader = base64; every bundler of reports/ sets it).
+// KaTeX's woff2 fonts as base64 (esbuild `.woff2` loader = base64; the plugin build (build.json cssAsText) sets it).
 // math.ts inlines only the ones a page's math uses.
 import f0 from 'katex/dist/fonts/KaTeX_AMS-Regular.woff2';
 import f1 from 'katex/dist/fonts/KaTeX_Caligraphic-Bold.woff2';

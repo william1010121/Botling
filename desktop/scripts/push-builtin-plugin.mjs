@@ -163,7 +163,7 @@ export async function pushBuiltinPlugin({ name, desktopDir, dataDir, build, chec
     const problems = (check ?? ((folder) => checkWithCli(desktopDir, folder)))(built);
     if (problems.length) throw new Error(`${name}: the built plugin fails the plugin check, nothing was pushed:\n  ${problems.join("\n  ")}`);
     const placed = placeOverride({ built, name, root: join(dataDir, "builtin-overrides"), ...(now !== undefined ? { now } : {}) });
-    // A command the app runs as its own flag (botling.report's --render-report) is found in the build's own folder before the app is
+    // A command the app runs as its own flag (botling.report's --build-report) is found in the build's own folder before the app is
     // ready, with no registry: a push does not move it (src/core/plugins/app-command.ts has its own override folder for that).
     if (agentCommandsOf(built) > 0) log(`${name}: it declares agent commands that the app runs from its own build's folder; a push does not change those (see src/core/plugins/app-command.ts, plugin-overrides). Its panels and program part are updated.`);
     return placed;

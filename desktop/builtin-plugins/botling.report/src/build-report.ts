@@ -5,7 +5,7 @@
 // URLs / scripts / path escapes, and reports editorial warnings.
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, resolve, sep } from "node:path";
-import { mathCss, typesetHtml } from "../../../reports/v2/core/math";
+import { mathCss, typesetHtml } from "./lib/math";
 import { renderDiagram } from "./diagram";
 
 /** Common technical acronyms that do not require first-use definition. */
