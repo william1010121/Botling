@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for `codex app-server` (codex-cli 0.163.0's JSON-RPC on stdio, one object a line),
 // for tests and `npm run dev:fake`. It speaks the part of the protocol Botling uses: initialize,
-// thread/start|resume|inject_items, turn/start|steer|interrupt, item notifications, approval
+// thread/start|resume|read|inject_items, turn/start|steer|interrupt, item notifications, approval
 // requests (item/commandExecution/requestApproval) and the app's dynamic tools (item/tool/call:
 // app_handoff, app_task_checkpoint). The first thread started with dynamic tools is the
 // coordinator; threads started without them are app-managed workers.
@@ -37,6 +37,7 @@
 // "Worker did: <first line>" after FAKE_CODEX_WORKER_MS (default 300), or — FAKE_CODEX_WORKER_GATE=<file>
 // — once that file exists (a test opens the gate when it has seen the worker at work).
 // FAKE_CODEX_TURN_GATE=<file>: a plain reply ("Codex says: …") waits until that file exists before it is said.
+// FAKE_CODEX_THREAD_STATE: a directory for reading the last turn across app-server restarts.
 // FAKE_CODEX_INPUT: a file it appends {thread, kind, text} to for every turn input and steer.
 // FAKE_CODEX_LOG: a file it appends {pid, args, cwd} to per start.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -66,6 +67,12 @@ if (process.argv[2] === "exec") {
 }
 
 const inputLog = process.env.FAKE_CODEX_INPUT;
+const threadState = process.env.FAKE_CODEX_THREAD_STATE;
+if (threadState) mkdirSync(threadState, { recursive: true });
+const turnFile = (thread) => join(threadState, `${thread}.json`);
+function saveTurn(thread) {
+  if (threadState) writeFileSync(turnFile(thread), JSON.stringify({ ...threads.get(thread).turn.snapshot, items: [...threads.get(thread).turn.snapshot.items.values()] }));
+}
 if (process.env.FAKE_CODEX_LOG) appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify({ pid: process.pid, args: process.argv.slice(2), cwd: process.cwd() }) + "\n");
 const workerMs = Number(process.env.FAKE_CODEX_WORKER_MS ?? 300);
 const workerGate = process.env.FAKE_CODEX_WORKER_GATE;
@@ -82,7 +89,14 @@ let closed = false;
 const execs = new Map(); // processId → child
 
 const notify = (method, params) => out({ method, params });
-const item = (thread, turn, phase, value) => notify(`item/${phase}`, { threadId: thread, turnId: turn, item: value });
+const item = (thread, turn, phase, value) => {
+  const snapshot = threads.get(thread)?.turn?.snapshot;
+  if (threadState && snapshot?.id === turn) {
+    snapshot.items.set(value.id, value);
+    saveTurn(thread);
+  }
+  notify(`item/${phase}`, { threadId: thread, turnId: turn, item: value });
+};
 function say(thread, turn, text, phase = "final_answer") {
   const id = `msg_${randomUUID().slice(0, 8)}`;
   item(thread, turn, "started", { type: "agentMessage", id, text: "", phase });
@@ -99,7 +113,11 @@ function ask(method, params) {
 const tokenTotals = new Map();
 function complete(thread, turn, status = "completed", error = null) {
   const state = threads.get(thread);
-  if (state?.turn?.id === turn) state.turn = null;
+  if (state?.turn?.id === turn) {
+    state.turn.snapshot.status = status;
+    saveTurn(thread);
+    state.turn = null;
+  }
   if (process.env.FAKE_CODEX_USAGE === "1") {
     const total = tokenTotals.get(thread) ?? { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 };
     total.inputTokens += 2000; total.cachedInputTokens += 1500; total.outputTokens += 250;
@@ -228,7 +246,11 @@ async function coordinatorTurn(thread, turn, text) {
     const answer = await ask("item/commandExecution/requestApproval", { threadId: thread, turnId: turn, itemId: id, command: `/bin/zsh -lc '${command}'`, reason: "Run it?" });
     if (state.turn?.interrupted) return complete(thread, turn, "interrupted");
     const allowed = answer?.decision === "accept";
-    item(thread, turn, "completed", { type: "commandExecution", id, command: `/bin/zsh -lc '${command}'`, commandActions: [{ type: "unknown", command }], status: allowed ? "completed" : "declined", exitCode: allowed ? 0 : null, aggregatedOutput: allowed ? `ran: ${command}` : null });
+    if (text.includes("/holdtool")) {
+    while (!state.turn?.interrupted) await sleep(20);
+    return complete(thread, turn, "interrupted");
+  }
+  item(thread, turn, "completed", { type: "commandExecution", id, command: `/bin/zsh -lc '${command}'`, commandActions: [{ type: "unknown", command }], status: allowed ? "completed" : "declined", exitCode: allowed ? 0 : null, aggregatedOutput: allowed ? `ran: ${command}` : null });
     say(thread, turn, allowed ? `Allowed: ran ${command}` : "Denied: not run.");
     return complete(thread, turn);
   }
@@ -326,7 +348,8 @@ function startTurn(rpcId, params) {
   if (!state) return out({ id: rpcId, error: { code: -32600, message: `no thread ${thread}` } });
   if (state.turn) return out({ id: rpcId, error: { code: -32600, message: "a turn is already running" } });
   const turn = randomUUID();
-  state.turn = { id: turn, interrupted: false, steers: [] };
+  state.turn = { id: turn, interrupted: false, steers: [], snapshot: { id: turn, status: "inProgress", items: new Map() } };
+  saveTurn(thread);
   out({ id: rpcId, result: { turn: { id: turn, status: "inProgress", items: [] } } });
   notify("turn/started", { threadId: thread, turn: { id: turn, status: "inProgress", items: [] } });
   const text = (params.input ?? []).filter((part) => part?.type === "text").map((part) => part.text).join("\n");
@@ -393,6 +416,13 @@ lines.on("line", (line) => {
       if (!coordinatorSeen) coordinatorSeen = true;
       log(params.threadId, "resume", "");
       return out({ id, result: { thread: { id: params.threadId, status: { type: "idle" } } } });
+    }
+    case "thread/read": {
+      if (!threadState || !/^[0-9a-f-]{36}$/.test(params.threadId) || !existsSync(turnFile(params.threadId))) {
+        return out({ id, error: { code: -32600, message: "no saved turn" } });
+      }
+      const turn = JSON.parse(readFileSync(turnFile(params.threadId), "utf8"));
+      return out({ id, result: { thread: { id: params.threadId, turns: params.includeTurns ? [turn] : [] } } });
     }
     case "thread/inject_items":
       return out({ id, result: {} });
