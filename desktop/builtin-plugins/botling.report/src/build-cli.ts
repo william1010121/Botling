@@ -28,8 +28,16 @@ const defaultIO: CliIO = {
   stderr: (s) => writeSync(2, s),
 };
 
-/** Symlink-safe atomic file write (L-002): O_CREAT|O_EXCL|O_NOFOLLOW temp beside target + dev:ino check + rename. */
-export function writeFileAtomicSafe(destPath: string, content: string, allowedExts: readonly string[]): string {
+/**
+ * Symlink-safe atomic file write (L-002): O_CREAT|O_EXCL|O_NOFOLLOW temp beside target + dev:ino check + rename.
+ * `tempName` names the temp file (a test seam, so a test can plant a link at that name); the default is unguessable.
+ */
+export function writeFileAtomicSafe(
+  destPath: string,
+  content: string,
+  allowedExts: readonly string[],
+  tempName: () => string = () => `.botling-report.${process.pid}.${randomBytes(6).toString("hex")}.tmp`,
+): string {
   const destination = resolve(destPath);
   const ext = extname(destination).toLowerCase();
   if (!allowedExts.includes(ext)) {
@@ -62,8 +70,7 @@ export function writeFileAtomicSafe(destPath: string, content: string, allowedEx
     }
   }
 
-  const tmpName = `.botling-report.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-  const tmpPath = join(realParent, tmpName);
+  const tmpPath = join(realParent, basename(tempName()));
   let fd: number | null = null;
   try {
     fd = openSync(tmpPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);

@@ -1,5 +1,6 @@
 // Free-form report builder, native flowchart/sequence diagram tool, security boundaries (L-001/L-002/CS-01/CS-03),
 // editorial checks, and --build-report app wiring.
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -243,6 +244,60 @@ describe("botling.report free-form builder and native diagram tool", () => {
     expect(() => writeFileAtomicSafe(join(dir, "bad.txt"), "hi", [".html"])).toThrow(/must end with \.html/);
     expect(() => writeFileAtomicSafe(linkDest, "OVERWRITE", [".html"])).toThrow(/refusing to overwrite symlink/);
     expect(readFileSync(victim, "utf8")).toBe("KEEP");
+  });
+
+  it("inlines only regular image files inside the body folder: sibling-prefix folders, other extensions, folders, FIFOs, bad data URIs and bad diagram JSON fail", () => {
+    const parent = tempDir("report-reads");
+    const dir = join(parent, "rep");
+    const sibling = join(parent, "rep-x");
+    mkdirSync(join(dir, "figs", "dir.png"), { recursive: true });
+    mkdirSync(sibling, { recursive: true });
+    writeFileSync(join(sibling, "secret.png"), fakePng(400, 200, 144));
+    writeFileSync(join(dir, "notes.txt"), "TOKEN=not-an-image");
+    writeFileSync(join(dir, "figs", "bad.json"), "{");
+    const fifo = join(dir, "figs", "pipe.png");
+    const madeFifo = spawnSync("mkfifo", [fifo]).status === 0;
+    const cases: Array<[string, string, RegExp]> = [
+      ["sibling prefix folder", '<img alt="x" src="../rep-x/secret.png">', /escapes the body directory/],
+      ["non-image extension", '<img alt="x" src="notes.txt">', /unsupported image format "\.txt"/],
+      ["folder named like an image", '<img alt="x" src="figs/dir.png">', /image is not a regular file/],
+      ["non-image data URI", '<img alt="x" src="data:text/html;base64,PHA+">', /unsupported data URI/],
+      ["invalid diagram JSON", '<div class="fl-wrap" data-diagram="figs/bad.json"></div>', /diagram "figs\/bad\.json" failed/],
+      ...(madeFifo ? [["FIFO named like an image", '<img alt="x" src="figs/pipe.png">', /image is not a regular file/] as [string, string, RegExp]] : []),
+    ];
+    for (const [name, extra, pattern] of cases) {
+      const bodyPath = join(dir, "body.html");
+      writeFileSync(bodyPath, validBody(extra));
+      const result = buildReport({ bodyPath, shellPath: SHELL });
+      expect(result.ok, name).toBe(false);
+      expect(result.html, name).toBeUndefined();
+      expect(result.errors.join("\n"), name).toMatch(pattern);
+    }
+    expect(madeFifo || process.platform === "win32").toBe(true);
+  });
+
+  it("writes output safely: never through a link planted at the temp name, only a missing artifacts folder is made, and a failed --strict build writes nothing", () => {
+    const dir = tempDir("report-writes");
+    const outside = tempDir("report-writes-outside");
+    const victim = join(outside, "victim.html");
+    writeFileSync(victim, "KEEP");
+    symlinkSync(victim, join(dir, ".planted.tmp"));
+    expect(() => writeFileAtomicSafe(join(dir, "page.html"), "OVERWRITE", [".html"], () => ".planted.tmp")).toThrow();
+    expect(readFileSync(victim, "utf8")).toBe("KEEP");
+    expect(existsSync(join(dir, "page.html"))).toBe(false);
+
+    expect(() => writeFileAtomicSafe(join(dir, "elsewhere", "page.html"), "x", [".html"])).toThrow(/output directory does not exist/);
+    expect(existsSync(join(dir, "elsewhere"))).toBe(false);
+    writeFileAtomicSafe(join(dir, "artifacts", "page.html"), "made", [".html"]);
+    expect(readFileSync(join(dir, "artifacts", "page.html"), "utf8")).toBe("made");
+
+    const bodyPath = join(dir, "body.html");
+    writeFileSync(bodyPath, validBody("<ul><li>1</li><li>2</li><li>3</li><li>4</li></ul>"));
+    const outPath = join(dir, "strict.html");
+    const res = captureCli([bodyPath, outPath, "--strict", "--shell", SHELL]);
+    expect(res.code).toBe(1);
+    expect(res.stderr).toContain("--strict failed");
+    expect(existsSync(outPath)).toBe(false);
   });
 
   it("wires --build-report through runBuildReportCommand (including plugin-overrides)", () => {

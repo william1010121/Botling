@@ -3,10 +3,10 @@
 // diagrams (data-diagram), inlines local figures as base64 with PNG size/DPI checks, typesets offline
 // KaTeX math with subsetted WOFF2 fonts, adds click-to-zoom lightbox + aria labels, rejects external
 // URLs / scripts / path escapes, and reports editorial warnings.
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, resolve, sep } from "node:path";
 import { mathCss, typesetHtml } from "../../../reports/v2/core/math";
-import { renderDiagramFile } from "./diagram";
+import { renderDiagram } from "./diagram";
 
 /** Common technical acronyms that do not require first-use definition. */
 export const ACRONYM_WHITELIST = new Set([
@@ -154,6 +154,31 @@ function resolveInside(rootReal: string, relPath: string, kind: string): { path?
   return { path: real };
 }
 
+/**
+ * Read a file `resolveInside` accepted as `checkedReal`, anchored to what was checked (L-002): open without following a
+ * final symlink and without blocking on a FIFO, require a regular file, then require that `relPath` still resolves inside
+ * `rootReal` to the same path and that path to the same dev:ino as the open file.
+ */
+function readInside(rootReal: string, relPath: string, checkedReal: string, kind: string): { bytes?: Buffer; error?: string } {
+  let fd: number | null = null;
+  try {
+    fd = openSync(checkedReal, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    const opened = fstatSync(fd);
+    if (!opened.isFile()) return { error: `${kind} is not a regular file: "${relPath.trim()}"` };
+    const again = resolveInside(rootReal, relPath, kind);
+    if (again.error) return { error: again.error };
+    const now = statSync(checkedReal);
+    if (again.path !== checkedReal || now.dev !== opened.dev || now.ino !== opened.ino) {
+      return { error: `${kind} changed while it was read: "${relPath.trim()}"` };
+    }
+    return { bytes: readFileSync(fd) };
+  } catch {
+    return { error: `${kind} cannot be read: "${relPath.trim()}"` };
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
+
 /** Check whether a <table> is a symbol-only capability matrix (allowed in the main body). */
 function isSymbolOnlyMatrix(tableHtml: string): boolean {
   const cells = [...tableHtml.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)];
@@ -253,8 +278,13 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
         addErr(checked.error ?? `diagram error: ${rel}`);
         return full;
       }
+      const read = readInside(bodyDir, rel, checked.path, "diagram");
+      if (read.error || !read.bytes) {
+        addErr(read.error ?? `diagram cannot be read: ${rel}`);
+        return full;
+      }
       try {
-        const rendered = renderDiagramFile(checked.path);
+        const rendered = renderDiagram(JSON.parse(read.bytes.toString("utf8")) as unknown);
         diagramCount += 1;
         const attrs = `${pre}${post}`;
         return `<${tag}${attrs}>${rendered.svg}${inner}</${tag}>`;
@@ -296,6 +326,12 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
       addErr(`unsupported image format "${ext}" for "${rawSrc}"`);
       return full;
     }
+    const read = readInside(bodyDir, rawSrc, checked.path, "image");
+    if (read.error || !read.bytes) {
+      addErr(read.error ?? `image cannot be read: ${rawSrc}`);
+      return full;
+    }
+    const bytes = read.bytes;
     if (imgSrcSeen.has(checked.path) && !dupImgReported) {
       addWarn(`the same image appears more than once ("${rawSrc}")`);
       dupImgReported = true;
@@ -303,7 +339,6 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
     imgSrcSeen.add(checked.path);
     figureImgCount += 1;
 
-    const bytes = readFileSync(checked.path);
     if (ext === ".png") {
       const info = parsePngInfo(bytes);
       if (info && info.widthPx > 0) {
