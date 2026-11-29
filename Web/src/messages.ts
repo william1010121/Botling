@@ -264,7 +264,13 @@ function drawRole(row: HTMLElement, message: MessageView, components: Record<str
     }
     case "relay": {
       if (message.feedback) {
-        row.append(feedbackRelay(message, message.feedback));
+        const { about, words } = message.feedback;
+        row.append(reportRelay(message, t("feedback.title", { bot: about }), words, t("feedback.label", { bot: about, words })));
+        break;
+      }
+      const worker = workerReportPreview(message.text);
+      if (worker) {
+        row.append(reportRelay(message, worker.title, worker.preview));
         break;
       }
       const relay = document.createElement("div");
@@ -291,14 +297,22 @@ function drawRole(row: HTMLElement, message: MessageView, components: Record<str
   }
 }
 
-/** Feedback relays whose whole report you opened, by message id; the rest stay short. */
+/** The archived relay has only text. workerNoteLine uses a distinct prefix for questions. */
+function workerReportPreview(text: string) {
+  const header = /^(Note from worker "[^\n]*?"): /.exec(text);
+  if (!header) return null;
+  const body = text.slice(header[0].length).trim();
+  const lines = body.split(/\r?\n/);
+  if (body.length <= 240 && lines.length <= 3) return null;
+  const firstLine = lines[0];
+  const preview = Array.from(firstLine).slice(0, 160).join("").trimEnd();
+  return { title: header[1], preview: preview + (preview.length < body.length ? "…" : "") };
+}
+
+/** Reports stay open across redraws for the lifetime of the chat page. */
 const openReports = new Set<string>();
 
-/**
- * A "not right" report handed over: whose reply it was about, your words and the pictures; the
- * full report the bot got (the chat around the reply) behind a toggle.
- */
-function feedbackRelay(message: MessageView, note: { about: string; words: string }): HTMLElement {
+function reportRelay(message: MessageView, title: string, preview: string, label?: string): HTMLElement {
   const column = document.createElement("div");
   column.className = "relay-column";
   const card = document.createElement("div");
@@ -309,10 +323,10 @@ function feedbackRelay(message: MessageView, note: { about: string; words: strin
 <button class="feedback-toggle"><span></span>${chevron}</button>
 <div class="feedback-full"></div>
 </div>`;
-  card.querySelector(".feedback-title")!.textContent = t("feedback.title", { bot: note.about });
+  card.querySelector(".feedback-title")!.textContent = title;
   const words = card.querySelector<HTMLElement>(".feedback-words")!;
-  words.textContent = note.words || t("feedback.noWords");
-  words.classList.toggle("empty", !note.words);
+  words.textContent = preview || t("feedback.noWords");
+  words.classList.toggle("empty", !preview);
   const toggle = card.querySelector<HTMLButtonElement>(".feedback-toggle")!;
   const full = card.querySelector<HTMLElement>(".feedback-full")!;
   full.textContent = message.text;
@@ -329,7 +343,7 @@ function feedbackRelay(message: MessageView, note: { about: string; words: strin
     else openReports.delete(message.id);
     show(open);
   });
-  card.setAttribute("aria-label", t("feedback.label", { bot: note.about, words: note.words }));
+  if (label) card.setAttribute("aria-label", label);
   column.append(card);
   if (message.attachments?.length) column.append(attachmentStrip(message.attachments));
   return column;

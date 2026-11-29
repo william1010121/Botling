@@ -658,6 +658,52 @@ describe("messages", () => {
     expect(row.querySelector<HTMLImageElement>(".attachments img")?.getAttribute("src")).toBe("file:///tmp/shot.png");
   });
 
+  it("folds a long archived worker report and remembers the toggle across redraws", () => {
+    const title = 'Note from worker "驗收"';
+    const summary = "候選的定向驗收 81/81 通過。";
+    const text = [title + ": " + summary, "## Hard rules", "CS-01", "CS-02", "CS-03"].join("\n");
+    const view = message({ id: "archived-worker-report", role: "relay", text });
+    const row = messageElement(view, {});
+    const toggle = row.querySelector<HTMLButtonElement>("button.feedback-toggle");
+    expect(toggle).not.toBeNull();
+    expect(toggle!.getAttribute("aria-expanded")).toBe("false");
+    const preview = row.cloneNode(true) as HTMLElement;
+    preview.querySelector("[hidden]")?.remove();
+    expect(preview.textContent).toContain(title);
+    expect(preview.textContent).toContain(summary);
+    expect(preview.textContent).not.toContain("Hard rules");
+    toggle!.click();
+    const redrawn = messageElement(view, {});
+    const full = redrawn.querySelector<HTMLElement>(".feedback-full")!;
+    expect(full.hidden).toBe(false);
+    expect(full.textContent).toBe(text);
+    const close = redrawn.querySelector<HTMLButtonElement>("button.feedback-toggle")!;
+    expect(close.getAttribute("aria-expanded")).toBe("true");
+    close.click();
+    expect(full.hidden).toBe(true);
+    expect(messageElement(view, {}).querySelector(".feedback-toggle")?.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("limits a single-paragraph worker report preview and leaves its attachment accessible", () => {
+    const text = 'Note from worker "驗收": ' + "結果".repeat(200) + "最後一段";
+    const row = messageElement(message({ role: "relay", text, attachments: [{ name: "shot.png", kind: "image", url: "file:///tmp/shot.png" }] }), {});
+    expect(row.querySelector(".feedback-full")?.hasAttribute("hidden")).toBe(true);
+    expect(row.querySelector(".attachments img")?.closest("[hidden]")).toBeNull();
+    expect(row.querySelector(".attachments img")).not.toBeNull();
+    row.querySelector(".feedback-full")!.remove();
+    expect(row.textContent).not.toContain("最後一段");
+  });
+
+  it.each([
+    'Note from worker "驗收": 通過。',
+    'Question from worker "驗收": ' + "說明".repeat(200) + "該採用哪個？",
+    'Other relay: Note from worker "驗收": ' + "說明".repeat(200),
+  ])("keeps short reports, worker questions and other relays visible", (text) => {
+    const row = messageElement(message({ role: "relay", text }), {});
+    expect(row.querySelector(".relay")?.textContent).toBe(text);
+    expect(row.querySelector(".feedback-toggle, [hidden]")).toBeNull();
+  });
+
   it("show a feedback relay short, with the full report folded behind a toggle", () => {
     const text = "Feedback: the user flagged a reply of Maintainer as not right.\nWhat is wrong, in their words: Empty card\n\nThe chat up to that reply, oldest first:\n[2026-10-20 13:16] User: Show me";
     const view = message({
