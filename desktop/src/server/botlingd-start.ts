@@ -250,9 +250,7 @@ export async function startSessions(s: Ctx): Promise<Partial<Ctx>> {
     },
     log,
     admin: {
-      handle: (op) => op.op === "report.render"
-        ? s.core.plugins.renderReportCli(op.args)
-        : pluginAdmin.handle(op),
+      handle: (op) => pluginAdmin.handle(op),
     },
     tables: {
       isOwnTable: (stream) => stream === feeds.ownStream,

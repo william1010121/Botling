@@ -1,25 +1,11 @@
 {
   "bundles": [
     {
-      "entry": "reports/cli-main.ts",
-      "outfile": "report.cjs",
-      "minify": true,
-      "jsx": true,
-      "cssAsText": true,
-      "notices": "THIRD_PARTY_LICENSES.txt"
-    },
-    {
       "entry": "builtin-plugins/botling.report/src/build-cli.ts",
       "outfile": "build-report.cjs",
       "minify": true,
-      "jsx": true,
-      "cssAsText": true
-    }
-  ],
-  "copy": [
-    {
-      "from": "reports/v2/NOTICE",
-      "to": "NOTICE"
+      "cssAsText": true,
+      "notices": "THIRD_PARTY_LICENSES.txt"
     }
   ]
 }

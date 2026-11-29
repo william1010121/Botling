@@ -5,9 +5,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { layoutGraph, LINE, roundedPath, type GEdge, type GNode, type PlacedNode } from "../../../reports/v2/core/graph";
-import { labels, statusEnum, statusTone, type Lang, type Status } from "../../../reports/v2/core/i18n";
-import { r1, textWidth, wrapText } from "../../../reports/v2/core/text";
+import { layoutGraph, LINE, roundedPath, type GEdge, type GNode, type PlacedNode } from "./lib/graph";
+import { labels, statusEnum, statusTone, type Lang, type Status } from "./lib/i18n";
+import { r1, textWidth, wrapText } from "./lib/text";
 
 const CJK_RE = /[\u2e80-\u9fff\uf900-\ufaff]/;
 

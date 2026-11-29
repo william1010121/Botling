@@ -1,9 +1,9 @@
 /// <reference path="./elk-worker.d.ts" />
-// Graph layout via elkjs (EPL-2.0 OR GPL-3.0, used unmodified; see reports/v2/NOTICE).
+// Graph layout via elkjs (EPL-2.0 OR GPL-3.0, used unmodified; see NOTICE).
 // Runs once at generation time in Node; the HTML only receives finished SVG coordinates.
 // The layout engine is driven synchronously through elkjs's in-process worker dispatcher (the same
 // code path ELK's own FakeWorker runs, minus its setTimeout), so a whole report renders in one
-// synchronous call — the app can run it like its other one-shot commands (`--render-report`).
+// synchronous call — the app can run it like its other one-shot commands (`--build-report`).
 import { Worker as ElkWorker } from 'elkjs/lib/elk-worker.min.js';
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
 import { textWidth, wrapText, r1 } from './text';

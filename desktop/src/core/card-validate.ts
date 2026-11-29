@@ -1,10 +1,9 @@
 // What a card worker's `<show>` JSON is checked against before the card is drawn (worker-cards.ts `cardContent`, rules.validate). Only for the two
-// built-in components that have a schema the app can read here: inline-chart (its kinds and fields, the same checks as its template's drawer) and
-// inline-report-block (its `type`, and the rules of a progress bar). Any other component (the library's, Maintainer's own) has none and is never
-// rejected here. A message is one line, in English, and names the field, so the worker can fix it from the text alone.
+// built-in component that has a schema the app can read here: inline-chart (its kinds and fields, the same checks as its template's drawer). Any other
+// component (the library's, Maintainer's own) has none and is never rejected here. A message is one line, in English, and names the field, so the worker can fix it from the text alone.
 //
-// Kept in step with the drawers by hand: a test draws wrong data with the repo's templates (jsdom) and requires this check to say wrong too. The lists of kinds and
-// types are the live template's own (`liveList`), so a kind Maintainer adds to a component is never rejected here; only the fields of the kinds below are checked.
+// Kept in step with the drawer by hand: a test draws wrong data with the repo's template (jsdom) and requires this check to say wrong too. The list of kinds
+// is the live template's own (`liveList`), so a kind Maintainer adds to a component is never rejected here; only the fields of the kinds below are checked.
 
 // The kinds this check knows the fields of. The live template (the library's own copy, which Maintainer extends: `targets` came that way) decides which kinds exist: its
 // `KINDS` list is read from it (`liveList`), a kind it lists that is not known here is never rejected, and a missing template falls back to these.
@@ -12,12 +11,10 @@ const CHART_KINDS = ["bars", "waterfall", "dumbbell", "line", "targets", "stacke
 const CHART_TONES = ["good", "neutral", "bad", "accent", "warn"] as const;
 const STACKED_DEFAULT_KEYS = ["done", "remaining", "cancelled"] as const;
 const COLUMNS_RESERVED_KEYS = new Set(["label", "model", "date", "x", "items", "top"]);
-/** inline-report-block's own `type` list (its template's TYPES); `flow` is the old name of `flowchart`. */
-export const REPORT_BLOCK_TYPES = ["kpi", "table", "options", "proscons", "checklist", "progress", "timeline", "roadmap", "steps", "callout", "matrix", "flowchart", "sequence", "prose", "quote", "glossary", "sources", "image"] as const;
 export const CHART_KIND_NAMES: readonly string[] = CHART_KINDS;
 
-/** The list a template names in `<marker> = [...]` (its `KINDS`, its `TYPES`), or null when it has none that can be read. */
-export function liveList(template: string | null | undefined, marker: "KINDS" | "TYPES"): string[] | null {
+/** The list a template names in `<marker> = [...]` (inline-chart's `KINDS`), or null when it has none that can be read. */
+export function liveList(template: string | null | undefined, marker: "KINDS"): string[] | null {
   const found = new RegExp(`\\b${marker} = \\[([^\\]]+)\\]`).exec(template ?? "");
   if (!found) return null;
   const names = found[1]!.split(",").map((entry) => entry.trim().replace(/^['"]|['"]$/g, "")).filter(Boolean);
@@ -26,17 +23,13 @@ export function liveList(template: string | null | undefined, marker: "KINDS" | 
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
-/** The JSON a component was given, the way its drawer reads it (a string of JSON; a one-element array and `{output}` / `{block}` wrappers for report blocks). */
-function read(data: string, wrappers: "chart" | "block"): { value: Record<string, unknown> } | { error: string } | null {
+/** The JSON a component was given, the way its drawer reads it (a string of JSON, or an `{output}` wrapper). */
+function read(data: string): { value: Record<string, unknown> } | { error: string } | null {
   const text = data.trim();
   if (!text || text === "null") return null;
   let value: unknown;
   try { value = JSON.parse(text); } catch (error) { return { error: `not valid JSON (${(error as Error).message.slice(0, 120)})` }; }
-  if (isObject(value) && typeof value.output === "string" && (wrappers === "chart" ? !value.kind : !value.type)) { try { value = JSON.parse(value.output); } catch { /* keep it */ } }
-  if (wrappers === "block") {
-    if (Array.isArray(value)) { if (value.length === 1) value = value[0]; else return { error: `an array of ${value.length} blocks; one <show> holds one block` }; }
-    if (isObject(value) && !value.type && isObject(value.block)) value = value.block;
-  }
+  if (isObject(value) && typeof value.output === "string" && !value.kind) { try { value = JSON.parse(value.output); } catch { /* keep it */ } }
   if (value == null) return null;
   if (!isObject(value)) return { error: `must be one JSON object, got ${Array.isArray(value) ? "an array" : typeof value}` };
   return { value };
@@ -412,62 +405,28 @@ function checkMeter(chart: Record<string, unknown>): string | null {
 }
 
 /**
- * The rules of a progress block (inline-report-block's usage, the report's own `progress` block): 1–8 items, each a label, a `value` ≥ 0 and an optional
- * `max` > 0; the value may not be more than the max (without `max` the value is a percent, so at most 100). A bar that is "more than full" is the
- * worker forcing the wrong component: it should pick another one or describe the chart it wants.
- */
-function checkProgress(block: Record<string, unknown>): string | null {
-  const bad = list(block.items, "items", 1);
-  if (bad) return bad;
-  const items = block.items as unknown[];
-  if (items.length > 8) return `items holds at most 8 bars (got ${items.length})`;
-  for (let i = 0; i < items.length; i++) {
-    const item = items[i], at = `items[${i}]`;
-    if (!isObject(item)) return `${at} must be an object {label, value, max?}`;
-    const wrong = label(item.label, `${at}.label`) ?? plainNumber(item.value, `${at}.value`);
-    if (wrong) return wrong;
-    if (item.max != null && (typeof item.max !== "number" || !(item.max > 0))) return `${at}.max must be a number above 0 (got ${JSON.stringify(item.max)})`;
-    const max = typeof item.max === "number" ? item.max : 100;
-    if ((item.value as number) > max) return `${at}.value ${item.value} is more than ${typeof item.max === "number" ? `its max ${max}` : "100 (without max the value is a percent)"}: a progress bar shows a part of a whole, value must be ≤ max; use another component, or describe the chart you want in a <component> instead`;
-  }
-  return null;
-}
-
-/**
  * The error for a `<show name>` that is no component of the library (haiku wrote `name="progress"`: nothing draws it, and the card was accepted as done with no
- * error), or null when `name` is `known`. It names the components there are, and, when the name is one of inline-report-block's types or inline-chart's kinds,
+ * error), or null when `name` is `known`. It names the components there are, and, when the name is one of inline-chart's kinds,
  * the component and field that mean it. `names` is the list shown to the worker (the library's, without the pin-only ones).
  */
 export function unknownComponentError(name: string, known: readonly string[], names: readonly string[]): string | null {
   if (known.includes(name)) return null;
   const lower = name.trim().toLowerCase();
-  const hint = REPORT_BLOCK_TYPES.some((type) => type === lower) && known.includes("inline-report-block") ? `for a ${lower} block use inline-report-block with type "${lower}". `
-    : CHART_KIND_NAMES.includes(lower) && known.includes("inline-chart") ? `for a ${lower} chart use inline-chart with "kind": "${lower}". ` : "";
+  const hint = CHART_KIND_NAMES.includes(lower) && known.includes("inline-chart") ? `for a ${lower} chart use inline-chart with "kind": "${lower}". ` : "";
   const shown = names.slice(0, 40).join(", ") + (names.length > 40 ? `, … (${names.length - 40} more)` : "");
   return `is not in the library: ${hint}Use name="…" of one of these components: ${shown}`;
 }
 
 /**
  * The error of one `<show>`'s JSON for the component `name`, or null when it is fine, the component has no schema here, or the check itself could not run. Never throws.
- * `template` is the component's live template.html (the library's copy, which Maintainer may have extended): its own list of kinds / types is the one that counts.
+ * `template` is the component's live template.html (the library's copy, which Maintainer may have extended): its own list of kinds is the one that counts.
  */
 export function validateCardShow(name: string, data: string, template?: string | null): string | null {
   try {
     if (name === "inline-chart") {
-      const got = read(data, "chart");
+      const got = read(data);
       if (!got) return null;
       return "error" in got ? got.error : checkChart(got.value, liveList(template, "KINDS") ?? CHART_KINDS);
-    }
-    if (name === "inline-report-block") {
-      const got = read(data, "block");
-      if (!got) return null;
-      if ("error" in got) return got.error;
-      const block = got.value;
-      const types: readonly string[] = liveList(template, "TYPES") ?? REPORT_BLOCK_TYPES;
-      if (!block.type) return `type is missing (${types.join(", ")})`;
-      const type = block.type === "flow" ? "flowchart" : block.type;
-      if (typeof type !== "string" || !types.includes(type)) return `type ${JSON.stringify(block.type)} is unknown (${types.join(", ")})`;
-      if (type === "progress") return checkProgress(block);
     }
   } catch { /* a check that cannot run says nothing: the component's own drawer still shows its error card */ }
   return null;

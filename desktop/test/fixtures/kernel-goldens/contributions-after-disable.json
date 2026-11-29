@@ -416,14 +416,6 @@
     "docs": "skills/report/guide.md"
   },
   {
-    "kind": "agentCommand",
-    "plugin": "botling.report",
-    "id": "botling.report.render",
-    "script": "report.cjs",
-    "flag": "--render-report",
-    "docs": null
-  },
-  {
     "kind": "agent",
     "plugin": "botling.report",
     "claude": null,

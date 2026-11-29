@@ -589,7 +589,7 @@ describe("push-builtin-plugin and a plugin with agent commands", () => {
     const lines: string[] = [];
     const build = async (name: string) => {
       const folder = plugin(tempDir("push-agent-built"), name, "1.0.0", "b");
-      writeFileSync(join(folder, "package.json"), JSON.stringify({ name, version: "1.0.0", engines: { ccb: "^2.0.0" }, ccb: { web: "dist/web.js", contributes: { agentCommands: [{ flag: "--render-report", script: "dist/web.js" }] } } }));
+      writeFileSync(join(folder, "package.json"), JSON.stringify({ name, version: "1.0.0", engines: { ccb: "^2.0.0" }, ccb: { web: "dist/web.js", contributes: { agentCommands: [{ flag: "--build-report", script: "dist/web.js" }] } } }));
       return folder;
     };
     await pushBuiltinPlugin({ name: "botling.report", desktopDir: desktop, dataDir, build, check: () => [], log: (line) => lines.push(line) });

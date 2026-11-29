@@ -108,7 +108,7 @@ export class Plugins {
       if (this.hostMeta.get(name)?.dir !== dir || !this.registry.reportInstallMatches(revision)
         || !this.registry.revisionVerified(name, dir, true, revision)) return null;
       const root = join(dir, "skills");
-      return isRegularFile(join(root, "report", "SKILL.md")) && (isRegularFile(join(root, "report", "guide.md")) || isRegularFile(join(root, "report", "report-blocks.md"))) ? root : null;
+      return isRegularFile(join(root, "report", "SKILL.md")) && isRegularFile(join(root, "report", "guide.md")) ? root : null;
     };
     this.held = new PendingTags(join(dataDir, "plugin-pending-tags.json"));
     this.folders = new SessionFolders(join(dataDir, "plugin-session-folders.json"));
@@ -258,20 +258,6 @@ export class Plugins {
     } catch {
       return false;
     }
-  }
-
-  /** Only the authenticated local report operation calls this. Its approval is read from the live server row. */
-  async renderReportCli(args: string[]): Promise<unknown> {
-    const name = "botling.report";
-    const revision = this.options.approvedReportRevision?.();
-    const client = this.hosts.get(name);
-    if (!revision || !/^[0-9a-f]{64}$/.test(revision) || !client) throw new Error("Report renderer unavailable.");
-    const dir = join(this.snapshotRoot, revision);
-    await client.whenLoaded(name, client.timing.load);
-    if (this.hosts.get(name) !== client || !client.runs(name) || this.hostMeta.get(name)?.dir !== dir
-      || !this.registry.reportInstallMatches(revision) || !snapshotIntact(dir, revision)
-      || this.options.approvedReportRevision?.() !== revision) throw new Error("Report renderer unavailable.");
-    return client.request("report.render", { args }, name, client.timing.call);
   }
 
   whiteboardRevision(): string | null {

@@ -17,7 +17,7 @@ it("offers no invented alternate file for a single authorized preview URL", asyn
   expect(document.querySelector("iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
 });
 
-it("tracks replacement authorized URLs, including slides without a filename suffix", async () => {
+it("tracks replacement authorized URLs", async () => {
   const close = vi.fn();
   const first = "botling-card://preview/project/artifacts/report.html";
   const next = "botling-card://preview/project/artifacts/deck.html";

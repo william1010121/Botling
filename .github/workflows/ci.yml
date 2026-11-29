@@ -125,6 +125,4 @@ jobs:
       # Ubuntu runners have 4 vCPUs: 4 test workers there (vitest.config.mts keeps 2 elsewhere).
       - run: npm run test:unit -- ${{ matrix.os == 'ubuntu-latest' && '--maxWorkers=4' || '' }}
         if: ${{ !cancelled() }}
-      - run: npm run test:reports
-        if: ${{ !cancelled() }}
 

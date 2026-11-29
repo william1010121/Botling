@@ -71,7 +71,7 @@ writeFileSync(join(out, "core", "characters.json"), JSON.stringify(readCharacter
 cpSync(join(out, "core", "characters.json"), join(out, "server", "characters.json"));
 // The Antigravity file helper (data, see packageAgyHelper) goes beside every bundle that reads it: server and, for the packaged app's `--botlingd`, main-v3.
 placeAgyHelper(out);
-// The report command (reports/cli.ts), its guide and its licence notices are botling.report's (builtin-plugins/botling.report/build.json).
+// The report command (builtin-plugins/botling.report/src/build-cli.ts, bundled as build-report.cjs), its guide and its licence notices are botling.report's (builtin-plugins/botling.report/build.json).
 console.log("built out/");
 }
 

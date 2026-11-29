@@ -347,7 +347,7 @@ function coreEnvironment(): Record<string, string> {
     : (shotCommandText ??= shotCommand([process.execPath, ...(app.isPackaged ? [] : [root])], shotWrapperDirs({ dataDir, home: process.env.HOME || homedir(), tmp: tmpdir(), uid: process.getuid?.() })));
   // And its plugin check (1.x: "'<botling>' --check-plugin"); a packaged build cannot run Electron as Node.
   env.BOTLING_CHECK_COMMAND ??= `${self} --check-plugin`;
-  // The app itself, for the commands shipped plugins give the bots (botling.report: `--build-report`, plus legacy `--render-report`; its guide is in the plugin, outside app.asar).
+  // The app itself, for the commands shipped plugins give the bots (botling.report: `--build-report`; its guide is in the plugin, outside app.asar).
   env.BOTLING_APP_COMMAND ??= self;
   // The plugins shipped with the app (step M11), outside app.asar so bots can read them too.
   env.BOTLING_BUILTIN_PLUGINS ??= app.isPackaged ? join(process.resourcesPath, "builtin-plugins") : join(root, "out", "builtin-plugins");
