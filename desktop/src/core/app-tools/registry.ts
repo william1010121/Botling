@@ -6,8 +6,10 @@
 // `appMcp`) and the agy bridge (agy-mcp.ts `AgyMcpBridge.tools`) take MCP tools, Codex takes dynamic tools on
 // `thread/start` (codex.ts `MANAGED_TOOLS`).
 //
-// Each engine's inventory is pinned in test/unit/app-tools-registry.test.ts. Codex's tools are fixed at thread/start.
-// Existing coordinators keep their pre-app_read inventory on resume.
+// Step 1 only moves the definitions here: every engine keeps its own tool set, wording and parameters, rendered byte
+// for byte as before (test/unit/app-tools-registry.test.ts). Codex's tools are fixed when a coordinator thread starts,
+// so any change to what `codexDynamicTools` renders changes MANAGED_TOOL_SIGNATURE and restarts every Codex coordinator
+// thread: unify the wording in one planned Codex tool update, not piecemeal.
 
 export type AppToolProvider = "claude" | "agy" | "codex";
 export type AppToolName =

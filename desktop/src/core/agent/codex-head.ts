@@ -307,9 +307,7 @@ export class CodexHead {
         case "thread":
           if (this.config.workerNotify) { this.handlers.onItem({ kind: "init", sessionId: output.id }); break; }
           this.config.threads.save(output.id, this.config.sessionId);
-          if (this.config.workerInstructions && !this.config.threads.isManaged(this.config.sessionId, output.id)) {
-            this.config.threads.markManaged(output.id, this.config.sessionId);
-          }
+          if (this.config.workerInstructions) this.config.threads.markManaged(output.id, this.config.sessionId);
           this.handlers.onItem({ kind: "init", sessionId: this.config.sessionId });
           break;
         case "recoverEditor": {

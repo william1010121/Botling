@@ -10,7 +10,7 @@ const SCAN_LIMIT = 1000;
 const LIST_BYTES_LIMIT = 28 * 1024;
 const READ_FLAGS = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
 
-const protectedName = /^(?:\.env.*|credentials.*|settings\.local\.json|\.botling-signing|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|\.git-credentials|plugin-secrets\.json|auth\.json)$|\.(?:key|pem|p12)$/i;
+const protectedName = /^(?:\.env.*|\.?credentials.*|settings\.local\.json|\.botling-signing|\.git|id_(?:rsa|dsa|ecdsa|ed25519.*)|\.pgpass|\.claude\.json|\.ssh|\.aws|\.gnupg|\.npmrc|\.netrc|\.git-credentials|plugin-secrets\.json|auth\.json)$|\.(?:key|pem|p12|p8|pfx|jks|keystore|env)$/i;
 const parts = (path: string) => path.split(process.platform === "win32" ? /[\\/]/ : "/");
 const protectedPath = (path: string) => parts(path).some((name) => protectedName.test(name));
 const sameInode = (a: Stats, b: Stats) => a.dev === b.dev && a.ino === b.ino;

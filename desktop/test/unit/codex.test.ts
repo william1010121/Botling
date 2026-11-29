@@ -266,20 +266,40 @@ describe("Codex head: app_read", () => {
     }
   });
 
-  it("refuses protected names, their aliases, and hard links, and omits them from listings", () => {
+  it.each([
+    ".ENV.production", "credentials.json", ".Credentials.json", "private.KEY", "cert.pem", "settings.local.json",
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk",
+    "signing.P8", "cert.pfx", "vault.jks", "release.keystore", "prod.env", ".pgpass", ".claude.json",
+    "cert.p12", ".npmrc", ".netrc", ".git-credentials", "plugin-secrets.json", "auth.json",
+  ])("refuses %s and omits it from listings", (name) => {
     const { cwd, read } = fixture();
-    mkdirSync(join(cwd, ".botling-signing"));
-    const paths = [".ENV.production", "credentials.json", "private.KEY", "cert.pem", "settings.local.json", ".botling-signing/opaque"];
-    for (const path of paths) {
-      writeFileSync(join(cwd, path), "protected bytes");
-      expect(read({ path })).toMatchObject({ success: false, payload: { error: expect.any(String) } });
-    }
+    writeFileSync(join(cwd, name), "protected bytes");
+    expect(read({ path: name })).toMatchObject({ success: false, payload: { error: expect.any(String) } });
+    expect(read({ path: "." })).toEqual({ success: true, payload: { entries: [], truncated: false } });
+  });
+
+  it.each([
+    [".GiT", "config"], [".botling-signing", "opaque"], [".ssh", "config"], [".aws", "config"], [".gnupg", "opaque"],
+  ])("refuses directory %s and its contents, and omits it from listings", (directory, name) => {
+    const { cwd, read } = fixture();
+    mkdirSync(join(cwd, directory));
+    const path = join(directory, name);
+    writeFileSync(join(cwd, path), "protected bytes");
+    expect(read({ path: directory })).toMatchObject({ success: false, payload: { error: expect.any(String) } });
+    expect(read({ path })).toMatchObject({ success: false, payload: { error: expect.any(String) } });
+    expect(read({ path: "." })).toEqual({ success: true, payload: { entries: [], truncated: false } });
+  });
+
+  it("refuses symbolic aliases and hard links to protected files", () => {
+    const { cwd, read } = fixture();
+    writeFileSync(join(cwd, ".ENV.production"), "protected bytes");
+    writeFileSync(join(cwd, "credentials.json"), "protected bytes");
     symlinkSync(".ENV.production", join(cwd, "alias"));
     linkSync(join(cwd, "credentials.json"), join(cwd, "hardlink"));
     for (const path of ["alias", "hardlink"]) expect(read({ path }).success).toBe(false);
-    const listing = read({ path: "." });
-    expect(listing.success).toBe(true);
-    expect(listing.payload.entries.map((entry: { name: string }) => entry.name)).toEqual(["hardlink"]);
+    expect(read({ path: "." })).toEqual({
+      success: true, payload: { entries: [{ name: "hardlink", type: "file" }], truncated: false },
+    });
   });
 
   it("bounds files, escaped output, directory listings and runtime arguments", () => {
@@ -300,6 +320,29 @@ describe("Codex head: app_read", () => {
     const listing = read({ path: "." });
     expect(listing).toMatchObject({ success: true, payload: { truncated: true } });
     expect(listing.payload.entries).toHaveLength(100);
+  });
+
+  it("truncates a directory listing at the serialized byte budget before the entry cap", () => {
+    const { cwd, read } = fixture();
+    for (let n = 0; n < 100; n++) {
+      const name = `${100 + n}-${"界".repeat(82)}`;
+      writeFileSync(join(cwd, name), "");
+    }
+    const listing = read({ path: "." });
+    expect(listing).toMatchObject({ success: true, payload: { truncated: true } });
+    expect(listing.payload.entries.length).toBeGreaterThan(0);
+    expect(listing.payload.entries.length).toBeLessThan(100);
+    expect(Buffer.byteLength(JSON.stringify(JSON.stringify(listing.payload, null, 2)))).toBeLessThanOrEqual(28 * 1024);
+  });
+
+  it("refuses a new workspace inode at the same path", () => {
+    const { cwd, read } = fixture();
+    writeFileSync(join(cwd, "readme"), "original");
+    expect(read({ path: "readme" }).success).toBe(true);
+    renameSync(cwd, cwd + "-moved");
+    mkdirSync(cwd);
+    writeFileSync(join(cwd, "readme"), "replacement");
+    expect(read({ path: "readme" }).success).toBe(false);
   });
 
   it("refuses binary even when the requested page contains only text", () => {
