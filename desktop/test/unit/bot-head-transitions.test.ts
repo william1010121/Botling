@@ -371,6 +371,12 @@ describe("briefing: every write", () => {
     expect(head.sent).toHaveLength(1);
     expect(head.sent[0]).toContain("You just took over with a new model");
     expect(head.sent[0]).toContain("Saved memory snapshot from");
+    // Keep Claude an active peer so the follow-up exercises catch-up against
+    // these rows, which are eligible until the handover marks them seen.
+    expect(r.b.makePartner("claude")).toBeTruthy();
+    for (const text of peerLines) {
+      expect(r.b.records.find(record => record.text === text)?.seenBy).toContain("codex");
+    }
     r.b.send("continue after handover", { to: "codex" });
     await waitFor("the first user message after handover", () => head.sent.length === 2);
     expect(head.sent[1]).toContain("continue after handover");
