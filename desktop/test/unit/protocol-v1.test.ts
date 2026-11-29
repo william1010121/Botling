@@ -110,6 +110,7 @@ describe("protocol v1: round trips", () => {
     expect(encodeFrame(frame, "server", { local: true }).ok).toBe(true);
     expect(encodeFrame(frame, "fe", { local: true })).toMatchObject({ ok: false, reason: "role" });
     expect(encodeFrame(frame, "server", { local: false })).toMatchObject({ ok: false, reason: "role" });
+    expect(decodeFrame(JSON.stringify({ ...frame, code: "unrecognized" }), "server", local)).toMatchObject({ ok: false, reason: "malformed" });
     expect(encodeFrame({ ...frame, stream: "srv:server-1" }, "server", { local: true })).toMatchObject({ ok: false, reason: "malformed" });
   });
 

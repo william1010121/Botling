@@ -242,12 +242,12 @@ describe("snapshots", () => {
     expect(r.clock.now()).toBe(started);
   });
 
-  it("retries a failed bot subscription on reselection and keeps the confirmation already in the snap", async () => {
-    let refuse = true;
+  it("replaces a durable pending bubble exactly once while its subscription keeps failing", async () => {
     const r = await rig((server) => {
       intercept(server, (frame, send) => {
-        if (refuse && frame.t === "snap" && frame.stream === BOT) send({ t: "sub.error", stream: BOT, code: "internal" });
-        else if (!refuse || frame.t !== "batch" || frame.stream !== BOT) send(frame);
+        if (frame.t === "snap" && frame.stream === BOT) send({ t: "sub.error", stream: BOT, code: "internal" });
+        else if (frame.t !== "batch" || frame.stream !== BOT) send(frame);
+        if (frame.t === "cmd.result") send(frame); // replay the durable confirmation
       });
     });
     await r.store.select("b1");
@@ -257,19 +257,50 @@ describe("snapshots", () => {
     const answer = await r.adapter.request({ type: "chat.send", botId: "b1", text: "durable" });
     const pending = (answer as { result: { messageId: string } }).result.messageId;
     expect(r.ids()).toEqual([pending]);
-    await flush();
-    expect(r.link.pending(BOT)[0]).toMatchObject({ state: "delivered", confirmedMessageId: "u-1" });
-    expect(r.ids()).toEqual([pending]);
-    refuse = false;
     const snapshots: string[][] = [];
-    const unsubscribe = r.store.subscribe(() => { snapshots.push(r.ids()); });
+    const off = r.store.subscribe(() => snapshots.push(r.ids()));
+    await flush();
+    off();
+    expect(r.link.pending(BOT)[0]).toMatchObject({ state: "delivered", confirmedMessageId: "u-1" });
+    expect(r.server.received.filter((frame) => frame.t === "sub" && frame.stream === BOT)).toHaveLength(1);
+    expect(r.ids()).toEqual(["u-1"]);
+    expect(r.chat()[0]).toMatchObject({ id: "u-1", role: "user", text: "durable" });
+    expect(snapshots).not.toContainEqual(["u-1", pending]);
+    expect(r.events.filter(({ event }) => event.type === "message.removed" && event.messageId === pending)).toHaveLength(1);
+    expect(r.events.filter(({ event }) => event.type === "message.added" && event.message.id === "u-1")).toHaveLength(1);
+  });
+
+  it("invalidates a ready mirror after reset and sub.error, then recovers streaming on reselection", async () => {
+    let refuse = false;
+    const r = await rig((server) => {
+      server.append(BOT, "message.added", { botId: "b1", message: line("before-reset") });
+      intercept(server, (frame, send) => {
+        if (refuse && frame.t === "snap" && frame.stream === BOT) send({ t: "sub.error", stream: BOT, code: "too_large" });
+        else if (!refuse || frame.t !== "batch" || frame.stream !== BOT) send(frame);
+      });
+    });
+    await openLiveChat(r);
+    expect(r.ids()).toEqual(["before-reset"]);
+    expect(r.link.cursor(BOT)).not.toBeNull();
+
+    refuse = true;
+    r.server.restore(0);
+    r.server.append(BOT, "message.removed", { botId: "b1", messageId: "before-reset" });
+    r.server.append(BOT, "message.added", { botId: "b1", message: line("after-reset") });
+    await flush();
+    expect(r.link.cursor(BOT)).toBeNull();
     await r.store.select("b1");
     await flush();
-    unsubscribe();
-    expect(r.server.received.filter((frame) => frame.t === "sub" && frame.stream === BOT)).toHaveLength(2);
-    expect(r.ids()).toEqual(["u-1"]);
-    expect(snapshots).not.toContainEqual(["u-1", pending]);
-    expect(r.link.pending(BOT)).toEqual([]);
+    expect(r.ids()).toEqual(["after-reset"]);
+
+    refuse = false;
+    await r.store.select("b1");
+    await flush();
+    expect(r.link.cursor(BOT)).not.toBeNull();
+    r.server.append(BOT, "message.added", { botId: "b1", message: line("streamed") });
+    await flush();
+    // The connection notice for a restored log can still be visible after streaming resumes.
+    expect(r.ids().filter((id) => id !== NOTICE_ID)).toEqual(["after-reset", "streamed"]);
   });
 
   it("answers chat.snapshot with the server's workspace and the bot stream's lines; events after it keep the seq", async () => {

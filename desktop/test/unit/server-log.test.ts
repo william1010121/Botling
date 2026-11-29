@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { BotSnapView, Entry, FRAME_LIMIT, GENESIS_HASH, MESSAGES, type Message, type StreamId } from "../../src/protocol";
+import { BotSnapView, encodeFrame, Entry, FRAME_LIMIT, GENESIS_HASH, MESSAGES, type Message, type StreamId } from "../../src/protocol";
 import {
   appendEntries, ENTRY_BYTES_LIMIT, ensureStream, evictEntries, hashEntry, listRetired, LogHub, LogError, nextHlc, readEntries,
   readHistory, readSnap, readStream, retireStream, SnapTooLargeError, verifyChain, verifyStream,
@@ -404,7 +404,7 @@ describe("snap and history paging (§8.4)", () => {
     expect(store.db.prepare("SELECT settings FROM bots WHERE botId = 'alpha'").get()?.settings).toBe(settings);
   });
 
-  it("accepts a single schema-valid line one byte under the snap limit and refuses equality", async () => {
+  it("sends exactly 262144 bytes of schema-valid snap and refuses one byte more", async () => {
     const { store } = setup();
     const maxStream = `bot:${"a".repeat(64)}` as StreamId;
     await open(store, maxStream);
@@ -416,13 +416,59 @@ describe("snap and history paging (§8.4)", () => {
     ).run(botId, id, JSON.stringify(body)));
     await write(line);
     const bytes = Buffer.byteLength(JSON.stringify(readSnap(store.db, maxStream)!.frame));
-    line.text += "x".repeat(FRAME_LIMIT - 1 - bytes);
+    line.text += "x".repeat(FRAME_LIMIT - bytes);
     await write(line);
     const frame = readSnap(store.db, maxStream)!.frame;
     expect(BotSnapView.parse(frame.view).messages).toEqual([line]);
-    expect(Buffer.byteLength(JSON.stringify(frame))).toBe(FRAME_LIMIT - 1);
+    expect(Buffer.byteLength(JSON.stringify(frame))).toBe(FRAME_LIMIT);
+    expect(encodeFrame(frame, "server", { local: true }).ok).toBe(true);
+    const oversized = { ...line, text: line.text + "x" };
+    expect(BotSnapView.parse({ ...frame.view, messages: [oversized] }).messages).toEqual([oversized]);
+    expect(encodeFrame({ ...frame, view: { ...frame.view, messages: [oversized] } }, "server", { local: true })).toMatchObject({ ok: false, reason: "too-large" });
     await write({ ...line, text: line.text + "x" });
     expect(() => readSnap(store.db, maxStream)).toThrow(SnapTooLargeError);
+  });
+
+  it("counts the separator at the history byte budget and keeps the first omitted line pageable", async () => {
+    const { store, hub } = setup();
+    await open(store, A);
+    const first = message("old", "字\"\n".repeat(200));
+    const second = message("new", "界\n".repeat(200));
+    await hub.append(A, [added("alpha", first.id, first.text), added("alpha", second.id, second.text), added("alpha", "anchor")]);
+    const request = { t: "history", req: "r1", stream: A, before: "anchor" } as const;
+    const noSeparator = Buffer.byteLength(JSON.stringify(first)) + Buffer.byteLength(JSON.stringify(second));
+    expect(readHistory(store.db, { ...request, bytes: noSeparator })).toMatchObject({ messages: [second], hasMore: true, older: 1 });
+    expect(readHistory(store.db, { ...request, bytes: noSeparator + 1 })).toMatchObject({ messages: [first, second], hasMore: false, older: 0 });
+    expect(readHistory(store.db, { ...request, before: second.id })?.messages).toEqual([first]);
+  });
+
+  it("reserves every card reference before metadata and includes a live checkpoint that fits exactly", async () => {
+    const { store } = setup();
+    await open(store, A);
+    await store.submit((db) => {
+      db.prepare("INSERT INTO bots (botId, settings, liveTurnId, liveText, liveAt) VALUES ('alpha', ?, 'turn', '', 1)").run("null");
+      const insert = db.prepare("INSERT INTO cards (botId, cardId, rev, state, body) VALUES ('alpha', ?, ?, 'open', 'null')");
+      for (let rev = 0; rev < 500; rev++) insert.run(`card-${rev}`, rev);
+    });
+    const initial = readSnap(store.db, A)!.frame;
+    const checkpoint = { turnId: "turn", text: "", at: 1 };
+    const slack = FRAME_LIMIT - Buffer.byteLength(JSON.stringify(initial));
+    checkpoint.text = "字".repeat(Math.floor(slack / 3)) + "a".repeat(slack % 3);
+    const setMetadata = (settings: string, liveText: string) => store.submit((db) =>
+      db.prepare("UPDATE bots SET settings = ?, liveText = ? WHERE botId = 'alpha'").run(settings, liveText));
+    await setMetadata("null", checkpoint.text);
+    const exact = readSnap(store.db, A)!.frame;
+    expect(Buffer.byteLength(JSON.stringify(exact))).toBe(FRAME_LIMIT);
+    expect(BotSnapView.parse(exact.view).bot?.live).toEqual(checkpoint);
+
+    await setMetadata("null", checkpoint.text + "x");
+    expect(BotSnapView.parse(readSnap(store.db, A)!.frame.view).bot?.live).toBeNull();
+    await setMetadata(JSON.stringify({ note: "x".repeat(250_000) }), checkpoint.text);
+    const view = BotSnapView.parse(readSnap(store.db, A)!.frame.view);
+    expect(view.cards).toEqual(Array.from({ length: 500 }, (_, rev) => ({ cardId: `card-${rev}`, rev, state: "open", body: null })));
+    expect(view.bot).toMatchObject({ settings: null, live: checkpoint });
+    await store.submit((db) => db.prepare("INSERT INTO cards (botId, cardId, rev, state, body) VALUES ('alpha', 'overflow', 501, 'open', 'null')").run());
+    expect(() => readSnap(store.db, A)).toThrow("snap card index exceeds its schema limit");
   });
 
   it("preserves a paging anchor at the message array limit", async () => {

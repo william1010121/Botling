@@ -333,7 +333,9 @@ export class RendererAdapter {
       if (model) model.servedFallback = true;
       if (!server || !model) return server;
       this.reconcile();
-      return { ...server, messages: [...server.messages, ...model.chat.messages] };
+      this.entries.refreshConfirmed();
+      const known = new Set(server.messages.map((message) => message.id));
+      return { ...server, messages: [...server.messages, ...model.chat.messages.filter((message) => !known.has(message.id))] };
     }
     const mirror = model.chat;
     const runs = fresh && server ? server.runs : (mirror.runs ?? []);
@@ -436,14 +438,13 @@ export class RendererAdapter {
       case "message": {
         if (event.message.t !== "sub.error") return;
         const { stream, code } = event.message;
-        const model = this.models.get(botOfStream(stream) ?? "");
-        if (model) model.followFailed = true;
+        this.entries.onSubError(stream);
         this.audit(`follow ${stream}: ${code}`);
         return;
       }
       case "entries": this.onEntries(event.stream, event.entries); return;
       case "live": if (!event.stale) this.onLive(event.stream, event.view); return;
-      case "pending": this.reconcile(); this.renderNotice(); return;
+      case "pending": this.reconcile(); this.entries.refreshConfirmed(); this.renderNotice(); return;
       case "outcome": this.onOutcome(event.item); return;
       case "reset": case "dropped": {
         // A snap follows; the model it replaces is gone now.
@@ -466,6 +467,7 @@ export class RendererAdapter {
       this.everAttached = true;
     } else this.pluginsWeb = null;
     this.wasAttached = attached;
+    if (attached) this.entries.refreshConfirmed();
     this.renderNotice();
   }
 

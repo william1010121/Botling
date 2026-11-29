@@ -1,8 +1,7 @@
 // `snap` and `history` for bot log streams (protocol v1 §8.4): both read the read models in one read transaction, so
 // a snap is exactly the state at its `seq` (WAL snapshot isolation, §7.2).
 //
-// Pages are cut by size like 2.x `chat.history` (core/history-page.ts), but also so that the whole message fits one
-// frame (256 KiB, §5.2): a 2.x page (1 MiB) would not. The rest comes by `history` pages.
+// Pages aim to fit one frame. A history line too large for one frame is sent through the chunked response path.
 import { MAX_PAGE_BYTES, PAGE_BYTES } from "../../core/history-page";
 import type { MessageView } from "../../contract";
 import type { BotSnapView, MessageOf, SnapCard, StreamId } from "../../protocol";
@@ -10,8 +9,7 @@ import { FRAME_LIMIT } from "../../protocol/frame";
 import type { Db } from "../store";
 import { botIdOf, readStream, type StreamRow } from "./log-store";
 
-/** Room left in a frame for the frame's own fields around a snap view or a history page. */
-const FRAME_SLACK = 2 * 1024;
+const SNAP_CARD_LIMIT = 500;
 
 export class SnapTooLargeError extends Error {
   constructor(readonly stream: string, readonly bytes: number) {
@@ -37,28 +35,25 @@ interface Page { messages: MessageView[]; hasMore: boolean; older: number }
  * The newest lines with seq below `beforeSeq`, oldest first, as many as fit in `bytes` (always at least one), plus
  * how many older lines remain.
  */
-function pageBefore(db: Db, botId: string, beforeSeq: number, bytes: number): Page {
+function pageBefore(db: Db, botId: string, beforeSeq: number, budgetFor: (older: number) => number): Page {
+  const count = Number(db.prepare("SELECT count(*) AS n FROM messages WHERE botId = ? AND seq < ?").get(botId, beforeSeq)!.n);
   const select = db.prepare("SELECT seq, body FROM messages WHERE botId = ? AND seq < ? ORDER BY seq DESC LIMIT 100");
   const picked: MessageView[] = [];
   let total = 0;
   let below = beforeSeq;
-  let lowest = beforeSeq;
   outer: for (;;) {
     const rows = select.all(botId, below);
     if (!rows.length) break;
     for (const row of rows) {
       const text = String(row.body);
       const size = Buffer.byteLength(text) + (picked.length ? 1 : 0); // JSON array separator
-      if (picked.length >= 2_000 || (picked.length > 0 && total + size > bytes)) break outer;
+      if (picked.length >= 2_000 || (picked.length > 0 && total + size > budgetFor(count - picked.length - 1))) break outer;
       picked.push(JSON.parse(text) as MessageView);
       total += size;
-      lowest = Number(row.seq);
+      below = Number(row.seq);
     }
-    below = lowest;
   }
-  const older = picked.length
-    ? Number(db.prepare("SELECT count(*) AS n FROM messages WHERE botId = ? AND seq < ?").get(botId, lowest)!.n)
-    : 0;
+  const older = count - picked.length;
   return { messages: picked.reverse(), hasMore: older > 0, older };
 }
 
@@ -75,27 +70,13 @@ function readBot(db: Db, botId: string, head: number): BotSnapView["bot"] {
   };
 }
 
-/** Keeps full cards when they fit; a reference still carries the revision needed for basis checks. */
-function readCards(db: Db, botId: string, budget: number): SnapCard[] {
-  const cards: SnapCard[] = [];
-  const bodies: string[] = [];
-  const rows = db.prepare("SELECT cardId, rev, state, body FROM cards WHERE botId = ? AND state = 'open' ORDER BY rev, cardId LIMIT 500");
-  for (const row of rows.all(botId)) {
-    const card: SnapCard = { cardId: String(row.cardId), rev: Number(row.rev), state: String(row.state), body: null };
-    const bytes = jsonBytes(card) + (cards.length ? 1 : 0);
-    if (bytes > budget) continue;
-    budget -= bytes;
-    cards.push(card);
-    bodies.push(String(row.body));
-  }
-  // Reserve room for the references first, then add the bodies that fit.
-  for (const [index, body] of bodies.entries()) {
-    const extra = Buffer.byteLength(body) - 4; // replaces JSON null
-    if (extra > budget) continue;
-    cards[index].body = JSON.parse(body);
-    budget -= extra;
-  }
-  return cards;
+/** The index is reserved in full before allocating space to chat, metadata and duplicated card bodies. */
+function readCards(db: Db, botId: string) {
+  const rows = db.prepare("SELECT cardId, rev, state, body FROM cards WHERE botId = ? AND state = 'open' ORDER BY rev, cardId LIMIT ?");
+  return rows.all(botId, SNAP_CARD_LIMIT + 1).map((row) => {
+    const ref: SnapCard = { cardId: String(row.cardId), rev: Number(row.rev), state: String(row.state), body: null };
+    return { ref, body: String(row.body) };
+  });
 }
 
 function jsonBytes(value: unknown): number {
@@ -131,7 +112,7 @@ export function readSnap(db: Db, stream: StreamId): Snap | null {
       ? { ...readServerView(db, row) }
       : readBotView(db, header) };
     const bytes = jsonBytes(frame);
-    if (bytes >= FRAME_LIMIT) throw new SnapTooLargeError(stream, bytes);
+    if (bytes > FRAME_LIMIT) throw new SnapTooLargeError(stream, bytes);
     return { frame, row };
   });
 }
@@ -143,21 +124,33 @@ function readBotView(db: Db, header: Omit<MessageOf<"snap">, "view">): BotSnapVi
 
   const state = readBot(db, botId, header.seq);
   const bot: BotSnapView["bot"] = state && { ...state, settings: null, live: null };
-  const view: BotSnapView = { bot, messages: [], history: { hasMore: false, older: Number.MAX_SAFE_INTEGER }, cards: [] };
-  const budget = FRAME_LIMIT - 1 - jsonBytes({ ...header, view });
-  const page = pageBefore(db, botId, Number.MAX_SAFE_INTEGER, Math.min(PAGE_BYTES, budget));
+  const cards = readCards(db, botId);
+  const view: BotSnapView = { bot, messages: [], history: { hasMore: false, older: 0 }, cards: cards.map(({ ref }) => ref) };
+  const baseBytes = jsonBytes({ ...header, view });
+  if (cards.length > SNAP_CARD_LIMIT) throw new Error("snap card index exceeds its schema limit");
+  const page = pageBefore(db, botId, Number.MAX_SAFE_INTEGER, (older) => Math.min(PAGE_BYTES, FRAME_LIMIT - baseBytes - olderBytes(older)));
   view.messages = page.messages;
   view.history = { hasMore: page.hasMore, older: page.older };
 
-  let remaining = FRAME_LIMIT - 1 - jsonBytes({ ...header, view });
+  let remaining = FRAME_LIMIT - jsonBytes({ ...header, view });
   if (bot && state) {
     const settings = jsonBytes(state.settings) - 4;
     if (settings <= remaining) { bot.settings = state.settings; remaining -= settings; }
     const live = jsonBytes(state.live) - 4;
     if (live <= remaining) { bot.live = state.live; remaining -= live; }
   }
-  view.cards = readCards(db, botId, remaining);
+  for (const { ref, body } of cards) {
+    const extra = Buffer.byteLength(body) - 4; // replaces JSON null
+    if (extra > remaining) continue;
+    ref.body = JSON.parse(body);
+    remaining -= extra;
+  }
   return view;
+}
+
+/** A positive older count replaces `false` with `true` and `0` with the count. */
+function olderBytes(older: number): number {
+  return older > 0 ? String(older).length - 2 : 0;
 }
 
 /**
@@ -171,9 +164,10 @@ export function readHistory(db: Db, req: MessageOf<"history">): MessageOf<"histo
     if (!row || !botId) return null;
     const at = db.prepare("SELECT seq FROM messages WHERE botId = ? AND msgId = ?").get(botId, req.before);
     if (!at) return null;
-    const shell = { t: "history.page", req: req.req, stream: req.stream, logId: row.logId, messages: [], hasMore: true, older: Number.MAX_SAFE_INTEGER };
-    const budget = Math.min(req.bytes ?? PAGE_BYTES, MAX_PAGE_BYTES, FRAME_LIMIT - FRAME_SLACK - Buffer.byteLength(JSON.stringify(shell)));
-    const page = pageBefore(db, botId, Number(at.seq), budget);
-    return { t: "history.page", req: req.req, stream: req.stream, logId: row.logId, ...page };
+    const shell = { t: "history.page", req: req.req, stream: req.stream, logId: row.logId, messages: [], hasMore: false, older: 0 } as const;
+    const baseBytes = jsonBytes(shell);
+    const wanted = Math.min(req.bytes ?? PAGE_BYTES, MAX_PAGE_BYTES);
+    const page = pageBefore(db, botId, Number(at.seq), (older) => Math.min(wanted, FRAME_LIMIT - baseBytes - olderBytes(older)));
+    return { ...shell, ...page };
   });
 }

@@ -7,7 +7,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  decodeFrame, encodeFrame, encodeResFrames, FRAME_LIMIT, FrameSplitter,
+  BotSnapView, decodeFrame, encodeFrame, encodeResFrames, FRAME_LIMIT, FrameSplitter,
   packFrame, RES_PART_CHARS, ResAssembler, type Message, type MessageOf,
 } from "../../src/protocol";
 import { ensureStream, LogHub, readStream, retireStream } from "../../src/server/log";
@@ -199,6 +199,54 @@ describe("subscription frames", () => {
       expect(store.db.prepare("SELECT body FROM cards WHERE botId = 'alpha' ORDER BY rev").all().map((row) => row.body)).toEqual(cards);
       await hub.append(stream, [{ kind: "message.added", body: { botId: "alpha", message: message("m2") } }]);
       expect(socket.frames().at(-1)).toMatchObject({ t: "batch", stream, from: 2, to: 2 });
+    } finally {
+      session.close();
+      hub.close();
+      await store.close();
+    }
+  });
+
+  it("reads back a truncated card intact through a real chunked history RPC", async () => {
+    const store = quickStore();
+    const hub = new LogHub(store);
+    const { socket, session, log } = open(async () => null, { hub });
+    try {
+      const card = {
+        ...message("large-card", "\u0001字\n".repeat(133_333) + "字", "bot"),
+        choices: [{ label: "Yes", detail: null, recommended: false, action: null }],
+      };
+      const anchor = message("anchor");
+      await store.submit((db) => {
+        ensureStream(db, stream);
+        db.prepare("INSERT INTO cards (botId, cardId, rev, state, body) VALUES ('alpha', ?, 1, 'open', ?)").run(card.id, JSON.stringify(card));
+        const insert = db.prepare("INSERT INTO messages (botId, msgId, rev, seq, body) VALUES ('alpha', ?, ?, ?, ?)");
+        insert.run(card.id, 1, 1, JSON.stringify(card));
+        insert.run(anchor.id, 2, 2, JSON.stringify(anchor));
+      });
+      socket.feed({ t: "sub", stream, cursor: null });
+      await nextTurn();
+      const snap = socket.frames().find((frame) => frame.t === "snap");
+      if (!snap) throw new Error("missing snap");
+      expect(BotSnapView.parse(snap.view)).toMatchObject({
+        cards: [{ cardId: card.id, rev: 1, state: "open", body: null }], messages: [anchor], history: { hasMore: true, older: 1 },
+      });
+
+      const before = socket.writes.length;
+      socket.feed({ t: "history", req: "read-card", stream, before: anchor.id });
+      const parts = socket.frames().slice(before);
+      expect(parts.length).toBeGreaterThan(1);
+      const assembler = new ResAssembler();
+      const replies = parts.flatMap((part) => {
+        if (part.t !== "res.part") throw new Error(`unexpected history frame ${part.t}`);
+        const step = assembler.push(part, LOCAL);
+        if (!step.ok) throw new Error(step.detail);
+        return step.message ? [step.message] : [];
+      });
+      expect(replies).toEqual([{ t: "res", req: "read-card", ok: true, result: {
+        t: "history.page", req: "read-card", stream, logId: snap.logId, messages: [card], hasMore: false, older: 0,
+      } }]);
+      expect(assembler.pending).toBe(0);
+      expect(log.filter((line) => line.includes("cannot send"))).toEqual([]);
     } finally {
       session.close();
       hub.close();

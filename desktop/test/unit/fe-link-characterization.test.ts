@@ -1079,15 +1079,11 @@ describe("requests and the content path (§9A, §11.1)", () => {
   it("an answer of the wrong kind for its request is dropped and the request stays open", async () => {
     const r = await rig();
     await attach(r);
-    const page = r.link.history(BOT, "m5");
+    const answer = r.link.request({ type: "plugins.web" });
     r.wire.take();
-    r.wire.deliver({ t: "res", req: "r1", ok: true, result: 1 });
-    let settled = false;
-    void page.then(() => { settled = true; }, () => { settled = true; });
-    await flush();
-    expect(settled).toBe(false);
     r.wire.deliver({ t: "history.page", req: "r1", stream: BOT, logId: BOT_LOG, messages: [], hasMore: false, older: 0 });
-    await expect(page).resolves.toMatchObject({ t: "history.page" });
+    r.wire.deliver({ t: "res", req: "r1", ok: true, result: 1 });
+    await expect(answer).resolves.toBe(1);
   });
 
   it("content(): the content.find frame gets its req; content.found resolves it; content.gone resolves a content request too", async () => {

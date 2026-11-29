@@ -1,6 +1,6 @@
 // The stream half of FeLink (single-machine): session ending and timers, command send/outcomes, stream batches/snaps/resets,
 // own `plugin:` rows, requests and connection model.
-import { outcomeOf, slotKey } from "../protocol";
+import { HistoryPage, outcomeOf, slotKey } from "../protocol";
 import type { Entry, LogId, Message, MessageOf, Outcome, Slot, StreamId, Target } from "../protocol";
 import type { Rows } from "../protocol/table-rows";
 import { connReduce, writesSent, type ConnEvent } from "./connection-state";
@@ -382,7 +382,7 @@ export class LinkStreams {
 
   onResPart(part: MessageOf<"res.part">): void {
     const pending = this.requests.get(part.req);
-    if (!pending || pending.kind !== "res") { this.resParts.drop(part.req); return; }
+    if (!pending || pending.kind === "content") { this.resParts.drop(part.req); return; }
     const joined = this.resParts.push(part, { local: this.local });
     if (!joined.ok) {
       this.requests.delete(part.req);
@@ -394,15 +394,21 @@ export class LinkStreams {
 
   onAnswer(message: MessageOf<"res"> | MessageOf<"history.page">): void {
     const pending = this.requests.get(message.req);
-    if (!pending || pending.kind !== message.t) return;
+    if (!pending || pending.kind === "content" || (message.t === "history.page" && pending.kind !== message.t)) return;
     this.requests.delete(message.req);
-    if (message.t === "history.page") {
-      if (this.cursors.isRetired(message.stream, message.logId)) pending.reject(new Error("fe-link: a page of a retired logId"));
-      else pending.resolve(message as never);
-    } else if (message.ok) {
-      pending.resolve(message.result as never);
-    } else {
+    if (message.t === "res" && !message.ok) {
       pending.reject(Object.assign(new Error(message.error.message), { wire: message.error }));
+    } else if (pending.kind === "history.page") {
+      const parsed = HistoryPage.safeParse(message.t === "history.page" ? message : message.result);
+      if (!parsed.success || parsed.data.req !== message.req || parsed.data.stream !== pending.stream) {
+        pending.reject(new Error("fe-link: invalid history page for this request"));
+      } else if (this.cursors.isRetired(parsed.data.stream, parsed.data.logId)) {
+        pending.reject(new Error("fe-link: a page of a retired logId"));
+      } else {
+        pending.resolve(parsed.data as never);
+      }
+    } else if (message.t === "res") {
+      pending.resolve(message.result as never);
     }
   }
 

@@ -392,20 +392,20 @@ describe("a res too large for one frame: res.part (onResPart)", () => {
     await expect(other).rejects.toMatchObject({ message: "fe-link: the parts of r2 are not its res", wire: { code: "internal" } });
   });
 
-  it("parts for a request nobody waits for, or one that is not a res request, are dropped: the other request stays open", async () => {
+  it("drops unsolicited or wrong-kind parts and rejects out-of-order history parts", async () => {
     const r = await rig();
     await attach(r);
-    r.wire.deliver({ t: "res.part", req: "r7", i: 1, n: 2, text: "{}" }); // no request r7
-    const page = r.link.history(BOT, "m5");
-    expect(r.wire.take()).toEqual([`history r1 ${BOT}`]);
-    // out of order parts would fail a res request: for a history request they are ignored
+    r.wire.deliver({ t: "res.part", req: "r7", i: 1, n: 2, text: "{}" });
+    const content = r.link.content({ t: "content.find", botId: "b1", line: "l1", url: "file:///a.png" });
+    r.wire.take();
     r.wire.deliver({ t: "res.part", req: "r1", i: 1, n: 2, text: "{}" });
-    let settled = false;
-    void page.then(() => { settled = true; }, () => { settled = true; });
-    await flush();
-    expect(settled).toBe(false);
-    r.wire.deliver({ t: "history.page", req: "r1", stream: BOT, logId: BOT_LOG, messages: [], hasMore: false, older: 0 });
-    await expect(page).resolves.toMatchObject({ t: "history.page", hasMore: false });
+    r.wire.deliver({ t: "content.found", req: "r1", ref: null });
+    await expect(content).resolves.toMatchObject({ t: "content.found" });
+
+    const page = r.link.history(BOT, "m5");
+    expect(r.wire.take()).toEqual([`history r2 ${BOT}`]);
+    r.wire.deliver({ t: "res.part", req: "r2", i: 1, n: 2, text: "{}" });
+    await expect(page).rejects.toThrow("out of order");
     expect(r.seen()).toEqual([]);
   });
 

@@ -4,7 +4,7 @@
 // epoch and seq, the notice, the pending lines, the slot waiters); what it borrows from the adapter is the bridge block.
 import {
   EventEnvelope, MESSAGE_TEXT_LIMIT, PROTOCOL_VERSION,
-  type Event, type MessageView,
+  type Event, type MessageView, type ResultOf,
 } from "../contract";
 import {
   BotSnapView, interruptedLine, KeptResultMarker, slotKey,
@@ -45,6 +45,7 @@ export class AdapterEntries {
   /** Pending lines shown, by slot key; `swapped` once the entry with the slot replaced it. */
   private readonly lines = new Map<string, PendingLine>();
   private readonly swapped = new Set<string>();
+  private readonly confirmationReads = new Map<string, Set<string>>();
   notice: { botId: string; text: string } | null = null;
   noticeTimer: unknown;
 
@@ -66,12 +67,13 @@ export class AdapterEntries {
     if (!model) return;
     const parsed = BotSnapView.safeParse(snap.view);
     if (!parsed.success) {
-      model.followFailed = true;
+      this.onSubError(snap.stream);
       this.audit(`snap of ${snap.stream}: not a bot view`);
       return;
     }
     const view = parsed.data;
     const replaced = model.ready || model.servedFallback;
+    this.confirmationReads.delete(model.botId);
     model.ready = true;
     model.servedFallback = false;
     model.followFailed = false;
@@ -86,6 +88,28 @@ export class AdapterEntries {
     if (this.notice?.botId === model.botId) this.notice = null;
     if (replaced) this.bumpEpoch();
     this.reconcile();
+    this.renderNotice();
+  }
+
+  onSubError(stream: StreamId): void {
+    const botId = botOfStream(stream);
+    const model = botId ? this.models.get(botId) : undefined;
+    if (!model) return;
+    model.followFailed = true;
+    if (model.ready) {
+      model.ready = false;
+      model.chat = emptyChat(model.botId);
+      model.known.clear();
+      model.committed.clear();
+      model.turns.clear();
+      model.live = null;
+      model.liveWaiting = null;
+      for (const [key, line] of this.lines) if (line.botId === model.botId) this.lines.delete(key);
+      if (this.notice?.botId === model.botId) this.notice = null;
+      if (this.shown === model.botId) this.bumpEpoch();
+    }
+    this.reconcile();
+    this.refreshConfirmed();
     this.renderNotice();
   }
 
@@ -268,8 +292,7 @@ export class AdapterEntries {
       const model = this.models.get(botId);
       if (!model || this.swapped.has(item.key)) continue;
       if (item.confirmedMessageId) {
-        const messages = model.ready ? model.chat.messages : this.chatBase.get(botId)?.messages;
-        if (messages?.some((message) => message.id === item.confirmedMessageId)) continue;
+        if (this.hasLine(model, item.confirmedMessageId)) continue;
       }
       present.add(item.key);
       const message = pendingLine(item);
@@ -288,6 +311,63 @@ export class AdapterEntries {
     // Swapped keys can be forgotten once the outbox no longer holds them.
     const held = new Set(items.map((item) => item.key));
     for (const key of this.swapped) if (!held.has(key)) this.swapped.delete(key);
+  }
+
+  private hasLine(model: BotModel, id: string): boolean {
+    return model.chat.messages.some((message) => message.id === id)
+      || (!model.ready && !!this.chatBase.get(model.botId)?.messages.some((message) => message.id === id));
+  }
+
+  /** A durable outcome can arrive without a stream cursor. Read the committed line while the fallback is visible. */
+  refreshConfirmed(): void {
+    const botId = this.shown;
+    const model = botId ? this.models.get(botId) : undefined;
+    if (!model || model.ready || !model.servedFallback || this.confirmationReads.has(model.botId)) return;
+    const link = this.options.link;
+    if (!link.status.attached) return;
+    const ids = this.missingConfirmations(model);
+    if (!ids.size) return;
+    this.confirmationReads.set(model.botId, ids);
+    void this.readConfirmations(model, ids).catch(() => {
+      this.audit(`follow ${model.stream}: could not read confirmed chat messages`);
+    }).finally(() => {
+      if (this.confirmationReads.get(model.botId) !== ids) return;
+      this.confirmationReads.delete(model.botId);
+      // A result may have arrived after the request was sent. Read again only for a new confirmation.
+      if ([...this.missingConfirmations(model)].some((id) => !ids.has(id))) this.refreshConfirmed();
+    });
+  }
+
+  private missingConfirmations(model: BotModel): Set<string> {
+    return new Set(this.options.link.pending(model.stream).flatMap(({ confirmedMessageId }) =>
+      confirmedMessageId && !this.hasLine(model, confirmedMessageId) ? [confirmedMessageId] : []));
+  }
+
+  private async readConfirmations(model: BotModel, ids: Set<string>): Promise<void> {
+    const link = this.options.link;
+    const botId = model.botId;
+    const current = () => this.models.get(botId) === model && !model.ready && this.confirmationReads.get(botId) === ids;
+    const snapshot = await link.request({ type: "chat.snapshot", botId, ...(this.componentsStamp ? { haveComponents: this.componentsStamp } : {}) }) as Snapshot;
+    const chat = snapshot.chat;
+    if (!current() || chat?.botId !== botId) return;
+    const found = new Map(chat.messages.filter((message) => ids.has(message.id)).map((message) => [message.id, message]));
+    const before = chat.messages[0]?.id;
+    if (before && chat.history?.hasMore) {
+      for (const id of ids) {
+        if (found.has(id)) continue;
+        const page = await link.request({ type: "chat.history", botId, before, until: id }) as ResultOf<"chat.history">;
+        if (!current()) return;
+        for (const message of page.messages) if (ids.has(message.id)) found.set(message.id, message);
+      }
+    }
+    const missing = this.missingConfirmations(model);
+    for (const item of link.pending(model.stream)) {
+      const id = item.confirmedMessageId;
+      const message = id && missing.has(id) ? found.get(id) : undefined;
+      if (!message) continue;
+      this.swapPending(model, item.slot);
+      this.emitEvent({ type: "message.added", botId, message }, model);
+    }
   }
 
   onOutcome(item: OutboxItem): void {

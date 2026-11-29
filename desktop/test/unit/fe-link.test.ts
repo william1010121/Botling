@@ -3,7 +3,7 @@
 // duplicate re-send gets the stored outcome; wiping the storage makes a new epoch; state transitions match §13.3;
 // reset/snap and retired-logId drops work; cmd.retry leads to exactly one apply.
 import { afterEach, describe, expect, it } from "vitest";
-import { slotKey, type ConnectionState } from "../../src/protocol";
+import { encodeResFrames, slotKey, type ConnectionState, type Message, type MessageOf } from "../../src/protocol";
 import { connReduce, FeLink, initialConn, MemoryFeStorage, writesSent, type ConnEvent, type FeLinkEvent, type FeLinkOptions, type FeStorage } from "../../src/fe-link";
 import { BOT, FakeClock, FakeServer, flush, react, SRV_STREAM } from "./fe-link-harness";
 
@@ -392,9 +392,75 @@ function outcomesOf(events: FeLinkEvent[], slot: Parameters<typeof slotKey>[0]) 
   return events.filter((e): e is Extract<FeLinkEvent, { type: "outcome" }> => e.type === "outcome" && slotKey(e.item.slot) === slotKey(slot)).map((e) => e.item.outcome);
 }
 
+it("clears live state and the persisted cursor only for the failed subscription, including after restart", async () => {
+  const server = new FakeServer();
+  const storage = new MemoryFeStorage();
+  const clock = new FakeClock();
+  const other = "bot:b2";
+  const { link, events } = await openLink(server, storage, clock);
+  link.subscribe(other);
+  await flush();
+  const first = link.cursor(BOT);
+  const unaffected = link.cursor(other);
+  expect(first).not.toBeNull();
+  expect(unaffected).not.toBeNull();
+  server.send({ t: "live", stream: BOT, turnId: "t1", seg: 0, rev: 1, at: 0, text: "one" });
+  server.send({ t: "live", stream: other, turnId: "t2", seg: 0, rev: 1, at: 0, text: "two" });
+  await flush();
+  expect(link.live(BOT)?.view.text).toBe("one");
+  expect(link.live(other)?.view.text).toBe("two");
+
+  // Unfollowing keeps the durable cursor for later. A late error for that subscription is ignored.
+  link.unsubscribe(other);
+  server.send({ t: "sub.error", stream: other, code: "internal" });
+  await flush();
+  expect(link.cursor(other)).toEqual(unaffected);
+  expect(events).not.toContainEqual({ type: "message", message: { t: "sub.error", stream: other, code: "internal" } });
+  link.subscribe(other);
+  await flush();
+  server.send({ t: "live", stream: other, turnId: "t2", seg: 0, rev: 1, at: 0, text: "two" });
+  await flush();
+
+  server.send({ t: "sub.error", stream: BOT, code: "too_large" });
+  await flush();
+  expect(link.cursor(BOT)).toBeNull();
+  expect(link.live(BOT)).toBeNull();
+  expect(link.cursor(other)).toEqual(unaffected);
+  expect(link.live(other)?.view.text).toBe("two");
+  await link.stop();
+
+  const restarted = await FeLink.open({ storage, dial: server.dial, deviceId: "desktop", feVersion: "3.0.0", clock, newEpoch: nextEpoch });
+  links.push(restarted);
+  expect(restarted.cursor(BOT)).toBeNull();
+  expect(restarted.cursor(other)).toEqual(unaffected);
+});
+
+it("reassembles a large history page and refuses a reply for a different stream or request", async () => {
+  const server = new FakeServer();
+  const { link } = await openLink(server, new MemoryFeStorage(), new FakeClock());
+  await flush();
+  const logId = link.cursor(BOT)!.logId;
+  const line = { id: "m", role: "bot" as const, text: "字\n".repeat(80_000), time: new Date(0).toISOString() };
+  let replies = 0;
+  server.onMessage = (request) => {
+    if (request.t !== "history") return;
+    const reply = ++replies;
+    const page: MessageOf<"history.page"> = {
+      t: "history.page", req: reply === 3 ? "different" : request.req, stream: reply === 2 ? "bot:b2" : request.stream,
+      logId, messages: [line], hasMore: false, older: 0,
+    };
+    const encoded = encodeResFrames({ t: "res", req: request.req, ok: true, result: page }, "server", { local: true });
+    if (!encoded.ok) throw new Error(encoded.detail);
+    expect(encoded.texts.length).toBeGreaterThan(1);
+    for (const text of encoded.texts) server.send(JSON.parse(text) as Message);
+  };
+  await expect(link.history(BOT, "anchor")).resolves.toMatchObject({ stream: BOT, logId, messages: [line] });
+  await expect(link.history(BOT, "anchor")).rejects.toThrow("invalid history page");
+  await expect(link.history(BOT, "anchor")).rejects.toThrow("invalid history page");
+});
+
 describe("a req answer too large for one frame (M1 demo bug 1: plugins.web)", () => {
   it("is joined from its res.parts into the request's result; parts out of order fail the request instead of hanging it", async () => {
-    const { encodeResFrames } = await import("../../src/protocol");
     const server = new FakeServer();
     const clock = new FakeClock();
     const { link } = await openLink(server, new MemoryFeStorage(), clock);

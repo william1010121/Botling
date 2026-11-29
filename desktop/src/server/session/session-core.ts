@@ -271,7 +271,18 @@ export abstract class SessionCore {
   private history(request: MessageOf<"history">): void {
     if (this.subRefusal(request.stream)) return;
     const page = this.reader?.history(request);
-    if (page) { this.send(page, `history of ${request.stream}`); return; }
+    if (page) {
+      const where = `history of ${request.stream}`;
+      const encoded = encodeFrame(page, "server", this.kind);
+      if (encoded.ok) {
+        if (this.writable) this.writeTexts([encoded.text], page.t, where);
+      } else if (encoded.reason === "too-large") {
+        this.sendRes({ t: "res", req: request.req, ok: true, result: page }, where);
+      } else {
+        this.sendRes({ t: "res", req: request.req, ok: false, error: { code: "internal", message: "The history page was malformed." } }, where);
+      }
+      return;
+    }
     const row = readStream(this.host.hub.reader(), request.stream);
     if (row) this.send({ t: "history.page", req: request.req, stream: request.stream, logId: row.logId as MessageOf<"history.page">["logId"], messages: [], hasMore: false, older: 0 });
   }

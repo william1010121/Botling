@@ -30,7 +30,7 @@ export const BotSnapView = z.strictObject({
   messages: z.array(MessageView).max(2_000),
   /** Whether older lines wait (`history{before: messages[0].id}`), and how many. */
   history: z.strictObject({ hasMore: z.boolean(), older: z.number().int().nonnegative() }),
-  /** Open cards that fit after the chat page. */
+  /** Open card references, with bodies included as space allows. */
   cards: z.array(SnapCard).max(500),
 });
 export type BotSnapView = z.infer<typeof BotSnapView>;
