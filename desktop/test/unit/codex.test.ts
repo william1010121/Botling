@@ -616,3 +616,29 @@ it("authorizes before monitor replay and binds retries to owner, turn and intent
   expect(s.monitorRecords).toHaveLength(1);
   expect(s.monitorRecords[0].state).toBe("awaitingApproval");
 });
+
+it.each([
+  { model: "head-model", effort: "low", alternate: false },
+  { model: null, effort: null, alternate: false },
+  { model: "head-model", effort: "low", alternate: true },
+])("an awake Codex head adopts worker settings on its next handoff ($model, alternate=$alternate)", ({ model, effort, alternate }) => {
+    let adopted = false;
+    const session = new CodexSession(config({
+      model, effort, workerModel: "old-model", workerEffort: "high",
+      workerCore: options => new WorkerCore({ ...options, workerRoute: () => adopted
+        ? { engine: alternate ? "claude" : "codex", model: null, effort: null, configured: true } : undefined,
+        alternateWorkerDefaults: () => ({ model: "saved-codex", effort: "medium" }) }),
+    }));
+    ready(session);
+    session.send("dispatch");
+    session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+    adopted = true;
+    const handed = new Out(session.receive(toolCall("app_handoff", { instructions: "report", ...(alternate ? { engine: "codex" } : {}) })));
+    const start = handed.writes.find(w => w.method === "thread/start");
+    const started = new Out(session.receive(JSON.stringify({ id: start.id, result: { thread: { id: "worker" } } })));
+    const expected = alternate ? { model: "saved-codex", effort: "medium" } : { model, effort };
+    expect(start.params.model ?? null).toBe(expected.model);
+    expect(started.params("turn/start").effort ?? null).toBe(expected.effort);
+    expect(receipt(handed)).toMatchObject(expected);
+  },
+);

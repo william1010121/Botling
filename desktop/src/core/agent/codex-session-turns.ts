@@ -10,7 +10,7 @@ import { RESTART_NOTE } from '../restart-continuation';
 import { monitorHandback } from "./monitor-policy";
 import { isolatedGitOwnership, type IsolatedGitOwnership } from "./isolated-git";
 import { type WorkerDependency, codexEffort, type CodexItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, MAX_HANDOFF, isolatedGitOwners, shell, handbackFallback, firstLine, message, key, json, ADOPTED_RUN, syncResult } from "./codex-types";
-import { type CodexThreadAdapter, codexToolCompleted } from "./codex-thread";
+import { RESOLVED_WORKER_DEFAULTS, type CodexThreadAdapter, codexToolCompleted } from "./codex-thread";
 import { reply } from "./codex-head";
 import { randomUUID } from "node:crypto";
 import type { StreamItem } from "./stream";
@@ -554,10 +554,19 @@ export class CodexSessionTurns {
       if (args.role && this.core.inPluginTurn) {
         return awaitWorkerTool(() => this.core.handoff("component-editor", args));
       }
+      let configured = false;
+      let defaultEffort = this.config.workerEffort ?? this.config.effort;
+      let defaultModel = this.config.workerModel ?? this.config.model;
       if (!args.role) {
         let route;
         try { route = this.core.route(args); }
         catch (error) { return [{ kind: "write", value: reply({ error: (error as Error).message }, false) }]; }
+        configured = route.configured;
+        if (configured && route.kind === "codex-thread") {
+          defaultEffort = route.alternateDefaults?.effort ?? this.config.effort;
+          defaultModel = route.alternateDefaults?.model ?? this.config.model;
+          Object.assign(route.args, { [RESOLVED_WORKER_DEFAULTS]: { model: defaultModel, effort: defaultEffort } });
+        }
         if (route.kind !== "codex-thread" || this.core.inPluginTurn) {
           return awaitWorkerTool(async () => ({ ...await this.core.handoff(route.kind, route.args), status: "accepted", engine: route.args.engine }));
         }
@@ -591,14 +600,14 @@ export class CodexSessionTurns {
       const effort = editor ? null : codexEffort(wantedEffort);
       const effortNotice = wantedEffort && !effort ? (editor
         ? `Effort "${wantedEffort}" ignored: the component editor runs on its configured settings.`
-        : `Effort "${wantedEffort}" ignored: Codex takes ${EFFORTS_BY_ENGINE.codex.join(", ")}. The worker runs at ${this.config.workerEffort ?? this.config.effort ?? "the model's default"} effort.`) : null;
+        : `Effort "${wantedEffort}" ignored: Codex takes ${EFFORTS_BY_ENGINE.codex.join(", ")}. The worker runs at ${defaultEffort ?? "the model's default"} effort.`) : null;
       // The core makes the worker and starts its run now (its adapters are synchronous); the receipt goes first.
       this.nextTask = task;
-      void this.core.handoff(editor ? "component-editor" : "codex-thread", { instructions, name, ...(typeof args.group === "string" ? { group: args.group } : {}), ...(isolatedGit ? { isolatedGit } : {}), ...(effort ? { effort } : {}), ...(model ? { model } : {}) }).catch(() => undefined);
+      void this.core.handoff(editor ? "component-editor" : "codex-thread", { instructions, name, ...(configured ? { [RESOLVED_WORKER_DEFAULTS]: { model: defaultModel, effort: defaultEffort } } : {}), ...(typeof args.group === "string" ? { group: args.group } : {}), ...(isolatedGit ? { isolatedGit } : {}), ...(effort ? { effort } : {}), ...(model ? { model } : {}) }).catch(() => undefined);
       this.nextTask = null;
       out.push(...this.take());
-      const effective = editor ? null : effort ?? this.config.workerEffort ?? this.config.effort ?? null;
-      response = reply({ task_id: task, status: "accepted", ...(editor ? {} : { effort: effective, model: model ?? this.config.workerModel ?? this.config.model ?? null }), ...(effortNotice ? { notice: effortNotice } : {}), isolated_git_approval: isolatedGit && this.config.bypassPermissions ? "validated" : "manual", message: "This task is accepted and owned by its worker. Continue any other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn. app_task_result will arrive when this worker finishes." }, true);
+      const effective = editor ? null : effort ?? defaultEffort ?? null;
+      response = reply({ task_id: task, status: "accepted", ...(editor ? {} : { effort: effective, model: model ?? defaultModel ?? null }), ...(effortNotice ? { notice: effortNotice } : {}), isolated_git_approval: isolatedGit && this.config.bypassPermissions ? "validated" : "manual", message: "This task is accepted and owned by its worker. Continue any other independent, authorized handoffs and required report decisions in the current dispatch phase, then finish the turn. app_task_result will arrive when this worker finishes." }, true);
     } else if (tool === "app_send_message" && typeof args.task_id === "string" && typeof args.message === "string" && args.message && this.core.get(args.task_id)) {
       if (this.core.inPluginTurn) {
         return awaitWorkerTool(async () => {

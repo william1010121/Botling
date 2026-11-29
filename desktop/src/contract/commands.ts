@@ -2,7 +2,7 @@
 import { z } from "zod";
 import { ContractId, CARD_SAVE_LIMIT, FILE_DATA_LIMIT } from "./editor-card";
 import { BotId, Engine, AnswerTarget, MESSAGE_TEXT_LIMIT, QUESTION_OPTIONS_MAX, QUESTION_OPTION_INDEX } from "./views";
-import { SettingsChange, PluginName, Effort, ModelId } from "./views-settings";
+import { SettingsChange, PluginName, Effort, ModelId, WorkerPreference } from "./views-settings";
 import { SkillName } from "./skills";
 import { ExternalMcpHash, ExternalMcpName, ExternalMcpSource } from "./external-mcp";
 
@@ -459,6 +459,8 @@ const BASE_COMMANDS = [
   /** Changes a bot's model, effort, subagents' model or Codex model (null: the default); a running head keeps its own until it next wakes. */
   z.strictObject({
     type: z.literal("bot.configure"), botId, model: ModelId.nullable().optional(), effort: Effort.nullable().optional(),
+    codexWorkerFast: z.boolean().nullable().optional(),
+    workerOverride: WorkerPreference.nullable().optional(),
     subagentModel: ModelId.nullable().optional(), subagentEffort: Effort.nullable().optional(), codexModel: ModelId.nullable().optional(), agyModel: ModelId.nullable().optional(),
     /** Its Antigravity workers' model and effort (null: the same as its Antigravity head). */
     agyWorkerModel: ModelId.nullable().optional(), agyWorkerEffort: Effort.nullable().optional(),

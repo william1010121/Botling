@@ -5,10 +5,11 @@ import React, { useEffect, useState } from "react";
 import type { BotSettingsView, BotView, SettingsView } from "../contract";
 import type { Client } from "./client";
 import { ModelPicker, useModelDiscovery } from "./ModelPicker";
+import { FOLLOW_HEAD, WorkerFields, workerWords } from "./ModelsWorkers";
 import { BotSkills } from "./BotSkills";
 import { BotExternalMcp } from "./BotExternalMcp";
 import { Group, Row, SelectSetting, Toggle, claudeCustom, effortOptions, why } from "./settings-controls";
-import { choiceLabel, defaultsChange, sameAsHead, engineChoices, ENGINE_NAMES, FIELD_LABELS, type ChoiceRow, type ConfigureChange, type EngineId } from "./bot-defaults";
+import { choiceLabel, defaultsChange, engineChoices, ENGINE_NAMES, FIELD_LABELS, type ChoiceRow, type ConfigureChange, type EngineId } from "./bot-defaults";
 
 export function BotSettings({ client, bot, settings = null, onOpenAppSettings, onOpenSkills }: { client: Client; bot: BotView; settings?: SettingsView | null; onOpenAppSettings?: () => void; onOpenSkills?: () => void }) {
   const [problem, setProblem] = useState<string | null>(null);
@@ -42,8 +43,8 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
     void client.request({ type: "heads.set", botId: bot.id, engines: next }).then(() => client.request({ type: "bot.settings", botId: bot.id })).then(setView, (failure) => onProblem(why(failure)));
   };
   if (!view) return null;
+  const words = workerWords(settings?.effectiveLanguage);
   const two = view.engines.length > 1;
-  const workers = view.codexWorkers ?? { model: null, effort: null, fast: null };
   /** The control of one row: what it shows and the change it makes. */
   const control = (row: ChoiceRow): React.ReactNode => {
     const name = ENGINE_NAMES[row.engine];
@@ -51,22 +52,13 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
     const value = typeof row.value === "string" ? row.value : null;
     const effort = (blank: string, onChange: (level: BotSettingsView["effort"]) => void) =>
       <SelectSetting label={label} blank={blank} options={effortOptions(row.engine)} value={value} onChange={(level) => onChange(level as BotSettingsView["effort"])} />;
-    // What "Same as head" is in this bot: its head's model (by the engine's own name for it) or effort.
-    const modelName = (id: string) => { const found = discovery[row.engine].result; return found?.status === "ready" ? found.models.find((m) => m.id === id)?.name : null; };
-    const head = (field: "workerModel" | "workerEffort") => sameAsHead(view, row.engine, field, modelName);
     switch (`${row.engine}.${row.field}`) {
       // Models: what the engine reports, with its loading state, Refresh and a saved ID kept when the list lacks it.
       case "claude.model": return <ModelPicker label={label} blank="Claude default" discovery={discovery.claude} value={value} custom={claudeCustom} onChange={(model) => configure({ model })} />;
-      case "claude.workerModel": return <ModelPicker label={label} blank={head("workerModel")} discovery={discovery.claude} value={value} subagents custom={claudeCustom} onChange={(subagentModel) => configure({ subagentModel })} />;
-      case "claude.workerEffort": return effort(head("workerEffort"), (subagentEffort) => configure({ subagentEffort }));
       case "codex.model": return <ModelPicker label={label} blank="Codex default" discovery={discovery.codex} value={value} onChange={(codexModel) => configure({ codexModel })} />;
-      case "codex.workerModel": return <ModelPicker label={label} blank={head("workerModel")} discovery={discovery.codex} value={value} onChange={(model) => configure({ codexWorkers: { ...workers, model } })} />;
-      case "codex.workerEffort": return effort(head("workerEffort"), (level) => configure({ codexWorkers: { ...workers, effort: level ?? null } }));
       case "codex.workerFast": return <SelectSetting label={label} blank="Same as head" options={[{ id: "fast", label: "Fast" }, { id: "standard", label: "Standard" }]} value={row.value === true ? "fast" : row.value === false ? "standard" : null}
-        onChange={(choice) => configure({ codexWorkers: { ...workers, fast: choice === null ? null : choice === "fast" } })} />;
+        onChange={(choice) => configure({ codexWorkerFast: choice === null ? null : choice === "fast" })} />;
       case "agy.model": return <ModelPicker label={label} blank="Antigravity default" discovery={discovery.agy} value={value} onChange={(agyModel) => configure({ agyModel })} />;
-      case "agy.workerModel": return <ModelPicker label={label} blank={head("workerModel")} discovery={discovery.agy} value={value} onChange={(agyWorkerModel) => configure({ agyWorkerModel })} />;
-      case "agy.workerEffort": return effort(head("workerEffort"), (agyWorkerEffort) => configure({ agyWorkerEffort }));
       default: return effort("Default", (level) => configure({ efforts: { [row.engine]: level } }));
     }
   };
@@ -88,8 +80,15 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
           </Row>
         </Group>
       )}
+      <Group title={words.own}>
+        <Row label={words.mode}><select aria-label={words.mode} value={view.workerOverride ? "custom" : "global"}
+          onChange={event => configure({ workerOverride: event.target.value === "custom" ? settings?.workerDefault ?? FOLLOW_HEAD : null })}>
+          <option value="global">{words.global}</option><option value="custom">{words.custom}</option>
+        </select></Row>
+        {view.workerOverride && <WorkerFields words={words} client={client} botId={bot.id} value={view.workerOverride} save={workerOverride => configure({ workerOverride })} />}
+      </Group>
       {view.engines.map((engine) => {
-        const rows = engineChoices(view, settings, engine);
+        const rows = engineChoices(view, settings, engine).filter(row => row.field !== "workerModel" && row.field !== "workerEffort");
         const own = rows.some((row) => row.own);
         return (
           <Group key={engine} title={ENGINE_NAMES[engine]} className="bot-engine"

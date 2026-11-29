@@ -1,4 +1,5 @@
 // BotSettings (M7-S48): heads, engine switching/handoff, model & effort settings.
+import { WorkerPreference } from "../../contract/views-settings";
 import { collaborationChanged } from "../prompt-arch/notes";
 import { ContractError, type BotSettingsView, type ResultOf } from "../../contract";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
@@ -101,23 +102,77 @@ export class BotSettings {
     return { engines: settings.engines };
   }
 
+  /** Legacy bot.json did not distinguish a copied default from a deliberate selection of the same value.
+   * Compare against the app values frozen at adoption, even for a bot first opened after a restart. */
+  workerOverride(saved = this.owner.store.loadSettings(), launch = this.options.launch?.()): WorkerPreference | null {
+    if (saved.workerOverride === "global") return null;
+    const explicit = WorkerPreference.safeParse(saved.workerOverride);
+    if (explicit.success) return explicit.data;
+    const previous = launch?.previousWorkerDefaults;
+    if (!launch?.workerDefault || !previous || typeof previous !== "object") return null;
+    const baseline = previous as Record<string, unknown>;
+    const codex = codexWorkerDefaults(saved.codexWorkers);
+    const choices = {
+      claude: { model: saved.subagentModel ?? null, effort: saved.subagentEffort ?? null },
+      codex: { model: codex.model, effort: codex.effort },
+      agy: { model: saved.agyWorkerModel ?? null, effort: saved.agyWorkerEffort ?? null },
+    };
+    const providers: Engine[] = ["claude", "codex", "agy"];
+    const preferred = providers.find(provider => provider === baseline.preferred);
+    for (const provider of new Set([...(preferred ? [preferred] : []), ...providers])) {
+      const old = baseline[provider];
+      if (!old || typeof old !== "object" || !("model" in old) || !("effort" in old)) continue;
+      const choice = choices[provider];
+      if (choice.model === old.model && choice.effort === old.effort) continue;
+      const parsed = WorkerPreference.safeParse({ provider, ...choice, effort: provider === "codex" && choice.effort === "max" ? "xhigh" : choice.effort });
+      if (parsed.success) return parsed.data;
+    }
+    return null;
+  }
+
+  workerRoute(coordinator: Engine) {
+    const launch = this.options.launch?.();
+    const preference = this.workerOverride(this.owner.store.loadSettings(), launch) ?? launch?.workerDefault;
+    if (preference) return { engine: preference.provider ?? coordinator, model: preference.model, effort: preference.effort, configured: true };
+    return launch?.workerRoutes?.[coordinator];
+  }
+
   /** Its own choices in bot.json (1.x's `model`, `effort`, `subagentModel`, `codexWorkers`). */
-  choices(): { model: string | null; effort: string | null; efforts: EngineEfforts; subagentModel: string | null; subagentEffort: string | null; codexWorkers: { model: string | null; effort: string | null; fast: boolean | null } | null; agyWorkerModel: string | null; agyWorkerEffort: string | null } {
+  choices(appManaged = false): { model: string | null; effort: string | null; efforts: EngineEfforts; subagentModel: string | null; subagentEffort: string | null; codexWorkers: { model: string | null; effort: string | null; fast: boolean | null } | null; agyWorkerModel: string | null; agyWorkerEffort: string | null } {
     const settings = this.store.loadSettings();
     const pick = (value: unknown, list: readonly string[]) => (typeof value === "string" && list.includes(value) ? value : null);
     const workers = codexWorkerDefaults(settings.codexWorkers);
+    const launch = this.options.launch?.();
+    const unified = this.workerOverride(settings, launch) ?? launch?.workerDefault;
+    const baseline = launch?.previousWorkerDefaults;
+    const keepLegacy = (engine: Engine) => {
+      if (!unified || (engine === "claude" && !appManaged && launch?.claudeWorkers === "native")) return true;
+      if (settings.workerOverride !== undefined || !baseline || typeof baseline !== "object") return false;
+      // If more than one provider differed, an explicit handoff to another provider retains its old choices.
+      if (unified.provider === engine || !Object.hasOwn(baseline, engine)) return false;
+      const old = (baseline as Record<string, unknown>)[engine];
+      if (!old || typeof old !== "object" || !("model" in old) || !("effort" in old)) return false;
+      const model = engine === "claude" ? settings.subagentModel : engine === "agy" ? settings.agyWorkerModel : workers.model;
+      const effort = engine === "claude" ? settings.subagentEffort : engine === "agy" ? settings.agyWorkerEffort : workers.effort;
+      return (model ?? null) !== old.model || (effort ?? null) !== old.effort;
+    };
+    if (!keepLegacy("codex")) {
+      // Unified model/effort travel with each new handoff. Native launch fallbacks must not revive copied defaults.
+      workers.model = null;
+      workers.effort = null;
+    }
     return {
       model: typeof settings.model === "string" ? settings.model : null,
       effort: pick(settings.effort, ["low", "medium", "high", "xhigh", "max"]),
       // Each engine's own effort, the old single one standing in where an engine has none.
       efforts: effortsFor(settings),
-      subagentModel: typeof settings.subagentModel === "string" ? settings.subagentModel : null,
-      subagentEffort: pick(settings.subagentEffort, EFFORTS_BY_ENGINE.claude),
+      subagentModel: keepLegacy("claude") && typeof settings.subagentModel === "string" ? settings.subagentModel : null,
+      subagentEffort: !keepLegacy("claude") ? null : pick(settings.subagentEffort, EFFORTS_BY_ENGINE.claude),
       // None set: Codex's own config (~/.codex/config.toml).
       codexWorkers: workers.model || workers.effort || workers.fast !== null ? workers : null,
       // Antigravity workers' own model and effort; none: the same as its Antigravity head (agy-workers.ts).
-      agyWorkerModel: typeof settings.agyWorkerModel === "string" && settings.agyWorkerModel.trim() ? settings.agyWorkerModel.trim() : null,
-      agyWorkerEffort: pick(settings.agyWorkerEffort, EFFORTS_BY_ENGINE.agy),
+      agyWorkerModel: keepLegacy("agy") && typeof settings.agyWorkerModel === "string" && settings.agyWorkerModel.trim() ? settings.agyWorkerModel.trim() : null,
+      agyWorkerEffort: !keepLegacy("agy") ? null : pick(settings.agyWorkerEffort, EFFORTS_BY_ENGINE.agy),
     };
   }
 
@@ -139,16 +194,22 @@ export class BotSettings {
    * set every bot): written into its bot.json and its other head's; a head already running keeps its own
    * until it next wakes, as with its own settings.
    */
-  applyEngineDefaults(change: { subagentModel?: string | null; subagentEffort?: string | null; codexWorkers?: Record<string, unknown> | undefined; agyWorkerModel?: string | null; agyWorkerEffort?: string | null }) {
+  applyEngineDefaults(change: { codexWorkerFast?: boolean | null; subagentModel?: string | null; subagentEffort?: string | null; codexWorkers?: Record<string, unknown> | undefined; agyWorkerModel?: string | null; agyWorkerEffort?: string | null }) {
     const owner = this.owner;
     if (owner.readOnly) return;
     for (const store of owner.members.map(bot => bot.store)) {
       if (change.subagentModel !== undefined) store.saveSetting("subagentModel", change.subagentModel ?? undefined);
       if (change.subagentEffort !== undefined) store.saveSetting("subagentEffort", change.subagentEffort ?? undefined);
+      if (change.codexWorkerFast !== undefined) this.saveWorkerFast(store, change.codexWorkerFast);
       if ("codexWorkers" in change) store.saveSetting("codexWorkers", change.codexWorkers);
       if (change.agyWorkerModel !== undefined) store.saveSetting("agyWorkerModel", change.agyWorkerModel ?? undefined);
       if (change.agyWorkerEffort !== undefined) store.saveSetting("agyWorkerEffort", change.agyWorkerEffort ?? undefined);
     }
+  }
+
+  private saveWorkerFast(store: BotStore, fast: boolean | null) {
+    const current = codexWorkerDefaults(store.loadSettings(true).codexWorkers);
+    if (current.fast !== fast) store.saveSetting("codexWorkers", codexWorkersJSON({ ...current, fast }));
   }
 
   /** What the bot's settings page shows. */
@@ -156,6 +217,7 @@ export class BotSettings {
     const owner = this.owner;
     const choices = owner.choices();
     return {
+      workerOverride: owner.settings.workerOverride(),
       botId: owner.id, engines: [...owner.headsSettings.engines] as Engine[],
       primary: owner.headsSettings.answerWith && owner.headsSettings.answerWith !== "both" ? owner.headsSettings.answerWith : null,
       primaryEffective: resolvePrimary(owner.headsSettings, owner.group.appPrimary()),
@@ -168,7 +230,7 @@ export class BotSettings {
   }
 
   /** Changes its own choices; a head already running keeps its own until it next wakes. */
-  configure(change: { agyModel?: string | null; agyWorkerModel?: string | null; agyWorkerEffort?: string | null; codexWorkers?: { model: string | null; effort: string | null; fast: boolean | null } | null; model?: string | null; effort?: string | null; subagentModel?: string | null; subagentEffort?: string | null; codexModel?: string | null; primary?: Engine | null; efforts?: Partial<Record<Engine, string | null>> }): BotSettingsView {
+  configure(change: { codexWorkerFast?: boolean | null; workerOverride?: BotSettingsView["workerOverride"]; agyModel?: string | null; agyWorkerModel?: string | null; agyWorkerEffort?: string | null; codexWorkers?: { model: string | null; effort: string | null; fast: boolean | null } | null; model?: string | null; effort?: string | null; subagentModel?: string | null; subagentEffort?: string | null; codexModel?: string | null; primary?: Engine | null; efforts?: Partial<Record<Engine, string | null>> }): BotSettingsView {
     const owner = this.owner;
     if (owner.readOnly) throw new ContractError("conflict", owner.problem ?? "Read-only.");
     const before = owner.settingsView();
@@ -192,6 +254,8 @@ export class BotSettings {
     for (const key of ["model", "effort", "subagentModel", "subagentEffort", "agyModel", "agyWorkerModel", "agyWorkerEffort"] as const) {
       if (change[key] !== undefined) owner.store.saveSetting(key, change[key] ?? undefined);
     }
+    if (change.codexWorkerFast !== undefined) this.saveWorkerFast(owner.store, change.codexWorkerFast);
+    if (change.workerOverride !== undefined) owner.store.saveSetting("workerOverride", change.workerOverride ?? "global");
     if (change.codexWorkers !== undefined) owner.store.saveSetting("codexWorkers", change.codexWorkers ? codexWorkersJSON(change.codexWorkers) : undefined);
     if (change.codexModel !== undefined) {
       owner.headsSettings.codexModel = change.codexModel ?? null;
@@ -209,7 +273,7 @@ export class BotSettings {
       else if (claude) owner.add({ id: newId(), role: "divider", text: `Switched to ${model}`, date: toSwiftDate() });
     }
     if (change.efforts) {
-      const saved = owner.store.loadSettings().efforts;
+      const saved = owner.store.loadSettings(true).efforts;
       const merged: Record<string, unknown> = { ...(saved && typeof saved === "object" && !Array.isArray(saved) ? saved as Record<string, unknown> : {}) };
       for (const [engine, level] of Object.entries(change.efforts)) { if (level === undefined) continue; if (level === null) delete merged[engine]; else merged[engine] = level; }
       owner.store.saveSetting("efforts", Object.keys(merged).length ? merged : undefined);

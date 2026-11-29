@@ -226,7 +226,7 @@ describe("the ⚙ popover", () => {
     expect(panel().querySelector(".session-title")?.textContent).toBe("This bot · botling");
     const selects = [...panel().querySelectorAll<HTMLSelectElement>(".session-grid > .session-select")];
     expect(selects.map((s) => [s.dataset.field, s.value])).toEqual([
-      ["claude.head.model", "opus"], ["claude.head.effort", "medium"], ["claude.workers.model", "sonnet"], ["claude.workers.effort", "high"]]);
+      ["claude.head.model", "opus"], ["claude.head.effort", "medium"]]);
     expect([...panel().querySelectorAll<HTMLOptionElement>('[data-field="claude.head.model"] option')].map((o) => o.textContent)).toEqual(["Default", "Opus 5.5", "Sonnet 5.5"]);
     // No skills, no session-versus-default switch.
     expect(panel().textContent).not.toMatch(/skill/i);
@@ -239,11 +239,7 @@ describe("the ⚙ popover", () => {
     await flush();
     pick(panel().querySelector('[data-field="claude.head.effort"]')!, "high");
     await flush();
-    pick(panel().querySelector('[data-field="claude.workers.model"]')!, "");
-    await flush();
-    pick(panel().querySelector('[data-field="claude.workers.effort"]')!, "low");
-    await flush();
-    expect(writes).toEqual([{ model: "sonnet" }, { efforts: { claude: "high" } }, { subagentModel: null }, { subagentEffort: "low" }]);
+    expect(writes).toEqual([{ model: "sonnet" }, { efforts: { claude: "high" } }]);
   });
 
   it("a second change waits while one is being saved (and the send button is held)", async () => {
@@ -253,7 +249,7 @@ describe("the ⚙ popover", () => {
     pick(panel().querySelector('[data-field="claude.head.model"]')!, "sonnet");
     expect(session.blocked("B")).toBe(true);
     void session.save({ model: "opus" });
-    void session.save({ subagentModel: null });
+    void session.save({ effort: null });
     expect(calls).toEqual([{ model: "sonnet" }]);
     release(settings({ model: "sonnet" }));
     await flush();
@@ -267,18 +263,10 @@ describe("the ⚙ popover", () => {
     expect(panel().querySelector('.session-status[role="alert"]')?.textContent).toBe("no such model");
   });
 
-  it("keeps the other engines' workers in one folded row (icons, a note), opening to their own rows", async () => {
-    const { panel, writes } = await popover({}, settings({ codexWorkers: { model: "gpt-x", effort: null, fast: true } }));
-    const toggle = panel().querySelector<HTMLButtonElement>(".session-more-toggle")!;
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle.querySelector('svg[data-engine="codex"]')).not.toBeNull();
-    expect(toggle.title).toBe("Other workers");
-    expect(panel().querySelector(".session-others")).toBeNull();
-    toggle.click();
-    pick(panel().querySelector('[data-field="codex.workers.effort"]')!, "high");
-    await flush();
-    // The Codex workers' other choices (model, fast mode) are kept when one changes.
-    expect(writes).toEqual([{ codexWorkers: { model: "gpt-x", effort: "high", fast: true } }]);
+  it("leaves worker configuration to the full bot settings", async () => {
+    const { panel } = await popover();
+    expect(panel().querySelector('[data-side="workers"]')).toBeNull();
+    expect(panel().querySelector(".session-full")).not.toBeNull();
   });
 
   it("'Full settings…' opens the bot's settings page and closes the popover", async () => {
@@ -301,7 +289,7 @@ describe("the ⚙ popover", () => {
 
   it("rows follow the bot's primary engine, and effort levels follow the model", () => {
     const rows = sessionRows(settings({ engines: ["codex", "claude"], primaryEffective: "codex", codexModel: "gpt-x" }));
-    expect([rows.head.engine, rows.workers.engine, rows.others.map((row) => row.engine)]).toEqual(["codex", "codex", ["claude"]]);
+    expect(rows.head.engine).toBe("codex");
     expect(rows.head.modelChange("m")).toEqual({ codexModel: "m" });
     expect(effortLevels("agy", null, catalog())).toEqual(["low", "medium", "high"]);
     expect(effortLevels("claude", "opus", catalog(["low", "max"]))).toEqual(["low", "max"]);
@@ -310,7 +298,7 @@ describe("the ⚙ popover", () => {
   });
 
   it("the chat page's relay lets exactly these fields through, and the full-settings command is routed", () => {
-    expect([...COMPOSER_MODEL_KEYS].sort()).toEqual(["agyModel", "agyWorkerEffort", "agyWorkerModel", "codexModel", "codexWorkers", "effort", "efforts", "model", "subagentEffort", "subagentModel"]);
+    expect([...COMPOSER_MODEL_KEYS].sort()).toEqual(["agyModel", "codexModel", "effort", "efforts", "model"]);
     const frame = readFileSync(join(__dirname, "../../src/renderer/chat-frame/ChatFrame.tsx"), "utf8");
     expect(frame).toContain('"botSettings"');
     expect(frame).toContain("const change = composerModelChange(action.value);\n              if (!change) throw new Error('Invalid model setting');");
@@ -327,7 +315,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("review probes (bot/compact-ui-chat)", () => {
   it("the relay takes only a plain object of the listed fields: primary, prototype keys, arrays and empty changes are refused", () => {
-    expect(composerModelChange({ subagentModel: "sonnet", efforts: { claude: "high" } })).toEqual({ subagentModel: "sonnet", efforts: { claude: "high" } });
+    expect(composerModelChange({ subagentModel: "sonnet" })).toBeNull();
     for (const bad of [{ primary: "codex" }, { model: "opus", primary: "codex" }, JSON.parse('{"__proto__":{"model":"x"}}'), JSON.parse('{"constructor":1}'), { toString: 1 }, {}, [], ["model"], null, undefined, "model", 3])
       expect(composerModelChange(bad), JSON.stringify(bad)).toBeNull();
   });
@@ -422,8 +410,7 @@ describe("review probes (bot/compact-ui-chat)", () => {
     for (const answer of catalogB) answer({ status: "ready", message: "", models: [{ id: "only-b", name: "Only B", isDefault: true, efforts: null }] });
     saveB(settings({ botId: "B", model: "haiku" }));
     await flush();
-    // Any redraw (here: opening the other workers' row) draws what C's popover holds.
-    root.querySelector<HTMLButtonElement>(".session-more-toggle")!.click();
+    // Late results from B leave C’s visible choices intact.
     const model = root.querySelector<HTMLSelectElement>('[data-field="claude.head.model"]')!;
     expect([...model.options].map((o) => o.value)).toEqual(["", "opus", "sonnet"]);
     expect(model.value).toBe("");

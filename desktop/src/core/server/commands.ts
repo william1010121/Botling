@@ -9,7 +9,7 @@ import { discoveryFailure } from "../agent/model-discovery";
 import { agyRuntimeStatus, validateAgyRuntimePath } from "../agy-runtime-settings";
 import { writeIncoming } from "../attachments";
 import { botChoicesFromDefaults, engineDefaultsFor } from "../engine-defaults";
-import { appliedCodexWorkers, applySetting, codexWorkersJSON, readSettings, settingsView, writeSettings } from "../settings";
+import { appliedCodexWorkers, applySetting, codexWorkersJSON, readSettings, settingsView, writeSettings, type RawSettings } from "../settings";
 import { claudeAutoCompactWindow, codexConfigFile } from "../engine-files";
 import { attachmentFile as attachmentLinkFile } from "../../contract/attachment-url";
 import { lineHasLink } from "../../browser-tab-menu";
@@ -25,6 +25,9 @@ import { type ShownChat } from "../workspace";
 import { ExternalMcpService } from "../external-mcp-service";
 import { agentContributions } from "../plugins/agent-contributions";
 import { pluginMcpServers } from "../agent/engine-layer";
+
+/** The current global Codex operation and the bot IDs it has yet to acknowledge. */
+type PendingCodexDefaults = { fastOnly: boolean; remaining: string[] };
 
 export class CoreCommands {
   constructor(private readonly host: Core) {}
@@ -207,7 +210,16 @@ export class CoreCommands {
       case "externalMcp.setBot": this.checkBot(cmd.botId); return this.externalMcp.setBot(cmd.botId, cmd.name, cmd.source, cmd.on, cmd.configHash);
       case "bot.configure": {
         const { type: _type, botId, ...change } = cmd;
-        return this.bot(botId).configure(change);
+        const bot = this.bot(botId);
+        if (change.codexWorkerFast !== undefined || change.codexWorkers !== undefined) {
+          const file = Layout.settings(this.options.dataDir);
+          const raw = readSettings(file, true);
+          const pending = this.pendingCodexDefaults(raw);
+          // Finish and durably acknowledge the earlier global write before this later local write.
+          // A crash on either side of the acknowledgement leaves the two operations in causal order.
+          if (pending?.remaining.includes(bot.id)) this.syncCodexBot(file, raw, pending, bot.id);
+        }
+        return bot.configure(change);
       }
       case "bot.restart": return this.bot(cmd.botId).restartNow();
       case "files.add": this.bot(cmd.botId); return { files: this.pending.addPaths(cmd.botId, cmd.paths) };
@@ -367,13 +379,44 @@ export class CoreCommands {
     return { applied, failed };
   }
 
+  private pendingCodexDefaults(raw: RawSettings): PendingCodexDefaults | null {
+    const value = raw.pendingCodexWorkerDefaults;
+    // The old boolean carried no per-bot progress.
+    if (value === true) return { fastOnly: !!settingsView(raw).workerDefault, remaining: [...this.bots.keys()] };
+    if (!value || typeof value !== "object" || !("fastOnly" in value) || typeof value.fastOnly !== "boolean" ||
+        !("remaining" in value) || !Array.isArray(value.remaining) || !value.remaining.every(id => typeof id === "string")) return null;
+    return { fastOnly: value.fastOnly, remaining: value.remaining };
+  }
+
+  private syncCodexBot(file: string, raw: RawSettings, pending: PendingCodexDefaults, botId: string) {
+    const workers = appliedCodexWorkers(raw);
+    this.bots.get(botId)?.applyEngineDefaults(pending.fastOnly ? { codexWorkerFast: workers.fast } : { codexWorkers: codexWorkersJSON(workers) });
+    // If this checkpoint fails, only an unacknowledged write can replay. A local Codex edit
+    // also passes through this checkpoint, so no later accepted edit can be overwritten.
+    pending.remaining = pending.remaining.filter(id => id !== botId);
+    if (pending.remaining.length) raw.pendingCodexWorkerDefaults = pending;
+    else delete raw.pendingCodexWorkerDefaults;
+    writeSettings(file, raw);
+  }
+
   /** One change on the Settings page: saved in settings.json (other keys kept), then told to every window. */
   changeSetting(change: SettingsChange): SettingsView {
     const file = Layout.settings(this.options.dataDir);
-    const before = readSettings(file);
+    const codexChange = change.key === "codexWorkers" || change.key === "codexWorkersFollow";
+    const before = readSettings(file, codexChange);
     const developerBefore = this.developerProject();
     if (change.key === "agyAcpPath" && change.value?.trim()) validateAgyRuntimePath(change.value.trim(), this.options.dataDir);
     const next = applySetting(before, change);
+    let pending = codexChange ? this.pendingCodexDefaults(before) : null;
+    if (codexChange) {
+      const fastOnly = !!settingsView(next).workerDefault;
+      const workers = appliedCodexWorkers(next);
+      const previous = appliedCodexWorkers(before);
+      const changed = fastOnly ? workers.fast !== previous.fast : JSON.stringify(workers) !== JSON.stringify(previous);
+      if (changed) pending = { fastOnly, remaining: [...this.bots.keys()] };
+      if (pending?.remaining.length) next.pendingCodexWorkerDefaults = pending;
+      else delete next.pendingCodexWorkerDefaults;
+    }
     writeSettings(file, next);
     if (change.key === "agyBypassPermissions" && before.agyBypassPermissions !== change.value) changeAgyPermissions(change.value);
     // botling.dev gives builds a fresh start after failures when developer mode is turned on again, and tells the developer
@@ -383,22 +426,22 @@ export class CoreCommands {
       this.plugins.event("developerChanged", { before: developerBefore?.id ?? null, now: developerNow?.id ?? null, turnedOn: change.key === "developerMode" && change.value === true });
     }
     // The engine defaults go to every bot at once (`setSubagentModelDefault`, `setCodexWorkerDefaults`).
-    const model = settingsView(next).subagentModel;
-    if (change.key === "subagentModel" && model !== settingsView(before).subagentModel) {
+    const current = settingsView(next);
+    const model = current.subagentModel;
+    if (!current.workerDefault && change.key === "subagentModel" && model !== settingsView(before).subagentModel) {
       for (const bot of this.bots.values()) bot.applyEngineDefaults({ subagentModel: model });
     }
     const subagentEffort = settingsView(next).subagentEffort;
-    if (change.key === "subagentEffort" && subagentEffort !== settingsView(before).subagentEffort) {
+    if (!current.workerDefault && change.key === "subagentEffort" && subagentEffort !== settingsView(before).subagentEffort) {
       for (const bot of this.bots.values()) bot.applyEngineDefaults({ subagentEffort });
     }
-    const workers = appliedCodexWorkers(next);
-    if ((change.key === "codexWorkers" || change.key === "codexWorkersFollow") && JSON.stringify(workers) !== JSON.stringify(appliedCodexWorkers(before))) {
-      for (const bot of this.bots.values()) bot.applyEngineDefaults({ codexWorkers: codexWorkersJSON(workers) });
+    if (pending) {
+      for (const botId of pending.remaining) this.syncCodexBot(file, next, pending, botId);
     }
     // The Antigravity workers' defaults go to every bot as the Claude subagents' do (each worker reads its bot's at its start).
     for (const key of ["agyWorkerModel", "agyWorkerEffort"] as const) {
       const now = settingsView(next)[key];
-      if (change.key === key && now !== settingsView(before)[key]) for (const bot of this.bots.values()) bot.applyEngineDefaults({ [key]: now });
+      if (!current.workerDefault && change.key === key && now !== settingsView(before)[key]) for (const bot of this.bots.values()) bot.applyEngineDefaults({ [key]: now });
     }
     if (change.key === "defaultPrimaryEngine" || change.key === "defaultEngines") for (const bot of this.bots.values()) bot.views.appPrimaryChanged();
     if (change.key === "claudeWorkerLimit") for (const bot of this.bots.values()) bot.views.claudeWorkerLimitChanged();

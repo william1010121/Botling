@@ -59,7 +59,9 @@ export interface WorkerCoreOptions {
   adapters: WorkerAdapter[];
   /** IDs returned by this bot's last successful discovery of the destination engine. */
   advertisedModel?: (engine: Engine, id: string) => boolean;
-  workerRoute?: () => { engine: Engine; model: string | null } | undefined;
+  workerRoute?: () => { engine: Engine; model: string | null; effort?: string | null; configured?: boolean } | undefined;
+  /** Live choices for a different destination, when the coordinator's own adapter cached its launch settings. */
+  alternateWorkerDefaults?: (engine: Engine) => { model: string | null; effort: string | null };
   /** M7-O04 (F6): called around every app_handoff with the handoff itself as `run`; it may refuse (throw) or change `args`. Absent: `run`. */
   admit?(kind: WorkerAdapterKind, args: HandoffArgs, run: (startedBy?: StartedBy) => Promise<HandoffResult>): Promise<HandoffResult>;
   /** M7-O05 (item 5): called with every app_send_message once the worker is found. Undefined: not gated, the message goes on as the coordinator's own. Else the
@@ -435,7 +437,11 @@ export class WorkerCore implements WorkerHost {
   get inPluginTurn(): boolean { return this.options.pluginTurn?.() === true; }
 
   isAdvertisedModel(engine: Engine, id: string): boolean {
-    return !this.inPluginTurn && this.options.advertisedModel?.(engine, id) === true;
+    if (this.inPluginTurn) return false;
+    if (this.options.advertisedModel?.(engine, id)) return true;
+    // The local worker settings may select an exact runtime ID newer than the CLI catalog.
+    const choice = this.options.workerRoute?.();
+    return choice?.configured === true && choice.engine === engine && choice.model === id;
   }
 
   /** Resolve the destination before the provider validates its own arguments. Continuations use the ledger. */
@@ -445,7 +451,9 @@ export class WorkerCore implements WorkerHost {
     const adapter = this.options.adapters.find(candidate => candidate.engine === engine && candidate.kind !== "component-editor");
     if (!adapter) throw new Error("Unsupported worker engine.");
     const model = args.model ?? (engine === fallback?.engine ? fallback?.model : undefined);
-    return { kind: adapter.kind, args: { ...args, engine, ...(model ? { model } : {}) } };
+    const effort = args.effort ?? (engine === fallback?.engine ? fallback?.effort : undefined);
+    const alternateDefaults = fallback?.configured && adapter.engine !== fallback.engine ? this.options.alternateWorkerDefaults?.(adapter.engine) : undefined;
+    return { kind: adapter.kind, configured: fallback?.configured === true, alternateDefaults, args: { ...args, engine, ...(model ? { model } : {}), ...(effort ? { effort } : {}) } };
   }
 
   /** app_handoff: a new worker on `adapter`, its first run started. Throws the refusal (nothing recorded). */
