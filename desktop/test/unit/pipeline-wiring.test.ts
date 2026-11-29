@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { AgyAcpHead } from "../../src/core/agent/agy-acp";
 import { ClaudeHead, headArguments } from "../../src/core/agent/head";
 import { ClaudeWorkerAdapter } from "../../src/core/agent/claude-workers";
 import { saveProjectRow } from "../../src/core/projects";
@@ -24,20 +25,20 @@ const step: ResolvedStep = {
   id: "inspect", engine: "claude", model, effort: null, task: "Inspect the workspace", needs: [], access: "read",
 };
 
-function fixture() {
+function fixture(bypassPermissions = true) {
   const dataDir = tempDir("pipeline-app");
   const folder = tempDir("pipeline-workspace");
   const id = randomUUID().toUpperCase();
   saveProjectRow(dataDir, { id, name: "Pipeline project", folder, avatar: "triangle" });
-  writeSettings(Layout.settings(dataDir), { agyBypassPermissions: true });
-  const agyConfig = vi.fn<NonNullable<ConstructorParameters<typeof Core>[0]["agyConfig"]>>(() => {
-    throw new Error("Test ends at runtime configuration");
+  writeSettings(Layout.settings(dataDir), { agyBypassPermissions: bypassPermissions });
+  const agyConfig: NonNullable<ConstructorParameters<typeof Core>[0]["agyConfig"]> = (_profile, config) => ({
+    ...config, command: "test-only", transport: "acp", acpHome: join(dataDir, "acp"),
   });
   const core = new Core({
     dataDir, deferStartup: true, routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0,
     headConfig: (profile, session) => ({
       command: "test-only", cwd: profile.folder, sessionId: session.sessionId, resume: session.resume,
-      allowedTools: ["Bash"], autoMode: true, bypassPermissions: true, pluginDirs: ["/example/plugin"],
+      allowedTools: ["Bash"], autoMode: true, bypassPermissions, pluginDirs: ["/example/plugin"],
       engineLayer: true, externalMcp: { external: { command: "test-only" } },
     }),
     engineModels: async () => ({
@@ -58,7 +59,7 @@ function fixture() {
     expect(card?.choices?.map(choice => choice.label)).toEqual(["Run pipeline", "Decline"]);
     return card!.id;
   };
-  return { core, bot, agyConfig, dataDir, folder, id, preflight, showCard };
+  return { core, bot, dataDir, folder, id, preflight, showCard };
 }
 
 it("declines through the real appNotice choice and leaves the worker unstarted", async () => {
@@ -190,6 +191,7 @@ it("launches Claude pipeline workers with an empty builtin inventory and strict 
   try {
     await worker.handoff("claude-process", { model, task: step.task });
     expect(start).toHaveBeenCalledTimes(1);
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("acceptEdits");
     expect(args).toContain("--strict-mcp-config");
     expect(args).toContain('{"disableAllHooks":true}');
     expect(args).not.toContain("--plugin-dir");
@@ -199,13 +201,45 @@ it("launches Claude pipeline workers with an empty builtin inventory and strict 
   } finally { await worker.close(); }
 });
 
-it("keeps Antigravity approval mode despite the bot's Full permission setting", async () => {
-  const { bot, agyConfig, folder, dataDir } = fixture();
+it("launches a Claude write step in bypass mode with ordinary worker tools and the approved workspace", async () => {
+  const { bot, dataDir } = fixture(false);
+  const workspace = tempDir("pipeline-worktree");
   const id = randomUUID();
-  const worker = bot.workers.pipelineWorker({ ...step, engine: "agy" }, id, folder, join(dataDir, id), () => {}, () => {});
+  const start = vi.spyOn(ClaudeHead.prototype, "start").mockImplementation(function (this: ClaudeHead) {
+    const args = headArguments(this.config);
+    expect(this.config).toMatchObject({ cwd: workspace, model });
+    expect(args[args.indexOf("--permission-mode") + 1]).toBe("bypassPermissions");
+    expect(args).not.toContain("--tools");
+    expect(args).not.toContain('{"disableAllHooks":true}');
+    expect(args[args.indexOf("--allowedTools") + 1]?.split(",")).toContain("Bash");
+    expect(args[args.indexOf("--disallowedTools") + 1]?.split(",")).toContain("Agent");
+  });
+  vi.spyOn(ClaudeHead.prototype, "send").mockImplementation(() => {});
+  const worker = bot.workers.pipelineWorker({ ...step, access: "write" }, id, workspace, join(dataDir, id), () => {}, () => {});
   try {
-    await expect(worker.handoff("agy-acp", { model, task: step.task })).rejects.toThrow("ends at runtime configuration");
-    expect(agyConfig).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ worker: true, bypassPermissions: false }));
+    await worker.handoff("claude-process", { model, task: step.task });
+    expect(start).toHaveBeenCalledTimes(1);
+  } finally { await worker.close(); }
+});
+
+it.each([
+  { access: "read", full: false },
+  { access: "write", full: true },
+] as const)("launches Antigravity $access steps with the matching worker permission policy", async ({ access, full }) => {
+  const { bot, dataDir } = fixture(!full);
+  const workspace = tempDir("pipeline-worktree");
+  const id = randomUUID();
+  const agyStep = { ...step, engine: "agy", model: "gemini-4-neon-high", access } as const;
+  const start = vi.spyOn(AgyAcpHead.prototype, "start").mockImplementation(function (this: AgyAcpHead) {
+    expect(this.config).toMatchObject({
+      worker: true, cwd: workspace, model: agyStep.model, bypassPermissions: full, pipelineReadOnly: !full,
+    });
+  });
+  vi.spyOn(AgyAcpHead.prototype, "send").mockImplementation(() => {});
+  const worker = bot.workers.pipelineWorker(agyStep, id, workspace, join(dataDir, id), () => {}, () => {});
+  try {
+    await worker.handoff("agy-acp", { model: agyStep.model, task: agyStep.task });
+    expect(start).toHaveBeenCalledTimes(1);
   } finally { await worker.close(); }
 });
 

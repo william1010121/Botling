@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join, basename } from "node:path";
 import { type SubagentRowView, type Event } from "../../contract";
 import { ClaudeHead } from "../agent/head";
+import { pipelineCapabilities } from "../agent/pipeline-access";
 import { appTools } from "../app-tools/registry";
 import { workspaceRead } from "../app-tools/read";
 import { AgyAcpAdapter } from "../agent/agy-workers";
@@ -369,25 +370,28 @@ export class BotWorkers {
 
   private foreignAdapter(engine: Engine, ownerSessionId: () => string, item: (i: CodexItem) => void,
     pipeline?: { step: ResolvedStep; cwd: string; directory: string }) {
+    const autoApprove = pipeline?.step.access === "write" && pipelineCapabilities(engine).workspaceWrite === "unsandboxed";
     if (engine === "claude") {
       const options = this.claudeOptions();
       if (!pipeline) return new ClaudeWorkerAdapter(options, (c,h) => new ClaudeHead(c,h));
       const read = workspaceRead(pipeline.cwd);
       const tools = appTools("codex").filter(tool => tool.name === "app_read");
       const adapter = new ClaudeWorkerAdapter({ ...options, cwd: () => pipeline.cwd, keepAliveMs: 1, extraDirs: () => [] },
-        (config, handlers) => new ClaudeHead({
-          ...config, tools: [], allowedTools: [], harmlessTools: [], pipelineReadOnly: true,
-          appMcp: { server: "botling", tools }, pluginDirs: [], addDirs: [], userSettings: null, engineLayer: false,
-          autoMode: false, bypassPermissions: false, allowRules: [], effort: pipeline.step.effort,
-        }, {
-          ...handlers,
-          onAppTool: async (name, args) => {
-            if (name !== "app_read") throw new Error("Unavailable to pipeline workers.");
-            const { success, payload } = read(args);
-            if (!success) throw new Error("Path unavailable in the approved workspace.");
-            return payload;
-          },
-        }));
+        (config, handlers) => autoApprove
+          ? new ClaudeHead({ ...config, addDirs: [], autoMode: false, bypassPermissions: true, effort: pipeline.step.effort }, handlers)
+          : new ClaudeHead({
+              ...config, tools: [], allowedTools: [], harmlessTools: [], pipelineReadOnly: true,
+              appMcp: { server: "botling", tools }, pluginDirs: [], addDirs: [], userSettings: null, engineLayer: false,
+              autoMode: false, bypassPermissions: false, allowRules: [], effort: pipeline.step.effort,
+            }, {
+              ...handlers,
+              onAppTool: async (name, args) => {
+                if (name !== "app_read") throw new Error("Unavailable to pipeline workers.");
+                const { success, payload } = read(args);
+                if (!success) throw new Error("Path unavailable in the approved workspace.");
+                return payload;
+              },
+            }));
       return Object.assign(adapter, { cleanup: async (record: Readonly<WorkerLedgerRecord>) => adapter.stop(record) });
     }
     const home = pipeline?.directory ?? join(this.store.directory, "worker-profiles", engine);
@@ -396,7 +400,7 @@ export class BotWorkers {
       get sessionId() { return ownerSessionId(); }, resume: false,
       processStarted: pid => this.options.ledger.record(pid),
       workerBypassPermissions: () => {
-        if (pipeline) return false;
+        if (pipeline) return autoApprove;
         const launch = this.options.launch?.();
         return launch?.agyWorkerBypassPermissions ?? launch?.agyBypassPermissions === true;
       },
@@ -410,7 +414,7 @@ export class BotWorkers {
         return new AgyAcpHead({
           ...config, acpHome: pipeline ? worker.acpHome : join(config.acpHome, "workers", basename(worker.acpHome!)),
           skillRoots: pipeline ? [] : start.skillRoots, addDirs: pipeline ? [] : this.owner.options.worktree?.()?.addDirs,
-          ...(pipeline ? { pipelineReadOnly: true, browser: undefined, effort: pipeline.step.effort } : {}),
+          ...(pipeline ? { pipelineReadOnly: !autoApprove, browser: undefined, effort: pipeline.step.effort } : {}),
         }, handlers);
       }
       const base = this.options.codexConfig?.(this.profile, { ...start, sessionId: worker.sessionId, resume: worker.resume, systemPrompt: worker.systemPrompt ?? "", workerInstructions: worker.systemPrompt ?? "", codexModel: worker.model ?? null, effort: worker.effort ?? null, routinesFile: null });
