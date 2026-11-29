@@ -423,7 +423,7 @@ export class BotWorkers {
           writableRoots: [], skillRoots: [], browser: undefined, workerFast: null,
         } : {}),
       }, { ...handlers,
-        onExit: pipeline ? exit => handlers.onExit({ ...exit, stderr: null }) : handlers.onExit,
+        onExit: pipeline ? exit => handlers.onExit({ ...exit, stderr: "" }) : handlers.onExit,
         onItem: item => {
           if (pipeline && item.kind === "result" && !item.ok) {
             handlers.onItem({ ...item, error: "Pipeline worker turn failed.", text: "" });

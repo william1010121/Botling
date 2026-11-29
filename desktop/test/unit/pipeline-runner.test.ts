@@ -70,7 +70,7 @@ describe("pipeline DAG", () => {
     });
     const finish = (handle: RunHandle, text: string) => {
       handle.emit({ type: "textWhole", text, phase: null });
-      handle.emit({ type: "end", end: { how: "normal", finalText: text, error: null, detail: null } });
+      handle.emit({ type: "end", end: { how: "normal", finalText: text, error: null, detail: "success" } });
     };
     runner.start();
     const [research, code] = await Promise.all([waiting.get("research")!.ready, waiting.get("code")!.ready]);

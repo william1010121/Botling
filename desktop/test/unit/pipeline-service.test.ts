@@ -106,7 +106,7 @@ it("retains a completed node and resumes the saved worker run after a restart", 
   await first;
   const second = fx.waitStart("second");
   fx.started[0]!.handle.emit({ type: "textWhole", text: "Complete", phase: null });
-  fx.started[0]!.handle.emit({ type: "end", end: { how: "normal", finalText: "Complete", error: null, detail: null } });
+  fx.started[0]!.handle.emit({ type: "end", end: { how: "normal", finalText: "Complete", error: null, detail: "success" } });
   await second;
   const resumed = fx.waitStart("second");
   await fx.restart();
@@ -174,7 +174,7 @@ const monitored = {
 
 const end = (handle: RunHandle, text: string, ok = true) => {
   handle.emit({ type: "textWhole", text, phase: null });
-  handle.emit({ type: "end", end: { how: ok ? "normal" : "error", finalText: text, error: ok ? null : text, detail: null } });
+  handle.emit({ type: "end", end: { how: ok ? "normal" : "error", finalText: text, error: ok ? null : text, detail: ok ? "success" : "error" } });
 };
 
 it("executes the five-step cross-engine workflow and passes the completed monitor summary to the report", async () => {
