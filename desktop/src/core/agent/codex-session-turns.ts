@@ -19,6 +19,7 @@ import { type ComponentEditorAdapter } from "./component-editor";
 import { WORKER_TOOLS } from "./codex-types";
 import { isBotTool, LIST_MODELS_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
+import { workspaceRead } from "../app-tools/read";
 import { appRoutinesCall } from "../routines";
 import { bounded, isActive as monitorActive, MONITOR_OUTPUT_LIMIT, monitorPayload, monitorSummary, type CommandMonitor } from "./monitors";
 import { toSwiftDate } from "../store/records";
@@ -66,7 +67,13 @@ export class CodexSessionTurns {
   private settling = false;
   /** The task id the next hand-off gets (its receipt is written before the core has made it). */
   nextTask: string | null = null;
+  private readWorkspace?: ReturnType<typeof workspaceRead>;
+
   constructor(private readonly host: CodexTurnsHost) {}
+
+  prepareWorkspaceRead() {
+    if (this.managed && !this.config.workerNotify) this.readWorkspace = workspaceRead(this.config.cwd);
+  }
 
   // ------------------------------------------------------------------------------------------
   // The bridge: what this half borrows from CodexSession, one forwarder per name (the whole interface between the halves)
@@ -506,6 +513,14 @@ export class CodexSessionTurns {
     if (!this.threadId || !this.managed || this.stopped || (this.finishing && tool !== "app_task_checkpoint") || params.threadId !== this.threadId) {
       const response = reply({ error: "App handoff tools are available only to the active coordinator." }, false);
       return [{ kind: "write", value: response }];
+    }
+    if (tool === "app_read") {
+      const turn = this.turn;
+      if (!turn?.id || turn.interruptAsked || params.turnId !== turn.id || !this.readWorkspace) {
+        return [{ kind: "write", value: reply({ error: "Workspace reads require the current Codex coordinator turn." }, false) }];
+      }
+      const { success, payload } = this.readWorkspace(args);
+      return [{ kind: "write", value: reply(payload, success) }];
     }
     if (tool === LIST_MODELS_TOOL) {
       const turn = this.turn;

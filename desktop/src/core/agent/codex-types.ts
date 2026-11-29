@@ -174,7 +174,7 @@ export const COORDINATOR_CONFIG = { "features.multi_agent": false, "agents.enabl
 export const MANAGED_TOOLS: Record<string, unknown>[] = codexDynamicTools(appTools("codex"));
 /** The longest hand-off the worker core takes. */
 export const MAX_HANDOFF = 64_000;
-/** Changing the tools needs a new coordinator thread (tools are fixed when a thread starts). */
+/** The current tool inventory for new coordinator threads. A resumed thread keeps its original inventory. */
 export const MANAGED_TOOL_SIGNATURE = JSON.stringify(MANAGED_TOOLS);
 /** A worker thread's one dynamic tool: app_notify_owner (fixed when its thread starts, like the coordinator's). */
 export const WORKER_TOOLS: Record<string, unknown>[] = codexDynamicTools(workerAppTools("codex"));

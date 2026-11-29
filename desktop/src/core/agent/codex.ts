@@ -84,6 +84,7 @@ export class CodexSession implements CoordinatorPort {
   private readonly turns = new CodexSessionTurns(this);
 
   constructor(readonly config: CodexConfig) {
+    this.turns.prepareWorkspaceRead();
     for (const record of config.restoredMonitors ?? []) {
       if (config.ownerSession && record.owner.toLowerCase() !== config.ownerSession.toLowerCase()) continue;
       this.monitors.set(record.id, reconcile(record));

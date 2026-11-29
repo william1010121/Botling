@@ -19,7 +19,7 @@ Every engine adapter must provide these six primitives over its simplest native 
      - `error`: fatal or recoverable transport/runtime error.
      - `usage`: token and cost accounting when reported by the engine.
 3. **Botling MCP Attachment**
-   - Attach Botling's own MCP server carrying all product tools (`desktop/src/core/app-tools/registry.ts`): orchestration (`app_handoff`, `app_send_message`, `app_cancel_task`, `app_task_checkpoint`, `app_notify_owner`), memory, Note (`app_note_*`), in-app Browser (`app_browser_*`), routines (`app_routines`), and plugin-contributed tools.
+   - Attach Botling's own MCP server carrying all product tools (`desktop/src/core/app-tools/registry.ts`): orchestration (`app_handoff`, `app_send_message`, `app_cancel_task`, `app_task_checkpoint`, `app_notify_owner`), memory, Note (`app_note_*`), in-app Browser (`app_browser_*`), routines (`app_routines`), and plugin-contributed tools. Codex coordinators can use `app_read` to read UTF-8 text or list directories within the bot’s workspace. Codex advertises it only at `thread/start`. The workspace boundary is best-effort and does not resist a concurrent writer inside the bot’s folder.
    - Product features live in Botling MCP once so engines never re-implement orchestration, Note, Browser, or plugin logic. *(Codex currently carries the same tool set via `thread/start` `dynamicTools` and should migrate toward standard MCP attachment opportunistically.)*
 4. **Unified Approval Callback (`allow / deny`)**
    - Surface tool/command approval requests to Botling and accept a binary `allow` or `deny` decision (with optional deny reason/message).

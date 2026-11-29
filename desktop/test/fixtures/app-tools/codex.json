@@ -1,6 +1,38 @@
 [
  {
   "type": "function",
+  "name": "app_read",
+  "description": "Read a UTF-8 text file or list one level of a directory in this bot's working folder. Use this to inspect the workspace directly. Files up to 1 MiB return at most 4096 Unicode characters per call. Directory entries are capped at 100 and may be truncated. Paths must stay in this folder after resolving symlinks. Secret-like names are blocked.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "path": {
+     "type": "string",
+     "minLength": 1,
+     "maxLength": 4096,
+     "description": "A path relative to this bot's working folder, or an absolute path inside that folder. Use . to list the folder itself."
+    },
+    "offset": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991,
+     "description": "File only. Zero-based Unicode character offset (default 0). Continue from next_offset until it is null."
+    },
+    "limit": {
+     "type": "integer",
+     "minimum": 1,
+     "maximum": 4096,
+     "description": "File only. Maximum Unicode characters to return (default 4096)."
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "additionalProperties": false
+  }
+ },
+ {
+  "type": "function",
   "name": "app_routines",
   "description": "Manage this bot's persistent routines directly. Operations: list; create kind=once with at (ISO-8601 seconds and explicit offset/Z), or kind=recurring with cron (5 fields), or kind=watch with cron and command (the app runs that shell command in this bot's folder on the schedule without waking you, and wakes you only when it exits non-zero, times out or prints a line starting with ALERT; task is its name). create requires task and unique request_id (reuse on retries), optional timezone (IANA, defaults to local at creation). Returns saved id/status; use id for pause/resume/cancel. List includes legacy cron IDs. Reschedule by cancel then create with a new request_id. Once jobs overdue while closed run on next app check; recurring catches up only today in its saved timezone. fired means the trigger reached the app router, not proof of agent startup or task completion. delivery_uncertain means a crash may have interrupted dispatch: never auto retry. Cancel stops future dispatch, not active work. App must be running; no OS wakeup. Do not edit app-owned schedule JSON or use shell/cron for this tool.",
   "inputSchema": {

@@ -1,7 +1,7 @@
 // The Codex head's protocol (agent/codex.ts), replayed with lines real `codex app-server`
 // (codex-cli 0.163.0) wrote — test/fixtures/codex-recordings.json, taken from the Swift app's
 // CodexRecordings.swift — and with app-managed worker exchanges built the same way.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { CodexSession, CodexThreads, handbackFallback, MANAGED_TOOL_SIGNATURE, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
@@ -44,7 +44,7 @@ describe("Codex head: one coordinator thread", () => {
     const thread = out.params("thread/start");
     expect(thread).toMatchObject({ cwd: "/tmp/bot", approvalPolicy: "on-request", approvalsReviewer: "auto_review", sandbox: "workspace-write", developerInstructions: "You are a test bot.", environments: [] });
     expect(thread.config).toEqual({ "features.multi_agent": false, "agents.enabled": false, "features.shell_tool": false, web_search: "disabled", "auto_review.extra_policy": expect.any(String) });
-    expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"]);
+    expect(thread.dynamicTools.map((t: { name: string }) => t.name)).toEqual(["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", "app_browser_tabs", "app_browser_open", "app_browser_requests", "app_browser_extract", "app_note_outline", "app_note_read", "app_note_search", "app_note_edit", "app_note_insert", "app_note_delete", "app_note_move", "app_note_split", "app_note_merge", "app_note_branch"]);
     expect(out.all.find((o) => o.kind === "thread")).toEqual({ kind: "thread", id: "01a1640c-e2db-7742-998a-553a14d4336f" });
     expect(out.params("turn/start")).toMatchObject({ input: [{ type: "text", text: "Reply with the single word: hello" }], effort: "high" });
   });
@@ -217,6 +217,154 @@ const note = (method: string, params: unknown) => JSON.stringify({ method, param
 const agent = (thread: string, turn: string, text: string, phase = "final_answer") => note("item/completed", { threadId: thread, turnId: turn, item: { type: "agentMessage", id: `m-${text.length}-${phase}`, text, phase } });
 const receipt = (out: Out) => JSON.parse(out.writes[0].result.contentItems[0].text);
 
+describe("Codex head: app_read", () => {
+  function fixture() {
+    const parent = tempDir("codex-app-read");
+    const cwd = join(parent, "bot");
+    const outside = join(parent, "bot-sibling");
+    mkdirSync(cwd);
+    mkdirSync(outside);
+    const session = new CodexSession(config({ cwd, writableRoots: [outside] }));
+    ready(session);
+    session.send("Inspect the workspace");
+    session.receive(JSON.stringify({ id: 3, result: { turn: { id: "t1" } } }));
+    function read(args: unknown, change: Record<string, unknown> = {}) {
+      const call = JSON.parse(toolCall("app_read", args));
+      Object.assign(call.params, change);
+      const result = new Out(session.receive(JSON.stringify(call))).writes[0].result;
+      return { success: result.success, payload: JSON.parse(result.contentItems[0].text) };
+    }
+    return { cwd, outside, read };
+  }
+
+  it("reads and pages Unicode text, accepts in-folder absolute paths, and lists a directory", () => {
+    const { cwd, read } = fixture();
+    mkdirSync(join(cwd, "src"));
+    writeFileSync(join(cwd, "src", "text.txt"), "a🙂中\nb");
+    expect(read({ path: "src/text.txt", offset: 1, limit: 2 })).toEqual({
+      success: true, payload: { text: "🙂中", next_offset: 3 },
+    });
+    expect(read({ path: join(cwd, "src", "text.txt"), offset: 3 })).toEqual({
+      success: true, payload: { text: "\nb", next_offset: null },
+    });
+    expect(read({ path: "src" })).toEqual({
+      success: true, payload: { entries: [{ name: "text.txt", type: "file" }], truncated: false },
+    });
+  });
+
+  it("refuses traversal, an outside absolute path, and symlinks to outside files and folders", () => {
+    const { cwd, outside, read } = fixture();
+    const file = join(outside, "secret.txt");
+    writeFileSync(file, "outside contents");
+    writeFileSync(join(cwd, "local.txt"), "local");
+    symlinkSync(join(cwd, "local.txt"), join(outside, "local-link"));
+    mkdirSync(join(cwd, "sub"));
+    symlinkSync(file, join(cwd, "file-link"));
+    symlinkSync(outside, join(cwd, "dir-link"), "dir");
+    for (const path of [file, outside, join(outside, "local-link"), "../bot-sibling/secret.txt", "sub/../local.txt", "file-link", "dir-link", "dir-link/secret.txt"]) {
+      expect(read({ path })).toMatchObject({ success: false, payload: { error: expect.any(String) } });
+    }
+  });
+
+  it.each([
+    ".ENV.production", "credentials.json", ".Credentials.json", "private.KEY", "cert.pem", "settings.local.json",
+    "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "id_ed25519_sk",
+    "signing.P8", "cert.pfx", "vault.jks", "release.keystore", "prod.env", ".pgpass", ".claude.json",
+    "cert.p12", ".npmrc", ".netrc", ".git-credentials", "plugin-secrets.json", "auth.json",
+  ])("refuses %s and omits it from listings", (name) => {
+    const { cwd, read } = fixture();
+    writeFileSync(join(cwd, name), "protected bytes");
+    expect(read({ path: name })).toMatchObject({ success: false, payload: { error: expect.any(String) } });
+    expect(read({ path: "." })).toEqual({ success: true, payload: { entries: [], truncated: false } });
+  });
+
+  it.each([
+    [".GiT", "config"], [".botling-signing", "opaque"], [".ssh", "config"], [".aws", "config"], [".gnupg", "opaque"],
+  ])("refuses directory %s and its contents, and omits it from listings", (directory, name) => {
+    const { cwd, read } = fixture();
+    mkdirSync(join(cwd, directory));
+    const path = join(directory, name);
+    writeFileSync(join(cwd, path), "protected bytes");
+    expect(read({ path: directory })).toMatchObject({ success: false, payload: { error: expect.any(String) } });
+    expect(read({ path })).toMatchObject({ success: false, payload: { error: expect.any(String) } });
+    expect(read({ path: "." })).toEqual({ success: true, payload: { entries: [], truncated: false } });
+  });
+
+  it("refuses symbolic aliases and hard links to protected files", () => {
+    const { cwd, read } = fixture();
+    writeFileSync(join(cwd, ".ENV.production"), "protected bytes");
+    writeFileSync(join(cwd, "credentials.json"), "protected bytes");
+    symlinkSync(".ENV.production", join(cwd, "alias"));
+    linkSync(join(cwd, "credentials.json"), join(cwd, "hardlink"));
+    for (const path of ["alias", "hardlink"]) expect(read({ path }).success).toBe(false);
+    expect(read({ path: "." })).toEqual({
+      success: true, payload: { entries: [{ name: "hardlink", type: "file" }], truncated: false },
+    });
+  });
+
+  it("bounds files, escaped output, directory listings and runtime arguments", () => {
+    const { cwd, read } = fixture();
+    const maxPage = "\u0001".repeat(4096);
+    writeFileSync(join(cwd, "page.txt"), maxPage + "end");
+    writeFileSync(join(cwd, "too-big.txt"), Buffer.alloc(1024 * 1024 + 1, 65));
+    expect(read({ path: "page.txt", limit: 4096 })).toEqual({
+      success: true, payload: { text: maxPage, next_offset: 4096 },
+    });
+    expect(read({ path: "page.txt", offset: 4096 })).toEqual({
+      success: true, payload: { text: "end", next_offset: null },
+    });
+    for (const args of [{}, { path: "../" }, { path: "too-big.txt" }, { path: "page.txt", limit: 4097 }, { path: "page.txt", offset: -1 }]) {
+      expect(read(args).success).toBe(false);
+    }
+    for (let n = 0; n < 101; n++) writeFileSync(join(cwd, `item-${n}`), "");
+    const listing = read({ path: "." });
+    expect(listing).toMatchObject({ success: true, payload: { truncated: true } });
+    expect(listing.payload.entries).toHaveLength(100);
+  });
+
+  it("truncates a directory listing at the serialized byte budget before the entry cap", () => {
+    const { cwd, read } = fixture();
+    for (let n = 0; n < 100; n++) {
+      const name = `${100 + n}-${"界".repeat(82)}`;
+      writeFileSync(join(cwd, name), "");
+    }
+    const listing = read({ path: "." });
+    expect(listing).toMatchObject({ success: true, payload: { truncated: true } });
+    expect(listing.payload.entries.length).toBeGreaterThan(0);
+    expect(listing.payload.entries.length).toBeLessThan(100);
+    expect(Buffer.byteLength(JSON.stringify(JSON.stringify(listing.payload, null, 2)))).toBeLessThanOrEqual(28 * 1024);
+  });
+
+  it("refuses a new workspace inode at the same path", () => {
+    const { cwd, read } = fixture();
+    writeFileSync(join(cwd, "readme"), "original");
+    expect(read({ path: "readme" }).success).toBe(true);
+    renameSync(cwd, cwd + "-moved");
+    mkdirSync(cwd);
+    writeFileSync(join(cwd, "readme"), "replacement");
+    expect(read({ path: "readme" }).success).toBe(false);
+  });
+
+  it("refuses binary even when the requested page contains only text", () => {
+    const { cwd, read } = fixture();
+    writeFileSync(join(cwd, "nul"), Buffer.from([65, 66, 0]));
+    writeFileSync(join(cwd, "bad-utf8"), Buffer.from([65, 66, 0xff]));
+    for (const path of ["nul", "bad-utf8"]) expect(read({ path, limit: 1 }).success).toBe(false);
+  });
+
+  it("refuses a replacement workspace, another thread and a stale turn", () => {
+    const { cwd, outside, read } = fixture();
+    writeFileSync(join(cwd, "readme"), "inside");
+    expect(read({ path: "readme" }, { threadId: "other-thread" }).success).toBe(false);
+    expect(read({ path: "readme" }, { turnId: "other-turn" }).success).toBe(false);
+    writeFileSync(join(outside, "readme"), "outside");
+    expect(read({ path: "readme" }).success).toBe(true);
+    renameSync(cwd, cwd + "-moved");
+    symlinkSync(outside, cwd, "dir");
+    expect(read({ path: "readme" }).success).toBe(false);
+  });
+});
+
 describe("Codex head: app-managed workers", () => {
   it("app_handoff starts a worker thread; its report wakes the coordinator, which checkpoints and says what came of it", () => {
     const session = new CodexSession(config({ workerModel: "gpt-worker" }));
@@ -363,6 +511,10 @@ describe("codex-threads (1.x's layout)", () => {
     threads.markManaged("thread-2", session);
     expect(threads.isManaged(session, "thread-2")).toBe(true);
     expect(JSON.parse(readFileSync(join(dir, "codex-threads", `${session.toLowerCase()}.managed`), "utf8")).tools).toBe(MANAGED_TOOL_SIGNATURE);
+    const priorTools = JSON.stringify(JSON.parse(MANAGED_TOOL_SIGNATURE).filter((tool: { name: string }) => tool.name !== "app_read"));
+    writeFileSync(join(dir, "codex-threads", `${session.toLowerCase()}.managed`), JSON.stringify({ thread: "thread-2", tools: priorTools }));
+    expect(threads.isManaged(session, "thread-2")).toBe(true);
+    expect(threads.isManaged(session, "thread-1")).toBe(false);
     // A stamp from other tools (an older build) is not this coordinator.
     writeFileSync(join(dir, "codex-threads", `${session.toLowerCase()}.managed`), JSON.stringify({ thread: "thread-2", tools: "[]" }));
     expect(threads.isManaged(session, "thread-2")).toBe(false);
