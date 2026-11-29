@@ -382,7 +382,7 @@ export class CoreCommands {
   private pendingCodexDefaults(raw: RawSettings): PendingCodexDefaults | null {
     const value = raw.pendingCodexWorkerDefaults;
     // The old boolean carried no per-bot progress.
-    if (value === true) return { fastOnly: !!settingsView(raw).workerDefault, remaining: [...this.bots.keys()] };
+    if (value === true) return { fastOnly: false, remaining: [...this.bots.keys()] };
     if (!value || typeof value !== "object" || !("fastOnly" in value) || typeof value.fastOnly !== "boolean" ||
         !("remaining" in value) || !Array.isArray(value.remaining) || !value.remaining.every(id => typeof id === "string")) return null;
     return { fastOnly: value.fastOnly, remaining: value.remaining };
@@ -403,17 +403,17 @@ export class CoreCommands {
   changeSetting(change: SettingsChange): SettingsView {
     const file = Layout.settings(this.options.dataDir);
     const codexChange = change.key === "codexWorkers" || change.key === "codexWorkersFollow";
-    const before = readSettings(file, codexChange);
+    const before = readSettings(file, codexChange || change.key === "workerRoute");
     const developerBefore = this.developerProject();
     if (change.key === "agyAcpPath" && change.value?.trim()) validateAgyRuntimePath(change.value.trim(), this.options.dataDir);
     const next = applySetting(before, change);
     let pending = codexChange ? this.pendingCodexDefaults(before) : null;
     if (codexChange) {
-      const fastOnly = !!settingsView(next).workerDefault;
       const workers = appliedCodexWorkers(next);
       const previous = appliedCodexWorkers(before);
+      const fastOnly = workers.model === previous.model && workers.effort === previous.effort;
       const changed = fastOnly ? workers.fast !== previous.fast : JSON.stringify(workers) !== JSON.stringify(previous);
-      if (changed) pending = { fastOnly, remaining: [...this.bots.keys()] };
+      if (changed) pending = { fastOnly: fastOnly && pending?.fastOnly !== false, remaining: [...this.bots.keys()] };
       if (pending?.remaining.length) next.pendingCodexWorkerDefaults = pending;
       else delete next.pendingCodexWorkerDefaults;
     }
@@ -428,11 +428,11 @@ export class CoreCommands {
     // The engine defaults go to every bot at once (`setSubagentModelDefault`, `setCodexWorkerDefaults`).
     const current = settingsView(next);
     const model = current.subagentModel;
-    if (!current.workerDefault && change.key === "subagentModel" && model !== settingsView(before).subagentModel) {
+    if (change.key === "subagentModel" && model !== settingsView(before).subagentModel) {
       for (const bot of this.bots.values()) bot.applyEngineDefaults({ subagentModel: model });
     }
     const subagentEffort = settingsView(next).subagentEffort;
-    if (!current.workerDefault && change.key === "subagentEffort" && subagentEffort !== settingsView(before).subagentEffort) {
+    if (change.key === "subagentEffort" && subagentEffort !== settingsView(before).subagentEffort) {
       for (const bot of this.bots.values()) bot.applyEngineDefaults({ subagentEffort });
     }
     if (pending) {
@@ -441,7 +441,7 @@ export class CoreCommands {
     // The Antigravity workers' defaults go to every bot as the Claude subagents' do (each worker reads its bot's at its start).
     for (const key of ["agyWorkerModel", "agyWorkerEffort"] as const) {
       const now = settingsView(next)[key];
-      if (!current.workerDefault && change.key === key && now !== settingsView(before)[key]) for (const bot of this.bots.values()) bot.applyEngineDefaults({ [key]: now });
+      if (change.key === key && now !== settingsView(before)[key]) for (const bot of this.bots.values()) bot.applyEngineDefaults({ [key]: now });
     }
     if (change.key === "defaultPrimaryEngine" || change.key === "defaultEngines") for (const bot of this.bots.values()) bot.views.appPrimaryChanged();
     if (change.key === "claudeWorkerLimit") for (const bot of this.bots.values()) bot.views.claudeWorkerLimitChanged();

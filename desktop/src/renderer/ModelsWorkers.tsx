@@ -1,10 +1,15 @@
+// Settings → Models & workers: the one place for which model does what. Pick an engine (Claude | Codex | Antigravity)
+// and see only its defaults: a Bot head × Workers table of model and effort, with a short model guide; then what new
+// bots start with, one folded line for the bots that use their own settings (changed in each bot's panel), and the
+// special jobs (summaries, the component editor). The defaults reach bots as before: new bots
+// start with them, and the workers' ones go to every bot when changed (server.ts).
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import type { BotSettingsView, BotView, PluginsView, SettingsChange, SettingsView } from "../contract";
 import type { Client } from "./client";
 import { useModelDiscovery } from "./ModelPicker";
 import { workerLimitWords } from "./worker-limit-text";
-import { CLAUDE_MODELS, claudeCustom, EFFORTS, EffortControl, Group, Segmented, effortOptions, ModelSelect, Row, SelectSetting, Toggle, why } from "./settings-controls";
-import { defaultsChange, ENGINE_NAMES, ownChoices, tokensLabel, type EngineId } from "./bot-defaults";
+import { CLAUDE_MODELS, claudeCustom, EFFORTS, effortOptions, Segmented, EffortControl, Group, ModelSelect, Row, SelectSetting, Toggle, why } from "./settings-controls";
+import { choiceLabel, defaultsChange, ENGINE_NAMES, ownChoices, tokensLabel, type EngineId } from "./bot-defaults";
 import { SummaryModelRow, type CodexModelOption } from "./chat-summaries";
 import type { SettingsSection } from "./settings-pages";
 
@@ -27,50 +32,12 @@ const CLAUDE_HINT: Record<string, string> = {
 };
 /** The hint under a Claude model: the family's own for an alias, a generic line for a full id (it names its own model). */
 export const claudeHint = (model: string): string => (Object.hasOwn(CLAUDE_HINT, model) ? CLAUDE_HINT[model]! : `${model} · a specific Claude model, as named`);
+const WHEN: Record<EngineId, string> = {
+  claude: "Head: next wake · Workers: next one that starts",
+  codex: "Both: when a Codex head next wakes",
+  agy: "Head: next Antigravity launch · Workers: next one that starts",
+};
 const effortName = (id: string | null | undefined) => EFFORTS.find((effort) => effort.id === id)?.label ?? id ?? null;
-
-export const FOLLOW_HEAD = { provider: null, model: null, effort: null } as const;
-type Preference = NonNullable<SettingsView["workerDefault"]>;
-
-export function workerWords(language?: string | null) {
-  return language === "zh-Hant" ? {
-    group: "Worker 預設", provider: "Worker 引擎", same: "沿用主控引擎", model: "Worker 模型", effort: "Worker 思考強度",
-    fallback: "沿用引擎設定", global: "跟隨全域", custom: "自訂", mode: "Worker 設定", own: "此 bot 的 worker",
-    active: "供跟隨全域設定的 bot 使用。", legacy: "首次儲存前，派工會沿用既有的 worker 設定與路由。", adopt: "將沿用主控引擎設為預設",
-  } : {
-    group: "Worker default", provider: "Worker provider", same: "Same as coordinating engine", model: "Worker model", effort: "Worker effort",
-    fallback: "Default", global: "Follow app default", custom: "Custom", mode: "Worker settings", own: "Workers for this bot",
-    active: "Used by bots that follow the app default.", legacy: "Existing worker settings and dispatch routes apply until you save this default.", adopt: "Use coordinating engine for workers",
-  };
-}
-
-export function WorkerFields({ client, botId, value, save, words, codexModels = [] }: {
-  client: Client; botId: string | null; value: Preference; save: (value: Preference) => void;
-  words: ReturnType<typeof workerWords>; codexModels?: CodexModelOption[];
-}) {
-  const { provider } = value;
-  const discovery = useModelDiscovery(client, botId ?? "", provider ?? "claude", !!botId && !!provider);
-  const models = discovery.result?.status === "ready" ? discovery.result.models : [];
-  const levelsFor = (id: string | null) => models.find(model => id ? model.id === id : model.isDefault)?.efforts;
-  const levels = levelsFor(value.model);
-  const efforts = provider ? effortOptions(provider).filter(level => !levels || levels.includes(level.id)) : [];
-  return <>
-    <Row label={words.provider}><SelectSetting label={words.provider} value={provider} blank={words.same}
-      options={Object.entries(ENGINE_NAMES).map(([id, label]) => ({ id, label }))}
-      onChange={id => save({ ...FOLLOW_HEAD, provider: id as EngineId | null })} /></Row>
-    {provider && <>
-      <Row label={words.model}><ModelSelect label={words.model} blank={words.fallback} value={value.model}
-        discovery={discovery.result} options={provider === "claude" ? CLAUDE_MODELS : provider === "codex" ? codexModels.map(model => ({ id: model.id, label: model.name })) : []}
-        custom={provider === "claude" ? claudeCustom : undefined} onChange={model => {
-          const supported = levelsFor(model);
-          save({ ...value, model, effort: supported && value.effort && !supported.includes(value.effort) ? null : value.effort });
-        }} /></Row>
-      {efforts.length > 0 && <Row label={words.effort}><Segmented label={words.effort} className="effort-segmented"
-        options={[{ id: "", label: words.fallback }, ...efforts]} value={value.effort ?? ""}
-        onChange={id => save({ ...value, effort: (id || null) as Preference["effort"] })} /></Row>}
-    </>}
-  </>;
-}
 
 export function ModelsWorkers({ client, settings, change, bots, modelBotId, codexModels, plugins, onProblem, onNavigate, onOpenBot }: {
   client: Client; settings: SettingsView; change: Change; bots: BotView[]; modelBotId: string | null; codexModels: CodexModelOption[];
@@ -78,12 +45,47 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
 }) {
   const defaults = settings.engineDefaults;
   const [engine, setEngine] = useState<EngineId>(defaults.engines[0] ?? "claude");
-  const words = workerWords(settings.effectiveLanguage);
   const id = modelBotId ?? "";
+  const route = settings.workerRoutes?.[engine];
+  const target = route?.engine ?? engine;
   const discovery = {
-    claude: useModelDiscovery(client, id, "claude", !!modelBotId && engine === "claude"),
-    codex: useModelDiscovery(client, id, "codex", !!modelBotId && engine === "codex"),
-    agy: useModelDiscovery(client, id, "agy", !!modelBotId && engine === "agy"),
+    claude: useModelDiscovery(client, id, "claude", !!modelBotId && (engine === "claude" || target === "claude")),
+    codex: useModelDiscovery(client, id, "codex", !!modelBotId && (engine === "codex" || target === "codex")),
+    agy: useModelDiscovery(client, id, "agy", !!modelBotId && (engine === "agy" || target === "agy")),
+  };
+  const zh = settings.effectiveLanguage === "zh-Hant";
+  const providerLabel = zh ? "Worker 引擎" : "Worker provider";
+  const modelLabel = zh ? "Worker 模型" : "Worker model";
+  const effortLabel = zh ? "Worker 思考強度" : "Worker effort";
+  const fallback = zh ? "沿用引擎設定" : "Default";
+  const catalog = discovery[target].result;
+  const models = catalog?.status === "ready" ? catalog.models : [];
+  const supported = (id: string | null) => models.find(model => id ? model.id === id : model.isDefault)?.efforts;
+  const model = route?.model ?? null;
+  const effort = route?.effort ?? null;
+  const levels = supported(model);
+  const efforts = effortOptions(target).filter(level => !levels || levels.includes(level.id));
+  const save = (next: NonNullable<NonNullable<SettingsView["workerRoutes"]>[EngineId]>) =>
+    void change({ key: "workerRoute", value: { coordinator: engine, route: next } });
+  const routed = target !== engine || !!route?.model || route?.effort !== undefined;
+  const column = {
+    provider: <select aria-label={providerLabel} title={providerLabel} value={target} onChange={event => {
+      const engine = event.target.value as EngineId;
+      save({ engine, model: null });
+    }}>
+      {(["claude", "codex", "agy"] as const).map(id => <option key={id} value={id}>{ENGINE_NAMES[id]}</option>)}
+    </select>,
+    cells: routed ? {
+      Model: <ModelSelect label={modelLabel} blank={fallback} discovery={catalog} value={model}
+        options={target === "claude" ? CLAUDE_MODELS : target === "codex" ? codexModels.map(entry => ({ id: entry.id, label: entry.name })) : undefined}
+        custom={target === "claude" ? claudeCustom : undefined} onChange={model => {
+          const available = supported(model);
+          save({ engine: target, model, effort: effort && available && !available.includes(effort) ? null : effort });
+        }} />,
+      Effort: efforts.length ? <Segmented label={effortLabel} className="effort-segmented" value={effort ?? ""}
+        options={[{ id: "", label: fallback }, ...efforts]}
+        onChange={id => save({ engine: target, model, effort: efforts.find(level => level.id === id)?.id ?? null })} /> : null,
+    } : null,
   };
   return (
     <div className="models-workers">
@@ -97,11 +99,6 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
           <div><strong>Workers</strong><p>Do the handed-off task in the background, several at once. Claude calls them subagents.</p></div>
         </div>
       </div>
-      <Group title={words.group} note={settings.workerDefault ? words.active : words.legacy}>
-        <WorkerFields words={words} client={client} botId={modelBotId} value={settings.workerDefault ?? FOLLOW_HEAD} codexModels={codexModels}
-          save={value => void change({ key: "workerDefault", value })} />
-        {!settings.workerDefault && <button type="button" className="settings-link" onClick={() => void change({ key: "workerDefault", value: FOLLOW_HEAD })}>{words.adopt}</button>}
-      </Group>
       <div className="mw-picker">
         <div className="mw-tabs" role="tablist" aria-label="Engine">
           {(["claude", "codex", "agy"] as const).map((one) => (
@@ -110,11 +107,13 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
             </button>
           ))}
         </div>
-        <span className="settings-hint">Head defaults for new bots</span>
+        <span className="settings-hint">Defaults for bots that use this engine · {WHEN[engine]}</span>
       </div>
+      <WorkerColumn.Provider value={column}>
       {engine === "claude" && <ClaudeTable settings={settings} change={change} discovery={discovery.claude.result} />}
       {engine === "codex" && <CodexTable settings={settings} change={change} discovery={discovery.codex.result} codexModels={codexModels} />}
       {engine === "agy" && <AgyTable client={client} settings={settings} change={change} discovery={discovery.agy.result} onNavigate={onNavigate} />}
+      </WorkerColumn.Provider>
       <p className="settings-note">Effort: higher thinks longer — better on hard problems, slower, and uses more of your limits. Only the levels this engine supports are shown.</p>
       <NewBots client={client} settings={settings} change={change} bots={bots} onOpenBot={onOpenBot} />
       <Group title="Special jobs">
@@ -127,11 +126,26 @@ export function ModelsWorkers({ client, settings, change, bots, modelBotId, code
   );
 }
 
-function Table({ label, rows, footer }: { label: string; rows: { label: string; head: React.ReactNode }[]; footer?: React.ReactNode }) {
-  return <Group title={`${label} head`}>
-    {rows.map(row => <Row key={row.label} label={row.label}>{row.head}</Row>)}
-    {footer}
-  </Group>;
+const WorkerColumn = React.createContext<{ provider: React.ReactNode; cells: { Model: React.ReactNode; Effort: React.ReactNode } | null } | null>(null);
+
+/** One head × workers table: a header row, then labelled rows of two cells. */
+function Table({ label, workersHead, rows, footer }: { label: string; workersHead?: React.ReactNode; rows: { label: string; head: React.ReactNode; workers: React.ReactNode }[]; footer?: React.ReactNode }) {
+  const column = React.useContext(WorkerColumn);
+  return (
+    <section className="mw-card" aria-label={label}>
+      <div className="mw-table" role="table" aria-label={`${label}: head and workers`}>
+        <div className="mw-row mw-row-head" role="row"><span role="columnheader" /><span role="columnheader">Bot head</span><span role="columnheader" className="mw-workers-head">Workers {column?.provider}{!column?.cells && workersHead}</span></div>
+        {rows.filter(row => !column?.cells || row.label !== "Speed").map((row) => (
+          <div key={row.label} className="mw-row" role="row">
+            <span role="rowheader" className="mw-row-label">{row.label}</span>
+            <div role="cell" className="mw-cell">{row.head}</div>
+            <div role="cell" className="mw-cell">{column?.cells && (row.label === "Model" || row.label === "Effort") ? column.cells[row.label] : row.workers}</div>
+          </div>
+        ))}
+      </div>
+      {footer}
+    </section>
+  );
 }
 
 const Hint = ({ children }: { children: React.ReactNode }) => <div className="settings-hint">{children}</div>;
@@ -139,16 +153,21 @@ const Hint = ({ children }: { children: React.ReactNode }) => <div className="se
 function ClaudeTable({ settings, change, discovery }: { settings: SettingsView; change: Change; discovery: import("../contract/model-discovery").ModelDiscovery | null }) {
   const defaults = settings.engineDefaults;
   const head = defaults.models.claude;
+  const headName = head ? choiceLabel("claude", "model", head) : "Claude default";
   const limit = workerLimitWords(settings.effectiveLanguage);
   const compact = settings.claudeAutoCompactWindow;
   return (
     <Table label="Claude" rows={[
       { label: "Model",
         head: <><ModelSelect label="Claude head model" blank="Claude default" options={CLAUDE_MODELS} custom={claudeCustom} discovery={discovery} value={head} onChange={(model) => void change({ key: "defaultEngineModel", value: { engine: "claude", model } })} />
-          <Hint>{head ? claudeHint(head) : "The model your Claude Code account uses by default."}</Hint></> },
+          <Hint>{head ? claudeHint(head) : "The model your Claude Code account uses by default."}</Hint></>,
+        workers: <><SelectSetting label="Claude workers model" blank={`Same as head (${headName})`} options={CLAUDE_MODELS} custom={claudeCustom} value={settings.subagentModel} onChange={(value) => void change({ key: "subagentModel", value: value as SettingsView["subagentModel"] })} />
+          <Hint>{settings.subagentModel ? claudeHint(settings.subagentModel) : "Pick Sonnet to make routine work cheaper and faster."}</Hint></> },
       { label: "Effort",
         head: <><EffortControl label="Claude head effort" engine="claude" blank="Default" value={defaults.efforts.claude} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "claude", effort } })} />
-          <Hint>{defaults.efforts.claude ? `${effortName(defaults.efforts.claude)} · ${defaults.efforts.claude === "low" ? "answers quickly" : "thinks carefully before answering"}` : "Claude Code’s own default"}</Hint></> },
+          <Hint>{defaults.efforts.claude ? `${effortName(defaults.efforts.claude)} · ${defaults.efforts.claude === "low" ? "answers quickly" : "thinks carefully before answering"}` : "Claude Code’s own default"}</Hint></>,
+        workers: <><EffortControl label="Claude workers effort" engine="claude" blank="Same" value={settings.subagentEffort ?? null} onChange={(effort) => void change({ key: "subagentEffort", value: effort })} />
+          <Hint>{settings.subagentEffort ? effortName(settings.subagentEffort) : "Same as head · or lower for quick jobs"}</Hint></> },
     ]} footer={<>
       <div className="mw-guide">
         {CLAUDE_GUIDE.map((model) => (
@@ -184,14 +203,26 @@ function CodexTable({ settings, change, discovery, codexModels }: { settings: Se
   const fromFile = (value: string | null | undefined, none: string) => <div className="mw-readonly" aria-label="From config.toml">{value || none}</div>;
   return (
     <Table label="Codex"
-      footer={<><label className="mw-follow">Follow config.toml <input type="checkbox" role="switch" aria-label="Follow ~/.codex/config.toml" checked={following} onChange={(event) => void change({ key: "codexWorkersFollow", value: event.target.checked })} /></label>
-        {following ? <Row label="From config.toml">{fromFile(file?.model, "Codex default")}{fromFile(effortName(file?.effort), "Default")}{fromFile(file?.fast === true ? "Fast" : "Standard", "Standard")}</Row> : <Toggle label="Codex workers fast mode" checked={!!workers.fast} onChange={fast => void change({ key: "codexWorkers", value: { ...workers, fast } })} />}</>}
+      workersHead={<label className="mw-follow">Follow config.toml <input type="checkbox" role="switch" aria-label="Follow ~/.codex/config.toml" checked={following} onChange={(event) => void change({ key: "codexWorkersFollow", value: event.target.checked })} /></label>}
       rows={[
         { label: "Model",
           head: <><ModelSelect label="Codex head model" blank="Codex default" options={options} discovery={discovery} value={defaults.models.codex} onChange={(model) => void change({ key: "defaultEngineModel", value: { engine: "codex", model } })} />
-            <Hint>The list comes from your installed Codex.</Hint></> },
+            <Hint>The list comes from your installed Codex.</Hint></>,
+          workers: following
+            ? <>{fromFile(file?.model, "Codex default")}<Hint>{file ? "What ~/.codex/config.toml says, read-only." : "No ~/.codex/config.toml: Codex’s own default."}</Hint></>
+            : <><SelectSetting label="Codex workers model" blank="Same as head" options={options} value={workers.model} onChange={(value) => void change({ key: "codexWorkers", value: { ...workers, model: value } })} />
+              <Hint>Turn on Follow config.toml to use ~/.codex/config.toml instead.</Hint></> },
         { label: "Effort",
-          head: <EffortControl label="Codex head effort" engine="codex" blank="Default" value={defaults.efforts.codex} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "codex", effort } })} /> },
+          head: <EffortControl label="Codex head effort" engine="codex" blank="Default" value={defaults.efforts.codex} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "codex", effort } })} />,
+          workers: following
+            ? fromFile(effortName(file?.effort), "Default")
+            : <EffortControl label="Codex workers effort" engine="codex" blank="Same" value={workers.effort === "max" ? "xhigh" : workers.effort} onChange={(effort) => void change({ key: "codexWorkers", value: { ...workers, effort } })} /> },
+        { label: "Speed",
+          head: <span className="settings-hint">Standard</span>,
+          workers: following
+            ? fromFile(file?.fast === true ? "Fast" : file?.fast === false ? "Standard" : null, "Standard")
+            : <label className="mw-inline-toggle"><span>Fast mode<span className="settings-hint">Faster replies, uses more of your limits</span></span>
+                <input type="checkbox" role="switch" aria-label="Codex workers fast mode" checked={!!workers.fast} onChange={(event) => void change({ key: "codexWorkers", value: { ...workers, fast: event.target.checked } })} /></label> },
       ]} />
   );
 }
@@ -212,9 +243,12 @@ function AgyTable({ client, settings, change, discovery, onNavigate }: { client:
       </div>
       <Table label="Antigravity" rows={[
         { label: "Model",
-          head: <ModelSelect label="Antigravity head model" blank="Antigravity default" discovery={discovery} value={defaults.models.agy} onChange={(model) => void change({ key: "defaultEngineModel", value: { engine: "agy", model } })} /> },
+          head: <ModelSelect label="Antigravity head model" blank="Antigravity default" discovery={discovery} value={defaults.models.agy} onChange={(model) => void change({ key: "defaultEngineModel", value: { engine: "agy", model } })} />,
+          workers: <><ModelSelect label="Antigravity workers model" blank="Same as head" discovery={discovery} value={settings.agyWorkerModel} onChange={(value) => void change({ key: "agyWorkerModel", value })} />
+            <Hint>The list comes from the Antigravity runtime.</Hint></> },
         { label: "Effort",
-          head: <EffortControl label="Antigravity head effort" engine="agy" blank="Default" value={defaults.efforts.agy} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "agy", effort } })} /> },
+          head: <EffortControl label="Antigravity head effort" engine="agy" blank="Default" value={defaults.efforts.agy} onChange={(effort) => void change({ key: "defaultEffort", value: { engine: "agy", effort } })} />,
+          workers: <EffortControl label="Antigravity workers effort" engine="agy" blank="Same" value={settings.agyWorkerEffort} onChange={(effort) => void change({ key: "agyWorkerEffort", value: effort })} /> },
       ]} />
       <p className="settings-note">Antigravity workers are in preview. “Same” uses the Antigravity head’s model or effort.</p>
     </div>
@@ -264,7 +298,7 @@ function NewBots({ client, settings, change, bots, onOpenBot }: { client: Client
       </Row>
       <div className="mw-own">
         <button type="button" className="mw-own-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span>{own.length === 1 ? "1 bot uses its own settings" : `${own.length} bots use their own settings`}<span className="settings-hint">Head choices that differ from the new bot defaults.</span></span>
+          <span>{own.length === 1 ? "1 bot uses its own settings" : `${own.length} bots use their own settings`}<span className="settings-hint">Change those in each bot’s panel. They are not shown here one by one.</span></span>
           <span className="settings-hint">{open ? "Hide ▴" : "Show ▾"}</span>
         </button>
         {open && <div className="mw-own-list">
@@ -273,7 +307,7 @@ function NewBots({ client, settings, change, bots, onOpenBot }: { client: Client
               <span><strong>{entry.bot.name}</strong> <span className="settings-hint mw-own-diff">· {entry.words.join(" · ")}</span></span>
               <span className="mw-own-actions">
                 {onOpenBot && <button type="button" className="settings-link" onClick={() => onOpenBot(entry.bot.id)}>Open</button>}
-                <button type="button" className="settings-link" onClick={() => void useDefaults(entry)}>Use head defaults</button>
+                <button type="button" className="settings-link" onClick={() => void useDefaults(entry)}>Use defaults</button>
               </span>
             </div>
           ))}

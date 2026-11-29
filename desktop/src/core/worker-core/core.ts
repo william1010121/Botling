@@ -59,8 +59,8 @@ export interface WorkerCoreOptions {
   adapters: WorkerAdapter[];
   /** IDs returned by this bot's last successful discovery of the destination engine. */
   advertisedModel?: (engine: Engine, id: string) => boolean;
-  workerRoute?: () => { engine: Engine; model: string | null; effort?: string | null; configured?: boolean } | undefined;
-  /** Live choices for a different destination, when the coordinator's own adapter cached its launch settings. */
+  workerRoute?: () => { engine: Engine; model: string | null; effort?: string | null } | undefined;
+  /** Current bot preferences for an awake Codex coordinator whose adapter cached its launch settings. */
   alternateWorkerDefaults?: (engine: Engine) => { model: string | null; effort: string | null };
   /** M7-O04 (F6): called around every app_handoff with the handoff itself as `run`; it may refuse (throw) or change `args`. Absent: `run`. */
   admit?(kind: WorkerAdapterKind, args: HandoffArgs, run: (startedBy?: StartedBy) => Promise<HandoffResult>): Promise<HandoffResult>;
@@ -441,7 +441,7 @@ export class WorkerCore implements WorkerHost {
     if (this.options.advertisedModel?.(engine, id)) return true;
     // The local worker settings may select an exact runtime ID newer than the CLI catalog.
     const choice = this.options.workerRoute?.();
-    return choice?.configured === true && choice.engine === engine && choice.model === id;
+    return choice?.effort !== undefined && choice.engine === engine && choice.model === id;
   }
 
   /** Resolve the destination before the provider validates its own arguments. Continuations use the ledger. */
@@ -452,8 +452,10 @@ export class WorkerCore implements WorkerHost {
     if (!adapter) throw new Error("Unsupported worker engine.");
     const model = args.model ?? (engine === fallback?.engine ? fallback?.model : undefined);
     const effort = args.effort ?? (engine === fallback?.engine ? fallback?.effort : undefined);
-    const alternateDefaults = fallback?.configured && adapter.engine !== fallback.engine ? this.options.alternateWorkerDefaults?.(adapter.engine) : undefined;
-    return { kind: adapter.kind, configured: fallback?.configured === true, alternateDefaults, args: { ...args, engine, ...(model ? { model } : {}), ...(effort ? { effort } : {}) } };
+    // 3.2.3 routes omit effort and keep the original adapter fallback. Edited routes carry an explicit effort or null.
+    const configured = fallback?.effort !== undefined;
+    const alternateDefaults = configured && adapter.kind === "codex-thread" ? this.options.alternateWorkerDefaults?.(adapter.engine) : undefined;
+    return { kind: adapter.kind, configured, alternateDefaults, args: { ...args, engine, ...(model ? { model } : {}), ...(effort ? { effort } : {}) } };
   }
 
   /** app_handoff: a new worker on `adapter`, its first run started. Throws the refusal (nothing recorded). */

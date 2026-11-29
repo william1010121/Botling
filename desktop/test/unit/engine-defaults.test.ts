@@ -131,7 +131,6 @@ describe("through the core", () => {
       const first = await core.call({ type: "projects.add", folder: tempDir("worker-speed-first") });
       const second = await core.call({ type: "projects.add", folder: tempDir("worker-speed-second") });
       const third = await core.call({ type: "projects.add", folder: tempDir("worker-speed-third") });
-      await core.call({ type: "settings.set", change: { key: "workerDefault", value: { provider: "codex", model: null, effort: null } } });
       await core.call({ type: "settings.set", change: { key: "codexWorkersFollow", value: false } });
       for (const botId of [first.botId, second.botId, third.botId]) {
         await core.call({ type: "bot.configure", botId, codexWorkerFast: false });
@@ -196,7 +195,6 @@ describe("through the core", () => {
       const b = (await core.call({ type: "projects.add", folder: tempDir("read-error-b") })).botId;
       const fileA = join(Layout.bot(dir, a), "bot.json");
       const fileB = join(Layout.bot(dir, b), "bot.json");
-      await core.call({ type: "settings.set", change: { key: "workerDefault", value: { provider: "codex", model: null, effort: null } } });
       await core.call({ type: "settings.set", change: { key: "codexWorkersFollow", value: false } });
       await core.call({ type: "bot.configure", botId: b, codexWorkers: { model: "existing", effort: "low", fast: false } });
 
@@ -206,16 +204,16 @@ describe("through the core", () => {
       finally { rmdirSync(fileB); renameSync(fileB + ".original", fileB); }
       expect(pending()).toEqual({ fastOnly: true, remaining: [b] });
       await core.call({ type: "bot.configure", botId: a, codexWorkerFast: false });
-      const override = { provider: "claude", model: "sonnet", effort: "high" };
-      await core.call({ type: "bot.configure", botId: b, workerOverride: override });
+      const override = "sonnet";
+      await core.call({ type: "bot.configure", botId: b, subagentModel: override });
       const before = readFileSync(fileB, "utf8");
-      expect(JSON.parse(before).workerOverride).toEqual(override);
+      expect(JSON.parse(before).subagentModel).toEqual(override);
       const inodeA = statSync(fileA).ino;
       const inodeB = statSync(fileB).ino;
 
       writeFileSync(target, fileB);
       await expect(retry()).rejects.toThrow(/bot\.json/);
-      await expect(core.call({ type: "bot.configure", botId: b, workerOverride: null })).rejects.toThrow(/bot\.json/);
+      await expect(core.call({ type: "bot.configure", botId: b, subagentModel: null })).rejects.toThrow(/bot\.json/);
       expect(readFileSync(fileB, "utf8")).toBe(before);
       expect(statSync(fileB).ino).toBe(inodeB);
       expect(pending()).toEqual({ fastOnly: true, remaining: [b] });
@@ -257,7 +255,6 @@ describe("through the core", () => {
       await core.call({ type: "boot.commit" });
       const a = (await core.call({ type: "projects.add", folder: tempDir("crash-worker-a") })).botId;
       const b = (await core.call({ type: "projects.add", folder: tempDir("crash-worker-b") })).botId;
-      await core.call({ type: "settings.set", change: { key: "workerDefault", value: { provider: "codex", model: null, effort: null } } });
       await core.call({ type: "settings.set", change: { key: "codexWorkersFollow", value: false } });
       await local(a, false);
       await local(b, false);

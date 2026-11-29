@@ -626,8 +626,8 @@ it.each([
     const session = new CodexSession(config({
       model, effort, workerModel: "old-model", workerEffort: "high",
       workerCore: options => new WorkerCore({ ...options, workerRoute: () => adopted
-        ? { engine: alternate ? "claude" : "codex", model: null, effort: null, configured: true } : undefined,
-        alternateWorkerDefaults: () => ({ model: "saved-codex", effort: "medium" }) }),
+        ? { engine: alternate ? "claude" : "codex", model: null, effort: null } : undefined,
+        alternateWorkerDefaults: () => alternate ? { model: "saved-codex", effort: "medium" } : { model: null, effort: null } }),
     }));
     ready(session);
     session.send("dispatch");
