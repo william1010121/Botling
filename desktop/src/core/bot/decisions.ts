@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import type { Event, MessageView } from "../../contract";
 import type { Bot } from "../bot";
 import type { BotContext } from "./context";
-import { recentChat } from "../briefing";
+import { recentChat, RECENT_LINES } from "../briefing";
 import type { Engine } from "../heads";
 import { parseReply, unsupportedRequest, type BotRequest } from "../reply";
 import { isOpenQuestion, newId, toSwiftDate, type ChatRecord } from "../store/records";
@@ -37,15 +37,16 @@ export class BotDecisions {
   // ---- Moved from `Bot` ----
 
   /** 1.x's `withSavedMemory`: a Codex head is given its saved memory and the recent chat with a prompt. */
-  withSavedMemory(prompt: string): string {
-    if (this.engine === "claude") return prompt;
+  withSavedMemory(prompt: string): { words: string; briefed: string[] } {
+    if (this.engine === "claude") return { words: prompt, briefed: [] };
+    const chat = this.chat.slice(-RECENT_LINES);
     const parts = [prompt];
     let memory = "";
     try { memory = readFileSync(this.paths.memoryFile, "utf8"); } catch { /* none yet */ }
     parts.push(savedMemoryNote(this.paths.memoryFile, memory ? [...memory].slice(0, 8_000).join("") : "(No saved memory.)"));
-    const recent = recentChat(this.chat, { archive: this.paths.archive, leavingOut: null, head: null });
+    const recent = recentChat(chat, { archive: this.paths.archive, leavingOut: null, head: this.engine });
     if (recent) parts.push(historicalChatNote([...recent].slice(-6_000).join("")));
-    return parts.filter(Boolean).join("\n\n");
+    return { words: parts.filter(Boolean).join("\n\n"), briefed: recent ? chat.map(row => row.id) : [] };
   }
 
   /** An app-only reply that is more than OK, read like any reply (its choices, components and requests). */

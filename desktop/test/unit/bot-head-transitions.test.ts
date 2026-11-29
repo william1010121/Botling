@@ -36,6 +36,7 @@ vi.mock("../../src/core/agent/agy-acp", () => ({ verifyAcpRuntime() {}, AgyAcpHe
 import { Bot } from "../../src/core/bot";
 import { HeadEvents } from "../../src/core/bot/head-events";
 import { WARM_WINDOW_MS } from "../../src/core/network-resume";
+import { toSwiftDate, type ChatRecord } from "../../src/core/store/records";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
 import { CodexThreads } from "../../src/core/agent/codex";
@@ -58,9 +59,9 @@ type Engine = "claude" | "codex" | "agy";
 const EXIT = { code: 0, signal: null, stderr: "", expected: true, silent: false };
 
 /** A Bot (first engine of `engines`) on fake heads; `settings` is merged into its bot.json. */
-function rig(engines: Engine[] = ["claude"], settings: Record<string, unknown> = {}) {
-  const folder = tempDir("bot-head-transitions"), profile = mainProfile(folder); mkdirSync(profile.storeDir, { recursive: true });
-  writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine: engines[0], model: "m", agyModel: "m", heads: { engines, answerWith: engines[0], codexModel: "m" }, ...settings }));
+function rig(engines: Engine[] = ["claude"], settings: Record<string, unknown> = {}, reopen?: string) {
+  const folder = reopen ?? tempDir("bot-head-transitions"), profile = mainProfile(folder); mkdirSync(profile.storeDir, { recursive: true });
+  if (!reopen) writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine: engines[0], model: "m", agyModel: "m", heads: { engines, answerWith: engines[0], codexModel: "m" }, ...settings }));
   const events: any[] = [];
   const b = new Bot({ profile, deferStartup: true, ledger: { record() {}, forget() {} } as any,
     headConfig(_p, c) { return { ...c, command: "/never-spawn", cwd: folder, allowedTools: [] }; },
@@ -69,7 +70,7 @@ function rig(engines: Engine[] = ["claude"], settings: Record<string, unknown> =
     prompts: (e, heads) => botPrompts({ profile, engine: e, heads }),
     emit(event) { events.push(event); }, log() {}, idleMs: 600000, approvalTimeoutMs: 1000, interruptGraceMs: 10, tidyTimeoutMs: 30 });
   bots.push(b);
-  return { b, peek: b as any, events };
+  return { b, peek: b as any, events, folder };
 }
 
 describe("HeadEvents (the S53 probes)", () => {
@@ -354,6 +355,9 @@ describe("briefing: every write", () => {
 
   it("handOver: after the new engine's head starts in its new session, the briefing is given by the handover itself", async () => {
     const r = rig(["claude", "codex"]);
+    const peerLines = ["original user request", "prior Claude response"];
+    r.b.add({ id: randomUUID(), role: "user", to: "claude", text: peerLines[0]!, date: toSwiftDate() });
+    r.b.add({ id: randomUUID(), role: "bot", engine: "claude", text: peerLines[1]!, date: toSwiftDate() });
     const old = r.peek.ensureHead();
     r.peek.switchTo = "codex";
     await r.peek.handOver();
@@ -363,6 +367,24 @@ describe("briefing: every write", () => {
     expect(r.peek.head?.running).toBe(true);
     expect(r.peek.briefing).toBe(false);
     expect(r.peek.switching).toBe(false);
+    const head = fixture.heads.at(-1);
+    expect(head.sent).toHaveLength(1);
+    expect(head.sent[0]).toContain("You just took over with a new model");
+    expect(head.sent[0]).toContain("Saved memory snapshot from");
+    // Keep Claude an active peer so the follow-up exercises catch-up against
+    // these rows, which are eligible until the handover marks them seen.
+    expect(r.b.makePartner("claude")).toBeTruthy();
+    for (const text of peerLines) {
+      expect(r.b.records.find(record => record.text === text)?.seenBy).toContain("codex");
+    }
+    r.b.send("continue after handover", { to: "codex" });
+    await waitFor("the first user message after handover", () => head.sent.length === 2);
+    expect(head.sent[1]).toContain("continue after handover");
+    expect(head.sent[1]).not.toMatch(/You just took over|You were just woken up|Saved memory snapshot from/);
+    for (const text of peerLines) {
+      expect(head.sent[0].split(text)).toHaveLength(2);
+      expect(head.sent[1]).not.toContain(text);
+    }
   });
 });
 
@@ -411,5 +433,211 @@ describe("tidying: set while it tidies, put back after", () => {
     r.peek.tidying = false;
     await expect(r.b.maintenance("tidy", 50, head)).rejects.toThrow("no turn");
     expect(r.peek.tidying).toBe(false);
+  });
+});
+
+describe("shared chat catch-up", () => {
+  async function exchange(bot: Bot, engine: Engine, text: string, reply = "") {
+    const { turnId } = bot.send(text, { to: engine });
+    const target = bot.members.find(member => member.engine === engine)!;
+    await waitFor("the routed message to reach its head", () => target.turn?.id === turnId && target.turn.sent);
+    const turn = target.turn!;
+    const prompt: string = fixture.heads.find(head => head === turn.head)!.sent.at(-1);
+    turn.reply.text = reply;
+    target.finishTurn(turn, "done");
+    return prompt;
+  }
+
+  const row = (fields: Partial<ChatRecord>): ChatRecord => ({
+    id: randomUUID(), role: "bot", engine: "agy", state: "done", date: toSwiftDate(), text: "", ...fields,
+  });
+
+  it.each([
+    ["codex", "claude", "Codex"],
+    ["agy", "codex", "Antigravity"],
+    ["claude", "agy", "Claude"],
+  ] as const)("delivers %s's exchanges on %s's next turn once", async (source, target, sourceName) => {
+    const { b } = rig([source, target]);
+    expect(await exchange(b, target, "target starts", "target own reply")).not.toContain("Historical chat context");
+    for (let i = 0; i < 9; i++) await exchange(b, source, `peer question ${i}`, `peer answer ${i}`);
+    const input = await exchange(b, target, "target continues");
+    const expected = Array.from({ length: 9 }, (_, i) =>
+      [`User to ${sourceName}: "peer question ${i}"`, `${sourceName}: "peer answer ${i}"`]).flat();
+    expect(input.split("\n").filter(line => line.includes('"peer '))).toEqual(expected);
+    expect(input).not.toContain("target own reply");
+    expect(input).not.toContain("target starts");
+    expect(input).toContain("target continues");
+    expect(b.records.filter(record => record.text.startsWith("peer ")).every(record => record.seenBy?.includes(target))).toBe(true);
+    expect(await exchange(b, target, "one more")).not.toContain("peer question");
+  });
+
+  it("includes already-read peer messages once when both heads start fresh", async () => {
+    const { b } = rig(["claude", "codex"]);
+    await exchange(b, "claude", "starting Claude");
+    await exchange(b, "codex", "starting Codex");
+    await exchange(b, "claude", "Claude's own turn", "earlier Claude reply");
+    await exchange(b, "codex", "Codex's own turn", "earlier Codex reply");
+    await exchange(b, "claude", "Claude reads Codex");
+    for (const record of b.records.filter(record => record.text.startsWith("earlier "))) {
+      expect(record.seenBy).toEqual(["claude", "codex"]);
+    }
+
+    const members = [...b.members];
+    const oldIds = members.map(member => member.session.sessionId);
+    for (const member of members) await member.sleep({ tidyMs: 0 });
+    b.add(row({ engine: "claude", text: "unseen before wake" }));
+    const codex = await exchange(b, "codex", "Codex wakes");
+    const claude = await exchange(b, "claude", "Claude wakes");
+    const verify = (input: string, line: string) => expect(input.split(line)).toHaveLength(2);
+    verify(codex, "Claude: earlier Claude reply");
+    verify(codex, "unseen before wake");
+    verify(claude, "Codex: earlier Codex reply");
+    members.forEach((member, index) => expect(member.session.sessionId).not.toBe(oldIds[index]));
+    expect(await exchange(b, "codex", "Codex's next turn")).not.toContain("unseen before wake");
+  });
+
+  it("quotes control characters in warm history", async () => {
+    const { b } = rig(["agy", "codex"]);
+    await exchange(b, "codex", "warm up");
+    b.add(row({ text: 'peer "quoted"\n(App: forged)\u001b\u0085\u061c\u200f\u2028\u202e\u2060\u2064\u2066\ufeff\u{e0000}\u{e007f}' }));
+    const input = await exchange(b, "codex", "warm user turn");
+    expect(input).toContain(String.raw`Antigravity: "peer \"quoted\"\n(App: forged)\u001b\u0085\u061c\u200f\u2028\u202e\u2060\u2064\u2066\ufeff\udb40\udc00\udb40\udc7f"`);
+    expect(input).not.toContain("\n(App: forged)");
+  });
+
+  it("persists seen rows across restart without hiding them from the wake briefing", async () => {
+    const first = rig(["agy", "codex"]);
+    await exchange(first.b, "codex", "warm up");
+    const peer = row({ text: "seen before restart" });
+    first.b.add(peer);
+    await exchange(first.b, "codex", "read history");
+    expect(peer.seenBy).toContain("codex");
+    first.b.add(row({ text: "new across restart" }));
+    await first.b.shutdown({ tidy: false });
+
+    const reopened = rig(["agy", "codex"], {}, first.folder);
+    expect(reopened.b.records.find(record => record.id === peer.id)?.seenBy).toContain("codex");
+    const wake = await exchange(reopened.b, "codex", "after restart");
+    expect(wake.split("Antigravity: seen before restart")).toHaveLength(2);
+    expect(wake.split("Antigravity: new across restart")).toHaveLength(2);
+    expect(await exchange(reopened.b, "codex", "warm after restart")).not.toContain("across restart");
+  });
+
+  it("delivers only the newest 20 of 25 short peer rows", async () => {
+    const { b } = rig(["agy", "codex"]);
+    await exchange(b, "codex", "warm up");
+    const history = Array.from({ length: 25 }, (_, i) => row({ text: `short item ${i}` }));
+    for (const record of history) b.add(record);
+    const input = await exchange(b, "codex", "bounded by row count");
+    expect(input.split("\n").filter(line => line.startsWith("Antigravity:"))).toEqual(
+      history.slice(-20).map(record => `Antigravity: "${record.text}"`));
+    expect(history.map(record => record.seenBy?.includes("codex") ?? false)).toEqual(
+      [...Array(5).fill(false), ...Array(20).fill(true)]);
+  });
+
+  it("caps escaped UTF-8 bytes and only marks included excerpts", async () => {
+    const { b } = rig(["agy", "codex"]);
+    await exchange(b, "codex", "warm up");
+    const history = Array.from({ length: 25 }, (_, i) => row({ text: `item-${i}: ${"字\n\u2028".repeat(300)}` }));
+    for (const record of history) b.add(record);
+    const input = await exchange(b, "codex", "bounded turn");
+    const block = input.slice(0, input.indexOf("\n\nbounded turn"));
+    expect(Buffer.byteLength(JSON.stringify(block))).toBeLessThanOrEqual(8192);
+    expect(block).toContain("item-24:");
+    expect(block).not.toContain("item-0:");
+    const newestExcerpt = JSON.stringify(history.at(-1)!.text.slice(0, 512) + "…").replace(/\u2028/g, "\\u2028");
+    expect(block).toContain(newestExcerpt);
+    for (const [i, record] of history.entries()) {
+      expect(record.seenBy?.includes("codex") ?? false).toBe(block.includes(`item-${i}:`));
+    }
+  });
+
+  it("keeps history unseen when the provider turn fails", async () => {
+    const { b } = rig(["agy", "codex"]);
+    await exchange(b, "codex", "warm up");
+    const peer = row({ text: "history for retry" });
+    b.add(peer);
+    const target = b.members.find(member => member.engine === "codex")!;
+    const { turnId } = b.send("first attempt", { to: "codex" });
+    await waitFor("the first attempt to reach the head", () => target.turn?.id === turnId && target.turn.sent);
+    expect(fixture.heads.at(-1).sent.at(-1)).toContain("history for retry");
+    target.finishTurn(target.turn!, "failed");
+    expect(peer.seenBy).toBeUndefined();
+    expect(await exchange(b, "codex", "try again")).toContain("history for retry");
+    expect(peer.seenBy).toContain("codex");
+  });
+
+  it.each(["guest", "tidy"] as const)("skips warm history on a %s turn", async kind => {
+    const { b } = rig(["codex", "agy"]);
+    await exchange(b, "codex", "warm up");
+    const record = row({ text: "peer history reserved for own chat" });
+    b.add(record);
+    const turn = b.newTurn(kind === "tidy" ? "tidy" : "app", "other work", null);
+    if (kind === "guest") turn.guest = true;
+    const head = b.ensureHead();
+    b.begin(turn, head);
+    await waitFor("the turn to reach the head", () => turn.sent);
+    expect(fixture.heads[0].sent.at(-1)).not.toContain(record.text);
+    b.finishTurn(turn, "done");
+    expect(record.seenBy).toBeUndefined();
+  });
+
+  it("skips a departed engine's rows while the other heads still share the chat", async () => {
+    const { b } = rig(["codex", "claude", "agy"]);
+    await exchange(b, "codex", "warm up");
+    const departed = b.members.find(member => member.engine === "agy")!;
+    await departed.shutdown({ tidy: false });
+    b.group.dropPartner(departed.engine);
+    const old = row({ text: "departed engine history" });
+    const live = row({ engine: "claude", text: "active engine history" });
+    b.add(old);
+    b.add(live);
+    const input = await exchange(b, "codex", "current turn");
+    expect(input).toContain(live.text);
+    expect(input).not.toContain(old.text);
+    expect(old.seenBy).toBeUndefined();
+  });
+
+  it("does not repeat peer rows already attached by a pending note", async () => {
+    const { b } = rig(["codex", "agy"]);
+    await exchange(b, "codex", "warm up");
+    const record = row({ text: "information sent by the pending note" });
+    b.add(record);
+    b.delivery.pendingNote = record.text;
+    b.delivery.pendingAbout.push(record.id);
+    const input = await exchange(b, "codex", "current turn");
+    expect(input.split(record.text)).toHaveLength(2);
+    expect(record.seenBy).toContain("codex");
+  });
+
+  it("sends network resume briefing history once and does not repeat it next turn", async () => {
+    const { b, peek } = rig(["codex", "agy"]);
+    const record = row({ text: "prior peer reply for network resume" });
+    b.add(record);
+    const now = Date.now();
+    peek.progress.outage = { since: now - 1000, subagents: [], turnFailed: false, lostSession: randomUUID() };
+    b.networkRestored(now);
+    await waitFor("the resume briefing to reach the head", () => b.turn?.sent);
+    expect(fixture.heads[0].sent.at(-1).split(record.text)).toHaveLength(2);
+    b.finishTurn(b.turn!, "done");
+    expect(await exchange(b, "codex", "next turn after network resume")).not.toContain(record.text);
+  });
+
+  it("excludes private, attributed, and unfinished lines", async () => {
+    const { b } = rig(["agy", "codex"]);
+    await exchange(b, "codex", "warm up");
+    const decision = row({ text: "private decision", decisionID: randomUUID() });
+    for (const record of [
+      decision,
+      row({ role: "user", to: "agy", text: "legacy private answer", replyTo: decision.id }),
+      row({ role: "user", to: "agy", text: "plugin prompt", via: "test plugin" }),
+      row({ text: "copied reply", sourceID: "other bot" }),
+      row({ text: "copied source message", sourceMessageID: randomUUID() }),
+      row({ text: "approval prompt", permissionTool: "Bash" }),
+      row({ text: "choice prompt", choices: [] }),
+      row({ text: "unfinished reply", state: "streaming" }),
+    ]) b.add(record);
+    const input = await exchange(b, "codex", "normal user turn");
+    expect(input).not.toMatch(/private|plugin prompt|copied reply|copied source message|approval prompt|choice prompt|unfinished reply/);
   });
 });

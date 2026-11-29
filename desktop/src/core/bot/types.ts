@@ -241,6 +241,10 @@ export interface Turn {
   handoffId: string | null;
   /** The other head's lines it passes on: seen by this head once sent. */
   about: string[];
+  /** Recent chat already carried by a saved-memory briefing. */
+  briefed?: string[];
+  /** Shared history included with this turn, marked seen after successful completion. */
+  catchUp?: string[];
   /** Explicit question views delivered with this turn's peer context (`turnPeerMessages`). */
   peer: Set<string>;
   /** How much of the reply's text the other head has heard already (`headWords`). */

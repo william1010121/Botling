@@ -379,12 +379,12 @@ export class BotHead {
    * not end in time. Codex hands the update to a worker and ends its turn: it is done when the worker's
    * report turn answers (1.x keeps its `internalReply` open while work is pending).
    */
-  async maintenance(text: string, timeoutMs: number, head: AgentHead): Promise<string | null> {
+  async maintenance(text: string, timeoutMs: number, head: AgentHead, briefed?: string[]): Promise<string | null> {
     const deadline = Date.now() + timeoutMs;
     const wasTidying = this.tidying;
     this.tidyStart();
     try {
-      let reply = await this.internal(text, timeoutMs);
+      let reply = await this.internal(text, timeoutMs, briefed);
       while (this.engine === "codex" && reply !== null && this.head === head && head.running && (this.managedPending || this.turn) && Date.now() < deadline) {
         reply = await new Promise<string | null>((resolve) => {
           const timer = Number.isFinite(deadline) ? setTimeout(() => { this.tidyFollowUp = null; resolve(null); }, Math.max(0, deadline - Date.now())) : undefined;
@@ -398,9 +398,10 @@ export class BotHead {
   }
 
   /** An app turn nobody sees (the tidy): its reply, or null when it did not end in time. */
-  private internal(text: string, timeoutMs: number): Promise<string | null> {
+  private internal(text: string, timeoutMs: number, briefed?: string[]): Promise<string | null> {
     return new Promise((resolve) => {
       const turn = this.newTurn("tidy", text, null);
+      turn.briefed = briefed;
       let settled = false;
       const settle = (value: string | null) => { if (!settled) { settled = true; clearTimeout(timer); resolve(value); } };
       // No limit (quitting, as in 1.x): it takes as long as it takes.

@@ -516,7 +516,7 @@ export class Bot {
 
   send(text: string, opts: { replyTo?: string; to?: AnswerTarget; appNote?: string; decisionOwner?: Engine; files?: string[]; originals?: string[]; via?: string; from?: string; onDelivery?: (delivered: boolean) => void; ids?: PresetTurnIds } = {}): ResultOf<"chat.send"> { return this.group.send(text, opts); }
 
-  deliverTo(head: Engine, words: string, userId: string | null, extra?: Partial<Pick<Turn, "conducted" | "handoffId" | "about" | "origin" | "delivery" | "routine" | "released" | "plugin">> & { ids?: PresetTurnIds }): Turn { return this.group.deliverTo(head, words, userId, extra); }
+  deliverTo(head: Engine, words: string, userId: string | null, extra?: Partial<Pick<Turn, "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin">> & { ids?: PresetTurnIds }): Turn { return this.group.deliverTo(head, words, userId, extra); }
 
   delivered(turn: Turn) { return this.group.delivered(turn); }
 
@@ -667,7 +667,7 @@ export class Bot {
 
   sleep(options: { tidyMs?: number } = {}): Promise<void> { return this.headRun.sleep(options); }
 
-  maintenance(text: string, timeoutMs: number, head: AgentHead): Promise<string | null> { return this.headRun.maintenance(text, timeoutMs, head); }
+  maintenance(...args: Parameters<BotHead["maintenance"]>): Promise<string | null> { return this.headRun.maintenance(...args); }
 
   // ------------------------------------------------------------------------------------------
   // Routines (Routines.swift, ScheduledRoutines.swift; the clock is the core's, `Core.checkRoutines`)

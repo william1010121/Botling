@@ -18,7 +18,7 @@ import type { BotContext } from "./context";
 import type { BotOptions, Origin, PresetTurnIds, Turn } from "./types";
 import { preview, union } from "./view-functions";
 
-type DeliveryOptions = Partial<Pick<Turn, "conducted" | "handoffId" | "about" | "origin" | "delivery" | "routine" | "released" | "plugin">> & { ids?: PresetTurnIds };
+type DeliveryOptions = Partial<Pick<Turn, "conducted" | "handoffId" | "about" | "briefed" | "origin" | "delivery" | "routine" | "released" | "plugin">> & { ids?: PresetTurnIds };
 
 export class BotGroup {
   /** App-owned peers keyed by engine (on the conversation owner only). */
@@ -220,6 +220,7 @@ export class BotGroup {
     if (extra.conducted) turn.conducted = true;
     if (extra.handoffId) turn.handoffId = extra.handoffId;
     if (extra.about) turn.about = extra.about;
+    if (extra.briefed) turn.briefed = extra.briefed;
     return () => bot.route(bot.group.watchDelivery(turn, extra.delivery));
   }
 

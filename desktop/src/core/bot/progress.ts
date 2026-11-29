@@ -96,7 +96,8 @@ export class BotProgress {
       // The process went away with it: the same session again, while its cache is warm.
       this.sessionResumed(outage.lostSession);
       this.store.saveHead(this.session);
-      this.deliverTo(this.engine, this.withSavedMemory(note), null, { origin: "app" });
+      const { words, briefed } = this.withSavedMemory(note);
+      this.deliverTo(this.engine, words, null, { origin: "app", briefed });
       return;
     }
     this.deliverTo(this.engine, note, null, { origin: "app" });
