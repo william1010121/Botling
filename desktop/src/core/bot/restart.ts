@@ -9,7 +9,7 @@
 import { ContractError } from "../../contract";
 import { createHash } from "node:crypto";
 import { nativeRestartContext } from "../claude-restart";
-import { appNote } from "../prompt-arch/notes";
+import { restartInterruptedWorkers } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
 import { CodexHead } from "../agent/codex";
 import { ClaudeHead } from "../agent/head";
@@ -442,9 +442,7 @@ export class BotRestart {
     }
     if (interrupted.length) {
       // Give the report its own app turn. Reconciliation can consume the continuation prompt when the old turn already ended.
-      const report = bot.newTurn("app", appNote(
-        `Worker tasks interrupted by the restart: ${JSON.stringify(interrupted)}. Each had a pending approval, tool execution, or unconfirmed delivery. Reconcile the original tasks before deciding how to proceed.`,
-      ), null);
+      const report = bot.newTurn("app", restartInterruptedWorkers(interrupted), null);
       report.retried = true;
       bot.queue.push(report);
     }

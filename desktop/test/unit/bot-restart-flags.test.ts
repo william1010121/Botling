@@ -141,6 +141,20 @@ describe("adoptRestart: a failed resume never becomes a new session (S51 review,
     expect((peek.queue as any[]).map((turn) => [turn.words, turn.retried])).toEqual([["only waiting", true]]);
   });
 
+  it("captures one interrupted worker report when restarting again before it was sent", () => {
+    const { b, peek } = rig();
+    vi.spyOn(peek, "next").mockImplementation(() => {});
+    vi.spyOn(peek, "restartedWorkers").mockReturnValue([
+      { id: "unsafe-task", adapter: "codex-thread", status: "interrupted", interruptedBy: "restart", engineData: { restartSafe: false } },
+    ]);
+    peek.adoptRestart(entry({ continue: false }));
+    expect(peek.queue).toMatchObject([{ origin: "app", retried: true }]);
+    const [checkpoint] = b.restartEntries();
+    expect(checkpoint?.queued).toEqual([
+      expect.objectContaining({ origin: "app", words: expect.stringContaining('Worker tasks interrupted by the restart: ["unsafe-task"]') }),
+    ]);
+  });
+
   it("the identity of the session is kept: the same id, started, no briefing, and the head is not asked for a new one", () => {
     const { peek } = rig();
     vi.spyOn(peek, "next").mockImplementation(() => {});
