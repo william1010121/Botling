@@ -3,7 +3,6 @@ text of every bundled package is in THIRD_PARTY_LICENSES.txt next to this file i
 build-builtin-plugins.mjs from the bundle's esbuild metafile.
 
 Bundled (all unmodified): katex (MIT); elkjs (EPL-2.0 OR GPL-3.0-or-later, used under EPL-2.0;
-source: https://github.com/kieler/elkjs); zod, markdown-it, mdurl, linkify-it, uc.micro, punycode.js (MIT);
-entities (BSD-2-Clause).
+source: https://github.com/kieler/elkjs); zod (MIT).
 Generated report HTML contains KaTeX's computed output, subsetted KaTeX fonts and finished diagram coordinates/paths,
 not the code of the other packages.
