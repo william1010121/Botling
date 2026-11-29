@@ -2,7 +2,7 @@
 // verified snapshot of the release the server approved, installed from the official source, whose package ships the
 // `botling.report.build` command. A package with no program part (the shape built from this tree) must still get it.
 import { afterEach, describe, expect, it } from "vitest";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../helpers";
 import { whiteboardServer } from "../helpers/whiteboard-approval";
@@ -137,6 +137,51 @@ describe("an approved, official, code-less botling.report", () => {
     writeFileSync(planted, "altered");
     expect(skill(plugins)).toBe(root);
     expect(existsSync(planted)).toBe(false);
+  });
+});
+
+describe("links in the snapshot or the library folder (review probes)", () => {
+  it("repairs a snapshot whose skills folder became a link, serving the approved bytes and leaving the link's target alone", () => {
+    const t = fixture();
+    record(t.dir, t.revision);
+    t.server.write(t.revision, t.revision, NAME);
+    const plugins = t.open();
+    const root = skill(plugins)!;
+    const outside = join(t.dir, "outside");
+    mkdirSync(join(outside, "report"), { recursive: true });
+    writeFileSync(join(outside, "report", "SKILL.md"), "---\nname: report\ndescription: planted\n---\nplanted");
+    writeFileSync(join(outside, "report", "guide.md"), "planted");
+    rmSync(root, { recursive: true, force: true });
+    symlinkSync(outside, root);
+    expect(skill(plugins)).toBe(root);
+    expect(lstatSync(root).isDirectory()).toBe(true);
+    expect(readFileSync(join(root, "report", "guide.md"), "utf8")).toBe("guide");
+    expect(readFileSync(join(outside, "report", "guide.md"), "utf8")).toBe("planted");
+  });
+
+  it("repairs a snapshot folder that became a link to the library copy without deleting the library copy", () => {
+    const t = fixture();
+    record(t.dir, t.revision);
+    t.server.write(t.revision, t.revision, NAME);
+    const plugins = t.open();
+    const root = skill(plugins)!;
+    const dir = join(t.snapshots, t.revision);
+    rmSync(dir, { recursive: true, force: true });
+    symlinkSync(t.folder, dir);
+    expect(skill(plugins)).toBe(root);
+    expect(lstatSync(dir).isDirectory()).toBe(true);
+    expect(readFileSync(join(t.folder, "skills", "report", "guide.md"), "utf8")).toBe("guide");
+    expect(folderHash(t.folder)).toBe(t.revision);
+  });
+
+  it("refuses, and writes no snapshot, when the library folder holds a link", () => {
+    const t = fixture();
+    record(t.dir, t.revision);
+    t.server.write(t.revision, t.revision, NAME);
+    writeFileSync(join(t.dir, "elsewhere.md"), "elsewhere");
+    symlinkSync(join(t.dir, "elsewhere.md"), join(t.folder, "skills", "report", "extra.md"));
+    expect(skill(t.open())).toBeNull();
+    expect(existsSync(t.snapshots)).toBe(false);
   });
 });
 
