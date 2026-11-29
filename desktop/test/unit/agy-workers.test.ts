@@ -510,3 +510,25 @@ it.each(['active', 'interrupted', 'completed'] as const)('a failed continuation 
  }
  expect(h.m.hostedLive).toEqual([]);
 });
+
+it('keeps another active report hosted after a continuation fails and its original report ends', async () => {
+ let failStart = false;
+ const h = harness(undefined, false, () => { if (failStart) throw Error('start refused'); });
+ const ids: string[] = [];
+ for (const task of ['first', 'second']) {
+  const {task_id} = await h.m.tool('app_handoff', {instructions: task});
+  ids.push(task_id);
+  h.starts.at(-1)!.h.onItem({kind: 'result', ok: true, text: task, error: '', subtype: 'end_turn'});
+  await settle();
+  expect(h.m.beginReport(task_id, 1)).toBe(true);
+ }
+ const [first, second] = ids;
+ failStart = true;
+ await expect(h.m.tool('app_send_message', {task_id: first, run: 1, message: 'continue'})).rejects.toThrow('start refused');
+ h.m.finishReport(first!, 1, false);
+ expect(h.m.hostedLive).toEqual([second]);
+ expect(h.events.filter(event => event.kind === 'managedPending').at(-1)?.pending).toBe(true);
+ h.m.finishReport(second!, 1, false);
+ expect(h.m.hostedLive).toEqual([]);
+ expect(h.events.filter(event => event.kind === 'managedPending').at(-1)?.pending).toBe(false);
+});

@@ -36,6 +36,8 @@ export interface Live {
   /** start() has not returned: events are held until it has (and the run's opening items are out). */
   starting: boolean;
   held: WorkerEvent[];
+  /** While a continuation starts, the report turn it will supersede if accepted. */
+  priorReport?: { run: number; completed?: boolean };
   /** The run is over (ended, stopped, interrupted): its events are dropped. */
   done: boolean;
 }
@@ -107,7 +109,12 @@ export class WorkerLives {
    * automatically; app_reconcile_report decides). Completed without a decision: shown once more, then unresolved.
    */
   finishReport(id: string, run: number, completed: boolean): void {
-    if (this.activeReports.get(id) !== run) return;
+    if (this.activeReports.get(id) !== run) {
+      // A continuation can still fail to start. Keep the first outcome for its rollback.
+      const prior = this.lives.get(id)?.priorReport;
+      if (prior?.run === run) prior.completed ??= completed;
+      return;
+    }
     this.activeReports.delete(id);
     const r = this.records.get(id);
     if (this.closed || !r || r.run !== run || r.report.state !== "dispatching") return;
@@ -198,8 +205,10 @@ export class WorkerLives {
     Object.assign(r, { status: "running", report: noReport(), runStartedAt: this.now(), endedAt: null });
     delete r.interruptedBy;
     this.queued.delete(r.id);
+    const hadActiveReport = this.activeReports.get(r.id) === before.run;
     this.activeReports.delete(r.id);
     const live = this.newLive(r);
+    if (!wait && hadActiveReport) live.priorReport = { run: before.run };
     if (wait) live.waiting = { words };
     this.save();
     if (wait) {
@@ -208,9 +217,15 @@ export class WorkerLives {
       return null;
     }
     const undo = () => {
+      if (this.lives.get(r.id) !== live || this.records.get(r.id) !== r) return;
+      this.lives.delete(r.id);
       if (fresh) this.records.delete(r.id);
       else { Object.assign(r, before); r.engineData = before.engineData; if (before.segment === undefined) delete r.segment; }
-      if (this.lives.get(r.id) === live) this.lives.delete(r.id);
+      const prior = live.priorReport;
+      if (prior) {
+        if (prior.completed === true) { this.undecided(r); return; }
+        if (prior.completed === undefined) this.activeReports.set(r.id, prior.run);
+      }
       this.save();
     };
     return this.begin(r, live, adapter, words, true, undo);
@@ -220,6 +235,7 @@ export class WorkerLives {
   private begin(r: WorkerLedgerRecord, live: Live, adapter: WorkerAdapter, words: string, opening: boolean, undo: (() => void) | null): Maybe<string | null> {
     live.starting = true;
     const started = (): null => {
+      delete live.priorReport;
       live.starting = false;
       const held = live.held;
       live.held = [];
