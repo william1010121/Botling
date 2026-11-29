@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import type { DiscoveredModel, ModelDiscovery, ModelEngine } from "../../contract/model-discovery";
 
+const engines = ["claude", "codex", "agy"] as const;
 const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const stepSchema = z.object({
   id: identifier,
@@ -14,11 +16,15 @@ const specSchema = z.object({ version: z.literal(1), steps: z.array(stepSchema).
 
 export type PipelineSpec = z.output<typeof specSchema>;
 type Step = PipelineSpec["steps"][number];
-export type ResolvedStep = Omit<Step, "model" | "effort"> & { engine: ModelEngine; model: string; effort: string | null };
-export type PipelinePlan = { version: 1; steps: ResolvedStep[] };
+const resolvedStep = stepSchema.extend({
+  engine: z.enum(engines), model: z.string().regex(/^(?!-)[A-Za-z0-9_.:/-]{1,200}$/),
+  effort: identifier.nullable(),
+});
+export const pipelinePlanSchema = specSchema.extend({ steps: z.array(resolvedStep).min(1).max(16) });
+export type PipelinePlan = z.output<typeof pipelinePlanSchema>;
+export type ResolvedStep = PipelinePlan["steps"][number];
 export type Discover = (engine: ModelEngine) => Promise<ModelDiscovery>;
 
-const engines = ["claude", "codex", "agy"] as const;
 const aliases = new Map<string, { engine: ModelEngine; id: string }>([
   ["neon", { engine: "agy", id: "gemini-4-neon-high" }],
   ["sol", { engine: "codex", id: "gpt-6-sol" }],
@@ -26,7 +32,7 @@ const aliases = new Map<string, { engine: ModelEngine; id: string }>([
   ["codex 6.2 sol", { engine: "codex", id: "gpt-6.2-sol" }],
 ]);
 
-function validateGraph(steps: Step[]) {
+export function validateGraph(steps: Pick<Step, "id" | "needs">[]) {
   const byId = new Map(steps.map(step => [step.id, step]));
   if (byId.size !== steps.length) throw new Error("Pipeline step IDs must be unique.");
   const visited = new Set<string>();
@@ -64,7 +70,7 @@ function resolve(step: Step, catalog: Choice[]): ResolvedStep {
     : choices.filter(choice => normalized(choice.model.name) === normalized(text));
   if (matches.length !== 1) throw new Error(`Model for "${step.id}" is ${matches.length ? "ambiguous" : "unavailable"}. Supply an advertised engine:model ID.`);
   const { engine, model } = matches[0]!;
-  if (step.effort && !model.efforts?.includes(step.effort)) throw new Error(`Unsupported reasoning effort for "${step.id}".`);
+  if (step.effort && (!model.efforts?.includes(step.effort) || !(EFFORTS_BY_ENGINE[engine] as readonly string[]).includes(step.effort))) throw new Error(`Unsupported reasoning effort for "${step.id}".`);
   return { ...step, engine, model: model.id, effort: step.effort ?? null };
 }
 
@@ -74,6 +80,7 @@ export async function preflightPipeline(input: unknown, discover: Discover): Pro
     const path = parsed.error.issues[0]?.path.join(".");
     throw new Error(`Invalid pipeline specification${path ? ` at ${path}` : ""}.`);
   }
+  if (Buffer.byteLength(JSON.stringify(parsed.data), "utf8") > 16_000) throw new Error("Pipeline specification exceeds 16 KB.");
   const { steps } = parsed.data;
   validateGraph(steps);
   const required = new Set(steps.flatMap(step => {
@@ -84,5 +91,5 @@ export async function preflightPipeline(input: unknown, discover: Discover): Pro
     const found = await discover(engine);
     return found.status === "ready" ? found.models.map(model => ({ engine, model })) : [];
   }))).flat();
-  return { version: 1, steps: steps.map(step => resolve(step, catalog)) };
+  return pipelinePlanSchema.parse({ version: 1, steps: steps.map(step => resolve(step, catalog)) });
 }

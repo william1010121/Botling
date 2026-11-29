@@ -17,6 +17,7 @@ import type { StreamItem } from "./stream";
 import { movedTaskError, type WorkerInfo, type WorkerOwner, type WorkerSendResult } from "./workers";
 import { type ComponentEditorAdapter } from "./component-editor";
 import { WORKER_TOOLS } from "./codex-types";
+import { isPipelineTool } from "../pipeline-runner/tools";
 import { isBotTool, LIST_MODELS_TOOL } from "../bot-tools";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { workspaceRead } from "../app-tools/read";
@@ -480,6 +481,7 @@ export class CodexSessionTurns {
       return [];
     };
     if (this.config.workerNotify) {
+      if (this.config.pipelineAccess) return [{ kind: "write", value: reply({ error: "Unavailable to pipeline workers." }, false) }];
       if (this.stopped || !this.threadId || params.threadId !== this.threadId || !this.turn?.id || params.turnId !== this.turn.id) return [{ kind: "write", value: reply({ error: "Inactive worker." }, false) }];
       if (tool === "app_notify_owner") {
         const previous = replay();
@@ -493,7 +495,7 @@ export class CodexSessionTurns {
       if (tool && isBotTool(tool) && WORKER_TOOLS.some(entry => entry.name === tool)) return [{ kind: "browser", rpcId, tool, args, worker: true }];
       return [{ kind: "write", value: reply({ error: "Unavailable to workers." }, false) }];
     }
-    if (tool && tool !== LIST_MODELS_TOOL && isBotTool(tool)) {
+    if (tool && tool !== LIST_MODELS_TOOL && !isPipelineTool(tool) && isBotTool(tool)) {
       // The bot tools (the user's browser pane, the Note): the coordinator's or a worker's call, answered by the bot.
       return [{ kind: "browser", rpcId, tool, args, ...(params.threadId !== this.threadId ? { worker: true } : {}) }];
     }
@@ -522,10 +524,10 @@ export class CodexSessionTurns {
       const { success, payload } = this.readWorkspace(args);
       return [{ kind: "write", value: reply(payload, success) }];
     }
-    if (tool === LIST_MODELS_TOOL) {
+    if (tool === LIST_MODELS_TOOL || (tool && isPipelineTool(tool))) {
       const turn = this.turn;
       if (!turn?.id || turn.interruptAsked || params.turnId !== turn.id) {
-        return [{ kind: "write", value: reply({ error: "Model discovery requires the current Codex coordinator turn." }, false) }];
+        return [{ kind: "write", value: reply({ error: tool === LIST_MODELS_TOOL ? "Model discovery requires the current Codex coordinator turn." : "Pipeline tools require the current Codex coordinator turn." }, false) }];
       }
       return [{ kind: "browser", rpcId, tool, args }];
     }

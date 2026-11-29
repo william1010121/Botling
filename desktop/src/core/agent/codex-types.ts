@@ -94,6 +94,7 @@ export interface WorkerRecord {
 }
 
 export interface CodexConfig {
+  pipelineAccess?: "read" | "write";
   workerNotify?: (args: Record<string, unknown>) => unknown;
   asyncOutput?: (outputs: CodexOutput[]) => void;
   cwd: string;

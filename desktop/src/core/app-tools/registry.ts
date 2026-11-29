@@ -11,8 +11,10 @@
 // so any change to what `codexDynamicTools` renders changes MANAGED_TOOL_SIGNATURE and restarts every Codex coordinator
 // thread: unify the wording in one planned Codex tool update, not piecemeal.
 
+import { PIPELINE_TOOLS, type PipelineTool } from "../pipeline-runner/tools";
+
 export type AppToolProvider = "claude" | "agy" | "codex";
-export type AppToolName =
+export type AppToolName = PipelineTool
   | "app_handoff" | "app_send_message" | "app_cancel_task" | "app_task_checkpoint" | "app_reconcile_report"
   | "app_routines" | "app_monitor_start" | "app_monitor_status" | "app_monitor_cancel"
   | "app_read" | "app_list_models" | "app_notify_owner" | "app_component_usage"
@@ -56,6 +58,8 @@ const PARAMS = {
     additionalProperties: false,
   }),
   task_id: () => text,
+  pipeline_id: () => ({ type: "string", format: "uuid" }),
+  spec: () => ({ type: "object", description: "Version 1 PipelineSpec. Use the pipeline-runner skill for its step schema." }),
   message: () => text,
   run: () => run,
   outcome: () => ({ type: "string", enum: ["complete", "waiting_user", "waiting_dependency", "blocked"] }),
@@ -117,6 +121,19 @@ interface AppToolDef { name: AppToolName; forms: Partial<Record<AppToolProvider,
 /** The routines detail only Claude's description of app_routines has (the other engines' prompts keep it: prompt-arch/words.ts `routinesRule`). */
 const ROUTINES_DETAIL = "Older jobs live in .bot/routines.cron (a sub bot's: .bot/sub-bots/<id>/routines.cron), one per line: \"minute hour day month weekday Name: prompt or @file\"; this tool lists, pauses and cancels them too. A script you start wakes you by appending \"@once Alert: what happened\" to that file; kind=watch is the line \"*/10 * * * * Name: !command\". More: the app-actions skill (botling.note).";
 
+const pipelineDescriptions: Record<PipelineTool, string> = {
+  app_pipeline_preflight: "Validate a PipelineSpec and resolve exact runtime models in this bot's workspace. Returns a pipeline_id. No steps start.",
+  app_pipeline_run: "Show the user the approval card for a preflighted pipeline_id. Only the user's approval starts the pipeline.",
+  app_pipeline_status: "Read the state and step results of a pipeline owned by this bot.",
+  app_pipeline_cancel: "Cancel a pipeline owned by this bot and stop its active workers.",
+};
+
+const pipelineTools = (): AppToolDef[] => PIPELINE_TOOLS.map(name => {
+  const param = name === "app_pipeline_preflight" ? "spec" : "pipeline_id";
+  const form: ToolForm = { description: pipelineDescriptions[name], params: [param], required: [param] };
+  return { name, forms: { claude: form, codex: form, agy: form } };
+});
+
 const listModelsForm: ToolForm = {
   description: "Query the selected engine's current runtime model catalog for this account. Choose by display name, then pass its exact id as model with the same engine to app_handoff. Prefer an advertised variant ID when the name includes an effort. A null efforts field means the runtime did not report separate effort levels. No generation or settings change.",
   params: ["engine"], required: ["engine"],
@@ -160,6 +177,7 @@ const APP_TOOLS: readonly AppToolDef[] = [
     agy: { description: "Needs no user approval card. Acknowledge an uncertain report as received, or retry only its delivery. Never replays the worker task.",
       params: ["task_id", "run", "action"], required: ["task_id", "run", "action"] },
   } },
+  ...pipelineTools(),
   { name: "app_list_models", forms: { claude: listModelsForm, codex: listModelsForm, agy: listModelsForm } },
   { name: "app_routines", forms: routinesForms() },
   { name: "app_monitor_start", forms: {
@@ -309,9 +327,9 @@ function componentUsageForms(): Partial<Record<AppToolProvider, ToolForm>> {
 
 /** Which tools each provider's coordinator gets, in the order it lists them. */
 const PROVIDER_TOOLS: Record<AppToolProvider, readonly AppToolName[]> = {
-  claude: ["app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
-  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
-  codex: ["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
+  claude: ["app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", ...PIPELINE_TOOLS, "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
+  agy: ["app_task_checkpoint", "app_reconcile_report", "app_handoff", "app_send_message", "app_cancel_task", "app_routines", "app_list_models", ...PIPELINE_TOOLS, "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
+  codex: ["app_read", "app_routines", "app_monitor_start", "app_monitor_status", "app_monitor_cancel", "app_handoff", "app_send_message", "app_task_checkpoint", "app_list_models", ...PIPELINE_TOOLS, "app_component_usage", ...BROWSER_TOOL_NAMES, ...NOTE_TOOL_NAMES],
 };
 
 /** The tools an app-managed worker gets (never a coordinator): app_notify_owner, the browser tools and the Note read tools. */

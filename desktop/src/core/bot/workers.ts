@@ -13,6 +13,8 @@ import { ClaudeWorkerAdapter, type ClaudeWorkersOptions, ClaudeWorkers, DEFAULT_
 import { hostKind, type ApprovalAnswerer, type HostFacts, type StartupHost } from "../agent-registry";
 import type { BackgroundKind } from "../background-tasks";
 import type { Bot, Status } from "../bot";
+import type { ResolvedStep } from "../pipeline-runner/spec";
+import { isPipelineTool } from "../pipeline-runner/tools";
 import { COMPONENT_USAGE_TOOL, LIST_MODELS_TOOL, type BotToolName, type ToolCaller } from "../bot-tools";
 import { isBrowserTool } from "../../browser-bot";
 import { runBrowserTool } from "../browser-tools";
@@ -332,14 +334,54 @@ export class BotWorkers {
     };
   }
 
-  private foreignAdapter(engine: Engine, ownerSessionId: () => string, item: (i: CodexItem) => void) {
-    if (engine === "claude") return new ClaudeWorkerAdapter(this.claudeOptions(), (c,h) => new ClaudeHead(c,h));
-    const home = join(this.store.directory, "worker-profiles", engine);
+  pipelineWorker(step: ResolvedStep, id: string, cwd: string, directory: string, projected: (record: WorkerLedgerRecord) => void): WorkerCore {
+    const sink = (item: CodexItem) => {
+      if (item.kind === "permission") core.answer(item.requestId, false, item.input, "Outside the approved pipeline tool scope.");
+    };
+    const adapter = this.foreignAdapter(step.engine, () => id, sink, { step, cwd, directory });
+    const ledger = new WorkerLedger(join(directory, "worker-ledger.json"), {}, true);
+    const core = new WorkerCore({
+      adapters: [adapter], store: {
+        save: records => ledger.save(records),
+        load: () => {
+          const records = ledger.load();
+          if (records.length > 1 || records.some(record => record.id !== id || record.ownerSessionId !== id ||
+            record.engine !== step.engine || record.adapter !== adapter.kind)) throw new Error("Pipeline worker ledger identity mismatch.");
+          return records;
+        },
+      },
+      port: { ack: "none", deliver: () => "taken" }, sink: { item: sink },
+      ownerSessionId: () => id, newId: () => id, closeReason: () => "restart",
+      advertisedModel: (engine, model) => step.engine === engine && step.model === model,
+      projected, log: () => {},
+    });
+    return core;
+  }
+
+  pipelineCanResume(record: WorkerLedgerRecord): boolean {
+    return record.adapter !== "claude-process" || record.engineData.sessionStarted === true;
+  }
+
+  private foreignAdapter(engine: Engine, ownerSessionId: () => string, item: (i: CodexItem) => void,
+    pipeline?: { step: ResolvedStep; cwd: string; directory: string }) {
+    if (engine === "claude") {
+      const options = this.claudeOptions();
+      if (!pipeline) return new ClaudeWorkerAdapter(options, (c,h) => new ClaudeHead(c,h));
+      const tools = ["Read", "Glob", "Grep", "WebSearch", "WebFetch"];
+      return new ClaudeWorkerAdapter({ ...options, cwd: () => pipeline.cwd, keepAliveMs: 1, extraDirs: () => [] },
+        (config, handlers) => new ClaudeHead({
+          ...config, tools, allowedTools: tools, harmlessTools: tools, pipelineReadOnly: true,
+          appMcp: null, pluginDirs: [], addDirs: [], userSettings: null, engineLayer: false,
+          autoMode: false, bypassPermissions: false, allowRules: [], effort: pipeline.step.effort,
+        }, handlers));
+    }
+    const home = pipeline?.directory ?? join(this.store.directory, "worker-profiles", engine);
     return new AgyAcpAdapter({
-      command: "", acpHome: home, workerEngine: engine, cwd: this.owner.options.worktree?.()?.cwd ?? this.commandFolder,
+      command: "", acpHome: home, workerEngine: engine, cwd: pipeline?.cwd ?? this.owner.options.worktree?.()?.cwd ?? this.commandFolder,
       get sessionId() { return ownerSessionId(); }, resume: false,
       processStarted: pid => this.options.ledger.record(pid),
       workerBypassPermissions: () => {
+        if (pipeline) return false;
         const launch = this.options.launch?.();
         return launch?.agyWorkerBypassPermissions ?? launch?.agyBypassPermissions === true;
       },
@@ -350,13 +392,22 @@ export class BotWorkers {
       if (engine === "agy") {
         const config = this.options.agyConfig?.(this.profile, worker);
         if (config?.transport !== "acp" || !config.acpHome) throw new Error("Antigravity worker runtime unavailable.");
-        return new AgyAcpHead({ ...config, acpHome: join(config.acpHome, "workers", basename(worker.acpHome!)), skillRoots: start.skillRoots, addDirs: this.owner.options.worktree?.()?.addDirs }, handlers);
+        return new AgyAcpHead({
+          ...config, acpHome: pipeline ? worker.acpHome : join(config.acpHome, "workers", basename(worker.acpHome!)),
+          skillRoots: pipeline ? [] : start.skillRoots, addDirs: pipeline ? [] : this.owner.options.worktree?.()?.addDirs,
+          ...(pipeline ? { pipelineReadOnly: true, browser: undefined, effort: pipeline.step.effort } : {}),
+        }, handlers);
       }
       const base = this.options.codexConfig?.(this.profile, { ...start, sessionId: worker.sessionId, resume: worker.resume, systemPrompt: worker.systemPrompt ?? "", workerInstructions: worker.systemPrompt ?? "", codexModel: worker.model ?? null, effort: worker.effort ?? null, routinesFile: null });
-      if (!base || !worker.workerNotify) throw new Error("Codex worker runtime unavailable.");
+      if (!base || (!pipeline && !worker.workerNotify)) throw new Error("Codex worker runtime unavailable.");
       const head = new CodexHead({ ...base, cwd: worker.cwd, threads: new CodexThreads(worker.acpHome!), strictResume: worker.resume,
         instructions: worker.systemPrompt ?? "", workerInstructions: null, model: worker.model, effort: worker.effort, componentEditor: null,
-        workerNotify: worker.workerNotify, browser: worker.browser }, { ...handlers, onItem: item => {
+        workerNotify: worker.workerNotify ?? (() => { throw new Error("Pipeline workers report through their final response."); }),
+        browser: worker.browser, ...(pipeline ? {
+          pipelineAccess: pipeline.step.access, autoMode: false, bypassPermissions: false, effort: pipeline.step.effort,
+          writableRoots: [], skillRoots: [], browser: undefined, workerFast: null,
+        } : {}),
+      }, { ...handlers, onItem: item => {
           if (item.kind === "inserted" || item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission" || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);
         } });
       return {
@@ -367,6 +418,7 @@ export class BotWorkers {
     }, {
       item,
       defaults: () => {
+        if (pipeline) return { model: pipeline.step.model, effort: pipeline.step.effort };
         const choices = this.owner.choices();
         if (engine === "agy") return { model: choices.agyWorkerModel ?? this.owner.settingsView().agyModel ?? null, effort: choices.agyWorkerEffort ?? choices.efforts.agy };
         const { workerModel, workerEffort } = codexWorkerConfig(choices.codexWorkers);
@@ -385,6 +437,13 @@ export class BotWorkers {
    * Notes and change this bot's own (a worker only reads).
    */
   async botTool(name: BotToolName, args: Record<string, unknown>, caller: ToolCaller = "coordinator"): Promise<unknown> {
+    if (isPipelineTool(name)) {
+      const active = this.turn;
+      const current = () => !!active?.open && this.turn === active && !active.plugin && !active.guest &&
+        active.origin !== "tidy" && !this.shuttingDown;
+      if (caller !== "coordinator" || !this.options.pipelineTool || !current()) throw new Error("Pipeline tools require an active coordinator.");
+      return this.options.pipelineTool(name, args, current);
+    }
     if (name === LIST_MODELS_TOOL) {
       if (caller !== "coordinator" || this.turn?.plugin) throw new Error("Model discovery requires a coordinator outside a plugin turn.");
       const engine = args?.engine;

@@ -569,6 +569,19 @@ export class CodexSessionRpc {
       Object.assign(params, codexWorkerTier(this.config.workerFast));
       params.config = { ...codexAutoRiskConfig(this.config.autoMode, this.config.bypassPermissions), "features.multi_agent": false, "agents.enabled": false };
     }
+    if (this.config.pipelineAccess) {
+      params.approvalPolicy = "never";
+      params.approvalsReviewer = "user";
+      params.sandbox = this.config.pipelineAccess === "read" ? "read-only" : "workspace-write";
+      params.dynamicTools = [];
+      params.config = {
+        "features.multi_agent": false, "agents.enabled": false, web_search: "disabled",
+        "sandbox_workspace_write.writable_roots": [],
+        "sandbox_workspace_write.network_access": false,
+        "sandbox_workspace_write.exclude_tmpdir_env_var": true,
+        "sandbox_workspace_write.exclude_slash_tmp": true,
+      };
+    }
     if (this.config.model) params.model = this.config.model;
     // Its other folders are writable too, as in 1.x (`sandbox_workspace_write.writable_roots`).
     if (this.config.writableRoots?.length) params.config = { ...(params.config as Record<string, unknown> | undefined), ...writableRootsConfig(this.config.writableRoots) };
