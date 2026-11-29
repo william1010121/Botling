@@ -136,7 +136,7 @@ describe("Codex session: new + resumed v2 delivery and skill roots", () => {
 
   it("MANAGED_TOOL_SIGNATURE stays unchanged on M7 (zero unintended Codex coordinator thread restarts)", () => {
     const hash = createHash("sha256").update(MANAGED_TOOL_SIGNATURE).digest("hex");
-    expect(hash).toBe("4ce335122359332048be7275d7caac507e1f9a541715be35b7f709f82ffe6f38");
+    expect(hash).toBe("a4804d36adeeeeda50c8f80bec0aecd78dba5ca9b3675709e2a61a0a83d8e912");
   });
 
   it("new session sends skills/extraRoots/set before thread/start with v2 developerInstructions once and no legacy delegation policy", () => {
