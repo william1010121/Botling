@@ -244,7 +244,8 @@ it("a Codex coordinator receives a worker's report on a discovered Claude model,
   const log = join(dir,"claude.jsonl");
   const out: CodexOutput[] = [];
   const settings = join(dir, "settings.json");
-  writeSettings(settings, { workerRoutes: { codex: { engine: "claude", model: "provider-preview", effort: "max" } } });
+  // The original fixture had no launch settings and required ACP approval. Preserve that choice.
+  writeSettings(settings, { agyBypassPermissions: false, workerRoutes: { codex: { engine: "claude", model: "provider-preview", effort: "max" } } });
   const bot = new Bot({ launch: () => launchSettings(readSettings(settings)), profile,deferStartup:true,ledger:new ProcessLedger(join(dir,"ledger.json")),
     prompts:()=>({system:"test",codexWorkerSystem:"worker",headsRule:"",wake:"",tidy:"",handoff:"",resume:""}),
     headConfig:(_p,c)=>({...c,cwd:dir,command:process.execPath,prefixArgs:[join(__dirname,"../fixtures/fake-claude.mjs")],allowedTools:[],env:{FAKE_CLAUDE_LOG:log}}),
@@ -285,7 +286,7 @@ it("a Codex coordinator receives a worker's report on a discovered Claude model,
     expect(refused.success).toBe(false);
     expect(refused.contentItems[0]!.text).toContain("ACP unavailable in fixture");
     expect(session.core.all()).toHaveLength(1);
-    writeSettings(settings, {});
+    writeSettings(settings, { agyBypassPermissions: false });
     expect((await dispatch("claude")).success).toBe(true);
     const savedArgs = await until(() => {
       const second = readFileSync(log,"utf8").trim().split("\n")[1];
