@@ -248,7 +248,7 @@
       "long|desktop/src/core/self-update.ts": 1,
       "long|desktop/src/core/server.ts": 2,
       "long|desktop/src/core/server/agents.ts": 18,
-      "long|desktop/src/core/server/bots.ts": 4,
+      "long|desktop/src/core/server/bots.ts": 3,
       "long|desktop/src/core/server/commands.ts": 3,
       "long|desktop/src/core/server/events.ts": 1,
       "long|desktop/src/core/server/plugin-side.ts": 3,
