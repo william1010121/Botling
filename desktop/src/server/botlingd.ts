@@ -11,7 +11,7 @@ import { CORE_EXIT_DATA_DIR_IN_USE, DataDirLock, LOCK_CHECK_MS } from "../core/s
 import { backupCheckMs, DailyBackups, removeFutureDailyBackups } from "./backup-schedule";
 import { BOTLINGD_VERSION, DataDirInUseError, type BotlingdOptions } from "./botlingd-config";
 import { makeDaemonLifetime, openIdentity, startContent, startCore, startRuntime, startSessions, type DaemonLifetime } from "./botlingd-start";
-import type { Later, StartContext } from "./botlingd-start-context";
+import { makeLater, type StartContext, type StoreStage } from "./botlingd-start-context";
 import { DbBotStores } from "./botstore";
 import { ContentService } from "./content";
 import { BotExports } from "./exports";
@@ -102,9 +102,7 @@ export class Botlingd {
       if (!claim.ok) return yield* Effect.fail(new DataDirInUseError(paths.dataDir, claim.holder.pid));
       return lock;
     }), "lock", (lock) => lock.release());
-    const later: Later<Botlingd> = {
-      pluginRead: null, syncPlugins: async () => undefined, daemon: null,
-    };
+    const later = makeLater<Botlingd>();
     const clock = new PhaseClock(log, START_PHASE_LOG_MS);
     const began = Date.now();
     const store = yield* clock.measure("start", "open the store",
@@ -114,16 +112,20 @@ export class Botlingd {
         onLostTail: lostTailRewind(log),
       })), "store", (store) => store.close()),
     );
-    const s = { options, env, paths, log, later, lock, store } as Ctx;
-    Object.assign(s, yield* clock.measure("start", "identity", fromPromise(() => openIdentity(s))));
-    Object.assign(s, yield* clock.measure("start", "core", startCore(s, lifetime)));
-    Object.assign(s, yield* clock.measure("start", "runtime and recovery", startRuntime(s, lifetime)));
-    yield* clock.measure("start", "plugin rows and content", startContent(s, lifetime));
-    Object.assign(s, yield* clock.measure("start", "sessions", Effect.sync(() => startSessions(s))));
+    // Each phase takes the stages before it and returns one named stage; the next object is built from them (no cast).
+    const base: StoreStage<Botlingd> = { options, env, paths, log, later, lock, store };
+    const identity = yield* clock.measure("start", "identity", fromPromise(() => openIdentity(base)));
+    const withIdentity = { ...base, ...identity };
+    const withCore = { ...withIdentity, ...(yield* clock.measure("start", "core", startCore(withIdentity, lifetime))) };
+    const runtimeStage = yield* clock.measure("start", "runtime and recovery", startRuntime(withCore, lifetime));
+    const withRuntime = { ...withCore, ...runtimeStage };
+    yield* clock.measure("start", "plugin rows and content", startContent(withRuntime, lifetime));
+    const sessions = yield* clock.measure("start", "sessions", Effect.sync(() => startSessions(withRuntime)));
+    const s: Ctx = { ...withRuntime, ...sessions };
 
     const daemon = new Botlingd(paths, s.serverId, lock, store, s.hub, s.live, s.exports, s.stores,
       s.core, s.runtime, s.content, s.shell, s.feeds, s.server, log, () => runPromise(lifetime.stop));
-    later.daemon = daemon;
+    later.daemon.set(daemon);
     daemon.tokenValue = writeToken(paths.token);
     yield* clock.measure("start", "listen", Botlingd.listenAll(s, daemon, lifetime, began));
     return daemon;
