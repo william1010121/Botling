@@ -173,6 +173,7 @@ export class BotHead {
     }
     if (this.head instanceof AgyAcpHead && this.head.retiring) throw new Error("ACP is stopping. Wait for process group exit.");
     if (this.head?.running) return this.head;
+    if (this.shuttingDown) throw new ContractError("core_unavailable", "The core is shutting down.");
     if (this.host.settings.retiringHead) throw new ContractError("conflict", "The previous head's process tree has not finished.");
     // It fell asleep before its switch of engine was done: it wakes on the new one.
     this.host.settings.applySleepingSwitch();

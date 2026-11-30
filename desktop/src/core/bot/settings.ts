@@ -364,15 +364,17 @@ export class BotSettings {
       if (old.pid > 0) this.options.ledger.forget(old.pid);
       this.retiringHead = null;
     });
-    if (!to || this.shuttingDown || this.switchTo !== to || !this.headsSettings.engines.includes(to)) return;
     const nextHead = yield* Effect.sync(() => {
+      if (!to || this.switchTo !== to || !this.headsSettings.engines.includes(to)) return null;
+      // Confirmation can finish after shutdown has drained the bot. Release the old ledger row, but leave the switch pending.
+      if (this.shuttingDown) return null;
       this.clearSwitchTo();
       this.becomeEngine(to);
       this.add({ id: newId(), role: "divider", text: `Handoff → ${displayName(to)}`, date: toSwiftDate() });
       try {
         return this.ensureHead();
       } catch (error) {
-        this.add({ id: newId(), role: "error", text: `Restart after handoff failed: ${(error as Error).message}`, date: toSwiftDate() });
+        if (!this.shuttingDown) this.add({ id: newId(), role: "error", text: `Restart after handoff failed: ${(error as Error).message}`, date: toSwiftDate() });
         return null;
       }
     });
