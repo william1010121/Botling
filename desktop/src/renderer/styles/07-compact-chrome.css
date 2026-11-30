@@ -24,11 +24,9 @@
 .bot-row-wrap.pinnable:not(.idleable):hover .rail-wk-pill { right: 30px; }
 .bot-row-wrap.has-workers .bot-row { padding-right: 56px; }
 .bot-row-wrap.has-workers.idleable:hover .bot-row, .bot-row-wrap.has-workers.pinnable:hover .bot-row { padding-right: 84px; }
-/* A worker under its bot: one line (name, then state and time), 26 px. */
-.rail-wk-open { min-height: 26px; padding: 2px 4px 2px 22px; }
-.rail-wk-text { flex-direction: row; align-items: baseline; gap: 6px; }
-.rail-wk-name { font-size: 12.5px; flex-shrink: 1; }
-.rail-wk-meta { font-size: 11px; flex-shrink: 0; }
+/* Keep the whole row width for the name. Status and time have their own line. */
+.rail-wk-open { min-height: 30px; padding: 2px 4px 2px 22px; }
+.rail-wk-name { font-size: 12.5px; }
 .rail-idle-row { min-height: 26px; }
 
 /* ---- Sidebar: search is an icon and ⌘K in the traffic-light row; focusing it opens the field ---------------------------------------------- */

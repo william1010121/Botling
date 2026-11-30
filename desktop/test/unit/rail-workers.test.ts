@@ -22,8 +22,11 @@ const bot = (over: Partial<BotView> & { id: string }): BotView => ({
   name: over.id, role: "manager", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0,
   problem: null, heads: ["claude"], job: null, subagentRows: [], ...over,
 } as BotView);
+const legacyViewed = (...ids: string[]): RailMarks["viewed"] => ({
+  legacy: new Set(ids), legacyBefore: NOW, completions: new Map(),
+});
 const marks = (over: Partial<RailMarks> = {}): RailMarks => ({
-  viewed: new Set(), since: SINCE, watching: null, folded: new Set(), all: new Set(), ...over,
+  viewed: legacyViewed(), since: SINCE, watching: null, folded: new Set(), all: new Set(), ...over,
 });
 
 afterEach(() => localStorage.clear());
@@ -48,8 +51,8 @@ describe("a bot's worker items", () => {
 
   it("a viewed finished worker shows (greyed) only while it is open, then is gone; a failed one stays until viewed", () => {
     const b = bot({ id: "b", subagentRows: [done("ok"), row({ id: "bad", status: "failed", endedAt: NOW - MIN })] });
-    expect(railWorkerItems(b, NOW, marks({ viewed: new Set(["ok"]) })).map((item) => item.row.id)).toEqual(["bad"]);
-    const open = railWorkerItems(b, NOW, marks({ viewed: new Set(["ok"]), watching: { botId: "b", id: "ok" } }));
+    expect(railWorkerItems(b, NOW, marks({ viewed: legacyViewed("ok") })).map((item) => item.row.id)).toEqual(["bad"]);
+    const open = railWorkerItems(b, NOW, marks({ viewed: legacyViewed("ok"), watching: { botId: "b", id: "ok" } }));
     expect(open.map((item) => [item.row.id, item.viewed, item.unread, item.selected])).toEqual([["bad", false, true, false], ["ok", true, false, true]]);
     // An hour later the failure is still there: only viewing it clears it.
     expect(railWorkerItems(b, NOW + 600 * MIN, marks()).map((item) => item.row.id)).toEqual(["bad", "ok"]);
@@ -76,8 +79,8 @@ describe("a bot's worker items", () => {
 
   it("one brought back from Settled shows for 10 minutes even if viewed", () => {
     const b = bot({ id: "b", subagentRows: [done("back", { unsettledAt: NOW - 2 * MIN })] });
-    expect(railWorkerItems(b, NOW, marks({ viewed: new Set(["back"]) })).map((item) => item.row.id)).toEqual(["back"]);
-    expect(railWorkerItems(b, NOW + 20 * MIN, marks({ viewed: new Set(["back"]) }))).toEqual([]);
+    expect(railWorkerItems(b, NOW, marks({ viewed: legacyViewed("back") })).map((item) => item.row.id)).toEqual(["back"]);
+    expect(railWorkerItems(b, NOW + 20 * MIN, marks({ viewed: legacyViewed("back") }))).toEqual([]);
   });
 });
 
@@ -146,7 +149,7 @@ describe("sub bots' workers in the list", () => {
   });
 
   it("the viewed worker of a sub bot shows while open in that sub bot", () => {
-    const viewed = marks({ viewed: new Set(["readme"]), watching: { botId: "docs", id: "readme" }, all: new Set(["botling"]) });
+    const viewed = marks({ viewed: legacyViewed("readme"), watching: { botId: "docs", id: "readme" }, all: new Set(["botling"]) });
     expect(only(railWorkers(root, bots, NOW, viewed)).find((item) => item.row.id === "readme")).toMatchObject({ viewed: true, selected: true, unread: false });
   });
 });
@@ -170,13 +173,71 @@ describe("what is kept", () => {
     expect(readRailFold()).toEqual({ folded: ["docs"] });
   });
 
-  it("viewed workers are kept, and the first start is remembered as the cut-off", () => {
-    expect(readViewedWorkers().size).toBe(0);
-    markViewed("w1");
-    markViewed("w1");
-    expect([...readViewedWorkers()]).toEqual(["w1"]);
-    const first = readRailSince(NOW);
-    expect(first).toBe(NOW);
+  it("keeps more than 500 viewed completions across reloads and replacement snapshots", () => {
+    const first = done("constructor");
+    const viewed = markViewed(readViewedWorkers(NOW), "b", [first], NOW);
+    expect(markViewed(viewed, "b", [first], NOW)).toBe(viewed);
+    const laterRows = Array.from({ length: 501 }, (_, i) => done(`w${i}`));
+    markViewed(viewed, "b", laterRows, NOW);
+    const restored = readViewedWorkers(NOW + MIN);
+    expect(restored.completions.size).toBe(502);
+    const snapshot = bot({ id: "b", subagentRows: [{ ...first, title: "Renamed", status: "failed" }] });
+    expect(railWorkerItems(snapshot, NOW + MIN, marks({ viewed: restored }))).toEqual([]);
+    expect(readViewedWorkers(NOW + 25 * 60 * MIN).completions.size).toBe(0);
+  });
+
+  it("only hides the same completion of the same bot and head", () => {
+    const first = done("w");
+    markViewed(readViewedWorkers(NOW), "b", [first], NOW);
+    const saved = marks({ viewed: readViewedWorkers(NOW) });
+    const visible = (id: string, worker: SubagentRowView) =>
+      railWorkerItems(bot({ id, subagentRows: [worker] }), NOW, saved).map((item) => item.row.id);
+    expect(visible("b", first)).toEqual([]);
+    expect(visible("b", { ...first, endedAt: NOW - MIN })).toEqual(["w"]);
+    expect(visible("b", { ...first, head: "codex" })).toEqual(["w"]);
+    expect(visible("other", first)).toEqual(["w"]);
+    expect(visible("b", { ...first, status: "running", endedAt: null })).toEqual(["w"]);
+  });
+
+  it("honours legacy marks across restart, including before a new mark was saved", () => {
+    localStorage.setItem("botling.railWorkers.viewed", JSON.stringify(["w"]));
+    readViewedWorkers(NOW);
+    const after = NOW + MIN;
+    const saved = marks({ viewed: readViewedWorkers(after) });
+    expect(railWorkerItems(bot({ id: "b", subagentRows: [done("w")] }), after, saved)).toEqual([]);
+    expect(railWorkerItems(bot({ id: "b", subagentRows: [done("w", { endedAt: after })] }), after, saved)).toHaveLength(1);
+  });
+
+  it("an explicit restore is visible until seen again", () => {
+    const first = done("w");
+    const restored = { ...first, unsettledAt: NOW };
+    const snapshot = bot({ id: "b", subagentRows: [restored] });
+    // The chat acknowledges the report, but only opening the worker acknowledges its explicit restore.
+    const fromChat = markViewed(readViewedWorkers(NOW), "b", [first], NOW);
+    expect(railWorkerItems(snapshot, NOW, marks({ viewed: fromChat }))).toMatchObject([{ unread: false }]);
+    markViewed(fromChat, "b", [restored], NOW);
+    expect(railWorkerItems(snapshot, NOW, marks({ viewed: readViewedWorkers(NOW) }))).toEqual([]);
+  });
+
+  it("K5 does not relist a seen completion using a restore from an earlier run", () => {
+    const stale = done("w", { endedAt: NOW - MIN, unsettledAt: NOW - 2 * MIN });
+    const snapshot = bot({ id: "b", subagentRows: [stale] });
+    expect(railWorkerItems(snapshot, NOW, marks({ viewed: legacyViewed("w") }))).toEqual([]);
+  });
+
+  it("K9 preserves both windows' marks when both start from the same stored snapshot", () => {
+    const windowA = readViewedWorkers(NOW);
+    const windowB = readViewedWorkers(NOW);
+    const rows = [done("a"), done("b")];
+    markViewed(windowA, "b", [rows[0]!], NOW);
+    markViewed(windowB, "b", [rows[1]!], NOW);
+    const reloaded = readViewedWorkers(NOW);
+    expect(reloaded.completions.size).toBe(2);
+    expect(railWorkerItems(bot({ id: "b", subagentRows: rows }), NOW, marks({ viewed: reloaded }))).toEqual([]);
+  });
+
+  it("remembers the cutoff for the first start", () => {
+    expect(readRailSince(NOW)).toBe(NOW);
     expect(readRailSince(NOW + 10 * MIN)).toBe(NOW);
   });
 });
@@ -215,11 +276,21 @@ describe("one job's workers as one item", () => {
   it("a job leaves only once every worker in it is done and seen; one still running keeps it", () => {
     const rows = [done("a", { group: turn("1") }), done("c", { group: turn("1") })];
     const b = bot({ id: "b", subagentRows: rows });
-    expect(railWorkers(b, [b], NOW, marks({ viewed: new Set(["a"]) })).items).toHaveLength(1);
-    expect(railWorkers(b, [b], NOW, marks({ viewed: new Set(["a", "c"]) })).items).toHaveLength(0);
+    expect(railWorkers(b, [b], NOW, marks({ viewed: legacyViewed("a") })).items).toHaveLength(1);
+    expect(railWorkers(b, [b], NOW, marks({ viewed: legacyViewed("a", "c") })).items).toHaveLength(0);
     const running = bot({ id: "b", subagentRows: [done("a", { group: turn("1") }), row({ id: "c", group: turn("1") })] });
-    expect(railWorkers(running, [running], NOW, marks({ viewed: new Set(["a"]) })).items).toHaveLength(1);
+    expect(railWorkers(running, [running], NOW, marks({ viewed: legacyViewed("a") })).items).toHaveLength(1);
   });
+  it("keeps viewed workers out of an expanded job's rows and the sidebar count", () => {
+    const group = turn("1");
+    const seenRow = done("seen", { group });
+    const b = bot({ id: "b", subagentRows: [seenRow, row({ id: "running", group }), done("unread", { group })] });
+    const viewed = markViewed(readViewedWorkers(NOW), b.id, [seenRow], NOW);
+    const list = railWorkers(b, [b], NOW, marks({ viewed, jobsOpen: new Set(["b|t:1"]) }));
+    expect(list.total).toBe(2);
+    expect(list.items[0]).toMatchObject({ kind: "job", shown: [{ row: { id: "unread" } }, { row: { id: "running" } }], more: 0 });
+  });
+
   it("its second line: failures, how many, how long", () => {
     const b = bot({ id: "b", subagentRows: [row({ id: "a", group: turn("1"), startedAt: NOW - 12 * MIN }), row({ id: "c", status: "failed", endedAt: NOW - MIN, group: turn("1") })] });
     const job = railWorkers(b, [b], NOW, marks()).items[0]!;
