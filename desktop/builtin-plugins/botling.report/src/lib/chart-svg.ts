@@ -59,8 +59,10 @@ function unsafeCss(value: string): boolean {
   // before looking at function names, so an encoded URL cannot pass as a paint or cursor.
   if (/[&\\@{}<>]|\/\*|javascript:/i.test(value)) return true;
   const withoutFragments = value.replace(/url\(\s*(['"]?)#[\w:.-]+\1\s*\)/gi, "");
-  return [...withoutFragments.matchAll(/([a-z][\w-]*)\s*\(/gi)].some((fn) =>
-    !/^(?:rgba?|hsla?|color-mix|var|(?:matrix|translate|scale|rotate|skew)[xyz]?)$/i.test(fn[1] ?? ""));
+  for (const [, name, open] of withoutFragments.matchAll(/([\w-]+)\s*(\()?/g)) {
+    if (open && !/^(?:rgba?|hsla?|color-mix|var|(?:matrix|translate|scale|rotate|skew)[xyz]?)$/i.test(name ?? "")) return true;
+  }
+  return false;
 }
 
 /** Filter declarations: unsafe ones and font families other than the page font go. */
@@ -84,14 +86,48 @@ function cleanDecls(css: string, prefix: string, removed: Set<string>, mapPaint?
   return kept.join(";");
 }
 
-/** Scope a <style> block to the chart's root id: drop at-rules, prefix ids, put `#root ` before each selector. */
+function skipAtRule(prelude: string, removed: Set<string>): boolean {
+  if (!prelude.trimStart().startsWith("@")) return false;
+  removed.add("CSS at-rule");
+  return true;
+}
+
+/** Scan each rule once, skipping whole at-rules and nested blocks. */
+function* styleRules(css: string, removed: Set<string>): Generator<[string, string]> {
+  if (!css.includes("{")) return;
+  const text = css.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/\/\*[\s\S]*?(?:\*\/|$)/g, "");
+  let start = 0;
+  let open = 0;
+  let depth = 0;
+  let selector = "";
+  let nested = false;
+  for (const token of text.matchAll(/[{};]/g)) {
+    const { index } = token;
+    if (token[0] === "{") {
+      if (depth === 0) {
+        selector = text.slice(start, index).trim();
+        open = index + 1;
+        nested = false;
+      } else {
+        nested = true;
+      }
+      depth++;
+    } else if (token[0] === "}" && depth > 0) {
+      if (--depth > 0) continue;
+      if (!skipAtRule(selector, removed) && !nested) yield [selector, text.slice(open, index)];
+      start = index + 1;
+    } else if (depth === 0) {
+      skipAtRule(text.slice(start, index), removed);
+      start = index + 1;
+    }
+  }
+}
+
+/** Scope a <style> block's selectors to this chart's root id. */
 function cleanStyle(css: string, prefix: string, rootId: string, removed: Set<string>, mapPaint?: MapPaint): string {
-  let text = css.replace(/<!\[CDATA\[|\]\]>/g, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/</g, "");
-  // Drop at-rules (with their blocks, which may nest one level).
-  text = text.replace(/@[^{;]*(?:;|\{(?:[^{}]|\{[^{}]*\})*\})/g, () => { removed.add("CSS at-rule"); return ""; });
   const out: string[] = [];
-  for (const m of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const selectors = (m[1] ?? "").split(",").map((s) => s.trim()).filter((sel) => {
+  for (const [selector, declarations] of styleRules(css, removed)) {
+    const selectors = selector.split(",").map((s) => s.trim()).filter((sel) => {
       if (/^[a-zA-Z0-9_#.*:\s>\-]+$/.test(sel) && !/^[>]/.test(sel)) return true;
       removed.add("unsafe selector");
       return false;
@@ -100,7 +136,7 @@ function cleanStyle(css: string, prefix: string, rootId: string, removed: Set<st
       return renamed === `#${rootId}` || renamed.startsWith(`#${rootId} `) || renamed.startsWith(`#${rootId}.`)
         || renamed.startsWith(`#${rootId}:`) || renamed.startsWith(`#${rootId}>`) ? renamed : `#${rootId} ${renamed}`;
     });
-    const decls = cleanDecls(m[2] ?? "", prefix, removed, mapPaint);
+    const decls = cleanDecls(declarations, prefix, removed, mapPaint);
     if (selectors.length && decls) out.push(`${selectors.join(",")}{${decls}}`);
   }
   return out.join("\n");

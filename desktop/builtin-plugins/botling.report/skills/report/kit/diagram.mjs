@@ -8,4 +8,4 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const bundle = join(here, "..", "..", "..", "build-report.cjs");
 const cli = createRequire(import.meta.url)(bundle);
-process.exitCode = cli.runCli(["--diagram", ...process.argv.slice(2)]);
+process.exitCode = await cli.runCli(["--diagram", ...process.argv.slice(2)]);

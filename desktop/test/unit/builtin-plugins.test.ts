@@ -4,6 +4,7 @@
 // name replaces one. ccb-latex goes through the ordinary web-part path, botling.cards brings the web preview
 // card, botling.design keeps /design in the / menu as words, and botling.chat-extras brings image groups, the
 // fold of a long message and paste chips to the chat page.
+import { spawnSync } from "node:child_process";
 import { beforeAll, describe, expect, it } from "vitest";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -58,7 +59,7 @@ describe("the built-in plugins as shipped", () => {
   it("bring botling.report: the free-form build command, shell, kit, skill, and licence notices", () => {
     const folder = join(built, "botling.report");
     for (const file of [
-      "build-report.cjs", "NOTICE", "THIRD_PARTY_LICENSES.txt",
+      "build-report.cjs", "NOTICE", "THIRD_PARTY_LICENSES.txt", "assets/plotly.min.js.br", "assets/Plotly-LICENSE.txt",
       "skills/report/SKILL.md", "skills/report/guide.md", "skills/report/ml-experiments.md",
       "skills/report/shell.html", "skills/report/kit/mkfig.py", "skills/report/kit/shot.py", "skills/report/kit/diagram.mjs",
       "skills/report/charts.md", "skills/report/kit/recipes/treemap.py", "skills/report/kit/recipes/smoke.py",
@@ -67,9 +68,28 @@ describe("the built-in plugins as shipped", () => {
     const notices = readFileSync(join(folder, "THIRD_PARTY_LICENSES.txt"), "utf8");
     expect(notices).toMatch(/^katex [\d.]+ — MIT$/m);
     expect(notices).toContain("Eclipse Public License - v 2.0");
+    const plotlyLicense = readFileSync(join(folder, "assets", "Plotly-LICENSE.txt"), "utf8");
+    expect(plotlyLicense).toContain("maplibre-gl 6.9.0 (BSD-3-Clause)");
+    expect(plotlyLicense).toContain("Copyright (c) 2023, MapLibre contributors");
     expect(appCommandScript(built, "--build-report")).toBe(join(folder, "build-report.cjs"));
     // The old renderer bundle is gone.
     expect(existsSync(join(folder, "report.cjs"))).toBe(false);
+  });
+
+  it("runs the shipped diagram kit on Node and uses its async CLI exit code", () => {
+    const kit = join(built, "botling.report", "skills", "report", "kit", "diagram.mjs");
+    const input = join(tempDir("report-diagram-kit"), "diagram.json");
+    writeFileSync(input, JSON.stringify({ actors: ["Reader", "Builder"], steps: [{ from: 0, to: 1, label: "Build" }] }));
+    const run = (path: string) => spawnSync(process.execPath, [kit, path], { encoding: "utf8", timeout: 10_000 });
+    const success = run(input);
+    expect(success.status).toBe(0);
+    expect(success.stdout).toContain('data-botling-diagram="sequence"');
+    expect(success.stderr).toBe("");
+
+    const failure = run(input + ".missing");
+    expect(failure.status).toBe(1);
+    expect(failure.stdout).toBe("");
+    expect(failure.stderr).toMatch(/^error: [^\r\n]+\r?\n$/);
   });
 
   it("bring the web preview card the app seeded into the library until now, unchanged", () => {
