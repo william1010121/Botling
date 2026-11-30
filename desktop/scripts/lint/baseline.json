@@ -21,9 +21,7 @@
     },
     "app-wiring": {},
     "bot-set-accessor": {},
-    "cron-single-parser": {
-      "Web/src/tasks.ts": 1
-    },
+    "cron-single-parser": {},
     "dead-deps": {
       "@types/d3-scale": 1,
       "@types/d3-shape": 1,
@@ -550,6 +548,7 @@
       "desktop/src/core/main.ts|./core-log": 1,
       "desktop/src/core/main.ts|./core-process": 1,
       "desktop/src/core/main.ts|./effect/runtime": 1,
+      "desktop/src/core/main.ts|./main-signals": 1,
       "desktop/src/core/main.ts|./plugins/secrets": 1,
       "desktop/src/core/main.ts|./plugins/utility-host": 1,
       "desktop/src/core/main.ts|./server": 1,
@@ -602,6 +601,7 @@
       "desktop/src/server/botlingd.ts|./botlingd-config": 2,
       "desktop/src/server/botlingd.ts|./botlingd-setup": 1,
       "desktop/src/server/botlingd.ts|./botlingd-start": 2,
+      "desktop/src/server/botlingd.ts|./botlingd-start-context": 1,
       "desktop/src/server/botlingd.ts|./botstore": 1,
       "desktop/src/server/botlingd.ts|./content": 1,
       "desktop/src/server/botlingd.ts|./exports": 1,
