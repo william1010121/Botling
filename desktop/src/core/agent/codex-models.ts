@@ -12,9 +12,10 @@ import { JsonRpcPeer, stdioTransport } from "./jsonrpc-peer";
 export interface CodexModel { id: string; name: string; isDefault: boolean; efforts: string[] | null }
 
 /** The models in a `model/list` result (`CodexModels.parse`); null when the result has no model array. */
-export function parseModelListResult(result: any): CodexModel[] | null {
-  if (!Array.isArray(result?.data)) return null;
-  return (result.data as any[]).flatMap((model): CodexModel[] => {
+export function parseModelListResult(result: unknown): CodexModel[] | null {
+  const data = (result as { data?: unknown } | null | undefined)?.data;
+  if (!Array.isArray(data)) return null;
+  return data.flatMap((model): CodexModel[] => {
     if (!model || model.hidden === true || typeof model.id !== "string") return [];
     const efforts = Array.isArray(model.supportedReasoningEfforts) ? model.supportedReasoningEfforts.flatMap((entry: any) => (typeof entry?.reasoningEffort === "string" ? [entry.reasoningEffort] : [])) : null;
     return [{ id: model.id, name: typeof model.displayName === "string" ? model.displayName : model.id, isDefault: model.isDefault === true, efforts }];
