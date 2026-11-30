@@ -2,7 +2,7 @@
 // server/store/sqlite.ts): pragmas applied in order, read-only and busy_timeout passed on, a connection that fails while
 // being set up is closed, and each caller (note.db, agy's conversation file, codex's log) gets the settings it had
 // before the helper existed. Persistence boundary (CS-03): every case below fails when its guard is removed.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,20 +10,32 @@ import { AgyTurnUsage, agyConversationFile, readAgyDatabase } from "../../src/co
 import { codexRetryAt } from "../../src/core/agent/codex-retry-log";
 import { NoteDb } from "../../src/core/note-db";
 import { closeStore, openStore, type StoreDb } from "../../src/core/store-open";
-import { openRaw } from "../../src/server/store/sqlite";
+import { openDb, openRaw } from "../../src/server/store/sqlite";
 import { tempDir } from "../helpers";
 
-// Wraps the constructor so a case can read the options a caller opened its file with; behavior is unchanged.
+// Wraps the constructor so a case can read the options a caller opened its file with and whether every connection a
+// caller opened was closed; behavior is unchanged. (`openDb` inside the real module calls the real `openRaw`.)
+const hoisted = vi.hoisted(() => ({ opened: [] as { isOpen: boolean; close(): void }[] }));
 vi.mock("../../src/server/store/sqlite", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../src/server/store/sqlite")>();
-  return { ...actual, openRaw: vi.fn(actual.openRaw) };
+  return {
+    ...actual,
+    openRaw: vi.fn((...args: Parameters<typeof actual.openRaw>) => { const db = actual.openRaw(...args); hoisted.opened.push(db); return db; }),
+  };
 });
 
 const pragma = (db: StoreDb | DatabaseSync, name: string) => Object.values(db.prepare(`PRAGMA ${name}`).get() as Record<string, unknown>)[0];
 const dbFile = (name: string) => join(tempDir(name), "x.db");
 const live: StoreDb[] = [];
 const keep = (db: StoreDb) => { live.push(db); return db; };
-afterEach(() => { vi.restoreAllMocks(); vi.mocked(openRaw).mockClear(); for (const db of live.splice(0)) closeStore(db); });
+/** Every connection opened through `openRaw` since the last reset is closed (and at least one was opened). */
+const allClosed = () => hoisted.opened.length > 0 && hoisted.opened.every((db) => !db.isOpen);
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.mocked(openRaw).mockClear();
+  for (const db of live.splice(0)) closeStore(db);
+  for (const db of hoisted.opened.splice(0)) { try { db.close(); } catch { /* closed */ } }
+});
 
 describe("openStore", () => {
   it("applies the pragmas it is given, in order", () => {
@@ -49,7 +61,9 @@ describe("openStore", () => {
     made.close();
     const db = keep(openStore(file, { readOnly: true }));
     expect(() => db.exec("INSERT INTO t VALUES (1)")).toThrow(/readonly/i);
-    expect(() => openStore(dbFile("open-missing"), { readOnly: true })).toThrow();
+    const missing = dbFile("open-missing");
+    expect(() => openStore(missing, { readOnly: true })).toThrow();
+    expect(existsSync(missing)).toBe(false);
     // Read-write (the default) accepts the same write.
     const writable = keep(openStore(file));
     expect(() => writable.exec("INSERT INTO t VALUES (1)")).not.toThrow();
@@ -59,15 +73,26 @@ describe("openStore", () => {
     const close = vi.spyOn(DatabaseSync.prototype, "close");
     expect(() => openStore(dbFile("open-bad-pragma"), { pragmas: ["busy_timeout=5", "journal_mode="] })).toThrow();
     expect(close).toHaveBeenCalledTimes(1);
+    // The error is SQLite's own, passed on unchanged.
+    let caught: unknown, direct: unknown;
+    try { openStore(dbFile("open-bad-pragma-2"), { pragmas: ["journal_mode="] }); } catch (error) { caught = error; }
+    try { new DatabaseSync(":memory:").exec("PRAGMA journal_mode="); } catch (error) { direct = error; }
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).toBe((direct as Error).message);
   });
 
   it("closes the connection and rethrows when setup fails, after the pragmas ran", () => {
     let seen: StoreDb | undefined;
     const failure = new Error("schema refused");
-    expect(() => openStore(dbFile("open-bad-setup"), {
-      pragmas: ["busy_timeout=33"],
-      setup: (db) => { seen = db; expect(pragma(db, "busy_timeout")).toBe(33); throw failure; },
-    })).toThrow(failure);
+    let caught: unknown;
+    try {
+      openStore(dbFile("open-bad-setup"), {
+        pragmas: ["busy_timeout=33"],
+        setup: (db) => { seen = db; expect(pragma(db, "busy_timeout")).toBe(33); throw failure; },
+      });
+    } catch (error) { caught = error; }
+    // The very same error object, not a copy or a wrapper (toThrow(failure) compares the message only).
+    expect(caught).toBe(failure);
     expect(seen?.isOpen).toBe(false);
   });
 
@@ -75,6 +100,38 @@ describe("openStore", () => {
     const db = keep(openStore(dbFile("open-setup"), { setup: (opened) => opened.exec("CREATE TABLE t (x)") }));
     expect(db.isOpen).toBe(true);
     expect(db.prepare("SELECT count(*) AS n FROM t").get()).toMatchObject({ n: 0 });
+  });
+});
+
+describe("openDb (server store's own opener, over openRaw)", () => {
+  const made = (name: string) => {
+    const file = dbFile(name);
+    const raw = new DatabaseSync(file);
+    raw.exec("CREATE TABLE t (x)");
+    raw.close();
+    return file;
+  };
+
+  it("waits 5000 ms for a lock unless told otherwise, and 0 when asked for 0", () => {
+    const file = made("opendb-timeout");
+    const waits = openDb(file);
+    const none = openDb(file, { timeoutMs: 0 });
+    const other = openDb(file, { timeoutMs: 123 });
+    try {
+      expect(waits.pragma("busy_timeout")).toBe(5000);
+      expect(none.pragma("busy_timeout")).toBe(0);
+      expect(other.pragma("busy_timeout")).toBe(123);
+    } finally { waits.close(); none.close(); other.close(); }
+  });
+
+  it("opens read-only only when asked: an INSERT is refused there and accepted otherwise", () => {
+    const file = made("opendb-readonly");
+    const reader = openDb(file, { readOnly: true });
+    const writer = openDb(file);
+    try {
+      expect(() => reader.exec("INSERT INTO t VALUES (1)")).toThrow(/readonly/i);
+      expect(() => writer.exec("INSERT INTO t VALUES (1)")).not.toThrow();
+    } finally { reader.close(); writer.close(); }
   });
 });
 
@@ -136,5 +193,73 @@ describe("callers keep the settings they had", () => {
     expect(vi.mocked(openRaw)).toHaveBeenLastCalledWith(file, { readOnly: true, timeoutMs: undefined });
     expect(exec).toHaveBeenCalledWith("PRAGMA busy_timeout = 100");
     expect(usage.take()).toEqual([]);
+  });
+});
+
+describe("callers close what they open", () => {
+  const notDatabase = (file: string) => writeFileSync(file, "x".repeat(300));
+
+  it("agy readRows closes its connection (a good file and a file that is not a database)", () => {
+    const home = tempDir("close-agy");
+    const file = agyConversationFile(home, "s1")!;
+    mkdirSync(dirname(file), { recursive: true });
+    const made = new DatabaseSync(file);
+    made.exec("CREATE TABLE other (x)");
+    made.close();
+    expect(readAgyDatabase(file, "s1")).toBeNull();
+    expect(allClosed()).toBe(true);
+    hoisted.opened.splice(0);
+    notDatabase(file);
+    expect(readAgyDatabase(file, "s1")).toBeNull();
+    expect(allClosed()).toBe(true);
+  });
+
+  it("agy's turn mark closes its connection (a good file and a file that is not a database)", () => {
+    const home = tempDir("close-agy-mark");
+    const file = agyConversationFile(home, "s1")!;
+    mkdirSync(dirname(file), { recursive: true });
+    const made = new DatabaseSync(file);
+    made.exec("CREATE TABLE gen_metadata (x)");
+    made.close();
+    new AgyTurnUsage(home, () => "s1").mark();
+    expect(allClosed()).toBe(true);
+    hoisted.opened.splice(0);
+    notDatabase(file);
+    new AgyTurnUsage(home, () => "s1").mark();
+    expect(allClosed()).toBe(true);
+  });
+
+  it("codex's retry log closes its connection (a good file with no row, and a file that is not a database)", async () => {
+    const dir = tempDir("close-codex");
+    const file = join(dir, "logs.db");
+    const made = new DatabaseSync(file);
+    made.exec("CREATE TABLE logs (id INTEGER PRIMARY KEY, ts INTEGER, ts_nanos INTEGER, target TEXT, feedback_log_body TEXT, thread_id TEXT)");
+    made.close();
+    expect(await codexRetryAt({ file, thread: "0a", attempt: 1, since: 0 })).toBeNull();
+    expect(allClosed()).toBe(true);
+    hoisted.opened.splice(0);
+    const bad = join(dir, "bad.db");
+    notDatabase(bad);
+    expect(await codexRetryAt({ file: bad, thread: "0a", attempt: 1, since: 0 })).toBeNull();
+    expect(allClosed()).toBe(true);
+  });
+});
+
+describe("note.db pragma order", () => {
+  it("runs WAL, synchronous, busy_timeout in that order (WAL switches with no wait set yet, as before), then makes the tables", () => {
+    const file = join(tempDir("order-note"), ".bot", "note.md");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "hello\n");
+    const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+    const note = new NoteDb(file, "B1");
+    try {
+      note.open();
+      const calls = exec.mock.calls.map((call) => String(call[0]).replace(/\s+/g, " ").trim());
+      const pragmas = calls.filter((call) => /^PRAGMA/i.test(call)).slice(0, 3).map((call) => call.replace(/\s/g, "").toLowerCase());
+      expect(pragmas).toEqual(["pragmajournal_mode=wal", "pragmasynchronous=normal", "pragmabusy_timeout=2000"]);
+      const lastPragma = calls.findLastIndex((call) => /^PRAGMA busy_timeout/i.test(call));
+      const firstTable = calls.findIndex((call) => /CREATE TABLE/i.test(call));
+      expect(firstTable).toBeGreaterThan(lastPragma);
+    } finally { note.close(); }
   });
 });
