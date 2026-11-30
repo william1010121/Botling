@@ -110,7 +110,7 @@ export class CoreBots {
       ...(this.host.buildTally ? { buildTally: this.host.buildTally } : {}),
       headConfig: options.headConfig,
       engineModels: options.engineModels,
-      pipelineTool: (name, args, current) => this.host.pipelines.tool(profile.id, name, args, current),
+      pipelineTool: (name, args, current, turnId) => this.host.pipelines.tool(profile.id, name, args, current, turnId),
       agyConfig: options.agyConfig ? (p, config) => options.agyConfig!(p, { ...config, rules: () => this.host.orchestrationRules() }) : options.agyConfig,
       orchestrationRules: () => this.host.orchestrationRules(),
       shotCommand: () => options.shotCommand ?? null,

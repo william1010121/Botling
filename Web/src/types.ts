@@ -338,6 +338,8 @@ export interface SubagentHeaderView {
 export interface SubagentWaitingOn { kind: "command" | "monitor" | "agent" | "process" | "apiRetry" | "monitorRunning"; title: string; since: number; queued: number }
 
 export interface ChatState {
+  /** Desktop chat supports the app-owned PipelineRunner. */
+  workflowEnabled?: boolean;
   /** The head's own token speed; absent or null: nothing timed yet. */
   tokenSpeed?: { tokPerSec: number; estimated: boolean; engine?: string } | null;
   /** Message avatar size; absent keeps the responsive CSS defaults. */

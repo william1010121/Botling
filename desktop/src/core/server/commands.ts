@@ -2,6 +2,7 @@
 // settings view and `changeSetting`, and the two fields they own (`shownChat`, `snapshotHeld`). Same bridge convention as `CoreWatch`
 // (core/server/watch.ts, in its header): a block of one-line forwarders to `host` first, then the members as they were in `Core`, byte for byte.
 import type { Core } from "../server";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { rmSync } from "node:fs";
 import { agyPermissionSessions, changeAgyPermissions } from "../agent/agy-permissions";
@@ -116,6 +117,22 @@ export class CoreCommands {
         }
         return this.snapshot(cmd.botId, cmd.haveComponents);
       }
+      case "workflow.plan": {
+        const bot = this.bot(cmd.botId);
+        this.host.pipelines.startWorkflow(bot.id, cmd.request, cmd.goal, cmd.revision, (turnId, goal, previous, instruction) => {
+          const words = [
+            "(App: The user asked the current head to plan a workflow for the review panel. Use the pipeline-runner skill and call app_pipeline_preflight with the proposed PipelineSpec. Use app_list_models if needed to find available models. Stop after successful preflight and briefly summarize. Leave execution to the user's review.)",
+            `Workflow goal: ${JSON.stringify(goal)}`,
+            ...(previous ? [`Previous validated steps: ${JSON.stringify(previous.steps)}`, `Revision: ${JSON.stringify(instruction)}`] : []),
+          ].join("\n\n");
+          return bot.group.startPresetTurn({ ids: { turnId, messageId: randomUUID().toUpperCase() }, words, origin: "app", userId: null }).done;
+        });
+        return {};
+      }
+      case "workflow.status":
+        return this.host.pipelines.workflowStatus(this.bot(cmd.botId).id, cmd.request, cmd.after);
+      case "workflow.action":
+        return this.host.pipelines.workflowAction(this.bot(cmd.botId).id, cmd.request, cmd.action);
       case "chat.send":
         return this.send(cmd.botId, cmd.text, { replyTo: cmd.replyTo, to: cmd.to });
       case "plugins.list": return this.plugins.view();

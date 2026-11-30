@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -61,12 +62,12 @@ function fixture() {
     service.activate();
     return service;
   };
-  start();
+  const initial = start();
   cleanups.push(async () => { await service.close(); rmSync(root, { recursive: true, force: true }); });
   const tool = (name: PipelineTool, args: Record<string, unknown>, id = "owner", current = () => true) =>
     service.tool(id, name, args, current) as Promise<Result>;
   return {
-    root, data, workspace, cards, started, stops, reports, owner, tool,
+    root, data, workspace, cards, started, stops, reports, owner, tool, service: initial,
     prepare: (...steps: (ReturnType<typeof step> & { access?: "read" | "write" })[]) => tool("app_pipeline_preflight", { spec: { version: 1, steps } }),
     waitStart(id: string) { const waiting = deferred<void>(); ways.set(id, waiting); return waiting.promise; },
     async restart(beforeRestore?: () => void) { await service.close(); beforeRestore?.(); return start(); },
@@ -379,4 +380,50 @@ it.each(["unconfirmed session", "crashed worker"] as const)("does not resume an 
   expect(models).not.toHaveBeenCalled();
   expect((await fx.tool("app_pipeline_status", args)).state).toBe("failed");
   expect(fx.started).toHaveLength(1);
+});
+
+it("streams the launcher's validated review and real run states, and accepts only the owner's approval", async () => {
+  const { service, started, waitStart, cards } = fixture();
+  const request = randomUUID();
+  const turn = deferred<void>();
+  let turnId = "";
+  service.startWorkflow("owner", request, "Review the project", undefined, id => { turnId = id; return turn.promise; });
+  const planning = await service.workflowStatus("owner", request);
+  expect(planning.kind).toBe("planning");
+  await expect(service.workflowAction("owner", request, "approve")).rejects.toThrow("No such workflow review");
+  const reviewEvent = service.workflowStatus("owner", request, planning.version);
+  const { pipeline_id } = await service.tool("owner", "app_pipeline_preflight", {
+    spec: { version: 1, steps: [step("left"), step("right")], },
+  }, () => true, turnId) as Result;
+  const review = await reviewEvent;
+  expect(review).toMatchObject({ kind: "review", plan: { id: request, steps: [{ engine: "codex" }, { engine: "codex" }] } });
+  turn.resolve();
+  expect((await service.workflowStatus("other", request)).kind).toBe("unavailable");
+  await expect(service.workflowAction("other", request, "approve")).rejects.toThrow("No such workflow review");
+  await expect(service.tool("owner", "app_pipeline_run", { pipeline_id }, () => true)).rejects.toThrow("Workflow review");
+  expect(cards).toHaveLength(0);
+  expect(started).toHaveLength(0);
+
+  const workers = Promise.all([waitStart("left"), waitStart("right")]);
+  expect(await service.workflowAction("owner", request, "approve")).toMatchObject({ kind: "run", run: { state: "running" } });
+  await service.workflowAction("owner", request, "approve");
+  await workers;
+  expect(started.map(worker => worker.name)).toEqual(["left", "right"]);
+  const running = await service.workflowStatus("owner", request);
+  const statusEvent = service.workflowStatus("owner", request, running.version);
+  const cancel = service.workflowAction("owner", request, "cancel");
+  expect(await statusEvent).toMatchObject({ kind: "run", run: { state: "cancelling" } });
+  expect(await cancel).toMatchObject({ kind: "run", run: { state: "cancelled", report: expect.any(String) } });
+});
+
+it("rejects a launcher approval after the reviewed workspace changes", async () => {
+  const { service, workspace, started } = fixture();
+  const request = randomUUID();
+  let turnId = "";
+  service.startWorkflow("owner", request, "Review the project", undefined, id => { turnId = id; return deferred<void>().promise; });
+  await service.tool("owner", "app_pipeline_preflight", { spec: { version: 1, steps: [step("review")] } }, () => true, turnId);
+  renameSync(workspace, workspace + "-old");
+  mkdirSync(workspace);
+  expect(await service.workflowAction("owner", request, "approve")).toMatchObject({ kind: "unavailable" });
+  expect(started).toHaveLength(0);
 });

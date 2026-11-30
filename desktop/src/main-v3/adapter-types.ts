@@ -65,6 +65,7 @@ export interface RendererAdapterOptions {
  * does not fit one log entry is kept by the owner and fetched with one more round trip (`slot.result`, N2).
  */
 export const READ_COMMANDS: ReadonlySet<CommandType> = new Set<CommandType>([
+  "workflow.status",
   "chat.snapshot", "chat.history", "chat.read", "chat.shown", "task.output", "subagent.view", "turn.await", "routines.list",
   "results.list", "storage.list", "attachment.file", "link.authorize", "settings.get", "bot.settings", "engine.models", "codex.models",
   "usage.view", "doctor.view", "doctor.run", "skills.view", "externalMcp.view", "waiting.list", "plugins.list", "plugins.store",

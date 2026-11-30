@@ -12,6 +12,7 @@ import { installInputRecovery } from "./input-focus";
 import "../../../../Web/src/main";
 import { installEscapeStop } from "./escape-stop";
 import { mountFloatChrome } from "./float-chrome";
+import { setWorkflowChat } from "./workflow";
 import { t } from "../../../../Web/src/i18n";
 import { EditorView } from "@codemirror/view";
 import type { FrameExtras } from "../payload";
@@ -103,6 +104,7 @@ fromShell(message => {
     // The chat the page draws, before it draws it (its local pictures are asked for as this bot's).
     shownChat = state.botID;
     window.ccb.setState(state);
+    setWorkflowChat(state.workflowEnabled ? state.botID : null);
     inputTrace()?.mark("frame.state.applied", () => inputTrace()!.snapshot());
     if (early) keepTyped(early);
     // Which chat the page shows (the input box keeps a draft per chat, so typing before the first

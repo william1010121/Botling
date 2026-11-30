@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { DoctorView } from "./doctor";
 import { ContractId } from "./editor-card";
+import type { WorkflowStatus } from "./workflow";
 import type { ModelDiscovery } from "./model-discovery";
 import { PROTOCOL_VERSION, RequestId, BotId, Engine, StepView, SubagentView, MessageView, PendingFileView, ComponentInfoView, WaitingView } from "./views";
 import type { AgentTargetView, ApprovalAskView, MessageState } from "./views";
@@ -16,6 +17,7 @@ import type { CommandType, WebPluginSpecView } from "./commands";
 /** Commands the renderer may send. */
 export const RENDERER_COMMANDS = new Set<CommandType>([
   "chat.snapshot", "chat.history", "chat.send", "chat.choose", "chat.answer", "chat.ignoreQuestion", "chat.react", "chat.injectCharts", "task.output", "subagent.view", "chat.read", "chat.shown", "turn.stop", "turn.await",
+  "workflow.plan", "workflow.status", "workflow.action",
   "heads.set", "heads.answerWith", "handoff.stop", "rounds.stop", "routines.list", "routines.change",
   "component.command", "component.approve", "component.detail", "component.save", "component.report", "component.revert", "chat.feedback", "codex.models", "engine.models", "card.page",
   "plugins.list", "plugins.enable", "plugins.store", "plugins.storeInstall", "plugins.storeDismiss", "plugins.revert", "plugins.remove", "plugins.setting", "plugins.secret", "plugins.command", "plugins.tabCommand", "plugins.linkCommand", "plugins.panel", "plugins.call", "plugins.approvalAsk", "plugins.approve", "plugins.tileImages", "plugins.noteSnapshot", "plugins.openLink", "plugin.grant",
@@ -124,6 +126,9 @@ export interface Results {
   "worker.cwd": { cwd: string | null };
   "worker.file": { route: "preview" | "reveal" | "open" };
   "link.authorize": { result: boolean; linked: boolean };
+  "workflow.plan": Record<string, never>;
+  "workflow.status": WorkflowStatus;
+  "workflow.action": WorkflowStatus;
   /** `stoppedBy`: a plugin's beforeSend hook stopped it (`messageId` is the notice saying so, `turnId` null). */
   "chat.send": { messageId: string; turnId: string | null; stoppedBy?: string };
   "heads.set": { engines: ("claude" | "codex" | "agy")[] };
