@@ -35,12 +35,18 @@ export class HostConnection {
   static readonly acquire = Effect.fn("PluginHost.connect")(function* (
     launch: () => HostProcess,
     onGone: (pid: number) => void,
+    confirmationTimeout?: number,
   ) {
     const scope = yield* Scope.make();
     const { process, terminate } = yield* Effect.acquireRelease(
       Effect.sync(() => {
         const process = launch();
-        const terminate = fromPromise(() => process.terminate(1_000)).pipe(
+        const stopping = fromPromise(() => process.terminate(1_000));
+        const confirmed = confirmationTimeout === undefined ? stopping : Effect.raceFirst(
+          stopping,
+          sleepUnref(confirmationTimeout).pipe(Effect.andThen(Effect.fail(new Error("The utility host exit was not confirmed.")))),
+        );
+        const terminate = confirmed.pipe(
           Effect.orDie,
           Effect.asVoid,
           Effect.tap(() => Effect.sync(() => onGone(process.pid))),

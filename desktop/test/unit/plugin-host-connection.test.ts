@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
 import { PluginHostClient, type HostHandlers } from "../../src/core/plugins/host-client";
 import { UtilityHostLauncher, type PortLike } from "../../src/core/plugins/utility-host";
+import * as tree from "../../src/core/process/tree";
 import { tempDir } from "../helpers";
+import { deferred, flush } from "../kernel-driver";
 
 const spec = { name: "example", version: "1", main: "", fingerprint: "1", settings: {}, storageDir: "" };
 const timing = { hook: 50, load: 100, call: 100, ready: 100, restartDelay: 25 };
@@ -37,7 +41,24 @@ function fixture() {
   return { client, hosts, first: hosts[0]!, log };
 }
 
-afterEach(() => { vi.useRealTimers(); });
+function nodeFixture(pid: number) {
+  const stdin = new PassThrough();
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+  const child = Object.assign(new EventEmitter(), { stdin, stdout, stderr });
+  const terminate = vi.fn<tree.ManagedProcess["terminate"]>();
+  const spawn = vi.fn(() => ({ pid, child: child as unknown as tree.ManagedProcess["child"], terminate }));
+  vi.spyOn(tree, "processTreeAdapter").mockReturnValue({ platform: process.platform, verified: true, spawn });
+  const onPid = vi.fn<(pid: number, alive: boolean) => void>();
+  const client = new PluginHostClient("unused", { command: "node" }, tempDir("host-node"), undefined, timing, onPid);
+  client.update([spec]);
+  return { client, child, onPid, terminate, spawn };
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 describe("the plugin host connection scope", () => {
   it("settles concurrent replies by id and clears timed out and failed sends", async () => {
@@ -71,9 +92,10 @@ describe("the plugin host connection scope", () => {
     first.handlers.exit(1, null);
     await pending;
     expect(failure.mock.calls).toEqual([["running", "The plugin host crashed while running it (1)", false]]);
-    expect(vi.getTimerCount()).toBe(0);
+    expect(vi.getTimerCount()).toBe(1); // Only the utility exit deadline remains.
     first.stopped.release();
     await client.shutdown();
+    expect(vi.getTimerCount()).toBe(0);
   });
 
   it("revokes a retiring connection immediately and waits for termination before replacement", async () => {
@@ -128,6 +150,49 @@ describe("the plugin host connection scope", () => {
     expect(JSON.stringify(log.mock.calls)).not.toContain("private");
   });
 
+  it("drops stale registration, ready, exit and failed loads across replacement", async () => {
+    const { client, first, hosts } = fixture();
+    const restart = gate();
+    const registered = vi.fn();
+    const failure = vi.fn();
+    client.beforeRestart = restart.release;
+    client.onRegistered = registered;
+    client.onPluginFailure = failure;
+    client.onNotification = () => client.replace([spec]);
+    first.receive({ method: "ready" });
+    // The RPC settled, but its load continuation has not run. Keep the fingerprint unchanged
+    // so the obsolete generation check is the one that drops its reported failure.
+    first.handlers.data([
+      JSON.stringify({ id: 1, result: { failed: [{ name: spec.name, message: "obsolete failure" }] } }),
+      JSON.stringify({ method: "replace" }),
+      JSON.stringify({ method: "registered", params: { beforeSend: 99 } }),
+      "",
+    ].join("\n"));
+    expect(client.beforeSendHooks).toBe(0);
+    expect(registered).not.toHaveBeenCalled();
+    first.stopped.release();
+    await restart.wait;
+
+    const second = hosts[1]!;
+    second.receive({ method: "registered", params: { beforeSend: 2, commands: ["example.current"] } });
+    first.receive({ method: "ready" });
+    first.receive({ method: "registered", params: { beforeSend: 99, commands: ["example.obsolete"] } });
+    first.receive({ id: 1, result: { failed: [{ name: spec.name, message: "late failure" }] } });
+    first.handlers.exit(1, null);
+    await flush();
+    expect(second.write).not.toHaveBeenCalled();
+    expect(client.beforeSendHooks).toBe(2);
+    expect(client.commands).toEqual(["example.current"]);
+    expect(registered).toHaveBeenCalledTimes(1);
+    expect(failure).not.toHaveBeenCalled();
+    expect(client.restarts).toBe(0);
+
+    const shutdown = client.shutdown();
+    second.receive({ id: 2, result: null });
+    second.stopped.release();
+    await shutdown;
+  });
+
   it("logs only known numeric timings and cancels the scheduled restart on disable", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { client, first, hosts, log } = fixture();
@@ -165,6 +230,88 @@ describe("the plugin host connection scope", () => {
     await shutdown;
     expect(client.pid).toBeNull();
     expect(hosts).toHaveLength(1);
+  });
+
+  it("keeps the Node PID registered until termination confirms the group is gone", async () => {
+    const { client, onPid, child, terminate } = nodeFixture(4242);
+    const stopping = deferred<tree.TerminateResult>();
+    terminate.mockReturnValueOnce(stopping.promise);
+    terminate.mockResolvedValueOnce({ killed: [4242], forced: true });
+    client.update([]);
+    child.emit("exit", 0, null);
+    const shutdown = expect(client.shutdown()).rejects.toThrow("The plugin host did not stop.");
+    expect(terminate).toHaveBeenCalledTimes(1);
+    expect(onPid.mock.calls).toEqual([[4242, true]]);
+
+    stopping.resolve({ killed: [4242], forced: true, alive: true });
+    await shutdown;
+    expect(client.pid).toBe(4242);
+    expect(onPid.mock.calls).toEqual([[4242, true]]);
+    await client.shutdown();
+    expect(terminate).toHaveBeenCalledTimes(2);
+    expect(onPid.mock.calls).toEqual([[4242, true], [4242, false]]);
+    expect(client.pid).toBeNull();
+  });
+
+  it("never registers a failed Node spawn as a running host", async () => {
+    const { client, onPid, child, spawn, terminate } = nodeFixture(-1);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    child.emit("error", new Error("spawn failed"));
+    expect(client.pid).toBeNull();
+    expect(client.problem).toMatch(/failed to start/);
+    expect(onPid).not.toHaveBeenCalled();
+    await expect(client.request("work", {})).rejects.toThrow("The plugin host is not running.");
+    await client.shutdown();
+    expect(terminate).not.toHaveBeenCalled();
+  });
+
+  it("bounds a missing utility exit and retries on the next unchanged registry update", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { client, first, hosts } = fixture();
+    const restart = gate();
+    client.beforeRestart = restart.release;
+    first.handlers.exit(1, null);
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(client.problem).toBe("The plugin host did not stop.");
+    expect(client.pid).toBe(1);
+    expect(hosts).toHaveLength(1);
+
+    client.update([spec]);
+    expect(first.terminate).toHaveBeenCalledTimes(2);
+    first.stopped.release();
+    await flush();
+    await vi.advanceTimersByTimeAsync(timing.restartDelay);
+    await restart.wait;
+    const second = hosts[1]!;
+    client.update([]);
+    const shutdown = expect(client.shutdown()).rejects.toThrow("The plugin host did not stop.");
+    await vi.advanceTimersByTimeAsync(5_000);
+    await shutdown;
+    expect(client.pid).toBe(2);
+    second.stopped.release();
+    await client.shutdown();
+  });
+
+  it("redacts unknown cleanup names and remote load error messages", async () => {
+    const { client, first, log } = fixture();
+    first.receive({ method: "ready" });
+    first.receive({ id: 1, result: { unloadFailed: [
+      { name: spec.name, message: "private cleanup error" },
+      { name: "private cleanup name", message: "private cleanup error" },
+    ] } });
+    await flush();
+    expect(log.mock.calls.map(([line]) => line)).toEqual(expect.arrayContaining([
+      'plugin host: a cleanup of "example" failed',
+      'plugin host: a cleanup of ? failed',
+    ]));
+    first.receive({ method: "ready" });
+    first.receive({ id: 2, error: { message: "private load error" } });
+    await flush();
+    expect(log.mock.calls.map(([line]) => line)).toContain("plugin host: loading failed");
+    expect(JSON.stringify(log.mock.calls)).not.toContain("private");
+    client.update([]);
+    first.stopped.release();
+    await client.shutdown();
   });
 
   it("waits for the utility broker to close its port and keeps line framing", async () => {

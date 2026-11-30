@@ -48,6 +48,9 @@ export type HostLauncher = (script: string, cwd: string, env: Record<string, str
 export interface HostTiming { hook: number; call: number; load: number; ready: number; restartDelay: number }
 export const DEFAULT_TIMING: HostTiming = { hook: 5_000, call: 60_000, load: 30_000, ready: 5_000, restartDelay: 300 };
 
+// Allow the utility launcher time for its graceful and forced kill before bounding the wait for exit.
+const UTILITY_EXIT_TIMEOUT = 5_000;
+
 const HostMessage = z.strictObject({
   id: z.number().int().nonnegative().optional(),
   method: z.string().max(200).optional(),
@@ -125,6 +128,14 @@ export class PluginHostClient {
 
   /** Runs exactly these plugins; with none, the host does not run at all. */
   update(specs: HostSpec[]) {
+    const connection = this.connection;
+    // A failed termination leaves the old generation registered until it can be confirmed gone.
+    // Even an unchanged registry update can retry that confirmation.
+    if (connection && !connection.connected) {
+      this.specs = specs;
+      if (!this.shutDown && !this.closing) this.closeInBackground(connection);
+      return;
+    }
     if (JSON.stringify(specs) === JSON.stringify(this.specs) && (this.connection || !specs.length)) return;
     this.specs = specs;
     if (!specs.length) this.stop();
@@ -145,7 +156,7 @@ export class PluginHostClient {
   stop() {
     this.stopping = true;
     this.cancelRestart();
-    if (this.connection) void this.close(this.connection).catch(() => { /* close reported the failure */ });
+    if (this.connection) this.closeInBackground(this.connection);
     else this.clearRegistration();
   }
 
@@ -315,7 +326,7 @@ export class PluginHostClient {
           : this.spawnNode(node, handlers);
         if (child.pid < 0) throw new Error("It did not return a process.");
         return child;
-      }, (pid) => { if (!node.launch) this.onPid(pid, false); }));
+      }, (pid) => { if (!node.launch) this.onPid(pid, false); }, node.launch ? UTILITY_EXIT_TIMEOUT : undefined));
     } catch (error) {
       this.problem = `The plugin host failed to start: ${(error as Error).message}`;
       return;
@@ -374,13 +385,17 @@ export class PluginHostClient {
 
   private exited(connection: HostConnection, code: number | null, signal: string | null) {
     const blamed = connection.blamedPlugins();
-    void this.close(connection).catch(() => { /* close reported the failure */ });
+    this.closeInBackground(connection);
     if (this.stopping) return;
     const status = signal ?? code ?? "?";
     this.log(`plugin host exited (${status})`);
     if (!blamed.size) this.onPluginFailure(this.owner ?? null, `The plugin host exited (${status})`, false);
     for (const plugin of blamed) this.onPluginFailure(plugin, `The plugin host crashed while running it (${status})`, false);
     if (!this.stopping) this.restarts++;
+  }
+
+  private closeInBackground(connection: HostConnection) {
+    void this.close(connection).catch(() => { /* close reported the failure */ });
   }
 
   private scheduleRestart() {
