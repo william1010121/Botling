@@ -203,6 +203,7 @@ describe("subagents", () => {
     expect(reply.steps[0]).toMatchObject({ kind: "subagent", status: "running", done: false });
     expect((await c.call({ type: "chat.snapshot" })).bots[0].subagents).toBe(1);
     // Not asleep while it works: wait well past the idle time (100 ms) with the subagent still running.
+    // CS-08: fixed delay kept — "stays awake while the subagent works" is a no-event window past BOTLING_IDLE_MS (100 ms); the positive marker is the report after the gate opens, below.
     await new Promise((resolve) => setTimeout(resolve, 400));
     expect((await c.call({ type: "chat.snapshot" })).bots[0].subagents).toBe(1);
     writeFileSync(gate, "");

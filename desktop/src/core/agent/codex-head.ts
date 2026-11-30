@@ -2,6 +2,7 @@
 // (split out of codex.ts, M7-S11; the protocol `CodexSession` stays there).
 import { monitorUnconfirmed } from "../prompt-arch/notes";
 import { claudeConfigFolder } from "../claude-files";
+import { HEAD_CAPABILITIES, type HeadAdapter } from "./head-adapter";
 import { inspectClaudeRestart } from "../claude-restart";
 import { MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, type CodexItem, type CodexOutput, type WorkerDependency, type WorkerRecord } from "./codex-types";
 import { CodexSession } from "./codex";
@@ -141,8 +142,9 @@ export interface CodexHeadConfig {
 }
 
 /** One long-lived `codex app-server` for one bot session: `CodexSession` over its stdio. */
-export class CodexHead {
+export class CodexHead implements HeadAdapter {
   readonly engine = "codex" as const;
+  readonly capabilities = HEAD_CAPABILITIES.codex;
   /** The Maintainer's component editors: their own Claude processes. */
   private editors: EditorTransport;
   private process: ManagedProcess | null = null;

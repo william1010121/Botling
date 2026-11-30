@@ -11,6 +11,7 @@ import * as tree from '../../src/core/process/tree';
 import {applySetting,launchSettings,readSettings,settingsView,writeSettings} from '../../src/core/settings';
 import {SettingsChange} from '../../src/contract';
 import {registerAgyPermissions,changeAgyPermissions,agyPermissionSessions,forgetAgyPermissions} from '../../src/core/agent/agy-permissions';
+import {until} from '../helpers';
 const roots:string[]=[],bridges:AgyMcpBridge[]=[],owners:object[]=[];
 afterEach(async()=>{await Promise.all(bridges.splice(0).map(b=>b.close()));for(const p of roots.splice(0))rmSync(p,{recursive:true,force:true});for(const o of owners.splice(0))forgetAgyPermissions(o);vi.restoreAllMocks();});
 function setup(full:()=>boolean=()=>false){const root=mkdtempSync(join(tmpdir(),'agy-full-'));roots.push(root);const cwd=join(root,'project'),home=join(root,'profile');mkdirSync(cwd);mkdirSync(home);const bridge=new AgyMcpBridge(cwd,home,undefined,undefined,undefined,full);bridges.push(bridge);bridge.beginTurn();return {root,cwd,home,bridge};}
@@ -124,8 +125,8 @@ it('keeps repeated concurrent command results on their own bridge cards',async()
  }});
  const {cwd,home}=setup();const bridge=new AgyMcpBridge(cwd,home,undefined,undefined,undefined,()=>true,i=>items.push(i));bridges.push(bridge);bridge.beginTurn();const endpoint=await bridge.start();
  const call=()=>fetch(endpoint.url,{method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'run_command',arguments:{command:'same exact command'}}})});
- const first=call();for(let i=0;i<100&&spawned.length<1;i++)await new Promise(r=>setTimeout(r,1));
- const second=call();for(let i=0;i<100&&spawned.length<2;i++)await new Promise(r=>setTimeout(r,1));
+ const first=call();await until(()=>spawned.length>=1,{what:'the first command to spawn'});
+ const second=call();await until(()=>spawned.length>=2,{what:'the second command to spawn'});
  expect(spawned).toHaveLength(2);const uses=items.filter(i=>i.kind==='toolUse');
  spawned[1].stdout.write('second');spawned[1].emit('close',7);await second;
  spawned[0].stdout.write('first');spawned[0].emit('close',0);await first;

@@ -1,7 +1,7 @@
 // Claude's app-managed workers (claude-workers.ts) with a fake ClaudeHead: a run's start and report, steering a
 // running worker, a follow-up in the kept-alive process and after it ended (`--resume` of its own session), cancel,
 // a crash, the app quitting (interrupted), restore from claude-workers.json, approvals and agent definitions.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,9 +30,13 @@ const withRetryDelays = async (ms: string, body: () => Promise<void>) => {
 };
 
 const made: ClaudeWorkers[] = [];
-afterEach(async () => { for (const w of made.splice(0)) await w.close(); });
+// CS-08: ClaudeWorkers arms its settle, grace, keep-alive and retry timers with setTimeout and reads Date.now(); the fake head answers
+// with promises only. So every timer runs on fake time and `wait(ms)` advances that clock: no real delay, same ordering of timers.
+beforeEach(() => { vi.useFakeTimers(); });
+afterEach(async () => { vi.useRealTimers(); for (const w of made.splice(0)) await w.close(); });
 const harness = (...args: Parameters<typeof claudeHarness>) => { const h = claudeHarness(...args); made.push(h.workers); return h; };
-const wait = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Advances the fake clock by `ms` and lets the promises that wake up on the way settle. */
+const wait = (ms = 20) => vi.advanceTimersByTimeAsync(ms);
 
 describe("a Claude worker's run", () => {
   it("starts its own claude process in the host folder with the worker policy, its own session and of the app tools app_notify_owner and the browser tools", async () => {

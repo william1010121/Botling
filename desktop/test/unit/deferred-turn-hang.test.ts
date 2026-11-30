@@ -21,7 +21,7 @@ const fixture=vi.hoisted(()=>{
  }
  return {heads,Head};
 });
-vi.mock('../../src/core/agent/head',async original=>({...await original<any>(),ClaudeHead:class extends fixture.Head{}}));
+vi.mock('../../src/core/agent/head',async original=>{ const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {...await original<any>(),ClaudeHead:class extends fixture.Head{ readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return (this as any).config; } }}; });
 import {Bot} from '../../src/core/bot';
 import {mainProfile} from '../../src/core/store/workspace';
 import {botPrompts} from '../../src/core/prompts';
@@ -92,6 +92,7 @@ it('a turn set aside that claude never begins times out, and what waited behind 
 it('a turn set aside that claude does begin is left alone (its "started" stops the clock)',async()=>{
  const {b,events,head,appTurn,appId}=await setAsideThenBack({deferredStartMs:50});
  head.item({kind:'command',id:appId,state:'started'});await settle();
+ // CS-08: fixed delay kept — "claude's started stops the clock" is a no-event window past deferredStartMs (50 ms); the result below ends the turn (positive marker after the window).
  await new Promise(r=>setTimeout(r,120));
  expect(finished(events,appTurn)).toBeUndefined();
  expect((b as any).turn?.id).toBe(appTurn);

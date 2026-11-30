@@ -40,11 +40,20 @@ const MODELS = [
   { id: "gpt-6-sol", name: "GPT-6 Sol", isDefault: false, efforts: null },
 ];
 
+/** Requests the fake clients have not answered yet: `render` waits for these to drain (the event), not for a timer. */
+const inflight = new Set<Promise<unknown>>();
+function track<T>(answer: Promise<T>): Promise<T> {
+  inflight.add(answer);
+  const drop = () => { inflight.delete(answer); };
+  answer.then(drop, drop);
+  return answer;
+}
+
 function fakeClient(raw: Record<string, unknown>, sent: unknown[], botView?: BotSettingsView, extra: Partial<SettingsView> = {}) {
   let settings = raw;
   let bot = botView;
   return {
-    request: async (cmd: any) => {
+    request: (cmd: any) => track((async () => {
       sent.push(cmd);
       if (cmd.type === "engine.models") return {status:"ready", models:cmd.engine === "claude" ? ["haiku","sonnet","opus"].map(id=>({id,name:id,isDefault:false,efforts:null})) : MODELS,source:cmd.engine,message:"Runtime catalog"};
       if (cmd.type === "codex.models") return { models: MODELS };
@@ -56,7 +65,7 @@ function fakeClient(raw: Record<string, unknown>, sent: unknown[], botView?: Bot
       if (cmd.type === "heads.set") { bot = { ...bot!, engines: cmd.engines }; return {}; }
       if (cmd.type === "bot.configure") { const { type: _type, botId: _id, ...change } = cmd; bot = { ...bot!, ...change }; return bot; }
       throw new Error(`unexpected ${cmd.type}`);
-    },
+    })()),
   } as unknown as Client;
 }
 
@@ -65,7 +74,8 @@ async function render(element: ReturnType<typeof createElement>) {
   const root = createRoot(host);
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   await act(async () => root.render(element));
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  // Until every request the page made has been answered and drawn (an answer can make the page ask again).
+  do { await act(async () => { await Promise.allSettled([...inflight]); }); } while (inflight.size > 0);
   return { host, rerender: async (next: ReturnType<typeof createElement>) => { await act(async () => root.render(next)); }, done: async () => { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; } };
 }
 
@@ -287,10 +297,10 @@ describe("Settings' model, effort and permission choices", () => {
     const sent: any[] = [];
     const base = fakeClient({}, sent);
     const client = { request: (cmd: any) => cmd.type === "engine.models"
-      ? Promise.resolve({ status: "ready", source: "test", message: "", models: [
+      ? track(Promise.resolve({ status: "ready", source: "test", message: "", models: [
         { id: "gpt-a", name: "Model A", isDefault: false, efforts: ["high"] },
         { id: "gpt-b", name: "Model B", isDefault: false, efforts: [] },
-      ] }) : base.request(cmd) } as unknown as Client;
+      ] })) : base.request(cmd) } as unknown as Client;
     const { host, done } = await render(createElement(SettingsSheet, { client, settings: null, bot: { id: "main" } as BotView, plugins: null, initialSection: "models", onClose() {} }));
     try {
       await choose(select(host, "Worker provider"), "codex");

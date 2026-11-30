@@ -31,6 +31,7 @@ import { isBotTool } from "../bot-tools";
 import { agySkillSources } from "../plugins/engine-skills";
 import { waitForExit } from "../process/supervision";
 import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type TerminateResult } from "../process/tree";
+import { HEAD_CAPABILITIES, type HeadAdapter } from "./head-adapter";
 
 function copySkillTree(src: string, dest: string, visited: Set<string>) {
   let real: string;
@@ -576,7 +577,9 @@ const ACP_EXIT_DEADLINE_MS = 4_000;
 export const AGY_GROUP_UNCONFIRMED = "ACP process group unconfirmed. Stop the remaining process before continuing.";
 // Per-turn reminder for Antigravity main heads: natural Markdown, no filler, report page only when asked/agreed.
 export const AGY_REPLY_REMINDER = "(Reply rule: lead with the answer in natural Markdown (short answers stay concise; longer answers use clear headings, lists or tables); no opening praise or filler; make a report page only when the user asks for it or agrees after you ask in the chat; after dispatching workers say only how many and what for, in one sentence.)";
-export class AgyAcpHead {
+export class AgyAcpHead implements HeadAdapter {
+  readonly engine = "agy" as const;
+  readonly capabilities = HEAD_CAPABILITIES.agy;
   private process?: ManagedProcess;
   private bridge?: AgyMcpBridge;
   private workers?: AgyWorkers;

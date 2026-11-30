@@ -1,8 +1,8 @@
 // The chat's spacing (user report 2026-11-21: "平鋪的時候他跟左右要有 margin … 很多地方 margin 都會有一點卡"): one shared set of tokens
 // (`--chat-gutter` outside, `--chat-inset` inside, `--chat-overlay-inset` for hover bars) instead of 24 / 18 / 14 / 8 / 6 / -4 / -6 typed
 // on each rule; a figure has no frame of its own (the note is its frame);
-// the three rows of the input box share one inset; the hover bars sit on one token. Nothing is opened: the stylesheets are read as text
-// (as rail-foot-overlay-layout.test.ts does), so no window is made and no focus is taken.
+// the three rows of the input box share one inset; the hover bars sit on one token. Nothing is opened: the stylesheets are parsed from text
+// (parseCss; the CSS files are this test's input, there is no built copy to read instead), so no window is made and no focus is taken.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -62,14 +62,15 @@ describe("a figure has no frame of its own: the note is its frame", () => {
   it("`.figure` draws no background or border (the Flat style's frame is gone; the bubble, or the note's column, is the frame)", () => {
     expect(value(".figure", "background")).toBeUndefined();
     expect(value(".figure", "border")).toBeUndefined();
-    expect(page).not.toContain("chat-flat");
+    expect(rules.filter((rule) => rule.selectors.some((selector) => selector.includes("chat-flat"))), "no rule of the removed Flat style").toEqual([]);
   });
 
   it("a note is padded by --chat-inset like the bubble it replaces (the column that is the note, and the user's tile)", () => {
-    // (Read from the text: parseCss splits a selector list at every comma, including the ones inside :is().)
-    const note = page.match(/body\.chat-board #messages \.row\.note > :is\(\.speaker-column, \.bot-column, \.reaction-message-column\) \{([^}]*)\}/)?.[1];
-    expect(note, "the note's column rule").toBeDefined();
-    expect(note).toMatch(/padding: 12px var\(--chat-inset\);/);
+    // parseCss splits a selector list at every comma, including the ones inside :is(): match the rule by its first and last piece (the column itself, not its `> .bubble` or `.bot-bubble` siblings).
+    const note = rules.filter((rule) => rule.media === null && rule.selectors[0]?.startsWith("body.chat-board #messages .row.note > :is(.speaker-column") === true
+      && rule.selectors.at(-1) === ".reaction-message-column)");
+    expect(note.length, "the note's column rule").toBeGreaterThan(0);
+    expect(note.at(-1)!.decl.padding).toBe("12px var(--chat-inset)");
     expect(sides(need(".user-bubble", "padding")).left).toBe("var(--chat-inset)");
   });
 });

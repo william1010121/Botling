@@ -15,6 +15,7 @@ import { ADMITTED, PluginWorkers, type OrchestrationWorld, type PluginFacts, typ
 import type { Core } from "../../src/core/server";
 import type { AppAnswer, AppQuestion } from "../../src/core/plugins";
 import { tempDir } from "../helpers";
+import { drainMicrotasks } from "../helpers/wait-c";
 import { claudeHarness } from "../claude-workers-fake";
 
 const ALL = ["orchestrate", "exec", "files", "bots"];
@@ -235,7 +236,7 @@ describe("G2: one card at a time per plugin; a second ask waits its turn (2026-1
     const first = t.workers.start("p", { bot: "b1", instructions: "one" });
     await vi.waitFor(() => expect(cards).toHaveLength(1));
     const second = t.workers.start("p", { bot: "b1", instructions: "two" });
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await drainMicrotasks(); // the second ask has had its turn and queued behind the open card
     expect(cards).toHaveLength(1);
     answers[0]!({ index: 0 });
     await expect(first).resolves.toBeTruthy();
