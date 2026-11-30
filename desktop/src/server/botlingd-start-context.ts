@@ -18,7 +18,6 @@ import type { PluginHashCache } from "./replica/plugin-rows";
 import type { BotlingdPaths, SessionServer } from "./session";
 import type { ShellBridge } from "./shell-bridge";
 import type { ServerStore } from "./store";
-import type { createUtilityHostLauncher } from "./utility-process";
 
 /** What the phases in botlingd-start.ts read of the server itself (`Botlingd` satisfies it). */
 export interface StartDaemon {
@@ -52,7 +51,6 @@ export interface StartContext<D = StartDaemon> {
   opened: Map<string, string>;
   coreEngine: CoreEngine;
   shell: ShellBridge;
-  utilityHost: ReturnType<typeof createUtilityHostLauncher> | null;
   core: Core;
   pendingBotWrites: Map<string, { botId: string; at: number }>;
   engine: BotlingdEngine;
@@ -61,7 +59,6 @@ export interface StartContext<D = StartDaemon> {
   runtime: IntentRuntime;
   pluginHashCache: PluginHashCache;
   readInstalledPlugins: () => ReturnType<PluginHashCache["read"]>;
-  pluginTimer: NodeJS.Timeout;
   startedAt: number;
   pluginAdmin: PluginAdmin;
   server: SessionServer;

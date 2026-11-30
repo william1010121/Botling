@@ -3,6 +3,10 @@
 // stuck one. A phase that took `slowMs` or more is logged with its length (fast ones add no lines, so a normal start and
 // stop keep their golden order, test/unit/botlingd-start-order.test.ts). It never changes what a phase does.
 
+import * as Effect from "effect/Effect";
+import { fromPromise } from "../core/effect/from-promise";
+import { runPromise } from "../core/effect/runtime";
+
 export const SLOW_PHASE_MS = 500;
 /** Start phases are logged from this length on (startup_perf.py reads them); stop keeps SLOW_PHASE_MS. */
 export const START_PHASE_LOG_MS = 100;
@@ -15,14 +19,18 @@ export class PhaseClock {
   ) {}
 
   /** Runs `run`, logs `<kind>: <what> took N ms` when slow (also when it throws), and returns or rethrows what it did. */
-  async time<T>(kind: "start" | "stop", what: string, run: () => T | Promise<T>): Promise<Awaited<T>> {
-    const began = this.now();
-    try {
-      return await run();
-    } finally {
-      const took = this.now() - began;
-      if (took >= this.slowMs) this.log(`${kind}: ${what} took ${took} ms`);
-    }
+  time<T>(kind: "start" | "stop", what: string, run: () => T | Promise<T>): Promise<Awaited<T>> {
+    return runPromise(this.measure(kind, what, fromPromise(() => Promise.resolve<T>(run()))));
+  }
+
+  measure<A, E, R>(kind: "start" | "stop", what: string, effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> {
+    return Effect.suspend(() => {
+      const began = this.now();
+      return effect.pipe(Effect.ensuring(Effect.sync(() => {
+        const took = this.now() - began;
+        if (took >= this.slowMs) this.log(`${kind}: ${what} took ${took} ms`);
+      })));
+    });
   }
 }
 
@@ -35,26 +43,27 @@ export const NETWORK_STOP_BUDGET_MS = 5_000;
  * that never answers cannot hold the whole stop (an install waits for it, then the new build waits for the install).
  * Returns whether `run` finished in time; a close that throws throws here, as it did before.
  */
-export async function withinBudget(until: number, what: string, run: () => unknown, log: (line: string) => void, now: () => number = Date.now): Promise<boolean> {
-  const left = until - now();
-  const pending = Promise.resolve().then(run);
-  if (left <= 0) {
-    // Its sync part has run; do not wait for the rest.
-    pending.catch(() => undefined);
-    log(`stop: ${what} was not waited for (the network budget was used up)`);
-    return false;
-  }
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<"late">((resolve) => { timer = setTimeout(() => resolve("late"), left); timer.unref?.(); });
-  try {
-    const result = await Promise.race([pending.then(() => "done" as const), late]);
-    if (result === "late") {
-      pending.catch(() => undefined);
-      log(`stop: ${what} did not finish within the network budget; going on without it`);
+export function withinBudget(until: number, what: string, run: () => unknown, log: (line: string) => void, now = Date.now): Promise<boolean> {
+  return runPromise(withinBudgetEffect(until, what, run, log, now));
+}
+
+export function withinBudgetEffect(until: number, what: string, run: () => unknown, log: (line: string) => void, now = Date.now) {
+  return Effect.gen(function* () {
+    const left = until - now();
+    if (left <= 0) {
+      // Start the legacy close even when the caller has no time to wait for it.
+      void Promise.resolve().then(run).catch(() => undefined);
+      log(`stop: ${what} was not waited for (the network budget was used up)`);
       return false;
     }
-    return true;
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+    const alarm = Effect.callback<false>((resume) => {
+      const timer = setTimeout(() => resume(Effect.succeed(false)), left);
+      timer.unref();
+      return Effect.sync(() => clearTimeout(timer));
+    });
+    // Losing the race interrupts only the wait. The legacy close has no cancellation hook.
+    const done = yield* Effect.raceFirst(fromPromise(() => Promise.resolve().then(run)).pipe(Effect.as(true)), alarm);
+    if (!done) log(`stop: ${what} did not finish within the network budget; going on without it`);
+    return done;
+  });
 }

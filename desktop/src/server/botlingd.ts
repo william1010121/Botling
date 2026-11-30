@@ -2,11 +2,15 @@
 // serving the macOS Botling 3 window and CLI over the local Unix socket.
 import { appendFileSync, chmodSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { Core } from "../core/server";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import { fromPromise } from "../core/effect/from-promise";
+import { runPromise } from "../core/effect/runtime";
+import type { Core } from "../core/server";
 import { CORE_EXIT_DATA_DIR_IN_USE, DataDirLock, LOCK_CHECK_MS } from "../core/store/data-dir-lock";
 import { backupCheckMs, DailyBackups, removeFutureDailyBackups } from "./backup-schedule";
 import { BOTLINGD_VERSION, DataDirInUseError, type BotlingdOptions } from "./botlingd-config";
-import { openIdentity, startContent, startCore, startRuntime, startSessions } from "./botlingd-start";
+import { makeDaemonLifetime, openIdentity, startContent, startCore, startRuntime, startSessions, type DaemonLifetime } from "./botlingd-start";
 import type { Later, StartContext } from "./botlingd-start-context";
 import { DbBotStores } from "./botstore";
 import { ContentService } from "./content";
@@ -16,11 +20,11 @@ import { LiveChannel } from "./live";
 import { LogHub, lostTailRewind } from "./log";
 import { MemorySentinel, memoryLimitBytes } from "./memory-sentinel";
 import { serverNotes } from "./notes";
-import { NETWORK_STOP_BUDGET_MS, PhaseClock, START_PHASE_LOG_MS, withinBudget } from "./phase-clock";
+import { NETWORK_STOP_BUDGET_MS, PhaseClock, START_PHASE_LOG_MS } from "./phase-clock";
 import { TableFeeds } from "./replica";
 import { botlingdPaths, refuse2xData, SessionServer, writeToken, type BotlingdPaths } from "./session";
 import { NO_SAFE_STORAGE, ShellBridge, answerSystemQuit } from "./shell-bridge";
-import { openServerStore, startBackgroundPrune, type BackgroundPrune, type ServerStore } from "./store";
+import { openServerStore, startBackgroundPrune, type ServerStore } from "./store";
 
 export {
   BOTLINGD_VERSION, DataDirInUseError, mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant,
@@ -37,13 +41,7 @@ export class Botlingd {
   /** How long the session closes of a stop may take together (a test shortens it). */
   static networkStopBudgetMs = NETWORK_STOP_BUDGET_MS;
   private stopping: Promise<void> | null = null;
-  private lockTimer: NodeJS.Timeout | null = null;
-  private prune: BackgroundPrune | null = null;
-  private sentinel: MemorySentinel | null = null;
-  private pluginTimer: NodeJS.Timeout | null = null;
   private tokenValue = "";
-  private backups: DailyBackups | null = null;
-  private utilityHostShutdown: (() => Promise<void>) | null = null;
 
   private constructor(
     readonly paths: BotlingdPaths,
@@ -61,12 +59,17 @@ export class Botlingd {
     readonly feeds: TableFeeds,
     readonly server: SessionServer,
     private readonly log: (line: string) => void,
+    private readonly closeLifetime: () => Promise<void>,
   ) {}
 
   get token(): string { return this.tokenValue; }
 
-  /** Starts botlingd: the phases in order (botlingd-start.ts, then assembleDaemon and listenAll). */
-  static async start(options: BotlingdOptions): Promise<Botlingd> {
+  /** Start retains its lifetime beyond this call. The daemon's own stop policy closes it. */
+  static start(options: BotlingdOptions): Promise<Botlingd> {
+    return runPromise(Botlingd.startEffect(options));
+  }
+
+  private static readonly startEffect = Effect.fn("Botlingd.start")(function* (options: BotlingdOptions) {
     const env = options.env;
     const paths = botlingdPaths(env);
     refuse2xData(paths.dataDir);
@@ -78,76 +81,86 @@ export class Botlingd {
 `;
       try { appendFileSync(logFile, text, { mode: 0o600 }); } catch { /* the log never stops the server */ }
     });
-    const lock = new DataDirLock(paths.dataDir, { version: BOTLINGD_VERSION, app: "botlingd" });
-    const waitUntil = Date.now() + (options.lockWaitMs ?? 3_000);
-    let claim = lock.claim();
-    while (!claim.ok && Date.now() < waitUntil) {
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      claim = lock.claim();
-    }
-    if (!claim.ok) throw new DataDirInUseError(paths.dataDir, claim.holder.pid);
-    const later = {
-      pluginRead: null, syncPlugins: async () => undefined, daemon: null,
-    } as Later<Botlingd>;
+    const lifetime = yield* makeDaemonLifetime(log, () => Botlingd.networkStopBudgetMs);
+    return yield* Botlingd.startWithLifetime({ options, env, paths, log }, lifetime).pipe(
+      Effect.onExit((exit) => Exit.isFailure(exit) ? lifetime.close(exit) : Effect.void),
+    );
+  });
 
-    let store: ServerStore | null = null;
-    try {
-      const clock = new PhaseClock(log, START_PHASE_LOG_MS);
-      const began = Date.now();
-      store = await clock.time("start", "open the store", () => openServerStore(paths.dataDir, {
+  private static readonly startWithLifetime = Effect.fn("Botlingd.startWithLifetime")(function* (
+    { options, env, paths, log }: Pick<Ctx, "options" | "env" | "paths" | "log">,
+    lifetime: DaemonLifetime,
+  ) {
+    const lock = yield* lifetime.acquire("lock", Effect.gen(function* () {
+      const lock = new DataDirLock(paths.dataDir, { version: BOTLINGD_VERSION, app: "botlingd" });
+      const waitUntil = Date.now() + (options.lockWaitMs ?? 3_000);
+      let claim = lock.claim();
+      while (!claim.ok && Date.now() < waitUntil) {
+        yield* Effect.sleep(200);
+        claim = lock.claim();
+      }
+      if (!claim.ok) return yield* Effect.fail(new DataDirInUseError(paths.dataDir, claim.holder.pid));
+      return lock;
+    }), "lock", (lock) => lock.release());
+    const later: Later<Botlingd> = {
+      pluginRead: null, syncPlugins: async () => undefined, daemon: null,
+    };
+    const clock = new PhaseClock(log, START_PHASE_LOG_MS);
+    const began = Date.now();
+    const store = yield* clock.measure("start", "open the store",
+      lifetime.acquire("store", fromPromise(() => openServerStore(paths.dataDir, {
         compaction: options.compaction === false ? false : { log, ...options.compaction },
         onBatch: (info) => { if (info.ms >= 100) log(`timing: server.db: batch of ${info.size} command(s) ${Math.round(info.ms)} ms${info.flushMs ? ` (flush ${Math.round(info.flushMs)} ms)` : ""}`); },
         onLostTail: lostTailRewind(log),
-      }));
-      const s = { options, env, paths, log, later, lock, store } as Ctx;
-      Object.assign(s, await clock.time("start", "identity", () => openIdentity(s)));
-      Object.assign(s, await clock.time("start", "core", () => startCore(s)));
-      Object.assign(s, await clock.time("start", "runtime and recovery", () => startRuntime(s)));
-      Object.assign(s, await clock.time("start", "plugin rows and content", () => startContent(s)));
-      Object.assign(s, await clock.time("start", "sessions", () => startSessions(s)));
-      Object.assign(s, await Botlingd.assembleDaemon(s));
-      await clock.time("start", "listen", () => Botlingd.listenAll(s, began));
-      return s.daemon;
-    } catch (error) {
-      await store?.close().catch(() => undefined);
-      lock.release();
-      throw error;
-    }
-  }
+      })), "store", (store) => store.close()),
+    );
+    const s = { options, env, paths, log, later, lock, store } as Ctx;
+    Object.assign(s, yield* clock.measure("start", "identity", fromPromise(() => openIdentity(s))));
+    Object.assign(s, yield* clock.measure("start", "core", startCore(s, lifetime)));
+    Object.assign(s, yield* clock.measure("start", "runtime and recovery", startRuntime(s, lifetime)));
+    yield* clock.measure("start", "plugin rows and content", startContent(s, lifetime));
+    Object.assign(s, yield* clock.measure("start", "sessions", Effect.sync(() => startSessions(s))));
 
-  private static async assembleDaemon(s: Ctx): Promise<Partial<Ctx>> {
-    const { paths, log, later, lock, store, serverId, hub, live, exports, stores, core, runtime, content, shell, feeds, server, pluginTimer, utilityHost } = s;
-    const daemon = new Botlingd(paths, serverId, lock, store, hub, live, exports, stores, core, runtime, content, shell, feeds, server, log);
+    const daemon = new Botlingd(paths, s.serverId, lock, store, s.hub, s.live, s.exports, s.stores,
+      s.core, s.runtime, s.content, s.shell, s.feeds, s.server, log, () => runPromise(lifetime.stop));
     later.daemon = daemon;
-    daemon.pluginTimer = pluginTimer;
-    daemon.utilityHostShutdown = utilityHost?.shutdown ?? null;
     daemon.tokenValue = writeToken(paths.token);
-    return { daemon };
-  }
+    yield* clock.measure("start", "listen", Botlingd.listenAll(s, daemon, lifetime, began));
+    return daemon;
+  });
 
-  private static async listenAll(s: Ctx, began: number): Promise<void> {
-    const { options, env, paths, log, store, serverId, hub, core, server, daemon } = s;
-    await server.listen();
-    daemon.watchLock();
+  private static readonly listenAll = Effect.fn("Botlingd.listenAll")(function* (
+    s: Ctx, daemon: Botlingd, lifetime: DaemonLifetime, began: number,
+  ) {
+    const { options, env, paths, log, store, serverId, hub, core, server } = s;
+    // Register before opening ingress: listen can fail after the socket binds.
+    yield* lifetime.acquire("sessions", Effect.succeed(server), "sessions", (server) => server.close());
+    yield* fromPromise(() => server.listen());
+    yield* lifetime.acquire("lockWatch", Effect.sync(() => daemon.watchLock()), "lock watch", (timer) => clearInterval(timer));
     for (const path of removeFutureDailyBackups(store.backupsDir)) log(`removed a daily backup stamped in the future: ${path}`);
     const schedule = backupCheckMs(env);
     if (schedule) {
-      daemon.backups = new DailyBackups({ backupsDir: store.backupsDir, take: () => store.backup("daily"), log, ...schedule });
-      daemon.backups.start();
+      const backups = yield* lifetime.acquire("backups", Effect.sync(() =>
+        new DailyBackups({ backupsDir: store.backupsDir, take: () => store.backup("daily"), log, ...schedule })
+      ), "daily backups", (backups) => backups.stop());
+      backups.start();
     } else log("daily backups are off (the default; BOTLING_SERVER_DAILY_BACKUP=1 turns them on)");
     for (const note of serverNotes(paths.dataDir, hub.reader(), Date.now(), process.platform, schedule !== null)) log(`note (${note.id}): ${note.text}`);
-    if (options.compaction !== false) daemon.prune = startBackgroundPrune({ log, ...options.compaction, submit: (command) => store.submit(command), changed: (stream) => hub.committed([stream]) });
+    if (options.compaction !== false) {
+      yield* lifetime.acquire("prune", Effect.sync(() =>
+        startBackgroundPrune({ log, ...options.compaction, submit: (command) => store.submit(command), changed: (stream) => hub.committed([stream]) })
+      ), "background prune", (prune) => prune.stop().catch(() => undefined));
+    }
     if (options.memory !== false) {
-      const sentinel = new MemorySentinel({
+      const sentinel = yield* lifetime.acquire("sentinel", Effect.sync(() => new MemorySentinel({
         limitBytes: memoryLimitBytes(env), snapshotDir: join(paths.dataDir, "diagnostics"), log,
         onLimit: options.onMemoryLimit ?? (() => process.kill(process.pid, "SIGTERM")),
         ...options.memory,
-      });
+      })), "memory sentinel", (sentinel) => sentinel.stop());
       sentinel.start();
-      daemon.sentinel = sentinel;
     }
     log(`started: server ${serverId}, data ${paths.dataDir}, ${core.botIds().length} bots, pid ${process.pid}, ${Date.now() - began} ms`);
-  }
+  });
 
   /** Turns under way now (status): from the effect rows, with the live text length when the live channel has it. */
   runningTurns(): Array<{ botId: string; turnId: string; state: string; startedAt: number | null; chars: number }> {
@@ -168,48 +181,15 @@ export class Botlingd {
   }
 
   stop(): Promise<void> {
-    this.stopping ??= this.doStop();
+    this.stopping ??= this.closeLifetime();
     return this.stopping;
   }
 
-  private async doStop(): Promise<void> {
-    if (this.lockTimer) clearInterval(this.lockTimer);
-    this.sentinel?.stop();
-    await this.prune?.stop().catch(() => undefined);
-    if (this.pluginTimer) clearInterval(this.pluginTimer);
-    const failures: unknown[] = [];
-    const clock = new PhaseClock(this.log);
-    const step = async (what: string, run: () => unknown) => {
-      try { await clock.time("stop", what, run); } catch (error) { failures.push(error); this.log(`stop: ${what}: ${String((error as Error)?.message ?? error)}`); }
-    };
-    const until = Date.now() + Botlingd.networkStopBudgetMs;
-    const network = (what: string, run: () => unknown) => step(what, () => withinBudget(until, what, run, this.log));
-    await step("daily backups", () => this.backups?.stop());
-    await network("sessions", () => this.server.close());
-    this.feeds.close();
-    this.shell.close();
-    await step("core", () => this.core.shutdown());
-    await step("plugin host utility", () => this.utilityHostShutdown?.());
-    await step("events", () => this.runtime.scope.submit(() => undefined));
-    await step("runtime", () => this.runtime.close());
-    await step("content", () => this.content.close());
-    await step("bot stores", () => this.stores.durable());
-    await step("bot stores", () => this.stores.close());
-    await step("exports", () => this.exports.close());
-    this.live.close();
-    this.hub.close();
-    await step("store", () => this.store.close());
-    this.lock.release();
-    this.log(`stopped${failures.length ? ` with ${failures.length} failure(s)` : ""}`);
-    if (failures.length) throw failures[0];
-  }
-
-  private watchLock(): void {
-    this.lockTimer = setInterval(() => {
+  private watchLock(): NodeJS.Timeout {
+    return setInterval(() => {
       if (this.lock.owns()) return;
       this.log(`another process now owns ${this.paths.dataDir}; stopping without writing`);
       process.exit(CORE_EXIT_DATA_DIR_IN_USE);
-    }, LOCK_CHECK_MS);
-    this.lockTimer.unref();
+    }, LOCK_CHECK_MS).unref();
   }
 }

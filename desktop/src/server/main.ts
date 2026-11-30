@@ -16,19 +16,19 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { CORE_EXIT_DATA_DIR_IN_USE, DataDirLock, readLockHolder } from "../core/store/data-dir-lock";
-import { AdminClient } from "./admin-client";
+import type { AdminClient } from "./admin-client";
 import { dailyBackupsOn } from "./backup-schedule";
-import { Botlingd, BOTLINGD_VERSION, DataDirInUseError } from "./botlingd";
+import type { Botlingd } from "./botlingd";
+import { BOTLINGD_VERSION } from "./botlingd-setup";
 import { dropInheritedImport } from "./inherited-env";
 import { MEMORY_LIMIT_EXIT_CODE, MEMORY_STOP_DEADLINE_MS } from "./memory-sentinel";
 import { newestAnyBackup, serverNotes, type ServerNote } from "./notes";
 import type { ElectronUtilityContext } from "./packaged-electron";
-import { pluginsCommand } from "./plugin-cli";
-import { RestoreError, restoreBackup } from "./restore";
 import { serviceCommand, ServiceError } from "./service";
-import { botlingdPaths, PathsError, readToken, socketAnswers, type BotlingdPaths } from "./session";
+import { botlingdPaths, PathsError, readToken, type BotlingdPaths } from "./session/paths";
+import { socketAnswers } from "./session/socket-probe";
 import { stopOnSystemQuit, type SystemQuitListener } from "./shell-bridge";
-import { takeBackup } from "./store";
+import { takeBackup } from "./store/backup";
 import { openReaderDb } from "./store/connection";
 
 const out = (line: string) => process.stdout.write(`${line}
@@ -60,6 +60,8 @@ async function start(options: ServerCliOptions = {}): Promise<void> {
   const ignored = dropInheritedImport(process.env);
   if (ignored.length) process.stderr.write(`botlingd: ignoring ${ignored.join(" and ")} from the environment
 `);
+  // Only start/run constructs the Core and its Effect runtime.
+  const { Botlingd, DataDirInUseError } = await import("./botlingd");
   let daemon: Botlingd;
   let stopFor: ((code: number) => void) | null = null;
   try {
@@ -159,6 +161,7 @@ async function adminSession(paths: BotlingdPaths): Promise<AdminClient> {
   const token = readToken(paths.token);
   if (!token) fail(`no local token at ${paths.token}; is botlingd running?`, 3);
   try {
+    const { AdminClient } = await import("./admin-client");
     return await AdminClient.connect(paths.socket, token!);
   } catch (error) {
     return fail(`cannot reach botlingd: ${(error as Error).message}`, 3);
@@ -192,6 +195,7 @@ export async function main(argv: string[], options: ServerCliOptions = {}): Prom
       return;
     }
     case "plugins": {
+      const { pluginsCommand } = await import("./plugin-cli");
       const client = await adminSession(paths);
       try { process.exitCode = await pluginsCommand(client, { out, ask: async () => null }, rest); } finally { client.close(); }
       return;
@@ -217,6 +221,7 @@ export async function main(argv: string[], options: ServerCliOptions = {}): Prom
       const backup = rest.find((arg) => !arg.startsWith("--"));
       if (!backup) fail("restore needs the backup file: botlingd restore <file> [--stop]", 2);
       if (stopFirst) await stopCommand(paths.dataDir);
+      const { RestoreError, restoreBackup } = await import("./restore");
       const lock = new DataDirLock(paths.dataDir, { version: BOTLINGD_VERSION, app: "botlingd restore" });
       const claim = lock.claim();
       if (!claim.ok) fail(`botlingd (pid ${claim.holder.pid}) is running; stop it first (botlingd stop, or botlingd restore <file> --stop).`, CORE_EXIT_DATA_DIR_IN_USE);

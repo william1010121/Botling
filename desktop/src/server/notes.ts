@@ -7,7 +7,9 @@
 //   days (the daily backup did not run: the server was not up);
 // - a restore: when, from which file, to when, and what that means for commands applied after the backup.
 import { join } from "node:path";
-import { externalDiskNote, listBackups, newestBackup, type Db } from "./store";
+import { listBackups, newestBackup } from "./store/backup";
+import { externalDiskNote } from "./store/connection";
+import type { Db } from "./store";
 
 export interface ServerNote {
   id: "external-disk" | "no-backup" | "old-backup" | "restored";
