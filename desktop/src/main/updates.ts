@@ -4,6 +4,7 @@
 // there it only says a newer version exists and opens the release page. Developer builds are a different
 // path (botling.dev and core/self-update.ts).
 import type { ReleaseView, UpdateView } from "../contract";
+import { releaseChannel } from "../../release-channel.cjs";
 
 export const REPOSITORY = "william1010121/Botling";
 export const RELEASE_PAGE = `https://github.com/${REPOSITORY}/releases/`;
@@ -59,13 +60,13 @@ export interface UpdaterLike {
   on(event: "download-progress", listener: (progress: { percent: number }) => void): unknown;
 }
 
-/** The channels a build may follow besides `latest` (D74: Botling 3's `v3`); any other name is ignored. */
-const UPDATE_CHANNELS: ReadonlySet<string> = new Set(["v3"]);
+/** A name electron-updater may be given as a channel besides `latest`: `v<major>` (release-channel.cjs). */
+const isChannel = (channel: string | undefined): channel is string => channel !== undefined && /^v\d{1,6}$/.test(channel);
 
-/** The channel Botling 3 follows (`v3` by default; unrecognized channel names in the environment are ignored). */
-export function updateChannel(env: Record<string, string | undefined> = {}): string {
-  const channel = env.BOTLING_UPDATE_CHANNEL;
-  return channel && UPDATE_CHANNELS.has(channel) ? channel : "v3";
+/** The channel a build follows: `v<major>` of its own version (3.x follows `v3`, 4.x follows `v4`; the same rule that names the
+ * feed electron-builder writes and the tag release-check.mjs accepts), or undefined (GitHub's Latest) for a version without a major. */
+export function updateChannel(version: string): string | undefined {
+  return releaseChannel(version) ?? undefined;
 }
 
 export interface UpdaterOptions {
@@ -82,9 +83,9 @@ export interface UpdaterOptions {
   now?: () => number;
 }
 
-/** The release page for a version (always one of this repository's own). A Botling 3 release's tag ends in its update
- * channel (`v3.2.2-v3`: electron-updater only takes a tag whose pre-release part is the channel), its version does not. */
-export const releaseUrl = (version: string, channel?: string) => `${RELEASE_PAGE}tag/v${version}${channel && UPDATE_CHANNELS.has(channel) ? `-${channel}` : ""}`;
+/** The release page for a version (always one of this repository's own). A release's tag ends in its update channel
+ * (`v3.2.2-v3`, `v4.0.0-v4`: electron-updater only takes a tag whose pre-release part is the channel), its version does not. */
+export const releaseUrl = (version: string, channel?: string) => `${RELEASE_PAGE}tag/v${version}${isChannel(channel) ? `-${channel}` : ""}`;
 
 /** A release as the Settings page and the update notice show it. */
 export function releaseView(info: UpdateInfoLike, channel?: string): ReleaseView {
@@ -112,7 +113,7 @@ export class Updater {
     updater.allowDowngrade = false;
     // A prerelease build (a trial) follows prereleases; a stable one does not.
     updater.allowPrerelease = (parseVersion(options.current)?.pre.length ?? 0) > 0;
-    if (options.channel && UPDATE_CHANNELS.has(options.channel)) {
+    if (isChannel(options.channel)) {
       updater.channel = options.channel;
       // electron-updater turns allowDowngrade on when a channel is set; keep downgrades off.
       updater.allowDowngrade = false;
