@@ -30,7 +30,8 @@ function method<P extends z.ZodType, R extends z.ZodType>(row: ApiMethod<P, R>):
 }
 
 // ── cards.*: what a chat's cards and their commands show, for the plugins that ship with Botling and say so ──
-const CARDS_ACCESS: ApiAccess = {
+/** The gate of the chat's cards: the `cards.*` rows and `chat.setData` (host-events.ts `cardsAllowed`) check by it, so its words exist once. */
+export const CARDS_ACCESS: ApiAccess = {
   permission: "cards",
   what: "Reading and running a chat's cards",
   shipped: "Only a plugin shipped with Botling may use a chat's cards.",
@@ -63,7 +64,11 @@ export const CARDS_API = {
   "cards.library": method({ params: BotParams, result: CardLibrary.nullable(), access: CARDS_ACCESS }),
   "cards.shown": method({ params: BotParams, result: z.array(ShownCard).nullable(), access: CARDS_ACCESS }),
   "cards.states": method({
-    params: BotParams.extend({ cards: z.array(z.object({ card: z.string().min(1).max(110), command: z.string().max(20_000).nullable(), name: str(200), data: z.string().max(1_000_000).optional() })).max(200) }),
+    params: BotParams.extend({
+      cards: z.array(z.object({
+        card: z.string().min(1).max(110), command: z.string().max(20_000).nullable(), name: str(200), data: z.string().max(1_000_000).optional(),
+      })).max(200),
+    }),
     result: z.array(CardState).nullable(), access: CARDS_ACCESS,
   }),
   "cards.run": method({ params: BotParams.extend({ card: CardKey, command: z.string().min(1).max(20_000), force: z.boolean() }), result: z.boolean(), access: CARDS_ACCESS }),

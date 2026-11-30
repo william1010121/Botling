@@ -67,11 +67,6 @@ const AgyUsageParams = z.object({ plugin: str(214), sessionId: str(200) });
 const AgyWorkerParams = z.object({ plugin: str(214), workerId: str(200) });
 const RoutinesListParams = z.object({ plugin: str(214), bot: str(64) });
 const RoutinesChangeParams = RoutinesListParams.extend({ operation: z.enum(["pause", "resume", "cancel"]), id: str(2_200).min(1) });
-const CardKey = z.string().min(1).max(110).regex(/^pin\/[A-Za-z0-9-]{1,100}$/);
-const CardsStates = BotParams.extend({ cards: z.array(z.object({ card: z.string().min(1).max(110), command: z.string().max(20_000).nullable(), name: str(200), data: z.string().max(1_000_000).optional() })).max(200) });
-const CardsRun = BotParams.extend({ card: CardKey, command: z.string().min(1).max(20_000), force: z.boolean() });
-const CardsAsk = BotParams.extend({ card: CardKey, command: z.string().min(1).max(20_000), name: str(200) });
-const CardsNotes = BotParams.extend({ notes: z.array(z.object({ date: z.number(), line: z.string().max(4_000) })).max(50) });
 const ChatDataParams = BotParams.extend({ data: z.unknown() });
 /** How much one plugin may keep for one chat's page (`chat.setData`), as JSON. */
 const CHAT_DATA_BYTES = 1_000_000;
@@ -123,4 +118,4 @@ const WorkerStartParams = z.object({
 const WorkerSendParams = z.object({ plugin: str(214), taskId: str(100).min(1), message: z.string().min(1).max(WORKER_TEXT_MAX) }).strict();
 const WorkerCancelParams = z.object({ plugin: str(214), taskId: str(100).min(1) }).strict();
 
-export { WorkerStartParams, WorkerSendParams, WorkerCancelParams, NotifyParams, NotifyMore, SendParams, BotParams, NoteWriteParams, NoteAssetParams, NoteRefsParams, NoteLocalizeParams, NoteParseParams, NoteOutlineParams, NoteModeParams, NoteCardsParams, NoteRunParams, WakeParams, PickParams, InputParams, EmitParams, EMIT_MAX, ViewParams, TakeoverParams, ShowTabParams, SettingParams, SecretGetParams, SecretSetParams, KeyParams, StatusParams, ApprovalParams, RunParams, ComponentParams, RoutineParams, CreateParams, PluginOnly, AgyUsageParams, AgyWorkerParams, RoutinesListParams, RoutinesChangeParams, CardsStates, CardsRun, CardsAsk, CardsNotes, ChatDataParams, CHAT_DATA_BYTES, TasksParams, HistoryParams, ResultsParams, IgnoreParams, FaceParams, ChatParams, DecorateParams, FolderParams, FoldersParams, EngineParams, ContentReadParams, ContentFetchParams, DECORATION_BYTES };
+export { WorkerStartParams, WorkerSendParams, WorkerCancelParams, NotifyParams, NotifyMore, SendParams, BotParams, NoteWriteParams, NoteAssetParams, NoteRefsParams, NoteLocalizeParams, NoteParseParams, NoteOutlineParams, NoteModeParams, NoteCardsParams, NoteRunParams, WakeParams, PickParams, InputParams, EmitParams, EMIT_MAX, ViewParams, TakeoverParams, ShowTabParams, SettingParams, SecretGetParams, SecretSetParams, KeyParams, StatusParams, ApprovalParams, RunParams, ComponentParams, RoutineParams, CreateParams, PluginOnly, AgyUsageParams, AgyWorkerParams, RoutinesListParams, RoutinesChangeParams, ChatDataParams, CHAT_DATA_BYTES, TasksParams, HistoryParams, ResultsParams, IgnoreParams, FaceParams, ChatParams, DecorateParams, FolderParams, FoldersParams, EngineParams, ContentReadParams, ContentFetchParams, DECORATION_BYTES };
