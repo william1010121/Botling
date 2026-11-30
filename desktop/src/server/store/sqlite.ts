@@ -1,6 +1,9 @@
-// The one module of Botling 3's server that imports `node:sqlite` (M1 brief, risk 7). `node:sqlite` is still marked
-// experimental and its API may change with an Electron upgrade; everything else in `src/server/` talks to the small
-// interface below, so an upgrade touches this file and its tests only (test/unit/server-store-sqlite.test.ts).
+// The one module that opens SQLite files through `node:sqlite` for Botling's server and core. `node:sqlite` is still
+// marked experimental and its API may change with an Electron upgrade, so the constructor is called in one place:
+// `openRaw` below. It serves `openDb` (the small `Db` interface that everything in `src/server/` talks to) and
+// `src/core/store-open.ts` (note.db, agy's conversation files and codex's log, which need the raw handle: iterate(),
+// their own pragmas). The only other importer is `src/main/chromium-cookies.ts`, which reads a copied browser cookie
+// file; an upgrade touches these files and their tests (test/unit/server-store-sqlite.test.ts, test/unit/store-open.test.ts).
 //
 // Synchronous on purpose: a transaction runs inside one turn of the event loop, so no other code of this process can
 // interleave with it. Only `backupDb` is asynchronous (SQLite's online backup runs off the main thread).
@@ -81,13 +84,28 @@ function wrapStatement(statement: StatementSync): Statement {
   };
 }
 
-export function openDb(path: string, options: OpenOptions = {}): Db {
-  const raw = new DatabaseSync(path, {
+/** A raw `node:sqlite` connection, for modules that need `iterate()` or their own pragmas (see `core/store-open.ts`). */
+export type RawDatabase = DatabaseSync;
+
+export interface RawOpenOptions {
+  readOnly?: boolean;
+  /** Milliseconds SQLite waits for a lock (busy_timeout); omitted: node:sqlite's default, 0. */
+  timeoutMs?: number;
+}
+
+/** The only `new DatabaseSync(file)` of the server and core. */
+export function openRaw(path: string, options: RawOpenOptions = {}): RawDatabase {
+  return new DatabaseSync(path, {
     readOnly: options.readOnly ?? false,
-    timeout: options.timeoutMs ?? 5000,
+    // Only passed when given, so a caller that sets none keeps node:sqlite's own default.
+    ...(options.timeoutMs === undefined ? {} : { timeout: options.timeoutMs }),
     // Foreign keys are set by the caller's PRAGMA list; leave SQLite's default here so read connections match it.
     enableForeignKeyConstraints: true,
   });
+}
+
+export function openDb(path: string, options: OpenOptions = {}): Db {
+  const raw = openRaw(path, { readOnly: options.readOnly, timeoutMs: options.timeoutMs ?? 5000 });
   const db = new Connection(path, raw);
   handles.set(db, raw);
   return db;
