@@ -14,7 +14,7 @@ const withGetter = Object.defineProperty({ t: "unsub" }, "stream", { enumerable:
 const nullPrototype = Object.assign(Object.create(null) as object, { t: "unsub", stream });
 const ownProtoKey = JSON.parse(`{"t":"unsub","stream":"${stream}","__proto__":null}`) as object;
 
-describe("decodeUnsub keeps the Zod accept/refuse behavior", () => {
+describe("decodeUnsub keeps the Zod accept/refuse behavior (frame.ts then falls back to Zod)", () => {
   it.each([
     ["plain, reversed key order", { stream, t: "unsub" }],
     ["longest stream suffix", { t: "unsub", stream: `srv:${"x".repeat(64)}` }],
@@ -41,8 +41,14 @@ describe("decodeUnsub keeps the Zod accept/refuse behavior", () => {
     ["symbol key", withSymbol],
     ["accessor property", withGetter],
     ["null prototype", nullPrototype],
-  ])("gives the same answer as Zod for the non-JSON input: %s", (_label, input) => {
-    const zod = MESSAGES.unsub.safeParse(input);
-    expect(decodeUnsub(input)).toStrictEqual(zod.success ? zod.data : undefined);
+  ])("defers the non-JSON input to the single Zod parse in frame.ts: %s", (_label, input) => {
+    expect(decodeUnsub(input)).toBeUndefined();
+  });
+
+  it("never reads an accessor", () => {
+    let reads = 0;
+    const input = { t: "unsub", get stream() { reads += 1; return stream; } };
+    expect(decodeUnsub(input)).toBeUndefined();
+    expect(reads).toBe(0);
   });
 });
