@@ -9,7 +9,7 @@ import {
   type ConnectionState, type Cursor, type MessageOf, type Outcome, type Slot, type StreamId, type Target, type Via,
 } from "../protocol";
 import type { Clock, ConnModel, FeLinkEvent, OutboxItem, PendingView, StoredCursor } from "../fe-link";
-import type { ChatView } from "../renderer/store";
+import type { ChatView } from "../contract/workspace-view";
 import type { BundleFetcher } from "../renderer/shell/row-loader";
 
 /** What the adapter needs of the front-end link (src/fe-link FeLink has it all). */
