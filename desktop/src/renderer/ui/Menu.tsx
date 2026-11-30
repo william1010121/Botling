@@ -76,8 +76,9 @@ export function Menu({ items, onSelect, onClose, className, itemClassName, label
       const now = Date.now();
       const text = now - typed.current.at > TYPE_AHEAD_RESET_MS ? key : typed.current.text + key;
       typed.current = { text, at: now };
-      // A repeated single letter cycles through the items that start with it; a longer word searches from the current item.
-      go(typeAheadMatch(items, text, text.length > 1 ? active - 1 : active));
+      // The same letter again and again cycles through the items that start with it; a longer word searches from the current item.
+      const query = [...text].every((letter) => letter === text[0]) ? text.slice(0, 1) : text;
+      go(typeAheadMatch(items, query, query.length > 1 ? active - 1 : active));
     } else return;
     event.preventDefault();
   };
