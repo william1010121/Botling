@@ -16,6 +16,7 @@ import { CORE_SLOT_ENTRIES, desktopPrompts } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
 import { SITE_TOOLS_GUIDE_TEXT } from "../../src/main/site-tools-guide";
 import { claudeHarness } from "../claude-workers-fake";
+import { whenEmitted } from "../helpers/wait-d";
 
 const FOLDER = "/data/browser-tools";
 const hook = (tool_name: string, tool_input: Record<string, unknown>) => ({ hook_event_name: "PreToolUse", tool_name, tool_input });
@@ -76,7 +77,8 @@ describe("a Claude head with the site tools guard", () => {
     head.start();
     const ask = async (id: string, tool_name: string, tool_input: Record<string, unknown>) => {
       child.stdout.write(JSON.stringify({ type: "control_request", request_id: id, request: { subtype: "hook_callback", callback_id: SITE_TOOLS_GUARD_HOOK, input: hook(tool_name, tool_input) } }) + "\n");
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      // The head answers on stdin; the collector above is the first "data" listener, so it has parsed the line when this one runs.
+      await whenEmitted(child.stdin, "data", () => writes.some((w) => w.response?.request_id === id), { what: `the answer to ${id}` });
       return writes.find((w) => w.response?.request_id === id).response.response;
     };
     return { head, writes, ask };

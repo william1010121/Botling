@@ -10,6 +10,7 @@ import type { Bot } from "../../src/core/bot";
 import { saveProjectRow } from "../../src/core/projects";
 import { isOpenQuestion } from "../../src/core/store/records";
 import { tempDir } from "../helpers";
+import { botInternals } from "../helpers/typed-fakes";
 
 const BOTLING = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const DESIGN = "6AC64E3A-C7D7-4000-8000-000000000002";
@@ -23,31 +24,31 @@ function fixture() {
   saveProjectRow(dir, { id: DESIGN, name: "設計", folder: designFolder, avatar: "cloud" });
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
-  (core as any).activated = true;
-  const bots: Map<string, Bot> = (core as any).bots;
-  const conversations = (core as any).conversations;
+  core.activated = true;
+  const bots: Map<string, Bot> = core.bots;
+  const conversations = core.conversations;
   const caller = bots.get(BOTLING)!, design = bots.get(DESIGN)!;
-  vi.spyOn(caller, "appMessage").mockImplementation((() => "m") as any);
-  vi.spyOn(caller, "appNotice").mockImplementation((() => "n") as any);
+  vi.spyOn(caller, "appMessage").mockImplementation(() => "m");
+  vi.spyOn(caller, "appNotice").mockImplementation(() => "n");
   const delivered: string[] = [];
-  vi.spyOn(caller as any, "deliver").mockImplementation(async (...args: any[]) => { delivered.push(JSON.stringify(args)); });
-  vi.spyOn(design as any, "deliver").mockImplementation(async () => {});
+  vi.spyOn(caller, "deliver").mockImplementation(async (...args) => { delivered.push(JSON.stringify(args)); });
+  vi.spyOn(design, "deliver").mockImplementation(async () => {});
   return { core, conversations, caller, design, delivered };
 }
 
 async function answer(bot: Bot, text: string, origin?: string) {
-  await vi.waitFor(() => expect((bot as any).turn?.open && (!origin || (bot as any).turn.origin === origin)).toBe(true));
-  const turn = (bot as any).turn;
+  await vi.waitFor(() => expect(bot.turn?.open && (!origin || bot.turn.origin === origin)).toBe(true));
+  const turn = bot.turn!;
   turn.reply.text = text;
-  (bot as any).finishTurn(turn, "done");
+  bot.finishTurn(turn, "done");
 }
 
 async function relayedCard(h: ReturnType<typeof fixture>, card: string) {
   h.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@設計 設計設定頁給使用者挑", date: 0 }, h.caller);
-  await vi.waitFor(() => expect((h.design as any).turn?.callIn).toBe(BOTLING));
-  (h.design as any).onWorkerOutput({ kind: "subagentStarted", id: "W1", description: "design", type: "claude-worker", prompt: "Draw.", background: true });
+  await vi.waitFor(() => expect(h.design.turn?.callIn).toBe(BOTLING));
+  h.design.onWorkerOutput({ kind: "subagentStarted", id: "W1", description: "design", type: "claude-worker", prompt: "Draw.", background: true });
   await answer(h.design, "開始畫了。");
-  (h.design as any).workerReport("<app_task_result task_id=\"W1\">done</app_task_result>", "W1");
+  botInternals(h.design).workerReport("<app_task_result task_id=\"W1\">done</app_task_result>", "W1");
   await answer(h.design, card, "app");
   const copy = await vi.waitFor(() => { const line = h.caller.lines().find((l) => l.sourceID === DESIGN && l.choices?.length); expect(line).toBeTruthy(); return line!; });
   const original = h.design.lines().find((l) => l.role === "bot" && l.choices?.length)!;
@@ -67,7 +68,7 @@ describe("a sub bot's card answered in the parent's chat reaches the parent bot"
     const h = fixture();
     try {
       const { copy, original } = await relayedCard(h, "要哪一種？\n<choices>\n- 形狀臉\n- 色塊\n</choices>");
-      expect(await (h.core as any).handle({ type: "chat.choose", botId: BOTLING, messageId: copy.id, index: 1 }, new AbortController().signal))
+      expect(await h.core.handle({ type: "chat.choose", botId: BOTLING, messageId: copy.id, index: 1 }, new AbortController().signal))
         .toEqual({ accepted: true });
       await parentGot(h, "色塊");
       expect(h.caller.line(copy.id)!.chosen).toBe(1);
@@ -82,7 +83,7 @@ describe("a sub bot's card answered in the parent's chat reaches the parent bot"
       const { copy, original } = await relayedCard(h, card);
       expect(copy.questions?.length).toBe(3);
       const picks = [{ options: [1] }, { options: [0] }, { options: [1] }];
-      expect(await (h.core as any).handle({ type: "chat.answer", botId: BOTLING, messageId: copy.id, text: "", picks }, new AbortController().signal))
+      expect(await h.core.handle({ type: "chat.answer", botId: BOTLING, messageId: copy.id, text: "", picks }, new AbortController().signal))
         .toEqual({ accepted: true });
       await parentGot(h, "雙欄");
       expect(isOpenQuestion(h.caller.line(copy.id)!)).toBe(false);
@@ -95,7 +96,7 @@ describe("a sub bot's card answered in the parent's chat reaches the parent bot"
     const h = fixture();
     try {
       const { copy, original } = await relayedCard(h, "要哪一種？\n<choices>\n- 形狀臉\n- 色塊\n</choices>");
-      expect(await (h.core as any).handle({ type: "chat.answer", botId: BOTLING, messageId: copy.id, text: "都不要，用照片" }, new AbortController().signal))
+      expect(await h.core.handle({ type: "chat.answer", botId: BOTLING, messageId: copy.id, text: "都不要，用照片" }, new AbortController().signal))
         .toEqual({ accepted: true });
       await parentGot(h, "都不要，用照片");
       expect(h.design.line(original.id)!.answer).toBe("都不要，用照片");
@@ -118,9 +119,9 @@ describe("a relayed card whose bot was removed", () => {
   it("a copy whose original line is gone can still be ignored where it is", async () => {
     const h = fixture();
     try {
-      const { copy, original } = await relayedCard(h, "要哪一種？\n<choices>\n- 形狀臉\n- 色塊\n</choices>");
-      vi.spyOn(h.design, "line").mockImplementation(((id: string) => (id === original.id ? null : undefined)) as any);
-      expect(await (h.core as any).handle({ type: "chat.ignoreQuestion", botId: BOTLING, messageId: copy.id }, new AbortController().signal))
+      const { copy } = await relayedCard(h, "要哪一種？\n<choices>\n- 形狀臉\n- 色塊\n</choices>");
+      vi.spyOn(h.design, "line").mockImplementation(() => null);
+      expect(await h.core.handle({ type: "chat.ignoreQuestion", botId: BOTLING, messageId: copy.id }, new AbortController().signal))
         .toEqual({ accepted: true });
       expect(h.caller.line(copy.id)!.ignoredAt).toBeTruthy();
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
@@ -130,13 +131,13 @@ describe("a relayed card whose bot was removed", () => {
 /** 設計's card posted in botling's chat while botling's @ called it in (a guest line), botling idle again. */
 async function guestCard(h: ReturnType<typeof fixture>, card: string, mention = "R2") {
   h.conversations.receiveBotMention({ id: mention, role: "bot", text: "@設計 給使用者挑一個", date: 0 }, h.caller);
-  await vi.waitFor(() => expect((h.design as any).turn?.callIn).toBe(BOTLING));
+  await vi.waitFor(() => expect(h.design.turn?.callIn).toBe(BOTLING));
   await answer(h.design, card);
   return await vi.waitFor(() => { const line = h.caller.lines().find((l) => l.sourceID === DESIGN && l.choices?.length && !l.sourceMessageID); expect(line).toBeTruthy(); return line!; });
 }
-const view = (bot: Bot, id: string) => (bot as any).messageView(bot.line(id)!);
+const view = (bot: Bot, id: string) => bot.messageView(bot.line(id)!);
 const choose = (h: ReturnType<typeof fixture>, id: string, index: number) =>
-  (h.core as any).handle({ type: "chat.choose", botId: BOTLING, messageId: id, index }, new AbortController().signal);
+  h.core.handle({ type: "chat.choose", botId: BOTLING, messageId: id, index }, new AbortController().signal);
 
 describe("an answer on a called-in bot's card counts once it reaches the bot", () => {
   const CARD = "要哪一種？\n<choices>\n- 形狀臉\n- 色塊\n</choices>";
@@ -146,7 +147,7 @@ describe("an answer on a called-in bot's card counts once it reaches the bot", (
     try {
       const card = await guestCard(h, CARD);
       expect(await choose(h, card.id, 1)).toEqual({ accepted: true });
-      await vi.waitFor(() => expect((h.design as any).turn?.callIn).toBe(BOTLING));
+      await vi.waitFor(() => expect(h.design.turn?.callIn).toBe(BOTLING));
       expect(h.caller.line(card.id)!.chosen).toBe(1);
       expect(h.caller.line(card.id)!.pendingAnswer).toBeUndefined();
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
@@ -157,7 +158,7 @@ describe("an answer on a called-in bot's card counts once it reaches the bot", (
     try {
       const card = await guestCard(h, CARD);
       h.design.send("Work on the next page.");
-      await vi.waitFor(() => expect((h.design as any).turn?.open).toBe(true));
+      await vi.waitFor(() => expect(h.design.turn?.open).toBe(true));
       expect(await choose(h, card.id, 1)).toEqual({ accepted: true });
       expect(isOpenQuestion(h.caller.line(card.id)!)).toBe(false);
       expect(h.caller.line(card.id)!.chosen).toBeUndefined();
@@ -165,7 +166,7 @@ describe("an answer on a called-in bot's card counts once it reaches the bot", (
       expect(await choose(h, card.id, 0)).toEqual({ accepted: false });
       const line = h.design.lines().find((l) => l.role === "user" && l.text === "色塊");
       expect(line).toBeTruthy();
-      expect((h.design as any).queue).toHaveLength(1);
+      expect(h.design.queue).toHaveLength(1);
       await answer(h.design, "Page done.");
       await vi.waitFor(() => expect(h.caller.line(card.id)!.chosen).toBe(1));
       expect(view(h.caller, card.id).queued).toBeFalsy();
@@ -178,9 +179,9 @@ describe("an answer on a called-in bot's card counts once it reaches the bot", (
     try {
       const card = await guestCard(h, CARD);
       h.design.send("Work on the next page.");
-      await vi.waitFor(() => expect((h.design as any).turn?.open).toBe(true));
+      await vi.waitFor(() => expect(h.design.turn?.open).toBe(true));
       expect(await choose(h, card.id, 1)).toEqual({ accepted: true });
-      await h.design.stop((h.design as any).queue[0].id);
+      await h.design.stop(h.design.queue[0].id);
       await vi.waitFor(() => expect(isOpenQuestion(h.caller.line(card.id)!)).toBe(true));
       expect(h.caller.line(card.id)!.notDelivered).toBe("設計");
       expect(view(h.caller, card.id)).toMatchObject({ notDelivered: "設計", chosen: null });
@@ -197,7 +198,7 @@ describe("an answer on a called-in bot's card counts once it reaches the bot", (
     try {
       const card = await guestCard(h, CARD);
       h.design.send("Work on the next page.");
-      await vi.waitFor(() => expect((h.design as any).turn?.open).toBe(true));
+      await vi.waitFor(() => expect(h.design.turn?.open).toBe(true));
       expect(await choose(h, card.id, 1)).toEqual({ accepted: true });
       await h.core.removeBot(DESIGN, { quiet: true });
       await vi.waitFor(() => expect(h.caller.line(card.id)!.notDelivered).toBe("設計"));
