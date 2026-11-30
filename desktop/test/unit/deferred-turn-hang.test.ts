@@ -92,6 +92,7 @@ it('a turn set aside that claude never begins times out, and what waited behind 
 it('a turn set aside that claude does begin is left alone (its "started" stops the clock)',async()=>{
  const {b,events,head,appTurn,appId}=await setAsideThenBack({deferredStartMs:50});
  head.item({kind:'command',id:appId,state:'started'});await settle();
+ // CS-08: fixed delay kept — "claude's started stops the clock" is a no-event window past deferredStartMs (50 ms); the result below ends the turn (positive marker after the window).
  await new Promise(r=>setTimeout(r,120));
  expect(finished(events,appTurn)).toBeUndefined();
  expect((b as any).turn?.id).toBe(appTurn);
