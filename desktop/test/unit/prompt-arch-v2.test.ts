@@ -615,9 +615,11 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
       writeFileSync(join(dir, "maintainer-skills"), "not a directory");
       expect(ensureMaintainerSkill(dir)).toBeNull();
       const fake = {
-        maintainerId: MAINTAINER_ID,
-        options: { dataDir: dir },
-        plugins: { registry: { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] }, agentCommands: () => [] },
+        host: {
+          maintainerId: MAINTAINER_ID,
+          options: { dataDir: dir },
+          plugins: { registry: { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] }, agentCommands: () => [] },
+        },
         skillPlace: CoreSend.prototype.skillPlace,
         specialSkillsReady: () => ({ dirs: [], linked: [] }),
       };
@@ -631,9 +633,11 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
     const dir = mkdtempSync(join(tmpdir(), "maintainer-wiring-"));
     try {
       const fake = {
-        maintainerId: MAINTAINER_ID,
-        options: { dataDir: dir },
-        plugins: { registry: { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] }, agentCommands: () => [] },
+        host: {
+          maintainerId: MAINTAINER_ID,
+          options: { dataDir: dir },
+          plugins: { registry: { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] }, agentCommands: () => [] },
+        },
         skillPlace: CoreSend.prototype.skillPlace,
         specialSkillsReady: () => ({ dirs: [], linked: [] }),
       };
@@ -650,7 +654,7 @@ describe("M5 / B14: Maintainer on v2 + botling-maintainer skill", () => {
       expect(maint.skillRoots).toContain(join(dir, "maintainer-skills"));
       expect(maint.dirs.some((d) => existsSync(join(d, "skills", MAINTAINER_SKILL_NAME, "SKILL.md")))).toBe(true);
       // Respects custom host.maintainerId (mutation guard).
-      const custom = { ...fake, maintainerId: "CUSTOM-MAINTAINER-ID" };
+      const custom = { ...fake, host: { ...fake.host, maintainerId: "CUSTOM-MAINTAINER-ID" } };
       expect(CoreSend.prototype.agentWiring.call(custom as never, { id: MAINTAINER_ID }).skillRoots.some((r) => r.includes("maintainer-skills"))).toBe(false);
       expect(CoreSend.prototype.agentWiring.call(custom as never, { id: "CUSTOM-MAINTAINER-ID" }).skillRoots).toContain(join(dir, "maintainer-skills"));
     } finally { rmSync(dir, { recursive: true, force: true }); }
