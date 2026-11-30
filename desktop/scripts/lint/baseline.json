@@ -530,7 +530,7 @@
     },
     "test-hygiene": {
       "fixed-wait": 30,
-      "read-src-text": 20
+      "read-src-text": 17
     }
   }
 }
