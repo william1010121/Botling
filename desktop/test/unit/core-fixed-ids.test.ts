@@ -109,7 +109,7 @@ describe("M5-04f: core fixed ids from CoreOptions", () => {
     expect(routines.some((r) => r.task === "Daily check")).toBe(true);
     const sent = world.send("main", "hello main", null);
     expect(sent.messageId).toBeTruthy();
-    const pluginChat = world.chat("main", 10);
+    const pluginChat = world.chat("main", 10)!;
     expect(pluginChat.botId).toBe("main");
     expect(pluginChat.messages.some((m) => typeof m === "object" && m !== null && "text" in m && m.text === "hello main")).toBe(true);
   });

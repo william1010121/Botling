@@ -287,7 +287,7 @@ describe("the constructor's worker restore is BotWorkers.restoreAtStart", () => 
   it("a running subagent its ledger does not list is stopped, one it lists is left to the ledger", () => {
     const order: string[] = [];
     const calls: boolean[] = [];
-    vi.spyOn(SubagentBook.prototype, "stopRunning").mockImplementation((_now, keep) => { calls.push(keep(fake<SubagentRecord>({ id: "unknown" }))); return false; });
+    vi.spyOn(SubagentBook.prototype, "stopRunning").mockImplementation((_now, keep) => { calls.push(keep!(fake<SubagentRecord>({ id: "unknown" }))); return false; });
     make(order);
     expect(calls).toEqual([false]);
   });

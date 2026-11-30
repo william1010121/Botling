@@ -129,7 +129,7 @@ it('a paused restart shows your own words behind it and sends what waited at you
  for(let i=0;i<3;i++){
   await until(()=>head.sent.length===i+1,{what:`message ${i+1} sent`,timeout:2000});
   head.item(fakeItem({kind:'command',id:head.sent[i].id.toLowerCase(),state:'started'}));
-  head.item({kind:'result',ok:true,text:`Answer ${i+1}`,subtype:'end_turn'});await settle();
+  head.item(fakeItem({kind:'result',ok:true,text:`Answer ${i+1}`,subtype:'end_turn'}));await settle();
  }
  expect(head.sent.map((s)=>s.id)).toEqual([expect.any(String),'U-1','U-2']);
  expect(head.sent[2].text).toContain('你可以快速回答嗎？');
