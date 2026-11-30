@@ -67,6 +67,14 @@ describe("ProcessLedger on the Windows path", () => {
     expect(existsSync(file)).toBe(false);
   });
 
+  it("forgets only this core's matching row after confirmed absence", () => {
+    const file = join(tempDir("ledger-forget-owner"), "children.json");
+    const own = { pgid: 500, started: "own", core: process.pid };
+    const foreign = { ...own, started: "foreign", core: process.pid + 1 };
+    writeFileSync(file, JSON.stringify([own, foreign]));
+    new ProcessLedger(file, windows([], {}).deps).forget(500);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([foreign]);
+  });
 });
 
 describe("ProcessLedger group ownership", () => {

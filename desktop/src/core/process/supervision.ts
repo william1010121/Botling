@@ -3,15 +3,8 @@ import { groupMembers, killTree, signalGroup } from "./kill-tree";
 import type { TerminateResult } from "./tree";
 
 /** Poll through Effect's clock. The losing wait is interrupted at the deadline. */
-export const waitForExit = Effect.fn("Process.waitForExit")(function* (
-  gone: () => boolean, intervalMs = 25, background = false,
-) {
-  const pause = background ? Effect.callback<void>((resume) => {
-    const timer = setTimeout(() => resume(Effect.void), intervalMs);
-    timer.unref();
-    return Effect.sync(() => clearTimeout(timer));
-  }) : Effect.sleep(intervalMs);
-  while (!gone()) yield* pause;
+export const waitForExit = Effect.fn("Process.waitForExit")(function* (gone: () => boolean, intervalMs = 25) {
+  while (!gone()) yield* Effect.sleep(intervalMs);
 });
 
 const waitWithin = (gone: () => boolean, millis: number) =>
@@ -51,5 +44,7 @@ export const terminateTree = Effect.fn("Process.terminateTree")(function* (
 export const confirmLedgerExit = Effect.fn("ProcessLedger.confirmExit")(function* (
   gone: () => boolean, release: () => void,
 ) {
+  // Bound startup cleanup polling to two seconds. A row that still cannot be
+  // confirmed stays on disk for the next sweep.
   if (yield* waitWithin(gone, 2_000)) yield* Effect.sync(release);
 });

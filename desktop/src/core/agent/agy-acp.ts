@@ -27,9 +27,9 @@ import type { WorkerInfo, WorkerOwner, WorkerOwnerResult, WorkerSendResult } fro
 import type { CodexItem } from "./codex";
 import { AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS, AgyMcpBridge, verifyAgyFileHelper } from "./agy-mcp";
 import { agy15PermissionAction, agySpawnArgs, agyWorkerEnabledTools, buildAgy15PolicyHooks, extractBotlingToolName, isAgy15Command, isSupportedAcpServer, resolveAgyFileHelper, verifyAgy15Signature } from "./agy-worker-policy";
-import { runPromise } from "../effect/runtime";
 import { isBotTool } from "../bot-tools";
 import { agySkillSources } from "../plugins/engine-skills";
+import { waitForExit } from "../process/supervision";
 import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type TerminateResult } from "../process/tree";
 
 function copySkillTree(src: string, dest: string, visited: Set<string>) {
@@ -571,6 +571,9 @@ export const agyInsertTiming = { waitMs: 20_000, recheckMs: 2_000 };
 /** Heads a turn sent again after it was cancelled for words that no tool result carried (`insertStalled`). */
 export const AGY_RESTART_NOTE = NOTE_AGY_RESTART;
 export const AGY_WORKER_INSERT_NOTE = NOTE_AGY_WORKER_INSERT;
+// Leave room for the callers' five-second deadline to observe the terminal notification.
+const ACP_EXIT_DEADLINE_MS = 4_000;
+export const AGY_GROUP_UNCONFIRMED = "ACP process group unconfirmed. Stop the remaining process before continuing.";
 // Per-turn reminder for Antigravity main heads: natural Markdown, no filler, report page only when asked/agreed.
 export const AGY_REPLY_REMINDER = "(Reply rule: lead with the answer in natural Markdown (short answers stay concise; longer answers use clear headings, lists or tables); no opening praise or filler; make a report page only when the user asks for it or agrees after you ask in the chat; after dispatching workers say only how many and what for, in one sentence.)";
 export class AgyAcpHead {
@@ -588,7 +591,7 @@ export class AgyAcpHead {
   private reportTimer?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private awaitingSpawn = false;
-  private treeConfirmed = false;
+  private watchExit?: () => void;
   private closingDependents?: Promise<void>;
   private protocol?: AgyAcpProtocol;
   private buffer = "";
@@ -687,46 +690,64 @@ export class AgyAcpHead {
         catch { this.transportFailed("Invalid ACP JSON."); return; }
       }
     });
-    child.once("exit", () => {
+    let status: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+    let close!: () => void;
+    const closed = new Promise<void>((resolve) => { close = resolve; });
+    this.watchExit = () => {
+      this.watchExit = undefined;
       this.stopped = true;
-      // Descendants may hold stdio open after the leader exits. Start ending
-      // the group now, while letting any final stdout drain until close.
-      void this.stopProcess(500).catch(() => this.cleanupIncomplete());
-    });
-    let reported = false;
-    const report = (code: number | null, signal: NodeJS.Signals | null) => {
-      if (reported) return;
-      reported = true;
-      this.stopped = true;
-      this.protocol?.close();
-      clearTimeout(this.reportTimer);
-      this.reportTimer = undefined;
-      void this.reportExit(code, signal, releaseSignIn).catch(() => this.cleanupIncomplete());
+      // Start on leader exit or requested stop, even when descendants hold the
+      // pipes open or the leader never exits. Keep reading final stdout until close.
+      void this.reportExit(closed, () => status, releaseSignIn).catch(() => this.cleanupIncomplete());
     };
+    const report = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (status || !this.running) return;
+      status = { code, signal };
+      close();
+      this.watchExit?.();
+    };
+    child.once("exit", () => this.watchExit?.());
     child.once("error", () => { this.failure ||= "Unable to start verified ACP runtime."; report(null, null); });
     child.once("close", report);
   }
 
-  private async reportExit(code: number | null, signal: NodeJS.Signals | null, releaseSignIn: () => void) {
-    const results = await Promise.allSettled([this.closeDependents(), this.stopProcess(500)]);
-    if (results.some((result) => result.status === "rejected")) this.cleanupIncomplete();
-    const gone = () => {
-      try { return this.gone() ?? this.treeConfirmed; }
-      catch { return false; }
-    };
-    if (!gone()) {
-      this.cleanupIncomplete();
-      const { waitForExit } = await import("../process/supervision");
-      // A bounded stop may return alive while its SIGKILL is still taking
-      // effect. Keep this head and the ledger entry until the live probe agrees.
-      await runPromise(waitForExit(gone, 250, true));
-    }
+  private async reportExit(closed: Promise<void>, status: () => { code: number | null; signal: NodeJS.Signals | null } | undefined, releaseSignIn: () => void) {
+    const confirmed = () => this.groupConfirmedGone();
+    const cleanup = Promise.allSettled([this.closeDependents(), this.stopProcess(500)]);
+    const completed = await Effect.runPromise(Effect.gen(function* () {
+      yield* Effect.promise(() => closed);
+      yield* Effect.promise(() => cleanup);
+      yield* waitForExit(confirmed, 100);
+      return true;
+    }).pipe(Effect.timeoutOrElse({ duration: ACP_EXIT_DEADLINE_MS, orElse: () => Effect.succeed(false) })));
+    const groupUnconfirmed = !confirmed();
+    if (groupUnconfirmed) this.failure = AGY_GROUP_UNCONFIRMED;
+    else if (!completed || (await cleanup).some((result) => result.status === "rejected")) this.cleanupIncomplete();
+    this.protocol?.close();
+    this.closeInserts();
+    clearTimeout(this.reportTimer);
+    this.reportTimer = undefined;
     releaseSignIn();
     this.running = false;
     if (this.failure) updateAgyPermissions(this,{state:"error",message:this.failure});
     else forgetAgyPermissions(this);
+    const native = status();
     this.exitedResolve();
-    this.handlers.onExit({ code, signal, stderr: this.failure, expected: this.expected, silent: true });
+    this.handlers.onExit({
+      code: groupUnconfirmed || !completed ? 1 : native?.code ?? null,
+      signal: native?.signal ?? null,
+      stderr: this.failure,
+      expected: completed && !groupUnconfirmed && this.expected,
+      silent: completed && !groupUnconfirmed,
+      ...(groupUnconfirmed ? { groupUnconfirmed: true } : {}),
+    });
+  }
+
+  get retiring(): boolean { return this.stopped; }
+
+  groupConfirmedGone(): boolean {
+    try { return this.gone() === true; }
+    catch { return false; }
   }
 
   private cleanupIncomplete() {
@@ -738,7 +759,7 @@ export class AgyAcpHead {
     this.failure ||= message;
     this.stopped = true;
     this.protocol?.close();
-    void Promise.allSettled([this.closeDependents(), this.stopProcess(500)]);
+    this.watchExit?.();
   }
 
   private closeDependents(): Promise<void> {
@@ -752,9 +773,7 @@ export class AgyAcpHead {
   }
 
   private async stopProcess(graceMs: number): Promise<TerminateResult> {
-    const result = await this.process?.terminate({ graceMs }) ?? { killed: [], forced: false };
-    this.treeConfirmed ||= !result.alive;
-    return result;
+    return await this.process?.terminate({ graceMs }) ?? { killed: [], forced: false };
   }
   /** The protocol's items: the end of an attempt cancelled for a resend is held back (the turn goes on); another closes the offers. */
   private protocolItem(item: CodexItem) {
@@ -913,7 +932,9 @@ export class AgyAcpHead {
     this.reportTimer = undefined;
     this.queue = [];
     this.protocol?.close();
-    const [dependents, process] = await Promise.allSettled([this.closeDependents(), this.stopProcess(graceMs)]);
+    const cleanup = Promise.allSettled([this.closeDependents(), this.stopProcess(graceMs)]);
+    this.watchExit?.();
+    const [dependents, process] = await cleanup;
     if (dependents.status === "rejected" || process.status === "rejected") {
       this.cleanupIncomplete();
       throw new Error(this.failure);

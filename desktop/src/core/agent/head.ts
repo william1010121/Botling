@@ -213,6 +213,8 @@ export interface HeadExit {
   expected: boolean;
   /** It printed nothing at all before exiting (a resume of an unknown session, a bad flag). */
   silent: boolean;
+  /** The exit notification is terminal, but the old group still owns its execution slot. */
+  groupUnconfirmed?: true;
 }
 
 export interface HeadHandlers {

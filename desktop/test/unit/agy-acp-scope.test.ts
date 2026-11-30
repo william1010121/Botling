@@ -3,6 +3,9 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
 import { AgyAcpHead, AgyAcpProtocol } from "../../src/core/agent/agy-acp";
+import type { HeadExit } from "../../src/core/agent/head";
+import { HeadEvents } from "../../src/core/bot/head-events";
+import { BotHead } from "../../src/core/bot/head";
 import type { ManagedProcess } from "../../src/core/process/tree";
 
 const config = { command: "fixture", cwd: "/fixture", sessionId: "test", resume: false };
@@ -65,27 +68,32 @@ it.each([{ id: 999, result: {} }, { id: 1 }, { id: 1, result: {}, error: {} }])(
   },
 );
 
-it("holds the ACP exit gate after leader close until the process group is confirmed gone", async () => {
+function attach(head: AgyAcpHead, process: Omit<ManagedProcess, "child">, release: () => void) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(),
   }) as unknown as ManagedProcess["child"];
+  const managed = { ...process, child };
+  const internal = head as unknown as {
+    process: ManagedProcess;
+    attachTransport(managed: ManagedProcess, releaseSignIn: () => void): void;
+  };
+  internal.process = managed;
+  internal.attachTransport(managed, release);
+  child.emit("spawn");
+  return child;
+}
+
+it("holds the ACP exit gate after leader close until the process group is confirmed gone", async () => {
   let onFirstProbe!: () => void;
   const firstProbe = new Promise<void>((resolve) => { onFirstProbe = resolve; });
   const released = vi.fn();
   const replacement = vi.fn();
   const head = new AgyAcpHead({ ...config }, { onItem: () => {}, onExit: replacement });
-  const internal = head as unknown as {
-    process: ManagedProcess;
-    attachTransport(managed: ManagedProcess, releaseSignIn: () => void): void;
-  };
   let gone = false;
-  const managed: ManagedProcess = {
-    pid: 100, child, gone: () => { onFirstProbe(); return gone; },
+  const child = attach(head, {
+    pid: 100, gone: () => { onFirstProbe(); return gone; },
     terminate: async () => ({ killed: [100], forced: true, alive: !gone }),
-  };
-  internal.process = managed;
-  internal.attachTransport(managed, released);
-  child.emit("spawn");
+  }, released);
   child.emit("exit", null, "SIGTERM");
   child.emit("close", null, "SIGTERM");
   await firstProbe;
@@ -93,11 +101,63 @@ it("holds the ACP exit gate after leader close until the process group is confir
   expect(replacement).not.toHaveBeenCalled();
   expect(released).not.toHaveBeenCalled();
   gone = true;
-  // The supervisor's confirmation timer is unref'ed to allow core shutdown.
   await vi.waitFor(() => expect(replacement).toHaveBeenCalledOnce());
   await head.exited;
   expect(head.running).toBe(false);
   expect(released).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { label: "live group with no close event", probe: () => false, close: false, alive: true },
+  { label: "throwing probe", probe: () => { throw new Error("EIO"); }, close: true, alive: false },
+  { label: "undefined probe despite successful terminate", probe: () => undefined, close: true, alive: false },
+  { label: "undefined probe and terminate reports alive", probe: () => undefined, close: true, alive: true },
+])("reports group unconfirmed by its deadline for $label", async ({ probe, close, alive }) => {
+  vi.useFakeTimers();
+  try {
+    let confirmed = false;
+    const released = vi.fn();
+    const onExit = vi.fn();
+    const forget = vi.fn();
+    const startReplacement = vi.fn(() => { throw new Error("replacement reached"); });
+    const ctx = { requireEngineRoute() {}, owner: { engine: "agy" }, options: { ledger: { forget } } };
+    // Use real exit handlers up to the ledger boundary. The old head is detached
+    // when its transport reaches terminal state, just as after a normal exit.
+    const events = new HeadEvents({ head: null, drained() {} } as never, ctx as never);
+    const bot = new BotHead({
+      settings: { applySleepingSwitch: startReplacement },
+      onExit(head: AgyAcpHead, exit: HeadExit) { events.onExit(head, exit); bot.detach(); onExit(exit); },
+    } as never, ctx as never);
+    const head = new AgyAcpHead({ ...config }, { onItem: () => {}, onExit: (exit) => {
+      (bot as unknown as { onExit(head: AgyAcpHead, exit: HeadExit): void }).onExit(head, exit);
+    } });
+    bot.attach(head);
+    const child = attach(head, {
+      pid: 100, gone: (() => confirmed ? true : probe()) as ManagedProcess["gone"],
+      terminate: async () => ({ killed: [100], forced: true, alive }),
+    }, released);
+
+    if (close) {
+      child.emit("exit", null, "SIGTERM");
+      child.emit("close", null, "SIGTERM");
+    } else head.finish(); // A stuck leader may emit neither event.
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(onExit).not.toHaveBeenCalled();
+    expect(() => bot.ensureHead()).toThrow("ACP is stopping");
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onExit).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      code: 1, expected: false, silent: false, groupUnconfirmed: true, stderr: expect.stringContaining("group unconfirmed"),
+    }));
+    await head.exited;
+    expect(head.running).toBe(false);
+    expect(released).toHaveBeenCalledOnce();
+    expect(forget).not.toHaveBeenCalled();
+    expect(() => bot.ensureHead()).toThrow("group unconfirmed");
+    expect(startReplacement).not.toHaveBeenCalled();
+    confirmed = true;
+    expect(() => bot.ensureHead()).toThrow("replacement reached");
+    expect(forget).toHaveBeenCalledExactlyOnceWith(100);
+  } finally { vi.useRealTimers(); }
 });
 
 it("keeps handshake and prompt ACKs in order even when the peer replies inside write", async () => {
