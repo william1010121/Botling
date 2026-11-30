@@ -17,7 +17,9 @@ it.skipIf(process.platform === "win32")("a group still alive after SIGKILL is re
   const stuck = adapter.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { env: { PATH: process.env.PATH } });
   children.push(stuck.child);
   kill.survive = true;
-  expect(await stuck.terminate({ graceMs: 0 })).toMatchObject({ forced: true, alive: true });
+  const stopping = stuck.terminate({ graceMs: 0 });
+  expect(stuck.terminate()).toBe(stopping);
+  expect(await stopping).toMatchObject({ forced: true, alive: true });
   kill.survive = false;
   const plain = adapter.spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { env: { PATH: process.env.PATH } });
   children.push(plain.child);
@@ -37,3 +39,11 @@ it.skipIf(process.platform === "win32")("round 4 #4 a failed terminate is not ke
   expect(again.alive).toBeFalsy();
   expect(stuck.gone?.()).toBe(true);
 }, 15_000);
+
+it("observes spawn failure without signalling or waiting for a missing process", async () => {
+  const managed = new PosixGroupAdapter().spawn(process.execPath, [], { cwd: "/no-such-botling-tree-directory" });
+  const failed = new Promise<Error>((resolve) => managed.child.once("error", resolve));
+  expect(await failed).toMatchObject({ code: "ENOENT" });
+  expect(managed.gone?.()).toBe(true);
+  expect(await managed.terminate()).toEqual({ killed: [], forced: false });
+});

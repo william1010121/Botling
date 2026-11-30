@@ -20,7 +20,7 @@ describe.skipIf(process.platform === "win32")("ProcessLedger on this OS", () => 
     expect(ledger.endLeftovers()).toEqual([child.pid]);
     await until(() => !alive(child.pid!), { what: "leftover dead" });
     expect(alive(process.pid)).toBe(true); // reused pid (different start time) is never killed
-    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([]);
+    await until(() => JSON.parse(readFileSync(file, "utf8")).length === 0, { what: "confirmed ledger removal" });
   });
 });
 
@@ -47,20 +47,55 @@ describe("ProcessLedger on the Windows path", () => {
     writeFileSync(file, JSON.stringify([{ ...entry, core: 999_999 }]));
     expect(ledger.endLeftovers()).toEqual([500]);
     expect(calls).toEqual(["/PID 500 /T /F"]);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([{ ...entry, core: 999_999 }]);
   });
 
-  it("leaves a pid alone when its start time changed, or cannot be read", () => {
+  it("drops the reused PID and retains the PID whose start time is unreadable", () => {
     const file = join(tempDir("ledger-win2"), "children.json");
     writeFileSync(file, JSON.stringify([{ pgid: 501, started: "old", core: 999_999 }, { pgid: 502, started: "x", core: 999_999 }]));
     const { deps, calls } = windows([501, 502], { 501: "new" }); // 502: PowerShell gives nothing
     expect(new ProcessLedger(file, deps).endLeftovers()).toEqual([]);
     expect(calls).toEqual([]);
-    expect(existsSync(file) && JSON.parse(readFileSync(file, "utf8"))).toEqual([]);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([{ pgid: 502, started: "x", core: 999_999 }]);
   });
 
-  it("records nothing when the start time is unavailable", () => {
+  it("refuses to register a live process with an unreadable identity", () => {
     const file = join(tempDir("ledger-win3"), "children.json");
-    new ProcessLedger(file, windows([7], {}).deps).record(7);
+    const ledger = new ProcessLedger(file, windows([7], {}).deps);
+    expect(() => ledger.record(7)).toThrow("Cannot record a live process");
+    ledger.record(8); // An already exited process needs no row.
     expect(existsSync(file)).toBe(false);
+  });
+
+});
+
+describe("ProcessLedger group ownership", () => {
+  it("keeps a leaderless group in the ledger after forget and after signalling, until confirmed gone", async () => {
+    const file = join(tempDir("ledger-group"), "children.json");
+    const entry = { pgid: 500, started: "old", core: process.pid };
+    writeFileSync(file, JSON.stringify([entry]));
+    let probeFailure: string | undefined = "EIO";
+    const signals: string[] = [];
+    const deps: ProcessDeps = {
+      platform: "linux",
+      kill(pid, signal) {
+        if (pid !== -entry.pgid) throw Object.assign(new Error("gone"), { code: "ESRCH" });
+        if (signal === 0 && probeFailure) throw Object.assign(new Error("probe"), { code: probeFailure });
+        if (signal !== 0) signals.push(signal);
+      },
+      exec() { throw new Error("no leader"); },
+      taskkill: () => null,
+      readFile() { throw new Error("no leader"); },
+    };
+    const ledger = new ProcessLedger(file, deps);
+    const contents = () => JSON.parse(readFileSync(file, "utf8"));
+    ledger.forget(entry.pgid);
+    expect(contents()).toEqual([entry]);
+    probeFailure = undefined; // The descendant now answers the liveness probe.
+    expect(ledger.endLeftovers()).toEqual([entry.pgid]);
+    expect(signals).toEqual(["SIGKILL"]);
+    expect(contents()).toEqual([entry]);
+    probeFailure = "ESRCH";
+    await until(() => contents().length === 0, { what: "descendant exit recorded" });
   });
 });
