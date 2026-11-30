@@ -512,10 +512,10 @@ export class TurnControl {
   /** The next waiting message, if any; else the idle clock starts. */
   next(): void {
     if (this.host.settings.retiringHead) void this.host.settings.retryHandoff();
-    Effect.runSync(this.advance());
+    this.advance();
   }
 
-  private readonly advance = Effect.fnUntraced(function* (this: TurnControl) {
+  private advance(): void {
     // While a stopped turn drains nothing begins (not even the turn set aside): stop() goes on here once it ended.
     while (!this.turn && !this.tidying && !this.switching && !this.draining) {
       const deferred = this.takeBack();
@@ -524,31 +524,31 @@ export class TurnControl {
         if (deferred.open) {
           // It was sent already: claude begins it now.
           this.start(deferred);
-          yield* Effect.sync(() => this.awaitBegin(deferred, head));
+          this.awaitBegin(deferred, head);
           return;
         }
         // Stopped meanwhile: what claude does with it belongs to nobody.
         this.ignoreNext();
-        yield* Effect.sync(() => head.interrupt());
+        head.interrupt();
       }
-      if (this.swapHold || (yield* Effect.sync(() => this.resumePaused()))) return;
+      if (this.swapHold || this.resumePaused()) return;
       // Your message waits for this head's own work before a model/effort restart.
-      if (this.settingsHold && !(yield* Effect.sync(() => this.releaseSettingsHold()))) return;
+      if (this.settingsHold && !this.releaseSettingsHold()) return;
       if (this.queue.some((turn) => turn.open) && this.switchReady) {
-        yield* Effect.sync(() => { void this.handOver(); });
+        void this.handOver();
         return;
       }
       const waiting = this.dequeue();
       if (!waiting) {
-        yield* Effect.sync(() => this.scheduleIdle());
+        this.scheduleIdle();
         return;
       }
-      yield* Effect.sync(() => this.withdrawInsert(waiting));
+      this.withdrawInsert(waiting);
       if (!waiting.open) continue;
-      yield* Effect.sync(() => this.begin(waiting));
+      this.begin(waiting);
       return;
     }
-  });
+  }
 
   private finishUnshown(turn: Turn, status: Status) {
     turn.open = false;
@@ -616,7 +616,7 @@ export class TurnControl {
       if (peer) return peer.stop(turnId, { quitting });
       return { stopped: false, killed: [], forced: false };
     }
-    Effect.runSync(this.stopActive(turn));
+    this.stopActive(turn);
     const head = turn.head;
     if (!head || !head.running || !turn.sent) { this.next(); return stopped(); }
     if (quitting) {
@@ -639,7 +639,7 @@ export class TurnControl {
     }
   }
 
-  private readonly stopActive = Effect.fnUntraced(function* (this: TurnControl, turn: Turn) {
+  private stopActive(turn: Turn): void {
     // Stop stops the work paused for the user too.
     this.endPause();
     // Order matters: the turn is closed (and says so) before claude hears of it.
@@ -653,22 +653,17 @@ export class TurnControl {
       record.state = "stopped";
       record.interrupted = true;
       if (turn.steps.length) record.steps = turn.steps;
-      const saved = record;
-      yield* Effect.sync(() => {
-        this.persist();
-        archiveLine(this.paths.archive, saved);
-      });
+      this.persist();
+      archiveLine(this.paths.archive, record);
     }
-    yield* Effect.sync(() => {
-      this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status: "stopped", text });
-      if (record) this.emit({ type: "message.updated", botId: this.id, message: this.messageView(record) });
-      this.settle(turn, "stopped");
-      this.settleTurnApprovals();
-      this.updated();
-      // A message this head led for both: the other head gets it now.
-      if (this.sharesChat) this.headStopped(this.engine);
-    });
-  });
+    this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status: "stopped", text });
+    if (record) this.emit({ type: "message.updated", botId: this.id, message: this.messageView(record) });
+    this.settle(turn, "stopped");
+    this.settleTurnApprovals();
+    this.updated();
+    // A message this head led for both: the other head gets it now.
+    if (this.sharesChat) this.headStopped(this.engine);
+  }
 
   private readonly awaitDrain = Effect.fn("TurnControl.awaitDrain")(function* (
     this: TurnControl,
