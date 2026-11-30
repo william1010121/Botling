@@ -1,5 +1,5 @@
 // Regenerates src/core/agent/codex-generated/ from the installed Codex CLI (card E17a).
-//   node scripts/codex-gen-types.mjs            write the directory (replaced as a whole) and its VERSION file
+//   node scripts/codex-gen-types.mjs            write the directory (replaced as a whole) and its VERSION / version.ts stamp
 //   node scripts/codex-gen-types.mjs --check    generate into a temp folder and compare with the committed files; exit 1 on a difference
 //   CODEX_BIN=/path/to/codex node scripts/codex-gen-types.mjs      use this binary instead of `codex` on PATH
 //
@@ -49,10 +49,13 @@ function generateInto(dir) {
   for (const sentinel of SENTINELS) {
     if (!existsSync(join(dir, sentinel))) throw new Error(`generated output has no ${sentinel}: the Codex protocol layout changed, review before committing`);
   }
-  writeFileSync(join(dir, "VERSION"), `${versionOf(run(["--version"]))}\n`);
+  const version = versionOf(run(["--version"]));
+  writeFileSync(join(dir, "VERSION"), `${version}\n`);
+  // The same stamp as code, so a test (or later product code) imports it instead of reading a file.
+  writeFileSync(join(dir, "version.ts"), `// Written by scripts/codex-gen-types.mjs; do not edit by hand.\nexport const CODEX_TYPES_VERSION = ${JSON.stringify(version)};\n`);
 }
 
-/** Differences between two generated trees (`VERSION` included), as readable lines. */
+/** Differences between two generated trees (`VERSION` and `version.ts` included), as readable lines. */
 function diff(a, b) {
   const left = listFiles(a);
   const right = new Set(listFiles(b));
