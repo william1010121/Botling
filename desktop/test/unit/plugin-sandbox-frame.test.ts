@@ -3,7 +3,7 @@
 // The frame's `sandbox` and `referrerpolicy` are a permission boundary: every call site must keep both, byte for byte, and
 // never gain `allow-same-origin`. The relay tells a frame `ccb.host.onStatus` once per change of its own plugin's state.
 // (A .test.ts file, not .tsx: vitest.config.ts includes only `*.test.ts`.)
-import { act, createElement, type ComponentType } from "react";
+import { act, createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -85,15 +85,15 @@ describe("the four plugin frames", () => {
   let listeners: ((event: { event: unknown }) => void)[];
   let shared: Client;
   beforeEach(() => {
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     listeners = [];
     shared = client();
     host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   });
-  afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; });
+  afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", false); });
 
-  const client = () => ({
+  const client = (): Client => ({
     request: async (command: { type: string }) => {
       if (command.type === "plugins.panel") return { title: "t", source: "export const activate = () => {};", settings: {} };
       if (command.type === "card.page") return { url: "botling-card://page/1" };
@@ -101,21 +101,24 @@ describe("the four plugin frames", () => {
       throw new Error(`unexpected ${command.type}`);
     },
     onEvent: (listener: (event: { event: unknown }) => void) => { listeners.push(listener); return () => { listeners = listeners.filter((each) => each !== listener); }; },
-  }) as unknown as Client;
-  const sites: [string, ComponentType<any>, object, string][] = [
-    ["PanelFrame", PanelFrame, { panel: "main", onClose: () => {} }, "plugin-panel-frame"],
-    ["MainTabFrame", MainTabFrame, { view: "main", onBuiltin: () => {} }, "main-tab-frame"],
-    ["SlotFrame", SlotFrame, { view: "main", fontSize: 14 }, "plugin-slot-frame"],
-    ["BottomPanelFrame", BottomPanelFrame, { view: "main", botId: "b1", onBuiltin: () => {}, extras: {} }, "bottom-panel-frame"],
+  } as Pick<Client, "request" | "onEvent"> as Client);
+  // Each site is built with the props only it takes; the page's address and title come from the shared fake client.
+  type Base = { client: Client; plugin: string; title: string };
+  const slot = (base: Base) => createElement(SlotFrame, { ...base, view: "main", fontSize: 14 });
+  const sites: [string, (base: Base) => ReactElement, string][] = [
+    ["PanelFrame", (base) => createElement(PanelFrame, { ...base, panel: "main", onClose: () => {} }), "plugin-panel-frame"],
+    ["MainTabFrame", (base) => createElement(MainTabFrame, { ...base, view: "main", onBuiltin: () => {} }), "main-tab-frame"],
+    ["SlotFrame", slot, "plugin-slot-frame"],
+    ["BottomPanelFrame", (base) => createElement(BottomPanelFrame, { ...base, view: "main", botId: "b1", onBuiltin: () => {}, extras: {} }), "bottom-panel-frame"],
   ];
-  const mount = async (component: ComponentType<any>, props: object) => {
-    await act(async () => root.render(createElement(component, { client: shared, plugin: "duel", title: "Duel", ...props })));
+  const mount = async (build: (base: Base) => ReactElement, title = "Duel") => {
+    await act(async () => root.render(build({ client: shared, plugin: "duel", title })));
     await vi.waitFor(() => expect(host.querySelector("iframe")).not.toBeNull());
     return host.querySelector("iframe")!;
   };
 
-  it.each(sites)("%s: one frame, sandbox `allow-scripts` only, no referrer, its own class", async (_name, component, props, className) => {
-    const frame = await mount(component, props);
+  it.each(sites)("%s: one frame, sandbox `allow-scripts` only, no referrer, its own class", async (_name, build, className) => {
+    const frame = await mount(build);
     expect(host.querySelectorAll("iframe")).toHaveLength(1);
     expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
     expect(frame.getAttribute("referrerpolicy")).toBe("no-referrer");
@@ -125,11 +128,11 @@ describe("the four plugin frames", () => {
   });
 
   it("SlotFrame sets the height from the frame's own style, the others set none", async () => {
-    expect((await mount(SlotFrame, { view: "main", fontSize: 14 })).getAttribute("style")).toBe("height: 0px;");
+    expect((await mount(slot)).getAttribute("style")).toBe("height: 0px;");
   });
 
   it("a re-render keeps the same frame element (no remount), and the frame is told its plugin's state once per change", async () => {
-    const frame = await mount(SlotFrame, { view: "main", fontSize: 14 });
+    const frame = await mount(slot);
     const post = vi.spyOn(frame.contentWindow!, "postMessage");
     const tell = (...plugins: { name: string; hostState?: string }[]) => act(async () => { for (const l of [...listeners]) l({ event: { type: "plugins.updated", plugins: { plugins } } }); });
     await tell({ name: "duel", hostState: "held" });
@@ -138,7 +141,7 @@ describe("the four plugin frames", () => {
     expect(post.mock.calls).toEqual([[frameEvent("hostStatus", "held"), "*"]]);
     await tell({ name: "duel", hostState: "running" });
     expect(post).toHaveBeenCalledTimes(2);
-    await act(async () => root.render(createElement(SlotFrame as ComponentType<any>, { client: shared, plugin: "duel", title: "Duel 2", view: "main", fontSize: 14 })));
+    await act(async () => root.render(slot({ client: shared, plugin: "duel", title: "Duel 2" })));
     expect(host.querySelector("iframe")).toBe(frame);
     expect(frame.getAttribute("title")).toBe("Duel 2");
   });
