@@ -1,5 +1,5 @@
 import { extname, isAbsolute, relative, resolve } from "node:path";
-import { filesChanged } from "../renderer/worker-panel";
+import { filesChanged } from "../contract/files-changed";
 import type { StepView } from "../contract";
 
 /**

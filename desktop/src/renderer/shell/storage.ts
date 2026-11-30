@@ -6,21 +6,13 @@
 //   - Never shared between plugins; never sent to any server.
 //   - Storage failures (private browsing, blocked/full IndexedDB, disk errors) log a warning and degrade to memory, never crashing.
 
+import { SHELL_STORAGE_QUOTA_BYTES, ShellStorageError, cleanLogText, validateShellStorageNamespace } from "../../contract/shell-storage";
+
+// The quota, the error class and the namespace check live in contract/shell-storage.ts (main enforces them too); re-exported so this module's names stay.
+export { SHELL_STORAGE_QUOTA_BYTES, ShellStorageError, validateShellStorageNamespace };
+
 export const SHELL_STORAGE = "shell.storage";
-export const SHELL_STORAGE_QUOTA_BYTES = 1024 * 1024;
 export const SHELL_STORAGE_KEY_MAX = 256;
-
-const NAMESPACE_RE = /^(?:[a-z0-9][a-z0-9._-]{0,213}|:[a-z0-9][a-z0-9._-]{0,62})$/;
-
-export class ShellStorageError extends Error {
-  constructor(
-    readonly code: "validation" | "quota" | "unavailable",
-    message: string,
-  ) {
-    super(message);
-    this.name = "ShellStorageError";
-  }
-}
 
 export class ShellStorageQuotaError extends ShellStorageError {
   constructor(namespace: string, readonly bytes: number, readonly quotaBytes: number) {
@@ -57,24 +49,12 @@ export interface ShellStorageKernelLike {
   call<R = unknown>(caller: string, service: string, ...args: unknown[]): { absent: true } | { absent: false; value: R };
 }
 
-/** Validates a plugin namespace before any lookup or persistence (no `.`, `..`, slashes, or control chars). */
-export function validateShellStorageNamespace(namespace: unknown): string {
-  if (typeof namespace !== "string" || !NAMESPACE_RE.test(namespace) || namespace.includes("..")) {
-    throw new ShellStorageError("validation", `Validation: invalid shell storage namespace ${JSON.stringify(typeof namespace === "string" ? cleanLogText(namespace) : String(namespace))}.`);
-  }
-  return namespace;
-}
-
 /** Validates a storage key (non-empty string up to `SHELL_STORAGE_KEY_MAX` characters). */
 export function validateShellStorageKey(key: unknown): string {
   if (typeof key !== "string" || key.length === 0 || key.length > SHELL_STORAGE_KEY_MAX) {
     throw new ShellStorageError("validation", "Validation: shell storage key must be a non-empty string.");
   }
   return key;
-}
-
-function cleanLogText(text: string): string {
-  return text.replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, 200);
 }
 
 function utf8Bytes(text: string): number {

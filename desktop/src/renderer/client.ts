@@ -4,10 +4,9 @@ import {
   PROTOCOL_VERSION, ResponseEnvelope, EventEnvelope,
   type Command, type CommandType, type ResultOf, type WireError, type EventEnvelope as EventEnvelopeT,
 } from "../contract";
+import type { RequestVia } from "../contract/request-via";
 
-export interface RequestVia {
-  plugin: string;
-}
+export type { RequestVia };
 
 export interface Bridge {
   protocol: number;
