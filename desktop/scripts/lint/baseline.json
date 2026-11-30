@@ -520,6 +520,7 @@
       "web-desktop|Web/src/workflow.ts|desktop/src/contract/workflow": 1
     },
     "main-wiring": {},
+    "migrations": {},
     "page-no-node": {},
     "pure-files": {},
     "renderer-wiring": {},
