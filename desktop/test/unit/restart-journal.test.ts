@@ -44,6 +44,55 @@ it('a fresh ready journal is resumed',()=>{
  const dir=tempDir('restart-fresh'),j=new RestartJournal(dir);j.prepare([entry('one')]);j.ready();
  const send=vi.fn();new RestartJournal(dir).recover(send,vi.fn());expect(send).toHaveBeenCalledOnce();
 });
+
+it("claims before delivery and suppresses recovery reentered through another journal", () => {
+  const dir = tempDir("restart-reentry");
+  const journal = new RestartJournal(dir);
+  journal.prepare([entry("one"), entry("two")]);
+  journal.ready();
+  const file = join(dir, RESTART_FILE);
+  const nested = vi.fn();
+  const notice = vi.fn();
+  const deliver = vi.fn((current: RestartEntry) => {
+    const checkpoint = JSON.parse(readFileSync(file, "utf8"));
+    expect(checkpoint.entries.find((saved: RestartEntry) => saved.botId === current.botId)?.state).toBe("claimed");
+    new RestartJournal(dir).recover(nested, notice);
+  });
+  journal.recover(deliver, notice);
+  new RestartJournal(dir).recover(deliver, notice);
+  expect(deliver.mock.calls.map(([saved]) => saved.botId)).toEqual(["one", "two"]);
+  expect(nested).not.toHaveBeenCalled();
+  expect(notice).not.toHaveBeenCalled();
+});
+
+it("requires a confirmed provider turn for a Codex coordinator continuation", () => {
+  const journal = new RestartJournal(tempDir("restart-provider-turn"));
+  const codex = { ...entry("missing"), engine: "codex" as const, sessionStarted: true, turnId: "app-turn" };
+  journal.prepare([codex, { ...codex, botId: "blank", providerTurnId: " " },
+    { ...codex, botId: "confirmed", providerTurnId: "provider-turn" }]);
+  journal.ready();
+  const deliver = vi.fn<(saved: RestartEntry) => void>();
+  const notice = vi.fn();
+  journal.recover(deliver, notice);
+  expect(deliver.mock.calls.map(([saved]) => saved.botId)).toEqual(["confirmed"]);
+  expect(notice.mock.calls.map(([saved]) => saved.botId)).toEqual(["missing", "blank"]);
+});
+
+it("does not disclose or replay a delivery that throws after the claim", () => {
+  const dir = tempDir("restart-delivery-failed");
+  const journal = new RestartJournal(dir);
+  journal.prepare([entry("one")]);
+  journal.ready();
+  const deliver = vi.fn(() => { throw new Error("private provider details"); });
+  const notice = vi.fn();
+  journal.recover(deliver, notice);
+  new RestartJournal(dir).recover(deliver, notice);
+  expect(deliver).toHaveBeenCalledOnce();
+  expect(notice).toHaveBeenCalledOnce();
+  expect(notice.mock.calls[0]?.[1]).toContain("delivery could not be confirmed");
+  expect(readFileSync(join(dir, RESTART_FILE), "utf8")).not.toContain("private provider details");
+});
+
 it('a paused entry names the messages that waited behind it, which nothing sends now (2026-11-05: two of yours and a worker report)',()=>{
  const q=(words:string,origin:'user'|'app')=>({words,origin,userId:origin==='user'?'U':null,turnId:'t',messageId:'m',handoffId:null,conducted:false});
  const text=restartPausedNotice({...entry('bot'),queued:[q('<app_task_result task_id="0af0673d" run="1" engine="claude" status="completed">\nReport</app_task_result>','app'),q('Web page readers 這一個處理到哪裡了。','user')]},'Prompt delivery has no confirmed response yet.');

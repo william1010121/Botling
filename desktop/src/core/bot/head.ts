@@ -163,6 +163,7 @@ export class BotHead {
   ensureHead(): AgentHead {
     this.requireEngineRoute(this.engine, this.owner.engine);
     if (this.head?.running) return this.head;
+    if (this.host.settings.retiringHead) throw new ContractError("conflict", "The previous head's process tree has not finished.");
     // It fell asleep before its switch of engine was done: it wakes on the new one.
     this.host.settings.applySleepingSwitch();
     this.requireEngineRoute(this.engine, this.owner.engine);

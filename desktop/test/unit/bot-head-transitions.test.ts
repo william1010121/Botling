@@ -50,6 +50,11 @@ afterEach(async () => {
 });
 
 const flush = async (n = 3) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+function deferred<T = void>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
 async function waitFor(what: string, ok: () => unknown) {
   for (let i = 0; i < 400; i++) { if (ok()) return; await new Promise((r) => setImmediate(r)); }
   throw new Error(`gave up waiting for ${what}`);
@@ -385,6 +390,72 @@ describe("briefing: every write", () => {
       expect(head.sent[0].split(text)).toHaveLength(2);
       expect(head.sent[1]).not.toContain(text);
     }
+  });
+
+  it.each([true, false])("handOver gates promotion on old tree confirmation (%s)", async (confirmed) => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    old.pid = 123;
+    const forget = vi.spyOn(r.peek.options.ledger, "forget");
+    const called = deferred();
+    const terminated = deferred<{ killed: number[]; forced: boolean; alive?: boolean }>();
+    old.terminate = vi.fn(() => { called.resolve(); return terminated.promise; });
+    const maintenance = vi.spyOn(r.b, "maintenance").mockResolvedValue("OK");
+    r.peek.switchTo = "codex";
+    const handoff = r.b.handOver();
+    await called.promise;
+
+    // The leader reported exit, but its tree is still being checked.
+    expect(old.running).toBe(false);
+    expect(forget).not.toHaveBeenCalled();
+    const waiting = r.peek.newTurn("app", "after the handoff", null);
+    r.peek.route(waiting);
+    await r.b.handOver();
+    expect(r.peek.queue).toEqual([waiting]);
+    expect(fixture.heads).toEqual([old]);
+
+    terminated.resolve({ killed: [123], forced: true, ...(confirmed ? {} : { alive: true }) });
+    await handoff;
+    expect(old.terminate).toHaveBeenCalledOnce();
+    if (confirmed) {
+      expect(forget).toHaveBeenCalledExactlyOnceWith(123);
+      expect(maintenance).toHaveBeenCalledTimes(2);
+      expect(r.b.engine).toBe("codex");
+      expect(r.peek.queue).toEqual([]);
+      expect(fixture.heads.at(-1).sent.flatMap((text: string) => text.match(/after the handoff/g) ?? [])).toHaveLength(1);
+    } else {
+      expect(forget).not.toHaveBeenCalled();
+      expect(maintenance).toHaveBeenCalledOnce();
+      expect(r.b.engine).toBe("claude");
+      expect(r.peek.queue).toEqual([waiting]);
+      expect(() => r.peek.ensureHead()).toThrow("The previous head's process tree has not finished");
+      expect(r.b.records.some(record => record.role === "error" && record.text.includes("Handoff is paused"))).toBe(true);
+    }
+  });
+
+  it("handOver rechecks the target when the user restores the old engine during retirement", async () => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    const retiring = deferred();
+    const allowExit = deferred();
+    old.terminate = async () => {
+      retiring.resolve();
+      await allowExit.promise;
+      return { killed: [], forced: false };
+    };
+    const maintenance = vi.spyOn(r.b, "maintenance").mockResolvedValue("OK");
+    r.peek.switchTo = "codex";
+    const handoff = r.b.handOver();
+    await retiring.promise;
+
+    await r.b.setHeads(["claude", "codex"]);
+    allowExit.resolve();
+    await handoff;
+    expect(maintenance).toHaveBeenCalledOnce();
+    expect(r.b.engine).toBe("claude");
+    expect(r.peek.switchTo).toBeNull();
+    expect(r.peek.switching).toBe(false);
+    expect(fixture.heads).toEqual([old]);
   });
 });
 
