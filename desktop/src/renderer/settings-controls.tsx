@@ -71,7 +71,7 @@ export const CUSTOM_CHOICE = "__custom__";
  * typed id when `custom.check` accepts it; Escape closes the box (and stops there: it must not also close Settings);
  * an id that fails is not saved and the reason shows. `initial` is the value being edited: typing it again changes nothing.
  */
-export function CustomModelBox({ label, initial, custom, disabled, onSave, onCancel }: { label: string; initial: string; custom: CustomModelEntry; disabled?: boolean; onSave: (value: string) => void; onCancel: () => void }) {
+export function CustomModelBox({ label, customIdLabel = "custom model id", initial, custom, disabled, onSave, onCancel }: { label: string; customIdLabel?: string; initial: string; custom: CustomModelEntry; disabled?: boolean; onSave: (value: string) => void; onCancel: () => void }) {
   const [draft, setDraft] = React.useState(initial);
   const [rejected, setRejected] = React.useState(false);
   const commit = () => {
@@ -82,7 +82,7 @@ export function CustomModelBox({ label, initial, custom, disabled, onSave, onCan
   };
   return (
     <>
-      <input type="text" aria-label={`${label}: custom model id`} placeholder={custom.placeholder} value={draft} disabled={disabled} autoFocus spellCheck={false} aria-invalid={rejected}
+      <input type="text" aria-label={`${label}: ${customIdLabel}`} placeholder={custom.placeholder} value={draft} disabled={disabled} autoFocus spellCheck={false} aria-invalid={rejected}
         onChange={(event) => { setDraft(event.target.value); setRejected(false); }}
         onKeyDown={(event) => {
           if (event.key === "Enter") { if (!event.nativeEvent.isComposing) { event.preventDefault(); commit(); } }

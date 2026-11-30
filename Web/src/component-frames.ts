@@ -1,3 +1,5 @@
+import { historicalInlineComponent } from "./historical-inline";
+import { inlineVisualKeys } from "./inline-visual-frame";
 import { post } from "./bridge";
 import { openMedia } from "./lightbox";
 import { mediaSrc } from "./markdown";
@@ -190,7 +192,7 @@ export function releaseFrames(root: Element): void {
 
 /** The frames not built yet and the cards waiting for their first run in `root`. */
 function waitingIn(root: Element): Element[] {
-  return [...root.querySelectorAll<ComponentFrame>("iframe.component-frame, .command-waiting")]
+  return [...root.querySelectorAll<ComponentFrame>("iframe.component-frame, .command-waiting, .md-plot-card")]
     .filter((element) => !(element instanceof HTMLIFrameElement) || !frameBuilt(element));
 }
 
@@ -340,6 +342,7 @@ export function componentElement(
   onSave: SaveHandler | null = null,
   lazy = false,
 ): HTMLElement | null {
+  if (surface === "board" || surface === "pinned") info ??= historicalInlineComponent(name);
   if (!info) return null;
   const wrap = document.createElement("div");
   wrap.className = "component";
@@ -389,8 +392,8 @@ export function componentElement(
 
 /**
  * Brings the drawn message `old` up to its redraw `fresh` while keeping the component frames
- * that show the same thing, since a frame given a new page, or taken out of the page even for a
- * moment, loads again (it flickered on every streamed word or status change). Everything else
+ * and completed-fence visuals that show the same thing. A frame given a new page, or taken out
+ * of the page even for a moment, loads again (it flickered on every streamed word or status change). Everything else
  * is `fresh`'s, with its own click handlers. Returns the element to keep: `old` (still where it
  * was) if any frame was kept, otherwise `fresh`, which the caller puts in its place.
  */
@@ -406,11 +409,35 @@ export function keepFrames(old: HTMLElement, fresh: HTMLElement): HTMLElement {
     if (frame.classList.contains("incoming")) continue;
     if (frame.ccbKey && frame.ccbDrawn && !oldFrames.has(frame.ccbKey)) oldFrames.set(frame.ccbKey, frame);
   }
-  if (!oldFrames.size) return replaced();
   // Each fresh element kept as its old one: the frames, and the elements around them.
   const kept = new Map<Element, Element>([[fresh, old]]);
   const keptFrames = new Set<Element>();
   const behind: [ComponentFrame, ComponentFrame][] = [];
+  const keepElement = (next: Element, before: Element): boolean => {
+    const pairs: [Element, Element][] = [];
+    let a: Element | null = next;
+    let b: Element | null = before;
+    while (a && b && a !== fresh && b !== old && a.tagName === b.tagName) {
+      pairs.push([a, b]);
+      a = a.parentElement;
+      b = b.parentElement;
+    }
+    if (a !== fresh || b !== old) return false;
+    if (pairs.some(([x, y]) => (kept.has(x) && kept.get(x) !== y) || (!kept.has(x) && [...kept.values()].includes(y)))) return false;
+    for (const [x, y] of pairs) kept.set(x, y);
+    keptFrames.add(next);
+    return true;
+  };
+  const oldVisuals = new Map<string, Element>();
+  old.querySelectorAll(".md-plot-card").forEach((card, position) => {
+    const key = inlineVisualKeys.get(card);
+    if (key !== undefined) oldVisuals.set(`${position}\n${key}`, card);
+  });
+  fresh.querySelectorAll(".md-plot-card").forEach((card, position) => {
+    const key = inlineVisualKeys.get(card);
+    const before = key === undefined ? undefined : oldVisuals.get(`${position}\n${key}`);
+    if (before) keepElement(card, before);
+  });
   for (const frame of fresh.querySelectorAll<ComponentFrame>("iframe.component-frame")) {
     const before = frame.ccbKey ? oldFrames.get(frame.ccbKey) : undefined;
     if (!before) continue;
@@ -424,19 +451,7 @@ export function keepFrames(old: HTMLElement, fresh: HTMLElement): HTMLElement {
     // given a new page, or one replaced by an empty one, goes blank while it loads).
     const redraw = changed && !live && frameBuilt(before);
     if (changed && !live && !redraw) continue;
-    // Only where it sits the same way in both, so nothing around it has to move.
-    const pairs: [Element, Element][] = [];
-    let a: Element | null = frame;
-    let b: Element | null = before;
-    while (a && b && a !== fresh && b !== old && a.tagName === b.tagName) {
-      pairs.push([a, b]);
-      a = a.parentElement;
-      b = b.parentElement;
-    }
-    if (a !== fresh || b !== old) continue;
-    if (pairs.some(([x, y]) => (kept.has(x) && kept.get(x) !== y) || (!kept.has(x) && [...kept.values()].includes(y)))) continue;
-    for (const [x, y] of pairs) kept.set(x, y);
-    keptFrames.add(frame);
+    if (!keepElement(frame, before)) continue;
     oldFrames.delete(frame.ccbKey!);
     (before as ComponentFrame).ccbAnswer = frame.ccbAnswer;
     (before as ComponentFrame).ccbSave = frame.ccbSave;

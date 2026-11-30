@@ -446,18 +446,6 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
           }).catch(onError);
           return;
         }
-        case "injectCharts": {
-          // On-demand Haiku in-place chart overlay (`chat.injectCharts`).
-          if (!chat || typeof action.messageID !== "string" || !action.messageID || !paced("injectCharts")) return;
-          void client.request({
-            type: "chat.injectCharts",
-            botId: chat.botId,
-            messageId: action.messageID.slice(0, 200),
-            ...(action.clear === true ? { clear: true } : {}),
-            ...(action.force === true ? { force: true } : {}),
-          }).catch(onError);
-          return;
-        }
         case "openSubagent": {
           if (!chat || typeof action.id !== "string") return;
           const botId = chat.botId;

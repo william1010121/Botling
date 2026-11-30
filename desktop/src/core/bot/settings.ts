@@ -161,7 +161,9 @@ export class BotSettings {
   settingsView(): BotSettingsView {
     const owner = this.owner;
     const choices = owner.choices();
+    const workerRoutes = owner.options.launch?.().workerRoutes;
     return {
+      ...(workerRoutes ? { workerRoutes } : {}),
       botId: owner.id, engines: [...owner.headsSettings.engines] as Engine[],
       primary: owner.headsSettings.answerWith && owner.headsSettings.answerWith !== "both" ? owner.headsSettings.answerWith : null,
       primaryEffective: resolvePrimary(owner.headsSettings, owner.group.appPrimary()),

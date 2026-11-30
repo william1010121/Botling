@@ -219,10 +219,10 @@ export class CoreCommands {
       case "settings.set": return this.changeSetting(cmd.change);
       case "engineDefaults.applyAll": return this.applyEngineDefaultsToAll();
       case "bot.settings": return this.bot(cmd.botId).settingsView();
-      case "skills.view": return this.host.skills.view();
-      case "skills.setBot": this.checkBot(cmd.botId); return this.host.skills.setBot(cmd.botId, cmd.skill, cmd.on);
-      case "skills.common": return this.host.skills.common(cmd.skill, cmd.op);
-      case "skills.apply": return this.host.skills.apply(cmd.mode, cmd.seen);
+      case "skills.view": return this.host.skills.readView();
+      case "skills.setBot": this.checkBot(cmd.botId); return this.host.skills.readView(this.host.skills.setBot(cmd.botId, cmd.skill, cmd.on));
+      case "skills.common": return this.host.skills.readView(this.host.skills.common(cmd.skill, cmd.op));
+      case "skills.apply": return this.host.skills.readView(this.host.skills.apply(cmd.mode, cmd.seen));
       case "externalMcp.view": this.checkBot(cmd.botId); return this.externalMcp.view(cmd.botId);
       case "externalMcp.setBot": this.checkBot(cmd.botId); return this.externalMcp.setBot(cmd.botId, cmd.name, cmd.source, cmd.on, cmd.configHash);
       case "bot.configure": {
@@ -277,7 +277,6 @@ export class CoreCommands {
         } finally { for (const file of files) rmSync(file, { force: true }); }
       }
       case "chat.react": return this.bot(cmd.botId).react(cmd.messageId, cmd.emoji, cmd.present);
-      case "chat.injectCharts": return this.bot(cmd.botId).injectCharts(cmd.messageId, { clear: cmd.clear, force: cmd.force });
       case "chat.history": return this.bot(cmd.botId).history(cmd.before, cmd.bytes, cmd.until);
       case "task.output": return this.bot(cmd.botId).taskOutput(cmd.messageId, cmd.taskId);
       case "subagent.view": return this.agentView(cmd.botId, cmd.subagentId);

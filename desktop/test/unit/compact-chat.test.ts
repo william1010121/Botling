@@ -208,6 +208,21 @@ const pick = (select: HTMLSelectElement, value: string) => { select.value = valu
 afterEach(() => setComposerHost(null));
 
 describe("the ⚙ popover", () => {
+  it("names the routed model even when its engine is absent from the bot", async () => {
+    setLanguage("zh-Hant");
+    const modelCatalog = vi.fn<NonNullable<ComposerHost["modelCatalog"]>>(async (_bot, engine) => engine === "codex"
+      ? { ...catalog(), models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol", isDefault: false, efforts: null }] }
+      : catalog());
+    const { panel } = await popover({ modelCatalog }, settings({
+      engines: ["claude"],
+      workerRoutes: { claude: { engine: "codex", model: "gpt-6.2-sol", effort: "medium" } },
+    }));
+    expect(modelCatalog.mock.calls).toEqual([["B", "claude"], ["B", "codex"]]);
+    expect(panel().querySelector(".session-status")?.textContent).toContain("預設（GPT-6.2 Sol）");
+    expect(panel().querySelector('.session-status [role="img"]')?.getAttribute("aria-label")).toBe("Codex");
+    expect(panel().querySelector<HTMLSelectElement>('[data-field="claude.workers.model"]')?.value).toBe("sonnet");
+  });
+
   it("shows the button only where the app can read and write the bot's settings", () => {
     const session = new SessionSettings(document.createElement("div"));
     setComposerHost(null);

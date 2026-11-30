@@ -1,10 +1,21 @@
 // Keep packaged builds on their bundled assets. An external renderer or preload directory is an
 // explicit developer launch option for source runs only.
+import { INLINE_VISUAL_URLS } from "../editor-host-wire";
 import { isAbsolute, join, resolve } from "node:path";
 import { statSync } from "node:fs";
 import { validateRendererDirectory } from "../../renderer-config.mjs";
 /** What the chat origin serves from out/renderer: the page, its script and styles (the rest is the shell's; KaTeX's files are the built-in ccb-latex plugin's, under /plugin-files/). */
-export const CHAT_FILES = /^\/(?:chat\.html|chat\.js|chat\.js\.map|chat\.css|frame\.css)$/;
+export const CHAT_FILES = /^\/(?:(?:plotly|block)\.html|chat\.html|chat\.js|chat\.js\.map|chat\.css|frame\.css)$/;
+export const CHAT_CSP = [
+  "default-src 'none'", "script-src 'self' blob:", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:",
+  "media-src 'self' data: blob:", `frame-src botling-card: ${INLINE_VISUAL_URLS.join(" ")}`, "connect-src 'none'", "base-uri 'none'", "form-action 'none'", "object-src 'none'",
+].join("; ");
+
+/** A visual asset may only be put in a child frame by that child's trusted chat parent. */
+export function allowInlineVisualNavigation(parentIsChat: boolean, parent: object | null, initiator: unknown): boolean {
+  return parentIsChat && initiator === parent;
+}
+
 export interface RendererFiles { directory: string; development: boolean }
 export function rendererFiles(root: string, packaged: boolean, argv: string[]): RendererFiles {
   const bundled = { directory: join(root, "out", "renderer"), development: !packaged };

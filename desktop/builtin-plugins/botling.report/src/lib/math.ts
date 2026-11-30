@@ -17,12 +17,13 @@ function closingDollar(src: string, open: number, limit: number): number {
     at = src.indexOf('$', at);
     if (at === -1 || at >= limit) return -1;
     const before = src[at - 1], after = src[at + 1] ?? '';
+    if (after === '$' && before !== '\\') return -1;
     if (before !== '\\' && !/\s/.test(before) && !/[0-9]/.test(after) && at > open + 1) return at;
     at += 1;
   }
 }
 
-/** A formula never crosses a blank line (a paragraph break): where the paragraph that holds `from` ends. */
+/** Inline math stops at a blank line. Display math can span lines within the same HTML text run. */
 const nextBreak = (src: string, from: number) => { const m = /\n[ \t]*\n/g; m.lastIndex = from; return m.exec(src)?.index ?? src.length; };
 
 /** Split text into plain text, `\$` and formulas. */
@@ -38,11 +39,11 @@ export function splitMath(src: string): Segment[] {
     if (c === '\\' && n === '$') { flush(); out.push({ kind: 'dollar', raw: '\\$' }); i += 2; continue; }
     if (c === '\\' && (n === '(' || n === '[')) {
       const display = n === '[', close = src.indexOf(display ? '\\]' : '\\)', i + 2);
-      if (close !== -1 && close < limit && src.slice(i + 2, close).trim() !== '') { take('math', src.slice(i, close + 2), src.slice(i + 2, close), display); i = close + 2; continue; }
+      if (close !== -1 && (display || close < limit) && src.slice(i + 2, close).trim() !== '') { take('math', src.slice(i, close + 2), src.slice(i + 2, close), display); i = close + 2; continue; }
     }
     if (c === '$' && n === '$') {
       const close = src.indexOf('$$', i + 2);
-      if (close !== -1 && close < limit && src.slice(i + 2, close).trim() !== '') { take('math', src.slice(i, close + 2), src.slice(i + 2, close), true); i = close + 2; continue; }
+      if (close !== -1 && src.slice(i + 2, close).trim() !== '') { take('math', src.slice(i, close + 2), src.slice(i + 2, close), true); i = close + 2; continue; }
     } else if (c === '$') {
       const close = closingDollar(src, i, limit);
       if (close !== -1) { take('math', src.slice(i, close + 1), src.slice(i + 1, close), false); i = close + 1; continue; }
@@ -77,8 +78,9 @@ const SKIP = new Set(['svg', 'script', 'style', 'code', 'pre', 'textarea', 'titl
 export function typesetHtml(html: string): string {
   if (!/[$\\]/.test(html)) return html;
   const stack: string[] = [];
-  return html.split(/(<[^>]*>)/).map(part => {
-    if (part.startsWith('<')) {
+  // Match whole tags, including quoted > characters, and preserve comments as a single token.
+  return html.split(/(<!--[\s\S]*?-->|<\/?[a-zA-Z](?:[^"'<>]|"[^"]*"|'[^']*')*>|<![^>]*>)/).map((part, index) => {
+    if (index % 2 === 1) {
       const m = /^<(\/?)([a-zA-Z][\w-]*)/.exec(part);
       if (m && SKIP.has(m[2].toLowerCase()) && !part.endsWith('/>')) {
         if (m[1]) { const at = stack.lastIndexOf(m[2].toLowerCase()); if (at >= 0) stack.length = at; } else stack.push(m[2].toLowerCase());
@@ -88,9 +90,6 @@ export function typesetHtml(html: string): string {
     return stack.length ? part : typesetText(part);
   }).join('');
 }
-
-/** Muted source for TeX that does not parse; display math sits on its own line and scrolls sideways instead of widening the page. */
-const EXTRA = '.katex-display{overflow-x:auto;overflow-y:hidden;padding:.1em 0}.math-error{color:var(--muted);font-family:var(--mono);font-size:.92em;text-decoration:underline dotted;text-underline-offset:.2em}';
 
 /** The KaTeX stylesheet for a page body that has math: its rules, and only the font files its classes can reach, as woff2 data URIs. */
 export function mathCss(body: string): string {
@@ -109,7 +108,7 @@ export function mathCss(body: string): string {
     const reached = m[1].split(',').some(sel => (sel.match(/\.[\w-]+/g) ?? []).every(c => used.has(c.slice(1))));
     if (reached) need.add(`${family}|${/font-style:(\w+)/.exec(m[2])?.[1] ?? 'normal'}|${/font-weight:(\d+)/.exec(m[2])?.[1] ?? '400'}`);
   }
-  const fonts = faces.filter(f => need.has(`${f.family}|${f.style}|${f.weight}`) && katexFonts[f.file])
+  const fonts = faces.filter(f => need.has(`${f.family}|${f.style}|${f.weight}`) && Object.hasOwn(katexFonts, f.file))
     .map(f => `@font-face{font-display:block;font-family:${f.family};font-style:${f.style};font-weight:${f.weight};src:url(data:font/woff2;base64,${katexFonts[f.file]}) format("woff2")}`);
-  return fonts.join('') + rules + EXTRA;
+  return fonts.join('') + rules;
 }

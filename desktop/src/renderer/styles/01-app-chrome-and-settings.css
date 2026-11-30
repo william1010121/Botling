@@ -492,3 +492,37 @@ button { font: inherit; color: inherit; }
 .subagent-mark.stopped { color: var(--faint); font-size: 7px; }
 .subagent-more { background: none; border: 0; color: var(--faint); font-size: 12px; text-align: left; padding: 0 0 0 45px; height: 24px; cursor: pointer; -webkit-app-region: no-drag; }
 
+/* Settings › Skills › All skills (SkillsLibrary.tsx): plain rows: the skill, what it does, where it comes from and who can use it. */
+.skills-views { margin-top: 10px; }
+.skills-lead { margin: 12px 4px 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
+.skills-search { width: 100%; box-sizing: border-box; margin: 12px 0 0; }
+.skills-count { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.skill-name { color: var(--text); font-weight: 500; }
+.skill-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
+.skill-chip .engine-icon { display: block; }
+.engine-icon.claude { color: var(--claude); }
+.engine-icon.codex { color: var(--codex); }
+.engine-icon.agy { color: #8B7CF6; }
+/* Layout B: a table, one column per engine. */
+.skills-toolbar { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.skills-toolbar .skills-search { margin: 0; flex: 1; min-width: 0; }
+.skills-toolbar select { background: var(--ground); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 3px 8px; font-size: 12.5px; }
+.skills-matrix { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 13px; }
+.skills-matrix th { position: sticky; top: -8px; z-index: 1; background: var(--ground); text-align: center; font-weight: 600; font-size: 11.5px; color: var(--muted); padding: 8px 6px; border-bottom: 1px solid var(--line); }
+.skills-matrix th:first-child, .skills-matrix td:first-child { text-align: left; }
+.skills-matrix th .skill-chip { color: var(--muted); font-weight: 600; flex-direction: column; gap: 3px; }
+.skills-matrix td { padding: 9px 6px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: center; }
+.skills-matrix td.skill-cell-skill { width: auto; padding-right: 14px; }
+.skills-matrix td.skill-cell-from { width: 150px; text-align: left; color: var(--muted); font-size: 12px; }
+.skill-origin { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.skill-origin + .skill-origin { margin-top: 3px; }
+.skill-origin .engine-icon { width: 11px; height: 11px; }
+.skills-matrix th.skill-col-from { width: 150px; text-align: left; }
+.skill-yes { color: var(--green); display: inline-flex; }
+.skill-no { color: var(--faint); opacity: .5; }
+.skill-given { display: block; margin-top: 3px; font-size: 11.5px; color: var(--blue); }
+.skills-matrix tr:last-child td { border-bottom: 0; }
+.skills-matrix .skill-cell-skill .skill-name { display: block; }
+.skills-matrix .skill-cell-skill .settings-hint { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.skills-matrix td.skill-cell-from, .skills-matrix th.skill-col-from { width: 190px; }
+.skills-matrix th.skill-col-engine, .skills-matrix td.skill-cell-engine { width: 76px; }

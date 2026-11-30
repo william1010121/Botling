@@ -1,5 +1,5 @@
 // CLI entry for botling.report's `--build-report` app command (bundled as build-report.cjs).
-// Works both via `Botling 3 --build-report ...` (required and invoked synchronously by report-cli.ts)
+// Works both via `Botling 3 --build-report ...` (required and invoked by report-cli.ts)
 // and directly via `node build-report.cjs ...`.
 //
 // Usage:
@@ -10,7 +10,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { buildReport } from "./build-report";
+import { buildReport, type BuildReportOptions } from "./build-report";
 import { renderDiagramFile } from "./diagram";
 
 export const USAGE =
@@ -145,7 +145,11 @@ function parseArgs(argv: string[]): ParsedArgs {
 }
 
 /** Run the `--build-report` CLI; returns exit code (0 ok, 1 error). Never throws. */
-export function runCli(argv: string[], io: CliIO = defaultIO): number {
+export async function runCli(
+  argv: string[],
+  io: CliIO = defaultIO,
+  renderPlotly?: BuildReportOptions["renderPlotly"],
+): Promise<number> {
   let wantsJson = argv.includes("--json");
   const emitJson = (payload: unknown) => io.stdout(JSON.stringify(payload) + "\n");
 
@@ -175,10 +179,11 @@ export function runCli(argv: string[], io: CliIO = defaultIO): number {
     if (parsed.mode === "check") {
       const [bodyPath, ...extra] = parsed.positional;
       if (!bodyPath || extra.length > 0) throw new Error(USAGE);
-      const result = buildReport({
+      const result = await buildReport({
         bodyPath,
         shellPath: parsed.shellPath ?? defaultShellPath(),
         strict: parsed.strict,
+        renderPlotly,
       });
       if (parsed.json) {
         emitJson({ ok: result.ok, errors: result.errors, warnings: result.warnings, stats: result.stats });
@@ -192,10 +197,11 @@ export function runCli(argv: string[], io: CliIO = defaultIO): number {
 
     const [bodyPath, outPath, ...extra] = parsed.positional;
     if (!bodyPath || !outPath || extra.length > 0) throw new Error(USAGE);
-    const result = buildReport({
+    const result = await buildReport({
       bodyPath,
       shellPath: parsed.shellPath ?? defaultShellPath(),
       strict: parsed.strict,
+      renderPlotly,
     });
     if (!result.ok || !result.html) {
       if (parsed.json) {
@@ -240,5 +246,5 @@ export function runCli(argv: string[], io: CliIO = defaultIO): number {
 declare const require: { main?: unknown } | undefined;
 declare const module: unknown;
 if (typeof require !== "undefined" && require.main === module) {
-  process.exitCode = runCli(process.argv.slice(2));
+  void runCli(process.argv.slice(2)).then((code) => { process.exitCode = code; });
 }

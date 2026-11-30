@@ -68,10 +68,18 @@ export function claudeWiring(contributions: AgentContributions, skillDirs: reado
 }
 
 /**
- * The skill folders for engines that are pointed at folders of skills (Codex's `skills/extraRoots/set`, Antigravity's
- * `config/skills/`): every plugin's, its Claude part's too, each through `place` (the path that stays the same while a shipped
- * plugin's override comes or goes, server.ts), without repeats.
+ * Codex and Antigravity both take every plugin's skill roots, including the Claude part.
+ * Keep one entry per placed path, in plugin order.
  */
-export function skillRootsWiring(contributions: AgentContributions, place: (plugin: string, root: string) => string = (_plugin, root) => root): string[] {
-  return [...new Set(contributions.skillRoots.map((entry) => place(entry.plugin, entry.root)))];
+export function skillRootEntries<T extends { root: string }>(roots: readonly T[], place: (entry: T) => string): (T & { root: string })[] {
+  const placed = new Map<string, T & { root: string }>();
+  for (const entry of roots) {
+    const root = place(entry);
+    if (!placed.has(root)) placed.set(root, { ...entry, root });
+  }
+  return [...placed.values()];
+}
+
+export function skillRootsWiring(contributions: Pick<AgentContributions, "skillRoots">, place: (plugin: string, root: string) => string = (_plugin, root) => root): string[] {
+  return skillRootEntries(contributions.skillRoots, entry => place(entry.plugin, entry.root)).map(entry => entry.root);
 }

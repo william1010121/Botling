@@ -1,4 +1,5 @@
 // Claude worker agent definitions, role instructions and launch options.
+import { workerModelOrHead } from "../../contract/worker-default-model";
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -82,7 +83,7 @@ export function loadAgentDefinition(type: string | null | undefined, cwd: string
 }
 
 export function claudeWorkerModel(options: ClaudeAdapterOptions, r: Readonly<WorkerLedgerRecord>, base: HeadConfig | null) {
-  return nonEmpty(r.engineData.model) ?? options.subagentModel() ?? base?.model ?? null;
+  return nonEmpty(r.engineData.model) ?? workerModelOrHead(options.subagentModel(), base?.model);
 }
 
 /** Its `--effort`: the handoff's or its definition's, else the bot's subagent effort, else the coordinator's. */

@@ -10,7 +10,7 @@ export function groupSkills<T extends { category: SkillCategory }>(skills: reado
 export const sharedOn = (skill: Pick<SkillView, "source" | "pending">): boolean => (skill.pending === "add" || (skill.source === "common" && skill.pending !== "remove"));
 
 /** A plugin's skill follows the plugin's switch: it has no shared switch and cannot be given to one bot. */
-export const canShare = (skill: Pick<SkillView, "source">): boolean => skill.source !== "plugin";
+export const canShare = (skill: Pick<SkillView, "source" | "where">): boolean => skill.source !== "plugin" && skill.where !== "~/.codex/skills" && skill.where !== "$CODEX_HOME/skills";
 
 /** The edits that wait, as counts. */
 export const pendingCounts = (view: Pick<SkillsView, "pending">) => ({ add: view.pending.add.length, remove: view.pending.remove.length, any: view.pending.add.length + view.pending.remove.length > 0 });
@@ -21,7 +21,7 @@ export const pendingCounts = (view: Pick<SkillsView, "pending">) => ({ add: view
  */
 export function botChoices(view: Pick<SkillsView, "skills">, special: readonly string[]): (SkillView & { missing?: true })[] {
   const have = new Set(view.skills.map((skill) => skill.name));
-  const listed = view.skills.filter((skill) => (skill.source === "folder" || skill.source === "user"));
+  const listed = view.skills.filter((skill) => (skill.source === "folder" || skill.source === "user") && canShare(skill));
   const gone = special.filter((name) => !have.has(name)).map((name) => ({ name, source: "folder" as const, where: "", description: "", category: "other" as const, missing: true as const }));
   return [...listed, ...gone];
 }

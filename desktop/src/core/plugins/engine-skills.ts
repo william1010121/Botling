@@ -7,7 +7,7 @@
 //   Antigravity  materialized skill folders under `<GEMINI_HOME>/config/skills/<skill>` (agy-acp.ts `writeAgySkills`,
 //                where ACP 1.4.3 scans and allows `view_file`), rebuilt at every head and worker start.
 // A plugin turned off is in none of them: its folders leave the list, and the stamp change restarts heads once free.
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { guideLink } from "./app-command";
 
@@ -49,10 +49,15 @@ export function claudeSkillFolders(roots: readonly { plugin: string; root: strin
  * at the validated pushed plugin folder (`target`) or the shipped one. Any other folder (no such command, or not inside its plugin): as it is.
  */
 export function placedSkillRoot(root: string, command: { plugin: string; folder: string; flag: string } | undefined, guides: string, target = command?.folder): string {
+  return sourceSkillRoot(root, command, target, (plugin, folder) => guideLink(join(guides, plugin), folder));
+}
+
+/** Resolve the same override as the launcher, with no guide links created on a read. */
+export function sourceSkillRoot(root: string, command: { plugin: string; folder: string } | undefined, target: string | undefined, place = (_plugin: string, folder: string) => folder): string {
   if (!command || !target) return root;
   const inside = relative(command.folder, root);
   if (!inside || inside.split(/[\\/]/)[0] === ".." || isAbsolute(inside)) return root;
-  return join(guideLink(join(guides, command.plugin), target), inside);
+  return join(place(command.plugin, target), inside);
 }
 
 /** The plugin name the app-managed common skill folder is listed under (Claude: `botling-common:<skill>`). */
@@ -86,4 +91,29 @@ export function commonSkillsStamp(folder: string): string[] {
       .map((entry) => { let real = join(folder, entry.name); try { real = realpathSync.native(real); } catch { /* the plain path */ } return `common:${entry.name}=${real}`; })
       .sort();
   } catch { return []; }
+}
+
+/** Direct, visible skill folders. Botling's shared roots may intentionally link outside their own directory. */
+export function* skillFoldersIn(root: string) {
+  let entries: string[];
+  try { entries = readdirSync(root).sort(); } catch { return; }
+  for (const name of entries) {
+    if (name.startsWith(".")) continue;
+    const folder = join(root, name);
+    try {
+      if (statSync(folder).isDirectory() && statSync(join(folder, "SKILL.md")).isFile()) yield { name, folder };
+    } catch { /* missing or inaccessible */ }
+  }
+}
+
+/** The first skill of each name gets the directory ACP scans inside GEMINI_HOME. */
+export function* agySkillSources<T>(roots: readonly T[], path: (root: T) => string) {
+  const seen = new Set<string>();
+  for (const root of roots) {
+    for (const skill of skillFoldersIn(path(root))) {
+      if (seen.has(skill.name)) continue;
+      seen.add(skill.name);
+      yield { ...skill, root };
+    }
+  }
 }

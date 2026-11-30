@@ -84,24 +84,6 @@ Board & surface behavior:
 
 Always call `app_component_usage({"name": "<component>"})` when you need full field details or edge-case rules.
 
-### `inline-chart` (`Sizes: 2x2`, `Icon: chart.bar.xaxis`, `Built-in: yes`)
-Draws one lightweight interactive chart from JSON (no Python, follows light/dark theme, no `ccb.answer`).
-- **Kinds (`kind`):** `bars` (compare values; `log: true` or `bars-log` for log scale), `waterfall` (steps adding to a total), `dumbbell` (before → after), `line` (trend, optional dashed forecast), `targets` (items vs a target/cap), `stacked` (horizontal stacked progress per group), `columns` (stacked vertical columns per day/category), `grouped` (signed values per category × series with optional error whiskers & threshold), `meter` (single quota vs cap with used/forecast/watch line).
-- **Minimal example:**
-  ```xml
-  <show name="inline-chart">{"kind":"bars","title":"Throughput comparison","unit":"req/s","better":"higher","base":"Baseline","items":[{"label":"New","value":182},{"label":"Baseline","value":58}]}</show>
-  ```
-
-### `inline-report-block` (`Sizes: 2x2`, `Icon: chart.bar.doc.horizontal`, `Built-in: yes`, **Legacy**)
-**Legacy (being removed):** kept for existing cards only; report pages use free-form HTML in Botling's shell (`botling.report`). Draws ONE report block inside chat (no `ccb.answer`).
-- **Supported `type`s:** `kpi`, `table`, `options`, `proscons`, `checklist`, `progress`, `timeline` (event log or Gantt), `roadmap`, `steps`, `callout`, `matrix`, `flowchart` (`flow`), `sequence`, `prose`, `quote`, `glossary`, `sources`, `image` (PNG/JPEG data URI or local path).
-- **Common fields:** `type` (required), `title`, `note`, `lang` (`"zh-Hant"` | `"en"`), `status` (`done | active | pending | blocked | risk | unverified | skipped`), `tone` (`good | warn | bad | info | neutral`).
-- **Not supported here:** `figure`, `experiment`, retired native chart types (`bar`, `trend`, `donut`, `beforeafter`, `quadrant`), or a full multi-section report spec.
-- **Minimal example:**
-  ```xml
-  <show name="inline-report-block">{"type":"kpi","title":"Cold start down 42%","items":[{"label":"Cold start","value":1.4,"unit":"s","delta":"-42%","deltaDir":"down_good"}]}</show>
-  ```
-
 ### `網頁預覽卡片` (`Built-in: yes`, `Built-in order: 3`)
 Compact inline preview of a single-page local HTML file with a title and an Open button for full-size viewing (no `ccb.answer`).
 - **Data:** `{"path": "/abs/path/to/file.html", "title": "Optional title"}` (`path` accepts absolute path, `file://` URL, or `~/`).

@@ -69,12 +69,13 @@ describe("botling.cards skill and promptSlots", () => {
     expect(checkPlugin(folder, "builtIn")).toEqual([]);
     const skillMd = readFileSync(join(folder, "skills", "cards", "SKILL.md"), "utf8");
     const refMd = readFileSync(join(folder, "skills", "cards", "reference.md"), "utf8");
+    expect(skillMd + refMd).not.toMatch(/inline-chart|inline-report-block/);
     expect(skillMd).toMatch(/^---\nname: cards\ndescription: ".+"\n---\n/);
     for (const token of ["app_component_usage", "<show", "<component", "<suggest-component>"]) {
       expect(skillMd).toContain(token);
       expect(refMd).toContain(token);
     }
-    for (const token of ["Command:", "Refresh:", "Sizes:", "Icon:", "inline-chart", "inline-report-block", "網頁預覽卡片"]) {
+    for (const token of ["Command:", "Refresh:", "Sizes:", "Icon:", "網頁預覽卡片"]) {
       expect(refMd).toContain(token);
     }
   });
@@ -170,8 +171,10 @@ describe("app_component_usage schema and list mode", () => {
 
   it("lists own (built-ins ordered first) and shared components in 1-line summaries when name is omitted, empty, or '*'", () => {
     const lib = makeLibrary({
-      "inline-chart": "Chart card.\nBuilt-in: yes\nBuilt-in order: 1",
-      "inline-report-block": "Report block.\nBuilt-in: yes\nBuilt-in order: 2",
+      "chart-fixture": "Chart card.\nBuilt-in: yes\nBuilt-in order: 1",
+      "report-fixture": "Report block.\nBuilt-in: yes\nBuilt-in order: 2",
+      "inline-chart": "Imported old chart.\nBuilt-in: yes",
+      "inline-report-block": "Imported old report.\nBuilt-in: yes",
       "table": "Data table.\nData: rows",
       "clock": "Live clock.\nCommand: date +%H:%M",
       "shared-json": "Shared JSON card.\nData: value",
@@ -179,11 +182,11 @@ describe("app_component_usage schema and list mode", () => {
       "choices": "Core choices protocol.",
       "cpu-pin": "CPU meter.\nCommand: uptime\nPin only: yes",
     });
-    const workers = makeWorkers(lib, ["inline-chart", "inline-report-block", "table", "clock"]);
+    const workers = makeWorkers(lib, ["chart-fixture", "report-fixture", "inline-chart", "inline-report-block", "table", "clock"]);
     const expected = {
       own: [
-        "- inline-chart (JSON): Chart card.",
-        "- inline-report-block (JSON): Report block.",
+        "- chart-fixture (JSON): Chart card.",
+        "- report-fixture (JSON): Report block.",
         "- clock (command): Live clock.",
         "- table (JSON): Data table.",
       ],
@@ -194,6 +197,9 @@ describe("app_component_usage schema and list mode", () => {
       note: 'Shared components are not on your list yet: ask Maintainer with <component name="...">add it to my list</component> before you show one, or call app_component_usage with its name to inspect its usage.',
     };
 
+    for (const name of ["inline-chart", "inline-report-block"]) {
+      expect(() => workers.componentUsage({ name }, "coordinator")).toThrow(/No component named/);
+    }
     for (const args of [{}, { name: undefined }, { name: null }, { name: "" }, { name: "   " }, { name: "*" }, { name: " * " }]) {
       const result = workers.componentUsage(args, "coordinator");
       expect(result).toEqual(expected);

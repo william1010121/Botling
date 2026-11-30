@@ -70,7 +70,6 @@ export const COMMAND_SCOPES: Record<CommandType, CommandScope> = {
   "chat.answer": reply,
   "chat.ignoreQuestion": reply,
   "chat.react": reply,
-  "chat.injectCharts": reply,
   "turn.stop": reply,
   "handoff.stop": reply,
   "rounds.stop": reply,

@@ -4,5 +4,20 @@ build-builtin-plugins.mjs from the bundle's esbuild metafile.
 
 Bundled (all unmodified): katex (MIT); elkjs (EPL-2.0 OR GPL-3.0-or-later, used under EPL-2.0;
 source: https://github.com/kieler/elkjs); zod (MIT).
-Generated report HTML contains KaTeX's computed output, subsetted KaTeX fonts and finished diagram coordinates/paths,
+Generated report HTML contains KaTeX's computed output, subsetted KaTeX and SIL OFL handwriting fonts, and finished diagram coordinates/paths,
 not the code of the other packages.
+
+
+Handwriting and exact Unicode subsetting assets are shipped in assets/.
+- Kalam Regular and LXGW WenKai TC Regular come from google/fonts commit
+  5026800714d07231937d92eb4cceabf06e05d74e (ofl/kalam and ofl/lxgwwenkaitc).
+  The original TrueType bytes are stored Brotli-compressed. Both are SIL OFL 1.1.
+  Their individual OFL files accompany the assets and are embedded with generated subsets.
+- hb-subset.wasm is the unmodified no-import reactor from harfbuzzjs 0.4.13
+  (https://registry.npmjs.org/harfbuzzjs/-/harfbuzzjs-0.4.13.tgz). Its notices
+  are harfbuzzjs-LICENSE.txt, HarfBuzz-COPYING.txt, HarfBuzz-COPYING.unicode.txt
+  and Apache-2.0.txt. The WASM engine runs only during generation.
+- plotly.min.js.br stores the unmodified, Brotli-compressed MIT-licensed Plotly.js 4.1.1 distribution from
+  https://registry.npmjs.org/plotly.js-dist-min/-/plotly.js-dist-min-4.1.1.tgz.
+  assets/Plotly-LICENSE.txt contains the Plotly MIT licence and the notices for code bundled in
+  the distribution, including MapLibre GL JS 6.9.0 (BSD-3-Clause). The code runs only during report generation.

@@ -72,7 +72,6 @@ import type { ClaudeWorkers } from "./agent/claude-workers";
 import { BotContext } from "./bot/context";
 import { BotQuestions } from "./bot/questions";
 import { BotCards } from "./bot/cards";
-import { BotCharts } from "./bot/charts";
 import { BotProgress } from "./bot/progress";
 import { BotTasks } from "./bot/tasks";
 import { BotGuests } from "./bot/guests";
@@ -221,8 +220,6 @@ export class Bot {
   /** The components and cards of this bot (M7-S43): made on first use, from this bot. */
   private botCards: BotCards | null = null;
   get cards(): BotCards { return this.botCards ??= new BotCards(this, this.ctx); }
-  private botCharts: BotCharts | null = null;
-  get charts(): BotCharts { return this.botCharts ??= new BotCharts(this, this.ctx); }
   get briefedComponents(): ComponentKnowledge | null { return this.cards.briefedComponents; }
   set briefedComponents(told: ComponentKnowledge | null) { this.cards.briefedComponents = told; }
 
@@ -702,7 +699,6 @@ export class Bot {
   answer(messageId: string, text: string, files: string[] = [], picks?: QuestionPick[]): ResultOf<"chat.answer"> { return this.questions.answer(messageId, text, files, picks); }
 
   react(messageId: string, emoji: string, present: boolean): ResultOf<"chat.react"> { return this.recordsBook.react(messageId, emoji, present); }
-  injectCharts(messageId: string, options?: { clear?: boolean; force?: boolean }): Promise<ResultOf<"chat.injectCharts">> { return this.charts.injectCharts(messageId, options); }
   read(): ResultOf<"chat.read"> { return this.recordsBook.read(); }
 
   // ------------------------------------------------------------------------------------------

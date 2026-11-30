@@ -929,7 +929,7 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
   it("the pin bar's reserve: `.pin-holder` sets 64px, and the chart title stops short of it", () => {
     const pinCss = readFileSync(join(pluginDir, "botling.board/src/board.css"), "utf8");
     expect(pinCss).toMatch(/\.pin-holder \{[^}]*--pin-reserve: 64px/);
-    const chart = readFileSync(join(pluginDir, "botling.cards/components/inline-chart/template.html"), "utf8");
+    const chart = readFileSync(join(pluginDir, "botling.cards/history/inline-chart.html"), "utf8");
     expect(chart).toMatch(/\.ch-title\{[^}]*padding-inline-end:var\(--pin-reserve,0\)/);
     // A sandboxed frame does not inherit the chat page's properties: the chat surface sets the same value itself.
     expect(chart).toContain('html[data-surface="chat"]{--pin-reserve:64px}');

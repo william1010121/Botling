@@ -88,6 +88,7 @@ describe("chat state for the Web/src page", () => {
     expect(extras).toEqual({ botId: "B", running: true, states: { r1: "stopped" } });
 
     const answered = chatState(bot, { botId: "B", messages: [{ ...messages[2]!, chosen: 0 }, { ...messages[3]!, text: "Done" }], running: { turnId: "t2", messageId: "r2" }, live }).state;
+    expect(answered.messages[1]?.streaming).toBe(true);
     expect(answered.messages[0]!.open).toBe(false);
     expect(answered.messages[1]).toMatchObject({ text: "Done", steps: [expect.objectContaining({ id: "s1" })] });
     expect(answered.live).toEqual([]);

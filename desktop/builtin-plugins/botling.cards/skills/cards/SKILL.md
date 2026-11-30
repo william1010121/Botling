@@ -19,6 +19,6 @@ Use `<show>`, `<component>`, or `<suggest-component>` ONLY when the user explici
 4. **Request or suggest components when none fits:**
    - **Add a shared component to your list, or ask Maintainer to create/change one:** `<component name="component-name">what you need added, built, or changed</component>`
    - **Propose a reusable component for a repeatable answer:** `<suggest-component name="component-name">what it would show, and the command for its data</suggest-component>` (offers the user a chip).
-5. **Read `reference.md` in this folder** for the full attribute/tag rules, `about.md` conventions (`Command:`, `Board command:`, `Refresh:`, `Sizes:`, `Icon:`, `Built-in:`, `Pin only:`), and quick references for the shipped built-in components (`inline-chart`, `inline-report-block`, `網頁預覽卡片`).
+5. **Read `reference.md` in this folder** for the full attribute/tag rules, `about.md` conventions (`Command:`, `Board command:`, `Refresh:`, `Sizes:`, `Icon:`, `Built-in:`, `Pin only:`), and the quick reference for the shipped web preview component (`網頁預覽卡片`).
 
 The one line in `<actions>` pointing to this skill comes from `botling.cards` (`contributes.promptSlots`, slot `actions.tags`, `requires: ["components"]`), so it loads only on engines that render components (Claude and Codex; never Antigravity).

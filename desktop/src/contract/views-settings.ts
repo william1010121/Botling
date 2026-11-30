@@ -373,6 +373,8 @@ export const BotSettingsView = z.strictObject({
   /** Its Antigravity workers' model and effort (bot.json `agyWorkerModel`, `agyWorkerEffort`); null: the same as its Antigravity head. */
   agyWorkerModel: z.string().max(200).nullable().optional(),
   agyWorkerEffort: Effort.nullable().optional(),
+  /** App dispatch defaults by coordinating engine, independent of the bot's per-engine worker preferences. */
+  workerRoutes: WorkerRoutes.optional(),
 });
 export type BotSettingsView = z.infer<typeof BotSettingsView>;
 

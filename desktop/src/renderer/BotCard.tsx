@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { settledRows, type BotView, type ResultView, type SubagentRowView, type WaitingItemView, type WaitingView } from "../contract";
 import { faceURL } from "./avatars";
 import { chromeWords } from "./chrome-text";
+import { botSettingsWords } from "./bot-settings-text";
 import { Icon } from "./icons";
 import { PANEL_UNAVAILABLE, type PanelBlock } from "./panel-names";
 import { usePanelState } from "./panel-slot";
@@ -136,11 +137,12 @@ export function BotCard({ bot, bots, waiting, look, status, results, watching, l
     }
   };
   if (showingSettings && settingsPage) {
+    const settingsWords = botSettingsWords(lang);
     return (
       <div className="botcard" role="dialog" aria-label={`${bot.name} ${words.botCard}`}>
         <div className="bc-head">
-          <button type="button" className="panel-back" aria-label="Back" onClick={onCloseSettings}><Icon name="chevronLeft" size={14} /></button>
-          <span className="bc-name">{bot.name} settings</span>
+          <button type="button" className="panel-back" aria-label={settingsWords.back} onClick={onCloseSettings}><Icon name="chevronLeft" size={14} /></button>
+          <span className="bc-name">{settingsWords.heading(bot.name)}</span>
         </div>
         <div className="panel-settings bc-settings">{settingsPage}</div>
       </div>

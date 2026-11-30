@@ -86,7 +86,8 @@ export interface MessageView {
   display?: DisplayView | null;
   /** Historical worker cards from older chat.json logs: saved `displays` are rendered read-only. */
   workerCards?: WorkerCardView[] | null;
-  /** On-demand Haiku in-place chart overlays attached to this reply (`chat.injectCharts`). */
+  streaming?: boolean;
+  /** Historical inline charts stored on the reply. */
   chartOverlay?: ChartOverlayView | null;
   attachments: FileView[] | null;
   replyTo: string | null;
@@ -198,7 +199,6 @@ export interface SpecChipView {
 export type SpecStatus = "draft" | "building" | "done";
 export type SpecOrigin = "user" | "maintainer" | "app";
 
-/** On-demand Haiku in-place chart overlay attached to a bot reply (`chat.injectCharts`). */
 export interface ChartOverlayView {
   status: "loading" | "ready" | "empty" | "failed";
   error?: string;
@@ -472,7 +472,6 @@ export type Action =
   | { type: "openSource"; messageID: string }
   | { type: "openSubagent"; id: string }
   /** On-demand Haiku in-place chart overlay: generate, retry (`force`), or remove (`clear`) charts for a bot reply. */
-  | { type: "injectCharts"; messageID: string; clear?: boolean; force?: boolean }
   | { type: "taskOutput"; messageID: string; taskID: string }
   | { type: "closeSubagent" }
   | { type: "feedback"; messageID: string; text: string; images: { name: string; base64: string }[] }

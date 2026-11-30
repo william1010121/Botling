@@ -1,3 +1,4 @@
+import { enhancePlotBlocks } from "./markdown-cards";
 import { subagentSpeedElement } from "./subagent-speed";
 import { post } from "./bridge";
 import { t, type Key } from "./i18n";
@@ -109,6 +110,7 @@ function prose(text: string, failed: boolean): HTMLElement {
   const words = document.createElement("div");
   words.className = `sub-text markdown${failed ? " error" : ""}`;
   words.innerHTML = renderMarkdown(text);
+  enhancePlotBlocks(words);
   return words;
 }
 
