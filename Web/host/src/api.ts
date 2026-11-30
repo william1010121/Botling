@@ -8,10 +8,11 @@ import { dirname, join } from "node:path";
 import { exec, spawn } from "./exec";
 import { EVENT_NAMES, WORKSPACE_EVENT } from "./api-types";
 import type {
-  AgyQuota, AgyUsage, AgyWorker, AppSettingKey, AppState, BotInfo, BotNote, BotSummary, CardLibrary, CardState, ChatData, CommandRun, CurrentChat,
+  AgyQuota, AgyUsage, AgyWorker, AppSettingKey, AppState, BotInfo, BotNote, BotSummary, ChatData, CommandRun, CurrentChat,
   DepBoard, Dispose, EngineCli, JSONValue, Keybinding, NoteAsset, NoteCardState, NoteComponent, NoteLocalized, NoteOutline, NoteParsed, NoteSave,
-  RoutinesList, SessionBot, ShownCard, TaskView, UsageView, WaitingView,
+  RoutinesList, SessionBot, TaskView, UsageView, WaitingView,
 } from "./api-types";
+import type { ApiArgs, ApiMethodName, ApiResult } from "./api-table";
 import type { BotlingApi, HostSide, Loaded } from "./api-types-botling";
 
 // Everything api.ts exported before the split is still exported from here (the types and constants live in the two files below).
@@ -39,6 +40,8 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
   // The code this instance was loaded from: a request says so, and the core refuses one from code it has since replaced.
   const code = plugin.spec.fingerprint;
   const ask = (method: string, params: Record<string, JSONValue> = {}) => host.request(method, { ...params, plugin: name, code });
+  // A method of the table (api-table.ts): its name, arguments and result come from the one row the core checks the ask by.
+  const call = async <M extends ApiMethodName>(method: M, args: ApiArgs<M>): Promise<ApiResult<M>> => (await ask(method, args as Record<string, JSONValue>)) as ApiResult<M>;
   const limit = (opts: { limit?: number } | undefined) => (opts?.limit === undefined ? {} : { limit: opts.limit });
   let stored: Record<string, unknown> | null = null;
   const storageFile = join(plugin.spec.storageDir, "storage.json");
@@ -184,13 +187,13 @@ export function createApi(host: HostSide, plugin: Loaded): BotlingApi {
       run: async (botId, command, key, opts) => (await ask("approvals.run", { bot: botId, command, key, ...(opts?.minIntervalMs === undefined ? {} : { minIntervalMs: opts.minIntervalMs }) })) as CommandRun & { started: boolean },
     },
     cards: {
-      library: async (botId) => (await ask("cards.library", { bot: botId })) as CardLibrary | null,
-      shown: async (botId) => ((await ask("cards.shown", { bot: botId })) ?? []) as ShownCard[],
-      states: async (botId, cards) => ((await ask("cards.states", { bot: botId, cards: cards as JSONValue })) ?? []) as CardState[],
-      run: async (botId, card, command, force) => (await ask("cards.run", { bot: botId, card, command, force })) === true,
-      ask: async (botId, card, command, component) => (await ask("cards.ask", { bot: botId, card, command, name: component })) as never,
-      setNotes: async (botId, notes) => { await ask("cards.setNotes", { bot: botId, notes: notes as JSONValue }); },
-      legacyPins: async (botId) => (await ask("cards.legacyPins", { bot: botId })) as unknown[] | null,
+      library: (botId) => call("cards.library", { bot: botId }),
+      shown: async (botId) => (await call("cards.shown", { bot: botId })) ?? [],
+      states: async (botId, cards) => (await call("cards.states", { bot: botId, cards })) ?? [],
+      run: async (botId, card, command, force) => (await call("cards.run", { bot: botId, card, command, force })) === true,
+      ask: (botId, card, command, component) => call("cards.ask", { bot: botId, card, command, name: component }),
+      setNotes: async (botId, notes) => { await call("cards.setNotes", { bot: botId, notes }); },
+      legacyPins: (botId) => call("cards.legacyPins", { bot: botId }),
     },
     settings: {
       get: <T>(key: string) => plugin.spec.settings[key] as T,
