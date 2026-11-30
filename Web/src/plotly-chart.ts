@@ -138,6 +138,12 @@ export function plotImage(svg: string, label: string): HTMLImageElement {
   const image = document.createElement("img");
   image.className = "plot-svg";
   image.alt = label;
+  // SVG images have one hover target, so surface the shortened labels on the image itself.
+  if (svg.includes("data-full-category")) {
+    const doc = new DOMParser().parseFromString(svg, "image/svg+xml");
+    const labels = [...doc.querySelectorAll("title[data-full-category]")].map((title) => title.textContent);
+    if (labels.length) image.title = [...new Set(labels)].join("\n");
+  }
   chartImages.set(image, svg);
   setImageSource(image, svg);
   if (!themeObserver) {
