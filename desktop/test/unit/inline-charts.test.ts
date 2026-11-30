@@ -17,6 +17,7 @@ import type { MessageView } from "../../../Web/src/types";
 import { Command, RENDERER_COMMANDS } from "../../src/contract";
 import { ComponentsContext, displayView } from "../../src/core/components/service";
 import { messageView } from "../../src/core/bot/view-functions";
+import { fragmentById } from "../../src/core/prompt-arch/compose";
 import { FileBotStore } from "../../src/core/store/bot-store";
 import { chatState, slashLists } from "../../src/renderer/payload";
 import { createChatDiagramRenderer, isChatDiagramSender } from "../../src/main/chat-diagram";
@@ -470,8 +471,9 @@ describe("shared chat diagrams", () => {
 });
 
 it("validates and renders the Gantt example from the prompt in the shipped block frame", () => {
-  const fragment = readFileSync(join(desktop, "src/core/prompt-arch/fragments/v2.ts"), "utf8");
-  const example = /^  '(\{"type":"timeline".*\})',$/m.exec(fragment)?.[1];
+  // The reply-visuals fragment ignores its context (`text: () => REPLY_VISUALS`): the text the model is given, not the source file.
+  const visuals = fragmentById("v2.reply-visuals")!.text(undefined as never);
+  const example = /^(\{"type":"timeline".*\})$/m.exec(visuals)?.[1];
   expect(parseReportBlock(example!)).toMatchObject({ ok: true, label: "Release (ESTIMATED)" });
   const html = readFileSync(join(desktop, "out/renderer/block.html"), "utf8");
   const script = /<script>([\s\S]+)<\/script>$/.exec(html)![1];
