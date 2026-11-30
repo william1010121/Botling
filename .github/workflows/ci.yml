@@ -7,7 +7,8 @@ on:
   push:
     branches: [main]
   pull_request:
-  # Nightly: the full seed and crash-run counts and the Windows job, which pull requests skip (see the desktop job).
+  # Nightly: the full seed and crash-run counts, the Windows job (which pull requests skip, see the desktop job) and the Playwright
+  # e2e suite (the e2e job runs on schedule and manual runs only).
   schedule:
     - cron: "30 18 * * *"
   workflow_dispatch:
@@ -57,11 +58,13 @@ jobs:
       - run: npm run perf
 
   desktop:
-    name: Electron 2 checks (${{ matrix.os }})
+    name: Electron 2 checks (${{ matrix.os }}, shard ${{ matrix.shard }})
     runs-on: ${{ matrix.os }}
-    # The unit suite takes about 9 minutes on Ubuntu (4 workers) and over 35 on macOS and Windows (2 workers): 40 cut the
-    # macOS job off before its summary was printed (every run since 2026-11-16).
-    timeout-minutes: 80
+    # The unit suite is split with vitest --shard (see the matrix). Before the split it took about 9 minutes on Ubuntu
+    # (4 workers) and over 35 on macOS and Windows (2 workers): 40 cut the macOS job off before its summary was printed
+    # (every run since 2026-11-16). A shard is a quarter (macOS) or half (Ubuntu) of that plus the install and, on shard 1,
+    # the checks and the typecheck, so 30 minutes is a wide margin. Windows is not split and keeps its 80.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 80 || 30 }}
     # Windows is reported but does not block yet: ~40 test files still assume POSIX paths or spawn
     # behaviour (tracked for 2.1.0). Remove this line when the Windows job is green.
     continue-on-error: ${{ matrix.os == 'windows-latest' }}
@@ -70,6 +73,15 @@ jobs:
       matrix:
         # Windows runs on main and nightly only (it does not block merges); pull requests run macOS and Ubuntu.
         os: ${{ github.event_name == 'pull_request' && fromJSON('["macos-26", "ubuntu-latest"]') || fromJSON('["macos-26", "ubuntu-latest", "windows-latest"]') }}
+        # Unit-test shards: macOS 4, Ubuntu 2, Windows 1 (not split, DEC-13). The count per OS is in the unit step; keep it in
+        # step with the exclude list. Shard 1 also carries the checks that run once per OS (see the `matrix.shard == 1` steps).
+        shard: [1, 2, 3, 4]
+        exclude:
+          - { os: ubuntu-latest, shard: 3 }
+          - { os: ubuntu-latest, shard: 4 }
+          - { os: windows-latest, shard: 2 }
+          - { os: windows-latest, shard: 3 }
+          - { os: windows-latest, shard: 4 }
     # Seeded property and crash loops: pull requests run fewer (the first seeds); main, nightly and manual runs keep the
     # tests' own full counts, written out here because an empty value would not mean "default" for every knob.
     env:
@@ -97,36 +109,76 @@ jobs:
       - run: npm ci --no-audit --no-fund
       # Desktop unit tests import ../Web/src (CodeMirror, markdown-it).
       - run: npm ci --no-audit --no-fund --prefix ../Web
+      # The steps down to the typecheck run once per OS, on shard 1; the other shards only run their part of the unit suite.
       - name: Release metadata check
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         run: npm run release:check
       # Mechanical checks with a ratchet baseline (scripts/lint/, docs/code-standards.md "Mechanical checks"): Node only, a few seconds.
       - name: Mechanical checks
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         run: npm run lint
       - run: npm run test:release
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
+      - run: npm run test:lib
+        if: ${{ !cancelled() && matrix.shard == 1 }}
       # A plugin-only commit never moves MIN_FE_VERSION or the shell hash (scripts/check-shell-version.mjs). The base is the pull
       # request's base, or the push's `before`; empty (schedule, manual run) or all zeros (a new branch) makes the script use main.
       - name: Shell version rule
         shell: bash
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: npm run check:shell-version -- "${BASE_SHA:-0}" HEAD
       # npm run typecheck is incremental (.cache/tsc); the build info stores content hashes, so a cache from an older
       # commit is safe and only the changed files are checked again.
       - uses: actions/cache@v4
+        if: ${{ matrix.shard == 1 }}
         with:
           path: desktop/.cache/tsc
           key: tsc-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}-${{ github.sha }}
           restore-keys: tsc-${{ runner.os }}-${{ hashFiles('desktop/package-lock.json') }}-
       # A cold cache on a macOS runner ran out of the default 2 GB heap (exit 134 on every run since 2026-11-16).
       - run: npm run typecheck
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.shard == 1 }}
         env:
           NODE_OPTIONS: --max-old-space-size=6144
+      # vitest --shard=<index>/<count> (1-based, vitest 4.1.x) splits the test files between the matrix jobs; Windows runs them all.
       # Ubuntu runners have 4 vCPUs: 4 test workers there (vitest.config.mts keeps 2 elsewhere).
-      - run: npm run test:unit -- ${{ matrix.os == 'ubuntu-latest' && '--maxWorkers=4' || '' }}
+      - name: Unit tests (shard ${{ matrix.shard }})
         if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          SHARD_COUNT: ${{ matrix.os == 'macos-26' && 4 || (matrix.os == 'ubuntu-latest' && 2 || 1) }}
+          MAX_WORKERS: ${{ matrix.os == 'ubuntu-latest' && 4 || 2 }}
+        run: npm run test:unit -- --maxWorkers="$MAX_WORKERS" --shard="${{ matrix.shard }}/$SHARD_COUNT"
+
+  # The Playwright suite (test/e2e, 33 files, one worker) on macOS. Never on push or pull request (AGENTS.md: e2e is not run
+  # during development): the job exists on schedule and manual runs only.
+  e2e:
+    name: Playwright e2e (nightly)
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      # The core imports ../Web/src (see the desktop job).
+      - run: npm ci --no-audit --no-fund --prefix ../Web
+      # test:e2e builds out/ first, then runs `playwright test` (playwright.config.ts: one worker, 60 s per test).
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: e2e-test-results
+          if-no-files-found: ignore
+          retention-days: 7
+          path: desktop/.tmp/test-results
 
