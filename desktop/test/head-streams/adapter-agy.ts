@@ -15,7 +15,8 @@
 import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import type { AgyConfig } from "../../src/core/agent/agy";
-import { AgyAcpHead, AgyAcpProtocol, AGY_REPLY_REMINDER } from "../../src/core/agent/agy-acp";
+import { AgyAcpHead, AGY_REPLY_REMINDER } from "../../src/core/agent/agy-acp-head";
+import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
 import type { ManagedProcess } from "../../src/core/process/tree";
 import { RpcAnswers, type HeadFixture, type HeadRegistration, type HeadSink, type HeadTransport } from "./replay";
 

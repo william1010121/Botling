@@ -6,7 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {request} from 'node:http';
 import {AgyMcpBridge} from '../../src/core/agent/agy-mcp';
-import {AgyAcpProtocol} from '../../src/core/agent/agy-acp';
+import {AgyAcpProtocol} from '../../src/core/agent/agy-acp-protocol';
 import * as tree from '../../src/core/process/tree';
 import {applySetting,launchSettings,readSettings,settingsView,writeSettings} from '../../src/core/settings';
 import {SettingsChange} from '../../src/contract';

@@ -10,7 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { ContractError } from "../../contract";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
-import { AGY_GROUP_UNCONFIRMED, AgyAcpHead } from "../agent/agy-acp";
+import { AGY_GROUP_UNCONFIRMED, AgyAcpHead } from "../agent/agy-acp-head";
 import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS, type ClaudeWorkers } from "../agent/claude-workers";
 import { CodexHead, type CodexItem } from "../agent/codex";
 import { ClaudeHead, type HeadExit } from "../agent/head";

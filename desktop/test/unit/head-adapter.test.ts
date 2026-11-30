@@ -1,7 +1,7 @@
 // HeadAdapter: the questions `core/bot` used to ask with `instanceof <X>Head`, answered by the three real head
 // classes (built, never started). Each row is what the old `instanceof` logic implied for that engine.
 import { describe, expect, it } from "vitest";
-import { AgyAcpHead } from "../../src/core/agent/agy-acp";
+import { AgyAcpHead } from "../../src/core/agent/agy-acp-head";
 import { CodexHead, CodexThreads } from "../../src/core/agent/codex";
 import { ClaudeHead } from "../../src/core/agent/head";
 import { HEAD_CAPABILITIES, type HeadAdapter } from "../../src/core/agent/head-adapter";

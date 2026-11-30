@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 const fake=vi.hoisted(()=>({heads:[] as any[]}));
 vi.mock('../../src/core/agent/agy-capabilities',()=>({agyWorkerRuntimeEnabled:()=>true}));
-vi.mock('../../src/core/agent/agy-acp',async()=>{const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter');return {AgyAcpHead:class {
+vi.mock('../../src/core/agent/agy-acp-head',async()=>{const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter');return {AgyAcpHead:class {
  readonly engine='agy' as const;readonly capabilities=HEAD_CAPABILITIES.agy;
  running=false;pid=-1;completionDependencies=[];exited=Promise.resolve();answers:any[]=[];
  constructor(readonly config:any,readonly handlers:any){fake.heads.push(this);}

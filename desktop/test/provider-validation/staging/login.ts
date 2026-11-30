@@ -1,7 +1,7 @@
 // User-invoked ONLY. Speaks the official ACP authenticate method; never sends a model task.
 import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {verifyAcpRuntime} from '../../../src/core/agent/agy-acp';
+import {verifyAcpRuntime} from '../../../src/core/agent/agy-acp-verify';
 import {processTreeAdapter} from '../../../src/core/process/tree';
 
 async function login(){

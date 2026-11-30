@@ -7,7 +7,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgyAcpProtocol } from "../../src/core/agent/agy-acp";
+import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
 import { addSample, speedView, type RequestEvent } from "../../src/core/token-speed";
 
 let now = 0;

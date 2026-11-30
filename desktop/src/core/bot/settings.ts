@@ -4,7 +4,7 @@ import * as Result from "effect/Result";
 import { collaborationChanged } from "../prompt-arch/notes";
 import { ContractError, type BotSettingsView, type ResultOf } from "../../contract";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
-import { verifyAcpRuntime } from "../agent/agy-acp";
+import { verifyAcpRuntime } from "../agent/agy-acp-verify";
 import type { Bot } from "../bot";
 import { fromPromise } from "../effect/from-promise";
 import { runPromise } from "../effect/runtime";

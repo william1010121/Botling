@@ -16,7 +16,7 @@
 // - Server requests before the prompt. ACP only asks approvals during a turn; a line injected before the turn started
 //   (the suite's synthesized approval) waits until the protocol has sent session/prompt, and takes its session id.
 import type { AgyConfig } from "../../src/core/agent/agy";
-import { AgyAcpProtocol } from "../../src/core/agent/agy-acp";
+import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
 import { AgyAcpAdapter, type AgyWorkerHead } from "../../src/core/agent/agy-workers";
 import type { HeadHandlers } from "../../src/core/agent/head";
 import { processStartTime } from "../../src/core/process/kill-tree";
