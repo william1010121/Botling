@@ -26,6 +26,15 @@ export type EventsHost = Readonly<Pick<Core,
   | "waitingSoon"
 >>;
 
+/** One thing `CoreEvents.event` does for an event: `on` says whether it applies, `run` does it. */
+export interface EventReaction { readonly name: string; readonly on: (event: Event) => boolean; readonly run: (event: Event) => void }
+type EventOf<T extends Event["type"]> = Extract<Event, { type: T }>;
+/** A reaction for the given event types (and, when `when` is given, only if it also holds); `run` and `when` see the event narrowed to those types. */
+function reaction<T extends Event["type"]>(name: string, types: readonly T[], run: (event: EventOf<T>) => void, when?: (event: EventOf<T>) => boolean): EventReaction {
+  const of = (event: Event): event is EventOf<T> => (types as readonly string[]).includes(event.type);
+  return { name, on: (event) => of(event) && (when?.(event) ?? true), run: (event) => { if (of(event)) run(event); } };
+}
+
 export class CoreEvents {
   constructor(private readonly host: EventsHost) {}
 
@@ -34,40 +43,50 @@ export class CoreEvents {
   nextSeq() { return ++this.seq; }
   inflight = new Map<string, AbortController>();
 
+  /**
+   * What `event` does with an event after it is let through, in this order (the order is the contract: the emit takes the next `seq` first, a
+   * plugin hears the event before the workspace check, and so on). `event` walks the table; each `on` is asked right before its `run`, so a
+   * reaction sees what the ones before it changed. Nothing here catches: a reaction that throws ends the walk and the error reaches the caller
+   * (the one exception is a change listener, which never stops the core).
+   */
+  readonly reactions: ReadonlyArray<EventReaction> = [
+    { name: "emit", on: () => true, run: (event) => { this.host.options.emit({ v: PROTOCOL_VERSION, epoch: this.host.epoch, seq: this.nextSeq(), event }); } },
+    { name: "plugins", on: () => true, run: (event) => { this.host.pluginEvent(event); } },
+    { name: "workspace-check", on: () => true, run: () => { this.host.checkWorkspaceSoon(); } },
+    // An agent another bot owns: its owner's view of it follows too.
+    reaction("owner-view", ["subagent.updated"], (event) => {
+      const record = this.host.agents.byHostBot(event.botId, event.subagent.id);
+      if (record && isDetached(record) && !this.host.removed.has(record.owner.botId) && this.host.bots.has(record.owner.botId)) {
+        this.event({ ...event, botId: record.owner.botId, subagent: { ...event.subagent, owner: this.host.agentBotName(record.owner.botId).slice(0, 200), host: this.host.agentBotName(record.host.botId).slice(0, 200) } });
+      }
+    }),
+    // A sub bot's row under its project bot follows it (working or not, unread).
+    reaction("parent-row", ["bot.updated"], (event) => { this.host.bots.get(event.bot.parent ?? "")?.refresh(); }, (event) => !!event.bot.parent),
+    { name: "change-listeners", on: () => this.changeListeners.size > 0, run: (event) => {
+      const botId = event.type === "bot.updated" ? event.bot.id : "botId" in event ? event.botId : undefined;
+      for (const listener of [...this.changeListeners]) { try { listener(botId === undefined ? {} : { botId }); } catch { /* a listener never stops the core */ } }
+    } },
+    // An owner's turn with an agent's report began: that report is delivered.
+    reaction("report-delivered", ["turn.started"], (event) => {
+      this.host.reportStarts?.add(event.turnId);
+      const report = this.host.reportTurns.get(event.turnId);
+      if (report) { this.host.reportTurns.delete(event.turnId); this.host.agents.reportDelivered(report.agentId, report.run); }
+    }),
+    // A question copied into the main bot's chat was settled in its own: so is the copy.
+    reaction("close-copies", ["message.updated"], (event) => { this.host.closeCopiesOf(event.botId, event.message.id); }, (event) => !!(this.host.copies.size || event.message.ignoredAt)),
+    // A called-in bot's question relayed into the chat that called it was answered in its own: so is the copy there.
+    reaction("close-relayed-copies", ["message.updated"], (event) => { this.host.closeRelayedCopies(event.botId, event.message.id); }),
+    // A question asked or answered, a bot added: what waits on you may have changed.
+    reaction("waiting", ["message.added", "message.updated", "message.removed", "bot.updated"], () => { this.host.waitingSoon(); }),
+  ];
+
   event(event: Event) {
     // A removed bot (still stopping) is heard no more.
     if (this.host.removed.size && (("botId" in event && this.host.removed.has(event.botId)) || (event.type === "bot.updated" && this.host.removed.has(event.bot.id)))) return;
     if (event.type === "bot.updated" && event.bot.id === this.host.maintainerId && event.bot.maintainer !== true) {
       event = { ...event, bot: { ...event.bot, maintainer: true } };
     }
-    this.host.options.emit({ v: PROTOCOL_VERSION, epoch: this.host.epoch, seq: this.nextSeq(), event });
-    this.host.pluginEvent(event);
-    this.host.checkWorkspaceSoon();
-    // An agent another bot owns: its owner's view of it follows too.
-    if (event.type === "subagent.updated") {
-      const record = this.host.agents.byHostBot(event.botId, event.subagent.id);
-      if (record && isDetached(record) && !this.host.removed.has(record.owner.botId) && this.host.bots.has(record.owner.botId)) {
-        this.event({ ...event, botId: record.owner.botId, subagent: { ...event.subagent, owner: this.host.agentBotName(record.owner.botId).slice(0, 200), host: this.host.agentBotName(record.host.botId).slice(0, 200) } });
-      }
-    }
-    // A sub bot's row under its project bot follows it (working or not, unread).
-    if (event.type === "bot.updated" && event.bot.parent) this.host.bots.get(event.bot.parent)?.refresh();
-    if (this.changeListeners.size) {
-      const botId = event.type === "bot.updated" ? event.bot.id : "botId" in event ? event.botId : undefined;
-      for (const listener of [...this.changeListeners]) { try { listener(botId === undefined ? {} : { botId }); } catch { /* a listener never stops the core */ } }
-    }
-    // An owner's turn with an agent's report began: that report is delivered.
-    if (event.type === "turn.started") {
-      this.host.reportStarts?.add(event.turnId);
-      const report = this.host.reportTurns.get(event.turnId);
-      if (report) { this.host.reportTurns.delete(event.turnId); this.host.agents.reportDelivered(report.agentId, report.run); }
-    }
-    // A question copied into the main bot's chat was settled in its own: so is the copy.
-    if (event.type === "message.updated" && (this.host.copies.size || event.message.ignoredAt)) this.host.closeCopiesOf(event.botId, event.message.id);
-    // A called-in bot's question relayed into the chat that called it was answered in its own: so is the copy there.
-    if (event.type === "message.updated") this.host.closeRelayedCopies(event.botId, event.message.id);
-    // A question asked or answered, a bot added: what waits on you may have changed.
-    if (event.type === "message.added" || event.type === "message.updated" || event.type === "message.removed" || event.type === "bot.updated") this.host.waitingSoon();
+    for (const reaction of this.reactions) if (reaction.on(event)) reaction.run(event);
   }
 
   private changeListeners = new Set<(change: { botId?: string }) => void>();
