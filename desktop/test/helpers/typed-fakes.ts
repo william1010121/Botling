@@ -89,3 +89,11 @@ export interface ConversationsInternals {
 export function conversationsInternals(conversations: Conversations): ConversationsInternals {
   return foreign<ConversationsInternals>(conversations);
 }
+
+/** `Core.reconcileAgents` is `private` in the class (a forwarder to `CoreAgents`): re-hand undelivered reports after a restart. */
+export interface CoreAgentsInternals {
+  reconcileAgents(notify: boolean): void;
+}
+export function coreAgentsInternals(core: Core): CoreAgentsInternals {
+  return foreign<CoreAgentsInternals>(core);
+}
