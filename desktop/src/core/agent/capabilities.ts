@@ -64,6 +64,31 @@ export interface EngineCapabilities {
   reportTurnFollowsTidy: boolean;
   /** The engine's own conversation id and recovery record are kept in the bot's settings (`agyConversation` / `agyRecovery`, `bot/head.ts:329`, `settings.ts:96`). */
   keepsConversationRecord: boolean;
+  /** The engine has an Artifact tool, so results may be published; false: results stay local (`prompt-arch/context.ts:32` `publishing`, `core-process.ts` localOnly). */
+  artifactTool: boolean;
+  /** The bot's special skills are linked into its launch (`server/send.ts:205` `specialSkillsReady`, `prompt-arch/fragments/v2.ts:442` `v2.bot-skills`); only Claude takes them. */
+  specialSkills: boolean;
+  /** Approvals are asked one action at a time, with no "always allow" for a kind of call (`bot/context.ts:78` `singleActionApprovals`). */
+  singleActionApprovals: boolean;
+  /**
+   * The session reads `memory.md` and the recent chat itself, so a wake carries neither; the others are handed both
+   * (`bot/decisions.ts:41` `withSavedMemory`, `bot/delivery.ts:287`, `:328`, `:340` `wakeLine`).
+   */
+  readsOwnMemory: boolean;
+  /** An attached image is passed by its file path whatever the extension; the others only when `imageMediaType` knows it (`bot/delivery.ts:188`). */
+  imagePathAnyType: boolean;
+  /** The conversation survives a process exit (cancel, sleep, shutdown) and the next start resumes it by its id, not by a briefing (`bot/head-events.ts:579`, `:601`, `:613`). */
+  resumesAfterExit: boolean;
+  /** A collaboration route to or from this engine needs it enabled among the bot's heads; routes between the others are open while it is not (`bot/context.ts:82` `allowsEngineRoute`). */
+  routeNeedsEnabledHead: boolean;
+  /** An answer to a shared decision (an open question) is sent on to the head that asked it (`bot/decisions.ts:136` `resolveDecision`); Antigravity's is not. */
+  routesDecisionAnswers: boolean;
+  /** A running worker can be asked to hand over before it is moved to another bot (`server/agents.ts:421` `askForHandoff`; never Claude, never Antigravity). */
+  handoffAskable: boolean;
+  /** A rate-limit snapshot carries every window together: one without a 5-hour window means there is none now (`core/usage.ts:257` `note`). */
+  rateLimitSnapshotWhole: boolean;
+  /** A monitor's chip is found in the stored record of the turn that started it, not in the turn under way (`bot/head-events.ts:653` `monitorStateOf`). */
+  monitorChipFromRecord: boolean;
 }
 
 export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
@@ -87,6 +112,17 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
     reportTurnFollowsTidy: false, // bot/head.ts:404 loops only for codex
     keepsConversationRecord: false, // bot/head.ts:329 clears agy's only
+    artifactTool: true, // prompt-arch/context.ts:32 (only Codex and Antigravity are told "localOnly")
+    specialSkills: true, // server/send.ts:205, prompt-arch/fragments/v2.ts:442
+    singleActionApprovals: false, // bot/context.ts:78 is Antigravity's only
+    readsOwnMemory: true, // bot/decisions.ts:41, bot/delivery.ts:340
+    imagePathAnyType: false, // bot/delivery.ts:188 is Codex's only
+    resumesAfterExit: false, // bot/head-events.ts:601, :613 are Antigravity's only
+    routeNeedsEnabledHead: false, // bot/context.ts:82
+    routesDecisionAnswers: true, // bot/decisions.ts:136
+    handoffAskable: false, // server/agents.ts:421 "Never Claude"
+    rateLimitSnapshotWhole: false, // core/usage.ts:257 is Codex's only
+    monitorChipFromRecord: false, // bot/head-events.ts:653 is Codex's only
   },
   codex: {
     inTurnSteer: true, // codex-head.ts:457 (codexWorkerHost), prompts/delegation.ts:33
@@ -108,6 +144,17 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
     reportTurnFollowsTidy: true, // bot/head.ts:404
     keepsConversationRecord: false, // bot/head.ts:329
+    artifactTool: false, // prompt-arch/context.ts:32
+    specialSkills: false, // server/send.ts:205
+    singleActionApprovals: false, // bot/context.ts:78
+    readsOwnMemory: false, // bot/decisions.ts:41 (Codex is given memory and the chat)
+    imagePathAnyType: true, // bot/delivery.ts:188
+    resumesAfterExit: false, // bot/head-events.ts:601, :613
+    routeNeedsEnabledHead: false, // bot/context.ts:82
+    routesDecisionAnswers: true, // bot/decisions.ts:136
+    handoffAskable: true, // server/agents.ts:421
+    rateLimitSnapshotWhole: true, // core/usage.ts:257
+    monitorChipFromRecord: true, // bot/head-events.ts:653
   },
   agy: {
     inTurnSteer: false, // agy-acp-head.ts (AgyAcpHead.steersRunning), agy-workers.ts:370 (agyWorkerHost), prompts/delegation.ts:39
@@ -129,6 +176,17 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     restartReconcilesWorkers: false, // bot/restart.ts:390
     reportTurnFollowsTidy: false, // bot/head.ts:404
     keepsConversationRecord: true, // bot/head.ts:329, settings.ts:96, :288
+    artifactTool: false, // prompt-arch/context.ts:32
+    specialSkills: false, // server/send.ts:205
+    singleActionApprovals: true, // bot/context.ts:78
+    readsOwnMemory: false, // bot/decisions.ts:41
+    imagePathAnyType: false, // bot/delivery.ts:188
+    resumesAfterExit: true, // bot/head-events.ts:601, :613 ("agy resumes by its actual conversation ID")
+    routeNeedsEnabledHead: true, // bot/context.ts:82
+    routesDecisionAnswers: false, // bot/decisions.ts:136
+    handoffAskable: false, // server/agents.ts:421 "Never Antigravity"
+    rateLimitSnapshotWhole: false, // core/usage.ts:257
+    monitorChipFromRecord: false, // bot/head-events.ts:653
   },
 };
 
