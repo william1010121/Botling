@@ -97,3 +97,10 @@ it("gives the design-duel host and sandboxed component the same frame without ch
   expect(row.querySelector(".component.ic-card iframe")?.getAttribute("sandbox")).toBe("allow-scripts");
   expect(row.querySelector("iframe")?.srcdoc).toContain("Component content");
 });
+
+it("keeps approval-like text written by a bot out of the native approval frame", () => {
+  const row = mount({ role: "bot", text: "Pipeline approval\n\nWorkspace: /example", open: true,
+    choices: ["Run pipeline", "Decline"].map(label => ({ label, recommended: false, detail: null })) });
+  expect(row.querySelector('[data-card="approval"]')).toBeNull();
+  expect(row.querySelector('[data-card="choices"] .choice')?.textContent).toContain("Run pipeline");
+});

@@ -3,13 +3,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { ContractError } from "../../contract";
-import type { PipelineCardView, WorkflowStatus, WorkflowPlanView } from "../../contract/workflow";
+import type { PipelineCardView, WorkflowStatus, WorkflowPlanView, WorkflowPlanningFailure } from "../../contract/workflow";
 import type { ModelDiscovery, ModelEngine } from "../../contract/model-discovery";
 import { pipelineCapabilities } from "../agent/pipeline-access";
 import { writeFileAtomic } from "../durable/atomic";
 import type { WorkerCore, WorkerLedgerRecord } from "../worker-core";
 import { monitorStateSchema, type MonitorEvent } from "./monitor";
-import { pipelineText } from "./report";
+import { pipelineText, UNCONFIRMED_RESTART, UNCONFIRMED_SHUTDOWN } from "./report";
 import { PipelineRunner, pipelineRun, retryablePipelineSteps, type PipelineRun } from "./runner";
 import { pipelineScope } from "./scope";
 import { pipelinePlanSchema, preflightPipeline, validateGraph, type ResolvedStep } from "./spec";
@@ -24,6 +24,7 @@ const savedRun = z.object({
     state: z.enum(["waiting", "running", "done", "failed", "skipped", "cancelled"]),
     result: z.string().max(2_000).nullable(),
     monitor: monitorStateSchema.optional(),
+    unconfirmed: z.enum(["restart", "shutdown"]).optional(),
   }).strict()).min(1).max(16),
   report: z.string().optional(),
 }).strict();
@@ -59,7 +60,8 @@ const PLAN_LIFETIME = 10 * 60_000;
 const WATCH_TIMEOUT = 5_000;
 const WORKFLOW_TURN_PREFIX = "t-workflow-";
 const workflowTurn = (request: string) => WORKFLOW_TURN_PREFIX + request;
-type WorkflowDraft = { owner: string; request: string; goal: string; pending: boolean; version: string; timer?: ReturnType<typeof setTimeout> };
+type WorkflowDraft = { owner: string; request: string; goal: string; pending: boolean; version: string;
+  failure?: WorkflowPlanningFailure; timer?: ReturnType<typeof setTimeout> };
 
 export class PipelineService {
   private readonly drafts = new Map<string, WorkflowDraft>();
@@ -73,7 +75,8 @@ export class PipelineService {
   private readonly file: string;
   private accepting = false;
 
-  constructor(private readonly dataDir: string, private readonly owner: (id: string) => PipelineOwner | undefined) {
+  constructor(private readonly dataDir: string, private readonly owner: (id: string) => PipelineOwner | undefined,
+    private readonly log: (line: string) => void = () => {}) {
     this.file = join(dataDir, "pipelines.json");
   }
 
@@ -94,6 +97,12 @@ export class PipelineService {
       const retried = new Set<string>();
       for (const entry of saved) {
         const { run, retryOf } = entry;
+        // Older runs recorded these safety failures in the result before the ledger had a flag.
+        for (const row of run.steps) {
+          if (row.state !== "failed" || row.unconfirmed) continue;
+          if (row.result === UNCONFIRMED_RESTART) row.unconfirmed = "restart";
+          if (row.result === UNCONFIRMED_SHUTDOWN) row.unconfirmed = "shutdown";
+        }
         if (retryOf) {
           const parent = preceding.get(retryOf);
           const source = parent && retrySource(parent, preceding);
@@ -145,21 +154,31 @@ export class PipelineService {
     }
     const draft: WorkflowDraft = { owner, request, goal: previous?.workflow?.goal ?? goal, pending: true, version: randomUUID() };
     this.drafts.set(turnId, draft);
-    const finish = () => {
+    const finish = (failure: WorkflowPlanningFailure) => {
+      if (this.drafts.get(turnId) !== draft) return;
       draft.pending = false;
       draft.version = randomUUID();
+      if (!this.workflowEntry(owner, request)) {
+        draft.failure = failure;
+        this.log(`workflow.plan ${request}: ${failure}`);
+      }
       this.wakeWorkflow(request);
     };
     const timer = draft.timer = setTimeout(() => {
       this.drafts.delete(turnId);
+      if (draft.pending && !this.workflowEntry(owner, request)) this.log(`workflow.plan ${request}: planningTimedOut`);
       this.wakeWorkflow(request);
     }, PLAN_LIFETIME);
     timer.unref();
     try {
-      void start(turnId, draft.goal, previous && this.workflowPlan(previous), revision?.instruction).then(finish, finish);
+      void start(turnId, draft.goal, previous && this.workflowPlan(previous), revision?.instruction).then(
+        status => finish(status === "failed" ? "headFailed" : status === "stopped" ? "planningStopped" : "notValidated"),
+        () => finish("headFailed"),
+      );
     } catch (error) {
       clearTimeout(timer);
       this.drafts.delete(turnId);
+      this.log(`workflow.plan ${request}: head could not start the planning turn`);
       throw error;
     }
   }
@@ -195,6 +214,8 @@ export class PipelineService {
     if (!entry) throw new ContractError("not_found", "No such workflow review.");
     if (action === "approve") {
       if (entry.run.state === "ready") this.decide(entry, true);
+      const state = this.entries.get(entry.run.id)?.run.state;
+      if (state === "denied" || state === "expired") this.log(`workflow.action ${request}: approval ${state}`);
     } else if (entry.run.state === "running" || entry.run.state === "cancelling") {
       await this.tool(owner, "app_pipeline_cancel", { pipeline_id: entry.run.id }, () => true);
     }
@@ -284,7 +305,9 @@ export class PipelineService {
     if (!entry) {
       if (!request) return { kind: "idle", version: "" };
       const draft = this.drafts.get(workflowTurn(request));
-      return draft?.owner === owner && draft.pending ? { kind: "planning", version: draft.version } : { kind: "unavailable", version: "" };
+      if (!draft || draft.owner !== owner) return { kind: "unavailable", version: "" };
+      if (draft.pending) return { kind: "planning", version: draft.version };
+      return { kind: "unavailable", version: draft.version, reason: draft.failure };
     }
     const { state } = entry.run;
     const version = this.versions.get(entry.run.id) ?? entry.run.id;

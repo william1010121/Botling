@@ -27,6 +27,8 @@ const TRACES = new Set([
   "pie", "funnel", "funnelarea", "waterfall", "sankey", "treemap", "sunburst", "icicle", "indicator",
   "candlestick", "ohlc", "scatterpolar", "barpolar", "scatterternary",
 ]);
+const HORIZONTAL_CATEGORY_TRACES = new Set(["bar", "box", "violin", "histogram", "funnel", "waterfall"]);
+
 /** Figure errors leave Chromium usable. A rejected renderer promise means the host failed. */
 export type PlotlyRenderResult = string | { figureError: string };
 
@@ -70,6 +72,19 @@ export function preparePlotlyFigure(json: string): string {
   }
   if (Object.hasOwn(layout, "images") || Object.hasOwn(layout, "updatemenus") || Object.hasOwn(figure, "frames")) {
     throw new Error("Plotly figures support static inline data only (no image layers, update menus or frames)");
+  }
+
+  // Outside ticks stay centred on their rows and let Plotly reserve space for labels.
+  for (const trace of data) {
+    if (!record(trace) || typeof trace.type !== "string" || !HORIZONTAL_CATEGORY_TRACES.has(trace.type)) continue;
+    const orientation = trace.orientation ?? (trace.type === "funnel" ? "h" : "v");
+    if (orientation !== "h") continue;
+    const ref = trace.yaxis;
+    const suffix = typeof ref === "string" && /^y(?:[2-9]|[1-9][0-9]+)$/.test(ref) ? ref.slice(1) : "";
+    const key = "yaxis" + suffix;
+    const axis = Object.hasOwn(layout, key) ? layout[key] : undefined;
+    if (record(axis)) axis.ticklabelposition ??= "outside";
+    else layout[key] = { ticklabelposition: "outside" };
   }
 
   const template = {

@@ -8,7 +8,7 @@ import { z } from "zod";
 import { layoutGraph, layoutGrid, LINE, SUB_LINE, LABEL_LINE, type GEdge, type GNode, type PlacedNode } from "./lib/graph";
 import { handwritingCss } from "./lib/handwriting";
 import { mathCss, splitMath, typesetHtml } from "./lib/math";
-import { sketchBox, sketchPath, SKETCH_CSS } from "./lib/sketch";
+import { sketchBox, sketchPath, DIAGRAM_CSS } from "./lib/sketch";
 import { labels, statusEnum, statusTone, type Lang, type Status } from "./lib/i18n";
 import { r1, textWidth, wrapText } from "./lib/text";
 
@@ -525,6 +525,6 @@ export function renderDiagram(raw: unknown): DiagramResult {
 export function renderDiagramFile(filePath: string): DiagramResult {
   const raw = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
   const result = renderDiagram(raw);
-  const css = SKETCH_CSS + handwritingCss(result.svg) + mathCss(result.svg);
+  const css = DIAGRAM_CSS + handwritingCss(result.svg) + mathCss(result.svg);
   return { ...result, svg: result.svg.replace(/^(<svg[^>]*>)/, (_tag, open) => `${open}<style>${css}</style>`) };
 }

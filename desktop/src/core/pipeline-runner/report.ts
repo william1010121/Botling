@@ -1,13 +1,19 @@
 import { monitorSummary } from "./monitor";
 import type { PipelineRun } from "./runner";
 
+export const UNCONFIRMED_RESTART = "Worker restart could not be confirmed. Its task was not replayed.";
+export const UNCONFIRMED_SHUTDOWN = "Worker shutdown could not be confirmed.";
+
 export function pipelineReport(run: PipelineRun): string {
   const report = run.steps.find(step => step.id === run.plan.report);
   const title = `Pipeline ${run.id} · ${run.state}`;
   const statuses = run.steps.map(step =>
     `- ${step.id} · ${step.state}${step.monitor ? ` · Monitor: ${monitorSummary(step.monitor)}` : ""}`);
-  const evidence = (report?.result && report.state === "done" ? [report] : run.steps.filter(step => step.result))
-    .map(step => `${step.id}\n${step.result}`).join("\n\n");
+  const evidence = (report?.result && report.state === "done" ? [report] : run.steps.filter(step => step.result || step.unconfirmed))
+    .map(step => {
+      const note = step.unconfirmed === "restart" ? UNCONFIRMED_RESTART : step.unconfirmed === "shutdown" ? UNCONFIRMED_SHUTDOWN : null;
+      return [step.id, step.result, note !== step.result ? note : null].filter(Boolean).join("\n");
+    }).join("\n\n");
   return [title, statuses.join("\n"), evidence ? pipelineText(evidence) : ""].filter(Boolean).join("\n\n");
 }
 

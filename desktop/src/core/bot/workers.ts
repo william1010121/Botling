@@ -360,7 +360,7 @@ export class BotWorkers {
         },
       },
       port: { ack: "none", deliver: () => "taken" }, sink: { item: sink },
-      ownerSessionId: () => id, newId: () => id, closeReason: () => "restart",
+      ownerSessionId: () => id, newId: () => id, closeReason: () => "restart", confirmClose: true,
       advertisedModel: (engine, model) => step.engine === engine && step.model === model,
       projected, log: () => {},
     });

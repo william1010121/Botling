@@ -5,9 +5,10 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import * as pipelineAccess from "../../src/core/agent/pipeline-access";
 import type { ModelDiscovery } from "../../src/contract/model-discovery";
+import { editorMessageAllowed } from "../../src/editor-host-wire";
 import { PipelineService, type PipelineOwner } from "../../src/core/pipeline-runner/service";
 import type { PipelineTool } from "../../src/core/pipeline-runner/tools";
-import { WorkerCore, WorkerLedger, type RunHandle } from "../../src/core/worker-core";
+import { WorkerCore, WorkerLedger, type RunHandle, type WorkerAdapter } from "../../src/core/worker-core";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -23,7 +24,7 @@ type Result = { pipeline_id: string; state: string; approval_requested: boolean;
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0)) await cleanup(); vi.useRealTimers(); });
 
-function fixture() {
+function fixture(adapterOverrides: Partial<Pick<WorkerAdapter, "cleanup" | "close">> = {}) {
   const root = mkdtempSync(join(tmpdir(), "pipeline-"));
   const data = join(root, "data");
   const workspace = join(root, "work");
@@ -35,6 +36,7 @@ function fixture() {
   const ways = new Map<string, ReturnType<typeof deferred<void>>>();
   const stops: string[] = [];
   const reports = new Map<string, string>();
+  const log = vi.fn();
   const owner: PipelineOwner = {
     folder: () => workspace,
     models: async () => modelCatalog,
@@ -52,13 +54,14 @@ function fixture() {
         },
         stop: () => { stops.push(step.id); return { cleaned: true }; },
         answer: () => {}, recover: () => ({ state: "clean" }), close: async () => {},
+        ...adapterOverrides,
       }],
       sink: { item: item => { if (item.kind === "toolResult") observed({ failed: item.failed }); } }, port: { ack: "none", deliver: () => "taken" }, log: () => {},
-      newId: () => id, ownerSessionId: () => id, closeReason: () => "restart", projected,
+      newId: () => id, ownerSessionId: () => id, closeReason: () => "restart", confirmClose: true, projected,
     }),
   };
   const start = () => {
-    service = new PipelineService(data, id => id === "owner" || id === "other" ? owner : undefined);
+    service = new PipelineService(data, id => id === "owner" || id === "other" ? owner : undefined, log);
     service.activate();
     return service;
   };
@@ -67,7 +70,7 @@ function fixture() {
   const tool = (name: PipelineTool, args: Record<string, unknown>, id = "owner", current = () => true) =>
     service.tool(id, name, args, current) as Promise<Result>;
   return {
-    root, data, workspace, cards, started, stops, reports, owner, tool, service: initial,
+    root, data, workspace, cards, started, stops, reports, log, owner, tool, service: initial,
     prepare: (...steps: (ReturnType<typeof step> & { access?: "read" | "write" })[]) => tool("app_pipeline_preflight", { spec: { version: 1, steps } }),
     waitStart(id: string) { const waiting = deferred<void>(); ways.set(id, waiting); return waiting.promise; },
     async restart(beforeRestore?: () => void) { await service.close(); beforeRestore?.(); return start(); },
@@ -373,18 +376,33 @@ it.each(["unconfirmed session", "crashed worker"] as const)("does not resume an 
   const terminal = deferred<string>();
   fx.owner.report = (_id, text) => terminal.resolve(text);
   const unexpected = fx.waitStart("a").then(() => "Worker started again");
-  await fx.restart(() => {
-    if (reason === "crashed worker") ledger.save(ledger.load().map(row => ({ ...row, interruptedBy: "crash" })));
+  const restored = await fx.restart(() => {
+    if (reason === "crashed worker") ledger.save(ledger.load().map(row => ({
+      ...row, interruptedBy: "crash", recovery: "required", report: { ...row.report, text: "Interrupted run evidence" },
+    })));
   });
   expect(await Promise.race([terminal.promise, unexpected])).toContain("Worker restart could not be confirmed");
+  const file = join(fx.data, "pipelines.json");
+  expect(JSON.parse(readFileSync(file, "utf8")).entries[0].run.steps[0]).toMatchObject({
+    state: "failed", unconfirmed: "restart",
+    ...(reason === "crashed worker" ? { result: "Interrupted run evidence" } : {}),
+  });
+  expect(await restored.workflowStatus("owner", pipeline_id, undefined, true)).toMatchObject({ pipeline: { canRetry: false } });
+  await expect(restored.workflowAction("owner", pipeline_id, "retry")).rejects.toThrow("cannot be retried");
+  const reopened = await fx.restart();
+  expect(await reopened.workflowStatus("owner", pipeline_id, undefined, true)).toMatchObject({ pipeline: { canRetry: false } });
+  await expect(reopened.workflowAction("owner", pipeline_id, "retry")).rejects.toThrow("cannot be retried");
+  expect(fx.cards).toHaveLength(1);
   expect(models).not.toHaveBeenCalled();
   expect((await fx.tool("app_pipeline_status", args)).state).toBe("failed");
   expect(fx.started).toHaveLength(1);
 });
 
 it("streams the launcher's validated review and real run states, and accepts only the owner's approval", async () => {
-  const { service, started, waitStart, cards } = fixture();
+  const { service, started, waitStart, cards, log } = fixture();
   const request = randomUUID();
+  const idle = await service.workflowStatus("owner");
+  expect(idle.kind).toBe("idle");
   const turn = deferred<void>();
   let turnId = "";
   service.startWorkflow("owner", request, "Review the project", undefined, id => { turnId = id; return turn.promise; });
@@ -398,7 +416,10 @@ it("streams the launcher's validated review and real run states, and accepts onl
   const review = await reviewEvent;
   expect(review).toMatchObject({ kind: "review", plan: { id: request, steps: [{ engine: "codex" }, { engine: "codex" }] } });
   turn.resolve();
-  expect((await service.workflowStatus("other", request)).kind).toBe("unavailable");
+  await turn.promise;
+  expect(log).not.toHaveBeenCalled();
+  const unavailable = await service.workflowStatus("other", request);
+  expect(unavailable.kind).toBe("unavailable");
   await expect(service.workflowAction("other", request, "approve")).rejects.toThrow("No such workflow review");
   await expect(service.tool("owner", "app_pipeline_run", { pipeline_id }, () => true)).rejects.toThrow("Workflow review");
   expect(cards).toHaveLength(0);
@@ -410,10 +431,47 @@ it("streams the launcher's validated review and real run states, and accepts onl
   await workers;
   expect(started.map(worker => worker.name)).toEqual(["left", "right"]);
   const running = await service.workflowStatus("owner", request);
+  expect(running.kind).toBe("run");
+  for (const status of [idle, planning, review, unavailable, running]) {
+    expect(editorMessageAllowed("down", { botling: "workflowReply", id: request, status }), status.kind).toBe(true);
+  }
   const statusEvent = service.workflowStatus("owner", request, running.version);
   const cancel = service.workflowAction("owner", request, "cancel");
   expect(await statusEvent).toMatchObject({ kind: "run", run: { state: "cancelling" } });
   expect(await cancel).toMatchObject({ kind: "run", run: { state: "cancelled", report: expect.any(String) } });
+});
+
+it.each([
+  ["done", "notValidated"], ["stopped", "planningStopped"], ["failed", "headFailed"],
+] as const)("reports and logs a %s planning turn without a validated plan", async (status, reason) => {
+  const { service, log } = fixture();
+  const request = randomUUID();
+  const turn = deferred<string>();
+  service.startWorkflow("owner", request, "Review", undefined, () => turn.promise);
+  const planning = await service.workflowStatus("owner", request);
+  const result = service.workflowStatus("owner", request, planning.version);
+  turn.resolve(status);
+  const unavailable = await result;
+  expect(unavailable).toMatchObject({ kind: "unavailable", reason });
+  expect(editorMessageAllowed("down", { botling: "workflowReply", id: request, status: unavailable })).toBe(true);
+  expect(await service.workflowStatus("other", request)).toEqual({ kind: "unavailable", version: "" });
+  expect(log).toHaveBeenCalledExactlyOnceWith(`workflow.plan ${request}: ${reason}`);
+});
+
+it("does not log a planning turn that finishes after its draft timed out", async () => {
+  vi.useFakeTimers();
+  const { service, log } = fixture();
+  const request = randomUUID();
+  const turn = deferred<string>();
+  service.startWorkflow("owner", request, "Review", undefined, () => turn.promise);
+  expect((await service.workflowStatus("owner", request)).kind).toBe("planning");
+  await vi.advanceTimersToNextTimerAsync();
+  expect(await service.workflowStatus("owner", request)).toEqual({ kind: "unavailable", version: "" });
+  expect(log).toHaveBeenCalledExactlyOnceWith(`workflow.plan ${request}: planningTimedOut`);
+
+  turn.resolve("failed");
+  await turn.promise;
+  expect(log).toHaveBeenCalledTimes(1);
 });
 
 it("rejects a launcher approval after the reviewed workspace changes", async () => {
@@ -570,4 +628,67 @@ it("refuses retry when worker shutdown could not be confirmed", async () => {
   await expect(fx.service.workflowAction("owner", id, "retry")).rejects.toThrow("cannot be retried");
   expect(fx.cards).toHaveLength(1);
   expect(fx.started).toHaveLength(1);
+});
+
+it("refuses all inline actions and status for a composer Workflow review's pipeline ID", async () => {
+  const { service, cards } = fixture();
+  const request = randomUUID();
+  const turn = deferred<void>();
+  let turnId = "";
+  service.startWorkflow("owner", request, "Review", undefined, id => { turnId = id; return turn.promise; });
+  const { pipeline_id: id } = await service.tool("owner", "app_pipeline_preflight", {
+    spec: { version: 1, steps: [step("a")] },
+  }, () => true, turnId) as Result;
+  turn.resolve();
+  expect(await service.workflowStatus("owner", request)).toMatchObject({ kind: "review" });
+  expect(await service.workflowStatus("owner", id, undefined, true)).toMatchObject({ kind: "unavailable" });
+  for (const action of ["request", "retry", "cancel-inline"] as const) {
+    await expect(service.workflowAction("owner", id, action)).rejects.toMatchObject({ code: "not_found" });
+  }
+  expect(cards).toHaveLength(0);
+});
+
+it("refuses retry for a cancelled pipeline containing a failed step", async () => {
+  const fx = fixture();
+  const { pipeline_id: id } = await fx.prepare(step("a"), step("b"));
+  await fx.service.workflowAction("owner", id, "request");
+  const started = Promise.all([fx.waitStart("a"), fx.waitStart("b")]);
+  fx.cards[0]!.choose(true);
+  await started;
+  end(fx.started.find(row => row.name === "a")!.handle, "Failed before cancellation", false);
+  expect(await fx.service.workflowAction("owner", id, "cancel-inline")).toMatchObject({
+    pipeline: { state: "cancelled", canRetry: false, run: { steps: [
+      { id: "a", state: "failed" }, { id: "b", state: "cancelled" },
+    ] } },
+  });
+  await expect(fx.service.workflowAction("owner", id, "retry")).rejects.toThrow("cannot be retried");
+  expect(fx.cards).toHaveLength(1);
+});
+
+it.each([
+  ["cleanup", { cleanup: async () => ({ cleaned: false }) }],
+  ["close", { close: async () => { throw new Error("Adapter close failed"); } }],
+] as const)("preserves worker evidence and refuses retry when %s fails", async (_stage, adapter) => {
+  const fx = fixture(adapter);
+  const { pipeline_id: id } = await fx.prepare(step("a"));
+  await fx.service.workflowAction("owner", id, "request");
+  const started = fx.waitStart("a");
+  const terminal = deferred<string>();
+  fx.owner.report = (_id, text) => terminal.resolve(text);
+  fx.cards[0]!.choose(true);
+  await started;
+  end(fx.started[0]!.handle, "Original worker evidence");
+  const report = await terminal.promise;
+  expect(report).toContain("Original worker evidence");
+  expect(report).toContain("Worker shutdown could not be confirmed.");
+  const file = join(fx.data, "pipelines.json");
+  expect(JSON.parse(readFileSync(file, "utf8")).entries[0].run.steps[0]).toMatchObject({
+    result: expect.stringContaining("Original worker evidence"), unconfirmed: "shutdown",
+  });
+  const restored = await fx.restart();
+  expect(await restored.workflowStatus("owner", id, undefined, true)).toMatchObject({
+    pipeline: { state: "failed", canRetry: false },
+  });
+  await expect(restored.workflowAction("owner", id, "retry")).rejects.toThrow("cannot be retried");
+  expect(fx.cards).toHaveLength(1);
 });

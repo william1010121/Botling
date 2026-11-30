@@ -85,17 +85,19 @@ const REPLY_FORM = lines(
 );
 
 const REPLY_VISUALS = lines(
-  "Draw a chart when a comparison, trend, composition or distribution makes the numbers clearer. Use real values and never invent data.",
-  "Skip charts for single counts, versions, IDs and standalone dates. Use at most three charts per reply.",
-  'Use a fenced `plotly` block with one JSON object containing `data` and `layout`. Use static traces, inline arrays and a short `layout.title.text`.',
+  "Chart a comparison, trend, composition or distribution. Use at most three charts and never invent data.",
+  "Skip single values, versions and IDs.",
+  'Use fenced `plotly` JSON with static traces, inline data and `layout.title.text`.',
   "```plotly",
-  '{"data":[{"type":"bar","x":["A","B"],"y":[3,7],"text":["3","7"]}],"layout":{"title":{"text":"Counts by group"}}}',
+  '{"data":[{"type":"bar","x":["A","B"],"y":[3,7]}],"layout":{"title":{"text":"Counts by group"}}}',
   "```",
-  'Use a fenced `block` with one typed JSON object for a KPI, table, options, flowchart, timeline or steps when it helps the reply.',
+  "Use a donut or one stacked bar for parts of a whole. Label the total in the title or centre. Use a waterfall for start + additions = total.",
+  'Use fenced `block` JSON for KPI, table, options, diagrams, timeline or steps.',
+  'Prefer Gantt for plans, schedules or progress over time. Show `after` dependencies. Use flowcharts for untimed processes.',
+  'Mark estimates ESTIMATED in the reply language. Use known dates or day/week offsets.',
   "```block",
-  '{"type":"kpi","title":"Review","items":[{"label":"Passed","value":7}]}',
+  '{"type":"timeline","title":"Release (ESTIMATED)","unit":"day","items":[{"label":"Build","start":0,"end":2},{"label":"Review","start":2,"end":3,"after":["Build"]}]}',
   "```",
-  "Place each block where it helps, and replace example values with the actual data.",
 );
 
 // ---------------------------------------------------------------- work

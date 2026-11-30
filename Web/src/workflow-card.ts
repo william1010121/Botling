@@ -46,8 +46,8 @@ function engineChip(step: WorkflowReviewStep, bare = false): HTMLElement {
   const { engine } = step;
   const chip = el("span", "wfc-engine" + (bare ? " bare" : ""));
   const name = step.effort ? `${step.model} (${step.effort})` : step.model;
-  chip.title = `${ENGINE_NAMES[engine]} · ${name}`;
-  chip.innerHTML = ENGINE_ICONS[engine];
+  chip.title = Object.hasOwn(ENGINE_NAMES, engine) ? `${ENGINE_NAMES[engine]} · ${name}` : name;
+  if (Object.hasOwn(ENGINE_ICONS, engine)) chip.innerHTML = ENGINE_ICONS[engine];
   if (!bare) chip.append(el("span", "", name));
   return chip;
 }
@@ -82,7 +82,8 @@ function stepRow(step: WorkflowReviewStep, ctx: RowContext): HTMLElement {
   const row = el("div", `wfc-step is-${state}`);
   row.dataset.step = step.id;
   const mark = el("span", "wfc-st");
-  mark.innerHTML = stateIcons[state === "waiting" ? "pending" : state];
+  const stateIcon = state === "waiting" ? "pending" : state;
+  if (Object.hasOwn(stateIcons, stateIcon)) mark.innerHTML = stateIcons[stateIcon];
   if (ctx.states) mark.title = w(`state.${state === "waiting" ? "pending" : state}` as string);
 
   const main = el("div", "wfc-main");
@@ -114,7 +115,7 @@ function stepRow(step: WorkflowReviewStep, ctx: RowContext): HTMLElement {
   const side = el("div", "wfc-side");
   side.append(engineChip(step));
   if (!ctx.states || step.access === "write") side.append(accessMark(step));
-  const time = ctx.times?.[step.id];
+  const time = ctx.times && Object.hasOwn(ctx.times, step.id) ? ctx.times[step.id] : undefined;
   if (time && state !== "waiting") side.append(el("span", "wfc-time", time));
   row.append(mark, main, side);
   return row;

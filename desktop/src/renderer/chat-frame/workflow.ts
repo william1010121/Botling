@@ -1,5 +1,5 @@
 import { bindInlineWorkflow, type InlineWorkflowController } from "../../../../Web/src/inline-workflow";
-import type { WorkflowController, WorkflowPlan, WorkflowRun } from "../../../../Web/src/workflow";
+import { WorkflowRequestError, type WorkflowController, type WorkflowPlan, type WorkflowRun } from "../../../../Web/src/workflow";
 import type { WorkflowRunView, WorkflowStatus } from "../../contract/workflow";
 import type { FrameMessage, ShellMessage } from "./protocol";
 import { fromShell, onTransportDisconnect, toShell } from "./transport";
@@ -48,20 +48,21 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
   private call(command: ScopedCommand, signal: AbortSignal = this.lifetime.signal): Promise<WorkflowStatus | undefined> {
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
-      if (signal.aborted) { reject(signal.reason); return; }
-      const finish = (status?: WorkflowStatus, error?: string) => {
+      const abortReason = () => signal.reason?.name === "TimeoutError" ? "planningTimedOut" : "unavailable";
+      if (signal.aborted) { reject(new WorkflowRequestError(abortReason())); return; }
+      const finish = (status?: WorkflowStatus, error?: ConstructorParameters<typeof WorkflowRequestError>[0]) => {
         clearTimeout(timer);
         signal.removeEventListener("abort", cancel);
         this.pending.delete(id);
-        if (error) reject(new Error(error));
+        if (error) reject(new WorkflowRequestError(error));
         else resolve(status);
       };
-      const cancel = () => finish(undefined, "Workflow request cancelled.");
-      const timer = setTimeout(() => finish(undefined, "Workflow request timed out."), requestTimeout);
+      const cancel = () => finish(undefined, abortReason());
+      const timer = setTimeout(() => finish(undefined, "requestTimedOut"), requestTimeout);
       signal.addEventListener("abort", cancel, { once: true });
       this.pending.set(id, reply => finish(reply.status, reply.error));
       if (!toShell({ botling: "workflow", id, command: { ...command, botId: this.botId } })) {
-        finish(undefined, "The workflow connection is unavailable.");
+        finish(undefined, "disconnected");
       }
     });
   }
@@ -88,15 +89,15 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
     while (!signal.aborted) {
       const status = await this.call({ type: "workflow.status", request, after }, signal);
       if (status?.kind === "review") return status.plan;
-      if (status?.kind !== "planning") break;
+      if (status?.kind !== "planning") throw new WorkflowRequestError(status?.kind === "unavailable" ? status.reason ?? "notValidated" : "notValidated");
       after = status.version;
     }
-    throw new Error("The head did not return a validated plan.");
+    throw new WorkflowRequestError(signal.reason?.name === "TimeoutError" ? "planningTimedOut" : "unavailable");
   }
 
   async run(plan: WorkflowPlan): Promise<void> {
     const result = await this.call({ type: "workflow.action", request: plan.id, action: "approve" });
-    if (result?.kind !== "run") throw new Error("The workflow was not approved.");
+    if (result?.kind !== "run") throw new WorkflowRequestError("reviewUnavailable");
     this.follow(result);
   }
 

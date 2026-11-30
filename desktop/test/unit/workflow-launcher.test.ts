@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
-import { WorkflowLauncher, type WorkflowPlan, type StepProgress } from "../../../Web/src/workflow";
+import { WorkflowLauncher, WorkflowRequestError, type WorkflowPlan, type StepProgress } from "../../../Web/src/workflow";
 
 const result: WorkflowPlan = { id: "review", goal: "Check the notes", workspace: "/project",
   steps: [
@@ -54,6 +54,30 @@ it("preserves parallel lanes, approves once, and renders the runner's terminal r
   expect(launcher.dock.querySelector(".wf-stop")).toBeNull();
   launcher.dock.querySelector<HTMLButtonElement>(".wf-report")!.click();
   expect(launcher.dock.querySelector(".wf-report-text")?.textContent).toBe("All checks passed.");
+  launcher.close(false);
+  root.remove();
+});
+
+it("shows a specific planning or approval failure and preserves the goal and review for retry", async () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const launcher = new WorkflowLauncher(root);
+  launcher.setController({
+    async plan() { throw new WorkflowRequestError("planningTimedOut"); },
+    async run() { throw new WorkflowRequestError("reviewUnavailable"); },
+    async cancel() {},
+  });
+  launcher.openGoal(result.goal);
+  root.querySelector<HTMLButtonElement>(".wf-primary")!.click();
+  await Promise.resolve();
+  expect(root.querySelector("[role=alert]")?.textContent).toContain("planning timed out");
+  expect(root.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe(result.goal);
+
+  launcher.showPlan(result);
+  root.querySelector<HTMLButtonElement>(".wf-primary")!.click();
+  await Promise.resolve();
+  expect(root.querySelector("[role=alert]")?.textContent).toContain("no longer available to run");
+  expect(root.querySelectorAll(".wf-step")).toHaveLength(result.steps.length);
   launcher.close(false);
   root.remove();
 });

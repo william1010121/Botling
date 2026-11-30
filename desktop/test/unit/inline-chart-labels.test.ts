@@ -1,0 +1,119 @@
+// @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { brotliDecompressSync } from "node:zlib";
+// @ts-expect-error jsdom ships without .d.ts
+import { JSDOM } from "jsdom";
+import { expect, it } from "vitest";
+import { parsePlot, plotImage, prepareChartImage } from "../../../Web/src/plotly-chart";
+import { PLOTLY_RENDER_SOURCE } from "../../builtin-plugins/botling.report/src/lib/plotly-runtime.mjs";
+import { desktop } from "../helpers";
+
+const labels = [
+  "Botling 角色與規則", "工具定義（13 個）", "CLAUDE.md、記憶索引、skill 清單", "壓縮後的摘要",
+  "worker 最終報告", "我寫給 worker 的交辦", "Bash 查詢結果", "截圖（12 張，估計）",
+  "我的回覆文字", "Bash 指令本身", "我追加給 worker 的訊息", "其他工具", "你的訊息",
+];
+const values = [11.6, 11.1, 7.6, 7.1, 71, 37.6, 26.2, 19, 13.7, 12.2, 9.5, 6, 4.7];
+
+function translation(element: Element): [number, number] {
+  const xy = element.getAttribute("transform")?.match(/^translate\(([-.\d]+),([-.\d]+)\)$/);
+  if (!xy) throw new Error("Expected a Plotly SVG translation");
+  return [Number(xy[1]), Number(xy[2])];
+}
+
+async function exportChart(
+  data: unknown[], layout: Record<string, unknown>,
+  check: (svg: Document, image: HTMLImageElement) => void,
+  drawWidth?: number,
+): Promise<void> {
+  const parsed = parsePlot(JSON.stringify({ data, layout }));
+  if (!parsed.ok) throw new Error("Could not prepare regression figure");
+  const figure = JSON.parse(parsed.figure.json);
+  if (drawWidth !== undefined) figure.layout.width = drawWidth;
+
+  const dom = new JSDOM('<div id="chart"></div>', { runScripts: "outside-only", pretendToBeVisual: true });
+  const { window } = dom;
+  try {
+    // Plotly initializes Web APIs for other trace types even though this chart is SVG-only.
+    Object.assign(window, { TextEncoder, TextDecoder });
+    Object.assign(window.URL, { createObjectURL: () => "blob:unused" });
+    window.HTMLCanvasElement.prototype.getContext = () => null;
+    if (drawWidth !== undefined) {
+      // jsdom has no font layout. Supply deterministic SVG text metrics for Plotly's automargin.
+      const textWidth = (text: Element) => Array.from(text.textContent ?? "").length * 8;
+      Object.assign(window.SVGElement.prototype, {
+        getBoundingClientRect(this: Element) {
+          const text = this.matches("text") ? this : this.querySelector(":scope > text");
+          if (!text) return new window.DOMRect();
+          const [dx, dy] = text.hasAttribute("transform") ? translation(text) : [0, 0];
+          const width = textWidth(text);
+          const anchor = text.getAttribute("text-anchor");
+          const x = Number(text.getAttribute("x")) + dx - (anchor === "end" ? width : anchor === "middle" ? width / 2 : 0);
+          return new window.DOMRect(x, Number(text.getAttribute("y")) + dy - 10, width, 13);
+        },
+      });
+    }
+    const plotly = brotliDecompressSync(readFileSync(join(desktop, "builtin-plugins/botling.report/assets/plotly.min.js.br")));
+    window.eval(plotly.toString("utf8") + "\n;" + PLOTLY_RENDER_SOURCE);
+    const image: unknown = await window.eval(`renderPlotlySvg(${JSON.stringify(JSON.stringify(figure))})`);
+    const cleaned = prepareChartImage(image);
+    const svg = new window.DOMParser().parseFromString(cleaned, "image/svg+xml");
+    check(svg, plotImage(cleaned, "Chart"));
+  } finally {
+    window.close();
+  }
+}
+
+function expectCentredTicks(svg: Document, categories: string[], markSelector: string): void {
+  const ticks = [...svg.querySelectorAll<SVGTextElement>(".ytick text")];
+  const marks = [...svg.querySelectorAll(markSelector)];
+  expect(ticks).toHaveLength(categories.length);
+  expect(marks).toHaveLength(categories.length);
+  const ticksByLabel = new Map(ticks.map(tick => [tick.textContent, tick]));
+  for (const [index, label] of categories.entries()) {
+    const tick = ticksByLabel.get(label);
+    const mark = marks[index]!;
+    if (!tick) throw new Error(`Missing category label ${label}`);
+
+    // The SVG baseline sits 0.35em below the tick centre.
+    const fontSize = Number(tick.style.fontSize.replace("px", ""));
+    const labelY = translation(tick)[1] + Number(tick.getAttribute("y")) - 0.35 * fontSize;
+    const edges = mark.getAttribute("d")?.match(/^M[-.\d]+,([-.\d]+)V([-.\d]+)/);
+    const plot = mark.closest(".overplot > g");
+    if (!edges || !plot) throw new Error("Expected a horizontal mark and its plot origin");
+    const markY = translation(plot)[1] + (Number(edges[1]) + Number(edges[2])) / 2;
+    expect(labelY, label).toBeCloseTo(markY, 1);
+  }
+}
+
+it("exports all 13 reversed horizontal bar labels centred on their own bars", async () => {
+  await exportChart(
+    [{ type: "bar", orientation: "h", x: values, y: labels }],
+    { yaxis: { autorange: "reversed" }, xaxis: { title: { text: "千 tokens" } } },
+    (svg) => expectCentredTicks(svg, labels, ".barlayer .point path"),
+  );
+});
+
+it.each([
+  ["funnel", { type: "funnel", x: [9, 7], y: ["A", "B"] }, ".funnellayer .point path"],
+  ["histogram", { type: "histogram", orientation: "h", y: ["A", "B", "B"] }, ".barlayer .point path"],
+])("centres %s category labels on their marks", async (_name, trace, marks) => {
+  await exportChart([trace], {}, (svg) => expectCentredTicks(svg, ["A", "B"], marks));
+});
+
+it("caps the tick margin at 40% of the drawn width and keeps the full labels in hover", async () => {
+  const long = "An exceptionally long category label for this narrow horizontal chart!";
+  const width = 320;
+  await exportChart([{ type: "bar", orientation: "h", x: [7, 9], y: [long, "Short"] }], { width: 640 }, (svg, image) => {
+    const ticks = [...svg.querySelectorAll(".ytick > text")].map((tick) => tick.textContent);
+    expect(ticks).toEqual([expect.stringMatching(/^An exception.*…$/), "Short"]);
+    expect(svg.querySelector(".ytick > title[data-full-category]")?.textContent).toBe(long);
+    expect(image.title).toBe(long);
+    const subplot = svg.querySelector(".overplot > g");
+    if (!subplot) throw new Error("Expected a plot origin");
+    const [left] = translation(subplot);
+    expect(left).toBeGreaterThanOrEqual(ticks[0]!.length * 8);
+    expect(left).toBeLessThanOrEqual(width * 0.4);
+  }, width);
+});

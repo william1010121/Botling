@@ -14,7 +14,8 @@ colours from this module: `from mkplotly import C, INK, tint, ynote`. C[0]..C[5]
 purple, red and grey; INK has "text", "muted", "faint", "grid" and "surface"; tint(C[0], 0.3) is a
 translucent fill. Use only these: they are swapped for the shell's CSS variables, so the SVG switches
 theme with the page. The Botling template (page font stack, soft grid, no ticks, y labels inside the
-plot, left title + subtitle, no legend; label lines directly) is the default. Set the header with
+plot by default, centred outside labels for horizontal category charts, left title + subtitle,
+no legend; label lines directly) is the default. Set the header with
 fig.update_layout(title=dict(text=..., subtitle=dict(text=...))) and the y title with ynote(fig, "件").
 Width 640 px renders the 13-14 px text at about page size; see plotly-examples/ for six charts.
 
@@ -167,6 +168,20 @@ def render(fig, fmt, scale=1):
     return kaleido.calc_fig_sync(fig, opts=dict(format=fmt, width=w, height=h, scale=scale))
 
 
+def align_category_labels(fig):
+    """Keep horizontal category ticks centred, matching the inline Plotly template."""
+    horizontal_types = {"bar", "box", "violin", "histogram", "funnel", "waterfall"}
+    layout = fig.layout.to_plotly_json()
+    for trace in fig.data:
+        if trace.type not in horizontal_types:
+            continue
+        if (trace.orientation or ("h" if trace.type == "funnel" else "v")) != "h":
+            continue
+        key = "yaxis" + (trace.yaxis or "y")[1:]
+        if layout.get(key, {}).get("ticklabelposition") is None:
+            fig.update_layout({key: dict(ticklabelposition="outside")})
+
+
 def run_script(mode, script, args):
     import plotly.io as pio
     import mkplotly as api  # the copy the script imports
@@ -183,6 +198,7 @@ def run_script(mode, script, args):
     fig = scope.get("fig")
     if fig is None:
         sys.exit("mkplotly.py: the script left no `fig` variable")
+    align_category_labels(fig)
     return fig
 
 
