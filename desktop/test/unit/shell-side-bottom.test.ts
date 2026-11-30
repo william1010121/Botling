@@ -13,7 +13,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BotView, PluginsView } from "../../src/contract";
 import { settingsView } from "../../src/core/settings";
 import { App } from "../../src/renderer/App";
-import type { Client } from "../../src/renderer/client";
 import { WorkspaceStore, type WorkspaceView } from "../../src/renderer/store";
 import { feBuildManifestFile } from "../../fe-build-manifest.mjs";
 import { Kernel } from "../../../Web/src/plugin-kernel";
@@ -26,6 +25,7 @@ import { parseFeManifest } from "../../src/renderer/shell/inpage-loader";
 import { RegionSlot, REGION_SLOTS, type RegionEntry } from "../../src/renderer/shell/regions";
 import { ShellFrame } from "../../src/renderer/shell/ShellFrame";
 import { desktop } from "../helpers";
+import { fake, fakeClient, foreign, setReactActEnvironment } from "../helpers/typed-fakes";
 
 const manifest = parseFeManifest(JSON.parse(feBuildManifestFile(desktop).toString("utf8")));
 const shipped = manifest.plugins.find((entry) => entry.name === BOT_PANEL_PLUGIN)!;
@@ -45,7 +45,7 @@ const GOLDEN_DIR = join(desktop, "test", "fixtures", "shell-side-bottom");
 const BOT = "B0000000-0000-4000-8000-000000000001";
 const bot: BotView = { id: BOT, name: "Site", role: "manager", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
 const terminalPanel = { plugin: "botling.terminal", id: "botling.terminal.panel", title: "Terminal", toggle: "botling.terminal.toggle" };
-const pluginsView = (): PluginsView => ({ plugins: [], broken: [], host: { running: true, problem: null }, secretsProblem: null, keybindings: [], bottomPanels: [terminalPanel] }) as unknown as PluginsView;
+const pluginsView = (): PluginsView => foreign<PluginsView>({ plugins: [], broken: [], host: { running: true, problem: null }, secretsProblem: null, keybindings: [], bottomPanels: [terminalPanel] });
 
 const cleanups: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -54,7 +54,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
   document.body.innerHTML = "";
   localStorage.clear();
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;
+  setReactActEnvironment(false);
 });
 
 /** Mounts App with the terminal's panel row; `.markup()` is the page's HTML with the document's counters written as `:rN:` / `/N`. */
@@ -62,22 +62,19 @@ async function mountPage(plugins: PluginsView | null = pluginsView()) {
   localStorage.setItem("botling.mainWhiteboard", "0");
   const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
   const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({ rightPanelPinned: true }), plugins, chat: { botId: BOT, messages: [], running: null, live: [] } };
-  const store = { getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} } as unknown as WorkspaceStore;
+  const store = fake<WorkspaceStore>({ getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} });
   let pages = 0;
-  const client = {
-    request: vi.fn(async (command: any) => {
-      if (command.type === "plugins.panel") return { title: command.name, source: "", settings: {} };
-      if (command.type === "card.page") return { url: `botling-card://page/${++pages}` };
-      if (command.type === "plugins.web") return { specs: [] };
-      if (command.type === "plugins.list") return { plugins: [] }; // Plugins.tsx reads list.plugins for the frame's stamp
-      return { result: null };
-    }),
-    onEvent: () => () => {},
-  } as unknown as Client;
+  const client = fakeClient(vi.fn(async (command: { type: string; name?: unknown }) => {
+    if (command.type === "plugins.panel") return { title: command.name, source: "", settings: {} };
+    if (command.type === "card.page") return { url: `botling-card://page/${++pages}` };
+    if (command.type === "plugins.web") return { specs: [] };
+    if (command.type === "plugins.list") return { plugins: [] }; // Plugins.tsx reads list.plugins for the frame's stamp
+    return { result: null };
+  }));
   const element = document.createElement("div");
   document.body.append(element);
   const root = createRoot(element);
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   await act(async () => root.render(createElement(App, { client, store })));
   const unmount = async () => { await act(async () => root.unmount()); element.remove(); };
   cleanups.push(unmount);
@@ -189,7 +186,7 @@ describe("the regions as contributions", () => {
 describe("ShellFrame and RegionSlot", () => {
   const frame = (props: Record<string, unknown>) => createElement(ShellFrame, props as never);
   async function mountFrame(element: ReturnType<typeof createElement>) {
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    setReactActEnvironment(true);
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
@@ -224,7 +221,7 @@ describe("ShellFrame and RegionSlot", () => {
     const host = document.createElement("div");
     document.body.append(host);
     const root = createRoot(host);
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    setReactActEnvironment(true);
     const show = (text: string) => frame({ regions: { bottom: createElement("i", null, text) }, legacy: createElement("div", null, createElement(RegionSlot, { region: "bottom" })) });
     await act(async () => root.render(show("one")));
     await act(async () => root.render(show("two")));
