@@ -9,7 +9,8 @@ export function pipelineReport(run: PipelineRun): string {
   const title = `Pipeline ${run.id} · ${run.state}`;
   const statuses = run.steps.map(step =>
     `- ${step.id} · ${step.state}${step.monitor ? ` · Monitor: ${monitorSummary(step.monitor)}` : ""}`);
-  const evidence = (report?.result && report.state === "done" ? [report] : run.steps.filter(step => step.result || step.unconfirmed))
+  const completedReport = report?.state === "done" && report.result ? report : undefined;
+  const evidence = run.steps.filter(step => step.unconfirmed || (completedReport ? step === completedReport : step.result))
     .map(step => {
       const note = step.unconfirmed === "restart" ? UNCONFIRMED_RESTART : step.unconfirmed === "shutdown" ? UNCONFIRMED_SHUTDOWN : null;
       return [step.id, step.result, note !== step.result ? note : null].filter(Boolean).join("\n");

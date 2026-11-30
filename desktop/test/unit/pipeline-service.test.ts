@@ -692,3 +692,26 @@ it.each([
   await expect(restored.workflowAction("owner", id, "retry")).rejects.toThrow("cannot be retried");
   expect(fx.cards).toHaveLength(1);
 });
+
+it("includes unconfirmed shutdown evidence alongside a completed designated report", async () => {
+  let closed = 0;
+  const fx = fixture({ close: async () => {
+    if (++closed === 1) throw new Error("Adapter close failed");
+  } });
+  const { pipeline_id: id } = await fx.tool("app_pipeline_preflight", {
+    spec: { version: 1, steps: [step("a"), step("report", ["a"])], report: "report" },
+  });
+  await fx.service.workflowAction("owner", id, "request");
+  const started = fx.waitStart("a");
+  const reporting = fx.waitStart("report");
+  const terminal = deferred<string>();
+  fx.owner.report = (_id, text) => terminal.resolve(text);
+  fx.cards[0]!.choose(true);
+  await started;
+  end(fx.started[0]!.handle, "Original worker evidence");
+  await reporting;
+  end(fx.started[1]!.handle, "Designated report");
+  const report = await terminal.promise;
+  expect(report).toContain("Designated report");
+  expect(report).toContain("Original worker evidence\nWorker shutdown could not be confirmed.");
+});
