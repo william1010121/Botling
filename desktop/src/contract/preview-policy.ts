@@ -1,5 +1,5 @@
-// The page policy and the file types of Botling's local preview pages. Pure data, no imports: main's card-page.ts
-// re-exports these names and the server's file serving (server/content/serve-file.ts) reads them.
+// The page policy and the file types of Botling's local preview pages. Pure data, no imports: the server's file
+// serving (server/content/serve-file.ts) reads them.
 
 /**
  * A result page in a preview card's frame (1.x served it to WebKit with no policy): its own files and pictures
