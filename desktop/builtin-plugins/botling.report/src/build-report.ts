@@ -255,12 +255,14 @@ export async function buildReport(opts: BuildReportOptions): Promise<BuildReport
   const chartMarkup = /<(div|figure)\b([^>]*?)\sdata-(chart|plotly)\s*=\s*(?:"([^"]*)"|'([^']*)')([^>]*)>([\s\S]*?)<\/\1>/gi;
   const chartParts: string[] = [];
   let chartEnd = 0;
+  let rendererFailed = false;
   if (!errors.length) for (const match of body.matchAll(chartMarkup)) {
     const [full, tag, pre, kind, doubleQuoted, singleQuoted, post, inner] = match;
     chartParts.push(body.slice(chartEnd, match.index));
     chartEnd = match.index + full.length;
 
     const plotly = kind?.toLowerCase() === "plotly";
+    if (plotly && rendererFailed) { chartParts.push(full); continue; }
     const rel = unescHtml((doubleQuoted ?? singleQuoted ?? "").trim());
     const attrs = `${pre}${post}`;
     const labelMatch = /\baria-label=(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
@@ -287,6 +289,7 @@ export async function buildReport(opts: BuildReportOptions): Promise<BuildReport
           try {
             source = await opts.renderPlotly(prepared);
           } catch {
+            rendererFailed = true;
             throw new Error("Botling could not render the Plotly figure offline");
           }
           if (Buffer.byteLength(source) > 4 * 1024 * 1024) throw new Error("Plotly SVG exceeds 4 MiB");
@@ -431,7 +434,7 @@ export async function buildReport(opts: BuildReportOptions): Promise<BuildReport
   }
   const figBlocks = [...body.matchAll(/<(div|figure)\b[^>]*class=(["'])[^"']*\bfg\b[^"']*\2[^>]*>[\s\S]*?<\/\1>/gi)];
   for (const f of figBlocks) {
-    if (/\bdata-chart-kind="themed"/.test(f[0])) continue;
+    if (/\bdata-chart-kind="themed"|\bdata-(?:chart|plotly)\s*=/i.test(f[0])) continue;
     if (!/\bclass="[^"]*\bfg-l\b/.test(f[0]) || !/\bclass="[^"]*\bfg-d\b/.test(f[0])) {
       addWarn("a chart lacks its light (.fg-l) or dark (.fg-d) copy");
     }

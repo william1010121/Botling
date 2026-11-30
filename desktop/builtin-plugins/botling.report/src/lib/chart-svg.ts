@@ -22,13 +22,13 @@ const PAGE_FONT = /^\s*var\(--(?:sys|mono)\b/i;
 const PAINT = new Set(["fill", "stroke", "color", "stop-color", "flood-color", "lighting-color"]);
 const SVG_CSS = new Set([
   ...PAINT,
-  "opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "fill-rule", "clip-rule", "clip-path", "mask",
+  "opacity", "fill-opacity", "stroke-opacity", "stop-opacity", "fill-rule", "clip-rule", "clip-path", "mask", "filter",
   "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-dasharray", "stroke-dashoffset", "stroke-miterlimit",
   "marker-start", "marker-mid", "marker-end", "paint-order", "vector-effect", "shape-rendering",
-  "font-family", "font-size", "font-weight", "font-style", "font-variant", "text-anchor", "text-decoration",
+  "font-family", "font-size", "font-weight", "font-style", "font-variant", "font-variant-numeric", "text-anchor", "text-decoration",
   "letter-spacing", "word-spacing", "white-space", "dominant-baseline", "alignment-baseline", "baseline-shift",
   "text-shadow", "text-rendering", "pointer-events", "cursor", "display", "visibility", "overflow",
-  "transform", "transform-origin", "isolation", "mix-blend-mode",
+  "transform", "transform-origin", "isolation", "mix-blend-mode", "box-sizing",
 ]);
 type MapPaint = (value: string) => string;
 
@@ -75,6 +75,8 @@ function cleanDecls(css: string, prefix: string, removed: Set<string>, mapPaint?
     const value = decl.slice(colon + 1).trim();
     if (unsafeCss(decl)) { removed.add("unsafe CSS"); continue; }
     if (prop === "font-family" && !PAGE_FONT.test(value)) continue;
+    // Plotly's Sankey wrapper writes these defaults into its export.
+    if ((prop === "position" && (value === "relative" || value === "absolute")) || (prop === "left" && value === "0px")) continue;
     if (!SVG_CSS.has(prop)) { removed.add(`CSS ${prop}`); continue; }
     const paint = mapPaint && PAINT.has(prop) ? mapPaint(value) : value;
     kept.push(`${prop}:${prefixUrls(paint, prefix)}`);
@@ -182,6 +184,7 @@ export function sanitizeChartSvg(source: string, prefix: string, opts: { extraCl
       const key = attr.toLowerCase();
       const value = a[2] ?? a[3] ?? a[4] ?? "";
       if (key.startsWith("on")) { removed.add("event handler"); continue; }
+      if (key === "xml:base") { removed.add("external base"); continue; }
       if (key === "href" || key === "xlink:href") {
         if (!value.trim().startsWith("#")) { removed.add("external link"); continue; }
         attrs.push(`${attr}="#${prefix}${escAttr(value.trim().slice(1))}"`);
@@ -193,7 +196,7 @@ export function sanitizeChartSvg(source: string, prefix: string, opts: { extraCl
         if (css) attrs.push(`style="${escAttr(css)}"`);
         continue;
       }
-      if (/javascript:|data:/i.test(value) || (SVG_CSS.has(key) && unsafeCss(value))) { removed.add("unsafe attribute"); continue; }
+      if (/javascript:|data:/i.test(value) || ((SVG_CSS.has(key) || /url\s*\(/i.test(value)) && unsafeCss(value))) { removed.add("unsafe attribute"); continue; }
       if (key === "id") {
         const id = `${prefix}${value}`;
         if (isRoot) rootId = id;

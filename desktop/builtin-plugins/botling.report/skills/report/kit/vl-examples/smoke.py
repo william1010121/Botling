@@ -28,6 +28,7 @@ def png_info(data):
 def check_svg(path):
     root = ElementTree.parse(path).getroot()
     assert root.tag == f"{SVG_NS}svg" and "viewBox" in root.attrib
+    assert root.attrib.get("data-botling-chart") == "vega"
     assert any(element.text for element in root.iter(f"{SVG_NS}text"))
     for tag in ("script", "style", "font", "font-face"):
         assert next(root.iter(f"{SVG_NS}{tag}"), None) is None

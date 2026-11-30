@@ -79,6 +79,9 @@ export function createPlotlyRenderer(
         try {
           await Plotly.newPlot(chart, data, layout, { staticPlot: true, displayModeBar: false });
           return await Plotly.toImage(chart, { format: "svg", width: layout.width, height: layout.height });
+        } catch {
+          // Chromium's rejected executeJavaScript promise is reserved for a host failure.
+          return null;
         } finally {
           Plotly.purge(chart);
           chart.replaceChildren();

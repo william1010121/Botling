@@ -10,10 +10,10 @@ import { desktop, tempDir } from "../helpers";
 
 const PLUGIN = join(desktop, "builtin-plugins", "botling.report");
 const FIGURE = JSON.stringify({ data: [{ type: "bar", x: ["甲"], y: [7] }], layout: { width: 640 } });
-const ART = '<svg viewBox="0 0 640 370"><defs><clipPath id="guide"><rect width="640" height="370"/></clipPath></defs>' +
+const ART = '<svg xml:base="https://example.invalid" viewBox="0 0 640 370"><defs><clipPath id="guide"><rect width="640" height="370"/></clipPath></defs>' +
   '<script>unexpected()</script><g clip-path="url(#guide)"><text style="fill:rgb(28,28,31);font-family:foreign">#1c1c1f</text>' +
   '<rect fill="rgba(47,111,224,0.25)" style="cursor:image-set(&quot;https://example.invalid/a&quot; 1x)" onload="unexpected()"/>' +
-  '<path style="fill:u&#114;l(https://example.invalid/b)" stroke="rgb(178, 106, 0)"/></g></svg>';
+  '<path filter="u&#114;l(https://example.invalid/f)" style="fill:u&#114;l(https://example.invalid/b)" stroke="rgb(178, 106, 0)"/></g></svg>';
 
 function setup() {
   const dir = tempDir("report-plotly");
@@ -75,9 +75,13 @@ describe("offline Plotly reports", () => {
     writeBody("figure.json");
     await expectFailure("run Botling --build-report");
     expect(render).not.toHaveBeenCalled();
+    writeFileSync(body, readFileSync(body, "utf8").replace("</main>",
+      '<div class="fg" data-plotly="figure.json" aria-label="第二張"></div></main>'));
     render.mockRejectedValueOnce(new Error("untrusted figure payload"));
     await expectFailure("could not render the Plotly figure offline", render);
     expect(stdout.mock.lastCall![0]).not.toContain("untrusted figure payload");
+    expect(render).toHaveBeenCalledTimes(1);
+    writeBody("figure.json");
     render.mockResolvedValueOnce(" ".repeat(4 * 1024 * 1024 + 1));
     await expectFailure("SVG exceeds 4 MiB", render);
   });
