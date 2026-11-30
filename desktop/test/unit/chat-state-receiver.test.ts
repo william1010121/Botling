@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { beforeAll, expect, it, vi } from "vitest";
 import { EditorView } from "@codemirror/view";
 import { PluginHost } from "../../../Web/src/plugins";
-import { APP_ORIGIN, type ShellMessage } from "../../src/renderer/chat-frame/protocol";
+import { APP_ORIGIN, type FrameMessage, type ShellMessage } from "../../src/renderer/chat-frame/protocol";
 import { ChatStateChannel, type ChatPacket } from "../../src/renderer/chat-state-channel";
 import { chatState } from "../../src/renderer/payload";
 import type { BotView } from "../../src/contract";
@@ -141,4 +141,56 @@ it("cancels queued history loading on a same-bot subagent delta and resets the w
     expect(rows()[0].classList.contains("sub-work")).toBe(false);
     expect(rows()[0].getAttribute("data-id")).toBe("life100");
   } finally { vi.unstubAllGlobals(); }
+});
+
+it("restores a planning panel after workflow availability changes in chat state deltas", async () => {
+  const receive = (message: ShellMessage) => window.dispatchEvent(new MessageEvent("message", { source: window.parent, origin: APP_ORIGIN, data: message }));
+  const workflowBot = { ...bot, id: "workflow-lifecycle" };
+  const initial = chatState(workflowBot, { botId: workflowBot.id, messages: [], running: null, live: [] });
+  let enabled = true;
+  const channel = new ChatStateChannel(() => ({
+    ...initial, state: { ...initial.state, workflowEnabled: enabled }, libraryVersion: 1, resyncs: 1,
+  }), receive);
+  type WorkflowCall = Extract<FrameMessage, { botling: "workflow" }>;
+  const plans: WorkflowCall[] = [];
+  let pollSent!: (call: WorkflowCall) => void;
+  const poll = new Promise<WorkflowCall>(resolve => { pollSent = resolve; });
+  const send = vi.spyOn(window.parent, "postMessage").mockImplementation((message: FrameMessage) => {
+    if (message.botling !== "workflow") return;
+    if (message.command.type === "workflow.plan") plans.push(message);
+    if (message.command.type === "workflow.status") {
+      if (message.command.request) pollSent(message);
+      else receive({ botling: "workflowReply", id: message.id, status: { kind: "idle", version: "" } });
+    }
+  });
+  try {
+    channel.flush();
+    const button = document.querySelector<HTMLButtonElement>(".workflow-open")!;
+    button.click();
+    const draft = document.querySelector<HTMLTextAreaElement>(".wf-goal")!;
+    draft.value = "Check the state deltas";
+    draft.dispatchEvent(new Event("input"));
+    document.querySelector<HTMLButtonElement>(".wf-primary")!.click();
+    expect(plans).toHaveLength(1);
+
+    enabled = false;
+    channel.flush();
+    expect(button.hidden).toBe(true);
+    expect(document.querySelector(".workflow-popover")).toBeNull();
+    enabled = true;
+    channel.flush();
+    expect(document.querySelector(".wf-status[role=status]")).not.toBeNull();
+    expect(document.querySelector(".wf-goal-line")?.textContent).toBe(draft.value);
+
+    receive({ botling: "workflowReply", id: plans[0].id });
+    const call = await poll;
+    expect(call.command).toMatchObject({ type: "workflow.status", botId: workflowBot.id, request: plans[0].command.request });
+    expect(plans).toHaveLength(1);
+    document.querySelector<HTMLButtonElement>(".wf-ghost")!.click();
+    expect(document.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe(draft.value);
+  } finally {
+    enabled = false;
+    channel.flush();
+    send.mockRestore();
+  }
 });
