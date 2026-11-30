@@ -6,8 +6,9 @@
 import { fileAt, groupOf, isTestFile, lineOf, makeResult, stripComments } from "../lib.mjs";
 
 const R = "desktop/src/renderer/";
-// The main-process half of the md-link check reads main.ts while card F3 moves its commands: reported, not failing.
-const PENDING = { "md-link-preview-main": "F3" };
+// Checks reported but not failing while another card moves the code they read: { key: "<card>" }. Empty (F3 is merged and the
+// md-link check finds main's helpers in main/commands/ too).
+const PENDING = {};
 // Code that may move between App.tsx and renderer/app/* (F2), or main.ts and main/commands/* (F3), is looked for in the group.
 const isAppPage = (p) => (p === `${R}App.tsx` || p.startsWith(`${R}app/`)) && !isTestFile(p) && /\.tsx?$/.test(p);
 const isMainSide = (p) => (p === "desktop/src/main/main.ts" || p.startsWith("desktop/src/main/commands/")) && !isTestFile(p);
@@ -96,9 +97,9 @@ export default {
     };
 
     // Markdown links: main opens chat links by linkOpenWay and draws the preview through one shared helper.
-    has("md-link-preview-main", sliceIn("md-link-preview-main", mainG, "async function openOrdinaryLink", "async function openPluginLink"), ["linkOpenWay(", "markdownPreview("]);
-    has("md-link-preview-main", sliceIn("md-link-preview-main", mainG, "async function openPluginLink", "async function openLink("), ["markdownPreview("]);
-    has("md-link-preview-main", sliceIn("md-link-preview-main", mainG, "async function openResult", "async function openOrdinaryLink"), ["markdownLinkPath(", "markdownPreview("]);
+    has("md-link-preview", sliceIn("md-link-preview", mainG, "async function openOrdinaryLink", "async function openPluginLink"), ["linkOpenWay(", "markdownPreview("]);
+    has("md-link-preview", sliceIn("md-link-preview", mainG, "async function openPluginLink", "async function openLink("), ["markdownPreview("]);
+    has("md-link-preview", sliceIn("md-link-preview", mainG, "async function openResult", "async function openOrdinaryLink"), ["markdownLinkPath(", "markdownPreview("]);
     has("md-link-preview", sliceIn("md-link-preview", appG, "const openResult = useCallback", null), [/previewURL/, /openReport\(/]);
     const hooks = source("md-link-preview", `${R}app-hooks.ts`);
     if (hooks) has("md-link-preview", slice("md-link-preview", hooks, 'command.id === "botling.openLink"', 'command.id === "botling.openTab"'), [/previewURL/, /openReport\(/]);

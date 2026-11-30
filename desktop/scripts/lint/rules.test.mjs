@@ -11,16 +11,33 @@ const byId = (id) => rules.find((r) => r.id === id);
 const baseFiles = loadFiles();
 const ctx = loadContext();
 
-/** Run one rule with `edit(text)` applied to the file at `path` (or `edit` on the asset); returns the finding keys. */
+/**
+ * App.tsx (main.ts) may have been split into renderer/app/* (main/commands/*): an edit aimed at it is applied to the first file of
+ * that group whose text it fits (an edit that needs an anchor throws when the anchor is not there). Returns [path, editedText].
+ */
+function edited(path, edit) {
+  const group = path === "desktop/src/renderer/App.tsx" ? baseFiles.filter((f) => f.path === path || f.path.startsWith("desktop/src/renderer/app/"))
+    : path === "desktop/src/main/main.ts" ? baseFiles.filter((f) => f.path === path || f.path.startsWith("desktop/src/main/commands/"))
+    : baseFiles.filter((f) => f.path === path);
+  assert.ok(group.length > 0, `${path} exists`);
+  group.sort((a, b) => (a.path === path ? -1 : b.path === path ? 1 : 0)); // the named file first
+  for (const f of group) {
+    let text;
+    try { text = edit(f.text); } catch { continue; }
+    if (text !== f.text) return [f.path, text];
+  }
+  assert.fail(`no file of the group of ${path} fits this edit`);
+}
+/** Run one rule with `edit(text)` applied to the file at `path` (or its group); returns the failing keys. */
 function keysAfter(id, path, edit) {
-  const files = baseFiles.map((f) => (f.path === path ? { ...f, text: edit(f.text) } : f));
-  assert.ok(files.some((f) => f.path === path) && baseFiles.find((f) => f.path === path).text !== edit(baseFiles.find((f) => f.path === path).text), `edit changes ${path}`);
+  const [at, text] = edited(path, edit);
+  const files = baseFiles.map((f) => (f.path === at ? { ...f, text } : f));
   return Object.keys(runRules([byId(id)], files, ctx)[id].counts);
 }
 /** The pending findings (reported, not failing) after the edit, as unique `key:card` strings. */
 function pendingAfter(id, path, edit) {
-  const files = baseFiles.map((f) => (f.path === path ? { ...f, text: edit(f.text) } : f));
-  assert.ok(baseFiles.find((f) => f.path === path).text !== edit(baseFiles.find((f) => f.path === path).text), `edit changes ${path}`);
+  const [at, text] = edited(path, edit);
+  const files = baseFiles.map((f) => (f.path === at ? { ...f, text } : f));
   const res = runRules([byId(id)], files, ctx)[id];
   assert.deepEqual(Object.keys(res.counts), [], "a pending check must not fail");
   return [...new Set((res.pending ?? []).map((v) => `${v.key}:${v.card}`))];
@@ -103,16 +120,16 @@ test("renderer-wiring: column order mirrors App.tsx", () => {
 });
 
 test("main-wiring: startup order, paint chain, hardening, windows", () => {
-  assert.deepEqual(pendingAfter("main-wiring", M, without(["configureHiddenApp(app);", ""])), ["hidden-app-first:F3"]);
-  assert.deepEqual(pendingAfter("main-wiring", M, without(["app.whenReady().then(async () => {", 'app.whenReady().then(async () => {\n  void core.call({ type: "settings.get" });'])), ["settings-after-core-start:F3"]);
-  assert.deepEqual(pendingAfter("main-wiring", M, without(["window.setBackgroundColor(color)", "window.noop(color)"])), ["paint-chain:F3"]);
-  assert.deepEqual(pendingAfter("main-wiring", M, without(['nativeTheme.on("updated", paintBackgrounds)', "void 0"])), ["paint-chain:F3"]);
-  assert.deepEqual(pendingAfter("main-wiring", M, without(["background:()=>windowBackground(appDark())", "background:()=>'#000'"])), ["paint-chain:F3"]);
-  assert.deepEqual(pendingAfter("main-wiring", M, without(['? "hiddenInset"', '? "default"'])), ["traffic-light:F3"]);
-  assert.deepEqual(pendingAfter("main-wiring", M, append("win.setWindowButtonPosition({ x: 1, y: 1 });")), ["traffic-light:F3"]);
-  assert.deepEqual(pendingAfter("main-wiring", "desktop/src/main/browser-host.ts", append("const o = { trafficLightPosition: { x: 1, y: 1 } };")), ["traffic-light:F3"]);
-  assert.deepEqual(pendingAfter("main-wiring", M, without(["owned: ownedContents(contents)", "owned: true"])), ["harden-owned:F3"]);
-  assert.deepEqual(pendingAfter("main-wiring", M, without(["backgroundColor: windowBackground(appDark()), show: false,", "backgroundColor: windowBackground(appDark()),"])), ["window-show-false:F3"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["configureHiddenApp(app);", ""])), ["hidden-app-first"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["app.whenReady().then(async () => {", 'app.whenReady().then(async () => {\n  void core.call({ type: "settings.get" });'])), ["settings-after-core-start"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["window.setBackgroundColor(color)", "window.noop(color)"])), ["paint-chain"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(['nativeTheme.on("updated", paintBackgrounds)', "void 0"])), ["paint-chain"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["background:()=>windowBackground(appDark())", "background:()=>'#000'"])), ["paint-chain"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(['? "hiddenInset"', '? "default"'])), ["traffic-light"]);
+  assert.deepEqual(keysAfter("main-wiring", M, append("win.setWindowButtonPosition({ x: 1, y: 1 });")), ["traffic-light"]);
+  assert.deepEqual(keysAfter("main-wiring", "desktop/src/main/browser-host.ts", append("const o = { trafficLightPosition: { x: 1, y: 1 } };")), ["traffic-light"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["owned: ownedContents(contents)", "owned: true"])), ["harden-owned"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["backgroundColor: windowBackground(appDark()), show: false,", "backgroundColor: windowBackground(appDark()),"])), ["window-show-false"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append('import "../main/main";')), ["main-v3-electron-free"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append("const w = BrowserWindow;")), ["main-v3-electron-free"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append('const lazy = require("../main/hidden-mode");')), []);
@@ -145,8 +162,8 @@ test("layer-imports: Web/host may import only desktop/src/contract/plugin-events
 
 test("app-wiring: each dropped wiring check fails when its code changes", () => {
   const ui = (path, ...edits) => keysAfter("app-wiring", path, without(...edits));
-  assert.deepEqual(pendingAfter("app-wiring", M, without(["linkOpenWay(", "linkOpenWayX("])), ["md-link-preview-main:F3"]);
-  assert.deepEqual(pendingAfter("app-wiring", M, (t) => t.replace(/markdownLinkPath\(/g, "mdPath(")), ["md-link-preview-main:F3"]);
+  assert.deepEqual(keysAfter("app-wiring", M, without(["linkOpenWay(", "linkOpenWayX("])), ["md-link-preview"]);
+  assert.deepEqual(keysAfter("app-wiring", M, (t) => t.replace(/markdownLinkPath\(/g, "mdPath(")), ["md-link-preview"]);
   assert.deepEqual(ui(`${R}App.tsx`, ["const openResult = useCallback", "const openResult2 = useCallback"]), ["md-link-preview"]);
   assert.deepEqual(keysAfter("app-wiring", `${R}app-hooks.ts`, (t) => t.replace(/previewURL/g, "previewHref")), ["md-link-preview"]);
   assert.deepEqual(ui(`${R}App.tsx`, ["<ChatBody docked={noteDocked}>", "<ChatBody>"]), ["note-dock"]);
@@ -197,7 +214,7 @@ test("risky-apis: counts per area, native realpath and tests are fine", () => {
 test("renderer-wiring: F2 rules (tab address, chat header views, composer bar view)", () => {
   const app = `${R}App.tsx`;
   assert.deepEqual(keysAfter("renderer-wiring", app, without(["url: browserTabAddress(tab) ?? tab.url", "url: tab.url"])), ["browser-tab-address"]);
-  assert.deepEqual(keysAfter("renderer-wiring", app, without(["tabActions={browserTabActions(browserPlugins(view.plugins), browserTabAddress(", "tabActions={browserTabActions(browserPlugins(view.plugins), ("])), ["browser-tab-address"]);
+  assert.deepEqual(keysAfter("renderer-wiring", app, (t) => t.replace(/(tabActions=\{browserTabActions\(browserPlugins\(view\.plugins\),\s*)browserTabAddress\(/, "$1(")), ["browser-tab-address"]);
   assert.deepEqual(keysAfter("renderer-wiring", app, without(["views={view.plugins?.chatHeaderViews ?? []}", "views={[]}"])), ["chat-header-views"]);
   assert.deepEqual(keysAfter("renderer-wiring", app, without(["useComposerBarView(view.plugins, bot && !web ? bot : null)", "useComposerBarView(view.plugins, bot)"])), ["composer-bar-view"]);
   assert.deepEqual(keysAfter("renderer-wiring", app, append("const old = composerBarFor(view);")), ["composer-bar-view"]);
@@ -214,7 +231,7 @@ test("renderer-wiring / app-wiring: the app page may move into renderer/app/ and
   const mainMoved = moved(M, "desktop/src/main/commands/links.ts");
   assert.deepEqual(runRules([byId("app-wiring")], mainMoved, ctx)["app-wiring"].violations.map((v) => v.message), []);
   // ...and with the code gone from the whole group, they fail.
-  const gone = baseFiles.map((f) => (f.path === `${R}App.tsx` ? { ...f, text: "export {};\n" } : f));
+  const gone = baseFiles.map((f) => (f.path === `${R}App.tsx` || f.path.startsWith(`${R}app/`) ? { ...f, text: "export {};\n" } : f));
   const keys = Object.keys(runRules([byId("renderer-wiring"), byId("app-wiring")], gone, ctx)["renderer-wiring"].counts);
   assert.ok(["discuss-wiring", "bot-settings-relay", "column-order", "browser-tab-address", "chat-header-views", "composer-bar-view"].every((k) => keys.includes(k)), keys.join(","));
 });
@@ -239,9 +256,9 @@ test("bot-set-accessor: a bridge setter fails, the listed settings.ts exception 
 });
 
 test("pending findings are reported by the runner and never fail the check", () => {
-  const rule = byId("main-wiring");
-  const files = baseFiles.map((f) => (f.path === M ? { ...f, text: f.text.replace("configureHiddenApp(app);", "") } : f));
-  const res = runRules([rule], files, ctx);
-  assert.deepEqual(res["main-wiring"].pending.map((p) => p.card), ["F3"]);
-  assert.deepEqual(res["main-wiring"].counts, {});
+  const rule = byId("renderer-wiring");
+  const files = baseFiles.map((f) => (f.path === `${R}chat-frame/ChatFrame.tsx` ? { ...f, text: f.text.replace("chatStyle: chatStyleSetting(current.settings)", "chatStyle: null") } : f));
+  const res = runRules([rule], files, ctx)["renderer-wiring"];
+  assert.deepEqual(res.pending.map((p) => [p.key, p.card]), [["chat-style-wired", "F4"]]);
+  assert.deepEqual(res.counts, {});
 });
