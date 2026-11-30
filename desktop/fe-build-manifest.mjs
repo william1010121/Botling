@@ -5,25 +5,16 @@
 // The list is built from the folder src/renderer/plugins/*: every sub-folder with an index.ts is one
 // in-page plugin, named "botling.<folder>", with the hash of the whole folder (C14, the rule of the plugin catalog's
 // `folderHash`, core/plugins/catalog.ts). A card that adds a plugin adds its folder and nothing else; no shared list.
-import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative, resolve, sep } from "node:path";
+import { existsSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { fsTree, shellInputs, shellManifest } from "./fe-shell-manifest.mjs";
+import { folderHash } from "./scripts/lib/folder-hash.mjs";
 
 export const FE_MANIFEST_FILE = "fe-build-manifest.json";
 export const INPAGE_PLUGINS_DIR = "src/renderer/plugins";
 
-const sha = (data) => createHash("sha256").update(data).digest("hex");
-
-function listFiles(dir) {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? listFiles(join(dir, entry.name)) : [join(dir, entry.name)]));
-}
-
-/** The folder hash of the plugin catalog (build-index.mjs): "<path>\0<sha256 of the file>\n" per file, sorted by path, hashed again. */
-export function folderHash(dir) {
-  const files = listFiles(dir).map((file) => relative(dir, file).split(sep).join("/")).sort();
-  return sha(files.map((file) => `${file}\0${sha(readFileSync(join(dir, file)))}\n`).join(""));
-}
+// The folder hash of the plugin catalog is written once in scripts/lib/folder-hash.mjs; this file keeps exporting it.
+export { folderHash };
 
 /** The in-page plugin folders under `root`/src/renderer/plugins: [{ name, folder }], sorted by name. */
 export function inpagePluginFolders(root) {
