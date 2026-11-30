@@ -95,7 +95,12 @@ const REPLY_VISUALS = lines(
   "```block",
   '{"type":"kpi","title":"Review","items":[{"label":"Passed","value":7}]}',
   "```",
-  "Place each block where it helps, and replace example values with the actual data.",
+  'For plans, schedules or progress over time, prefer a Gantt (`timeline` with start/end and dependencies in `after`). Use a flowchart only when there is no time dimension.',
+  'Label estimated times ESTIMATED (in the reply language). When dates are unknown, use relative numbers with unit day or week. Never invent precise dates.',
+  "```block",
+  '{"type":"timeline","title":"Release (ESTIMATED)","unit":"day","items":[{"label":"Build","start":0,"end":2},{"label":"Review","start":2,"end":3,"after":["Build"]}]}',
+  "```",
+  "Place each block where it helps, and replace the example values with grounded data or labeled estimates.",
 );
 
 // ---------------------------------------------------------------- work

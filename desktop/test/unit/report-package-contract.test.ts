@@ -39,6 +39,9 @@ describe("report package content", () => {
     }
     const freeGuide = readFileSync(new URL("guide.md", folder), "utf8");
     expect(freeGuide).toContain("--diagram");
+    expect(freeGuide).toContain("優先用甘特圖");
+    expect(freeGuide).toContain("標出任務起訖與相依關係");
+    expect(freeGuide).toContain("切勿編造精確日期");
     expect(freeGuide).toContain("shot.py");
     expect(freeGuide).toContain("ml-experiments.md");
     expect(freeGuide).toContain("架構或概念");

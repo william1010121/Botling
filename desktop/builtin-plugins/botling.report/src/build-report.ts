@@ -10,7 +10,7 @@ import { renderDiagram } from "./diagram";
 import { sanitizeChartSvg } from "./lib/chart-svg";
 import { MAX_FIGURE_BYTES, preparePlotlyFigure, themePlotlyPaint, type PlotlyRenderResult } from "./lib/plotly-figure";
 import { handwritingCss } from "./lib/handwriting";
-import { SKETCH_CSS } from "./lib/sketch";
+import { DIAGRAM_CSS } from "./lib/sketch";
 
 const MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -466,7 +466,7 @@ export async function buildReport(opts: BuildReportOptions): Promise<BuildReport
   }
 
   // 7. Assemble final self-contained HTML inside shell.html.
-  const diagramStyle = diagramCount ? SKETCH_CSS + handwritingCss(body) : "";
+  const diagramStyle = diagramCount ? DIAGRAM_CSS + handwritingCss(body) : "";
   const lightboxTag = /\bdata-zoom\b/.test(body) ? `<script>${LIGHTBOX_JS}</script>` : "";
   let out = shellHtml
     .replace("{{TITLE}}", () => escHtml(title))

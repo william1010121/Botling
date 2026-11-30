@@ -1,3 +1,4 @@
+import { isChatDiagram, isChatDiagramId, isDiagramSource } from "../../contract/chat-diagram";
 // The reused chat page in a frame: the app page's side of it (moved out of App.tsx; the lines below are unchanged).
 import { chatAnswerCommand, sendChatAnswer } from "./card-answer";
 import { composerBarMessage } from "../ComposerBar";
@@ -318,6 +319,20 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         composerReply(false, wire ? wire.message : error instanceof Error ? error.message : String(error)); onError(error);
       };
       switch (action?.type) {
+        case "renderChatDiagram": {
+          const { id, source } = action;
+          if (!isChatDiagramId(id) || !isDiagramSource(source)) return;
+          const render = (window as unknown as { botling?: { renderChatDiagram?: (source: string) => Promise<unknown> } }).botling?.renderChatDiagram;
+          const start = nativeEditor()?.current();
+          const reply = (value: unknown) => {
+            const current = nativeEditor()?.current();
+            if (start?.documentGeneration !== current?.documentGeneration || start?.surfaceId !== current?.surfaceId) return;
+            postToChat({ botling: "chatDiagram", id, value: isChatDiagram(value) ? value : null });
+          };
+          if (render) void render(source).then(reply, () => reply(null));
+          else reply(null);
+          return;
+        }
         case "composerQuoteResult":
           chatQuoteAnswered(action.requestID, action.inserted);
           return;

@@ -1,3 +1,5 @@
+import { CHAT_DIAGRAM_CHANNEL } from "../contract/chat-diagram";
+import { createChatDiagramRenderer, isChatDiagramSender } from "./chat-diagram";
 import { isInlineVisualUrl } from "../editor-host-wire";
 // Electron main: thin. It owns windows, sessions and protocols, checks every IPC message (who sent
 // it and what it is), and relays the rest to the core process. It runs no agents and keeps no chat.
@@ -182,6 +184,11 @@ if (!shotMode && !app.requestSingleInstanceLock({ dataDir })) {
 let mainWindow: BrowserWindow | null = null;
 const openingWindows = new WeakMap<BrowserWindow, Promise<boolean>>();
 const appContents = new Set<number>();
+const renderChatDiagram = createChatDiagramRenderer(builtinPluginsDir);
+ipcMain.handle(CHAT_DIAGRAM_CHANNEL, (event, source: unknown) => {
+  if (!isChatDiagramSender(event, appContents, `${APP_ORIGIN}/index.html`)) return null;
+  return renderChatDiagram(source);
+});
 
 // The application menu's accelerators follow Settings > Shortcuts; rebuilt whenever they change.
 let shortcutOverrides: unknown = {};

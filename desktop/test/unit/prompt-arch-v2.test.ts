@@ -232,6 +232,16 @@ describe("what the sections say", () => {
     expect(text).not.toContain("app_component_usage");
   });
 
+  it.each(["claude", "codex", "agy"] as const)("gives %s the same schedule and estimate rules", (engine) => {
+    const reply = section("reply", textOf("manager", { engine }));
+    expect(reply).toContain("prefer a Gantt");
+    expect(reply).toContain("dependencies in `after`");
+    expect(reply).toContain("only when there is no time dimension");
+    expect(reply).toContain("Label estimated times ESTIMATED");
+    expect(reply).toContain("Never invent precise dates");
+    expect(reply).toMatch(/```block\n\{"type":"timeline".*"after":\["Build"\]\}.*\n```/);
+  });
+
   it("B8: the language of the user's latest message, the last message's for a turn the app started, the app language only as the fallback", () => {
     expect(section("reply")).toContain("Reply in the language of the user's latest message (a turn the app started: of their last one), choice labels included");
     expect(text).toContain("App language (fallback when the user has not written yet): English");

@@ -205,3 +205,7 @@
 .md-report-frame { display: block; width: 100%; min-width: 0; border: 0; }
 [data-plot-state="pending"] > .md-report-frame { position: absolute; top: 0; left: 0; opacity: 0; pointer-events: none; }
 .md-plot-sheet .md-report-card { position: relative; }
+
+/* Match report diagrams at intrinsic size, keeping labels readable in narrow chat columns. */
+.md-diagram-scroll{overflow-x:auto;padding-block:3px}
+.md-diagram-scroll > img.plot-svg{display:block;width:auto;height:auto;max-width:none;margin-inline:auto}

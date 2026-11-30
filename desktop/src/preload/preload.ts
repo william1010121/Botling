@@ -3,6 +3,7 @@
 // stays tiny on purpose so there is little privileged code to get wrong.
 import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 import {editorBridge} from "./editor-bridge";
+import { CHAT_DIAGRAM_CHANNEL, isDiagramSource } from "../contract/chat-diagram";
 import { BROWSER_CHANNEL } from "../browser-wire";
 
 const browserListeners = new Set<(message: unknown) => void>();
@@ -15,6 +16,9 @@ ipcRenderer.on("botling:message", (_event, message: unknown) => {
 
 contextBridge.exposeInMainWorld("botling", Object.freeze({
   protocol: 2,
+  ...(process.isMainFrame ? { renderChatDiagram: (source: unknown) =>
+    isDiagramSource(source) ? ipcRenderer.invoke(CHAT_DIAGRAM_CHANNEL, source) : Promise.resolve(null),
+  } : {}),
   ...(process.isMainFrame ? { shortcuts: Object.freeze({
     /** Settings > Shortcuts is recording a key: main takes the menu's accelerators off meanwhile. */
     suspend: (on: boolean) => ipcRenderer.send('botling:shortcuts:suspend', on === true),

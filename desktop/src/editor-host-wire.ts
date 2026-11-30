@@ -1,3 +1,4 @@
+import {isChatDiagram,isChatDiagramId} from "./contract/chat-diagram";
 // Native-editor transport. Never a core-command or editing-event bridge.
 import {isPreviewRequest,validCardPreviewFields} from './contract/card-preview';
 import {FILE_DATA_LIMIT} from './contract/editor-card';
@@ -88,6 +89,7 @@ export function editorMessageAllowed(direction:'up'|'down',value:unknown):boolea
  // The component tokens plugins set (chat-frame/entry.ts, Web/src/component-tokens.ts): down, the whole set, at most 64 names and short values.
  if(direction==='down'&&value.botling==='componentTokens')return keys(value,['botling','tokens'])&&object(value.tokens)&&Object.keys(value.tokens).length<=64
   &&Object.entries(value.tokens).every(([name,token])=>name.length<=64&&typeof token==='string'&&token.length<=100);
+ if(direction==='down'&&value.botling==='chatDiagram')return keys(value,['botling','id','value'])&&isChatDiagramId(value.id)&&(value.value===null||isChatDiagram(value.value));
  if(direction==='down')return ['shortcuts','state','stateDelta','answerWithSaved','page','plugins','hostReply','taskOutput','detailReply','spec','focus'].includes(value.botling);
  switch(value.botling){
   case 'action':return object(value.action)&&typeof value.action.type==='string'&&value.action.type.length<=80
