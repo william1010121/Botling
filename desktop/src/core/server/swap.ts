@@ -13,8 +13,6 @@ export type SwapHost = Readonly<Pick<Core, "bots" | "event" | "log" | "options">
 export class CoreSwap {
   constructor(private readonly host: SwapHost) {}
 
-
-
   /** Drained for a swap: quitting now hands over instead of tidying. */
   swapping = false;
 
