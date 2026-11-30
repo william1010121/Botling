@@ -6,7 +6,7 @@
 
 - **Engine integration & capabilities:** read `docs/engine-contract.md` before changing engine adapters, prompts, or app tools. All new Botling features go through Botling MCP by default; gate optional per-engine features on capability flags rather than adding engine-specific hacks to core.
 
-- **Built-in plugin & distributed surface tiers:** read `docs/plugin-tiers.md` before changing built-in plugins or cross-machine surfaces. Tier 1 plugins are actively evolved; Tier 2 plugins and distributed extensions are maintenance-frozen (severe regression/security bugfixes only, no new features or cross-app UI micro-tuning).
+- **Built-in plugin & distributed surface tiers:** read `docs/plugin-tiers.md` before changing built-in plugins or cross-machine surfaces. Tier 1 plugins are actively evolved; Tier 2 plugins and distributed extensions are maintenance-frozen, **except** the SSH-managed remote `botlingd`, which is Tier 1 (see `docs/plugin-tiers.md`) (severe regression/security bugfixes only, no new features or cross-app UI micro-tuning).
 
 - **Where is this symbol:** `node desktop/scripts/where.mjs <name>` (definitions with file:line, kind and signature, and up to 40 references; `--exports <file>` for one file's exports; `--json`). Read only, about half a second. Use it before grepping for a symbol.
 
@@ -27,6 +27,7 @@
     persistence/data-integrity, or network/RPC protocol boundaries — general UI, CSS, copy/prompts, layout, docs, and
     non-security plugin changes skip mutation checks, see `CS-03` / `L-010`); fix round 1; re-review none of its own
     (it reads the fix round's result). `npm run build` on the Mac does not count.
+  - User decision 2026-12-01: for narrow-interface refactor cards (`XHost = Readonly<Pick<…>>`), `--typecheck-only` runs do not count toward the limits above.
   - Over the limit: stop and say so in your report; do not rerun. A run lost to an ssh drop or that returned no
     result does not count.
   - A `remote-test.sh` call answered from the memo (`remote-test: cached result from …`, nothing was run) does not

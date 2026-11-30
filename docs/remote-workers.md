@@ -1,3 +1,5 @@
+> **Obsolete since 2026-11-27 (code removed); the current design is `docs/remote-server-ssh.md`.**
+
 # Workers on other machines
 
 A Claude worker can run on another computer while the bot that started it stays in Botling. The coordinator passes

@@ -4,7 +4,9 @@ Botling uses [semantic versioning](https://semver.org): a new feature bumps the 
 version, a fix alone bumps the patch. Pushing a tag builds the app (`.github/workflows/release.yml`): a Botling 2
 release is a `v<version>` tag and is published as GitHub's Latest; a Botling 3 release is a `v<version>-v3` tag
 (the suffix is the update channel 3.x installs follow) and is a pre-release draft that a person publishes, see
-`docs/release-v3.md`.
+`docs/release-v3.md`. From 4.0.0 a release is a `v<version>-v4` tag on the new `v4` channel (feed `v4-mac.yml`); 3.x
+installs stay on `v3` and never see it. The app keeps the name "Botling 3" for 4.0.0 (product name, app id and data
+folder unchanged).
 
 ## 3.3.0
 
