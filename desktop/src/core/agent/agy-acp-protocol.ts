@@ -17,22 +17,7 @@ import { settingsChange, type HotSettings } from "./hot-settings";
 import { AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS } from "./agy-mcp";
 import { agy15PermissionAction, agyWorkerEnabledTools, extractBotlingToolName, isSupportedAcpServer } from "./agy-worker-policy";
 import { isBotTool } from "../bot-tools";
-
-// Explicit inventory prevents new builtins, native delegation and browser agents from appearing. This is the head's; a worker
-// in Full permission gets the larger list of agy-worker-policy.ts (`sessionTools`).
-export const ACP_TOOLS = ["finish"];
-type Obj = Record<string, any>;
-const obj = (v: unknown): Obj => v && typeof v === "object" && !Array.isArray(v) ? v as Obj : {};
-const str = (v: unknown): string => typeof v === "string" ? v : "";
-const json = (v: unknown): string => typeof v === "string" ? v : v === undefined ? "" : JSON.stringify(v);
-type Pending = { method: string; reply: Deferred.Deferred<Obj, Error> };
-/**
- * What `session/load` says when the conversation is not in this profile's GEMINI_HOME (ACP error -32002), as the head's
- * failure text. Unlike any other failed resume (auth, a timeout) the conversation can never come back by itself, so the
- * bot may start a new one (`isAgyConversationGone`); every other failure keeps the identity and retries it.
- */
-export const AGY_CONVERSATION_GONE = "Antigravity conversation not found in this profile (ACP -32002).";
-export const isAgyConversationGone = (failure: string) => failure.includes(AGY_CONVERSATION_GONE);
+import { ACP_TOOLS, AGY_CONVERSATION_GONE, json, obj, str, type Obj, type Pending } from "./agy-acp-wire";
 
 /** Tested independently from process launch: no prompt is sent before the entire handshake. */
 export class AgyAcpProtocol {
@@ -277,9 +262,16 @@ export class AgyAcpProtocol {
       const recorded = callTokens(live.calls);
       if (recorded) this.emit({ kind: "usage", totalCost: 0, tokens: recorded });
       else if (result.usage) {
-        const input = Math.max(0, count("inputTokens") - count("cachedReadTokens"));
-        const tokens = { input, output: count("outputTokens") + count("thoughtTokens"), cacheRead: count("cachedReadTokens"), cacheWrite: count("cachedWriteTokens") };
-        this.emit({ kind: "usage", totalCost: 0, tokens });
+        this.emit({
+          kind: "usage",
+          totalCost: 0,
+          tokens: {
+            input: Math.max(0, count("inputTokens") - count("cachedReadTokens")),
+            output: count("outputTokens") + count("thoughtTokens"),
+            cacheRead: count("cachedReadTokens"),
+            cacheWrite: count("cachedWriteTokens"),
+          },
+        });
       }
       const stop = epoch !== this.cancelEpoch ? "cancelled" : str(result.stopReason);
       // tool_failed means "ended its turn normally after a failed tool"; it never hides another stop.
@@ -287,7 +279,13 @@ export class AgyAcpProtocol {
       const how = this.ended(stop), error = `Antigravity stopped: ${reason || "unknown reason"}`, failedTools = this.failedTools.size;
       // The one rule for every engine (classifyRun): a turn that ended normally with a reply succeeds, whatever failed on the way.
       const ok = classifyRun({
-        end: { how, finalText: null, error, detail: reason }, reply: this.text, stoppedByApp: false, interruptedBy: null, requireReply: false, failedTools, engine: "agy",
+        end: { how, finalText: null, error, detail: reason },
+        reply: this.text,
+        stoppedByApp: false,
+        interruptedBy: null,
+        requireReply: false,
+        failedTools,
+        engine: "agy",
       }).status === "done";
       // ACP gives one usage block per prompt and no per-request timing: the turn's tokens over its model time (tool runs
       // and approval waits taken out), an estimate. A turn that ended with its usage is timed whatever its verdict, as a
