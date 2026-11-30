@@ -18,7 +18,10 @@ const fence = (body: string, close = true) => "```plotly\n" + body + (close ? "\
 const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 40"><text fill="#1c1c1f">7</text></svg>';
 const imageUrl = (raw: string) => "data:image/svg+xml," + encodeURIComponent(raw);
 function reply(text: string, streaming = false): HTMLElement {
-  const view: MessageView = { id: "r", role: "bot", text, streaming, attachments: null, replyTo: null, replyPreview: null };
+  const view: MessageView = {
+    id: "r", role: "bot", text, streaming, stamp: null, avatar: null, choices: null, chosen: null, answer: null, open: false,
+    attachments: null, replyTo: null, replyPreview: null, openable: false,
+  };
   const row = messageElement(view, {});
   document.body.append(row);
   return row;

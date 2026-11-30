@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { inlineTokens } from "../Web/kit/build.mjs";
 import { FE_MANIFEST_FILE, feBuildManifestFile } from "./fe-build-manifest.mjs";
 import { feManifestDefine } from "./fe-manifest-define.mjs";
+import { PLOTLY_RENDER_SOURCE } from "./builtin-plugins/botling.report/src/lib/plotly-runtime.ts";
 import { PAGE_ASSETS, PLOTLY_ASSET, PLOTLY_FRAME } from "./fe-shell-manifest.mjs";
 
 export const desktopRoot = dirname(fileURLToPath(import.meta.url));
@@ -55,7 +56,7 @@ export async function buildRenderer({ root = desktopRoot, outdir = join(root, "o
   // the outer chat CSP can keep forbidding inline scripts.
   if (existsSync(join(repo, PLOTLY_FRAME))) {
     const script = (brotliDecompressSync(readFileSync(join(repo, PLOTLY_ASSET))).toString("utf8")
-      + "\n;\n" + readFileSync(join(repo, PLOTLY_FRAME), "utf8")).replace(/<\/script/gi, "<\\/script");
+      + "\n;" + PLOTLY_RENDER_SOURCE + "\n" + readFileSync(join(repo, PLOTLY_FRAME), "utf8")).replace(/<\/script/gi, "<\\/script");
     const hash = createHash("sha256").update(script).digest("base64");
     const csp = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'`;
     files.set(join(outdir, "plotly.html"), Buffer.from(`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><body><div id="chart"></div><script>${script}</script>`));

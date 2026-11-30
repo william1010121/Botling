@@ -27,7 +27,7 @@ export function parsePlot(source: string): PlotParse {
   if (new TextEncoder().encode(source).length > MAX_SOURCE_BYTES) return { ok: false, reason: "shape" };
   try {
     const { data, layout } = JSON.parse(preparePlotlyFigure(source));
-    if (data.length > 12 || Object.hasOwn(layout, "updatemenus")) return { ok: false, reason: "shape" };
+    if (data.length > 12) return { ok: false, reason: "shape" };
     const title = label(layout.title);
     const subtitle = label(object(layout.title)?.subtitle ?? layout.subtitle);
     delete layout.title;

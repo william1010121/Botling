@@ -64,8 +64,8 @@ export function preparePlotlyFigure(json: string): string {
       throw new Error("Plotly figure contains an unsupported trace type (use static, offline SVG traces)");
     }
   }
-  if (Object.hasOwn(layout, "images") || Object.hasOwn(figure, "frames")) {
-    throw new Error("Plotly report figures support static inline data only (no image layers or frames)");
+  if (Object.hasOwn(layout, "images") || Object.hasOwn(layout, "updatemenus") || Object.hasOwn(figure, "frames")) {
+    throw new Error("Plotly figures support static inline data only (no image layers, update menus or frames)");
   }
 
   const template = {

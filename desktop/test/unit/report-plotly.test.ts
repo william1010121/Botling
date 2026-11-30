@@ -1,7 +1,7 @@
 import * as fs from "node:fs";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { runInNewContext } from "node:vm";
+import { createContext, runInContext } from "node:vm";
 import { brotliCompressSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { runCli } from "../../builtin-plugins/botling.report/src/build-cli";
@@ -47,9 +47,8 @@ function mockHost() {
     toImage: vi.fn(async () => "data:image/svg+xml," + encodeURIComponent("<svg/>")),
     purge: vi.fn(),
   };
-  const executeJavaScript = vi.fn(async (code: string) => runInNewContext(code, {
-    Plotly, Error, document: { getElementById: () => chart },
-  }) as unknown);
+  const context = createContext({ Plotly, Error, document: { getElementById: () => chart } });
+  const executeJavaScript = vi.fn(async (code: string) => runInContext(code, context) as unknown);
   const setWindowOpenHandler = vi.fn<(handler: () => { action: string }) => void>();
   const on = vi.fn<(event: string, handler: (event: { preventDefault(): void }) => void) => void>();
   const initWindow = vi.fn<(options: Electron.BrowserWindowConstructorOptions) => void>();
@@ -150,6 +149,7 @@ describe("offline Plotly reports", () => {
     ['{"data":[{"type":"scattergl"}],"layout":{}}', "unsupported trace type"],
     ['{"data":[],"layout":{}}', "nonempty data array"],
     ['{"data":[{}],"layout":{"images":[]}}', "static inline data only"],
+    ['{"data":[{}],"layout":{"updatemenus":[]}}', "static inline data only"],
     ['{"data":[{}],"layout":{},"frames":[]}', "static inline data only"],
     ['{"data":[{}],"layout":{"width":1601}}', "between 120 and 1600"],
     ['{"data":[{}],"layout":{"width":119}}', "between 120 and 1600"],
