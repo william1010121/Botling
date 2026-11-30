@@ -7,8 +7,9 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BotView, SubagentRowView, SubagentView } from "../../src/contract";
 import {
-  askOwnerText, askReference, askState, filesChanged, ownerSummary, sectionedWorkers, watchedWorker, workerFamily, workerRowsOf, workersBadge, workersMenuAfterMove,
+  askOwnerText, askReference, askState, ownerSummary, sectionedWorkers, watchedWorker, workerFamily, workerRowsOf, workersBadge, workersMenuAfterMove,
 } from "../../src/renderer/worker-panel";
+import { filesChanged } from "../../src/contract/files-changed";
 import { shellOverlayActive } from "../../src/renderer/ShellOverlay";
 
 const NOW = new Date(2026, 10, 8, 16, 0).getTime();

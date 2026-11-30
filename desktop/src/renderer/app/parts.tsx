@@ -3,7 +3,8 @@ import type { Client } from "../client";
 import { StorageTab } from "../StorageTab";
 import { say } from "../shortcut-labels";
 import { WorkerAskBar } from "../Workers";
-import { filesChanged, type AskWorker } from "../worker-panel";
+import { filesChanged } from "../../contract/files-changed";
+import type { AskWorker } from "../worker-panel";
 import type { WorkspaceView } from "../store";
 
 /** The app's own Storage tab in the main area (StorageTab.tsx), in place of a plugin's tab. */

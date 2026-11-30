@@ -7,4 +7,3 @@ export * from "./cursors";
 export * from "./outbox";
 export * from "./own-rows";
 export * from "./link";
-export * from "./sha256";

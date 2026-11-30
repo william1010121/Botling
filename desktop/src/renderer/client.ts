@@ -6,8 +6,6 @@ import {
 } from "../contract";
 import type { RequestVia } from "../contract/request-via";
 
-export type { RequestVia };
-
 export interface Bridge {
   protocol: number;
   post(envelope: unknown, via?: RequestVia): void;

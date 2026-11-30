@@ -8,9 +8,6 @@
 
 import { SHELL_STORAGE_QUOTA_BYTES, ShellStorageError, cleanLogText, validateShellStorageNamespace } from "../../contract/shell-storage";
 
-// The quota, the error class and the namespace check live in contract/shell-storage.ts (main enforces them too); re-exported so this module's names stay.
-export { SHELL_STORAGE_QUOTA_BYTES, ShellStorageError, validateShellStorageNamespace };
-
 export const SHELL_STORAGE = "shell.storage";
 export const SHELL_STORAGE_KEY_MAX = 256;
 
