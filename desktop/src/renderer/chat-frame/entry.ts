@@ -1,5 +1,5 @@
 import { setDiagramRenderer } from "../../../../Web/src/report-block";
-import { isChatDiagram, type ChatDiagram } from "../../contract/chat-diagram";
+import { createChatDiagramTransport } from "./diagram-transport";
 // The chat frame (app://botling/chat.html): the Swift app's chat page from Web/src, unchanged,
 // fed with state by the app page. On top of it the desktop adds what the page does not have yet:
 // a Stop button in the input box. The core supplies the enabled plugins' web parts.
@@ -30,22 +30,7 @@ import board from "../../../builtin-plugins/botling.board/package.json";
 
 declare const __BOARD_SOURCE__: string;
 
-const diagramReplies = new Map<string, (result: ChatDiagram | null) => void>();
-fromShell(message => {
-  if (message?.botling === "chatDiagram") diagramReplies.get(message.id)?.(isChatDiagram(message.value) ? message.value : null);
-});
-onTransportDisconnect(() => { for (const finish of diagramReplies.values()) finish(null); });
-if (!WEB) setDiagramRenderer(source => new Promise(resolve => {
-  const id = crypto.randomUUID();
-  const finish = (result: ChatDiagram | null) => {
-    clearTimeout(timer);
-    diagramReplies.delete(id);
-    resolve(result);
-  };
-  const timer = setTimeout(() => finish(null), 6_000);
-  diagramReplies.set(id, finish);
-  if (!toShell({ botling: "action", action: { type: "renderChatDiagram", id, source } })) finish(null);
-}));
+if (!WEB) setDiagramRenderer(createChatDiagramTransport(toShell, fromShell, onTransportDisconnect));
 
 observeTraceEditor();
 // Local media comes from the currently shown chat's authenticated origin.

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
-import { isChatDiagram, isDiagramSource, type ChatDiagram } from "../contract/chat-diagram";
+import { CHAT_DIAGRAM_CHANNEL, isChatDiagram, isDiagramSource, type ChatDiagram } from "../contract/chat-diagram";
 
 const RENDER_TIMEOUT = 5_000;
 const MAX_ACTIVE = 2;
@@ -11,7 +11,22 @@ export function isChatDiagramSender(
   shellUrl: string,
 ): boolean {
   const { sender, senderFrame } = event;
-  return appContents.has(sender.id) && senderFrame !== null && senderFrame === sender.mainFrame && senderFrame.url === shellUrl;
+  return appContents.has(sender.id) && senderFrame !== null && senderFrame.url === shellUrl && senderFrame === sender.mainFrame;
+}
+
+type DiagramSenderEvent = Parameters<typeof isChatDiagramSender>[0];
+type DiagramIpc = { handle(channel: string, handler: (event: DiagramSenderEvent, source: unknown) => unknown): void };
+
+export function registerChatDiagramIpc(
+  ipc: DiagramIpc,
+  appContents: ReadonlySet<number>,
+  shellUrl: string,
+  render: (source: unknown) => Promise<ChatDiagram | null>,
+): void {
+  ipc.handle(CHAT_DIAGRAM_CHANNEL, (event, source) => {
+    if (!isChatDiagramSender(event, appContents, shellUrl)) return null;
+    return render(source);
+  });
 }
 
 export function createChatDiagramRenderer(builtinPluginsDir: string) {

@@ -236,11 +236,11 @@ describe("what the sections say", () => {
     const reply = section("reply", textOf("manager", { engine }));
     expect(reply).toContain("Prefer Gantt");
     expect(reply).toContain("`after` dependencies");
-    expect(reply).toContain("donut or one stacked bar. Show the total.");
-    expect(reply).toContain("Start plus additions to a total uses a waterfall.");
-    expect(reply).toContain("only without time");
+    expect(reply).toContain("donut or one stacked bar for parts of a whole. Label the total in the title or centre.");
+    expect(reply).toContain("Use a waterfall for start + additions = total.");
+    expect(reply).toContain("flowcharts for untimed processes");
     expect(reply).toContain("Mark estimates ESTIMATED");
-    expect(reply).toContain("Never invent precise dates");
+    expect(reply).toContain("Use known dates or day/week offsets.");
     expect(reply).toMatch(/```block\n\{"type":"timeline".*"after":\["Build"\]\}.*\n```/);
   });
 

@@ -373,6 +373,70 @@ describe("shared chat diagrams", () => {
     expect(editorMessageAllowed("down", { ...packet, value: { ...packet.value, svg: svg + " ".repeat(MAX_DIAGRAM_SVG_BYTES) } })).toBe(false);
   });
 
+  const picture = { svg, ariaLabel: "Flow" };
+
+  it("drains long histories while sharing pending and completed renders", async () => {
+    const render = vi.fn().mockResolvedValue(picture);
+    blocks.setDiagramRenderer(render);
+    const sources = Array.from({ length: 16 }, (_, index) => JSON.stringify({ ...flow, title: String(index) }));
+    const jobs = sources.map(blocks.drawDiagram);
+    expect(blocks.drawDiagram(sources[1]!)).toBe(jobs[1]);
+    expect(await Promise.all(jobs)).toEqual(sources.map(() => picture));
+    expect(render.mock.calls).toEqual(sources.map(source => [source]));
+    expect(await blocks.drawDiagram(sources.at(-1)!)).toEqual(picture);
+    expect(render).toHaveBeenCalledTimes(sources.length);
+  });
+
+  it("rejects malformed diagram replies and retries after failed renders", async () => {
+    const source = JSON.stringify(flow);
+    const render = vi.fn()
+      .mockResolvedValueOnce({ ...picture, svg: "invalid" })
+      .mockRejectedValueOnce(new Error("worker failed"))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(picture);
+    blocks.setDiagramRenderer(render);
+    for (let attempt = 0; attempt < 3; attempt++) expect(await blocks.drawDiagram(source)).toBeNull();
+    expect(await blocks.drawDiagram(source)).toEqual(picture);
+    expect(render).toHaveBeenCalledTimes(4);
+  });
+
+  it("drops queued and in-flight replies when the renderer changes", async () => {
+    const source = JSON.stringify(flow);
+    let complete!: (value: typeof picture) => void;
+    const inFlight = new Promise<typeof picture>(resolve => { complete = resolve; });
+    const render = vi.fn().mockReturnValue(inFlight);
+    blocks.setDiagramRenderer(render);
+    const old = blocks.drawDiagram(source);
+    const queued = blocks.drawDiagram(source + " ");
+    await Promise.resolve();
+    expect(render).toHaveBeenCalledTimes(1);
+
+    const replacement = { ...picture, ariaLabel: "New" };
+    blocks.setDiagramRenderer(vi.fn().mockResolvedValue(replacement));
+    expect(await blocks.drawDiagram(source)).toEqual(replacement);
+    complete(picture);
+    expect(await Promise.all([old, queued])).toEqual([null, null]);
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(await blocks.drawDiagram(source)).toEqual(replacement);
+  });
+
+  it("stops drawing a diagram when its card is detached during rendering", async () => {
+    const source = JSON.stringify(flow);
+    const decode = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(HTMLImageElement.prototype, "decode", { value: decode, configurable: true });
+    let complete!: (value: typeof picture) => void;
+    const render = vi.fn(() => new Promise<typeof picture>(resolve => { complete = resolve; }));
+    blocks.setDiagramRenderer(render);
+    const row = reply("```block\n" + source + "\n```");
+    await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
+    const drawing = blocks.drawDiagram(source);
+    row.remove();
+    complete(picture);
+    expect(await drawing).toEqual(picture);
+    expect(decode).not.toHaveBeenCalled();
+    expect(row.querySelector(".md-plot-card img")).toBeNull();
+  });
+
   it("shares a render for fenced and stored diagrams and keeps incompatible history display-only", async () => {
     historicalTemplates();
     const source = JSON.stringify(flow);

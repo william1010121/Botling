@@ -207,5 +207,19 @@
 .md-plot-sheet .md-report-card { position: relative; }
 
 /* Match report diagrams at intrinsic size, keeping labels readable in narrow chat columns. */
-.md-diagram-scroll{overflow-x:auto;padding-block:3px}
+@property --diagram-fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --diagram-fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes diagram-scroll-edges {
+  from { --diagram-fade-end: 12px; }
+  5%, 95% { --diagram-fade-start: 12px; --diagram-fade-end: 12px; }
+  to { --diagram-fade-start: 12px; }
+}
+.md-diagram-scroll {
+  overflow-x: auto;
+  padding-block: 3px;
+  mask-image: linear-gradient(to right, transparent, black var(--diagram-fade-start),
+    black calc(100% - var(--diagram-fade-end)), transparent);
+  animation: diagram-scroll-edges linear both;
+  animation-timeline: scroll(self inline);
+}
 .md-diagram-scroll > img.plot-svg{display:block;width:auto;height:auto;max-width:none;margin-inline:auto}

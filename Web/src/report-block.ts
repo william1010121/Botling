@@ -97,39 +97,43 @@ export function parseDiagramBlock(source: string, historical = false): DiagramBl
 }
 
 type DiagramRenderer = (source: string) => Promise<ChatDiagram | null>;
-let diagramRenderer: DiagramRenderer | undefined;
-let queue: Promise<unknown> = Promise.resolve();
-let waiting = 0;
-const diagrams = new Map<string, Promise<ChatDiagram | null>>();
+type DiagramQueue = {
+  render: DiagramRenderer;
+  tail: Promise<unknown>;
+  pending: Map<string, Promise<ChatDiagram | null>>;
+  cache: Map<string, ChatDiagram>;
+};
+let diagramQueue: DiagramQueue | undefined;
 
 export function setDiagramRenderer(renderer: DiagramRenderer | undefined): void {
-  diagramRenderer = renderer;
-  diagrams.clear();
+  diagramQueue = renderer && { render: renderer, tail: Promise.resolve(), pending: new Map(), cache: new Map() };
 }
 
 export function drawDiagram(source: string): Promise<ChatDiagram | null> {
-  const cached = diagrams.get(source);
-  if (cached) return cached;
-  const renderer = diagramRenderer;
-  if (!renderer || waiting >= 12) return Promise.resolve(null);
-  ++waiting;
-  const job = queue.then(async () => {
+  const queue = diagramQueue;
+  if (!queue) return Promise.resolve(null);
+  const cached = queue.cache.get(source);
+  if (cached) return Promise.resolve(cached);
+  const pending = queue.pending.get(source);
+  if (pending) return pending;
+  const job = queue.tail.then(async () => {
     try {
-      if (renderer !== diagramRenderer) return null;
-      const result = await renderer(source);
-      return isChatDiagram(result) ? result : null;
+      if (queue !== diagramQueue) return null;
+      const result = await queue.render(source);
+      if (queue !== diagramQueue || !isChatDiagram(result)) return null;
+      queue.cache.set(source, result);
+      if (queue.cache.size > 12) {
+        const oldest = queue.cache.keys().next().value;
+        if (oldest !== undefined) queue.cache.delete(oldest);
+      }
+      return result;
     } catch {
       return null;
     } finally {
-      --waiting;
+      queue.pending.delete(source);
     }
   });
-  queue = job;
-  diagrams.set(source, job);
-  void job.then(result => { if (!result && diagrams.get(source) === job) diagrams.delete(source); });
-  if (diagrams.size > 12) {
-    const oldest = diagrams.keys().next().value;
-    if (oldest !== undefined) diagrams.delete(oldest);
-  }
+  queue.tail = job;
+  queue.pending.set(source, job);
   return job;
 }
