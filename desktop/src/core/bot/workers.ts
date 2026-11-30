@@ -299,8 +299,8 @@ export class BotWorkers {
       if (this.shuttingDown) throw new Error("The bot is stopping.");
       if (this.engine === "claude" && this.claudeWorkersOn()) return this.ensureClaudeWorkers().core;
       if (this.engine === "codex") {
-        const head = this.host.ensureHead();
-        if (head instanceof CodexHead) return head.session.core;
+        const core = this.host.ensureHead().session?.core;
+        if (core) return core;
       }
       throw new Error("That bot does not support plugin workers.");
     };
