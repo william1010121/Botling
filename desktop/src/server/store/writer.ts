@@ -68,7 +68,10 @@ export interface WriterOptions {
 
 export class StoreCommitError extends Error {
   constructor(readonly cause: unknown) {
-    super(`server.db: commit failed: ${cause instanceof Error ? cause.message : String(cause)}`);
+    let detail = "unknown cause";
+    try { detail = cause instanceof Error ? cause.message : String(cause); }
+    catch { /* formatting a thrown value must never strand the batch */ }
+    super(`server.db: commit failed: ${detail}`);
     this.name = "StoreCommitError";
   }
 }
@@ -83,18 +86,26 @@ interface Pending {
   reject(error: unknown): void;
 }
 
+// The daemon supplies the loaded driver at scoped acquisition. Direct Writer callers load it on demand.
+function lazyDrain(runBatch: () => boolean): Promise<void> {
+  return import("./writer-effect").then(({ runWriterDrain }) => runWriterDrain(runBatch));
+}
+
 export const MAX_BATCH = 64;
 
 export class Writer {
   private readonly queue: Pending[] = [];
   private readonly maxBatch: number;
-  private scheduled = false;
+  private draining: Promise<void> | undefined;
   private running = false;
   private closed = false;
   private batches = 0;
-  private idleWaiters: Array<() => void> = [];
 
-  constructor(private readonly db: Db, private readonly options: WriterOptions = {}) {
+  constructor(
+    private readonly db: Db,
+    private readonly options: WriterOptions = {},
+    private readonly runDrain = lazyDrain,
+  ) {
     this.maxBatch = Math.max(1, Math.min(options.maxBatch ?? MAX_BATCH, MAX_BATCH));
   }
 
@@ -106,34 +117,48 @@ export class Writer {
     if (this.closed) return Promise.reject(new WriterClosedError());
     return new Promise<T>((resolve, reject) => {
       this.queue.push({ run, resolve: resolve as (value: unknown) => void, reject });
-      if (!this.running && !this.scheduled) {
-        this.scheduled = true;
-        setImmediate(() => this.drain());
-      }
+      if (!this.draining) this.startDrain();
     });
   }
 
   /** Resolves once the queue is empty and no batch is running. */
   idle(): Promise<void> {
-    if (!this.running && !this.scheduled && this.queue.length === 0) return Promise.resolve();
-    return new Promise((resolve) => this.idleWaiters.push(resolve));
+    return this.draining ?? Promise.resolve();
   }
 
   /** Refuses new commands and resolves after everything already submitted has settled. */
-  async close(): Promise<void> {
+  close(): Promise<void> {
     this.closed = true;
-    await this.idle();
+    return this.idle();
   }
 
-  private drain(): void {
-    this.scheduled = false;
-    if (this.running || this.queue.length === 0) return this.notifyIdle();
+  private startDrain(): void {
+    let finish!: () => void;
+    this.draining = new Promise<void>((resolve) => { finish = resolve; });
+    void this.drain(finish);
+  }
+
+  private async drain(finish: () => void): Promise<void> {
+    try {
+      // A receipt can enqueue more work before the previous fiber finishes.
+      while (this.queue.length > 0) await this.runDrain(() => this.drainBatch());
+    } catch (error) {
+      // A failed driver cannot be restarted with an uncertain queue.
+      this.closed = true;
+      for (const pending of this.queue.splice(0)) pending.reject(error);
+    } finally {
+      this.draining = undefined;
+      finish();
+    }
+  }
+
+  private drainBatch(): boolean {
     this.running = true;
     const batch = this.queue.splice(0, this.maxBatch);
     const number = ++this.batches;
     const outcomes: Array<{ ok: true; value: unknown } | { ok: false; error: unknown }> = [];
     const started = performance.now();
-    let commitError: unknown = null;
+    let commitError: { cause: unknown } | undefined;
     let committed = false;
     let durable = false;
     let flushMs = 0;
@@ -153,7 +178,7 @@ export class Writer {
         durable = true;
       }
     } catch (error) {
-      commitError = error;
+      commitError = { cause: error };
       try { if (this.db.inTransaction) this.db.exec("ROLLBACK"); } catch { /* the connection reports its own state */ }
     }
     const failed = commitError ? batch.length : outcomes.filter((outcome) => !outcome.ok).length;
@@ -162,17 +187,12 @@ export class Writer {
     } catch { /* an observer must not break acknowledgements */ }
     this.running = false;
     batch.forEach((pending, index) => {
-      if (commitError) return pending.reject(new StoreCommitError(commitError));
+      if (commitError) return pending.reject(new StoreCommitError(commitError.cause));
       const outcome = outcomes[index];
       if (outcome.ok) pending.resolve(outcome.value);
       else pending.reject(outcome.error);
     });
-    if (this.queue.length > 0) {
-      this.scheduled = true;
-      setImmediate(() => this.drain());
-    } else {
-      this.notifyIdle();
-    }
+    return this.queue.length > 0;
   }
 
   private runOne(pending: Pending, context: CommandContext): { ok: true; value: unknown } | { ok: false; error: unknown } {
@@ -193,12 +213,5 @@ export class Writer {
       this.db.exec("RELEASE cmd");
       return { ok: false, error };
     }
-  }
-
-  private notifyIdle(): void {
-    if (this.running || this.scheduled || this.queue.length) return;
-    const waiters = this.idleWaiters;
-    this.idleWaiters = [];
-    for (const resolve of waiters) resolve();
   }
 }
