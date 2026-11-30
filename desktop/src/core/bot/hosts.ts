@@ -15,7 +15,7 @@ export interface RecordsHost {
   readonly questions: { refuseIfClosed(): void };
   emit(event: Event): void;
   updated(): void;
-  deliverTo(head: Engine, words: string, userId: string | null, extra?: Partial<Pick<Turn, "conducted" | "handoffId" | "about" | "origin" | "delivery" | "routine" | "released">> & { ids?: PresetTurnIds }): Turn;
+  deliverTo(head: Engine, words: string, userId: string | null, extra?: Partial<Pick<Turn, "conducted" | "handoffId" | "about" | "origin" | "delivery" | "routine" | "released">> & { ids?: PresetTurnIds }): Pick<Turn, "id" | "messageId">;
 }
 
 /** BotCards: the components and the cards of the chat. */
