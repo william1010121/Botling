@@ -32,12 +32,14 @@ export interface HeadCapabilities {
   readonly insertAtToolResult: boolean;
   /** Answers "does the head register its own pid for crash cleanup before its first RPC?" (`ensureHead` must not record it again). */
   readonly registersOwnPid: boolean;
+  /** Answers "does a restart need the provider's id of the turn under way to continue it?" (`restartEntries`: with none, the delivery is unconfirmed). */
+  readonly confirmsRestartTurn: boolean;
 }
 
 export const HEAD_CAPABILITIES = {
-  claude: { steer: "stdin", pause: "any", insertAtToolResult: false, registersOwnPid: false },
-  codex: { steer: "turn-steer", pause: "conducted", insertAtToolResult: false, registersOwnPid: false },
-  agy: { steer: "none", pause: "never", insertAtToolResult: true, registersOwnPid: true },
+  claude: { steer: "stdin", pause: "any", insertAtToolResult: false, registersOwnPid: false, confirmsRestartTurn: false },
+  codex: { steer: "turn-steer", pause: "conducted", insertAtToolResult: false, registersOwnPid: false, confirmsRestartTurn: true },
+  agy: { steer: "none", pause: "never", insertAtToolResult: true, registersOwnPid: true, confirmsRestartTurn: false },
 } as const satisfies Record<Engine, HeadCapabilities>;
 
 export interface HeadAdapter {
