@@ -237,23 +237,17 @@ test("renderer-wiring / app-wiring: the app page may move into renderer/app/ and
   assert.ok(["discuss-wiring", "bot-settings-relay", "column-order", "browser-tab-address", "chat-header-views", "composer-bar-view"].every((k) => keys.includes(k)), keys.join(","));
 });
 
-test("bot-set-accessor: a bridge setter fails, the listed settings.ts exception does not, a stale exception is pending", () => {
+test("bot-set-accessor: setters fail, including the former settings.ts exception", () => {
   const rule = byId("bot-set-accessor");
   const settings = "desktop/src/core/bot/settings.ts";
   const run = (list) => runRules([rule], list, ctx)["bot-set-accessor"];
-  // The real tree: no finding either way (settings.ts has the listed setter before card X2 is merged, and none after).
   assert.deepEqual(run(baseFiles.filter((f) => f.path.startsWith("desktop/src/core/bot/"))).violations, []);
-  // a new setter anywhere in the folder fails, also in settings.ts next to the exception
   const bad = (path, text) => run([{ path: "desktop/src/core/bot/a.ts", text: "export class A {}\n" }, { path, text }]);
   assert.deepEqual(bad("desktop/src/core/bot/head.ts", "class H {\n  private set busy(v: boolean) { this.host.busy = v; }\n}\n").violations.map((v) => `${v.file}:${v.line}`), ["desktop/src/core/bot/head.ts:2"]);
-  assert.deepEqual(run([{ path: settings, text: "class S {\n  set switching(v: boolean) {}\n}\n" }]).violations, []);
-  assert.deepEqual(bad(settings, "class S {\n  set switching(v: boolean) {}\n  set other(v: boolean) {}\n}\n").violations.map((v) => v.message.slice(0, 16)), ["`set other(` acc"]);
+  assert.deepEqual(bad(settings, "class S {\n  set switching(v: boolean) {}\n}\n").violations.map((v) => `${v.file}:${v.line}`), [`${settings}:2`]);
   // getters, comments and other folders are fine
   assert.deepEqual(bad("desktop/src/core/bot/b.ts", "class B {\n  get x() { return 1; }\n  // set y(v) {}\n  settle(v: number) {}\n}\n").violations, []);
   assert.deepEqual(run([{ path: "desktop/src/core/bot/a.ts", text: "" }, { path: "desktop/src/core/agent/x.ts", text: "class X { set a(v) {} }\n" }]).violations, []);
-  // the exception gone (X2 removed it): not a failure, a pending note to delete it
-  const gone = run([{ path: settings, text: "class S {}\n" }]);
-  assert.deepEqual([gone.violations, gone.pending.map((p) => p.card)], [[], ["X2"]]);
 });
 
 test("pending findings are reported by the runner and never fail the check", () => {
