@@ -117,9 +117,12 @@ export default {
     contains("note-dock", source("note-dock", `${R}ReportViewer.tsx`), ['<FloatingChat place="preview" bot={bubble.bot}']);
     contains("note-dock", source("note-dock", `${R}FloatingChat.tsx`), ["<BotBubble bot={bot}"]);
 
-    // The plugin page tells its frame when the plugin's state changes, from every plugin list it gets.
+    // The plugin page tells its frame when the plugin's state changes, from every plugin list it gets: Plugins.tsx wires one
+    // hostStatusRelay per frame to `plugins.updated`, and the relay (plugin-sandbox-frame.tsx) sends the plugin's own state once per change.
     const plugins = source("plugin-host-status", `${R}Plugins.tsx`);
-    if (plugins) has("plugin-host-status", slice("plugin-host-status", plugins, 'event.type === "plugins.updated"', 'event.type !== "plugins.emit"'), ["hostState", 'frameEvent("hostStatus", state)', "state !== lastHost"]);
+    contains("plugin-host-status", plugins, [/const (\w+) = hostStatusRelay\(plugin,[\s\S]*?event\.type === "plugins\.updated"\) return \1\(event\.plugins\.plugins\)/]);
+    const relay = source("plugin-host-status", `${R}plugin-sandbox-frame.tsx`);
+    if (relay) has("plugin-host-status", slice("plugin-host-status", relay, "export function hostStatusRelay", null, 700), ["?.hostState ??", 'frameEvent("hostStatus", state)', "if (state === last) return;", "last = state;"]);
 
     // ChatFrame gives the report viewer the chat's bubble.
     contains("report-viewer-bubble", source("report-viewer-bubble", `${R}chat-frame/ChatFrame.tsx`), [/<ReportViewer url=\{report\.url\}[^\n]*\n\s*bubble=\{bubble \?/]);

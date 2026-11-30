@@ -170,7 +170,15 @@ test("app-wiring: each dropped wiring check fails when its code changes", () => 
   assert.deepEqual(ui(`${R}App.tsx`, ["<ChatBody docked={noteDocked}>", "<ChatBody>"]), ["note-dock"]);
   assert.deepEqual(ui(`${R}BrowserPane.tsx`, ['<FloatingChat place="browser"', '<FloatingChat place="pane"']), ["note-dock"]);
   assert.deepEqual(keysAfter("app-wiring", `${R}FloatingChat.tsx`, (t) => t.replaceAll("<BotBubble bot={bot}", "<Bubble bot={bot}")), ["note-dock"]);
-  assert.deepEqual(ui(`${R}Plugins.tsx`, ['frameEvent("hostStatus", state)', 'frameEvent("status", state)']), ["plugin-host-status"]);
+  // the relay (plugin-sandbox-frame.tsx): the plugin's own state, the hostStatus event, once per change
+  const SF = `${R}plugin-sandbox-frame.tsx`;
+  assert.deepEqual(ui(SF, ['frameEvent("hostStatus", state)', 'frameEvent("status", state)']), ["plugin-host-status"]);
+  assert.deepEqual(ui(SF, ["if (state === last) return;"]), ["plugin-host-status"]);
+  assert.deepEqual(ui(SF, ["last = state;"]), ["plugin-host-status"]);
+  assert.deepEqual(ui(SF, ["?.hostState ?? ", "?.state ?? "]), ["plugin-host-status"]);
+  // the wiring (Plugins.tsx): a relay per frame, fed by every `plugins.updated`
+  assert.deepEqual(ui(`${R}Plugins.tsx`, ["return tellHost(event.plugins.plugins)", "return undefined"]), ["plugin-host-status"]);
+  assert.deepEqual(ui(`${R}Plugins.tsx`, ["const tellHost = hostStatusRelay(plugin,", "const tellHost = (() => () => {})(plugin,"]), ["plugin-host-status"]);
   assert.deepEqual(ui(`${R}chat-frame/ChatFrame.tsx`, ["bubble={bubble ?", "bubble={undefined ?"]), ["report-viewer-bubble"]);
   assert.deepEqual(ui(`${R}App.tsx`, ['<span className="workers-badge-slot">', '<span className="workers-slot">']), ["workers-header"]);
   assert.deepEqual(ui(`${R}chat-frame/ChatFrame.tsx`, ['aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>', 'aria-label="Chat">']), ["workers-header"]);
