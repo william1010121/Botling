@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { join, basename } from "node:path";
 import { type SubagentRowView, type Event } from "../../contract";
 import { ClaudeHead } from "../agent/head";
+import { capabilitiesOf } from "../agent/capabilities";
 import { pipelineCapabilities } from "../agent/pipeline-access";
 import { appTools } from "../app-tools/registry";
 import { workspaceRead } from "../app-tools/read";
@@ -27,7 +28,7 @@ import { runBrowserTool } from "../browser-tools";
 import { CallInWorkBook, type CallInRelay } from "../call-in-work";
 import { UNLISTED_COMPONENTS, componentRoles, ownLine } from "../components/library";
 import type { ComponentsContext } from "../components/service";
-import type { Engine } from "../heads";
+import { ENGINES, isEngine, type Engine } from "../heads";
 import { connectionErrorLine, isConnectionError } from "../network-resume";
 import { isNoteTool, runNoteTool } from "../note-tools";
 import type { BotPrompts } from "../prompts";
@@ -176,7 +177,7 @@ export class BotWorkers {
       if (!found) continue;
       const steps = found.steps.length ? found.steps : bot.views.subagentHistory(found).steps;
       const runtime = (found as { runtime?: { engine?: unknown } }).runtime?.engine;
-      const engine: Engine = runtime === "codex" || runtime === "agy" || runtime === "claude" ? runtime : bot.engine;
+      const engine: Engine = isEngine(runtime) ? runtime : bot.engine;
       return {
         id: found.id, status: found.status, head: bot.engine, engine, description: found.description, prompt: found.prompt, result: found.result ?? "", steps: [...steps],
         threadId: found.execution?.threadId ?? null, run: found.execution?.run ?? null,
@@ -250,7 +251,7 @@ export class BotWorkers {
    */
   readonly workerCore: WorkerCoreFactory = (options, legacy) => {
     const coordinator = options.adapters[0]!.engine;
-    const extra = (["claude", "codex", "agy"] as const).filter(engine => engine !== coordinator)
+    const extra = ENGINES.filter(engine => engine !== coordinator)
       .map(engine => this.foreignAdapter(engine, options.ownerSessionId, options.sink.item));
     const core = new WorkerCore({
       ...options, adapters: [...options.adapters, ...extra],
@@ -294,14 +295,12 @@ export class BotWorkers {
 
   /** Resolve the live core only after admission. Looking up an old report must not wake a sleeping head. */
   pluginWorkerPort(): WorkerPort | string {
-    if (this.engine !== "codex" && (this.engine !== "claude" || !this.claudeWorkersOn())) return "That bot does not support plugin workers.";
+    const plugins = () => capabilitiesOf(this.engine);
+    if (!plugins().pluginWorkers || (plugins().workersRunIn === "own-process" && !this.claudeWorkersOn())) return "That bot does not support plugin workers.";
     const core = () => {
       if (this.shuttingDown) throw new Error("The bot is stopping.");
-      if (this.engine === "claude" && this.claudeWorkersOn()) return this.ensureClaudeWorkers().core;
-      if (this.engine === "codex") {
-        const core = this.host.ensureHead().session?.core;
-        if (core) return core;
-      }
+      if (plugins().workersRunIn === "own-process" && this.claudeWorkersOn()) return this.ensureClaudeWorkers().core;
+      if (plugins().workersRunIn === "head" && plugins().pluginWorkers) { const core = this.host.ensureHead().session?.core; if (core) return core; }
       throw new Error("That bot does not support plugin workers.");
     };
     return {
@@ -309,7 +308,7 @@ export class BotWorkers {
       start: (args, by) => startPluginWorker(core(), args, by),
       send: async (id, text, by) => core().sendToWorker(id, text, "owner", by),
       stop: async id => core().stopWorker(id),
-      look: id => this.engine === "claude" ? this.ensureClaudeWorkers().look(id) : pluginWorkerState(this.workerViews.get(id)),
+      look: id => plugins().workersRunIn === "own-process" ? this.ensureClaudeWorkers().look(id) : pluginWorkerState(this.workerViews.get(id)),
     };
   }
 
@@ -321,7 +320,8 @@ export class BotWorkers {
       base: () => {
         try {
           const start = this.sessionStart(false, this.prompts());
-          const base = this.options.headConfig(this.profile, { ...start, effort: this.owner.choices().efforts.claude, ...(this.engine !== "claude" ? { allowRules: [], externalMcp: {} } : {}) });
+          const bare = capabilitiesOf(this.engine).launchCarriesUserRules ? {} : { allowRules: [], externalMcp: {} };
+          const base = this.options.headConfig(this.profile, { ...start, effort: this.owner.choices().efforts.claude, ...bare });
           const tree = this.owner.options.worktree?.() ?? null;
           return tree ? { ...base, cwd: tree.cwd, addDirs: [...new Set([...(base.addDirs ?? []), ...tree.addDirs])] } : base;
         } catch (error) { this.log(`claude workers: no head config: ${(error as Error).message}`); return null; }
@@ -484,7 +484,7 @@ export class BotWorkers {
     if (name === LIST_MODELS_TOOL) {
       if (caller !== "coordinator" || this.turn?.plugin) throw new Error("Model discovery requires a coordinator outside a plugin turn.");
       const engine = args?.engine;
-      if (!args || !Object.hasOwn(args, "engine") || Object.keys(args).length !== 1 || (engine !== "agy" && engine !== "claude" && engine !== "codex")) {
+      if (!args || !Object.hasOwn(args, "engine") || Object.keys(args).length !== 1 || !isEngine(engine)) {
         throw new Error("Supply only engine (agy, claude or codex).");
       }
       if (!this.options.engineModels) throw new Error("Model discovery is unavailable in this runtime.");
@@ -734,7 +734,7 @@ export class BotWorkers {
     if (this.subagents.stopRunning(undefined, (subagent) => this.workerViews.has(subagent.id))) this.saveSubagents();
     // Claude workers in the ledger (or still only in claude-workers.json): restored (one at work when the app went away
     // is interrupted), and a report that never reached this head is handed over again once the bot is up.
-    if (this.engine === "claude" && (existsSync(this.workerLedgerFile) || existsSync(claudeWorkersFile(this.store.directory)))) {
+    if (capabilitiesOf(this.engine).workersRunIn === "own-process" && (existsSync(this.workerLedgerFile) || existsSync(claudeWorkersFile(this.store.directory)))) {
       const workers = this.ensureClaudeWorkers();
       setTimeout(() => { if (!this.shuttingDown) workers.redeliver(); }, 0).unref?.();
     }
@@ -742,7 +742,7 @@ export class BotWorkers {
 
   /** This head's app-managed workers, whatever the engine (workers.ts): its Codex or Antigravity head, or its Claude workers. */
   get workerHost(): WorkerHost | null {
-    if (this.engine === "claude") return this.claudeWorkerHost;
+    if (capabilitiesOf(this.engine).workersRunIn === "own-process") return this.claudeWorkerHost;
     const head = this.head as (AgentHead & { workerHost?: unknown }) | null;
     if (isWorkerHost(head?.workerHost)) return head.workerHost;
     return isWorkerHost(head) ? head : null;
@@ -752,7 +752,7 @@ export class BotWorkers {
   workerHostFor(nativeId: string, load = false): WorkerHost | null {
     const record = this.subagents.get(nativeId);
     if (!record || !isWorkerType(record.type)) return null;
-    if (load && this.engine === "claude" && !this.claudeWorkerHost && this.claudeWorkersOn() && !this.shuttingDown) this.ensureClaudeWorkers();
+    if (load && capabilitiesOf(this.engine).workersRunIn === "own-process" && !this.claudeWorkerHost && this.claudeWorkersOn() && !this.shuttingDown) this.ensureClaudeWorkers();
     const host = this.workerHost;
     return host?.listWorkers().some((worker) => worker.id === record.id) ? host : null;
   }
@@ -792,7 +792,7 @@ export class BotWorkers {
     const holder = this.members.find((bot) => bot.subagents.get(nativeId));
     if (!holder) return { ok: false, reason: "No such agent here." };
     let host = holder.workerHostFor(nativeId, true);
-    if (!host && action.kind === "message" && holder.engine !== "claude" && isWorkerType(holder.subagents.get(nativeId)?.type)) {
+    if (!host && action.kind === "message" && capabilitiesOf(holder.engine).workersRunIn === "head" && isWorkerType(holder.subagents.get(nativeId)?.type)) {
       try { holder.ensureHead(); }
       catch (error) { return { ok: false, reason: `Its host could not start: ${(error as Error).message}` }; }
       host = holder.workerHostFor(nativeId);
@@ -859,7 +859,7 @@ export class BotWorkers {
         // A worker started for a bot's @: its news goes back to that bot (`callInWork`).
         if (isWorkerType(item.type)) this.linkCallInWork(item.id);
         // A worker for handed-over work: its report carries the hand-back.
-        if ((this.engine === "codex" || this.engine === "agy") && this.turn?.conducted && this.turn.handoffId && (item.type === "codex-worker" || item.type === "agy-worker" || item.type === "ccb-core:component-editor")) {
+        if (capabilitiesOf(this.engine).workersRunIn === "head" && this.turn?.conducted && this.turn.handoffId && (item.type === "codex-worker" || item.type === "agy-worker" || item.type === "ccb-core:component-editor")) {
           this.managedTaskHandoffs.set(item.id, this.turn.handoffId);
         }
         return true;
@@ -936,7 +936,7 @@ export class BotWorkers {
   /** Whether this turn hands its work back now (`takeHandback`): not while a worker it started for the hand-off owns it. */
   takeHandback(turn: Turn): boolean {
     const id = turn.handoffId;
-    if ((this.engine === "codex" || this.engine === "agy") && turn.conducted && id && [...this.managedTaskHandoffs.values()].includes(id)) {
+    if (capabilitiesOf(this.engine).workersRunIn === "head" && turn.conducted && id && [...this.managedTaskHandoffs.values()].includes(id)) {
       this.managedHandbacks.add(id);
       return false;
     }
@@ -961,7 +961,7 @@ export class BotWorkers {
   ownWorkWords(): string {
     const parts: string[] = [];
     const subagents = this.inHeadSubagents.length;
-    if (subagents) parts.push(`${subagents} ${this.engine === "claude" ? "subagent" : "worker"}${subagents === 1 ? "" : "s"}`);
+    if (subagents) parts.push(`${subagents} ${capabilitiesOf(this.engine).nativeSubagents ? "subagent" : "worker"}${subagents === 1 ? "" : "s"}`);
     else if (this.managedPending) parts.push("its workers");
     if (this.backgroundWorkRunning) parts.push("background tasks");
     if (this.outage) parts.push("the network to come back");
