@@ -3,6 +3,7 @@
 // this turn — late output from a dying process is dropped here, not by the UI.
 import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type TerminateResult } from "../process/tree";
 import { cliStartError, executableEnvironment, resolveExecutable } from "../process/executable";
+import { ndjsonLines } from "./ndjson";
 
 export interface AgentConfig {
   /** Executable to run: `claude`, or a fake CLI script for tests. */
@@ -20,13 +21,16 @@ export interface AgentConfig {
 }
 
 /**
- * The most characters of one unfinished stdout line of the claude CLI that are kept (8 MB, as agy's ACP reader). A CLI
- * that never ends a line must not grow the reader's buffer without bound: past it the run fails and the CLI is ended.
+ * The longest stdout line of the claude CLI that is kept (8 MB, as agy's ACP reader). A CLI that never ends a line must
+ * not grow the reader's buffer without bound: past it the run fails and the CLI is ended. `StreamJsonReader` counts it
+ * in bytes (ndjsonLines); `splitLines`, which ClaudeHead still uses, counts UTF-16 units.
  */
 export const MAX_CLI_LINE_CHARS = 8 * 1024 * 1024;
 export const CLI_LINE_TOO_LONG = "The agent's output line exceeds the 8 MB limit; the run was stopped.";
 
 /**
+ * Kept only for ClaudeHead (agent/head.ts, owned by another card): StreamJsonReader no longer uses it, and it goes when
+ * ClaudeHead moves to ndjsonLines.
  * Splits `pending + chunk` into lines (each trimmed, empty ones dropped) for `onLine`, and returns what is left of an
  * unfinished line. A line (finished or not) longer than MAX_CLI_LINE_CHARS is `overflow`: nothing is kept.
  * Looks for a newline in the new chunk only, so a long line made of many chunks is not copied again for each one.
@@ -86,20 +90,31 @@ export function claudeEnvironment(extra: Record<string, string | undefined> = {}
  * in text no delta delivered. `result` ends the turn.
  */
 export class StreamJsonReader {
-  private buffer = "";
   private overflowed = false;
   private text = "";
   private sawDelta = false;
   private pendingBreak = false;
   finished: TurnOutcome | null = null;
+  private readonly lines = ndjsonLines({
+    maxLineBytes: MAX_CLI_LINE_CHARS,
+    // Each line is trimmed and an empty one dropped (not only a trailing "\r"). After an overflow nothing more is read,
+    // not even the lines that follow the long one in the same chunk.
+    onLine: (raw) => {
+      const line = raw.trim();
+      if (line && !this.overflowed) this.line(line);
+    },
+    onOversize: () => this.overflow(),
+  });
 
   constructor(private handlers: TurnHandlers) {}
 
-  push(chunk: string) {
+  /** Bytes straight from the CLI's stdout (a multi-byte character may be split across chunks), or text. */
+  push(chunk: Buffer | string) {
     if (this.overflowed) return;
-    const { rest, overflow } = splitLines(this.buffer, chunk, (line) => this.line(line));
-    this.buffer = rest;
-    if (!overflow) return;
+    this.lines.push(chunk);
+  }
+
+  private overflow() {
     this.overflowed = true;
     if (this.finished) return;
     this.finished = { status: "failed", text: this.text, error: CLI_LINE_TOO_LONG };
@@ -188,9 +203,8 @@ export class AgentTurn {
     const managed = this.adapter.spawn(resolveExecutable(this.config.command, env), args, { cwd: this.config.cwd, env });
     this.process = managed;
     const child = managed.child;
-    child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk: string) => { if (!this.stopped) this.reader.push(chunk); });
+    child.stdout.on("data", (chunk: Buffer | string) => { if (!this.stopped) this.reader.push(chunk); });
     child.stderr.on("data", (chunk: string) => { this.stderrTail = (this.stderrTail + chunk).slice(-2_000); });
     child.once("error", (error) => { this.exitedResolve(); this.end({ status: "failed", text: this.reader.soFar, error: cliStartError("claude", this.config.command, error) }); });
     child.once("close", (code, signal) => {
