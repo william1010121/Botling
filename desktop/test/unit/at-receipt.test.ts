@@ -25,15 +25,15 @@ function fixture() {
   saveProjectRow(dir, { id: GKEY_RC, name: "gkey-release-candidate", folder: folder("gkey"), avatar: "cloud" });
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
-  const bots: Map<string, Bot> = (core as any).bots;
-  const conversations = (core as any).conversations;
+  const bots: Map<string, Bot> = core.bots;
+  const conversations = core.conversations;
   const sender = bots.get(FLUX)!, math = bots.get(MATH)!, gkey = bots.get(GKEY_RC)!;
   const notices: string[] = [];
   const woken: string[] = [];
-  vi.spyOn(sender, "appNotice").mockImplementation(((text: string) => { notices.push(text); return "n"; }) as any);
-  vi.spyOn(sender, "appMessage").mockImplementation(((text: string) => { woken.push(text); return "m"; }) as any);
+  vi.spyOn(sender, "appNotice").mockImplementation((text: string) => { notices.push(text); return "n"; });
+  vi.spyOn(sender, "appMessage").mockImplementation((text: string) => { woken.push(text); return "m"; });
   // The callees' turns begin for real (onBegin runs); only handing them to an agent is left out.
-  for (const bot of [math, gkey]) vi.spyOn(bot as any, "deliver").mockImplementation(async () => {});
+  for (const bot of [math, gkey]) vi.spyOn(bot, "deliver").mockImplementation(async () => {});
   return { core, conversations, sender, math, gkey, notices, woken };
 }
 type H = ReturnType<typeof fixture>;
@@ -41,10 +41,10 @@ const receipts = (h: H) => h.notices.filter((text) => text.startsWith("Sent to")
 
 /** The callee's turn (called into the sender's chat) ends with `text` as its reply. */
 async function answer(bot: Bot, text: string) {
-  await vi.waitFor(() => expect((bot as any).turn?.open).toBe(true));
-  const turn = (bot as any).turn;
+  await vi.waitFor(() => expect(bot.turn?.open).toBe(true));
+  const turn = bot.turn!;
   turn.reply.text = text;
-  (bot as any).finishTurn(turn, "done");
+  bot.finishTurn(turn, "done");
 }
 
 const ASK = "@Math 請交勘誤稿，我再放進去。";
@@ -54,7 +54,7 @@ describe("a bot's @ that the app delivered leaves a receipt in the sender's chat
     const h = fixture();
     try {
       h.conversations.receiveBotMention({ id: "R1", role: "bot", text: ASK, date: 0 }, h.sender);
-      await vi.waitFor(() => expect((h.math as any).turn?.callIn).toBe(FLUX));
+      await vi.waitFor(() => expect(h.math.turn?.callIn).toBe(FLUX));
       expect(h.notices).toEqual(["Sent to @Math."]);
       // A receipt is a notice, not a message to the bot: no turn is started for the sender, no extra bot call.
       expect(h.woken).toEqual([]);
@@ -76,7 +76,7 @@ describe("a bot's @ that the app delivered leaves a receipt in the sender's chat
     try {
       const line = { id: "R1", role: "bot" as const, text: ASK, date: 0 };
       h.conversations.receiveBotMention(line, h.sender);
-      await vi.waitFor(() => expect((h.math as any).turn?.callIn).toBe(FLUX));
+      await vi.waitFor(() => expect(h.math.turn?.callIn).toBe(FLUX));
       h.conversations.receiveBotMention(line, h.sender);
       // Positive marker after the second hearing: Math's answer reaches the sender's chat; only then count the receipts.
       await answer(h.math, "收到。");
@@ -89,7 +89,7 @@ describe("a bot's @ that the app delivered leaves a receipt in the sender's chat
     const h = fixture();
     try {
       h.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@gkey 測試過了嗎？", date: 0 }, h.sender);
-      await vi.waitFor(() => expect((h.gkey as any).turn?.callIn).toBe(FLUX));
+      await vi.waitFor(() => expect(h.gkey.turn?.callIn).toBe(FLUX));
       expect(h.notices).toEqual(["Sent to @gkey-release-candidate (written as @gkey)."]);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });
@@ -128,7 +128,7 @@ describe("a bot's @ that the app delivered leaves a receipt in the sender's chat
     const h = fixture();
     try {
       h.conversations.startCallIn(h.sender, [{ id: MATH, name: "Math" }], null, "請看一下勘誤");
-      await vi.waitFor(() => expect((h.math as any).turn?.callIn).toBe(FLUX));
+      await vi.waitFor(() => expect(h.math.turn?.callIn).toBe(FLUX));
       expect(h.notices).toEqual([]);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });

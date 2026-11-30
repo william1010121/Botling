@@ -6,6 +6,7 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { ClaudeHead, type HeadConfig, type HeadExit } from "../../src/core/agent/head";
 import { until } from "../helpers";
+import { claudeHeadInternals, fakeProcessTree } from "../helpers/typed-fakes-b";
 import { MAX_CLI_LINE_CHARS, StreamJsonReader, type TurnOutcome } from "../../src/core/agent/runner";
 
 const MB = 1024 * 1024;
@@ -19,7 +20,7 @@ function headWithTransport() {
   const items: unknown[] = [];
   let terminated = 0;
   const head = new ClaudeHead({ ...base, harmless: true }, { onItem: (item) => items.push(item), onExit: (exit) => exits.push(exit) },
-    { platform: "test", verified: true, spawn: () => ({ pid: 1, child, terminate: async () => { terminated++; return { killed: [], forced: false }; } }) } as any);
+    fakeProcessTree({ platform: "test", verified: true, spawn: () => ({ pid: 1, child, terminate: async () => { terminated++; return { killed: [], forced: false }; } }) }));
   head.start();
   // The head reads stdout in its "data" handler: once nothing is left in the stream, every line written so far has been handled.
   const settle = () => until(() => child.stdout.readableLength === 0 && child.stdout.writableLength === 0, { what: "the head to read its stdout" });
@@ -37,11 +38,11 @@ describe("the cap on a claude stdout line", () => {
     for (let i = 0; i < 9; i++) t.child.stdout.write(piece);
     await t.settle();
     expect(t.terminated()).toBe(1);
-    expect((t.head as any).buffer.length).toBe(0);
+    expect(claudeHeadInternals(t.head).buffer.length).toBe(0);
     // Nothing more is kept once it failed.
     t.child.stdout.write(piece);
     await t.settle();
-    expect((t.head as any).buffer.length).toBe(0);
+    expect(claudeHeadInternals(t.head).buffer.length).toBe(0);
     expect(t.terminated()).toBe(1);
     t.child.emit("close", null, "SIGTERM");
     expect(t.exits).toHaveLength(1);
@@ -57,7 +58,7 @@ describe("the cap on a claude stdout line", () => {
     t.child.stdout.write("\n");
     await t.settle();
     expect(t.terminated()).toBe(0);
-    expect((t.head as any).buffer.length).toBe(0);
+    expect(claudeHeadInternals(t.head).buffer.length).toBe(0);
     t.child.stdout.write(Array.from({ length: 200 }, () => JSON.stringify({ type: "system", subtype: "y" })).join("\n") + "\n");
     await t.settle();
     expect(t.terminated()).toBe(0);
@@ -68,7 +69,7 @@ describe("the cap on a claude stdout line", () => {
     t.child.stdout.write("x".repeat(9 * MB) + "\n");
     await t.settle();
     expect(t.terminated()).toBe(1);
-    expect((t.head as any).buffer.length).toBe(0);
+    expect(claudeHeadInternals(t.head).buffer.length).toBe(0);
   });
 
   it("StreamJsonReader: 9 MB without a newline finishes the turn as failed once, and nothing more is read", () => {
