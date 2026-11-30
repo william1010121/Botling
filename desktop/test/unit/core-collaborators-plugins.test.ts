@@ -19,7 +19,7 @@ const profile = (id: string, extra: Partial<BotProfile> = {}): BotProfile => ({
 /** The one place a bot double is made: only what the collaborator under test reads. */
 const botDouble = (id: string, extra: object = {}, role: BotProfile["role"] = "bot"): Bot => ({ id, profile: profile(id, { role }), awake: true, ...extra }) as Bot;
 
-const record = (text: string): ChatRecord => ({ id: "r1", date: 0, text, role: "assistant" });
+const record = (text: string): ChatRecord => ({ id: "r1", date: 0, text, role: "bot" });
 
 describe("CorePluginSide on PluginSideHost", () => {
   function sideHost() {
