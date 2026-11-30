@@ -5,7 +5,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SkillsView } from "../contract";
 import type { Client } from "./client";
-import { Group, Row, why } from "./settings-controls";
+import { Group, Row, Segmented, why } from "./settings-controls";
+import { SkillsLibrary } from "./SkillsLibrary";
 import { canShare, groupSkills, isSkillsView, pendingCounts, runningNames, sharedOn } from "./skills-model";
 import { skillsWords } from "./skills-text";
 
@@ -15,6 +16,8 @@ export function SkillsSettings({ client, lang }: { client: Client; lang: string 
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  // All skills (what each is, where it comes from, who loads it) opens first; the Shared list is where sharing is edited.
+  const [tab, setTab] = useState<"all" | "shared">("all");
   // A toast is for what was applied while this page was open; closing it hides that one application.
   const [openedAt] = useState(() => Date.now());
   const [dismissed, setDismissed] = useState(0);
@@ -43,7 +46,7 @@ export function SkillsSettings({ client, lang }: { client: Client; lang: string 
   };
 
   if (failed && !view) return <section className="settings-group" aria-label={words.title}><h3>{words.title}</h3><p className="settings-note">{failed}</p></section>;
-  if (!view) return null;
+  if (!view) return <p className="settings-note" role="status">{words.loading}</p>;
   const counts = pendingCounts(view);
   const done = view.lastApplied && view.lastApplied.at >= openedAt && view.lastApplied.at > dismissed ? view.lastApplied : null;
   const apply = (mode: "now" | "whenIdle" | "cancel") => run(() => client.request({ type: "skills.apply", mode, ...(mode === "now" ? { seen: view.running.map((bot) => bot.id) } : {}) }));
@@ -52,6 +55,7 @@ export function SkillsSettings({ client, lang }: { client: Client; lang: string 
   return (
     <>
       {failed && <p className="settings-problem" role="alert">{failed}</p>}
+      <div className="skills-views"><Segmented label={words.lib.views} options={[{ id: "all", label: words.lib.all }, { id: "shared", label: words.lib.sharedList }] as const} value={tab} onChange={setTab} /></div>
       {counts.any && (
         <Group title={words.pendingTitle} className="skills-pending">
           <div className="settings-row" role="group" aria-label={words.pendingTitle}>
@@ -72,6 +76,8 @@ export function SkillsSettings({ client, lang }: { client: Client; lang: string 
           </div>
         </Group>
       )}
+      {tab === "all" && <SkillsLibrary view={view} lang={lang} />}
+      {tab === "shared" && <>
       <p className="settings-note">{words.note}</p>
       {view.skills.length === 0 && <section className="settings-group"><div className="settings-card"><div className="settings-row"><div className="settings-label">{words.none}</div></div></div></section>}
       {groupSkills(view.skills).map((group) => (
@@ -90,6 +96,7 @@ export function SkillsSettings({ client, lang }: { client: Client; lang: string 
         </Group>
       ))}
       <p className="settings-hint" aria-live="polite">{words.shared}: {sharedNow}</p>
+      </>}
       {done && (
         <div className="plugins-toast" role="status">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>

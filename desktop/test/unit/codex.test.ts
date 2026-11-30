@@ -81,6 +81,8 @@ describe("Codex head: one coordinator thread", () => {
     }
     const linked = join(common, "ego-browser");
     symlinkSync(other, linked, "dir");
+    const siblingWithoutSkill = join(common, "empty-folder");
+    mkdirSync(siblingWithoutSkill);
     const plugin = join(home, "plugin", "skills");
     const roots = [plugin, common];
     const native = { name: "crazy-scientist-hillclimb", scope: "user", enabled: true };
@@ -90,14 +92,14 @@ describe("Codex head: one coordinator thread", () => {
     expect(first.methods).toEqual(["initialized", "skills/list"]);
     expect(first.params("skills/list")).toEqual({ cwds: ["/tmp/bot"] });
     const id = first.writes.find(w => w.method === "skills/list").id;
-    const filtered = new Out(session.receive(JSON.stringify({ id, result: { data: [{ skills: [native] }] } })));
+    const filtered = new Out(session.receive(JSON.stringify({ id, result: { data: [{ skills: [native, { ...native, name: "ego-browser" }] }] } })));
     expect(filtered.methods).toEqual(["skills/extraRoots/set"]);
-    expect(filtered.params("skills/extraRoots/set")).toEqual({ extraRoots: [plugin, linked] });
+    expect(filtered.params("skills/extraRoots/set")).toEqual({ extraRoots: [plugin, linked, siblingWithoutSkill] });
     expect(new Out(session.receive(JSON.stringify({ id: filtered.writes[0].id, result: {} }))).methods).toEqual(["thread/start"]);
     for (const response of [
       { result: { data: [{ skills: [] }] } },
       { result: { data: [{ skills: [{ ...native, enabled: false }, { ...native, scope: "repo" }] }] } },
-      { error: { code: -32601, message: "unknown method" } },
+      { error: { code: -32601, message: "unknown method" }, result: { data: [{ skills: [native] }] } },
     ]) {
       const fallback = new CodexSession(config({ skillRoots: roots }));
       fallback.start();
@@ -105,6 +107,17 @@ describe("Codex head: one coordinator thread", () => {
       const mounted = new Out(fallback.receive(JSON.stringify({ id: listing.writes[1].id, ...response })));
       expect(mounted.params("skills/extraRoots/set")).toEqual({ extraRoots: roots });
     }
+  });
+
+  it("mounts a common root without Hillclimb without querying native skills", () => {
+    const root = join(tempDir("codex-plain-common"), "common-skills");
+    mkdirSync(join(root, "ego-browser"), { recursive: true });
+    writeFileSync(join(root, "ego-browser", "SKILL.md"), "test");
+    const session = new CodexSession(config({ skillRoots: [root] }));
+    session.start();
+    const init = new Out(session.receive(recordings.helloAndApproval![0]!));
+    expect(init.methods).toEqual(["initialized", "skills/extraRoots/set"]);
+    expect(init.params("skills/extraRoots/set")).toEqual({ extraRoots: [root] });
   });
 
   it("its other folders are writable roots of the workspace sandbox, as in 1.x; none adds nothing", () => {

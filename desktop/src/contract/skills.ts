@@ -11,6 +11,9 @@ export const SKILL_CATEGORIES = ["browser", "charts", "cloud", "research", "writ
 export const SkillCategory = z.enum(SKILL_CATEGORIES);
 export type SkillCategory = z.infer<typeof SkillCategory>;
 export const SkillSource = z.enum(["common", "plugin", "user", "folder"]);
+/** The engines a bot can run on (the same ids as `BotView.heads`). */
+export const SkillEngine = z.enum(["claude", "codex", "agy"]);
+export type SkillEngine = z.infer<typeof SkillEngine>;
 
 export const SkillView = z.strictObject({
   name: SkillName,
@@ -19,6 +22,10 @@ export const SkillView = z.strictObject({
   where: z.string().max(300),
   description: z.string().max(400),
   category: SkillCategory,
+  /** Source labels for the copies that each engine can use. Multiple versions can share a name. */
+  availableFrom: z.partialRecord(SkillEngine, z.array(z.string().max(300)).max(20)).optional(),
+  /** Claude bots that receive an additional copy through their per-bot setting. */
+  claudeBots: z.array(BotId).max(500).optional(),
   /** A shared-list change waiting to be applied: this skill will join (`add`) or leave (`remove`) the shared set. */
   pending: z.enum(["add", "remove"]).optional(),
 });
@@ -38,6 +45,8 @@ export type SkillsBotView = z.infer<typeof SkillsBotView>;
 
 export const SkillsView = z.strictObject({
   skills: z.array(SkillView).max(2_000),
+  /** False if Codex could not confirm what it will load. */
+  codexChecked: z.boolean().optional(),
   bots: z.array(SkillsBotView).max(500),
   /** The shared set in force (with a SKILL.md), plugins' skills not counted. */
   common: z.array(SkillName).max(2_000),
