@@ -36,6 +36,14 @@ const savedEntry = z.object({
 }).strict();
 type Entry = z.output<typeof savedEntry>;
 type Scope = Entry["scope"];
+
+/** Declining a retry leaves the last executed result available for a fresh review. */
+function retrySource(entry: Entry, entries: ReadonlyMap<string, Entry>): Entry {
+  while (entry.retryOf && (entry.run.state === "denied" || entry.run.state === "expired")) {
+    entry = entries.get(entry.retryOf)!;
+  }
+  return entry;
+}
 type Card = { close(outcome: string): void };
 export interface PipelineOwner {
   folder(): string;
@@ -88,14 +96,15 @@ export class PipelineService {
         const { run, retryOf } = entry;
         if (retryOf) {
           const parent = preceding.get(retryOf);
-          const steps = parent && retryablePipelineSteps(parent.run);
-          if (!parent || !steps?.length || retried.has(retryOf) || entry.workflow || !entry.requested ||
+          const source = parent && retrySource(parent, preceding);
+          const steps = source && retryablePipelineSteps(source.run);
+          if (!parent || !source || !steps?.length || retried.has(retryOf) || entry.workflow || !entry.requested ||
               entry.owner !== parent.owner || entry.scope.path !== parent.scope.path || entry.scope.identity !== parent.scope.identity ||
               JSON.stringify(run.plan) !== JSON.stringify(parent.run.plan)) throw new Error();
           const rerunning = new Set(steps.map(step => step.id));
-          const oldWorkers = new Set(parent.run.steps.map(step => step.workerId));
+          const oldWorkers = new Set([...parent.run.steps, ...source.run.steps].map(step => step.workerId));
           if (run.steps.some((row, index) => rerunning.has(row.id) ? oldWorkers.has(row.workerId) :
-            JSON.stringify(row) !== JSON.stringify(parent.run.steps[index]))) throw new Error();
+            JSON.stringify(row) !== JSON.stringify(source.run.steps[index]))) throw new Error();
           retried.add(retryOf);
         }
         preceding.set(run.id, entry);
@@ -208,10 +217,12 @@ export class PipelineService {
     let next: string | undefined;
     while ((next = this.retries.get(entry.run.id))) entry = this.entries.get(next)!;
     const { run, requested, retryOf } = entry;
+    const source = retrySource(entry, this.entries).run;
     const plan = this.planView(entry, root, "Workflow");
-    const retrySteps = retryOf ? retryablePipelineSteps(this.entries.get(retryOf)!.run).map(step => step.id) : undefined;
+    const retrySteps = retryOf && run.state === "ready"
+      ? retryablePipelineSteps(retrySource(this.entries.get(retryOf)!, this.entries).run).map(step => step.id) : undefined;
     const base = { attempt: run.id, plan, retrySteps };
-    const { state, steps, report } = run;
+    const { state, steps, report } = source;
     let pipeline: PipelineCardView;
     if (state === "ready") pipeline = { ...base, state, approvalRequested: requested };
     else if (state === "denied" || state === "expired") pipeline = { ...base, state };
@@ -241,12 +252,13 @@ export class PipelineService {
   }
 
   private requestRetry(entry: Entry): void {
-    const pending = retryablePipelineSteps(entry.run);
+    const source = retrySource(entry, this.entries).run;
+    const pending = retryablePipelineSteps(source);
     if (!pending.length) throw new ContractError("conflict", "This pipeline cannot be retried.");
     this.assertScope(entry.owner, entry.scope);
     const ids = new Set(pending.map(step => step.id));
     const run = pipelineRun(entry.run.plan);
-    const preserved = new Map(entry.run.steps.map(row => [row.id, row]));
+    const preserved = new Map(source.steps.map(row => [row.id, row]));
     run.steps = run.steps.map(row => ids.has(row.id) ? row : structuredClone(preserved.get(row.id)!));
     const retry: Entry = { ...entry, run, requested: true, retryOf: entry.run.id, expires: Date.now() + PLAN_LIFETIME };
     this.persist(retry);

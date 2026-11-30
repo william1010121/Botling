@@ -202,7 +202,8 @@ export class PipelineRunner {
     this.finishMonitor(row, record.endedAt ?? undefined);
     if (record.cleanup === "pending") return;
     const state = record.status === "done" && !record.cleanup && !record.recovery ? "done" : "failed";
-    this.settle(row, state, (record.report.text ?? "Worker ended without a report.").slice(0, WORKER_EXCERPT));
+    const result = record.cleanup === "failed" ? UNCONFIRMED_SHUTDOWN : record.report.text ?? "Worker ended without a report.";
+    this.settle(row, state, result.slice(0, WORKER_EXCERPT));
   }
 
   private monitor(row: PipelineStepRun): TaskBoundMonitor | undefined {

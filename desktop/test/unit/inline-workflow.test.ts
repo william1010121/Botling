@@ -70,7 +70,7 @@ it("restores a completed card without a launch or retry action", async () => {
   await vi.waitFor(() => expect(row.querySelector('.ic-card[data-state="done"]')).not.toBeNull());
   expect(row.querySelectorAll(".ic-foot button")).toHaveLength(1);
   row.querySelector<HTMLButtonElement>(".ic-foot button")!.click();
-  expect(row.querySelector("details")?.open).toBe(true);
+  expect(row.querySelector<HTMLElement>(".wfc-report")?.hidden).toBe(false);
   expect(pipelineAction).not.toHaveBeenCalled();
 });
 

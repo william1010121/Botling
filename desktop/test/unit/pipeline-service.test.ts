@@ -520,3 +520,54 @@ it("persists one separately approved retry and reuses successful dependency resu
   expect(fx.cards).toHaveLength(3);
   expect(fx.started).toHaveLength(4);
 });
+
+it("keeps the failed result after a declined retry and requires a fresh click with the current attempt", async () => {
+  const fx = fixture();
+  const { pipeline_id: id } = await fx.prepare(step("read"));
+  await fx.service.workflowAction("owner", id, "request");
+  const started = fx.waitStart("read");
+  fx.cards[0]!.choose(true);
+  await started;
+  const failed = deferred<string>();
+  fx.owner.report = (_id, text) => failed.resolve(text);
+  end(fx.started[0]!.handle, "Read failed", false);
+  await failed.promise;
+
+  const proposed = await fx.service.workflowAction("owner", id, "retry");
+  if (proposed.kind !== "pipeline") throw new Error("Missing retry view");
+  const deniedId = proposed.pipeline.attempt;
+  fx.cards[1]!.choose(false);
+  const restored = await fx.restart();
+  const failedView = await restored.workflowStatus("owner", id, undefined, true);
+  expect(failedView).toMatchObject({ pipeline: {
+    attempt: deniedId, state: "failed", canRetry: true, run: { report: expect.stringContaining("Read failed") },
+  } });
+  await restored.workflowAction("owner", id, "retry");
+  expect(fx.cards).toHaveLength(2);
+  const newRetry = await restored.workflowAction("owner", deniedId, "retry");
+  expect(newRetry).toMatchObject({ pipeline: { state: "ready", retrySteps: ["read"] } });
+  expect(fx.cards).toHaveLength(3);
+  expect(fx.started).toHaveLength(1);
+  const afterReopen = await fx.restart();
+  expect(await afterReopen.workflowStatus("owner", id, undefined, true)).toMatchObject({ pipeline: { state: "ready" } });
+});
+
+it("refuses retry when worker shutdown could not be confirmed", async () => {
+  const fx = fixture();
+  const { pipeline_id: id } = await fx.prepare({ ...step("write"), access: "write" });
+  await fx.service.workflowAction("owner", id, "request");
+  const start = fx.waitStart("write");
+  const make = fx.owner.worker;
+  fx.owner.worker = (...args) => {
+    const worker = make(...args);
+    vi.spyOn(worker, "cancelManaged").mockResolvedValue(false);
+    return worker;
+  };
+  fx.cards[0]!.choose(true);
+  await start;
+  const terminal = await fx.service.workflowAction("owner", id, "cancel-inline");
+  expect(terminal).toMatchObject({ pipeline: { state: "failed", canRetry: false } });
+  await expect(fx.service.workflowAction("owner", id, "retry")).rejects.toThrow("cannot be retried");
+  expect(fx.cards).toHaveLength(1);
+  expect(fx.started).toHaveLength(1);
+});

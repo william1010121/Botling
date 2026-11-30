@@ -570,7 +570,7 @@ export const en = {
   "wfcard.title": "Workflow",
   "wfcard.loading": "Loading workflow…",
   "wfcard.unavailable": "The workflow could not be loaded.",
-  "wfcard.approvalRequested": "Approve in the app’s confirmation card below.",
+  "wfcard.approvalRequested": "Approve in the app’s workflow confirmation card.",
   "wfcard.retryReview": "Retry approval",
   "wfcard.declined": "Declined",
   "wfcard.expired": "Approval expired",

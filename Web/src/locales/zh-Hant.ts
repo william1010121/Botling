@@ -569,7 +569,7 @@ export const zhHant: Dictionary = {
   "wfcard.title": "工作流程",
   "wfcard.loading": "正在載入工作流程…",
   "wfcard.unavailable": "無法載入工作流程。",
-  "wfcard.approvalRequested": "請在下方的 App 核准卡確認。",
+  "wfcard.approvalRequested": "請在 App 的工作流程核准卡確認。",
   "wfcard.retryReview": "重試核准",
   "wfcard.declined": "已拒絕",
   "wfcard.expired": "核准已逾期",

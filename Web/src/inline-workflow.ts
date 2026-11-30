@@ -75,11 +75,11 @@ function renderPipeline(host: HTMLElement, fence: HTMLElement, id: string, contr
         }, pipeline.approvalRequested ? {} : { approve: action("request") }));
       } else if ("run" in pipeline) {
         const run = { ...pipeline.run, plan };
-        const report = el("details", "wfc-report");
-        if (run.report) report.append(el("summary", "", t("workflow.report")), el("pre", "", run.report));
+        const report = el("pre", "wfc-report", run.report ?? "");
+        report.hidden = true;
         host.replaceChildren(workflowCard({ kind: "run", run, result: run.report ? report : undefined }, {
           stop: action("cancel-inline"), retry: pipeline.canRetry ? action("retry") : undefined,
-          openReport: run.report ? () => { report.open = !report.open; } : undefined,
+          openReport: run.report ? () => { report.hidden = !report.hidden; } : undefined,
         }));
         if (run.state !== "running" && run.state !== "cancelling") return;
       } else {

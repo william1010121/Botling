@@ -120,6 +120,9 @@
 /* ---- Chart card: a ```plotly block drawn in place (plotly-chart.ts, upgradePlot in markdown-cards.ts) ----
    Charts use the shared card frame. Copy and enlarge remain in its header. */
 .md-plot-card { position: relative; margin-block: 10px; max-width: 760px; }
+@container ic (max-width: 420px) {
+  .md-plot-card :is(.ic-title, .ic-sub) { white-space: normal; overflow-wrap: anywhere; }
+}
 .md-plot-body { min-width: 0; }
 .md-plot-title { font-size: 15px; font-weight: 650; line-height: 1.35; color: var(--text); overflow-wrap: anywhere; padding-right: 76px; }
 .md-plot-body .md-plot-subtitle { margin-top: 3px; font-size: 12.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
