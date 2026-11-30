@@ -33,7 +33,9 @@
     "release:check": "node scripts/release-check.mjs",
     "test:release": "node --test scripts/release-check.test.mjs",
     "check:move": "node scripts/check-move.mjs",
-    "check:shell-version": "node scripts/check-shell-version.mjs"
+    "check:shell-version": "node scripts/check-shell-version.mjs",
+    "lint": "node scripts/lint/check.mjs",
+    "lint:update": "node scripts/lint/check.mjs --update"
   },
   "dependencies": {
     "@codemirror/commands": "6.9.0",

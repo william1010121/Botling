@@ -15,6 +15,10 @@ async function rule(id: string): Promise<Rule> {
 }
 const file = (path: string, text: string): SourceFile => ({ path, text });
 const empty: Baseline = { version: 1, rules: {} };
+// Built from pieces: this file is itself scanned by the checks, and must not contain what they count.
+const AS_ANY = ["as", "any"].join(" ");
+const WAIT = (resolve: string, ms: number) => ["new Promise((", resolve, ") => ", `setTimeout(${resolve}, ${ms}));`].join("");
+const ONLY = ["it", "only"].join(".");
 
 describe("lint ratchet", () => {
   it("passes on this checkout against the committed baseline", () => {
@@ -42,7 +46,7 @@ describe("lint ratchet", () => {
 
   it("fails a count above the baseline, passes a lower one, and --update lowers but never raises", async () => {
     const any = await rule("any-ratchet");
-    const withAny = (n: number) => [file("desktop/src/x.ts", Array.from({ length: n }, (_, i) => `const v${i} = a as any;`).join("\n"))];
+    const withAny = (n: number) => [file("desktop/src/x.ts", Array.from({ length: n }, (_, i) => `const v${i} = a ${AS_ANY};`).join("\n"))];
     const baseline: Baseline = { version: 1, rules: { "any-ratchet": { "desktop/src|as-any": 3 } } };
 
     const above = runRules([any], withAny(4), noContext);
@@ -62,7 +66,7 @@ describe("lint ratchet", () => {
     expect(JSON.parse(formatBaseline(lowered.baseline))).toEqual(lowered.baseline);
   });
 
-  it("a file over the line cap may not grow, and `.only(` fails whatever the baseline says", async () => {
+  it("a file over the line cap may not grow, and a focused test fails whatever the baseline says", async () => {
     const size = await rule("file-size");
     const big = (n: number) => [file("desktop/src/big.ts", `${"const a = 1;\n".repeat(n)}`)];
     const baseline: Baseline = { version: 1, rules: { "file-size": { "lines|desktop/src/big.ts": 850 } } };
@@ -71,17 +75,17 @@ describe("lint ratchet", () => {
     expect(compare([size], runRules([size], big(700), noContext), baseline).regressions).toEqual([]);
 
     const hygiene = await rule("test-hygiene");
-    const results = runRules([hygiene], [file("desktop/test/unit/a.test.ts", 'it.only("x", () => {});\n')], noContext);
+    const results = runRules([hygiene], [file("desktop/test/unit/a.test.ts", `${ONLY}("x", () => {});\n`)], noContext);
     expect(compare([hygiene], results, empty).hard).toMatchObject([{ rule: "test-hygiene", file: "desktop/test/unit/a.test.ts", line: 1 }]);
   });
 
   it("test-hygiene counts a fixed wait only when it has no CS-08 note on the same or previous line", async () => {
     const hygiene = await rule("test-hygiene");
     const text = [
-      "await new Promise((r) => setTimeout(r, 50));",
+      `await ${WAIT("r", 50)}`,
       "// CS-08: fixed delay kept — proves nothing happens",
-      "await new Promise<void>((resolve) => setTimeout(resolve, 50));",
-      "await new Promise((r) => setTimeout(r, 5)); // CS-08: fixed delay kept — window",
+      `await ${WAIT("resolve", 50)}`,
+      `await ${WAIT("r", 5)} // CS-08: fixed delay kept — window`,
     ].join("\n");
     const res = runRules([hygiene], [file("desktop/test/unit/w.test.ts", text)], noContext)["test-hygiene"];
     expect(res.counts).toEqual({ "fixed-wait": 1 });
