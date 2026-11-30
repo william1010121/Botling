@@ -503,7 +503,7 @@ function treemap(frame: Frame, trace: PlotTrace): number {
       const w = leaf.w - 2, h = leaf.h - 2;
       if (w <= 1 || h <= 1) return;
       const mix = grouped ? 26 : 22 + (at % 3) * 4;
-      frame.svg.append(node("rect", { x: leaf.x + 1, y: leaf.y + 1, width: w, height: h, rx: 2, style: `fill: color-mix(in srgb, ${tone} ${mix}%, var(--card)); stroke: color-mix(in srgb, ${tone} 40%, var(--card)); stroke-width: .75` }));
+      frame.svg.append(node("rect", { x: leaf.x + 1, y: leaf.y + 1, width: w, height: h, rx: 2, style: `fill: color-mix(in srgb, ${tone} ${mix}%, var(--bubble)); stroke: color-mix(in srgb, ${tone} 40%, var(--bubble)); stroke-width: .75` }));
       if (w < 40 || h < font + 8) return;
       label(frame, leaf.x + 8, leaf.y + font + 5, clip(leaf.name, font, w - 14), { "font-weight": 650 }, "var(--text)");
       if (h >= font * 2 + 12) label(frame, leaf.x + 8, leaf.y + font * 2 + 7, formatValue(leaf.value), {}, "var(--soft-text)");

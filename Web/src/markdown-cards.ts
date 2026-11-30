@@ -513,7 +513,7 @@ export function openPlotZoom(figure: PlotFigure): void {
 /**
  * A ```plotly fenced block (Plotly figure JSON) becomes a chart card in place:
  * - still being written (no closing fence yet, JSON incomplete): a quiet placeholder, no error;
- * - written: the drawn chart, with copy-JSON and enlarge buttons (clicking the chart enlarges it too);
+ * - written: the drawn chart with no frame, copy-JSON and enlarge buttons on hover (clicking the chart enlarges it too);
  * - JSON that cannot be read or drawn: a one-line notice and the raw data (the JSON, or its numbers as a table).
  */
 function upgradePlot(pre: HTMLElement, rawText: string): void {
@@ -523,31 +523,25 @@ function upgradePlot(pre: HTMLElement, rawText: string): void {
   const card = document.createElement("div");
   card.className = "md-card md-plot-card";
 
-  const head = document.createElement("div");
-  head.className = "md-card-head";
-  const left = document.createElement("div");
-  left.className = "md-card-head-left";
-  const badge = document.createElement("span");
-  badge.className = "md-card-badge md-plot-badge";
-  badge.title = t("chart.card");
-  badge.innerHTML = plotIconSvg;
-  left.append(badge);
+  // No frame, no header: the chart sits in the reply like its own paragraphs. Copy and enlarge float at the top
+  // right and show on hover or keyboard focus (always, on a screen with no hover).
   const actions = document.createElement("div");
-  actions.className = "md-card-actions";
-  head.append(left, actions);
+  actions.className = "md-plot-actions";
 
   if (!parsed.ok && !closed && parsed.reason !== "tooLarge") {
     card.dataset.plotState = "pending";
     card.setAttribute("aria-busy", "true");
-    const status = document.createElement("span");
+    const status = document.createElement("div");
     status.className = "md-plot-status";
-    status.textContent = t("chart.writing");
-    left.append(status);
+    status.innerHTML = plotIconSvg;
+    const words = document.createElement("span");
+    words.textContent = t("chart.writing");
+    status.append(words);
     const skeleton = document.createElement("div");
     skeleton.className = "md-plot-skeleton";
     skeleton.setAttribute("aria-hidden", "true");
     skeleton.innerHTML = `<i style="height:34%"></i><i style="height:58%"></i><i style="height:46%"></i><i style="height:76%"></i><i style="height:62%"></i><i style="height:88%"></i>`;
-    card.append(head, skeleton);
+    card.append(status, skeleton);
     pre.replaceWith(card);
     return;
   }
@@ -565,12 +559,13 @@ function upgradePlot(pre: HTMLElement, rawText: string): void {
     expand.addEventListener("click", open);
     body.querySelector(".md-plot-canvas")?.addEventListener("click", open);
     actions.append(createCopyButton(() => source, t("chart.copyJSON")), expand);
-    card.append(head, body);
+    card.append(body, actions);
     pre.replaceWith(card);
     draw();
     return;
   }
 
+  // Cannot be drawn: this one keeps a quiet frame, as the raw data under it is code.
   card.dataset.plotState = "fallback";
   const notice = document.createElement("div");
   notice.className = "md-plot-notice";
@@ -586,7 +581,7 @@ function upgradePlot(pre: HTMLElement, rawText: string): void {
   code.textContent = source;
   raw.append(code);
   actions.append(createCopyButton(() => source, t("chart.copyJSON")));
-  card.append(head, notice, raw);
+  card.append(notice, raw, actions);
   pre.replaceWith(card);
 }
 

@@ -117,23 +117,31 @@
 }
 .md-mermaid-card pre.md-mermaid-source[hidden] { display: none; }
 
-/* ---- Chart card: a ```plotly block drawn in place (plotly-chart.ts, upgradePlot in markdown-cards.ts) ---- */
-.md-plot-card { margin: 12px 0; max-width: 760px; }
-.md-plot-badge { color: var(--link); }
-.md-plot-status { color: var(--muted); font-size: 12px; }
-.md-plot-body { padding: 14px 16px 12px; min-width: 0; }
-.md-plot-title { font-size: 15px; font-weight: 650; line-height: 1.35; color: var(--text); overflow-wrap: anywhere; }
+/* ---- Chart card: a ```plotly block drawn in place (plotly-chart.ts, upgradePlot in markdown-cards.ts) ----
+   Frameless: it reads as part of the reply. Copy and enlarge float top right and show on hover or focus. */
+.md-plot-card { position: relative; margin: 14px 0; max-width: 760px; border: none; border-radius: 0; background: transparent; overflow: visible; }
+.md-plot-body { min-width: 0; }
+.md-plot-title { font-size: 15px; font-weight: 650; line-height: 1.35; color: var(--text); overflow-wrap: anywhere; padding-right: 76px; }
 .md-plot-subtitle { margin-top: 3px; font-size: 12.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
 .md-plot-canvas { margin-top: 12px; min-width: 0; cursor: zoom-in; }
-.md-plot-title:only-child + .md-plot-canvas, .md-plot-subtitle + .md-plot-canvas { margin-top: 12px; }
 .md-plot-body > .md-plot-canvas:first-child { margin-top: 0; }
-.md-plot-svg, .plot-svg { display: block; max-width: 100%; height: auto; overflow: visible; }
+.plot-svg { display: block; max-width: 100%; height: auto; overflow: visible; }
 .plot-text { font-variant-numeric: tabular-nums; white-space: pre; }
 .plot-grid { stroke: color-mix(in srgb, var(--strong-line) 65%, transparent); stroke-width: 1; shape-rendering: crispEdges; }
 .plot-line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.md-plot-card[data-plot-state="pending"] { border-style: dashed; }
+.md-plot-actions {
+  position: absolute; top: -4px; right: 0; z-index: 1; display: inline-flex; align-items: center; gap: 1px; padding: 2px;
+  border: 1px solid var(--card-line); border-radius: 9px; background: var(--raised);
+  box-shadow: 0 2px 8px rgb(0 0 0 / calc(.18 * var(--shade, 1)));
+  opacity: 0; pointer-events: none; transition: opacity .12s;
+}
+.md-plot-card:hover > .md-plot-actions, .md-plot-card:focus-within > .md-plot-actions { opacity: 1; pointer-events: auto; }
+@media (hover: none) { .md-plot-actions { opacity: 1; pointer-events: auto; } }
+.md-plot-status { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+.md-plot-status svg { color: var(--link); flex-shrink: 0; }
 .md-plot-skeleton {
-  display: flex; align-items: flex-end; gap: 10px; height: 150px; padding: 18px 20px 16px; box-sizing: border-box;
+  display: flex; align-items: flex-end; gap: 10px; height: 150px; margin-top: 10px; padding: 0 2px; box-sizing: border-box;
+  border-bottom: 1px solid color-mix(in srgb, var(--strong-line) 65%, transparent);
 }
 .md-plot-skeleton i {
   flex: 1; border-radius: 4px 4px 0 0; background: color-mix(in srgb, var(--faint) 24%, transparent);
@@ -146,6 +154,9 @@
 .md-plot-skeleton i:nth-child(6) { animation-delay: .6s; }
 @keyframes md-plot-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .md-plot-skeleton i { animation: none; } }
+/* A chart that cannot be drawn keeps the quiet frame of the other cards: what is under it is code. */
+.md-plot-card[data-plot-state="fallback"] { border: 1px solid var(--card-line); border-radius: 12px; background: var(--card); overflow: hidden; }
+.md-plot-card[data-plot-state="fallback"] > .md-plot-actions { top: 4px; right: 6px; }
 .md-plot-notice {
   display: flex; align-items: center; gap: 7px; padding: 7px 12px; font-size: 12px; line-height: 1.4;
   color: var(--orange-text); background: var(--waiting-bg); border-bottom: 1px solid var(--line);
@@ -161,7 +172,7 @@
 }
 .md-plot-sheet {
   position: relative; width: min(1100px, 100%); max-height: 100%; overflow: auto; box-sizing: border-box;
-  border: 1px solid var(--card-line); border-radius: 14px; background: var(--card);
+  border: 1px solid var(--card-line); border-radius: 14px; background: var(--bubble);
   box-shadow: 0 10px 40px rgb(0 0 0 / calc(0.5 * var(--shade, 1)));
 }
 .md-plot-sheet .md-plot-body { padding: 22px 28px 20px; }
@@ -170,7 +181,6 @@
 .md-plot-sheet .md-plot-canvas { cursor: default; margin-top: 16px; }
 .md-plot-close { position: absolute; top: 10px; right: 10px; z-index: 1; width: 30px; height: 30px; }
 @media (max-width: 480px) {
-  .md-plot-body { padding: 12px 12px 10px; }
   .md-plot-lightbox { padding: 8px; }
   .md-plot-sheet .md-plot-body { padding: 16px 14px 14px; }
 }
