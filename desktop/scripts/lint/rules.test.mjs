@@ -176,3 +176,12 @@ test("cron-single-parser: a second comma-then-slash splitter in Web/src", () => 
   assert.deepEqual(run("desktop/src/core/routines.ts", split), []);
   assert.deepEqual(run("Web/src/other.ts", 'const a = x.split(",");\nconst b = y.split("/");\n' + "\n".repeat(0)).length, 1);
 });
+
+test("unsafe-apis: counts per area, native realpath and tests are fine", () => {
+  const run = (path, text) => runRules([byId("unsafe-apis")], [{ path, text }], ctx)["unsafe-apis"].counts;
+  const text = 'a(realpathSync(p));\nb(fs.realpathSync.native(p));\nel.innerHTML = x;\nel.innerHTML += x;\nif (a.innerHTML === b) {}\nel.insertAdjacentHTML("beforeend", x);\neval("1");\nnew Function("a");\n// el.innerHTML = z;\n';
+  assert.deepEqual(run("desktop/src/core/a.ts", text), { "desktop/src|realpath-js": 1, "desktop/src|inner-html": 3, "desktop/src|dynamic-code": 2 });
+  assert.deepEqual(run("Web/src/a.ts", text)["Web|inner-html"], 3);
+  assert.deepEqual(run("desktop/test/unit/a.test.ts", text), {});
+  assert.deepEqual(run("Web/src/a.ts", "const x = retrieval(1); medieval(2);\n"), {});
+});

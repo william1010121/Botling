@@ -622,6 +622,13 @@
       "fixed-wait": 95,
       "read-src-text": 47
     },
-    "ui-wiring": {}
+    "ui-wiring": {},
+    "unsafe-apis": {
+      "Web|inner-html": 108,
+      "builtin-plugins|inner-html": 66,
+      "builtin-plugins|realpath-js": 5,
+      "desktop/src|inner-html": 6,
+      "desktop/src|realpath-js": 34
+    }
   }
 }
