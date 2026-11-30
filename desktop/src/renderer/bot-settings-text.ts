@@ -12,7 +12,7 @@ const words = (l: Lang) => ({
     workerModel: tIn(l, "shell.botSettings.fields.workerModel"),
     workerEffort: tIn(l, "shell.botSettings.fields.workerEffort"),
     workerFast: tIn(l, "shell.botSettings.fields.workerFast"),
-  },
+  } satisfies Record<ChoiceField, string>,
   efforts: {
     low: tIn(l, "shell.botSettings.efforts.low"),
     medium: tIn(l, "shell.botSettings.efforts.medium"),
