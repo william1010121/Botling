@@ -4,7 +4,7 @@
 // - Chat media: the renderer keeps its 2.x URLs, `botling-chat://chat/attachment/<bot>/<file URL>/<name>?line=<id>`.
 //   Main asks the server which reference that line holds for the file (`content.find`), opens it with the entry as
 //   proof (`content.open` → `content.file` | `content.gone`) and streams the pinned version with the 2.x range code
-//   (preview-response.ts). A line's file that the server did not index (no `line`, a step's picture, a file waiting in
+//   (server/content/serve-file.ts). A line's file that the server did not index (no `line`, a step's picture, a file waiting in
 //   the input box, an older line) is left to the 2.x handler (null here).
 // - `botling-content://c/<owner>/<id>/<variant>?e=<stream>.<seq>`: the §9A.4 URL of a reference (for the pdf.js viewer
 //   and later front ends).
@@ -14,13 +14,14 @@
 // A reference serves the bytes of its hash or nothing (§9A.3): the stat signature from the server is re-checked when the
 // file opens, and for a `pin: path` file every 1 MiB chunk streamed is checked against its chunk hash (or, before the
 // hash is ready, the signature after each read). A mismatch ends the response with an error, never with other bytes.
-import { createHash, randomBytes } from "node:crypto";
-import { constants } from "node:fs";
-import { open, stat, type FileHandle } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
 import { attachmentLine, attachmentTarget } from "../contract/attachment-url";
-import { CONTENT_CHUNK_BYTES, type MessageOf, type StreamId } from "../protocol";
-import { fileHeaders, previewResponse, rangedResponse } from "../main/preview-response";
+import type { MessageOf, StreamId } from "../protocol";
+import { goneResponse, previewResponse, serveContentFile } from "../server/content/serve-file";
+
+// The file serving moved to the server (server/content/serve-file.ts); these names stay importable from here.
+export { ContentChangedError, goneResponse, serveContentFile, type ServeContentOptions } from "../server/content/serve-file";
 
 export const CONTENT_SCHEME = "botling-content";
 /** Electron scheme privileges of `botling-content:` (`stream` lets `<video>` seek through a custom protocol). */
@@ -30,117 +31,12 @@ export const CHAT_MEDIA_CSP = "default-src 'none'; style-src 'unsafe-inline'; im
 /** How long main waits for the server's answer before the request fails (the player retries). */
 export const ANSWER_TIMEOUT_MS = 10_000;
 
-type ContentFile = MessageOf<"content.file">;
-type GoneReason = MessageOf<"content.gone">["reason"];
 export type ContentAnswer = MessageOf<"content.found"> | MessageOf<"content.file"> | MessageOf<"content.gone">;
 
 /** What main needs of the server link (src/fe-link FeLink `content`). */
 export interface ContentLink {
   content(message: Omit<MessageOf<"content.find">, "req"> | Omit<MessageOf<"content.open">, "req">): Promise<ContentAnswer>;
   attachedServerId(): string | null;
-}
-
-const GONE_TEXT: Record<GoneReason, string> = {
-  changed: "This file changed after this message.",
-  deleted: "This file is no longer kept.",
-  denied: "This file is not part of that message.",
-  offline: "The machine that has this file is offline.",
-  "too-large": "This file is too large to show.",
-};
-
-/** The answer for a reference that cannot be served: 410 (404 for `denied`), never other bytes. */
-export function goneResponse(reason: GoneReason): Response {
-  return new Response(GONE_TEXT[reason], {
-    status: reason === "denied" ? 404 : reason === "offline" ? 503 : 410,
-    headers: { "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store", "X-Botling-Content": `gone; reason=${reason}` },
-  });
-}
-
-const sameSig = (a: { size: number | bigint; mtimeNs: bigint; ino: bigint }, b: ContentFile["sig"]) =>
-  Number(a.size) === b.size && String(a.mtimeNs) === b.mtimeNs && String(a.ino) === b.ino;
-
-async function readFully(handle: FileHandle, buffer: Buffer, position: number): Promise<number> {
-  let done = 0;
-  while (done < buffer.length) {
-    const { bytesRead } = await handle.read(buffer, done, buffer.length - done, position + done);
-    if (bytesRead === 0) break;
-    done += bytesRead;
-  }
-  return done;
-}
-
-export class ContentChangedError extends Error {
-  constructor(readonly at: number) { super(`content changed (at byte ${at})`); this.name = "ContentChangedError"; }
-}
-
-/** Bytes start…end (inclusive) of a `pin: path` file, read by whole 1 MiB chunks and each checked before it is sent. */
-function verifiedStream(handle: FileHandle, file: ContentFile, start: number, end: number, onChanged?: () => void): ReadableStream<Uint8Array> {
-  const hashes = file.chunkHashes ? Buffer.from(file.chunkHashes, "base64") : null;
-  const size = file.sig.size;
-  let pos = start;
-  let closed = false;
-  const close = async () => { if (!closed) { closed = true; await handle.close().catch(() => {}); } };
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      try {
-        if (pos > end) { await close(); controller.close(); return; }
-        const index = Math.floor(pos / CONTENT_CHUNK_BYTES);
-        const chunkStart = index * CONTENT_CHUNK_BYTES;
-        const length = Math.min(CONTENT_CHUNK_BYTES, size - chunkStart);
-        const buffer = Buffer.allocUnsafe(length);
-        const read = await readFully(handle, buffer, chunkStart);
-        if (read !== length) throw new ContentChangedError(chunkStart);
-        if (hashes) {
-          const expected = hashes.subarray(index * 32, index * 32 + 32);
-          if (expected.length !== 32 || !createHash("sha256").update(buffer).digest().equals(expected)) throw new ContentChangedError(chunkStart);
-        } else if (!sameSig(await handle.stat({ bigint: true }), file.sig)) {
-          throw new ContentChangedError(chunkStart);
-        }
-        const last = Math.min(end, chunkStart + length - 1);
-        controller.enqueue(buffer.subarray(pos - chunkStart, last - chunkStart + 1));
-        pos = last + 1;
-      } catch (error) {
-        await close();
-        if (error instanceof ContentChangedError) onChanged?.();
-        controller.error(error);
-      }
-    },
-    async cancel() { await close(); },
-  }, { highWaterMark: 0 });
-}
-
-export interface ServeContentOptions {
-  csp?: string;
-  /** A chunk of a `pin: path` file did not match: the response ended with an error. */
-  onChanged?: () => void;
-}
-
-/**
- * Streams the pinned file the server named, with byte ranges answered exactly as preview-response.ts answers them.
- * Clones and copies live in the content store and are never rewritten: after the signature check they go through
- * `previewResponse` itself. A `pin: path` file goes through the same headers and range code with a checked body.
- */
-export async function serveContentFile(file: ContentFile, request: Request, options: ServeContentOptions = {}): Promise<Response> {
-  if (file.pin !== "path") {
-    let now;
-    try { now = await stat(file.path, { bigint: true }); } catch { return goneResponse("deleted"); }
-    if (!now.isFile() || !sameSig(now, file.sig)) return goneResponse("deleted");
-    return previewResponse(file.path, request, { type: file.type, follow: false, csp: options.csp });
-  }
-  let handle: FileHandle;
-  try { handle = await open(file.path, constants.O_RDONLY | constants.O_NOFOLLOW); } catch { options.onChanged?.(); return goneResponse("changed"); }
-  let streamed = false;
-  try {
-    const now = await handle.stat({ bigint: true });
-    if (!now.isFile() || !sameSig(now, file.sig)) { options.onChanged?.(); return goneResponse("changed"); }
-    const headers = await fileHeaders(handle, file.sig.size, file.type, options.csp);
-    return rangedResponse(request, file.sig.size, headers, (start, end) => {
-      streamed = true;
-      return verifiedStream(handle, file, start, end, options.onChanged);
-    });
-  } finally {
-    if (!streamed) await handle.close();
-  }
 }
 
 /** The PDFs the user handed to the browser pane, each under an unguessable token (`botling-content://file/…`). */
