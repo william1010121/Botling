@@ -114,12 +114,6 @@ export function writeSeenFailed(seen: ReadonlySet<string>): void {
   try { localStorage.setItem(SEEN_KEY, JSON.stringify([...seen].slice(-200))); } catch { /* storage refused: seen only until reload */ }
 }
 
-/** "4m", "2h", or the clock time for an ended worker. */
-export function elapsed(ms: number): string {
-  const minutes = Math.max(0, Math.round(ms / 60_000));
-  return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-}
-
 export function clock(at: number): string {
   const d = new Date(at);
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;

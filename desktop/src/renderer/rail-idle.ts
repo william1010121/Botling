@@ -77,16 +77,6 @@ export function peekCard(bot: BotView, bots: BotView[], waiting: WaitingView, no
   return { subBots, agents: listedRows(bot.subagentRows, now, null).filter((agent) => !agent.subBot) };
 }
 
-/** "38m", "2h 5m", "3d": an elapsed time as the card shows it. */
-export function elapsedText(ms: number): string {
-  const minutes = Math.floor(ms / 60_000);
-  if (minutes < 1) return "<1m";
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  if (hours < 24) return minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`;
-  return `${Math.floor(hours / 24)}d`;
-}
-
 /**
  * The left column's rows (1.x's RailView): the main bot and Maintainer, then the pinned ones in the order
  * they were pinned, then the rest — projects and bots together — the one with the newest line

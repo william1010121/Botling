@@ -5,8 +5,9 @@
 // "Ask <owner>" sends your question to the owner bot as your message, never to the worker.
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { BotView, SubagentRowView } from "../contract";
+import { formatDuration } from "../contract/duration";
 import { ShellOverlay } from "./ShellOverlay";
-import { askState, clock, elapsed, ownerSummary, sectionedWorkers, shortPath, workerFamily, workerRowsOf, workersBadge, type AskWorker } from "./worker-panel";
+import { askState, clock, ownerSummary, sectionedWorkers, shortPath, workerFamily, workerRowsOf, workersBadge, type AskWorker } from "./worker-panel";
 
 const ENGINE = { claude: { mark: "C", name: "Claude" }, codex: { mark: "X", name: "Codex" }, agy: { mark: "A", name: "Antigravity" } } as const;
 const possessive = (name: string) => `${name}’s`;
@@ -26,7 +27,7 @@ function OwnerMark({ bot }: { bot: BotView }) {
 }
 
 function WorkerRow({ row, now, onOpen }: { row: SubagentRowView; now: number; onOpen: () => void }) {
-  const when = row.status === "running" ? elapsed(now - row.startedAt) : clock(row.endedAt ?? row.startedAt);
+  const when = row.status === "running" ? formatDuration(now - row.startedAt, { style: "rounded" }) : clock(row.endedAt ?? row.startedAt);
   const note = row.prompt.split("\n")[0] ?? "";
   return (
     <button type="button" className="wk-row" data-worker={row.id} data-status={row.status} onClick={onOpen} title={row.prompt}

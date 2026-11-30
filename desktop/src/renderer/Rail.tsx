@@ -8,7 +8,8 @@ import { LISTED_AT_MOST, listedRows, type AgentTargetView, type BotView, type Su
 import { Icon, SubagentMark } from "./icons";
 import { CloseDialogBody } from "./DiscussionDialog";
 import { faceURL, type Look } from "./avatars";
-import { elapsedText, type peekCard } from "./rail-idle";
+import { formatDuration } from "../contract/duration";
+import type { peekCard } from "./rail-idle";
 import { BUILTIN_BOT_MENU, type BotMenuItemId } from "./bot-menu-items";
 import { useBotMenuSource } from "./bot-menu-slot";
 
@@ -455,7 +456,7 @@ export function PeekCard({ bot, card, anchor, now, focusFirst, onOpenChat, onOpe
                   <span className="rail-peek-title"><span className="subagent-title">{entry.bot.name}</span><span className="subagent-kind">sub bot</span></span>
                   {entry.doing && <span className={`rail-peek-doing${entry.state === "waiting" ? " waiting" : ""}`}>{entry.doing}</span>}
                 </span>
-                {entry.elapsedMs !== null && <span className="rail-peek-time">{elapsedText(entry.elapsedMs)}</span>}
+                {entry.elapsedMs !== null && <span className="rail-peek-time">{formatDuration(entry.elapsedMs, { style: "short" })}</span>}
               </button>
               <button type="button" className="subagent-more-menu" aria-haspopup="menu" aria-label={`More for the sub bot ${entry.bot.name}`} title="More"
                 onClick={(event) => { const at = event.currentTarget.getBoundingClientRect(); onSubBotMenu(entry.bot.id, { x: at.left, y: at.bottom + 2 }); }}>⋯</button>
