@@ -169,7 +169,7 @@ it.each(["claude", "agy"] as const)("sends the %s head's Codex model and effort 
     const prefs = BotSettingsView.parse(bot.configure({ codexWorkers: { model: other, effort: "low", fast: false } }));
     expect(prefs.codexWorkers?.model).toBe(other);
     const shown = defaultWorkerModel(coordinator, prefs.workerRoutes?.[coordinator], prefs);
-    expect(shown).toEqual({ engine: "codex", model });
+    expect(shown).toMatchObject({ engine: "codex", model, workerModel: other });
     expect(await dispatch({})).toEqual({ model: shown.model, effort });
     expect(await dispatch({ model })).toEqual({ model, effort });
     const alias = coordinator === "claude" ? "Luna" : "Sol";
@@ -180,7 +180,7 @@ it.each(["claude", "agy"] as const)("sends the %s head's Codex model and effort 
     writeSettings(settings, { workerRoutes: { [coordinator]: { engine: "codex", model: null, effort } } });
     const updated = bot.settingsView();
     const inherited = defaultWorkerModel(coordinator, updated.workerRoutes?.[coordinator], updated);
-    expect(inherited).toEqual({ engine: "codex", model: other });
+    expect(inherited).toMatchObject({ engine: "codex", model: other, workerModel: other });
     expect(await dispatch({})).toEqual({ model: inherited.model, effort });
     expect(await dispatch({ model: other })).toEqual({ model: other, effort });
     expect(await dispatch({ model })).toEqual({ model, effort: "low" });

@@ -208,12 +208,17 @@ const pick = (select: HTMLSelectElement, value: string) => { select.value = valu
 afterEach(() => setComposerHost(null));
 
 describe("the ⚙ popover", () => {
-  it("shows the dispatch model from the primary head's app route beside the bot's engine choices", async () => {
+  it("names the routed model even when its engine is absent from the bot", async () => {
     setLanguage("zh-Hant");
-    const { panel } = await popover({}, settings({
+    const modelCatalog = vi.fn<NonNullable<ComposerHost["modelCatalog"]>>(async (_bot, engine) => engine === "codex"
+      ? { ...catalog(), models: [{ id: "gpt-6.2-sol", name: "GPT-6.2 Sol", isDefault: false, efforts: null }] }
+      : catalog());
+    const { panel } = await popover({ modelCatalog }, settings({
+      engines: ["claude"],
       workerRoutes: { claude: { engine: "codex", model: "gpt-6.2-sol", effort: "medium" } },
     }));
-    expect(panel().querySelector(".session-status")?.textContent).toContain("預設（gpt-6.2-sol）");
+    expect(modelCatalog.mock.calls).toEqual([["B", "claude"], ["B", "codex"]]);
+    expect(panel().querySelector(".session-status")?.textContent).toContain("預設（GPT-6.2 Sol）");
     expect(panel().querySelector('.session-status [role="img"]')?.getAttribute("aria-label")).toBe("Codex");
     expect(panel().querySelector<HTMLSelectElement>('[data-field="claude.workers.model"]')?.value).toBe("sonnet");
   });

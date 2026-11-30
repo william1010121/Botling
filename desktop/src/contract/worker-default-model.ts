@@ -27,5 +27,7 @@ export function defaultWorkerModel(coordinator: Engine, route: Route | undefined
     agy: { worker: settings.agyWorkerModel, head: settings.agyModel },
   };
   const prefs = Object.hasOwn(models, engine) ? models[engine] : undefined;
-  return { engine, model: model ?? workerModelOrHead(prefs?.worker, prefs?.head) };
+  const workerModel = prefs?.worker ?? null;
+  const headModel = prefs?.head ?? null;
+  return { engine, model: model ?? workerModelOrHead(workerModel, headModel), workerModel, headModel };
 }

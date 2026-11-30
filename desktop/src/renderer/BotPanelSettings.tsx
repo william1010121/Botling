@@ -82,6 +82,9 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
       default: return effort(words.default, (level) => configure({ efforts: { [row.engine]: level } }));
     }
   };
+  const hintFor = (row: ChoiceRow) => !settings ? undefined : row.own
+    ? words.own(choiceLabel(row.engine, row.field, row.appDefault, lang)) : words.appDefault;
+
   return (
     <>
       <Group title={words.engines} note={words.enginesHelp}>
@@ -108,6 +111,11 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
         const crossEngine = worker.engine !== engine;
         const routedModel = crossEngine || !!route?.model;
         const engineName = ENGINE_NAMES[engine];
+        const disclosed = rows.filter((row) => routedModel && (
+          row.field === "workerModel" || (crossEngine || !!route?.effort) && row.field === "workerEffort"
+          || crossEngine && row.field === "workerFast"
+        ));
+        const hasOverride = disclosed.some((row) => row.own);
         return (
           <Group key={engine} title={ENGINE_NAMES[engine]} className="bot-engine"
             action={<>
@@ -119,8 +127,7 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
             note={engine === "agy" ? words.agyHelp : engine === "codex" ? words.codexHelp : undefined}>
             {rows.map((row) => {
               const label = words.fields[row.field];
-              const hint = !settings ? undefined : row.own
-                ? words.own(choiceLabel(engine, row.field, row.appDefault, lang)) : words.appDefault;
+              if (row.field !== "workerModel" && disclosed.includes(row)) return null;
               if (row.field === "workerModel" && routedModel) {
                 const workerName = (worker.model ? modelName(worker.engine, worker.model) : null)
                   ?? choiceLabel(worker.engine, "model", worker.model, lang);
@@ -131,20 +138,24 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
                         dangerouslySetInnerHTML={{ __html: ENGINE_ICONS[worker.engine] }} />
                       <strong>{workerName}</strong>
                       <span className="settings-hint">· {words.routing}</span>
+                      {route?.effort && <span className="settings-hint">· {words.routedEffort(choiceLabel(worker.engine, "workerEffort", route.effort, lang))}</span>}
                     </span>
                     <details className="bot-worker-engine-options">
-                      <summary>{words.engineWorkers(engineName)}</summary>
+                      <summary>{label}{hasOverride && <span className="settings-tag">{words.override}</span>}</summary>
                       <p className="settings-note">{crossEngine ? words.explicitDispatch(engineName) : words.engineFallback(engineName)}</p>
-                      {hint && <p className="settings-note">{hint}</p>}
+                      {hintFor(row) && <p className="settings-note">{hintFor(row)}</p>}
                       {control(row)}
+                      {disclosed.filter((setting) => setting !== row).map((setting) => (
+                        <Row key={setting.field} label={words.fields[setting.field]} className={setting.own ? "own" : undefined} hint={hintFor(setting)}>
+                          {control(setting)}
+                        </Row>
+                      ))}
                     </details>
                   </Row>
                 );
               }
-              const engineLabel = crossEngine && (row.field === "workerEffort" || row.field === "workerFast")
-                ? words.controlLabel(engineName, label) : label;
               return (
-                <Row key={row.field} label={engineLabel} className={row.own ? "own" : undefined} hint={hint}>
+                <Row key={row.field} label={label} className={row.own ? "own" : undefined} hint={hintFor(row)}>
                   {control(row)}
                 </Row>
               );
