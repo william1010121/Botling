@@ -127,9 +127,9 @@ describe("CoreBots on BotsHost", () => {
   it("removeBot checks the bot through the host, refuses the main bot and Maintainer, and for a project bot does everything the host must hear of", async () => {
     const { host, dataDir, emitted, calls, main } = botsHost();
     const bots = botsOn(host);
-    bots.profiles = [profile("MAIN", { role: "main" }), profile("B1", { name: "Writer", plugin: "news" }), profile("MAINT", { name: "Maintainer" })];
-    bots.order = ["MAIN", "B1", "MAINT"];
-    const made = bots.attach(bots.profiles[1]!);
+    bots.profiles = [profile("MAIN", { role: "main" }), profile("MAINT", { name: "Maintainer" })];
+    bots.order = ["MAIN", "MAINT"];
+    const made = bots.attach(profile("B1", { name: "Writer", plugin: "news" }));
     await expect(bots.removeBot("MAIN")).rejects.toMatchObject({ code: "forbidden" });
     await expect(bots.removeBot("MAINT")).rejects.toBeInstanceOf(ContractError);
     expect(calls.checkBot).toHaveBeenCalledWith("MAIN");
