@@ -45,7 +45,17 @@ export function loadContext(root = repoRoot()) {
       /* no tsconfig */
     }
   }
-  return { desktopPackage: JSON.parse(read("desktop/package.json")), extraTexts, tsconfigTypes };
+  // Non-source files some rules read (html pages): `{ path, text }` like the source files.
+  const assets = [];
+  for (const rel of tracked) {
+    if (!/^(desktop\/src|Web\/src)\/.*\.html$/.test(rel)) continue;
+    try {
+      assets.push({ path: rel, text: read(rel) });
+    } catch {
+      /* deleted in the working tree */
+    }
+  }
+  return { desktopPackage: JSON.parse(read("desktop/package.json")), extraTexts, tsconfigTypes, assets };
 }
 
 /** Advice-only rules (slow AST walk) run only when `withAdvice` is set. */

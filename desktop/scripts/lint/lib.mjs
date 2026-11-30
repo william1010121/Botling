@@ -35,6 +35,51 @@ export function lineOf(text, index) {
   return line;
 }
 
+/**
+ * The text with `//` and block comments blanked to spaces (newlines kept, so line numbers and offsets stay the same).
+ * Quotes (", ', `) are skipped so a `//` inside a string stays; a template literal is read to its closing backtick without
+ * looking at `${}` nesting, and a regex literal is not recognised (an unbalanced quote inside one can confuse it).
+ */
+export function stripComments(text) {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    const next = text[i + 1];
+    if (c === "/" && next === "/") {
+      while (i < text.length && text[i] !== "\n") { out += " "; i++; }
+    } else if (c === "/" && next === "*") {
+      const end = text.indexOf("*/", i + 2);
+      const stop = end === -1 ? text.length : end + 2;
+      for (; i < stop; i++) out += text[i] === "\n" ? "\n" : " ";
+    } else if (c === '"' || c === "'" || c === "`") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== c && !(c !== "`" && text[j] === "\n")) j += text[j] === "\\" ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+/** The file with exactly this repo-relative path, or undefined. */
+export function fileAt(files, p) {
+  return files.find((f) => f.path === p);
+}
+
+/** Index of the `close` that matches the `open` at `openAt` (same-kind nesting only, no string awareness), or -1. */
+export function matching(text, openAt, open = "{", close = "}") {
+  let depth = 0;
+  for (let i = openAt; i < text.length; i++) {
+    if (text[i] === open) depth++;
+    else if (text[i] === close && --depth === 0) return i;
+  }
+  return -1;
+}
+
 export function isTestFile(p) {
   return /(^|\/)test\//.test(p) || /\.test\.[cm]?[jt]sx?$/.test(p) || /(^|\/)__tests__\//.test(p);
 }

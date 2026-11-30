@@ -8,7 +8,7 @@ export interface Rule {
   advice?: boolean;
   run(files: SourceFile[], ctx: Context): RuleResult;
 }
-export interface Context { desktopPackage?: { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> }; extraTexts?: string[]; tsconfigTypes?: string[] }
+export interface Context { desktopPackage?: { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> }; extraTexts?: string[]; tsconfigTypes?: string[]; assets?: SourceFile[] }
 export interface Baseline { version: number; rules: Record<string, Record<string, number>> }
 export interface Regression { rule: string; key: string; was: number; now: number; granular: boolean; findings: Finding[] }
 export interface Comparison { regressions: Regression[]; improved: { rule: string; key: string; was: number; now: number }[]; hard: (Finding & { rule: string })[] }
