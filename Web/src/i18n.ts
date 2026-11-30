@@ -51,9 +51,15 @@ export function pieces(key: Key): (string | { mark: string })[] {
   return parts;
 }
 
-/** `key` in the current language, its `{name}` marks filled from `values`. */
-export function t(key: Key, values: Record<string, string | number> = {}): string {
-  const word: Word = dictionaries[current][key] ?? en[key];
+/** `key` in `lang` (English for a language this page does not have, or none), its `{name}` marks filled from `values`. */
+export function tIn(lang: string | null | undefined, key: Key, values: Record<string, string | number> = {}): string {
+  const dictionary = lang != null && Object.hasOwn(dictionaries, lang) ? dictionaries[lang as Lang] : en;
+  const word: Word = dictionary[key] ?? en[key];
   const text = typeof word === "string" ? word : values.n === 1 ? word[0] : word[1];
   return text.replace(/\{(\w+)\}/g, (mark, name: string) => (name in values ? String(values[name]) : mark));
+}
+
+/** `key` in the current language, its `{name}` marks filled from `values`. */
+export function t(key: Key, values: Record<string, string | number> = {}): string {
+  return tIn(current, key, values);
 }
