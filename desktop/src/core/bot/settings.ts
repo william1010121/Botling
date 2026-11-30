@@ -9,7 +9,8 @@ import type { Bot } from "../bot";
 import { fromPromise } from "../effect/from-promise";
 import { runPromise } from "../effect/runtime";
 import { EFFORTS_BY_ENGINE, effortsFor, type EngineEfforts } from "../engine-defaults";
-import { displayName, fitted, headsJSON, resolvePrimary, type Engine, type Heads } from "../heads";
+import { ENGINES, displayName, fitted, headsJSON, resolvePrimary, type Engine, type Heads } from "../heads";
+import { capabilitiesOf } from "../agent/capabilities";
 import { isPlainOK, type BotPrompts } from "../prompts";
 import { codexWorkerDefaults, codexWorkersJSON } from "../settings";
 import type { BotStore } from "../store/bot-store";
@@ -73,7 +74,7 @@ export class BotSettings {
   /** One head or two (1.x's Settings → Heads). An awake head that goes away tidies first. */
   async setHeads(engines: Engine[]): Promise<ResultOf<"heads.set">> {
     if (this.options.primary) return this.options.primary.setHeads(engines);
-    const kept = (["claude", "codex", "agy"] as Engine[]).filter((engine) => engines.includes(engine));
+    const kept = ENGINES.filter((engine) => engines.includes(engine));
     if (!kept.length) throw new ContractError("bad_request", "A bot needs a head.");
     if (kept.includes("codex") && !this.options.codexConfig) throw new ContractError("conflict", "Codex is not available here.");
     if (kept.length > 3) throw new ContractError("bad_request", "Choose at most three engines.");
@@ -93,7 +94,7 @@ export class BotSettings {
     this.conductor.settings = settings;
     this.saveHeads(switching ?? undefined);
     for (const partner of this.peers.filter(peer => !kept.includes(peer.engine) || peer.engine === switching)) {
-      if (target === "agy" && partner.engine === "agy") {
+      if (target === partner.engine && capabilitiesOf(target).keepsConversationRecord) {
         const saved = partner.store.loadSettings();
         if (typeof saved.agyConversation === "string") this.store.saveSetting("agyConversation", saved.agyConversation);
         if (saved.agyRecovery) this.store.saveSetting("agyRecovery", saved.agyRecovery);
@@ -234,7 +235,7 @@ export class BotSettings {
     }
     // An engine whose effort (its own, or the old one it uses) changed: only its heads are told.
     const after = owner.settingsView();
-    for (const engine of ["claude", "codex", "agy"] as const) {
+    for (const engine of ENGINES) {
       const was = before.efforts?.[engine] ?? null, now = after.efforts?.[engine] ?? null;
       if (was === now) continue;
       for (const bot of heads) if (bot.engine === engine) bot.restartFor({ told: `${now ?? "default"} effort`, shown: `${effortName(now)} effort` }, true);
@@ -285,7 +286,7 @@ export class BotSettings {
   /** Its head is `to` now; the next head is a new session. */
   becomeEngine(to: Engine) {
     (this.host as { engine: Engine }).engine = to;
-    const saved = to === "agy" ? this.store.loadSettings().agyConversation : null;
+    const saved = capabilitiesOf(to).keepsConversationRecord ? this.store.loadSettings().agyConversation : null;
     if (typeof saved === "string" && /^[0-9a-f-]{36}$/i.test(saved)) {
       this.sessionResumed(saved);
     } else this.newSession();

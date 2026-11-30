@@ -11,13 +11,13 @@
       "builtin-plugins|as-unknown-as": 56,
       "builtin-plugins|colon-any": 116,
       "desktop/src|angle-any": 5,
-      "desktop/src|as-any": 9,
+      "desktop/src|as-any": 8,
       "desktop/src|as-unknown-as": 35,
       "desktop/src|colon-any": 132,
       "desktop/test|angle-any": 73,
-      "desktop/test|as-any": 1164,
-      "desktop/test|as-unknown-as": 365,
-      "desktop/test|colon-any": 1000
+      "desktop/test|as-any": 964,
+      "desktop/test|as-unknown-as": 318,
+      "desktop/test|colon-any": 973
     },
     "dead-deps": {
       "@types/d3-scale": 1,
@@ -30,9 +30,8 @@
       "run-outside-runtime": 30
     },
     "engine-name-ratchet": {
-      "core/bot|compare": 90,
-      "core/bot|instanceof": 18,
-      "core/other|compare": 74,
+      "core/bot|compare": 51,
+      "core/other|compare": 73,
       "core/server|compare": 3
     },
     "file-size": {
@@ -156,7 +155,7 @@
       "long|desktop/src/core/agent/engine-layer.ts": 3,
       "long|desktop/src/core/agent/head.ts": 5,
       "long|desktop/src/core/agent/isolated-git.ts": 1,
-      "long|desktop/src/core/agent/model-discovery.ts": 7,
+      "long|desktop/src/core/agent/model-discovery.ts": 6,
       "long|desktop/src/core/agent/monitor-policy.ts": 1,
       "long|desktop/src/core/agent/monitors.ts": 1,
       "long|desktop/src/core/agent/stream.ts": 1,
@@ -175,7 +174,7 @@
       "long|desktop/src/core/bot/head-events.ts": 4,
       "long|desktop/src/core/bot/head.ts": 7,
       "long|desktop/src/core/bot/questions.ts": 3,
-      "long|desktop/src/core/bot/records.ts": 2,
+      "long|desktop/src/core/bot/records.ts": 1,
       "long|desktop/src/core/bot/restart.ts": 9,
       "long|desktop/src/core/bot/settings.ts": 7,
       "long|desktop/src/core/bot/turn-control.ts": 1,
@@ -226,7 +225,7 @@
       "long|desktop/src/core/plugins/overrides.ts": 1,
       "long|desktop/src/core/plugins/pending-tags.ts": 1,
       "long|desktop/src/core/plugins/registry.ts": 8,
-      "long|desktop/src/core/plugins/request-params.ts": 3,
+      "long|desktop/src/core/plugins/request-params.ts": 2,
       "long|desktop/src/core/plugins/requests.ts": 3,
       "long|desktop/src/core/plugins/studio-seam.ts": 2,
       "long|desktop/src/core/plugins/types.ts": 1,
@@ -365,7 +364,7 @@
       "long|desktop/src/renderer/shell/plugin-feed.ts": 2,
       "long|desktop/src/renderer/skills-model.ts": 1,
       "long|desktop/src/renderer/skills-text.ts": 10,
-      "long|desktop/src/renderer/store.ts": 4,
+      "long|desktop/src/renderer/store.ts": 3,
       "long|desktop/src/renderer/title-bar.ts": 1,
       "long|desktop/src/server/botlingd.ts": 1,
       "long|desktop/src/server/botstore/index.ts": 1,
@@ -401,9 +400,7 @@
       "core-up|desktop/src/core/plugins/dep-board.ts|Web/src/plugin-kernel": 1,
       "core-up|desktop/src/core/plugins/kernel-list.ts|Web/src/plugin-kernel": 1,
       "core-up|desktop/src/core/plugins/registry.ts|Web/src/component-tokens": 1,
-      "main-renderer|desktop/src/main-v3/adapter-entries.ts|desktop/src/renderer/store": 1,
       "main-renderer|desktop/src/main-v3/adapter-types.ts|desktop/src/renderer/shell/row-loader": 1,
-      "main-renderer|desktop/src/main-v3/adapter-types.ts|desktop/src/renderer/store": 1,
       "main-renderer|desktop/src/main-v3/renderer-adapter.ts|desktop/src/renderer/client": 1,
       "main-renderer|desktop/src/main-v3/renderer-adapter.ts|desktop/src/renderer/shell/row-loader": 1,
       "main-renderer|desktop/src/main-v3/server-client.ts|desktop/src/renderer/client": 1,
@@ -538,8 +535,8 @@
       "desktop/src/server/store/sqlite.ts": 1
     },
     "test-hygiene": {
-      "fixed-wait": 95,
-      "read-src-text": 47
+      "fixed-wait": 30,
+      "read-src-text": 20
     }
   }
 }

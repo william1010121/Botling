@@ -1,6 +1,7 @@
 // Parameters a plugin's request carries (moved out of index.ts, M7-S12): one zod schema per request, and the limits they use.
 import { z } from "zod";
 import { ContractId } from "../../contract/editor-card";
+import { type PluginEvent } from "../../contract/plugin-events";
 import { CONTENT_CHUNK_BYTES, ContentId, EntryRef, ServerId } from "../../protocol";
 import { NOTE_MAX } from "../bot-note";
 import { ASSET_BYTES_MAX } from "../note-assets";
@@ -48,8 +49,8 @@ const StatusParams = z.object({
   plugin: str(214), id: str(100).min(1),
   item: z.object({ text: str(200), icon: str(100).optional(), tooltip: str(1_000).optional(), command: str(200).optional() }).nullable(),
 });
-const EVENT_NAMES = ["messagePosted", "turnStarted", "turnFinished", "workerDone", "workerStarted", "workerNote", "chatRead", "developerChanged", "botRemoved", "cardChanged", "componentsChanged", "libraryChanged", "maintainerReplied", "noteChanged", "noteCardChanged", "noteConflict", "workerReport"] as const;
-export type PluginEventName = (typeof EVENT_NAMES)[number];
+/** The events a plugin may be told: the list is written once, in contract/plugin-events.ts (the host API in Web/host/src derives from it too). */
+export type PluginEventName = PluginEvent;
 const ApprovalParams = z.object({ plugin: str(214), bot: str(64), command: z.string().min(1).max(20_000) });
 const RunKey = z.string().min(1).max(100).regex(/^[A-Za-z0-9_.:-]+$/);
 const StateParams = ApprovalParams.extend({ key: RunKey });

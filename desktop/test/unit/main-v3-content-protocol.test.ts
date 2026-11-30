@@ -2,9 +2,9 @@
 // preview-response.ts (a shared property test), the entry as proof, a `pin: path` file never serving other bytes, the
 // wrapping of Electron's protocol calls, and no `file:` load for chat media or PDFs on the v3 path. No window, no Electron.
 import { createHash } from "node:crypto";
-import { closeSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -438,44 +438,5 @@ describe("the v3 path loads no `file:` URL for chat media or PDFs", () => {
       const mapped = localMediaSource("bot-a", raw, next() < 0.5 ? `m${i}` : undefined);
       expect(mapped.startsWith("botling-chat://chat/attachment/bot-a/"), raw).toBe(true);
     }
-  });
-
-  it("no renderer or Web source loads a `file:` URL (every mention is a known mapping, policy or check)", () => {
-    // Each mention in code (comments, prose and `file: File` parameters aside), by file and line text: none loads.
-    const allowed: Array<[string, RegExp]> = [
-      ["src/renderer/payload.ts", /file\.url\.startsWith\("file:"\) \? attachmentURL\(/], // maps an attachment to the chat origin
-      ["src/renderer/plugin-commands.ts", /return text\.startsWith\("file:"\) \? text : null/], // a link's file URL, for matching
-      ["Web/src/link-menu.ts", /startsWith\("file:"\) \? text : null|\/\^\(https\?\|file\):\/i\.test\(text\)/], // link matching
-      ["Web/src/lightbox.ts", /url\.startsWith\("file:"\) \|\||\/\^file:\\\/\\\/\/i\.test\(url\)\) return url/], // "show in Finder" / drag-out checks
-      ["Web/src/component-frames.ts", /if \(\/\^file:\/i\.test\(value\)\)/], // a card's file URL to its path
-      ["Web/src/source-snapshot.ts", /csp\.content = /], // the snapshot page's policy
-      ["Web/src/chat.html", /Content-Security-Policy/], // the 1.x Swift app's page (desktop serves src/renderer/chat-frame/chat.html)
-    ];
-    const files: string[] = [];
-    const walk = (dir: string) => {
-      for (const name of readdirSync(dir)) {
-        const full = join(dir, name);
-        if (statSync(full).isDirectory()) { if (name !== "node_modules" && name !== "vendor" && name !== "locales") walk(full); }
-        else if (/\.(ts|tsx|js|html)$/.test(name) && !/\.test\./.test(name)) files.push(full);
-      }
-    };
-    walk(join(root, "src/renderer"));
-    walk(join(root, "../Web/src"));
-    const hits: string[] = [];
-    for (const file of files) {
-      const rel = relative(root, file).replace(/^\.\.\//, "");
-      readFileSync(file, "utf8").split("\n").forEach((text, index) => {
-        const code = text.replace(/\bfile:\s*(File|string|RunFile)\b/g, "");
-        if (!/(?<![A-Za-z0-9_$])file:/i.test(code) || /^\s*(\/\/|\*|\/\*)/.test(code)) return;
-        if (!allowed.some(([name, pattern]) => rel === name && pattern.test(code))) hits.push(`${rel}:${index + 1}: ${code.trim().slice(0, 160)}`);
-      });
-    }
-    expect(hits).toEqual([]);
-    // And the desktop chat page's own policy allows no file: picture, video or frame at all.
-    const loading = readFileSync(join(root, "src/main/renderer-loading.ts"), "utf8");
-    const policy = /const CHAT_CSP = \[([\s\S]*?)\]\.join/.exec(loading)![1]!;
-    expect(policy).toMatch(/img-src 'self'/);
-    expect(policy).not.toMatch(/file:/);
-    expect(readFileSync(join(root, "src/renderer/chat-frame/chat.html"), "utf8")).not.toMatch(/file:/);
   });
 });

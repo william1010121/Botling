@@ -235,6 +235,9 @@ describe("background task chips", () => {
     expect(describeCron("0 9 22 10 *")).toBe("10/22 09:00");
     expect(describeCron("7,37 * * * *")).toBe("7,37 * * * *");
     expect(describeCron("not cron")).toBe("not cron");
+    // A line with a field out of range is no schedule: kept as written, never "Every 0 min", and it never fires.
+    expect(describeCron("*/0 * * * *")).toBe("*/0 * * * *");
+    expect(describeCron("0 9 * * 7")).toBe("每週日 09:00");
     // Local time, as claude's scheduler runs it.
     const local = new Date(2026, 9, 21, 12, 10, 30).getTime();
     expect(nextCronFire("*/30 * * * *", local)).toBe(new Date(2026, 9, 21, 12, 30).getTime());
@@ -244,6 +247,7 @@ describe("background task chips", () => {
     expect(nextCronFire("0 0 1 1 *", local)).toBe(new Date(2027, 0, 1, 0, 0).getTime());
     expect(nextCronFire("0 0 31 2 *", local)).toBeNull();
     expect(nextCronFire("nope", local)).toBeNull();
+    expect(nextCronFire("*/0 * * * *", local)).toBeNull();
   });
 
   it("lists a Monitor and a scheduled wake-up with their own marks and when the wake-up fires", () => {

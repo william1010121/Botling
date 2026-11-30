@@ -12,7 +12,7 @@ import type { MessageView, TaskChipView } from "../../../Web/src/types";
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
 
 describe("cron in words", () => {
-  const lines = ["*/30 * * * *", "* * * * *", "7 * * * *", "0 9 * * *", "0 9 * * 1-5", "0 9 * * 6,0", "30 18 * * 1,4", "0 */2 * * *", "0 9 22 10 *", "0 9 3 * *", "7,37 * * * *", "not cron", "0 9 * * 7"];
+  const lines = ["*/30 * * * *", "* * * * *", "7 * * * *", "0 9 * * *", "0 9 * * 1-5", "0 9 * * 6,0", "30 18 * * 1,4", "0 */2 * * *", "0 9 22 10 *", "0 9 3 * *", "7,37 * * * *", "not cron", "0 9 * * 7", "*/0 * * * *", "*/5 * * * 1-9", "0 25 * * *", "0 9 * * 1,3-4"];
   it("says each line as the background-work row does in English", () => {
     setLanguage("en");
     for (const line of lines) expect(cronWords(line), line).toBe(describeCron(line));

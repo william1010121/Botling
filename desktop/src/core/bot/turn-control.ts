@@ -12,8 +12,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ContractError, type Event, type ResultOf } from "../../contract";
-import { AgyAcpHead } from "../agent/agy-acp";
-import { CodexHead } from "../agent/codex";
+import { capabilitiesOf } from "../agent/capabilities";
 import type { CommandState } from "../agent/stream";
 import type { Bot, Status } from "../bot";
 import { archiveLine, reportNote } from "../briefing";
@@ -280,7 +279,8 @@ export class TurnControl {
     if (next.origin !== "user" || next.plugin || current.origin === "user" || current.origin === "tidy" || this.paused) return false;
     if (!current.open || !current.sent || !current.head?.running || current.head !== this.head || this.queue.length || this.draining || this.ignoreResults) return false;
     if (this.approvals.size || this.subagents.running.some((subagent) => !subagent.background)) return false;
-    return this.engine === "claude" || (current.conducted && this.head instanceof CodexHead);
+    const pause = this.head?.capabilities.pause;
+    return pause === "any" || (pause === "conducted" && current.conducted);
   }
 
   /** Pauses `current` for your message `next` (1.x's `route` with `pausing`): see the header. */
@@ -327,8 +327,8 @@ export class TurnControl {
     // A plugin's message is never read into a turn under way (M7-O05): that turn is checked as whoever made it, and the plugin's words would ride in it.
     if (next.origin !== "user" || next.plugin || current.origin === "tidy" || current.conducted || !current.open || !current.sent) return false;
     if (current.head !== this.head || !this.head?.running || this.draining || this.ignoreResults || this.ending.has(this.head)) return false;
-    if (this.head instanceof AgyAcpHead) return false;
-    if (this.head instanceof CodexHead) return true;
+    if (this.head.capabilities.steer === "none") return false;
+    if (this.head.capabilities.steer === "turn-steer") return true;
     // claude reads a line on its stdin at its next step, so an open approval (answered by its card, never by words) or a
     // foreground subagent does not stop the user's own turn from taking it. Work the user did not start keeps those
     // gates: there `canPause` refused for them, and joining it unpaused would turn it into the user's turn.
@@ -344,7 +344,7 @@ export class TurnControl {
    */
   private offerInsert(current: Turn, next: Turn): boolean {
     const head = this.head;
-    if (!(head instanceof AgyAcpHead) || typeof head.offerInsert !== "function") return false;
+    if (!head?.capabilities.insertAtToolResult || typeof head.offerInsert !== "function") return false;
     if (next.origin !== "user" || next.plugin || current.origin === "tidy" || current.conducted || !current.open || !current.sent) return false;
     if (current.head !== head || !head.running || this.draining || this.ignoreResults || this.ending.has(head)) return false;
     // Behind a message that waits for the next turn it would jump the order.
@@ -381,15 +381,16 @@ export class TurnControl {
     if (this.inserting.get(id) !== turn) return;
     this.inserting.delete(id);
     const head = this.head;
-    if (head instanceof AgyAcpHead && typeof head.withdrawInsert === "function") head.withdrawInsert(id);
+    if (head?.capabilities.insertAtToolResult && typeof head.withdrawInsert === "function") head.withdrawInsert(id);
   }
 
   /** Steers `next` into `current`: the reply now answers your latest words, and shows after them. */
   private steerInto(current: Turn, next: Turn): boolean {
     const head = this.head;
     if (!head) return false;
-    if (head instanceof CodexHead) {
-      if (!head.steer(this.compose(next, false))) return false;
+    const turnSteer = head.capabilities.steer === "turn-steer";
+    if (turnSteer) {
+      if (!head.steer?.(this.compose(next, false))) return false;
     } else {
       // claude reads it into the turn under way at once (priority "now"; a foreground subagent at work goes to the
       // background first, so it is not stopped); if that turn ends first, it begins a turn of its own for it (`steeredStarted`).
@@ -402,7 +403,7 @@ export class TurnControl {
     }
     this.joinTurn(current, next);
     this.delivered(next);
-    this.log(head instanceof CodexHead ? "you wrote while Codex worked: your message joined its turn (turn/steer)" : "you wrote while claude worked: your message went into its turn");
+    this.log(turnSteer ? "you wrote while Codex worked: your message joined its turn (turn/steer)" : "you wrote while claude worked: your message went into its turn");
     return true;
   }
 
@@ -558,11 +559,11 @@ export class TurnControl {
   /** `Bot.reportFinishedSubagents`: the bot answered a finished subagent's news with nothing. */
   reportFinished(ids: string[]) {
     // Codex: a worker's report turn is on its way (or under way); it says what came of it.
-    if ((this.engine === "codex" || this.engine === "agy") && this.managedPending) return this.next();
+    if (capabilitiesOf(this.engine).workersRunIn === "head" && this.managedPending) return this.next();
     const moved = this.options.agents?.movedOut(this.engine);
     const finished = [...new Set(ids)].filter((id) => !moved?.has(id)).map((id) => this.subagents.get(id)).filter((subagent): subagent is SubagentRecord => !!subagent && subagent.status !== "running");
     const ask = finished.filter((subagent) => !this.reportAsked.has(subagent.id));
-    if (ask.length && this.engine === "claude" && this.head?.running && !this.queue.length) {
+    if (ask.length && capabilitiesOf(this.engine).nativeSubagents && this.head?.running && !this.queue.length) {
       for (const subagent of ask) this.reportAsked.add(subagent.id);
       const turn = this.newTurn("app", reportNote(ask), null);
       turn.ended = ask.map((subagent) => subagent.id);

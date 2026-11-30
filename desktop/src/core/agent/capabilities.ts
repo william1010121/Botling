@@ -38,6 +38,32 @@ export interface EngineCapabilities {
   toolTransport: ToolTransport;
   /** App-managed workers run on this engine (the Antigravity release gate `agyWorkerRuntimeEnabled`). */
   appWorkers: boolean;
+  /**
+   * Where the app-managed workers of a coordinator on this engine run: `"own-process"` (Claude: one `claude` process per
+   * worker, `ClaudeWorkers`, started by the bot) or `"head"` (the Codex thread / Antigravity ACP head hosts them, and the
+   * bot reads them through `head.workerHost`). Read from `bot/workers.ts` `workerHost` getter (claude → claudeWorkerHost, else the head).
+   */
+  workersRunIn: "own-process" | "head";
+  /** `pluginWorkerPort` can start a plugin's worker for this bot (`bot/workers.ts:297`: Claude and Codex, not Antigravity). */
+  pluginWorkers: boolean;
+  /** The engine has its own subagent tool whose records the bot tracks (`Task` subagents with `agentID`, restart checkpoints). Codex and Antigravity only have app workers. */
+  nativeSubagents: boolean;
+  /**
+   * The session keeps the system prompt it was launched with, so a changed prompt (or a restart that asks for a fresh session)
+   * needs a new session. Codex refreshes its instructions on resume and Antigravity is given them again on `session/load`
+   * (`bot/head.ts:186-188`).
+   */
+  launchPromptFixed: boolean;
+  /** A session has a priced prompt cache with a warm window and a TTL (`bot/head.ts` `cacheCold`); only Claude's is tracked. */
+  promptCacheWindow: boolean;
+  /** The launch config carries the user's allow rules and external MCP servers (`bot/workers.ts:324`, `head.ts:173`); the others launch without them. */
+  launchCarriesUserRules: boolean;
+  /** A restart can reconcile the workers that were at work (`bot/restart.ts:390`: Antigravity's cannot, so a restart with managed work pending is blocked). */
+  restartReconcilesWorkers: boolean;
+  /** A tidy turn stays open while the head still owes a worker report turn (`bot/head.ts:396-404`, Codex's report turns follow on the same thread). */
+  reportTurnFollowsTidy: boolean;
+  /** The engine's own conversation id and recovery record are kept in the bot's settings (`agyConversation` / `agyRecovery`, `bot/head.ts:329`, `settings.ts:96`). */
+  keepsConversationRecord: boolean;
 }
 
 export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
@@ -52,6 +78,15 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     workspaceWrite: "unsandboxed", // agent/pipeline-access.ts (before this table): claude → unsandboxed
     toolTransport: "mcp", // claude-workers.ts CLAUDE_APP_SERVER / CLAUDE_APP_TOOLS
     appWorkers: true, // always on
+    workersRunIn: "own-process", // bot/workers.ts:745 (workerHost getter: claude → claudeWorkerHost)
+    pluginWorkers: true, // bot/workers.ts:297 (when claudeWorkersOn())
+    nativeSubagents: true, // bot/restart.ts:378 (nativeChildren), turn-control.ts:565
+    launchPromptFixed: true, // bot/head.ts:190 (only claude is told apart)
+    promptCacheWindow: true, // bot/head.ts:134 (cacheCold)
+    launchCarriesUserRules: true, // bot/workers.ts:324
+    restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
+    reportTurnFollowsTidy: false, // bot/head.ts:404 loops only for codex
+    keepsConversationRecord: false, // bot/head.ts:329 clears agy's only
   },
   codex: {
     inTurnSteer: true, // codex-head.ts:457 (codexWorkerHost), prompts/delegation.ts:33
@@ -64,6 +99,15 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     workspaceWrite: "sandboxed", // pipeline-access.ts (before this table): codex → sandboxed
     toolTransport: "dynamicTools", // codex-session-rpc.ts:588-600, codex-thread.ts:308
     appWorkers: true, // always on
+    workersRunIn: "head", // bot/workers.ts:745 (head.workerHost), codex-head.ts:457
+    pluginWorkers: true, // bot/workers.ts:297, :301 (head session core)
+    nativeSubagents: false, // bot/restart.ts:378 and turn-control.ts:565 are claude only
+    launchPromptFixed: false, // bot/head.ts:186 "Codex refreshes its instructions on resume"
+    promptCacheWindow: false, // bot/head.ts:134
+    launchCarriesUserRules: false, // bot/workers.ts:324
+    restartReconcilesWorkers: true, // bot/restart.ts:390 blocks only agy
+    reportTurnFollowsTidy: true, // bot/head.ts:404
+    keepsConversationRecord: false, // bot/head.ts:329
   },
   agy: {
     inTurnSteer: false, // agy-acp.ts:918 (AgyAcpHead), agy-workers.ts:370 (agyWorkerHost), prompts/delegation.ts:39
@@ -76,6 +120,15 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     workspaceWrite: "unsandboxed", // pipeline-access.ts (before this table): agy → unsandboxed
     toolTransport: "mcp", // agy-mcp.ts (AgyMcpBridge)
     appWorkers: true, // agy-capabilities.ts (the source-only release gate, now read from here)
+    workersRunIn: "head", // bot/workers.ts:745 (head.workerHost), agy-workers.ts:370
+    pluginWorkers: false, // bot/workers.ts:297 refuses
+    nativeSubagents: false, // bot/restart.ts:378 and turn-control.ts:565 are claude only
+    launchPromptFixed: false, // bot/head.ts:187 "agy is given them again on session/load"
+    promptCacheWindow: false, // bot/head.ts:134
+    launchCarriesUserRules: false, // bot/workers.ts:324
+    restartReconcilesWorkers: false, // bot/restart.ts:390
+    reportTurnFollowsTidy: false, // bot/head.ts:404
+    keepsConversationRecord: true, // bot/head.ts:329, settings.ts:96, :288
   },
 };
 
