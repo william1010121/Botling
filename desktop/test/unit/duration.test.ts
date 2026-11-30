@@ -28,6 +28,22 @@ function oldPanelElapsed(ms: number): string {
   return minutes < 60 ? `${minutes}m` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+// Web/src/tasks.ts `elapsed`, verbatim; `t` is the page's words, reproduced from the removed tasks.elapsed* locale strings.
+const oldTaskWords = {
+  en: { tasks_elapsedHours: "{h} h {m} min", tasks_elapsedMinutes: "{m} min {s} sec", tasks_elapsedSeconds: "{s} sec" },
+  "zh-Hant": { tasks_elapsedHours: "{h} 小時 {m} 分", tasks_elapsedMinutes: "{m} 分 {s} 秒", tasks_elapsedSeconds: "{s} 秒" },
+};
+function oldTaskElapsed(ms: number, lang: "en" | "zh-Hant"): string {
+  const t = (key: string, vars: Record<string, number>): string =>
+    oldTaskWords[lang][key.replace(".", "_") as keyof (typeof oldTaskWords)["en"]].replace(/\{(\w+)\}/g, (_, k: string) => String(vars[k]));
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (hours > 0) return t("tasks.elapsedHours", { h: hours, m: minutes });
+  if (minutes > 0) return t("tasks.elapsedMinutes", { m: minutes, s: seconds % 60 });
+  return t("tasks.elapsedSeconds", { s: seconds });
+}
+
 // Boundaries of every branch: under a second, a second, a minute (and its rounding edge at 30 s), an hour, a day,
 // several days, negatives, fractions, and the odd numbers an old caller could pass.
 const MIN = 60_000;
@@ -56,6 +72,18 @@ describe("formatDuration against the helpers it replaced", () => {
       expect(formatDuration(ms, { style: "rounded" }), `panel ${ms}`).toBe(oldPanelElapsed(ms));
       expect(formatDuration(ms, { style: "rounded", lang: "en" })).toBe(oldPanelElapsed(ms));
     }
+  });
+});
+
+describe("formatDuration exact against Web/src/tasks.ts elapsed", () => {
+  it("every input, in both page languages", () => {
+    for (const ms of inputs) {
+      for (const lang of ["en", "zh-Hant"] as const) expect(formatDuration(ms, { style: "exact", lang }), `exact ${ms} ${lang}`).toBe(oldTaskElapsed(ms, lang));
+    }
+  });
+  it.each([[45_000, "45 sec", "45 秒"], [192_000, "3 min 12 sec", "3 分 12 秒"], [3_900_000, "1 h 5 min", "1 小時 5 分"]] as const)("%i", (ms, en, zh) => {
+    expect(formatDuration(ms, { style: "exact", lang: "en" })).toBe(en);
+    expect(formatDuration(ms, { style: "exact", lang: "zh-Hant" })).toBe(zh);
   });
 });
 

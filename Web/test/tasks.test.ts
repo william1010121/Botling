@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { sent } from "../src/bridge";
 import { setLanguage } from "../src/i18n";
 import { messageElement } from "../src/messages";
-import { bucketOf, countTasks, describeCron, elapsed, nextCronFire, resetTaskChips, setTaskClock, taskOutput, tickTaskChips, until } from "../src/tasks";
+import { bucketOf, countTasks, describeCron, nextCronFire, resetTaskChips, setTaskClock, taskOutput, tickTaskChips, until } from "../src/tasks";
 import type { MessageView, TaskChipView } from "../src/types";
 
 globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -43,12 +43,6 @@ describe("background task chips", () => {
     document.body.innerHTML = "";
     setTaskClock(() => now);
     resetTaskChips();
-  });
-
-  it("says how long, in words", () => {
-    expect(elapsed(45_000)).toBe("45 秒");
-    expect(elapsed(192_000)).toBe("3 分 12 秒");
-    expect(elapsed(3_900_000)).toBe("1 小時 5 分");
   });
 
   function group(element: HTMLElement, bucket: string): HTMLButtonElement | null {
@@ -295,7 +289,6 @@ describe("background task chips in English and Traditional Chinese", () => {
 
   it("say times, schedules and counts in the page's language", () => {
     setLanguage("en");
-    expect(elapsed(192_000)).toBe("3 min 12 sec");
     expect(until(20 * 60_000)).toBe("in 20 min");
     expect(until(3 * 24 * 3600_000)).toBe("in 3 days");
     expect(describeCron("0 9 * * *")).toBe("Daily 09:00");
