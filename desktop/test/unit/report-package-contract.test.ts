@@ -39,6 +39,8 @@ describe("report package content", () => {
     }
     const freeGuide = readFileSync(new URL("guide.md", folder), "utf8");
     expect(freeGuide).toContain("--diagram");
+    expect(freeGuide).toContain("環形圖或單一堆疊長條，並標出總量");
+    expect(freeGuide).toContain("從起點經各項增量累積到終點或高點，用瀑布圖");
     expect(freeGuide).toContain("優先用甘特圖");
     expect(freeGuide).toContain("標出任務起訖與相依關係");
     expect(freeGuide).toContain("切勿編造精確日期");

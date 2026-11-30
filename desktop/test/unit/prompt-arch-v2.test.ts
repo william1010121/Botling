@@ -232,10 +232,12 @@ describe("what the sections say", () => {
     expect(text).not.toContain("app_component_usage");
   });
 
-  it.each(["claude", "codex", "agy"] as const)("gives %s the same schedule and estimate rules", (engine) => {
+  it.each(["claude", "codex", "agy"] as const)("gives %s the same chart selection and estimate rules", (engine) => {
     const reply = section("reply", textOf("manager", { engine }));
     expect(reply).toContain("Prefer Gantt");
-    expect(reply).toContain("dependencies in `after`");
+    expect(reply).toContain("`after` dependencies");
+    expect(reply).toContain("donut or one stacked bar. Show the total.");
+    expect(reply).toContain("Start plus additions to a total uses a waterfall.");
     expect(reply).toContain("only without time");
     expect(reply).toContain("Mark estimates ESTIMATED");
     expect(reply).toContain("Never invent precise dates");

@@ -85,14 +85,15 @@ const REPLY_FORM = lines(
 );
 
 const REPLY_VISUALS = lines(
-  "Draw a chart when a comparison, trend, composition or distribution makes the numbers clearer. Use real values and never invent data.",
-  "Skip charts for single counts, versions, IDs and standalone dates. Use at most three charts per reply.",
-  'Use fenced `plotly` JSON with `data`, `layout`, static traces, inline arrays and a short title.',
+  "Chart a comparison, trend, composition or distribution. Use at most three charts and never invent data.",
+  "Skip single values, versions and IDs.",
+  'Use fenced `plotly` JSON with static traces, inline data and `layout.title.text`.',
   "```plotly",
   '{"data":[{"type":"bar","x":["A","B"],"y":[3,7]}],"layout":{"title":{"text":"Counts by group"}}}',
   "```",
-  'Use fenced `block` JSON for KPI, table, options, flowchart, sequence, timeline or steps.',
-  'Prefer Gantt for plans, schedules or progress over time. Show dependencies in `after`. Use flowcharts only without time.',
+  "Parts of one whole use a donut or one stacked bar. Show the total. Start plus additions to a total uses a waterfall.",
+  'Use fenced `block` JSON for KPI, table, options, diagrams, timeline or steps.',
+  'Prefer Gantt for plans, schedules or progress over time. Show `after` dependencies. Use flowcharts only without time.',
   'Mark estimates ESTIMATED in the reply language. Use relative days/weeks. Never invent precise dates.',
   "```block",
   '{"type":"timeline","title":"Release (ESTIMATED)","unit":"day","items":[{"label":"Build","start":0,"end":2},{"label":"Review","start":2,"end":3,"after":["Build"]}]}',
