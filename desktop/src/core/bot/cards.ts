@@ -236,7 +236,10 @@ export class BotCards {
     const quiet = !words.text.trim() && !words.choices;
     const kept: Display[] = [];
     for (const display of displays) {
-      const position = display.id ? this.host.records.findLastIndex((record) => record !== reply && record.role === "bot" && ((record.displays ?? []) as Display[]).some((d) => d.id === display.id)) : -1;
+      const position = display.id
+        ? this.host.records.findLastIndex((record) =>
+          record !== reply && record.role === "bot" && ((record.displays ?? []) as Display[]).some((d) => d.id === display.id))
+        : -1;
       if (position < 0) { kept.push(display); continue; }
       const earlier = this.host.records[position]!;
       const shown = [...(earlier.displays as Display[])];
