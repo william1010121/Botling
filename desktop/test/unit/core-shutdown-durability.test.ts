@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import { setTimeout as wait } from 'node:timers/promises';
 import { desktop, tempDir } from '../helpers';
 
 function deferred(){let resolve!:()=>void;const promise=new Promise<void>(r=>resolve=r);return {promise,resolve};}
@@ -31,10 +32,11 @@ it.each([false,true])('actual main signal boundary waits, exits once and reports
   const core={shutdown:vi.fn(async()=>{await pending.promise;if(failed)throw new Error('checkpoint failed');})};
   // Execute the actual entrypoint's signal wiring with inert process endpoints, never process.exit.
   const source=readFileSync(join(desktop,'src/core/main.ts'),'utf8');
-  runInNewContext(source.slice(source.lastIndexOf('let quitting = false;')), {core,disposeAppRuntime,process:{on:(name:string,fn:()=>void)=>handlers.set(name,fn),exit,stderr:{write}}});
+  runInNewContext(source.slice(source.lastIndexOf('let quitting = false;')), {core,disposeAppRuntime,AbortController,wait,log:write,process:{on:(name:string,fn:()=>void)=>handlers.set(name,fn),exit,stderr:{write}}});
   handlers.get('SIGTERM')!();handlers.get('SIGINT')!();
   expect(exit).not.toHaveBeenCalled();expect(core.shutdown).toHaveBeenCalledOnce();
   pending.resolve();await startedDisposing.promise;
+  await new Promise(setImmediate);
   expect(disposeAppRuntime).toHaveBeenCalledOnce();expect(exit).not.toHaveBeenCalled();
   disposing.resolve();await new Promise(setImmediate);
   expect(exit).toHaveBeenCalledExactlyOnceWith(failed?1:0);
@@ -47,7 +49,7 @@ it('actual stdin-close wiring waits for Core participants and uses the shared no
   const closeStart=source.indexOf('  lines.on("close",');
   const closeLine=source.slice(closeStart,source.indexOf('\n',closeStart));
   runInNewContext(closeLine+'\n'+source.slice(source.lastIndexOf('let quitting = false;')),{
-    core:f.core, disposeAppRuntime:async()=>{}, lines:{on:(name:string,fn:()=>void)=>handlers.set(name,fn)},
+    core:f.core, disposeAppRuntime:async()=>{}, AbortController, wait, log:write, lines:{on:(name:string,fn:()=>void)=>handlers.set(name,fn)},
     process:{on:(name:string,fn:()=>void)=>handlers.set(name,fn),exit,stderr:{write}},
   });
   handlers.get('close')!();handlers.get('SIGTERM')!();
@@ -55,4 +57,48 @@ it('actual stdin-close wiring waits for Core participants and uses the shared no
   f.delayed.resolve();f.plugins.resolve();await new Promise(setImmediate);
   expect(exit).toHaveBeenCalledExactlyOnceWith(1);
   expect(write.mock.calls.flat().join('')).toContain('checkpoint failed');
+});
+
+it.each([
+  { shutdownFails: false, timesOut: false },
+  { shutdownFails: true, timesOut: false },
+  { shutdownFails: false, timesOut: true },
+  { shutdownFails: true, timesOut: true },
+])("keeps the core shutdown result after disposal ($shutdownFails, $timesOut)", async ({ shutdownFails, timesOut }) => {
+  const handlers = new Map<string, () => void>();
+  const exit = vi.fn();
+  const write = vi.fn();
+  const log = vi.fn();
+  const core = { shutdown: async () => { if (shutdownFails) throw new Error("checkpoint failed"); } };
+  const disposing = deferred();
+  const ticking = deferred();
+  const deadline = vi.fn(async (_ms: number, value: boolean) => {
+    await ticking.promise;
+    return value;
+  });
+  const disposeAppRuntime = async () => {
+    if (timesOut) await disposing.promise;
+    throw new Error("private disposal cause");
+  };
+  const source = readFileSync(join(desktop, "src/core/main.ts"), "utf8");
+  runInNewContext(source.slice(source.lastIndexOf("let quitting = false;")), {
+    core, disposeAppRuntime, AbortController, wait: deadline, log,
+    process: { on: (name: string, fn: () => void) => handlers.set(name, fn), exit, stderr: { write } },
+  });
+  handlers.get("SIGTERM")!();
+  await new Promise(setImmediate);
+  if (timesOut) {
+    expect(exit).not.toHaveBeenCalled();
+    ticking.resolve();
+    await new Promise(setImmediate);
+    disposing.resolve();
+    await new Promise(setImmediate);
+  }
+  expect(deadline).toHaveBeenCalledWith(3_000, false, { signal: expect.any(AbortSignal) });
+  expect(exit).toHaveBeenCalledExactlyOnceWith(shutdownFails ? 1 : 0);
+  expect(log).toHaveBeenCalledExactlyOnceWith(timesOut
+    ? "Effect runtime disposal timed out after 3 seconds."
+    : "Effect runtime disposal failed.");
+  if (shutdownFails) expect(write).toHaveBeenCalledExactlyOnceWith("core shutdown failed: Error: checkpoint failed\n");
+  else expect(write).not.toHaveBeenCalled();
 });

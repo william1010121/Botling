@@ -1,12 +1,16 @@
-import { mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { expect, it, vi } from "vitest";
+import { backgroundTaskOutput } from "../../src/core/background-work";
 import * as BackgroundWork from "../../src/core/background-work-effect";
 import { Clock, Config, FileSystem, Logger, fromPromise, getAppRuntime, runPromise, toContractError, toPromise } from "../../src/core/effect";
 import { runTestEffect } from "../../src/core/effect/testing";
 import { tempDir } from "../helpers";
+
+vi.mock("node:fs/promises", { spy: true });
 
 it("runs test services without the app runtime and reads own env keys at use", async () => {
   const env = { BOTLING_EXAMPLE: "old" };
@@ -98,4 +102,67 @@ it("runs migrated task output directly through its service layer", async () => {
     id: "monitor", title: "Monitor", kind: "monitor", status: "running", startedAt: 0,
   }));
   await expect(runTestEffect(output, BackgroundWork.layer)).resolves.toBe("Watching; no event yet.");
+});
+
+it("replaces a symlink at the Effect write boundary without touching its referent", async () => {
+  const path = join(tempDir("effect-atomic-link"), "settings.json");
+  const outside = join(tempDir("effect-atomic-outside"), "settings.json");
+  writeFileSync(outside, "untouched");
+  symlinkSync(outside, path);
+
+  await runTestEffect(FileSystem.FileSystem.use((fs) => fs.writeTrustedFileAtomic(path, "replacement")), FileSystem.layer);
+
+  expect(lstatSync(path).isFile()).toBe(true);
+  expect(readFileSync(path, "utf8")).toBe("replacement");
+  expect(readFileSync(outside, "utf8")).toBe("untouched");
+});
+
+const commandTask = {
+  id: "command", title: "Command", kind: "command", status: "completed", startedAt: 0,
+  outputFile: "/unused/command.log", summary: "Saved report",
+} as const;
+
+function mockOutputHandle() {
+  const file = {
+    stat: vi.fn().mockResolvedValue({ size: 0 }),
+    read: vi.fn().mockResolvedValue({ bytesRead: 0 }),
+    close: vi.fn().mockResolvedValue(undefined),
+  };
+  vi.mocked(open).mockResolvedValueOnce(file as unknown as FileHandle);
+  return file;
+}
+
+it("closes a command output handle after reading it", async () => {
+  const file = mockOutputHandle();
+  await expect(backgroundTaskOutput(commandTask)).resolves.toBe("Saved report");
+  expect(file.close).toHaveBeenCalledOnce();
+});
+
+it("preserves the exact file close rejection across the Promise boundary", async () => {
+  const file = mockOutputHandle();
+  const failure = new Error("close failed");
+  file.close.mockRejectedValueOnce(failure);
+  await expect(backgroundTaskOutput(commandTask)).rejects.toBe(failure);
+});
+
+it("falls back to the saved report when file.read fails and still closes the handle", async () => {
+  const file = mockOutputHandle();
+  file.read.mockRejectedValueOnce(new Error("read failed"));
+  await expect(backgroundTaskOutput(commandTask)).resolves.toBe("Saved report");
+  expect(file.read).toHaveBeenCalledOnce();
+  expect(file.close).toHaveBeenCalledOnce();
+});
+
+it("retries the runtime import after an initial failure", async () => {
+  vi.resetModules();
+  const failure = new Error("runtime import failed");
+  vi.doMock("../../src/core/effect/app-live", () => { throw failure; });
+  try {
+    const { getAppRuntime: getRuntime } = await import("../../src/core/effect/runtime");
+    await expect(getRuntime()).rejects.toThrow(/runtime import failed|mocking a module/);
+    vi.doUnmock("../../src/core/effect/app-live");
+    await expect(getRuntime()).resolves.toHaveProperty("runPromise");
+  } finally {
+    vi.doUnmock("../../src/core/effect/app-live");
+  }
 });

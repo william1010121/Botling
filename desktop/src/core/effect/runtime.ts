@@ -9,8 +9,13 @@ export type AppServices = Clock | Config | FileSystem | Logger;
 let loading: Promise<typeof import("./app-live")> | undefined;
 
 export async function getAppRuntime() {
-  const { appRuntime } = await (loading ??= import("./app-live"));
-  return appRuntime;
+  const attempt = loading ??= import("./app-live");
+  try {
+    return (await attempt).appRuntime;
+  } catch (error) {
+    if (loading === attempt) loading = undefined;
+    throw error;
+  }
 }
 
 /** Invoke from a legacy Promise boundary. Effect v4 rejects with the failure value. */

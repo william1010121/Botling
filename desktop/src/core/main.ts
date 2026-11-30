@@ -14,6 +14,7 @@ import { StartupMarks } from "../startup-marks";
 import { coreProcessOptions, envNumber as number, plainHostNode } from "./core-process";
 import { logCore as log } from "./core-log";
 import { disposeAppRuntime } from "./effect/runtime";
+import { setTimeout as wait } from "node:timers/promises";
 
 const dataDir = resolve(process.env.BOTLING_DATA_DIR ?? join(process.cwd(), ".data"));
 type ParentPort = { postMessage(message: unknown): void; on(event: "message", fn: (event: { data: unknown; ports?: PortLike[] }) => void): void };
@@ -170,10 +171,29 @@ if (parentPort) {
 }
 
 let quitting = false;
+async function disposeWithinDeadline() {
+  const deadline = new AbortController();
+  let warning = "";
+  try {
+    const disposed = await Promise.race([
+      disposeAppRuntime().then(() => true),
+      wait(3_000, false, { signal: deadline.signal }),
+    ]);
+    if (!disposed) warning = "Effect runtime disposal timed out after 3 seconds.";
+  } catch {
+    warning = "Effect runtime disposal failed.";
+  } finally {
+    deadline.abort();
+  }
+  if (warning) {
+    try { log(warning); } catch { /* Diagnostics must not change the shutdown outcome. */ }
+  }
+}
+
 const quit = () => {
   if (quitting) return;
   quitting = true;
-  void core.shutdown().finally(disposeAppRuntime).then(
+  void core.shutdown().finally(disposeWithinDeadline).then(
     () => process.exit(0),
     error => {
       try { process.stderr.write(`core shutdown failed: ${String(error)}${error?.cause ? `; cause: ${String(error.cause)}` : ""}\n`); }
