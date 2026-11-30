@@ -448,17 +448,10 @@ export class BotRestart {
   }
 
   adoptRestart(entry: RestartEntry): void {
-    Effect.runSync(this.restore(entry));
-  }
-
-  private readonly restore = Effect.fn("BotRestart.restore")(function* (this: BotRestart, entry: RestartEntry) {
-    const bot = yield* Effect.sync(() => this.host.retainRestartIdentity(entry));
-    const restarted = yield* Effect.sync(() => {
-      const restarted = bot.restartedWorkers(entry);
-      // Older Bot ports carry only the queue. Workers on the current port also receive their checkpoint.
-      bot.restarts?.restartAdopted(entry.workers, entry.restartedAt, entry.providerTurnId);
-      return restarted;
-    });
+    const bot = this.host.retainRestartIdentity(entry);
+    const restarted = bot.restartedWorkers(entry);
+    // Older Bot ports carry only the queue. Workers on the current port also receive their checkpoint.
+    bot.restarts?.restartAdopted(entry.workers, entry.restartedAt, entry.providerTurnId);
     // The coordinator's own app workers (own processes) are told; a Codex head's workers the app reconciles itself.
     const ownWorkers=[...(entry.claudeWorkers ?? []), ...restarted.filter(r=>r.adapter==="claude-process").map(r=>r.id)];
     const interrupted = restarted.filter(r => r.engineData.restartSafe === false).map(r => r.id);
@@ -489,13 +482,11 @@ export class BotRestart {
       report.retried = true;
       pending.push(report);
     }
-    yield* Effect.sync(() => {
-      for (const turn of pending) bot.queue.push(turn);
-      if (bot.queue.length) bot.next();
-      // A Codex head's workers live in it: it starts to check and resume them (and hand over reports they still owe).
-      else if (entry.workers?.some(w => w.wasActive || w.reportPending) || (capabilitiesOf(bot.engine).workersRunIn === "head" && restarted.length)) bot.ensureHead();
-    });
-  });
+    for (const turn of pending) bot.queue.push(turn);
+    if (bot.queue.length) bot.next();
+    // A Codex head's workers live in it: it starts to check and resume them (and hand over reports they still owe).
+    else if (entry.workers?.some(w => w.wasActive || w.reportPending) || (capabilitiesOf(bot.engine).workersRunIn === "head" && restarted.length)) bot.ensureHead();
+  }
 
   /** At the new core's start: go on in the sessions the old core handed over (`--resume`), then what waited. */
   adoptSwap(entries: SwapEntry[]) {
