@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { DecorationLayer, type DecorationRenderer, type PlacedContext } from "../../../Web/src/decorations";
 import { ASK_LIMIT_MS, boardMode, resetBoardAsks, setBoardMode } from "../../../Web/src/board-summary";
-import { parseCss } from "../helpers/css-rules";
+import { parseCssRules } from "../helpers/css-rules";
 import { chatStyleOf } from "../../../Web/src/chat-style";
 import { dictionaries, setLanguage, t } from "../../../Web/src/i18n";
 import { firstRow, lastRow, nextRow, prevRow, rowsOf, unitId } from "../../../Web/src/rows";
@@ -1086,12 +1086,12 @@ describe("a stale summary: a second button asks again, the toggle is untouched",
 
 describe("the stylesheet", () => {
   const css = readChatCss();
-  const rules = parseCss(css);
+  const rules = parseCssRules(css);
   const ON = "body.chat-board";
   /** The declarations of every rule (outside `@media`) whose selector list has `selector`, later rules over earlier ones. */
   const decl = (selector: string): Record<string, string> =>
-    Object.assign({}, ...rules.filter((rule) => rule.media === null && rule.selectors.includes(selector)).map((rule) => rule.decl));
-  const hasRule = (selector: string): boolean => rules.some((rule) => rule.media === null && rule.selectors.includes(selector));
+    Object.fromEntries(rules.filter((rule) => rule.media === "" && rule.selectors.includes(selector)).flatMap((rule) => [...rule.decls]));
+  const hasRule = (selector: string): boolean => rules.some((rule) => rule.media === "" && rule.selectors.includes(selector));
 
   it("the switch is a zero-height list item before its board, on the board's top edge: the gap before the board is the same with it as without", () => {
     const anchor = decl(`${ON} #messages > .board-tab`);
@@ -1120,7 +1120,7 @@ describe("the stylesheet", () => {
   it("the busy and failed states of the switch have their own lines under `body.chat-board`: a spinner that turns (the page's own `spin` keyframes), and the error colour", () => {
     expect(decl(`${ON} .board-tab-button[data-mode="busy"]`).cursor).toBe("progress");
     expect(decl(`${ON} .board-tab-spinner`).animation).toMatch(/^spin /);
-    expect(css).toMatch(/@keyframes spin \{/); // parseCss skips @keyframes blocks
+    expect(css).toMatch(/@keyframes spin \{/); // parseCssRules skips @keyframes blocks
     expect(decl(`${ON} .board-tab-button[data-mode="failed"]`).color).toBe("var(--error)");
   });
 
@@ -1134,8 +1134,8 @@ describe("the stylesheet", () => {
     expect(left).toBeGreaterThan(toggleLeft + width);
     expect(decl(`${ON} .board-tab-redo[data-mode="stale"]`).color).toBe("var(--orange-text)");
     // The dark and the light value of the token are both defined (two rules carry it).
-    const tokens = parseCss(readFileSync(join(__dirname, "../../../Web/src/tokens.css"), "utf8"));
-    expect(tokens.filter((rule) => "--orange-text" in rule.decl).length).toBeGreaterThanOrEqual(2);
+    const tokens = parseCssRules(readFileSync(join(__dirname, "../../../Web/src/tokens.css"), "utf8"));
+    expect(tokens.filter((rule) => rule.decls.has("--orange-text")).length).toBeGreaterThanOrEqual(2);
     // The busy and failed looks come from the toggle's rules (the second button carries its class), so they are not written twice.
     expect(decl(`${ON} .board-tab-button[data-mode="failed"]`).color).toBe("var(--error)");
   });
@@ -1157,8 +1157,8 @@ describe("the stylesheet", () => {
     expect(board["overflow-y"]).toBe("auto");
     expect(decl(`${ON} #messages > .board.board-empty`).display).toBe("contents");
     // No other rule that styles the board (or its switch) caps a height.
-    const capped = rules.filter((rule) => rule.decl["max-height"] !== undefined && rule.selectors.some((part) => part.startsWith(`${ON} #messages > .board`) || part.includes("board-tab")));
-    expect(capped.map((rule) => rule.decl["max-height"])).toEqual(["var(--board-max)"]);
+    const capped = rules.filter((rule) => rule.decls.has("max-height") && rule.selectors.some((part) => part.startsWith(`${ON} #messages > .board`) || part.includes("board-tab")));
+    expect(capped.map((rule) => rule.decls.get("max-height"))).toEqual(["var(--board-max)"]);
   });
 });
 

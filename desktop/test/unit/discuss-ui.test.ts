@@ -12,7 +12,7 @@ import { canDiscuss, closeDialogProps, closeSubBotRoom, confirmClose, DISCUSS_CO
 import { CloseDialogBody, DiscussionClose } from "../../src/renderer/DiscussionDialog";
 import { discussWords } from "../../src/renderer/discuss-text";
 import { SubBotPicker } from "../../src/renderer/SubBotNav";
-import { parseCss } from "../helpers/css-rules";
+import { parseCssRules } from "../helpers/css-rules";
 import { chatState, mentionNames } from "../../src/renderer/payload";
 import { CloseSubBotDialog } from "../../src/renderer/Rail";
 import { headerNav, subBotRow } from "../../src/renderer/sub-bot-nav";
@@ -189,9 +189,9 @@ describe("leaving a room", () => {
     for (const name of ["cancel", "keep", "delete"]) expect(String(choice(tree, name)!.props.className)).toContain("dialog-with-icon");
     // The stylesheet is this assertion's input (parsed below); there is no built copy to read instead.
     const css = readFileSync(join(__dirname, "../../src/renderer/styles/02-new-bot-and-right-panel.css"), "utf8");
-    const icon = parseCss(css).find((rule) => rule.media === null && rule.selectors.includes(".dialog-buttons button.dialog-with-icon"));
-    expect(icon?.decl.display).toBe("inline-flex");
-    expect(icon?.decl.gap).toMatch(/^\d+px$/);
+    const icon = parseCssRules(css).find((rule) => rule.media === "" && rule.selectors.includes(".dialog-buttons button.dialog-with-icon"));
+    expect(icon?.decls.get("display")).toBe("inline-flex");
+    expect(icon?.decls.get("gap")).toMatch(/^\d+px$/);
   });
   it("draws the page's language: Chinese for zh-Hant, English otherwise", () => {
     const zh = renderToStaticMarkup(createElement(CloseSubBotDialog, { name: "Discuss", ephemeral: true, lang: "zh-Hant", onConfirm() {}, onCancel() {} }));
