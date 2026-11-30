@@ -21,7 +21,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { CodexItem } from "../../src/core/agent/codex";
+import type { HeadItem } from "../../src/core/agent/codex";
 import {
   agentState, chipStatus, deniedNote, NO_REPORT, STOPPED_REPORT, stepFailed, subagentStatus, UNRESOLVED_REPORT, workerRequestId,
   type WorkerEvent, type WorkerLedgerRecord,
@@ -73,8 +73,8 @@ const fixturesOf = (engine: string, scenario: string): Fixture[] | null => {
   try { return loadFixtures(engine, scenario); } catch { return null; }
 };
 /** The worker's own items (its steps, ids and counters). */
-const own = (items: CodexItem[], id: string) => items.filter((item: any) => item.parent === id || item.id === id || item.request?.scope === id || item.workerId === id);
-const kinds = (items: CodexItem[], kind: string) => items.filter((item) => item.kind === kind) as any[];
+const own = (items: HeadItem[], id: string) => items.filter((item: any) => item.parent === id || item.id === id || item.request?.scope === id || item.workerId === id);
+const kinds = (items: HeadItem[], kind: string) => items.filter((item) => item.kind === kind) as any[];
 const per = <T>(value: T | T[] | undefined, i: number): T | undefined => (Array.isArray(value) ? value[i] : value);
 const record = (r: ReplayResult, id: string) => r.ledger.find((x) => x.id === id)!;
 const re = (pattern: string) => new RegExp(pattern, "s");

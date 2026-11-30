@@ -13,7 +13,7 @@ import { agyHotSettingsEnabled, type HotSettings } from "./hot-settings";
 import { createAgyWorkerHead } from "./agy-worker-router";
 import { AgyWorkers, agyWorkerHost } from "./agy-workers";
 import type { WorkerInfo, WorkerOwner, WorkerOwnerResult, WorkerSendResult } from "./workers";
-import type { CodexItem } from "./codex";
+import type { HeadItem } from "./codex";
 import { AgyMcpBridge, verifyAgyFileHelper } from "./agy-mcp";
 import { agySpawnArgs, buildAgy15PolicyHooks, isAgy15Command, resolveAgyFileHelper } from "./agy-worker-policy";
 import { waitForExit } from "../process/supervision";
@@ -62,7 +62,7 @@ export class AgyAcpHead implements HeadAdapter {
   private insertOpen = false;
   private insertTimer?: ReturnType<typeof setTimeout>;
   /** Words taken for a cancel-and-resend (`insertStalled`), and the cancelled attempt's end, held back from the app. */
-  private restarting?: { texts: string[]; result?: CodexItem };
+  private restarting?: { texts: string[]; result?: HeadItem };
   private reportTimer?: ReturnType<typeof setTimeout>;
   private stopped = false;
   private awaitingSpawn = false;
@@ -79,8 +79,8 @@ export class AgyAcpHead implements HeadAdapter {
    * `tree`: where its process is spawned (a recorder's tee around the real one); default processTreeAdapter().
    * `workers`: its bot's member core and worker entry (absent: a core of its own, its items through `onItem`).
    */
-  constructor(readonly config: AgyConfig, private handlers: Omit<HeadHandlers, "onItem"> & { onItem(item: CodexItem): void }, private tree?: ProcessTreeAdapter,
-    private wiring: { core?: WorkerCoreFactory; sink?(item: CodexItem): void } = {}) {}
+  constructor(readonly config: AgyConfig, private handlers: Omit<HeadHandlers, "onItem"> & { onItem(item: HeadItem): void }, private tree?: ProcessTreeAdapter,
+    private wiring: { core?: WorkerCoreFactory; sink?(item: HeadItem): void } = {}) {}
   get completionDependencies() { return this.workers?.completionDependencies ?? []; }
   get pid() { return this.process?.pid ?? -1; }
   start() {
@@ -265,7 +265,7 @@ export class AgyAcpHead implements HeadAdapter {
     return await this.process?.terminate({ graceMs }) ?? { killed: [], forced: false };
   }
   /** The protocol's items: the end of an attempt cancelled for a resend is held back (the turn goes on); another closes the offers. */
-  private protocolItem(item: CodexItem) {
+  private protocolItem(item: HeadItem) {
     if (item.kind === "result") {
       if (this.restarting) { this.restarting.result = item; return; }
       this.closeInserts();

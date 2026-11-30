@@ -4,7 +4,7 @@
 // claude-workers.json), but the bot, the agent registry, the Rail, the sub-bot hand-off and moves only see
 // this interface, so a new engine plugs in by implementing `WorkerHost` and emitting the shared items below.
 //
-// Shared events (as `CodexItem`s, the bot's item stream): a run starts with `toolUse` (tool "Agent", parent
+// Shared events (as `HeadItem`s, the bot's item stream): a run starts with `toolUse` (tool "Agent", parent
 // null, id = task id) then `subagentStarted` (type `<engine>-worker`, background true) and `subagentRuntime`;
 // its steps are `toolUse`/`toolResult` with `parent` = task id and `subagentText`; tokens are `subagentOutput`;
 // a run ends with `subagentEnded`. Approvals are `permission` items with `workerId` and a request id
@@ -16,7 +16,7 @@
 // to the owner, leaves them out of the coordinator's completion checks, and refuses the coordinator's own app tool
 // calls on it (`movedTaskError`). `setWorkerOwner(id, null)` gives it back.
 import type { Engine } from "../heads";
-import type { CodexItem } from "./codex";
+import type { HeadItem } from "./codex";
 import type { WorkerAdapterKind } from "../worker-core/events";
 
 // The report format lives in the shared worker core (worker-core/report.ts); these names stay importable from here.
@@ -123,7 +123,7 @@ export function workerHostKindFor(type: string | null | undefined, engine: Engin
 export const ownProcessWorker = (type: string | null | undefined) => type === "claude-worker";
 
 /** The items that open a worker's run (shared by every host that builds them itself). */
-export function workerRunStarted(w: { id: string; engine: Engine; name: string; group?: string; run: number; segment?: number; conversationId: string | null; ownerSessionId: string }, text: string, runtime: { reasoningEffort: string | null; model?: string | null }, type = workerType(w.engine)): CodexItem[] {
+export function workerRunStarted(w: { id: string; engine: Engine; name: string; group?: string; run: number; segment?: number; conversationId: string | null; ownerSessionId: string }, text: string, runtime: { reasoningEffort: string | null; model?: string | null }, type = workerType(w.engine)): HeadItem[] {
   return [
     { kind: "toolUse", id: w.id, tool: "Agent", title: `Delegate ${w.name}`, detail: text, parent: null, input: { description: w.name, prompt: text, subagent_type: type, run_in_background: true } },
     { kind: "subagentStarted", id: w.id, description: w.name, type, prompt: text, background: true, ...(w.group ? { group: w.group } : {}), execution: { run: w.run, ...(w.segment === undefined ? {} : { segment: w.segment }), ownerSessionId: w.ownerSessionId || null, threadId: w.conversationId, turnId: null } },

@@ -2,7 +2,7 @@
 // and a fake coordinator port, with an in-memory store. Every assertion reads only the shared output: the items the
 // core emits, the records it saves and the reports it hands over.
 import { describe, expect, it, vi } from "vitest";
-import type { CodexItem } from "../../src/core/agent/codex";
+import type { HeadItem } from "../../src/core/agent/codex";
 import { isWorkerHost } from "../../src/core/agent/workers";
 import {
   agentState, chipStatus, CLEANUP_FAILED_NOTE, RunPipeline, INTERRUPTED_REPORT, NO_REPORT, REPORT_TAIL, stepFailed, subagentStatus, UNRESOLVED_REPORT, WorkerCore, workerState,
@@ -61,7 +61,7 @@ function setup(over: Partial<WorkerCoreOptions> & { adapter?: FakeAdapter; port?
   const adapter = over.adapter ?? new FakeAdapter();
   const port = over.port ?? new FakePort();
   const store = over.store ?? new MemoryStore();
-  const items: CodexItem[] = [];
+  const items: HeadItem[] = [];
   const logs: string[] = [];
   let n = 0;
   const core = new WorkerCore({
@@ -666,7 +666,7 @@ describe("conversation scope", () => {
 
 describe("RunPipeline facts", () => {
   const pipeline = () => {
-    const out: CodexItem[] = [];
+    const out: HeadItem[] = [];
     const ends: unknown[] = [];
     const p = new RunPipeline({ workerId: "w", run: 1, engine: "agy", conversationId: () => null }, (item) => out.push(item), { control: () => undefined, ended: (end) => ends.push(end) });
     return { p, out, ends };

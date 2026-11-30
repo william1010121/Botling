@@ -4,7 +4,7 @@
 // and lends them through `LivesHost`.
 import * as Effect from "effect/Effect";
 import { fromPromise } from "../effect/from-promise";
-import type { CodexItem, WorkerDependency } from "../agent/codex";
+import type { HeadItem, WorkerDependency } from "../agent/codex";
 import { workerRunStarted } from "../agent/workers";
 import { processStartTime } from "../process/kill-tree";
 import type { WorkerAdapter } from "./adapter";
@@ -61,7 +61,7 @@ export interface LivesHost {
   save(): void;
   signal(): void;
   now(): number;
-  emit(item: CodexItem): void;
+  emit(item: HeadItem): void;
   adapterOf(r: Pick<WorkerLedgerRecord, "adapter">): WorkerAdapter | undefined;
   visible(r: WorkerLedgerRecord | undefined): boolean;
   readonly operations: WorkerOperations;
@@ -87,7 +87,7 @@ export class WorkerLives {
   private get busy() { return this.host.busy(); }
   private save() { this.host.save(); }
   private now() { return this.host.now(); }
-  private emit(item: CodexItem) { this.host.emit(item); }
+  private emit(item: HeadItem) { this.host.emit(item); }
   private adapterOf(r: Pick<WorkerLedgerRecord, "adapter">) { return this.host.adapterOf(r); }
   private visible(r: WorkerLedgerRecord | undefined): r is WorkerLedgerRecord { return this.host.visible(r); }
 

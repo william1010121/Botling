@@ -12,7 +12,7 @@ import { ContractError } from "../../contract";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
 import { AGY_GROUP_UNCONFIRMED, AgyAcpHead } from "../agent/agy-acp-head";
 import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS, type ClaudeWorkers } from "../agent/claude-workers";
-import { CodexHead, type CodexItem } from "../agent/codex";
+import { CodexHead, type HeadItem } from "../agent/codex";
 import { ClaudeHead, type HeadExit } from "../agent/head";
 import { capabilitiesOf } from "../agent/capabilities";
 import type { HotSettings } from "../agent/hot-settings";
@@ -70,8 +70,8 @@ export class BotHead {
     if (exit.groupUnconfirmed && head.groupConfirmedGone) this.retiringAcp = head;
     this.host.onExit(head, exit);
   }
-  private onItem(head: AgentHead, item: CodexItem) { this.host.onItem(head, item); }
-  private onWorkerOutput(item: CodexItem) { this.host.onWorkerOutput(item); }
+  private onItem(head: AgentHead, item: HeadItem) { this.host.onItem(head, item); }
+  private onWorkerOutput(item: HeadItem) { this.host.onWorkerOutput(item); }
   private prompts(): BotPrompts { return this.host.prompts(); }
   private promptHash(): string { return this.host.promptHash(); }
   private routinesTool(args: Record<string, unknown>) { return this.host.routines.routinesTool(args); }

@@ -21,7 +21,7 @@ import {
 import { isBotTool, type BotToolRunner } from "../bot-tools";
 import { ClaudeStreamEvents } from "./claude-worker-events";
 import { BACKGROUND_HOLDS_MS, MONITOR_HOLD_MS, clearApiRetry, clearHold, earlierReportText, monitorWakeGraceMs, nonEmpty, type Proc } from "./claude-worker-proc";
-import type { CodexItem } from "./codex";
+import type { HeadItem } from "./codex";
 import { isHaikuModel } from "./engine-layer";
 import type { HeadConfig, HeadHandlers } from "./head";
 import { commandEnded, type StreamItem } from "./stream";
@@ -561,7 +561,7 @@ export class ClaudeWorkers implements WorkerHost {
 
   constructor(
     options: ClaudeWorkersOptions,
-    emit: (item: CodexItem) => void,
+    emit: (item: HeadItem) => void,
     /** Hands a run's report to the coordinator; false: it could not take it now (it stays pending for `redeliver`). */
     report: (id: string, text: string, run: number) => boolean,
     factory: (config: HeadConfig, handlers: HeadHandlers) => ClaudeWorkerHead,

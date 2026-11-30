@@ -30,8 +30,8 @@ export function codexWorkerTier(fast?: boolean | null) {
   return typeof fast === "boolean" ? { serviceTier: fast ? "priority" : "default" } : {};
 }
 
-/** What a Codex head gives the bot besides claude's items. */
-export type CodexItem =
+/** Every item a head (Claude, Codex or Antigravity) hands the bot: the stream items plus the extras below. */
+export type HeadItem =
   | StreamItem
   /** Words between tool calls (Codex's commentary): a step of the turn, not the reply. */
   | { kind: "stepText"; text: string }
@@ -60,7 +60,7 @@ export type CodexItem =
 export type CodexOutput =
   | { kind: "write"; value: Record<string, unknown> }
   /** `worker`: one of its app-managed workers' items (the bot's worker entry), not the coordinator's. */
-  | { kind: "item"; item: CodexItem; worker?: true }
+  | { kind: "item"; item: HeadItem; worker?: true }
   | { kind: "thread"; id: string }
   | { kind: "close" }
   | { kind: "componentEditor"; action: ComponentEditorAction }

@@ -12,7 +12,7 @@ import {randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import type {HeadHandlers} from './head';
 import type {StreamItem} from './stream';
-import type {CodexItem} from './codex';
+import type {HeadItem} from './codex';
 import type {AgyConfig} from './agy';
 import {resolveHandoffModel, type HandoffArgs, type AdvertisedModel} from "../worker-core/adapter";
 import {readCodexModels,resolveCodexModel} from "./codex-models";
@@ -22,7 +22,7 @@ import {endTree,type TerminateResult} from '../process/tree';
 import {movedTaskError,type ProcessIdentity,type WorkerHost,type WorkerInfo,type WorkerOwner,type WorkerOwnerResult,type WorkerSendResult} from './workers';
 import {AgyLegacyStore,WorkerCore,wireStatus,type HandoffRequest,type RecoverResult,type RunEnd,type RunHandle,type WorkerAdapter,type WorkerCoreFactory,type WorkerCoreOptions,type WorkerEvent,type WorkerLedgerRecord,type WorkerStore} from '../worker-core';
 
-type WorkerHeadHandlers = Omit<HeadHandlers,"onItem"> & { onItem(item:CodexItem):void };
+type WorkerHeadHandlers = Omit<HeadHandlers,"onItem"> & { onItem(item:HeadItem):void };
 
 export interface AgyWorkerHead {
   start():void;send(text:string,uuid:string):void;
@@ -75,7 +75,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
   private carried=new Map<string,string[]>();
   private readonly defaults: () => { model: string | null; effort: string | null };
   private startTime:(pid:number)=>string|null;
-  private sink?:(item:CodexItem)=>void;
+  private sink?:(item:HeadItem)=>void;
   /** The effort the last worker run started with (undefined: none yet). */
   private lastEffort:string|null|undefined;
   /** The model the last worker run started with (null: Antigravity's default; undefined: none yet). */
@@ -86,7 +86,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
    * `processStartTime`: a process's start time (identity); a replay maps its recorded processes. `item`: the head's item
    * sink, told a worker's conversation once ACP names it (after the run's opening items, which had none).
    */
-  constructor(private config:AgyConfig,private factory:(c:AgyConfig,h:WorkerHeadHandlers)=>AgyWorkerHead,options:{processStartTime?(pid:number):string|null;item?(item:CodexItem):void;defaults?:()=>{model:string|null;effort:string|null}}={}){
+  constructor(private config:AgyConfig,private factory:(c:AgyConfig,h:WorkerHeadHandlers)=>AgyWorkerHead,options:{processStartTime?(pid:number):string|null;item?(item:HeadItem):void;defaults?:()=>{model:string|null;effort:string|null}}={}){
     if(!config.acpHome)throw new Error('Worker profile required.');
     this.startTime=options.processStartTime??processStartTime;
     this.sink=options.item;
@@ -182,7 +182,7 @@ export class AgyAcpAdapter implements WorkerAdapter {
   /** Whether its run under way can take words now. */
   canSteer(id:string):boolean{const live=this.runs.get(id);return !!live&&!live.ended&&!!live.head?.offerInsert;}
   /** ACP's items as WorkerEvents (`current` checked). */
-  private item(record:Readonly<WorkerLedgerRecord>,live:AgyRun,item:StreamItem|CodexItem,end:(end:RunEnd)=>void){
+  private item(record:Readonly<WorkerLedgerRecord>,live:AgyRun,item:StreamItem|HeadItem,end:(end:RunEnd)=>void){
     const emit=(event:WorkerEvent)=>live.handle.emit(event);
     switch(item.kind){
       case 'inserted':live.offered.delete(item.id);return;
@@ -288,7 +288,7 @@ export class AgyWorkers {
   private core:WorkerCore;
   private adapter:AgyAcpAdapter;
   /** `core`: the member's (the bot's worker ledger and projections), which lists only this conversation's workers. */
-  constructor(config:AgyConfig,emit:(i:CodexItem)=>void,report:(id:string,text:string,run:number)=>void,factory:(c:AgyConfig,h:HeadHandlers)=>AgyWorkerHead,core?:WorkerCoreFactory){
+  constructor(config:AgyConfig,emit:(i:HeadItem)=>void,report:(id:string,text:string,run:number)=>void,factory:(c:AgyConfig,h:HeadHandlers)=>AgyWorkerHead,core?:WorkerCoreFactory){
     this.adapter=new AgyAcpAdapter(config,factory,{item:emit});
     const acpHome=config.acpHome!;
     // ACP names a new conversation at its start (config.sessionId changes once): the journal always carries the current one.

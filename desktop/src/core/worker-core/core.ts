@@ -18,7 +18,7 @@ import { randomUUID } from "node:crypto";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { fromPromise } from "../effect/from-promise";
-import type { CodexItem, WorkerDependency } from "../agent/codex";
+import type { HeadItem, WorkerDependency } from "../agent/codex";
 import { movedTaskError, type WorkerHost, type WorkerInfo, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
 import type { Engine } from "../heads";
 import { defaultWorkerRoute } from "../../contract/worker-default-model";
@@ -45,7 +45,7 @@ export interface CoordinatorPort {
 }
 
 /** Where the core's items go: the bot's one worker entry (`Bot.onWorkerOutput`), through the facade that made the core. */
-export interface WorkerSink { item(item: CodexItem): void }
+export interface WorkerSink { item(item: HeadItem): void }
 
 /**
  * How a facade makes its core. A bot injects one per member that keeps the member's ledger (<member store>/
@@ -216,7 +216,7 @@ export class WorkerCore implements WorkerHost {
 
   /** Every record to `projected` once (the bot's projections at start, after an import or a restart). */
   projectAll(): void { this.project(true); }
-  private emit(item: CodexItem) { this.options.sink.item(item); }
+  private emit(item: HeadItem) { this.options.sink.item(item); }
   private adapterOf(r: Pick<WorkerLedgerRecord, "adapter">) { return this.options.adapters.find((a) => a.kind === r.adapter); }
   private visible(r: WorkerLedgerRecord | undefined): r is WorkerLedgerRecord {
     return !!r && (!this.options.sessionScoped || r.ownerSessionId === this.options.ownerSessionId());

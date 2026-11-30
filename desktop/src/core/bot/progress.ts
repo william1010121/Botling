@@ -1,6 +1,6 @@
 // BotProgress (M7-S45): network outage, API retries, Codex retries, and quiet-run stall reminders.
 import type { BotView } from "../../contract";
-import type { CodexItem } from "../agent/codex";
+import type { HeadItem } from "../agent/codex";
 import { ReplyText } from "../agent/stream";
 import { API_RETRY_NOTE, apiRetryDelays, apiRetryText } from "../api-retry";
 import type { Status } from "../bot";
@@ -163,7 +163,7 @@ export class BotProgress {
   }
 
   /** Something happened in the turn under way (or one starts). */
-  noteCodexRetry(item: Extract<CodexItem, { kind: "apiRetry" }>) {
+  noteCodexRetry(item: Extract<HeadItem, { kind: "apiRetry" }>) {
     const shown = this.codexRetry;
     // A late time for an attempt no longer shown (the turn moved on, or a newer attempt came) is dropped.
     if (item.retryAt !== null && (!shown || shown.attempt !== item.attempt || shown.retryAt !== null)) return;
@@ -183,7 +183,7 @@ export class BotProgress {
     this.stallReminded.delete("");
   }
 
-  noteProgressOf(item: CodexItem) {
+  noteProgressOf(item: HeadItem) {
     const id = subagentOf(item);
     if (id) { this.subagentProgress.set(id, Date.now()); this.stallReminded.delete(id); }
     this.noteProgress();

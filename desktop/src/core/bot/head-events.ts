@@ -9,7 +9,7 @@
 // name moved here (`monitorState` is `monitorStateOf` below: monitor-policy.test.ts calls `Bot.prototype.monitorState` on a bare object as `this`).
 import { randomUUID } from "node:crypto";
 import { isAgyConversationGone } from "../agent/agy-acp-wire";
-import type { CodexItem } from "../agent/codex";
+import type { HeadItem } from "../agent/codex";
 import { monitorTask, type CommandMonitor } from "../agent/monitors";
 import type { HeadExit } from "../agent/head";
 import { commandEnded, ReplyText, type CommandState, type StreamItem } from "../agent/stream";
@@ -115,13 +115,13 @@ export class HeadEvents {
   private newSession() { return this.host.newSession(); }
   private newTurn(origin: Origin, words: string, userId: string | null, ids?: PresetTurnIds): Turn { return this.host.newTurn(origin, words, userId, ids); }
   private next(): void { return this.host.next(); }
-  private noteCodexRetry(item: Extract<CodexItem, { kind: "apiRetry" }>) { return this.host.progress.noteCodexRetry(item); }
-  private noteProgressOf(item: CodexItem) { return this.host.progress.noteProgressOf(item); }
+  private noteCodexRetry(item: Extract<HeadItem, { kind: "apiRetry" }>) { return this.host.progress.noteCodexRetry(item); }
+  private noteProgressOf(item: HeadItem) { return this.host.progress.noteProgressOf(item); }
   private noteRequest(event: RequestEvent) { return this.host.views.noteRequest(event); }
   private noteToolCall(item: Extract<StreamItem, { kind: "toolUse" }>) { return this.host.questions.noteToolCall(item); }
   private notice(text: string) { return this.host.notice(text); }
   private onItemPending(pending: boolean) { return this.host.workers.onItemPending(pending); }
-  private onSubagentItem(item: CodexItem): boolean { return this.host.onSubagentItem(item); }
+  private onSubagentItem(item: HeadItem): boolean { return this.host.onSubagentItem(item); }
   private persist(soon?: boolean) { return this.host.persist(soon); }
   private place(turn: Turn): ChatRecord { return this.host.headRun.place(turn); }
   private placeSubagentTask(ownerId: string, task: BackgroundTask) { return this.host.tasks.placeSubagentTask(ownerId, task); }
@@ -163,7 +163,7 @@ export class HeadEvents {
     return turn;
   }
 
-  onItem(head: AgentHead, item: CodexItem) {
+  onItem(head: AgentHead, item: HeadItem) {
     if (head !== this.head || this.ending.has(head)) return;
     // Workers' own items come through `onWorkerOutput` only.
     if (item.kind === "workerReport" || item.kind === "workerNote") return;

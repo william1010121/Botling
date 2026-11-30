@@ -4,7 +4,7 @@ import { backgroundTaskView } from "../background-work";
 import { resolve as resolvePathOf } from "node:path";
 import { attachmentMissing } from "../attachments";
 import type { ChoiceView, DisplayView, MessageView, ResultOf, StepView, SubagentView } from "../../contract";
-import type { CodexItem } from "../agent/codex";
+import type { HeadItem } from "../agent/codex";
 import type { Engine } from "../heads";
 import { readTotals, speedView } from "../token-speed";
 import { characterCount, characterPrefix } from "../briefing";
@@ -73,7 +73,7 @@ export function streamingText(raw: string): string {
 }
 
 /** The subagent an item is a step of (1.x's `Bot.subagentID(of:)`), or null. */
-export function subagentOf(item: CodexItem): string | null {
+export function subagentOf(item: HeadItem): string | null {
   switch (item.kind) {
     case "toolUse": case "toolResult": return item.parent;
     case "subagentText": case "subagentUser": return item.parent;
