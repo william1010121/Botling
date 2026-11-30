@@ -5,6 +5,7 @@ import type { CodexItem, CodexSession } from "../../src/core/agent/codex";
 import type { ClaudeWorkers } from "../../src/core/agent/claude-workers";
 import type { CodexHead } from "../../src/core/agent/codex-head";
 import type { OrchestrationWorld, PluginWorkers } from "../../src/core/orchestration/plugin-workers";
+import type { WorkerCore, WorkerLedgerRecord } from "../../src/core/worker-core";
 import type { Core } from "../../src/core/server";
 import { foreign } from "./typed-fakes";
 
@@ -49,4 +50,9 @@ export type WorkerAdmit = (kind: string, args: Record<string, unknown>, run: () 
 export function botWorkerAdmit(bot: Bot): WorkerAdmit {
   const options = foreign<{ workerAdmit: WorkerAdmit }>(bot.options);
   return (kind, args, run, plugin) => options.workerAdmit(kind, args, run, plugin);
+}
+
+/** `WorkerCore.records` is `private`: the live ledger records by task id (a test marks one needing recovery, or replaces one to invalidate its identity). */
+export function workerCoreRecords(core: WorkerCore): Map<string, WorkerLedgerRecord> {
+  return foreign<{ records: Map<string, WorkerLedgerRecord> }>(core).records;
 }
