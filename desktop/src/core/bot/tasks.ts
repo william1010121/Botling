@@ -5,13 +5,20 @@ import type { Bot } from "../bot";
 import { matchesCancellation, settleSchedules, scheduleDue, type ScheduleCall, type ScheduleCancellation } from "../session-schedules";
 import type { ChatRecord } from "../store/records";
 import type { SubagentRecord } from "../subagents";
-import { BotContext } from "./context";
+import type { BotContext } from "./context";
 import type { Turn } from "./types";
 
-export class BotTasks {
-  constructor(private readonly host: Bot, private readonly ctx: BotContext = new BotContext(host)) {}
+/** What `BotTasks` borrows from the `Bot` it belongs to: exactly these members. */
+export type TasksHost = Readonly<Pick<Bot, "records" | "turn" | "managedPending" | "outage" | "steered" | "changed" | "checkSettingsHold" | "subagents" | "engine">> & {
+  readonly session: Pick<Bot["session"], "sessionId">;
+  readonly recordsBook: Pick<Bot["recordsBook"], "ownRecords">;
+};
 
-  // ---- Bridge: shared names from `BotContext`, Bot-owned names from `Bot` ----
+export class BotTasks {
+  /** `ctx` is the shared context; without one the host's own `subagents` and `engine` are the same two names (`Bot` passes its context). */
+  constructor(private readonly host: TasksHost, private readonly ctx: Pick<BotContext, "subagents" | "engine"> = host) {}
+
+  // ---- Bridge: shared names from the context, Bot-owned names from the host (`TasksHost`) ----
   private get subagents() { return this.ctx.subagents; }
   private get engine() { return this.ctx.engine; }
   private get records() { return this.host.records; }
