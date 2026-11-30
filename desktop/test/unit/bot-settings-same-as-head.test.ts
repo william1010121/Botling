@@ -13,7 +13,7 @@ import { sameAsHead } from "../../src/renderer/bot-defaults";
 import type { BotSettingsView, BotView } from "../../src/contract";
 
 const bot = fake<BotView>({ id: "math", name: "Math", role: "main", heads: ["claude"], phase: "awake", working: false, approvals: 0, unread: 0, avatar: "star", subagentRows: [] });
-const view = (extra: Partial<BotSettingsView>) => fake<BotSettingsView>({ botId: "b", engines: ["claude"], primary: null, primaryEffective: "claude", model: null, effort: null, efforts: {}, subagentModel: null, subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null, ...extra });
+const view = (extra: Partial<BotSettingsView>) => fake<BotSettingsView>({ botId: "b", engines: ["claude"], primary: null, primaryEffective: "claude", model: null, effort: null, efforts: {} as BotSettingsView["efforts"], subagentModel: null, subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null, ...extra });
 
 describe("Same as head", () => {
   it("names the head's own model and effort", () => {

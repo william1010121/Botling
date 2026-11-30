@@ -9,7 +9,7 @@ import { moveShortcutsToPlugins, readSettings, settingsView, writeSettings } fro
 import { App } from "../../src/renderer/App";
 import { bottomPanelToggledBy } from "../../src/renderer/BottomPanels";
 import { commandRoute } from "../../src/renderer/plugin-commands";
-import { fake, fakeClient, setReactActEnvironment } from "../helpers/typed-fakes";
+import { fake, fakeClient, foreign, setReactActEnvironment } from "../helpers/typed-fakes";
 import { apply, WorkspaceStore, type WorkspaceView } from "../../src/renderer/store";
 import type { BotView, PluginsView } from "../../src/contract";
 import { tempDir } from "../helpers";
@@ -81,7 +81,7 @@ describe("bottom panels on the app page", () => {
     };
     const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
     const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({ rightPanelPinned: true }), plugins: pluginsView, chat: { botId: BOT, messages: [], running: null, live: [] } };
-    const store = fake<WorkspaceStore>({ getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} });
+    const store = fake<WorkspaceStore>({ getView: () => view, getChatView: () => foreign<ReturnType<WorkspaceStore["getChatView"]>>(view), subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} });
     const requests: Cmd[] = [];
     const client = fakeClient(
       vi.fn(async (command: Cmd) => {
@@ -156,7 +156,7 @@ describe("bottom panels on the app page", () => {
 
 describe("where a plugin command runs", () => {
   const plugins = fake<PluginsView>({
-    plugins: [{ name: "botling.terminal", parts: ["web", "host"], commands: [{ id: "botling.terminal.toggle", registered: true }] }],
+    plugins: [{ name: "botling.terminal", parts: ["web", "host"], commands: [{ id: "botling.terminal.toggle", title: "Toggle", registered: true }] }],
     bottomPanels: [{ plugin: "botling.terminal", id: "botling.terminal.panel", title: "Terminal", toggle: "botling.terminal.toggle" }],
   });
   it("sends a bottom panel's toggle to the page even though the plugin's program part registered it (the chat frame's relayed Mod+J used to reach that no-op)", () => {

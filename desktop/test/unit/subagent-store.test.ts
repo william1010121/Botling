@@ -147,7 +147,7 @@ it("a step that is not in memory any more is still found by its result, loaded f
   first.started({ id: "w", description: "Worker", type: null, prompt: "p", background: true }, 1);
   first.toolUse({ id: "c1", tool: "Bash", title: "ls", detail: "", parent: "w", input: {} });
   store.commitSubagents(first.list);
-  const reopened = impl.open(dir), book = new SubagentBook((reopened.loadList("subagents.json") as IndexRow[]).map(row => ({ ...row, steps: [] })));
+  const reopened = impl.open(dir), book = new SubagentBook((reopened.loadList("subagents.json") as SubagentRecord[]).map(row => ({ ...row, steps: [] })));
   book.sink = (id, line) => reopened.stageSubagentLine(id, line);
   book.loadSteps = id => reopened.readSubagentSteps(id).steps;
   expect(book.get("w")!.steps).toEqual([]);

@@ -9,6 +9,7 @@ import type { Bot, GuestAnswer } from "../../src/core/bot";
 import { saveProjectRow } from "../../src/core/projects";
 import { chatState } from "../../src/renderer/payload";
 import { tempDir } from "../helpers";
+import { conversationFollowUps } from "../helpers/typed-fakes-c";
 
 const BOTLING = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const FLUX = "6AC64E3A-C7D7-4000-8000-000000000001";
@@ -86,7 +87,7 @@ describe("an @ that fails is told to the caller bot", () => {
     try {
       h.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@deployer 請部署", date: 0 }, h.caller);
       expect(told(h)).toMatch(/deployer/);
-      h.conversations.followUps.set(BOTLING, { depth: 2, until: Date.now() + 60_000 });
+      conversationFollowUps(h.conversations).set(BOTLING, { depth: 2, until: Date.now() + 60_000 });
       h.conversations.receiveBotMention(reply("R2", "請部署 2.3.3"), h.caller);
       expect(told(h)).toMatch(/flux-k8s/);
     } finally { vi.restoreAllMocks(); }
