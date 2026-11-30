@@ -140,3 +140,5 @@
 | `small_multiples` | `plot([(面板名, x值, y值), …], xlabel="週", ylabel="件")` | 共用軸與單位，跨圖也固定範圍。 |
 | `waterfall` | `plot(起始值, [(分項, 帶符號增量), …], ylabel="元", start_label="期初", end_label="期末")` | 終點由分項累加；分項以共同單位表示。 |
 | `lollipop` | `plot([(分類, 數值), …], xlabel="件")` | 自動由大到小排序，以零為比較基準。 |
+
+每個 `plot` 都接受選填的 `title=`、`subtitle=`（圖內左對齊的標題與副標）。`dumbbell`、`lollipop` 另有 `fmt="{:+.1f}%"` 設數值標籤格式；`gantt` 另有 `duration_label="{:g} 天"` 在長條上標工期。自訂圖可用 `recipes/_style.py` 的 `tint`、`soft`、`RoundedBar`、`halo`、`key`、`unit_note`、`finish`，與範本同一套外觀。

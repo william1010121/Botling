@@ -12,12 +12,16 @@ def render(name):
 
     import matplotlib.pyplot as plt
 
-    from recipes import dumbbell, gantt, lollipop, sankey, small_multiples, treemap, waterfall
+    from recipes import _style, dumbbell, gantt, lollipop, sankey, small_multiples, treemap, waterfall
 
     if name == "sankey":
         flows = [("Intake A", "Reuse", 40), ("Intake A", "Review", 20),
                  ("Intake B", "Reuse", 10), ("Intake B", "Discard", 30)]
-        ax = sankey.plot(flows, unit="kg").axes[0]
+        fig = sankey.plot(flows, unit="kg", title="Where the intake went",
+                          subtitle="Material by source and outcome, kg")
+        ax = fig.axes[0]
+        assert [text.get_text() for text in fig.texts] == ["Material by source and outcome, kg",
+                                                           "Where the intake went"]
         for patch, (_, _, amount) in zip(ax.patches[-4:], reversed(flows)):
             points = patch.get_path().vertices
             assert math.isclose(points[7][1] - points[0][1], amount)
@@ -38,7 +42,7 @@ def render(name):
         assert math.isclose(sum(areas), 2)
         assert sorted(round(area, 6) for area in areas) == [v / 50 for v in [5, 8, 12, 13, 15, 22, 25]]
 
-        fig = treemap.plot(groups)
+        fig = treemap.plot(groups, title="Budget by team", subtitle="Share of spend, k$")
         ax = fig.axes[0]
         fig.canvas.draw()
         pixels = np.asarray(fig.canvas.buffer_rgba())
@@ -54,29 +58,43 @@ def render(name):
     elif name == "gantt":
         tasks = [("Extract", 0, 3), ("Validate", 3, 5), ("Compare", 5, 9)]
         ax = gantt.plot(tasks, xlabel="Elapsed days", dependencies=[("Extract", "Validate"),
-                        ("Validate", "Compare")], milestones=[("Review", 9)]).axes[0]
-        assert len(ax.collections) == 4 and len(ax.texts) == 2
+                        ("Validate", "Compare")], milestones=[("Review", 9)], duration_label="{:g} d",
+                        title="Pipeline schedule", subtitle="Planned days per step").axes[0]
+        bars = [patch for patch in ax.patches if isinstance(patch, _style.RoundedBar)]
+        assert [(bar.get_x(), bar.get_width()) for bar in bars] == [(0, 3), (3, 2), (5, 4)]
+        assert len(ax.collections) == 1  # the milestone diamonds
+        arrows = [text for text in ax.texts if text.arrow_patch is not None]
+        assert len(arrows) == 2 and sorted(text.get_text() for text in ax.texts if not text.arrow_patch) == [
+            "2 d", "3 d", "4 d"]
     elif name == "dumbbell":
         ax = dumbbell.plot([("North", 31, 45), ("West", 47, 41), ("South", 25, 25)],
-                           xlabel="Devices inspected per hour").axes[0]
+                           xlabel="Devices inspected per hour", title="Inspection rate by site",
+                           subtitle="Before and after the new scanner").axes[0]
         assert len(ax.collections[0].get_segments()) == 3
     elif name == "small_multiples":
         x = [1, 2, 3, 4]
         axes = small_multiples.plot([("North", x, [4, 3, 5, 4]),
                                      ("West", x, [2, 5, 4, 5]),
                                      ("South", x, [3, 3, 2, 3])],
-                                    xlabel="Week", ylabel="Incidents").axes
+                                    xlabel="Week", ylabel="Incidents per week",
+                                    title="Incidents by region", subtitle="Four weeks").axes
+        assert len(axes) == 3 and all(ax.get_visible() for ax in axes)  # three panels, one row
         assert axes[0].get_shared_y_axes().joined(axes[0], axes[1])
         assert axes[0].get_shared_x_axes().joined(axes[0], axes[2])
-        assert not axes[-1].get_visible()
+        assert "Incidents per week" in [text.get_text() for text in plt.gcf().texts]
+        four = small_multiples.plot([(name, x, [1, 2, 3, 4]) for name in "ABCD"], xlabel="", ylabel="")
+        assert [ax.get_visible() for ax in four.axes] == [True] * 4  # 2 x 2, no empty panel
+        plt.close(four)
     elif name == "waterfall":
         ax = waterfall.plot(12, [("Orders", 16), ("Returns", -32), ("Credits", 2)],
-                            ylabel="Balance (units)").axes[0]
+                            ylabel="Balance (units)", title="Where the balance went",
+                            subtitle="Opening balance to closing total").axes[0]
         assert ax.patches[-1].get_height() == -2
         assert ax.patches[-1].get_y() == 0
     elif name == "lollipop":
         ax = lollipop.plot([("East", 26), ("North", 19), ("West", -9), ("South", 41)],
-                           xlabel="Net change (units)").axes[0]
+                           xlabel="Net change (units)", title="Net change by region",
+                           subtitle="Units, this quarter").axes[0]
         assert [label.get_text() for label in ax.get_yticklabels()] == [
             "South", "East", "North", "West"
         ]
