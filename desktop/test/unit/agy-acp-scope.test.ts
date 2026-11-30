@@ -2,7 +2,8 @@
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
-import { AgyAcpHead, AgyAcpProtocol } from "../../src/core/agent/agy-acp";
+import { AgyAcpHead } from "../../src/core/agent/agy-acp-head";
+import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
 import type { HeadExit } from "../../src/core/agent/head";
 import { HeadEvents } from "../../src/core/bot/head-events";
 import { BotHead } from "../../src/core/bot/head";

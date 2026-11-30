@@ -25,7 +25,7 @@
 //      see a private one); they are marked "read by BotContext" there and become the owners' until phase 2.
 import { ContractError, type Event } from "../../contract";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
-import { verifyAcpRuntime } from "../agent/agy-acp";
+import { verifyAcpRuntime } from "../agent/agy-acp-verify";
 import type { Bot } from "../bot";
 import { displayName, hasTwo, otherHead, type Engine, type Heads } from "../heads";
 import { profilePaths } from "../prompts";

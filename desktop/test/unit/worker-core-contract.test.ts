@@ -8,7 +8,7 @@
 // (replay.ts `referenceRegistration`, claude stream-json) also runs on the claude and editor recordings, so the
 // harness and the contract are exercised on their own; replay.ts's header shows how to write a registration.
 // test:changed runs this suite when replay.ts, an adapter-*.ts or an engine's worker code changes (claude-workers.ts,
-// agy-workers.ts, agy-acp.ts, codex.ts, component-editor.ts, stream.ts) or anything under src/core/worker-core.
+// agy-workers.ts, agy-acp-head.ts, agy-acp-protocol.ts, codex.ts, component-editor.ts, stream.ts) or anything under src/core/worker-core.
 //
 // The three historical bugs must turn it red for EVERY engine (spec §5.3 acceptance). WORKER_CONTRACT_BUG puts them
 // back at the shared seams, without editing code:

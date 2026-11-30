@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { join } from "node:path";
 import { tempDir } from "../helpers";
 import { conversation, generation, usage } from "./agy-db-fixture";
-import { AgyAcpProtocol } from "../../src/core/agent/agy-acp";
+import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
 import { agyUsageInProfiles } from "../../src/core/agy-usage-db";
 import { agyWindowOf, forgetAgyWindows, recordAgyWindow } from "../../src/core/agy-window";
 

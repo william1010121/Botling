@@ -4,7 +4,7 @@
 //                and `skills`, a link to the plugin's folder (`claudeSkillFolders`). A Claude part (`ccb.claude`) needs none.
 //   Codex        `skills/extraRoots/set` on its app-server, before the first thread (codex.ts `skillRoots`), so the
 //                coordinator and its workers (threads of the same app-server) see them.
-//   Antigravity  materialized skill folders under `<GEMINI_HOME>/config/skills/<skill>` (agy-acp.ts `writeAgySkills`,
+//   Antigravity  materialized skill folders under `<GEMINI_HOME>/config/skills/<skill>` (agy-acp-skills.ts `writeAgySkills`,
 //                where ACP 1.4.3 scans and allows `view_file`), rebuilt at every head and worker start.
 // A plugin turned off is in none of them: its folders leave the list, and the stamp change restarts heads once free.
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";

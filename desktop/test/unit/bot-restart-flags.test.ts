@@ -42,9 +42,10 @@ vi.mock("../../src/core/agent/codex", async (original) => {
   const { HEAD_CAPABILITIES } = await import("../../src/core/agent/head-adapter");
   return { ...await original<any>(), CodexHead: class extends fixture.Head { readonly engine = "codex"; readonly capabilities = HEAD_CAPABILITIES.codex; } };
 });
-vi.mock("../../src/core/agent/agy-acp", async () => {
+vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
+vi.mock("../../src/core/agent/agy-acp-head", async () => {
   const { HEAD_CAPABILITIES } = await import("../../src/core/agent/head-adapter");
-  return { verifyAcpRuntime() {}, AgyAcpHead: class extends fixture.Head { readonly engine = "agy"; readonly capabilities = HEAD_CAPABILITIES.agy; } };
+  return { AgyAcpHead: class extends fixture.Head { readonly engine = "agy"; readonly capabilities = HEAD_CAPABILITIES.agy; } };
 });
 import { Bot } from "../../src/core/bot";
 import { mainProfile } from "../../src/core/store/workspace";

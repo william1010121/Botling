@@ -385,7 +385,7 @@
     "file-url": {},
     "hasown-hint": {},
     "layer-imports": {
-      "agent-up|desktop/src/core/agent/agy-acp.ts|desktop/src/core/prompt-arch/notes": 1,
+      "agent-up|desktop/src/core/agent/agy-acp-head.ts|desktop/src/core/prompt-arch/notes": 1,
       "agent-up|desktop/src/core/agent/agy-workers.ts|desktop/src/core/prompt-arch/compose": 1,
       "agent-up|desktop/src/core/agent/agy-workers.ts|desktop/src/core/prompt-arch/notes": 1,
       "agent-up|desktop/src/core/agent/claude-worker-launch.ts|desktop/src/core/prompt-arch": 1,

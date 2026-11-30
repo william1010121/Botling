@@ -3,7 +3,7 @@ import {readFileSync,mkdirSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {Bot} from '../../src/core/bot';
 import {botPrompts} from '../../src/core/prompts';
-import {AGY_CONVERSATION_GONE} from '../../src/core/agent/agy-acp';
+import {AGY_CONVERSATION_GONE} from '../../src/core/agent/agy-acp-wire';
 import {ProcessLedger} from '../../src/core/process/ledger';
 import {mainProfile} from '../../src/core/store/workspace';
 import {tempDir,until} from '../helpers';

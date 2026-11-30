@@ -201,7 +201,7 @@ it('a worker whose turn ended normally after failed tool calls is completed, not
  expect(h.reports[0].text).toContain('status="completed"');expect(h.reports[0].text).toContain('Completed successfully');
 });
 
-// The worker's end is the protocol's `how` (agy-acp.ts), classified once (classifyRun): an early stop or a reply-less
+// The worker's end is the protocol's `how` (agy-acp-protocol.ts), classified once (classifyRun): an early stop or a reply-less
 // turn fails, a turn ACP cancelled is stopped. A result without `how` (an older head) falls back on `ok`.
 it('a worker that stopped early or wrote no report after a failed tool failed; one ACP cancelled is stopped',async()=>{
  for(const [how,subtype,text,status] of [['error','max_tokens','partial report','failed'],['cancelled','cancelled','partial report','stopped'],['normal','tool_failed','  ','failed'],[undefined,'permission_denied','partial report','failed']] as const){

@@ -20,7 +20,8 @@ const fixture=vi.hoisted(()=>{
  return {heads,Head,runtimeError:''};
 });
 
-vi.mock('../../src/core/agent/agy-acp',async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {verifyAcpRuntime(){if(fixture.runtimeError)throw Error(fixture.runtimeError);},AgyAcpHead:class extends fixture.Head{ readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; constructor(c:any,h:any){super('agy',c,h);}}}; });
+vi.mock('../../src/core/agent/agy-acp-verify',()=>({verifyAcpRuntime(){if(fixture.runtimeError)throw Error(fixture.runtimeError);}}));
+vi.mock('../../src/core/agent/agy-acp-head',async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {AgyAcpHead:class extends fixture.Head{ readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; constructor(c:any,h:any){super('agy',c,h);}}}; });
 vi.mock('../../src/core/agent/codex',async original=>{ const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {...await original<any>(),CodexHead:class extends fixture.Head{ readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; constructor(c:any,h:any){super('codex',c,h);}}}; });
 vi.mock('../../src/core/agent/head',async original=>{ const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {...await original<any>(),ClaudeHead:class extends fixture.Head{ readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } constructor(c:any,h:any){super('claude',c,h);}}}; });
 vi.mock('../../src/core/process/tree',async original=>({...await original<any>(),processTreeAdapter:()=>({spawn(){throw Error('All process spawning forbidden in offline fixture');}})}));

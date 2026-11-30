@@ -48,7 +48,7 @@ ACP launch. No environment/settings were changed on the installed app.
 Official arm64 archive (server plus harness):
 https://dl.google.com/agy-extensions/releases/macos/agy-acp-server-1.4.3-darwin-arm64.zip
 Archive SHA256 `c57db0a9b8b712daa9c3c17cdb990a61842ea569f279e8bd79d7aa85a303b20b`;
-server/harness digests and signature verification are in `agy-acp.ts`.
+server/harness digests and signature verification are in `agy-acp-verify.ts`.
 No new download or external plugin installation was needed in this pass.
 
 ## Before-task boundary

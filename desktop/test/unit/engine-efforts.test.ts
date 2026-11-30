@@ -18,7 +18,8 @@ const fixture = vi.hoisted(() => {
 });
 vi.mock('../../src/core/agent/head', async original => ({ ...await original<any>(), ClaudeHead: fixture.make('claude') }));
 vi.mock('../../src/core/agent/codex', async original => ({ ...await original<any>(), CodexHead: fixture.make('codex') }));
-vi.mock('../../src/core/agent/agy-acp', () => ({ verifyAcpRuntime() {}, AgyAcpHead: fixture.make('agy') }));
+vi.mock('../../src/core/agent/agy-acp-verify', () => ({ verifyAcpRuntime() {} }));
+vi.mock('../../src/core/agent/agy-acp-head', () => ({ AgyAcpHead: fixture.make('agy') }));
 import { Bot } from '../../src/core/bot';
 import { mainProfile } from '../../src/core/store/workspace';
 import { botPrompts } from '../../src/core/prompts';
