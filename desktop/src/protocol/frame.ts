@@ -7,6 +7,7 @@ import { describeIssues } from "../contract";
 import { MESSAGES, RES_PART_CHARS, RES_PARTS_MAX, type Message, type MessageOf } from "./messages";
 import { M3_MESSAGES, WIRE_MESSAGES, type WireMessage } from "./messages-m3";
 import { knownType, roleRefusal, type Sender, type SessionKind } from "./roles";
+import { decodeUnsub } from "./unsub-schema";
 
 /** The most a frame's plaintext may be (§5.2, §20). */
 export const FRAME_LIMIT = 256 * 1024;
@@ -36,6 +37,11 @@ function check(value: unknown, sender: Sender, session: SessionKind, registry: R
   const known = registry === "wire" ? Object.hasOwn(WIRE_MESSAGES, t) : Object.hasOwn(MESSAGES, t);
   if (!known) return refuse("unsupported", Object.hasOwn(M3_MESSAGES, t) ? `"${t}" is an M3 message (decodeWireFrame)` : `"${t}" is not supported by this version`);
   if (t === "cmd" && sender === "fe" && (value as { scope?: unknown }).scope !== undefined) return refuse("role", "a front end does not state a command's scope");
+  if (t === "unsub") {
+    const message = decodeUnsub(value);
+    if (message !== undefined) return { ok: true, message };
+    // The Zod issues below preserve the existing malformed detail and bye.
+  }
   const parsed = (WIRE_MESSAGES as Record<string, z.ZodType>)[t]!.safeParse(value);
   if (!parsed.success) return refuse("malformed", `${t}: ${describeIssues(parsed.error)}`);
   return { ok: true, message: parsed.data as WireMessage };

@@ -1,5 +1,5 @@
 // Botling 3 wire protocol v1 (single-machine): identifiers, slots, entries, messages, the role table and frames.
-// Shared by the server (src/server) and the front-end link (src/fe-link); it imports only zod and the contract.
+// Shared by the server (src/server) and the front-end link (src/fe-link); the codecs are platform-independent.
 export * from "./ids";
 export * from "./entries";
 export * from "./admin";

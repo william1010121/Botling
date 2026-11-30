@@ -1,10 +1,13 @@
 // Botling 3 wire protocol v1 (src/protocol): every message round-trips through a frame; malformed frames and
 // messages outside the sender's role are refused.
 import { describe, expect, it } from "vitest";
+import { describeIssues } from "../../src/contract";
 import {
-  ENTRY_KINDS, FRAME_LIMIT, FrameSplitter, GENESIS_HASH, MESSAGES, ROLE_TABLE, canonicalJson, decodeFrame, encodeFrame, entryHashInput,
-  outcomeOf, packFrame, queueKey, roleRefusal, slotKey, type Entry, type Message, type MessageType, type Sender, type SessionKind,
+  ENTRY_KINDS, FRAME_LIMIT, FrameSplitter, GENESIS_HASH, MESSAGES, ROLE_TABLE, canonicalJson, checkWireMessage, decodeFrame, decodeWireFrame,
+  encodeFrame, encodeWireFrame, entryHashInput, outcomeOf, packFrame, queueKey, roleRefusal, slotKey, type Entry, type Message, type MessageType,
+  type Sender, type SessionKind,
 } from "../../src/protocol";
+import { decodeUnsub } from "../../src/protocol/unsub-schema";
 import { m2Samples, type M2Type } from "./protocol-m2-samples";
 
 const bot = "6A0B0000-0000-4000-8000-000000000002";
@@ -173,6 +176,89 @@ describe("protocol v1: round trips", () => {
     expect(slotKey(slot)).toBe(slotKey({ n: 3, target: stream, originEpoch: epoch, origin: "desktop" }));
     expect(slotKey(slot)).not.toBe(slotKey({ ...slot, n: 4 }));
     expect(queueKey(slot)).toBe(queueKey({ ...slot, n: 9 } as typeof slot));
+  });
+});
+
+describe("protocol v1: unsubscribe Schema bridge", () => {
+  it.each([local, remote])("matches the Zod value and wire bytes for session %j", (session) => {
+    const sample = MESSAGES.unsub.parse(samples.unsub.message);
+    // Reverse the input key order and use the longest stream suffix.
+    const input = { stream: `srv:${"x".repeat(64)}`, t: sample.t };
+    const expected = MESSAGES.unsub.parse(input);
+    const text = JSON.stringify(expected);
+    expect(decodeUnsub(input)).toStrictEqual(expected);
+    expect(checkWireMessage(input, "fe", session)).toStrictEqual({ ok: true, message: expected });
+    expect(decodeWireFrame(new TextEncoder().encode(JSON.stringify(input)), "fe", session)).toStrictEqual({ ok: true, message: expected });
+    expect(encodeWireFrame(input, "fe", session)).toStrictEqual({ ok: true, text });
+    expect(encodeFrame(input, "fe", session)).toStrictEqual({ ok: true, text });
+  });
+
+  it.each([
+    ["missing stream", { t: "unsub" }],
+    ["invalid stream", { t: "unsub", stream: "other:server" }],
+    ["overlong stream suffix", { t: "unsub", stream: `bot:${"x".repeat(65)}` }],
+    ["unknown key", { t: "unsub", stream, extra: true }],
+    ["own prototype key", { t: "unsub", stream, ["__proto__"]: null }],
+  ] as const)("rejects %s with the usual refusal and bye", (_label, input) => {
+    const legacy = MESSAGES.unsub.safeParse(input);
+    if (legacy.success) throw new Error("Expected Zod to refuse the fixture");
+    const detail = `unsub: ${describeIssues(legacy.error)}`;
+    const expected = { ok: false, reason: "malformed", detail, bye: { t: "bye", reason: "malformed", detail } };
+    expect(decodeUnsub(input)).toBeUndefined();
+    expect(checkWireMessage(input, "fe", local)).toStrictEqual(expected);
+    expect(decodeWireFrame(JSON.stringify(input), "fe", local)).toStrictEqual(expected);
+    expect(encodeWireFrame(input as Message, "fe", local)).toStrictEqual({ ok: false, reason: "malformed", detail });
+  });
+
+  it("checks the role before the shape", () => {
+    const detail = 'a server (to a front end) may not send "unsub"';
+    const expected = { ok: false, reason: "role", detail, bye: { t: "bye", reason: "role", detail } };
+    expect(checkWireMessage({ t: "unsub", stream: null }, "server", local)).toStrictEqual(expected);
+    expect(decodeWireFrame('{"t":"unsub","stream":null}', "server", local)).toStrictEqual(expected);
+  });
+
+  it("reads a non-enumerable inherited field only once", () => {
+    let reads = 0;
+    const prototype = Object.defineProperty({}, "stream", {
+      get: () => ++reads === 1 ? null : stream,
+    });
+    const input = { __proto__: prototype, t: "unsub" };
+    expect(checkWireMessage(input, "fe", local)).toMatchObject({ ok: false, reason: "malformed" });
+    expect(reads).toBe(1);
+  });
+
+  it("refuses an enumerable key inherited from Object.prototype", () => {
+    const input = { t: "unsub", stream };
+    const key = "__protocolV1InheritedExtra";
+    Object.defineProperty(Object.prototype, key, { value: true, enumerable: true, configurable: true });
+    let result: ReturnType<typeof checkWireMessage>;
+    try {
+      result = checkWireMessage(input, "fe", local);
+    } finally {
+      Reflect.deleteProperty(Object.prototype, key);
+    }
+    expect(result).toMatchObject({ ok: false, reason: "malformed" });
+  });
+
+  it("ignores symbol keys without invoking their getters", () => {
+    let reads = 0;
+    const input = {
+      t: "unsub",
+      stream,
+      get [Symbol("metadata")]() {
+        reads += 1;
+        return true;
+      },
+    };
+    expect(checkWireMessage(input, "fe", local)).toStrictEqual({ ok: true, message: { t: "unsub", stream } });
+    expect(reads).toBe(0);
+  });
+
+  it("reads an own accessor only once", () => {
+    let reads = 0;
+    const input = { t: "unsub", get stream() { return ++reads === 1 ? null : stream; } };
+    expect(checkWireMessage(input, "fe", local)).toMatchObject({ ok: false, reason: "malformed" });
+    expect(reads).toBe(1);
   });
 });
 
