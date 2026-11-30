@@ -2,7 +2,7 @@
 // note into it (`matchTree`, `applyTree`). Moved out of note-db.ts (M7-S14a); `NoteDb` stays there, and note-db.ts still
 // exports every name it exported before.
 import { randomBytes } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import type { StoreDb } from "./store-open";
 import { noteTree, routesThatCount, type BlockKind, type ExportItem, type TreeBlock, type TreeFork, type TreeItem, type TreeRoute } from "./note-cells";
 
 export const NOTE_SCHEMA = 1;
@@ -285,7 +285,7 @@ export class Model {
     if (!this.children(ROOT).length) this.addBlock(ROOT, keyBetween(null, null), "");
   }
 
-  save(db: DatabaseSync) {
+  save(db: StoreDb) {
     const block = db.prepare("INSERT INTO blocks (id, parent, sort_key, kind, text, name, rev, deleted_at, deleted_rev) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET parent=excluded.parent, sort_key=excluded.sort_key, kind=excluded.kind, text=excluded.text, name=excluded.name, rev=excluded.rev, deleted_at=excluded.deleted_at, deleted_rev=excluded.deleted_rev");
     for (const id of this.dirtyBlocks) {
       const r = this.blocks.get(id)!;

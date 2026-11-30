@@ -353,13 +353,9 @@ describe("the whole app with the chat column and the tabs from the chat plugin",
 
 describe("the call sites", () => {
   const source = (file: string) => readFileSync(join(desktop, "src", "renderer", file), "utf8");
-  it("App draws its tabs from `chatMainTabs` and redraws on a slot change, hands the chat column in as `regions.main` and places it with a RegionSlot", () => {
-    const app = source("App.tsx");
-    expect(app).toMatch(/mainTabsFor\(chatMainTabs\(view\.plugins\), bot\)/);
-    expect(app).toMatch(/useChatSlotsVersion\(\)/);
-    expect(app).toMatch(/regions=\{\{ main: mainRegion,/);
-    expect(app).toMatch(/<RegionSlot region="main" \/>/);
-  });
+  // App's tabs from `chatMainTabs`, the redraw on a slot change and the chat column handed in as `regions.main` are asserted by the mounted
+  // tests above (the switch changes when the slot's registration is disposed; the column is drawn, or not, by the claim). The former text
+  // checks of App.tsx are removed. Move to lint: none (nothing architectural left to forbid).
   it("the `botling.openTab` command finds a tab among the ones the slot holds", () => {
     expect(source("app-hooks.ts")).toMatch(/mainTabsFor\(chatMainTabs\(store\.getView\(\)\.plugins\)/);
   });

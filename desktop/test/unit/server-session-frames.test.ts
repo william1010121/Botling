@@ -12,6 +12,7 @@ import {
 } from "../../src/protocol";
 import { ensureStream, LogHub, readStream, retireStream } from "../../src/server/log";
 import { message, quickStore } from "./server-log-helpers";
+import { whenEmitted } from "../helpers/wait-d";
 import { Session, type SessionHost } from "../../src/server/session/session";
 
 const TOKEN = "t".repeat(32);
@@ -23,7 +24,7 @@ class FakeSocket extends EventEmitter {
   destroyed = false;
   writableLength = 0;
   readonly writes: Uint8Array[] = [];
-  write(bytes: Uint8Array): boolean { this.writes.push(bytes); return true; }
+  write(bytes: Uint8Array): boolean { this.writes.push(bytes); this.emit("wrote"); return true; }
   end(): void { /* the session closes itself */ }
   destroy(): void { this.destroyed = true; }
   /** Raw length-prefixed frames written so far, before decoding. */
@@ -48,6 +49,8 @@ class FakeSocket extends EventEmitter {
       return decoded.message;
     });
   }
+  /** Resolves once `ready()` holds, checked after every write (the answer is on the wire, not "10 ms later"). */
+  until(ready: () => boolean, what: string): Promise<void> { return whenEmitted(this, "wrote", ready, { what }); }
   feed(message: Message): void {
     const encoded = encodeFrame(message, "fe", LOCAL);
     if (!encoded.ok) throw new Error(encoded.detail);
@@ -73,8 +76,6 @@ function open(run: (cmd: { type: string }) => Promise<unknown>, extra: Partial<S
   return { socket, session, log };
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
-
 /** A plugins.web answer the size the demo's library made (~1.9 MB of web part sources). */
 function bigSpecs(): { specs: Array<{ name: string; source: string }> } {
   return { specs: Array.from({ length: 12 }, (_, i) => ({ name: `plugin-${i}`, source: `/* ${i} */ ${"console.log(\"é\\n\");".repeat(9_000)}` })) };
@@ -86,7 +87,7 @@ describe("a req answer over the frame limit", () => {
     expect(JSON.stringify(result).length).toBeGreaterThan(FRAME_LIMIT * 4);
     const { socket, session, log } = open(async () => result);
     socket.feed({ t: "req", req: "r7", cmd: { type: "plugins.web" } } as never);
-    await settle();
+    await socket.until(() => socket.frames().some((frame) => frame.t === "res.part"), "the res.parts"); // every part goes out in one synchronous loop
     const frames = socket.frames().filter((frame) => frame.t !== "welcome");
     expect(frames.length).toBeGreaterThan(4);
     expect(frames.every((frame) => frame.t === "res.part")).toBe(true);
@@ -105,7 +106,7 @@ describe("a req answer over the frame limit", () => {
   it("an answer that cannot be sent at all is answered with an error naming the command, and logged with it", async () => {
     const { socket, session, log } = open(async () => ({ value: 1n })); // a BigInt: not JSON
     socket.feed({ t: "req", req: "r8", cmd: { type: "plugins.web" } } as never);
-    await settle();
+    await socket.until(() => socket.frames().some((frame) => frame.t === "res"), "the error res");
     const res = socket.frames().find((frame) => frame.t === "res") as MessageOf<"res"> | undefined;
     expect(res).toMatchObject({ req: "r8", ok: false, error: { code: "internal", message: expect.stringContaining("plugins.web") } });
     expect(log.some((line) => /cannot send res \(plugins\.web\)/.test(line))).toBe(true);
@@ -135,7 +136,7 @@ describe("slot.result: the result the owner kept for a slot too large for its cm
     const result = bigSpecs();
     const { socket, session, asked, runs } = keptHost({ found: true, result });
     socket.feed({ t: "req", req: "k1", cmd: { type: "slot.result", slot } } as never);
-    await settle();
+    await socket.until(() => resOf(socket, "k1") !== undefined, "the answer to k1");
     expect(resOf(socket, "k1")).toEqual({ t: "res", req: "k1", ok: true, result });
     expect(asked).toEqual([slot]);
     expect(runs).toEqual([]);
@@ -145,7 +146,7 @@ describe("slot.result: the result the owner kept for a slot too large for its cm
   it("refuses another origin's slot without looking it up", async () => {
     const { socket, session, asked } = keptHost({ found: true, result: { secret: 1 } });
     socket.feed({ t: "req", req: "k2", cmd: { type: "slot.result", slot: { ...slot, origin: "desktop" } } } as never);
-    await settle();
+    await socket.until(() => resOf(socket, "k2") !== undefined, "the answer to k2");
     expect(resOf(socket, "k2")).toMatchObject({ ok: false, error: { code: "forbidden" } });
     expect(asked).toEqual([]);
     session.close();
@@ -154,7 +155,7 @@ describe("slot.result: the result the owner kept for a slot too large for its cm
   it("a slot whose result is no longer kept is answered not_found", async () => {
     const { socket, session } = keptHost({ found: false });
     socket.feed({ t: "req", req: "k3", cmd: { type: "slot.result", slot } } as never);
-    await settle();
+    await socket.until(() => resOf(socket, "k3") !== undefined, "the answer to k3");
     expect(resOf(socket, "k3")).toMatchObject({ ok: false, error: { code: "not_found" } });
     session.close();
   });
@@ -342,7 +343,7 @@ describe("any other frame over the limit", () => {
 describe("no frame over the limit is attempted silently", () => {
   it("a log batch over the limit from the hub is not written; the log names it, its stream and why", async () => {
     const { socket, session, log } = open(async () => null);
-    await settle();
+    await socket.until(() => socket.frames().some((frame) => frame.t === "welcome"), "the welcome");
     const before = socket.writes.length;
     const stream = "bot:6A0B0000-0000-4000-8000-000000000002";
     const body = { botId: "6A0B0000-0000-4000-8000-000000000002", message: { id: "m1", role: "bot", text: "y".repeat(FRAME_LIMIT), time: new Date(0).toISOString() } };
@@ -397,7 +398,7 @@ describe("M4-43 (D67): bye{unsettled} names the slot on cmd/cancel failures", ()
       runtime: { receive: async () => { throw new Error("store write failed"); } } as unknown as SessionHost["runtime"],
     });
     socket.feed({ t: "cmd", slot, floor: 1, inc: "inc-0000001", cmd: { type: "chat.send", botId: "b1", text: "hi" } });
-    await settle();
+    await socket.until(() => socket.frames().some((frame) => frame.t === "bye"), "the bye");
     const bye = socket.frames().find((f) => f.t === "bye") as MessageOf<"bye"> | undefined;
     expect(bye).toMatchObject({ t: "bye", reason: "unsettled", slot });
     session.close();
@@ -408,7 +409,7 @@ describe("M4-43 (D67): bye{unsettled} names the slot on cmd/cancel failures", ()
       runtime: { receive: async () => ({ status: "dropped" }) } as unknown as SessionHost["runtime"],
     });
     socket.feed({ t: "cmd", slot, floor: 1, inc: "inc-0000001", cmd: { type: "chat.send", botId: "b1", text: "hi" } });
-    await settle();
+    await socket.until(() => socket.frames().some((frame) => frame.t === "bye"), "the bye");
     const bye = socket.frames().find((f) => f.t === "bye") as MessageOf<"bye"> | undefined;
     expect(bye).toMatchObject({ t: "bye", reason: "unsettled", slot });
     session.close();
@@ -419,7 +420,7 @@ describe("M4-43 (D67): bye{unsettled} names the slot on cmd/cancel failures", ()
       runtime: { slots: { cancel: async () => { throw new Error("cancel store error"); } } } as unknown as SessionHost["runtime"],
     });
     socket.feed({ t: "cancel", slot });
-    await settle();
+    await socket.until(() => socket.frames().some((frame) => frame.t === "bye"), "the bye");
     const bye = socket.frames().find((f) => f.t === "bye") as MessageOf<"bye"> | undefined;
     expect(bye).toMatchObject({ t: "bye", reason: "unsettled", slot });
     session.close();

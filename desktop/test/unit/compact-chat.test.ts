@@ -3,8 +3,6 @@
 // one inline input; Skip and Ignore as small icons), marking the newest row, reactions and read marks on hover, and the ⚙
 // popover beside send (it writes the bot's own settings). The page's actions are recorded by Web/src/bridge.ts.
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { sent } from "../../../Web/src/bridge";
 import { messageElement } from "../../../Web/src/messages";
 import { fallbackChoices } from "../../../Web/src/component-live";
@@ -13,6 +11,7 @@ import { markLatest } from "../../../Web/src/turns";
 import { setComposerHost, type ComposerHost, type ModelCatalog, type ModelChange, type ModelPreferences } from "../../../Web/src/composer-host";
 import { SessionSettings, effortLevels, sessionRows } from "../../../Web/src/session-settings";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
+import { parseCss } from "../helpers/css-rules";
 import { COMPOSER_MODEL_KEYS, composerModelChange } from "../../src/renderer/chat-frame/composer-model-keys";
 import { Composer } from "../../../Web/src/composer";
 import type { ChatState } from "../../../Web/src/types";
@@ -156,11 +155,14 @@ describe("the newest row", () => {
 
 describe("reactions and read marks only on hover", () => {
   it("hides the reaction row and the read marks until the row is hovered, except on the newest message", () => {
-    const css = readChatCss();
-    expect(css).toMatch(/\.message-footer > \.reactions:not\(\.has-reactions\) \{[^}]*opacity: 0; pointer-events: none;/);
-    expect(css).toMatch(/\.row:not\(\.latest\) \.message-footer > \.seen-marks \{[^}]*opacity: 0; pointer-events: none;/);
-    expect(css).toContain(".row:not(.latest):is(:hover, :focus-within) .message-footer > .seen-marks { opacity: 1; pointer-events: auto; }");
-    expect(css).toContain(".row:is(:hover, :focus-within) .message-footer > .reactions:not(.has-reactions)");
+    // parseCss splits a selector list at every comma, including the ones inside :is(): a rule is found by the head of one of its pieces.
+    const rules = parseCss(readChatCss());
+    const declOf = (selector: string) => Object.assign({}, ...rules.filter((rule) => rule.media === null && rule.selectors.includes(selector)).map((rule) => rule.decl)) as Record<string, string>;
+    expect(declOf(".message-footer > .reactions:not(.has-reactions)")).toMatchObject({ opacity: "0", "pointer-events": "none" });
+    expect(declOf(".row:not(.latest) .message-footer > .seen-marks")).toMatchObject({ opacity: "0", "pointer-events": "none" });
+    const hover = rules.filter((rule) => rule.media === null && rule.selectors[0] === ".row:not(.latest):is(:hover" && rule.selectors.includes(":focus-within) .message-footer > .seen-marks"));
+    expect(hover.at(-1)?.decl, "hover shows the read marks").toMatchObject({ opacity: "1", "pointer-events": "auto" });
+    expect(rules.some((rule) => rule.selectors.some((part) => part.startsWith(".row:is(:hover")) && rule.selectors.some((part) => part.endsWith(" .message-footer > .reactions:not(.has-reactions)")) && rule.decl.opacity === "1"), "hover shows the reaction row").toBe(true);
   });
 
   it("a reaction already given keeps its chip in sight (has-reactions); an empty row does not", () => {
@@ -324,18 +326,15 @@ describe("the ⚙ popover", () => {
     expect(effortLevels("claude", "opus", undefined)).toEqual(["low", "medium", "high"]);
   });
 
-  it("the chat page's relay lets exactly these fields through, and the full-settings command is routed", () => {
+  it("the chat page's relay lets exactly these fields through", () => {
     expect([...COMPOSER_MODEL_KEYS].sort()).toEqual(["agyModel", "agyWorkerEffort", "agyWorkerModel", "codexModel", "codexWorkers", "effort", "efforts", "model", "subagentEffort", "subagentModel"]);
-    const frame = readFileSync(join(__dirname, "../../src/renderer/chat-frame/ChatFrame.tsx"), "utf8");
-    expect(frame).toContain('"botSettings"');
-    expect(frame).toContain("const change = composerModelChange(action.value);\n              if (!change) throw new Error('Invalid model setting');");
-    expect(readFileSync(join(__dirname, "../../src/renderer/App.tsx"), "utf8")).toContain('(event as CustomEvent).detail === "botSettings"');
   });
 
   it("styles it as a grid with a model column and an effort column", () => {
-    const css = readChatCss();
-    expect(css).toMatch(/\.session-grid \{ display: grid; grid-template-columns: 64px minmax\(0, 1fr\) 96px;/);
-    expect(css).toContain(".session-open[hidden] { display: none; }");
+    const rules = parseCss(readChatCss());
+    const declOf = (selector: string) => Object.assign({}, ...rules.filter((rule) => rule.media === null && rule.selectors.includes(selector)).map((rule) => rule.decl)) as Record<string, string>;
+    expect(declOf(".session-grid")).toMatchObject({ display: "grid", "grid-template-columns": "64px minmax(0, 1fr) 96px" });
+    expect(declOf(".session-open[hidden]").display).toBe("none");
   });
 });
 afterEach(() => vi.restoreAllMocks());

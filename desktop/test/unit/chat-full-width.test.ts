@@ -5,17 +5,19 @@ import { readFileSync } from "node:fs";
 import { SettingsChange, SettingsView } from "../../src/contract";
 import { settingsView } from "../../src/core/settings";
 import { editorMessageAllowed } from "../../src/editor-host-wire";
+import { parseCss } from "../helpers/css-rules";
 
-const frameCss = readFileSync("src/renderer/chat-frame/frame.css", "utf8");
-const entry = readFileSync("src/renderer/chat-frame/entry.ts", "utf8");
+// The stylesheet is this test's input (parsed into rules below); there is no built copy to read instead.
+const frameRules = parseCss(readFileSync("src/renderer/chat-frame/frame.css", "utf8"));
 
 describe("chat message column fills the chat", () => {
   it("has no width handles and no width cap", () => {
-    expect(frameCss).not.toMatch(/message-width-handle|--message-column-width/);
-    expect(entry).not.toMatch(/message-width|installMessageWidth/);
-    const rule = frameCss.match(/#messages, body\.watching #messages, body:not\(\.board\) #composer-slot, #pin-area \{([^}]*)\}/)?.[1] ?? "";
-    expect(rule).toContain("width: 100%");
-    expect(rule).toContain("max-width: none");
+    const text = frameRules.flatMap((rule) => [...rule.selectors, ...Object.entries(rule.decl).flat()]).join("\n");
+    expect(text).not.toMatch(/message-width-handle|--message-column-width/);
+    const rule = frameRules.find((candidate) => candidate.media === null && candidate.selectors.includes("#pin-area") && candidate.selectors.includes("#messages"));
+    expect(rule, "the rule for the message column, the composer slot and the pin area").toBeDefined();
+    expect(rule!.decl.width).toBe("100%");
+    expect(rule!.decl["max-width"]).toBe("none");
   });
   it("an old saved width is ignored and can no longer be set", () => {
     const view = settingsView({ messageColumnWidth: 420 });

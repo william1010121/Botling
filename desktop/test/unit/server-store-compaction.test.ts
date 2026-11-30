@@ -394,24 +394,38 @@ describe("stop, crash and run once", () => {
   });
 });
 
+/**
+ * "Nothing ran in this window" is proved by something that did run after it: a control prune on its own db, started now with
+ * `delayMs: ms`, has pruned (the same scheduler, so `ms` of its time have passed). No bare sleep.
+ */
+async function windowPassed(ms: number): Promise<void> {
+  const { db } = open();
+  fillBot(db, A, 60);
+  const writer = new Writer(db);
+  cleanups.push(() => writer.close());
+  const control = startBackgroundPrune({ ...SMALL, submit: (command) => writer.submit(command), pause: noPause, delayMs: ms, everyMs: 0 });
+  await until(() => readStream(db, A)!.tail > 0, { what: "the control run that ends the window" });
+  await control.stop();
+}
+
 describe("startBackgroundPrune", () => {
   it("waits delayMs before it starts anything, and stop() before then means it never runs", async () => {
     const { db } = open();
     fillBot(db, A, 80);
     const writer = new Writer(db);
     try {
-      const calls: number[] = [];
-      const later = startBackgroundPrune({ ...SMALL, delayMs: 150, pause: noPause, submit: (command) => { calls.push(1); return writer.submit(command); } });
-      await new Promise((resolve) => setTimeout(resolve, 40));
-      expect(calls).toEqual([]);
+      const started = Date.now();
+      let firstCallAt = 0;
+      const later = startBackgroundPrune({ ...SMALL, delayMs: 150, pause: noPause, submit: (command) => { firstCallAt ||= Date.now(); return writer.submit(command); } });
       await until(() => marked(db, PRUNED_KEY), { timeout: 5_000, what: "the prune marker" });
+      expect(firstCallAt - started).toBeGreaterThanOrEqual(140); // nothing was submitted before delayMs (150), minus timer slack
       await later.stop();
       const earlyStop = open();
       fillBot(earlyStop.db, A, 80);
       const w2 = new Writer(earlyStop.db);
       const never = startBackgroundPrune({ ...SMALL, delayMs: 30, submit: (command) => w2.submit(command) });
       await never.stop();
-      await new Promise((resolve) => setTimeout(resolve, 80));
+      await windowPassed(80);
       expect(readStream(earlyStop.db, A)!.tail).toBe(0);
       await w2.close();
     } finally { await writer.close(); }
@@ -878,7 +892,7 @@ describe("periodic prune: the same eviction, repeated, after the one-time run", 
     await until(() => readStream(db, A)!.tail === 240, { what: "the third run" });
     await handle.stop();
     await writer.submit((tx2) => { for (let i = 0; i < 100; i++) appendEntries(tx2, A, [line("alpha", `l${i % 7}`, `${BIG}t${i}`, "message.updated")]); });
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await windowPassed(300);
     expect(readStream(db, A)!.tail).toBe(240);
   }, 30_000);
 
@@ -891,7 +905,7 @@ describe("periodic prune: the same eviction, repeated, after the one-time run", 
     await until(() => readStream(db, A)!.tail === 40, { what: "the one run" });
     await handle.stop();
     await writer.submit((tx2) => { for (let i = 0; i < 100; i++) appendEntries(tx2, A, [line("alpha", `l${i % 7}`, `${BIG}u${i}`, "message.updated")]); });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await windowPassed(200);
     expect(readStream(db, A)!.tail).toBe(40);
   }, 30_000);
 });

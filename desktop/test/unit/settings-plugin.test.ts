@@ -231,15 +231,17 @@ describe("plugins' pages in the same slot", () => {
 describe("who holds the host", () => {
   it("is held while there is a holder: the first one starts it, the last one to let go unloads it, a double release counts once", async () => {
     const one = host();
+    const stop = vi.spyOn(one, "stop"); // the last release calls it at once, so "still held" needs no waiting window
     const first = one.acquire();
     const second = one.acquire();
     await vi.waitFor(() => { expect(one.loaded()).toHaveLength(1); });
     first();
     first();
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(stop).not.toHaveBeenCalled();
     expect(one.loaded()).toHaveLength(1);
     expect(rendererKernel.state(SETTINGS_PLUGIN)).toBe("active");
     second();
+    expect(stop).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => { expect(one.loaded()).toEqual([]); expect(rendererKernel.state(SETTINGS_PLUGIN)).toBe("absent"); });
     expect(rendererKernel.declaration(SETTINGS_PLUGIN)).toBeUndefined();
     // Let go is not "refused": the surface is simply not up, and nothing says unavailable.

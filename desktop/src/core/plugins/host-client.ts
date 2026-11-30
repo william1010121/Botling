@@ -13,6 +13,7 @@ import { mkdirSync } from "node:fs";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import { z } from "zod";
+import { ndjsonLines, type NdjsonSplitter } from "../agent/ndjson";
 import { processTreeAdapter, type ManagedProcess } from "../process/tree";
 import { HostConnection, sleepUnref } from "./host-connection";
 import type { HostSpec } from "./registry";
@@ -60,7 +61,7 @@ const HostMessage = z.strictObject({
 });
 type HostMessage = z.infer<typeof HostMessage>;
 
-/** The longest line the host may send (a reply text, a command's result). */
+/** The longest line the host may send, in bytes (a reply text, a command's result). A longer one is dropped and logged. */
 const MAX_LINE = 4 * 1024 * 1024;
 
 /** Environment variables a plugin's program part may see (beside CCB_PLUGIN_HOST). */
@@ -108,7 +109,8 @@ export class PluginHostClient {
   private connection: HostConnection | null = null;
   private closing: Promise<void> | null = null;
   private shuttingDown: Promise<void> | null = null;
-  private buffer = "";
+  /** Splits the connection's stdout into lines; a fresh one per connection, and again when it closes. */
+  private lines: NdjsonSplitter | null = null;
   private nextId = 1;
   private stopping = false;
   private shutDown = false;
@@ -332,7 +334,7 @@ export class PluginHostClient {
       return;
     }
     this.connection = connection;
-    this.buffer = "";
+    this.lines = this.splitterFor(connection);
     if (!node.launch) this.onPid(connection.process.pid, true);
     this.log(`plugin host started pid ${connection.process.pid}${node.launch ? " (utility process)" : ""}`);
   }
@@ -365,7 +367,7 @@ export class PluginHostClient {
     if (this.connection !== connection) return Promise.resolve();
     if (this.closing) return this.closing;
     this.clearRegistration();
-    this.buffer = "";
+    this.lines = this.splitterFor(connection);
     // Scope.close does not wait for an already-started close. Share the first close result.
     this.closing = Effect.runPromise(connection.dispose()).then(() => {
       this.connection = null;
@@ -421,19 +423,17 @@ export class PluginHostClient {
     if (this.connection?.connected) this.connection.process.write(JSON.stringify(message) + "\n");
   }
 
+  private splitterFor(connection: HostConnection): NdjsonSplitter {
+    return ndjsonLines({
+      maxLineBytes: MAX_LINE,
+      // A line that arrives after the connection ended is not acted on.
+      onLine: (line) => { if (connection.connected) this.receive(connection, line); },
+      onOversize: () => this.log("plugin host: a line longer than 4 MB was dropped"),
+    });
+  }
+
   private read(connection: HostConnection, chunk: string) {
-    this.buffer += chunk;
-    if (this.buffer.length > MAX_LINE && !this.buffer.includes("\n")) {
-      this.log("plugin host: a line longer than 4 MB was dropped");
-      this.buffer = "";
-      return;
-    }
-    let at: number;
-    while (connection.connected && (at = this.buffer.indexOf("\n")) >= 0) {
-      const line = this.buffer.slice(0, at);
-      this.buffer = this.buffer.slice(at + 1);
-      if (line.trim() && line.length <= MAX_LINE) this.receive(connection, line);
-    }
+    (this.lines ??= this.splitterFor(connection)).push(chunk);
   }
 
   private receive(connection: HostConnection, line: string) {

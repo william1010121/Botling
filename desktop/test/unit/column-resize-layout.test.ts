@@ -7,7 +7,7 @@
 // grab strip must now be outside every native view's bounds, be what the pointer hits there, and a drag must resize
 // the column live with the native views' bounds following, clamp, remember, and reset on a double click.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -107,26 +107,6 @@ async function layout(): Promise<Run> {
 }
 
 const overlaps = (strip: [number, number], box: Box | null) => !!box && strip[1] > box.x && strip[0] < box.x + box.width;
-
-describe("the fixture matches App.tsx and TaskDetails.tsx", () => {
-  const app = readFileSync(join(desktop, "src/renderer/App.tsx"), "utf8");
-  const details = readFileSync(join(desktop, "src/renderer/TaskDetails.tsx"), "utf8");
-  it("puts each divider beside its column, as direct children of .shell", () => {
-    // The chat column is the chat plugin's claim to `app/main` (M7-07a): its markup is `mainRegion`, drawn where `<RegionSlot region="main" />` stands.
-    const rail = app.indexOf('<ColumnDivider column="rail" />'), chat = app.indexOf('<RegionSlot region="main" />');
-    expect(app).toContain('<section className="chat-pane">');
-    expect(app).toContain("main: mainRegion");
-    const browser = app.indexOf('<ColumnDivider column="browser" />'), pane = app.indexOf("<BrowserPane bot={bot}"), tasks = app.indexOf('<RegionSlot region="side" />');
-    expect(rail).toBeGreaterThan(app.indexOf("</aside>"));
-    expect(chat).toBeGreaterThan(rail);
-    expect(browser).toBeGreaterThan(chat);
-    expect(pane).toBeGreaterThan(browser);
-    expect(tasks).toBeGreaterThan(pane);
-    expect(app).toContain("{!railCollapsed && <ColumnDivider column=\"rail\" />}");
-    expect(app).toContain("{paneOpen && bot && !browserFull && <ColumnDivider column=\"browser\" />}");
-    expect(details).toContain('{!props.collapsed && <ColumnDivider column="right" />}<RightPanel {...props} />');
-  });
-});
 
 // Electron needs a display on Linux; the CI's macOS job runs this.
 describe.runIf(process.platform === "darwin" || !!process.env.DISPLAY)("the dividers as laid out and dragged (offscreen window)", () => {

@@ -169,6 +169,7 @@ describe("M5-18c: per-plugin crash blame, real reload, and R4 bounded restarts",
         { id: "user.x.pid", title: "X Pid" },
         { id: "user.x.hold", title: "X Hold" },
       ],
+      // CS-08: fixed delay kept — inside the plugin's own source: a command that never answers in time, so the host can be killed while it is in flight.
       `export function activate(ccb) {
         ccb.commands.register("user.x.pid", () => process.pid);
         ccb.commands.register("user.x.hold", () => new Promise((resolve) => setTimeout(() => resolve("done"), 5000)));
@@ -332,6 +333,7 @@ describe("M5-18c: per-plugin crash blame, real reload, and R4 bounded restarts",
       join(unit.dataDir, "plugins"),
       "user.timercrash",
       [{ id: "user.timercrash.ping", title: "Timer Crash" }],
+      // CS-08: fixed delay kept — inside the plugin's own source: the plugin crashes itself 20 ms after loading (the timer is the fault under test).
       `import { appendFileSync } from "node:fs";
       export function activate() {
         appendFileSync(${JSON.stringify(crashLog)}, String(process.pid) + "\\n");
@@ -414,6 +416,7 @@ describe("M5-18c: per-plugin crash blame, real reload, and R4 bounded restarts",
         { id: "user.double.pid", title: "Pid" },
         { id: "user.double.hold", title: "Hold" },
       ],
+      // CS-08: fixed delay kept — inside the plugin's own source: two calls that never answer in time, so the host can be killed while they are in flight.
       `export function activate(ccb) {
         ccb.commands.register("user.double.pid", () => process.pid);
         ccb.commands.register("user.double.hold", () => new Promise((r) => setTimeout(() => r("ok"), 5000)));

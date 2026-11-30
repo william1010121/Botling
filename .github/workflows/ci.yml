@@ -100,6 +100,10 @@ jobs:
       - name: Release metadata check
         if: ${{ !cancelled() }}
         run: npm run release:check
+      # Mechanical checks with a ratchet baseline (scripts/lint/, docs/code-standards.md "Mechanical checks"): Node only, a few seconds.
+      - name: Mechanical checks
+        if: ${{ !cancelled() }}
+        run: npm run lint
       - run: npm run test:release
         if: ${{ !cancelled() }}
       # A plugin-only commit never moves MIN_FE_VERSION or the shell hash (scripts/check-shell-version.mjs). The base is the pull

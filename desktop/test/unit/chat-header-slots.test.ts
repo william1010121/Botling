@@ -301,7 +301,8 @@ describe("the page asks the slots", () => {
     const app = readFileSync(join(desktop, "src", "renderer", "App.tsx"), "utf8");
     expect(app).toContain("view: useComposerBarView(view.plugins, bot && !web ? bot : null)");
     expect(app).not.toContain("composerBarFor(");
-    expect(app).toContain("<ChatHeaderViews client={client} views={view.plugins?.chatHeaderViews ?? []}");
+    // Stopgap text read (Move to lint): the header is drawn by app/ChatHeader.tsx since App was split.
+    expect(readFileSync(join(desktop, "src", "renderer", "app", "ChatHeader.tsx"), "utf8")).toContain("<ChatHeaderViews client={client} views={view.plugins?.chatHeaderViews ?? []}");
     expect(readFileSync(join(desktop, "src", "renderer", "ChatHeaderViews.tsx"), "utf8")).toContain('slotViews("view/chatHeader"');
     expect(readFileSync(join(desktop, "src", "renderer", "ComposerBar.ts"), "utf8")).toContain('slotViews("view/composerBar"');
   });

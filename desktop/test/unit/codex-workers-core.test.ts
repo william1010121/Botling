@@ -2,6 +2,7 @@
 // CodexSession keeps the protocol and its coordinator's report turns (its CoordinatorPort); the workers' state, runs,
 // reports and approvals are the WorkerCore's. Replayed with built JSON-RPC lines, as test/unit/codex.test.ts does.
 import { describe, expect, it } from "vitest";
+import { until } from "../helpers";
 import { CodexSession, type CodexConfig, type CodexOutput, type WorkerRecord } from "../../src/core/agent/codex";
 import { deniedNote, NO_REPORT, STOPPED_REPORT, UNRESOLVED_REPORT } from "../../src/core/worker-core";
 
@@ -159,7 +160,7 @@ describe("Codex workers on the shared core", () => {
     const task = h.receipt(handed).task_id as string;
     const start = h.answer(handed.method("thread/start").id, { thread: { id: "w1" } }).method("turn/start");
     h.take(h.s.cancelWorkers(new Set([task])));
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await until(() => h.s.core.get(task)?.cleanup === "failed", { what: "the stop giving up at its deadline" });
     expect(h.s.core.get(task)).toMatchObject({ status: "stopped", cleanup: "failed", recovery: "required" });
     expect(h.s.completionDependencies.filter((d) => d.id === task)).toEqual([]);
     // Free again, but no next run while the old start may still begin a turn.
@@ -185,7 +186,7 @@ describe("Codex workers on the shared core", () => {
     expect(h.receipt(second)).toEqual({ task_id: task, status: "accepted" });
     const start2 = second.method("turn/start");
     h.take(h.s.cancelWorkers(new Set([task]))); // run 2: its turn/start never answered
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await until(() => h.s.core.get(task)?.cleanup === "failed", { what: "run 2's stop giving up at its deadline" });
     expect(h.s.core.get(task)).toMatchObject({ run: 2, cleanup: "failed" });
     // Run 1's turn notice again (an old, isolated turn): it says nothing about run 2.
     h.line("turn/started", { threadId: "w1", turn: { id: "wt1" } });

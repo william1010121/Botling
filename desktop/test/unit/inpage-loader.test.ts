@@ -184,7 +184,7 @@ describe("the in-page loader", () => {
 
   it("runs two loads of one name one after the other (a double call never activates twice at once)", async () => {
     let active = 0, peak = 0;
-    const activate = vi.fn(async () => { active++; peak = Math.max(peak, active); await new Promise((r) => setTimeout(r, 5)); active--; return () => {}; });
+    const activate = vi.fn(async () => { active++; peak = Math.max(peak, active); await new Promise((r) => setImmediate(r)); /* one macrotask turn: a second, unserialized activate would have started by now */ active--; return () => {}; });
     const { made } = loader([{ name: "botling.chat", codeHash: HASH_A }], { "botling.chat": { activate } });
     await Promise.all([made.load("botling.chat", HASH_A), made.load("botling.chat", HASH_A)]);
     expect(peak).toBe(1);

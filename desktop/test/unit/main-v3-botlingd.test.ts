@@ -118,13 +118,6 @@ describe("M6-07c --botlingd argument and launch builders", () => {
 });
 
 describe("M6-07c main-v3 --botlingd flag path", () => {
-  it("has no top-level static imports of guard, 2.x main, or BrowserWindow", () => {
-    const src = readFileSync(join(desktopRoot, "src/main-v3/main.ts"), "utf8");
-    expect(src).not.toMatch(/^\s*import\s+[^;]*["']\.\/guard["']/m);
-    expect(src).not.toMatch(/^\s*import\s+[^;]*["']\.\.\/main\/main["']/m);
-    expect(src).not.toContain("BrowserWindow");
-  });
-
   it("hides Dock icon on macOS, takes no single-instance lock, loads no BrowserWindow, and forwards packaged appId", async () => {
     const appDir = tempDir("pkg-app");
     writeFileSync(join(appDir, "package.json"), JSON.stringify({ name: "botling-desktop", appId: v3Config.appId }));

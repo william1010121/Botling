@@ -1,6 +1,7 @@
 // The types and constants of one bot in the core (moved out of bot.ts, M7-S15): what a session starts with, the options a Bot takes, the turn under way, approvals and denials.
 import type { ModelDiscovery, ModelEngine } from "../../contract/model-discovery";
 import type { AgyAcpHead } from "../agent/agy-acp";
+import type { HeadAdapter } from "../agent/head-adapter";
 import type { AgyConfig } from "../agent/agy";
 import type { AgentPort } from "../agent-registry";
 import type { SubagentRowView, Event } from "../../contract";
@@ -197,7 +198,8 @@ export interface DeferredTurn {
 }
 
 export type Origin = "user" | "app" | "background" | "tidy";
-export type AgentHead = ClaudeHead | CodexHead | AgyAcpHead;
+/** Any head of a bot: ask it by capability (`HeadAdapter`), not by class. The union stays for the vendor-specific members the bot still reaches by engine. */
+export type AgentHead = HeadAdapter & (ClaudeHead | CodexHead | AgyAcpHead);
 
 export interface Turn {
   id: string;

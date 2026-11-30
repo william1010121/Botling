@@ -10,8 +10,8 @@
 //   mid-turn, taken from the reply line's committed text).
 // - Snapshots: the server's `chat.snapshot` (a read on the session) gives the bots, settings, plugins…; the chat's lines
 //   come from the bot stream's `snap` plus the entries after it, so what the renderer gets matches the events that
-//   follow. The adapter keeps a mirror of each followed chat by running the renderer's own reducer (renderer/store.ts
-//   `apply`) over every event it emits, so a snapshot is exactly what the renderer would hold at that seq.
+//   follow. The adapter keeps a mirror of each followed chat by running the renderer's own reducer
+//   (contract/workspace-view.ts `apply`) over every event it emits, so a snapshot is exactly what the renderer would hold at that seq.
 // - History: `chat.history` → `history` pages of the bot stream (with `until`, pages are read back to that line).
 // - Commands: reads go as `req` (no slot, §11.1); every other command is a slot in the durable outbox. `chat.send`
 //   answers once the item is durable (the "waiting" state, §11.2) and shows a pending line in the chat at once; the

@@ -25,14 +25,14 @@ const fixture = vi.hoisted(() => {
   }
   return { heads, Head };
 });
-vi.mock("../../src/core/agent/head", async (original) => ({ ...await original<any>(), ClaudeHead: class extends fixture.Head {} }));
+vi.mock("../../src/core/agent/head", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), ClaudeHead: class extends fixture.Head { readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } } }; });
 import { Bot } from "../../src/core/bot";
 import { monitorStateOf } from "../../src/core/bot/head-events";
 import { BotWorkers } from "../../src/core/bot/workers";
 import { SubagentBook } from "../../src/core/subagents";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
-import { tempDir } from "../helpers";
+import { tempDir, until } from "../helpers";
 
 const bots: Bot[] = [];
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-16T09:00:00.000Z")); });
@@ -252,7 +252,7 @@ describe("the constructor's worker restore is BotWorkers.restoreAtStart", () => 
     vi.spyOn(BotWorkers.prototype, "ensureClaudeWorkers").mockImplementation((() => { order.push("ensureClaudeWorkers"); return { redeliver: () => order.push("redeliver") }; }) as any);
     make(order, { files: { "worker-ledger.json": "[]" } });
     expect(order).toEqual(["projectLedgerAtStart", "stopRunning", "ensureClaudeWorkers"]);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => order.includes("redeliver"), { what: "the report to be handed over again" });
     expect(order).toEqual(["projectLedgerAtStart", "stopRunning", "ensureClaudeWorkers", "redeliver"]);
   });
 

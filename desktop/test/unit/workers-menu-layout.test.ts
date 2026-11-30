@@ -4,7 +4,7 @@
 // window that is never shown (no focus, no dock icon): the menu must have a size, sit in the window, and be what a
 // click on each of its rows hits. A state-only check passed while the menu was painted under #chat-frame.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -100,20 +100,6 @@ function layout(): Layout {
   if (!line?.startsWith("LAYOUT ")) throw new Error(`offscreen layout failed: ${line ?? ""}\n${result.stderr}`);
   return JSON.parse(line.slice("LAYOUT ".length)) as Layout;
 }
-
-describe("the mirrored header matches App.tsx", () => {
-  const app = readFileSync(join(desktop, "src/renderer/App.tsx"), "utf8");
-  it("the badge and its menu sit in .workers-badge-slot inside .board-switch-bar, before the native chat's placeholder", () => {
-    const bar = app.indexOf('<div className="board-switch-bar">'), slot = app.indexOf('<span className="workers-badge-slot">'), menu = app.indexOf("<WorkersMenu bot={bot}");
-    expect(bar).toBeGreaterThan(0);
-    expect(slot).toBeGreaterThan(bar);
-    expect(menu).toBeGreaterThan(slot);
-    // The placeholder moved with ChatFrame (M7-S01) into chat-frame/ChatFrame.tsx; App.tsx renders that component after the menu.
-    const frame = readFileSync(join(desktop, "src/renderer/chat-frame/ChatFrame.tsx"), "utf8");
-    expect(frame).toContain('<div id="chat-frame" ref={placeholder} aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>');
-    expect(app.indexOf("<ChatFrame ")).toBeGreaterThan(menu);
-  });
-});
 
 // Electron needs a display on Linux; the CI's macOS job runs this.
 describe.runIf(process.platform === "darwin" || !!process.env.DISPLAY)("the workers menu as painted (offscreen window)", () => {

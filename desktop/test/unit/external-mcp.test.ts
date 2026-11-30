@@ -358,8 +358,7 @@ describe("injection, --strict-mcp-config isolation, workers, and permissions", (
     try {
       const registry = { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] };
       const fakeSend = {
-        plugins: { registry, agentCommands: () => [] },
-        options: { dataDir },
+        host: { plugins: { registry, agentCommands: () => [] }, options: { dataDir } },
         skillPlace: CoreSend.prototype.skillPlace,
         settingsFile: () => settings,
         specialSkillsReady: () => ({ dirs: [], linked: [] }),

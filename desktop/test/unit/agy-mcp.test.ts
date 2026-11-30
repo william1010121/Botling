@@ -8,6 +8,7 @@ import {execFileSync} from 'node:child_process';
 import {gunzipSync} from 'node:zlib';
 import {useShippedHelperDir} from '../../src/core/agent/agy-helper-trust';
 import {AgyMcpBridge,verifyAgyFileHelper,AGY_LOCAL_TOOLS,AGY_OUTPUT_CAP,capHeadTail,sliceFileText} from '../../src/core/agent/agy-mcp';
+import {until} from '../helpers';
 // Exact approved macOS arm64 Botling file helper, built from agy-file-helper.c with
 // scripts/build-agy-file-helper.mjs (Apple clang 21.0.0). Gzip preserves all signed
 // Mach-O bytes; the production verifier accepts a helper that is byte for byte the one
@@ -77,7 +78,7 @@ it('cancel revokes pending grants and protected/outside writes stay blocked',asy
 it('cancels a running app-owned command and its child without ACP cooperation',async()=>{
  const {b,cwd}=setup();const command="echo $$ > parent.pid; sleep 60 & echo $! > child.pid; wait";
  b.grant('botling_run_command',{command});const task=b.invoke('run_command',{command});
- for(let i=0;i<100&&!existsSync(join(cwd,'child.pid'));i++)await new Promise(r=>setTimeout(r,10));
+ await until(()=>existsSync(join(cwd,'child.pid'))&&readFileSync(join(cwd,'child.pid'),'utf8').trim()!=='',{what:'the child pid file'});
  const pid=Number(readFileSync(join(cwd,'child.pid'),'utf8'));await b.close();await task;
  expect(()=>process.kill(pid,0)).toThrow();
 });

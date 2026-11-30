@@ -130,7 +130,7 @@ describe("only the bot that has them gets them (CoreSend.agentWiring)", () => {
   skill(join(data, "special-skills"), "colab-ops");
   const registry = { claudeParts: () => [], plugins: [], skillRoots: () => [], contributions: () => [], secretEnvironments: () => [] };
   const settings = { botSkills: { [colabFolder]: ["colab-ops", "not-installed"] } };
-  const fake = { plugins: { registry, agentCommands: () => [] }, options: { dataDir: data }, skillPlace: CoreSend.prototype.skillPlace, settingsFile: () => settings, specialSkills: CoreSend.prototype.specialSkills, specialSkillsReady: CoreSend.prototype.specialSkillsReady };
+  const fake = { host: { plugins: { registry, agentCommands: () => [] }, options: { dataDir: data } }, skillPlace: CoreSend.prototype.skillPlace, settingsFile: () => settings, specialSkills: CoreSend.prototype.specialSkills, specialSkillsReady: CoreSend.prototype.specialSkillsReady };
   const wire = (bot?: { id: string; folder: string; parent?: string | null }) => CoreSend.prototype.agentWiring.call(fake as never, bot);
 
   it("the colab bot's dirs end with its special skills; every other bot, a sub bot of it, and a call without a bot have none", () => {
