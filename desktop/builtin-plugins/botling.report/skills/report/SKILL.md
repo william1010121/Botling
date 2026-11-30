@@ -17,6 +17,7 @@ Every report page is written as free-form HTML (`body.html`) inside Botling's fi
    - Read `charts.md` only when the **選哪種圖** chooser is insufficient or you need a recipe’s input format.
 2. **Generate visuals before writing `body.html`:**
    - **Data charts (matplotlib PNG):** write a small `.py` script that reads data from files, then run `python3 '<skill-dir>/kit/mkfig.py' figs/<name> script.py [args...]` (plain `python3`, NOT `python3 -I`) to get `<name>-light.png` and `<name>-dark.png` (144 dpi, quantized).
+   - **Optional Altair charts:** use `kit/mkvl.py` for statistical, layered or faceted charts with the same light/dark PNG pair and optional SVGs. See the guide for usage and fallback.
    - **Flowcharts & sequence diagrams (native inline SVG):** write a small declarative JSON (`nodes`/`edges` or `actors`/`messages`), then reference it in `body.html` with `<div class="fl-wrap" data-diagram="figs/flow.json"></div>` or render it directly with `<report command> --diagram figs/flow.json figs/flow.svg`. Never hand-compute coordinates or hand-write SVG.
 3. **Write `body.html`** (`<main class="rp">…</main>`) using the writing and layout guidance in `guide.md`.
 4. **Assemble and check:** Run the report command your instructions name, exactly as quoted (`env -u ELECTRON_RUN_AS_NODE … --build-report`), passing `body.html` and the output path inside your artifacts folder:

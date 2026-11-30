@@ -73,6 +73,15 @@
 - **時序圖**寫 `{"actors":["讀者","解碼器"],"messages":[{"from":0,"to":1,"label":"讀取位元流"},{"from":1,"to":0,"label":"回傳影像","kind":"reply"}]}`。`from`、`to` 可用名稱或索引，`kind` 也支援 `call`、`note`。用 `.sq-wrap` 和 `data-diagram` 嵌入。兩種圖都可用報告指令的 `--diagram figs/flow.json figs/flow.svg` 單獨預覽。
 - **數據圖**由 `python3 '<skill-dir>/kit/mkfig.py' figs/name plot.py data.csv` 產生淺深色 PNG。從資料檔讀值，類別用 `C0` 至 `C5` 配色。把兩張圖放在 `.fg` 中，分別加 `.fg-l`、`.fg-d` 和替代文字。優先在圖上直接標示系列和重要數值。
 
+### 選用 Altair（mkvl）
+
+- 統計圖、折線、散佈、多系列與分面圖可用 Altair。資料可用 `alt.InlineData(values=…)` 傳入字典列表。
+- 桑基圖、矩形樹圖、甘特圖和自訂圖形用 mkfig。mkvl 缺少套件時也用 mkfig。
+- 執行 `python3 '<skill-dir>/kit/mkvl.py' figs/name plot.py [args...]`，腳本把 Altair 圖指定給 `chart`。也可直接傳入含內嵌資料的 Vega-Lite `spec.json`。
+- 產物沿用 mkfig 的 144 dpi 淺／深 PNG 命名。在輸出名稱前加 `--svg` 可同時產生保留原文字的淺／深 SVG。
+- 最低版本為 Altair 6.0.0、vl-convert-python 1.9.0.post1（已驗證 Python 3.9）。套件與範例見 `kit/requirements-vl.txt` 和 `kit/vl-examples/`。
+- 無系統中文字型時，可在腳本中以 `vl_convert.register_font_directory("/path/to/fonts")` 載入本機字型。
+
 ## 建置後實際讀一遍
 
 執行系統提供的 `<report command> body.html /絕對路徑/.bot/artifacts/name.html --strict`。它把本機圖片和公式字型嵌進 HTML，展開圖表 JSON，並檢查標題、圖片、公式和離線資源。依建置結果修正。

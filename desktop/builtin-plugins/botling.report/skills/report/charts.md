@@ -118,6 +118,16 @@
 - 波德圖／Bode Plot — 系統增益和相位隨頻率如何變化？ — 共用對數頻率軸，分上下兩圖，標 dB 與角度。 — mkfig `semilogx`
 - 頻譜圖／Spectrum Plot — 哪些頻率成分最強？ — 對照頻率解析度，說明振幅或功率與窗函數。 — mkfig `plot`，輸入已算頻譜
 
+## Altair（mkvl）畫法
+
+| 圖種 | 畫法 | 範例 |
+|---|---|---|
+| 多系列折線圖 | `mark_line` 疊 `mark_text`，直接標在線尾 | `kit/vl-examples/lines.py` |
+| 排序／群組長條圖 | `mark_bar` 依值排序，或用 `xOffset` 分組 | `kit/vl-examples/bars.py` |
+| 散佈／迴歸圖 | `mark_circle` 疊 `transform_regression` 的線 | `kit/vl-examples/scatter.py` |
+| 小倍數圖 | `facet` 使用共用軸與尺度 | `kit/vl-examples/facets.py` |
+| 直方圖／箱型圖／區間 | `mark_bar` 加 `bin`、`mark_boxplot` 或 `mark_errorbar` | |
+
 ## 容易搞混
 
 - **長條圖與直方圖。** 長條按類別排列，直方按連續數軸相鄰分箱。
