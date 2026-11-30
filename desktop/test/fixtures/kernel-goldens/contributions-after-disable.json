@@ -244,6 +244,19 @@
     }
   },
   {
+    "kind": "agent",
+    "plugin": "botling.orchestration",
+    "claude": null,
+    "mcp": null,
+    "skills": [
+      {
+        "name": "pipeline-runner",
+        "dir": "skills/pipeline-runner"
+      }
+    ],
+    "agents": []
+  },
+  {
     "kind": "setting",
     "plugin": "botling.pin-area",
     "key": "botling.pin-area.sorter.enabled",
