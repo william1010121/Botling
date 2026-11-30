@@ -23,11 +23,20 @@ describe("botlingd's memory limit", () => {
     return { daemon, lines };
   }
 
+  /** Waits for `count` more looks of the daemon's sentinel (the interval fires them), counted by wrapping its `tick`. */
+  async function laterTicks(daemon: Botlingd, count = 3) {
+    const sentinel = (daemon as unknown as { sentinel: { tick: () => void } }).sentinel;
+    const original = sentinel.tick.bind(sentinel);
+    let seen = 0;
+    sentinel.tick = () => { seen++; original(); };
+    await until(() => seen >= count, { what: `${count} more memory looks` });
+  }
+
   it("over the limit: one LIMIT line, one stop request, no second one on later ticks", async () => {
     let asked = 0;
-    const { lines } = await started({ limitBytes: 1, intervalMs: 20, freeBytes: () => null }, () => { asked++; });
+    const { daemon, lines } = await started({ limitBytes: 1, intervalMs: 20, freeBytes: () => null }, () => { asked++; });
     await until(() => asked > 0, { what: "the stop request" });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await laterTicks(daemon);
     expect(asked).toBe(1);
     expect(lines.filter((line) => line.startsWith("memory: LIMIT"))).toHaveLength(1);
     expect(lines.some((line) => line.startsWith("memory: heap snapshot skipped"))).toBe(true);
@@ -40,7 +49,7 @@ describe("botlingd's memory limit", () => {
     const b = await started(false, () => { asked++; });
     const c = await started({ intervalMs: 20 }, () => { asked++; }, { BOTLING_MEMORY_LIMIT_MB: "0" });
     await until(() => c.lines.some((line) => line.startsWith("memory: rss=")), { what: "the memory line with the limit off" });
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await Promise.all([laterTicks(a.daemon), laterTicks(c.daemon)]);
     expect(asked).toBe(0);
     expect(b.lines.some((line) => line.startsWith("memory:"))).toBe(false);
     // `memory: false` starts no sentinel at all (not just none that has ticked yet).
