@@ -24,6 +24,7 @@ import { fixture as workerFixture, notices as workerNotices, stubTurns, OTHER, P
 import { fakeCli, sleep, tempDir } from "../helpers";
 
 const PROJECT = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
+const MISSING_BOT = "98BDBF26-850C-4521-AEB4-CCF9073E8BD1";
 const MAIN = MAIN_BOT_ID;
 
 const opened: Core[] = [];
@@ -113,6 +114,7 @@ interface Row {
 }
 const UNKNOWN = "nope-plugin";
 const NO_PLUGIN: [string, string] = ["not_found", `No plugin "${UNKNOWN}".`];
+const NO_BOT: [string, string] = ["not_found", "No such bot."];
 const GONE_AGENT: [string, string] = ["not_found", "No such agent."];
 const STORE = { url: "https://raw.githubusercontent.com/william1010121/botling-plugins/main/index.json", official: true, fetchedAt: null, fromCache: false, error: null, offline: false, loading: false, appVersion: null, entries: [], updates: 0 };
 const keys = (value: object) => Object.keys(value).sort();
@@ -127,6 +129,9 @@ const botState = { botId: "<uuid>", engines: ["claude"], primary: null, primaryE
 
 const rows: Row[] = [
   { type: "boot.commit", cmd: () => ({ type: "boot.commit" }), ok: {}, events: ["plugins.updated"] },
+  { type: "workflow.plan", cmd: () => ({ type: "workflow.plan", botId: MISSING_BOT, request: PROJECT, goal: "Review" }), err: NO_BOT, events: [] },
+  { type: "workflow.status", cmd: () => ({ type: "workflow.status", botId: MISSING_BOT }), err: NO_BOT, events: [] },
+  { type: "workflow.action", cmd: () => ({ type: "workflow.action", botId: MISSING_BOT, request: PROJECT, action: "cancel" }), err: NO_BOT, events: [] },
   { type: "chat.snapshot", cmd: () => ({ type: "chat.snapshot" }), events: [],
     pick: (r) => ({ keys: keys(r), bots: r.bots.map((b: any) => [b.name, b.role, b.heads]), chatKeys: keys(r.chat), chatBot: r.chat.botId, plugins: r.plugins.plugins.map((p: any) => p.name), waiting: r.waiting, imported: r.imported }),
     ok: { keys: ["bots", "chat", "components", "componentsStamp", "doctor", "epoch", "imported", "plugins", "seq", "settings", "waiting"], bots: [["Main bot", "main", ["claude"]], ["botling", "manager", ["claude"]], ["Maintainer", "manager", ["claude"]]], chatKeys: ["botId", "decorations", "heads", "live", "messages", "pendingFiles", "pluginData", "routines", "running", "runs"], chatBot: "<uuid>", plugins: ["ccb-components", "ccb-core"], waiting: { items: [], doing: {} }, imported: null } },
