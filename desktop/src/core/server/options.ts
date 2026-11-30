@@ -62,6 +62,7 @@ export interface CoreOptions {
   networkProbe?: () => Promise<boolean>;
   /** How an engine's CLI is started here, for a plugin's one-shot model call (`engines.cli`); null: none. */
   engineCli?: (engine: "claude" | "codex") => EngineCli | null;
+  codexSkills?: (roots: readonly string[]) => Promise<import("../agent/codex-skills").CodexSkillInventory | null>;
   /** The models the local Codex offers (`model/list`); null: none known. */
   engineModels?: (engine: ModelEngine, profile: BotProfile) => Promise<ModelDiscovery>;
   codexModels?: (() => Promise<CodexModel[]>) | null;

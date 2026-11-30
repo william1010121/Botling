@@ -5,7 +5,7 @@
 // their agents and MCP servers do not yet (provider-layer.md steps 12–14).
 import { join, resolve } from "node:path";
 import { ofKind } from "./contributions";
-import type { PluginRegistry } from "./registry";
+import type { PluginRegistry, PluginSkillRoot } from "./registry";
 
 export interface AgentContributions {
   /** Every skill (a folder with SKILL.md): the old `ccb.claude/skills/` ones and `contributes.skills`. */
@@ -15,7 +15,7 @@ export interface AgentContributions {
   /** Claude Code plugin folders (`ccb.claude`): what `--plugin-dir` takes, with their MCP servers' tools. */
   claude: { plugin: string; dir: string; mcpTools: string[] }[];
   /** The folders that hold those skills (`claude`: inside a Claude part, which Claude loads with --plugin-dir already). */
-  skillRoots: { plugin: string; root: string; claude: boolean }[];
+  skillRoots: PluginSkillRoot[];
   /** Secrets that name an environment variable (MCP servers read them), by plugin. */
   secrets: { plugin: string; env: Record<string, string> }[];
   /**
@@ -69,9 +69,13 @@ export function claudeWiring(contributions: AgentContributions, skillDirs: reado
 
 /**
  * The skill folders for engines that are pointed at folders of skills (Codex's `skills/extraRoots/set`, Antigravity's
- * `config/skills/`): every plugin's, its Claude part's too, each through `place` (the path that stays the same while a shipped
+ * `config/skills/`): each portable plugin root through `place` (the path that stays the same while a shipped
  * plugin's override comes or goes, server.ts), without repeats.
  */
-export function skillRootsWiring(contributions: AgentContributions, place: (plugin: string, root: string) => string = (_plugin, root) => root): string[] {
-  return [...new Set(contributions.skillRoots.map((entry) => place(entry.plugin, entry.root)))];
+export function skillRootsWiring(contributions: Pick<AgentContributions, "skillRoots">, place: (plugin: string, root: string) => string = (_plugin, root) => root): string[] {
+  return [...new Set(portableSkillRoots(contributions.skillRoots).map((entry) => place(entry.plugin, entry.root)))];
+}
+
+export function portableSkillRoots<T extends Pick<PluginSkillRoot, "claudeOnly">>(roots: readonly T[]): T[] {
+  return roots.filter((root) => root.claudeOnly !== true);
 }

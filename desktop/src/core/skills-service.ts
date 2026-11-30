@@ -8,11 +8,14 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { ContractError, type SkillCategory, type SkillView, type SkillsView, SKILL_CATEGORIES } from "../contract";
+import { ContractError, type SkillCategory, type SkillEngine, type SkillView, type SkillsView, SKILL_CATEGORIES } from "../contract";
+import { codexHome, type CodexSkillInventory } from "./agent/codex-skills";
+import { portableSkillRoots } from "./plugins/agent-contributions";
+import { agySkillSources, commonSkillsRoot, skillFoldersIn } from "./plugins/engine-skills";
 import { realFolder } from "./real-folder";
 import { SPECIAL_SKILL_NAME } from "./prompt-arch/words";
 import { writeSettings, type RawSettings } from "./settings";
-import { SPECIAL_SKILLS_MAX, SPECIAL_SKILLS_SETTING, specialSkillNames, specialSkillSources, type SpecialSkillsBot } from "./special-skills";
+import { SPECIAL_SKILLS_MAX, SPECIAL_SKILLS_SETTING, specialSkillNames, specialSkillSources, specialSkillsOf, type SpecialSkillsBot } from "./special-skills";
 
 /** The settings.json key of the shared list's edits not applied yet. */
 export const SKILLS_PENDING_SETTING = "skillsPending";
@@ -139,53 +142,80 @@ export function skillCategory(name: string, description: string, declared: Skill
 }
 
 interface Found { name: string; source: SkillView["source"]; where: string; folder: string }
+interface SkillRoot { source: SkillView["source"]; where: string; root: string; claudeOnly?: true }
+interface PluginRoot { plugin: string; root: string; claudeOnly?: true }
 
-/** Each skill folder (with a SKILL.md, links followed) directly inside `root`, by name. */
-function skillsIn(root: string): { name: string; folder: string }[] {
-  try {
-    return readdirSync(root, { withFileTypes: true }).filter((entry) => !entry.name.startsWith(".") && SPECIAL_SKILL_NAME.test(entry.name))
-      .map((entry) => ({ name: entry.name, folder: join(root, entry.name) }))
-      .filter(({ folder }) => { try { return statSync(folder).isDirectory() && existsSync(join(folder, "SKILL.md")); } catch { return false; } })
-      .sort((a, b) => a.name.localeCompare(b.name));
-  } catch { return []; }
+function commonRoot(dataDir: string): SkillRoot {
+  return { source: "common", where: "common-skills", root: join(dataDir, "common-skills") };
+}
+function pluginRoot(entry: PluginRoot): SkillRoot {
+  return { ...entry, source: "plugin", where: clean(entry.plugin).slice(0, 300) };
 }
 
-/** Who loads a skill: shared and plugin skills every engine of every bot; `~/.codex/skills` Codex's own; the rest only where a bot was given it (`view` adds those). */
-function reach(skill: Found): Pick<SkillView, "engines" | "users"> {
-  if (skill.source === "common" || skill.source === "plugin") return { engines: ["claude", "codex", "agy"], users: "all" };
-  if (skill.where === "~/.codex/skills") return { engines: ["codex"], users: "all" };
-  return { engines: [], users: [] };
+function skillsIn(root: SkillRoot): Found[] {
+  return [...skillFoldersIn(root.root)].filter(({ name }) => SPECIAL_SKILL_NAME.test(name))
+    .map(skill => ({ ...skill, source: root.source, where: root.where }));
 }
 
-export interface ListInput { dataDir: string; env?: NodeJS.ProcessEnv; home?: string; pluginRoots: readonly { plugin: string; root: string }[]; pending: Pending }
+const skillFile = (folder: string) => realFolder(join(folder, "SKILL.md")).replace(/^\/System\/Volumes\/Data(?=\/)/, "");
 
-/** Every skill by name, once: the shared ones first, then the plugins', the app's own folder, then the user's (`~/.claude/skills`, `~/.agents/skills`). */
+export interface ListInput {
+  dataDir: string; env?: NodeJS.ProcessEnv; home?: string; pluginRoots: readonly PluginRoot[]; pending: Pending;
+  codex?: CodexSkillInventory | null;
+}
+
+/** Retain all sources until availability is known, and keep one row per name for the sharing controls. */
 export function listSkills(input: ListInput): SkillView[] {
   const env = input.env ?? process.env, home = input.home ?? homedir();
   const [special, claude, agents] = specialSkillSources(input.dataDir, env, home);
-  const found: Found[] = [
-    ...skillsIn(join(input.dataDir, "common-skills")).map((skill) => ({ ...skill, source: "common" as const, where: "common-skills" })),
-    ...input.pluginRoots.flatMap(({ plugin, root }) => skillsIn(root).map((skill) => ({ ...skill, source: "plugin" as const, where: plugin }))),
-    ...skillsIn(special!).map((skill) => ({ ...skill, source: "folder" as const, where: "special-skills" })),
-    ...skillsIn(claude!).map((skill) => ({ ...skill, source: "user" as const, where: "~/.claude/skills" })),
-    ...skillsIn(agents!).map((skill) => ({ ...skill, source: "user" as const, where: "~/.agents/skills" })),
-    ...skillsIn(join(env.CODEX_HOME?.trim() || join(home, ".codex"), "skills")).map((skill) => ({ ...skill, source: "user" as const, where: "~/.codex/skills" })),
+  const common = commonRoot(input.dataDir);
+  const plugins = input.pluginRoots.map(pluginRoot);
+  const shareable: SkillRoot[] = [
+    { source: "folder", where: "special-skills", root: special! },
+    { source: "user", where: "~/.claude/skills", root: claude! },
+    { source: "user", where: "~/.agents/skills", root: agents! },
   ];
-  const seen = new Set<string>();
-  const out: SkillView[] = [];
-  for (const skill of found) {
-    if (seen.has(skill.name)) continue;
-    seen.add(skill.name);
+  const codexPersonal: SkillRoot = { source: "user", where: env.CODEX_HOME ? "$CODEX_HOME/skills" : "~/.codex/skills", root: join(codexHome(env, home), "skills") };
+  const managed = [common, ...plugins].flatMap(skillsIn);
+  const personal = [codexPersonal, shareable[2]!].flatMap(skillsIn);
+  const all = [...managed, ...shareable.flatMap(skillsIn), ...skillsIn(codexPersonal)];
+
+  const availability = new Map<string, NonNullable<SkillView["availableFrom"]>>();
+  const add = (name: string, engine: SkillEngine, where: string) => {
+    const matrix = availability.get(name) ?? {};
+    const sources = matrix[engine] ??= [];
+    if (sources.length < 20 && !sources.includes(where)) sources.push(where);
+    availability.set(name, matrix);
+  };
+  for (const { name, where } of managed) add(name, "claude", where);
+  const portable = [...portableSkillRoots(plugins), common];
+  for (const { name, root } of agySkillSources(portable, root => root.root)) add(name, "agy", root.where);
+  if (input.codex) {
+    const native = new Set([...input.codex.native].map(file => realFolder(file).replace(/^\/System\/Volumes\/Data(?=\/)/, "")));
+    const mounted = new Set([...input.codex.mounted].map(file => realFolder(file).replace(/^\/System\/Volumes\/Data(?=\/)/, "")));
+    for (const { name, folder, where } of personal) if (native.has(skillFile(folder))) add(name, "codex", where);
+    for (const { name, folder, where } of portable.flatMap(skillsIn)) {
+      if (!native.has(skillFile(folder)) && mounted.has(skillFile(folder))) add(name, "codex", where);
+    }
+  }
+
+  const rows = new Map<string, SkillView>();
+  for (const skill of all) {
+    if (rows.has(skill.name)) continue;
     let text = "";
     try { text = readFileSync(join(skill.folder, "SKILL.md"), "utf8").slice(0, 8_000); } catch { /* listed without words */ }
     const about = parseSkillFile(text);
-    out.push({
-      name: skill.name, source: skill.source, where: clean(skill.where).slice(0, 300), description: about.description, category: skillCategory(skill.name, about.description, about.category),
-      ...reach(skill),
-      ...(input.pending.add.includes(skill.name) ? { pending: "add" as const } : input.pending.remove.includes(skill.name) ? { pending: "remove" as const } : {}),
+    rows.set(skill.name, {
+      name: skill.name, source: skill.source, where: skill.where, description: about.description, category: skillCategory(skill.name, about.description, about.category),
+      availableFrom: availability.get(skill.name) ?? {},
+      ...(input.pending.add.includes(skill.name) ? { pending: "add" } : input.pending.remove.includes(skill.name) ? { pending: "remove" } : {}),
     });
   }
-  return out;
+  return [...rows.values()];
+}
+
+function shareable(skill: SkillView): boolean {
+  return skill.source !== "plugin" && skill.where !== "~/.codex/skills" && skill.where !== "$CODEX_HOME/skills";
 }
 
 export interface Applied { add: string[]; remove: string[]; failed: string[] }
@@ -249,7 +279,8 @@ export interface SkillsBotRow { id: string; name: string; folder: string; parent
 export interface SkillsServiceOptions {
   dataDir: string; settingsFile: string;
   bots: () => readonly SkillsBotRow[];
-  pluginRoots: () => readonly { plugin: string; root: string }[];
+  pluginRoots: () => readonly PluginRoot[];
+  codex?: (roots: readonly string[]) => Promise<CodexSkillInventory | null>;
   env?: NodeJS.ProcessEnv; home?: string; now?: () => number; log?: (line: string) => void;
   /** Look again every few seconds while edits wait for idle (default); a test calls `tick` itself. */
   timers?: boolean;
@@ -281,23 +312,58 @@ export class SkillsService {
   }
   private sources() { return { dataDir: this.options.dataDir, ...(this.options.env ? { env: this.options.env } : {}), ...(this.options.home ? { home: this.options.home } : {}) }; }
   private list(pending: Pending) { return listSkills({ ...this.sources(), pluginRoots: this.options.pluginRoots(), pending }); }
+  private codexPending = new Map<string, Promise<CodexSkillInventory | null>>();
+
+  async readView(fallback?: SkillsView): Promise<SkillsView> {
+    const probe = this.options.codex;
+    if (!probe) return fallback ?? this.view();
+    const roots = this.options.pluginRoots();
+    const common = commonSkillsRoot(commonRoot(this.options.dataDir).root);
+    const paths = [...new Set([...portableSkillRoots(roots).map(({ root }) => root), ...(common ? [common] : [])])];
+    const key = JSON.stringify(paths);
+    let query = this.codexPending.get(key);
+    if (!query) {
+      query = probe(paths).catch(() => null).finally(() => this.codexPending.delete(key));
+      this.codexPending.set(key, query);
+    }
+    return this.view(await query ?? null);
+  }
   private running() { return this.options.bots().filter((bot) => bot.working); }
 
-  view(): SkillsView {
+  view(codex?: CodexSkillInventory | null): SkillsView {
     // Reading only: a settings.json that cannot be read shows as none (the changes refuse, see `raw`).
     let raw: RawSettings;
     try { raw = this.raw(); } catch { raw = {}; }
     const pending = readPending(raw);
     const running = this.running();
     const bots = this.options.bots().filter((bot) => !bot.parent).map((bot) => ({ id: bot.id, name: bot.name.slice(0, 200), folder: bot.folder.slice(0, 4_000), role: bot.role, running: running.some((one) => one.id === bot.id || one.parent === bot.id), special: specialSkillNames(raw, bot) }));
-    // A special skill reaches the bots it was given to, on Claude only.
-    const skills = this.list(pending).map((skill) => {
-      if (skill.users === "all") return skill;
-      const given = bots.filter((bot) => bot.special.includes(skill.name)).map((bot) => bot.id);
-      return given.length ? { ...skill, engines: ["claude" as const], users: given } : skill;
-    });
+    const assigned = new Map<string, { ids: string[]; where: string }>();
+    const sources = specialSkillSources(this.options.dataDir, this.options.env, this.options.home);
+    for (const bot of bots) {
+      for (const skill of specialSkillsOf(raw, bot, this.options.dataDir, this.options.env, this.options.home)) {
+        let assignment = assigned.get(skill.name);
+        if (!assignment) {
+          const root = sources.findIndex(source => realFolder(join(source, skill.name)) === skill.folder);
+          const where = ["special-skills", "~/.claude/skills", "~/.agents/skills"][root];
+          if (!where) continue;
+          assignment = { ids: [], where };
+          assigned.set(skill.name, assignment);
+        }
+        assignment.ids.push(bot.id);
+      }
+    }
+    const skills = listSkills({ ...this.sources(), pluginRoots: this.options.pluginRoots(), pending, codex }).map(skill => {
+      const assignment = assigned.get(skill.name);
+      if (!assignment) return skill;
+      const from = skill.availableFrom?.claude ?? [];
+      return {
+        ...skill, claudeBots: assignment.ids,
+        availableFrom: { ...skill.availableFrom, claude: [...new Set([...from, assignment.where])].slice(0, 20) },
+      };
+    }).slice(0, 2_000);
     return {
       skills,
+      ...(codex !== undefined ? { codexChecked: codex !== null } : {}),
       bots,
       common: skills.filter((skill) => skill.source === "common").map((skill) => skill.name),
       pending,
@@ -314,7 +380,7 @@ export class SkillsService {
     const raw = this.raw();
     if (on) {
       const entry = this.list(readPending(raw)).find((one) => one.name === skill);
-      if (!entry) throw new ContractError("not_found", `No skill named “${skill.slice(0, 80)}” is in the skill folders.`);
+      if (!entry || (entry.source === "user" && !shareable(entry))) throw new ContractError("not_found", `No skill named “${skill.slice(0, 80)}” is in the skill folders.`);
       if (entry.source === "common" || entry.source === "plugin") throw new ContractError("conflict", entry.source === "common" ? "Every bot has this skill already." : "A plugin's skill follows the plugin's switch.");
     }
     const next = setBotSkill(raw, bot, skill, on);
@@ -327,7 +393,7 @@ export class SkillsService {
     const raw = this.raw();
     const pending = readPending(raw);
     const skills = this.list(pending);
-    const next = markCommon(pending, skill, op, { common: skills.filter((one) => one.source === "common").map((one) => one.name), addable: skills.filter((one) => one.source === "folder" || one.source === "user").map((one) => one.name) });
+    const next = markCommon(pending, skill, op, { common: skills.filter((one) => one.source === "common").map((one) => one.name), addable: skills.filter((one) => one.source !== "common" && shareable(one)).map((one) => one.name) });
     this.savePending(raw, next);
     if ((next.add.length || next.remove.length) && !this.running().length) this.applyNow(true);
     return this.view();

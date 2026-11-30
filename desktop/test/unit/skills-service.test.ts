@@ -5,6 +5,8 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathS
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ContractError, SkillsView } from "../../src/contract";
+import { codexExtraRoots } from "../../src/core/agent/codex-skills";
+import { writeAgySkills } from "../../src/core/agent/agy-acp";
 import { commonSkillsStamp } from "../../src/core/plugins/engine-skills";
 import { specialSkillNames } from "../../src/core/special-skills";
 import {
@@ -166,6 +168,52 @@ describe("listSkills", () => {
     expect(by["botling-report"]!.pending).toBeUndefined();
     expect(list[0]!.source).toBe("common");
   });
+  it("keeps a Claude-only plugin, Codex personal precedence, and the first AGY copy visible in the matrix", async () => {
+    const w = world();
+    const codex = join(w.home, ".codex", "skills");
+    const name = "crazy-scientist-hillclimb";
+    const shared = skill(w.common, name, "Botling copy");
+    const personal = skill(codex, name, "Codex copy");
+    const onlyPersonal = skill(codex, "codex-only");
+    skill(w.user, "codex-only", "Different source with the same name");
+    skill(w.user, "claude-personal");
+    const nativeClaude = join(w.dir, "claude-plugin");
+    skill(nativeClaude, "review");
+    const portable = join(w.dir, "portable");
+    const report = skill(portable, "report", "Plugin wins on AGY");
+    skill(w.common, "report", "Different common copy");
+    const roots = [portable, w.common];
+    const codexPath = join(personal, "SKILL.md");
+    const native = { data: [{ skills: [{ name, path: codexPath, scope: "user", enabled: true }] }] };
+    const extra = codexExtraRoots(roots, w.common, native);
+    expect(extra).not.toContain(shared);
+    expect(extra).toEqual([portable, join(w.common, "report")]);
+
+    const profile = join(w.dir, "gemini");
+    writeAgySkills(profile, roots);
+    expect(readFileSync(join(profile, "config", "skills", "report", "SKILL.md"), "utf8")).toContain("Plugin wins on AGY");
+    expect(readFileSync(join(profile, "config", "skills", name, "SKILL.md"), "utf8")).toContain("Botling copy");
+
+    const probe = vi.fn(async () => ({
+      native: new Set([codexPath, join(onlyPersonal, "SKILL.md")]),
+      mounted: new Set([join(report, "SKILL.md")]),
+    }));
+    const service = new SkillsService({
+      dataDir: w.data, settingsFile: w.settings, env: w.env, home: w.home, bots: () => [],
+      pluginRoots: () => [{ plugin: "portable", root: portable }, { plugin: "native-claude", root: nativeClaude, claudeOnly: true }],
+      codex: probe,
+    });
+    const view = SkillsView.parse(await service.readView());
+    const matrix = new Map(view.skills.map(row => [row.name, row.availableFrom]));
+    expect(probe).toHaveBeenCalledWith(roots);
+    expect(view.codexChecked).toBe(true);
+    expect(matrix.get("review")).toEqual({ claude: ["native-claude"] });
+    expect(matrix.get(name)).toEqual({ claude: ["common-skills"], codex: ["~/.codex/skills"], agy: ["common-skills"] });
+    expect(matrix.get("codex-only")).toEqual({ codex: ["~/.codex/skills"] });
+    expect(matrix.get("report")).toEqual({ claude: ["common-skills", "portable"], codex: ["portable"], agy: ["portable"] });
+    expect(matrix.get("claude-personal")).toEqual({});
+  });
+
   it("a missing source and a link to nowhere are skipped", () => {
     const w = world();
     mkdirSync(w.user, { recursive: true });
@@ -596,7 +644,7 @@ describe("CoreSkills (the core's wiring)", () => {
       ["C", bot("C", [{ working: false, subagents: { running: [{}] } }])], // a subagent, no turn
       ["S", bot("S", [quiet], "A")],
     ]);
-    const host = { options: { dataDir: w.data }, bots, plugins: { registry: { skillRoots: () => [{ plugin: "botling.report", root: join(w.dir, "plug"), extra: 1 }] } }, log: () => {} };
+    const host = { options: { dataDir: w.data }, bots, skillPlace: (_plugin: string, root: string) => root, plugins: { registry: { skillRoots: () => [{ plugin: "botling.report", root: join(w.dir, "plug"), extra: 1 }] } }, log: () => {} };
     const saved = { home: process.env.HOME, claude: process.env.CLAUDE_CONFIG_DIR };
     process.env.HOME = w.home; process.env.CLAUDE_CONFIG_DIR = w.env.CLAUDE_CONFIG_DIR;
     try {

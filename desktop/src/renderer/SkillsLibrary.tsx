@@ -2,7 +2,7 @@
 // per engine, whether the bots on that engine can use it (a check) or not (a dash). A skill given to chosen bots names them under its words.
 import { useMemo, useState } from "react";
 import type { SkillsView } from "../contract";
-import { ENGINES, enginesOf, matches, reachGroup, usersOf } from "./skills-library";
+import { ENGINES, matches } from "./skills-library";
 import { EngineChip, fromText } from "./skills-parts";
 import { skillsWords } from "./skills-text";
 
@@ -12,10 +12,11 @@ export function SkillsLibrary({ view, lang }: { view: SkillsView; lang: string |
   const words = skillsWords(lang).lib;
   const [query, setQuery] = useState("");
   const [show, setShow] = useState<Show>("all");
-  const rows = useMemo(() => view.skills.filter((skill) => matches(skill, query) && (show === "all" || (show === "used") === (reachGroup(skill) !== "none"))), [view, query, show]);
+  const rows = useMemo(() => view.skills.filter((skill) => matches(skill, query) && (show === "all" || (show === "used") === ENGINES.some(engine => !!skill.availableFrom?.[engine]?.length))), [view, query, show]);
   return (
     <div className="skills-library">
       <p className="skills-lead">{words.lead}</p>
+      {view.codexChecked === false && <p className="settings-hint" role="status">{words.matrix.codexUnknown}</p>}
       <div className="skills-toolbar">
         <input className="settings-search skills-search" type="search" placeholder={words.search} aria-label={words.search} value={query} onChange={(event) => setQuery(event.target.value)} />
         <select aria-label={words.matrix.filter} value={show} onChange={(event) => setShow(event.target.value as Show)}>
@@ -36,22 +37,26 @@ export function SkillsLibrary({ view, lang }: { view: SkillsView; lang: string |
           </thead>
           <tbody>
             {rows.map((skill) => {
-              const users = usersOf(skill, view.bots);
+              const given = view.bots.filter(bot => skill.claudeBots?.includes(bot.id)).map(bot => bot.name);
+              const sources = [...new Set([skill.where, ...ENGINES.flatMap(engine => skill.availableFrom?.[engine] ?? [])])];
               return (
                 <tr key={skill.name}>
                   <td className="skill-cell-skill">
                     <span className="skill-name">{skill.name}</span>
                     {skill.description && <span className="settings-hint">{skill.description}</span>}
-                    {users !== "all" && users.length > 0 && <span className="skill-given">{words.matrix.given(users.join(words.sep))}</span>}
+                    {given.length > 0 && <span className="skill-given">{words.matrix.given(given.join(words.sep))}</span>}
                   </td>
-                  <td className="skill-cell-from">{fromText(skill, words)}</td>
+                  <td className="skill-cell-from">{sources.map(where => <div key={where}>{fromText(where, words)}</div>)}</td>
                   {ENGINES.map((engine) => {
-                    const on = enginesOf(skill).includes(engine);
+                    const from = skill.availableFrom?.[engine] ?? [];
+                    const unknown = engine === "codex" && view.codexChecked === false;
+                    const label = from.length ? `${words.matrix.yes} · ${from.map(where => fromText(where, words)).join(words.sep)}`
+                      : unknown ? words.matrix.unknown : words.matrix.no;
                     return (
                       <td key={engine} className="skill-cell-engine">
-                        {on
-                          ? <span className="skill-yes" role="img" aria-label={words.matrix.yes} title={words.matrix.yes}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span>
-                          : <span className="skill-no" role="img" aria-label={words.matrix.no} title={words.matrix.no}>—</span>}
+                        {from.length > 0
+                          ? <span className="skill-yes" role="img" aria-label={label} title={label}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span>
+                          : <span className="skill-no" role="img" aria-label={label} title={label}>{unknown ? "?" : "—"}</span>}
                       </td>
                     );
                   })}

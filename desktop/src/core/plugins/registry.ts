@@ -11,10 +11,10 @@
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, extname, join, normalize, relative, resolve, sep } from "node:path";
+import { dirname, extname, join, normalize, posix, relative, resolve, sep } from "node:path";
 import { writeFileAtomic } from "../durable/atomic";
 import { checkPlugin, diskFolder, loadPlugin, presentNameWarning, readManifest, title, type JSONValue, type PluginManifest, type PluginPanel } from "./manifest";
-import type { Contribution } from "./contributions";
+import { insidePlugin, type Contribution } from "./contributions";
 import { cleanTokens } from "../../../../Web/src/component-tokens";
 import { ContributionKernel } from "./kernel-list";
 import type { SecretStore } from "./secrets";
@@ -167,6 +167,9 @@ function officialInstallSource(name: string, source: string): boolean {
     && source.slice(prefix.length + 40) === `/${name}`;
 }
 
+/** A Claude plugin folder is portable only if it also declares contributes.skills. */
+export interface PluginSkillRoot { plugin: string; root: string; claude: boolean; claudeOnly?: true }
+
 export class PluginRegistry {
   plugins: InstalledPlugin[] = [];
   /** Folders that look like plugins but could not be read, with why. */
@@ -200,7 +203,7 @@ export class PluginRegistry {
   /** Each Claude part's content hash, by the fingerprint it was taken at (`claudeContents`). */
   private claudeContents = new Map<string, { fingerprint: string; hash: string }>();
   /** Each plugin's skill folders (`skillRoots`), by the fingerprint they were read at. */
-  private skillFolders = new Map<string, { fingerprint: string; roots: { root: string; claude: boolean }[] }>();
+  private skillFolders = new Map<string, { fingerprint: string; roots: Omit<PluginSkillRoot, "plugin">[] }>();
   private reportedProblems: Record<string, string[]> = {};
   private crashes = new Map<string, number[]>();
   /** Web parts the chat page loaded without trouble (1.x's `lastGood`), and what was last handed to it. */
@@ -587,7 +590,7 @@ export class PluginRegistry {
    * since it is asked for on every message (agentStamp): a folder counts once it held a skill when it was read; skills added
    * to a folder already listed need nothing new (engines read the folder itself).
    */
-  skillRoots(): { plugin: string; root: string; claude: boolean }[] {
+  skillRoots(): PluginSkillRoot[] {
     return this.plugins.flatMap((plugin) => {
       if (!plugin.enabled || plugin.failure) return [];
       if (!plugin.builtIn && plugin.manifest.name === "botling.report") {
@@ -597,14 +600,23 @@ export class PluginRegistry {
       const print = this.fingerprints[plugin.manifest.name] ?? "";
       let known = this.skillFolders.get(plugin.manifest.name);
       if (!known || known.fingerprint !== print) {
-        let roots: { root: string; claude: boolean }[] = [];
+        let roots: Omit<PluginSkillRoot, "plugin">[] = [];
         try {
-          const read = readManifest(JSON.parse(readFileSync(join(plugin.folder, "package.json"), "utf8")), diskFolder(plugin.folder));
+          const raw = JSON.parse(readFileSync(join(plugin.folder, "package.json"), "utf8"));
+          const read = readManifest(raw, diskFolder(plugin.folder));
+          const declared = (read.format === "botling" ? raw.botling : raw.ccb)?.contributes?.skills;
+          const portable = typeof declared === "string" && insidePlugin(declared) ? posix.normalize(declared).replace(/\/+$/, "") : null;
           for (const part of read.contributions) {
             if (part.kind !== "agent") continue;
             const claude = part.claude;
             const dirs = new Set(part.skills.map((skill) => dirname(skill.dir)));
-            for (const dir of dirs) roots.push({ root: join(plugin.folder, dir), claude: !!claude && (dir === claude || dir.startsWith(`${claude}/`)) });
+            for (const dir of dirs) {
+              const inClaude = !!claude && (dir === claude || dir.startsWith(`${claude}/`));
+              roots.push({
+                root: join(plugin.folder, dir), claude: inClaude,
+                ...(inClaude && portable !== dir ? { claudeOnly: true } : {}),
+              });
+            }
           }
         } catch { roots = []; }
         known = { fingerprint: print, roots };
