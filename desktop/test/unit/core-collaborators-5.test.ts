@@ -1,6 +1,7 @@
-// The fifth batch of Core collaborators on narrow hosts (C9b): CoreBots takes `BotsHost` (a `Readonly<Pick<Core, …>>`). The tests build a small
-// host of exactly those members (`hostOf` checks that no member is missing or extra), without a `Core`, and watch what the collaborator
-// reads from it and asks of it. Making a bot writes its folder and projects.json under a temp data folder.
+// The fifth batch of Core collaborators on narrow hosts (C9b, narrowed by C9c): CoreBots takes `BotsHost` (the list changes only, a
+// `Readonly<Pick<Core, …>>`). The tests build a small host of exactly those members (`hostOf` checks that no member is missing or extra),
+// without a `Core`, and watch what the collaborator reads from it and asks of it. Making a bot writes its folder and projects.json under a
+// temp data folder.
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,45 +39,25 @@ function botsHost() {
   let seq = 0;
   const unused = (name: string) => () => { throw new Error(`${name}: not used by this test`); };
   const host = hostOf<BotsHost>({
-    activated: true,
-    agentPort: unused("agentPort"),
-    agentWiring: unused("agentWiring"),
     agentsOfRemovedBot: calls.agentsOfRemovedBot,
-    agyWorkerPrompt: unused("agyWorkerPrompt"),
     botInfo: unused("botInfo"),
     botView: (bot: Bot) => ({ id: bot.id }),
     briefAwakeMainBot: calls.briefAwakeMainBot,
-    buildTally: undefined,
     checkBot: calls.checkBot,
-    codexWorkerPrompt: unused("codexWorkerPrompt"),
-    components: {},
-    conversations: undefined,
     copies: new Map(),
-    developerBriefing: unused("developerBriefing"),
     epoch: "epoch-1",
     event: (event: unknown) => { events.push(event); },
-    ledger: { record: vi.fn() },
     log: calls.log,
     mainBot: () => main,
     mainBotId: "MAIN",
-    maintainer: { approvedFolders: () => [] },
     maintainerId: "MAINT",
     makeSubBot: unused("makeSubBot"),
     nextSeq: () => ++seq,
     options: { dataDir, emit: (message: unknown) => { emitted.push(message); } },
-    orchestrationRules: unused("orchestrationRules"),
-    ownedAgentsNote: unused("ownedAgentsNote"),
     pipelines: { cancelOwner: calls.cancelOwner },
     pluginBot: calls.pluginBot,
     plugins: { event: calls.pluginEvent },
-    projectBriefing: unused("projectBriefing"),
-    projectRequests: unused("projectRequests"),
-    prompts: unused("prompts"),
     refreshWaiting: calls.refreshWaiting,
-    replied: unused("replied"),
-    specialSkills: unused("specialSkills"),
-    usage: {},
-    workerNoted: unused("workerNoted"),
   });
   return { host, dataDir, emitted, events, calls, main };
 }
