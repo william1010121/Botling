@@ -14,10 +14,10 @@
       "desktop/src|as-any": 8,
       "desktop/src|as-unknown-as": 35,
       "desktop/src|colon-any": 132,
-      "desktop/test|angle-any": 73,
-      "desktop/test|as-any": 819,
-      "desktop/test|as-unknown-as": 312,
-      "desktop/test|colon-any": 964
+      "desktop/test|angle-any": 68,
+      "desktop/test|as-any": 720,
+      "desktop/test|as-unknown-as": 301,
+      "desktop/test|colon-any": 919
     },
     "app-wiring": {},
     "bot-set-accessor": {},
