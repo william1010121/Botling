@@ -182,6 +182,17 @@ describe("offline Plotly reports", () => {
     expect(layout.template.layout.yaxis.ticklabelposition).toBe("inside top");
   });
 
+  it.each([
+    { type: "funnel", x: [5], y: ["A"] },
+    { type: "histogram", orientation: "h", y: ["A"] },
+    { type: "box", orientation: "h", x: [5], y: ["A"] },
+    { type: "violin", orientation: "h", x: [5], y: ["A"] },
+    { type: "waterfall", orientation: "h", x: [5], y: ["A"] },
+  ])("defaults horizontal $type category ticks to outside", (trace) => {
+    const { layout } = JSON.parse(preparePlotlyFigure(JSON.stringify({ data: [trace], layout: {} })));
+    expect(layout.yaxis.ticklabelposition).toBe("outside");
+  });
+
   it("reports a single bounded figure error and still renders the following chart", async () => {
     const { body, out, run, stdout } = setup();
     const twoFigures = readFileSync(body, "utf8").replace("</main>",
