@@ -30,8 +30,8 @@
       "run-outside-runtime": 30
     },
     "engine-name-ratchet": {
-      "core/bot|compare": 89,
-      "core/other|compare": 74,
+      "core/bot|compare": 51,
+      "core/other|compare": 73,
       "core/server|compare": 3
     },
     "file-size": {
