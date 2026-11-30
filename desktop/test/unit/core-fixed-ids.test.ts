@@ -11,6 +11,9 @@ import { MAIN_BOT_ID, MAINTAINER_ID } from "../../src/core/store/records";
 import { loadProfiles, mainProfile } from "../../src/core/store/workspace";
 import { PROTOCOL_VERSION, type Outbound } from "../../src/contract";
 import { fakeCli, tempDir, until } from "../helpers";
+import type { SessionStart } from "../../src/core/bot/types";
+import { fake, foreign } from "../helpers/typed-fakes";
+import { coreWorld } from "../helpers/typed-fakes-b";
 
 const CUSTOM_MAIN = "0F0F0000-0000-4000-8000-000000000001";
 const CUSTOM_MAINTAINER = "0F0F0000-0000-4000-8000-000000000002";
@@ -54,13 +57,13 @@ function createCore(dir: string, extra: Partial<CoreOptions> = {}) {
   return { core, outbound };
 }
 
-async function call(core: Core, outbound: Outbound[], cmd: unknown, id = `req-${Math.random().toString(36).slice(2)}`) {
+async function call<Result = unknown>(core: Core, outbound: Outbound[], cmd: unknown, id = `req-${Math.random().toString(36).slice(2)}`) {
   core.receive({ v: PROTOCOL_VERSION, id, cmd });
   const response = await until(() =>
     outbound.find((m): m is Extract<Outbound, { id: string }> => "id" in m && m.id === id),
   );
   if (!response.ok) throw new Error(`${response.error.code}: ${response.error.message}`);
-  return response.result as any;
+  return foreign<Result>(response.result);
 }
 
 describe("M5-04f: core fixed ids from CoreOptions", () => {
@@ -83,32 +86,32 @@ describe("M5-04f: core fixed ids from CoreOptions", () => {
     expect(snapshot.bots.find((bot) => bot.id === CUSTOM_MAINTAINER)?.role).toBe("manager");
 
     // Plugin world bots.list maps the custom main id to "main" and keeps the custom Maintainer id.
-    const worldBots = (core as any).plugins.options.world.bots();
-    expect(worldBots.map((b: any) => b.id)).toContain("main");
-    expect(worldBots.map((b: any) => b.id)).toContain(CUSTOM_MAINTAINER);
-    expect(worldBots.map((b: any) => b.id)).not.toContain(MAIN_BOT_ID);
-    expect(worldBots.map((b: any) => b.id)).not.toContain(MAINTAINER_ID);
+    const worldBots = coreWorld(core).bots();
+    expect(worldBots.map((b) => b.id)).toContain("main");
+    expect(worldBots.map((b) => b.id)).toContain(CUSTOM_MAINTAINER);
+    expect(worldBots.map((b) => b.id)).not.toContain(MAIN_BOT_ID);
+    expect(worldBots.map((b) => b.id)).not.toContain(MAINTAINER_ID);
   });
 
   it("routes a command naming 'main' to the bot with the given mainBotId", async () => {
     const dir = tempDir("fixed-ids-main-alias");
     const { core, outbound } = createCore(dir, { mainBotId: CUSTOM_MAIN, maintainerId: CUSTOM_MAINTAINER });
 
-    const snap = await call(core, outbound, { type: "chat.snapshot" });
+    const snap = await call<{ chat: { botId: string } }>(core, outbound, { type: "chat.snapshot" });
     expect(snap.chat.botId).toBe(CUSTOM_MAIN);
 
-    const world = (core as any).plugins.options.world;
+    const world = coreWorld(core);
     expect(world.botId("main")).toBe(CUSTOM_MAIN);
     const beforeCount = world.routinesList("main")?.routines.length ?? 0;
     expect(world.addRoutine("main", "0 9 * * *", "Daily check")).toBe("added");
     const routines = world.routinesList("main")?.routines ?? [];
     expect(routines).toHaveLength(beforeCount + 1);
-    expect(routines.some((r: any) => r.task === "Daily check")).toBe(true);
+    expect(routines.some((r) => r.task === "Daily check")).toBe(true);
     const sent = world.send("main", "hello main", null);
     expect(sent.messageId).toBeTruthy();
     const pluginChat = world.chat("main", 10);
     expect(pluginChat.botId).toBe("main");
-    expect(pluginChat.messages.some((m: any) => m.text === "hello main")).toBe(true);
+    expect(pluginChat.messages.some((m) => typeof m === "object" && m !== null && "text" in m && m.text === "hello main")).toBe(true);
   });
 
   it("delivers inbox.md via deliverInboxes and lists main bot open questions under the given mainBotId in waiting()", async () => {
@@ -125,12 +128,12 @@ describe("M5-04f: core fixed ids from CoreOptions", () => {
     writeFileSync(inboxFile, "Please check status");
     core.deliverInboxes();
     expect(readFileSync(inboxFile, "utf8")).toBe("");
-    const projectBot = (core as any).bots.get(projectId);
-    expect(projectBot.lines().some((line: any) => line.text?.includes("Please check status"))).toBe(true);
+    const projectBot = core.bots.get(projectId)!;
+    expect(projectBot.lines().some((line) => line.text.includes("Please check status"))).toBe(true);
 
     // Also verify main bot's replied() triggers deliverInboxes() using the custom mainBotId.
     writeFileSync(inboxFile, "Second inbox note");
-    (core as any).replied(core.mainBot()!, { id: "r1", role: "bot", text: "done", date: 0 });
+    core.replied(core.mainBot()!, { id: "r1", role: "bot", text: "done", date: 0 });
     expect(readFileSync(inboxFile, "utf8")).toBe("");
 
     // 2. Open question on main bot appears under CUSTOM_MAIN in waiting().
@@ -148,17 +151,17 @@ describe("M5-04f: core fixed ids from CoreOptions", () => {
     saveProjectRow(dir, { id: otherId, name: "regular", folder: projectDir, avatar: "triangle" });
 
     const { core } = createCore(dir, { mainBotId: CUSTOM_MAIN, maintainerId: CUSTOM_MAINTAINER });
-    const botsMap = (core as any).bots as Map<string, any>;
+    const botsMap = core.bots;
     const maintainerBot = botsMap.get(CUSTOM_MAINTAINER)!;
     const otherBot = botsMap.get(otherId)!;
 
     // From custom Maintainer: honoured.
-    (core as any).projectRequests(maintainerBot, [{ kind: "newBot", name: "Helper", job: "Assist with builds" }]);
+    core.projectRequests(maintainerBot, [{ kind: "newBot", name: "Helper", job: "Assist with builds" }]);
     await until(() => core.snapshot().bots.some((bot) => bot.name === "Helper"));
     expect(core.mainBot()!.lines().some((line) => line.text.includes('New bot "Helper"'))).toBe(true);
 
     // From another bot: left out.
-    (core as any).projectRequests(otherBot, [{ kind: "newBot", name: "Unauthorized", job: "Should not be created" }]);
+    core.projectRequests(otherBot, [{ kind: "newBot", name: "Unauthorized", job: "Should not be created" }]);
     await new Promise((resolve) => setImmediate(resolve));
     expect(core.snapshot().bots.some((bot) => bot.name === "Unauthorized")).toBe(false);
   });
@@ -177,7 +180,7 @@ describe("M5-04f: core fixed ids from CoreOptions", () => {
     const owner = maintainerProfile(dir, "instructions", CUSTOM_MAINTAINER);
     expect(owner.id).toBe(CUSTOM_MAINTAINER);
     const binding = maintainerEditorBinding(owner, dir, () => ({ command: "claude", cwd: join(dir, "plugins"), sessionId: "s", resume: false, allowedTools: [] }), CUSTOM_MAINTAINER);
-    const route = binding(owner, { sessionId: "s", resume: false } as any);
+    const route = binding(owner, fake<SessionStart>({ sessionId: "s", resume: false }));
     expect(route).not.toBeNull();
 
     // Default options fall back to 2.x constants.
@@ -198,14 +201,14 @@ describe("M5-04f: core fixed ids from CoreOptions", () => {
     await expect(core.removeBot(CUSTOM_MAINTAINER)).rejects.toThrow(/cannot be removed/);
 
     // Simulate absent main bot (M5-04i preparation): null paths do not throw.
-    (core as any).bots.delete(CUSTOM_MAIN);
-    (core as any).order = (core as any).order.filter((id: string) => id !== CUSTOM_MAIN);
+    core.bots.delete(CUSTOM_MAIN);
+    core.order = core.order.filter((id: string) => id !== CUSTOM_MAIN);
     expect(core.mainBot()).toBeNull();
     expect(core.snapshot().chat).toBeNull();
     expect(core.waiting().items).toEqual([]);
-    const world = (core as any).plugins.options.world;
+    const world = coreWorld(core);
     expect(await world.ask({ text: "Pick?", choices: [{ label: "A" }, { label: "Cancel" }], typed: false })).toEqual({ index: 1 });
-    expect(await world.app.card("Hi", [{ label: "OK" }])).toBeNull();
+    expect(await world.app.card("Hi", [{ label: "OK" }], undefined)).toBeNull();
     await expect(core.removeBot(otherId)).resolves.toEqual({ removed: true });
   });
 });
