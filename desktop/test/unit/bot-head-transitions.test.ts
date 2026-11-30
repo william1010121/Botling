@@ -522,6 +522,119 @@ describe("briefing: every write", () => {
     expect(r.b.engine).toBe("claude");
   });
 
+  it.each([true, false])("handOver does not promote after shutdown during tree confirmation (%s)", async confirmed => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    old.pid = 683;
+    const forget = vi.spyOn(r.peek.options.ledger, "forget");
+    const confirming = deferred();
+    const terminated = deferred<{ killed: number[]; forced: boolean; alive?: boolean }>();
+    old.terminate = () => { confirming.resolve(); return terminated.promise; };
+    const maintenance = vi.spyOn(r.b, "maintenance").mockResolvedValue("OK");
+    r.peek.switchTo = "codex";
+    const handoff = r.b.handOver();
+    await confirming.promise;
+    expect(forget).not.toHaveBeenCalled();
+
+    await r.b.shutdown({ tidy: false });
+    terminated.resolve({ killed: [683], forced: true, alive: !confirmed });
+    await handoff;
+
+    expect(r.b.engine).toBe("claude");
+    expect(r.b.settings.switchTo).toBe("codex");
+    expect(fixture.heads).toEqual([old]);
+    expect(maintenance).toHaveBeenCalledOnce();
+    expect(r.b.records.some(record => record.text === "Handoff → Codex")).toBe(false);
+    if (confirmed) {
+      expect(forget).toHaveBeenCalledExactlyOnceWith(683);
+      expect(r.b.settings.retiringHead).toBeNull();
+    } else {
+      expect(forget).not.toHaveBeenCalled();
+      expect(r.b.settings.retiringHead).toBe(old);
+    }
+  });
+
+  it("ensureHead refuses a new process if the handoff divider triggers shutdown", async () => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    const add = r.b.add.bind(r.b);
+    let shutdown: Promise<void> | undefined;
+    vi.spyOn(r.b, "add").mockImplementation((record, options) => {
+      const result = add(record, options);
+      if (record.text === "Handoff → Codex") shutdown = r.b.shutdown({ tidy: false });
+      return result;
+    });
+    const maintenance = vi.spyOn(r.b, "maintenance").mockResolvedValue("OK");
+    r.peek.switchTo = "codex";
+    await r.b.handOver();
+    expect(shutdown).toBeDefined();
+    await shutdown;
+    expect(fixture.heads).toEqual([old]);
+    expect(maintenance).toHaveBeenCalledOnce();
+  });
+
+  async function pausedHandoff(engines: Engine[]) {
+    const r = rig(engines);
+    const old = r.peek.ensureHead();
+    const probe = vi.fn<() => boolean>().mockReturnValue(false);
+    old.gone = probe;
+    old.terminate = vi.fn().mockResolvedValue({ killed: [], forced: true, alive: true });
+    vi.spyOn(r.b, "maintenance").mockResolvedValue("OK");
+    r.peek.switchTo = "codex";
+    await r.b.handOver();
+    expect(r.b.settings.retiringHead).toBe(old);
+    const waiting = r.peek.newTurn("app", "waiting during handoff", null);
+    r.b.turns.enqueue(waiting);
+    return { r, old, probe, waiting };
+  }
+
+  it("setHeads directly retries a paused handoff when switching to a different target", async () => {
+    const { r, old, probe, waiting } = await pausedHandoff(["claude", "codex", "agy"]);
+    probe.mockReturnValue(true);
+    await r.b.setHeads(["agy"]);
+    expect(r.b.engine).toBe("agy");
+    expect(r.b.settings.switchTo).toBeNull();
+    expect(r.b.settings.retiringHead).toBeNull();
+    expect(old.terminate).toHaveBeenCalledOnce();
+    expect(r.b.turn).toBe(waiting);
+    expect(fixture.heads[1].sent.filter((text: string) => text.includes("waiting during handoff"))).toHaveLength(1);
+  });
+
+  it("setHeads releases a queued turn when a failed handoff is cancelled", async () => {
+    const r = rig(["claude", "codex"]);
+    const old = r.peek.ensureHead();
+    const waiting = r.peek.newTurn("app", "stay on the old head", null);
+    r.b.turns.enqueue(waiting);
+    vi.spyOn(r.b, "maintenance").mockRejectedValueOnce(new Error("handoff write failed"));
+    r.peek.switchTo = "codex";
+    await r.b.handOver();
+    expect(r.b.settings.retiringHead).toBeNull();
+    expect(r.b.queue).toEqual([waiting]);
+
+    await r.b.setHeads(["claude", "codex"]);
+    expect(r.b.settings.switchTo).toBeNull();
+    expect(r.b.queue).toEqual([]);
+    expect(r.b.turn).toBe(waiting);
+    expect(old.sent.filter((text: string) => text.includes("stay on the old head"))).toHaveLength(1);
+  });
+
+  it("retryHandoff leaves the tree and queue alone during swap hold", async () => {
+    const { r, old, probe, waiting } = await pausedHandoff(["claude", "codex"]);
+    probe.mockReturnValue(true).mockClear();
+    r.b.holdForSwap(true);
+    await r.b.settings.retryHandoff();
+    expect(probe).not.toHaveBeenCalled();
+    expect(r.b.settings.retiringHead).toBe(old);
+    expect(r.b.queue).toEqual([waiting]);
+    expect(fixture.heads).toEqual([old]);
+
+    r.b.holdForSwap(false);
+    await waitFor("queue delivery on the replacement head", () => fixture.heads[1]?.sent.length);
+    expect(r.b.settings.retiringHead).toBeNull();
+    expect(r.b.queue).toEqual([]);
+    expect(r.b.turn).toBe(waiting);
+  });
+
   it("next defers a pending switch until the drain releases, then sends through the new head", async () => {
     const r = rig(["claude", "codex"]);
     const old = r.peek.ensureHead();
