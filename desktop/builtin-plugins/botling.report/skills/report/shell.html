@@ -369,6 +369,16 @@ details.more>.overview h2{display:none}
   margin:0;min-width:0;padding:var(--pad);background:var(--bubble);border:1px solid var(--border);
   border-radius:12px
 }
+.rp .figure-wide{
+  --figure-span:min(1200px,calc(100vw - 36px));
+  width:var(--figure-span);
+  margin-inline:calc((100% - var(--figure-span))/2);
+  padding-inline:clamp(8px,1.25vw,16px)
+}
+@media print{
+  .rp .figure-wide{width:100%;margin-inline:0}
+  .figure-wide .fl-wrap>svg{width:100%;height:auto}
+}
 .figure-card .fg{border-radius:8px}
 .figure-card figcaption{margin-top:10px;color:var(--muted);font-size:13px;line-height:1.65}
 

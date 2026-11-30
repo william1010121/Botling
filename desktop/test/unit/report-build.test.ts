@@ -290,6 +290,23 @@ describe("botling.report free-form builder and native diagram tool", () => {
     expect(report.html).toContain('font-family:"Report Kalam"');
   });
 
+  it("draws grid regions behind their nodes and positions edge labels beside a route", () => {
+    const raw = {
+      layout: "grid",
+      gridGap: [96, 72],
+      nodes: [{ id: "a", at: [0, 0], label: "① 編碼" }, { id: "b", at: [1, 0], label: "② 殘差" }],
+      regions: [{ kind: "lane", label: "編碼端", nodes: ["a", "b"] }, { label: "超先驗", nodes: ["a"] }],
+      edges: [{ from: "a", to: "b", label: "[B,64,h,w]", labelAt: [.5, -.18] }],
+    };
+    const { svg } = renderDiagram(raw);
+    expect(svg.indexOf("sk-region-lane")).toBeLessThan(svg.indexOf('class="edge"'));
+    expect(svg).toContain("sk-region-group");
+    expect(svg).toContain("[B,64,h,w]");
+    expect(() => renderDiagram({ ...raw, layout: "auto" })).toThrow(/require layout/);
+    expect(() => renderDiagram({ ...raw, regions: [{ label: "missing", nodes: ["c"] }] })).toThrow(/unknown node/);
+    expect(() => renderDiagram({ ...raw, edges: [{ ...raw.edges[0], labelAt: [0, 0] }] })).toThrow(/label overlaps a node/);
+  });
+
   it("blocks security violations: author <script>, external URLs, file:// img src, path traversal, symlink escapes, and symlink overwrite (L-001/L-002)", () => {
     const dir = tempDir("report-security");
     const outside = tempDir("report-security-outside");

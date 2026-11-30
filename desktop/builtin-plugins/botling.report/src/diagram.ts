@@ -62,6 +62,8 @@ const FlowNodeSchema = z.object({
   kind: z.enum(["step", "decision", "start", "end"]).optional(),
 }).refine((n) => Boolean(n.label || n.text), { message: "node requires label" });
 
+const GridPointSchema = z.tuple([z.number().min(-1).max(25), z.number().min(-1).max(25)]);
+
 const FlowEdgeSchema = z.object({
   from: z.string().trim().min(1),
   to: z.string().trim().min(1),
@@ -69,7 +71,8 @@ const FlowEdgeSchema = z.object({
   kind: z.enum(["solid", "dashed"]).optional(),
   dashed: z.boolean().optional(),
   route: z.enum(["hv", "vh", "hvh", "vhv"]).optional(),
-  via: z.array(z.tuple([z.number().min(-1).max(25), z.number().min(-1).max(25)])).min(1).max(12).optional(),
+  via: z.array(GridPointSchema).min(1).max(12).optional(),
+  labelAt: GridPointSchema.optional(),
 });
 
 const FlowchartSchema = z.object({
@@ -80,14 +83,20 @@ const FlowchartSchema = z.object({
   direction: z.enum(["LR", "TB"]).optional(),
   lang: z.enum(["zh-Hant", "en"]).optional(),
   layout: z.enum(["auto", "grid"]).optional(),
+  gridGap: z.tuple([z.number().int().min(44).max(140), z.number().int().min(44).max(140)]).optional(),
+  regions: z.array(z.object({
+    label: z.string().trim().min(1).max(48),
+    nodes: z.array(z.string()).min(1).max(40),
+    kind: z.enum(["lane", "group"]).optional(),
+  })).max(8).optional(),
   legend: z.array(z.object({
     id: z.string().trim().min(1).max(32),
     label: z.string().trim().min(1).max(32),
     tone: z.enum(["blue", "purple", "orange"]),
   })).max(6).optional(),
   minNodeWidth: z.number().int().min(98).max(190).optional(),
-  nodes: z.array(FlowNodeSchema).min(2).max(25),
-  edges: z.array(FlowEdgeSchema).max(50).default([]),
+  nodes: z.array(FlowNodeSchema).min(2).max(40),
+  edges: z.array(FlowEdgeSchema).max(80).default([]),
 });
 
 const SeqActorSchema = z.union([
@@ -168,6 +177,7 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
       to: e.to,
       route: e.route,
       via: e.via,
+      labelAt: e.labelAt,
       ...(e.label ? { label: e.label } : {}),
       ...(edgeKind === "dashed" ? { kind: "dashed" } : {}),
     };
@@ -182,14 +192,17 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
   for (const node of gNodes) {
     if (node.group && !tones.has(node.group)) throw new Error(`node "${node.id}" uses an unknown legend group`);
   }
-  if (parsed.layout !== "grid" && (gNodes.some(node => node.at) || gEdges.some(edge => edge.route || edge.via))) {
-    throw new Error('at, route and via require layout: "grid"');
+  if (parsed.layout !== "grid" && (parsed.gridGap || parsed.regions || gNodes.some(node => node.at)
+    || gEdges.some(edge => edge.route || edge.via || edge.labelAt))) {
+    throw new Error('at, route, via, labelAt, gridGap and regions require layout: "grid"');
   }
-  const layout = parsed.layout === "grid" ? layoutGrid : layoutGraph;
-  const graph = layout(gNodes.map(n => ({
+  const nodes = gNodes.map(n => ({
     ...n,
     statusLabel: n.status && Object.hasOwn(dict.status, n.status) ? dict.status[n.status as Status] : undefined,
-  })), gEdges, dir, parsed.minNodeWidth);
+  }));
+  const graph = parsed.layout === "grid"
+    ? layoutGrid(nodes, gEdges, dir, parsed.minNodeWidth, { gap: parsed.gridGap, regions: parsed.regions })
+    : layoutGraph(nodes, gEdges, dir, parsed.minNodeWidth);
   const width = Math.max(graph.w, ...legend.map(entry => Math.ceil(textWidth(entry.label, 13)) + 32));
   let legendX = 9, legendY = graph.h + 13;
   const keys: string[] = [];
@@ -211,6 +224,13 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
   parts.push(
     `<defs><marker id="${markerId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1Q4 2.7 9 5Q4.8 7 1 9.1" class="ah"/></marker></defs>`,
   );
+
+  const regions = (graph.regions ?? []).sort((a, b) => Number(b.kind === "lane") - Number(a.kind === "lane"));
+  for (const { x, y, w, h, label, kind } of regions) {
+    parts.push(`<g class="sk-region sk-region-${kind ?? "group"}" transform="translate(${x} ${y})">`);
+    parts.push(`<path d="${sketchBox(w, h, label)}"/>`);
+    parts.push(lettering(label, 'class="sk-region-label" x="14" y="22"'), "</g>");
+  }
 
   for (const e of graph.edges) {
     const cls = e.kind === "dashed" ? "edge dash" : "edge";

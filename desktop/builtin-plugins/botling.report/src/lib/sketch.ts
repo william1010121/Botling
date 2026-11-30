@@ -41,4 +41,8 @@ export const SKETCH_CSS = `
 .sketch .ns{fill:var(--sk-ink)}.sketch .nd.hot .sk-box{stroke:var(--error,#c33)}
 .sketch .sk-label{width:100%;height:100%;text-align:center;line-height:1.05;white-space:nowrap}
 .sketch .sk-label .katex{font-size:1em}
-.sketch .el rect{fill:var(--sk-paper)}`;
+.sketch .el rect{fill:var(--sk-paper)}
+.sketch .sk-region path{fill:none;stroke:var(--faint,#777);stroke-opacity:.68;stroke-width:1;stroke-dasharray:5 4}
+.sketch .sk-region-lane path{fill:color-mix(in srgb,var(--sk-text) 3%,var(--sk-paper));stroke:var(--border,#ccc);stroke-opacity:1;stroke-dasharray:none}
+.sketch .sk-region-label{font-size:15px;fill:var(--sk-text)}
+.sketch .sk-region-lane .sk-region-label{font-size:17px;font-weight:600}`;

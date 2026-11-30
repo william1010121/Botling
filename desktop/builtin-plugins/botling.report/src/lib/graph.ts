@@ -10,10 +10,13 @@ import { textWidth, wrapText, r1 } from './text';
 import type { Point } from './sketch';
 
 export type GNode = { id: string; label: string; sub?: string; kind?: string; status?: string; statusLabel?: string; shape?: string; at?: Point; group?: string };
-export type GEdge = { from: string; to: string; label?: string; kind?: string; route?: 'hv' | 'vh' | 'hvh' | 'vhv'; via?: Point[] };
+export type GEdge = { from: string; to: string; label?: string; kind?: string; route?: 'hv' | 'vh' | 'hvh' | 'vhv'; via?: Point[]; labelAt?: Point };
 export type PlacedNode = GNode & { x: number; y: number; w: number; h: number; lines: string[]; subLines: string[]; statusLines: string[] };
 export type PlacedEdge = GEdge & { points: Array<[number, number]>; labelBox?: { x: number; y: number; w: number; h: number; lines: string[] } };
-export type GraphLayout = { w: number; h: number; nodes: PlacedNode[]; edges: PlacedEdge[] };
+export type GraphLayout = { w: number; h: number; nodes: PlacedNode[]; edges: PlacedEdge[]; regions?: PlacedRegion[] };
+type GridRegion = { label: string; nodes: string[]; kind?: 'lane' | 'group' };
+type PlacedRegion = GridRegion & { x: number; y: number; w: number; h: number };
+type GridOptions = { gap?: Point; regions?: GridRegion[] };
 
 const NODE_FONT = 15;
 const SUB_FONT = 13;
@@ -107,10 +110,11 @@ export function layoutGraph(nodes: GNode[], edges: GEdge[], dir: 'LR' | 'TB', mi
 }
 
 /** Fixed grid for diagrams whose branches and stage alignment are known by the author. */
-export function layoutGrid(nodes: GNode[], edges: GEdge[], dir: 'LR' | 'TB', minWidth = 98): GraphLayout {
+export function layoutGrid(nodes: GNode[], edges: GEdge[], dir: 'LR' | 'TB', minWidth = 98, options: GridOptions = {}): GraphLayout {
   const sizes = nodes.map(node => ({ ...node, ...nodeSize(node, 202, minWidth) }));
-  const colWidth = Math.max(...sizes.map(node => node.w)) + 44;
-  const rowHeight = Math.max(...sizes.map(node => node.h)) + 44;
+  const [colGap, rowGap] = options.gap ?? [44, 44];
+  const colWidth = Math.max(...sizes.map(node => node.w)) + colGap;
+  const rowHeight = Math.max(...sizes.map(node => node.h)) + rowGap;
   const center = ([column, row]: Point): Point => [r1(column * colWidth), r1(row * rowHeight)];
   const cells = new Set<string>();
   const placed = sizes.map(node => {
@@ -138,10 +142,33 @@ export function layoutGrid(nodes: GNode[], edges: GEdge[], dir: 'LR' | 'TB', min
       throw new Error(`grid edge "${edge.from}" → "${edge.to}" crosses a node; set route or via`);
     }
     const labelBox = edge.label ? labelBeside(points, edge.label) : undefined;
+    if (edge.labelAt && labelBox) {
+      const [x, y] = center(edge.labelAt);
+      labelBox.x = x - labelBox.w / 2;
+      labelBox.y = y - labelBox.h / 2;
+      if (placed.some(node => overlaps(labelBox, node))) {
+        throw new Error(`grid edge "${edge.from}" → "${edge.to}" label overlaps a node; move labelAt`);
+      }
+    }
     return { ...edge, points, labelBox };
   });
 
+  const regions = (options.regions ?? []).map((region): PlacedRegion => {
+    const members = region.nodes.map(id => {
+      const node = byId.get(id);
+      if (!node) throw new Error(`region "${region.label}" references unknown node "${id}"`);
+      return node;
+    });
+    const lane = region.kind === 'lane';
+    const horizontal = lane ? placed : members;
+    const x = Math.min(...horizontal.map(node => node.x)) - (lane ? 29 : 14);
+    const y = Math.min(...members.map(node => node.y)) - (lane ? 45 : 32);
+    const right = Math.max(...horizontal.map(node => node.x + node.w)) + (lane ? 29 : 14);
+    const bottom = Math.max(...members.map(node => node.y + node.h)) + (lane ? 26 : 14);
+    return { ...region, x, y, w: right - x, h: bottom - y };
+  });
   const bounds = [
+    ...regions,
     ...placed.map(({ x, y, w, h }) => ({ x, y, w, h })),
     ...placedEdges.flatMap(edge => edge.points.map(([x, y]) => ({ x, y, w: 0, h: 0 }))),
     ...placedEdges.flatMap(edge => edge.labelBox ? [edge.labelBox] : []),
@@ -155,7 +182,11 @@ export function layoutGrid(nodes: GNode[], edges: GEdge[], dir: 'LR' | 'TB', min
     edge.points = edge.points.map(([x, y]) => [r1(x - left), r1(y - top)]);
     if (edge.labelBox) { edge.labelBox.x -= left; edge.labelBox.y -= top; }
   }
-  return { w: width, h: height, nodes: placed, edges: placedEdges };
+  for (const region of regions) {
+    region.x = r1(region.x - left);
+    region.y = r1(region.y - top);
+  }
+  return { w: width, h: height, nodes: placed, edges: placedEdges, regions };
 }
 
 function bends([ax, ay]: Point, [bx, by]: Point, route: NonNullable<GEdge['route']>): Point[] {
@@ -177,6 +208,10 @@ function cutsNode([ax, ay]: Point, [bx, by]: Point, { x, y, w, h }: PlacedNode):
   return ax === bx
     ? x < ax && ax < x + w && Math.min(ay, by) < y + h && Math.max(ay, by) > y
     : y < ay && ay < y + h && Math.min(ax, bx) < x + w && Math.max(ax, bx) > x;
+}
+
+function overlaps(a: { x: number; y: number; w: number; h: number }, b: typeof a): boolean {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
 function labelBeside(points: Point[], text: string): NonNullable<PlacedEdge['labelBox']> {
