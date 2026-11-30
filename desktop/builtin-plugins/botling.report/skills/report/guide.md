@@ -36,31 +36,15 @@
 
 ## 選哪種圖
 
-每節先寫出讀者要回答的問題。凡是圖比文字更快說清楚差異、趨勢、組成或機制，就把圖放進正文。不同問題可各有一張圖，並在圖說交代看哪裡、用什麼基準。
+看差距用排序橫條，看時間用折線，比較多組用共用尺度的小倍數圖。看關係用散佈圖，看層級組成用矩形樹圖，看多階段流量用桑基圖。要查精確值可補表格。圖說交代比較基準與讀法，圖上直接標系列、關鍵值與單位。長條從 0 起畫，雙 Y 軸拆成共用 X 軸的兩圖。
 
-| 問題 | 首選 | 替代 | 畫法 |
-|---|---|---|---|
-| 哪個類別較高、差多少？ | 排序橫條圖 | 棒棒糖圖、點圖 | mkfig 的 `barh` 或 `recipes.lollipop` |
-| 同一組前後差多少？ | 啞鈴圖 | 差值長條圖、斜率圖 | mkfig 的 `recipes.dumbbell` |
-| 指標隨時間怎麼變？ | 折線圖 | 階梯圖、預測區間圖 | mkfig 的 `plot`、`step` 或 `fill_between` |
-| 同一走勢在多組是否一致？ | 共用尺度的小倍數圖 | 疊線圖（少量系列） | mkfig 的 `recipes.small_multiples` |
-| 各部分占整體多少？ | 100% 堆疊橫條圖 | 圓餅圖、矩形樹圖 | mkfig 的 `barh`、`pie` 或 `recipes.treemap` |
-| 階層分類各自占多少？ | 矩形樹圖 | 階層表、排序橫條圖 | mkfig 的 `recipes.treemap` 或 HTML 表格 |
-| 數值分散在哪裡？ | 直方圖 | 箱型圖、累積分布圖 | mkfig 的 `hist`、`boxplot` 或 `step` |
-| 兩個量一起變動嗎？ | 散佈圖 | 六角分箱圖、熱力圖 | mkfig 的 `scatter`、`hexbin` 或 `imshow` |
-| 估計有多不確定？ | 點與區間 | 森林圖、預測區間圖 | mkfig 的 `errorbar` 或 `fill_between` |
-| 哪些因素把總值推高或拉低？ | 瀑布圖 | 正負貢獻長條圖 | mkfig 的 `recipes.waterfall` |
-| 多少流量從哪裡到哪裡？ | 桑基圖 | 來源 × 去向交叉表 | mkfig 的 `recipes.sankey` 或 HTML 表格 |
-| 工作何時開始、相依或結束？ | 甘特圖 | 里程碑時間軸 | mkfig 的 `recipes.gantt` |
-| 資料經過什麼步驟或分支？ | 流程圖 | 泳道圖、樹狀圖 | diagram JSON（`type: "flowchart"`） |
-| 角色之間何時呼叫、回覆？ | 循序圖 | 高階流程圖 | sequence JSON（`type: "sequence"`） |
-| 要查哪個精確值或設定？ | HTML 表格 | 正文圖表加收合區明細 | `.tbl-scroll > table.tbl` |
+數據圖優先寫 Plotly figure JSON（`data` 與 `layout`）。參考 `kit/plotly-examples/` 的六份 JSON，放在正文旁，並嵌入：
 
-- 長條從 0 起畫。圓餅最多五片，比例接近時用長條圖。
-- 雙 Y 軸拆成共用 X 軸的兩圖。不畫 3D。
-- 直接標系列、關鍵值與單位。用 `C0`–`C5` 表示類別（包含貢獻方向），連續數值用連續色階並附色條。
-- 區間標明是 SD、SE 或 CI。CI 加上信賴水準，預測區間標涵蓋率。
-- 範本放在 `kit/recipes/`。在交給 mkfig 的腳本中寫 `from recipes import gantt`，讀入資料後呼叫 `gantt.plot(tasks, xlabel="累計輪數")` 即可用相同版型產生淺／深圖。其他範本的資料格式見 `charts.md`。
+```html
+<div class="fg" data-plotly="figs/name.json" aria-label="圖表要讓讀者看見的比較"></div>
+```
+
+Botling 內建的 Chromium 會在建置時離線產生一份隨主題變色的 SVG。選圖、配色，以及 mkfig／Altair 備用路徑見 [charts.md](charts.md)。
 
 ## 公式和圖表
 
@@ -71,17 +55,6 @@
 - **大圖**在 `figure` 加 `figure-wide`，讓它延伸至正文欄外。內層 `fl-wrap` 保留原尺寸與點圖放大，加 `tabindex="0"` 和可讀的 `aria-label` 讓鍵盤也能捲動。用 `"regions":[{"kind":"lane","label":"編碼端","nodes":["input","encoder"]}]` 畫同寬區帶。 `"kind":"group"` 圍住列出的支路節點，可以放在區帶內。邊上的 `label` 可填張量尺寸，必要時用 `"labelAt":[欄,列]` 移到線旁。 `"gridGap":[欄距,列距]` 加大標籤或區帶需要的留白（各 44–140 px）。
 - **圖例**用頂層 `"legend":[{"id":"tensor","label":"張量","tone":"purple"}]`，節點加 `"group":"tensor"` 對應。可用 `blue`、`purple`、`orange`。每種顏色代表資料或運算的類別，階段名稱放在圖中區帶或步驟標籤。淺色與深色預覽都要確認字型、尺寸、線條和窄窗裁切。
 - **時序圖**寫 `{"actors":["讀者","解碼器"],"messages":[{"from":0,"to":1,"label":"讀取位元流"},{"from":1,"to":0,"label":"回傳影像","kind":"reply"}]}`。`from`、`to` 可用名稱或索引，`kind` 也支援 `call`、`note`。用 `.sq-wrap` 和 `data-diagram` 嵌入。兩種圖都可用報告指令的 `--diagram figs/flow.json figs/flow.svg` 單獨預覽。
-- **數據圖**由 `python3 '<skill-dir>/kit/mkfig.py' figs/name plot.py data.csv` 產生淺深色 PNG。從資料檔讀值，類別用 `C0` 至 `C5` 配色。把兩張圖放在 `.fg` 中，分別加 `.fg-l`、`.fg-d` 和替代文字。優先在圖上直接標示系列和重要數值。
-
-### 選用 Altair（mkvl）
-
-- 統計圖、折線、散佈、多系列與分面圖可用 Altair。資料可用 `alt.InlineData(values=…)` 傳入字典列表。
-- 桑基圖、矩形樹圖、甘特圖和自訂圖形用 mkfig。mkvl 缺少套件時也用 mkfig。
-- 執行 `python3 '<skill-dir>/kit/mkvl.py' figs/name plot.py [args...]`，腳本把 Altair 圖指定給 `chart`。也可直接傳入含內嵌資料的 Vega-Lite `spec.json`。
-- 產物沿用 mkfig 的 144 dpi 淺／深 PNG 命名。在輸出名稱前加 `--svg` 可同時產生保留原文字的淺／深 SVG。
-- 最低版本為 Altair 6.0.0、vl-convert-python 1.9.0.post1（已驗證 Python 3.9）。套件與範例見 `kit/requirements-vl.txt` 和 `kit/vl-examples/`。
-- 無系統中文字型時，可在腳本中以 `vl_convert.register_font_directory("/path/to/fonts")` 載入本機字型。
-
 ## 建置後實際讀一遍
 
 執行系統提供的 `<report command> body.html /絕對路徑/.bot/artifacts/name.html --strict`。它把本機圖片和公式字型嵌進 HTML，展開圖表 JSON，並檢查標題、圖片、公式和離線資源。依建置結果修正。

@@ -20,7 +20,7 @@ function core(settings: Record<string, unknown> | null) {
 }
 
 describe("the developer mode the core gives its plugins", () => {
-  it("is off with no settings file, off when settings say so, on when settings say so, and read again at each ask", () => {
+  it("is off with no settings file, off when settings say so, on when settings say so, and read again at each ask", async () => {
     expect(core(null).options().developerMode()).toBe(false);
     expect(core({ developerMode: false }).options().developerMode()).toBe(false);
     const on = core({ developerMode: true });
@@ -32,7 +32,7 @@ describe("the developer mode the core gives its plugins", () => {
   });
 });
 
-it("uses a valid pushed report command and its guide in a running core, then restores both when Developer mode turns off", () => {
+it("uses a valid pushed report command and its guide in a running core, then restores both when Developer mode turns off", async () => {
   const appData = tempDir("pushed-report");
   const dir = join(appData, "server");
   const builtIns = join(appData, "shipped");
@@ -58,16 +58,16 @@ it("uses a valid pushed report command and its guide in a running core, then res
   });
   const command = made.plugins.agentCommands()[0]!;
   const guide = made.commandGuide(command);
-  const run = (env: NodeJS.ProcessEnv = { BOTLING_APP_DATA_DIR: appData }) => {
+  const run = async (env: NodeJS.ProcessEnv = { BOTLING_APP_DATA_DIR: appData }) => {
     let out = "";
-    expect(runBuildReportCommand([], builtIns, env, { stdout: (s) => { out += s; }, stderr: () => {} })).toBe(0);
+    expect(await runBuildReportCommand([], builtIns, env, { stdout: (s) => { out += s; }, stderr: () => {} })).toBe(0);
     return out;
   };
-  expect(run()).toBe("shipped");
+  expect(await run()).toBe("shipped");
   expect(readFileSync(guide, "utf8")).toBe("shipped");
   placeOverride({ built: writeReport(join(appData, "rebuilt"), "pushed"), name: "botling.report", root: join(dir, "builtin-overrides") });
-  expect(run()).toBe("pushed");
-  expect(run({ BOTLING_SERVER_DATA_DIR: dir, BOTLING_APP_DATA_DIR: join(appData, "other") })).toBe("pushed");
+  expect(await run()).toBe("pushed");
+  expect(await run({ BOTLING_SERVER_DATA_DIR: dir, BOTLING_APP_DATA_DIR: join(appData, "other") })).toBe("pushed");
   made.scanComponents();
   expect(readFileSync(guide, "utf8")).toBe("pushed");
   const skillRoot = join(dir, "plugin-guides", "botling.report", "skills");
@@ -75,6 +75,6 @@ it("uses a valid pushed report command and its guide in a running core, then res
   expect(readFileSync(join(skillRoot, "report", "SKILL.md"), "utf8")).toContain("description: pushed");
 
   made.changeSetting({ key: "developerMode", value: false });
-  expect(run()).toBe("shipped");
+  expect(await run()).toBe("shipped");
   expect(readFileSync(guide, "utf8")).toBe("shipped");
 });

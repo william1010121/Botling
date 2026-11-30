@@ -26,6 +26,8 @@ def plot(flows, *, unit="", title=None, subtitle=None):
 
     sources = totals_by_label(0)
     destinations = totals_by_label(1)
+    if sources.keys() & destinations.keys():
+        raise ValueError("The mkfig Sankey draws two stages only. Use Plotly for intermediate nodes.")
     total = sum(sources.values())
     rows = max(len(sources), len(destinations))
     gap = 0.06 * total

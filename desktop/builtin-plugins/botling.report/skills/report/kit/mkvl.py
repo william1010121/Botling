@@ -9,6 +9,7 @@ Writes OUT_BASENAME-{light,dark}.png at 144 dpi, with matching SVGs if requested
 """
 import json
 from pathlib import Path
+import re
 import runpy
 import sys
 from tempfile import TemporaryDirectory
@@ -128,7 +129,9 @@ def main(args):
             outputs.append(path)
             if svg:
                 path = path.with_suffix(".svg")
-                path.write_text(vl_convert.vegalite_to_svg(spec, **options), encoding="utf-8")
+                svg_text = vl_convert.vegalite_to_svg(spec, **options)
+                marked = re.sub(r"<svg\b", '<svg data-botling-chart="vega"', svg_text, count=1)
+                path.write_text(marked, encoding="utf-8")
                 outputs.append(path)
 
         for path in outputs:

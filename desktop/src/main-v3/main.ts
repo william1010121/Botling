@@ -143,7 +143,8 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
   require("./guard");
   const buildReportAt = argv.indexOf("--build-report");
   if (buildReportAt >= 0 && !argv.includes("--check-plugin") && !argv.includes("--inspect-plugins")) {
-    const { app } = require("electron") as typeof import("electron");
+    const electron = require("electron") as typeof import("electron");
+    const { app } = electron;
     const { configureHiddenApp } = require("../main/hidden-mode") as typeof import("../main/hidden-mode");
     configureHiddenApp(app);
     scrubEnvironment(process.env, app.isPackaged);
@@ -152,7 +153,9 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
     const { runBuildReportCommand } = require("./report-cli") as typeof import("./report-cli");
     const appData = resolve(process.env.BOTLING_APP_DATA_DIR || process.env.BOTLING_DATA_DIR ||
       (app.isPackaged ? join(app.getPath("appData"), "Botling 3") : join(root, ".data-v3")));
-    const code = runBuildReportCommand(argv.slice(buildReportAt + 1), builtIns, { ...process.env, BOTLING_APP_DATA_DIR: appData });
+    const { createPlotlyRenderer } = require("./report-plotly") as typeof import("./report-plotly");
+    const code = await runBuildReportCommand(argv.slice(buildReportAt + 1), builtIns,
+      { ...process.env, BOTLING_APP_DATA_DIR: appData }, undefined, (pluginDir) => createPlotlyRenderer(electron, pluginDir));
     // Electron can return from process.exit while it schedules quit. Never fall through to the window.
     return process.exit(code);
   }

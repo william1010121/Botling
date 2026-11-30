@@ -28,7 +28,11 @@ def plot(panels, *, xlabel, ylabel, title=None, subtitle=None):
     main = _style.color("C0")
     surface = _style.ink("surface")
     xs = [v for _, x, _ in panels for v in x]
-    integers = all(float(v).is_integer() for _, _, y in panels for v in y)
+    ys = [v for _, _, y in panels for v in y]
+    integers = all(float(v).is_integer() for v in ys)
+    y_min, y_max = min(ys), max(ys)
+    y_pad = 0.08 * ((y_max - y_min) or max(abs(y_max), 1))
+    axes[0, 0].set_ylim(y_min - y_pad, y_max + y_pad)
     span = (max(xs) - min(xs)) or 1
     for index, ax in enumerate(axes.flat):
         if index >= count:
@@ -38,7 +42,7 @@ def plot(panels, *, xlabel, ylabel, title=None, subtitle=None):
         name, x, y = panels[index]
         for other, (_, ox, oy) in enumerate(panels):
             if other != index:
-                ax.plot(ox, oy, color=context, linewidth=1.3, zorder=2)
+                ax.plot(ox, oy, color=context, linewidth=1.3, clip_on=True, zorder=2)
         ax.plot(x, y, color=main, linewidth=2.2, zorder=3)
         ax.scatter(x[-1:], y[-1:], s=46, color=main, edgecolors=surface, linewidths=2, zorder=4)
         ax.annotate(_style.num(y[-1]), (x[-1], y[-1]), xytext=(7, 0), textcoords="offset points",

@@ -2,6 +2,16 @@
 
 先用 `guide.md` 的「選哪種圖」。本索引取材自使用者的圖表圖鑑。mkfig 是 matplotlib 腳本，recipe 是 `kit/recipes/` 範本，diagram 是原生流程圖 JSON，表是 HTML 表格。
 
+## Plotly figure JSON
+
+標準數據圖優先用 Plotly。從 `kit/plotly-examples/` 複製 `lines.json`、`bars.json`、`scatter.json`、`facets.json`、`sankey.json` 或 `treemap.json`，填入實際資料，並用 `<div class="fg" data-plotly="figs/name.json" aria-label="…"></div>` 嵌入。建置使用 Botling 內建 Chromium，離線輸出隨外殼變色的 SVG。
+
+- JSON 包含非空的 `data` 陣列和 `layout` 物件，檔案上限 2 MiB。使用靜態 SVG traces，資料放在圖檔內。WebGL、地圖、影格動畫、圖片圖層與點陣熱力圖可選用其他畫法。
+- 預設寬 640 px，圖面留白和文字用報告範本。可用 `layout` 調整；寬高可設 120–1600 px，欄寬圖建議維持 640 左右。標題用 `layout.title.text`、副標用 `layout.title.subtitle.text`。線尾、條末或注釋直接標系列和數值。
+- 類別色依序為 `#2F6FE0`、`#B26A00`、`#1E8A55`、`#7A4FD6`、`#D0342C`、`#8A8A93`（mkfig 的 C0–C5）。文字、次要文字、提示線、格線、底色可用 `#1C1C1F`、`#5F5F68`、`#7A7A83`、`#E3E3E8`、`#FFFFFF`。搭配 `rgba(47,111,224,0.25)` 等透明色也能跟著主題切換。
+
+下方索引列出選圖考量和 Python 備用畫法。
+
 ## 比大小、差距與變化
 
 - 長條圖／Bar Chart — 哪一類最大、相差多少？ — 由零線量長度，長標籤用橫條。 — mkfig `bar`／`barh`
@@ -86,7 +96,7 @@
 - 樹狀圖／Tree Diagram — 物件如何從根節點逐層拆解？ — 沿父子邊讀隸屬，每個節點只有一個父節點。多重關聯用 DAG。 — diagram
 - 組織圖／Organization Chart — 正式的報告線或層級是什麼？ — 沿隸屬邊追到各團隊。 — diagram
 - 樹狀聚類圖／Dendrogram — 樣本在哪個距離被合併？ — 接合高度由 linkage 和距離決定。 — mkfig `plot`，輸入已算合併座標
-- 桑基圖／Sankey Diagram — 各來源有多少流量去到各目的地？ — 線帶寬度代表同一單位的量，端點數字是流入／流出總和。 — recipe `sankey`（雙欄）
+- 桑基圖／Sankey Diagram — 各來源有多少流量去到各目的地？ — 線帶寬度代表同一單位的量，端點數字是流入／流出總和。 — Plotly `sankey`，雙欄可用同名 mkfig recipe
 - 鄰接矩陣／Adjacency Matrix — 哪些節點兩兩相連？ — 行列用同一節點排序，有向圖註明來源到目的地。 — mkfig `imshow` 或 HTML 表
 - 有向無環圖／Directed Acyclic Graph — 哪些步驟有依賴？ — 箭頭指出依賴方向，路徑無迴圈。外觀不代表時間長短。 — diagram
 - 系統架構圖／System Architecture Diagram — 主要元件怎樣分工、接線或交換資料？ — 沿主步驟讀，在邊上標負載。 — diagram 的 `regions` 與 `figure-wide`
@@ -118,15 +128,12 @@
 - 波德圖／Bode Plot — 系統增益和相位隨頻率如何變化？ — 共用對數頻率軸，分上下兩圖，標 dB 與角度。 — mkfig `semilogx`
 - 頻譜圖／Spectrum Plot — 哪些頻率成分最強？ — 對照頻率解析度，說明振幅或功率與窗函數。 — mkfig `plot`，輸入已算頻譜
 
-## Altair（mkvl）畫法
+## 備用畫法
 
-| 圖種 | 畫法 | 範例 |
-|---|---|---|
-| 多系列折線圖 | `mark_line` 疊 `mark_text`，直接標在線尾 | `kit/vl-examples/lines.py` |
-| 排序／群組長條圖 | `mark_bar` 依值排序，或用 `xOffset` 分組 | `kit/vl-examples/bars.py` |
-| 散佈／迴歸圖 | `mark_circle` 疊 `transform_regression` 的線 | `kit/vl-examples/scatter.py` |
-| 小倍數圖 | `facet` 使用共用軸與尺度 | `kit/vl-examples/facets.py` |
-| 直方圖／箱型圖／區間 | `mark_bar` 加 `bin`、`mark_boxplot` 或 `mark_errorbar` | |
+- **mkfig**：自訂科學圖、點陣熱力圖，或用下方 recipe 快速出圖。執行 `python3 '<skill-dir>/kit/mkfig.py' figs/name script.py [args…]`，於 `.fg` 放入 `name-light.png` 與 `name-dark.png`，分別加 `.fg-l`、`.fg-d` 和替代文字。
+- **Altair／Vega-Lite**：統計圖、疊層和分面可用 `python3 '<skill-dir>/kit/mkvl.py' figs/name spec.json` 或傳入將圖指定給 `chart` 的 Python 腳本。資料用內嵌值。缺少套件時用 mkfig。版本見 `kit/requirements-vl.txt`，用法見 `kit/vl-examples/`。無系統中文字型時，可在腳本中用 `vl_convert.register_font_directory(...)` 載入本機字型。
+- **圖表 SVG**：mkvl 加 `--svg`（放在輸出名稱之前）。用 `<div class="fg" data-chart="figs/name-light.svg" aria-label="…"></div>` 內嵌，建置會一併載入同資料夾的深色圖。SVG 需有 `data-botling-chart` 標記。
+- **獨立 Plotly 圖檔**：已有 Plotly、Kaleido 和 Chrome 的環境可用 `kit/mkplotly.py` 匯出 PNG 或 SVG。`data-chart="figs/name.svg"` 可嵌入它的主題 SVG。Botling 的常規圖表直接用 `data-plotly`。
 
 ## 容易搞混
 
@@ -143,7 +150,7 @@
 
 | 模組 | 呼叫格式 | 使用時注意 |
 |---|---|---|
-| `sankey` | `plot([(來源, 去向, 正流量), …], unit="kg")` | 雙欄，流量用相同單位。輸入端點順序決定圖中順序，可重排以減少交叉。 |
+| `sankey` | `plot([(來源, 去向, 正流量), …], unit="kg")` | 限來源與去向各一欄，流量用相同單位。中繼節點用 Plotly `sankey`。輸入端點順序決定圖中順序，可重排以減少交叉。 |
 | `treemap` | `plot({父群: [(項目, 正數), …]})` | 一層群組加一層項目。小格由圖外表格補齊。 |
 | `gantt` | `plot([(名稱, 開始, 結束), …], xlabel="天", dependencies=[(前置, 後續)], milestones=[(名稱, 時點)])` | 共用數值軸，名稱唯一。後兩項選填。 |
 | `dumbbell` | `plot([(分類, 值一, 值二), …], xlabel="分", series=("前", "後"))` | 兩次共用單位與分類。 |

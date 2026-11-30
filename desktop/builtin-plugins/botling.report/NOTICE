@@ -17,3 +17,6 @@ Handwriting and exact Unicode subsetting assets are shipped in assets/.
   (https://registry.npmjs.org/harfbuzzjs/-/harfbuzzjs-0.4.13.tgz). Its notices
   are harfbuzzjs-LICENSE.txt, HarfBuzz-COPYING.txt, HarfBuzz-COPYING.unicode.txt
   and Apache-2.0.txt. The WASM engine runs only during generation.
+- plotly.min.js.br stores the unmodified, Brotli-compressed MIT-licensed Plotly.js 4.1.1 distribution from
+  https://registry.npmjs.org/plotly.js-dist-min/-/plotly.js-dist-min-4.1.1.tgz.
+  Plotly-LICENSE.txt accompanies the asset. Its code runs only during report generation.
