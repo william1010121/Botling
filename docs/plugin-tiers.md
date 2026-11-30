@@ -68,9 +68,13 @@ The plugin library catalog (`catalog.ts`) lists several built-ins as "once built
 
 ## Governance Rules
 
-1. **Tier 1 changes:** Normal feature work, UX iteration, and refactoring follow `docs/code-standards.md`, `docs/ui-design-rules.md`, and `docs/engine-contract.md`.
-2. **Tier 2 changes:**
+Each rule ends with a tag naming how it is checked (`doc-claims` lint rule): `[check: …]` a lint rule or test, `[review]` only a reviewer can check it, `[aspiration]` no check yet.
+
+<!-- rules -->
+1. **Tier 1 changes:** Normal feature work, UX iteration, and refactoring follow `docs/code-standards.md`, `docs/ui-design-rules.md`, and `docs/engine-contract.md`. [review]
+2. **Tier 2 changes:** [review]
    - **Allowed:** Fixes for build breakage, crashes, data loss, security/permission regressions, or API breaks caused by core/Tier 1 updates.
    - **Not allowed:** New user-facing features, new settings/knobs, speculative refactors, or cross-app CSS/layout micro-tuning.
    - **Build & test health:** Tier 2 plugins stay in `build:plugins` and existing tests must stay green; do not let Tier 2 rot into a broken build.
-3. **Re-tiering:** Moving a plugin or surface between Tier 1 and Tier 2 requires explicit owner confirmation. The 2026-12-01 moves above (`botling.report` listed as core-interactive, the SSH-managed remote `botlingd` to Tier 1) were confirmed by the owner.
+3. **Re-tiering:** Moving a plugin or surface between Tier 1 and Tier 2 requires explicit owner confirmation. The 2026-12-01 moves above (`botling.report` listed as core-interactive, the SSH-managed remote `botlingd` to Tier 1) were confirmed by the owner. [review]
+<!-- /rules -->

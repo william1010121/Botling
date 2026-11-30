@@ -1,11 +1,14 @@
 # Code standards
 
-Read this before you write or review code. It has two parts:
+Read this before you write or review code. It has four parts:
 
 1. **Hard rules.** Breaking one is FIX FIRST in review, with no exceptions.
 2. **Common-mistakes checklist.** Every implementer and reviewer handoff includes it word for word, and every
    implementation note answers each item in a "Standards check" section (done / not applicable). Review files say
    "Standards: checked" or "Standards: broken (<items>)".
+3. **Mechanical checks.** The rules a script enforces (`npm run lint`, `npm run lint:report`), with the baseline rule.
+4. **Structure rules and the four report fields.** S1–S10 and the Reuse / Adds-Removes / Exit / Docs fields every
+   report carries.
 
 Related architecture policies:
 - Engine boundaries & capability flags: [`engine-contract.md`](engine-contract.md) (new features go through Botling MCP; no engine-specific hacks in core).
@@ -28,7 +31,7 @@ Why: A check only at the start let later changes through: a crash restart ran co
 Check: The reviewer lists each `await` in the changed code that follows such a check and reads whether the check is repeated after it; a test changes the state during the `await` (a revoke, a switch off, a removal) and expects a refusal.
 
 ## CS-03 · Every boundary guard a change adds has a test that fails when the guard is removed; mutation checks run ONLY on boundary changes, where a surviving mutant is FIX FIRST   (from L-010, promoted 2026-11-18; scoped 2026-11-26)
-Scope: Mutation checks (`zz-mutation-batch.test.ts` / manual mutant probes) are REQUIRED **only** when a diff modifies **security, authorization/permissions, file-write/symlink/path-containment, persistence/data-integrity, or network/RPC protocol boundaries**. General UI, CSS, copy/prompts, layout, docs, and non-security plugin changes are **exempt** from mutation checks (targeted unit/behavioral tests suffice).
+Scope: Mutation checks (`desktop/scripts/mutation/run.mjs` / manual mutant probes) are REQUIRED **only** when a diff modifies **security, authorization/permissions, file-write/symlink/path-containment, persistence/data-integrity, or network/RPC protocol boundaries**. General UI, CSS, copy/prompts, layout, docs, and non-security plugin changes are **exempt** from mutation checks (targeted unit/behavioral tests suffice).
 Why: Mutation batches found real unprotected guards at security and protocol boundaries, while running mutation batches on routine UI/CSS/prompt/plugin edits consumed ~30% of test and queue time without commensurate safety value.
 Check: For boundary changes, the reviewer runs the one-connection batch (L-010); every survivor on a boundary guard is either killed by a probe in the fix round or named an equivalent mutant in the review with the reason. For exempt changes, mark CS-03 / mutation check `n/a (non-boundary)`.
 
@@ -153,6 +156,14 @@ What each rule enforces (`desktop/scripts/lint/rules/`):
 | `effect-boundary` | `Effect.runPromise(` / `Effect.runSync(` outside `core/effect/`, and `Effect.sync(` (only down). |
 | `dead-deps` | A dependency of `desktop/package.json` that nothing imports or names fails, unless it is already in the baseline (`d3-scale`, `d3-shape` and their `@types`). |
 | `hasown-hint` | CS-01 advice only (`--advice`): `obj[key]` where `key` is a parameter named `id` / `key` / `name` / `hash` in a function with no `Object.hasOwn` / `.has(` guard. Never fails. |
+| `risky-apis` | Counts per area, only down: `realpathSync(` without `.native` (checklist item 1), `.innerHTML =` / `.outerHTML =` / `insertAdjacentHTML(`, `eval(` / `new Function(`. |
+| `startup-imports` | The entry files (`server/botlingd*.ts`, `core/main.ts`, `main-v3/main.ts`) add no new static value import (restart stays under 10 s); dynamic `import()` and `import type` are not counted. |
+| `page-no-node` | Code that runs in a page (`desktop/src/renderer`, `Web/src`) has no `node:` / fs / path / os / child_process / electron import, no `process.<x>`, no `require(`; counts per file, only down. |
+| `cron-single-parser` | Cron field splitting (`","` then `"/"`) in `Web/src` happens only in `cron-fields.ts`; another file doing it is a second parser. |
+| Wiring rules: `renderer-wiring`, `main-wiring`, `app-wiring`, `file-url`, `pure-files`, `bot-set-accessor` | Each guards wiring that tests used to read as source text (T2a/T2b): a precise text match on comment-stripped source, keyed by check name, failing at once (no baseline); see `desktop/scripts/lint/README.md` for each check. |
+| `migrations` | The migration ledger `docs/migrations.md` / `scripts/lint/migrations.json`: an old form's count only goes down, a closed form stays gone, one unfinished migration per concept, owners named. |
+| `lint:report` | Not a baseline rule: `npm run lint:report -- <file>` (`scripts/lint/check-report.mjs`) checks a worker report or progress file for the four fields (Reuse, Adds / Removes, Exit, Docs), S1–S10 answers, a card id on every temporary item and before → after numbers in Exit. Exits 1, one line per problem. |
+| `doc-claims` | Every list item or table row between `<!-- rules -->` and `<!-- /rules -->` in `docs/engine-contract.md`, `docs/plugin-tiers.md` and this file carries `[check: <rule id or test file>]`, `[review]` or `[aspiration]`; a `[check: …]` must name a rule in `rules/` or a tracked test file; a backticked repo path must exist. `node scripts/lint/rules/doc-claims.mjs` prints "rules with a check / all rules". |
 
 Baseline rule: **baseline numbers only go down.** After your work lowers a count, run `npm run lint:update` and commit
 `baseline.json` with it; `--update` refuses to raise any number. A raise (`--allow-increase <rule>`) needs the
@@ -176,7 +187,7 @@ S1. Reuse first. Before you write a helper longer than 15 lines, a parser, a pro
     a retry loop, a pending-request map or a file-write routine: read the "Reuse" rows of this
     card, then search (where.mjs <name>; grep for the raw pattern). Report what you searched,
     what you found and what you used. If nothing fits and a second caller will need it, put it
-    in the shared place and add its row to docs/one-way.md.
+    in the shared place.
 S2. No third way. If the area has an open migration (docs/migrations.md), new code uses the
     NEW pattern only. Do not start another pattern. Do not wrap old code in the new form for looks.
 S3. Adds / Removes. List every adapter, shim, mirror, compatibility branch, flag, duplicate
@@ -197,8 +208,7 @@ S9. Tests assert behavior through the public entry. An assertion on source text,
 S10. Exit. Report the card's outcome metric and its counter-metric as numbers (before / after).
 ```
 
-`docs/one-way.md` (S1) and `docs/migrations.md` (S2, S3) are written by later cards; until a file exists, the reviewer
-reads S1 / S2 against the diff. S1's 15 lines and S4's 8 members are starting values, not measured limits.
+`docs/migrations.md` is the migration ledger (card PV3) that S2 and S3 point at; the `migrations` lint rule checks S2. S1's 15 lines and S4's 8 members are starting values, not measured limits.
 
 Narrow-interface cards (a collaborator takes `XHost = Readonly<Pick<…>>` instead of the whole `Core` / `Bot`): their
 `remote-test.sh <sha> --typecheck-only` runs do not count toward the test budget; the one related-test run still counts
@@ -237,3 +247,67 @@ without the four sections and the "Structure check" is refused.
 2. Is anything missing from Adds? Does every temporary item have a removal card id?
 3. Was the Exit metric reached the lazy way? (For example: lines went down but forwarding lines went up.)
 4. Does this diff make any rule document incorrect?
+
+## Every written rule names its check
+
+Added 2026-12-01 (prevention practice 1). A rule that only a document states does not hold: five days after the capability
+document landed, engine-name branches in `core` went from 121 to 145. So a rule in `docs/engine-contract.md`,
+`docs/plugin-tiers.md` or this file stands inside a `<!-- rules -->` … `<!-- /rules -->` region and ends with one tag:
+
+- `[check: <lint rule id or test file>]` (several, comma-separated, are allowed; `rule-id/key` names one check of a rule);
+- `[review]` — only a reviewer reading the diff can check it;
+- `[aspiration]` — nothing checks it yet. Honest and allowed; it is not a rule anyone can be sent back for.
+
+The `doc-claims` lint rule fails on an untagged item in a region, on a `[check: …]` that names no existing rule or test
+file, and on a backticked repo path that is not on disk. The number "rules with a mechanical check / all rules" comes from
+`node scripts/lint/rules/doc-claims.mjs`. A new normative line added to these docs carries its tag in the same commit (S6).
+
+### Hard rules and the checks that hold them
+
+Prose says what a rule means; this table says how it is held today. Advice-only lint output (`hasown-hint` for CS-01)
+never fails, so it is not counted as a check.
+
+<!-- rules -->
+| Rule | Held by | Tag |
+|---|---|---|
+| CS-01 `Object.hasOwn` before `obj[key]` | reviewer greps the diff; `hasown-hint` only advises | [review] |
+| CS-02 re-check authority after every `await` | reviewer lists the awaits | [review] |
+| CS-03 a boundary guard has a test that fails without it | review-time mutation batch on boundary diffs | [review] |
+| CS-04 moving a file or fixture: fix every test that reads it | `test-hygiene` flags `readFileSync` of a `src/` path in unit tests | [check: test-hygiene] |
+| CS-06 typecheck only on the Linux host | reviewer reads the report | [review] |
+| CS-08 wait for the event, never a fixed delay | `test-hygiene` flags a fixed-delay promise without a `// CS-08:` comment | [check: test-hygiene] |
+| CS-09 mutation batch starts from a passing baseline | reviewer reads the baseline line | [review] |
+| CS-10 largest schema-valid payload at a frame boundary | reviewer reads the test | [review] |
+| CS-11 replaying an action has its effect at most once | reviewer reads the test | [review] |
+| CS-12 refuse when an authorizing input is missing | reviewer reads the test | [review] |
+| CS-13 test pending report delivery | reviewer reads the test | [review] |
+<!-- /rules -->
+
+### Structure rules and the checks that hold them
+
+<!-- rules -->
+| Rule | Held by | Tag |
+|---|---|---|
+| S1 reuse first | reviewer question 1 and the Reuse field | [review] |
+| S2 no third way | `docs/migrations.md` ledger: the old form may not grow | [check: migrations] |
+| S3 Adds / Removes with removal card ids | `lint:report` checks that a card id is named; the reviewer checks the list is complete | [review] |
+| S4 hubs are closed | member counts of `Core`, `Bot`, `CoreOptions` may only go down | [check: hub-members] |
+| S5 boundaries | import directions; engine-name comparisons in `core` | [check: layer-imports, engine-name-ratchet] |
+| S6 a rule you write is a check you write | this rule | [check: doc-claims] |
+| S7 names carry no generation | no rule yet | [aspiration] |
+| S8 lint numbers only go down | CI runs `npm run lint`; a raise needs the coordinator's word in the commit | [review] |
+| S9 tests assert behavior, not source text | no rule yet | [aspiration] |
+| S10 Exit as before / after numbers | `lint:report` checks that the pairs exist; the reviewer checks they are not gamed | [review] |
+<!-- /rules -->
+
+### Further rules
+
+<!-- rules -->
+- Validation: Zod at wire, contract and file boundaries; Effect Schema only inside Effect pipelines. [check: migrations]
+- A new golden uses vitest `toMatchFileSnapshot`, not a hand-rolled snapshot file. [aspiration]
+- A test that needs seeded random numbers uses `test/helpers/prng.ts`, not its own generator. [aspiration]
+- A new dependency is added only in a lockfile window (card S1 or B12), never inside a feature card. [review]
+- A component's CSS lives next to the component. [aspiration]
+- Shell and chat page are split: the shell holds navigation, settings and dialogs; the chat page holds message rendering and the composer. A new interactive chat block is not hand-built DOM (DEC-15). [review]
+- The plugin kernel's service layer is frozen: no new service, no new layer. [review]
+<!-- /rules -->

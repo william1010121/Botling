@@ -11,6 +11,7 @@ Self-test of the wiring rules (no vitest, no product code run): `node --test scr
 |---|---|---|
 | Ratchets (counts only go down) | `layer-imports`, `sqlite-single-entry`, `engine-name-ratchet`, `any-ratchet`, `file-size`, `test-hygiene`, `effect-boundary`, `dead-deps`, `risky-apis`, `startup-imports`, `page-no-node`, `cron-single-parser` | per key in `baseline.json` |
 | Wiring (an invariant that must hold; a finding is a regression at once) | `renderer-wiring`, `main-wiring`, `app-wiring`, `file-url`, `pure-files`, `bot-set-accessor` | none today (all hold) |
+| Documents and ledgers (a finding fails at once; a pending one only prints) | `migrations` (`docs/migrations.md` ledger: old-form counts only go down), `doc-claims` (every rule in a contract doc's `<!-- rules -->` region carries `[check: …]`, `[review]` or `[aspiration]`; tags and backticked paths must exist; `node scripts/lint/rules/doc-claims.mjs` prints "rules with a check / all rules"; self-test `node --test scripts/lint/doc-claims.test.mjs`) | `migrations.json` (migrations); none (doc-claims) |
 
 The wiring rules replace source-text assertions that tests used to make (T2a/T2b "Move to lint"). Each check is a precise
 text match on comment-stripped source (`lib.mjs` `stripComments`), keyed by the check name:

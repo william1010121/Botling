@@ -82,6 +82,17 @@ real and are the same mistake, the rule is right and not wider than the evidence
 a pass the coordinator changes the status to `promoted → CS-nn` and the heading's "proposed" to "promoted", then
 merges. On a fail the commit is reverted on the branch, and the lesson goes back to `open` with one line saying why.
 
+**The escalation ladder has three steps**, each with a time limit:
+
+1. A lesson (`open`) is a one-line rule with evidence lines.
+2. After 3 different days it is proposed and promoted to a `CS-nn` rule (above).
+3. Within 7 days of promotion the rule must be held by a mechanical check: a lint rule or a test file, named in the
+   rule's tag in `code-standards.md` ("Hard rules and the checks that hold them", `[check: <rule id or test file>]`;
+   the `doc-claims` lint rule verifies the name exists). A rule only a reviewer can hold is tagged `[review]` and
+   stays; a rule that has neither a check nor a reason to be `[review]` is tagged `[aspiration]` after the 7 days, and
+   the retro proposes in its report to demote it to advice. The owner (or the coordinator on the owner's word) decides,
+   as for any removal of a rule.
+
 For a lesson already `promoted`: record new evidence as usual. When it has been seen on 2 more days after its
 promotion, propose a mechanical guard in the report (a shared helper, a test or a lint rule). The coordinator decides.
 
