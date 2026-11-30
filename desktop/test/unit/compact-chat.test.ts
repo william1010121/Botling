@@ -157,10 +157,11 @@ describe("reactions and read marks only on hover", () => {
   it("hides the reaction row and the read marks until the row is hovered, except on the newest message", () => {
     // parseCss splits a selector list at every comma, including the ones inside :is(): a rule is found by the head of one of its pieces.
     const rules = parseCss(readChatCss());
-    const declOf = (head: string) => Object.assign({}, ...rules.filter((rule) => rule.media === null && rule.selectors.some((part) => part.startsWith(head))).map((rule) => rule.decl)) as Record<string, string>;
+    const declOf = (selector: string) => Object.assign({}, ...rules.filter((rule) => rule.media === null && rule.selectors.includes(selector)).map((rule) => rule.decl)) as Record<string, string>;
     expect(declOf(".message-footer > .reactions:not(.has-reactions)")).toMatchObject({ opacity: "0", "pointer-events": "none" });
     expect(declOf(".row:not(.latest) .message-footer > .seen-marks")).toMatchObject({ opacity: "0", "pointer-events": "none" });
-    expect(declOf(".row:not(.latest):is(:hover")).toMatchObject({ opacity: "1", "pointer-events": "auto" });
+    const hover = rules.filter((rule) => rule.media === null && rule.selectors[0] === ".row:not(.latest):is(:hover" && rule.selectors.includes(":focus-within) .message-footer > .seen-marks"));
+    expect(hover.at(-1)?.decl, "hover shows the read marks").toMatchObject({ opacity: "1", "pointer-events": "auto" });
     expect(rules.some((rule) => rule.selectors.some((part) => part.startsWith(".row:is(:hover")) && rule.selectors.some((part) => part.endsWith(" .message-footer > .reactions:not(.has-reactions)")) && rule.decl.opacity === "1"), "hover shows the reaction row").toBe(true);
   });
 
