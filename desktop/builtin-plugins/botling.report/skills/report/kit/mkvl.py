@@ -143,4 +143,5 @@ def main(args):
 
 
 if __name__ == "__main__":
+    print("mkvl.py: unmaintained; use mkplotly.py; removed in the next version", file=sys.stderr)
     sys.exit(main(sys.argv[1:]))

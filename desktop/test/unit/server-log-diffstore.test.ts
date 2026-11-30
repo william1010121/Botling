@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Event as ContractEvent } from "../../src/contract";
+import { fakeEvent } from "../helpers/typed-fakes-c";
 import { canonicalJson, GENESIS_HASH, type Entry, type Message, type StreamId } from "../../src/protocol";
 import { TxScope } from "../../src/server/effects/scope";
 import { EventTap } from "../../src/server/effects/tap";
@@ -427,17 +428,17 @@ describe("D0: a redraw of the state the log already holds is not stored", () => 
 
   it("message.updated: identical is skipped, a changed line is stored, and the line's rev keeps its entry", async () => {
     const { store, scope, tap } = await tapSetup();
-    const m = (text: string): Message => line("m1", text) as unknown as Message;
-    await send(scope, tap, { type: "message.added", botId: "alpha", message: m("one") } as unknown as ContractEvent);
-    await send(scope, tap, { type: "message.updated", botId: "alpha", message: m("one") } as unknown as ContractEvent);
-    await send(scope, tap, { type: "message.updated", botId: "alpha", message: m("one") } as unknown as ContractEvent);
+    const m = (text: string) => line("m1", text);
+    await send(scope, tap, fakeEvent({ type: "message.added", botId: "alpha", message: m("one") }));
+    await send(scope, tap, fakeEvent({ type: "message.updated", botId: "alpha", message: m("one") }));
+    await send(scope, tap, fakeEvent({ type: "message.updated", botId: "alpha", message: m("one") }));
     expect(count(store, "bot:alpha", "message.updated")).toBe(0);
-    await send(scope, tap, { type: "message.updated", botId: "alpha", message: m("two") } as unknown as ContractEvent);
-    await send(scope, tap, { type: "message.updated", botId: "alpha", message: m("two") } as unknown as ContractEvent);
+    await send(scope, tap, fakeEvent({ type: "message.updated", botId: "alpha", message: m("two") }));
+    await send(scope, tap, fakeEvent({ type: "message.updated", botId: "alpha", message: m("two") }));
     expect(count(store, "bot:alpha", "message.updated")).toBe(1);
     expect(store.db.prepare("SELECT rev FROM messages WHERE botId = 'alpha' AND msgId = 'm1'").get()!.rev).toBe(2);
     // back to an earlier text is a change again
-    await send(scope, tap, { type: "message.updated", botId: "alpha", message: m("one") } as unknown as ContractEvent);
+    await send(scope, tap, fakeEvent({ type: "message.updated", botId: "alpha", message: m("one") }));
     expect(count(store, "bot:alpha", "message.updated")).toBe(2);
     expect(verifyStream(store.db, A)).toMatchObject({ ok: true });
   });
@@ -448,15 +449,15 @@ describe("D0: a redraw of the state the log already holds is not stored", () => 
     const scope = new TxScope(store);
     const seen: Array<{ stream: string; seq: number }> = [];
     const tap = new EventTap({ scope, hooks: { lineStored: (_tx, _event, entry) => { seen.push({ stream: entry.stream, seq: entry.seq }); } } });
-    const message = line("m1", "x") as unknown as Message;
-    await send(scope, tap, { type: "message.added", botId: "alpha", message } as unknown as ContractEvent);
-    await send(scope, tap, { type: "message.updated", botId: "alpha", message } as unknown as ContractEvent);
+    const message = line("m1", "x");
+    await send(scope, tap, fakeEvent({ type: "message.added", botId: "alpha", message }));
+    await send(scope, tap, fakeEvent({ type: "message.updated", botId: "alpha", message }));
     expect(seen).toEqual([{ stream: A, seq: 1 }, { stream: A, seq: 1 }]);
   });
 
   it("bot.updated: identical views are skipped in the bot's stream and in srv:, a changed one is stored, unread always follows", async () => {
     const { store, scope, tap } = await tapSetup();
-    const update = (overrides?: Record<string, unknown>) => ({ type: "bot.updated", bot: botView(overrides) }) as unknown as ContractEvent;
+    const update = (overrides?: Record<string, unknown>) => fakeEvent({ type: "bot.updated", bot: botView(overrides) });
     await send(scope, tap, update());
     await send(scope, tap, update(), update());
     expect(count(store, "bot:alpha", "bot.updated")).toBe(1);
@@ -475,7 +476,7 @@ describe("D0: a redraw of the state the log already holds is not stored", () => 
 
   it("subagent.updated: identical is skipped, any change is stored; the srv: stream and the bot's stream decide on their own", async () => {
     const { store, scope, tap } = await tapSetup();
-    const update = (overrides?: Record<string, unknown>) => ({ type: "subagent.updated", botId: "alpha", subagent: subagent(overrides) }) as unknown as ContractEvent;
+    const update = (overrides?: Record<string, unknown>) => fakeEvent({ type: "subagent.updated", botId: "alpha", subagent: subagent(overrides) });
     // one write each: events of one sub-agent that wait together are written as the latest only (server-tap-jank.test.ts)
     await send(scope, tap, update());
     await send(scope, tap, update());
@@ -487,7 +488,7 @@ describe("D0: a redraw of the state the log already holds is not stored", () => 
 
   it("a skipped event that rolled back with its command is stored on the next try", async () => {
     const { store, scope, tap } = await tapSetup();
-    const update = (overrides?: Record<string, unknown>) => ({ type: "bot.updated", bot: botView(overrides) }) as unknown as ContractEvent;
+    const update = (overrides?: Record<string, unknown>) => fakeEvent({ type: "bot.updated", bot: botView(overrides) });
     await send(scope, tap, update());
     await expect(scope.submit((tx) => { tap.event(update({ unread: 9 })); tx.exec("SELECT 1"); throw new Error("the command fails"); })).rejects.toThrow();
     // the changed view never got in; the same view again is a change, not a repeat

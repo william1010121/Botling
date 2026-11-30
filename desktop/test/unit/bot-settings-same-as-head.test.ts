@@ -8,12 +8,12 @@ import { describe, expect, it } from "vitest";
 import { RightPanel, type RightPanelProps } from "../../src/renderer/RightPanel";
 import { BotSettings } from "../../src/renderer/BotPanelSettings";
 import { settingsView } from "../../src/core/settings";
-import type { Client } from "../../src/renderer/client";
+import { fake, fakeClient, setReactActEnvironment } from "../helpers/typed-fakes";
 import { sameAsHead } from "../../src/renderer/bot-defaults";
 import type { BotSettingsView, BotView } from "../../src/contract";
 
-const bot = { id: "math", name: "Math", role: "main", heads: ["claude"], phase: "awake", working: false, approvals: 0, unread: 0, avatar: "star", subagentRows: [] } as unknown as BotView;
-const view = (extra: Partial<BotSettingsView>) => ({ botId: "b", engines: ["claude"], primary: null, primaryEffective: "claude", model: null, effort: null, efforts: {}, subagentModel: null, subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null, ...extra }) as unknown as BotSettingsView;
+const bot = fake<BotView>({ id: "math", name: "Math", role: "main", heads: ["claude"], phase: "awake", working: false, approvals: 0, unread: 0, avatar: "star", subagentRows: [] });
+const view = (extra: Partial<BotSettingsView>) => fake<BotSettingsView>({ botId: "b", engines: ["claude"], primary: null, primaryEffective: "claude", model: null, effort: null, efforts: {} as BotSettingsView["efforts"], subagentModel: null, subagentEffort: null, codexModel: null, agyModel: null, codexWorkers: null, agyWorkerModel: null, agyWorkerEffort: null, ...extra });
 
 describe("Same as head", () => {
   it("names the head's own model and effort", () => {
@@ -34,16 +34,16 @@ describe("the settings page's header", () => {
   it("names the bot whose settings these are", async () => {
     const host = document.createElement("div"); document.body.append(host);
     const root = createRoot(host);
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-    const props = {
+    setReactActEnvironment(true);
+    const props = fake<RightPanelProps>({
       bot, bots: [bot], waiting: { items: [], doing: {} }, look: "original", status: { key: "idle", text: "Idle" }, results: [], watching: null, collapsed: false,
       onSelect() {}, onIgnore() {}, onOpenResult() {}, onOpenSubagent() {}, onUnsettle() {}, onSettings() {}, onCloseSettings() {}, onExpand() {},
       showingSettings: true, settingsPage: createElement("div", null, "page"),
-    } as unknown as RightPanelProps;
+    });
     await act(async () => root.render(createElement(RightPanel, props)));
     try {
       expect(host.querySelector(".detail-head")!.textContent).toBe("Math settings");
-    } finally { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; }
+    } finally { await act(async () => root.unmount()); host.remove(); setReactActEnvironment(false); }
   });
 });
 
@@ -54,21 +54,21 @@ it.each([
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   let botPrefs = view({ model: "opus", subagentModel: "sonnet", subagentEffort: "high", engines: ["claude", "codex", "agy"], codexWorkers: { model: "gpt-6.2-sol", effort: null, fast: null }, agyWorkerModel: "gemini-4" });
   const changes: unknown[] = [];
-  const client = { request: async (command: { type: string; subagentModel?: string; engine?: string }) => {
+  const client = fakeClient(async (command) => {
     if (command.type === "bot.settings") return botPrefs;
     if (command.type === "bot.configure") {
       changes.push(command);
-      botPrefs = { ...botPrefs, subagentModel: command.subagentModel ?? null };
+      botPrefs = { ...botPrefs, subagentModel: typeof command.subagentModel === "string" ? command.subagentModel : null };
       return botPrefs;
     }
     if (command.type === "engine.models" && command.engine === "claude") return {
       status: "ready", source: "Claude Code", models: [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }],
     };
     return null;
-  } } as unknown as Client;
+  });
   const render = (model: string) => act(async () => root.render(createElement(BotSettings, {
     bot, client, settings: settingsView({ agyWorkerModelDefault: "gemini-4", workerRoutes: { claude: { engine: "codex", model, effort: "medium" },
       agy: { engine: "agy", model: "gemini-route", effort: "medium" },
@@ -114,5 +114,5 @@ it.each([
     const codex = section("Codex");
     expect(codex.querySelector("details")).toBeNull();
     expect(codex.querySelector<HTMLSelectElement>(`select[aria-label="Codex ${lang === "en" ? "workers' model" : "Worker 模型"}"]`)?.value).toBe("gpt-6.2-sol");
-  } finally { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; }
+  } finally { await act(async () => root.unmount()); host.remove(); setReactActEnvironment(false); }
 });

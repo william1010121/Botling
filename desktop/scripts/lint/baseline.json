@@ -14,10 +14,10 @@
       "desktop/src|as-any": 8,
       "desktop/src|as-unknown-as": 35,
       "desktop/src|colon-any": 132,
-      "desktop/test|angle-any": 73,
-      "desktop/test|as-any": 819,
-      "desktop/test|as-unknown-as": 312,
-      "desktop/test|colon-any": 964
+      "desktop/test|angle-any": 68,
+      "desktop/test|as-any": 648,
+      "desktop/test|as-unknown-as": 270,
+      "desktop/test|colon-any": 903
     },
     "app-wiring": {},
     "bot-set-accessor": {},
@@ -612,7 +612,7 @@
     },
     "test-hygiene": {
       "fixed-wait": 30,
-      "read-src-text": 17
+      "read-src-text": 18
     }
   }
 }

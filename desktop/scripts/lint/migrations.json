@@ -1,7 +1,7 @@
 {
   "version": 1,
   "entries": [
-    { "id": "validation-typeof", "count": 674, "status": "open",
+    { "id": "validation-typeof", "count": 676, "status": "open",
       "concept": "validation",
       "old": { "pattern": "\\btypeof\\s+[A-Za-z_$][\\w$]*\\.[A-Za-z_$][\\w$]*\\s*(?:===|!==)\\s*[\"'](?:string|number|boolean)[\"']", "globs": ["desktop/src/**"] },
       "new": "Zod schema at wire, contract and file boundaries (Effect Schema only inside Effect pipelines)",
@@ -78,7 +78,7 @@
       "ownerCards": ["P13a", "P13b", "P13c", "P13d"],
       "started": "2026-12-01",
       "trigger": "The pattern lists today's plugin ids; a literal of a plugin added later is not counted until the list is extended." },
-    { "id": "whole-host-constructor", "count": 20, "status": "open",
+    { "id": "whole-host-constructor", "count": 10, "status": "open",
       "concept": "collaborator-host",
       "old": { "pattern": "constructor\\([^)]*\\bhost: (?:Core|Bot)\\b", "globs": ["desktop/src/core/**"] },
       "new": "a small XHost = Readonly<Pick<...>> declared in the collaborator's own file",
