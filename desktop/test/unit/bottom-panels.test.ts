@@ -81,7 +81,7 @@ describe("bottom panels on the app page", () => {
     };
     const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
     const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({ rightPanelPinned: true }), plugins: pluginsView, chat: { botId: BOT, messages: [], running: null, live: [] } };
-    const store = fake<WorkspaceStore>({ getView: () => view, getChatView: () => foreign<ReturnType<WorkspaceStore["getChatView"]>>(view), subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} });
+    const store = foreign<WorkspaceStore>({ getView: () => view, getChatView: () => foreign<ReturnType<WorkspaceStore["getChatView"]>>(view), subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} });
     const requests: Cmd[] = [];
     const client = fakeClient(
       vi.fn(async (command: Cmd) => {
@@ -155,7 +155,7 @@ describe("bottom panels on the app page", () => {
 });
 
 describe("where a plugin command runs", () => {
-  const plugins = fake<PluginsView>({
+  const plugins = foreign<PluginsView>({
     plugins: [{ name: "botling.terminal", parts: ["web", "host"], commands: [{ id: "botling.terminal.toggle", title: "Toggle", registered: true }] }],
     bottomPanels: [{ plugin: "botling.terminal", id: "botling.terminal.panel", title: "Terminal", toggle: "botling.terminal.toggle" }],
   });
