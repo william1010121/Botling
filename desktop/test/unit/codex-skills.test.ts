@@ -28,7 +28,7 @@ function rpc(roots: string[] = []) {
   const terminate = vi.fn(async () => ({ killed: [], forced: false }));
   const result = fixture.probe("codex-fixture", roots, {
     timeoutMs: 300,
-    spawn: () => ({ pid: 0, child: child as ManagedProcess["child"], terminate }),
+    spawn: () => ({ pid: 0, child: child as unknown as ManagedProcess["child"], terminate }),
   });
   const send = (id: number, result: unknown, error?: object) => child.stdout.write(JSON.stringify({ id, result, error }) + "\n");
   return { ...fixture, child, terminate, result, send };
