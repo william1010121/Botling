@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, mkdirSync } from "node:fs";
 import { copyFile, lstat, rename, rm } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { serveContentFile } from "../../main-v3/content-protocol";
+import { serveContentFile } from "./serve-file";
 import type { EntryRef, MessageOf } from "../../protocol";
 import { pinFile, type PinOptions } from "./pin";
 import type { ContentService } from "./service";

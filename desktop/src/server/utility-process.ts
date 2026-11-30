@@ -4,7 +4,7 @@
 import { dirname, join } from "node:path";
 import type { HostLauncher, HostProcess } from "../core/plugins/host-client";
 import { registerMemoryProbe } from "../core/memory-probes";
-import { PluginChildren } from "../main/plugin-children";
+import { PluginChildren } from "./plugin-children";
 import type { ElectronPortLike, ElectronUtilityContext, ElectronUtilityProcessLike } from "./packaged-electron";
 
 export interface UtilityHostLauncherOptions {

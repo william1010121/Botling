@@ -28,7 +28,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { Command, EventEnvelope, MessageView, ResultOf } from "../../src/contract";
 import { FeLink, MemoryFeStorage, type Dial } from "../../src/fe-link";
 import { ServerClient } from "../../src/main-v3/server-client";
-import { unixDial } from "../../src/main-v3/unix-dial";
+import { unixDial } from "../../src/server/unix-dial";
 import { NOTICE_ID } from "../../src/main-v3/renderer-adapter";
 import { decodeFrame, encodeFrame, type Entry, type Message, type MessageOf, type Slot } from "../../src/protocol";
 import { WorkspaceStore } from "../../src/renderer/store";

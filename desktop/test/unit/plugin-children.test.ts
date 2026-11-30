@@ -1,12 +1,12 @@
 // Phase 5c: plugins' child processes in a utility-process plugin host. The host's wrapper puts each
 // child a plugin starts in a process group of its own and reports it (src/host/children.ts); main
-// ends those groups with the host (src/main/plugin-children.ts). Real processes, macOS/Linux.
+// ends those groups with the host (src/server/plugin-children.ts). Real processes, macOS/Linux.
 import { describe, expect, it } from "vitest";
 import * as childProcess from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { containChildren } from "../../src/host/children";
-import { PluginChildren } from "../../src/main/plugin-children";
+import { PluginChildren } from "../../src/server/plugin-children";
 import { tempDir, until } from "../helpers";
 
 const posix = process.platform !== "win32";

@@ -32,7 +32,7 @@ import { SITE_TOOLS_FOLDER } from "../core/site-tools-guard";
 import { BrowserBotHost } from "./browser-bot-host";
 import { parseBrowserBotRequest } from "../browser-bot";
 import { BROWSER_CHANNEL, parseBrowserUp } from "../browser-wire";
-import { previewResponse } from "./preview-response";
+import { previewResponse } from "../server/content/serve-file";
 import { reportNeedsMark, resolveReportTheme, themeHtml, type ReportTheme } from "./report-theme";
 import { themeSourceFor, windowBackground, type AppTheme } from "./app-theme";
 import {InputTraceWriter,syntheticTraceContext,acceptTraceIPC} from "./input-trace";
