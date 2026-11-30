@@ -125,7 +125,7 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
       ["plugin:notes-helper", pluginRow(HASH_1)],
       ["plugin:other", pluginRow(HASH_OTHER)],
     ]);
-    const bridge = makeAdapterBridge(adapter as unknown as { request(cmd: Command, via?: { plugin: string }): Promise<unknown> });
+    const bridge = makeAdapterBridge(adapter);
     const client = new Client(bridge);
     const broker = new FrameBroker(window, { name: "m5-12b test" });
     cleanups.push(() => { broker.dispose(); });
@@ -176,9 +176,7 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
     expect(server.copies[3].via).toEqual({ plugin: "notes-helper", codeHash: HASH_2 });
 
     // 5. Spoofed cmd.name ("other") still gets attributed to via.plugin ("notes-helper") + HASH_2, never "other".
-    await (adapter as unknown as {
-      request(cmd: Command, via?: { plugin: string }): Promise<unknown>;
-    }).request(
+    await adapter.request(
       { type: "plugins.call", name: "other", method: "steal", params: null, from: "frame" },
       { plugin: "notes-helper" },
     );
@@ -191,7 +189,7 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
         if (cmd.type === "plugins.approvalAsk") {
           return Promise.resolve({ ok: true, result: { needsApproval: { command: "echo hi", folder: "/tmp/p", card: "c", detail: null } } });
         }
-        return (adapter as unknown as { request(c: Command, v?: { plugin: string }): ReturnType<RendererAdapter["request"]> }).request(cmd, via);
+        return adapter.request(cmd, via);
       },
     });
     const approvalClient = new Client(approvalBridge);
@@ -236,16 +234,12 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
     await flush();
 
     // Without via -> submitted without via key (2.x/shell call).
-    const plainRes = await (sc as unknown as {
-      request(cmd: Command, id?: string, via?: { plugin: string }): Promise<unknown>;
-    }).request({ type: "chat.react", botId: BOT, messageId: "m1", emoji: "👍", present: true }, "w1.1");
+    const plainRes = await sc.request({ type: "chat.react", botId: BOT, messageId: "m1", emoji: "👍", present: true }, "w1.1");
     expect(plainRes).toMatchObject({ ok: true });
     expect("via" in server.copies[0]).toBe(false);
 
     // With via when no plugin: row exists -> refused locally with exact message, nothing sent.
-    const refused = await (sc as unknown as {
-      request(cmd: Command, id?: string, via?: { plugin: string }): Promise<unknown>;
-    }).request({ type: "plugins.call", name: "notes-helper", method: "ping", params: null, from: "frame" }, "w1.2", { plugin: "notes-helper" });
+    const refused = await sc.request({ type: "plugins.call", name: "notes-helper", method: "ping", params: null, from: "frame" }, "w1.2", { plugin: "notes-helper" });
     expect(refused).toMatchObject({
       ok: false,
       error: { code: "forbidden", message: "not sent: the plugin is not installed on this machine" },
@@ -343,7 +337,7 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
 
     // Missing plugin:<name> row (including JS object-property name like "constructor")
     for (const missingName of ["not-installed", "constructor"]) {
-      const missing = await (adapter as unknown as { request(cmd: Command, via?: { plugin: string }): Promise<unknown> }).request(
+      const missing = await adapter.request(
         { type: "plugins.call", name: missingName, method: "m", params: null, from: "frame" },
         { plugin: missingName },
       );
@@ -373,7 +367,7 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
     const malformedAdapter = new RendererAdapter({ link: malformedPort, clock: new FakeClock(), emit: () => undefined });
     malformedAdapter.start();
     cleanups.push(() => malformedAdapter.stop());
-    const broken = await (malformedAdapter as unknown as { request(cmd: Command, via?: { plugin: string }): Promise<unknown> }).request(
+    const broken = await malformedAdapter.request(
       { type: "plugins.call", name: "broken", method: "m", params: null, from: "frame" },
       { plugin: "broken" },
     );
@@ -384,7 +378,7 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
 
     // Null table (real FeLink before own rows arrive: link.table(own) is null)
     const { adapter: nullTableAdapter } = await setupAdapterWithPluginTable(null);
-    const noTable = await (nullTableAdapter as unknown as { request(cmd: Command, via?: { plugin: string }): Promise<unknown> }).request(
+    const noTable = await nullTableAdapter.request(
       { type: "plugins.call", name: "valid", method: "m", params: null, from: "frame" },
       { plugin: "valid" },
     );
@@ -397,7 +391,7 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
     expect(link.pending()).toHaveLength(0);
 
     // Reads with via -> refused fail-closed, never forwarded as req
-    const readWithVia = await (adapter as unknown as { request(cmd: Command, via?: { plugin: string }): Promise<unknown> }).request(
+    const readWithVia = await adapter.request(
       { type: "chat.snapshot" },
       { plugin: "valid" },
     );
@@ -423,7 +417,7 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
     await flush();
 
     // Before the attached server's own rows arrive, resolveVia refuses locally.
-    const beforeRows = await (adapter as unknown as { request(cmd: Command, via?: { plugin: string }): Promise<unknown> }).request(
+    const beforeRows = await adapter.request(
       { type: "plugins.tileImages", name: "notes-helper", botId: BOT, data: "{}" },
       { plugin: "notes-helper" },
     );
@@ -446,15 +440,15 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
     await flush();
 
     // tileImages, approvalAsk, and noteSnapshot carry { plugin, codeHash: HASH_1 } through real FeLink.
-    await (adapter as unknown as { request(cmd: Command, via?: { plugin: string }): Promise<unknown> }).request(
+    await adapter.request(
       { type: "plugins.tileImages", name: "notes-helper", botId: BOT, data: "{}" },
       { plugin: "notes-helper" },
     );
-    await (adapter as unknown as { request(cmd: Command, via?: { plugin: string }): Promise<unknown> }).request(
+    await adapter.request(
       { type: "plugins.approvalAsk", name: "notes-helper", botId: BOT, command: "ls", folder: "/tmp" },
       { plugin: "notes-helper" },
     );
-    await (adapter as unknown as { request(cmd: Command, via?: { plugin: string }): Promise<unknown> }).request(
+    await adapter.request(
       { type: "plugins.noteSnapshot", name: "notes-helper", botId: BOT, rect: { x: 0, y: 0, width: 10, height: 10 } },
       { plugin: "notes-helper" },
     );
@@ -477,7 +471,7 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
       more: false,
     });
     await flush();
-    await (adapter as unknown as { request(cmd: Command, via?: { plugin: string }): Promise<unknown> }).request(
+    await adapter.request(
       { type: "plugins.call", name: "notes-helper", method: "ping", params: null, from: "frame" },
       { plugin: "notes-helper" },
     );
@@ -494,7 +488,7 @@ describe("M5-12b: frame broker attribution -> via on outbox items", () => {
       more: false,
     });
     await flush();
-    const afterTombstone = await (adapter as unknown as { request(cmd: Command, via?: { plugin: string }): Promise<unknown> }).request(
+    const afterTombstone = await adapter.request(
       { type: "plugins.call", name: "notes-helper", method: "ping", params: null, from: "frame" },
       { plugin: "notes-helper" },
     );
