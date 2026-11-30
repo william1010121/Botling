@@ -25,14 +25,18 @@ it.each([false,true])('Core.shutdown settles every participant before rejecting 
   f.delayed.resolve();f.plugins.resolve();expect(await outcome).toBeInstanceOf(Error);
 });
 it.each([false,true])('actual main signal boundary waits, exits once and reports failure (failure=%s)',async failed=>{
-  const pending=deferred(), handlers=new Map<string,()=>void>(), exit=vi.fn(), write=vi.fn();
+  const pending=deferred(), disposing=deferred(), handlers=new Map<string,()=>void>(), exit=vi.fn(), write=vi.fn();
+  const startedDisposing=deferred();
+  const disposeAppRuntime=vi.fn(()=>{startedDisposing.resolve();return disposing.promise;});
   const core={shutdown:vi.fn(async()=>{await pending.promise;if(failed)throw new Error('checkpoint failed');})};
   // Execute the actual entrypoint's signal wiring with inert process endpoints, never process.exit.
   const source=readFileSync(join(desktop,'src/core/main.ts'),'utf8');
-  runInNewContext(source.slice(source.lastIndexOf('let quitting = false;')), {core,process:{on:(name:string,fn:()=>void)=>handlers.set(name,fn),exit,stderr:{write}}});
+  runInNewContext(source.slice(source.lastIndexOf('let quitting = false;')), {core,disposeAppRuntime,process:{on:(name:string,fn:()=>void)=>handlers.set(name,fn),exit,stderr:{write}}});
   handlers.get('SIGTERM')!();handlers.get('SIGINT')!();
   expect(exit).not.toHaveBeenCalled();expect(core.shutdown).toHaveBeenCalledOnce();
-  pending.resolve();await new Promise(setImmediate);
+  pending.resolve();await startedDisposing.promise;
+  expect(disposeAppRuntime).toHaveBeenCalledOnce();expect(exit).not.toHaveBeenCalled();
+  disposing.resolve();await new Promise(setImmediate);
   expect(exit).toHaveBeenCalledExactlyOnceWith(failed?1:0);
   if(failed)expect(write.mock.calls.flat().join('')).toContain('checkpoint failed');else expect(write).not.toHaveBeenCalled();
 });
@@ -43,7 +47,7 @@ it('actual stdin-close wiring waits for Core participants and uses the shared no
   const closeStart=source.indexOf('  lines.on("close",');
   const closeLine=source.slice(closeStart,source.indexOf('\n',closeStart));
   runInNewContext(closeLine+'\n'+source.slice(source.lastIndexOf('let quitting = false;')),{
-    core:f.core, lines:{on:(name:string,fn:()=>void)=>handlers.set(name,fn)},
+    core:f.core, disposeAppRuntime:async()=>{}, lines:{on:(name:string,fn:()=>void)=>handlers.set(name,fn)},
     process:{on:(name:string,fn:()=>void)=>handlers.set(name,fn),exit,stderr:{write}},
   });
   handlers.get('close')!();handlers.get('SIGTERM')!();
