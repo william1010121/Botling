@@ -1,4 +1,5 @@
 // BotWorkers (M7-S49): app-managed workers, worker ledger projection, call-in work routes, and subagent item bookkeeping.
+import { workerModelOrHead } from "../../contract/worker-default-model";
 import { existsSync } from "node:fs";
 import { join, basename } from "node:path";
 import { type SubagentRowView, type Event } from "../../contract";
@@ -445,10 +446,10 @@ export class BotWorkers {
       defaults: () => {
         if (pipeline) return { model: pipeline.step.model, effort: pipeline.step.effort };
         const choices = this.owner.choices();
-        if (engine === "agy") return { model: choices.agyWorkerModel ?? this.owner.settingsView().agyModel ?? null, effort: choices.agyWorkerEffort ?? choices.efforts.agy };
+        if (engine === "agy") return { model: workerModelOrHead(choices.agyWorkerModel, this.owner.settingsView().agyModel), effort: choices.agyWorkerEffort ?? choices.efforts.agy };
         const { workerModel, workerEffort } = codexWorkerConfig(choices.codexWorkers);
         const headEffort = choices.efforts.codex;
-        return { model: workerModel ?? this.ctx.heads.codexModel, effort: workerEffort ?? (headEffort === "max" ? "xhigh" : headEffort) };
+        return { model: workerModelOrHead(workerModel, this.ctx.heads.codexModel), effort: workerEffort ?? (headEffort === "max" ? "xhigh" : headEffort) };
       },
     });
   }

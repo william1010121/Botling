@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import type { CodexItem, WorkerDependency } from "../agent/codex";
 import { movedTaskError, type WorkerHost, type WorkerInfo, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
 import type { Engine } from "../heads";
+import { defaultWorkerRoute } from "../../contract/worker-default-model";
 import { ROUTE_MODEL_EFFORT, type HandoffArgs, type HandoffRequest, type RecoverResult, type WorkerAdapter } from "./adapter";
 import { classifyRun, ENGINE_NAMES, INTERRUPTED_REPORT } from "./classify";
 import type { WorkerAdapterKind, WorkerEvent } from "./events";
@@ -460,15 +461,15 @@ export class WorkerCore implements WorkerHost {
 
   /** Resolve the destination before the provider validates its own arguments. Continuations use the ledger. */
   route(args: HandoffArgs, coordinatorModel?: string | null) {
-    const fallback = this.options.workerRoute?.();
     const coordinator = this.options.adapters[0]!.engine;
-    const engine = args.engine === undefined ? fallback?.engine ?? coordinator : args.engine;
+    const fallback = defaultWorkerRoute(coordinator, this.options.workerRoute?.());
+    const engine = args.engine === undefined ? fallback.engine : args.engine;
     const adapter = this.options.adapters.find(candidate => candidate.engine === engine && candidate.kind !== "component-editor");
     if (!adapter) throw new Error("Unsupported worker engine.");
-    const route = fallback?.engine === engine ? fallback : undefined;
+    const route = fallback.engine === engine ? fallback : undefined;
     const model = args.model ?? route?.model;
     // 3.2.3 routes omit effort and keep the original adapter fallback. Edited routes carry an explicit effort or null.
-    const configured = fallback?.effort !== undefined;
+    const configured = fallback.effort !== undefined;
     const compareInheritedModel = route?.effort && !route.model && typeof args.model === "string";
     const alternateDefaults = configured && (adapter.kind === "codex-thread" || compareInheritedModel)
       ? this.options.alternateWorkerDefaults?.(adapter.engine) : undefined;

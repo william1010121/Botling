@@ -208,6 +208,16 @@ const pick = (select: HTMLSelectElement, value: string) => { select.value = valu
 afterEach(() => setComposerHost(null));
 
 describe("the ⚙ popover", () => {
+  it("shows the dispatch model from the primary head's app route beside the bot's engine choices", async () => {
+    setLanguage("zh-Hant");
+    const { panel } = await popover({}, settings({
+      workerRoutes: { claude: { engine: "codex", model: "gpt-6.2-sol", effort: "medium" } },
+    }));
+    expect(panel().querySelector(".session-status")?.textContent).toContain("預設（gpt-6.2-sol）");
+    expect(panel().querySelector('.session-status [role="img"]')?.getAttribute("aria-label")).toBe("Codex");
+    expect(panel().querySelector<HTMLSelectElement>('[data-field="claude.workers.model"]')?.value).toBe("sonnet");
+  });
+
   it("shows the button only where the app can read and write the bot's settings", () => {
     const session = new SessionSettings(document.createElement("div"));
     setComposerHost(null);

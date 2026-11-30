@@ -3,9 +3,11 @@
 // marked); each engine has "Use app defaults". Changing the app's defaults is Settings → Models & workers.
 import React, { useEffect, useState } from "react";
 import type { BotSettingsView, BotView, SettingsView } from "../contract";
+import { defaultWorkerModel } from "../contract/worker-default-model";
 import type { Client } from "./client";
 import { ModelPicker, useModelDiscovery } from "./ModelPicker";
 import { BotSkills } from "./BotSkills";
+import { ENGINE_ICONS } from "../../../Web/src/engine-icons";
 import { BotExternalMcp } from "./BotExternalMcp";
 import { Group, Row, SelectSetting, Toggle, claudeCustom, effortOptions, why } from "./settings-controls";
 import { choiceLabel, defaultsChange, sameAsHead, engineChoices, ENGINE_NAMES, FIELD_LABELS, type ChoiceRow, type ConfigureChange, type EngineId } from "./bot-defaults";
@@ -44,6 +46,12 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
   if (!view) return null;
   const two = view.engines.length > 1;
   const workers = view.codexWorkers ?? { model: null, effort: null, fast: null };
+  const routes = settings ? settings.workerRoutes : view.workerRoutes;
+  const zh = settings?.effectiveLanguage === "zh-Hant";
+  const modelName = (engine: EngineId, id: string) => {
+    const found = discovery[engine].result;
+    return found?.status === "ready" ? found.models.find((model) => model.id === id)?.name : undefined;
+  };
   /** The control of one row: what it shows and the change it makes. */
   const control = (row: ChoiceRow): React.ReactNode => {
     const name = ENGINE_NAMES[row.engine];
@@ -52,8 +60,7 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
     const effort = (blank: string, onChange: (level: BotSettingsView["effort"]) => void) =>
       <SelectSetting label={label} blank={blank} options={effortOptions(row.engine)} value={value} onChange={(level) => onChange(level as BotSettingsView["effort"])} />;
     // What "Same as head" is in this bot: its head's model (by the engine's own name for it) or effort.
-    const modelName = (id: string) => { const found = discovery[row.engine].result; return found?.status === "ready" ? found.models.find((m) => m.id === id)?.name : null; };
-    const head = (field: "workerModel" | "workerEffort") => sameAsHead(view, row.engine, field, modelName);
+    const head = (field: "workerModel" | "workerEffort") => sameAsHead(view, row.engine, field, (id) => modelName(row.engine, id));
     switch (`${row.engine}.${row.field}`) {
       // Models: what the engine reports, with its loading state, Refresh and a saved ID kept when the list lacks it.
       case "claude.model": return <ModelPicker label={label} blank="Claude default" discovery={discovery.claude} value={value} custom={claudeCustom} onChange={(model) => configure({ model })} />;
@@ -91,6 +98,10 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
       {view.engines.map((engine) => {
         const rows = engineChoices(view, settings, engine);
         const own = rows.some((row) => row.own);
+        const worker = defaultWorkerModel(engine, routes?.[engine], view);
+        const workerName = worker.model
+          ? modelName(worker.engine, worker.model) ?? choiceLabel(worker.engine, "model", worker.model)
+          : zh ? "引擎預設" : "Engine default";
         return (
           <Group key={engine} title={ENGINE_NAMES[engine]} className="bot-engine"
             action={<>
@@ -100,6 +111,12 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
                 : <span className="settings-hint">Follows app defaults</span>}</span>}
             </>}
             note={engine === "agy" ? "ACP uses single-action approval cards and app-managed tools. Native agents, workflows and global plugins are disabled." : engine === "codex" ? "Workers’ choices are used from the Codex head’s next wake." : undefined}>
+            <Row label={zh ? "派工模型" : "Dispatch model"}
+              hint={zh ? "派工時未指定引擎與模型即使用此預設" : "Used when a handoff leaves the engine and model unspecified"}>
+              <span role="img" aria-label={ENGINE_NAMES[worker.engine]} title={ENGINE_NAMES[worker.engine]}
+                dangerouslySetInnerHTML={{ __html: ENGINE_ICONS[worker.engine] }} />
+              <span className="settings-tag">{zh ? `預設（${workerName}）` : `Default (${workerName})`}</span>
+            </Row>
             {rows.map((row) => (
               <Row key={row.field} label={FIELD_LABELS[row.field]} className={row.own ? "own" : undefined}
                 hint={!settings ? undefined : row.own ? `Own · app default: ${choiceLabel(engine, row.field, row.appDefault)}` : "App default"}>

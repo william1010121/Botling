@@ -6,6 +6,9 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import { RightPanel, type RightPanelProps } from "../../src/renderer/RightPanel";
+import { BotSettings } from "../../src/renderer/BotPanelSettings";
+import { settingsView } from "../../src/core/settings";
+import type { Client } from "../../src/renderer/client";
 import { sameAsHead } from "../../src/renderer/bot-defaults";
 import type { BotSettingsView, BotView } from "../../src/contract";
 
@@ -42,4 +45,25 @@ describe("the settings page's header", () => {
       expect(host.querySelector(".detail-head")!.textContent).toBe("Math settings");
     } finally { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; }
   });
+});
+
+it("shows the live dispatch default separately from the engine's editable worker model", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  const botPrefs = view({ model: "opus", subagentModel: "sonnet" });
+  const client = { request: async ({ type }: { type: string }) => type === "bot.settings" ? botPrefs : null } as unknown as Client;
+  const render = (model: string) => act(async () => root.render(createElement(BotSettings, {
+    bot, client, settings: settingsView({ workerRoutes: { claude: { engine: "codex", model, effort: "medium" } } }, "zh-Hant"),
+  })));
+  try {
+    await render("gpt-6.2-sol");
+    const row = [...host.querySelectorAll(".settings-row")].find((node) => node.textContent?.includes("派工模型"));
+    expect(row?.textContent).toContain("預設（gpt-6.2-sol）");
+    expect(row?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Codex");
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="Claude workers\' model"]')?.value).toBe("sonnet");
+    await render("gpt-6.2-astra");
+    expect(row?.textContent).toContain("預設（gpt-6.2-astra）");
+  } finally { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; }
 });

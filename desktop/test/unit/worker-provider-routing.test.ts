@@ -7,7 +7,8 @@ import { AgyWorkers } from "../../src/core/agent/agy-workers";
 import { ClaudeWorkers } from "../../src/core/agent/claude-workers";
 import { CodexSession, CodexThreads, type CodexOutput } from "../../src/core/agent/codex";
 import { WorkerCore, type WorkerAdapter, type WorkerCoreFactory } from "../../src/core/worker-core";
-import { WorkerRoute } from "../../src/contract/views-settings";
+import { BotSettingsView, WorkerRoute } from "../../src/contract/views-settings";
+import { defaultWorkerModel } from "../../src/contract/worker-default-model";
 import { applySetting, launchSettings, readSettings, writeSettings } from "../../src/core/settings";
 import { mainProfile } from "../../src/core/store/workspace";
 import { ProcessLedger } from "../../src/core/process/ledger";
@@ -156,15 +157,20 @@ it.each(["claude", "agy"] as const)("sends the %s head's Codex model and effort 
     const turn = wire().find(row => row.thread === start.thread && row.kind === "turn-settings")!;
     const launched = { model: JSON.parse(start.text).model, effort: JSON.parse(turn.text).effort };
     const row = bot.workers.workerViews.get(receipt.task_id);
-    expect(row?.engineData.model).toBe(launched.model);
+    expect(row).toBeDefined();
+    // The ledger keeps handoff overrides. An inherited model is only materialized on the worker wire.
+    if (row?.engineData.model !== undefined) expect(row.engineData.model).toBe(launched.model);
     if (row?.engineData.effort !== undefined) expect(row.engineData.effort).toBe(launched.effort);
     return launched;
   };
   try {
     const { model, effort } = routes[coordinator];
     const other = "gpt-6.2-astra";
-    bot.configure({ codexWorkers: { model: other, effort: "low", fast: false } });
-    expect(await dispatch({})).toEqual({ model, effort });
+    const prefs = BotSettingsView.parse(bot.configure({ codexWorkers: { model: other, effort: "low", fast: false } }));
+    expect(prefs.codexWorkers?.model).toBe(other);
+    const shown = defaultWorkerModel(coordinator, prefs.workerRoutes?.[coordinator], prefs);
+    expect(shown).toEqual({ engine: "codex", model });
+    expect(await dispatch({})).toEqual({ model: shown.model, effort });
     expect(await dispatch({ model })).toEqual({ model, effort });
     const alias = coordinator === "claude" ? "Luna" : "Sol";
     expect(await dispatch({ model: alias })).toEqual({ model, effort });
@@ -172,6 +178,10 @@ it.each(["claude", "agy"] as const)("sends the %s head's Codex model and effort 
     expect(await dispatch({ model: other })).toEqual({ model: other, effort: "low" });
     expect(await dispatch({ model: other, effort: "xhigh" })).toEqual({ model: other, effort: "xhigh" });
     writeSettings(settings, { workerRoutes: { [coordinator]: { engine: "codex", model: null, effort } } });
+    const updated = bot.settingsView();
+    const inherited = defaultWorkerModel(coordinator, updated.workerRoutes?.[coordinator], updated);
+    expect(inherited).toEqual({ engine: "codex", model: other });
+    expect(await dispatch({})).toEqual({ model: inherited.model, effort });
     expect(await dispatch({ model: other })).toEqual({ model: other, effort });
     expect(await dispatch({ model })).toEqual({ model, effort: "low" });
     writeSettings(settings, { workerRoutes: { [coordinator]: { engine: "codex", model: alias, effort } } });
