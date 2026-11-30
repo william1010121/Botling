@@ -3,14 +3,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { ContractError } from "../../contract";
-import type { WorkflowStatus, WorkflowPlanView, WorkflowPlanningFailure } from "../../contract/workflow";
+import type { PipelineCardView, WorkflowStatus, WorkflowPlanView, WorkflowPlanningFailure } from "../../contract/workflow";
 import type { ModelDiscovery, ModelEngine } from "../../contract/model-discovery";
 import { pipelineCapabilities } from "../agent/pipeline-access";
 import { writeFileAtomic } from "../durable/atomic";
 import type { WorkerCore, WorkerLedgerRecord } from "../worker-core";
 import { monitorStateSchema, type MonitorEvent } from "./monitor";
-import { pipelineText } from "./report";
-import { PipelineRunner, pipelineRun, type PipelineRun } from "./runner";
+import { pipelineText, UNCONFIRMED_RESTART, UNCONFIRMED_SHUTDOWN } from "./report";
+import { PipelineRunner, pipelineRun, retryablePipelineSteps, type PipelineRun } from "./runner";
 import { pipelineScope } from "./scope";
 import { pipelinePlanSchema, preflightPipeline, validateGraph, type ResolvedStep } from "./spec";
 import type { PipelineTool } from "./tools";
@@ -24,17 +24,27 @@ const savedRun = z.object({
     state: z.enum(["waiting", "running", "done", "failed", "skipped", "cancelled"]),
     result: z.string().max(2_000).nullable(),
     monitor: monitorStateSchema.optional(),
+    unconfirmed: z.enum(["restart", "shutdown"]).optional(),
   }).strict()).min(1).max(16),
   report: z.string().optional(),
 }).strict();
 const savedEntry = z.object({
   owner: z.string(), scope: z.object({ path: z.string(), identity: z.string() }).strict(),
   expires: z.number().finite(), requested: z.boolean(), run: savedRun,
+  retryOf: token.optional(),
   workflow: z.object({ request: token, goal: z.string().min(1).max(4_000), startedAt: z.number().finite().optional(),
     endedAt: z.number().finite().optional() }).strict().optional(),
 }).strict();
 type Entry = z.output<typeof savedEntry>;
 type Scope = Entry["scope"];
+
+/** Declining a retry leaves the last executed result available for a fresh review. */
+function retrySource(entry: Entry, entries: ReadonlyMap<string, Entry>): Entry {
+  while (entry.retryOf && (entry.run.state === "denied" || entry.run.state === "expired")) {
+    entry = entries.get(entry.retryOf)!;
+  }
+  return entry;
+}
 type Card = { close(outcome: string): void };
 export interface PipelineOwner {
   folder(): string;
@@ -57,6 +67,7 @@ export class PipelineService {
   private readonly drafts = new Map<string, WorkflowDraft>();
   private readonly versions = new Map<string, string>();
   private readonly watchers = new Map<string, Set<() => void>>();
+  private readonly retries = new Map<string, string>();
   private readonly entries = new Map<string, Entry>();
   private readonly runners = new Map<string, PipelineRunner>();
   private readonly cards = new Map<string, Card>();
@@ -82,14 +93,40 @@ export class PipelineService {
     try {
       saved = z.object({ version: z.literal(1), entries: z.array(savedEntry) }).strict().parse(JSON.parse(raw)).entries;
       if (new Set(saved.map(entry => entry.run.id)).size !== saved.length) throw new Error();
-      for (const { run } of saved) {
+      const preceding = new Map<string, Entry>();
+      const retried = new Set<string>();
+      for (const entry of saved) {
+        const { run, retryOf } = entry;
+        // Older runs recorded these safety failures in the result before the ledger had a flag.
+        for (const row of run.steps) {
+          if (row.state !== "failed" || row.unconfirmed) continue;
+          if (row.result === UNCONFIRMED_RESTART) row.unconfirmed = "restart";
+          if (row.result === UNCONFIRMED_SHUTDOWN) row.unconfirmed = "shutdown";
+        }
+        if (retryOf) {
+          const parent = preceding.get(retryOf);
+          const source = parent && retrySource(parent, preceding);
+          const steps = source && retryablePipelineSteps(source.run);
+          if (!parent || !source || !steps?.length || retried.has(retryOf) || entry.workflow || !entry.requested ||
+              entry.owner !== parent.owner || entry.scope.path !== parent.scope.path || entry.scope.identity !== parent.scope.identity ||
+              JSON.stringify(run.plan) !== JSON.stringify(parent.run.plan)) throw new Error();
+          const rerunning = new Set(steps.map(step => step.id));
+          const oldWorkers = new Set([...parent.run.steps, ...source.run.steps].map(step => step.workerId));
+          if (run.steps.some((row, index) => rerunning.has(row.id) ? oldWorkers.has(row.workerId) :
+            JSON.stringify(row) !== JSON.stringify(source.run.steps[index]))) throw new Error();
+          retried.add(retryOf);
+        }
+        preceding.set(run.id, entry);
         validateGraph(run.plan.steps, run.plan.report);
         if (run.steps.length !== run.plan.steps.length || run.steps.some((row, i) => row.id !== run.plan.steps[i]?.id ||
               (row.monitor && (!run.plan.steps[i]?.monitor || (row.state === "done" && !row.monitor.reason)))) ||
             new Set(run.steps.map(row => row.workerId)).size !== run.steps.length) throw new Error();
       }
     } catch { throw new Error("Pipeline state could not be validated."); }
-    for (const entry of saved) this.entries.set(entry.run.id, entry);
+    for (const entry of saved) {
+      this.entries.set(entry.run.id, entry);
+      if (entry.retryOf) this.retries.set(entry.retryOf, entry.run.id);
+    }
     this.accepting = true;
     for (const entry of saved) {
       if (entry.run.state === "ready") {
@@ -146,8 +183,11 @@ export class PipelineService {
     }
   }
 
-  async workflowStatus(owner: string, request?: string, after?: string): Promise<WorkflowStatus> {
-    const view = this.workflowView(owner, request);
+  async workflowStatus(owner: string, request?: string, after?: string, inline?: true): Promise<WorkflowStatus> {
+    const read = () => inline
+      ? request ? this.inlineView(owner, request) : { kind: "unavailable" as const, version: "" }
+      : this.workflowView(owner, request);
+    const view = read();
     if (!request || view.version !== after || view.kind === "unavailable") return view;
     await new Promise<void>(resolve => {
       const set = this.watchers.get(request) ?? new Set();
@@ -161,12 +201,15 @@ export class PipelineService {
       const timer = setTimeout(finish, WATCH_TIMEOUT);
       set.add(finish);
     });
-    return this.workflowView(owner, request);
+    return read();
   }
 
-  async workflowAction(owner: string, request: string, action: "approve" | "cancel"): Promise<WorkflowStatus> {
+  async workflowAction(owner: string, request: string, action: "approve" | "cancel" | "request" | "cancel-inline" | "retry"): Promise<WorkflowStatus> {
     if (!this.accepting) throw new ContractError("conflict", "Pipelines are unavailable.");
     this.requireOwner(owner);
+    if (action === "request" || action === "cancel-inline" || action === "retry") {
+      return this.inlineAction(owner, request, action);
+    }
     const entry = this.workflowEntry(owner, request);
     if (!entry) throw new ContractError("not_found", "No such workflow review.");
     if (action === "approve") {
@@ -179,12 +222,81 @@ export class PipelineService {
     return this.workflowView(owner, request);
   }
 
+  private inlineEntry(owner: string, id: string): Entry | undefined {
+    const entry = this.entries.get(id);
+    return entry?.owner === owner && !entry.workflow ? entry : undefined;
+  }
+
+  private rootId(entry: Entry): string {
+    while (entry.retryOf) entry = this.entries.get(entry.retryOf)!;
+    return entry.run.id;
+  }
+
+  private inlineView(owner: string, root: string): WorkflowStatus {
+    let entry = this.inlineEntry(owner, root);
+    if (!entry || entry.retryOf) return { kind: "unavailable", version: "" };
+    let next: string | undefined;
+    while ((next = this.retries.get(entry.run.id))) entry = this.entries.get(next)!;
+    const { run, requested, retryOf } = entry;
+    const source = retrySource(entry, this.entries).run;
+    const plan = this.planView(entry, root, "Workflow");
+    const retrySteps = retryOf && run.state === "ready"
+      ? retryablePipelineSteps(retrySource(this.entries.get(retryOf)!, this.entries).run).map(step => step.id) : undefined;
+    const base = { attempt: run.id, plan, retrySteps };
+    const { state, steps, report } = source;
+    let pipeline: PipelineCardView;
+    if (state === "ready") pipeline = { ...base, state, approvalRequested: requested };
+    else if (state === "denied" || state === "expired") pipeline = { ...base, state };
+    else pipeline = { ...base, state, run: { state, plan, steps, report: report ?? null },
+      canRetry: retryablePipelineSteps(source).length > 0 };
+    return { kind: "pipeline", pipeline, version: this.versions.get(root) ?? run.id };
+  }
+
+  private async inlineAction(owner: string, id: string, action: "request" | "cancel-inline" | "retry"): Promise<WorkflowStatus> {
+    const entry = this.inlineEntry(owner, id);
+    if (!entry) throw new ContractError("not_found", "No such inline workflow.");
+    const root = this.rootId(entry);
+    if (action === "request" && !entry.retryOf) {
+      await this.tool(owner, "app_pipeline_run", { pipeline_id: id }, () => true);
+    } else if (action === "cancel-inline" && (entry.run.state === "running" || entry.run.state === "cancelling")) {
+      await this.tool(owner, "app_pipeline_cancel", { pipeline_id: id }, () => true);
+    } else if (action === "retry") {
+      const idOfRetry = this.retries.get(id);
+      const pending = idOfRetry && this.entries.get(idOfRetry);
+      if (!idOfRetry) this.requestRetry(entry);
+      else if (pending && pending.run.state === "ready" && pending.expires > Date.now() && !this.cards.has(idOfRetry)) {
+        this.assertScope(owner, pending.scope);
+        this.showCard(pending);
+      }
+    }
+    return this.inlineView(owner, root);
+  }
+
+  private requestRetry(entry: Entry): void {
+    const source = retrySource(entry, this.entries).run;
+    const pending = retryablePipelineSteps(source);
+    if (!pending.length) throw new ContractError("conflict", "This pipeline cannot be retried.");
+    this.assertScope(entry.owner, entry.scope);
+    const ids = new Set(pending.map(step => step.id));
+    const run = pipelineRun(entry.run.plan);
+    const preserved = new Map(source.steps.map(row => [row.id, row]));
+    run.steps = run.steps.map(row => ids.has(row.id) ? row : structuredClone(preserved.get(row.id)!));
+    const retry: Entry = { ...entry, run, requested: true, retryOf: entry.run.id, expires: Date.now() + PLAN_LIFETIME };
+    this.persist(retry);
+    this.expire(retry);
+    this.showCard(retry);
+  }
+
   private workflowEntry(owner: string, request: string): Entry | undefined {
     return [...this.entries.values()].find(entry => entry.owner === owner && entry.workflow?.request === request);
   }
 
   private workflowPlan(entry: Entry): WorkflowPlanView {
-    return { id: entry.workflow!.request, goal: entry.workflow!.goal, workspace: entry.scope.path, steps: this.view(entry).plan.steps };
+    return this.planView(entry, entry.workflow!.request, entry.workflow!.goal);
+  }
+
+  private planView(entry: Entry, id: string, goal: string): WorkflowPlanView {
+    return { id, goal, workspace: entry.scope.path, steps: this.view(entry).plan.steps };
   }
 
   private workflowView(owner: string, request?: string): WorkflowStatus {
@@ -238,6 +350,7 @@ export class PipelineService {
     const entry = this.entries.get(parsed.data.pipeline_id);
     if (!entry || entry.owner !== owner) throw new Error("Unknown pipeline_id.");
     if (name === "app_pipeline_run") {
+      if (entry.retryOf) throw new Error("Review this retry in the native approval card.");
       if (entry.workflow && entry.run.state === "ready") throw new Error("Approve this plan in the Workflow review.");
       if (entry.run.state === "ready") {
         if (entry.expires <= Date.now()) this.refuse(entry, "expired");
@@ -314,13 +427,17 @@ export class PipelineService {
   private showCard(entry: Entry): void {
     const id = entry.run.id;
     if (this.cards.has(id)) return;
-    const fields = entry.run.plan.steps.map(step =>
+    const waiting = new Set(entry.run.steps.filter(row => row.state === "waiting").map(row => row.id));
+    const fields = entry.run.plan.steps.filter(step => waiting.has(step.id)).map(step =>
       `${step.id} · ${step.engine}:${step.model}${step.effort ? ` (${step.effort})` : ""} · ${pipelineAccessLabel(step)}` +
       (step.needs.length ? ` · waits for ${step.needs.join(", ")}` : "") +
       (step.monitor ? ` · monitor up to ${step.monitor.maxMinutes} minutes, stops when task ends` : "") +
       `\n  ${JSON.stringify(step.task)}`);
-    const details = [`Workspace: ${JSON.stringify(entry.scope.path)}`, ...fields].join("\n");
-    const card = this.requireOwner(entry.owner).approve(`Pipeline approval\n\n${pipelineText(details)}`, allow => {
+    const preserved = entry.retryOf ? entry.run.steps.filter(row => row.state === "done").map(row => row.id) : [];
+    const details = [`Workspace: ${JSON.stringify(entry.scope.path)}`,
+      ...(preserved.length ? [`Reused completed steps: ${preserved.join(", ")}`] : []), ...fields].join("\n");
+    const title = entry.retryOf ? "Pipeline retry approval" : "Pipeline approval";
+    const card = this.requireOwner(entry.owner).approve(`${title}\n\n${pipelineText(details)}`, allow => {
       const current = this.entries.get(id);
       if (!this.accepting || !current || current.run.state !== "ready" || !current.requested || !this.cards.has(id)) return;
       this.decide(current, allow);
@@ -368,6 +485,12 @@ export class PipelineService {
     next.set(entry.run.id, entry);
     writeFileAtomic(this.file, JSON.stringify({ version: 1, entries: [...next.values()] }));
     this.entries.set(entry.run.id, entry);
+    if (entry.retryOf) this.retries.set(entry.retryOf, entry.run.id);
+    if (!entry.workflow) {
+      const root = this.rootId(entry);
+      this.versions.set(root, randomUUID());
+      this.wakeWorkflow(root);
+    }
     if (entry.workflow) {
       this.versions.set(entry.run.id, randomUUID());
       this.wakeWorkflow(entry.workflow.request);

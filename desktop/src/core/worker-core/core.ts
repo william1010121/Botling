@@ -51,6 +51,8 @@ export interface WorkerSink { item(item: CodexItem): void }
 export type WorkerCoreFactory = (options: WorkerCoreOptions, legacy: LegacySources) => WorkerCore;
 
 export interface WorkerCoreOptions {
+  /** Surface adapter close rejection to callers that must confirm cleanup before retry. */
+  confirmClose?: boolean;
   /** Whether the current coordinator turn must await plugin admission for its worker tools. */
   pluginTurn?(): boolean;
   store: WorkerStore;
@@ -442,7 +444,11 @@ export class WorkerCore implements WorkerHost {
     }
     this.closed = true;
     this.save();
-    this.closing = Promise.allSettled(this.options.adapters.map((adapter) => adapter.close())).then(() => {});
+    this.closing = Promise.allSettled(this.options.adapters.map(async adapter => adapter.close())).then(results => {
+      if (this.options.confirmClose && results.some(result => result.status === "rejected")) {
+        throw new Error("Worker shutdown could not be confirmed.");
+      }
+    });
     await this.closing;
   }
 

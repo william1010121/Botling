@@ -6,6 +6,7 @@
 // the end of its line, and no Submit for a single single-choice question: a click, or Enter in Other, sends it.
 import { t } from "./i18n";
 import { isSendEnter } from "./ime";
+import { inlineCard, type CardState } from "./inline-card";
 import type { QuestionPickView, QuestionView } from "./types";
 
 /** One question's answer as sent: options ticked, their own words, a note per ticked option, or a skip. */
@@ -41,8 +42,18 @@ const unskipIcon = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" 
  */
 export function questionGroupElement(questions: QuestionView[], picks: QuestionPickView[] | null, onSubmit: ((picks: GroupPick[]) => void) | null): HTMLElement {
   const root = document.createElement("div");
-  root.className = "choices question-group";
+  root.className = "choices question-group ic-card";
   const readOnly = !onSubmit;
+  // The shared inline-card frame (inline-card.ts): its head says what is asked and whether it still waits for an answer.
+  const state: CardState = picks ? "done" : readOnly ? "idle" : "pending";
+  root.dataset.card = "choices";
+  root.dataset.state = state;
+  const head = inlineCard({
+    kind: "choices", icon: "choices", state,
+    title: questions.length > 1 ? t("card.questionsMany", { n: String(questions.length) }) : t("card.questions"),
+    statusText: picks ? t("card.answered") : undefined,
+  }).firstElementChild!;
+  root.append(head);
   // One single-choice question needs no Submit: the click (or Enter in Other, or Skip) is the answer.
   const instant = !readOnly && questions.length === 1 && !questions[0]!.multiple;
   if (instant) root.classList.add("instant");

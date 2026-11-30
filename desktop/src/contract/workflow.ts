@@ -7,8 +7,8 @@ export const WORKFLOW_COMMANDS = [
     goal: z.string().trim().min(1).max(4_000), revision: z.strictObject({
       request: z.string().uuid(), instruction: z.string().trim().min(1).max(2_000),
     }).optional() }),
-  z.strictObject({ type: z.literal("workflow.status"), botId: ContractId, request: z.string().uuid().optional(), after: z.string().uuid().optional() }),
-  z.strictObject({ type: z.literal("workflow.action"), botId: ContractId, request: z.string().uuid(), action: z.enum(["approve", "cancel"]) }),
+  z.strictObject({ type: z.literal("workflow.status"), botId: ContractId, request: z.string().uuid().optional(), after: z.string().uuid().optional(), inline: z.literal(true).optional() }),
+  z.strictObject({ type: z.literal("workflow.action"), botId: ContractId, request: z.string().uuid(), action: z.enum(["approve", "cancel", "request", "cancel-inline", "retry"]) }),
 ] as const;
 export const WorkflowCommand = z.discriminatedUnion("type", WORKFLOW_COMMANDS);
 
@@ -45,9 +45,20 @@ export interface WorkflowRunView {
   endedAt?: number;
 }
 
+export type PipelineCardView = {
+  attempt: string;
+  plan: WorkflowPlanView;
+  retrySteps?: string[];
+} & (
+  | { state: "ready"; approvalRequested: boolean }
+  | { state: "denied" | "expired" }
+  | { state: WorkflowRunView["state"]; run: WorkflowRunView; canRetry: boolean }
+);
+
 export type WorkflowStatus = { version: string } & (
   | { kind: "idle" | "planning" }
   | { kind: "unavailable"; reason?: WorkflowPlanningFailure }
   | { kind: "review"; plan: WorkflowPlanView }
   | { kind: "run"; run: WorkflowRunView }
+  | { kind: "pipeline"; pipeline: PipelineCardView }
 );

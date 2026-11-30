@@ -31,8 +31,12 @@ const up = {
       revision: { request: id, instruction: '漢\\\n"'.repeat(500) } } },
     { botling: "workflow", id, command: { type: "workflow.status", botId } },
     { botling: "workflow", id, command: statusCommand },
+    { botling: "workflow", id, command: { ...statusCommand, inline: true } },
     { botling: "workflow", id, command: actionCommand },
     { botling: "workflow", id, command: { type: "workflow.action", botId, request, action: "cancel" } },
+    { botling: "workflow", id, command: { ...actionCommand, action: "request" } },
+    { botling: "workflow", id, command: { ...actionCommand, action: "cancel-inline" } },
+    { botling: "workflow", id, command: { ...actionCommand, action: "retry" } },
   ] },
   stop: { native: true, messages: [{ botling: "stop" }] },
   // Input recovery is installed only for iframe chat.
@@ -84,6 +88,8 @@ const down = {
     { botling: "workflowReply", id, status: { kind: "review", version, plan } },
     { botling: "workflowReply", id, status: { kind: "run", version,
       run: { plan, state: "running", steps: [], report: null } } },
+    { botling: "workflowReply", id, status: { kind: "pipeline", version,
+      pipeline: { attempt: request, plan, state: "ready", approvalRequested: false } } },
     { botling: "workflowReply", id, error: "disconnected" },
   ] },
   detailReply: { native: true, messages: [{ botling: "detailReply", requestID: 1, ok: true, value: "Detail" }] },
@@ -172,6 +178,7 @@ it.each([
   { kind: "unavailable", version, reason: "wrongReason" },
   { kind: "review", version, plan: "invalid" },
   { kind: "run", version, run: [] },
+  { kind: "pipeline", version, pipeline: [] },
 ])("rejects an invalid payload in a $kind status", status => {
   fixture("down").check({ botling: "workflowReply", id, status }, false);
 });
@@ -198,6 +205,7 @@ it.each([
   ["extra revision field", { ...planCommand, revision: { request: id, instruction: "Revise", extra: true } }],
   ["invalid revision request", { ...planCommand, revision: { request: "invalid", instruction: "Revise" } }],
   ["invalid status cursor", { ...statusCommand, after: "invalid" }],
+  ["invalid inline flag", { ...statusCommand, inline: false }],
   ["invalid action", { ...actionCommand, action: "x" }],
 ] as const)("rejects a workflow command with %s", (_label, command) => {
   fixture("up").check({ botling: "workflow", id, command }, false);
