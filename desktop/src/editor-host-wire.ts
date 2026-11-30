@@ -1,7 +1,8 @@
-import {isChatDiagram,isChatDiagramId} from "./contract/chat-diagram";
 // Native-editor transport. Never a core-command or editing-event bridge.
 import {isPreviewRequest,validCardPreviewFields} from './contract/card-preview';
+import {isChatDiagram,isChatDiagramId} from './contract/chat-diagram';
 import {FILE_DATA_LIMIT} from './contract/editor-card';
+import {WorkflowCommand,WorkflowPlanningFailure,WorkflowReplyError} from './contract/workflow';
 export const INLINE_VISUAL_URLS = ["botling-chat://chat/plotly.html", "botling-chat://chat/block.html"];
 export const isInlineVisualUrl = (url: string) => INLINE_VISUAL_URLS.includes(url);
 export const EDITOR_URL='botling-chat://chat/chat.html?nativeHost=1';
@@ -30,74 +31,116 @@ function fileData(value:Record<string,any>):Record<string,any>|null {
 }
 /** The most characters of a component frame's page the chat may hand to the shell: the library's inline-chart page alone is about 214 000, a token board with its data 300 000 (the whole message still has to fit the wire's 1 MiB of bytes below). */
 const PAGE_HTML_LIMIT=1_000_000;
-export function editorMessageAllowed(direction:'up'|'down',value:unknown):boolean {
+type Direction = 'up' | 'down';
+type MessageGuard = true | ((value: Record<string,any>) => boolean);
+const barFrame=(v:unknown)=>v==='compact'||v==='expanded';
+const keys=(v:Record<string,any>,allowed:string[])=>Object.keys(v).every(key=>allowed.includes(key));
+
+const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
+ up: {
+  // Workflow packets still go through the shell's current-chat check and the server's machine scope.
+  workflow: value => keys(value,['botling','id','command'])&&isPreviewRequest(value.id)
+   &&WorkflowCommand.safeParse(value.command).success,
+  composerBarAsk: value => keys(value,['botling']),
+  composerBarFrame: value => keys(value,['botling','frame','data'])&&barFrame(value.frame),
+  // The floating chat's buttons (or Esc) and how far its header or corner grip was dragged.
+  floatAct: value => keys(value,['botling','act'])&&['collapse','dock','float','reset'].includes(value.act),
+  floatDrag: value => keys(value,['botling','kind','phase','dx','dy'])&&['move','resize'].includes(value.kind)
+   &&['start','move','end'].includes(value.phase)&&['dx','dy'].every(key=>typeof value[key]==='number'&&Number.isFinite(value[key])&&Math.abs(value[key])<=100_000),
+  action: value => object(value.action)&&typeof value.action.type==='string'&&value.action.type.length<=80
+   &&(value.action.type!=='componentCommand'||validCardPreviewFields(value.action))&&!['keydown','keyup','keypress','insertText','editReplay'].includes(value.action.type),
+  stop: true,
+  page: value => Number.isSafeInteger(value.id)&&value.id>=0&&typeof value.html==='string'&&value.html.length<=PAGE_HTML_LIMIT,
+  hostObservation: value => (value.chatId===null||typeof value.chatId==='string'&&value.chatId.length<=160)&&Number.isSafeInteger(value.intentEpoch)&&value.intentEpoch>=0&&Number.isSafeInteger(value.revision)&&value.revision>=0,
+ },
+ down: {
+  chatDiagram: value => keys(value,['botling','id','value'])&&isChatDiagramId(value.id)&&(value.value===null||isChatDiagram(value.value)),
+  composerModelsResult: value => {
+   if(!Number.isSafeInteger(value.requestID)||value.requestID<1||!keys(value,['botling','requestID','value','error']))return false;
+   if(value.error!==undefined)return typeof value.error==='string'&&value.error.length<=4096&&value.value===undefined;
+   const result=value.value;if(!object(result))return false;
+   if(Array.isArray(result.models))return ['ready','signed-out','unsupported','unavailable','error'].includes(result.status)&&typeof result.message==='string'&&result.models.length<=500&&result.models.every((m:unknown)=>object(m)&&typeof m.id==='string'&&typeof m.name==='string'&&typeof m.isDefault==='boolean'&&(m.efforts===null||Array.isArray(m.efforts)&&m.efforts.every((e:unknown)=>typeof e==='string')));
+   return typeof result.botId==='string'&&Array.isArray(result.engines)&&result.engines.every((e:unknown)=>['claude','codex','agy'].includes(String(e)))&&['model','codexModel','agyModel','effort'].every(key=>result[key]===null||typeof result[key]==='string');
+  },
+  projectFilesResult: value => {
+   if(!Number.isSafeInteger(value.requestID)||value.requestID<1||!keys(value,['botling','requestID','value','error']))return false;
+   if(value.error!==undefined)return typeof value.error==='string'&&value.error.length<=4096&&value.value===undefined;
+   const result=value.value;if(!object(result))return false;
+   if(Array.isArray(result.files))return result.files.length<=40&&typeof result.limited==='boolean'&&result.files.every((file:unknown)=>object(file)&&typeof file.path==='string'&&file.path.length<=4096&&typeof file.url==='string'&&file.url.startsWith('file:')&&file.url.length<=16384);
+   return typeof result.text==='string'&&result.text.length<=32768&&['text','truncated','binary','unavailable'].includes(result.status);
+  },
+  composerResult: value => keys(value,['botling','requestID','ok','error','uncertain'])&&typeof value.requestID==='string'&&value.requestID.length>0&&value.requestID.length<=80&&typeof value.ok==='boolean'&&(value.error===undefined||typeof value.error==='string'&&value.error.length<=4096)
+   &&(value.uncertain===undefined||value.uncertain===true&&value.ok===false&&value.error===undefined),
+  workflowReply: value => {
+   if(!keys(value,['botling','id','status','error'])||!isPreviewRequest(value.id))return false;
+   const status=value.status;
+   if(value.error!==undefined)return status===undefined&&WorkflowReplyError.safeParse(value.error).success;
+   if(status===undefined)return true; // Plan acknowledgement.
+   if(!object(status)||typeof status.version!=='string')return false;
+   switch(status.kind){
+    case 'idle':return status.version===''&&keys(status,['kind','version']);
+    case 'planning':return isPreviewRequest(status.version)&&keys(status,['kind','version']);
+    case 'unavailable':return (status.version===''||isPreviewRequest(status.version))&&keys(status,['kind','version','reason'])
+     &&(status.reason===undefined||WorkflowPlanningFailure.safeParse(status.reason).success);
+    case 'review':return isPreviewRequest(status.version)&&keys(status,['kind','version','plan'])&&object(status.plan);
+    case 'run':return isPreviewRequest(status.version)&&keys(status,['kind','version','run'])&&object(status.run);
+    default:return false;
+   }
+  },
+  // A plugin's composerBar view (chat-frame/composer-bar.ts), its two card pages and replies to its frames.
+  composerBar: value => {
+   const bar=value.bar;if(!keys(value,['botling','bar']))return false;if(bar===null)return true;
+   return object(bar)&&keys(bar,['plugin','view','title','width','compact','expanded'])&&['plugin','view','title'].every(key=>typeof bar[key]==='string'&&bar[key].length<=200)
+    &&Number.isInteger(bar.width)&&bar.width>=80&&bar.width<=480&&['compact','expanded'].every(key=>typeof bar[key]==='string'&&bar[key].startsWith('botling-card://page/')&&bar[key].length<=200);
+  },
+  composerBarReply: value => keys(value,['botling','frame','data'])&&barFrame(value.frame),
+  // A plugin frame's quote for the native chat's input box (the Note's 問, renderer/composer-quote.ts askChatToQuote).
+  // The answer goes up as an action. Text is limited by the frame protocol's QUOTE_MAX (200 000 characters).
+  composerQuote: value => keys(value,['botling','requestID','botID','text','focus'])&&Number.isSafeInteger(value.requestID)&&value.requestID>=1
+   &&typeof value.botID==='string'&&value.botID.length>0&&value.botID.length<=160&&typeof value.text==='string'&&value.text.length>0&&value.text.length<=200_000&&typeof value.focus==='boolean',
+  // A plugin frame's botling.openChat(botId, messageId). The id follows frame-protocol's ARG_MAX (4 000 characters).
+  jumpTo: value => keys(value,['botling','botID','messageID'])&&typeof value.botID==='string'&&value.botID.length>0&&value.botID.length<=160
+   &&typeof value.messageID==='string'&&value.messageID.length>0&&value.messageID.length<=4000,
+  // The floating chat (renderer/FloatingChat.tsx, chat-frame/float-chrome.ts): the panel's header (null: none).
+  floatChrome: value => {
+   const chrome=value.chrome;if(!keys(value,['botling','chrome']))return false;if(chrome===null)return true;
+   return object(chrome)&&keys(chrome,['name','status','tone','face','docked'])&&['name','status'].every(key=>typeof chrome[key]==='string'&&chrome[key].length<=200)
+    &&['idle','working','waiting'].includes(chrome.tone)&&typeof chrome.docked==='boolean'
+    &&(chrome.face===null||typeof chrome.face==='string'&&chrome.face.startsWith('data:image/')&&chrome.face.length<=4*1024*1024);
+  },
+  // A plugin command that a chat web part registered, run from the app page (App.tsx runPluginCommand).
+  runCommand: value => keys(value,['botling','id'])&&typeof value.id==='string'&&/^[A-Za-z0-9_.:-]{1,200}$/.test(value.id),
+  previewReply: value => keys(value,['botling','request'])&&isPreviewRequest(value.request),
+  // How the app page's ApprovalSheet answered a web part's ask (App.tsx approvalRequest).
+  approvalReply: value => keys(value,['botling','requestId','allowed'])&&Number.isSafeInteger(value.requestId)&&value.requestId>=0&&typeof value.allowed==='boolean',
+  // Tokens set by plugins (chat-frame/entry.ts, Web/src/component-tokens.ts).
+  componentTokens: value => keys(value,['botling','tokens'])&&object(value.tokens)&&Object.keys(value.tokens).length<=64
+   &&Object.entries(value.tokens).every(([name,token])=>name.length<=64&&typeof token==='string'&&token.length<=100),
+  shortcuts: true,
+  state: true,
+  stateDelta: true,
+  answerWithSaved: true,
+  page: true,
+  plugins: true,
+  hostReply: true,
+  taskOutput: true,
+  detailReply: true,
+  focus: true,
+ },
+};
+
+export function editorMessageKinds(direction: Direction): string[] {
+ return Object.keys(messageGuards[direction]);
+}
+
+export function editorMessageAllowed(direction: Direction,value:unknown):boolean {
  if(!object(value))return false;
+ const kind=value.botling;
+ const guards=messageGuards[direction];
+ if(typeof kind!=='string'||!Object.hasOwn(guards,kind))return false;
  const file=direction==='up'?fileData(value):null;
  if(!bounded(file??value,direction==='up'?1024*1024:16*1024*1024))return false;
- if(direction==='down'&&value.botling==='composerModelsResult') {
-  if(!Number.isSafeInteger(value.requestID)||value.requestID<1||Object.keys(value).some(key=>!['botling','requestID','value','error'].includes(key)))return false;
-  if(value.error!==undefined)return typeof value.error==='string'&&value.error.length<=4096&&value.value===undefined;
-  const result=value.value;if(!object(result))return false;
-  if(Array.isArray(result.models))return ['ready','signed-out','unsupported','unavailable','error'].includes(result.status)&&typeof result.message==='string'&&result.models.length<=500&&result.models.every((m:unknown)=>object(m)&&typeof m.id==='string'&&typeof m.name==='string'&&typeof m.isDefault==='boolean'&&(m.efforts===null||Array.isArray(m.efforts)&&m.efforts.every((e:unknown)=>typeof e==='string')));
-  return typeof result.botId==='string'&&Array.isArray(result.engines)&&result.engines.every((e:unknown)=>['claude','codex','agy'].includes(String(e)))&&['model','codexModel','agyModel','effort'].every(key=>result[key]===null||typeof result[key]==='string');
- }
- if(direction==='down'&&value.botling==='projectFilesResult') {
-  if(!Number.isSafeInteger(value.requestID)||value.requestID<1||Object.keys(value).some(key=>!['botling','requestID','value','error'].includes(key)))return false;
-  if(value.error!==undefined)return typeof value.error==='string'&&value.error.length<=4096&&value.value===undefined;
-  const result=value.value;if(!object(result))return false;
-  if(Array.isArray(result.files))return result.files.length<=40&&typeof result.limited==='boolean'&&result.files.every((file:unknown)=>object(file)&&typeof file.path==='string'&&file.path.length<=4096&&typeof file.url==='string'&&file.url.startsWith('file:')&&file.url.length<=16384);
-  return typeof result.text==='string'&&result.text.length<=32768&&['text','truncated','binary','unavailable'].includes(result.status);
- }
- if(direction==='down'&&value.botling==='composerResult')return Object.keys(value).every(key=>['botling','requestID','ok','error'].includes(key))&&typeof value.requestID==='string'&&value.requestID.length>0&&value.requestID.length<=80&&typeof value.ok==='boolean'&&(value.error===undefined||typeof value.error==='string'&&value.error.length<=4096);
- // A plugin's composerBar view (chat-frame/composer-bar.ts): down, which view and its two card pages, and replies to its frames;
- // up, the page asking for it again and what its frames posted (the shell checks those as any plugin frame's).
- const barFrame=(v:unknown)=>v==='compact'||v==='expanded';
- const keys=(v:Record<string,any>,allowed:string[])=>Object.keys(v).every(key=>allowed.includes(key));
- if(direction==='down'&&value.botling==='composerBar'){
-  const bar=value.bar;if(!keys(value,['botling','bar']))return false;if(bar===null)return true;
-  return object(bar)&&keys(bar,['plugin','view','title','width','compact','expanded'])&&['plugin','view','title'].every(key=>typeof bar[key]==='string'&&bar[key].length<=200)
-   &&Number.isInteger(bar.width)&&bar.width>=80&&bar.width<=480&&['compact','expanded'].every(key=>typeof bar[key]==='string'&&bar[key].startsWith('botling-card://page/')&&bar[key].length<=200);
- }
- if(direction==='down'&&value.botling==='composerBarReply')return keys(value,['botling','frame','data'])&&barFrame(value.frame);
- // A plugin frame's quote for the native chat's input box (the Note's 問, renderer/composer-quote.ts askChatToQuote): down, the
- // text to append to one bot's draft; the answer goes up as an `action` (`composerQuoteResult`). Text is at most the frame
- // protocol's QUOTE_MAX (200 000 characters), the bot id as long as the other ids on this wire.
- if(direction==='down'&&value.botling==='composerQuote')return keys(value,['botling','requestID','botID','text','focus'])&&Number.isSafeInteger(value.requestID)&&value.requestID>=1
-  &&typeof value.botID==='string'&&value.botID.length>0&&value.botID.length<=160&&typeof value.text==='string'&&value.text.length>0&&value.text.length<=200_000&&typeof value.focus==='boolean';
- // A plugin frame's botling.openChat(botId, messageId) (renderer/app-hooks.ts): down, go to that line once the chat shows it.
- // The message id is a frame command argument (frame-protocol ARG_MAX, 4 000 characters).
- if(direction==='down'&&value.botling==='jumpTo')return keys(value,['botling','botID','messageID'])&&typeof value.botID==='string'&&value.botID.length>0&&value.botID.length<=160
-  &&typeof value.messageID==='string'&&value.messageID.length>0&&value.messageID.length<=4000;
- if(direction==='up'&&value.botling==='composerBarAsk')return keys(value,['botling']);
- if(direction==='up'&&value.botling==='composerBarFrame')return keys(value,['botling','frame','data'])&&barFrame(value.frame);
- // The floating chat (renderer/FloatingChat.tsx, chat-frame/float-chrome.ts): down, the panel's header for the chat
- // page to draw (null: none); up, its buttons (or Esc) and how far its header or corner grip was dragged.
- if(direction==='down'&&value.botling==='floatChrome'){
-  const chrome=value.chrome;if(!keys(value,['botling','chrome']))return false;if(chrome===null)return true;
-  return object(chrome)&&keys(chrome,['name','status','tone','face','docked'])&&['name','status'].every(key=>typeof chrome[key]==='string'&&chrome[key].length<=200)
-   &&['idle','working','waiting'].includes(chrome.tone)&&typeof chrome.docked==='boolean'
-   &&(chrome.face===null||typeof chrome.face==='string'&&chrome.face.startsWith('data:image/')&&chrome.face.length<=4*1024*1024);
- }
- if(direction==='up'&&value.botling==='floatAct')return keys(value,['botling','act'])&&['collapse','dock','float','reset'].includes(value.act);
- if(direction==='up'&&value.botling==='floatDrag')return keys(value,['botling','kind','phase','dx','dy'])&&['move','resize'].includes(value.kind)
-  &&['start','move','end'].includes(value.phase)&&['dx','dy'].every(key=>typeof value[key]==='number'&&Number.isFinite(value[key])&&Math.abs(value[key])<=100_000);
- // A plugin command a web part in the chat page registered, run from the app page (a key, menu or the palette: App.tsx runPluginCommand).
- if(direction==='down'&&value.botling==='runCommand')return keys(value,['botling','id'])&&typeof value.id==='string'&&/^[A-Za-z0-9_.:-]{1,200}$/.test(value.id);
- if(direction==='down'&&value.botling==='previewReply')return keys(value,['botling','request'])&&isPreviewRequest(value.request);
- // How the app page's ApprovalSheet ended for a web part's ask (botling.board's pin commands: App.tsx approvalRequest).
- if(direction==='down'&&value.botling==='approvalReply')return keys(value,['botling','requestId','allowed'])&&Number.isSafeInteger(value.requestId)&&value.requestId>=0&&typeof value.allowed==='boolean';
- // The component tokens plugins set (chat-frame/entry.ts, Web/src/component-tokens.ts): down, the whole set, at most 64 names and short values.
- if(direction==='down'&&value.botling==='componentTokens')return keys(value,['botling','tokens'])&&object(value.tokens)&&Object.keys(value.tokens).length<=64
-  &&Object.entries(value.tokens).every(([name,token])=>name.length<=64&&typeof token==='string'&&token.length<=100);
- if(direction==='down'&&value.botling==='chatDiagram')return keys(value,['botling','id','value'])&&isChatDiagramId(value.id)&&(value.value===null||isChatDiagram(value.value));
- if(direction==='down')return ['shortcuts','state','stateDelta','answerWithSaved','page','plugins','hostReply','taskOutput','detailReply','spec','focus'].includes(value.botling);
- switch(value.botling){
-  case 'action':return object(value.action)&&typeof value.action.type==='string'&&value.action.type.length<=80
-   &&(value.action.type!=='componentCommand'||validCardPreviewFields(value.action))&&!['keydown','keyup','keypress','insertText','editReplay'].includes(value.action.type);
-  case 'stop':return true;
-  case 'page':return Number.isSafeInteger(value.id)&&value.id>=0&&typeof value.html==='string'&&value.html.length<=PAGE_HTML_LIMIT;
-  case 'hostObservation':return (value.chatId===null||typeof value.chatId==='string'&&value.chatId.length<=160)&&Number.isSafeInteger(value.intentEpoch)&&value.intentEpoch>=0&&Number.isSafeInteger(value.revision)&&value.revision>=0;
-  default:return false;
- }
+ const guard=guards[kind];
+ return guard===true||guard(value);
 }
 export function isEditorPacket(direction:'up'|'down',v:unknown):v is EditorPacket {return object(v)&&Object.keys(v).length===2&&isEditorStamp(v.stamp)&&editorMessageAllowed(direction,v.message);}

@@ -1,6 +1,7 @@
 import { isChatDiagram, isChatDiagramId, isDiagramSource } from "../../contract/chat-diagram";
 // The reused chat page in a frame: the app page's side of it (moved out of App.tsx; the lines below are unchanged).
 import { chatAnswerCommand, sendChatAnswer } from "./card-answer";
+import { workflowChatDecision, workflowErrorReason } from "./workflow-shell";
 import { composerBarMessage } from "../ComposerBar";
 import { inputTrace } from "../input-trace";
 import { ReportViewer } from "../ReportViewer";
@@ -12,7 +13,7 @@ import { TEST_TRACE_QUERY } from "../../test-trace";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cardImageOf } from "../../contract/attachment-url";
 import { bindingsFor, commandBindings } from "../../contract/shortcuts";
-import type { WorkflowStatus } from "../../contract/workflow";
+import type { WorkflowReplyError, WorkflowStatus } from "../../contract/workflow";
 import { Command, type ApprovalAskView, type BotView } from "../../contract";
 import { Client, RequestFailed } from "../client";
 import { DELIVERY_UNCONFIRMED } from "../delivery";
@@ -265,21 +266,23 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       const chat = store.getView().chat;
       if (message.botling === "workflow") {
         if (WEB || typeof message.id !== "string") return;
-        const reply = (status?: WorkflowStatus, error?: string) =>
+        const reply = (status?: WorkflowStatus, error?: WorkflowReplyError) =>
           postToChat({ botling: "workflowReply", id: message.id, status, error });
         const parsed = Command.safeParse(message.command);
-        if (!parsed.success || !chat || store.getView().subagent) { reply(undefined, "The workflow chat is unavailable."); return; }
         const command = parsed.data;
-        switch (command.type) {
+        const decision = workflowChatDecision(command, chat, Boolean(store.getView().subagent));
+        if (decision !== "allow") { reply(undefined, decision); return; }
+        switch (command?.type) {
           case "workflow.plan":
           case "workflow.status":
           case "workflow.action": {
-            if (command.botId !== chat.botId) { reply(undefined, "The workflow chat has changed."); return; }
             const result: Promise<WorkflowStatus | undefined> = command.type === "workflow.plan"
               ? client.request(command).then(() => undefined)
               : client.request<"workflow.status" | "workflow.action">(command);
-            void result.then(status => reply(status), error =>
-              reply(undefined, error instanceof RequestFailed ? error.error.message : "The workflow request failed."));
+            void result.then(status => reply(status), error => {
+              const code = error instanceof RequestFailed ? error.error.code : undefined;
+              reply(undefined, workflowErrorReason(command.type, code));
+            });
             return;
           }
           default: return;

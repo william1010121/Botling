@@ -1,4 +1,21 @@
+import { z } from "zod";
+import { ContractId } from "./editor-card";
 import type { ModelEngine } from "./model-discovery";
+
+export const WORKFLOW_COMMANDS = [
+  z.strictObject({ type: z.literal("workflow.plan"), botId: ContractId, request: z.string().uuid(),
+    goal: z.string().trim().min(1).max(4_000), revision: z.strictObject({
+      request: z.string().uuid(), instruction: z.string().trim().min(1).max(2_000),
+    }).optional() }),
+  z.strictObject({ type: z.literal("workflow.status"), botId: ContractId, request: z.string().uuid().optional(), after: z.string().uuid().optional() }),
+  z.strictObject({ type: z.literal("workflow.action"), botId: ContractId, request: z.string().uuid(), action: z.enum(["approve", "cancel"]) }),
+] as const;
+export const WorkflowCommand = z.discriminatedUnion("type", WORKFLOW_COMMANDS);
+
+export const WorkflowReplyError = z.enum(["disconnected", "chatChanged", "reviewUnavailable", "unavailable"]);
+export type WorkflowReplyError = z.infer<typeof WorkflowReplyError>;
+export const WorkflowPlanningFailure = z.enum(["headFailed", "planningStopped", "notValidated"]);
+export type WorkflowPlanningFailure = z.infer<typeof WorkflowPlanningFailure>;
 
 export interface WorkflowReviewStep {
   id: string;
@@ -29,7 +46,8 @@ export interface WorkflowRunView {
 }
 
 export type WorkflowStatus = { version: string } & (
-  | { kind: "idle" | "planning" | "unavailable" }
+  | { kind: "idle" | "planning" }
+  | { kind: "unavailable"; reason?: WorkflowPlanningFailure }
   | { kind: "review"; plan: WorkflowPlanView }
   | { kind: "run"; run: WorkflowRunView }
 );

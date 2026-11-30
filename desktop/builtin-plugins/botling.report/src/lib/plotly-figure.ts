@@ -72,6 +72,18 @@ export function preparePlotlyFigure(json: string): string {
     throw new Error("Plotly figures support static inline data only (no image layers, update menus or frames)");
   }
 
+  // "Inside top" places ticks between rows on a horizontal bar chart. Outside
+  // ticks stay centred on the category and let Plotly reserve room for the labels.
+  for (const trace of data) {
+    if (!record(trace) || trace.type !== "bar" || trace.orientation !== "h") continue;
+    const ref = trace.yaxis;
+    const suffix = typeof ref === "string" && /^y(?:[2-9]|[1-9][0-9]+)$/.test(ref) ? ref.slice(1) : "";
+    const key = "yaxis" + suffix;
+    const axis = Object.hasOwn(layout, key) ? layout[key] : undefined;
+    if (record(axis)) axis.ticklabelposition ??= "outside";
+    else layout[key] = { ticklabelposition: "outside" };
+  }
+
   const template = {
     layout: {
       font: { family: FONT, size: 14, color: TEXT },
