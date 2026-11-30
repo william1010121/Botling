@@ -629,7 +629,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
     await bot.shutdown({ tidy: false });
   });
 
-  it("M10/M11/M12: coreProcessOptions.codexConfig, CodexHead, BotHead, and CoreBots.build forward workerInstructionsFor", async () => {
+  it("M10/M11/M12: coreProcessOptions.codexConfig, CodexHead, BotHead, and CoreBotOptions.build forward workerInstructionsFor", async () => {
     const dir = tempDir("wiring-m10-");
     const folder = join(dir, "proj");
     const profile: BotProfile = {
@@ -684,7 +684,7 @@ describe("M6 Core & Bot wiring (M8-M12)", () => {
     const startWrite = handed.filter((o) => o.kind === "write").map((o) => (o as { value: any }).value).find((w) => w.method === "thread/start");
     expect(startWrite?.params?.developerInstructions).toBe("CODEX_W");
 
-    // M10/M11: CoreBots.build wires promptLayout, codexWorkerInstructions, and agyWorkerInstructions onto built Bots,
+    // M10/M11: CoreBotOptions.build wires promptLayout, codexWorkerInstructions, and agyWorkerInstructions onto built Bots,
     // and BotHead forwards codexWorkerInstructions / agyWorkerInstructions to codexConfig / agyConfig.
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ promptLayout: { v2: "all" } }));
     let seenCodexCb: (() => string) | undefined;

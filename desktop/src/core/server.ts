@@ -76,7 +76,7 @@ export class Core {
   readonly epoch = randomUUID().slice(0, 18);
   activated = false;
   readonly ledger: ProcessLedger;
-  /** Startup timing only: set while the constructor makes the bots (read by `CoreBots.build`). */
+  /** Startup timing only: set while the constructor makes the bots (read by `CoreBotOptions.build`). */
   buildTally?: PhaseTally;
   /** What the bots used and the subscriptions' limits (spending.json, rate-limits.json, codex-rate-limits.json; Phase 5c). */
   readonly usage: UsageBook;

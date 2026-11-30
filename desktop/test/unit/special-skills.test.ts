@@ -228,7 +228,7 @@ describe("the fragment's own conditions", () => {
   });
 });
 
-describe("through the real Core (CoreBots builds each bot's options)", () => {
+describe("through the real Core (CoreBotOptions builds each bot's options)", () => {
   const COLAB = "7320B010-0AD5-404E-823E-C18330424C17", OTHER = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
   async function withCore<T>(run: (core: Core, colab: Bot, other: Bot, dir: string) => T | Promise<T>): Promise<T> {
     const dir = tempDir("special-skills-core");
