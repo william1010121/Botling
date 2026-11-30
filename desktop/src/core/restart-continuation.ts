@@ -3,9 +3,6 @@ import { NOTE_RESTART } from "./prompt-arch/notes";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import * as Effect from "effect/Effect";
-import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import { logCore } from "./core-log";
 import { writeFileAtomic } from "./durable/atomic";
 import type { SwapEntry, SwapQueued } from "./hot-swap";
@@ -46,11 +43,8 @@ export interface RestartEntry extends SwapEntry {
 }
 interface RestartIntent { v: 1; id: string; phase: "preparing" | "ready"; entries: RestartEntry[]; at?: number }
 
-class RestartDeliveryError extends Schema.TaggedError<RestartDeliveryError>()("RestartDeliveryError", {
-  cause: Schema.Defect(),
-}) {
-  override get message(): string { return "Restart continuation stopped. Inspect the original conversation before retrying."; }
-}
+/** The reason recorded and shown when delivering an entry threw; the thrown value itself is only logged by class. */
+const DELIVERY_STOPPED = "Restart continuation stopped. Inspect the original conversation before retrying.";
 
 function logDeliveryFailure(cause: unknown): void {
   try {
@@ -176,50 +170,38 @@ export class RestartJournal {
   }
 
   recover(deliver: (entry: RestartEntry) => void, notice: (entry: RestartEntry, reason: string) => void, now = Date.now()): void {
-    Effect.runSync(this.recoverEntries(deliver, notice, now));
+    const intent = this.read();
+    if (!intent || recovering.has(intent.id)) return;
+    recovering.add(intent.id);
+    try {
+      for (const entry of intent.entries) {
+        if (entry.state === "dispatched" || entry.state === "blocked") continue;
+        let reason = pauseReason(intent, entry, now);
+        if (!reason) {
+          this.saveState(intent, entry, "claimed");
+          try {
+            deliver(entry);
+          } catch (cause) {
+            logDeliveryFailure(cause);
+            reason = entry.blocked = DELIVERY_STOPPED;
+          }
+          if (!reason) {
+            // A terminal save failure leaves the durable claim uncertain, which recovery will never replay.
+            this.saveState(intent, entry, "dispatched");
+            continue;
+          }
+        }
+        // Tell before marking it blocked, so a crash can repeat the notice without repeating delivery.
+        notice(entry, reason);
+        this.saveState(intent, entry, "blocked");
+      }
+    } finally {
+      recovering.delete(intent.id);
+    }
   }
 
-  private readonly recoverEntries = Effect.fn("RestartJournal.recover")(function* (
-    this: RestartJournal,
-    deliver: (entry: RestartEntry) => void,
-    notice: (entry: RestartEntry, reason: string) => void,
-    now: number,
-  ) {
-    const intent = yield* Effect.sync(() => this.read());
-    if (!intent || recovering.has(intent.id)) return;
-    yield* Effect.acquireUseRelease(
-      Effect.sync(() => recovering.add(intent.id)),
-      () => Effect.gen({ self: this }, function* () {
-        for (const entry of intent.entries) {
-          if (entry.state === "dispatched" || entry.state === "blocked") continue;
-          let reason = pauseReason(intent, entry, now);
-          if (!reason) {
-            yield* this.saveState(intent, entry, "claimed");
-            const delivery = yield* Effect.result(Effect.try({
-              try: () => deliver(entry),
-              catch: (cause) => new RestartDeliveryError({ cause }),
-            }));
-            if (Result.isSuccess(delivery)) {
-              // A terminal save failure leaves the durable claim uncertain, which recovery will never replay.
-              yield* this.saveState(intent, entry, "dispatched");
-              continue;
-            }
-            yield* Effect.sync(() => logDeliveryFailure(delivery.failure.cause));
-            reason = entry.blocked = delivery.failure.message;
-          }
-          // Tell before marking it blocked, so a crash can repeat the notice without repeating delivery.
-          yield* Effect.sync(() => notice(entry, reason));
-          yield* this.saveState(intent, entry, "blocked");
-        }
-      }),
-      () => Effect.sync(() => { recovering.delete(intent.id); }),
-    );
-  });
-
-  private saveState(intent: RestartIntent, entry: RestartEntry, state: RestartEntry["state"]) {
-    return Effect.sync(() => {
-      entry.state = state;
-      this.save(intent);
-    });
+  private saveState(intent: RestartIntent, entry: RestartEntry, state: RestartEntry["state"]): void {
+    entry.state = state;
+    this.save(intent);
   }
 }

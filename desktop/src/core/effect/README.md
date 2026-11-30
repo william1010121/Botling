@@ -8,7 +8,7 @@ There are three ways to write backend code. Do not add a fourth: pick the first 
    build an Effect in a method only to run it with `runSync` in that same method.
 2. **Effect where it pays** — resource lifetimes (`Effect.acquireUseRelease`, `acquireRelease`
    with a scope), ordered shutdown, process supervision (scoped fibers), and `Schedule` for retries
-   in new code. Existing users: `background-work-effect.ts` (scoped file handle), `server/store/lifecycle.ts`
+   in new code. Existing users: `server/store/lifecycle.ts`
    (store acquire/release), `process/ledger.ts` and `process/tree.ts`, `bot/turn-control.ts`.
 3. **Narrow interfaces** — dependency injection is a small `interface XHost` holding only what the
    collaborator calls, never the whole `host`. A `Layer` is only for a service with a lifetime.
@@ -37,8 +37,9 @@ Schema first and fell back to Zod; it is Zod only now).
   only in `cause: Schema.Defect()`. Messages come from constants. Never pass a raw cause to
   `Effect.logError` (L-015). At a contract boundary, map with `toContractError(error, code)`.
 - Keep Promise signatures at the seam. A stateless service is run as
-  `runPromise(Service.use(s => s.op(x)).pipe(Effect.provide(layer)))`. [Task output](../background-work.ts)
-  shows the lazy seam and [its service](../background-work-effect.ts) the scoped file access.
+  `runPromise(Service.use(s => s.op(x)).pipe(Effect.provide(layer)))`. A resource with no lifetime
+  beyond one call (a file handle opened and closed inside it) is plain `try`/`finally`, like
+  [task output](../background-work.ts).
 - Fast paths and entrypoints stay free of eager Effect imports: import `runtime.ts` directly
   (not the `index.ts` barrel) and use dynamic imports for services.
 - In Vitest, run the real program with `runTestEffect(program, layer)` from `testing.ts`.
