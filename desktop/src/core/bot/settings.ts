@@ -68,7 +68,7 @@ export class BotSettings {
   private handingOver = false;
   retiringHead: AgentHead | null = null;
   get switching(): boolean { return this.handingOver || this.retiringHead !== null; }
-  set switching(value: boolean) { this.handingOver = value; }
+  setSwitching(value: boolean): void { this.handingOver = value; }
 
   // ---- Moved from `Bot` ----
   /** One head or two (1.x's Settings → Heads). An awake head that goes away tidies first. */
@@ -321,7 +321,7 @@ export class BotSettings {
   }
 
   private async runHandoff(to: Engine | null, old: AgentHead, retry: boolean): Promise<void> {
-    this.switching = true;
+    this.setSwitching(true);
     // Remember the group before asking the old head to write. It can exit while that turn is running.
     this.retiringHead = old;
     let retirementStarted = retry;
@@ -337,7 +337,7 @@ export class BotSettings {
     } finally {
       // An error writing the handoff does not retire a head that is still running.
       if (!retirementStarted && old.running) this.retiringHead = null;
-      this.switching = false;
+      this.setSwitching(false);
       this.updated();
       // A failed check waits for the next external trigger instead of retrying in a loop.
       if (!this.retiringHead && !this.shuttingDown && (completed || this.switchTo !== to)) this.next();

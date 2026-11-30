@@ -199,7 +199,7 @@ export class Bot {
   set switchTo(v: Engine | null) { this.settings.switchTo = v; }
   /** Writing that handoff (1.x's `.switching(.writing)`). */
   get switching() { return this.settings.switching; }
-  private set switching(v: boolean) { this.settings.switching = v; }
+  private set switching(v: boolean) { this.settings.setSwitching(v); }
   private get alwaysAllowed(): string[] { return this.questions.alwaysAllowed; }
   private set alwaysAllowed(value: string[]) { this.questions.alwaysAllowed = value; }
   get denialAsks(): Map<string, Denial> { return this.questions.denialAsks; }
