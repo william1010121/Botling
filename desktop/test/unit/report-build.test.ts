@@ -230,6 +230,34 @@ describe("botling.report free-form builder and native diagram tool", () => {
     }
   });
 
+  it("fits wider vertical nodes and two skip routes in a narrow diagram column", () => {
+    const nodes = ["input", "encode", "features", "side", "prior", "residuals", "stream"]
+      .map(id => ({ id, label: id }));
+    const edges = [
+      { from: "input", to: "encode" },
+      { from: "encode", to: "features" },
+      { from: "features", to: "side" },
+      { from: "side", to: "prior" },
+      { from: "features", to: "residuals" },
+      { from: "prior", to: "residuals" },
+      { from: "side", to: "stream" },
+      { from: "residuals", to: "stream" },
+    ];
+    const layout = layoutGraph(nodes, edges, "TB", 184);
+    expect(layout.nodes.map(node => node.w)).toEqual(nodes.map(() => 184));
+    expect(layout.w).toBeLessThanOrEqual(275);
+    for (const id of ["features", "side"]) {
+      const ports = layout.edges.filter(edge => edge.from === id).map(edge => edge.points[0]);
+      expect(new Set(ports.map(([x]) => x)).size).toBe(ports.length);
+    }
+    for (const id of ["residuals", "stream"]) {
+      const ports = layout.edges.filter(edge => edge.to === id).map(edge => edge.points.at(-1)?.[0]);
+      expect(new Set(ports).size).toBe(ports.length);
+    }
+    const figure = renderDiagram({ dir: "TB", minNodeWidth: 184, nodes, edges });
+    expect(figure.svg).toContain('<rect class="nb" width="184"');
+  });
+
   it("blocks security violations: author <script>, external URLs, file:// img src, path traversal, symlink escapes, and symlink overwrite (L-001/L-002)", () => {
     const dir = tempDir("report-security");
     const outside = tempDir("report-security-outside");

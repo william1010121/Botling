@@ -34,7 +34,7 @@ function elkLayout(graph: ElkNode): ElkNode {
   return reply.data;
 }
 
-function nodeSize(node: GNode, maxWidth: number) {
+function nodeSize(node: GNode, maxWidth: number, minWidth: number) {
   const padding = node.kind === 'start' || node.kind === 'end' ? 44 : 32;
   const innerWidth = maxWidth - padding;
   const lines = wrapText(node.label, NODE_FONT, innerWidth);
@@ -44,14 +44,16 @@ function nodeSize(node: GNode, maxWidth: number) {
     ...lines.map(line => textWidth(line, NODE_FONT)),
     ...[...subLines, ...statusLines].map(line => textWidth(line, SUB_FONT)),
   );
-  const w = Math.ceil(Math.max(98, textWidthPx + padding));
+  const w = Math.ceil(Math.max(minWidth, textWidthPx + padding));
   const h = 22 + lines.length * LINE + (subLines.length + statusLines.length) * SUB_LINE;
   return { w, h, lines, subLines, statusLines };
 }
 
-export function layoutGraph(nodes: GNode[], edges: GEdge[], dir: 'LR' | 'TB'): GraphLayout {
+export function layoutGraph(nodes: GNode[], edges: GEdge[], dir: 'LR' | 'TB', minNodeWidth = 98): GraphLayout {
   const maxW = dir === 'LR' ? 190 : 236;
-  const sized = new Map(nodes.map(n => [n.id, nodeSize(n, maxW)]));
+  // Wider nodes in a vertical diagram need compact placement to leave room for skip edges.
+  const placement = dir === 'TB' && minNodeWidth > 98 ? 'LINEAR_SEGMENTS' : 'BRANDES_KOEPF';
+  const sized = new Map(nodes.map(n => [n.id, nodeSize(n, maxW, minNodeWidth)]));
   const labelLines = edges.map(edge => wrapText(edge.label ?? '', LABEL_FONT, 136));
   const graph: ElkNode = elkLayout({
     id: 'root',
@@ -69,7 +71,7 @@ export function layoutGraph(nodes: GNode[], edges: GEdge[], dir: 'LR' | 'TB'): G
       'elk.spacing.edgeLabel': '8',
       'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
       'elk.layered.crossingMinimization.greedySwitch.type': 'TWO_SIDED',
-      'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
+      'elk.layered.nodePlacement.strategy': placement,
       'elk.layered.feedbackEdges': 'true',
       'elk.layered.thoroughness': '12',
       'elk.padding': '[top=8,left=8,bottom=8,right=8]',

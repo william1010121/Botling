@@ -53,6 +53,7 @@ const FlowchartSchema = z.object({
   dir: z.enum(["LR", "TB"]).optional(),
   direction: z.enum(["LR", "TB"]).optional(),
   lang: z.enum(["zh-Hant", "en"]).optional(),
+  minNodeWidth: z.number().int().min(98).max(190).optional(),
   nodes: z.array(FlowNodeSchema).min(2).max(25),
   edges: z.array(FlowEdgeSchema).max(50).default([]),
 });
@@ -141,7 +142,7 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
   const graph = layoutGraph(gNodes.map(n => ({
     ...n,
     statusLabel: n.status && Object.hasOwn(dict.status, n.status) ? dict.status[n.status as Status] : undefined,
-  })), gEdges, dir);
+  })), gEdges, dir, parsed.minNodeWidth);
   const markerId = `fl-${shortId(JSON.stringify({ dir, gNodes, gEdges }))}-a`;
   const ariaLabel = parsed.title ?? gNodes.map((n) => n.label).join(" → ");
 
