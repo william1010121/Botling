@@ -1,6 +1,7 @@
 // Native-editor transport. Never a core-command or editing-event bridge.
 import {isPreviewRequest,validCardPreviewFields} from './contract/card-preview';
 import {FILE_DATA_LIMIT} from './contract/editor-card';
+import {WorkflowCommand,WorkflowPlanningFailure,WorkflowReplyError} from './contract/workflow';
 export const INLINE_VISUAL_URLS = ["botling-chat://chat/plotly.html", "botling-chat://chat/block.html"];
 export const isInlineVisualUrl = (url: string) => INLINE_VISUAL_URLS.includes(url);
 export const EDITOR_URL='botling-chat://chat/chat.html?nativeHost=1';
@@ -47,11 +48,31 @@ export function editorMessageAllowed(direction:'up'|'down',value:unknown):boolea
   if(Array.isArray(result.files))return result.files.length<=40&&typeof result.limited==='boolean'&&result.files.every((file:unknown)=>object(file)&&typeof file.path==='string'&&file.path.length<=4096&&typeof file.url==='string'&&file.url.startsWith('file:')&&file.url.length<=16384);
   return typeof result.text==='string'&&result.text.length<=32768&&['text','truncated','binary','unavailable'].includes(result.status);
  }
- if(direction==='down'&&value.botling==='composerResult')return Object.keys(value).every(key=>['botling','requestID','ok','error'].includes(key))&&typeof value.requestID==='string'&&value.requestID.length>0&&value.requestID.length<=80&&typeof value.ok==='boolean'&&(value.error===undefined||typeof value.error==='string'&&value.error.length<=4096);
+ if(direction==='down'&&value.botling==='composerResult')return Object.keys(value).every(key=>['botling','requestID','ok','error','uncertain'].includes(key))&&typeof value.requestID==='string'&&value.requestID.length>0&&value.requestID.length<=80&&typeof value.ok==='boolean'&&(value.error===undefined||typeof value.error==='string'&&value.error.length<=4096)
+  &&(value.uncertain===undefined||value.uncertain===true&&value.ok===false&&value.error===undefined);
  // A plugin's composerBar view (chat-frame/composer-bar.ts): down, which view and its two card pages, and replies to its frames;
  // up, the page asking for it again and what its frames posted (the shell checks those as any plugin frame's).
  const barFrame=(v:unknown)=>v==='compact'||v==='expanded';
  const keys=(v:Record<string,any>,allowed:string[])=>Object.keys(v).every(key=>allowed.includes(key));
+ // Workflow packets still go through the shell's current-chat check and the server's machine scope.
+ if(direction==='up'&&value.botling==='workflow')return keys(value,['botling','id','command'])&&isPreviewRequest(value.id)
+  &&WorkflowCommand.safeParse(value.command).success;
+ if(direction==='down'&&value.botling==='workflowReply'){
+  if(!keys(value,['botling','id','status','error'])||!isPreviewRequest(value.id))return false;
+  const status=value.status;
+  if(value.error!==undefined)return status===undefined&&WorkflowReplyError.safeParse(value.error).success;
+  if(status===undefined)return true; // Plan acknowledgement.
+  if(!object(status)||typeof status.version!=='string')return false;
+  switch(status.kind){
+   case 'idle':return status.version===''&&keys(status,['kind','version']);
+   case 'planning':return isPreviewRequest(status.version)&&keys(status,['kind','version']);
+   case 'unavailable':return (status.version===''||isPreviewRequest(status.version))&&keys(status,['kind','version','reason'])
+    &&(status.reason===undefined||WorkflowPlanningFailure.safeParse(status.reason).success);
+   case 'review':return isPreviewRequest(status.version)&&keys(status,['kind','version','plan'])&&object(status.plan);
+   case 'run':return isPreviewRequest(status.version)&&keys(status,['kind','version','run'])&&object(status.run);
+   default:return false;
+  }
+ }
  if(direction==='down'&&value.botling==='composerBar'){
   const bar=value.bar;if(!keys(value,['botling','bar']))return false;if(bar===null)return true;
   return object(bar)&&keys(bar,['plugin','view','title','width','compact','expanded'])&&['plugin','view','title'].every(key=>typeof bar[key]==='string'&&bar[key].length<=200)

@@ -35,6 +35,7 @@ function fixture() {
   const ways = new Map<string, ReturnType<typeof deferred<void>>>();
   const stops: string[] = [];
   const reports = new Map<string, string>();
+  const log = vi.fn();
   const owner: PipelineOwner = {
     folder: () => workspace,
     models: async () => modelCatalog,
@@ -58,7 +59,7 @@ function fixture() {
     }),
   };
   const start = () => {
-    service = new PipelineService(data, id => id === "owner" || id === "other" ? owner : undefined);
+    service = new PipelineService(data, id => id === "owner" || id === "other" ? owner : undefined, log);
     service.activate();
     return service;
   };
@@ -67,7 +68,7 @@ function fixture() {
   const tool = (name: PipelineTool, args: Record<string, unknown>, id = "owner", current = () => true) =>
     service.tool(id, name, args, current) as Promise<Result>;
   return {
-    root, data, workspace, cards, started, stops, reports, owner, tool, service: initial,
+    root, data, workspace, cards, started, stops, reports, log, owner, tool, service: initial,
     prepare: (...steps: (ReturnType<typeof step> & { access?: "read" | "write" })[]) => tool("app_pipeline_preflight", { spec: { version: 1, steps } }),
     waitStart(id: string) { const waiting = deferred<void>(); ways.set(id, waiting); return waiting.promise; },
     async restart(beforeRestore?: () => void) { await service.close(); beforeRestore?.(); return start(); },
@@ -414,6 +415,21 @@ it("streams the launcher's validated review and real run states, and accepts onl
   const cancel = service.workflowAction("owner", request, "cancel");
   expect(await statusEvent).toMatchObject({ kind: "run", run: { state: "cancelling" } });
   expect(await cancel).toMatchObject({ kind: "run", run: { state: "cancelled", report: expect.any(String) } });
+});
+
+it.each([
+  ["done", "notValidated"], ["stopped", "planningStopped"], ["failed", "headFailed"],
+] as const)("reports and logs a %s planning turn without a validated plan", async (status, reason) => {
+  const { service, log } = fixture();
+  const request = randomUUID();
+  const turn = deferred<string>();
+  service.startWorkflow("owner", request, "Review", undefined, () => turn.promise);
+  const planning = await service.workflowStatus("owner", request);
+  const result = service.workflowStatus("owner", request, planning.version);
+  turn.resolve(status);
+  expect(await result).toMatchObject({ kind: "unavailable", reason });
+  expect(await service.workflowStatus("other", request)).toEqual({ kind: "unavailable", version: "" });
+  expect(log).toHaveBeenCalledExactlyOnceWith(`workflow.plan ${request}: ${reason}`);
 });
 
 it("rejects a launcher approval after the reviewed workspace changes", async () => {

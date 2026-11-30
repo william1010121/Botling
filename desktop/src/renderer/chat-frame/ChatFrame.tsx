@@ -11,7 +11,7 @@ import { TEST_TRACE_QUERY } from "../../test-trace";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cardImageOf } from "../../contract/attachment-url";
 import { bindingsFor, commandBindings } from "../../contract/shortcuts";
-import type { WorkflowStatus } from "../../contract/workflow";
+import type { WorkflowReplyError, WorkflowStatus } from "../../contract/workflow";
 import { Command, type ApprovalAskView, type BotView } from "../../contract";
 import { Client, RequestFailed } from "../client";
 import { DELIVERY_UNCONFIRMED } from "../delivery";
@@ -264,21 +264,26 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       const chat = store.getView().chat;
       if (message.botling === "workflow") {
         if (WEB || typeof message.id !== "string") return;
-        const reply = (status?: WorkflowStatus, error?: string) =>
+        const reply = (status?: WorkflowStatus, error?: WorkflowReplyError) =>
           postToChat({ botling: "workflowReply", id: message.id, status, error });
         const parsed = Command.safeParse(message.command);
-        if (!parsed.success || !chat || store.getView().subagent) { reply(undefined, "The workflow chat is unavailable."); return; }
+        if (!parsed.success) { reply(undefined, "unavailable"); return; }
+        if (!chat || store.getView().subagent) { reply(undefined, "chatChanged"); return; }
         const command = parsed.data;
         switch (command.type) {
           case "workflow.plan":
           case "workflow.status":
           case "workflow.action": {
-            if (command.botId !== chat.botId) { reply(undefined, "The workflow chat has changed."); return; }
+            if (command.botId !== chat.botId) { reply(undefined, "chatChanged"); return; }
             const result: Promise<WorkflowStatus | undefined> = command.type === "workflow.plan"
               ? client.request(command).then(() => undefined)
               : client.request<"workflow.status" | "workflow.action">(command);
-            void result.then(status => reply(status), error =>
-              reply(undefined, error instanceof RequestFailed ? error.error.message : "The workflow request failed."));
+            void result.then(status => reply(status), error => {
+              const code = error instanceof RequestFailed ? error.error.code : undefined;
+              const reason = code === "core_unavailable" ? "disconnected"
+                : code === "not_found" && command.type === "workflow.action" ? "reviewUnavailable" : "unavailable";
+              reply(undefined, reason);
+            });
             return;
           }
           default: return;

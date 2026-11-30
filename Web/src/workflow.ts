@@ -2,7 +2,7 @@
 // progress dock over the box once a run is going. It is the face of the app's PipelineRunner (`app_pipeline_preflight` /
 // `_run` / `_status` / `_cancel` and the one-click approval card): the page only draws views and calls a `WorkflowController`;
 // the app owns the plan, the approval and the run. With no controller the button stays hidden.
-import type { WorkflowPlanView, WorkflowReviewStep } from "../../desktop/src/contract/workflow";
+import type { WorkflowPlanningFailure, WorkflowPlanView, WorkflowReplyError, WorkflowReviewStep } from "../../desktop/src/contract/workflow";
 import { ENGINE_ICONS, ENGINE_NAMES, type EngineKey } from "./engine-icons";
 import { t, type Key } from "./i18n";
 
@@ -23,6 +23,16 @@ export interface WorkflowController {
   plan(goal: string, signal: AbortSignal, plan?: WorkflowPlan, instruction?: string): Promise<WorkflowPlan>;
   run(plan: WorkflowPlan): Promise<void>;
   cancel(): Promise<void>;
+}
+
+type WorkflowError = WorkflowReplyError | WorkflowPlanningFailure | "requestTimedOut" | "planningTimedOut";
+
+export class WorkflowRequestError extends Error {
+  constructor(readonly reason: WorkflowError) { super(reason); }
+}
+
+function workflowError(error: unknown): WorkflowError {
+  return error instanceof WorkflowRequestError ? error.reason : "unavailable";
 }
 
 const svg = (body: string, size = 16, extra = "") => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${body}</svg>`;
@@ -100,8 +110,8 @@ function getStepProgress(run: WorkflowRun, id: string): StepProgress | undefined
   return run.progress.get(id);
 }
 
-type Stage = { kind: "goal"; goal: string; error?: boolean } | { kind: "planning"; goal: string }
-  | { kind: "review"; plan: WorkflowPlan; busy?: "revising" | "starting"; error?: boolean };
+type Stage = { kind: "goal"; goal: string; error?: WorkflowError } | { kind: "planning"; goal: string }
+  | { kind: "review"; plan: WorkflowPlan; busy?: "revising" | "starting"; error?: WorkflowError };
 
 export class WorkflowLauncher {
   readonly button: HTMLButtonElement;
@@ -215,7 +225,7 @@ export class WorkflowLauncher {
     return this.drawReview(stage);
   }
 
-  private drawGoal(goal: string, error?: boolean): HTMLElement[] {
+  private drawGoal(goal: string, error?: WorkflowError): HTMLElement[] {
     const box = el("textarea", "wf-goal");
     box.rows = 2;
     box.maxLength = 4_000;
@@ -230,11 +240,11 @@ export class WorkflowLauncher {
     box.addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); submit(); } });
     go.disabled = !goal.trim();
     queueMicrotask(() => box.focus());
-    return [this.head(w("new")), box, ...(error ? [this.error()] : []), this.foot(go)];
+    return [this.head(w("new")), box, ...(error ? [this.error(error)] : []), this.foot(go)];
   }
 
-  private error(): HTMLElement {
-    const note = el("div", "wf-warn", w("unavailable"));
+  private error(reason: WorkflowError = "unavailable"): HTMLElement {
+    const note = el("div", "wf-warn", t(`workflow.${reason}`));
     note.setAttribute("role", "alert");
     return note;
   }
@@ -302,7 +312,7 @@ export class WorkflowLauncher {
     run.disabled = !!busy;
     run.innerHTML = `${busy === "starting" ? icons.state.running : icons.play}<span>${w(busy === "starting" ? "starting" : "run")}</span>`;
     run.addEventListener("click", () => void this.approve(plan));
-    if (error) parts.push(this.error());
+    if (error) parts.push(this.error(error));
     parts.push(this.foot(field, run));
     return parts;
   }
@@ -400,8 +410,9 @@ export class WorkflowLauncher {
     try {
       const plan = await this.controller.plan(goal, request.signal, previous, instruction);
       if (ticket === this.ticket) this.showPlan(plan);
-    } catch {
-      if (ticket === this.ticket) this.show(previous ? { kind: "review", plan: previous, error: true } : { kind: "goal", goal, error: true });
+    } catch (cause) {
+      const error = workflowError(cause);
+      if (ticket === this.ticket) this.show(previous ? { kind: "review", plan: previous, error } : { kind: "goal", goal, error });
     } finally {
       if (this.planning === request) this.planning = undefined;
     }
@@ -414,8 +425,8 @@ export class WorkflowLauncher {
     try {
       await this.controller.run(plan);
       if (ticket === this.ticket) this.close(false);
-    } catch {
-      if (ticket === this.ticket) this.show({ kind: "review", plan, error: true });
+    } catch (cause) {
+      if (ticket === this.ticket) this.show({ kind: "review", plan, error: workflowError(cause) });
     }
   }
 
