@@ -10,6 +10,7 @@ import { EventEmitter } from "node:events";
 import { describe, expect, it } from "vitest";
 import { decodeFrame, encodeFrame, FrameSplitter, packFrame, type Message, type MessageOf } from "../../src/protocol";
 import { Session, type SessionHost } from "../../src/server/session/session";
+import { whenEmitted } from "../helpers/wait-d";
 
 const TOKEN = "t".repeat(32);
 const EPOCH = "0123456789abcdef0123456789abcdef";
@@ -19,7 +20,7 @@ class FakeSocket extends EventEmitter {
   destroyed = false;
   writableLength = 0;
   readonly writes: Uint8Array[] = [];
-  write(bytes: Uint8Array): boolean { this.writes.push(bytes); return true; }
+  write(bytes: Uint8Array): boolean { this.writes.push(bytes); this.emit("progress"); return true; }
   end(): void { /* the session closes itself */ }
   destroy(): void { this.destroyed = true; }
   frames(): Message[] {
@@ -36,6 +37,8 @@ class FakeSocket extends EventEmitter {
     }
     return out;
   }
+  /** Resolves once `ready()` holds, checked after every frame written and every call the fake host records. */
+  until(ready: () => boolean, what: string): Promise<void> { return whenEmitted(this, "progress", ready, { what }); }
   feed(message: Message): void {
     const encoded = encodeFrame(message, "fe", LOCAL);
     if (!encoded.ok) throw new Error(encoded.detail);
@@ -53,13 +56,13 @@ function open(deviceId: string, owner: string | null): { socket: FakeSocket; ses
     hub: { attach: () => ({ close() {}, sub: async () => ({ ok: false, reason: "unknown stream" }), ack() {}, history: () => null }), reader: () => null },
     live: { subscribe: () => ({ close() {}, resync() {} }) },
     runtime: {
-      receive: async (body: { slot: { origin: string } }, options: { scope: string }) => { seen.received.push({ origin: body.slot.origin, scope: options.scope }); return { status: "held" }; },
-      legacy: { receive: async (body: { slot: { origin: string } }, options: { scope: string }) => { seen.received.push({ origin: body.slot.origin, scope: options.scope }); return { status: "held" }; } },
+      receive: async (body: { slot: { origin: string } }, options: { scope: string }) => { seen.received.push({ origin: body.slot.origin, scope: options.scope }); socket.emit("progress"); return { status: "held" }; },
+      legacy: { receive: async (body: { slot: { origin: string } }, options: { scope: string }) => { seen.received.push({ origin: body.slot.origin, scope: options.scope }); socket.emit("progress"); return { status: "held" }; } },
     },
     forward: {
       ownerOf: () => owner,
       attach: () => () => undefined,
-      commit: async (body: { slot: { origin: string }; scope: unknown }) => { seen.committed.push({ origin: body.slot.origin, scope: body.scope }); },
+      commit: async (body: { slot: { origin: string }; scope: unknown }) => { seen.committed.push({ origin: body.slot.origin, scope: body.scope }); socket.emit("progress"); },
     },
     engine: { run: async () => null }, content: null,
     shell: { attach() {}, detach() {}, answer() {} },
@@ -71,17 +74,17 @@ function open(deviceId: string, owner: string | null): { socket: FakeSocket; ses
   return { socket, session, seen };
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 const slotOf = (origin: string, target: string) => ({ origin, originEpoch: EPOCH, target, n: 1 });
 const cmdOf = (origin: string, target = "bot:b1"): Message =>
   ({ t: "cmd", slot: slotOf(origin, target), floor: 1, inc: "inc-0000001", cmd: { type: "chat.send", botId: "b1", text: "hi" } }) as never;
 const bye = (socket: FakeSocket) => socket.frames().find((f) => f.t === "bye") as MessageOf<"bye"> | undefined;
+const byeSent = (socket: FakeSocket, what: string) => socket.until(() => bye(socket) !== undefined, what);
 
 describe("M7-12c: a local session binds slot.origin to its hello deviceId", () => {
   it("the window's own origin is taken: this server decides it as local", async () => {
     const { socket, session, seen } = open("desktop", null);
     socket.feed(cmdOf("desktop"));
-    await settle();
+    await socket.until(() => seen.received.length === 1, "the command reaching the runtime");
     expect(bye(socket)).toBeUndefined();
     expect(seen.received).toEqual([{ origin: "desktop", scope: "local" }]);
     session.close();
@@ -90,7 +93,7 @@ describe("M7-12c: a local session binds slot.origin to its hello deviceId", () =
   it("the window's own origin for a peer's bot is forwarded (A stamps it later), and the session stays open", async () => {
     const { socket, session, seen } = open("desktop", "srv-b");
     socket.feed(cmdOf("desktop"));
-    await settle();
+    await socket.until(() => seen.committed.length === 1, "the command committed to the forwarder");
     expect(bye(socket)).toBeUndefined();
     expect(seen.committed).toEqual([{ origin: "desktop", scope: "local" }]);
     session.close();
@@ -99,7 +102,7 @@ describe("M7-12c: a local session binds slot.origin to its hello deviceId", () =
   it("a non-window local client naming origin desktop is ended with bye{role} and nothing is decided", async () => {
     const { socket, session, seen } = open("botlingd-cli", null);
     socket.feed(cmdOf("desktop"));
-    await settle();
+    await byeSent(socket, "bye{role}");
     expect(bye(socket)).toMatchObject({ t: "bye", reason: "role" });
     expect(seen.received).toEqual([]);
     session.close();
@@ -108,7 +111,7 @@ describe("M7-12c: a local session binds slot.origin to its hello deviceId", () =
   it("the same client for a peer's bot is not committed to the forwarder (it would be stamped manage)", async () => {
     const { socket, session, seen } = open("botlingd-cli", "srv-b");
     socket.feed(cmdOf("desktop"));
-    await settle();
+    await byeSent(socket, "bye{role}");
     expect(bye(socket)).toMatchObject({ t: "bye", reason: "role" });
     expect(seen.committed).toEqual([]);
     expect(seen.received).toEqual([]);
@@ -119,7 +122,7 @@ describe("M7-12c: a local session binds slot.origin to its hello deviceId", () =
     for (const origin of ["dev-phone", "srv-a", "desktop"]) {
       const { socket, session, seen } = open("some-local-client", "srv-b");
       socket.feed(cmdOf(origin));
-      await settle();
+      await byeSent(socket, `bye{role} for ${origin}`);
       expect(bye(socket), origin).toMatchObject({ t: "bye", reason: "role" });
       expect(seen.committed, origin).toEqual([]);
       expect(seen.received, origin).toEqual([]);
@@ -130,7 +133,7 @@ describe("M7-12c: a local session binds slot.origin to its hello deviceId", () =
   it("a client's own origin still works for its own id (the CLI, tests): the check is equality, not a name list", async () => {
     const { socket, session, seen } = open("botlingd-cli", null);
     socket.feed(cmdOf("botlingd-cli"));
-    await settle();
+    await socket.until(() => seen.received.length === 1, "the command reaching the runtime");
     expect(bye(socket)).toBeUndefined();
     expect(seen.received).toEqual([{ origin: "botlingd-cli", scope: "local" }]);
     session.close();
