@@ -1,7 +1,7 @@
 {
   "version": 1,
   "entries": [
-    { "id": "validation-typeof", "count": 674, "status": "open",
+    { "id": "validation-typeof", "count": 676, "status": "open",
       "concept": "validation",
       "old": { "pattern": "\\btypeof\\s+[A-Za-z_$][\\w$]*\\.[A-Za-z_$][\\w$]*\\s*(?:===|!==)\\s*[\"'](?:string|number|boolean)[\"']", "globs": ["desktop/src/**"] },
       "new": "Zod schema at wire, contract and file boundaries (Effect Schema only inside Effect pipelines)",
