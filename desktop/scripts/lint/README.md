@@ -36,4 +36,4 @@ is a finding too: update the rule to the new place, do not delete the check.
 - `startup-imports` reads only the entry files (`server/botlingd*.ts`, `core/main.ts`, `main-v3/main.ts`): a new import
   inside a module they already import is not seen. `page-no-node` and `unsafe-apis` count text, so an HTML template that
   mentions `.innerHTML =` counts.
-- `window-show-false` reads `main/main.ts` only (`main/browser-host.ts` opens one visible window on purpose).
+- `window-show-false` reads `main/main.ts` only (`main/browser-host.ts:401` also has a `new BrowserWindow` without `show: false`; whether that is intended was not decided, so it is not checked).
