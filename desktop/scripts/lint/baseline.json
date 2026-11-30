@@ -39,7 +39,6 @@
     },
     "file-size": {
       "lines|Web/src/main.ts": 810,
-      "lines|desktop/src/core/agent/agy-acp.ts": 944,
       "lines|desktop/src/core/bot/workers.ts": 976,
       "lines|desktop/src/core/plugins/index.ts": 873,
       "lines|desktop/src/core/plugins/registry.ts": 842,
@@ -137,7 +136,6 @@
       "long|desktop/src/core/agent-registry.ts": 5,
       "long|desktop/src/core/agent-relay.ts": 6,
       "long|desktop/src/core/agent-status.ts": 2,
-      "long|desktop/src/core/agent/agy-acp.ts": 19,
       "long|desktop/src/core/agent/agy-mcp.ts": 12,
       "long|desktop/src/core/agent/agy-workers.ts": 5,
       "long|desktop/src/core/agent/agy.ts": 1,
