@@ -26,14 +26,16 @@ const profile = (id: string, extra: Partial<BotProfile> = {}): BotProfile => ({ 
 /** The one place a bot double is made: only what the collaborator under test reads. */
 const botDouble = (id: string, role: BotProfile["role"], extra: object = {}): Bot => ({ id, profile: profile(id, { role }), ...extra }) as unknown as Bot;
 
+function notWhileBuilding(): never { throw new Error("not while building"); }
+
 describe("CoreSkills on SkillsHost", () => {
   it("reads only `options` while it is built; bots, plugins, skillPlace and log are read when the service asks", () => {
     const reads: string[] = [];
     const host: SkillsHost = {
       get options() { reads.push("options"); return { dataDir: tmp() } as SkillsHost["options"]; },
       get bots() { reads.push("bots"); return new Map<string, Bot>(); },
-      get plugins() { reads.push("plugins"); throw new Error("not while building"); },
-      get skillPlace() { reads.push("skillPlace"); throw new Error("not while building"); },
+      get plugins(): SkillsHost["plugins"] { reads.push("plugins"); return notWhileBuilding(); },
+      get skillPlace(): SkillsHost["skillPlace"] { reads.push("skillPlace"); return notWhileBuilding(); },
       get log() { reads.push("log"); return () => {}; },
     };
     const skills = new CoreSkills(host);
@@ -123,7 +125,7 @@ describe("CoreAgents on AgentsHost", () => {
       makeSubBot: vi.fn(),
       options: { dataDir: "/nowhere" } as AgentsHost["options"],
       profiles,
-      removeBot: vi.fn(async () => undefined),
+      removeBot: vi.fn(async () => ({ removed: true })),
       removed: new Set<string>(),
       subBotRequested: vi.fn(async () => undefined),
     };
