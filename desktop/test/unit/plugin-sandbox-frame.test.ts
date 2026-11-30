@@ -33,7 +33,7 @@ describe("PluginSandboxFrame", () => {
     expect(markup(null)).toBeNull();
   });
   it("a slot's height goes in the style", () => {
-    expect(markup("botling-card://page/1", { style: { height: 42 } })!.getAttribute("style")).toBe("height: 42px;");
+    expect(markup("botling-card://page/1", { style: { height: 42 } })!.style.height).toBe("42px");
   });
 });
 
