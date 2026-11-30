@@ -3,6 +3,7 @@
 import { messages } from "./en/messages";
 import { panels } from "./en/panels";
 import { plugins } from "./en/plugins";
+import { shell } from "./en/shell";
 import { shortcuts } from "./en/shortcuts";
 import { storage } from "./en/storage";
 import { tasks } from "./en/tasks";
@@ -14,6 +15,7 @@ export const en = {
   ...messages,
   ...panels,
   ...plugins,
+  ...shell,
   ...shortcuts,
   ...storage,
   ...tasks,
