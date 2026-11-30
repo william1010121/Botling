@@ -223,7 +223,7 @@ describe("listSkills", () => {
     const shared = skill(w.common, name, "Bundled hillclimb");
     const commonOnly = skill(w.common, "common-only");
     const rpc = join(w.dir, "codex-fixture");
-    writeFileSync(rpc, `#!${process.execPath}
+    writeFileSync(rpc, String.raw`#!${process.execPath}
 const fs = require("node:fs");
 const path = require("node:path");
 const readline = require("node:readline");
