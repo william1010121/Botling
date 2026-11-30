@@ -11,6 +11,9 @@ export const SKILL_CATEGORIES = ["browser", "charts", "cloud", "research", "writ
 export const SkillCategory = z.enum(SKILL_CATEGORIES);
 export type SkillCategory = z.infer<typeof SkillCategory>;
 export const SkillSource = z.enum(["common", "plugin", "user", "folder"]);
+/** The engines a bot can run on (the same ids as `BotView.heads`). */
+export const SkillEngine = z.enum(["claude", "codex", "agy"]);
+export type SkillEngine = z.infer<typeof SkillEngine>;
 
 export const SkillView = z.strictObject({
   name: SkillName,
@@ -19,6 +22,10 @@ export const SkillView = z.strictObject({
   where: z.string().max(300),
   description: z.string().max(400),
   category: SkillCategory,
+  /** The engines whose bots load it now: every engine for a shared or plugin skill, Claude for a special one, none for a skill in the user's own folder no bot was given. */
+  engines: z.array(SkillEngine).optional(),
+  /** Which bots load it (on the engines above): "all" or the bots it was given to (a special skill). */
+  users: z.union([z.literal("all"), z.array(BotId).max(500)]).optional(),
   /** A shared-list change waiting to be applied: this skill will join (`add`) or leave (`remove`) the shared set. */
   pending: z.enum(["add", "remove"]).optional(),
 });

@@ -10,7 +10,20 @@ type Words = {
   applyNow: string; applyWhenIdle: string; applyCancel: string; applyConfirm: string; applying: string; back: string;
   toast: (add: number, remove: number, bots: number) => string; toastFailed: (names: string) => string; dismiss: string;
   botTitle: string; botNote: string; botCount: (n: number, max: number) => string; botFull: string; sharedByAll: string; sharedByAllNone: string;
+  lib: LibraryWords;
   missing: string; editShared: string; nextStart: string; botToggle: (name: string) => string; noneToGive: string;
+};
+
+type LibraryWords = {
+  views: string; all: string; sharedList: string; search: string; sourceLabel: string; engineLabel: string;
+  sources: { all: string; shared: string; plugin: string; special: string; mine: string };
+  engines: { all: string; claude: string; codex: string; agy: string };
+  count: (shown: number, total: number) => string; legend: string; noMatch: string; clear: string;
+  sharedTitle: string; pluginTitle: string; specialTitle: string; mineTitle: (where: string) => string;
+  everyBot: string; engineBots: (names: string) => string; botCount: (n: number) => string; noBot: string; loads: (engine: string) => string; doesNotLoad: (engine: string) => string;
+  detailWhere: string; detailBots: string; allBots: string;
+  reach: { everyone: string; engines: (names: string) => string; bots: (names: string) => string; nobody: (where: string) => string };
+  fix: { shared: string; special: string };
 };
 
 const en: Words = {
@@ -28,6 +41,23 @@ const en: Words = {
   toastFailed: (names) => `Could not apply: ${names}.`, dismiss: "Dismiss",
   botTitle: "Skills", botNote: "Special skills only this bot has, besides the shared ones. They are the last lines of its instructions, so the rest of its prompt stays cached. Read at the bot’s next start.",
   botCount: (n, max) => `${n} of ${max}`, botFull: "This bot has the most special skills it can have.", sharedByAll: "Every bot has", sharedByAllNone: "No shared skills yet.",
+  lib: {
+    views: "Skills view", all: "All skills", sharedList: "Shared list", search: "Search skills", sourceLabel: "Source", engineLabel: "Engine",
+    sources: { all: "All sources", shared: "Shared", plugin: "Plugins", special: "Special", mine: "My folders" },
+    engines: { all: "All engines", claude: "Claude", codex: "Codex", agy: "Antigravity" },
+    count: (shown, total) => (shown === total ? `${total} skills` : `${shown} of ${total} skills`),
+    legend: "A lit engine mark means bots on that engine load the skill; a dim one means they do not.", noMatch: "No skill matches.", clear: "Clear filters",
+    sharedTitle: "Shared with every bot · common-skills", pluginTitle: "From plugins", specialTitle: "Special skills · given to chosen bots", mineTitle: (where) => `Your folder · ${where}`,
+    everyBot: "Every bot", engineBots: (names) => `${names} bots`, botCount: (n) => `${n} bot${n === 1 ? "" : "s"}`, noBot: "No bot", loads: (engine) => `${engine} loads it`, doesNotLoad: (engine) => `${engine} does not load it`,
+    detailWhere: "Where", detailBots: "Bots", allBots: "Every bot",
+    reach: {
+      everyone: "Every bot has it, on Claude, Codex and Antigravity. Plugin skills follow the plugin’s switch.",
+      engines: (names) => `Only ${names} bots read it. The other engines do not have it.`,
+      bots: (names) => `Only the bots it was given to have it (${names}), on Claude.`,
+      nobody: (where) => `It lives in ${where} only, so no Botling bot loads it.`,
+    },
+    fix: { shared: "Share it with every bot in the Shared list.", special: "Give it to one bot in that bot’s own settings (Claude)." },
+  },
   missing: "not installed", editShared: "Change the shared skills in Settings → Skills", nextStart: "Takes effect at the bot’s next start.", botToggle: (name) => `Give ${name} to this bot`, noneToGive: "No other skills to give.",
 };
 const zh: Words = {
@@ -45,6 +75,23 @@ const zh: Words = {
   toastFailed: (names) => `無法套用：${names}。`, dismiss: "關閉",
   botTitle: "技能", botNote: "只有這個機器人擁有的特殊技能，另外還有共用技能。它們放在指示的最後幾行，所以其餘的提示詞仍保持快取。機器人下次啟動時讀取。",
   botCount: (n, max) => `${n} / ${max}`, botFull: "這個機器人的特殊技能已達上限。", sharedByAll: "所有機器人都有", sharedByAllNone: "尚無共用技能。",
+  lib: {
+    views: "技能檢視", all: "全部技能", sharedList: "共用清單", search: "搜尋技能", sourceLabel: "來源", engineLabel: "引擎",
+    sources: { all: "全部來源", shared: "共用", plugin: "外掛", special: "特殊", mine: "我的資料夾" },
+    engines: { all: "全部引擎", claude: "Claude", codex: "Codex", agy: "Antigravity" },
+    count: (shown, total) => (shown === total ? `${total} 個技能` : `${shown} / ${total} 個技能`),
+    legend: "引擎圖示亮起，代表使用該引擎的機器人會載入這個技能；暗的代表不會。", noMatch: "沒有符合的技能。", clear: "清除篩選",
+    sharedTitle: "共用給所有機器人 · common-skills", pluginTitle: "外掛帶來的技能", specialTitle: "特殊技能 · 只給指定的機器人", mineTitle: (where) => `你的資料夾 · ${where}`,
+    everyBot: "所有機器人", engineBots: (names) => `使用 ${names} 的機器人`, botCount: (n) => `${n} 個機器人`, noBot: "沒有機器人", loads: (engine) => `${engine} 會載入`, doesNotLoad: (engine) => `${engine} 不會載入`,
+    detailWhere: "位置", detailBots: "機器人", allBots: "所有機器人",
+    reach: {
+      everyone: "所有機器人都有，Claude、Codex、Antigravity 皆可使用。外掛技能跟著外掛的開關。",
+      engines: (names) => `只有 ${names} 的機器人讀得到，其他引擎沒有。`,
+      bots: (names) => `只有被指定的機器人有（${names}），僅限 Claude。`,
+      nobody: (where) => `它只存在於 ${where}，所以沒有任何 Botling 機器人會載入它。`,
+    },
+    fix: { shared: "可在「共用清單」把它共用給所有機器人。", special: "可在某個機器人自己的設定裡把它給那個機器人（Claude）。" },
+  },
   missing: "未安裝", editShared: "到「設定 → 技能」修改共用技能", nextStart: "機器人下次啟動時生效。", botToggle: (name) => `把 ${name} 給這個機器人`, noneToGive: "沒有其他技能可以給。",
 };
 export const skillsWords = (lang: string | null): Words => (lang === "zh-Hant" ? zh : en);

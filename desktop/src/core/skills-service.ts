@@ -150,6 +150,13 @@ function skillsIn(root: string): { name: string; folder: string }[] {
   } catch { return []; }
 }
 
+/** Who loads a skill: shared and plugin skills every engine of every bot; `~/.codex/skills` Codex's own; the rest only where a bot was given it (`view` adds those). */
+function reach(skill: Found): Pick<SkillView, "engines" | "users"> {
+  if (skill.source === "common" || skill.source === "plugin") return { engines: ["claude", "codex", "agy"], users: "all" };
+  if (skill.where === "~/.codex/skills") return { engines: ["codex"], users: "all" };
+  return { engines: [], users: [] };
+}
+
 export interface ListInput { dataDir: string; env?: NodeJS.ProcessEnv; home?: string; pluginRoots: readonly { plugin: string; root: string }[]; pending: Pending }
 
 /** Every skill by name, once: the shared ones first, then the plugins', the app's own folder, then the user's (`~/.claude/skills`, `~/.agents/skills`). */
@@ -162,6 +169,7 @@ export function listSkills(input: ListInput): SkillView[] {
     ...skillsIn(special!).map((skill) => ({ ...skill, source: "folder" as const, where: "special-skills" })),
     ...skillsIn(claude!).map((skill) => ({ ...skill, source: "user" as const, where: "~/.claude/skills" })),
     ...skillsIn(agents!).map((skill) => ({ ...skill, source: "user" as const, where: "~/.agents/skills" })),
+    ...skillsIn(join(env.CODEX_HOME?.trim() || join(home, ".codex"), "skills")).map((skill) => ({ ...skill, source: "user" as const, where: "~/.codex/skills" })),
   ];
   const seen = new Set<string>();
   const out: SkillView[] = [];
@@ -173,6 +181,7 @@ export function listSkills(input: ListInput): SkillView[] {
     const about = parseSkillFile(text);
     out.push({
       name: skill.name, source: skill.source, where: clean(skill.where).slice(0, 300), description: about.description, category: skillCategory(skill.name, about.description, about.category),
+      ...reach(skill),
       ...(input.pending.add.includes(skill.name) ? { pending: "add" as const } : input.pending.remove.includes(skill.name) ? { pending: "remove" as const } : {}),
     });
   }
@@ -279,11 +288,17 @@ export class SkillsService {
     let raw: RawSettings;
     try { raw = this.raw(); } catch { raw = {}; }
     const pending = readPending(raw);
-    const skills = this.list(pending);
     const running = this.running();
+    const bots = this.options.bots().filter((bot) => !bot.parent).map((bot) => ({ id: bot.id, name: bot.name.slice(0, 200), folder: bot.folder.slice(0, 4_000), role: bot.role, running: running.some((one) => one.id === bot.id || one.parent === bot.id), special: specialSkillNames(raw, bot) }));
+    // A special skill reaches the bots it was given to, on Claude only.
+    const skills = this.list(pending).map((skill) => {
+      if (skill.users === "all") return skill;
+      const given = bots.filter((bot) => bot.special.includes(skill.name)).map((bot) => bot.id);
+      return given.length ? { ...skill, engines: ["claude" as const], users: given } : skill;
+    });
     return {
       skills,
-      bots: this.options.bots().filter((bot) => !bot.parent).map((bot) => ({ id: bot.id, name: bot.name.slice(0, 200), folder: bot.folder.slice(0, 4_000), role: bot.role, running: running.some((one) => one.id === bot.id || one.parent === bot.id), special: specialSkillNames(raw, bot) })),
+      bots,
       common: skills.filter((skill) => skill.source === "common").map((skill) => skill.name),
       pending,
       running: running.map((bot) => ({ id: bot.id, name: bot.name.slice(0, 200) })),
