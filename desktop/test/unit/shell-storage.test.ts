@@ -17,7 +17,7 @@ import { FrameBroker, registerPluginFrame } from "../../src/renderer/frame-broke
 import { panelPage } from "../../src/renderer/panel-page";
 import { pluginFrameHost } from "../../src/renderer/plugin-frame-host";
 import { SHELL_SURFACE, SHELL_STORAGE, rendererKernel } from "../../src/renderer/renderer-kernel";
-import { SHELL_STORAGE_QUOTA_BYTES, ShellStorageError } from "../../src/contract/shell-storage";
+import { SHELL_STORAGE_QUOTA_BYTES, ShellStorageError, validateShellStorageNamespace } from "../../src/contract/shell-storage";
 import {
   ShellStorageQuotaError,
   configureShellStorage,
@@ -345,5 +345,20 @@ describe("shell.storage kernel service", () => {
     expect(await diskStorage("plugin.disk").get("draft")).toBe("kept-in-ram");
     expect(diskWarnings).toHaveLength(1);
     expect(diskWarnings[0]).toContain("degrading to memory");
+  });
+
+  // F6b fix round (CS-03): the namespace guard on its own, and the quota value (the tests above use the constant symbolically).
+  it("refuses a namespace that is not a string with a validation error, and keeps the quota at 1 MiB", () => {
+    expect(SHELL_STORAGE_QUOTA_BYTES).toBe(1_048_576);
+    for (const bad of [5, null, undefined, {}, ["a"], true]) {
+      expect(() => validateShellStorageNamespace(bad), String(bad)).toThrow(ShellStorageError);
+      try { validateShellStorageNamespace(bad); } catch (error) { expect((error as ShellStorageError).code).toBe("validation"); }
+    }
+    expect(validateShellStorageNamespace("plugin.a")).toBe("plugin.a");
+    expect(validateShellStorageNamespace(":shell")).toBe(":shell");
+    let message = "";
+    try { validateShellStorageNamespace(`${"a".repeat(300)}\n`); } catch (error) { message = (error as Error).message; }
+    expect(message).toContain("invalid shell storage namespace");
+    expect(message.length).toBeLessThan(300);
   });
 });

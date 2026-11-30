@@ -97,6 +97,13 @@ describe("rows as plans", () => {
     expect(plansOf(null).size).toBe(0);
   });
 
+  it("refuses a bare hash and text around the sha256: prefix as the web part", () => {
+    for (const web of [H64("a"), `x${refOf(A1)}`, ` ${refOf(A1)}`, `${refOf(A1)}x`, `${refOf(A1)} `, `SHA256:${H64("a")}`]) {
+      expect(webRefOf({ web }), JSON.stringify(web)).toBeNull();
+    }
+    expect(webRefOf({ web: `sha256:${H64("a")}` })).toBe(`sha256:${H64("a")}`);
+  });
+
   it("accepts only an exact reference as the web part, and reads it as an own property", () => {
     expect(webRefOf({ web: refOf(A1) })).toBe(refOf(A1));
     for (const bad of [null, undefined, 5, "x", {}, { web: 5 }, { web: "sha256:xyz" }, { web: `${refOf(A1)}\n` }, { web: `sha256:${H64("A")}` }, { web: "../x" }, Object.create({ web: refOf(A1) })]) {
@@ -273,6 +280,15 @@ describe("a web part that cannot be had, and a row that moves on", () => {
     expect(bundleMatches(big, `sha256:${hex(big)}`)).toBe(false);
     const fits = "\u4e2d".repeat(Math.floor(MAX_BUNDLE_BYTES / 3));
     expect(bundleMatches(fits, `sha256:${hex(fits)}`)).toBe(true);
+  });
+
+  // F6b fix round (CS-03): the cap's own edge, and the value itself (the tests above use the constant symbolically).
+  it("bundleMatches accepts exactly the cap, and the cap is the 5,000,000 bytes the server keeps", () => {
+    const atCap = "a".repeat(MAX_BUNDLE_BYTES);
+    expect(MAX_BUNDLE_BYTES).toBe(5_000_000);
+    expect(bundleMatches(atCap, refOf(atCap))).toBe(true);
+    const over = "a".repeat(MAX_BUNDLE_BYTES + 1);
+    expect(bundleMatches(over, refOf(over))).toBe(false);
   });
 
   it("a newer row wins over a fetch still on its way: the stale bytes are never activated", async () => {
