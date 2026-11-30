@@ -71,16 +71,17 @@ const send = (from: HTMLIFrameElement | null, data: unknown, origin = "null") =>
   window.dispatchEvent(new MessageEvent("message", { data, origin, source: (from?.contentWindow ?? null) as MessageEventSource | null }));
 /**
  * A message whose answer changes the page's sheet. The answer comes from the core (the event); React draws it by itself, so act's
- * environment flag is off while we wait (no "not wrapped in act" noise) and back on for the test's own clicks.
+ * environment flag is off while we wait (no "not wrapped in act" noise) and put back as it was, in `finally`, for the test's own clicks.
  */
 async function sendAndWait(from: HTMLIFrameElement, data: unknown, ready: () => unknown, what: string): Promise<void> {
   const reactGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean };
+  const before = reactGlobal.IS_REACT_ACT_ENVIRONMENT;
   reactGlobal.IS_REACT_ACT_ENVIRONMENT = false;
   try {
     send(from, data);
     await until(ready, { what });
   } finally {
-    reactGlobal.IS_REACT_ACT_ENVIRONMENT = true;
+    reactGlobal.IS_REACT_ACT_ENVIRONMENT = before;
   }
 }
 

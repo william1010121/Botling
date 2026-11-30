@@ -20,7 +20,7 @@ function nativeShell(){
  return{bridge,send,bind:()=>listeners.get(EDITOR_CHANNEL.bound)!({},stamp),
   receive:(message:unknown)=>listeners.get(EDITOR_CHANNEL.shell)!({}, {stamp,message})};
 }
-afterEach(()=>{delete (window as any).botling;document.body.innerHTML='';vi.restoreAllMocks();vi.unstubAllGlobals();});
+afterEach(()=>{vi.useRealTimers();delete (window as any).botling;document.body.innerHTML='';vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 it('retains a single native surface while dialogs, Web/hidden layout and resizing hide/restore it',async()=>{
  let resized=()=>{};
@@ -79,8 +79,14 @@ it('mounts App with a placeholder, routes state/send through the authenticated p
   await act(async()=>face.dispatchEvent(new MouseEvent('mouseover',{bubbles:true})));
   expect(host.querySelector('.strip-peek')).not.toBeNull();
   expect(shell.send.mock.calls.at(-1)).toMatchObject([EDITOR_CHANNEL.layout,{occluded:true}]);
-  await act(async()=>face.dispatchEvent(new MouseEvent('mouseout',{bubbles:true})));
-  await vi.waitFor(async()=>{await act(async()=>{});expect(host.querySelector('.strip-peek')).toBeNull();});
+  // The peek closes on a grace timer: only setTimeout is faked, so the timer is made by the mouseout and fired inside act (no state change between act calls).
+  vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+  try{
+   await act(async()=>face.dispatchEvent(new MouseEvent('mouseout',{bubbles:true})));
+   expect(host.querySelector('.strip-peek')).not.toBeNull();
+   await act(async()=>{vi.runOnlyPendingTimers();});
+  }finally{vi.useRealTimers();}
+  expect(host.querySelector('.strip-peek')).toBeNull();
 
   expect(shell.send.mock.calls.at(-1)?.[0]).toBe(EDITOR_CHANNEL.layout);
   expect(shell.send.mock.calls.at(-1)?.[1]).not.toHaveProperty('occluded');
