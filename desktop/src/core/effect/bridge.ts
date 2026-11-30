@@ -1,4 +1,4 @@
-import { Effect } from "effect";
+import * as Effect from "effect/Effect";
 import { runPromise, type AppServices } from "./runtime";
 
 /** Defer legacy I/O until execution. Forward the signal when the underlying operation supports it. */

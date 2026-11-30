@@ -1,15 +1,24 @@
-import { Clock, Config, FileSystem, Logger, ClockLive, FileSystemLive, configLayer, loggerLayer } from "./services";
-import { Cause, Effect, Exit, Layer, ManagedRuntime, Runtime } from "effect";
+import type * as Effect from "effect/Effect";
+import type { Clock } from "./clock";
+import type { Config } from "./config";
+import type { FileSystem } from "./file-system";
+import type { Logger } from "./logger";
 
 export type AppServices = Clock | Config | FileSystem | Logger;
 
-export const AppLive = Layer.mergeAll(ClockLive, configLayer(), loggerLayer(), FileSystemLive);
-export const appRuntime = ManagedRuntime.make(AppLive);
+let loading: Promise<typeof import("./app-live")> | undefined;
 
-/** Keep ordinary failures as the original rejection value for existing Promise callers. */
-export async function runPromise<A, E>(effect: Effect.Effect<A, E, AppServices>, options?: { readonly signal?: AbortSignal }): Promise<A> {
-  const exit = await appRuntime.runPromiseExit(effect, options);
-  if (Exit.isSuccess(exit)) return exit.value;
-  if (Cause.isFailType(exit.cause)) throw exit.cause.error;
-  throw Runtime.makeFiberFailure(exit.cause);
+export async function getAppRuntime() {
+  const { appRuntime } = await (loading ??= import("./app-live"));
+  return appRuntime;
+}
+
+/** Invoke from a legacy Promise boundary. Effect v4 rejects with the failure value. */
+export async function runPromise<A, E>(effect: Effect.Effect<A, E, AppServices>, options?: Effect.RunOptions): Promise<A> {
+  return (await getAppRuntime()).runPromise(effect, options);
+}
+
+/** The entry point can close a started runtime without loading Effect on the unused path. */
+export async function disposeAppRuntime(): Promise<void> {
+  if (loading) await (await loading).appRuntime.dispose();
 }

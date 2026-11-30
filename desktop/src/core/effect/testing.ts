@@ -1,4 +1,5 @@
-import { Effect, type Layer } from "effect";
+import * as Effect from "effect/Effect";
+import type * as Layer from "effect/Layer";
 
 /** Run a Vitest assertion's program with its own fully supplied layer and scope. */
 export function runTestEffect<A, E, R, LayerError>(

@@ -13,7 +13,7 @@ import { UtilityHostLauncher, type PortLike } from "./plugins/utility-host";
 import { StartupMarks } from "../startup-marks";
 import { coreProcessOptions, envNumber as number, plainHostNode } from "./core-process";
 import { logCore as log } from "./core-log";
-import { appRuntime } from "./effect/runtime";
+import { disposeAppRuntime } from "./effect/runtime";
 
 const dataDir = resolve(process.env.BOTLING_DATA_DIR ?? join(process.cwd(), ".data"));
 type ParentPort = { postMessage(message: unknown): void; on(event: "message", fn: (event: { data: unknown; ports?: PortLike[] }) => void): void };
@@ -173,7 +173,7 @@ let quitting = false;
 const quit = () => {
   if (quitting) return;
   quitting = true;
-  void core.shutdown().then(() => appRuntime.dispose()).then(
+  void core.shutdown().finally(disposeAppRuntime).then(
     () => process.exit(0),
     error => {
       try { process.stderr.write(`core shutdown failed: ${String(error)}${error?.cause ? `; cause: ${String(error.cause)}` : ""}\n`); }
