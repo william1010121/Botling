@@ -11,6 +11,8 @@ import type { AgyConfig } from "../../src/core/agent/agy";
 import type { AgyWorkerHead, AgyWorkers } from "../../src/core/agent/agy-workers";
 import type { CodexItem } from "../../src/core/agent/codex";
 import type { HeadHandlers } from "../../src/core/agent/head";
+import type { Conversations } from "../../src/core/conversations";
+import type { Member } from "../../src/core/groups";
 import type { Engine } from "../../src/core/heads";
 import type { Core } from "../../src/core/server";
 
@@ -74,4 +76,16 @@ export interface AgyWorkersInternals {
 }
 export function agyWorkersInternals(workers: AgyWorkers): AgyWorkersInternals {
   return foreign<AgyWorkersInternals>(workers);
+}
+
+/** `Conversations.resolveMention` is `private`: who an @ names in a chat. */
+export type MentionResolution =
+  | { kind: "bot" | "elsewhere"; member: Member; written: string }
+  | { kind: "ambiguous"; note: string }
+  | { kind: "unknown" };
+export interface ConversationsInternals {
+  resolveMention(text: string, chatId: string): MentionResolution;
+}
+export function conversationsInternals(conversations: Conversations): ConversationsInternals {
+  return foreign<ConversationsInternals>(conversations);
 }

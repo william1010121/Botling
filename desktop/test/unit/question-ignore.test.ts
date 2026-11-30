@@ -46,7 +46,8 @@ describe("ignore question as notification", () => {
     const h = fixture(); let core = h.open();
     try {
       const bot = botOf(core), send = vi.spyOn(bot, "send");
-      const beforeTasks = JSON.stringify(bot.snapshot().tasks);
+      const work = () => JSON.stringify([bot.snapshot().running, bot.snapshot().runs, bot.ownWorkRunning]);
+      const beforeWork = work();
       expect(core.waiting().items.some(x => x.messageId === QUESTION)).toBe(true);
       expect(ignore(core)).toEqual({ accepted: true });
       expect(ignore(core)).toEqual({ accepted: false });
@@ -58,7 +59,7 @@ describe("ignore question as notification", () => {
       expect(bot.choose(QUESTION, 0)).toEqual({ accepted: false });
       expect(bot.answer(QUESTION, "Yes")).toEqual({ accepted: false });
       expect(send).not.toHaveBeenCalled();
-      expect(JSON.stringify(bot.snapshot().tasks)).toBe(beforeTasks);
+      expect(work()).toBe(beforeWork);
       expect(core.waiting().items.some(x => x.messageId === QUESTION)).toBe(false);
       expect(h.events.some(x => x.event?.type === "message.updated" && x.event.message.ignoredAt === saved.ignoredAt)).toBe(true);
       await core.shutdown(); core = h.open();

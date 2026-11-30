@@ -14,7 +14,7 @@ import { handoffFolder, progressFile } from "../../src/core/sub-bots";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { Layout } from "../../src/core/store/workspace";
 import { tempDir } from "../helpers";
-import { coreInternals, forceEngine, foreign } from "../helpers/typed-fakes";
+import { conversationsInternals, coreInternals, forceEngine, foreign } from "../helpers/typed-fakes";
 import type { AgentHead } from "../../src/core/bot/types";
 
 const PROJECT = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
@@ -184,12 +184,12 @@ describe("a room is kept out of what names the project bot's sub bots", () => {
   it("an @ in any chat cannot reach it, by its name or its full path (an ordinary sub bot still can)", async () => {
     const r = await withRoom({ sub: true });
     try {
-      const conversations = r.core.conversations;
+      const conversations = conversationsInternals(r.core.conversations);
       for (const chat of [PROJECT, SUB, r.subBotId]) {
         expect(conversations.resolveMention("@Discuss hello", chat), `@Discuss in ${chat}`).toEqual({ kind: "unknown" });
         // "@botling/Discuss" starts with the project bot's own name: at most that bot is named, never the room.
         const full = conversations.resolveMention("@botling/Discuss hello", chat);
-        expect(full.member?.id, `@botling/Discuss in ${chat}`).not.toBe(r.subBotId);
+        expect("member" in full ? full.member.id : null, `@botling/Discuss in ${chat}`).not.toBe(r.subBotId);
       }
       expect(conversations.resolveMention("@Settings page hello", PROJECT)).toMatchObject({ kind: "bot", member: { id: SUB } });
     } finally { await r.core.shutdown(); }

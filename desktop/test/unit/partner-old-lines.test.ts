@@ -65,7 +65,7 @@ it("a partner's update to an old line outside the shared chat does not append it
   const f = fixture();
   const before = f.primary.records.map((record) => record.id);
   // What Bot.projectWorker -> subagentChanged does for an old worker when the partner head's worker core starts.
-  const record = f.partner.records.find((r) => r.id === OLD);
+  const record = f.partner.records.find((r) => r.id === OLD)!;
   f.partner.changed(record);
   expect(f.primary.records.map((r) => r.id)).toEqual(before);
   expect(f.events.some((e) => e.type === "message.added" && e.message?.id === OLD)).toBe(false);
@@ -104,7 +104,7 @@ it("a partner line it moves below your new line (joinTurn: removed, then added) 
 it("an old worker re-projected unchanged at the head's start only tells the registry: no save, no subagent.updated", () => {
   const f = fixture();
   const bot = f.partner;
-  const agents = { observed: vi.fn(), ended: vi.fn(), retained: () => [], movedOut: () => new Set<string>() };
+  const agents = { observed: vi.fn(), ended: vi.fn(), retained: () => new Set<string>(), movedOut: () => new Set<string>() };
   bot.options.agents = fake<AgentPort>(agents);
   bot.onSubagentItem({ kind: "subagentStarted", id: "w1", description: "arch-investigation", type: "agy-worker", prompt: "Work", background: true });
   const ledger = fake<WorkerLedgerRecord>({ v: 3, id: "w1", engine: "agy", adapter: "agy-acp", name: "arch-investigation", status: "done", run: 1,
@@ -150,7 +150,7 @@ it("a row the start changed (a worker cut off by a crash) is told in full by the
 it("an old worker re-projected unchanged when its head starts does not redraw the line that sent it", () => {
   const f = fixture();
   const bot = f.partner;
-  const agents = { observed: vi.fn(), ended: vi.fn(), retained: () => [], movedOut: () => new Set<string>() };
+  const agents = { observed: vi.fn(), ended: vi.fn(), retained: () => new Set<string>(), movedOut: () => new Set<string>() };
   bot.options.agents = fake<AgentPort>(agents);
   bot.onSubagentItem({ kind: "subagentStarted", id: "w1", description: "arch-investigation", type: "agy-worker", prompt: "Work", background: true });
   const ledger = fake<WorkerLedgerRecord>({ v: 3, id: "w1", engine: "agy", adapter: "agy-acp", name: "arch-investigation", status: "done", run: 1,
