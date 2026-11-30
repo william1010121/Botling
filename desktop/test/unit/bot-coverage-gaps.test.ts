@@ -5,7 +5,7 @@
 //   - `identifyDecision`: a handed-over open question gets its decision id (`decisionID ??= id`) and option ids   [S47 (b)]
 //   - `associateDecision`: a <decision-ref/> copies the shared decision's view only when the hand-off named it    [S47]
 // Driven through a real `Bot` with fake heads (no process, no window), through its private names, which stay on `Bot`
-// as delegates after the split (bot-private-names.test.ts); so this file must pass on every card of the lane.
+// as delegates after the split (no test freezes the list any more: a renamed name fails here); so this file must pass on every card of the lane.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

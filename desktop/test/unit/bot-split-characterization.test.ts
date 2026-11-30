@@ -15,7 +15,7 @@
 // Determinism: only `Date` is faked (fixed, moved by hand where a run needs minutes to pass); ids (uuid, turn ids) are
 // replaced by #1, #2 ... in order of first appearance; folders by <dir>. No timer of the bot fires in a run (idle and
 // deferred-start timers are minutes long); the stop runs use interruptGraceMs of a few ms, as the existing tests do.
-// The private names it reads are the ones frozen in bot-private-names.test.ts.
+// The private names it reads are delegates that stay on `Bot` (no test freezes the list any more: a renamed name fails here).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
