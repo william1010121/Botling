@@ -36,6 +36,11 @@ fromShell(message => {
   if (message?.botling === "workflowReply") pending.get(message.id)?.(message);
 });
 
+function workflowAbortError(signal: AbortSignal): WorkflowRequestError {
+  if (signal.reason instanceof WorkflowRequestError) return signal.reason;
+  return new WorkflowRequestError(signal.reason?.name === "TimeoutError" ? "planningTimedOut" : "unavailable");
+}
+
 function waitForBindingChange(shown: AbortSignal, signal: AbortSignal): Promise<void> {
   const changed = AbortSignal.any([shown, signal]);
   return changed.aborted ? Promise.resolve() : new Promise(resolve => {
@@ -52,8 +57,7 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
   private call(command: ScopedCommand, signal: AbortSignal = binding.signal): Promise<WorkflowStatus | undefined> {
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
-      const abortReason = () => signal.reason?.name === "TimeoutError" ? "planningTimedOut" : "unavailable";
-      if (signal.aborted) { reject(new WorkflowRequestError(abortReason())); return; }
+      if (signal.aborted) { reject(workflowAbortError(signal)); return; }
       const finish = (status?: WorkflowStatus, error?: ConstructorParameters<typeof WorkflowRequestError>[0]) => {
         clearTimeout(timer);
         signal.removeEventListener("abort", cancel);
@@ -61,7 +65,7 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
         if (error) reject(new WorkflowRequestError(error));
         else resolve(status);
       };
-      const cancel = () => finish(undefined, abortReason());
+      const cancel = () => finish(undefined, workflowAbortError(signal).reason);
       const timer = setTimeout(() => finish(undefined, "requestTimedOut"), requestTimeout);
       signal.addEventListener("abort", cancel, { once: true });
       pending.set(id, reply => finish(reply.status, reply.error));
@@ -105,6 +109,7 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
           continue;
         }
         const status = await this.call({ type: "workflow.status", request, after }, signal);
+        if (signal.aborted) break;
         if (status?.kind === "review") return status.plan;
         if (status?.kind !== "planning") throw new WorkflowRequestError(status?.kind === "unavailable" ? status.reason ?? "notValidated" : "notValidated");
         after = status.version;
@@ -115,7 +120,7 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
         await waitForBindingChange(shown, AbortSignal.any([signal, AbortSignal.timeout(1_000)]));
       }
     }
-    throw new WorkflowRequestError(signal.reason?.name === "TimeoutError" ? "planningTimedOut" : "unavailable");
+    throw workflowAbortError(signal);
   }
 
   async run(plan: WorkflowPlan): Promise<void> {
@@ -129,6 +134,12 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
     const request = this.active;
     const result = await this.call({ type: "workflow.action", request, action: "cancel" });
     if (this.active === request && result?.kind === "run") this.follow(result);
+  }
+
+  dismissRun(): void {
+    // Without a specific run ID the server restores only a run still in progress.
+    this.active = undefined;
+    this.track?.abort();
   }
 
   async restore(signal: AbortSignal): Promise<void> {
@@ -165,7 +176,8 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
 }
 
 export function setWorkflowChat(botId: string | null): void {
-  if ((current?.botId ?? null) === botId) {
+  if (connection.signal.aborted) connection = new AbortController();
+  else if ((current?.botId ?? null) === botId) {
     window.ccb.setWorkflow(current);
     return;
   }
@@ -183,7 +195,9 @@ export function setWorkflowChat(botId: string | null): void {
 }
 
 onTransportDisconnect(() => {
-  connection.abort();
-  connection = new AbortController();
-  setWorkflowChat(null);
+  // Leave the current composer attached so an interrupted attempt can show its error and draft.
+  const error = new WorkflowRequestError("disconnected");
+  connection.abort(error);
+  binding.abort(error);
+  bindInlineWorkflow(null);
 });

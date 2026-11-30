@@ -23,6 +23,7 @@ export interface WorkflowController {
   plan(goal: string, signal: AbortSignal, plan?: WorkflowPlan, instruction?: string): Promise<WorkflowPlan>;
   run(plan: WorkflowPlan): Promise<void>;
   cancel(): Promise<void>;
+  dismissRun?(): void;
 }
 
 type WorkflowError = WorkflowReplyError | WorkflowPlanningFailure | "requestTimedOut" | "planningTimedOut";
@@ -214,7 +215,7 @@ export class WorkflowLauncher {
       document.addEventListener("pointerdown", (event) => {
         const target = event.target as Node;
         if (this.menu && !this.menu.contains(target)) this.closeMenu();
-        if (!this.panel?.contains(target) && !this.button.contains(target)) this.close(false);
+        if (!this.panelState.attempt && !this.panel?.contains(target) && !this.button.contains(target)) this.close(false);
       }, { signal });
       this.panel.addEventListener("keydown", (event) => {
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); this.menu ? this.closeMenu() : this.close(); }
@@ -426,13 +427,13 @@ export class WorkflowLauncher {
     const state = this.panelState;
     if (!this.controller || (previous && !instruction) || state.attempt) return;
     const attempt = state.attempt = new AbortController();
-    this.show(previous ? { kind: "review", plan: previous, busy: "revising" } : { kind: "planning", goal });
+    this.show(previous ? { kind: "review", plan: previous, busy: "revising", draft: instruction } : { kind: "planning", goal });
     try {
       const plan = await this.controller.plan(goal.trim(), attempt.signal, previous, instruction);
       if (state.attempt === attempt) this.show({ kind: "review", plan }, state);
     } catch (cause) {
       const error = workflowError(cause);
-      if (state.attempt === attempt) this.show(previous ? { kind: "review", plan: previous, error } : { kind: "goal", goal, error }, state);
+      if (state.attempt === attempt) this.show(previous ? { kind: "review", plan: previous, error, draft: instruction } : { kind: "goal", goal, error }, state);
     } finally {
       if (state.attempt === attempt) state.attempt = undefined;
     }
@@ -526,7 +527,11 @@ export class WorkflowLauncher {
       const stop = iconButton("wf-icon-btn wf-stop", icons.stop, w("stop"), () => void this.stop());
       stop.disabled = kind === "cancelling" || this.cancelling;
       bar.append(stop);
-    } else bar.append(iconButton("wf-icon-btn", icons.close, w("dismiss"), () => this.setRun(null)));
+    } else bar.append(iconButton("wf-icon-btn", icons.close, w("dismiss"), () => {
+      if (this.run !== run) return;
+      this.controller?.dismissRun?.();
+      this.setRun(null);
+    }));
     const parts: HTMLElement[] = [bar];
     if (this.stopError && kind === "running") parts.push(this.error());
     if (this.expanded) {
