@@ -410,7 +410,7 @@ describe("the v3 path loads no `file:` URL for chat media or PDFs", () => {
       absWorkingDir: root, preserveSymlinks: true, bundle: true, platform: "node", format: "cjs", target: "node22",
       entryPoints: [join(root, "src/main-v3/main.ts")], outfile: join(root, "out/unused.cjs"), write: false, metafile: true, external: ["electron", "original-fs"], logLevel: "silent",
     })).metafile!;
-    for (const importer of ["src/main/browser-host.ts", "src/main/main.ts", "src/main/report-preview.ts"]) {
+    for (const importer of ["src/main/browser-host.ts", "src/main/commands/links.ts", "src/main/report-preview.ts"]) {
       const pdfImports = v3.inputs[importer]!.imports.filter((item) => item.path.includes("browser-pdf") || (item.original ?? "").includes("browser-pdf"));
       expect(pdfImports.map((item) => item.path), importer).toEqual(["src/main-v3/browser-pdf-v3.ts"]);
     }
@@ -472,8 +472,8 @@ describe("the v3 path loads no `file:` URL for chat media or PDFs", () => {
     }
     expect(hits).toEqual([]);
     // And the desktop chat page's own policy allows no file: picture, video or frame at all.
-    const main = readFileSync(join(root, "src/main/main.ts"), "utf8");
-    const policy = /const CHAT_CSP = \[([\s\S]*?)\]\.join/.exec(main)![1]!;
+    const loading = readFileSync(join(root, "src/main/renderer-loading.ts"), "utf8");
+    const policy = /const CHAT_CSP = \[([\s\S]*?)\]\.join/.exec(loading)![1]!;
     expect(policy).toMatch(/img-src 'self'/);
     expect(policy).not.toMatch(/file:/);
     expect(readFileSync(join(root, "src/renderer/chat-frame/chat.html"), "utf8")).not.toMatch(/file:/);

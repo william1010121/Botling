@@ -8,7 +8,7 @@ import {
 } from "../../contract";
 import type { ServerClient as CoreClient } from "../../main-v3/server-client";
 import { createAppFrameGuard } from "./origin";
-import type { MainCommandTable } from "./registry";
+import type { MainCommandTable } from "./table";
 
 const PLUGIN_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,213}$/;
 

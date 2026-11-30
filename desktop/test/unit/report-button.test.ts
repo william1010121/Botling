@@ -85,9 +85,9 @@ describe("wiring", () => {
   });
   it("the contract and main carry report through", () => {
     expect(read("src/contract/commands.ts")).toMatch(/type: z\.literal\("link\.open"\)[^\n]*report: z\.boolean\(\)\.optional\(\)/);
-    expect(read("src/main/main.ts")).toMatch(/cmd\.report===true/);
+    expect(read("src/main/commands/links.ts")).toMatch(/cmd\.report===true/);
     // main refuses a report press that is not the user's, before it asks the core whether the link is in the chat.
-    const main = read("src/main/main.ts");
+    const main = read("src/main/commands/links.ts");
     const open = main.slice(main.indexOf("async function openOrdinaryLink"), main.indexOf('core.call({type:"link.authorize",source'));
     expect(open).toMatch(/if \(report && source !== "user"\) throw/);
   });

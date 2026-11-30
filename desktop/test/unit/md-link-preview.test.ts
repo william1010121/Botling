@@ -42,7 +42,7 @@ describe("linkOpenWay", () => {
 
 describe("wiring", () => {
   it("main opens chat links by linkOpenWay and draws Markdown through one helper shared with plugin links", () => {
-    const main = readFileSync(join(desktop, "src/main/main.ts"), "utf8");
+    const main = readFileSync(join(desktop, "src/main/commands/links.ts"), "utf8");
     const ordinary = main.slice(main.indexOf("async function openOrdinaryLink"), main.indexOf("async function openPluginLink"));
     expect(ordinary).toContain("linkOpenWay(");
     expect(ordinary).toContain("markdownPreview(");
