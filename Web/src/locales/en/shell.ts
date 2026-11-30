@@ -66,4 +66,23 @@ export const shell = {
   "shell.chrome.unpinPanel": "Unpin the right panel",
   "shell.chrome.botSettings": "Bot settings",
   "shell.chrome.fullBotSettings": "Full bot settings…",
+  // external-mcp-text.ts
+  "shell.externalMcp.title": "External MCP",
+  "shell.externalMcp.note":
+    "Opt-in servers from ~/.claude.json and this project’s .mcp.json (Claude heads & local Claude workers in Botling 3; " +
+      "unified 3-engine proxy in Botling 4). Changes apply on the bot’s next message.",
+  "shell.externalMcp.count": "{active} / {max}",
+  "shell.externalMcp.refresh": "Refresh external MCP servers",
+  "shell.externalMcp.none": "No external MCP servers found in ~/.claude.json or .mcp.json.",
+  "shell.externalMcp.full": "This bot has reached its external MCP limit.",
+  "shell.externalMcp.sourceLabel.claude-user": "~/.claude.json",
+  "shell.externalMcp.sourceLabel.project": ".mcp.json",
+  "shell.externalMcp.changedTag": "Changed",
+  "shell.externalMcp.changedHint": "Configuration changed on disk — paused until you re-trust it.",
+  "shell.externalMcp.retrust": "Re-trust",
+  "shell.externalMcp.missingTag": "Missing",
+  "shell.externalMcp.missingHint": "Not currently found on disk — toggle off to remove.",
+  "shell.externalMcp.envPrefix": "env",
+  "shell.externalMcp.headersPrefix": "headers",
+  "shell.externalMcp.toggle": "Enable external MCP {name} ({source}) for this bot",
 } as const satisfies Record<string, Word>;
