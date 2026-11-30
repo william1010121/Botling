@@ -2,6 +2,7 @@
 // milestones, botlingd's `shell.*` asks answered with the 2.x app ops), its Unix-socket dial, the build that swaps
 // the client in, and the check that the 2.x main entry pulls in nothing of Botling 3. Headless: no Electron, no window.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { once } from "node:events";
 import { createServer, type Server, type Socket } from "node:net";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -172,6 +173,219 @@ describe("server client", () => {
     }
   });
 
+  it("stops during storage acquisition, disposes the late link once, and never dials", async () => {
+    const storage = new MemoryFeStorage();
+    const close = vi.spyOn(storage, "close");
+    let completeLoad!: () => void;
+    const loadGate = new Promise<void>((resolve) => { completeLoad = resolve; });
+    let loadStarted!: () => void;
+    const loading = new Promise<void>((resolve) => { loadStarted = resolve; });
+    const load = storage.load.bind(storage);
+    vi.spyOn(storage, "load").mockImplementation(async () => {
+      loadStarted();
+      await loadGate;
+      return load();
+    });
+    const dial = vi.fn(new FakeServer().dial);
+    const c = new ServerClient(
+      { script: "/build/out/core/main.cjs", env: {}, onEvent: () => {}, audit: () => {} },
+      { storage: () => storage, dial },
+    );
+    clients.push(c);
+    c.start();
+    await loading;
+    await c.stop();
+    completeLoad();
+    await c.ready();
+    await c.stop();
+    expect(c.linkForTests).toBeNull();
+    expect(dial).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the window's adapter, reads, shell replies and storage together", async () => {
+    const server = new FakeServer();
+    const storage = new MemoryFeStorage();
+    const close = vi.spyOn(storage, "close");
+    let finishApp!: (answer: { ok: boolean }) => void;
+    const appResult = new Promise<{ ok: boolean }>((resolve) => { finishApp = resolve; });
+    const app = vi.fn(() => appResult);
+    const audit = vi.fn();
+    const c = new ServerClient(
+      { script: "/build/out/core/main.cjs", env: {}, onEvent: () => {}, audit, app },
+      { dial: server.dial, storage: () => storage, clock: new FakeClock(), feVersion: "3.0.0" },
+    );
+    clients.push(c);
+    c.start();
+    await c.ready();
+    await flush();
+    server.send({ t: "shell.screenshot", req: "late" });
+    await flush();
+    expect(app).toHaveBeenCalledOnce();
+    let seenRead!: () => void;
+    const receivedRead = new Promise<void>((resolve) => { seenRead = resolve; });
+    server.onMessage = (message) => { if (message.t === "req" && message.cmd.type === "settings.get") seenRead(); };
+    const read = c.request({ type: "settings.get" });
+    await receivedRead;
+    const link = c.linkForTests!;
+    await Promise.all([c.stop(), c.stop()]);
+    expect(link["listeners"].size).toBe(0);
+    await expect(read).resolves.toMatchObject({ ok: false, error: { code: "core_unavailable" } });
+    expect(server.connected).toBe(false);
+    expect(close).toHaveBeenCalledTimes(1);
+    finishApp({ ok: true });
+    await flush();
+    expect(dones(server)).toEqual([]);
+    expect(audit).not.toHaveBeenCalled(); // C11 would resume the shell fiber and audit a late answer
+  });
+
+  it("settles requests waiting for the first attach when the window closes", async () => {
+    const server = new FakeServer();
+    server.refuse = true;
+    const { c } = client(server);
+    c.start();
+    await c.ready();
+    const snapshot = c.request({ type: "chat.snapshot" });
+    const settings = c.request({ type: "settings.get" });
+    await c.stop();
+    for (const request of [snapshot, settings]) {
+      await expect(request).resolves.toMatchObject({ ok: false, error: { code: "core_unavailable" } });
+    }
+  });
+
+  it("C5 start is single-flight while acquiring and while connected", async () => {
+    const server = new FakeServer();
+    const storage = vi.fn(() => new MemoryFeStorage());
+    const dial = vi.fn(server.dial);
+    const c = new ServerClient(
+      { script: "/build/out/core/main.cjs", env: {}, onEvent: () => {}, audit: () => {} },
+      { storage, dial, feVersion: "3.0.0" },
+    );
+    clients.push(c);
+    c.start();
+    c.start();
+    await c.ready();
+    c.start();
+    await c.ready();
+    expect(storage).toHaveBeenCalledOnce();
+    expect(dial).toHaveBeenCalledOnce();
+  });
+
+  it("C6 releases storage when FeLink.open fails", async () => {
+    const storage = new MemoryFeStorage();
+    vi.spyOn(storage, "load").mockRejectedValue(new Error("load failed"));
+    const close = vi.spyOn(storage, "close");
+    const audit = vi.fn();
+    const c = new ServerClient(
+      { script: "/build/out/core/main.cjs", env: {}, onEvent: () => {}, audit },
+      { storage: () => storage },
+    );
+    clients.push(c);
+    c.start();
+    await c.ready();
+    expect(close).toHaveBeenCalledOnce();
+    expect(audit).toHaveBeenCalledWith("server link did not open: load failed");
+  });
+
+  it.each(["write", "close"] as const)("C7/P3 waits for a stuck %s only until the shutdown deadline", async (phase) => {
+    const server = new FakeServer();
+    const storage = new MemoryFeStorage();
+    const clock = new FakeClock();
+    const audit = vi.fn();
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const close = vi.spyOn(storage, "close");
+    if (phase === "close") close.mockReturnValue(held);
+    const c = new ServerClient(
+      { script: "/build/out/core/main.cjs", env: {}, onEvent: () => {}, audit },
+      { storage: () => storage, dial: server.dial, clock, feVersion: "3.0.0" },
+    );
+    clients.push(c);
+    c.start();
+    await c.ready();
+    await flush();
+    const link = c.linkForTests!;
+    let write: Promise<unknown> | undefined;
+    if (phase === "write") {
+      storage.gate = () => held;
+      write = link.submit("bot:b1", { type: "chat.react", botId: "b1", messageId: "m1", emoji: "👍", present: true });
+    }
+    const settled = vi.fn();
+    const stopping = c.stop().then(settled);
+    try {
+      clock.advance(2_999);
+      await flush();
+      expect(settled).not.toHaveBeenCalled();
+      expect(server.connected).toBe(false);
+      expect(close).toHaveBeenCalledTimes(phase === "close" ? 1 : 0);
+      clock.advance(1);
+      await flush();
+      expect(settled).toHaveBeenCalledOnce();
+      expect(audit).toHaveBeenCalledWith("server link shutdown timed out");
+    } finally {
+      release();
+    }
+    await stopping;
+    await write;
+    await flush();
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it.each([false, true])("P5 restarts after stop, including while opening (%s)", async (stopWhileOpening) => {
+    const server = new FakeServer();
+    const storage = vi.fn(() => new MemoryFeStorage());
+    const dial = vi.fn(server.dial);
+    const c = new ServerClient(
+      { script: "/build/out/core/main.cjs", env: {}, onEvent: () => {}, audit: () => {} },
+      { storage, dial, feVersion: "3.0.0" },
+    );
+    clients.push(c);
+    c.start();
+    if (!stopWhileOpening) await c.ready();
+    const stopping = c.stop();
+    c.start();
+    await stopping;
+    await c.ready();
+    expect(storage).toHaveBeenCalledTimes(2);
+    expect(dial).toHaveBeenCalledTimes(stopWhileOpening ? 1 : 2);
+  });
+
+  it.each(["writing", "waiting"] as const)("R5/R6 settles a renderer command still %s on stop", async (phase) => {
+    const server = new FakeServer();
+    server.peerTargets.add("bot:b1");
+    server.partitioned = true;
+    const storage = new MemoryFeStorage();
+    const c = new ServerClient(
+      { script: "/build/out/core/main.cjs", env: {}, onEvent: () => {}, audit: () => {} },
+      { storage: () => storage, dial: server.dial, clock: new FakeClock(), feVersion: "3.0.0" },
+    );
+    clients.push(c);
+    c.start();
+    await c.ready();
+    await flush();
+    let release!: () => void;
+    let writing!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const writeStarted = new Promise<void>((resolve) => { writing = resolve; });
+    if (phase === "writing") storage.gate = () => { writing(); return held; };
+    const settled = vi.fn();
+    const request = c.request({ type: "chat.react", botId: "b1", messageId: "m1", emoji: "👍", present: true }).then(settled);
+    if (phase === "writing") await writeStarted;
+    else {
+      await flush();
+      expect(server.copies).toHaveLength(1);
+      expect(settled).not.toHaveBeenCalled();
+    }
+    const stopping = c.stop();
+    release();
+    await stopping;
+    await flush();
+    expect(settled).toHaveBeenCalledWith(expect.objectContaining({
+      ok: false, error: { code: "core_unavailable", message: "The window is closing." },
+    }));
+    await request;
+  });
+
   it("paths: botlingd's folder, socket and token under the app data; the server build beside the core build", () => {
     expect(serverPaths({ BOTLING_APP_DATA_DIR: "/d" })).toEqual({ serverDir: "/d/server", socket: "/d/server/botlingd.sock", token: "/d/server/botlingd.token", feStorage: "/d/electron/fe-link.sqlite" });
     expect(serverPaths({ BOTLING_APP_DATA_DIR: "/d", BOTLING_SERVER_DATA_DIR: "/s", BOTLING_SERVER_SOCKET: "/k.sock" })).toMatchObject({ serverDir: "/s", socket: "/k.sock", token: "/s/botlingd.token" });
@@ -218,8 +432,11 @@ describe("unix socket dial", () => {
     await new Promise((r) => setTimeout(r, 10));
     peer.write(both.slice(3));
     await vi.waitFor(() => expect(frames).toEqual(["{\"a\":1}", "{\"b\":\"ü\"}"]));
+    const peerClosed = once(peer, "close");
     socket.close();
     expect(closed).toBe("closed by the front end");
+    await peerClosed;
+    expect(server.listening).toBe(true);
   });
 
   it("no server: the dial closes and reports ENOENT", async () => {

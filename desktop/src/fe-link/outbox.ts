@@ -34,6 +34,8 @@ export class Outbox {
   private epochValue: OriginEpoch;
   private counters: Map<string, number>;
   private readonly items = new Map<string, OutboxItem>();
+  // The owner confirmed these slots. Fence replays immediately, even while the durable write is queued.
+  private readonly confirmed = new Map<string, number>();
 
   private constructor(
     private readonly origin: string,
@@ -65,6 +67,11 @@ export class Outbox {
   nextN(target: Target): number { return this.counters.get(target) ?? 1; }
 
   get(key: string): OutboxItem | null { return this.items.get(key) ?? null; }
+
+  forSend(key: string): OutboxItem | undefined {
+    const item = this.items.get(key);
+    return item && unresolved(item) && !this.confirmed.has(key) ? item : undefined;
+  }
 
   list(): OutboxItem[] {
     return [...this.items.values()].sort((a, b) => a.createdAt - b.createdAt || (a.slot.originEpoch < b.slot.originEpoch ? -1 : a.slot.originEpoch > b.slot.originEpoch ? 1 : 0) || a.slot.n - b.slot.n);
@@ -132,8 +139,10 @@ export class Outbox {
 
   /** The slot's outcome (from `cmd.result` or an outcome entry). Undefined when it changes nothing. */
   resolve(slot: Slot, outcome: Outcome, from: { logId: LogId; seq: number | null }): Promise<ResolveResult | undefined> {
-    return this.writer.run(() => {
-      const key = slotKey(slot);
+    const key = slotKey(slot);
+    const known = this.items.get(key);
+    const pending = known && unresolved(known) ? [key] : [];
+    return this.persistConfirmation(pending, () => this.writer.run(() => {
       const item = this.items.get(key);
       if (!item || !unresolved(item)) return null;
       if (outcome.kind === "refused" && outcome.reason === "slot conflict") {
@@ -162,16 +171,25 @@ export class Outbox {
       }
       const { retryInc: _retry, heldAt: _held, ...rest } = item;
       const done: OutboxItem = { ...rest, ...(item.heldAt ? { heldAt: item.heldAt } : {}), state: outcome.kind === "applied" ? "delivered" : "not sent", outcome, from };
-      return { ops: [{ op: "put", item: done }], commit: (): ResolveResult => { this.items.set(key, done); return { kind: done.state === "delivered" ? "delivered" : "not sent", item: done }; } };
-    });
+      return {
+        ops: [{ op: "put", item: done }],
+        commit: (): ResolveResult => {
+          this.items.set(key, done);
+          return { kind: done.state === "delivered" ? "delivered" : "not sent", item: done };
+        },
+      };
+    }));
   }
 
   /** Slots `from`…`to` of a queue were skipped by the owner (a `cmd.skipped` entry, §11.3). */
   skipped(queue: { originEpoch: OriginEpoch; target: Target }, from: number, to: number, at: { logId: LogId; seq: number }): Promise<OutboxItem[] | undefined> {
-    return this.writer.run(() => {
+    const inRange = ({ slot }: OutboxItem) => slot.originEpoch === queue.originEpoch && slot.target === queue.target && slot.n >= from && slot.n <= to;
+    const pending = [];
+    for (const [key, item] of this.items) if (inRange(item) && unresolved(item)) pending.push(key);
+    return this.persistConfirmation(pending, () => this.writer.run(() => {
       const changed: OutboxItem[] = [];
       for (const item of this.items.values()) {
-        if (item.slot.originEpoch !== queue.originEpoch || item.slot.target !== queue.target || item.slot.n < from || item.slot.n > to) continue;
+        if (!inRange(item)) continue;
         if (unresolved(item)) {
           const { retryInc: _r, ...rest } = item;
           changed.push({ ...rest, state: "not sent", outcome: { kind: "skipped" }, from: at });
@@ -180,8 +198,33 @@ export class Outbox {
         }
       }
       if (!changed.length) return null;
-      return { ops: changed.map((item) => ({ op: "put" as const, item })), commit: () => { for (const item of changed) this.items.set(slotKey(item.slot), item); return changed; } };
-    });
+      return {
+        ops: changed.map((item) => ({ op: "put" as const, item })),
+        commit: () => {
+          for (const item of changed) {
+            const key = slotKey(item.slot);
+            this.items.set(key, item);
+          }
+          return changed;
+        },
+      };
+    }));
+  }
+
+  private persistConfirmation<A>(keys: readonly string[], persist: () => Promise<A>): Promise<A> {
+    for (const key of keys) this.confirmed.set(key, (this.confirmed.get(key) ?? 0) + 1);
+    const result = persist();
+    const release = () => {
+      // Another receipt for the same slot may still be queued. A failed write releases only its own fence.
+      for (const key of keys) {
+        const remaining = (this.confirmed.get(key) ?? 1) - 1;
+        if (remaining > 0) this.confirmed.set(key, remaining);
+        else this.confirmed.delete(key);
+      }
+    };
+    // Keep the writer promise: its consumer can enqueue settlement in the same turn as drain observes it.
+    void result.then(release, release);
+    return result;
   }
 
   /** A reset retired logIds of a target stream: delivered items above the kept seq were lost (D50). */

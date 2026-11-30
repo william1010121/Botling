@@ -5,6 +5,11 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, open
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
+import { fromPromise } from "../core/effect/from-promise";
+import { runPromise } from "../core/effect/runtime";
 import {
   PROTOCOL_VERSION, errorResponse, okResponse,
   type Command, type CommandType, type EventEnvelope, type ResponseEnvelope, type ResultOf,
@@ -172,6 +177,7 @@ const SHELL_OPS: Record<string, AppOp> = {
   "shell.screenshot": "screenshot", "shell.browser": "browser", "shell.install": "installRelease", "shell.quit": "quit",
 };
 const LAUNCH_EVERY_MS = 10_000;
+const STOP_TIMEOUT_MS = 3_000;
 
 /** The client main.ts made (one per window process): content-install.ts asks the server through it. */
 let active: ServerClient | null = null;
@@ -181,6 +187,10 @@ export class ServerClient {
   private link: FeLink | null = null;
   private adapter: RendererAdapter | null = null;
   private opening: Promise<void> | null = null;
+  private lifetime: Scope.Closeable | null = null;
+  private closing: Promise<void> | null = null;
+  private stopping: Promise<void> | null = null;
+  private restartRequested = false;
   private counter = 0;
   private lastLaunch = -Infinity;
   private stopped = false;
@@ -214,19 +224,67 @@ export class ServerClient {
 
   /** Opens the link (the window starts at once; the renderer shows "connecting" until the server answers). */
   start(): void {
+    if (this.stopped && (this.opening || this.closing)) {
+      this.restartRequested = true;
+      return;
+    }
+    if (this.link || this.opening) return;
     this.stopped = false;
-    if (this.link) { this.link.start(); return; }
-    if (this.opening) return;
-    this.opening = this.open().catch((error) => {
+    this.stopping = null;
+    const scope = Scope.makeUnsafe();
+    this.lifetime = scope;
+    this.opening = runPromise(Scope.provide(this.open(), scope)).catch(async (error) => {
+      await this.release(scope);
       this.options.audit(`server link did not open: ${String((error as Error)?.message ?? error)}`);
-    }).finally(() => { this.opening = null; });
+    }).finally(() => {
+      this.opening = null;
+      this.restartIfRequested();
+    });
   }
 
   /** Waits for `start()`'s link to be open (tests). */
-  async ready(): Promise<void> { await this.opening; }
+  async ready(): Promise<void> {
+    while (this.opening || (this.restartRequested && this.closing)) await (this.opening ?? this.closing);
+  }
 
-  private async open(): Promise<void> {
-    const storage = this.deps.storage ? await this.deps.storage() : await this.defaultStorage();
+  private readonly open = Effect.fn("desktop.serverClient.open")({ self: this }, function* () {
+    // The storage factory and initial durable write cannot be cancelled. A late acquisition into a
+    // closed window scope releases the link before startup can publish it or dial.
+    const link = yield* Effect.acquireRelease(
+      fromPromise(() => this.openLink()),
+      (link) => fromPromise(() => link.close()).pipe(Effect.catch(() =>
+        Effect.sync(() => this.options.audit("server link storage did not close")),
+      )),
+    );
+    if (this.stopped) return;
+    const port = link as unknown as LinkPort;
+    const bundles = this.deps.bundles === null ? undefined : this.deps.bundles
+      ? this.deps.bundles(port)
+      : localBundleFetcher(this.paths.serverDir);
+    const adapter = new RendererAdapter({ link: port, emit: (envelope) => this.options.onEvent(envelope), clock: this.clock, audit: this.options.audit, ...(bundles ? { bundles } : {}) });
+    yield* Effect.addFinalizer(() => Effect.sync(() => adapter.stop()));
+    const scope = yield* Effect.scope;
+    const runSync = Effect.runSyncWith(yield* Effect.context<never>());
+    let welcomed = false;
+    const unsubscribe = link.on((event) => {
+      if (event.type === "state") {
+        const firstWelcome = event.status.attached && !welcomed;
+        welcomed = event.status.attached;
+        if (firstWelcome) this.options.milestone?.("core.ready");
+      }
+      if (event.type === "message") {
+        runSync(Effect.forkIn(this.onServerMessage(event.message), scope, { startImmediately: true }));
+      }
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+    if (this.stopped) return;
+    this.link = link;
+    this.adapter = adapter;
+    adapter.start();
+    if (!this.stopped) link.start();
+  });
+
+  private async openLink(): Promise<FeLink> {
     const readToken = this.deps.readToken ?? (() => this.readTokenFile());
     const baseDial = this.deps.dial ?? unixDial({ path: this.paths.socket, onError: (error) => this.onDialError(error) });
     const dial: Dial = (handlers) => baseDial({
@@ -234,30 +292,19 @@ export class ServerClient {
       frame: handlers.frame,
       close: handlers.close,
     });
-    // `token` is read at each hello: botlingd writes a new one when it starts.
-    const linkOptions: FeLinkOptions = {
-      storage, dial, deviceId: "desktop", feVersion: this.deps.feVersion ?? FE_VERSION, clock: this.clock,
-      // The local socket: botlingd is usually back within seconds of a restart, so retry at 500 ms for the first minute.
-      reconnectFastMs: 500, reconnectFastWindowMs: 60_000, ...this.deps.link,
-      get token() { return readToken(); },
-    };
-    const link = await FeLink.open(linkOptions);
-    if (this.stopped) { void link.close(); return; }
-    this.link = link;
-    const port = link as unknown as LinkPort;
-    const bundles = this.deps.bundles === null ? undefined : this.deps.bundles
-      ? this.deps.bundles(port)
-      : localBundleFetcher(this.paths.serverDir);
-    const adapter = new RendererAdapter({ link: port, emit: (envelope) => this.options.onEvent(envelope), clock: this.clock, audit: this.options.audit, ...(bundles ? { bundles } : {}) });
-    this.adapter = adapter;
-    let welcomed = false;
-    link.on((event) => {
-      if (event.type === "state" && event.status.attached && !welcomed) { welcomed = true; this.options.milestone?.("core.ready"); }
-      if (event.type === "state" && !event.status.attached) welcomed = false;
-      if (event.type === "message") void this.onServerMessage(event.message);
-    });
-    adapter.start();
-    link.start();
+    const storage = this.deps.storage ? await this.deps.storage() : await this.defaultStorage();
+    try {
+      return await FeLink.open({
+        storage, dial, deviceId: "desktop", feVersion: this.deps.feVersion ?? FE_VERSION, clock: this.clock,
+        // The local socket: botlingd is usually back within seconds of a restart, so retry at 500 ms for the first minute.
+        reconnectFastMs: 500, reconnectFastWindowMs: 60_000, ...this.deps.link,
+        // botlingd writes a new token at startup, so read it at each hello.
+        get token() { return readToken(); },
+      });
+    } catch (error) {
+      await storage.close().catch(() => this.options.audit("server link storage did not close"));
+      throw error;
+    }
   }
 
   private async defaultStorage(): Promise<FeStorage> {
@@ -293,7 +340,7 @@ export class ServerClient {
   }
 
   /** The server's asks of the window (§6.3 `shell.*`): `shell.seal`/`shell.open` and the 2.x app ops, answered with `shell.done`. */
-  private async onServerMessage(message: Message): Promise<void> {
+  private readonly onServerMessage = Effect.fnUntraced({ self: this }, function* (message: Message) {
     if (message.t === "shell.seal" || message.t === "shell.open") {
       let answer: { ok: boolean; error?: string; data?: unknown };
       if (!this.options.seal) answer = { ok: false, error: "This window cannot keep secrets." };
@@ -314,17 +361,18 @@ export class ServerClient {
       if (!this.link?.post(done)) this.options.audit(`${message.t}: the answer was not sent (link detached)`);
       return;
     }
-    const op = SHELL_OPS[message.t];
+    const op = Object.hasOwn(SHELL_OPS, message.t) ? SHELL_OPS[message.t] : undefined;
     if (!op) return;
     const { req, args } = message as { req: string; args?: Record<string, string> };
     let answer: { ok: boolean; file?: string; error?: string; data?: unknown };
-    if (!this.options.app) answer = { ok: false, error: "This window cannot do that." };
+    const app = this.options.app;
+    if (!app) answer = { ok: false, error: "This window cannot do that." };
     else {
-      try {
-        answer = await this.options.app(op, op === "browser" && args?.request !== undefined ? { request: args.request } : {});
-      } catch (error) {
-        answer = { ok: false, error: String((error as Error)?.message ?? error) };
-      }
+      const input: Record<string, string> = op === "browser" && args?.request !== undefined ? { request: args.request } : {};
+      if (this.stopped) return;
+      answer = yield* fromPromise(() => app.call(this.options, op, input)).pipe(Effect.catch((error) =>
+        Effect.succeed({ ok: false, error: String((error as Error)?.message ?? error) }),
+      ));
     }
     const done = {
       t: "shell.done" as const, req, ok: answer.ok,
@@ -332,15 +380,13 @@ export class ServerClient {
       ...(answer.error ? { error: answer.error.slice(0, 2_000) } : {}),
       ...(answer.data !== undefined ? { data: answer.data } : {}),
     };
-    if (!this.link?.post(done)) this.options.audit(`${message.t}: the answer was not sent (link detached)`);
-  }
+    if (this.stopped || !this.link?.post(done)) this.options.audit(`${message.t}: the answer was not sent (link detached)`);
+  });
 
   /** Sends a command; resolves with the response (never rejects), as 2.x. */
   async request(cmd: Command, id = `main.${++this.counter}`, via?: RequestVia): Promise<ResponseEnvelope> {
-    if (!this.adapter) {
-      if (this.opening) await this.opening;
-      if (!this.adapter) return errorResponse(id, { code: "core_unavailable", message: "The Botling server link is not open." });
-    }
+    if (!this.adapter && this.opening && !this.stopped) await this.opening;
+    if (!this.adapter || this.stopped) return errorResponse(id, { code: "core_unavailable", message: "The Botling server link is not open." });
     const answer = via !== undefined ? await this.adapter.request(cmd, via) : await this.adapter.request(cmd);
     return answer.ok ? okResponse(id, answer.result) : errorResponse(id, answer.error);
   }
@@ -356,9 +402,41 @@ export class ServerClient {
 
   /** The window closes; botlingd keeps running (bots go on working without a window). */
   async stop(): Promise<void> {
+    this.restartRequested = false;
+    if (this.stopped) { await this.stopping; return; }
     this.stopped = true;
-    this.adapter?.stop();
-    this.link?.stop();
+    this.link = null;
+    this.adapter = null;
+    const scope = this.lifetime;
+    this.lifetime = null;
+    if (scope) await (this.stopping = this.waitForRelease(this.release(scope)));
+  }
+
+  private async waitForRelease(release: Promise<void>): Promise<void> {
+    const clock = this.clock;
+    let timer: unknown;
+    try {
+      const completed = await Promise.race([
+        release.then(() => true),
+        new Promise<false>((resolve) => { timer = clock.setTimeout(() => resolve(false), STOP_TIMEOUT_MS); }),
+      ]);
+      if (!completed) this.options.audit("server link shutdown timed out");
+    } finally {
+      if (timer !== undefined) clock.clearTimeout(timer);
+    }
+  }
+
+  private release(scope: Scope.Closeable): Promise<void> {
+    return this.closing ??= Effect.runPromise(Scope.close(scope, Exit.void)).finally(() => {
+      this.closing = null;
+      this.restartIfRequested();
+    });
+  }
+
+  private restartIfRequested(): void {
+    if (!this.restartRequested || this.opening || this.closing) return;
+    this.restartRequested = false;
+    this.start();
   }
 
   /** The restart checkpoint lived in the 2.x core; botlingd keeps its own work across window restarts. */

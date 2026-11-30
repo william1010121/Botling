@@ -418,10 +418,10 @@ describe("a res too large for one frame: res.part (onResPart)", () => {
     };
     r.wire.deliver({ t: "res.part", req: page.req, i: 0, n: 2, text: "{" });
     // Observe the buffer immediately. A later packet for the same req would also clear it.
-    expect(r.link["resParts"].pending).toBe(1);
+    expect(r.link["session"]?.resParts.pending).toBe(1);
     r.wire.deliver(kind === "history.page" ? page : { t: "res", req: page.req, ok: true, result: page });
     await expect(answer).resolves.toEqual(page);
-    expect(r.link["resParts"].pending).toBe(0);
+    expect(r.link["session"]?.resParts.pending).toBe(0);
   });
 
   it("caps combined res.part text and releases the rejected request's buffered space", async () => {
@@ -437,22 +437,22 @@ describe("a res too large for one frame: res.part (onResPart)", () => {
       r.wire.deliver({ t: "res.part", req: "r1", i, n: RES_PARTS_MAX, text });
     }
     r.wire.deliver({ t: "res.part", req: "r2", i: 0, n: 2, text });
-    expect(r.link["resParts"].pending).toBe(2); // exactly at the connection limit
+    expect(r.link["session"]?.resParts.pending).toBe(2); // exactly at the connection limit
     r.wire.deliver({ t: "res.part", req: "r2", i: 1, n: 2, text: "x" });
     await rejected;
-    expect(r.link["resParts"].pending).toBe(1);
+    expect(r.link["session"]?.resParts.pending).toBe(1);
 
     const next = r.link.request({ type: "plugins.web" } as never);
     const reply = resText("r3", { ok: true });
     for (const part of parts("r3", reply, [10, reply.length - 10])) r.wire.deliver(part);
     await expect(next).resolves.toEqual({ ok: true });
-    expect(r.link["resParts"].pending).toBe(1); // the other request kept its parts
+    expect(r.link["session"]?.resParts.pending).toBe(1); // the other request kept its parts
     const page: MessageOf<"history.page"> = {
       t: "history.page", req: "r1", stream: BOT, logId: BOT_LOG, messages: [], hasMore: false, older: 0,
     };
     r.wire.deliver(page);
     await expect(first).resolves.toEqual(page);
-    expect(r.link["resParts"].pending).toBe(0);
+    expect(r.link["session"]?.resParts.pending).toBe(0);
   });
 
   it("the session ends with a part in: the request rejects, and a res of the next request is joined from its own parts", async () => {
