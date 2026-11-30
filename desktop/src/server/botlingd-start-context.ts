@@ -1,5 +1,7 @@
-// The state `Botlingd.start` builds up phase by phase, as types only: `StartContext` is what the phases have made so
-// far, `Later` is what a closure made in an early phase reads once a later phase has made it.
+// The state `Botlingd.start` builds up phase by phase. Each phase returns one named stage (`IdentityStage`, `CoreStage`,
+// `RuntimeStage`, `SessionStage`) and takes the stages before it as its parameter, so the types say which phase may read
+// which field. `StartContext` is the intersection of all of them. `Later` holds the few values a closure made in an early
+// phase reads once a later phase has made it: each slot throws `LateSlotUnsetError` when read before it is set.
 import type { Core } from "../core/server";
 import type { DataDirLock } from "../core/store/data-dir-lock";
 import type { BotlingdOptions } from "./botlingd-config";
@@ -24,17 +26,47 @@ export interface StartDaemon {
   readonly token: string;
 }
 
-export interface Later<D = StartDaemon> {
-  /** Plugin content reads on this server (set by `startSessions`). */
-  pluginRead: PluginContentRead | null;
-  /** Publishes one `plugin:<name>` row per installed plugin (plus audit rows for bot writes). */
-  syncPlugins: (force?: boolean) => Promise<void>;
-  /** The server itself, once it exists (the token is read through it). */
-  daemon: D | null;
+/** Thrown by `LateSlot.get` when a slot is read before the phase that sets it has run. */
+export class LateSlotUnsetError extends Error {
+  constructor(readonly slot: string) {
+    super(`start-up slot "${slot}" was read before it was set`);
+    this.name = "LateSlotUnsetError";
+  }
 }
 
-/** What `Botlingd.start` has made so far. Each phase takes what it reads and returns what later phases read. */
-export interface StartContext<D = StartDaemon> {
+/** A value that a later phase sets and a closure from an earlier phase reads (breaks a real start-up cycle). */
+export class LateSlot<T> {
+  private box: { value: T } | null;
+  constructor(readonly name: string, initial?: { value: T }) { this.box = initial ?? null; }
+  /** Whether a read now succeeds (a closure that has a defined answer for "not yet" checks this instead of catching). */
+  get isSet(): boolean { return this.box !== null; }
+  get(): T {
+    if (!this.box) throw new LateSlotUnsetError(this.name);
+    return this.box.value;
+  }
+  set(value: T): void { this.box = { value }; }
+}
+
+export interface Later<D = StartDaemon> {
+  /** Plugin content reads on this server (set by `startSessions`). */
+  readonly pluginRead: LateSlot<PluginContentRead>;
+  /** Publishes one `plugin:<name>` row per installed plugin (plus audit rows for bot writes). Set by `startContent`;
+   *  until then a call does nothing, because `startContent` makes a forced full sync as its first step. */
+  readonly syncPlugins: LateSlot<(force?: boolean) => Promise<void>>;
+  /** The server itself, once it exists (the token is read through it). */
+  readonly daemon: LateSlot<D>;
+}
+
+export function makeLater<D = StartDaemon>(): Later<D> {
+  return {
+    pluginRead: new LateSlot<PluginContentRead>("pluginRead"),
+    syncPlugins: new LateSlot<(force?: boolean) => Promise<void>>("syncPlugins", { value: async () => undefined }),
+    daemon: new LateSlot<D>("daemon"),
+  };
+}
+
+/** What exists when the store is open (the data-dir lock is held). */
+export interface StoreStage<D = StartDaemon> {
   options: BotlingdOptions;
   env: BotlingdOptions["env"];
   paths: BotlingdPaths;
@@ -42,8 +74,16 @@ export interface StartContext<D = StartDaemon> {
   later: Later<D>;
   lock: DataDirLock;
   store: ServerStore;
+}
+
+/** `openIdentity`: the server id and the fixed bot ids. */
+export interface IdentityStage {
   serverId: string;
   ids: ReturnType<typeof fixedIds>;
+}
+
+/** `startCore`: the log hub, live channel, bot stores, exports, shell bridge, and the Core on them. */
+export interface CoreStage {
   hub: LogHub;
   live: LiveChannel;
   exports: BotExports;
@@ -53,14 +93,29 @@ export interface StartContext<D = StartDaemon> {
   shell: ShellBridge;
   core: Core;
   pendingBotWrites: Map<string, { botId: string; at: number }>;
+}
+
+/** `startRuntime`: the engine over the core, content, feeds and the intent runtime. */
+export interface RuntimeStage {
   engine: BotlingdEngine;
   content: ContentService;
   feeds: TableFeeds;
   runtime: IntentRuntime;
   pluginHashCache: PluginHashCache;
   readInstalledPlugins: () => ReturnType<PluginHashCache["read"]>;
+}
+
+/** `startSessions`: the Unix socket session server and the plugin admin. */
+export interface SessionStage {
   startedAt: number;
   pluginAdmin: PluginAdmin;
   server: SessionServer;
-  daemon: D;
 }
+
+/** What each phase takes: everything the phases before it made. */
+export type CoreInput<D = StartDaemon> = StoreStage<D> & IdentityStage;
+export type RuntimeInput<D = StartDaemon> = CoreInput<D> & CoreStage;
+export type ContentInput<D = StartDaemon> = RuntimeInput<D> & RuntimeStage;
+
+/** What `Botlingd.start` has made once every phase has run. */
+export type StartContext<D = StartDaemon> = ContentInput<D> & SessionStage;
