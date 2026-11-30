@@ -10,7 +10,7 @@
 // Caches stay beside the checkout unless set: electron-builder's (ELECTRON_BUILDER_CACHE) and
 // Electron's downloads (electron_config_cache) default to desktop/.cache/, never ~/Library/Caches.
 // When the development work drive is mounted (BOTLING_DEV_WORK_DIR, else /Volumes/My-SSD/botling-work;
-// core/app-swap.ts's devWorkRoot) they go to its cache/ instead; unmounted, beside the checkout as before.
+// the development work root) they go to its cache/ instead; unmounted, beside the checkout as before.
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
