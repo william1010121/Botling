@@ -123,10 +123,11 @@ export function resolveRelative(fromPath, spec) {
   return path.posix.normalize(path.posix.join(path.posix.dirname(fromPath), spec));
 }
 
-/** Result helpers. A rule returns `{ counts: { key: number }, violations: [{ key, file, line, message }], advice?: [...] }`. */
+/** Result helpers. A rule returns `{ counts: { key: number }, violations: [{ key, file, line, message }], pending?: [{ card, key, file, line, message }], advice?: [...] }`. */
 export function makeResult() {
   const counts = Object.create(null);
   const violations = [];
+  const pending = [];
   return {
     counts,
     violations,
@@ -134,8 +135,16 @@ export function makeResult() {
       counts[key] = (counts[key] ?? 0) + 1;
       violations.push({ key, file, line, message });
     },
+    /** A finding that is reported but does not fail: the code is being moved by `card` (see "pending" in the README). */
+    addPending(card, key, file, line, message) {
+      pending.push({ card, key, file, line, message });
+    },
+    /** `add`, except keys in `pendingMap` ({ key: card }) go to `addPending`. Delete a map entry to make that check fail again. */
+    router(pendingMap) {
+      return (key, file, line, message) => (Object.hasOwn(pendingMap, key) ? this.addPending(pendingMap[key], key, file, line, message) : this.add(key, file, line, message));
+    },
     done(extra = {}) {
-      return { counts: { ...counts }, violations, ...extra };
+      return { counts: { ...counts }, violations, pending, ...extra };
     },
   };
 }

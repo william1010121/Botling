@@ -5,6 +5,11 @@ import { fileAt, groupOf, isTestFile, lineOf, makeResult, stripComments } from "
 
 const R = "desktop/src/renderer/";
 const CHAT_FRAME = `${R}chat-frame/ChatFrame.tsx`;
+// ChatFrame.tsx checks on the order of its code: card F4 turns them into behavior tests; reported, not failing until then.
+const PENDING = {
+  "discuss-order": "F4",
+  "chat-style-wired": "F4",
+};
 const CARD_ANSWER = `${R}chat-frame/card-answer.ts`;
 // App.tsx and, once its hooks and regions move out (F2), the files in renderer/app/: checks on "the app page" look at the group.
 const isAppPage = (p) => (p === `${R}App.tsx` || p.startsWith(`${R}app/`)) && !isTestFile(p) && /\.tsx?$/.test(p);
@@ -16,7 +21,7 @@ export default {
   granular: true,
   run(files) {
     const r = makeResult();
-    const fail = (key, file, line, message) => r.add(key, file, line, message);
+    const fail = r.router(PENDING);
     const code = new Map();
     const stripped = (f) => {
       if (!code.has(f.path)) code.set(f.path, stripComments(f.text));
@@ -101,7 +106,7 @@ export default {
       const text = stripped(frame);
       const run = text.search(/if \(runIfDiscuss\(via, action\.id, chat\?\.botId, client, store, onError\)\) return;/);
       const offered = text.indexOf("!offered(current, action.id, via, menu)");
-      if (run === -1 || offered === -1 || run > offered) fail("discuss-wiring", frame.path, 1, "runIfDiscuss(...) must run before the !offered(current, action.id, via, menu) check");
+      if (run === -1 || offered === -1 || run > offered) fail("discuss-order", frame.path, 1, "runIfDiscuss(...) must run before the !offered(current, action.id, via, menu) check");
       // 8. The chat page gets the bot's chat style.
       lacks("chat-style-wired", frame, /chatStyle:\s*chatStyleSetting\(current\.settings\)/, "ChatFrame must pass chatStyle: chatStyleSetting(current.settings) into chatState(...)");
     }

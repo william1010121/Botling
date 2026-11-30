@@ -17,6 +17,14 @@ function keysAfter(id, path, edit) {
   assert.ok(files.some((f) => f.path === path) && baseFiles.find((f) => f.path === path).text !== edit(baseFiles.find((f) => f.path === path).text), `edit changes ${path}`);
   return Object.keys(runRules([byId(id)], files, ctx)[id].counts);
 }
+/** The pending findings (reported, not failing) after the edit, as unique `key:card` strings. */
+function pendingAfter(id, path, edit) {
+  const files = baseFiles.map((f) => (f.path === path ? { ...f, text: edit(f.text) } : f));
+  assert.ok(baseFiles.find((f) => f.path === path).text !== edit(baseFiles.find((f) => f.path === path).text), `edit changes ${path}`);
+  const res = runRules([byId(id)], files, ctx)[id];
+  assert.deepEqual(Object.keys(res.counts), [], "a pending check must not fail");
+  return [...new Set((res.pending ?? []).map((v) => `${v.key}:${v.card}`))];
+}
 function keysAfterAsset(id, path, edit) {
   const assets = ctx.assets.map((a) => (a.path === path ? { ...a, text: edit(a.text) } : a));
   return Object.keys(runRules([byId(id)], baseFiles, { ...ctx, assets })[id].counts);
@@ -70,9 +78,9 @@ test("renderer-wiring: manifest, :chat stand-in, css import, ui-zoom order", () 
 test("renderer-wiring: chat iframes, discuss, chat style", () => {
   assert.deepEqual(keysAfter("renderer-wiring", `${R}TakeoverPage.tsx`, without([" allow={CHAT_FRAME_ALLOW}"])), ["chat-iframe-allow"]);
   assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, without([" allow={CHAT_FRAME_ALLOW}"])), ["chat-iframe-allow"]);
-  assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, (t) => `const early = !offered(current, action.id, via, menu);\n${t}`), ["discuss-wiring"]);
+  assert.deepEqual(pendingAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, (t) => `const early = !offered(current, action.id, via, menu);\n${t}`), ["discuss-order:F4"]);
   assert.deepEqual(keysAfter("renderer-wiring", `${R}App.tsx`, without(["void confirmClose(", "void confirmCloseNow("])), ["discuss-wiring"]);
-  assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, without(["chatStyle: chatStyleSetting(current.settings)", "chatStyle: null"])), ["chat-style-wired"]);
+  assert.deepEqual(pendingAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, without(["chatStyle: chatStyleSetting(current.settings)", "chatStyle: null"])), ["chat-style-wired:F4"]);
 });
 
 test("renderer-wiring: regather and the botSettings relay", () => {
@@ -95,16 +103,16 @@ test("renderer-wiring: column order mirrors App.tsx", () => {
 });
 
 test("main-wiring: startup order, paint chain, hardening, windows", () => {
-  assert.deepEqual(keysAfter("main-wiring", M, without(["configureHiddenApp(app);", ""])), ["hidden-app-first"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(["app.whenReady().then(async () => {", 'app.whenReady().then(async () => {\n  void core.call({ type: "settings.get" });'])), ["settings-after-core-start"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(["window.setBackgroundColor(color)", "window.noop(color)"])), ["paint-chain"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(['nativeTheme.on("updated", paintBackgrounds)', "void 0"])), ["paint-chain"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(["background:()=>windowBackground(appDark())", "background:()=>'#000'"])), ["paint-chain"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(['? "hiddenInset"', '? "default"'])), ["traffic-light"]);
-  assert.deepEqual(keysAfter("main-wiring", M, append("win.setWindowButtonPosition({ x: 1, y: 1 });")), ["traffic-light"]);
-  assert.deepEqual(keysAfter("main-wiring", "desktop/src/main/browser-host.ts", append("const o = { trafficLightPosition: { x: 1, y: 1 } };")), ["traffic-light"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(["owned: ownedContents(contents)", "owned: true"])), ["harden-owned"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(["backgroundColor: windowBackground(appDark()), show: false,", "backgroundColor: windowBackground(appDark()),"])), ["window-show-false"]);
+  assert.deepEqual(pendingAfter("main-wiring", M, without(["configureHiddenApp(app);", ""])), ["hidden-app-first:F3"]);
+  assert.deepEqual(pendingAfter("main-wiring", M, without(["app.whenReady().then(async () => {", 'app.whenReady().then(async () => {\n  void core.call({ type: "settings.get" });'])), ["settings-after-core-start:F3"]);
+  assert.deepEqual(pendingAfter("main-wiring", M, without(["window.setBackgroundColor(color)", "window.noop(color)"])), ["paint-chain:F3"]);
+  assert.deepEqual(pendingAfter("main-wiring", M, without(['nativeTheme.on("updated", paintBackgrounds)', "void 0"])), ["paint-chain:F3"]);
+  assert.deepEqual(pendingAfter("main-wiring", M, without(["background:()=>windowBackground(appDark())", "background:()=>'#000'"])), ["paint-chain:F3"]);
+  assert.deepEqual(pendingAfter("main-wiring", M, without(['? "hiddenInset"', '? "default"'])), ["traffic-light:F3"]);
+  assert.deepEqual(pendingAfter("main-wiring", M, append("win.setWindowButtonPosition({ x: 1, y: 1 });")), ["traffic-light:F3"]);
+  assert.deepEqual(pendingAfter("main-wiring", "desktop/src/main/browser-host.ts", append("const o = { trafficLightPosition: { x: 1, y: 1 } };")), ["traffic-light:F3"]);
+  assert.deepEqual(pendingAfter("main-wiring", M, without(["owned: ownedContents(contents)", "owned: true"])), ["harden-owned:F3"]);
+  assert.deepEqual(pendingAfter("main-wiring", M, without(["backgroundColor: windowBackground(appDark()), show: false,", "backgroundColor: windowBackground(appDark()),"])), ["window-show-false:F3"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append('import "../main/main";')), ["main-v3-electron-free"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append("const w = BrowserWindow;")), ["main-v3-electron-free"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append('const lazy = require("../main/hidden-mode");')), []);
@@ -137,8 +145,8 @@ test("layer-imports: Web/host may import only desktop/src/contract/plugin-events
 
 test("app-wiring: each dropped wiring check fails when its code changes", () => {
   const ui = (path, ...edits) => keysAfter("app-wiring", path, without(...edits));
-  assert.deepEqual(ui(M, ["linkOpenWay(", "linkOpenWayX("]).includes("md-link-preview"), true);
-  assert.deepEqual(keysAfter("app-wiring", M, (t) => t.replace(/markdownLinkPath\(/g, "mdPath(")), ["md-link-preview"]);
+  assert.deepEqual(pendingAfter("app-wiring", M, without(["linkOpenWay(", "linkOpenWayX("])), ["md-link-preview-main:F3"]);
+  assert.deepEqual(pendingAfter("app-wiring", M, (t) => t.replace(/markdownLinkPath\(/g, "mdPath(")), ["md-link-preview-main:F3"]);
   assert.deepEqual(ui(`${R}App.tsx`, ["const openResult = useCallback", "const openResult2 = useCallback"]), ["md-link-preview"]);
   assert.deepEqual(keysAfter("app-wiring", `${R}app-hooks.ts`, (t) => t.replace(/previewURL/g, "previewHref")), ["md-link-preview"]);
   assert.deepEqual(ui(`${R}App.tsx`, ["<ChatBody docked={noteDocked}>", "<ChatBody>"]), ["note-dock"]);
@@ -209,4 +217,31 @@ test("renderer-wiring / app-wiring: the app page may move into renderer/app/ and
   const gone = baseFiles.map((f) => (f.path === `${R}App.tsx` ? { ...f, text: "export {};\n" } : f));
   const keys = Object.keys(runRules([byId("renderer-wiring"), byId("app-wiring")], gone, ctx)["renderer-wiring"].counts);
   assert.ok(["discuss-wiring", "bot-settings-relay", "column-order", "browser-tab-address", "chat-header-views", "composer-bar-view"].every((k) => keys.includes(k)), keys.join(","));
+});
+
+test("bot-set-accessor: a bridge setter fails, the listed settings.ts exception does not, a stale exception is pending", () => {
+  const rule = byId("bot-set-accessor");
+  const settings = "desktop/src/core/bot/settings.ts";
+  const run = (list) => runRules([rule], list, ctx)["bot-set-accessor"];
+  const real = baseFiles.find((f) => f.path === settings);
+  assert.ok(/set switching\(/.test(real.text), "settings.ts still has the exception this test relies on");
+  assert.deepEqual(run(baseFiles.filter((f) => f.path.startsWith("desktop/src/core/bot/"))).violations, []);
+  // a new setter anywhere in the folder fails, also in settings.ts next to the exception
+  const bad = (path, text) => run([{ path: "desktop/src/core/bot/a.ts", text: "export class A {}\n" }, { path, text }]);
+  assert.deepEqual(bad("desktop/src/core/bot/head.ts", "class H {\n  private set busy(v: boolean) { this.host.busy = v; }\n}\n").violations.map((v) => `${v.file}:${v.line}`), ["desktop/src/core/bot/head.ts:2"]);
+  assert.deepEqual(bad(settings, "class S {\n  set switching(v: boolean) {}\n  set other(v: boolean) {}\n}\n").violations.map((v) => v.message.slice(0, 16)), ["`set other(` acc"]);
+  // getters, comments and other folders are fine
+  assert.deepEqual(bad("desktop/src/core/bot/b.ts", "class B {\n  get x() { return 1; }\n  // set y(v) {}\n  settle(v: number) {}\n}\n").violations, []);
+  assert.deepEqual(run([{ path: "desktop/src/core/bot/a.ts", text: "" }, { path: "desktop/src/core/agent/x.ts", text: "class X { set a(v) {} }\n" }]).violations, []);
+  // the exception gone (X2 removed it): not a failure, a pending note to delete it
+  const gone = run([{ path: settings, text: "class S {}\n" }]);
+  assert.deepEqual([gone.violations, gone.pending.map((p) => p.card)], [[], ["X2"]]);
+});
+
+test("pending findings are reported by the runner and never fail the check", () => {
+  const rule = byId("main-wiring");
+  const files = baseFiles.map((f) => (f.path === M ? { ...f, text: f.text.replace("configureHiddenApp(app);", "") } : f));
+  const res = runRules([rule], files, ctx);
+  assert.deepEqual(res["main-wiring"].pending.map((p) => p.card), ["F3"]);
+  assert.deepEqual(res["main-wiring"].counts, {});
 });

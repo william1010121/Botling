@@ -10,7 +10,7 @@ Self-test of the wiring rules (no vitest, no product code run): `node --test scr
 | Family | Rules | Baseline |
 |---|---|---|
 | Ratchets (counts only go down) | `layer-imports`, `sqlite-single-entry`, `engine-name-ratchet`, `any-ratchet`, `file-size`, `test-hygiene`, `effect-boundary`, `dead-deps`, `risky-apis`, `startup-imports`, `page-no-node`, `cron-single-parser` | per key in `baseline.json` |
-| Wiring (an invariant that must hold; a finding is a regression at once) | `renderer-wiring`, `main-wiring`, `app-wiring`, `file-url`, `pure-files` | none today (all hold) |
+| Wiring (an invariant that must hold; a finding is a regression at once) | `renderer-wiring`, `main-wiring`, `app-wiring`, `file-url`, `pure-files`, `bot-set-accessor` | none today (all hold) |
 
 The wiring rules replace source-text assertions that tests used to make (T2a/T2b "Move to lint"). Each check is a precise
 text match on comment-stripped source (`lib.mjs` `stripComments`), keyed by the check name:
@@ -26,6 +26,15 @@ text match on comment-stripped source (`lib.mjs` `stripComments`), keyed by the 
 Checks on the app page look at `App.tsx` and `renderer/app/*` together, and checks on main's link code at `main/main.ts`
 and `main/commands/*`, so the F2 / F3 splits do not need a rule change. A file a check is anchored to that disappears
 is a finding too: update the rule to the new place, do not delete the check.
+
+## Pending (another card is moving that code)
+
+A check listed in a rule's `PENDING` map (`{ key: "<card>" }`) is still run, but a finding is printed as
+`file:line rule/key (pending <card>) message` and does not fail. Today: `main-wiring` (all but `main-v3-electron-free`) and
+`app-wiring/md-link-preview-main` → F3 (main.ts commands move to main/commands/; they hold on F3's branch, so deleting the
+entries makes them failing again); `renderer-wiring/discuss-order` and `chat-style-wired` → F4 (ChatFrame order becomes behavior tests).
+When the card is merged, delete the map entry. `bot-set-accessor` lists one exception (`settings.ts` `set switching(`, card X2);
+when the setter is gone the rule prints a pending note asking to delete the exception.
 
 ## Limits (text scan, not an AST)
 

@@ -20,6 +20,7 @@
       "desktop/test|colon-any": 1000
     },
     "app-wiring": {},
+    "bot-set-accessor": {},
     "cron-single-parser": {
       "Web/src/tasks.ts": 1
     },

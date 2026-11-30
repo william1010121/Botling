@@ -1,6 +1,7 @@
 export interface SourceFile { path: string; text: string }
 export interface Finding { key: string; file: string; line: number; message: string }
-export interface RuleResult { counts: Record<string, number>; violations: Finding[]; advice?: Omit<Finding, "key">[]; hard?: Finding[] }
+export interface PendingFinding extends Finding { card: string }
+export interface RuleResult { counts: Record<string, number>; violations: Finding[]; pending?: PendingFinding[]; advice?: Omit<Finding, "key">[]; hard?: Finding[] }
 export interface Rule {
   id: string;
   description: string;

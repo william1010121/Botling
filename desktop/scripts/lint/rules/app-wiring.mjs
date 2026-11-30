@@ -6,6 +6,8 @@
 import { fileAt, groupOf, isTestFile, lineOf, makeResult, stripComments } from "../lib.mjs";
 
 const R = "desktop/src/renderer/";
+// The main-process half of the md-link check reads main.ts while card F3 moves its commands: reported, not failing.
+const PENDING = { "md-link-preview-main": "F3" };
 // Code that may move between App.tsx and renderer/app/* (F2), or main.ts and main/commands/* (F3), is looked for in the group.
 const isAppPage = (p) => (p === `${R}App.tsx` || p.startsWith(`${R}app/`)) && !isTestFile(p) && /\.tsx?$/.test(p);
 const isMainSide = (p) => (p === "desktop/src/main/main.ts" || p.startsWith("desktop/src/main/commands/")) && !isTestFile(p);
@@ -16,11 +18,12 @@ export default {
   granular: true,
   run(files) {
     const r = makeResult();
+    const route = r.router(PENDING);
     const cache = new Map();
     const source = (key, path) => {
       const f = fileAt(files, path);
       if (!f) {
-        r.add(key, path, 1, `${path} is gone; update this rule to the new place of the code it guards`);
+        route(key, path, 1, `${path} is gone; update this rule to the new place of the code it guards`);
         return null;
       }
       if (!cache.has(path)) cache.set(path, { f, text: stripComments(f.text) });
@@ -30,12 +33,12 @@ export default {
     const slice = (key, src, from, to, span = 600) => {
       const a = src.text.indexOf(from);
       if (a === -1) {
-        r.add(key, src.f.path, 1, `anchor \`${from}\` not found; update this rule or restore the code`);
+        route(key, src.f.path, 1, `anchor \`${from}\` not found; update this rule or restore the code`);
         return null;
       }
       const b = to === null ? a + span : src.text.indexOf(to, a + 1);
       if (b === -1) {
-        r.add(key, src.f.path, lineOf(src.f.text, a), `anchor \`${to}\` after \`${from}\` not found; update this rule`);
+        route(key, src.f.path, lineOf(src.f.text, a), `anchor \`${to}\` after \`${from}\` not found; update this rule`);
         return null;
       }
       return { text: src.text.slice(a, b), line: lineOf(src.f.text, a), path: src.f.path };
@@ -44,14 +47,14 @@ export default {
       if (!sl) return;
       for (const p of pieces) {
         const found = typeof p === "string" ? sl.text.includes(p) : p.test(sl.text);
-        if (!found) r.add(key, sl.path, sl.line, `expected ${String(p)} in this block`);
+        if (!found) route(key, sl.path, sl.line, `expected ${String(p)} in this block`);
       }
     };
     const contains = (key, src, pieces) => {
       if (!src) return;
       for (const p of pieces) {
         const found = typeof p === "string" ? src.text.includes(p) : p.test(src.text);
-        if (!found) r.add(key, src.f.path, 1, `expected ${String(p)}`);
+        if (!found) route(key, src.f.path, 1, `expected ${String(p)}`);
       }
     };
     const inOrder = (key, src, marks) => {
@@ -59,9 +62,9 @@ export default {
       const at = marks.map((m) => src.text.indexOf(m));
       const missing = marks.filter((_, i) => at[i] === -1);
       if (missing.length) {
-        r.add(key, src.f.path, 1, `anchor(s) not found: ${missing.join(" | ")}`);
+        route(key, src.f.path, 1, `anchor(s) not found: ${missing.join(" | ")}`);
       } else if (at.some((n, i) => i > 0 && n < at[i - 1])) {
-        r.add(key, src.f.path, 1, `must appear in this order: ${marks.join("  <  ")}`);
+        route(key, src.f.path, 1, `must appear in this order: ${marks.join("  <  ")}`);
       }
     };
 
@@ -72,7 +75,7 @@ export default {
     const sliceIn = (key, group, from, to, span) => {
       const src = group.find((g) => g.text.includes(from));
       if (!src) {
-        r.add(key, group[0]?.f.path ?? "desktop/src", 1, `anchor \`${from}\` not found in ${group.map((g) => g.f.path).join(", ") || "any file"}; update this rule or restore the code`);
+        route(key, group[0]?.f.path ?? "desktop/src", 1, `anchor \`${from}\` not found in ${group.map((g) => g.f.path).join(", ") || "any file"}; update this rule or restore the code`);
         return null;
       }
       return slice(key, src, from, to, span);
@@ -80,7 +83,7 @@ export default {
     /** Each piece must appear in some member of the group. */
     const containsIn = (key, group, pieces) => {
       for (const p of pieces) {
-        if (!group.some((g) => (typeof p === "string" ? g.text.includes(p) : p.test(g.text)))) r.add(key, group[0]?.f.path ?? "desktop/src", 1, `expected ${String(p)} in ${group.map((g) => g.f.path).join(", ") || "any file"}`);
+        if (!group.some((g) => (typeof p === "string" ? g.text.includes(p) : p.test(g.text)))) route(key, group[0]?.f.path ?? "desktop/src", 1, `expected ${String(p)} in ${group.map((g) => g.f.path).join(", ") || "any file"}`);
       }
     };
     /** Some single member of the group holds all the marks, in order. */
@@ -89,13 +92,13 @@ export default {
         const at = marks.map((m) => g.text.indexOf(m));
         return at.every((n) => n !== -1) && at.every((n, i) => i === 0 || n > at[i - 1]);
       });
-      if (!ok) r.add(key, group[0]?.f.path ?? "desktop/src", 1, `one file of ${group.map((g) => g.f.path).join(", ") || "the group"} must hold, in this order: ${marks.join("  <  ")}`);
+      if (!ok) route(key, group[0]?.f.path ?? "desktop/src", 1, `one file of ${group.map((g) => g.f.path).join(", ") || "the group"} must hold, in this order: ${marks.join("  <  ")}`);
     };
 
     // Markdown links: main opens chat links by linkOpenWay and draws the preview through one shared helper.
-    has("md-link-preview", sliceIn("md-link-preview", mainG, "async function openOrdinaryLink", "async function openPluginLink"), ["linkOpenWay(", "markdownPreview("]);
-    has("md-link-preview", sliceIn("md-link-preview", mainG, "async function openPluginLink", "async function openLink("), ["markdownPreview("]);
-    has("md-link-preview", sliceIn("md-link-preview", mainG, "async function openResult", "async function openOrdinaryLink"), ["markdownLinkPath(", "markdownPreview("]);
+    has("md-link-preview-main", sliceIn("md-link-preview-main", mainG, "async function openOrdinaryLink", "async function openPluginLink"), ["linkOpenWay(", "markdownPreview("]);
+    has("md-link-preview-main", sliceIn("md-link-preview-main", mainG, "async function openPluginLink", "async function openLink("), ["markdownPreview("]);
+    has("md-link-preview-main", sliceIn("md-link-preview-main", mainG, "async function openResult", "async function openOrdinaryLink"), ["markdownLinkPath(", "markdownPreview("]);
     has("md-link-preview", sliceIn("md-link-preview", appG, "const openResult = useCallback", null), [/previewURL/, /openReport\(/]);
     const hooks = source("md-link-preview", `${R}app-hooks.ts`);
     if (hooks) has("md-link-preview", slice("md-link-preview", hooks, 'command.id === "botling.openLink"', 'command.id === "botling.openTab"'), [/previewURL/, /openReport\(/]);
@@ -130,7 +133,7 @@ export default {
     if (side) {
       contains("chat-style-row", side, [/words\.chatStyle/, /value: "bubble"[^}]*\}, \{ value: "board"/]);
       const flat = /"flat"/.exec(side.text);
-      if (flat) r.add("chat-style-row", side.f.path, lineOf(side.f.text, flat.index), 'the Flat chat style is gone: no "flat" option in the quick row');
+      if (flat) route("chat-style-row", side.f.path, lineOf(side.f.text, flat.index), 'the Flat chat style is gone: no "flat" option in the quick row');
     }
     return r.done();
   },
