@@ -23,7 +23,7 @@ vi.mock("electron", () => ({
 const sender = { id: 7, isDestroyed: () => false } as never;
 const BOT = "bot-1";
 
-function context(over: Partial<Record<keyof MainCommandContext, unknown>> = {}) {
+function context() {
   const calls: Array<{ type: string }> = [];
   const answers: Record<string, unknown> = {};
   const core = { call: vi.fn(async (cmd: { type: string }) => { calls.push(cmd); return answers[cmd.type]; }), request: vi.fn(async (_cmd?: unknown, _id?: unknown, _via?: unknown) => ({ ok: true, result: { via: true } })) };
@@ -33,7 +33,6 @@ function context(over: Partial<Record<keyof MainCommandContext, unknown>> = {}) 
     markdownStyles: () => ({ chatCSS: "", katexCSS: "" }), reportTheme: () => "dark", appDark: () => true,
     updater: { check: vi.fn(async () => ({ newer: null })), download: vi.fn(), releasePage: vi.fn((): string | null => null) },
     announce: vi.fn((view: unknown) => view), withInstallRequest: <T>(action: () => Promise<T>) => action(), restartWithContinuation: vi.fn(async () => {}),
-    ...over,
   };
   return { ctx: ctx as never, raw: ctx, core, calls, answers, table: createMainCommandTable(ctx as never) };
 }
