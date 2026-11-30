@@ -12,6 +12,7 @@ import { ContentService, contentLineHook, finishedLine, Hasher, namedFiles, path
 import { EventTap, TxScope } from "../../src/server/effects";
 import { appendEntries, ensureStream, readEntries } from "../../src/server/log";
 import { openServerStore, type Command, type ServerStore } from "../../src/server/store";
+import { until } from "../helpers";
 
 /** Whether the OS temp folder can make a clone: a Mac with APFS there. A hosted CI runner's temp folder may not be (its pins are then copies,
  *  which `pin: path` and the other tests cover); `/bin/cp -c` is asked directly so the probe does not depend on the code the tests check. */
@@ -328,7 +329,7 @@ describe("recovery at start", () => {
     const posted = await postLine(line("m1", `![p](${file})`), svc);
     void posted.ready;
     // The pin is recorded right after the entry's commit; then hashing stalls.
-    for (let i = 0; i < 200 && rows("SELECT pin FROM content")[0]?.pin === "path"; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+    await until(() => { const pin = rows("SELECT pin FROM content")[0]?.pin; return pin !== undefined && pin !== "path"; }, { timeout: 2_000, every: 10, what: "the pin to be recorded" });
     expect(rows("SELECT pin, state FROM content").map((row) => [row.pin, row.state])).toEqual([[tmpClones ? "clone" : expect.any(String), "preparing"]]);
     writeFileSync(join(svc.pinsDir, "0123456789abcdef0123456789abcdef"), "orphan");
     writeFileSync(join(svc.pinsDir, "feedfeedfeedfeedfeedfeedfeedfeed.partial"), "partial");
@@ -344,10 +345,7 @@ describe("recovery at start", () => {
 });
 
 describe("on the event tap (step 6), and the line's later updates", () => {
-  const waitFor = async (check: () => boolean) => {
-    for (let i = 0; i < 300 && !check(); i++) await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(check()).toBe(true);
-  };
+  const waitFor = async (check: () => boolean) => { await until(check, { timeout: 3_000, every: 10, what: "the condition" }); };
 
   it("a finished line the engine emits gets its references in the entry's transaction, then content.ready", async () => {
     const scope = new TxScope(store);
