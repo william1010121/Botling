@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { DOCS, PENDING, checkDoc, pathsOf, regionItems, summarize, tagsOf } from "./rules/doc-claims.mjs";
+import { DOCS, PENDING, PENDING_PATHS, checkDoc, pathsOf, regionItems, summarize, tagsOf } from "./rules/doc-claims.mjs";
 import rule from "./rules/doc-claims.mjs";
 import { repoRoot } from "./lib.mjs";
 
@@ -45,11 +45,24 @@ test("a [check: …] naming no rule or test file fails", () => {
 });
 
 test("an id of a card in flight is a pending finding, not a failure; merged, it passes", () => {
-  assert.ok(Object.hasOwn(PENDING, "migrations"));
-  const f = found(wrap("- A. [check: migrations]"));
+  assert.ok(Object.hasOwn(PENDING, "hub-members"));
+  const f = found(wrap("- A. [check: hub-members]"));
   assert.equal(f.length, 1);
-  assert.equal(f[0].pending, "PV3");
-  assert.deepEqual(found(wrap("- A. [check: migrations]"), env({ ruleIds: new Set(["migrations"]) })), []);
+  assert.equal(f[0].pending, "L3");
+  assert.deepEqual(found(wrap("- A. [check: hub-members]"), env({ ruleIds: new Set(["hub-members"]) })), []);
+  assert.match(messages(wrap("- A. [check: migrations-gone]")), /no lint rule or test file named/);
+});
+
+test("a path a card in flight adds is pending until the file exists", () => {
+  PENDING_PATHS["docs/later.md"] = "ZZ1";
+  try {
+    const f = found("See `docs/later.md`.\n");
+    assert.deepEqual(f.map((x) => x.pending), ["ZZ1"]);
+    assert.deepEqual(found("See `docs/later.md`.\n", env({ tracked: ["docs/later.md"] })), []);
+  } finally {
+    delete PENDING_PATHS["docs/later.md"];
+  }
+  assert.match(messages("See `docs/later.md`.\n"), /not a path in this repo/);
 });
 
 test("renaming a referenced file fails; a removed note and generated folders are skipped", () => {
@@ -78,7 +91,7 @@ test("unbalanced region markers fail; a marker inside a code span is not a marke
 });
 
 test("summary counts: rules with a mechanical check / all rules", () => {
-  const text = wrap("- A [check: layer-imports]", "- B [check: migrations]", "- C [review]", "- D [aspiration]", "- E untagged");
+  const text = wrap("- A [check: layer-imports]", "- B [check: hub-members]", "- C [review]", "- D [aspiration]", "- E untagged");
   assert.deepEqual(summarize(text, env()), { all: 5, check: 1, pendingCheck: 1, review: 1, aspiration: 1, untagged: 1 });
   assert.equal(regionItems(text).items.length, 5);
 });

@@ -16,10 +16,10 @@ import { makeResult, repoRoot } from "../lib.mjs";
 
 export const DOCS = ["docs/engine-contract.md", "docs/plugin-tiers.md", "docs/code-standards.md"];
 /** Check ids that a card in flight will add: `{ id: "<card>" }`. Delete an entry when its rule is merged. */
-export const PENDING = { migrations: "PV3", "hub-members": "L3" };
+export const PENDING = { "hub-members": "L3" };
 
 /** Paths a card in flight will add: `{ path: "<card>" }`. Delete an entry when the file is merged. */
-export const PENDING_PATHS = { "docs/migrations.md": "PV3" };
+export const PENDING_PATHS = {};
 
 const TAG = /\[check:([^\]\n]*)\]/g;
 const SIMPLE_TAG = /\[(review|aspiration)\]/g;
