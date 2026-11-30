@@ -31,7 +31,7 @@ const append = (s) => (t) => `${t}\n${s}\n`;
 const R = "desktop/src/renderer/";
 const M = "desktop/src/main/main.ts";
 
-for (const id of ["renderer-wiring", "main-wiring", "file-url", "pure-files", "ui-wiring"]) {
+for (const id of ["renderer-wiring", "main-wiring", "file-url", "pure-files", "ui-wiring", "page-no-node"]) {
   test(`${id}: no findings on this checkout`, () => {
     const res = runRules([byId(id)], baseFiles, ctx)[id];
     assert.deepEqual(res.violations.map((v) => `${v.file}:${v.line} ${v.message}`), []);
@@ -149,4 +149,30 @@ test("ui-wiring: each dropped wiring check fails when its code changes", () => {
   assert.deepEqual(ui(`${R}App.tsx`, ['<span className="workers-badge-slot">', '<span className="workers-slot">']), ["workers-header"]);
   assert.deepEqual(ui(`${R}chat-frame/ChatFrame.tsx`, ['aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>', 'aria-label="Chat">']), ["workers-header"]);
   assert.deepEqual(keysAfter("ui-wiring", `${R}SidebarSettings.tsx`, append('const flat = { value: "flat" };')), ["chat-style-row"]);
+});
+
+test("page-no-node: Node in page code, but not in comments or main", () => {
+  const run = (path, text) => runRules([byId("page-no-node")], [{ path, text }], ctx)["page-no-node"].violations.map((v) => `${v.line}:${v.message.split(": page")[0]}`);
+  assert.deepEqual(run("desktop/src/renderer/a.ts", 'import { readFileSync } from "node:fs";\nconst e = process.env.X;\nconst r = require("x");\n'), ["1:imports node:fs", "2:process.env", "3:require("]);
+  assert.deepEqual(run("Web/src/a.ts", 'import path from "path";\n'), ["1:imports path"]);
+  assert.deepEqual(run("Web/src/a.ts", "// process.env is not here\nconst processed = 1; const a = b.process.env;\n"), []);
+  assert.deepEqual(run("desktop/src/main/a.ts", 'import { x } from "node:fs";\nprocess.exit(1);\n'), []);
+  assert.deepEqual(run("Web/src/a.test.ts", 'import { x } from "node:fs";\n'), []);
+});
+
+test("startup-imports: a new eager import of an entry file fails, type/lazy/node: imports do not", () => {
+  const run = (path, text) => runRules([byId("startup-imports")], [{ path, text }], ctx)["startup-imports"].violations.map((v) => `${v.line}:${v.key.split("|")[1]}`);
+  const text = 'import { a } from "./a";\nimport type { T } from "./t";\nimport { fs } from "node:fs";\nexport { b } from "./b";\nexport type { U } from "./u";\nimport "./side";\nconst lazy = await import("./lazy");\nconst c = require("./c");\n// import { z } from "./z";\n';
+  assert.deepEqual(run("desktop/src/core/main.ts", text), ["1:./a", "4:./b", "6:./side"]);
+  assert.deepEqual(run("desktop/src/server/botlingd-start.ts", 'import { a } from "./a";\n'), ["1:./a"]);
+  assert.deepEqual(run("desktop/src/server/store/sqlite.ts", 'import { a } from "./a";\n'), []);
+});
+
+test("cron-single-parser: a second comma-then-slash splitter in Web/src", () => {
+  const run = (path, text) => runRules([byId("cron-single-parser")], [{ path, text }], ctx)["cron-single-parser"].violations.map((v) => v.file);
+  const split = 'for (const part of field.split(",")) {\n  const [range, step] = part.split("/");\n}\n';
+  assert.deepEqual(run("Web/src/tasks.ts", split), ["Web/src/tasks.ts"]);
+  assert.deepEqual(run("Web/src/cron-fields.ts", split), []);
+  assert.deepEqual(run("desktop/src/core/routines.ts", split), []);
+  assert.deepEqual(run("Web/src/other.ts", 'const a = x.split(",");\nconst b = y.split("/");\n' + "\n".repeat(0)).length, 1);
 });
