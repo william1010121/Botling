@@ -7,7 +7,7 @@ import { Bot } from "../../src/core/bot";
 import { BotWorkers } from "../../src/core/bot/workers";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
-import { tempDir } from "../helpers";
+import { tempDir, until } from "../helpers";
 
 const bots: Bot[] = [];
 afterEach(async () => {
@@ -33,7 +33,9 @@ describe("BotWorkers.restoreAtStart: the report is handed over again only while 
     vi.spyOn(BotWorkers.prototype, "ensureClaudeWorkers").mockImplementation((() => ({ redeliver: () => calls.push("redeliver") })) as any);
     const b = make({ "worker-ledger.json": "[]" });
     await b.shutdown({ tidy: false });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    // CS-08: not a delay, a marker after the event: a timer queued after the bot's own 0 ms timer. Timers of one duration run in
+    // the order they were queued, so when this one fires the bot's timer has already had its chance to redeliver.
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(calls).toEqual([]);
   });
 
@@ -41,7 +43,7 @@ describe("BotWorkers.restoreAtStart: the report is handed over again only while 
     const calls: string[] = [];
     vi.spyOn(BotWorkers.prototype, "ensureClaudeWorkers").mockImplementation((() => ({ redeliver: () => calls.push("redeliver") })) as any);
     make({ "worker-ledger.json": "[]" });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await until(() => calls.length > 0, { what: "the report to be handed over again" });
     expect(calls).toEqual(["redeliver"]);
   });
 });

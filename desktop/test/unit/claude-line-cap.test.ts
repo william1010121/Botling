@@ -5,6 +5,7 @@ import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { describe, expect, it } from "vitest";
 import { ClaudeHead, type HeadConfig, type HeadExit } from "../../src/core/agent/head";
+import { until } from "../helpers";
 import { MAX_CLI_LINE_CHARS, StreamJsonReader, type TurnOutcome } from "../../src/core/agent/runner";
 
 const MB = 1024 * 1024;
@@ -20,7 +21,8 @@ function headWithTransport() {
   const head = new ClaudeHead({ ...base, harmless: true }, { onItem: (item) => items.push(item), onExit: (exit) => exits.push(exit) },
     { platform: "test", verified: true, spawn: () => ({ pid: 1, child, terminate: async () => { terminated++; return { killed: [], forced: false }; } }) } as any);
   head.start();
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+  // The head reads stdout in its "data" handler: once nothing is left in the stream, every line written so far has been handled.
+  const settle = () => until(() => child.stdout.readableLength === 0 && child.stdout.writableLength === 0, { what: "the head to read its stdout" });
   return { head, child, exits, items, terminated: () => terminated, settle };
 }
 

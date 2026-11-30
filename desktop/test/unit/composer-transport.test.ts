@@ -22,6 +22,7 @@ it('waits for backend acceptance, ignores unrelated acknowledgements and never w
   const pending = composerHost!.send({ type: 'send', botID: 'A', text: 'hello' }).then(() => { accepted = true; });
   const enqueued = performance.now(); expect(port.sent).toHaveLength(1);
   port.receive({ botling: 'composerResult', requestID: 'unrelated', ok: true }); await Promise.resolve(); expect(accepted).toBe(false);
+  // CS-08: fixed delay kept — "an unrelated acknowledgement does not settle the send" is a no-event window; the positive marker is the real reply right after it.
   await new Promise(resolve => setTimeout(resolve, 35)); expect(accepted).toBe(false);
   reply(port.sent[0]); await pending; expect(accepted).toBe(true);
   console.log(`Simulated transport: request enqueue ${(enqueued - start).toFixed(1)} ms; delayed acceptance ${(performance.now() - start).toFixed(1)} ms; no model response emitted`);
@@ -52,6 +53,7 @@ it('a dropped file on disk is attached by its path (nothing read); one without a
   port.native = { attachFile };
   composerHost!.upload!(new File([new Uint8Array([1])], 'on-disk.mov'));
   await vi.waitFor(() => expect(attachFile).toHaveBeenCalledTimes(1));
+  // CS-08: fixed delay kept — "a file attached by its path is not also read" is a no-event window; the positive marker is the next upload being sent (waitFor below).
   await new Promise(resolve => setTimeout(resolve, 10));
   expect(port.sent).toHaveLength(0);
   composerHost!.upload!(new File([new Uint8Array([0, 1, 2, 254, 255])], 'Pasted image.png', { type: 'image/png' }));

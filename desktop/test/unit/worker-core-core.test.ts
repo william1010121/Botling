@@ -1,7 +1,7 @@
 // WorkerCore (shared-core spec 2.6, 3.3): the one state machine and report delivery, driven through a fake adapter
 // and a fake coordinator port, with an in-memory store. Every assertion reads only the shared output: the items the
 // core emits, the records it saves and the reports it hands over.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CodexItem } from "../../src/core/agent/codex";
 import { isWorkerHost } from "../../src/core/agent/workers";
 import {
@@ -620,7 +620,7 @@ describe("cleanup after a run (Antigravity's process groups)", () => {
     expect(core.hostedLive).toEqual([id]);
     expect(await core.sendToWorker(id, "more")).toMatchObject({ ok: false, busy: true });
     finish(true);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => { expect(store.get(id).cleanup).toBeUndefined(); expect(port.delivered).toHaveLength(1); }); // the cleanup ended and the report went out
     expect(store.get(id).cleanup).toBeUndefined();
     expect(port.delivered).toHaveLength(1);
     expect(kinds("subagentEnded")).toEqual([{ kind: "subagentEnded", id, status: "completed", summary: "DONE" }]);
@@ -632,7 +632,7 @@ describe("cleanup after a run (Antigravity's process groups)", () => {
     const { core, port, store } = setup({ adapter });
     const { task_id: id } = await core.handoff("agy-acp", { instructions: "Go" });
     adapter.emit(id, normal("DONE"));
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => { expect(store.get(id).cleanup).toBe("failed"); expect(port.delivered).toHaveLength(1); }); // the cleanup failed and the report went out
     const r = store.get(id);
     expect(r).toMatchObject({ status: "done", cleanup: "failed", recovery: "required", report: { status: "failed", text: `${CLEANUP_FAILED_NOTE}\nDONE` } });
     expect([workerState(r), subagentStatus(r), agentState(r), chipStatus(r), stepFailed(r)]).toEqual(["failed", "failed", "failed", "failed", true]);

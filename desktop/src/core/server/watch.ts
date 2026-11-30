@@ -6,13 +6,15 @@
 //     borrows from `Core` (`private get options() { return this.host.options; }`, `private log(...a: Parameters<Core["log"]>) {
 //     return this.host.log(...a); }`). The moved method bodies then compile byte for byte: `this.log(...)` is still `this.log(...)`.
 //     The block is the collaborator's whole interface to the rest of the core, in one screen; it holds no logic.
+//     (`CoreWatch`, `CoreCopies` and `CoreSwap` no longer have the block: each takes a narrow type, `WatchHost`, `CopiesHost`,
+//     `SwapHost`, a `Readonly<Pick<Core, …>>` of exactly the members it uses, and calls `this.host.x` directly.)
 //   * A forwarder that sets another owner's field (`private set x(v) { this.host.x = v; }`) is allowed only until the refinement cards
 //     replace it with a named transition on the owner. This card has none.
 //   * A field is declared in exactly one class, the one whose methods write it most. `Core` keeps a forwarding accessor
 //     (`private get routineClock() { return this.coreWatch.routineClock; }`, and a setter where `Core` itself writes it) for every moved
 //     field that its own code, a test or a spec adapter reaches, and a one-line delegate for every moved method that it calls or that
 //     is reached from outside (`private checkRoutines(...a) { return this.coreWatch.checkRoutines(...a); }`). So `core.handle(...)`
-//     and the private names tests reach by casting (`core-private-names.test.ts`) stay where they were.
+//     and the names tests reach by casting stay where they were.
 //   * The members `Core` and the other collaborators reach are public in the collaborator (the `private` of the old class is dropped);
 //     what the collaborator borrows from `Core` is public on `Core` for the same reason, because a type cannot reach a private member.
 //   * A collaborator does not touch `host` while it is being built (`Core` makes it on first use, which may be before its own constructor
@@ -40,20 +42,11 @@ import { probeNetwork } from "../network-resume";
 import { agentStamp } from "../plugins/agent-contributions";
 import { Plugins } from "../plugins";
 
-export class CoreWatch {
-  constructor(private readonly host: Core) {}
+/** What `CoreWatch` borrows from `Core`: exactly these members (`Core` passes itself; the type is the narrow interface). */
+export type WatchHost = Readonly<Pick<Core, "bot" | "bots" | "commandGuide" | "event" | "log" | "maintainer" | "maintainerId" | "options" | "plugins" | "profiles" | "removed">>;
 
-  // The bridge: everything this class borrows from `Core`.
-  private bot(...a: Parameters<Core["bot"]>) { return this.host.bot(...a); }
-  private get bots() { return this.host.bots; }
-  private event(...a: Parameters<Core["event"]>) { return this.host.event(...a); }
-  private log(...a: Parameters<Core["log"]>) { return this.host.log(...a); }
-  private get maintainer() { return this.host.maintainer; }
-  private get maintainerId() { return this.host.maintainerId; }
-  private get options() { return this.host.options; }
-  private get plugins() { return this.host.plugins; }
-  private get profiles() { return this.host.profiles; }
-  private get removed() { return this.host.removed; }
+export class CoreWatch {
+  constructor(private readonly host: WatchHost) {}
 
   routineClock: NodeJS.Timeout | null = null;
 
@@ -86,8 +79,8 @@ export class CoreWatch {
 
   /** The plugin library and its linked plugins, plus pushes under the core data folder. */
   libraryTargets(): WatchTarget[] {
-    const plugins = join(this.options.dataDir, "plugins");
-    const overrides = join(this.options.dataDir, "builtin-overrides");
+    const plugins = join(this.host.options.dataDir, "plugins");
+    const overrides = join(this.host.options.dataDir, "builtin-overrides");
     const targets: WatchTarget[] = [{ path: plugins, recursive: true }, { path: overrides, file: true }];
     try {
       if (lstatSync(overrides).isDirectory()) targets.push({ path: overrides, recursive: true });
@@ -106,41 +99,41 @@ export class CoreWatch {
 
   /** What the memory watch looks at: each bot's memory.md (not the main bot's: its memory is not on the list). */
   memoryTargets(): WatchTarget[] {
-    return this.profiles.filter((profile) => profile.role !== "main" && !profile.parent && !profile.problem).map((profile) => ({ path: join(profile.folder, profile.memoryPath), file: true }));
+    return this.host.profiles.filter((profile) => profile.role !== "main" && !profile.parent && !profile.problem).map((profile) => ({ path: join(profile.folder, profile.memoryPath), file: true }));
   }
 
   /** The library's state changed in the app (being worked on, reverted): the page hears it now. */
   componentsTick() {
     if (this.components.library.stamp === this.componentStamp) return;
     this.componentStamp = this.components.library.stamp;
-    this.event({ type: "components.updated", components: this.componentInfos() });
-    this.plugins.event("componentsChanged", {});
+    this.host.event({ type: "components.updated", components: this.componentInfos() });
+    this.host.plugins.event("componentsChanged", {});
   }
 
   /** A template or about.md changed on disk: the page draws it anew; bots hear what changed with their next message. */
   scanComponents() {
-    const commands = this.plugins.agentCommands();
-    this.plugins.scan();
+    const commands = this.host.plugins.agentCommands();
+    this.host.plugins.scan();
     this.libraryWatch?.sync(true);
     // Keep paths already given to running heads up to date, including when a push drops a flag.
     for (const command of commands) if (command.docs) this.host.commandGuide(command);
     const before = this.components.library.names.join("\n");
     const catalogChanged = this.components.library.rescan();
-    if (catalogChanged) for (const bot of this.bots.values()) bot.cards.componentsChanged();
+    if (catalogChanged) for (const bot of this.host.bots.values()) bot.cards.componentsChanged();
     // Components bots asked Maintainer for that are in the library now go on their lists.
     if (catalogChanged || before !== this.components.library.names.join("\n")) {
-      this.maintainer.deliverAsked();
-      this.plugins.event("libraryChanged", {});
+      this.host.maintainer.deliverAsked();
+      this.host.plugins.event("libraryChanged", {});
     }
     if (this.components.library.stamp !== this.componentStamp) {
       this.componentStamp = this.components.library.stamp;
-      this.event({ type: "components.updated", components: this.componentInfos() });
+      this.host.event({ type: "components.updated", components: this.componentInfos() });
     }
   }
 
   /** A pin's owner, as botling.board says it (`pin.owner`): its bot, the author its links are its, how it refreshes and when its data is from; null: none (or the plugin is off). */
   async pinOwner(botId: string, pinId: string | undefined, name: string | null): Promise<{ botId: string; linkAuthor: string; words: string; when: number | null } | null> {
-    const answer = await this.plugins.askBuiltIn("botling.board", "pin.owner", { botId, ...(pinId ? { id: pinId } : {}), ...(name ? { name } : {}) });
+    const answer = await this.host.plugins.askBuiltIn("botling.board", "pin.owner", { botId, ...(pinId ? { id: pinId } : {}), ...(name ? { name } : {}) });
     if (!answer || typeof answer !== "object") return null;
     const { botId: owner, linkAuthor, words, when } = answer as Record<string, unknown>;
     return typeof owner === "string" && typeof linkAuthor === "string" && typeof words === "string" ? { botId: owner, linkAuthor, words, when: typeof when === "number" ? when : null } : null;
@@ -152,19 +145,19 @@ export class CoreWatch {
    * that bot; otherwise the user's change request, the screenshot first among the pictures.
    */
   async reportComponent(cmd: Extract<Command, { type: "component.report" }>): Promise<boolean> {
-    const incoming = join(this.options.dataDir, "incoming");
+    const incoming = join(this.host.options.dataDir, "incoming");
     const pictures = cmd.images.flatMap((image) => writeIncoming(incoming, image.name, image.base64) ?? []);
     const shot = cmd.screenshot ? writeIncoming(incoming, `${safeName(cmd.name) || "component"}.png`, cmd.screenshot) : null;
     try {
       if (cmd.problem) {
         // A pin is botling.board's: whose it is, how it refreshes and when its data is from (its card by that id, else by the component's name).
         const pin = await this.pinOwner(cmd.botId, cmd.pinId, cmd.name);
-        const owner = (pin ? this.bots.get(pin.botId) : undefined) ?? this.bot(cmd.botId);
-        return this.maintainer.reportProblem(cmd.name, cmd.text, owner, pin ? { words: pin.words, when: pin.when } : null, shot, pictures);
+        const owner = (pin ? this.host.bots.get(pin.botId) : undefined) ?? this.host.bot(cmd.botId);
+        return this.host.maintainer.reportProblem(cmd.name, cmd.text, owner, pin ? { words: pin.words, when: pin.when } : null, shot, pictures);
       }
       const files = [...(shot ? [shot] : []), ...pictures];
       if (!cmd.text.trim() && !files.length) return false;
-      this.maintainer.requestComponentChange(cmd.name, cmd.text, "The user", null, files);
+      this.host.maintainer.requestComponentChange(cmd.name, cmd.text, "The user", null, files);
       return true;
     } finally {
       for (const file of [...pictures, ...(shot ? [shot] : [])]) rmSync(file, { force: true });
@@ -177,16 +170,16 @@ export class CoreWatch {
    * turn and no subagent at work) so they get the new skills, agents and MCP servers.
    */
   followClaudeParts() {
-    const now = JSON.stringify(agentStamp(this.plugins.registry));
+    const now = JSON.stringify(agentStamp(this.host.plugins.registry));
     if (now === this.loadedClaudeParts) return;
     this.loadedClaudeParts = now;
-    for (const bot of this.bots.values()) bot.reloadPlugins();
+    for (const bot of this.host.bots.values()) bot.reloadPlugins();
   }
 
   /** 1.x's `checkStalls`: each bot (not a partner head) is reminded of a quiet run once per quiet spell. */
   checkStalls(now = Date.now()) {
-    const minutes = settingsView(readSettings(Layout.settings(this.options.dataDir))).stallReminderMinutes;
-    for (const bot of this.bots.values()) bot.progress.checkStall(now, minutes * (this.options.stallMinuteMs ?? 60_000));
+    const minutes = settingsView(readSettings(Layout.settings(this.host.options.dataDir))).stallReminderMinutes;
+    for (const bot of this.host.bots.values()) bot.progress.checkStall(now, minutes * (this.host.options.stallMinuteMs ?? 60_000));
   }
 
   watchRuns() {
@@ -198,11 +191,11 @@ export class CoreWatch {
 
   /** 1.x's `checkNetwork`: asks the probe only while a bot waits for the network; once it answers, they carry on. */
   async checkNetwork(now?: number) {
-    const waiting = [...this.bots.values()].filter((bot) => bot.outage || bot.peers.some(peer => peer.outage));
+    const waiting = [...this.host.bots.values()].filter((bot) => bot.outage || bot.peers.some(peer => peer.outage));
     if (!waiting.length || this.probing) return;
     this.probing = true;
     try {
-      if (!(await (this.options.networkProbe ?? probeNetwork)())) return;
+      if (!(await (this.host.options.networkProbe ?? probeNetwork)())) return;
     } finally {
       this.probing = false;
     }
@@ -213,15 +206,15 @@ export class CoreWatch {
   /** What the developer project's manager is told on top of a manager's usual instructions (`developerBriefing`; botling.dev wrote it). */
   developerBriefing(botId: string): string {
     if (this.developerProject()?.id !== botId) return "";
-    return this.plugins.devBriefing(botId, this.plugins.sessionFolder(botId) !== null);
+    return this.host.plugins.devBriefing(botId, this.host.plugins.sessionFolder(botId) !== null);
   }
 
   /** The project that is Botling's own source, while developer mode is on (`developerProject`). */
   developerProject(): Bot | null {
-    const view = settingsView(readSettings(Layout.settings(this.options.dataDir)));
+    const view = settingsView(readSettings(Layout.settings(this.host.options.dataDir)));
     if (!view.developerMode || !view.developerProject) return null;
-    const profile = this.profiles.find((candidate) => candidate.id === view.developerProject && candidate.role === "manager" && candidate.id !== this.maintainerId);
-    return profile && !this.removed.has(profile.id) ? this.bots.get(profile.id) ?? null : null;
+    const profile = this.host.profiles.find((candidate) => candidate.id === view.developerProject && candidate.role === "manager" && candidate.id !== this.host.maintainerId);
+    return profile && !this.host.removed.has(profile.id) ? this.host.bots.get(profile.id) ?? null : null;
   }
 
   /**
@@ -252,7 +245,7 @@ ${around}${steps}${seen}
 First write a test that shows this, then fix it.`;
     developer.relay(report, { files: [...(screenshot ? [screenshot] : []), ...files], feedback: { about: name, words } });
     const kept = (developer.lines().findLast((line) => line.role === "relay")?.attachments ?? []).map((file) => { try { return fileURLToPath(file.url); } catch { return file.url; } });
-    appendFeedback(kept.length ? report + "\n\nAttachments:\n" + kept.map((path) => "- " + path).join("\n") : report, this.options.dataDir);
+    appendFeedback(kept.length ? report + "\n\nAttachments:\n" + kept.map((path) => "- " + path).join("\n") : report, this.host.options.dataDir);
     chat.appNotice(`Sent to ${developer.profile.name} as feedback.`, undefined, undefined, { sourceID: developer.id });
     return true;
   }
@@ -269,8 +262,8 @@ First write a test that shows this, then fix it.`;
 
   /** Every bot's routines that are due run now (`Workspace.checkRoutines`). */
   checkRoutines(now = Date.now()) {
-    for (const bot of this.bots.values()) {
-      try { bot.checkRoutines(now); } catch (error) { this.log(`routines of ${bot.profile.name}: ${(error as Error).message}`); }
+    for (const bot of this.host.bots.values()) {
+      try { bot.checkRoutines(now); } catch (error) { this.host.log(`routines of ${bot.profile.name}: ${(error as Error).message}`); }
     }
   }
 }

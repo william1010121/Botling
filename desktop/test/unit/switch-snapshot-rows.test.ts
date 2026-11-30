@@ -30,7 +30,7 @@ describe("row prompts of moved-in agents and sub bots", () => {
     const self = {
       agentFlags: () => ({ agentMoves: false }),
       agents: { movedIn: () => [record("w1"), record("w2")] },
-      bots: new Map([["host", { workers: { subagentRowFor: (id: string) => (id === "w1" ? hostRow : null) } }]]),
+      host: { bots: new Map([["host", { workers: { subagentRowFor: (id: string) => (id === "w1" ? hostRow : null) } }]]) }, // CoreAgents reads `this.host.bots` (AgentsHost)
       agentBotName: () => "Host",
     };
     const rows = (CoreAgents.prototype as unknown as { movedInRows(owner: string): Array<{ id: string; prompt: string }> }).movedInRows.call(self, "owner");

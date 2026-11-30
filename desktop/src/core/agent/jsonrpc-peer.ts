@@ -47,7 +47,7 @@ export class JsonRpcPeer {
     this.transport = transport;
     this.options = options;
     const lines = ndjsonLines({ maxLineBytes: options.maxLineBytes, onLine: line => this.receive(line), onOversize: options.onOversize });
-    transport.onData(chunk => { if (!this.closed) lines.push(chunk); });
+    transport.onData(chunk => lines.push(chunk));
   }
 
   /** Same as `request`, but `done` runs synchronously when the reply is read, so a caller can send its next request in order. */
@@ -90,6 +90,7 @@ export class JsonRpcPeer {
   }
 
   private receive(line: string): void {
+    if (this.closed) return; // A close() inside this chunk stops the lines still queued behind it.
     let parsed: unknown;
     try { parsed = JSON.parse(line); } catch { this.options.onMalformed?.(line); return; }
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) { this.options.onMalformed?.(line); return; }
@@ -122,7 +123,10 @@ export class JsonRpcPeer {
 }
 
 /** The transport of a child process with piped stdin/stdout. Writes to a closed stdin are dropped (the child's own close event reports it). */
-export function stdioTransport(child: { stdin: { writable: boolean; write(data: string): unknown }; stdout: { on(event: "data", listener: (chunk: Buffer | string) => void): unknown } }): JsonRpcTransport {
+export function stdioTransport(child: {
+  stdin: { writable: boolean; write(data: string): unknown };
+  stdout: { on(event: "data", listener: (chunk: Buffer | string) => void): unknown };
+}): JsonRpcTransport {
   return {
     write: line => { if (child.stdin.writable) child.stdin.write(line + "\n"); },
     onData: handler => { child.stdout.on("data", handler); },

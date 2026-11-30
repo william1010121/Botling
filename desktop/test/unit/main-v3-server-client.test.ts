@@ -428,8 +428,10 @@ describe("unix socket dial", () => {
     const a = packFrame("{\"a\":1}");
     const b = packFrame("{\"b\":\"ü\"}");
     const both = new Uint8Array([...a, ...b]);
-    peer.write(both.slice(0, 3));
-    await new Promise((r) => setTimeout(r, 10));
+    // The first chunk is flushed to the kernel (write callback) and the event loop turns once before the rest goes out, so the
+    // dial sees two separate reads.
+    await new Promise<void>((flushed) => peer.write(both.slice(0, 3), () => flushed()));
+    await new Promise((r) => setImmediate(r));
     peer.write(both.slice(3));
     await vi.waitFor(() => expect(frames).toEqual(["{\"a\":1}", "{\"b\":\"ü\"}"]));
     const peerClosed = once(peer, "close");
@@ -565,6 +567,7 @@ describe("the window's plugin web parts", () => {
     await flush();
     const shown = await Promise.race([
       Promise.all([c.request({ type: "plugins.panel", name: "botling.note", panel: "botling.note.tab" }, "p1"), c.request({ type: "plugins.web" }, "w1")]),
+      // CS-08: fixed delay kept — a deadline guard, not a wait: the race resolves as soon as both answers are in; the timer only turns a hang into a clear failure.
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 3_000)),
     ]);
     expect(shown).not.toBeNull();

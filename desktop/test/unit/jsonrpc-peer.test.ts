@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { JsonRpcError, JsonRpcPeer, JsonRpcTimeoutError, type JsonRpcPeerOptions } from "../../src/core/agent/jsonrpc-peer";
 
 function setup(options: Partial<JsonRpcPeerOptions> = {}) {
-  const written: any[] = [];
+  const written: Record<string, unknown>[] = [];
   let feed: (chunk: Buffer | string) => void = () => {};
   const peer = new JsonRpcPeer({ write: line => written.push(JSON.parse(line)), onData: handler => { feed = handler; } }, { maxLineBytes: 1024, ...options });
   const reply = (message: object) => feed(JSON.stringify(message) + "\n");
@@ -87,6 +87,7 @@ describe("JsonRpcPeer", () => {
     const a = peer.request("a").catch((error: Error) => error) as Promise<Error>;
     const b = peer.request("b").catch((error: Error) => error) as Promise<Error>;
     peer.close("engine exited");
+    expect(peer.pendingCount).toBe(0);
     expect((await a).message).toBe("engine exited");
     expect((await b).message).toBe("engine exited");
     await expect(peer.request("c")).rejects.toThrow("engine exited");

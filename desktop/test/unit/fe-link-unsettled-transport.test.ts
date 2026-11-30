@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FeLink, MemoryFeStorage, type FeLinkEvent } from "../../src/fe-link";
 import { unixDial } from "../../src/main-v3/unix-dial";
 import { decodeFrame, encodeFrame, FrameSplitter, packFrame, type Message, type StreamId } from "../../src/protocol";
@@ -26,11 +26,7 @@ afterEach(async () => {
 });
 
 async function until(check: () => boolean, ms: number): Promise<void> {
-  const end = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > end) throw new Error("timed out");
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  await vi.waitFor(() => { if (!check()) throw new Error("timed out"); }, { timeout: ms, interval: 5 });
 }
 
 /** A snap of BOT about 200 KB long (under the frame limit). */
@@ -112,6 +108,9 @@ describe.each([
     const item = await link.submit(BOT, { type: "chat.react", botId: "b1", messageId: "m1", emoji: "👍", present: true });
     // Without the bound this goes on for ever (582 copies in the field); give it ample time to show.
     await until(() => server.copies() >= 5, 5_000);
+    // The positive event first: the link marks the slot stopped. Only then is "no sixth copy" a question about a quiet window.
+    await until(() => link.pending(BOT).find((p) => p.slot.n === item.slot.n)?.stopped === true, 5_000);
+    // CS-08: fixed delay kept — "no sixth copy and no re-dial loop" can only be shown over a quiet window (reconnectMaxMs is 40 ms, so 600 ms is >10 attempts); the stopped state above is the positive marker.
     await new Promise((resolve) => setTimeout(resolve, 600));
 
     // Every one of those sessions told the front end why it ended.
@@ -121,6 +120,7 @@ describe.each([
     expect(view).toMatchObject({ state: "waiting", stopped: true, sending: false });
     // Stopped, the link stays attached instead of re-dialing.
     const sessions = server.sessions();
+    // CS-08: fixed delay kept — "the stopped link does not re-dial" is a no-event window (>4 reconnect attempts at reconnectMaxMs 40 ms); the unchanged session count and state "live" are asserted after it.
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(server.sessions()).toBe(sessions);
     expect(link.state).toBe("live");

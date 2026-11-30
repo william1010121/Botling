@@ -368,6 +368,7 @@ it.each([false,true])('measures cover handoff with a 500ms capture and 50ms deco
  try{
   const f=await snapshotFixture();
   f.layout({occluded:false});
+  // CS-08: fixed delay kept — not a wait: a simulated 500 ms capture latency under fake timers, advanced explicitly below.
   f.capture.mockImplementation(()=>new Promise(resolve=>setTimeout(()=>resolve({isEmpty:()=>false,toDataURL:()=> 'data:image/png;base64,AA=='} as any),500)));
   const started=Date.now();let revealedAt:number|undefined;
   vi.mocked(f.view.setVisible).mockImplementation(visible=>{if(!visible&&revealedAt===undefined)revealedAt=Date.now()-started;});

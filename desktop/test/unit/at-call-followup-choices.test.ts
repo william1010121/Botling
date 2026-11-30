@@ -10,6 +10,7 @@ import type { Bot } from "../../src/core/bot";
 import { saveProjectRow } from "../../src/core/projects";
 import { isOpenQuestion } from "../../src/core/store/records";
 import { tempDir } from "../helpers";
+import { botInternals } from "../helpers/typed-fakes";
 
 const BOTLING = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const DESIGN = "6AC64E3A-C7D7-4000-8000-000000000002";
@@ -23,31 +24,31 @@ function fixture() {
   saveProjectRow(dir, { id: DESIGN, name: "設計", folder: designFolder, avatar: "cloud" });
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
-  const bots: Map<string, Bot> = (core as any).bots;
-  const conversations = (core as any).conversations;
+  const bots: Map<string, Bot> = core.bots;
+  const conversations = core.conversations;
   const caller = bots.get(BOTLING)!, design = bots.get(DESIGN)!;
   const woken: string[] = [];
-  vi.spyOn(caller, "appMessage").mockImplementation(((text: string) => { woken.push(text); return "m"; }) as any);
-  vi.spyOn(caller, "appNotice").mockImplementation((() => "n") as any);
-  vi.spyOn(caller as any, "deliver").mockImplementation(async () => {});
-  vi.spyOn(design as any, "deliver").mockImplementation(async () => {});
+  vi.spyOn(caller, "appMessage").mockImplementation((text: string) => { woken.push(text); return "m"; });
+  vi.spyOn(caller, "appNotice").mockImplementation(() => "n");
+  vi.spyOn(caller, "deliver").mockImplementation(async () => {});
+  vi.spyOn(design, "deliver").mockImplementation(async () => {});
   return { core, conversations, caller, design, woken };
 }
 
 async function answer(bot: Bot, text: string, origin?: string) {
-  await vi.waitFor(() => expect((bot as any).turn?.open && (!origin || (bot as any).turn.origin === origin)).toBe(true));
-  const turn = (bot as any).turn;
+  await vi.waitFor(() => expect(bot.turn?.open && (!origin || bot.turn.origin === origin)).toBe(true));
+  const turn = bot.turn!;
   turn.reply.text = text;
-  (bot as any).finishTurn(turn, "done");
+  bot.finishTurn(turn, "done");
 }
 
 /** 設計 is called in by botling's @, starts a worker, and on its report asks the user with a card. */
 async function relayedQuestion(h: ReturnType<typeof fixture>) {
   h.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@設計 畫兩種頭像給使用者挑", date: 0 }, h.caller);
-  await vi.waitFor(() => expect((h.design as any).turn?.callIn).toBe(BOTLING));
-  (h.design as any).onWorkerOutput({ kind: "subagentStarted", id: "W1", description: "avatar", type: "claude-worker", prompt: "Draw.", background: true });
+  await vi.waitFor(() => expect(h.design.turn?.callIn).toBe(BOTLING));
+  h.design.onWorkerOutput({ kind: "subagentStarted", id: "W1", description: "avatar", type: "claude-worker", prompt: "Draw.", background: true });
   await answer(h.design, "開始畫了。");
-  (h.design as any).workerReport("<app_task_result task_id=\"W1\">done</app_task_result>", "W1");
+  botInternals(h.design).workerReport("<app_task_result task_id=\"W1\">done</app_task_result>", "W1");
   await answer(h.design, "畫好了，要哪一種？\n<choices>\n- 形狀臉\n- 色塊\n</choices>", "app");
   const copy = await vi.waitFor(() => { const line = h.caller.lines().find((l) => l.sourceID === DESIGN && l.choices?.length); expect(line).toBeTruthy(); return line!; });
   const original = h.design.lines().find((l) => l.role === "bot" && l.choices?.length)!;
@@ -60,11 +61,11 @@ describe("a called-in bot's relayed question is one card: answered on either sid
     const h = fixture();
     try {
       const { copy, original } = await relayedQuestion(h);
-      expect((h.core as any).calledInPick(BOTLING, copy.id, 0)).toEqual({ accepted: true });
+      expect(h.core.calledInPick(BOTLING, copy.id, 0)).toEqual({ accepted: true });
       expect(h.caller.line(copy.id)!.chosen).toBe(0);
       // The caller hears the pick as your message (relayed-card-answer.test.ts); the bot that asked is not called in again.
       expect(h.caller.lines().some((line) => line.role === "user" && line.text === "形狀臉" && line.replyTo === copy.id)).toBe(true);
-      expect((h.design as any).turn?.callIn).toBeUndefined();
+      expect(h.design.turn?.callIn).toBeUndefined();
       expect(h.design.line(original.id)!.chosen).toBe(0);
       expect(isOpenQuestion(h.design.line(original.id)!)).toBe(false);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
@@ -84,7 +85,7 @@ describe("a called-in bot's relayed question is one card: answered on either sid
     const h = fixture();
     try {
       const { copy, original } = await relayedQuestion(h);
-      expect((h.core as any).ignoreQuestion(BOTLING, copy.id)).toEqual({ accepted: true });
+      expect(h.core.ignoreQuestion(BOTLING, copy.id)).toEqual({ accepted: true });
       expect(h.design.line(original.id)!.ignoredAt).toBeTruthy();
       expect(h.caller.line(copy.id)!.ignoredAt).toBeTruthy();
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }

@@ -104,6 +104,7 @@ describe("call-ins and bots' @ (CallIn.swift, BotMentions.swift)", () => {
     await c.call({ type: "chat.send", botId: MAIN, text: "/mention Maintainer loop please" });
     await until(async () => (await c.chat()).messages.filter((m: any) => m.sourceId === MAINTAINER).length >= 2, { what: "second answer" });
     await until(async () => !(await c.chat()).running);
+    // CS-08: fixed delay kept — proving "no third answer is handed back" needs a quiet window; the follow-up is already settled above, and the counts below are the positive result.
     await new Promise((resolve) => setTimeout(resolve, 1500));
     await until(async () => !(await c.chat()).running);
     expect((await c.chat()).messages.filter((m: any) => m.sourceId === MAINTAINER).length).toBe(2);

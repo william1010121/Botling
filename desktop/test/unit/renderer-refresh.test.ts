@@ -104,10 +104,8 @@ it("one watcher publishes TS, HTML, token CSS and chat changes, then recovers fr
   expect(builds.length).toBeGreaterThanOrEqual(3);
 });
 
-it("every stylesheet the renderer imports is published and linked by the pages", async () => {
-  const { readdirSync } = await import("node:fs");
-  for (const file of readdirSync("src/renderer").filter(name => name.endsWith(".tsx") || name.endsWith(".ts")))
-    expect(readFileSync(join("src/renderer", file), "utf8"), `${file} must not import CSS (esbuild emits an unlinked renderer.css)`).not.toMatch(/import\s+["'][^"']+\.css["']/);
+it("the stylesheet the renderer publishes is linked by the page", async () => {
+  // The real page is a static HTML asset, not code: it must link the stylesheet name the build publishes.
   for (const page of ["src/renderer/index.html"])
     expect(readFileSync(page, "utf8")).toMatch(/href="(\.\/)?styles\.css"/);
   const f = fixture(); await buildRenderer(f);

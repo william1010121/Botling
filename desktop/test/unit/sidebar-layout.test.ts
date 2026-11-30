@@ -1,17 +1,21 @@
 // The rail layout store (M7-05a), without a page: what counts as a stored layout, the one-time migration from the old settings keys, and
 // how a change in an old key is told from this store's own write coming back.
 import { describe, expect, it, vi } from "vitest";
+import { pendingPromises } from "../helpers/wait-d";
 import { LAYOUT_STORAGE_KEY } from "../../src/renderer/sidebar-names";
 import { layoutOfSettings, RailLayoutStore, readLayout, readSeen, type LayoutStorage, type RailLayout } from "../../src/renderer/sidebar-layout";
 
 const layout = (over: Partial<RailLayout> = {}): RailLayout => ({ railCollapsed: false, pinnedBots: [], idleBots: [], ...over });
 const fakeStorage = (held?: unknown) => {
   const writes: unknown[] = [];
-  return { writes, get: vi.fn(async () => held), set: vi.fn(async (_key: string, value: unknown) => { writes.push(value); }) };
+  return { writes, get: vi.fn(() => answers.track(Promise.resolve(held))), set: vi.fn((_key: string, value: unknown) => { writes.push(value); return answers.track(Promise.resolve()); }) };
 };
 /** What the store writes: the layout with the old keys as it last took them in (`seen`). */
 const record = (layoutValue: RailLayout, seen: RailLayout = layoutValue) => ({ ...layoutValue, seen });
-const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** What the fake storages have answered or not yet: `tick()` returns when the store has been handed every answer. */
+const answers = pendingPromises();
+const tick = () => answers.drained();
+const storageOf = (get: () => Promise<unknown>): LayoutStorage => ({ get: () => answers.track(get()), set: async () => {} });
 
 describe("readLayout", () => {
   it("accepts exactly a layout and fails closed for anything else", () => {
@@ -75,7 +79,7 @@ describe("RailLayoutStore", () => {
     const warn = vi.fn();
     const store = new RailLayoutStore(warn);
     store.observe(layout());
-    store.attach({ get: async () => { throw new Error("no\nstorage"); }, set: async () => {} });
+    store.attach(storageOf(async () => { throw new Error("no\nstorage"); }));
     await tick();
     store.observe(layout({ pinnedBots: ["a"] }));
     expect(store.current()).toBeNull();
@@ -85,7 +89,7 @@ describe("RailLayoutStore", () => {
   });
   it("a late answer of a storage that was detached does not settle the next one", async () => {
     let release!: (value: unknown) => void;
-    const slow: LayoutStorage = { get: () => new Promise((resolve) => { release = resolve; }), set: async () => {} };
+    const slow = storageOf(() => new Promise((resolve) => { release = resolve; }));
     const store = new RailLayoutStore();
     store.observe(layout());
     store.attach(slow);
@@ -150,7 +154,7 @@ describe("RailLayoutStore", () => {
     const warn = vi.fn();
     const store = new RailLayoutStore(warn);
     let fail!: (error: Error) => void;
-    const first: LayoutStorage = { get: () => new Promise((_resolve, reject) => { fail = reject; }), set: async () => {} };
+    const first = storageOf(() => new Promise((_resolve, reject) => { fail = reject; }));
     const second = fakeStorage(layout({ pinnedBots: ["new"] }));
     store.observe(layout());
     store.attach(first);
@@ -162,7 +166,7 @@ describe("RailLayoutStore", () => {
     // The warning is still available to the handle that is attached.
     const third = new RailLayoutStore(warn);
     third.observe(layout());
-    third.attach({ get: async () => { throw new Error("real"); }, set: async () => {} });
+    third.attach(storageOf(async () => { throw new Error("real"); }));
     await tick();
     expect(warn).toHaveBeenCalledTimes(1);
   });
