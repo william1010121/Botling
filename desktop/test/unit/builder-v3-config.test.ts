@@ -36,7 +36,9 @@ describe("Botling 3 unified electron-builder config", () => {
 
     expect(Array.isArray(cfg.publish)).toBe(true);
     expect(cfg.publish).toHaveLength(1);
-    expect(cfg.publish[0]).toMatchObject({ provider: "github", owner: "william1010121", repo: "Botling", releaseType: "release", channel: "v3" });
+    // The channel is v<major of package.json> (release-channel.cjs): 3.x writes v3-mac.yml, 4.x writes v4-mac.yml.
+    const major = JSON.parse(readFileSync(join(desktopRoot, "package.json"), "utf8")).version.split(".")[0];
+    expect(cfg.publish[0]).toMatchObject({ provider: "github", owner: "william1010121", repo: "Botling", releaseType: "release", channel: `v${major}` });
 
     expect(cfg.electronFuses).toMatchObject({
       runAsNode: false,
