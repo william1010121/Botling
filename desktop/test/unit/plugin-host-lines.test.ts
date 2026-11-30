@@ -27,7 +27,8 @@ function fakeHost() {
   client.onNotification = (method, params) => { heard.push({ method, params }); };
   client.update([{ name: "x", version: "1", main: "", fingerprint: "f", settings: {}, storageDir: join(scratch, "x") }]);
   const send = (chunk: string) => handlers.data(chunk);
-  return { client, heard, logs, send };
+  const exit = () => handlers.exit(1, null);
+  return { client, heard, logs, send, exit };
 }
 
 /** A notification line of exactly `size` bytes (ASCII only). */
@@ -97,11 +98,11 @@ describe("the host client reading the plugin host's stdout", () => {
     await flush();
   });
 
-  it("nothing is read after the connection was stopped", async () => {
-    const { client, heard, send } = fakeHost();
+  it("nothing is read after the host exited", async () => {
+    const { client, heard, send, exit } = fakeHost();
     send(note("live") + "\n");
-    client.stop();
-    await flush();
+    exit();
+    await client.shutdown();
     send(note("late") + "\n");
     expect(tags(heard)).toEqual(["live"]);
   });
