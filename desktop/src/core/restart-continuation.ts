@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { logCore } from "./core-log";
 import { writeFileAtomic } from "./durable/atomic";
 import type { SwapEntry, SwapQueued } from "./hot-swap";
 import { isEngine } from "./heads";
@@ -47,7 +48,15 @@ interface RestartIntent { v: 1; id: string; phase: "preparing" | "ready"; entrie
 class RestartDeliveryError extends Schema.TaggedError<RestartDeliveryError>()("RestartDeliveryError", {
   cause: Schema.Defect(),
 }) {
-  override get message(): string { return "Continuation delivery could not be confirmed. Inspect the original conversation before retrying."; }
+  override get message(): string { return "Restart continuation stopped. Inspect the original conversation before retrying."; }
+}
+
+function logDeliveryFailure(cause: unknown): void {
+  try {
+    const kind = cause instanceof Error ? cause.constructor.name : "NonError";
+    const errorClass = /^[A-Za-z_$][\w$]{0,63}$/.test(kind) ? kind : "Error";
+    logCore(`Restart continuation delivery failed (${errorClass}).`);
+  } catch { /* Diagnostics must not interrupt recovery. */ }
 }
 
 // Recovery is synchronous, but a delivery or notice can reenter the core. The guard follows the
@@ -194,6 +203,7 @@ export class RestartJournal {
               yield* this.saveState(intent, entry, "dispatched");
               continue;
             }
+            yield* Effect.sync(() => logDeliveryFailure(delivery.failure.cause));
             reason = entry.blocked = delivery.failure.message;
           }
           // Tell before marking it blocked, so a crash can repeat the notice without repeating delivery.

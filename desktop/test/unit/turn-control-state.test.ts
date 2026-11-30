@@ -323,6 +323,20 @@ describe("TurnBook transitions of stop, drain, pause and results to ignore (M7-S
     expect(peek.pendingEnded).toEqual([]);
   });
 
+  it("reports terminal status before resolving a waiter and stops a deferred turn once", async () => {
+    const r = rig("claude");
+    const turn = r.peek.newTurn("user", "set aside", null);
+    const resolve = vi.spyOn(turn, "resolve").mockImplementation(() => {
+      expect(r.b.finished.get(turn.id)).toBe("stopped");
+    });
+    r.b.turns.setAside(turn);
+    await expect(r.b.stop(turn.id)).resolves.toMatchObject({ stopped: true });
+    await expect(r.b.stop(turn.id)).resolves.toMatchObject({ stopped: false });
+    expect(resolve).toHaveBeenCalledExactlyOnceWith("stopped");
+    expect(r.events.filter(event => event.type === "turn.finished" && event.turnId === turn.id)).toHaveLength(1);
+    r.b.turns.takeBack();
+  });
+
   it("stop holds the drain before the head is asked to interrupt, and lets it go when the head ended the turn", async () => {
     const r = rig("claude", { interruptGraceMs: 2000 });
     r.b.send("hello"); await r.sent(0, 1);
@@ -344,6 +358,19 @@ describe("TurnBook transitions of stop, drain, pause and results to ignore (M7-S
     expect(result.stopped).toBe(true);
     expect(r.peek.ending.has(head)).toBe(true);
     expect(r.peek.draining).toBeNull();
+  });
+
+  it("releases the drain when the forced termination rejects", async () => {
+    const r = rig("claude", { interruptGraceMs: 0 });
+    r.b.send("hello"); await r.sent(0, 1);
+    const head = r.head(0);
+    vi.spyOn(head, "terminate").mockRejectedValueOnce(new Error("termination failed"));
+    const stop = r.b.stop(r.peek.turn.id);
+    const drain = r.b.draining?.promise;
+    expect(drain).toBeDefined();
+    await expect(stop).rejects.toThrow("termination failed");
+    expect(r.b.draining).toBeNull();
+    await drain;
   });
 
   it("cancelling a turn waiter leaves the turn available for the next waiter", async () => {

@@ -53,6 +53,12 @@ export const retireHead = Effect.fn("BotRestart.retireHead")(function* (head: Ag
   const tree: TreeHandle = head;
   const gone = Option.isSome(exited) && (yield* Effect.try({ try: () => tree.gone?.(), catch: unconfirmed }));
   if (gone === true) return;
+  yield* confirmRetiredHead(head);
+});
+
+export const confirmRetiredHead = Effect.fn("BotRestart.confirmRetiredHead")(function* (tree: TreeHandle) {
+  const unconfirmed = (cause: unknown) => new HeadExitUnconfirmed({ cause });
+  if (yield* Effect.try({ try: () => tree.gone?.() === true, catch: unconfirmed })) return;
   const confirmed = yield* fromPromise(() => endTree(tree, 1_000), unconfirmed).pipe(Effect.uninterruptible);
   if (!confirmed) return yield* unconfirmed(undefined);
 });

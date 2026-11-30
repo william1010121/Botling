@@ -15,7 +15,7 @@ import { codexWorkerDefaults, codexWorkersJSON } from "../settings";
 import type { BotStore } from "../store/bot-store";
 import { newId, toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotContext } from "./context";
-import { retireHead } from "./restart";
+import { confirmRetiredHead, retireHead } from "./restart";
 import type { AgentHead, BotOptions } from "./types";
 
 export class BotSettings {
@@ -105,6 +105,8 @@ export class BotSettings {
     for (const bot of this.members) if (bot.head?.running) bot.pendingNote = [bot.pendingNote, collaborationChanged(settings.engines.join(", "))].filter(Boolean).join("\n\n");
     this.updated();
     this.headsChanged();
+    if (this.retiringHead) await this.retryHandoff();
+    else if (!this.switchTo && this.host.queue.length) this.next();
     return { engines: settings.engines };
   }
 
@@ -274,7 +276,7 @@ export class BotSettings {
   /** A live runner or a routine already claimed by this engine keeps the manual switch pending. */
   applySleepingSwitch(): boolean {
     const to = this.switchTo;
-    if (!to || this.retiringHead || this.head?.running || this.turn?.routineEngine) return false;
+    if (!to || this.retiringHead || this.head?.running || this.turn?.routineEngine || !this.headsSettings.engines.includes(to)) return false;
     this.clearSwitchTo();
     this.becomeEngine(to);
     return true;
@@ -307,31 +309,54 @@ export class BotSettings {
     const to = this.switchTo;
     const old = this.head;
     if (!to || !old || !this.switchReady) return;
+    await this.runHandoff(to, old, false);
+  }
+
+  /** Recheck a paused retirement on the next send, queue advance or settings change. */
+  async retryHandoff(): Promise<void> {
+    const old = this.retiringHead;
+    if (!old || this.handingOver || this.shuttingDown || this.host.swapHold) return;
+    await this.runHandoff(this.switchTo, old, true);
+  }
+
+  private async runHandoff(to: Engine | null, old: AgentHead, retry: boolean): Promise<void> {
     this.switching = true;
     // Remember the group before asking the old head to write. It can exit while that turn is running.
     this.retiringHead = old;
+    let retirementStarted = retry;
+    let completed = false;
     try {
       this.clearIdle();
       this.updated();
-      this.log(`handing over to ${displayName(to)}: writing a handoff into memory.md`);
-      await runPromise(this.handoff(to, old));
+      if (!retry && to) this.log(`handing over to ${displayName(to)}: writing a handoff into memory.md`);
+      await runPromise(this.handoff(to, old, retry, () => { retirementStarted = true; }));
+      completed = true;
+    } catch {
+      this.add({ id: newId(), role: "error", text: "Handoff could not finish. A later message can retry it.", date: toSwiftDate() });
     } finally {
+      // An error writing the handoff does not retire a head that is still running.
+      if (!retirementStarted && old.running) this.retiringHead = null;
       this.switching = false;
       this.updated();
-      if (!this.shuttingDown) this.next();
+      // A failed check waits for the next external trigger instead of retrying in a loop.
+      if (!this.retiringHead && !this.shuttingDown && (completed || this.switchTo !== to)) this.next();
     }
   }
 
-  private readonly handoff = Effect.fn("BotSettings.handoff")(function* (this: BotSettings, to: Engine, old: AgentHead) {
+  private readonly handoff = Effect.fn("BotSettings.handoff")(function* (
+    this: BotSettings, to: Engine | null, old: AgentHead, retry: boolean, retirementStarted: () => void,
+  ) {
     const timeout = this.options.tidyTimeoutMs ?? 5 * 60_000;
-    if (!this.shuttingDown && this.head === old && old.running) {
+    if (!retry && !this.shuttingDown && this.head === old && old.running) {
       const written = yield* fromPromise(() => this.maintenance(this.prompts().handoff, timeout, old));
       if (written !== null && !isPlainOK(written)) this.log(`its handoff reply was not a plain OK: ${written.slice(0, 200)}`);
     }
 
-    const retired = yield* Effect.result(retireHead(old));
+    if (this.shuttingDown) return;
+    retirementStarted();
+    const retired = yield* Effect.result(retry ? confirmRetiredHead(old) : retireHead(old));
     if (Result.isFailure(retired)) {
-      yield* Effect.sync(() => this.add({ id: newId(), role: "error", text: retired.failure.message, date: toSwiftDate() }));
+      if (!retry) yield* Effect.sync(() => this.add({ id: newId(), role: "error", text: retired.failure.message, date: toSwiftDate() }));
       // Keep the old group in the ledger and the waiting messages behind the switch.
       return;
     }
@@ -339,7 +364,7 @@ export class BotSettings {
       if (old.pid > 0) this.options.ledger.forget(old.pid);
       this.retiringHead = null;
     });
-    if (this.shuttingDown || this.switchTo !== to || !this.headsSettings.engines.includes(to)) return;
+    if (!to || this.shuttingDown || this.switchTo !== to || !this.headsSettings.engines.includes(to)) return;
     const nextHead = yield* Effect.sync(() => {
       this.clearSwitchTo();
       this.becomeEngine(to);

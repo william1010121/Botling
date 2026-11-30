@@ -231,7 +231,10 @@ export class TurnControl {
       if (kept) return turn;
     }
     const routed = this.routeTurn(turn);
-    if (routed === turn && this.queue.includes(turn)) this.redrawQueued(turn);
+    if (routed === turn && this.queue.includes(turn)) {
+      this.redrawQueued(turn);
+      if (this.host.settings.retiringHead) void this.host.settings.retryHandoff();
+    }
     return routed;
   }
 
@@ -507,6 +510,7 @@ export class TurnControl {
 
   /** The next waiting message, if any; else the idle clock starts. */
   next(): void {
+    if (this.host.settings.retiringHead) void this.host.settings.retryHandoff();
     Effect.runSync(this.advance());
   }
 
@@ -624,8 +628,14 @@ export class TurnControl {
     const promise = new Promise<void>((r) => (resolve = r));
     const draining = { head, resolve, promise };
     this.startDrain(draining);
-    head.interrupt();
-    return runPromise(this.awaitDrain(turnId, draining));
+    try {
+      head.interrupt();
+      return await runPromise(this.awaitDrain(turnId, draining));
+    } catch (error) {
+      this.endDrain(draining);
+      resolve();
+      throw error;
+    }
   }
 
   private readonly stopActive = Effect.fnUntraced(function* (this: TurnControl, turn: Turn) {

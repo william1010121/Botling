@@ -1,6 +1,7 @@
 import {expect,it,vi} from 'vitest';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import * as coreLog from '../../src/core/core-log';
 import {RestartJournal,RESTART_FILE,RESTART_MAX_AGE_MS,restartPausedNotice,type RestartEntry} from '../../src/core/restart-continuation';
 import {tempDir} from '../helpers';
 const entry=(botId:string):RestartEntry=>({botId,engine:'claude',sessionId:'same-session',continue:true,queued:[]});
@@ -20,6 +21,13 @@ it('pending permission and incomplete shutdown are blocked without a prompt',()=
  const dir=tempDir('restart-permission'),j=new RestartJournal(dir),send=vi.fn(),notice=vi.fn();
  j.prepare([{...entry('permission'),blocked:'Permission pending'},entry('unfinished-shutdown')]);
  new RestartJournal(dir).recover(send,notice);expect(send).not.toHaveBeenCalled();expect(notice).toHaveBeenCalledTimes(2);
+ const ready=new RestartJournal(tempDir('restart-permission-ready'));
+ ready.prepare([{...entry('permission'),blocked:'Permission pending'},entry('allowed')]);
+ ready.ready();
+ notice.mockClear();
+ ready.recover(send,notice);
+ expect(send.mock.calls.map(([saved])=>saved.botId)).toEqual(['allowed']);
+ expect(notice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({botId:'permission'}),'Permission pending');
 });
 it('a crash after durable claim never retries delivery',()=>{
  const dir=tempDir('restart-claim'),j=new RestartJournal(dir);j.prepare([entry('one')]);j.ready();
@@ -69,13 +77,39 @@ it("requires a confirmed provider turn for a Codex coordinator continuation", ()
   const journal = new RestartJournal(tempDir("restart-provider-turn"));
   const codex = { ...entry("missing"), engine: "codex" as const, sessionStarted: true, turnId: "app-turn" };
   journal.prepare([codex, { ...codex, botId: "blank", providerTurnId: " " },
+    { ...codex, botId: "missing-with-worker", workers: [{ id: "worker", name: "Worker", instructions: "Investigate", run: 1, wasActive: true, reportPending: false }] },
     { ...codex, botId: "confirmed", providerTurnId: "provider-turn" }]);
   journal.ready();
   const deliver = vi.fn<(saved: RestartEntry) => void>();
   const notice = vi.fn();
   journal.recover(deliver, notice);
   expect(deliver.mock.calls.map(([saved]) => saved.botId)).toEqual(["confirmed"]);
-  expect(notice.mock.calls.map(([saved]) => saved.botId)).toEqual(["missing", "blank"]);
+  expect(notice.mock.calls.map(([saved]) => saved.botId)).toEqual(["missing", "blank", "missing-with-worker"]);
+});
+
+it("blocks a continuation of an unstarted session in a ready journal", () => {
+  const journal = new RestartJournal(tempDir("restart-unstarted"));
+  journal.prepare([{ ...entry("one"), sessionStarted: false }]);
+  journal.ready();
+  const deliver = vi.fn();
+  const notice = vi.fn();
+  journal.recover(deliver, notice);
+  expect(deliver).not.toHaveBeenCalled();
+  expect(notice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ botId: "one" }), "Provider session creation was not confirmed.");
+});
+
+it("can retry a notice that failed before the blocked state was written", () => {
+  const dir = tempDir("restart-notice-failed");
+  const journal = new RestartJournal(dir);
+  journal.prepare([{ ...entry("one"), blocked: "Permission pending" }]);
+  journal.ready();
+  const deliver = vi.fn();
+  expect(() => journal.recover(deliver, () => { throw new Error("notice failed"); })).toThrow("notice failed");
+  const notice = vi.fn();
+  new RestartJournal(dir).recover(deliver, notice);
+  new RestartJournal(dir).recover(deliver, notice);
+  expect(deliver).not.toHaveBeenCalled();
+  expect(notice).toHaveBeenCalledOnce();
 });
 
 it("does not disclose or replay a delivery that throws after the claim", () => {
@@ -83,13 +117,16 @@ it("does not disclose or replay a delivery that throws after the claim", () => {
   const journal = new RestartJournal(dir);
   journal.prepare([entry("one")]);
   journal.ready();
-  const deliver = vi.fn(() => { throw new Error("private provider details"); });
+  const log = vi.spyOn(coreLog, "logCore").mockImplementation(() => {});
+  const deliver = vi.fn(() => { throw new TypeError("private provider details"); });
   const notice = vi.fn();
   journal.recover(deliver, notice);
   new RestartJournal(dir).recover(deliver, notice);
   expect(deliver).toHaveBeenCalledOnce();
   expect(notice).toHaveBeenCalledOnce();
-  expect(notice.mock.calls[0]?.[1]).toContain("delivery could not be confirmed");
+  expect(notice.mock.calls[0]?.[1]).toContain("Restart continuation stopped");
+  expect(log).toHaveBeenCalledExactlyOnceWith("Restart continuation delivery failed (TypeError).");
+  log.mockRestore();
   expect(readFileSync(join(dir, RESTART_FILE), "utf8")).not.toContain("private provider details");
 });
 
