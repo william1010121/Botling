@@ -1,11 +1,14 @@
 // M7-S84 golden: the order in which `Botlingd.start` opens things (log lines, timers, listeners, files in the data folder)
 // and `Botlingd.stop` closes them. Recorded on the base commit, before `start` was cut into phase methods; the cut keeps
 // the statements in the same order, so this list must not change with it.
-import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Botlingd } from "../../src/server/botlingd";
+import { seedCommonSkills } from "../../src/server/seed-common-skills";
+import { botlingdPaths } from "../../src/server/session";
+import { openServerStore } from "../../src/server/store";
 import { botlingdEnv, testRoot } from "../botlingd-harness";
 import { desktop } from "../helpers";
 
@@ -13,7 +16,7 @@ import { desktop } from "../helpers";
 const EXPECTED_START: string[] = [
   "files +core.lock +server.db",
   "log identity",
-  "files +agents.json +component-editor.json +main +plugins",
+  "files +agents.json +common-skills +component-editor.json +main +plugins",
   "interval 60000",
   "interval 15000",
   "interval 20000",
@@ -129,6 +132,8 @@ describe("M7-S84: Botlingd start / stop order", () => {
       },
     });
     mark(null);
+    expect(readFileSync(join(dataDir, "common-skills", "crazy-scientist-hillclimb", "SKILL.md")))
+      .toEqual(readFileSync(join(desktop, "common-skills", "crazy-scientist-hillclimb", "SKILL.md")));
     const start = events;
     events = [];
     await daemon.stop();
@@ -152,4 +157,80 @@ describe("M7-S84: Botlingd start / stop order", () => {
       expect(runs[0].timing.some((line) => line.startsWith(`timing: ${label}`)), label).toBe(true);
     }
   }, 120_000);
+});
+
+describe("bundled common skills on an existing packaged install", () => {
+  const name = "crazy-scientist-hillclimb";
+  const roots: string[] = [];
+  afterEach(() => {
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+  });
+
+  it("seeds from Resources once and preserves existing skills and later removal", async () => {
+    const root = testRoot("common-skill-upgrade");
+    roots.push(root);
+    const resources = join(root, "Resources");
+    const shipped = join(resources, "common-skills", name);
+    mkdirSync(shipped, { recursive: true });
+    writeFileSync(join(shipped, "SKILL.md"), "bundled version");
+    const env = botlingdEnv(join(root, "data"));
+    const paths = botlingdPaths(env);
+    const common = join(paths.dataDir, "common-skills");
+    const existing = join(common, "ego-browser");
+    mkdirSync(existing, { recursive: true });
+    writeFileSync(join(existing, "SKILL.md"), "owner's version");
+    const options = { env, outDir: join(resources, "app.asar", "out"), packaged: true };
+    const log = vi.fn();
+    const store = await openServerStore(paths.dataDir, { compaction: false });
+    try {
+      await seedCommonSkills({ options, paths, store, log }, resources);
+      expect(readdirSync(common).sort()).toEqual([name, "ego-browser"]);
+      expect(readFileSync(join(common, name, "SKILL.md"), "utf8")).toBe("bundled version");
+      expect(readFileSync(join(existing, "SKILL.md"), "utf8")).toBe("owner's version");
+      rmSync(join(common, name), { recursive: true });
+    } finally {
+      await store.close();
+    }
+    const reopened = await openServerStore(paths.dataDir, { compaction: false });
+    try {
+      await seedCommonSkills({ options, paths, store: reopened, log }, resources);
+      expect(readdirSync(common)).toEqual(["ego-browser"]);
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      await reopened.close();
+    }
+  });
+
+  it("refuses a symlinked common root and preserves an existing skill entry including a dangling link", async () => {
+    const root = testRoot("common-skill-links");
+    roots.push(root);
+    const shipped = join(root, "common-skills", name);
+    mkdirSync(shipped, { recursive: true });
+    writeFileSync(join(shipped, "SKILL.md"), "bundled version");
+    const env = botlingdEnv(join(root, "data"));
+    const paths = botlingdPaths(env);
+    const common = join(paths.dataDir, "common-skills"), elsewhere = join(root, "elsewhere");
+    mkdirSync(paths.dataDir);
+    mkdirSync(elsewhere);
+    symlinkSync(elsewhere, common, "dir");
+    const options = { env, outDir: root };
+    const log = vi.fn();
+    const store = await openServerStore(paths.dataDir, { compaction: false });
+    try {
+      await seedCommonSkills({ options, paths, store, log });
+      expect(log).toHaveBeenCalledWith(expect.stringContaining("could not seed"));
+      expect(readdirSync(elsewhere)).toEqual([]);
+      rmSync(common);
+      mkdirSync(common);
+      const missing = join(elsewhere, "missing");
+      symlinkSync(missing, join(common, name), "dir");
+      await seedCommonSkills({ options, paths, store, log });
+      expect(readdirSync(common)).toEqual([name]);
+      expect(existsSync(join(common, name))).toBe(false);
+      expect(readdirSync(elsewhere)).toEqual([]);
+      expect(log).toHaveBeenCalledTimes(1);
+    } finally {
+      await store.close();
+    }
+  });
 });

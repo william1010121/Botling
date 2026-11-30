@@ -26,6 +26,7 @@ import { PluginAdmin } from "./plugin-admin";
 import { pluginCapability } from "./plugin-capability";
 import { ownTableStream, TableFeeds } from "./replica";
 import { PluginHashCache, reconcilePluginRows } from "./replica/plugin-rows";
+import { seedCommonSkills } from "./seed-common-skills";
 import { SessionServer, type SessionHost } from "./session";
 import { ShellBridge, appBundleOf } from "./shell-bridge";
 import { createUtilityHostLauncher } from "./utility-process";
@@ -67,6 +68,7 @@ export async function openIdentity(s: Ctx): Promise<Partial<Ctx>> {
 export async function startCore(s: Ctx): Promise<Partial<Ctx>> {
   const { options, env, paths, log, later, store, serverId, ids } = s;
   const marks = new PhaseMarks(log, "startCore");
+  await seedCommonSkills(s);
   const hub = new LogHub(store, { serverStreams: true, log });
   const live = new LiveChannel({ sink: effectCheckpointSink(store), onError: (error) => log(`live: ${String((error as Error)?.message ?? error)}`) });
   const exports = new BotExports({

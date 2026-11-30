@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Puts the default common skills (ego-browser, clean-flowchart: COMMON_SKILLS_DEFAULT in src/core/plugins/engine-skills.ts, nothing else) into
-# <data dir>/common-skills, the one skill folder every bot gets besides the plugins' own. Run by the user; the app never writes there itself.
+# Puts the defaults (COMMON_SKILLS_DEFAULT in src/core/plugins/engine-skills.ts) into <data dir>/common-skills.
+# Botling also seeds the bundled skill on first startup with that skill. The other two come from local installs.
 #
 #   desktop/scripts/seed-common-skills.sh <data dir> [--dry-run]
 #
@@ -8,6 +8,7 @@
 #   ego-browser      a link to the folder ~/.claude/skills/ego-browser points at (one level: the owner's own link), so its updates flow through
 #   clean-flowchart  a copy of the account-synced skill (~/.claude/skills/synced/<id>/clean-flowchart, else the Claude app's own folder): that
 #                    path carries an account id and may move, so a link to it would not last
+#   crazy-scientist-hillclimb  a copy of the bundled skill in desktop/common-skills
 # An entry that is already there is left as it is; delete it first to replace it. Bots pick the change up when their heads next restart.
 set -euo pipefail
 data="${1:-}"
@@ -16,7 +17,9 @@ case "${2:-}" in "") ;; --dry-run) dry=1 ;; *) echo "unknown argument: $2" >&2; 
 [ -n "$data" ] && [ -d "$data" ] || { echo "usage: $0 <data dir> [--dry-run]  (the folder with settings.json)" >&2; exit 2; }
 config="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 target="$data/common-skills"
+bundled="$(cd "$(dirname "$0")/../common-skills" && pwd)"
 do_it() { if [ -n "$dry" ]; then echo "would: $*"; else "$@"; fi; }
+[ ! -L "$target" ] || { echo "common-skills: refusing a symlinked folder" >&2; exit 1; }
 do_it mkdir -p "$target"
 
 if [ -e "$target/ego-browser" ] || [ -L "$target/ego-browser" ]; then
@@ -35,7 +38,7 @@ else
   echo "ego-browser: no skill at $config/skills/ego-browser, skipped" >&2
 fi
 
-if [ -e "$target/clean-flowchart" ]; then
+if [ -e "$target/clean-flowchart" ] || [ -L "$target/clean-flowchart" ]; then
   echo "clean-flowchart: already in common-skills, left as it is"
 else
   src=""
@@ -48,4 +51,11 @@ else
   else
     echo "clean-flowchart: no account-synced skill found, skipped" >&2
   fi
+fi
+
+if [ -e "$target/crazy-scientist-hillclimb" ] || [ -L "$target/crazy-scientist-hillclimb" ]; then
+  echo "crazy-scientist-hillclimb: already in common-skills, left as it is"
+else
+  do_it mkdir "$target/crazy-scientist-hillclimb"
+  do_it cp -n "$bundled/crazy-scientist-hillclimb/SKILL.md" "$target/crazy-scientist-hillclimb/SKILL.md"
 fi
