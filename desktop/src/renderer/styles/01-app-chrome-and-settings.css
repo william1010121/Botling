@@ -502,7 +502,7 @@ button { font: inherit; color: inherit; }
 .skill-chip .engine-icon { display: block; }
 .engine-icon.claude { color: var(--claude); }
 .engine-icon.codex { color: var(--codex); }
-.engine-icon.agy { color: var(--agy); }
+.engine-icon.agy { color: #8B7CF6; }
 /* Layout B: a table, one column per engine. */
 .skills-toolbar { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .skills-toolbar .skills-search { margin: 0; flex: 1; min-width: 0; }

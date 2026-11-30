@@ -80,7 +80,7 @@
 .session-label svg, .session-more-toggle svg.engine-icon { flex: none; }
 .engine-icon.claude { color: var(--claude); }
 .engine-icon.codex { color: var(--codex); }
-.engine-icon.agy { color: var(--agy); }
+.engine-icon.agy { color: #8B7CF6; }
 .session-select {
   appearance: none; -webkit-appearance: none; width: 100%; min-width: 0; height: 28px; padding: 0 20px 0 6px; border: 0; border-radius: 6px; background-color: transparent;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='m1 1 4 4 4-4' fill='none' stroke='%238a8a93' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
