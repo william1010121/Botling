@@ -91,6 +91,7 @@ export function grantTierOf(row: PluginRow): "none" | Tier {
  * the plugin's, not the version's.
  */
 export function grantAllows(row: PluginRow | null, via: Via, cmd: Command, serverName: string, installed: readonly string[] = []): GrantDecision {
+  if (cmd.type.startsWith("workflow.")) return { ok: false, detail: "Workflow controls belong to the local user." };
   // D54: a plugin is never given the power to grant, whatever a stored grant says.
   if (cmd.type === "plugin.grant") return { ok: false, detail: "plugin.grant cannot be sent by a plugin" };
   if (!row || !pluginApproved(row)) return { ok: false, detail: `plugin ${via.plugin} is not installed on ${serverName}` };

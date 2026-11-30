@@ -41,6 +41,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "plugin.grant": intent,
 
   // Reads.
+  "workflow.status": read,
   "project.files": read,
   "project.preview": read,
   "chat.snapshot": read,
@@ -93,6 +94,8 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "updates.stage": app,
 
   // Legacy apply.
+  "workflow.plan": legacy(OUTSIDE, "low", "each live planning request ID is accepted once"),
+  "workflow.action": legacy(OUTSIDE, "low", "a reviewed plan can only start or stop once"),
   "boot.commit": legacy("the 2.x update handshake (the boot receipt), part of the core's start", "none", "activating again does nothing"),
   "plugins.enable": legacy(OUTSIDE, "none", SAME),
   "plugins.storeInstall": legacy(ASYNC, "low", "installs the same plugin version again"),

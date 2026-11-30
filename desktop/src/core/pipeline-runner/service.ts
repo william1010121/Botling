@@ -1,6 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { ContractError } from "../../contract";
+import type { WorkflowStatus, WorkflowPlanView } from "../../contract/workflow";
 import type { ModelDiscovery, ModelEngine } from "../../contract/model-discovery";
 import { pipelineCapabilities } from "../agent/pipeline-access";
 import { writeFileAtomic } from "../durable/atomic";
@@ -27,6 +30,8 @@ const savedRun = z.object({
 const savedEntry = z.object({
   owner: z.string(), scope: z.object({ path: z.string(), identity: z.string() }).strict(),
   expires: z.number().finite(), requested: z.boolean(), run: savedRun,
+  workflow: z.object({ request: token, goal: z.string().min(1).max(4_000), startedAt: z.number().finite().optional(),
+    endedAt: z.number().finite().optional() }).strict().optional(),
 }).strict();
 type Entry = z.output<typeof savedEntry>;
 type Scope = Entry["scope"];
@@ -42,8 +47,15 @@ export interface PipelineOwner {
 }
 
 const PLAN_LIFETIME = 10 * 60_000;
+const WATCH_TIMEOUT = 5_000;
+const WORKFLOW_TURN_PREFIX = "t-workflow-";
+const workflowTurn = (request: string) => WORKFLOW_TURN_PREFIX + request;
+type WorkflowDraft = { owner: string; request: string; goal: string; pending: boolean; version: string; timer?: ReturnType<typeof setTimeout> };
 
 export class PipelineService {
+  private readonly drafts = new Map<string, WorkflowDraft>();
+  private readonly versions = new Map<string, string>();
+  private readonly watchers = new Map<string, Set<() => void>>();
   private readonly entries = new Map<string, Entry>();
   private readonly runners = new Map<string, PipelineRunner>();
   private readonly cards = new Map<string, Card>();
@@ -90,17 +102,117 @@ export class PipelineService {
     }
   }
 
-  async tool(owner: string, name: PipelineTool, args: Record<string, unknown>, stillCaller: () => boolean): Promise<unknown> {
+  startWorkflow(owner: string, request: string, goal: string,
+    revision: { request: string; instruction: string } | undefined,
+    start: (turnId: string, goal: string, previous?: WorkflowPlanView, instruction?: string) => Promise<unknown>): void {
+    this.requireOwner(owner);
+    if (!this.accepting) throw new ContractError("conflict", "Pipelines are unavailable.");
+    const turnId = workflowTurn(request);
+    if (this.drafts.has(turnId) || this.workflowEntry(owner, request)) return;
+    const previous = revision && this.workflowEntry(owner, revision.request);
+    if (revision && (!previous || previous.run.state !== "ready" || previous.expires <= Date.now())) {
+      throw new ContractError("conflict", "The workflow plan is no longer available to revise.");
+    }
+    const draft: WorkflowDraft = { owner, request, goal: previous?.workflow?.goal ?? goal, pending: true, version: randomUUID() };
+    this.drafts.set(turnId, draft);
+    const finish = () => {
+      draft.pending = false;
+      draft.version = randomUUID();
+      this.wakeWorkflow(request);
+    };
+    const timer = draft.timer = setTimeout(() => {
+      this.drafts.delete(turnId);
+      this.wakeWorkflow(request);
+    }, PLAN_LIFETIME);
+    timer.unref();
+    try {
+      void start(turnId, draft.goal, previous && this.workflowPlan(previous), revision?.instruction).then(finish, finish);
+    } catch (error) {
+      clearTimeout(timer);
+      this.drafts.delete(turnId);
+      throw error;
+    }
+  }
+
+  async workflowStatus(owner: string, request?: string, after?: string): Promise<WorkflowStatus> {
+    const view = this.workflowView(owner, request);
+    if (!request || view.version !== after || view.kind === "unavailable") return view;
+    await new Promise<void>(resolve => {
+      const set = this.watchers.get(request) ?? new Set();
+      this.watchers.set(request, set);
+      const finish = () => {
+        clearTimeout(timer);
+        set.delete(finish);
+        if (!set.size) this.watchers.delete(request);
+        resolve();
+      };
+      const timer = setTimeout(finish, WATCH_TIMEOUT);
+      set.add(finish);
+    });
+    return this.workflowView(owner, request);
+  }
+
+  async workflowAction(owner: string, request: string, action: "approve" | "cancel"): Promise<WorkflowStatus> {
+    if (!this.accepting) throw new ContractError("conflict", "Pipelines are unavailable.");
+    this.requireOwner(owner);
+    const entry = this.workflowEntry(owner, request);
+    if (!entry) throw new ContractError("not_found", "No such workflow review.");
+    if (action === "approve") {
+      if (entry.run.state === "ready") this.decide(entry, true);
+    } else if (entry.run.state === "running" || entry.run.state === "cancelling") {
+      await this.tool(owner, "app_pipeline_cancel", { pipeline_id: entry.run.id }, () => true);
+    }
+    return this.workflowView(owner, request);
+  }
+
+  private workflowEntry(owner: string, request: string): Entry | undefined {
+    return [...this.entries.values()].find(entry => entry.owner === owner && entry.workflow?.request === request);
+  }
+
+  private workflowPlan(entry: Entry): WorkflowPlanView {
+    return { id: entry.workflow!.request, goal: entry.workflow!.goal, workspace: entry.scope.path, steps: this.view(entry).plan.steps };
+  }
+
+  private workflowView(owner: string, request?: string): WorkflowStatus {
+    const entry = request ? this.workflowEntry(owner, request) : [...this.entries.values()].reverse().find(
+      item => item.owner === owner && item.workflow && (item.run.state === "running" || item.run.state === "cancelling"));
+    if (!entry) {
+      if (!request) return { kind: "idle", version: "" };
+      const draft = this.drafts.get(workflowTurn(request));
+      return draft?.owner === owner && draft.pending ? { kind: "planning", version: draft.version } : { kind: "unavailable", version: "" };
+    }
+    const { state } = entry.run;
+    const version = this.versions.get(entry.run.id) ?? entry.run.id;
+    if (state === "denied" || state === "expired") return { kind: "unavailable", version };
+    const plan = this.workflowPlan(entry);
+    if (state === "ready") return { kind: "review", version, plan };
+    const { steps, report } = entry.run;
+    const { startedAt, endedAt } = entry.workflow!;
+    return { kind: "run", version, run: { state, plan, steps, report: report ?? null, startedAt, endedAt } };
+  }
+
+  private wakeWorkflow(request: string): void {
+    for (const wake of this.watchers.get(request) ?? []) wake();
+  }
+
+  async tool(owner: string, name: PipelineTool, args: Record<string, unknown>, stillCaller: () => boolean, turnId?: string): Promise<unknown> {
     if (!this.accepting || !stillCaller()) throw new Error("Pipeline tools require an active coordinator.");
     if (name === "app_pipeline_preflight") {
       if (!Object.hasOwn(args, "spec") || Object.keys(args).length !== 1) throw new Error("Supply only the pipeline spec.");
+      const workflow = turnId?.startsWith(WORKFLOW_TURN_PREFIX);
+      const draft = turnId ? this.drafts.get(turnId) : undefined;
+      if (workflow && (!draft || draft.owner !== owner || !draft.pending)) throw new Error("Workflow planning has ended.");
       const scope = this.scope(owner);
       const plan = await preflightPipeline(args.spec, engine => this.requireOwner(owner).models(engine));
       if (!this.accepting || !stillCaller()) throw new Error("The coordinator changed during preflight.");
+      if (draft && (this.drafts.get(turnId!) !== draft || !draft.pending || this.workflowEntry(owner, draft.request))) {
+        throw new Error("The workflow plan is no longer pending.");
+      }
       this.assertScope(owner, scope);
       if (plan.steps.some(step => !pipelineAccessAllowed(step))) throw new Error("The selected engine cannot write within a pipeline workspace.");
       const run = pipelineRun(plan);
-      const entry = { owner, scope, run, expires: Date.now() + PLAN_LIFETIME, requested: false };
+      const entry: Entry = { owner, scope, run, expires: Date.now() + PLAN_LIFETIME, requested: false,
+        ...(draft ? { workflow: { request: draft.request, goal: draft.goal } } : {}) };
       this.persist(entry);
       this.expire(entry);
       return this.view(entry);
@@ -110,6 +222,7 @@ export class PipelineService {
     const entry = this.entries.get(parsed.data.pipeline_id);
     if (!entry || entry.owner !== owner) throw new Error("Unknown pipeline_id.");
     if (name === "app_pipeline_run") {
+      if (entry.workflow && entry.run.state === "ready") throw new Error("Approve this plan in the Workflow review.");
       if (entry.run.state === "ready") {
         if (entry.expires <= Date.now()) this.refuse(entry, "expired");
         else {
@@ -134,6 +247,9 @@ export class PipelineService {
 
   async close(): Promise<void> {
     this.accepting = false;
+    for (const draft of this.drafts.values()) clearTimeout(draft.timer);
+    this.drafts.clear();
+    for (const request of this.watchers.keys()) this.wakeWorkflow(request);
     for (const timer of this.deadlines.values()) clearTimeout(timer);
     this.deadlines.clear();
     await Promise.all([...this.runners.values()].map(runner => runner.close()));
@@ -191,14 +307,18 @@ export class PipelineService {
     const card = this.requireOwner(entry.owner).approve(`Pipeline approval\n\n${pipelineText(details)}`, allow => {
       const current = this.entries.get(id);
       if (!this.accepting || !current || current.run.state !== "ready" || !current.requested || !this.cards.has(id)) return;
-      this.dismiss(id, allow ? "Approved" : "Declined");
-      if (current.expires <= Date.now()) return this.refuse(current, "expired");
-      if (!allow) return this.refuse(current, "denied");
-      try { this.assertScope(current.owner, current.scope); }
-      catch { return this.refuse(current, "denied"); }
-      this.runner(current).start();
+      this.decide(current, allow);
     });
     this.cards.set(id, card);
+  }
+
+  private decide(entry: Entry, allow: boolean): void {
+    this.dismiss(entry.run.id, allow ? "Approved" : "Declined");
+    if (entry.expires <= Date.now()) return this.refuse(entry, "expired");
+    if (!allow) return this.refuse(entry, "denied");
+    try { this.assertScope(entry.owner, entry.scope); }
+    catch { return this.refuse(entry, "denied"); }
+    this.runner(entry).start();
   }
 
   private expire(entry: Entry): void {
@@ -222,10 +342,20 @@ export class PipelineService {
   }
 
   private persist(entry: Entry): void {
+    if (entry.workflow && entry.run.state !== "ready") {
+      const previous = this.entries.get(entry.run.id)?.workflow ?? entry.workflow;
+      const startedAt = previous.startedAt ?? (entry.run.state === "running" ? Date.now() : undefined);
+      const endedAt = previous.endedAt ?? (startedAt !== undefined && !active(entry.run) ? Date.now() : undefined);
+      entry = { ...entry, workflow: { ...entry.workflow, startedAt, endedAt } };
+    }
     const next = new Map(this.entries);
     next.set(entry.run.id, entry);
     writeFileAtomic(this.file, JSON.stringify({ version: 1, entries: [...next.values()] }));
     this.entries.set(entry.run.id, entry);
+    if (entry.workflow) {
+      this.versions.set(entry.run.id, randomUUID());
+      this.wakeWorkflow(entry.workflow.request);
+    }
   }
 
   private deliver({ owner, run }: Entry): void {
