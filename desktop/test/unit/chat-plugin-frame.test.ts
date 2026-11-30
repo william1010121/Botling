@@ -25,6 +25,7 @@ import { inPageHost, InPageHost } from "../../src/renderer/shell/inpage-host";
 import { parseFeManifest, type FeManifest } from "../../src/renderer/shell/inpage-loader";
 import { reconcileView } from "../../src/renderer/shell/plugin-feed";
 import { desktop } from "../helpers";
+import { fake, foreign, setReactActEnvironment } from "../helpers/typed-fakes";
 import { drawPage, SITE, type Page } from "../main-slot-harness";
 
 const full = parseFeManifest(JSON.parse(feBuildManifestFile(desktop).toString("utf8")));
@@ -54,7 +55,7 @@ afterEach(async () => {
 function fakeClient(answers: Record<string, unknown> = {}) {
   const sent: { type: string; [key: string]: unknown }[] = [];
   const request = vi.fn(async (command: { type: string }) => { sent.push(command as never); return answers[command.type] ?? {}; });
-  return { client: { request } as unknown as Pick<Client, "request">, sent, request };
+  return { client: fake<Client>({ request: foreign<Client["request"]>(request) }), sent, request };
 }
 const answer = (text = "Allow once") => chatAnswerCommand({ type: "answer", messageID: MESSAGE, text }, BOT)!;
 
@@ -137,18 +138,18 @@ describe("chatAnswerCommand is what ChatFrame sent before the move", () => {
 describe("2. the same kind of request from a framed third-party plugin goes to the shell's approval sheet", () => {
   const view = { command: "npm test", folder: "/w/site", detail: null, card: "tests" };
   let root: ReturnType<typeof createRoot> | null = null;
-  afterEach(async () => { if (root) await act(async () => root!.unmount()); root = null; document.body.innerHTML = ""; (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; });
+  afterEach(async () => { if (root) await act(async () => root!.unmount()); root = null; document.body.innerHTML = ""; setReactActEnvironment(false); });
 
   it("nothing is sent for a framed fixture's ccb.requestApproval until Allow is pressed on the page's ApprovalSheet, and then only the core's values", async () => {
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    setReactActEnvironment(true);
     const { client, sent } = fakeClient({ "plugins.approvalAsk": { needsApproval: view }, "plugins.approve": { accepted: true } });
     let sheet: ReturnType<typeof useApprovalSheet> | null = null;
-    const Probe = () => { sheet = useApprovalSheet(client as unknown as Client, "en", () => undefined, 0); return sheet.sheet; };
+    const Probe = () => { sheet = useApprovalSheet(client, "en", () => undefined, 0); return sheet.sheet; };
     const element = document.createElement("div");
     document.body.append(element);
     root = createRoot(element);
     await act(async () => root!.render(createElement(Probe)));
-    const frame = pluginFrameHost({ client: client as unknown as Client, components: () => ({}), bots: () => [{ id: BOT, role: "manager", name: "Site" } as BotView], ask: (...args) => sheet!.ask(...args) });
+    const frame = pluginFrameHost({ client: client, components: () => ({}), bots: () => [{ id: BOT, role: "manager", name: "Site" } as BotView], ask: (...args) => sheet!.ask(...args) });
     // A framed plugin has no hash the loader trusts: its pair is not in the manifest, so approveRoute sends it to the sheet (06a's rule).
     expect(approveRoute({ name: "acme.frame", codeHash: shipped.codeHash }, full)).toBe("sheet");
     // The page asks the core what the command is (the frame's `command` text is not what the sheet shows).
@@ -166,15 +167,15 @@ describe("2. the same kind of request from a framed third-party plugin goes to t
   });
 
   it("Cancel on the sheet sends no approve and the frame hears { allowed: false }", async () => {
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    setReactActEnvironment(true);
     const { client, sent } = fakeClient({ "plugins.approvalAsk": { needsApproval: view } });
     let sheet: ReturnType<typeof useApprovalSheet> | null = null;
-    const Probe = () => { sheet = useApprovalSheet(client as unknown as Client, "en", () => undefined, 0); return sheet.sheet; };
+    const Probe = () => { sheet = useApprovalSheet(client, "en", () => undefined, 0); return sheet.sheet; };
     const element = document.createElement("div");
     document.body.append(element);
     root = createRoot(element);
     await act(async () => root!.render(createElement(Probe)));
-    const frame = pluginFrameHost({ client: client as unknown as Client, components: () => ({}), bots: () => [], ask: (...args) => sheet!.ask(...args) });
+    const frame = pluginFrameHost({ client: client, components: () => ({}), bots: () => [], ask: (...args) => sheet!.ask(...args) });
     let outcome: unknown = "pending";
     await act(async () => { void frame.requestApproval!("acme.frame", { botId: BOT, command: "x", folder: "/" }).then((value) => { outcome = value; }); await Promise.resolve(); });
     await vi.waitFor(() => { expect(element.querySelector(".approval-sheet")).not.toBeNull(); });
