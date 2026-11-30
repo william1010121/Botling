@@ -1,48 +1,52 @@
-# Botling 4 core services
+# Effect in Botling core — the rules
 
-Botling uses Effect 4. Import namespaces from their subpaths, such as
-`import * as Effect from "effect/Effect"`. Keep each service in its domain module
-with its schemas and errors, then its `Context.Service<Self, Shape>()("botling/core/Name")`,
-private `make`, and exported `layer = Layer.effect(Name, make)`. Consumers import the
-service module as a namespace, use `yield* Name.Name` or `Name.Name.use(...)`, and compose
-`Name.layer` at the application boundary. Use `Name["Service"]` for the interface type.
-Resolve service dependencies from context inside `make`. Use pure functions for pure
-work and named `Effect.fn("Name.operation")` for reusable effects. Use `fnUntraced` in
-per-event hot paths already covered by a span.
+Botling uses Effect 4 (import namespaces from subpaths: `import * as Effect from "effect/Effect"`).
+There are three ways to write backend code. Do not add a fourth: pick the first one that fits.
 
-## Migrating a module
+1. **Plain code** — the default. Pure sync logic, state-machine transitions, data mapping, and
+   straight async/await. Do not wrap synchronous code in `Effect.sync` just for form, and never
+   build an Effect in a method only to run it with `runSync` in that same method.
+2. **Effect where it pays** — resource lifetimes (`Effect.acquireUseRelease`, `acquireRelease`
+   with a scope), ordered shutdown, process supervision (scoped fibers), and `Schedule` for retries
+   in new code. Existing users: `background-work-effect.ts` (scoped file handle), `server/store/lifecycle.ts`
+   (store acquire/release), `process/ledger.ts` and `process/tree.ts`, `bot/turn-control.ts`.
+3. **Narrow interfaces** — dependency injection is a small `interface XHost` holding only what the
+   collaborator calls, never the whole `host`. A `Layer` is only for a service with a lifetime.
 
-1. Move the capability to the service. Use `fromPromise((signal) => legacyCall(...), mapError)`
-   for existing async I/O and pass the signal where supported. Use `Effect.acquireRelease`
-   with a scope or `Effect.acquireUseRelease` for handles. Bind background fibers with
-   `Effect.forkScoped`. Preserve the existing retry, cancellation, and authority checks.
-2. Use `Schema.TaggedError` for expected failures and `Effect.catchTags` for known recovery
-   paths. Keep fields bounded and safe. Store an underlying failure only in
-   `cause: Schema.Defect()`. Build messages from safe fields or constants. Keep raw causes,
-   arguments, credentials, and contents out of public errors and logs. Never pass a raw
-   cause to `Effect.logError` (L-015). Transport handlers
-   decode, call a service method, and map failures with `toContractError(error, existingCode)`
-   when the wire contract needs it.
-3. Keep existing Promise signatures at the migration seam. Use
-   `toPromise((input) => Service.use(s => s.operation(input)).pipe(Effect.provide(layer)))`
-   for a stateless service from an already-loaded boundary, or call `runPromise(effect)`
-   directly. Stateful layers belong in `app-live.ts`, so their resources are acquired
-   once. Inspect `Layer.provide` and `Layer.provideMerge` when services share dependencies.
-   The shared runtime is created on first use. Core shutdown gives disposal up to three
-   seconds. A disposal failure or timeout is logged and the core shutdown result sets the exit code.
-4. Keep CLI fast paths and entrypoints free of eager Effect imports. Import `runtime.ts`
-   directly on these paths. The `index.ts` barrel eagerly imports the services. Use dynamic
-   imports for migrated services at the Promise seam. Keep `ManagedRuntime` and `runPromise` out of service methods, repositories, and
-   constructors. [Background task output](../background-work.ts) shows the lazy seam
-   and [its service](../background-work-effect.ts) shows scoped file access.
-5. In Vitest, run the real service with `runTestEffect(program, layer)` from
-   `testing.ts`. Replace external dependencies with test layers. Keep existing public
-   API tests and use the Linux test host for the related files.
+## One boundary
 
-The base layer supplies Clock, Config (live environment reads), Logger (the existing
-core stderr sink, including `Effect.log`), and FileSystem. Clock, Config, and FileSystem
-are Botling service names. Alias imports from Effect as `EffectClock`, `EffectConfig`, or
-`EffectFileSystem` when using both in one module. Acquire the workspace reader
-once from the trusted session root. It keeps the existing bounded, containment-checked
-read policy. `writeTrustedFileAtomic` accepts only app-owned paths. Keep path authorities
-at their existing boundaries.
+Code outside this directory enters Effect through `core/effect/runtime.ts` (`runPromise`) or
+`bridge.ts` (`fromPromise`, `toPromise`). Do not call `Effect.runPromise`/`runSync` or
+`ManagedRuntime` inside classes, repositories, services, or constructors. A plain function that
+must not load the shared runtime may run a small program on its own; prefer plain code if the
+program has no resource or cancellation in it.
+
+## Validation
+
+Zod at every wire/message boundary. Effect Schema only inside an Effect pipeline (typed errors via
+`Schema.TaggedError`). Never both for one message: `protocol/unsub-schema.ts` used to try Effect
+Schema first and fall back to Zod; it is Zod only now.
+
+## Writing Effect code
+
+- Reusable effects are named: `Effect.fn("Name.operation")`; `fnUntraced` for per-event hot paths
+  already inside a span.
+- Existing async I/O: `fromPromise((signal) => legacyCall(...), mapError)`; keep the existing retry,
+  cancellation, and authority checks.
+- Expected failures are `Schema.TaggedError` with bounded, safe fields; the underlying failure
+  only in `cause: Schema.Defect()`. Messages come from constants. Never pass a raw cause to
+  `Effect.logError` (L-015). At a contract boundary, map with `toContractError(error, code)`.
+- Keep Promise signatures at the seam. A stateless service is run as
+  `runPromise(Service.use(s => s.op(x)).pipe(Effect.provide(layer)))`. [Task output](../background-work.ts)
+  shows the lazy seam and [its service](../background-work-effect.ts) the scoped file access.
+- Fast paths and entrypoints stay free of eager Effect imports: import `runtime.ts` directly
+  (not the `index.ts` barrel) and use dynamic imports for services.
+- In Vitest, run the real program with `runTestEffect(program, layer)` from `testing.ts`.
+
+## The shared runtime
+
+`app-live.ts` builds the runtime once, on first use. Its only layer is the log sink (`logger.ts`:
+Effect's own log output goes to the core stderr sink as single lines). There are no Clock, Config,
+or FileSystem services: nothing called them, so they were removed. Add a service layer here only
+when a service has a lifetime that must be acquired once. Core shutdown gives disposal up to three
+seconds; a disposal failure or timeout is logged and the core shutdown result sets the exit code.
