@@ -3,7 +3,7 @@
 // desktop window's own local-socket dial (main-v3/unix-dial.ts), so botlingd's only socket writer stays session.ts.
 import { randomBytes } from "node:crypto";
 import type { FeSocket } from "../fe-link";
-import { unixDial } from "../main-v3/unix-dial";
+import { unixDial } from "./unix-dial";
 import { decodeFrame, encodeFrame, type AdminOp, type Message } from "../protocol";
 
 export interface CliIo {
