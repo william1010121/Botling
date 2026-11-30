@@ -111,7 +111,7 @@ html[data-theme="light"] .ib{--unv:#8A8A93}
 @container blk (max-width:420px){.ev li{grid-template-columns:1.2em minmax(0,1fr);}.ev time{grid-column:2;text-align:left;order:-1;padding:0}.ev li>i{grid-row:1/span 3;grid-column:1}}
 
 /* timeline: gantt */
-.gt{--lab:11em;font-size:1em}
+.gt{--lab:11em;font-size:1em;padding-inline-end:1.4em}
 .gx{display:grid;grid-template-columns:var(--lab) minmax(0,1fr);height:1.6em}
 .gx div{position:relative}
 .gx div span{position:absolute;transform:translateX(-50%);font-size:.75em;color:var(--faint);white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -123,12 +123,13 @@ html[data-theme="light"] .ib{--unv:#8A8A93}
 .glane+.glane{border-top:1px solid var(--line);padding-top:.5em;margin-top:.3em}
 .glh{font-size:.75em;font-weight:650;color:var(--faint);letter-spacing:.04em;margin:0}
 .gr{display:grid;grid-template-columns:var(--lab) minmax(0,1fr);align-items:center;min-height:2em}
-.gl-l{font-size:.87em;margin:0;padding-right:.8em;line-height:1.3}
+.gl-l{font-size:.87em;margin:0;padding-right:.8em;line-height:1.3;overflow-wrap:anywhere}
+.gmeta{display:block;color:var(--muted);font-size:.85em;margin-top:.2em}
 .gtrk{position:relative;height:1.35em}
 .gbar{position:absolute;top:0;bottom:0;border-radius:6px;background:color-mix(in srgb,var(--tone) 80%,transparent);min-width:6px}
 .gbar.t-none,.gms.t-none{--tone:var(--unv)}
 .gms{position:absolute;top:50%;width:.9em;height:.9em;background:var(--tone);transform:translate(-50%,-50%) rotate(45deg);border-radius:2px}
-@container blk (max-width:520px){.gt{--lab:6.5em}.gl-l{font-size:.8em}}
+@container blk (max-width:520px){.gt{--lab:6.5em}.gl-l{font-size:.8em}.gx div span:nth-child(even):not(:last-child){display:none}}
 
 /* roadmap */
 .rm{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:.8em}
@@ -347,7 +348,7 @@ html,body,#ccb-root,.ib,.ib .full,.ib .mini{background:transparent}
   var T = {
     zh: {
       done: '完成', active: '進行中', pending: '待處理', blocked: '受阻', risk: '有風險', unverified: '未驗證', skipped: '略過',
-      pros: '優點', cons: '缺點', rec: '建議', verdict: '判斷', sources: '依據', today: '今天',
+      pros: '優點', cons: '缺點', rec: '建議', verdict: '判斷', sources: '依據', today: '今天', after: '前置：', day: '天', week: '週',
       items: function (n) { return n + ' 項'; }, doneOf: function (a, b) { return a + ' / ' + b + ' 完成'; },
       nodes: function (n) { return n + ' 個節點'; }, steps: function (n) { return n + ' 步'; }, rows: function (n) { return n + ' 列'; },
       opts: function (n) { return n + ' 個選項'; }, terms: function (n) { return n + ' 個名詞'; }, srcs: function (n) { return n + ' 筆依據'; },
@@ -355,7 +356,7 @@ html,body,#ccb-root,.ib,.ib .full,.ib .mini{background:transparent}
     },
     en: {
       done: 'Done', active: 'In progress', pending: 'Pending', blocked: 'Blocked', risk: 'At risk', unverified: 'Unverified', skipped: 'Skipped',
-      pros: 'Pros', cons: 'Cons', rec: 'Recommended', verdict: 'Verdict', sources: 'Sources', today: 'Today',
+      pros: 'Pros', cons: 'Cons', rec: 'Recommended', verdict: 'Verdict', sources: 'Sources', today: 'Today', after: 'After ', day: 'd', week: 'wk',
       items: function (n) { return n + (n === 1 ? ' item' : ' items'); }, doneOf: function (a, b) { return a + ' / ' + b + ' done'; },
       nodes: function (n) { return n + ' nodes'; }, steps: function (n) { return n + ' steps'; }, rows: function (n) { return n + ' rows'; },
       opts: function (n) { return n + ' options'; }, terms: function (n) { return n + ' terms'; }, srcs: function (n) { return n + ' sources'; },
@@ -644,40 +645,64 @@ html,body,#ccb-root,.ib,.ib .full,.ib .mini{background:transparent}
     return Date.UTC(+m[1], +m[2] - 1, +m[3]) / DAY;
   }
   R.timeline = function (b) {
+    var relative = b.unit === 'day' || b.unit === 'week';
+    if (b.unit != null && !relative) fail('unit', 'unit: day | week');
+    function elapsed(value, path) {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100000) fail(path, path + ': 0–100000');
+      return value;
+    }
     var items = arr(b.items, 'items', 1).map(function (it, i) {
       var p = 'items[' + i + ']'; obj(it, p);
-      return { label: str(it.label, p + '.label', true), start: str(it.start, p + '.start', true), end: str(it.end), st: status(it.status, p + '.status'), lane: str(it.lane), text: str(it.text), p: p };
+      return { label: str(it.label, p + '.label', true),
+        start: relative ? elapsed(it.start, p + '.start') : str(it.start, p + '.start', true),
+        end: relative ? (it.end == null ? null : elapsed(it.end, p + '.end')) : (str(it.end) || null),
+        st: status(it.status, p + '.status'), lane: str(it.lane), text: str(it.text),
+        after: it.after == null ? [] : arr(it.after, p + '.after', 1).map(function (label) { return str(label, p + '.after', true); }), p: p };
     });
     var focus = items.filter(function (i) { return i.st === 'active' || i.st === 'blocked' || i.st === 'risk'; })[0] || items[items.length - 1];
-    var sum = { big: cut(focus.label, 18), sub: focus.start, tone: focus.st ? ST_TONE[focus.st] : '' };
-    if (!items.some(function (i) { return i.end; })) {
+    var sum = { big: cut(focus.label, 18), sub: String(focus.start), tone: focus.st ? ST_TONE[focus.st] : '' };
+    if (!relative && !items.some(function (i) { return i.end != null; })) {
       var li = items.map(function (i) {
         return '<li class="' + tc(i.st ? ST_TONE[i.st] : '') + '"><time>' + h(i.start) + '</time><i aria-hidden="true"></i><div><p class="evl">' + h(i.label) + (i.st ? '<span class="sr-only">（' + L[i.st] + '）</span>' : '') + '</p>' + (i.text ? '<p class="evt">' + h(i.text) + '</p>' : '') + '</div></li>';
       }).join('');
       return { html: fig('timeline', b, '<ol class="ev">' + li + '</ol>'), sum: sum };
     }
     /* gantt */
-    items.forEach(function (i) { i.s = pdate(i.start, i.p + '.start'); i.e = i.end ? pdate(i.end, i.p + '.end') : null; if (i.e != null && i.e < i.s) fail(i.p + '.end', i.p + '.end 不能早於 start'); });
-    var todayS = str(b.today), today = todayS ? pdate(todayS, 'today') : null;
-    var mn = Math.min.apply(null, items.map(function (i) { return i.s; }).concat(today == null ? [] : [today]));
+    var counts = new Map();
+    items.forEach(function (i) { counts.set(i.label, (counts.get(i.label) || 0) + 1); });
+    items.forEach(function (i) {
+      i.s = relative ? i.start : pdate(i.start, i.p + '.start');
+      i.e = i.end == null ? null : relative ? i.end : pdate(i.end, i.p + '.end');
+      if (i.e != null && i.e < i.s) fail(i.p + '.end', i.p + '.end 不能早於 start');
+      if (i.after.some(function (label) { return label === i.label || counts.get(label) !== 1; })) fail(i.p + '.after', i.p + '.after 必須指定唯一的前置任務名稱');
+    });
+    var today = b.today == null || b.today === '' ? null : relative ? elapsed(b.today, 'today') : pdate(str(b.today), 'today');
+    var mn = Math.min.apply(null, items.map(function (i) { return i.s; }).concat(today == null ? [] : [today], relative ? [0] : []));
     var mx = Math.max.apply(null, items.map(function (i) { return i.e == null ? i.s : i.e; }).concat(today == null ? [] : [today]));
-    var span = Math.max(1, mx - mn);
+    var span = mx - mn || 1;
     var X = function (d) { return 1.9 + 96.2 * (d - mn) / span; };
-    var fmt = function (d) { var dt = new Date(d * DAY); return String(dt.getUTCMonth() + 1).padStart(2, '0') + '/' + String(dt.getUTCDate()).padStart(2, '0'); };
-    var ticks = [];
-    if (span > 150) { for (var d0 = new Date(mn * DAY), y = d0.getUTCFullYear(), mo = d0.getUTCMonth() + 1; ; mo++) { var dd = Date.UTC(y, mo, 1) / DAY; if (dd > mx) break; ticks.push(dd); } }
-    else { for (var d = mn; d <= mx; d++) if (new Date(d * DAY).getUTCDay() === 0) ticks.push(d); }
-    if (!ticks.length) ticks = [mn, mx];
+    var fmt = function (d) {
+      if (relative) return nf.format(d) + ' ' + L[b.unit];
+      var dt = new Date(d * DAY);
+      return String(dt.getUTCMonth() + 1).padStart(2, '0') + '/' + String(dt.getUTCDate()).padStart(2, '0');
+    };
+    var ticks = [...new Set([mn, relative ? (mn + mx) / 2 : Math.floor((mn + mx) / 2), mx])];
+    var range = function (i) {
+      var start = relative ? fmt(i.s) : i.start;
+      var end = relative ? fmt(i.e) : i.end;
+      return i.e == null ? start : start + ' – ' + end;
+    };
     var lanes = [], byLane = Object.create(null);
     items.forEach(function (i) { var k = i.lane; if (!byLane[k]) { byLane[k] = { name: k, items: [] }; lanes.push(byLane[k]); } byLane[k].items.push(i); });
     var rowsH = lanes.map(function (ln) {
       return '<div class="glane">' + (ln.name ? '<p class="glh">' + h(ln.name) + '</p>' : '') + ln.items.map(function (i) {
-        var rng = i.end ? i.start + ' – ' + i.end : i.start, tn = i.st ? ST_TONE[i.st] : '';
-        var mark = i.end ? '<span class="gbar ' + tc(tn) + '" style="left:' + X(i.s).toFixed(1) + '%;width:' + (96.2 * (i.e - i.s) / span).toFixed(1) + '%"></span>' : '<span class="gms ' + tc(tn) + '" style="left:' + X(i.s).toFixed(1) + '%"></span>';
-        return '<div class="gr"><p class="gl-l">' + h(i.label) + '<span class="sr-only">：' + h(rng) + (i.st ? '（' + L[i.st] + '）' : '') + '</span></p><div class="gtrk">' + mark + '</div></div>';
+        var rng = range(i), tn = i.st ? ST_TONE[i.st] : '';
+        var mark = i.e != null ? '<span class="gbar ' + tc(tn) + '" style="left:' + X(i.s).toFixed(1) + '%;width:' + (96.2 * (i.e - i.s) / span).toFixed(1) + '%"></span>' : '<span class="gms ' + tc(tn) + '" style="left:' + X(i.s).toFixed(1) + '%"></span>';
+        return '<div class="gr"><p class="gl-l">' + h(i.label) + '<span class="gmeta">' + h(rng) + (i.st ? '（' + L[i.st] + '）' : '') + '</span>' +
+          (i.after.length ? '<span class="gmeta">' + L.after + h(i.after.join(', ')) + '</span>' : '') + '</p><div class="gtrk">' + mark + '</div></div>';
       }).join('') + '</div>';
     }).join('');
-    var inner = '<div class="gt" role="img" aria-label="' + h(items.map(function (i) { return i.label + '：' + i.start + (i.end ? ' – ' + i.end : ''); }).join('；')) + '"><div class="gx" aria-hidden="true"><span></span><div>' +
+    var inner = '<div class="gt" role="img" aria-label="' + h(items.map(function (i) { return i.label + '：' + range(i) + (i.after.length ? ' · ' + L.after + i.after.join(', ') : ''); }).join('；')) + '"><div class="gx" aria-hidden="true"><span></span><div>' +
       ticks.map(function (t) { return '<span style="left:' + X(t).toFixed(1) + '%">' + fmt(t) + '</span>'; }).join('') + '</div></div><div class="gb">' +
       ticks.map(function (t) { return '<i class="gl" style="--x:' + ((X(t)) / 100).toFixed(4) + '" aria-hidden="true"></i>'; }).join('') +
       (today == null ? '' : '<i class="today" style="--x:' + (X(today) / 100).toFixed(4) + '" aria-hidden="true"><em>' + L.today + '</em></i>') + rowsH + '</div></div>';

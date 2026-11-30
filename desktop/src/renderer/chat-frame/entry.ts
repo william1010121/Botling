@@ -1,3 +1,5 @@
+import { setDiagramRenderer } from "../../../../Web/src/report-block";
+import { createChatDiagramTransport } from "./diagram-transport";
 // The chat frame (app://botling/chat.html): the Swift app's chat page from Web/src, unchanged,
 // fed with state by the app page. On top of it the desktop adds what the page does not have yet:
 // a Stop button in the input box. The core supplies the enabled plugins' web parts.
@@ -27,6 +29,8 @@ import { keepDraft, keptDrafts, pageDraftStore } from "./draft-keep";
 import board from "../../../builtin-plugins/botling.board/package.json";
 
 declare const __BOARD_SOURCE__: string;
+
+if (!WEB) setDiagramRenderer(createChatDiagramTransport(toShell, fromShell, onTransportDisconnect));
 
 observeTraceEditor();
 // Local media comes from the currently shown chat's authenticated origin.

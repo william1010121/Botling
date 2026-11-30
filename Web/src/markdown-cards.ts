@@ -1,6 +1,6 @@
 import { whenNear } from "./component-frames";
 import { inlineVisualKeys } from "./inline-visual-frame";
-import { parseReportBlock, reportBlockFrame } from "./report-block";
+import { drawDiagram, parseDiagramBlock, parseReportBlock, reportBlockFrame, type DiagramBlock } from "./report-block";
 import { renderFilePreview } from "./file-preview";
 import { t } from "./i18n";
 import { parsePlot, plotImage, renderPlot, type PlotFigure } from "./plotly-chart";
@@ -600,6 +600,55 @@ async function drawReportBlock(card: HTMLElement, source: string, label: string)
   }
 }
 
+function diagramBody(block: DiagramBlock, svg: string, label: string): HTMLElement {
+  const body = document.createElement("div");
+  body.className = "md-plot-body";
+  for (const [text, className] of [[block.title, "md-plot-title"], [block.note, "md-plot-subtitle"]]) {
+    if (!text) continue;
+    const heading = document.createElement("div");
+    heading.className = className;
+    heading.textContent = text;
+    body.append(heading);
+  }
+  const scroll = document.createElement("div");
+  scroll.className = "md-diagram-scroll";
+  scroll.tabIndex = 0;
+  scroll.setAttribute("role", "region");
+  scroll.setAttribute("aria-label", label);
+  scroll.append(plotImage(svg, label));
+  body.append(scroll);
+  return body;
+}
+
+async function drawReportDiagram(card: HTMLElement, source: string, block: DiagramBlock, fallback: () => void): Promise<void> {
+  const picture = await drawDiagram(block.source);
+  if (!card.isConnected) return;
+  if (picture) {
+    const label = block.title || picture.ariaLabel || t("block.card");
+    const body = diagramBody(block, picture.svg, label);
+    try {
+      await body.querySelector("img")!.decode();
+      if (card.isConnected) readyVisual(card, source, label, body, (sheet) => sheet.append(diagramBody(block, picture.svg, label)));
+      return;
+    } catch { /* the existing display path handles failures */ }
+  }
+  if (card.isConnected) fallback();
+}
+
+export function historicalDiagramCard(source: string, fallback: () => HTMLElement | null): HTMLElement | undefined {
+  const block = parseDiagramBlock(source, true);
+  if (!block) return;
+  const card = document.createElement("div");
+  card.className = "md-card md-plot-card md-report-card";
+  plotPending(card);
+  drawNear(card, () => drawReportDiagram(card, source, block, () => {
+    const legacy = fallback();
+    if (legacy) card.replaceWith(legacy);
+    else plotFallback(card, source, "shape");
+  }));
+  return card;
+}
+
 function drawNear(card: HTMLElement, draw: () => Promise<void>): void {
   const start = () => { if (card.isConnected) void draw(); };
   if (!whenNear(card, start)) queueMicrotask(start);
@@ -621,7 +670,12 @@ function upgradePlot(pre: HTMLElement, streaming: boolean): void {
     const parsed = parseReportBlock(source);
     if (!parsed.ok) { plotFallback(card, source, parsed.reason); return; }
     plotPending(card);
-    drawNear(card, () => drawReportBlock(card, source, parsed.label || t("block.card")));
+    const diagram = parseDiagramBlock(source);
+    const drawBlock = () => drawReportBlock(card, source, parsed.label || t("block.card"));
+    drawNear(card, () => diagram ? drawReportDiagram(card, source, diagram, () => {
+      if (diagram.legacy) void drawBlock();
+      else plotFallback(card, source, "shape");
+    }) : drawBlock());
     return;
   }
   const parsed = parsePlot(source);

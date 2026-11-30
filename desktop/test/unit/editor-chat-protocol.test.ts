@@ -46,6 +46,10 @@ const up = {
 } satisfies Samples<FrameMessage>;
 
 const down = {
+  chatDiagram: { native: true, messages: [
+    { botling: "chatDiagram", id, value: { svg: '<svg width="1" height="1"/>', ariaLabel: "Diagram" } },
+    { botling: "chatDiagram", id, value: null },
+  ] },
   composerBar: { native: true, messages: [{ botling: "composerBar", bar: null }] },
   floatChrome: { native: true, messages: [{ botling: "floatChrome", chrome: null }] },
   composerBarReply: { native: true, messages: [{ botling: "composerBarReply", frame: "compact", data: null }] },

@@ -3,7 +3,7 @@ import { chartOverlaySlot, precedingTableBlock } from "./chart-overlays";
 import { artifactCard } from "./artifacts";
 import { historicalInlineComponent } from "./historical-inline";
 import { longReply } from "./long-reply";
-import { enhanceMarkdownCards } from "./markdown-cards";
+import { enhanceMarkdownCards, historicalDiagramCard } from "./markdown-cards";
 import { isReportEntry, reportButtonData, reportCard } from "./report-button";
 import { post } from "./bridge";
 import { t } from "./i18n";
@@ -218,8 +218,10 @@ function componentView(
   const targetId = options.keyId ?? message.id;
   const historical = historicalInlineComponent(display.name);
   if (historical) {
-    return componentElement(display.name, historical, display.data, null, `${targetId}/historical-${index}`,
+    const legacy = () => componentElement(display.name, historical, display.data, null, `${targetId}/historical-${index}`,
       display.images, null, undefined, "chat", false, null, true);
+    if (display.name === "inline-report-block") return historicalDiagramCard(display.data, legacy) ?? legacy();
+    return legacy();
   }
   // Shown with no data and nothing to get it from: nothing to draw, and no error card in the
   // user's chat (the app tells the bot with the user's next message).

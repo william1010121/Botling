@@ -6,6 +6,8 @@
 //   <report command> body.html /abs/path/artifacts/report.html [--shell shell.html] [--strict] [--json]
 //   <report command> --check body.html [--shell shell.html] [--strict] [--json]
 //   <report command> --diagram diagram.json [out.svg] [--json]
+import { parentPort, workerData } from "node:worker_threads";
+import { renderChatDiagram } from "./chat-diagram";
 import { randomBytes } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname, extname, join, resolve } from "node:path";
@@ -246,5 +248,11 @@ export async function runCli(
 declare const require: { main?: unknown } | undefined;
 declare const module: unknown;
 if (typeof require !== "undefined" && require.main === module) {
-  void runCli(process.argv.slice(2)).then((code) => { process.exitCode = code; });
+  if (parentPort) {
+    // The app launches this same bundle as a short-lived worker for a single chat diagram.
+    try { parentPort.postMessage(renderChatDiagram(workerData)); }
+    catch { parentPort.postMessage(null); }
+  } else {
+    void runCli(process.argv.slice(2)).then((code) => { process.exitCode = code; });
+  }
 }

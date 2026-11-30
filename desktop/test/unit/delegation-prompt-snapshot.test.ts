@@ -71,5 +71,8 @@ it.each(["claude", "codex", "agy"] as const)("%s uses the shared inline visual r
   const example = /```plotly\n([^\n]+)\n```/.exec(reply ?? "");
   expect(JSON.parse(example?.[1] ?? "null")).toMatchObject({ data: [{ type: "bar" }], layout: { title: { text: "Counts by group" } } });
   const block = /```block\n([^\n]+)\n```/.exec(reply ?? "");
-  expect(JSON.parse(block?.[1] ?? "null")).toMatchObject({ type: "kpi", items: [{ label: "Passed", value: 7 }] });
+  expect(JSON.parse(block?.[1] ?? "null")).toMatchObject({
+    type: "timeline", unit: "day", title: "Release (ESTIMATED)",
+    items: [{ label: "Build", start: 0, end: 2 }, { label: "Review", start: 2, end: 3, after: ["Build"] }],
+  });
 });

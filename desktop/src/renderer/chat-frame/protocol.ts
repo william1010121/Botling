@@ -1,3 +1,4 @@
+import type { ChatDiagram } from "../../contract/chat-diagram";
 // What the app page (the React shell) and its chat frame (the reused Web/src chat page) say to
 // each other with postMessage. Both are the app's own code on distinct origins; each side still
 // checks who sent a message (`event.source`) and its origin, so a card frame inside the chat frame
@@ -64,6 +65,7 @@ export interface ComposerBarSpec { plugin: string; view: string; title: string; 
 
 /** Shell → frame. */
 export type ShellMessage =
+  | { botling: "chatDiagram"; id: string; value: ChatDiagram | null }
   /** The `composerBar` view at the right end of the row above the input box (null: none). */
   | { botling: "composerBar"; bar: ComposerBarSpec | null }
   /** The floating chat's header and corner grip (float-chrome.ts; null: none). */

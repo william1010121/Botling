@@ -19,6 +19,9 @@ import { ComponentsContext, displayView } from "../../src/core/components/servic
 import { messageView } from "../../src/core/bot/view-functions";
 import { FileBotStore } from "../../src/core/store/bot-store";
 import { chatState, slashLists } from "../../src/renderer/payload";
+import { createChatDiagramRenderer, isChatDiagramSender } from "../../src/main/chat-diagram";
+import { MAX_DIAGRAM_BYTES, MAX_DIAGRAM_SVG_BYTES } from "../../src/contract/chat-diagram";
+import { editorMessageAllowed } from "../../src/editor-host-wire";
 import { desktop, tempDir } from "../helpers";
 
 const { parseReportBlock } = blocks;
@@ -309,4 +312,190 @@ it("loads a historical Haiku overlay and draws its inline-chart component at the
 it("refuses the retired command at the chat contract", () => {
   expect(Command.safeParse({ type: "chat.injectCharts", botId: "b", messageId: "m" }).success).toBe(false);
   expect([...RENDERER_COMMANDS]).not.toContain("chat.injectCharts");
+});
+
+describe("shared chat diagrams", () => {
+  const flow = {
+    type: "flowchart", title: "Grid example", layout: "grid", dir: "LR",
+    nodes: [{ id: "constructor", label: "① 輸入", at: [0, 0], group: "tensors" }, { id: "__proto__", label: "② 輸出", at: [1, 0], shape: "$H/2$" }],
+    edges: [{ from: "constructor", to: "__proto__", label: "[B,C,H,W]" }],
+    regions: [{ kind: "lane", label: "編碼器", nodes: ["constructor", "__proto__"] }, { kind: "group", label: "輸出", nodes: ["__proto__"] }],
+    legend: [{ id: "tensors", label: "張量", tone: "purple" }],
+  };
+
+  afterEach(() => blocks.setDiagramRenderer(undefined));
+
+  it("loads the shipped report bundle as a worker and preserves generated style, math and grid regions", async () => {
+    const render = createChatDiagramRenderer(join(desktop, "out/builtin-plugins"));
+    const value = JSON.stringify(flow);
+    const diagram = await render(value);
+    expect(new DOMParser().parseFromString(diagram!.svg, "image/svg+xml").querySelector("parsererror")).toBeNull();
+    expect(diagram?.svg).toContain('data-botling-diagram="flowchart"');
+    expect(diagram?.svg).toContain('marker-end="url(#diagram-fl-');
+    expect(diagram?.svg).toContain('class="sk-region sk-region-lane"');
+    expect(diagram?.svg).toContain('class="sk-region sk-region-group"');
+    expect(diagram?.svg).toContain("sk-purple");
+    expect(diagram?.svg).toContain("① 輸入");
+    expect(diagram?.svg).toContain("[B,C,H,W]");
+    expect(diagram?.svg).toContain('font-family:"Report WenKai"');
+    expect(diagram?.svg).toContain('font-family:"Report Kalam"');
+    expect(diagram?.svg).toMatch(/<foreignObject[^>]+>[\s\S]*class="katex"/);
+
+    const hostile = JSON.stringify({ actors: ["<image onload='bad()'>", "Agent"], messages: [{ from: 0, to: 1, label: "<script>bad()</script>" }] });
+    const sequence = await render(hostile);
+    expect(sequence?.svg).toContain('data-botling-diagram="sequence"');
+    expect(sequence?.svg).not.toMatch(/<(?:image|script)\b|\sonload="/);
+    expect(sequence?.svg).toContain("&lt;script&gt;bad()");
+    expect(await render(value.replace('"title":', '"__proto__":'))).toBeNull();
+    const largest = value + " ".repeat(MAX_DIAGRAM_BYTES - Buffer.byteLength(value) - 3) + "   ";
+    expect(Buffer.byteLength(largest)).toBe(MAX_DIAGRAM_BYTES);
+    expect(await render(largest)).not.toBeNull();
+    expect(await render(largest + " ")).toBeNull();
+    expect(await createChatDiagramRenderer(join(desktop, "missing-report-worker"))(value)).toBeNull();
+  });
+
+  it("accepts replies only down the wire and limits the IPC to the registered shell root", () => {
+    const mainFrame = { url: "app://botling/index.html" };
+    const sender = { id: 42, mainFrame };
+    const registered = new Set([42]);
+    const allow = (event: Parameters<typeof isChatDiagramSender>[0]) => isChatDiagramSender(event, registered, mainFrame.url);
+    expect(allow({ sender, senderFrame: mainFrame })).toBe(true);
+    expect(allow({ sender, senderFrame: null })).toBe(false);
+    expect(allow({ sender, senderFrame: { ...mainFrame } })).toBe(false);
+    expect(allow({ sender: { ...sender, id: 43 }, senderFrame: mainFrame })).toBe(false);
+    const foreign = { url: "https://example.invalid" };
+    expect(allow({ sender: { ...sender, mainFrame: foreign }, senderFrame: foreign })).toBe(false);
+    const packet = { botling: "chatDiagram", id: "00000000-0000-0000-0000-000000000001", value: { svg, ariaLabel: "Flow" } };
+    expect(editorMessageAllowed("down", packet)).toBe(true);
+    expect(editorMessageAllowed("up", packet)).toBe(false);
+    expect(editorMessageAllowed("down", { ...packet, id: "constructor" })).toBe(false);
+    expect(editorMessageAllowed("down", { ...packet, extra: 1 })).toBe(false);
+    expect(editorMessageAllowed("down", { ...packet, value: { ...packet.value, svg: svg + " ".repeat(MAX_DIAGRAM_SVG_BYTES) } })).toBe(false);
+  });
+
+  const picture = { svg, ariaLabel: "Flow" };
+
+  it("drains long histories while sharing pending and completed renders", async () => {
+    const render = vi.fn().mockResolvedValue(picture);
+    blocks.setDiagramRenderer(render);
+    const sources = Array.from({ length: 16 }, (_, index) => JSON.stringify({ ...flow, title: String(index) }));
+    const jobs = sources.map(blocks.drawDiagram);
+    expect(blocks.drawDiagram(sources[1]!)).toBe(jobs[1]);
+    expect(await Promise.all(jobs)).toEqual(sources.map(() => picture));
+    expect(render.mock.calls).toEqual(sources.map(source => [source]));
+    expect(await blocks.drawDiagram(sources.at(-1)!)).toEqual(picture);
+    expect(render).toHaveBeenCalledTimes(sources.length);
+  });
+
+  it("rejects malformed diagram replies and retries after failed renders", async () => {
+    const source = JSON.stringify(flow);
+    const render = vi.fn()
+      .mockResolvedValueOnce({ ...picture, svg: "invalid" })
+      .mockRejectedValueOnce(new Error("worker failed"))
+      .mockResolvedValueOnce(null)
+      .mockResolvedValue(picture);
+    blocks.setDiagramRenderer(render);
+    for (let attempt = 0; attempt < 3; attempt++) expect(await blocks.drawDiagram(source)).toBeNull();
+    expect(await blocks.drawDiagram(source)).toEqual(picture);
+    expect(render).toHaveBeenCalledTimes(4);
+  });
+
+  it("drops queued and in-flight replies when the renderer changes", async () => {
+    const source = JSON.stringify(flow);
+    let complete!: (value: typeof picture) => void;
+    const inFlight = new Promise<typeof picture>(resolve => { complete = resolve; });
+    const render = vi.fn().mockReturnValue(inFlight);
+    blocks.setDiagramRenderer(render);
+    const old = blocks.drawDiagram(source);
+    const queued = blocks.drawDiagram(source + " ");
+    await Promise.resolve();
+    expect(render).toHaveBeenCalledTimes(1);
+
+    const replacement = { ...picture, ariaLabel: "New" };
+    blocks.setDiagramRenderer(vi.fn().mockResolvedValue(replacement));
+    expect(await blocks.drawDiagram(source)).toEqual(replacement);
+    complete(picture);
+    expect(await Promise.all([old, queued])).toEqual([null, null]);
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(await blocks.drawDiagram(source)).toEqual(replacement);
+  });
+
+  it("stops drawing a diagram when its card is detached during rendering", async () => {
+    const source = JSON.stringify(flow);
+    const decode = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(HTMLImageElement.prototype, "decode", { value: decode, configurable: true });
+    let complete!: (value: typeof picture) => void;
+    const render = vi.fn(() => new Promise<typeof picture>(resolve => { complete = resolve; }));
+    blocks.setDiagramRenderer(render);
+    const row = reply("```block\n" + source + "\n```");
+    await vi.waitFor(() => expect(render).toHaveBeenCalledTimes(1));
+    const drawing = blocks.drawDiagram(source);
+    row.remove();
+    complete(picture);
+    expect(await drawing).toEqual(picture);
+    expect(decode).not.toHaveBeenCalled();
+    expect(row.querySelector(".md-plot-card img")).toBeNull();
+  });
+
+  it("shares a render for fenced and stored diagrams and keeps incompatible history display-only", async () => {
+    historicalTemplates();
+    const source = JSON.stringify(flow);
+    const render = vi.fn().mockImplementation((input: string) => Promise.resolve(input === source ? { svg, ariaLabel: "Grid" } : null));
+    blocks.setDiagramRenderer(render);
+    Object.defineProperty(HTMLImageElement.prototype, "decode", { value: () => Promise.resolve(), configurable: true });
+    const pending = reply("```block\n" + source, true);
+    expect(pending.querySelector('[data-plot-state="pending"]')).not.toBeNull();
+    expect(render).not.toHaveBeenCalled();
+    const old = (data: string) => {
+      const row = messageElement({
+        id: data, role: "bot", text: "", stamp: null, avatar: null, choices: null, chosen: null, answer: null, open: false,
+        attachments: null, replyTo: null, replyPreview: null, openable: false, displays: [{ name: "inline-report-block", data, at: null }],
+      }, {});
+      document.body.append(row);
+      return row;
+    };
+    const row = reply("```block\n" + source + "\n```");
+    const stored = old(JSON.stringify({ output: JSON.stringify([flow]) }));
+    const legacyData = JSON.stringify({ type: "flowchart", nodes: [{ id: "first step", label: "A" }, { id: "next step", label: "B" }] });
+    const legacy = old(legacyData);
+    const invalid = reply('```block\n{"type":"flowchart","layout":"grid","nodes":[]}\n```');
+    await vi.waitFor(() => {
+      for (const root of [row, stored]) expect(root.querySelector('[data-plot-state="ready"] img')?.getAttribute("alt")).toBe("Grid example");
+      expect(legacy.querySelector("iframe")?.srcdoc).toContain("first step");
+      expect(invalid.querySelector('[data-plot-state="fallback"] pre')?.textContent).toContain('"layout":"grid"');
+    });
+    expect(render.mock.calls.filter(([input]) => input === source)).toHaveLength(1);
+    expect(row.querySelector("iframe")).toBeNull();
+  });
+});
+
+it("validates and renders the Gantt example from the prompt in the shipped block frame", () => {
+  const fragment = readFileSync(join(desktop, "src/core/prompt-arch/fragments/v2.ts"), "utf8");
+  const example = /^  '(\{"type":"timeline".*\})',$/m.exec(fragment)?.[1];
+  expect(parseReportBlock(example!)).toMatchObject({ ok: true, label: "Release (ESTIMATED)" });
+  const html = readFileSync(join(desktop, "out/renderer/block.html"), "utf8");
+  const script = /<script>([\s\S]+)<\/script>$/.exec(html)![1];
+  const root = document.createElement("div");
+  const parent = {};
+  let receive: ((event: unknown) => void) | undefined;
+  const window = {
+    parent, removeEventListener() {},
+    addEventListener(name: string, listener: (event: unknown) => void) { if (name === "message") receive = listener; },
+  };
+  runInNewContext(script, {
+    window, document: { documentElement: { dataset: {} }, getElementById: () => root },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    ResizeObserver: class { observe() {} },
+  });
+  const port = { postMessage: vi.fn(), close: vi.fn() };
+  receive!({ source: parent, ports: [port], data: example });
+  expect(root.querySelectorAll(".gbar")).toHaveLength(2);
+  expect(root.querySelector(".gt")?.getAttribute("aria-label")).toContain("Review：2 d – 3 d · After Build");
+  expect(root.querySelector(".bh")?.textContent).toContain("ESTIMATED");
+  expect(root.querySelectorAll(".gr")[1]?.textContent).toContain("After Build");
+  receive!({ source: parent, ports: [port], data: example!.replace('["Build"]', '["Unknown"]') });
+  expect(port.postMessage).toHaveBeenLastCalledWith(null);
+  receive!({ source: parent, ports: [port], data: '{"type":"timeline","items":[{"label":"Ship","start":"2026-12-03","end":"2026-12-04"}]}' });
+  expect(root.querySelectorAll(".gbar")).toHaveLength(1);
+  expect(root.querySelector(".gt")?.getAttribute("aria-label")).toContain("2026-12-03 – 2026-12-04");
 });

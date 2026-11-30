@@ -232,6 +232,18 @@ describe("what the sections say", () => {
     expect(text).not.toContain("app_component_usage");
   });
 
+  it.each(["claude", "codex", "agy"] as const)("gives %s the same chart selection and estimate rules", (engine) => {
+    const reply = section("reply", textOf("manager", { engine }));
+    expect(reply).toContain("Prefer Gantt");
+    expect(reply).toContain("`after` dependencies");
+    expect(reply).toContain("donut or one stacked bar for parts of a whole. Label the total in the title or centre.");
+    expect(reply).toContain("Use a waterfall for start + additions = total.");
+    expect(reply).toContain("flowcharts for untimed processes");
+    expect(reply).toContain("Mark estimates ESTIMATED");
+    expect(reply).toContain("Use known dates or day/week offsets.");
+    expect(reply).toMatch(/```block\n\{"type":"timeline".*"after":\["Build"\]\}.*\n```/);
+  });
+
   it("B8: the language of the user's latest message, the last message's for a turn the app started, the app language only as the fallback", () => {
     expect(section("reply")).toContain("Reply in the language of the user's latest message (a turn the app started: of their last one), choice labels included");
     expect(text).toContain("App language (fallback when the user has not written yet): English");
