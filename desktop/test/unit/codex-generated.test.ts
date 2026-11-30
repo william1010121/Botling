@@ -2,9 +2,8 @@
 // checked against the generated types in core/agent/codex-generated. Almost everything here is a type-level assertion:
 // it is enforced by `tsc` (remote-test.sh --typecheck-only), not by vitest at run time. A Codex upgrade that renames or
 // removes one of these fails the typecheck here first, before the new types are used by product code (cards E17b-E17d).
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, expectTypeOf, it } from "vitest";
+import { CODEX_TYPES_VERSION } from "../../src/core/agent/codex-generated/version";
 import type { ClientRequest } from "../../src/core/agent/codex-generated/ClientRequest";
 import type { ServerNotification } from "../../src/core/agent/codex-generated/ServerNotification";
 import type { ServerRequest } from "../../src/core/agent/codex-generated/ServerRequest";
@@ -38,8 +37,7 @@ type Item<T extends ThreadItem["type"]> = Extract<ThreadItem, { type: T }>;
 
 describe("generated Codex types: the shapes Botling uses", () => {
   it("is stamped with the Codex version that wrote it", () => {
-    const version = readFileSync(join(__dirname, "../../src/core/agent/codex-generated/VERSION"), "utf8");
-    expect(version).toMatch(/^\d+\.\d+\.\d+\S*\n$/);
+    expect(CODEX_TYPES_VERSION).toMatch(/^\d+\.\d+\.\d+\S*$/);
   });
 
   it("thread/start, thread/resume and thread/inject_items take the params Botling builds", () => {
