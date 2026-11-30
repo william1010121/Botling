@@ -2,10 +2,8 @@
 // (receive: responses, notifications, server requests, approvals and reviews). Moved out of codex.ts as it was (M7-S72).
 // `CodexSession` keeps the state both halves share and the turn and tool half; this class reaches them through the bridge
 // block below, one forwarder per name, over `CodexSessionHost` (the shape `CodexSession` has, so no import cycle).
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
 import { appNote } from "../prompt-arch/notes";
-import { HILLCLIMB_SKILL } from "../plugins/engine-skills";
+import { CODEX_SKILLS_LIST, CODEX_SKILLS_MOUNT, codexExtraRoots, codexSharedRoot } from "./codex-skills";
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { RESTART_NOTE } from '../restart-continuation';
 import { codexAutoRiskConfig } from "./auto-risk-policy";
@@ -21,18 +19,6 @@ function hasUnconfirmedRestartItems(items: unknown): boolean {
   return !Array.isArray(items) || items.some(item => !item
     || (!["userMessage", "agentMessage", "reasoning", "plan", "contextCompaction"].includes(item.type)
       && !["completed", "failed", "declined"].includes(item.status)));
-}
-
-/** Enumerate individual extra roots so Codex keeps all the other shared skills when its own copy wins. */
-function withoutSharedHillclimb(roots: readonly string[], common: string): readonly string[] {
-  try {
-    const siblings = readdirSync(common).sort().flatMap(name => {
-      if (name.startsWith(".") || name === HILLCLIMB_SKILL) return [];
-      const path = join(common, name);
-      try { return statSync(path).isDirectory() ? [path] : []; } catch { return []; }
-    });
-    return roots.flatMap(root => root === common ? siblings : [root]);
-  } catch { return roots; }
 }
 
 /** What `CodexSessionRpc` borrows from `CodexSession`: its shared state and the turn and tool half. */
@@ -344,25 +330,19 @@ export class CodexSessionRpc {
           return [initialized, this.request("config/read", { cwd: this.config.cwd }, { kind: "pipelineConfig" })];
         }
         const roots = this.config.skillRoots ?? [];
-        const common = roots.find(root => basename(root) === "common-skills" && existsSync(join(root, HILLCLIMB_SKILL, "SKILL.md")));
+        const common = codexSharedRoot(roots);
         // Ask Codex about its native skills before mounting the shared root. A disabled or invalid local copy
         // must not hide the bundled one, and the native discovery path can differ from ~/.codex.
-        if (common) return [initialized, this.request("skills/list", { cwds: [this.config.cwd] }, { kind: "nativeSkills", common })];
+        if (common) return [initialized, this.request(CODEX_SKILLS_LIST, { cwds: [this.config.cwd] }, { kind: "nativeSkills", common })];
         // The plugins' skills first, so the thread starts with them (the answer, or a refusal, starts it).
-        if (roots.length) return [initialized, this.request("skills/extraRoots/set", { extraRoots: [...roots] }, { kind: "skillRoots" })];
+        if (roots.length) return [initialized, this.request(CODEX_SKILLS_MOUNT, { extraRoots: [...roots] }, { kind: "skillRoots" })];
         return [initialized, this.startThread()];
       }
       case "nativeSkills": {
-        const data: unknown = result?.data;
-        const nativeHillclimb = !error && Array.isArray(data) && data.some(entry => {
-          const skills: unknown = entry?.skills;
-          return Array.isArray(skills) && skills.some(skill =>
-            skill?.name === HILLCLIMB_SKILL && skill.scope === "user" && skill.enabled === true);
-        });
         const roots = this.config.skillRoots ?? [];
-        const extraRoots = nativeHillclimb ? withoutSharedHillclimb(roots, call.common) : roots;
+        const extraRoots = codexExtraRoots(roots, call.common, error ? null : result);
         if (!extraRoots.length) return [this.startThread()];
-        return [this.request("skills/extraRoots/set", { extraRoots: [...extraRoots] }, { kind: "skillRoots" })];
+        return [this.request(CODEX_SKILLS_MOUNT, { extraRoots: [...extraRoots] }, { kind: "skillRoots" })];
       }
       case "pipelineConfig": {
         const config = result?.config;

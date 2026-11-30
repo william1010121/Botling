@@ -107,8 +107,9 @@ describe("what the page decides from a view", () => {
     expect(sharedOn({ source: "common", pending: "remove" })).toBe(false);
     expect(sharedOn({ source: "user" })).toBe(false);
     expect(sharedOn({ source: "user", pending: "add" })).toBe(true);
-    expect(canShare({ source: "plugin" })).toBe(false);
-    expect(canShare({ source: "folder" })).toBe(true);
+    expect(canShare({ source: "plugin", where: "botling.report" })).toBe(false);
+    expect(canShare({ source: "folder", where: "special-skills" })).toBe(true);
+    expect(canShare({ source: "user", where: "~/.codex/skills" })).toBe(false);
   });
   it("a bot's choices leave out the shared and the plugins' skills and keep a name no source has", () => {
     const view = { skills: [entry("own"), entry("shared", { source: "common" }), entry("plug", { source: "plugin" }), entry("special", { source: "folder" })] };
@@ -147,9 +148,46 @@ const toggle = (el: HTMLElement, label: string) => el.querySelector(`input[aria-
 
 describe("Settings → Skills page", () => {
   const words = skillsWords("en");
+  it("opens the engine matrix by default and shows the winning source in each cell", async () => {
+    const view = baseView();
+    const skills = [{
+      ...view.skills[0], name: "crazy-scientist-hillclimb",
+      availableFrom: { claude: ["common-skills"], codex: ["~/.codex/skills"], agy: ["common-skills"] },
+    }, {
+      ...view.skills[2], availableFrom: { claude: ["botling.report"] },
+    }];
+    const m = await mount(SkillsSettings, { lang: "en", client: { request: async () => ({ ...view, skills, codexChecked: true }) } as unknown as Client });
+    try {
+      const rows = [...m.el.querySelectorAll("tbody tr")];
+      expect(rows).toHaveLength(2);
+      const labels = (row: Element) => [...row.querySelectorAll(".skill-cell-engine [aria-label]")].map(cell => cell.getAttribute("aria-label"));
+      expect(labels(rows[0]!)).toEqual([
+        "Can use it · Shared in Botling", "Can use it · ~/.codex/skills", "Can use it · Shared in Botling",
+      ]);
+      expect(labels(rows[1]!)).toEqual(["Can use it · Plugin · botling.report", "Cannot use it", "Cannot use it"]);
+      await click(button(m.el, words.lib.sharedList));
+      expect(m.el.querySelector("table")).toBeNull();
+      expect(toggle(m.el, words.sharedToggle("crazy-scientist-hillclimb"))?.checked).toBe(true);
+    } finally { await m.done(); }
+  });
+
+  it.each([undefined, false])("labels unconfirmed Codex availability unknown (%s) and exposes the description on hover", async codexChecked => {
+    const m = await mount(SkillsSettings, { lang: "en", client: { request: async () => baseView({ codexChecked }) } as unknown as Client });
+    try {
+      const row = m.el.querySelector("tbody tr")!;
+      const codex = row.querySelectorAll(".skill-cell-engine")[1]!.firstElementChild!;
+      expect(codex.getAttribute("title")).toBe(words.lib.matrix.unknown);
+      expect(codex.querySelector("svg")).not.toBeNull();
+      expect(m.el.querySelector('[role="status"]')?.textContent).toBe(words.lib.matrix.codexUnknown);
+      const description = row.querySelector(".skill-cell-skill .settings-hint")!;
+      expect(description.getAttribute("title")).toBe(description.textContent);
+    } finally { await m.done(); }
+  });
+
   it("lists the skills by category, with the shared switch on only for shared ones, and none for a plugin's", async () => {
     const m = await mount(SkillsSettings, { client: { request: async () => baseView() } as unknown as Client, lang: "en" });
     try {
+      await click(button(m.el, words.lib.sharedList));
       const headings = [...m.el.querySelectorAll("h3")].map((h) => h.textContent);
       expect(headings).toEqual([words.categories.browser, words.categories.cloud, words.categories.writing]);
       expect(toggle(m.el, words.sharedToggle("ego-browser"))!.checked).toBe(true);
@@ -167,6 +205,7 @@ describe("Settings → Skills page", () => {
       return baseView();
     } } as unknown as Client });
     try {
+      await click(button(m.el, words.lib.sharedList));
       await click(toggle(m.el, words.sharedToggle("colab-ops")));
       expect(calls.filter((c) => c.type === "skills.common")).toEqual([{ type: "skills.common", skill: "colab-ops", op: "add" }]);
       expect(m.el.textContent).toContain(words.pendingTag);
@@ -215,6 +254,7 @@ describe("Settings → Skills page", () => {
       return baseView();
     } } as unknown as Client });
     try {
+      await click(button(m.el, words.lib.sharedList));
       const box = toggle(m.el, words.sharedToggle("colab-ops"))!;
       await act(async () => { box.click(); box.click(); });
       expect(calls.filter((c) => c.type === "skills.common")).toHaveLength(1);
@@ -253,6 +293,7 @@ describe("Settings → Skills page", () => {
       const views: number[] = [];
       const m = await mount(SkillsSettings, { lang: "en", client: { request: async (cmd: Req) => { if (cmd.type === "skills.view") views.push(Date.now()); return answer; } } as unknown as Client });
       try {
+        await click(button(m.el, words.lib.sharedList));
         expect(views).toHaveLength(1);
         await act(async () => { vi.advanceTimersByTime(3_000); });
         expect(views).toHaveLength(2);
@@ -283,6 +324,7 @@ describe("Settings → Skills page", () => {
     // A command whose answer is not a view keeps the view there is and says so.
     const m2 = await mount(SkillsSettings, { lang: "en", client: { request: async (cmd: Req) => (cmd.type === "skills.common" ? { nope: true } : baseView()) } as unknown as Client });
     try {
+      await click(button(m2.el, words.lib.sharedList));
       await click(toggle(m2.el, words.sharedToggle("colab-ops")));
       expect(m2.el.textContent).toContain(words.unavailable);
       expect(toggle(m2.el, words.sharedToggle("colab-ops"))).not.toBeNull();
@@ -291,7 +333,7 @@ describe("Settings → Skills page", () => {
 
   it("speaks Traditional Chinese", async () => {
     const m = await mount(SkillsSettings, { client: { request: async () => baseView({ pending: { add: ["colab-ops"], remove: [], whenIdle: false } }) } as unknown as Client, lang: "zh-Hant" });
-    try { expect(m.el.textContent).toContain("待套用"); expect(m.el.textContent).toContain("瀏覽器"); } finally { await m.done(); }
+    try { await click(button(m.el, "共用設定")); expect(m.el.textContent).toContain("待套用"); expect(m.el.textContent).toContain("瀏覽器"); } finally { await m.done(); }
   });
 });
 

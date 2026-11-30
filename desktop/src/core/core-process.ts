@@ -3,6 +3,7 @@
 // a utility process under Electron or JSON lines on stdio) and Botling 3's server (server/main.ts, `botlingd`), so the
 // two build the same core; what differs is passed in: where events go, the app around it, how secrets are sealed,
 // the plugin host's Node, and the store (2.x: the files; botlingd: server.db).
+import { discoverCodexSkills } from "./agent/codex-skills";
 import { join } from "node:path";
 import { discoverModels, discoveryFailure, modelDiscoveryService } from "./agent/model-discovery";
 import { agyRuntimeStatus, resolveAgyRuntime } from "./agy-runtime-settings";
@@ -253,6 +254,9 @@ export function coreProcessOptions(parts: CoreProcessParts): CoreOptions {
     // Whether Claude's API answers again, while a bot waits for the network (BOTLING_NETWORK_PROBE_URL: another address, for tests).
     networkProbe: () => probeNetwork(env.BOTLING_NETWORK_PROBE_URL || probeEndpoint()),
     engineCli: engineCliFor(env),
+    ...((env.BOTLING_AGENT ?? "fake") === "claude" ? {
+      codexSkills: roots => discoverCodexSkills(env.BOTLING_CODEX_PATH ?? "codex", roots),
+    } : {}),
     codexModels: codexModelsFor(env),
     engineModels: (engine, profile) => queryModels(engine, profile.folder),
     // The library and memory files are watched; these are the slow looks that catch what a watcher missed.

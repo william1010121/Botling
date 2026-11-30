@@ -24,6 +24,7 @@ import type { CodexItem } from "./codex";
 import { AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS, AgyMcpBridge, verifyAgyFileHelper } from "./agy-mcp";
 import { agy15PermissionAction, agySpawnArgs, agyWorkerEnabledTools, buildAgy15PolicyHooks, extractBotlingToolName, isAgy15Command, isSupportedAcpServer, resolveAgyFileHelper, verifyAgy15Signature } from "./agy-worker-policy";
 import { isBotTool } from "../bot-tools";
+import { agySkillSources } from "../plugins/engine-skills";
 import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type TerminateResult } from "../process/tree";
 
 function copySkillTree(src: string, dest: string, visited: Set<string>) {
@@ -60,25 +61,15 @@ export function writeAgySkills(home: string, roots: readonly string[]) {
   if (!roots.length) { rmSync(skillsDir, { recursive: true, force: true }); return; }
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
   const staging = join(configDir, `.skills-staging-${randomUUID()}`);
-  const seen = new Set<string>();
   try {
-    for (const root of roots) {
-      let entries;
-      try { entries = readdirSync(root, { withFileTypes: true }); } catch { continue; }
-      for (const entry of entries) {
-        if (entry.name.startsWith(".") || seen.has(entry.name)) continue;
-        const skillSrc = join(root, entry.name);
-        try {
-          if (!statSync(skillSrc).isDirectory()) continue;
-          if (!statSync(join(skillSrc, "SKILL.md")).isFile()) continue;
-        } catch { continue; }
-        seen.add(entry.name);
-        if (seen.size === 1) mkdirSync(staging, { mode: 0o700 });
-        copySkillTree(skillSrc, join(staging, entry.name), new Set<string>());
-      }
+    let copying = false;
+    for (const { name, folder } of agySkillSources(roots, (root) => root)) {
+      if (!copying) mkdirSync(staging, { mode: 0o700 });
+      copying = true;
+      copySkillTree(folder, join(staging, name), new Set<string>());
     }
     rmSync(skillsDir, { recursive: true, force: true });
-    if (seen.size > 0) renameSync(staging, skillsDir);
+    if (copying) renameSync(staging, skillsDir);
   } finally {
     rmSync(staging, { recursive: true, force: true });
   }

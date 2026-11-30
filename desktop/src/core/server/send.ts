@@ -20,7 +20,7 @@ import { Layout, type BotProfile } from "../store/workspace";
 import { siteToolsFolder } from "../site-tools-guard";
 import { ensureMaintainerSkill, MAINTAINER_SKILLS_PLUGIN } from "../maintainer-skill";
 import { agentContributions, claudeWiring, skillRootsWiring } from "../plugins/agent-contributions";
-import { claudeSkillFolders, COMMON_SKILLS_PLUGIN, commonSkillsRoot, placedSkillRoot } from "../plugins/engine-skills";
+import { claudeSkillFolders, COMMON_SKILLS_PLUGIN, commonSkillsRoot, placedSkillRoot, sourceSkillRoot } from "../plugins/engine-skills";
 import { pluginMcpServers } from "../agent/engine-layer";
 import { resolveActiveExternalMcp } from "../agent/external-mcp";
 import { specialSkillDirs, specialSkillsOf, type SpecialSkillsBot } from "../special-skills";
@@ -293,12 +293,14 @@ export class CoreSend {
   }
 
   /** The path engines are told for a plugin's skill folder (engine-skills.ts `placedSkillRoot`). */
-  skillPlace(plugin: string, root: string): string {
+  skillPlace(plugin: string, root: string, materialize = true): string {
     const command = this.plugins.agentCommands().find((candidate) => candidate.plugin === plugin && candidate.docs);
     if (!command) return root;
     const { folder, overrides } = this.commandSource(command);
     const target = appCommandFolder(folder, command.plugin, command.flag, overrides);
-    return placedSkillRoot(root, command, join(this.options.dataDir, "plugin-guides"), target);
+    return materialize
+      ? placedSkillRoot(root, command, join(this.options.dataDir, "plugin-guides"), target)
+      : sourceSkillRoot(root, command, target);
   }
 
   commandGuide(command: { plugin: string; folder: string; flag: string; docs: string | null }): string {
