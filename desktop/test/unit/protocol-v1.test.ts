@@ -217,17 +217,47 @@ describe("protocol v1: unsubscribe Schema bridge", () => {
     expect(decodeWireFrame('{"t":"unsub","stream":null}', "server", local)).toStrictEqual(expected);
   });
 
-  it("preserves Zod behaviour for objects with inherited keys, symbols or accessors", () => {
-    const input = { t: "unsub", stream, [Symbol("metadata")]: true };
-    const expected = { ok: true, message: MESSAGES.unsub.parse(input) };
-    expect(checkWireMessage(input, "fe", local)).toStrictEqual(expected);
-
-    const inheritedExtra = { __proto__: { extra: true }, t: "unsub", stream };
-    expect(checkWireMessage(inheritedExtra, "fe", local)).toMatchObject({ ok: false, reason: "malformed" });
-
+  it("reads a non-enumerable inherited field only once", () => {
     let reads = 0;
-    const withAccessor = { t: "unsub", get stream() { reads += 1; return stream; } };
-    expect(checkWireMessage(withAccessor, "fe", local)).toStrictEqual(expected);
+    const prototype = Object.defineProperty({}, "stream", {
+      get: () => ++reads === 1 ? null : stream,
+    });
+    const input = { __proto__: prototype, t: "unsub" };
+    expect(checkWireMessage(input, "fe", local)).toMatchObject({ ok: false, reason: "malformed" });
+    expect(reads).toBe(1);
+  });
+
+  it("refuses an enumerable key inherited from Object.prototype", () => {
+    const input = { t: "unsub", stream };
+    const key = "__protocolV1InheritedExtra";
+    Object.defineProperty(Object.prototype, key, { value: true, enumerable: true, configurable: true });
+    let result: ReturnType<typeof checkWireMessage>;
+    try {
+      result = checkWireMessage(input, "fe", local);
+    } finally {
+      Reflect.deleteProperty(Object.prototype, key);
+    }
+    expect(result).toMatchObject({ ok: false, reason: "malformed" });
+  });
+
+  it("ignores symbol keys without invoking their getters", () => {
+    let reads = 0;
+    const input = {
+      t: "unsub",
+      stream,
+      get [Symbol("metadata")]() {
+        reads += 1;
+        return true;
+      },
+    };
+    expect(checkWireMessage(input, "fe", local)).toStrictEqual({ ok: true, message: { t: "unsub", stream } });
+    expect(reads).toBe(0);
+  });
+
+  it("reads an own accessor only once", () => {
+    let reads = 0;
+    const input = { t: "unsub", get stream() { return ++reads === 1 ? null : stream; } };
+    expect(checkWireMessage(input, "fe", local)).toMatchObject({ ok: false, reason: "malformed" });
     expect(reads).toBe(1);
   });
 });
