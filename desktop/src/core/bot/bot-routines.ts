@@ -19,10 +19,15 @@ import type { BotContext } from "./context";
 import type { BotOptions } from "./types";
 import { clip, iso, routinesKey } from "./view-functions";
 
-export class BotRoutines {
-  constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
+/** What `BotRoutines` borrows from the `Bot` it belongs to: exactly these members. */
+export type RoutinesHost = Readonly<Pick<Bot, "readOnly" | "problem" | "shuttingDown" | "notice" | "add" | "deliverTo">> & {
+  readonly group: Pick<Bot["group"], "prepareDelivery">;
+};
 
-  // ---- Bridge: the names borrowed from `Bot` (one line each) ----
+export class BotRoutines {
+  constructor(private readonly host: RoutinesHost, private readonly ctx: BotContext) {}
+
+  // ---- Bridge: the names borrowed from the shared context and from the host (`RoutinesHost`), one line each ----
   private get options(): BotOptions { return this.ctx.options; }
   private get store(): BotStore { return this.ctx.store; }
   private get engine(): Engine { return this.ctx.engine; }
@@ -36,7 +41,7 @@ export class BotRoutines {
   private get shuttingDown() { return this.host.shuttingDown; }
   private notice(text: string) { this.host.notice(text); }
   private add(record: ChatRecord) { this.host.add(record); }
-  private deliverTo(...args: Parameters<Bot["deliverTo"]>) { return this.host.deliverTo(...args); }
+  private deliverTo(...args: Parameters<RoutinesHost["deliverTo"]>) { return this.host.deliverTo(...args); }
 
   // ---- Moved from `Bot`: the fields it owns ----
 
