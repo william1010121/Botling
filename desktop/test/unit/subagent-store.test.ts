@@ -6,7 +6,9 @@ import { tempDir } from "../helpers";
 import { BOT_STORES, useBotStores } from "../bot-store-impls";
 import { BotStore } from "../../src/core/store/bot-store";
 import { INDEX_FORMAT, SubagentStore, foldLines, subagentFileName } from "../../src/core/store/subagent-store";
-import { SubagentBook } from "../../src/core/subagents";
+import { readSubagent, SubagentBook } from "../../src/core/subagents";
+import { subagentView } from "../../src/core/bot/view-functions";
+import { SubagentView } from "../../src/contract";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
@@ -285,4 +287,46 @@ it("a settled worker given a new run comes back to the left column (socrate/boar
   // A record saved by an older build (settled before its newer run began) reads as not settled.
   const old = new SubagentBook([{ ...base, status: "running", startedAt: 10, runStartedAt: 40, dismissedAt: 30, steps: [] }]);
   expect(old.rows("claude")[0]).toMatchObject({ status: "running", settled: false });
+});
+
+
+it("PROBE-1 resumes a settled, interrupted worker as a new segment in the same run", () => {
+  const base = { id: "w", description: "Worker", type: "codex-worker", prompt: "Go", background: true };
+  const execution = { run: 1, ownerSessionId: null, threadId: null, turnId: null };
+  const book = new SubagentBook();
+  book.started({ ...base, execution }, 10);
+  // The ledger projection at app startup shows an interrupted worker as stopped.
+  book.project("w", { status: "stopped", endedAt: 20, result: null }, 20);
+  book.settle("w", true, 25);
+  expect(book.rows("codex")[0]).toMatchObject({ status: "stopped", settled: true });
+
+  expect(book.started({ ...base, execution: { ...execution, segment: 1 } }, 30)).toBe(true);
+  expect(book.rows("codex")[0]).toMatchObject({ status: "running", settled: false, endedAt: null });
+  expect(book.get("w")?.dismissedAt).toBeUndefined();
+  // Codex can fill in thread and turn IDs after the segment's opening event.
+  const withThread = { ...execution, threadId: "t", turnId: "turn" };
+  expect(book.execution("w", withThread)).toBe(true);
+  expect(book.get("w")?.execution).toEqual({ ...withThread, segment: 1 });
+  expect(SubagentView.parse(subagentView(book.get("w")!, "Bot", book, "codex")).execution).toEqual(withThread);
+
+  book.project("w", { status: "completed", endedAt: 40, result: "done" }, 40);
+  book.settle("w", true, 45);
+  const dir = folder();
+  new BotStore(dir).commitSubagents(book.list);
+  const record = readSubagent(new SubagentStore(dir).load()[0])!;
+  const reloaded = new SubagentBook([record]);
+  expect(record.execution).toEqual({ ...withThread, segment: 1 });
+  expect(reloaded.started({ ...base, execution: { ...execution, segment: 1 } }, 50)).toBe(false);
+  expect(reloaded.started({ ...base, execution }, 50)).toBe(false);
+  expect(reloaded.rows("codex")[0]).toMatchObject({ status: "completed", settled: true });
+});
+
+it("S1 ignores a late start from an older run even if it has a higher segment", () => {
+  const base = { id: "w", description: "Worker", type: "codex-worker", prompt: "Go", background: true };
+  const execution = { run: 2, ownerSessionId: null, threadId: "new", turnId: null };
+  const book = new SubagentBook();
+  book.started({ ...base, execution }, 10);
+  const before = structuredClone(book.get("w"));
+  expect(book.started({ ...base, prompt: "old", execution: { ...execution, run: 1, segment: 3, threadId: "old" } }, 20)).toBe(false);
+  expect(book.get("w")).toEqual(before);
 });

@@ -219,6 +219,23 @@ describe("what is kept", () => {
     expect(railWorkerItems(snapshot, NOW, marks({ viewed: readViewedWorkers(NOW) }))).toEqual([]);
   });
 
+  it("K5 does not relist a seen completion using a restore from an earlier run", () => {
+    const stale = done("w", { endedAt: NOW - MIN, unsettledAt: NOW - 2 * MIN });
+    const snapshot = bot({ id: "b", subagentRows: [stale] });
+    expect(railWorkerItems(snapshot, NOW, marks({ viewed: legacyViewed("w") }))).toEqual([]);
+  });
+
+  it("K9 preserves both windows' marks when both start from the same stored snapshot", () => {
+    const windowA = readViewedWorkers(NOW);
+    const windowB = readViewedWorkers(NOW);
+    const rows = [done("a"), done("b")];
+    markViewed(windowA, "b", [rows[0]!], NOW);
+    markViewed(windowB, "b", [rows[1]!], NOW);
+    const reloaded = readViewedWorkers(NOW);
+    expect(reloaded.completions.size).toBe(2);
+    expect(railWorkerItems(bot({ id: "b", subagentRows: rows }), NOW, marks({ viewed: reloaded }))).toEqual([]);
+  });
+
   it("remembers the cutoff for the first start", () => {
     expect(readRailSince(NOW)).toBe(NOW);
     expect(readRailSince(NOW + 10 * MIN)).toBe(NOW);

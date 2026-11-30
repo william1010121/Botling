@@ -71,6 +71,17 @@ describe("launch and begin", () => {
     expect(core.running).toEqual([task_id]);
   });
 
+  it("publishes the next segment when recovering the same run after a restart", async () => {
+    const { core, store } = setup();
+    const { task_id } = await core.handoff("claude-process", { instructions: "Go" });
+    const resumed = setup({ store, restarted: () => new Set([task_id]) });
+    expect(store.get(task_id)).toMatchObject({ run: 1, status: "interrupted", interruptedBy: "restart" });
+
+    expect(await resumed.core.resumeRun(task_id, "Continue")).toMatchObject({ ok: true, run: 1 });
+    expect(store.get(task_id)).toMatchObject({ run: 1, segment: 1, status: "running" });
+    expect(resumed.items.find((item) => item.kind === "subagentStarted")).toMatchObject({ id: task_id, execution: { run: 1, segment: 1 } });
+  });
+
   it("a start the adapter refuses is undone: the new worker is forgotten, a follow-up goes back to its last state", async () => {
     const { core, adapter, store } = setup();
     adapter.failStart = "No start now.";

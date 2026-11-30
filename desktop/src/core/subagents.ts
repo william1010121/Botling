@@ -32,6 +32,8 @@ export interface SubagentRuntime {
 
 export interface SubagentExecution {
   run: number;
+  /** The ledger's restart segment. Absent on the first segment and in older records. */
+  segment?: number;
   ownerSessionId: string | null;
   threadId: string | null;
   turnId: string | null;
@@ -171,7 +173,8 @@ export function readExecution(value: unknown): SubagentExecution | undefined {
   const raw = value as Record<string, unknown>;
   if (typeof raw.run !== "number" || !Number.isSafeInteger(raw.run) || raw.run < 1) return;
   const text = (key: string) => typeof raw[key] === "string" ? (raw[key] as string).slice(0, 200) : null;
-  return { run: raw.run, ownerSessionId: text("ownerSessionId"), threadId: text("threadId"), turnId: text("turnId") };
+  const segment = typeof raw.segment === "number" && Number.isSafeInteger(raw.segment) && raw.segment > 0 ? raw.segment : undefined;
+  return { run: raw.run, ...(segment === undefined ? {} : { segment }), ownerSessionId: text("ownerSessionId"), threadId: text("threadId"), turnId: text("turnId") };
 }
 
 /** Its tool calls so far (`Subagent.toolCount`). */
@@ -299,12 +302,18 @@ export class SubagentBook {
   started(item: { id: string; description: string; type: string | null; prompt: string; background: boolean; agentID?: string; execution?: SubagentExecution; previousRunEnd?: PreviousRunEnd; group?: string }, now = toSwiftDate(), job?: { turnId: string; title: string }): boolean {
     const existing = this.get(item.id) ?? (item.agentID ? this.resolve(item.agentID) : undefined);
     if (existing) {
-      // A managed worker can replay a start after its run has already ended. Only a newer run can reopen it.
-      if (item.execution && existing.execution && (item.execution.run < existing.execution.run
-        || (item.execution.run === existing.execution.run && existing.status !== "running"))) return false;
+      const previous = existing.execution;
+      const execution = item.execution;
+      const sameRun = execution?.run === previous?.run;
+      const segment = execution?.segment ?? 0;
+      const previousSegment = previous?.segment ?? 0;
+      // Ignore stale starts and terminal replays. A restart resume advances the segment of the same run.
+      if (execution && previous && (execution.run < previous.run
+        || (sameRun && (segment < previousSegment || (segment === previousSegment && existing.status !== "running"))))) return false;
+      const advanced = execution && previous && (execution.run > previous.run || (sameRun && segment > previousSegment));
       if(item.agentID)existing.agentID=item.agentID;
       if(item.id!==existing.id)existing.providerCallIDs=[...new Set([...(existing.providerCallIDs??[]),item.id])].slice(-20);
-      if (existing.status !== "running" || (item.execution && existing.execution && item.execution.run !== existing.execution.run)) {
+      if (existing.status !== "running" || advanced) {
         this.sink?.(existing.id, { k: "run", run: {
           execution: existing.execution, prompt: existing.prompt, status: item.previousRunEnd?.status ?? existing.status,
           startedAt: existing.runStartedAt ?? existing.startedAt, endedAt: item.previousRunEnd ? now : existing.endedAt, result: item.previousRunEnd?.result ?? existing.result,
@@ -315,7 +324,7 @@ export class SubagentBook {
         existing.toolCount = 0;
         this.hydrated.add(existing);
         existing.runStartedAt = now;
-        // Settled was for the run that ended: a new run is listed again (settling it again hides it again).
+        // Settled was for the execution that ended. A new run or resume is listed again.
         delete existing.dismissedAt;
         delete existing.result;
         delete existing.endedAt;
@@ -343,7 +352,9 @@ export class SubagentBook {
   execution(id: string, execution: SubagentExecution): boolean {
     const child = this.get(id);
     if (!child || (child.execution && child.execution.run > execution.run)) return false;
-    child.execution = execution;
+    // Adapters fill in the thread/turn after opening. The opening event owns the segment.
+    const segment = child.execution?.run === execution.run ? child.execution.segment : undefined;
+    child.execution = segment === undefined ? execution : { ...execution, segment };
     return true;
   }
 

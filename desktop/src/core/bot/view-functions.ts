@@ -173,6 +173,7 @@ export function subagentView(subagent: SubagentRecord, owner: string, book: Suba
   const text = (value: unknown) => typeof value === "string" && value.trim() ? clip(value.trim(), 200) : null;
   const runs = history?.runs ?? [];
   const current = history?.steps ?? subagent.steps;
+  const execution = subagent.execution;
   return {
     id: subagent.id.slice(0, 200),
     title: clip(subagent.description || "Subagent", 400) ?? "Subagent",
@@ -186,7 +187,7 @@ export function subagentView(subagent: SubagentRecord, owner: string, book: Suba
     outputTokens: reportedOutputTokens(subagent),
     tokenSpeed: speedView(readTotals(subagent.speed)),
     waitingOn: book.waitOf(subagent),
-    execution: subagent.execution ?? null,
+    execution: execution ? { run: execution.run, ownerSessionId: execution.ownerSessionId, threadId: execution.threadId, turnId: execution.turnId } : null,
     prompt: clip(subagent.prompt, 20_000) ?? "",
     steps: [
       ...runs.flatMap(({ run, steps }, index) => {
