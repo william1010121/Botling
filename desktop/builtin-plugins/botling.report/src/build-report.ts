@@ -8,19 +8,6 @@ import { dirname, extname, resolve, sep } from "node:path";
 import { mathCss, typesetHtml } from "./lib/math";
 import { renderDiagram } from "./diagram";
 
-/** Common technical acronyms that do not require first-use definition. */
-export const ACRONYM_WHITELIST = new Set([
-  "HTML", "CSS", "JS", "TS", "JSON", "YAML", "TOML", "XML", "SVG", "PNG", "JPG", "JPEG", "WEBP", "GIF",
-  "PDF", "CSV", "TSV", "API", "CLI", "GUI", "TUI", "UI", "UX", "URL", "URI", "HTTP", "HTTPS", "RPC",
-  "IPC", "TCP", "UDP", "TLS", "SSL", "SSH", "DNS", "SQL", "DOM", "MIME", "UTF", "ASCII", "CJK", "DPI",
-  "RGB", "RGBA", "KB", "MB", "GB", "TB", "MS", "NS", "FPS", "CPU", "GPU", "RAM", "SSD", "HDD", "OS",
-  "PID", "EOF", "TTY", "PTY", "OK", "PR", "CI", "CD", "QA", "ID", "UUID", "SHA", "MD5", "HMAC", "AES",
-  "RSA", "JWT", "AI", "ML", "LLM", "MCP", "ACP", "SDK", "IDE", "NPM", "NODE", "CJS", "ESM", "KPI",
-  "FAQ", "TBD", "WIP", "SLA", "SLO", "P50", "P90", "P95", "P99", "SD", "SE", "IO", "AB", "WKWebView",
-  "KaTeX", "LaTeX", "MacOS", "macOS", "iOS", "GitHub", "GitLab", "SQLite", "WebView", "TypeScript",
-  "JavaScript", "Markdown", "Electron", "Chromium", "Python", "Botling",
-]);
-
 const MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
   ".jpg": "image/jpeg",
@@ -124,13 +111,6 @@ function stripTags(markup: string): string {
   return unescHtml(markup.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
 }
 
-/** Approximate CJK character units (CJK/fullwidth = 1, ASCII = 0.45). */
-function cjkUnits(val: string): number {
-  let n = 0;
-  for (const ch of val) n += ch.charCodeAt(0) > 0x2e80 ? 1 : 0.45;
-  return n;
-}
-
 /** Resolve a local asset path strictly inside `rootReal` (L-001: realpathSync.native containment). */
 function resolveInside(rootReal: string, relPath: string, kind: string): { path?: string; error?: string } {
   const trimmed = relPath.trim();
@@ -177,33 +157,6 @@ function readInside(rootReal: string, relPath: string, checkedReal: string, kind
   } finally {
     if (fd !== null) closeSync(fd);
   }
-}
-
-/** Check whether a <table> is a symbol-only capability matrix (allowed in the main body). */
-function isSymbolOnlyMatrix(tableHtml: string): boolean {
-  const cells = [...tableHtml.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)];
-  if (cells.length === 0) return false;
-  for (const cell of cells) {
-    const plain = stripTags(cell[1] ?? "");
-    if (!plain) continue;
-    if (/\d/.test(plain)) return false;
-    if (!/^[●○◐◑◒◓✓✔✗✘✕×—–\-·•/|\s]+$/.test(plain)) return false;
-  }
-  return true;
-}
-
-function isWhitelistedAcronym(token: string): boolean {
-  if (ACRONYM_WHITELIST.has(token)) return true;
-  if (token.endsWith("s") && ACRONYM_WHITELIST.has(token.slice(0, -1))) return true;
-  return false;
-}
-
-function hasBracketDefinition(haystack: string, token: string): boolean {
-  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // Matches: 中文詞（ABC）, 中文詞 (ABC), 中文詞（ABC 說明）, ABC（中文解釋）, ABC (explanation)
-  const reBefore = new RegExp(`[（(][^）)]{0,24}\\b${escaped}\\b[^）)]{0,24}[）)]`);
-  const reAfter = new RegExp(`\\b${escaped}[^\\s（(]{0,3}\\s*[（(][^）)]{1,60}[）)]`);
-  return reBefore.test(haystack) || reAfter.test(haystack);
 }
 
 export interface BuildReportOptions {
@@ -343,7 +296,7 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
       const info = parsePngInfo(bytes);
       if (info && info.widthPx > 0) {
         const widthIn = info.widthPx / info.dpiX;
-        const displayScale = Math.min(1, 916 / info.widthPx);
+        const displayScale = Math.min(1, 772 / info.widthPx);
         const estTextPx = (11.5 / 72) * info.dpiX * displayScale;
         if (widthIn > 9.5) {
           addWarn(`figure "${rawSrc}" is ~${widthIn.toFixed(1)} in wide (set figsize width ≤ 9 in; warns above 9.5 in after tight cropping)`);
@@ -370,61 +323,11 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
     return `<div${nextAttrs}>${inner}</div>`;
   });
 
-  // 5. Typeset offline math with KaTeX (subsets WOFF2 fonts to only what is used).
-  body = typesetHtml(body);
-  const katexStyle = mathCss(body);
-  const hasMath = katexStyle.length > 0;
-
-  // 6. Editorial & structural checks (warnings, promoted to errors under --strict).
+  // Read the title before KaTeX inserts both visual and accessible representations of a formula.
   const h1Match = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(body);
-  const title = h1Match ? stripTags(h1Match[1] ?? "") : "Botling 報告";
-  if (!h1Match) addWarn("no <h1> title");
-
-  const verdictMatch = /<section\b[^>]*class="[^"]*\bverdict\b[^"]*"[^>]*>[\s\S]*?<\/section>/i.exec(body);
-  const verdictHtml = verdictMatch?.[0] ?? "";
-  if (!verdictHtml) {
-    addWarn('no verdict card (<section class="verdict">)');
-  } else {
-    const vlineRaw = /<p\b[^>]*class="[^"]*\bvline\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i.exec(verdictHtml)?.[1] ?? "";
-    const first = stripTags(vlineRaw);
-    if (!first) {
-      addWarn("verdict card has no .vline (the one-sentence answer)");
-    } else {
-      if (/^(本報告|本文|為了|We (ran|did|looked)|This (report|page))/i.test(first)) {
-        addWarn(`verdict opens with background, not the answer: "${first.slice(0, 24)}…"`);
-      }
-      const vUnits = cjkUnits(first);
-      if (vUnits > 80) {
-        addWarn(`verdict .vline is longer than ~80 CJK chars (~${Math.round(vUnits)} units); tighten the opening sentence`);
-      }
-    }
-    if (!/\bclass="[^"]*\bvimpact\b/.test(verdictHtml)) addWarn("verdict card has no impact line (.vimpact)");
-    const riskCount = [...verdictHtml.matchAll(/\bclass="[^"]*\bvrisk\b/g)].length;
-    if (riskCount === 0) addWarn("verdict card has no biggest-risk line (.vrisk)");
-    else if (riskCount > 2) addWarn(`verdict card has ${riskCount} .vrisk items (max 2)`);
-    if (!/\bclass="[^"]*\bplan\b/.test(verdictHtml)) addWarn("verdict card has no next steps (.plan)");
-  }
-
-  if (!/<section\b[^>]*class="[^"]*\basks\b/i.test(body)) {
-    addWarn('no asks section (<section class="asks">; write "不需要你處理。" when there is nothing to decide)');
-  }
-
-  const detailsRanges = [...body.matchAll(/<details\b[^>]*class="[^"]*\bmore\b[^"]*"[\s\S]*?<\/details>/gi)].map(
-    (m) => [m.index ?? 0, (m.index ?? 0) + m[0].length] as const,
-  );
-  const inDetails = (idx: number) => detailsRanges.some(([a, b]) => idx >= a && idx < b);
-
-  for (const m of body.matchAll(/<section\b[^>]*class="[^"]*\bsec\b[^"]*"[^>]*>[\s\S]*?<\/section>/gi)) {
-    if (inDetails(m.index ?? 0)) continue;
-    const kicker = stripTags(/class="[^"]*\bkicker\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i.exec(m[0])?.[1] ?? "");
-    const h2 = stripTags(/<h2[^>]*>([\s\S]*?)<\/h2>/i.exec(m[0])?.[1] ?? "");
-    if (!h2) {
-      addWarn(`a section has no takeaway headline (<h2>), kicker "${kicker}"`);
-    } else {
-      if (kicker && h2 === kicker) addWarn(`headline is only the topic: "${h2}"`);
-      if (cjkUnits(h2) > 48) addWarn(`headline longer than ~48 units: "${h2.slice(0, 24)}…"`);
-    }
-  }
+  const heading = h1Match ? stripTags(h1Match[1] ?? "") : "";
+  const title = heading || "Botling 報告";
+  if (!heading) addWarn("no <h1> title");
 
   // Hand-written <svg> check: allow SVGs generated by Botling's native diagram tool only.
   for (const m of body.matchAll(/<svg\b[^>]*>/gi)) {
@@ -439,67 +342,18 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
     if (!/\balt="[^"]+"/i.test(m[0])) addWarn("an <img> has no alt text");
   }
   const figBlocks = [...body.matchAll(/<div\b[^>]*class="[^"]*\bfg\b[^"]*"[^>]*>[\s\S]*?<\/div>/gi)];
-  if (figBlocks.length > 8) addWarn(`${figBlocks.length} charts (max 8)`);
   for (const f of figBlocks) {
     if (!/\bclass="[^"]*\bfg-l\b/.test(f[0]) || !/\bclass="[^"]*\bfg-d\b/.test(f[0])) {
       addWarn("a chart lacks its light (.fg-l) or dark (.fg-d) copy");
     }
   }
 
-  // Max 1 KPI row per page.
-  const kpiRows = [...body.matchAll(/\bclass="[^"]*\bblk-kpi\b/g)].length;
-  if (kpiRows > 1) addWarn(`${kpiRows} KPI rows (.blk-kpi) on the page (max 1)`);
-
-  // Main-body tables (symbol-only capability matrix is allowed), callouts, and bullet lists.
-  let mainTables = 0;
-  for (const m of body.matchAll(/<table\b[\s\S]*?<\/table>/gi)) {
-    if (inDetails(m.index ?? 0)) continue;
-    if (!isSymbolOnlyMatrix(m[0])) mainTables += 1;
-  }
-  if (mainTables > 0) {
-    addWarn(`${mainTables} numeric/prose table(s) in the main part: turn it into a chart, keep only a symbol capability matrix (●○◐), or move it into <details class="more">`);
-  }
-
-  let mainCallouts = 0;
-  for (const m of body.matchAll(/\bclass="[^"]*\bblk-callout\b/g)) {
-    if (!inDetails(m.index ?? 0)) mainCallouts += 1;
-  }
-  if (mainCallouts > 1) addWarn(`${mainCallouts} callouts in the main part (max 1)`);
-
-  for (const m of body.matchAll(/<ul\b[^>]*>[\s\S]*?<\/ul>/gi)) {
-    if (!inDetails(m.index ?? 0) && (m[0].match(/<li\b/gi) ?? []).length > 3) {
-      addWarn("a bullet list in the main part has more than 3 items");
-    }
-  }
-
-  // Acronyms used in verdict card: ignore whitelist, accept glossary <dt> or bracket def anywhere (including inside verdict).
-  if (verdictHtml) {
-    const dtTerms = [...body.matchAll(/<dt[^>]*>([\s\S]*?)<\/dt>/gi)]
-      .map((m) => stripTags(m[1] ?? ""))
-      .join(" ");
-    const glossaryDefs = new Set(dtTerms.match(/\b[A-Z][A-Za-z0-9]*[A-Z][A-Za-z0-9]*\b|\b[A-Z]{2,}\b/g) ?? []);
-    const fullPlain = stripTags(
-      body
-        .replace(/<svg\b[\s\S]*?<\/svg>/gi, " ")
-        .replace(/<code\b[\s\S]*?<\/code>/gi, " ")
-        .replace(/<pre\b[\s\S]*?<\/pre>/gi, " "),
-    );
-    const verdictPlain = stripTags(
-      verdictHtml
-        .replace(/<code\b[\s\S]*?<\/code>/gi, " ")
-        .replace(/<pre\b[\s\S]*?<\/pre>/gi, " "),
-    );
-    const checkedTokens = new Set<string>();
-    for (const m of verdictPlain.matchAll(/\b([A-Z][A-Za-z0-9]*[A-Z][A-Za-z0-9]*|[A-Z]{2,})\b/g)) {
-      const tok = m[1] ?? "";
-      const idx = m.index ?? 0;
-      if (!tok || checkedTokens.has(tok)) continue;
-      if (/\d/.test(verdictPlain[idx - 1] ?? "")) continue; // e.g. 40KB, 12MS
-      checkedTokens.add(tok);
-      if (isWhitelistedAcronym(tok) || glossaryDefs.has(tok)) continue;
-      if (hasBracketDefinition(fullPlain, tok)) continue;
-      addWarn(`"${tok}" is used in the verdict card without a definition (glossary entry or "白話說明（${tok}）")`);
-    }
+  // Typeset offline after checking author markup. KaTeX can emit its own SVG accents.
+  body = typesetHtml(body);
+  const katexStyle = mathCss(body);
+  const hasMath = katexStyle.length > 0;
+  if (body.includes('class="math-error"')) {
+    addWarn("a LaTeX formula could not be rendered; inspect the marked source in the preview");
   }
 
   if (errors.length > 0) {

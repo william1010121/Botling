@@ -8,13 +8,18 @@ import { Worker as ElkWorker } from 'elkjs/lib/elk-worker.min.js';
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
 import { textWidth, wrapText, r1 } from './text';
 
-export type GNode = { id: string; label: string; sub?: string; kind?: string; status?: string };
+export type GNode = { id: string; label: string; sub?: string; kind?: string; status?: string; statusLabel?: string };
 export type GEdge = { from: string; to: string; label?: string; kind?: string };
-export type PlacedNode = GNode & { x: number; y: number; w: number; h: number; lines: string[] };
-export type PlacedEdge = GEdge & { points: Array<[number, number]>; lx?: number; ly?: number; lw?: number };
+export type PlacedNode = GNode & { x: number; y: number; w: number; h: number; lines: string[]; subLines: string[]; statusLines: string[] };
+export type PlacedEdge = GEdge & { points: Array<[number, number]>; labelBox?: { x: number; y: number; w: number; h: number; lines: string[] } };
 export type GraphLayout = { w: number; h: number; nodes: PlacedNode[]; edges: PlacedEdge[] };
 
-export const NODE_FONT = 14, SUB_FONT = 12, LINE = 18;
+const NODE_FONT = 15;
+const SUB_FONT = 12;
+const LABEL_FONT = 13;
+export const LINE = 20;
+export const SUB_LINE = 16;
+export const LABEL_LINE = 17;
 let worker: ElkWorker | null = null;
 function elkLayout(graph: ElkNode): ElkNode {
   let reply: { error?: unknown; data?: ElkNode } | undefined;
@@ -29,57 +34,77 @@ function elkLayout(graph: ElkNode): ElkNode {
   return reply.data;
 }
 
-export function nodeSize(n: GNode, maxW: number): { w: number; h: number; lines: string[] } {
-  const pad = n.kind === 'decision' ? 44 : 28;
-  const lines = wrapText(n.label, NODE_FONT, maxW - pad, 3);
-  const subText = `${n.status ? '進行中' : ''}${n.status && n.sub ? ' · ' : ''}${n.sub ?? ''}`;
-  const textW = Math.max(...lines.map(l => textWidth(l, NODE_FONT)), subText ? textWidth(subText, SUB_FONT) : 0);
-  const w = Math.ceil(Math.min(maxW, Math.max(n.kind === 'start' || n.kind === 'end' ? 72 : 104, textW + pad + (n.status ? 6 : 0))));
-  const h = 22 + lines.length * LINE + (n.sub || n.status ? 16 : 0);
-  return { w, h, lines };
+function nodeSize(node: GNode, maxWidth: number) {
+  const padding = node.kind === 'start' || node.kind === 'end' ? 44 : 32;
+  const innerWidth = maxWidth - padding;
+  const lines = wrapText(node.label, NODE_FONT, innerWidth);
+  const subLines = wrapText(node.sub ?? '', SUB_FONT, innerWidth);
+  const statusLines = wrapText(node.statusLabel ?? '', SUB_FONT, innerWidth);
+  const textWidthPx = Math.max(
+    ...lines.map(line => textWidth(line, NODE_FONT)),
+    ...[...subLines, ...statusLines].map(line => textWidth(line, SUB_FONT)),
+  );
+  const w = Math.ceil(Math.max(98, textWidthPx + padding));
+  const h = 22 + lines.length * LINE + (subLines.length + statusLines.length) * SUB_LINE;
+  return { w, h, lines, subLines, statusLines };
 }
 
 export function layoutGraph(nodes: GNode[], edges: GEdge[], dir: 'LR' | 'TB'): GraphLayout {
-  const maxW = dir === 'LR' ? 176 : 220;
+  const maxW = dir === 'LR' ? 190 : 236;
   const sized = new Map(nodes.map(n => [n.id, nodeSize(n, maxW)]));
+  const labelLines = edges.map(edge => wrapText(edge.label ?? '', LABEL_FONT, 136));
   const graph: ElkNode = elkLayout({
     id: 'root',
     layoutOptions: {
       'elk.algorithm': 'layered',
       'elk.direction': dir === 'LR' ? 'RIGHT' : 'DOWN',
       'elk.edgeRouting': 'ORTHOGONAL',
-      'elk.spacing.nodeNode': '20',
-      'elk.layered.spacing.nodeNodeBetweenLayers': dir === 'LR' ? '44' : '36',
-      'elk.spacing.edgeLabel': '4',
-      'elk.layered.spacing.edgeNodeBetweenLayers': '16',
-      'elk.edgeLabels.inline': 'true',
+      'elk.spacing.nodeNode': '32',
+      'elk.spacing.componentComponent': '30',
+      'elk.layered.spacing.nodeNodeBetweenLayers': dir === 'LR' ? '58' : '42',
+      'elk.layered.spacing.edgeNodeBetweenLayers': '18',
+      'elk.layered.spacing.edgeEdgeBetweenLayers': '12',
+      'elk.spacing.edgeNode': '16',
+      'elk.spacing.edgeEdge': '10',
+      'elk.spacing.edgeLabel': '8',
+      'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
+      'elk.layered.crossingMinimization.greedySwitch.type': 'TWO_SIDED',
       'elk.layered.nodePlacement.strategy': 'BRANDES_KOEPF',
-      'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
-      'elk.padding': '[top=4,left=4,bottom=4,right=4]',
+      'elk.layered.feedbackEdges': 'true',
+      'elk.layered.thoroughness': '12',
+      'elk.padding': '[top=8,left=8,bottom=8,right=8]',
       'elk.randomSeed': '1',
     },
-    children: nodes.map(n => ({ id: n.id, width: sized.get(n.id)!.w, height: sized.get(n.id)!.h })),
+    children: nodes.map(n => ({ id: `node:${n.id}`, width: sized.get(n.id)!.w, height: sized.get(n.id)!.h })),
     edges: edges.map((e, i) => ({
-      id: `e${i}`, sources: [e.from], targets: [e.to],
-      labels: e.label ? [{ text: e.label, width: Math.ceil(textWidth(e.label, 12)) + 12, height: 18 }] : [],
+      id: `e${i}`, sources: [`node:${e.from}`], targets: [`node:${e.to}`],
+      labels: e.label ? [{
+        text: e.label,
+        width: Math.ceil(Math.max(...labelLines[i].map(line => textWidth(line, LABEL_FONT)))) + 14,
+        height: labelLines[i].length * LABEL_LINE + 6,
+        layoutOptions: { 'elk.edgeLabels.placement': 'CENTER' },
+      }] : [],
     })),
   });
   const placed: PlacedNode[] = nodes.map(n => {
-    const c = graph.children!.find(k => k.id === n.id)!;
-    return { ...n, x: r1(c.x!), y: r1(c.y!), w: c.width!, h: c.height!, lines: sized.get(n.id)!.lines };
+    const c = graph.children!.find(k => k.id === `node:${n.id}`)!;
+    return { ...n, ...sized.get(n.id)!, x: r1(c.x!), y: r1(c.y!) };
   });
   const placedEdges: PlacedEdge[] = edges.map((e, i) => {
     const ge = graph.edges!.find(k => k.id === `e${i}`)! as ElkExtendedEdge;
-    const s = ge.sections?.[0];
-    const points: Array<[number, number]> = s ? [[s.startPoint.x, s.startPoint.y], ...(s.bendPoints ?? []).map(p => [p.x, p.y] as [number, number]), [s.endPoint.x, s.endPoint.y]] : [];
+    const section = ge.sections?.[0];
+    if (!section) throw new Error(`elk did not route edge ${i}`);
+    const points = [section.startPoint, ...(section.bendPoints ?? []), section.endPoint]
+      .map(({ x, y }): [number, number] => [r1(x), r1(y)]);
     const lab = ge.labels?.[0];
-    return { ...e, points: points.map(([x, y]) => [r1(x), r1(y)] as [number, number]), ...(lab ? { lx: r1(lab.x!), ly: r1(lab.y!), lw: lab.width } : {}) };
+    const labelBox = lab && { x: r1(lab.x!), y: r1(lab.y!), w: lab.width!, h: lab.height!, lines: labelLines[i] };
+    return { ...e, points, labelBox };
   });
   return { w: Math.ceil(graph.width!), h: Math.ceil(graph.height!), nodes: placed, edges: placedEdges };
 }
 
-/** Orthogonal polyline with rounded corners, ending a few px short so the arrowhead meets the node. */
-export function roundedPath(points: Array<[number, number]>, radius = 8): string {
+/** Soften orthogonal bends while keeping the arrow tip on the destination boundary. */
+export function roundedPath(points: Array<[number, number]>, radius = 4): string {
   if (points.length < 2) return '';
   let d = `M${points[0][0]} ${points[0][1]}`;
   for (let i = 1; i < points.length - 1; i++) {
@@ -89,8 +114,6 @@ export function roundedPath(points: Array<[number, number]>, radius = 8): string
     const bx = x + Math.sign(nx - x) * r, by = y + Math.sign(ny - y) * r;
     d += `L${r1(ax)} ${r1(ay)}Q${x} ${y} ${r1(bx)} ${r1(by)}`;
   }
-  const [lx, ly] = points[points.length - 1], [qx, qy] = points[points.length - 2];
-  const len = Math.hypot(lx - qx, ly - qy) || 1;
-  d += `L${r1(lx - ((lx - qx) / len) * 2)} ${r1(ly - ((ly - qy) / len) * 2)}`;
-  return d;
+  const [x, y] = points[points.length - 1];
+  return d + `L${x} ${y}`;
 }

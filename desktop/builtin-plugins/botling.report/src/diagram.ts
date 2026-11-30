@@ -1,11 +1,11 @@
 // Native flowchart & sequence diagram renderer for botling.report.
 // Turns a small declarative JSON (nodes/edges or actors/messages) into a standalone,
-// theme-aware inline SVG using Botling's existing ELK graph layout (core/graph.ts),
+// theme-aware inline SVG using the report plugin's ELK graph layout,
 // so report writers never hand-compute coordinates or hand-write SVGs.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { layoutGraph, LINE, roundedPath, type GEdge, type GNode, type PlacedNode } from "./lib/graph";
+import { layoutGraph, LINE, SUB_LINE, LABEL_LINE, roundedPath, type GEdge, type GNode, type PlacedNode } from "./lib/graph";
 import { labels, statusEnum, statusTone, type Lang, type Status } from "./lib/i18n";
 import { r1, textWidth, wrapText } from "./lib/text";
 
@@ -97,10 +97,7 @@ export interface DiagramResult {
 
 function renderFlowNodeShape(n: PlacedNode): string {
   const { w, h } = n;
-  if (n.kind === "decision") {
-    return `<polygon class="nb" points="10,0 ${r1(w - 10)},0 ${r1(w)},${r1(h / 2)} ${r1(w - 10)},${r1(h)} 10,${r1(h)} 0,${r1(h / 2)}"/>`;
-  }
-  const rx = n.kind === "start" || n.kind === "end" ? r1(h / 2) : 12;
+  const rx = n.kind === "start" || n.kind === "end" ? 16 : 9;
   return `<rect class="nb" width="${r1(w)}" height="${r1(h)}" rx="${rx}"/>`;
 }
 
@@ -141,7 +138,10 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
   const sample = [parsed.title ?? "", ...gNodes.map((n) => `${n.label} ${n.sub ?? ""}`)].join(" ");
   const lang = detectLang(sample, parsed.lang);
   const dict = labels[lang];
-  const graph = layoutGraph(gNodes, gEdges, dir);
+  const graph = layoutGraph(gNodes.map(n => ({
+    ...n,
+    statusLabel: n.status && Object.hasOwn(dict.status, n.status) ? dict.status[n.status as Status] : undefined,
+  })), gEdges, dir);
   const markerId = `fl-${shortId(JSON.stringify({ dir, gNodes, gEdges }))}-a`;
   const ariaLabel = parsed.title ?? gNodes.map((n) => n.label).join(" → ");
 
@@ -150,7 +150,7 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
     `<svg xmlns="http://www.w3.org/2000/svg" class="fl wide" data-botling-diagram="flowchart" viewBox="0 0 ${r1(graph.w)} ${r1(graph.h)}" width="${r1(graph.w)}" height="${r1(graph.h)}" style="max-width:${r1(graph.w)}px" role="img" aria-label="${escXml(ariaLabel)}" data-zoom="" tabindex="0">`,
   );
   parts.push(
-    `<defs><marker id="${markerId}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9" class="ah"/></marker></defs>`,
+    `<defs><marker id="${markerId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9" class="ah"/></marker></defs>`,
   );
 
   for (const e of graph.edges) {
@@ -158,38 +158,34 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
     parts.push(`<path class="${cls}" d="${roundedPath(e.points)}" marker-end="url(#${markerId})"/>`);
   }
 
-  for (const e of graph.edges) {
-    if (e.label && e.lx !== undefined && e.ly !== undefined && e.lw !== undefined) {
-      parts.push(
-        `<g class="el" transform="translate(${r1(e.lx)} ${r1(e.ly)})"><rect width="${r1(e.lw)}" height="18" rx="6"/><text x="${r1(e.lw / 2)}" y="13" text-anchor="middle">${escXml(e.label)}</text></g>`,
-      );
-    }
+  for (const { labelBox } of graph.edges) {
+    if (!labelBox) continue;
+    const { x, y, w, h, lines } = labelBox;
+    parts.push(`<g class="el" transform="translate(${x} ${y})"><rect width="${w}" height="${h}" rx="5"/>`);
+    lines.forEach((line, i) => {
+      parts.push(`<text x="${r1(w / 2)}" y="${16 + i * LABEL_LINE}" text-anchor="middle">${escXml(line)}</text>`);
+    });
+    parts.push("</g>");
   }
 
   for (const n of graph.nodes) {
     const status = n.status as Status | undefined;
     const tone = status && Object.hasOwn(statusTone, status) ? statusTone[status] : "none";
-    const centered = n.kind === "decision" || n.kind === "start" || n.kind === "end";
-    const tx = centered ? r1(n.w / 2) : 16;
-    const anchor = centered ? "middle" : "start";
-    const top = 25;
     const hot = status === "blocked" || status === "risk" ? " hot" : "";
-    parts.push(`<g class="nd k-${n.kind ?? "step"} t-${tone}${hot}" transform="translate(${r1(n.x)} ${r1(n.y)})">`);
+    const x = r1(n.w / 2);
+    parts.push(`<g class="nd k-${n.kind ?? "step"} t-${tone}${hot}" transform="translate(${n.x} ${n.y})">`);
     parts.push(renderFlowNodeShape(n));
-    if (status && !centered) {
-      parts.push(`<rect class="sb" x="0" y="10" width="3" height="${r1(n.h - 20)}" rx="1.5"/>`);
-    }
     n.lines.forEach((line, i) => {
-      parts.push(`<text class="nt" x="${tx}" y="${r1(top + i * LINE)}" text-anchor="${anchor}">${escXml(line)}</text>`);
+      parts.push(`<text class="nt" x="${x}" y="${26 + i * LINE}" text-anchor="middle">${escXml(line)}</text>`);
     });
-    if (n.sub || status) {
-      const subY = r1(top + n.lines.length * LINE + 1);
-      const statusSpan = status && Object.hasOwn(dict.status, status)
-        ? `<tspan class="sc">${escXml(dict.status[status])}</tspan>`
-        : "";
-      const sep = statusSpan && n.sub ? " · " : "";
-      const subEsc = n.sub ? escXml(n.sub) : "";
-      parts.push(`<text class="ns" x="${tx}" y="${subY}" text-anchor="${anchor}">${statusSpan}${sep}${subEsc}</text>`);
+    let y = 24 + n.lines.length * LINE;
+    for (const line of n.subLines) {
+      parts.push(`<text class="ns" x="${x}" y="${y}" text-anchor="middle">${escXml(line)}</text>`);
+      y += SUB_LINE;
+    }
+    for (const line of n.statusLines) {
+      parts.push(`<text class="ns sc" x="${x}" y="${y}" text-anchor="middle">${escXml(line)}</text>`);
+      y += SUB_LINE;
     }
     parts.push("</g>");
   }
@@ -201,7 +197,7 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
 interface NormalizedActor {
   id: string;
   label: string;
-  sub?: string;
+  subLines: string[];
   lines: string[];
   boxW: number;
   boxH: number;
@@ -214,13 +210,14 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
     const label = typeof raw === "string" ? raw : (raw.label ?? raw.name ?? raw.id ?? `Actor ${idx + 1}`);
     const id = typeof raw === "string" ? raw : (raw.id ?? raw.name ?? label);
     const sub = typeof raw === "string" ? undefined : raw.sub;
-    const lines = wrapText(label, 13.5, 148, 2);
-    const maxLineW = Math.max(...lines.map((l) => textWidth(l, 13.5)), sub ? textWidth(sub, 11.5) : 0);
-    const boxW = Math.max(108, Math.min(184, Math.ceil(maxLineW + 26)));
-    const boxH = 16 + lines.length * 17 + (sub ? 15 : 0);
+    const lines = wrapText(label, 14, 146);
+    const subLines = wrapText(sub ?? "", 12, 146);
+    const maxLineW = Math.max(...lines.map(l => textWidth(l, 14)), ...subLines.map(l => textWidth(l, 12)));
+    const boxW = Math.max(112, Math.ceil(maxLineW + 26));
+    const boxH = 20 + lines.length * 18 + subLines.length * 16;
     if (!actorIndex.has(id)) actorIndex.set(id, idx);
     if (!actorIndex.has(label)) actorIndex.set(label, idx);
-    return { id, label, ...(sub ? { sub } : {}), lines, boxW, boxH };
+    return { id, label, subLines, lines, boxW, boxH };
   });
 
   const resolveActor = (ref: string | number, field: string, stepIdx: number): number => {
@@ -252,12 +249,12 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
   const n = actors.length;
   const gaps = new Array<number>(Math.max(0, n - 1)).fill(0);
   for (let i = 0; i < n - 1; i++) {
-    gaps[i] = Math.max(152, (actors[i]!.boxW + actors[i + 1]!.boxW) / 2 + 28);
+    gaps[i] = Math.max(160, (actors[i]!.boxW + actors[i + 1]!.boxW) / 2 + 28);
   }
   for (const m of resolved) {
     if (m.kind !== "note" && Math.abs(m.to - m.from) === 1) {
       const lo = Math.min(m.from, m.to);
-      const needed = Math.min(240, Math.ceil(textWidth(m.label, 12.5) + 46));
+      const needed = Math.min(240, Math.ceil(textWidth(m.label, 13) + 40));
       if (needed > gaps[lo]!) gaps[lo] = needed;
     }
   }
@@ -274,7 +271,6 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
 
   // Layout each step vertically.
   interface PlacedStep {
-    idx: number;
     y: number;
     h: number;
     from: number;
@@ -282,7 +278,6 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
     kind: "call" | "reply" | "note";
     tone: string;
     lines: string[];
-    statusText?: string;
   }
   const placed: PlacedStep[] = [];
   let curY = lifeTop + 26;
@@ -295,13 +290,13 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
         ? 150
         : Math.max(120, Math.abs(cx[m.to]! - cx[m.from]!) - 30);
     const fullLabel = statusText ? `${m.label}（${statusText}）` : m.label;
-    const lines = wrapText(fullLabel, 12.5, spanPx, 2);
+    const lines = wrapText(fullLabel, 13, Math.min(260, spanPx));
     const h = m.kind === "note"
       ? 22 + lines.length * 16 + 14
       : m.from === m.to
         ? 26 + lines.length * 16 + 18
         : 18 + lines.length * 16 + 14;
-    placed.push({ idx: i + 1, y: curY, h, from: m.from, to: m.to, kind: m.kind, tone: m.tone, lines, statusText });
+    placed.push({ y: curY, h, from: m.from, to: m.to, kind: m.kind, tone: m.tone, lines });
     curY += h;
   }
 
@@ -336,14 +331,14 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
       const bx = r1(cx[i]! - a.boxW / 2);
       parts.push(`<g class="sq-actor" transform="translate(${bx} ${r1(y)})">`);
       parts.push(`<rect class="sq-ab" width="${r1(a.boxW)}" height="${r1(headerH)}" rx="10"/>`);
-      const textBlockH = a.lines.length * 17 + (a.sub ? 14 : 0);
+      const textBlockH = a.lines.length * 18 + a.subLines.length * 16;
       const startY = (headerH - textBlockH) / 2 + 13;
       a.lines.forEach((line, li) => {
-        parts.push(`<text class="sq-at" x="${r1(a.boxW / 2)}" y="${r1(startY + li * 17)}" text-anchor="middle">${escXml(line)}</text>`);
+        parts.push(`<text class="sq-at" x="${r1(a.boxW / 2)}" y="${r1(startY + li * 18)}" text-anchor="middle">${escXml(line)}</text>`);
       });
-      if (a.sub) {
-        parts.push(`<text class="sq-as" x="${r1(a.boxW / 2)}" y="${r1(startY + a.lines.length * 17)}" text-anchor="middle">${escXml(a.sub)}</text>`);
-      }
+      a.subLines.forEach((line, li) => {
+        parts.push(`<text class="sq-as" x="${r1(a.boxW / 2)}" y="${r1(startY + a.lines.length * 18 + li * 16)}" text-anchor="middle">${escXml(line)}</text>`);
+      });
       parts.push("</g>");
     }
   };
@@ -359,15 +354,15 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
   for (const s of placed) {
     const toneCls = s.tone !== "none" ? ` t-${s.tone}` : "";
     if (s.kind === "note") {
-      const noteW = Math.max(130, Math.min(280, Math.ceil(Math.max(...s.lines.map((l) => textWidth(l, 12.5))) + 38)));
+      const noteW = Math.max(130, Math.min(280, Math.ceil(Math.max(...s.lines.map((l) => textWidth(l, 13))) + 38)));
       const noteH = 12 + s.lines.length * 16;
-      const nx = Math.max(12, Math.min(totalW - noteW - 12, cx[s.from]! - noteW / 2));
+      const center = (cx[s.from]! + cx[s.to]!) / 2;
+      const nx = Math.max(12, Math.min(totalW - noteW - 12, center - noteW / 2));
       const ny = s.y;
       parts.push(`<g class="sq-step sq-note${toneCls}">`);
       parts.push(`<rect class="sq-nb" x="${r1(nx)}" y="${r1(ny)}" width="${r1(noteW)}" height="${r1(noteH)}" rx="8"/>`);
       s.lines.forEach((line, li) => {
-        const prefix = li === 0 ? `<tspan class="sq-num">${s.idx} </tspan>` : "";
-        parts.push(`<text class="sq-mt" x="${r1(nx + noteW / 2)}" y="${r1(ny + 17 + li * 16)}" text-anchor="middle">${prefix}${escXml(line)}</text>`);
+        parts.push(`<text class="sq-mt" x="${r1(nx + noteW / 2)}" y="${r1(ny + 17 + li * 16)}" text-anchor="middle">${escXml(line)}</text>`);
       });
       parts.push("</g>");
       continue;
@@ -380,16 +375,18 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
     const mk = markerFor(s.tone);
 
     if (s.from === s.to) {
-      // Self-call loop to the right.
-      const loopW = 34;
+      // Put the loop on the side with room and keep the label inside the SVG.
+      const side = x1 < totalW / 2 ? 1 : -1;
+      const loopW = side * 36;
+      const labelX = x1 + side * 10;
+      const anchor = side === 1 ? "start" : "end";
       const lyTop = s.y + s.lines.length * 16 + 4;
       const lyBot = lyTop + 20;
       parts.push(`<g class="sq-step${toneCls}">`);
       s.lines.forEach((line, li) => {
-        const prefix = li === 0 ? `<tspan class="sq-num">${s.idx} </tspan>` : "";
-        parts.push(`<text class="sq-mt" x="${r1(x1 + 8)}" y="${r1(s.y + 13 + li * 16)}" text-anchor="start">${prefix}${escXml(line)}</text>`);
+        parts.push(`<text class="sq-mt" x="${r1(labelX)}" y="${r1(s.y + 13 + li * 16)}" text-anchor="${anchor}">${escXml(line)}</text>`);
       });
-      parts.push(`<path class="${lineCls}" d="M ${r1(x1)} ${r1(lyTop)} H ${r1(x1 + loopW)} V ${r1(lyBot)} H ${r1(x1 + 3)}" marker-end="url(#${mk})"/>`);
+      parts.push(`<path class="${lineCls}" d="M ${r1(x1)} ${r1(lyTop)} H ${r1(x1 + loopW)} V ${r1(lyBot)} H ${r1(x1 + side * 3)}" marker-end="url(#${mk})"/>`);
       parts.push("</g>");
       continue;
     }
@@ -401,12 +398,11 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
     const endX = x2 - dirSign * 6;
     parts.push(`<g class="sq-step${toneCls}">`);
     // Subtle pill behind label so vertical lifelines crossed by multi-hop messages stay clean.
-    const labelW = Math.ceil(Math.max(...s.lines.map((l) => textWidth(l, 12.5))) + 24);
+    const labelW = Math.ceil(Math.max(...s.lines.map((l) => textWidth(l, 13))) + 24);
     const labelH = s.lines.length * 16 + 4;
     parts.push(`<rect class="sq-lbg" x="${r1(midX - labelW / 2)}" y="${r1(s.y - 1)}" width="${r1(labelW)}" height="${r1(labelH)}" rx="4"/>`);
     s.lines.forEach((line, li) => {
-      const prefix = li === 0 ? `<tspan class="sq-num">${s.idx} </tspan>` : "";
-      parts.push(`<text class="sq-mt" x="${r1(midX)}" y="${r1(s.y + 12 + li * 16)}" text-anchor="middle">${prefix}${escXml(line)}</text>`);
+      parts.push(`<text class="sq-mt" x="${r1(midX)}" y="${r1(s.y + 12 + li * 16)}" text-anchor="middle">${escXml(line)}</text>`);
     });
     parts.push(`<line class="${lineCls}" x1="${r1(startX)}" y1="${r1(arrowY)}" x2="${r1(endX)}" y2="${r1(arrowY)}" marker-end="url(#${mk})"/>`);
     parts.push("</g>");

@@ -7,7 +7,7 @@ description: "Write a standalone Botling report page as free-form HTML inside Bo
 
 A report page is made ONLY when the user explicitly asks for a report or a page, or after you asked in the chat ("Do you want this as a report page?") and they said yes — never on your own, however long or visual the result is. Without that, keep it in chat as text; text still being discussed or explained stays short in chat.
 
-The page opens with one sentence that answers the user's question ("You asked X; the answer is Y"); if it cannot, do not make a page — answer in chat.
+Open with what the reader needs to understand or decide, then choose a structure for the topic using the guide.
 
 Every report page is written as free-form HTML (`body.html`) inside Botling's fixed shell (`shell.html`, which handles light/dark theme, typography, collapsed details, click-to-zoom, and offline KaTeX math) and assembled with the app's report build command (`--build-report`). Do NOT write custom CSS or `<script>`, and do NOT hand-write SVG charts.
 
@@ -17,7 +17,7 @@ Every report page is written as free-form HTML (`body.html`) inside Botling's fi
 2. **Generate visuals before writing `body.html`:**
    - **Data charts (matplotlib PNG):** write a small `.py` script that reads data from files, then run `python3 '<skill-dir>/kit/mkfig.py' figs/<name> script.py [args...]` (plain `python3`, NOT `python3 -I`) to get `<name>-light.png` and `<name>-dark.png` (144 dpi, quantized).
    - **Flowcharts & sequence diagrams (native inline SVG):** write a small declarative JSON (`nodes`/`edges` or `actors`/`messages`), then reference it in `body.html` with `<div class="fl-wrap" data-diagram="figs/flow.json"></div>` or render it directly with `<report command> --diagram figs/flow.json figs/flow.svg`. Never hand-compute coordinates or hand-write SVG.
-3. **Write `body.html`** (`<main class="rp">…</main>`) following every writing and layout rule in `guide.md`.
+3. **Write `body.html`** (`<main class="rp">…</main>`) using the writing and layout guidance in `guide.md`.
 4. **Assemble and check:** Run the report command your instructions name, exactly as quoted (`env -u ELECTRON_RUN_AS_NODE … --build-report`), passing `body.html` and the output path inside your artifacts folder:
    ```sh
    <report command> body.html /abs/path/artifacts/<english-name>.html
