@@ -162,3 +162,78 @@ a string counts too.
 
 Mutation checks (CS-03 / CS-09) have a fixed harness: `desktop/scripts/mutation/run.mjs` (see its README), for boundary
 diffs only.
+
+## Structure rules and the four report fields
+
+Added 2026-12-01 (prevention practice 2). Every card in the cleanup passed review on its own diff, yet duplicated
+helpers, adapters nobody deleted and proxy targets piled up, because no field of the handoff asked about them. The block
+below goes into every implementer handoff after the common-mistakes checklist, word for word. Answer each line in your
+note's "Structure check" as `done` or `n/a`. Rules that already have a lint rule can shrink to one line later.
+
+```text
+Structure rules (answer each in your note's "Structure check" as done / n/a):
+S1. Reuse first. Before you write a helper longer than 15 lines, a parser, a protocol client,
+    a retry loop, a pending-request map or a file-write routine: read the "Reuse" rows of this
+    card, then search (where.mjs <name>; grep for the raw pattern). Report what you searched,
+    what you found and what you used. If nothing fits and a second caller will need it, put it
+    in the shared place and add its row to docs/one-way.md.
+S2. No third way. If the area has an open migration (docs/migrations.md), new code uses the
+    NEW pattern only. Do not start another pattern. Do not wrap old code in the new form for looks.
+S3. Adds / Removes. List every adapter, shim, mirror, compatibility branch, flag, duplicate
+    type, dependency, table, wire message and doc you add. Each temporary one names its removal
+    trigger and the removal card id. "A later card removes this" without a card id is FIX FIRST.
+S4. Hubs are closed. Add no member to Core, Bot, CoreOptions, the top component of App.tsx or
+    main.ts. A new collaborator declares the small interface it needs (interface XHost, at most
+    8 members) and takes that, never the whole host.
+S5. Boundaries. Plugins import only the plugin SDK. core imports nothing from renderer, main or
+    Web. No new engine-name branch in core/bot or core/server: add a row to ENGINE_CAPABILITIES.
+S6. A rule you write is a check you write. A normative line added to a docs/*.md contract
+    carries [check: <lint rule or test>] or [aspiration].
+S7. Names carry no generation. No v2 / v3 / v4 / new / old / legacy in a new path or identifier.
+S8. Lint numbers only go down. `cd desktop && npm run lint` exits 0 before hand-off. Never raise
+    a baseline; if the card cannot be done without a raise, stop and report.
+S9. Tests assert behavior through the public entry. An assertion on source text, a line count
+    or a private name is an architecture rule: write it as a lint rule, not a test.
+S10. Exit. Report the card's outcome metric and its counter-metric as numbers (before / after).
+```
+
+`docs/one-way.md` (S1) and `docs/migrations.md` (S2, S3) are written by later cards; until a file exists, the reviewer
+reads S1 / S2 against the diff. S1's 15 lines and S4's 8 members are starting values, not measured limits.
+
+Narrow-interface cards (a collaborator takes `XHost = Readonly<Pick<…>>` instead of the whole `Core` / `Bot`): their
+`remote-test.sh <sha> --typecheck-only` runs do not count toward the test budget; the one related-test run still counts
+and `--typecheck` on a test run is still not allowed (user decision 2026-12-01).
+
+### The four report fields
+
+Every worker report (and its progress file) has these four sections, plus the "Structure check" that answers S1–S10.
+Check a file with `cd desktop && npm run lint:report -- <file>` (`scripts/lint/check-report.mjs`; exit 1, one line per
+problem). It fails when a section is missing or empty, when S1–S10 lack `done` / `n/a`, when a temporary item under
+Adds has neither a card id nor `permanent: <reason>`, or when Exit lacks a before → after pair for both numbers.
+`--json` prints the parsed fields; `--ledger` prints the temporary items as JSON rows for the migration ledger.
+
+- **Reuse** — what you searched for before writing any helper longer than 15 lines, parser, protocol client, retry loop,
+  pending-request map or file-write routine (`where.mjs <name>`, grep), what you found, what you used.
+  Example: "Searched `where.mjs ndjsonLines` and grep `split("\n")` in `core/agent`; found `ndjsonLines` in
+  `core/agent/ndjson.ts`; used it, wrote no new splitter."
+- **Adds / Removes** — every adapter, shim, re-export, compatibility branch, flag, duplicate type, dependency, table,
+  wire message and doc you added or removed. Each temporary one names its removal trigger and the removal card id.
+  Example: "Adds: re-export of `foo` from `server.ts` (temporary; trigger: no caller imports it; removal card C14).
+  Removes: the `bridge.ts` mirror."
+- **Exit** — the card's outcome number and its counter-number, before / after.
+  Example: "`host.` uses 42 → 0 and forwarding members in `server.ts` 12 → 12; file lines 944 → 480 and joined
+  declarations 0 → 0."
+- **Docs** — which rule documents, registers or tables your change made wrong, and whether you fixed them or listed them
+  under "Needs".
+  Example: "`docs/engine-contract.md` capability table row for `agy` fixed; `docs/plugin-tiers.md` unaffected."
+
+### Four questions the reviewer adds
+
+The review budget does not change: all four are answered by reading the diff, not by running more tests. A report
+without the four sections and the "Structure check" is refused.
+
+1. Does any function this diff adds already exist in the repo doing the same thing? (Check with the Reuse field and grep,
+   not from memory.)
+2. Is anything missing from Adds? Does every temporary item have a removal card id?
+3. Was the Exit metric reached the lazy way? (For example: lines went down but forwarding lines went up.)
+4. Does this diff make any rule document incorrect?
