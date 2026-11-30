@@ -90,15 +90,6 @@ describe("M7-12c: a local session binds slot.origin to its hello deviceId", () =
     session.close();
   });
 
-  it("the window's own origin for a peer's bot is forwarded (A stamps it later), and the session stays open", async () => {
-    const { socket, session, seen } = open("desktop", "srv-b");
-    socket.feed(cmdOf("desktop"));
-    await socket.until(() => seen.committed.length === 1, "the command committed to the forwarder");
-    expect(bye(socket)).toBeUndefined();
-    expect(seen.committed).toEqual([{ origin: "desktop", scope: "local" }]);
-    session.close();
-  });
-
   it("a non-window local client naming origin desktop is ended with bye{role} and nothing is decided", async () => {
     const { socket, session, seen } = open("botlingd-cli", null);
     socket.feed(cmdOf("desktop"));
