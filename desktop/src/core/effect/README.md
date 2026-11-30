@@ -24,8 +24,8 @@ program has no resource or cancellation in it.
 ## Validation
 
 Zod at every wire/message boundary. Effect Schema only inside an Effect pipeline (typed errors via
-`Schema.TaggedError`). Never both for one message: `protocol/unsub-schema.ts` used to try Effect
-Schema first and fall back to Zod; it is Zod only now.
+`Schema.TaggedError`). Never both for one message (the unsubscribe message once tried Effect
+Schema first and fell back to Zod; it is Zod only now).
 
 ## Writing Effect code
 

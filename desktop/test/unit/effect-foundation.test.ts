@@ -8,7 +8,7 @@ import * as BackgroundWork from "../../src/core/background-work-effect";
 import { workspaceRead } from "../../src/core/app-tools/read";
 import { Logger, fromPromise, getAppRuntime, runPromise, toContractError, toPromise } from "../../src/core/effect";
 import { runTestEffect } from "../../src/core/effect/testing";
-import { runWriterDrain } from "../../src/server/store/writer-effect";
+import { runWriterDrain } from "../../src/server/store/writer-drain";
 import { tempDir } from "../helpers";
 
 vi.mock("node:fs/promises", { spy: true });

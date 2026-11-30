@@ -23,6 +23,7 @@
 //   writes nothing) and that answer must not leave before they are on disk.
 import type { DurabilityGate } from "./connection";
 import type { Db } from "./sqlite";
+import { runWriterDrain } from "./writer-drain";
 
 export interface CommandContext {
   /** 1-based number of the transaction this command runs in. */
@@ -86,11 +87,6 @@ interface Pending {
   reject(error: unknown): void;
 }
 
-// The daemon supplies the loaded driver at scoped acquisition. Direct Writer callers load it on demand.
-function lazyDrain(runBatch: () => boolean): Promise<void> {
-  return import("./writer-effect").then(({ runWriterDrain }) => runWriterDrain(runBatch));
-}
-
 export const MAX_BATCH = 64;
 
 export class Writer {
@@ -104,7 +100,7 @@ export class Writer {
   constructor(
     private readonly db: Db,
     private readonly options: WriterOptions = {},
-    private readonly runDrain = lazyDrain,
+    private readonly runDrain = runWriterDrain,
   ) {
     this.maxBatch = Math.max(1, Math.min(options.maxBatch ?? MAX_BATCH, MAX_BATCH));
   }

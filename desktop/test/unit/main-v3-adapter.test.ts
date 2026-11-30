@@ -254,8 +254,8 @@ describe("snapshots", () => {
     await flush();
     expect(r.link.status.state).toBe("live");
     expect(r.link.cursor(BOT)).toBeNull();
-    // CS-08: the confirmation comes from the fake server's SlotEngine, whose first command through the server Writer waits
-    // for a lazy `import("./writer-effect")` (real module I/O, far longer than any number of flush rounds). Wait for the
+    // CS-08: the confirmation comes from the fake server's SlotEngine, whose commands go through the server Writer's
+    // setImmediate drain (real I/O turns, more than any number of flush rounds). Wait for the
     // outcome event itself; register before the send so it cannot be missed.
     const delivered = new Promise<void>((resolve) => {
       const offOutcome = r.link.on((event) => {
