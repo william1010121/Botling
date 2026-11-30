@@ -6,14 +6,17 @@ import { tempDir } from "../helpers";
 import { BOT_STORES, useBotStores } from "../bot-store-impls";
 import { BotStore } from "../../src/core/store/bot-store";
 import { INDEX_FORMAT, SubagentStore, foldLines, subagentFileName } from "../../src/core/store/subagent-store";
-import { readSubagent, SubagentBook } from "../../src/core/subagents";
+import { readSubagent, SubagentBook, type SubagentRecord } from "../../src/core/subagents";
+import type { StepRecord } from "../../src/core/store/records";
 import { subagentView } from "../../src/core/bot/view-functions";
 import { SubagentView } from "../../src/contract";
 
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 const folder = (name = "subagent-store") => { const root = tempDir(name); roots.push(root); return root; };
-const step = (id: string, extra: object = {}) => ({ id, kind: "tool" as const, tool: "Read", title: id, failed: false, done: true, ...extra });
+const step = (id: string, extra: Partial<StepRecord> = {}): StepRecord => ({ id, kind: "tool", tool: "Read", title: id, failed: false, done: true, ...extra });
+/** A row of the subagent index file: a record without its steps (they live in the step files). */
+type IndexRow = Omit<SubagentRecord, "steps">;
 
 function oldRows() {
   return [
@@ -38,7 +41,7 @@ it("splits an old whole-file history (previous runs and a journal) into the inde
   const original = readFileSync(file);
 
   const store = new BotStore(dir);
-  const rows = store.loadList("subagents.json") as any[];
+  const rows = store.loadList("subagents.json") as IndexRow[];
   expect(rows.map(row => row.id)).toEqual(["a", "tool/use:1", "c"]);
   expect(rows[0]).toMatchObject({ description: "Alpha", result: "A report", unknownKey: { keep: 1 }, toolCount: 2, stepCount: 3, runs: 1 });
   for (const row of rows) { expect(row).not.toHaveProperty("steps"); expect(row).not.toHaveProperty("previousRuns"); }
@@ -113,7 +116,7 @@ it("appends steps, patches and run boundaries to the end of the file: the earlie
     expect(now.length).toBeGreaterThan(before.length);
     before = now;
   };
-  grow(() => book.toolUse({ id: "c1", tool: "Read", title: "Read", detail: "x", parent: "w", input: {} } as any));
+  grow(() => book.toolUse({ id: "c1", tool: "Read", title: "Read", detail: "x", parent: "w", input: {} }));
   grow(() => book.toolResult({ id: "c1", output: "contents", failed: false, parent: "w", launch: null }));
   for (let i = 0; i < 300; i++) grow(() => book.text("w", `word ${i} ${"x".repeat(2000)}`));
   const indexBefore = statSync(index).size;
@@ -142,9 +145,9 @@ it("a step that is not in memory any more is still found by its result, loaded f
   const first = new SubagentBook();
   first.sink = (id, line) => store.stageSubagentLine(id, line);
   first.started({ id: "w", description: "Worker", type: null, prompt: "p", background: true }, 1);
-  first.toolUse({ id: "c1", tool: "Bash", title: "ls", detail: "", parent: "w", input: {} } as any);
+  first.toolUse({ id: "c1", tool: "Bash", title: "ls", detail: "", parent: "w", input: {} });
   store.commitSubagents(first.list);
-  const reopened = impl.open(dir), book = new SubagentBook((reopened.loadList("subagents.json") as any[]).map(row => ({ ...row, steps: [] })));
+  const reopened = impl.open(dir), book = new SubagentBook((reopened.loadList("subagents.json") as IndexRow[]).map(row => ({ ...row, steps: [] })));
   book.sink = (id, line) => reopened.stageSubagentLine(id, line);
   book.loadSteps = id => reopened.readSubagentSteps(id).steps;
   expect(book.get("w")!.steps).toEqual([]);
@@ -197,8 +200,8 @@ it("file names: separators and other unsafe characters never reach the path", ()
 it("files of subagents that left the list are removed; others stay", () => {
   const dir = folder(), store = new BotStore(dir);
   const base = { description: "", prompt: "", status: "completed", background: false, startedAt: 1 };
-  store.stageSubagentLine("keep", { k: "step", step: step("k") as any });
-  store.stageSubagentLine("drop", { k: "step", step: step("d") as any });
+  store.stageSubagentLine("keep", { k: "step", step: step("k") });
+  store.stageSubagentLine("drop", { k: "step", step: step("d") });
   store.commitSubagents([{ id: "keep", ...base }, { id: "drop", ...base }]);
   expect(readdirSync(join(dir, "subagents")).sort()).toEqual(["drop.jsonl", "keep.jsonl"]);
   store.commitSubagents([{ id: "keep", ...base }]);
@@ -207,13 +210,13 @@ it("files of subagents that left the list are removed; others stay", () => {
 
 it("a failed append keeps the lines staged; the retry lands them on a fresh line", () => {
   const dir = folder(), store = new SubagentStore(dir);
-  store.stage("w", { k: "step", step: step("one") as any });
+  store.stage("w", { k: "step", step: step("one") });
   writeFileSync(store.directory, "blocked");
   expect(() => store.flush()).toThrow();
   expect(store.pending).toBe(true);
   rmSync(store.directory); mkdirSync(store.directory);
   appendFileSync(store.pathFor("w"), '{"k":"step","step":{"id":"torn');
-  store.stage("w", { k: "step", step: step("two") as any });
+  store.stage("w", { k: "step", step: step("two") });
   store.flush();
   expect(store.pending).toBe(false);
   expect(store.readSteps("w").steps.map(s => s.id)).toEqual(["one", "two"]);
@@ -238,7 +241,7 @@ it("never trims a subagent another bot owns now (A1), and its steps file survive
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true, routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
   try {
     await core.moveAgent(PROJECT, "task-0", { kind: "bot", botId: OTHER });
-    const bot = (core as any).bots.get(PROJECT);
+    const bot = core.bots.get(PROJECT)!;
     // A new worker starts: the book trims its ended ones to 40, and the commit removes the dropped ones' files.
     bot.subagents.started({ id: "task-new", description: "New", type: "codex-worker", prompt: "p", background: true });
     bot.saveSubagents();
