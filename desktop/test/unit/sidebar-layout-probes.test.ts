@@ -8,7 +8,6 @@ const layout = (over: Partial<RailLayout> = {}): RailLayout => ({ railCollapsed:
 /** What the fake storages have answered or not yet: `tick()` returns when the store has been handed every answer. */
 const answers = pendingPromises();
 const tick = () => answers.drained();
-const storageOf = (get: () => Promise<unknown>): LayoutStorage => ({ get: () => answers.track(get()), set: async () => {} });
 const memory = () => {
   let held: unknown;
   return { get: vi.fn(() => answers.track(Promise.resolve(held))), set: vi.fn((_key: string, value: unknown) => { held = value; return answers.track(Promise.resolve()); }) };
