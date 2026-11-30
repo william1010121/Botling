@@ -85,7 +85,8 @@ describe("Claude's app-managed workers", () => {
     const { turnId } = await c.call({ type: "chat.send", botId: MAIN, text: "/slow" });
     await until(() => c.of("turn.delta").some((e) => (e.event as { turnId: string }).turnId === turnId), { what: "the bot's own slow turn" });
     await c.call({ type: "turn.stop", botId: MAIN, turnId });
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    // The stop is done once the bot's own turn reports it ended; only then is "the worker was left alone" a result.
+    await until(() => c.of("turn.finished").find((e) => (e.event as { turnId: string }).turnId === turnId), { what: "the bot's own turn ended by the stop" });
     expect(alive(worker.pid)).toBe(true);
     expect(subagentUpdates(c).filter((s) => s.id === taskId).at(-1)?.status).toBe("running");
     await c.kill("SIGTERM");

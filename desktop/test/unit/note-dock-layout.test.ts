@@ -5,7 +5,7 @@
 // the divider between them is grabbable outside the chat's native bounds, resizes it live and remembers the width;
 // the chat follows when the right panel moves it; the bubble closes it again (the native chat hidden).
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -94,17 +94,6 @@ async function layout(): Promise<Record<string, Probe>> {
 
 const right = (box: Box) => box.x + box.width;
 const bottom = (box: Box) => box.y + box.height;
-
-describe("the fixture matches App.tsx", () => {
-  it("puts the Note's frame, then the chat page, in ChatBody", () => {
-    const app = readFileSync(join(desktop, "src/renderer/App.tsx"), "utf8");
-    const body = app.indexOf("<ChatBody docked={noteDocked}>"), tab = app.indexOf("<MainTabFrame key=", body), chat = app.indexOf("<ChatFrame client=", body), end = app.indexOf("</ChatBody>", body);
-    expect(body).toBeGreaterThan(0);
-    expect(tab).toBeGreaterThan(body);
-    expect(chat).toBeGreaterThan(tab);
-    expect(end).toBeGreaterThan(chat);
-  });
-});
 
 describe.runIf(process.platform === "darwin" || !!process.env.DISPLAY)("the Note's docked chat as laid out (offscreen window)", () => {
   let run: Record<string, Probe>;

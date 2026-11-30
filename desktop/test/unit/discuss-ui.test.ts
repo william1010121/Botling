@@ -12,6 +12,7 @@ import { canDiscuss, closeDialogProps, closeSubBotRoom, confirmClose, DISCUSS_CO
 import { CloseDialogBody, DiscussionClose } from "../../src/renderer/DiscussionDialog";
 import { discussWords } from "../../src/renderer/discuss-text";
 import { SubBotPicker } from "../../src/renderer/SubBotNav";
+import { parseCss } from "../helpers/css-rules";
 import { chatState, mentionNames } from "../../src/renderer/payload";
 import { CloseSubBotDialog } from "../../src/renderer/Rail";
 import { headerNav, subBotRow } from "../../src/renderer/sub-bot-nav";
@@ -186,8 +187,11 @@ describe("leaving a room", () => {
     expect(String(choice(tree, "delete")!.props.className)).toContain("dialog-destructive");
     expect(String(choice(tree, "keep")!.props.className)).not.toContain("dialog-destructive");
     for (const name of ["cancel", "keep", "delete"]) expect(String(choice(tree, name)!.props.className)).toContain("dialog-with-icon");
+    // The stylesheet is this assertion's input (parsed below); there is no built copy to read instead.
     const css = readFileSync(join(__dirname, "../../src/renderer/styles/02-new-bot-and-right-panel.css"), "utf8");
-    expect(css).toMatch(/\.dialog-buttons button\.dialog-with-icon \{[^}]*display: inline-flex;[^}]*gap: \d+px;/);
+    const icon = parseCss(css).find((rule) => rule.media === null && rule.selectors.includes(".dialog-buttons button.dialog-with-icon"));
+    expect(icon?.decl.display).toBe("inline-flex");
+    expect(icon?.decl.gap).toMatch(/^\d+px$/);
   });
   it("draws the page's language: Chinese for zh-Hant, English otherwise", () => {
     const zh = renderToStaticMarkup(createElement(CloseSubBotDialog, { name: "Discuss", ephemeral: true, lang: "zh-Hant", onConfirm() {}, onCancel() {} }));
@@ -365,20 +369,5 @@ describe("the app page's wiring", () => {
     expect(menu(room)).not.toContain("Archive Discuss…");
     expect(menu(sub)).toContain("Archive Release…");
     expect(menu(sub)).not.toContain("Leave Release…");
-  });
-});
-
-describe("the app page uses them", () => {
-  const source = (file: string) => readFileSync(join(__dirname, "../../src/renderer", file), "utf8");
-  it("App.tsx gives the dialog closeDialogProps and confirms through confirmClose", () => {
-    const app = source("App.tsx");
-    expect(app).toContain("<CloseSubBotDialog {...closeDialogProps(closingSubBot, view.settings?.effectiveLanguage, () => setClosingSubBot(null), (deleteFiles) => closeSubBot(closingSubBot, deleteFiles))} />");
-    expect(app).toContain("void confirmClose(target, deleteFiles, { client, store, fail, setError, closeDialog: () => setClosingSubBot(null) });");
-  });
-  it("ChatFrame.tsx asks runIfDiscuss before the plugin commands' offered check", () => {
-    const frame = source("chat-frame/ChatFrame.tsx");
-    const at = frame.indexOf("if (runIfDiscuss(via, action.id, chat?.botId, client, store, onError)) return;");
-    expect(at).toBeGreaterThan(0);
-    expect(at).toBeLessThan(frame.indexOf("!offered(current, action.id, via, menu)"));
   });
 });

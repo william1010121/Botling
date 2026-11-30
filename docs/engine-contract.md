@@ -35,12 +35,12 @@ Every engine adapter must provide these six primitives over its simplest native 
 
 ## 2. Optional `capabilities` Flags
 
-Capabilities beyond the Core Contract are declared explicitly per engine. UI controls and prompt sections adapt or hide gracefully whenever a flag is `false`. **Never build complex emulation layers or expand cross-engine prompt matrices to paper over a missing engine capability.**
+Capabilities beyond the Core Contract are declared explicitly per engine, in one table: `ENGINE_CAPABILITIES` in `desktop/src/core/agent/capabilities.ts` (`Record<Engine, EngineCapabilities>`; each value cites the file it was read from). The flags below are fields of that table, plus the ones code really branches on (`workerAdapterSteers`, `drawsComponents`, `workspaceWrite`, `toolTransport`, `appWorkers`). `test/unit/engine-capabilities.test.ts` holds the readers that still spell a difference themselves (`WorkerAdapter.steersRunning`, `EFFORTS_BY_ENGINE`, `DELEGATION_CAPS`) to the table. UI controls and prompt sections adapt or hide gracefully whenever a flag is `false`. **Never build complex emulation layers or expand cross-engine prompt matrices to paper over a missing engine capability.**
 
 | Capability flag | Meaning | Current support (Claude / Codex / Antigravity) | Graceful behavior when `false` |
 |---|---|---|---|
 | `inTurnSteer` | Inject user/coordinator words directly into an in-progress turn (`steer` / `turn/steer`). | Claude: yes · Codex: yes · Antigravity: no | Queue the message for the next turn (or report busy for running workers); omit mid-turn steer wording from prompts. |
-| `effortLevels` | Per-session / per-worker reasoning-effort selector (`EFFORTS_BY_ENGINE`). | Claude: yes · Codex: yes · Antigravity: no | Hide effort picker in UI and omit `effort` parameter from `app_handoff` schema/prompts. |
+| `effortLevels` | Per-session / per-worker reasoning-effort levels the engine's own control takes (the table field re-uses `EFFORTS_BY_ENGINE` in `contract/efforts.ts`; an empty list means no picker). | Claude: low–max · Codex: low–xhigh · Antigravity: low–xhigh (ACP `thinking_level`) | Hide effort picker in UI and omit `effort` parameter from `app_handoff` schema/prompts (no engine is empty today). |
 | `externalMcpOptIn` | Per-bot opt-in mounting of user external MCP servers (`external-mcp.ts`). | Claude: yes · Codex: no · Antigravity: no | Hide external MCP toggle for bots on that engine; mount only Botling MCP + enabled plugin MCPs. |
 | `quotaProbe` | Read-only provider subscription quota / rate-limit probe (`quota.ts`, `agy-quota-api.ts`). | Claude: yes · Codex: yes · Antigravity: yes (separate API) | Omit or show unavailable state for that engine's quota ring without failing startup. |
 | `isolatedGit` | Single-request automatic approval for isolated `bot/` worktree commits (`isolated-git.ts`). | Claude: no · Codex: yes · Antigravity: no | Fall back to normal manual approval for git commands; omit isolated-git grant wording. |
@@ -49,5 +49,6 @@ Capabilities beyond the Core Contract are declared explicitly per engine. UI con
 
 - **MCP-first by default:** Every new Botling product feature (tools, workspace actions, plugin integrations) is exposed through Botling MCP (or core/plugin APIs) once — never implemented separately per engine.
 - **No engine hacks in core:** `desktop/src/core/bot/` and `desktop/src/core/server/` must talk to engines through the Core Contract and `capabilities` flags, not `if (engine === ...)` workarounds.
+- **Capabilities table is the only place engines differ:** a new engine difference is a new field in `ENGINE_CAPABILITIES` (`desktop/src/core/agent/capabilities.ts`), never a name comparison (`engine === "…"`, `instanceof <X>Head`) in `core/bot` / `core/server`. Readers that still compare names are migrated to the table when their file is next touched.
 - **Capability-gated prompts (`L-023`):** Prompt lines that mention an optional capability are included only when that engine declares the corresponding flag `true`.
 - **Opportunistic convergence:** Do not schedule a big-bang rewrite of existing adapters (`desktop/src/core/agent/*`, `desktop/src/core/worker-core/adapter.ts`). Whenever an adapter is touched for a bugfix or feature, trim legacy divergence and move it closer to this contract.

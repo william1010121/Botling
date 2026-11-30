@@ -78,7 +78,9 @@ describe("a bot's @ that the app delivered leaves a receipt in the sender's chat
       h.conversations.receiveBotMention(line, h.sender);
       await vi.waitFor(() => expect((h.math as any).turn?.callIn).toBe(FLUX));
       h.conversations.receiveBotMention(line, h.sender);
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      // Positive marker after the second hearing: Math's answer reaches the sender's chat; only then count the receipts.
+      await answer(h.math, "收到。");
+      await vi.waitFor(() => expect(h.sender.lines().some((entry) => entry.sourceID === MATH)).toBe(true));
       expect(receipts(h)).toEqual(["Sent to @Math."]);
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
   });

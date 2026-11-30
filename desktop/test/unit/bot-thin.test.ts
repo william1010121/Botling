@@ -32,7 +32,7 @@ import { BotWorkers } from "../../src/core/bot/workers";
 import { SubagentBook } from "../../src/core/subagents";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
-import { tempDir } from "../helpers";
+import { tempDir, until } from "../helpers";
 
 const bots: Bot[] = [];
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-16T09:00:00.000Z")); });
@@ -252,7 +252,7 @@ describe("the constructor's worker restore is BotWorkers.restoreAtStart", () => 
     vi.spyOn(BotWorkers.prototype, "ensureClaudeWorkers").mockImplementation((() => { order.push("ensureClaudeWorkers"); return { redeliver: () => order.push("redeliver") }; }) as any);
     make(order, { files: { "worker-ledger.json": "[]" } });
     expect(order).toEqual(["projectLedgerAtStart", "stopRunning", "ensureClaudeWorkers"]);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await until(() => order.includes("redeliver"), { what: "the report to be handed over again" });
     expect(order).toEqual(["projectLedgerAtStart", "stopRunning", "ensureClaudeWorkers", "redeliver"]);
   });
 

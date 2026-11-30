@@ -495,6 +495,7 @@ describe("a stuck event loop is not the plugin's silence (switching a bot to Ant
       const book = new OrchestrationRulesBook(() => new Promise<Slots>(() => {}), 53);
       const said: string[] = [];
       const asked = book.refresh((text) => said.push(text));
+      // CS-08: fixed delay kept — a zero-time timer-phase yield after each synchronous stall, so the late timer fires on the real clock; no delay to replace.
       for (let at = 0; at < 4; at++) { stall(400); await new Promise((resolve) => setImmediate(resolve)); await new Promise((resolve) => setTimeout(resolve, 0)); } // stuck again and again
       await asked;
       expect(said).toEqual([RULES_NOTICE]);

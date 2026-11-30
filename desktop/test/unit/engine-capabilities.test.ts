@@ -1,0 +1,70 @@
+// ENGINE_CAPABILITIES (src/core/agent/capabilities.ts) is the one table of engine differences. The readers that still
+// spell a difference themselves (WorkerAdapter / WorkerHost `steersRunning`, EFFORTS_BY_ENGINE, DELEGATION_CAPS, the
+// engine-specific effort readers) must agree with it, so drift fails here until their cards migrate them to the table.
+import { describe, expect, it } from "vitest";
+import { ENGINE_CAPABILITIES, capabilitiesOf } from "../../src/core/agent/capabilities";
+import { pipelineCapabilities } from "../../src/core/agent/pipeline-access";
+import { agyWorkerRuntimeEnabled } from "../../src/core/agent/agy-capabilities";
+import { ClaudeWorkerAdapter } from "../../src/core/agent/claude-workers";
+import { CLAUDE_EFFORTS } from "../../src/core/agent/claude-worker-launch";
+import { CodexThreadAdapter } from "../../src/core/agent/codex-thread";
+import { codexEffort } from "../../src/core/agent/codex-types";
+import { codexWorkerHost } from "../../src/core/agent/codex-head";
+import { AgyAcpAdapter, agyWorkerHost } from "../../src/core/agent/agy-workers";
+import { ComponentEditorAdapter } from "../../src/core/agent/component-editor";
+import { DELEGATION_CAPS } from "../../src/core/prompts/delegation";
+import { EFFORTS_BY_ENGINE } from "../../src/contract/efforts";
+import { ENGINES, type Engine } from "../../src/core/heads";
+
+const ENGINE_LIST: Engine[] = ["claude", "codex", "agy"];
+
+describe("ENGINE_CAPABILITIES", () => {
+  it("has exactly one row per engine", () => {
+    expect([...ENGINES].sort()).toEqual([...ENGINE_LIST].sort());
+    expect(Object.keys(ENGINE_CAPABILITIES).sort()).toEqual([...ENGINE_LIST].sort());
+    for (const engine of ENGINES) expect(capabilitiesOf(engine)).toBe(ENGINE_CAPABILITIES[engine]);
+  });
+
+  it("matches the contract's table of flags (docs/engine-contract.md §2)", () => {
+    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].inTurnSteer)).toEqual([true, true, false]);
+    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].externalMcpOptIn)).toEqual([true, false, false]);
+    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].quotaProbe)).toEqual([true, true, true]);
+    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].isolatedGit)).toEqual([false, true, false]);
+    expect(ENGINES.map((e) => ENGINE_CAPABILITIES[e].drawsComponents)).toEqual([true, true, false]);
+  });
+
+  it("agrees with each WorkerAdapter.steersRunning", () => {
+    const claude = new ClaudeWorkerAdapter({} as never, (() => { throw new Error("unused"); }) as never);
+    const codex = new CodexThreadAdapter({} as never);
+    const agy = new AgyAcpAdapter({ acpHome: "/tmp/engine-capabilities-unused" } as never, (() => { throw new Error("unused"); }) as never);
+    const editor = new ComponentEditorAdapter({} as never);
+    for (const adapter of [claude, codex, agy, editor]) {
+      expect(adapter.steersRunning, `${adapter.kind} (${adapter.engine})`).toBe(ENGINE_CAPABILITIES[adapter.engine].workerAdapterSteers);
+    }
+    expect([claude.engine, codex.engine, agy.engine, editor.engine]).toEqual(["claude", "codex", "agy", "claude"]);
+  });
+
+  it("agrees with each WorkerHost.steersRunning and with DELEGATION_CAPS.steerWorkerRun", () => {
+    expect(codexWorkerHost({} as never, () => {}).steersRunning).toBe(ENGINE_CAPABILITIES.codex.inTurnSteer);
+    expect(agyWorkerHost(() => undefined).steersRunning).toBe(ENGINE_CAPABILITIES.agy.inTurnSteer);
+    for (const engine of ENGINES) expect(DELEGATION_CAPS[engine].steerWorkerRun, engine).toBe(ENGINE_CAPABILITIES[engine].inTurnSteer);
+  });
+
+  it("takes its effort levels from EFFORTS_BY_ENGINE, which the engine-side readers accept and refuse alike", () => {
+    for (const engine of ENGINES) expect(ENGINE_CAPABILITIES[engine].effortLevels, engine).toBe(EFFORTS_BY_ENGINE[engine]);
+    expect([...CLAUDE_EFFORTS]).toEqual([...ENGINE_CAPABILITIES.claude.effortLevels]);
+    for (const level of ["low", "medium", "high", "xhigh", "max"]) {
+      expect(codexEffort(level) !== null, `codex ${level}`).toBe(ENGINE_CAPABILITIES.codex.effortLevels.includes(level as never));
+    }
+  });
+
+  it("is what pipelineCapabilities reads", () => {
+    for (const engine of ENGINES) expect(pipelineCapabilities(engine)).toEqual({ workspaceWrite: ENGINE_CAPABILITIES[engine].workspaceWrite });
+    expect(ENGINES.map((e) => pipelineCapabilities(e).workspaceWrite)).toEqual(["unsandboxed", "sandboxed", "unsandboxed"]);
+  });
+
+  it("is what the Antigravity worker gate reads", () => {
+    expect(agyWorkerRuntimeEnabled()).toBe(ENGINE_CAPABILITIES.agy.appWorkers);
+    expect(agyWorkerRuntimeEnabled()).toBe(true);
+  });
+});
