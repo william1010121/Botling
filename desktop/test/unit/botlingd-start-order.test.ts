@@ -55,7 +55,10 @@ const EXPECTED_STOP: string[] = [
   "clear interval 20000",
   "clear interval 60000",
   "clear interval 60000",
-  "log core",
+  // No `log core` here any more: the test stops right after start, while the plugin host is still loading, and the
+  // "core: plugin host: loaded in N ms" line used to arrive in this window. A load result from a connection that is
+  // closed is dropped now (`if (!connection.connected) return` in host-client.ts load(), f8a8d3113, with its test
+  // "drops stale registration, ready, exit and failed loads across replacement").
   "files -core.lock",
   "log stopped",
 ];
