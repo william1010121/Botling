@@ -181,9 +181,9 @@ describe("placePopover", () => {
     expect(placePopover(anchor, size, viewport, "bottom-end")).toEqual({ left: 0, top: 124 });
   });
 
-  it("flips above when it does not fit below and fits above, and goes below when it fits nowhere", () => {
+  it("flips above when it does not fit below and fits above, and when it fits nowhere stays below, pulled up to fit the viewport", () => {
     expect(placePopover({ ...anchor, top: 560 }, size, viewport, "bottom-start").top).toBe(456);
-    expect(placePopover({ ...anchor, top: 30 }, { width: 200, height: 580 }, { width: 800, height: 600 }, "bottom-start").top).toBe(54);
+    expect(placePopover({ ...anchor, top: 30 }, { width: 200, height: 580 }, { width: 800, height: 600 }, "bottom-start").top).toBe(20);
   });
 
   it("opens above when asked, and flips below when above has no room", () => {
