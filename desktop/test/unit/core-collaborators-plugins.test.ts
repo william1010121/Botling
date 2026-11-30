@@ -19,7 +19,7 @@ const profile = (id: string, extra: Partial<BotProfile> = {}): BotProfile => ({
 /** The one place a bot double is made: only what the collaborator under test reads. */
 const botDouble = (id: string, extra: object = {}, role: BotProfile["role"] = "bot"): Bot => ({ id, profile: profile(id, { role }), awake: true, ...extra }) as Bot;
 
-const record = (text: string) => ({ text, role: "assistant" }) as ChatRecord;
+const record = (text: string): ChatRecord => ({ id: "r1", date: 0, text, role: "assistant" });
 
 describe("CorePluginSide on PluginSideHost", () => {
   function sideHost() {
@@ -216,8 +216,8 @@ describe("CorePluginWorld on PluginWorldHost", () => {
     const send = vi.fn(() => ({ messageId: "m1" }));
     plugins.set("B1", botDouble("B1", { send }));
     const { world: seen } = world();
-    expect(() => seen.send("nope", "hi")).toThrow("No such bot.");
-    expect(seen.send("B1", "hi")).toEqual({ messageId: "m1" });
+    expect(() => seen.send("nope", "hi", null)).toThrow("No such bot.");
+    expect(seen.send("B1", "hi", null)).toEqual({ messageId: "m1" });
     expect(send).toHaveBeenCalledWith("hi", {});
   });
 
@@ -227,21 +227,22 @@ describe("CorePluginWorld on PluginWorldHost", () => {
     plugins.set("maintainer", botDouble("maintainer", { workers: { pluginWorkerPort: () => port } }));
     plugins.set("B1", botDouble("B1", { workers: { pluginWorkerPort: () => port } }));
     const { world: seen } = world();
-    expect(seen.orchestration.workers("maintainer", "other-plugin")).toMatch(/may not start workers on Maintainer/);
-    expect(seen.orchestration.workers("maintainer", undefined)).toMatch(/may not start workers on Maintainer/);
-    expect(seen.orchestration.workers("maintainer", "design-duel")).toBe(port);
+    const orchestration = seen.orchestration!;
+    expect(orchestration.workers("maintainer", "other-plugin")).toMatch(/may not start workers on Maintainer/);
+    expect(orchestration.workers("maintainer", undefined)).toMatch(/may not start workers on Maintainer/);
+    expect(orchestration.workers("maintainer", "design-duel")).toBe(port);
     expect(MAINTAINER_WORKER_PLUGINS.has("design-duel")).toBe(true);
-    expect(seen.orchestration.workers("B1", "other-plugin")).toBe(port);
-    expect(seen.orchestration.workers("none", "design-duel")).toBe("No such bot.");
+    expect(orchestration.workers("B1", "other-plugin")).toBe(port);
+    expect(orchestration.workers("none", "design-duel")).toBe("No such bot.");
   });
 
   it("pluginWritten names the host's active writer, and tells nobody when there is none", () => {
     const { world, calls } = worldHost();
     const { world: seen } = world();
-    seen.pluginWritten("catchup");
+    seen.pluginWritten?.("catchup");
     expect(calls.pluginWritten).toHaveBeenCalledWith("catchup", "B1");
     calls.activePluginWriter.mockReturnValue(null);
-    seen.pluginWritten("catchup");
+    seen.pluginWritten?.("catchup");
     expect(calls.pluginWritten).toHaveBeenCalledTimes(1);
   });
 
@@ -262,9 +263,9 @@ describe("CorePluginWorld on PluginWorldHost", () => {
     const { world, bots, calls } = worldHost();
     const options = world();
     bots.set("B1", botDouble("B1"));
-    options.world.dataChanged("gone", "p", { a: 1 });
+    options.world.dataChanged?.("gone", "p", { a: 1 });
     expect(calls.event).not.toHaveBeenCalled();
-    options.world.dataChanged("B1", "p", { a: 1 });
+    options.world.dataChanged?.("B1", "p", { a: 1 });
     expect(calls.event).toHaveBeenCalledWith({ type: "chat.pluginData", botId: "B1", plugin: "p", data: { a: 1 } });
     options.onPid?.(11, true);
     options.onPid?.(12, false);
