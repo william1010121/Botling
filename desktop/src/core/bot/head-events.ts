@@ -8,7 +8,7 @@
 // bot shares go to `ctx`; the fields and methods of `Bot` itself go to `host`. `Bot` keeps a one-line delegate for every
 // name moved here (`monitorState` is `monitorStateOf` below: monitor-policy.test.ts calls `Bot.prototype.monitorState` on a bare object as `this`).
 import { randomUUID } from "node:crypto";
-import { isAgyConversationGone } from "../agent/agy-acp";
+import { isAgyConversationGone } from "../agent/agy-acp-wire";
 import type { CodexItem } from "../agent/codex";
 import { monitorTask, type CommandMonitor } from "../agent/monitors";
 import type { HeadExit } from "../agent/head";
@@ -635,7 +635,7 @@ export class HeadEvents {
 
 /**
  * The monitor chip of a monitored command that changed (`Bot.monitorState`, moved here in M7-S60). A function of the host, not a
- * method of HeadEvents: monitor-policy.test.ts and bot-private-names.test.ts call `Bot.prototype.monitorState` on a bare object as
+ * method of HeadEvents: monitor-policy.test.ts and bot-thin.test.ts call `Bot.prototype.monitorState` on a bare object as
  * `this`, and a class instance cannot be made from one. Only app-owned coordinator records can update a coordinator's chip.
  */
 export function monitorStateOf(host: Bot, monitor: CommandMonitor) {

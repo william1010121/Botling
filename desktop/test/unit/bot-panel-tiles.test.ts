@@ -27,6 +27,7 @@ import { parseFeManifest } from "../../src/renderer/shell/inpage-loader";
 import { PluginFeed } from "../../src/renderer/shell/plugin-feed";
 import { deferred, flush } from "../kernel-driver";
 import { desktop } from "../helpers";
+import { foreign, setReactActEnvironment } from "../helpers/typed-fakes";
 
 const manifest = parseFeManifest(JSON.parse(feBuildManifestFile(desktop).toString("utf8")));
 const shipped = manifest.plugins.find((entry) => entry.name === BOT_PANEL_PLUGIN)!;
@@ -38,7 +39,7 @@ const ONLY: TileView = { plugin: "acme.pin", id: "acme.pin.only", title: "Pin on
 const TILES = [TODO, DISK, ONLY];
 const entry = (name: string, over: Record<string, unknown> = {}) => ({ name, version: "1.0.0", enabled: true, failure: null, ...over });
 /** The part of a PluginsView the feed reads: the plugin list and the tiles. */
-const viewOf = (tiles: TileView[], plugins = TILES.map((tile) => entry(tile.plugin))) => ({ plugins, tiles }) as unknown as PluginsView;
+const viewOf = (tiles: TileView[], plugins = TILES.map((tile) => entry(tile.plugin))) => foreign<PluginsView>({ plugins, tiles });
 
 const events: KernelEvent[] = [];
 const lines = () => events.map((event) => `${event.action} ${event.plugin}`);
@@ -55,7 +56,7 @@ function world() {
 afterEach(async () => {
   for (const host of hosts.splice(0)) await host.stop();
   document.body.innerHTML = "";
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;
+  setReactActEnvironment(false);
 });
 
 // ---------------------------------------------------------------- the names
@@ -90,8 +91,8 @@ describe("the tile slots' names", () => {
 
 // ---------------------------------------------------------------- the view's rows (main process)
 describe("PluginsView.tiles, made from the contribution list", () => {
-  const tile = (over: Record<string, unknown>) => ({ kind: "tile", plugin: "acme.cards", id: "acme.cards.todo", title: "Todo", sizes: ["2x2"], surfaces: ["board", "pin"], ...over }) as unknown as Contribution;
-  const card = { kind: "card", plugin: "acme.cards", id: "acme.cards.todo", title: "Todo" } as unknown as Contribution;
+  const tile = (over: Record<string, unknown>) => foreign<Contribution>({ kind: "tile", plugin: "acme.cards", id: "acme.cards.todo", title: "Todo", sizes: ["2x2"], surfaces: ["board", "pin"], ...over });
+  const card = foreign<Contribution>({ kind: "card", plugin: "acme.cards", id: "acme.cards.todo", title: "Todo" });
 
   it("is one row per tile with its sizes and surfaces, without the component's folder", () => {
     const component = { name: "todo", dir: "components/todo" };
@@ -202,7 +203,8 @@ describe("tiles in the slots of the surfaces they name", () => {
     await host.start();
     // `__proto__` and `:shell` are listed and on but are not names a plugin can have; `constructor` is a valid name but is not listed.
     const hostile = ["__proto__", ":shell", "constructor", "../x", ""].map((plugin) => ({ ...TODO, plugin, id: `${plugin}.t` }));
-    const broken = { plugin: DISK.plugin, id: DISK.id, title: DISK.title } as unknown as TileView;
+    // A row with no sizes or surfaces on purpose: the feed must skip it.
+    const broken = foreign<TileView>({ plugin: DISK.plugin, id: DISK.id, title: DISK.title });
     feed.reconcile(viewOf([...hostile, broken, ONLY], [...TILES.map((tile) => entry(tile.plugin)), ...["__proto__", ":shell"].map((name) => entry(name))]));
     expect(tiles("pin")).toEqual([ONLY.id]);
     expect([tiles("board"), tiles("whiteboard")]).toEqual([[], []]);
@@ -307,7 +309,7 @@ describe("D64, scripted: unloading bot-panel while a tile's plugin is still unlo
 // ---------------------------------------------------------------- the hook
 describe("useTiles", () => {
   it("draws a probe list from the slot, again when the tiles or the plugin change", async () => {
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    setReactActEnvironment(true);
     const feed = new PluginFeed(rendererKernel);
     const host = new InPageHost({ feed, manifest: { ...manifest, plugins: [shipped] } });
     hosts.push(host);

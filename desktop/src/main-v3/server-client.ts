@@ -41,8 +41,8 @@ export interface CoreClientOptions {
   app?: (op: AppOp, args: Record<string, string>) => Promise<{ ok: boolean; file?: string; error?: string; data?: unknown }>;
 }
 import { RendererAdapter, type LinkPort } from "./renderer-adapter";
-import { BundleRefusedError, MAX_BUNDLE_BYTES, type BundleFetcher } from "../renderer/shell/row-loader";
-import type { RequestVia } from "../renderer/client";
+import { BundleRefusedError, MAX_BUNDLE_BYTES, type BundleFetcher } from "../contract/bundle-ref";
+import type { RequestVia } from "../contract/request-via";
 import { unixDial } from "./unix-dial";
 import { INHERITED_IMPORT_VARS } from "../server/inherited-env";
 import { isPackagedElectron } from "../server/packaged-electron";

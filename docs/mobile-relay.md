@@ -1,3 +1,5 @@
+> **Obsolete since 2026-11-27 (code removed); the current design is `docs/remote-server-ssh.md`.**
+
 # Botling mobile through a relay, end-to-end encrypted
 
 Phase 1 of Botling mobile (user decision 2026-11-08: 「先做中繼站＋端到端加密（像 Alma、Happy）」). A phone reaches

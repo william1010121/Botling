@@ -3,6 +3,7 @@
 //   node scripts/lint/check.mjs                      check; prints only regressions; exit 1 on any
 //   node scripts/lint/check.mjs --update             lower baseline.json; refuses to raise a number
 //   node scripts/lint/check.mjs --update --allow-increase <rule>   (repeatable) allow a raise for that rule
+//   (findings marked `pending <card>` are printed but never fail: see README "Pending")
 //   node scripts/lint/check.mjs --advice             also print advisory findings (hasown-hint)
 //   node scripts/lint/check.mjs --list <rule>        print every finding of one rule (file:line)
 // Baseline numbers only go down: a raise needs the coordinator's word in the commit message.
@@ -45,7 +46,17 @@ export function loadContext(root = repoRoot()) {
       /* no tsconfig */
     }
   }
-  return { desktopPackage: JSON.parse(read("desktop/package.json")), extraTexts, tsconfigTypes };
+  // Non-source files some rules read (html pages): `{ path, text }` like the source files.
+  const assets = [];
+  for (const rel of tracked) {
+    if (!/^(desktop\/src|Web\/src)\/.*\.html$/.test(rel)) continue;
+    try {
+      assets.push({ path: rel, text: read(rel) });
+    } catch {
+      /* deleted in the working tree */
+    }
+  }
+  return { desktopPackage: JSON.parse(read("desktop/package.json")), extraTexts, tsconfigTypes, assets };
 }
 
 /** Advice-only rules (slow AST walk) run only when `withAdvice` is set. */
@@ -171,6 +182,7 @@ async function main() {
       return 2;
     }
     for (const v of res.violations) console.log(`${v.file}:${v.line} ${opts.list} ${v.message}`);
+    for (const v of res.pending ?? []) console.log(`${v.file}:${v.line} ${opts.list} (pending ${v.card}) ${v.message}`);
     for (const v of res.advice ?? []) console.log(`${v.file}:${v.line} ${opts.list} ${v.message}`);
     return 0;
   }
@@ -188,6 +200,9 @@ async function main() {
 
   const c = compare(rules, results, baseline);
   const lines = report(c);
+  // Pending findings: code another card is moving right now. Shown on every run, never a failure.
+  const pendingLines = rules.flatMap((rule) => (results[rule.id].pending ?? []).map((v) => `${v.file}:${v.line} ${rule.id}/${v.key} (pending ${v.card}) ${v.message}`));
+  if (pendingLines.length > 0) console.log(pendingLines.join("\n"));
   if (opts.advice) {
     for (const rule of rules) for (const v of results[rule.id].advice ?? []) console.log(`${v.file}:${v.line} ${rule.id} (advice) ${v.message}`);
   }
@@ -196,6 +211,7 @@ async function main() {
     console.error(`lint: ${lines.length} problem(s) in ${Date.now() - t0} ms`);
     return 1;
   }
+  if (pendingLines.length > 0) console.error(`lint: ${pendingLines.length} pending finding(s) above do not fail yet (their card is moving that code)`);
   if (c.improved.length > 0) console.log(`lint: ok; ${c.improved.length} baseline number(s) can go down: run npm run lint:update and commit baseline.json`);
   else console.log(`lint: ok (${Date.now() - t0} ms)`);
   return 0;

@@ -2,7 +2,8 @@
 // the room's owner family (the room expanded, its parent and sibling sub bots folded), the badge's four looks,
 // the log's "Files changed" and the words "Ask <owner>" sends to the owner bot. All from the rows the bots
 // already carry (`subagentRows`: subagents.json, the worker ledger, Codex worker records); nothing is stored.
-import type { BotView, StepView, SubagentRowView, SubagentView } from "../contract";
+import type { BotView, SubagentRowView, SubagentView } from "../contract";
+export { filesChanged } from "../contract/files-changed";
 
 export const EARLIER_DAYS = 7;
 const DAY_MS = 24 * 60 * 60_000;
@@ -85,18 +86,6 @@ export function workersBadge(rows: (Timed & Pick<SubagentRowView, "id">)[], now:
   if (unseen) return { tone: "failed", count: `${unseen} failed`, extra: running.length ? `${running.length} running` : null, tip };
   if (running.length) return { tone: "running", count: `${running.length} running`, extra: null, tip };
   return { tone: "today", count: `${today.length} today`, extra: null, tip };
-}
-
-const FILE_EDIT_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
-
-/** The files a worker edited or wrote (its Edit/Write steps' paths; a Codex file change lists one per line), once each. */
-export function filesChanged(steps: StepView[]): string[] {
-  const seen = new Set<string>();
-  for (const step of steps) {
-    if (step.kind !== "tool" || step.failed || !step.tool || !FILE_EDIT_TOOLS.has(step.tool) || !step.detail) continue;
-    for (const line of step.detail.split("\n")) if (line.trim()) seen.add(line.trim());
-  }
-  return [...seen];
 }
 
 /** A path short enough for the panel: its last three parts. */

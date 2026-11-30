@@ -3,7 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdirSync,mkdtempSync,readFileSync,writeFileSync} from 'node:fs';
 import {join,resolve,dirname} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {verifyAcpRuntime} from '../../../src/core/agent/agy-acp';
+import {verifyAcpRuntime} from '../../../src/core/agent/agy-acp-verify';
 import {verifyAgyFileHelper} from '../../../src/core/agent/agy-mcp';
 import {StagingController,type CaseName} from './controller';
 import {SafeController} from './safe-controller';

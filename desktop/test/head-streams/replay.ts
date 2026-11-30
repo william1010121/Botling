@@ -20,7 +20,7 @@
 //   at the start, as the Bot sends right after starting a head (each head holds it until its handshake is done).
 // - "recorded" with a body: recorded CLI lines cut to one scenario (Codex: test/fixtures/codex-recordings.json), the acts
 //   and the head's expected writes put in by hand.
-// - "synthetic": written from the protocol code (agent/stream.ts, agent/codex.ts, agent/agy-acp.ts) where no recording
+// - "synthetic": written from the protocol code (agent/stream.ts, agent/codex.ts, agent/agy-acp-head.ts, agent/agy-acp-protocol.ts) where no recording
 //   has the case (an interrupt of a Claude turn, a steer, a failed turn, …), on a recorded handshake. `notes` says which
 //   lines are recorded. Both kinds with a body are written by test/head-streams/write-fixtures.mjs.
 // <scenario>.expect.json beside it holds what the Bot must see (`HeadExpectation`, hand-checked).

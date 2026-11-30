@@ -5,7 +5,7 @@
 import { renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ACP_HARNESS_SHA, ACP_SERVER_SHA, fileIdentity, verifyAcpRuntime, type AcpVerifyDeps } from "../../src/core/agent/agy-acp";
+import { ACP_HARNESS_SHA, ACP_SERVER_SHA, fileIdentity, verifyAcpRuntime, type AcpVerifyDeps } from "../../src/core/agent/agy-acp-verify";
 import { tempDir } from "../helpers";
 
 const SERVER = "/rt/agy_acp_server.par", HARNESS = "/rt/localharness_external";

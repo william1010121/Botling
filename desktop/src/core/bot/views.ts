@@ -17,14 +17,25 @@ import { addSample, speedView, type RequestEvent, type SpeedTotals } from "../to
 import type { BotOptions, Turn } from "./types";
 import { clip, firstLine, iso, stepView, subagentView } from "./view-functions";
 
+/** What `BotViews` borrows from the `Bot` it belongs to: exactly these members. */
+export type ViewsHost = Readonly<Pick<Bot,
+  "records" | "problem" | "switching" | "tidying" | "turn" | "headsSettings" | "conductor" | "rounds" | "components" | "changed" | "messageView" | "subagentChanged"
+>> & {
+  readonly head: Pick<NonNullable<Bot["head"]>, "running"> | null;
+  readonly recordsBook: Pick<Bot["recordsBook"], "unread">;
+  readonly routines: Pick<Bot["routines"], "routineStorePath">;
+  readonly subagentRowBook: Pick<Bot["subagentRowBook"], "subagentRows">;
+  readonly group: Pick<Bot["group"], "appPrimary">;
+};
+
 export class BotViews {
   /** Running sums of this head's own finished requests this session (never persisted; subagents keep theirs in their records). */
   mainSpeed: SpeedTotals | undefined;
   mainSpeedAt = 0;
 
-  constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
+  constructor(private readonly host: ViewsHost, private readonly ctx: BotContext) {}
 
-  // ---- Bridge: the names borrowed from `Bot` (one line each) ----
+  // ---- Bridge: the names borrowed from the shared context and from the host (`ViewsHost`), one line each ----
   private get options(): BotOptions { return this.ctx.options; }
   private get store(): BotStore { return this.ctx.store; }
   private get engine(): Engine { return this.ctx.engine; }

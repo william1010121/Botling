@@ -6,7 +6,7 @@
 //   - `adoptRestart` marks the continuation and every queued turn `retried`: a failed resume of a restarted
 //     session never silently becomes a new session                                                   [S51 review, mutation M5]
 // Driven through a real `Bot` with fake heads (no process, no window), through the names that stay on `Bot`
-// after the split (bot-private-names.test.ts), so this file must pass on every card of the lane. It never writes a flag:
+// after the split (no test freezes the list any more: a renamed name fails here), so this file must pass on every card of the lane. It never writes a flag:
 // the flags are set the way the app sets them (`restartFor`, `reloadPlugins`) so it needs no setter on `Bot`.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -42,9 +42,10 @@ vi.mock("../../src/core/agent/codex", async (original) => {
   const { HEAD_CAPABILITIES } = await import("../../src/core/agent/head-adapter");
   return { ...await original<any>(), CodexHead: class extends fixture.Head { readonly engine = "codex"; readonly capabilities = HEAD_CAPABILITIES.codex; } };
 });
-vi.mock("../../src/core/agent/agy-acp", async () => {
+vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
+vi.mock("../../src/core/agent/agy-acp-head", async () => {
   const { HEAD_CAPABILITIES } = await import("../../src/core/agent/head-adapter");
-  return { verifyAcpRuntime() {}, AgyAcpHead: class extends fixture.Head { readonly engine = "agy"; readonly capabilities = HEAD_CAPABILITIES.agy; } };
+  return { AgyAcpHead: class extends fixture.Head { readonly engine = "agy"; readonly capabilities = HEAD_CAPABILITIES.agy; } };
 });
 import { Bot } from "../../src/core/bot";
 import { mainProfile } from "../../src/core/store/workspace";

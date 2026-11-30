@@ -5,7 +5,7 @@
 //   - `identifyDecision`: a handed-over open question gets its decision id (`decisionID ??= id`) and option ids   [S47 (b)]
 //   - `associateDecision`: a <decision-ref/> copies the shared decision's view only when the hand-off named it    [S47]
 // Driven through a real `Bot` with fake heads (no process, no window), through its private names, which stay on `Bot`
-// as delegates after the split (bot-private-names.test.ts); so this file must pass on every card of the lane.
+// as delegates after the split (no test freezes the list any more: a renamed name fails here); so this file must pass on every card of the lane.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,7 +31,8 @@ const fixture = vi.hoisted(() => {
 });
 vi.mock("../../src/core/agent/head", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), ClaudeHead: class extends fixture.Head { readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } } }; });
 vi.mock("../../src/core/agent/codex", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), CodexHead: class extends fixture.Head { readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; } }; });
-vi.mock("../../src/core/agent/agy-acp", async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { verifyAcpRuntime() {}, AgyAcpHead: class extends fixture.Head { readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; } }; });
+vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
+vi.mock("../../src/core/agent/agy-acp-head", async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { AgyAcpHead: class extends fixture.Head { readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; } }; });
 import { Bot } from "../../src/core/bot";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";

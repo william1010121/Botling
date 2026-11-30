@@ -19,6 +19,7 @@ import { CONTENT_CHUNK_BYTES, type MessageOf, type StreamId } from "../../src/pr
 import { ContentService, Hasher, statSig, type HashResult, type LineLike } from "../../src/server/content";
 import { ensureStream } from "../../src/server/log";
 import { openServerStore, type ServerStore } from "../../src/server/store";
+import { seeded } from "../helpers/prng";
 
 const MiB = CONTENT_CHUNK_BYTES;
 const root = join(__dirname, "../..");
@@ -33,17 +34,6 @@ function chunkHashes(data: Buffer): string {
   const digests: Buffer[] = [];
   for (let at = 0; at < data.length; at += MiB) digests.push(createHash("sha256").update(data.subarray(at, at + MiB)).digest());
   return Buffer.concat(digests).toString("base64");
-}
-/** A seeded generator (mulberry32): the same cases on every run. */
-function random(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
 }
 async function answer(response: Response) {
   const headers: Record<string, string | null> = {};
@@ -89,7 +79,7 @@ describe("byte ranges: the content path answers exactly as preview-response.ts (
   }
 
   it("status, headers and bytes match for clones/copies, hashed `pin: path` files and unhashed ones (GET and HEAD)", async () => {
-    const next = random(13);
+    const next = seeded(13);
     const sizes = [0, 1, 2, 31, MiB - 1, MiB, MiB + 1, 3 * MiB + 12_345, 1 + Math.floor(next() * 2 * MiB)];
     let compared = 0;
     const statuses = new Set<number>();
@@ -429,7 +419,7 @@ describe("the v3 path loads no `file:` URL for chat media or PDFs", () => {
   });
 
   it("chat media maps to the chat origin, never to `file:`", () => {
-    const next = random(7);
+    const next = seeded(7);
     const names = ["a.png", "clip one.mp4", "r%20x.pdf", "ü.webm", "#hash.png", "q?.mp4"];
     for (let i = 0; i < 200; i++) {
       const name = names[Math.floor(next() * names.length)]!;

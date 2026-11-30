@@ -1,5 +1,5 @@
 // Antigravity's registration for the worker contract suite (shared-core spec §5.2; the shape is replay.ts's header).
-// The adapter is the real AgyAcpAdapter (agy-workers.ts) and the protocol the real AgyAcpProtocol (agy-acp.ts); only
+// The adapter is the real AgyAcpAdapter (agy-workers.ts) and the protocol the real AgyAcpProtocol (agy-acp-protocol.ts); only
 // the worker head's process is replaced by a recorded one (`replayHead`).
 //
 // What the recording cannot hold, and how the replayed head stands in for it:
@@ -16,7 +16,7 @@
 // - Server requests before the prompt. ACP only asks approvals during a turn; a line injected before the turn started
 //   (the suite's synthesized approval) waits until the protocol has sent session/prompt, and takes its session id.
 import type { AgyConfig } from "../../src/core/agent/agy";
-import { AgyAcpProtocol } from "../../src/core/agent/agy-acp";
+import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
 import { AgyAcpAdapter, type AgyWorkerHead } from "../../src/core/agent/agy-workers";
 import type { HeadHandlers } from "../../src/core/agent/head";
 import { processStartTime } from "../../src/core/process/kill-tree";

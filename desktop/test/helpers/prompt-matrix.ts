@@ -8,6 +8,7 @@ import { botPrompts, CORE_SLOT_ENTRIES, desktopPrompts, withPluginSlots, type Bo
 import { DEFAULT_ORCHESTRATION_RULES, type OrchestrationRules } from "../../src/core/orchestration/default-rules";
 import type { Engine } from "../../src/core/heads";
 import { REPORT_SLOT } from "../report-section";
+import { pick as pickFrom, seeded } from "./prng";
 
 export const MAINTAINER_ID = "DEC0DE00-0000-4000-8000-00000000DEC0";
 const FOLDER = "/p/repo";
@@ -96,17 +97,6 @@ const BASE: MatrixCase = {
   sections: 2, otherRules: false, agyRuntime: true, parentName: "botling",
 };
 
-function mulberry32(seed: number) {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 export const RANDOM_DRAWS = 6000;
 export const SEED = 20261119;
 
@@ -125,8 +115,8 @@ export function* matrixCases(): Generator<MatrixCase> {
       for (const results of RESULTS) for (const language of ["en", "zh-Hant"] as const)
         yield { ...BASE, engine, desktopEngine: engine, kind, heads, tree, instructions, instructionsFile, results, language, sections: 3 };
   // random: everything at once.
-  const rnd = mulberry32(SEED);
-  const pick = <T,>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)]!;
+  const rnd = seeded(SEED);
+  const pick = <T,>(list: readonly T[]): T => pickFrom(rnd, list);
   for (let i = 0; i < RANDOM_DRAWS; i++) {
     const engine = pick(ENGINES);
     const same = rnd() < 0.85;

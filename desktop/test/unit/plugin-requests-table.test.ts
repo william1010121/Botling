@@ -12,6 +12,7 @@ import { tempDir, until } from "../helpers";
 import { Plugins, type PluginWorld } from "../../src/core/plugins";
 import type { HostCommand, HostHandlers } from "../../src/core/plugins/host-client";
 import { testSealer } from "../../src/core/plugins/secrets";
+import { PLUGIN_API_TABLE } from "../../src/contract/plugin-api-table";
 import { StudioParams, type StudioWorld } from "../../src/core/plugins/studio-seam";
 import { conversation, generation, usage } from "./agy-db-fixture";
 
@@ -28,7 +29,8 @@ function caseLabels(): string[] {
     const at = text.search(start);
     if (at < 0) continue;
     // `requested` is the last member of its file: everything after its signature is its body.
-    return [...new Set([...text.slice(at).matchAll(/case "([a-z]+\.[A-Za-z]+)":/g)].map((match) => match[1]!))].sort();
+    // The methods of the method table (contract/plugin-api-table.ts) are answered from their rows, not by a `case`: they count as the switch's too.
+    return [...new Set([...text.slice(at).matchAll(/case "([a-z]+\.[A-Za-z]+)":/g)].map((match) => match[1]!).concat(Object.keys(PLUGIN_API_TABLE)))].sort();
   }
   throw new Error("The `requested` switch was not found in plugins/requests.ts or plugins/index.ts.");
 }

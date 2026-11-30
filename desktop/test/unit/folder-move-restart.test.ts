@@ -22,7 +22,10 @@ vi.mock('../../src/core/agent/head',async original=>{ const { HEAD_CAPABILITIES 
 import {Bot} from '../../src/core/bot';
 import {mainProfile} from '../../src/core/store/workspace';
 import {botPrompts} from '../../src/core/prompts';
+import type {ProcessLedger} from '../../src/core/process/ledger';
+import type {SubagentRecord} from '../../src/core/subagents';
 import {tempDir,until} from '../helpers';
+import {fake} from '../helpers/typed-fakes';
 const bots:Bot[]=[];
 afterEach(async()=>{for(const b of bots.splice(0))await b.shutdown({tidy:false});fixture.heads.length=0;});
 const MOVED={told:'your working folder changed; see the note at your wake',shown:'Working folder changed.'};
@@ -30,7 +33,7 @@ function make(){
  const folder=tempDir('folder-move'),profile=mainProfile(folder);mkdirSync(profile.storeDir,{recursive:true});
  writeFileSync(join(profile.storeDir,'bot.json'),JSON.stringify({engine:'claude',model:'opus',heads:{engines:['claude'],answerWith:'claude'}}));
  const where={tree:null as null|{cwd:string;addDirs:string[]}};
- const b=new Bot({profile,deferStartup:true,ledger:{record(){},forget(){}} as any,
+ const b=new Bot({profile,deferStartup:true,ledger:fake<ProcessLedger>({record(){},forget(){}}),
   headConfig(_p,c){return {...c,command:'/never-spawn',cwd:folder,allowedTools:[]};},
   prompts:(engine,heads)=>botPrompts({profile,engine,heads}),emit(){},log(){},idleMs:600000,approvalTimeoutMs:1000,interruptGraceMs:10,
   worktree:()=>where.tree});
@@ -38,7 +41,7 @@ function make(){
 }
 const settle=()=>new Promise(r=>setImmediate(r));
 const texts=(b:Bot)=>b.snapshot().messages.map((m:any)=>m.text);
-function busy(b:Bot){return vi.spyOn((b as any).subagents,'running','get').mockReturnValue([{id:'active-worker',background:true,status:'running'}]);}
+function busy(b:Bot){return vi.spyOn(b.subagents,'running','get').mockReturnValue([fake<SubagentRecord>({id:'active-worker',background:true,status:'running'})]);}
 async function idleFirstTurn(b:Bot){b.send('first');await until(()=>fixture.heads[0]?.sent.length);const first=fixture.heads[0];first.endTurn();await settle();return first;}
 
 it('a move restarts the awake bot in the new folder before its next message, once',async()=>{
@@ -61,7 +64,7 @@ it('while its own work runs, your message waits for it and then goes to the new 
   expect(first.sent).toHaveLength(1);expect(first.stops).toBe(0);
   expect(texts(b).join('\n')).toContain('waiting for active work');
  } finally {spy.mockRestore();}
- (b as any).checkSettingsHold();
+ b.checkSettingsHold();
  await until(()=>fixture.heads[1]?.sent.length);
  expect(first.config.cwd).toBe(folder);
  expect(fixture.heads[1].config.cwd).toBe('/w/site-fix');expect(fixture.heads[1].sent.at(-1)).toContain('next');
@@ -82,9 +85,9 @@ it('after a move, the app\'s own messages (a report, a routine) wait for its own
   where.tree={cwd:'/w/site-fix',addDirs:[]};b.folderMoved(MOVED);
   b.appMessage('(App: a worker report)');await settle();await settle();
   expect(first.sent).toHaveLength(1);
-  expect((b as any).queue.map((t:any)=>t.words)).toEqual(['(App: a worker report)']);
+  expect(b.queue.map(t=>t.words)).toEqual(['(App: a worker report)']);
  } finally { spy.mockRestore(); }
- (b as any).checkSettingsHold();
+ b.checkSettingsHold();
  await until(()=>fixture.heads[1]?.sent.length);
  expect(fixture.heads[1].config.cwd).toBe('/w/site-fix');
  expect(fixture.heads[1].sent[0]).toContain('a worker report');

@@ -2,7 +2,8 @@
 // the stable dev-trial profile, never inside the installed app or a disposable source checkout.
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { writeFileAtomic } from "./scripts/lib/atomic-write.mjs";
 export function rendererAppData(platform = process.platform, env = process.env, home = homedir()) {
   if (platform === "darwin") return join(home, "Library", "Application Support");
   if (platform === "win32") return env.APPDATA || join(home, "AppData", "Roaming");
@@ -37,9 +38,8 @@ export function writeRendererConfiguration(appData, directory) {
   // Validate first: a mistaken enable command must not overwrite a working opt-in.
   const config = directory === null ? { version: 1, enabled: false }
     : { version: 1, enabled: true, directory: validateRendererDirectory(directory) };
-  const path = rendererConfigPath(appData), temporary = `${path}.${process.pid}.tmp`;
+  const path = rendererConfigPath(appData);
   mkdirSync(join(appData, "Botling 2 Dev Trial"), { recursive: true });
-  try { writeFileSync(temporary, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 }); renameSync(temporary, path); }
-  finally { rmSync(temporary, { force: true }); }
+  writeFileAtomic(path, JSON.stringify(config, null, 2) + "\n", { mode: 0o600 });
   return path;
 }

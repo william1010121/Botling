@@ -16,6 +16,7 @@ import {
 } from "../../src/server/live";
 import { openServerStore, type ServerStore } from "../../src/server/store";
 import { quickStore, type QuickStore } from "./server-log-helpers";
+import { seeded } from "../helpers/prng";
 
 class FakeClock implements Clock {
   private t = 1_000_000;
@@ -44,16 +45,6 @@ class FakeClock implements Clock {
     }
     this.t = end;
   }
-}
-
-/** Deterministic pseudo-random numbers (mulberry32). */
-function random(seed: number) {
-  return () => {
-    seed = (seed + 0x6d2b79f5) | 0;
-    let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
-    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
-  };
 }
 
 /** A front end's live side: applies frames by receiver.ts, records them with their time, resyncs when told. */
@@ -93,7 +84,7 @@ describe("frame rate", () => {
   it("coalesces a fast stream to ≤ 10 frames/s per turn and subscriber, never more than 100 ms late", () => {
     const clock = new FakeClock();
     const live = new LiveChannel({ clock });
-    const rnd = random(7);
+    const rnd = seeded(7);
     const clients = [new Client(clock), new Client(clock)];
     live.start("alpha", "t1");
     live.start("beta", "t2");
@@ -457,7 +448,7 @@ describe("checkpoint", () => {
       const clock = new FakeClock();
       const live = new LiveChannel({ clock, sink: storeCheckpointSink(store) });
       live.start("alpha", "t1");
-      const rnd = random(11);
+      const rnd = seeded(11);
       let full = "";
       const history: Array<{ at: number; length: number }> = [];
       const started = clock.now();

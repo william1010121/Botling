@@ -110,11 +110,11 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     keepsConversationRecord: false, // bot/head.ts:329
   },
   agy: {
-    inTurnSteer: false, // agy-acp.ts:918 (AgyAcpHead), agy-workers.ts:370 (agyWorkerHost), prompts/delegation.ts:39
+    inTurnSteer: false, // agy-acp-head.ts (AgyAcpHead.steersRunning), agy-workers.ts:370 (agyWorkerHost), prompts/delegation.ts:39
     workerAdapterSteers: true, // agy-workers.ts:72 (AgyAcpAdapter)
     effortLevels: EFFORTS_BY_ENGINE.agy, // contract/efforts.ts:8; agy-workers.ts:51 (AGY_WORKER_EFFORTS) is the same list
     externalMcpOptIn: false, // head.ts:173 is Claude's launch; AgyMcpBridge mounts Botling's tools only
-    quotaProbe: true, // agy-quota-api.ts (readAgyQuota), registered by agy-acp.ts:7
+    quotaProbe: true, // agy-quota-api.ts (readAgyQuota), registered by agy-acp-protocol.ts (registerAntigravityQuotaReader)
     isolatedGit: false, // isolated-git.ts is Codex only
     drawsComponents: false, // bot/decisions.ts:75-76 refuses <component> and <plugin> from Antigravity
     workspaceWrite: "unsandboxed", // pipeline-access.ts (before this table): agy → unsandboxed

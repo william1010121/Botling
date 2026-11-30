@@ -1,9 +1,11 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {EventEmitter} from 'node:events';
 import {join} from 'node:path';
-import {Menu,clipboard,ipcMain,type MenuItemConstructorOptions} from 'electron';
+import {Menu,clipboard,ipcMain,type MenuItem,type MenuItemConstructorOptions,type NativeImage} from 'electron';
 import {prepareNativeEditorHost,nativeEditorNavigation,editorBounds,reloadNativeEditor,nativeEditorLayer,isNativeEditorHost,syncNativeEditorBackgrounds} from '../../src/main/editor-host';
 import {EDITOR_CHANNEL,EDITOR_URL} from '../../src/editor-host-wire';
+import {fake,foreign} from '../helpers/typed-fakes';
+import {markMockContentsDead} from '../helpers/typed-fakes-a';
 vi.mock('electron',async()=>{
  const {EventEmitter}=await import('node:events');
  class Contents extends EventEmitter {id=2;mainFrame:any={url:EDITOR_URL,parent:null};dead=false;send=vi.fn();focus=vi.fn();isFocused=vi.fn(()=>false);copy=vi.fn();cut=vi.fn();paste=vi.fn();pasteAndMatchStyle=vi.fn();selectAll=vi.fn();undo=vi.fn();redo=vi.fn();copyImageAt=vi.fn();capturePage=vi.fn(async()=>({isEmpty:()=>false,toDataURL:()=> 'data:image/png;base64,AA=='}));loadURL=vi.fn(async()=>{});
@@ -18,28 +20,38 @@ vi.mock('electron',async()=>{
  return{ipcMain:Object.assign(new EventEmitter(),{handle:vi.fn()}),WebContentsView:View,Menu:{buildFromTemplate:vi.fn(()=>({popup:vi.fn()}))},clipboard:{writeText:vi.fn()}};
 });
 const disposers:(()=>void)[]=[];afterEach(()=>{for(const dispose of disposers.splice(0))dispose();vi.mocked(Menu.buildFromTemplate).mockClear();vi.mocked(clipboard.writeText).mockClear();});
+type OwnerWindow=Parameters<typeof prepareNativeEditorHost>[0];
+type EditorContents=Parameters<typeof reloadNativeEditor>[0];
+type EditorFrame=NonNullable<Parameters<typeof nativeEditorNavigation>[1]['frame']>;
+type ClickArgs=Parameters<NonNullable<MenuItemConstructorOptions['click']>>;
+const asOwner=(value:object)=>foreign<OwnerWindow>(value);
+const asContents=(value:object)=>foreign<EditorContents>(value);
+const asFrame=(value:object)=>foreign<EditorFrame>(value);
+/** The options the mocked WebContentsView was built with (the mock keeps its constructor argument). */
+const viewOptions=(view:object)=>foreign<{webPreferences:Record<string,unknown>}>(Reflect.get(view,'options'));
+const clickArgs:ClickArgs=[foreign<MenuItem>({}),undefined,foreign<ClickArgs[2]>({})];
 function fixture(ownerReady:Promise<void>=Promise.resolve(),options:Parameters<typeof prepareNativeEditorHost>[4]={}){
- const contents=Object.assign(new EventEmitter(),{id:1,mainFrame:{url:'app://botling/index.html',parent:null},isDestroyed:()=>false,send:vi.fn(),focus:vi.fn(),getZoomFactor:()=>1});
+ const contents=Object.assign(new EventEmitter(),{id:1,mainFrame:{url:'app://botling/index.html',parent:null},isDestroyed:()=>false,send:vi.fn(),focus:vi.fn(),getZoomFactor:():number=>1});
  const owner=Object.assign(new EventEmitter(),{webContents:contents,isVisible:():boolean=>false,isFocused:():boolean=>false,isDestroyed:():boolean=>false,getContentBounds:()=>({x:0,y:0,width:1120,height:820}),contentView:{addChildView:vi.fn(),removeChildView:vi.fn()},focus:vi.fn(),show:vi.fn()});
- const result=prepareNativeEditorHost(owner as any,'/Volumes/My-SSD/synthetic/desktop',ownerReady,undefined,options);disposers.push(result.dispose);return{owner,...result};
+ const result=prepareNativeEditorHost(asOwner(owner),'/Volumes/My-SSD/synthetic/desktop',ownerReady,undefined,options);disposers.push(result.dispose);return{owner,...result};
 }
 it('creates only a sandboxed separate native root with narrow preload, no focus/reveal, and rejects navigation escapes',async()=>{
  const f=fixture(),contents=f.view.webContents,root=contents.mainFrame;
- expect((f.view as any).options.webPreferences).toMatchObject({preload:'/Volumes/My-SSD/synthetic/desktop/out/preload/editor-host.cjs',sandbox:true,contextIsolation:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,nodeIntegrationInWorker:false,webSecurity:true,additionalArguments:['--botling-editor-host=1']});
+ expect(viewOptions(f.view).webPreferences).toMatchObject({preload:'/Volumes/My-SSD/synthetic/desktop/out/preload/editor-host.cjs',sandbox:true,contextIsolation:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,nodeIntegrationInWorker:false,webSecurity:true,additionalArguments:['--botling-editor-host=1']});
  expect(nativeEditorNavigation(contents,{isMainFrame:true,url:EDITOR_URL})).toBe(true);await f.ready;
  expect(f.owner.show).not.toHaveBeenCalled();expect(f.owner.focus).not.toHaveBeenCalled();expect(nativeEditorNavigation(contents,{isMainFrame:true,url:EDITOR_URL})).toBe(false);
  for(const leaf of ['plotly.html','block.html']){
- const plotly='botling-chat://chat/'+leaf,child={parent:root,url:plotly} as any;
+ const plotly='botling-chat://chat/'+leaf,child=asFrame({parent:root,url:plotly});
  expect(nativeEditorNavigation(contents,{isMainFrame:false,url:plotly,frame:child,initiator:root})).toBe(true);
  expect(nativeEditorNavigation(contents,{isMainFrame:false,url:plotly,frame:child,initiator:child})).toBe(false);
- expect(nativeEditorNavigation(contents,{isMainFrame:false,url:plotly,frame:{parent:child} as any,initiator:root})).toBe(false);
+ expect(nativeEditorNavigation(contents,{isMainFrame:false,url:plotly,frame:asFrame({parent:child}),initiator:root})).toBe(false);
  }
- expect(nativeEditorNavigation(contents,{isMainFrame:false,url:'botling-card://page/synthetic',frame:{parent:root} as any,initiator:root})).toBe(true);
- expect(nativeEditorNavigation(contents,{isMainFrame:false,url:'botling-card://preview/synthetic',frame:{parent:{parent:root,url:'botling-card://page/synthetic'}} as any})).toBe(true);
- for(const url of ['app://botling/index.html','https://example.invalid','file:///synthetic','botling-chat://chat/chat.html','botling-card://card/synthetic'])expect(nativeEditorNavigation(contents,{isMainFrame:false,url,frame:{parent:root} as any,initiator:root})).toBe(false);
+ expect(nativeEditorNavigation(contents,{isMainFrame:false,url:'botling-card://page/synthetic',frame:asFrame({parent:root}),initiator:root})).toBe(true);
+ expect(nativeEditorNavigation(contents,{isMainFrame:false,url:'botling-card://preview/synthetic',frame:asFrame({parent:{parent:root,url:'botling-card://page/synthetic'}})})).toBe(true);
+ for(const url of ['app://botling/index.html','https://example.invalid','file:///synthetic','botling-chat://chat/chat.html','botling-card://card/synthetic'])expect(nativeEditorNavigation(contents,{isMainFrame:false,url,frame:asFrame({parent:root}),initiator:root})).toBe(false);
 });
 it('main relay and layout authenticate the exact shell/editor roots; plugin messages cannot move or privilege the view',async()=>{
- const f=fixture(),stamp=await f.ready,contents=f.view.webContents,bounds={x:200,y:60,width:600,height:600},layout=(f.view as any).setBounds;layout.mockClear();
+ const f=fixture(),stamp=await f.ready,contents=f.view.webContents,bounds={x:200,y:60,width:600,height:600},layout=vi.mocked(f.view.setBounds);layout.mockClear();
  ipcMain.emit(EDITOR_CHANNEL.layout,{sender:contents,senderFrame:contents.mainFrame},{stamp,bounds});expect(layout).not.toHaveBeenCalled();
  ipcMain.emit(EDITOR_CHANNEL.layout,{sender:f.owner.webContents,senderFrame:f.owner.webContents.mainFrame},{stamp,bounds});expect(layout).toHaveBeenCalledExactlyOnceWith(bounds);
  ipcMain.emit(EDITOR_CHANNEL.layout,{sender:f.owner.webContents,senderFrame:f.owner.webContents.mainFrame},{stamp,bounds:{x:0,y:0,width:5000,height:5000}});expect(layout).toHaveBeenCalledTimes(1);
@@ -49,7 +61,7 @@ it('main relay and layout authenticate the exact shell/editor roots; plugin mess
 it('shell document reload rotates authentication while retaining the native editor view and load',async()=>{
  const f=fixture(),first=await f.ready,contents=f.view.webContents;
  f.owner.isVisible=()=>true;
- (contents as any).isFocused.mockReturnValue(true);
+ vi.mocked(contents.isFocused).mockReturnValue(true);
  f.owner.webContents.emit('did-start-navigation',{isMainFrame:true});f.owner.webContents.mainFrame={url:'app://botling/index.html',parent:null};f.owner.webContents.emit('did-finish-load');
  expect(f.owner.webContents.focus).toHaveBeenCalledTimes(1);
  const bound=f.owner.webContents.send.mock.calls.filter(c=>c[0]===EDITOR_CHANNEL.bound).at(-1)![1];expect(bound.surfaceId).toBe(first.surfaceId);expect(bound.documentGeneration).not.toBe(first.documentGeneration);expect(f.owner.contentView.addChildView).toHaveBeenCalledTimes(1);expect(contents.loadURL).toHaveBeenCalledTimes(1);
@@ -61,9 +73,9 @@ it('shell document reload rotates authentication while retaining the native edit
 it('keeps the opening window hidden until both the native editor state and its layout are ready', async () => {
  const f=fixture(),stamp=await f.ready,contents=f.view.webContents;
  const order:string[]=[];
- (contents as any).focus=vi.fn(()=>order.push('editor.focus'));
+ contents.focus=vi.fn(()=>{order.push('editor.focus');});
  f.owner.show.mockImplementation(()=>order.push('window.show'));
- const reveal=(f as any).revealWhenReady(false);
+ const reveal=f.revealWhenReady(false);
  await Promise.resolve();
  expect(order).toEqual([]);
  ipcMain.emit(EDITOR_CHANNEL.up,{sender:contents,senderFrame:contents.mainFrame},{stamp,message:{botling:'hostObservation',chatId:'main',revision:1,intentEpoch:0}});
@@ -86,7 +98,7 @@ it.each(['hidden','closed'])('never reveals or focuses an opening owner that is 
   ipcMain.emit(EDITOR_CHANNEL.up,{sender:contents,senderFrame:contents.mainFrame},{stamp,message:{botling:'hostObservation',chatId:'main',revision:1,intentEpoch:0}});
  }
  await reveal;
- expect(f.owner.show).not.toHaveBeenCalled();expect((contents as any).focus).not.toHaveBeenCalled();
+ expect(f.owner.show).not.toHaveBeenCalled();expect(contents.focus).not.toHaveBeenCalled();
 });
 
 it('does not accept forged readiness; hiding moves native focus to the shell without recreating the editor',async()=>{
@@ -99,19 +111,19 @@ it('does not accept forged readiness; hiding moves native focus to the shell wit
  ipcMain.emit(EDITOR_CHANNEL.up,{sender:contents,senderFrame:contents.mainFrame},{stamp,message:{botling:'hostObservation',chatId:'main',revision:1,intentEpoch:0}});
  await reveal;
  f.owner.isVisible=()=>true;
- (contents as any).isFocused.mockReturnValue(true);
+ vi.mocked(contents.isFocused).mockReturnValue(true);
  ipcMain.emit(EDITOR_CHANNEL.layout,shellEvent,{stamp,bounds:null});
  expect(f.owner.webContents.focus).toHaveBeenCalledTimes(1);
- expect((f.view as any).setBounds).toHaveBeenLastCalledWith({x:0,y:0,width:0,height:0});
+ expect(f.view.setBounds).toHaveBeenLastCalledWith({x:0,y:0,width:0,height:0});
  ipcMain.emit(EDITOR_CHANNEL.down,shellEvent,{stamp,message:{botling:'focus'}});
- expect((contents as any).focus).toHaveBeenCalledTimes(2); // Hidden view refuses explicit focus too.
+ expect(contents.focus).toHaveBeenCalledTimes(2); // Hidden view refuses explicit focus too.
  expect(contents.loadURL).toHaveBeenCalledTimes(1);
  f.owner.isVisible=()=>true;
  ipcMain.emit(EDITOR_CHANNEL.layout,shellEvent,{stamp,bounds:{x:200,y:60,width:600,height:600}});
  ipcMain.emit(EDITOR_CHANNEL.down,{sender:contents,senderFrame:contents.mainFrame},{stamp,message:{botling:'focus'}});
- expect((contents as any).focus).toHaveBeenCalledTimes(2);
+ expect(contents.focus).toHaveBeenCalledTimes(2);
  ipcMain.emit(EDITOR_CHANNEL.down,shellEvent,{stamp,message:{botling:'focus'}});
- expect((contents as any).focus).toHaveBeenCalledTimes(3);
+ expect(contents.focus).toHaveBeenCalledTimes(3);
  expect(contents.send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.down,{stamp,message:{botling:'focus'}});
 });
 
@@ -125,7 +137,7 @@ it.each(['snapshot','boot','disposed'])('reveals a usable shell within 3s when %
   await vi.advanceTimersByTimeAsync(3000);
   expect(f.owner.show).toHaveBeenCalledTimes(1);
   expect(await shown).toBe(true);
-  expect((f.view.webContents as any).focus).not.toHaveBeenCalled();
+  expect(f.view.webContents.focus).not.toHaveBeenCalled();
  }finally{vi.useRealTimers();}
 });
 
@@ -135,10 +147,10 @@ it('keeps chat pixels underneath any registered overlay and rejects late or forg
  const event={sender:f.owner.webContents,senderFrame:f.owner.webContents.mainFrame};
  const bounds={x:200,y:60,width:600,height:600};
  ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds});
- const visibility=(f.view as any).setVisible;visibility.mockClear();
+ const visibility=vi.mocked(f.view.setVisible);visibility.mockClear();
  ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds,occluded:true});
  await Promise.resolve();
- expect((contents as any).capturePage).toHaveBeenCalledWith(undefined,{stayHidden:true,stayAwake:false});
+ expect(contents.capturePage).toHaveBeenCalledWith(undefined,{stayHidden:true,stayAwake:false});
  expect(visibility).not.toHaveBeenCalled();
  const captured=f.owner.webContents.send.mock.calls.filter(c=>c[0]===EDITOR_CHANNEL.snapshot).at(-1)![1];
  expect(captured.image).toBe('data:image/png;base64,AA==');
@@ -260,8 +272,8 @@ it('disposes without touching a destroyed owner window when it closes',async()=>
  expect(()=>f.owner.emit('closed')).not.toThrow();expect(ownerContents.send).toHaveBeenLastCalledWith(EDITOR_CHANNEL.unbound,stamp);expect(ownerContents.listenerCount('did-start-navigation')).toBe(0);expect(f.view.webContents.isDestroyed()).toBe(true);
 });
 it('scales layout from a zoomed-out shell into window coordinates',async()=>{
- const f=fixture(),stamp=await f.ready,layout=(f.view as any).setBounds;layout.mockClear();
- (f.owner.webContents as any).getZoomFactor=()=>1450/1740;(f.owner as any).getContentBounds=()=>({x:10,y:37,width:1450,height:909});
+ const f=fixture(),stamp=await f.ready,layout=vi.mocked(f.view.setBounds);layout.mockClear();
+ f.owner.webContents.getZoomFactor=()=>1450/1740;f.owner.getContentBounds=()=>({x:10,y:37,width:1450,height:909});
  ipcMain.emit(EDITOR_CHANNEL.layout,{sender:f.owner.webContents,senderFrame:f.owner.webContents.mainFrame},{stamp,bounds:{x:248,y:85,width:1436,height:1005}});
  expect(layout).toHaveBeenCalledExactlyOnceWith({x:207,y:71,width:1197,height:838});
  expect(editorBounds({x:0,y:0,width:1740,height:1091},{width:1450,height:909},1450/1740)).toEqual({x:0,y:0,width:1450,height:909});
@@ -272,8 +284,8 @@ it('reloads only the chat page: same view and layout, fresh authenticated docume
  const f=fixture(),first=await f.ready,contents=f.view.webContents,oldFrame=contents.mainFrame;
  const shellEvent={sender:f.owner.webContents,senderFrame:f.owner.webContents.mainFrame},bounds={x:200,y:60,width:600,height:600};
  ipcMain.emit(EDITOR_CHANNEL.layout,shellEvent,{stamp:first,bounds});
- const setBounds=(f.view as any).setBounds;setBounds.mockClear();f.owner.webContents.send.mockClear();
- const reloading=reloadNativeEditor(f.owner.webContents as any);
+ const setBounds=vi.mocked(f.view.setBounds);setBounds.mockClear();f.owner.webContents.send.mockClear();
+ const reloading=reloadNativeEditor(asContents(f.owner.webContents));
  // The shell learns at once that the old document is gone, so it stops posting to it.
  expect(f.owner.webContents.send).toHaveBeenCalledWith(EDITOR_CHANNEL.unbound,first);
  // The reload's own navigation is allowed and does not dispose the view.
@@ -297,43 +309,43 @@ it('reloads only the chat page: same view and layout, fresh authenticated docume
 });
 
 it('a chat page reload of an unknown, closed or mid-reload owner is refused or shared, never a second view',async()=>{
- const stranger=new EventEmitter() as any;expect(await reloadNativeEditor(stranger)).toBe(false);
+ const stranger=asContents(new EventEmitter());expect(await reloadNativeEditor(stranger)).toBe(false);
  const f=fixture();await f.ready;
- const one=reloadNativeEditor(f.owner.webContents as any),two=reloadNativeEditor(f.owner.webContents as any);
+ const one=reloadNativeEditor(asContents(f.owner.webContents)),two=reloadNativeEditor(asContents(f.owner.webContents));
  expect(two).toBe(one);
  expect(await one).toBe(true);expect(await two).toBe(true);
  expect(f.view.webContents.reloadIgnoringCache).toHaveBeenCalledExactlyOnceWith();
  expect(f.view.webContents.loadURL).toHaveBeenCalledExactlyOnceWith(EDITOR_URL);
  expect(f.owner.contentView.addChildView).toHaveBeenCalledTimes(1);
- f.dispose();expect(await reloadNativeEditor(f.owner.webContents as any)).toBe(false);
+ f.dispose();expect(await reloadNativeEditor(asContents(f.owner.webContents))).toBe(false);
  expect(f.view.webContents.reloadIgnoringCache).toHaveBeenCalledTimes(1);
  expect(f.owner.contentView.addChildView).toHaveBeenCalledTimes(1);
 });
 
 it('a failed chat page load disposes the editor instead of leaving a dead view bound',async()=>{
- const f=fixture();await f.ready;const contents=f.view.webContents as any;
- contents.reloadIgnoringCache.mockImplementationOnce(()=>{queueMicrotask(()=>contents.emit('did-fail-load',{},-6,'ERR_FILE_NOT_FOUND',EDITOR_URL,true));});
- expect(await reloadNativeEditor(f.owner.webContents as any)).toBe(false);
+ const f=fixture();await f.ready;const contents=f.view.webContents;
+ vi.mocked(contents.reloadIgnoringCache).mockImplementationOnce(()=>{queueMicrotask(()=>contents.emit('did-fail-load',{},-6,'ERR_FILE_NOT_FOUND',EDITOR_URL,true));});
+ expect(await reloadNativeEditor(asContents(f.owner.webContents))).toBe(false);
  expect(contents.isDestroyed()).toBe(true);expect(f.owner.contentView.removeChildView).toHaveBeenCalledTimes(1);
 });
 
 it('loads the editor preload from a chosen developer preload directory',async()=>{
- const contents=Object.assign(new EventEmitter(),{id:1,mainFrame:{url:'app://botling/index.html',parent:null},isDestroyed:()=>false,send:vi.fn(),focus:vi.fn(),getZoomFactor:()=>1});
+ const contents=Object.assign(new EventEmitter(),{id:1,mainFrame:{url:'app://botling/index.html',parent:null},isDestroyed:()=>false,send:vi.fn(),focus:vi.fn(),getZoomFactor:():number=>1});
  const owner=Object.assign(new EventEmitter(),{webContents:contents,isVisible:()=>false,isFocused:()=>false,isDestroyed:()=>false,getContentBounds:()=>({x:0,y:0,width:1120,height:820}),contentView:{addChildView:vi.fn(),removeChildView:vi.fn()},focus:vi.fn(),show:vi.fn()});
- const result=prepareNativeEditorHost(owner as any,'/Volumes/My-SSD/synthetic/desktop',Promise.resolve(),'/Volumes/My-SSD/synthetic/dev-preload');disposers.push(result.dispose);
- expect((result.view as any).options.webPreferences.preload).toBe(join('/Volumes/My-SSD/synthetic/dev-preload','editor-host.cjs'));
+ const result=prepareNativeEditorHost(asOwner(owner),'/Volumes/My-SSD/synthetic/desktop',Promise.resolve(),'/Volumes/My-SSD/synthetic/dev-preload');disposers.push(result.dispose);
+ expect(viewOptions(result.view).webPreferences.preload).toBe(join('/Volumes/My-SSD/synthetic/dev-preload','editor-host.cjs'));
  await result.ready;
 });
 it('offers the chat view to a window picture only while it is laid out and uncovered',async()=>{
  const f=fixture(),stamp=await f.ready,contents=f.view.webContents,owner=f.owner.webContents,event={sender:owner,senderFrame:owner.mainFrame},bounds={x:248,y:86,width:600,height:600};
- expect(nativeEditorLayer(owner as any)).toBeNull();
+ expect(nativeEditorLayer(asContents(owner))).toBeNull();
  ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds});
- const layer=nativeEditorLayer(owner as any)!;expect(layer.bounds).toEqual(bounds);
- await layer.capture();expect((contents as any).capturePage).toHaveBeenLastCalledWith(undefined,{stayHidden:true,stayAwake:false});
- ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds,occluded:true});expect(nativeEditorLayer(owner as any)).toBeNull();
- ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds});expect(nativeEditorLayer(owner as any)).not.toBeNull();
- ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds:null});expect(nativeEditorLayer(owner as any)).toBeNull();
- ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds});f.dispose();expect(nativeEditorLayer(owner as any)).toBeNull();
+ const layer=nativeEditorLayer(asContents(owner))!;expect(layer.bounds).toEqual(bounds);
+ await layer.capture();expect(contents.capturePage).toHaveBeenLastCalledWith(undefined,{stayHidden:true,stayAwake:false});
+ ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds,occluded:true});expect(nativeEditorLayer(asContents(owner))).toBeNull();
+ ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds});expect(nativeEditorLayer(asContents(owner))).not.toBeNull();
+ ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds:null});expect(nativeEditorLayer(asContents(owner))).toBeNull();
+ ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds});f.dispose();expect(nativeEditorLayer(asContents(owner))).toBeNull();
 });
 
 it('reveals Quick settings immediately despite a pending capture and restores chat on close',async()=>{
@@ -369,7 +381,7 @@ it.each([false,true])('measures cover handoff with a 500ms capture and 50ms deco
   const f=await snapshotFixture();
   f.layout({occluded:false});
   // CS-08: fixed delay kept — not a wait: a simulated 500 ms capture latency under fake timers, advanced explicitly below.
-  f.capture.mockImplementation(()=>new Promise(resolve=>setTimeout(()=>resolve({isEmpty:()=>false,toDataURL:()=> 'data:image/png;base64,AA=='} as any),500)));
+  f.capture.mockImplementation(()=>new Promise(resolve=>setTimeout(()=>resolve(fake<NativeImage>({isEmpty:()=>false,toDataURL:()=> 'data:image/png;base64,AA=='})),500)));
   const started=Date.now();let revealedAt:number|undefined;
   vi.mocked(f.view.setVisible).mockImplementation(visible=>{if(!visible&&revealedAt===undefined)revealedAt=Date.now()-started;});
   f.layout({revealImmediately});
@@ -399,7 +411,7 @@ it('keeps Quick settings revealed after capture failure and rejects forged immed
 
 it('a dropped file reaches the core only from the bound editor root, by an absolute path',async()=>{
  const onDroppedFile=vi.fn(async()=>true),f=fixture(Promise.resolve(),{onDroppedFile}),stamp=await f.ready,contents=f.view.webContents;
- const handle=(ipcMain as any).handle.mock.calls.find((call:any[])=>call[0]===EDITOR_CHANNEL.drop)![1];
+ const handle=foreign<(event:object,payload:object)=>Promise<unknown>>(vi.mocked(ipcMain.handle).mock.calls.find(call=>call[0]===EDITOR_CHANNEL.drop)![1]);
  const editor={sender:contents,senderFrame:contents.mainFrame},shell={sender:f.owner.webContents,senderFrame:f.owner.webContents.mainFrame};
  expect(await handle(editor,{stamp,botID:'MAIN',path:'/Users/u/Desktop/a.png'})).toBe(true);
  expect(onDroppedFile).toHaveBeenCalledExactlyOnceWith('MAIN','/Users/u/Desktop/a.png');
@@ -415,8 +427,8 @@ it('a dropped file reaches the core only from the bound editor root, by an absol
 // from the view's own contents (botling-chat://chat), which the session must count as the app's own, and
 // the view, laid out over the chat column only, fills the window while the video is fullscreen.
 it('the native chat view counts as the app\'s own and fills the window while a video is fullscreen',async()=>{
- const f=fixture(),stamp=await f.ready,contents=f.view.webContents,setBounds=(f.view as any).setBounds;
- expect(isNativeEditorHost(contents as any)).toBe(true);expect(isNativeEditorHost(f.owner.webContents as any)).toBe(false);
+ const f=fixture(),stamp=await f.ready,contents=f.view.webContents,setBounds=vi.mocked(f.view.setBounds);
+ expect(isNativeEditorHost(contents)).toBe(true);expect(isNativeEditorHost(asContents(f.owner.webContents))).toBe(false);
  const bounds={x:200,y:60,width:600,height:600},full={x:0,y:0,width:1120,height:820};
  ipcMain.emit(EDITOR_CHANNEL.layout,{sender:f.owner.webContents,senderFrame:f.owner.webContents.mainFrame},{stamp,bounds});
  contents.emit('enter-html-full-screen');expect(setBounds).toHaveBeenLastCalledWith(full);
@@ -424,14 +436,14 @@ it('the native chat view counts as the app\'s own and fills the window while a v
  expect(setBounds).toHaveBeenLastCalledWith(full);
  f.owner.getContentBounds=()=>({x:0,y:0,width:1512,height:982});f.owner.emit('resize');expect(setBounds).toHaveBeenLastCalledWith({x:0,y:0,width:1512,height:982});
  contents.emit('leave-html-full-screen');expect(setBounds).toHaveBeenLastCalledWith({...bounds,width:500});
- f.dispose();expect(isNativeEditorHost(contents as any)).toBe(false);
+ f.dispose();expect(isNativeEditorHost(contents)).toBe(false);
 });
 
 // The chat view is a separate native layer over the window: until its page draws (on reveal, after being covered by another window
 // or hidden under a shell overlay) it shows its own background, which must be the app's ground of the current look, never white.
 it('paints the native chat view with the app ground on creation and again when the look changes, until it is disposed',async()=>{
  let color='#0E0E10';
- const f=fixture(Promise.resolve(),{background:()=>color}),paint=(f.view as any).setBackgroundColor;
+ const f=fixture(Promise.resolve(),{background:()=>color}),paint=vi.mocked(f.view.setBackgroundColor);
  expect(paint).toHaveBeenCalledExactlyOnceWith('#0E0E10');
  color='#F5F5F7';syncNativeEditorBackgrounds();
  expect(paint).toHaveBeenLastCalledWith('#F5F5F7');expect(paint).toHaveBeenCalledTimes(2);
@@ -441,7 +453,7 @@ it('paints the native chat view with the app ground on creation and again when t
 
 it('handles clipboard shortcuts (Cmd+C/X/V/Shift+V) on the chat view and leaves Cmd+A/Z/Shift+Z to CodeMirror',async()=>{
  const f=fixture(Promise.resolve(),{platform:'darwin'});await f.ready;
- const contents=f.view.webContents as any;
+ const contents=f.view.webContents;
  const press=(key:string,extra:object={})=>{
   const event={preventDefault:vi.fn()};
   contents.emit('before-input-event',event,{type:'keyDown',key,meta:true,control:false,alt:false,shift:false,...extra});
@@ -462,13 +474,13 @@ it('handles clipboard shortcuts (Cmd+C/X/V/Shift+V) on the chat view and leaves 
  expect(contents.copy).toHaveBeenCalledTimes(1);
 
  // Destroyed contents takes no command and does not prevent default.
- contents.dead=true;
+ markMockContentsDead(contents);
  expect(press('c')).not.toHaveBeenCalled();
  expect(contents.copy).toHaveBeenCalledTimes(1);
 
  // Non-macOS uses Ctrl for clipboard and still leaves Ctrl+A/Z/Y/Shift+Z untouched.
  const linux=fixture(Promise.resolve(),{platform:'linux'});await linux.ready;
- const lc=linux.view.webContents as any;
+ const lc=linux.view.webContents;
  const pressLinux=(key:string,extra:object={})=>{
   const event={preventDefault:vi.fn()};
   lc.emit('before-input-event',event,{type:'keyDown',key,meta:false,control:true,alt:false,shift:false,...extra});
@@ -482,7 +494,7 @@ it('handles clipboard shortcuts (Cmd+C/X/V/Shift+V) on the chat view and leaves 
 
 it('shows a native context menu on the chat view for selection, editable input, links and images',async()=>{
  const f=fixture(Promise.resolve(),{platform:'darwin'});await f.ready;
- const contents=f.view.webContents as any;
+ const contents=f.view.webContents;
  const buildMenu=vi.mocked(Menu.buildFromTemplate);
  contents.emit('context-menu',{},{
   x:42,y:84,isEditable:false,selectionText:'selected text',linkURL:'https://example.com/doc',hasImageContents:true,mediaType:'image',
@@ -497,10 +509,10 @@ it('shows a native context menu on the chat view for selection, editable input, 
  expect(byLabel('Copy Link Address')).toMatchObject({label:'Copy Link Address',enabled:true,registerAccelerator:false});
  expect(byLabel('Copy Image')).toMatchObject({label:'Copy Image',enabled:true,registerAccelerator:false});
  expect(byLabel('Select All')).toMatchObject({label:'Select All',enabled:true,accelerator:'Cmd+A',registerAccelerator:false});
- byLabel('Copy')!.click!({} as any,undefined,{} as any);expect(contents.copy).toHaveBeenCalledOnce();
- byLabel('Select All')!.click!({} as any,undefined,{} as any);expect(contents.selectAll).toHaveBeenCalledOnce();
- byLabel('Copy Link Address')!.click!({} as any,undefined,{} as any);expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith('https://example.com/doc');
- byLabel('Copy Image')!.click!({} as any,undefined,{} as any);expect(contents.copyImageAt).toHaveBeenCalledExactlyOnceWith(42,84);
+ byLabel('Copy')!.click!(...clickArgs);expect(contents.copy).toHaveBeenCalledOnce();
+ byLabel('Select All')!.click!(...clickArgs);expect(contents.selectAll).toHaveBeenCalledOnce();
+ byLabel('Copy Link Address')!.click!(...clickArgs);expect(clipboard.writeText).toHaveBeenCalledExactlyOnceWith('https://example.com/doc');
+ byLabel('Copy Image')!.click!(...clickArgs);expect(contents.copyImageAt).toHaveBeenCalledExactlyOnceWith(42,84);
 
  // Editable composer offers Cut / Copy / Paste / Select All.
  contents.emit('context-menu',{},{
@@ -512,21 +524,21 @@ it('shows a native context menu on the chat view for selection, editable input, 
  const editItem=(label:string)=>editTemplate.find(item=>item.label===label);
  expect(editItem('Cut')).toMatchObject({enabled:true,accelerator:'Cmd+X'});
  expect(editItem('Paste')).toMatchObject({enabled:true,accelerator:'Cmd+V'});
- editItem('Cut')!.click!({} as any,undefined,{} as any);expect(contents.cut).toHaveBeenCalledOnce();
- editItem('Paste')!.click!({} as any,undefined,{} as any);expect(contents.paste).toHaveBeenCalledOnce();
+ editItem('Cut')!.click!(...clickArgs);expect(contents.cut).toHaveBeenCalledOnce();
+ editItem('Paste')!.click!(...clickArgs);expect(contents.paste).toHaveBeenCalledOnce();
 
  // Destroyed owner or destroyed contents does not pop up a menu.
  f.owner.isDestroyed=()=>true;
  contents.emit('context-menu',{},{x:1,y:1,isEditable:false,selectionText:'x',linkURL:'',hasImageContents:false,mediaType:'none',editFlags:{canUndo:false,canRedo:false,canCut:false,canCopy:true,canPaste:false,canSelectAll:true}});
  expect(buildMenu).toHaveBeenCalledTimes(2);
- f.owner.isDestroyed=()=>false;contents.dead=true;
+ f.owner.isDestroyed=()=>false;markMockContentsDead(contents);
  contents.emit('context-menu',{},{x:1,y:1,isEditable:false,selectionText:'x',linkURL:'',hasImageContents:false,mediaType:'none',editFlags:{canUndo:false,canRedo:false,canCut:false,canCopy:true,canPaste:false,canSelectAll:true}});
  expect(buildMenu).toHaveBeenCalledTimes(2);
 });
 
 it('restores focus to the chat view after occlusion only when it was focused before and the window is focused',async()=>{
  const f=await snapshotFixture();
- const contents=f.view.webContents as any;
+ const contents=f.view.webContents;
  const focus=vi.mocked(contents.focus);
  const setVisible=vi.mocked(f.view.setVisible);
  f.layout({occluded:false});
@@ -534,7 +546,7 @@ it('restores focus to the chat view after occlusion only when it was focused bef
 
  // 1. Normal cover (snapshotReady) -> uncover restores focus after setVisible(true).
  let chatFocused=true;
- contents.isFocused.mockImplementation(()=>chatFocused);
+ vi.mocked(contents.isFocused).mockImplementation(()=>chatFocused);
  f.owner.isVisible=()=>true;
  f.owner.isFocused=()=>true;
  const order:string[]=[];

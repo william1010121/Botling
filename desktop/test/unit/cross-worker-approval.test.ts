@@ -13,10 +13,10 @@ import { launchSettings } from "../../src/core/settings";
 import { tempDir, until } from "../helpers";
 
 const children = vi.hoisted(() => [] as { config:AgyConfig; handlers:HeadHandlers; answer: ReturnType<typeof vi.fn> }[]);
-vi.mock("../../src/core/agent/agy-acp", async original => {
+vi.mock("../../src/core/agent/agy-acp-head", async original => {
   const { HEAD_CAPABILITIES } = await import("../../src/core/agent/head-adapter");
   return {
-  ...await original<typeof import("../../src/core/agent/agy-acp")>(),
+  ...await original<typeof import("../../src/core/agent/agy-acp-head")>(),
   AgyAcpHead: class {
     readonly engine = "agy" as const; readonly capabilities = HEAD_CAPABILITIES.agy;
     answer = vi.fn();

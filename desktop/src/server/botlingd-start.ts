@@ -1,5 +1,5 @@
-// The phases of `Botlingd.start` (single-machine): each takes the `StartContext` of what the earlier phases made and
-// returns what later phases read. `Botlingd.start` calls them in order; `assembleDaemon` and `listenAll` stay in
+// The phases of `Botlingd.start` (single-machine): each takes the stages the earlier phases made and returns its own
+// named stage (`IdentityStage`, `CoreStage`, `RuntimeStage`, `SessionStage`; see botlingd-start-context.ts). `Botlingd.start` calls them in order; `assembleDaemon` and `listenAll` stay in
 // botlingd.ts because they build and drive the `Botlingd` itself.
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ import { approvedReportRevision } from "./report-approval";
 import { type StreamId } from "../protocol";
 import { mayRunPluginServerPart, PLUGIN_POLL_MS, readPluginAsks, readPluginGrant, SERVER_NAME, storeKeyOf } from "./botlingd-config";
 import { BotlingdEngine } from "./botlingd-engine";
-import type { StartContext } from "./botlingd-start-context";
+import type { ContentInput, CoreInput, CoreStage, IdentityStage, RuntimeInput, RuntimeStage, SessionStage, StoreStage } from "./botlingd-start-context";
 import { DbBotStores } from "./botstore";
 import { ContentService } from "./content";
 import { lineContentRef } from "./content/line-content";
@@ -37,8 +37,6 @@ import { SessionServer, type SessionHost } from "./session";
 import { ShellBridge, appBundleOf } from "./shell-bridge";
 import { createUtilityHostLauncher } from "./utility-process";
 
-type Ctx = StartContext;
-
 // Stop producers and ingress before the core emits its final events. Keep the writer and lock until all drains finish.
 // Startup interleaves these resources, so a single LIFO finalizer stack would close them in the wrong order.
 const STOP_ORDER = [
@@ -48,7 +46,7 @@ const STOP_ORDER = [
 ] as const;
 type StopStage = typeof STOP_ORDER[number];
 
-export const makeDaemonLifetime = Effect.fn("Botlingd.makeLifetime")(function* (log: Ctx["log"], networkBudgetMs: () => number) {
+export const makeDaemonLifetime = Effect.fn("Botlingd.makeLifetime")(function* (log: StoreStage["log"], networkBudgetMs: () => number) {
   const scope = yield* Scope.make();
   const stages = new Map<StopStage, Scope.Scope>();
   for (const stage of [...STOP_ORDER].reverse()) stages.set(stage, yield* Scope.fork(scope));
@@ -89,7 +87,7 @@ export type DaemonLifetime = Effect.Success<ReturnType<typeof makeDaemonLifetime
 export const MIN_FE_VERSION = "3.0.0-m1";
 
 /** Single-machine server identity and fixed bot ids on the opened server.db. */
-export async function openIdentity(s: Ctx): Promise<Partial<Ctx>> {
+export async function openIdentity(s: StoreStage): Promise<IdentityStage> {
   const { store, log } = s;
   const hadFixedIds = store.meta("ids.main") !== undefined;
   const { serverId, created } = await store.submit((tx) => {
@@ -117,7 +115,7 @@ export async function openIdentity(s: Ctx): Promise<Partial<Ctx>> {
 }
 
 /** The log hub, live channel, bots' stores and exports, shell bridge, and Core on them (plugins through the Node plugin host). */
-export const startCore = Effect.fn("Botlingd.startCore")(function* (s: Ctx, lifetime: DaemonLifetime) {
+export const startCore = Effect.fn("Botlingd.startCore")(function* (s: CoreInput, lifetime: DaemonLifetime) {
   const { options, env, paths, log, later, store, serverId, ids } = s;
   const marks = new PhaseMarks(log, "startCore");
   yield* fromPromise(() => seedCommonSkills(s));
@@ -175,15 +173,15 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: Ctx, life
     whiteboardApproval: () => whiteboardApproval(hub.reader(), `srv:${serverId}`),
     approvedReportRevision: () => approvedReportRevision(hub.reader(), `srv:${serverId}`),
     separateHosts: true,
-    pluginWritten: (name, botId) => { pendingBotWrites.set(name, { botId, at: Date.now() }); void later.syncPlugins(); },
+    pluginWritten: (name, botId) => { pendingBotWrites.set(name, { botId, at: Date.now() }); void later.syncPlugins.get()(); },
     content: {
       read: async (ref, offset, length) => {
-        if (!later.pluginRead) throw new Error("The machine that has this file is not reachable.");
-        return later.pluginRead.read(ref, offset, length);
+        if (!later.pluginRead.isSet) throw new Error("The machine that has this file is not reachable.");
+        return later.pluginRead.get().read(ref, offset, length);
       },
       fetch: async (storageDir, ref) => {
-        if (!later.pluginRead) throw new Error("The machine that has this file is not reachable.");
-        return later.pluginRead.fetch(storageDir, ref);
+        if (!later.pluginRead.isSet) throw new Error("The machine that has this file is not reachable.");
+        return later.pluginRead.get().fetch(storageDir, ref);
       },
     },
     lineContent: (botId, messageId, link) => lineContentRef(hub.reader(), serverId, botId, messageId, link),
@@ -200,11 +198,12 @@ export const startCore = Effect.fn("Botlingd.startCore")(function* (s: Ctx, life
   coreEngine.bind(core);
   shell.onAttach(() => { void core.reloadPluginSecrets().catch((error) => log(`plugins: ${String((error as Error)?.message ?? error)}`)); });
   marks.lap("bind");
-  return { hub, live, exports, stores, opened, coreEngine, shell, core, pendingBotWrites };
+  const stage: CoreStage = { hub, live, exports, stores, opened, coreEngine, shell, core, pendingBotWrites };
+  return stage;
 });
 
 /** The engine over the core, the content index, own-table feeds, and the intent runtime (recovery at start). */
-export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Ctx, lifetime: DaemonLifetime) {
+export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: RuntimeInput, lifetime: DaemonLifetime) {
   const { paths, log, later, store, serverId, hub, live, exports, core, coreEngine } = s;
   const marks = new PhaseMarks(log, "startRuntime");
   const engine = new BotlingdEngine(coreEngine, { live, feed: (event) => { void exports.feed(event)?.catch?.(() => undefined); } });
@@ -224,7 +223,7 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Ctx
     pluginGranted: (name) => core.pluginGranted(name),
     tapHooks: {
       eventSeen: (event) => {
-        if (event.type === "plugins.updated") void later.syncPlugins();
+        if (event.type === "plugins.updated") void later.syncPlugins.get()();
       },
     },
     audit: (_tx, event) => log(`audit: ${JSON.stringify(event)}`),
@@ -236,16 +235,17 @@ export const startRuntime = Effect.fn("Botlingd.startRuntime")(function* (s: Ctx
   const report = yield* fromPromise(() => runtime.start());
   marks.lap("runtime.start (recovery, core activation)");
   log(`recovery: ${JSON.stringify(report)}`);
-  return { engine, content, feeds, runtime, pluginHashCache, readInstalledPlugins };
+  const stage: RuntimeStage = { engine, content, feeds, runtime, pluginHashCache, readInstalledPlugins };
+  return stage;
 });
 
 /** One `plugin:<name>` row per installed plugin, kept current (`later.syncPlugins`) with a 60 s poll; then content recovery and 2.x exports. */
-export const startContent = Effect.fn("Botlingd.startContent")(function* (s: Ctx, lifetime: DaemonLifetime) {
+export const startContent = Effect.fn("Botlingd.startContent")(function* (s: ContentInput, lifetime: DaemonLifetime) {
   const { log, later, core, runtime, feeds, pendingBotWrites, pluginHashCache, readInstalledPlugins, content, exports, opened } = s;
   let lastPluginsSignature = "";
   let lastPluginsStatSignature: string | null = null;
   let pluginSyncQueue: Promise<void> = Promise.resolve();
-  later.syncPlugins = (force = false) => {
+  later.syncPlugins.set((force = false) => {
     pluginSyncQueue = pluginSyncQueue.then(async () => {
       const botWrites = pendingBotWrites.size ? new Map(pendingBotWrites) : null;
       const statSig = pluginHashCache.statSignature(core.plugins.registry.plugins);
@@ -277,12 +277,12 @@ export const startContent = Effect.fn("Botlingd.startContent")(function* (s: Ctx
       lastPluginsStatSignature = statSig;
     }).catch((error) => { log(`plugin rows: ${String((error as Error)?.message ?? error)}`); });
     return pluginSyncQueue;
-  };
+  });
   const marks = new PhaseMarks(log, "startContent", undefined, 100);
-  yield* fromPromise(() => later.syncPlugins(true));
+  yield* fromPromise(() => later.syncPlugins.get()(true));
   marks.lap("plugin rows");
   yield* lifetime.acquire("pluginPoll", Effect.sync(() =>
-    setInterval(() => { void later.syncPlugins(); }, PLUGIN_POLL_MS).unref()
+    setInterval(() => { void later.syncPlugins.get()(); }, PLUGIN_POLL_MS).unref()
   ), "plugin poll", (timer) => clearInterval(timer));
   const recovered = yield* fromPromise(() => content.recover());
   marks.lap("content recover (hashes files still preparing)");
@@ -292,14 +292,14 @@ export const startContent = Effect.fn("Botlingd.startContent")(function* (s: Ctx
 });
 
 /** Local Unix socket session host and plugin admin / local content reader. */
-export function startSessions(s: Ctx): Partial<Ctx> {
+export function startSessions(s: ContentInput): SessionStage {
   const { options, paths, log, later, store, serverId, hub, live, runtime, engine, content, shell, feeds } = s;
   const startedAt = Date.now();
   const pluginAdmin = new PluginAdmin({ runtime, reader: () => hub.reader(), serverId });
-  later.pluginRead = new PluginContentRead({ serverId, service: content });
+  later.pluginRead.set(new PluginContentRead({ serverId, service: content }));
   const sessionHost: SessionHost = {
     serverId, serverName: SERVER_NAME, startedAt, minFeVersion: MIN_FE_VERSION,
-    token: () => later.daemon?.token ?? "",
+    token: () => later.daemon.isSet ? later.daemon.get().token : "",
     hub, live, runtime, engine, content, shell,
     nextFor: (origin, originEpoch) => {
       const next: Record<string, number> = {};

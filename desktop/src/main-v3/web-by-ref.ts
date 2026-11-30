@@ -9,7 +9,9 @@
 // The plugin whose bundle is asked for is the one the frame's own spec (or panel command) names, checked as a plugin name; its row is
 // read at that moment. Pure TypeScript: no Electron, no Node built-ins.
 import { PluginRow } from "../protocol/table-rows";
-import { BundleRefusedError, bundleMatches, webRefOf, type BundleFetcher } from "../renderer/shell/row-loader";
+import { BundleRefusedError, webRefOf, type BundleFetcher } from "../contract/bundle-ref";
+// `bundleMatches` stays in the row loader: it hashes with fe-link/sha256, which is not below `contract` (the one edge left, F6 report).
+import { bundleMatches } from "../renderer/shell/row-loader";
 
 const PLUGIN_NAME = /^[a-z0-9][a-z0-9._-]{0,213}$/;
 

@@ -15,7 +15,7 @@
 // Determinism: only `Date` is faked (fixed, moved by hand where a run needs minutes to pass); ids (uuid, turn ids) are
 // replaced by #1, #2 ... in order of first appearance; folders by <dir>. No timer of the bot fires in a run (idle and
 // deferred-start timers are minutes long); the stop runs use interruptGraceMs of a few ms, as the existing tests do.
-// The private names it reads are the ones frozen in bot-private-names.test.ts.
+// The private names it reads are delegates that stay on `Bot` (no test freezes the list any more: a renamed name fails here).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -46,7 +46,8 @@ const fixture = vi.hoisted(() => {
 });
 vi.mock("../../src/core/agent/head", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), ClaudeHead: class extends fixture.Head { readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } } }; });
 vi.mock("../../src/core/agent/codex", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...await original<any>(), CodexHead: class extends fixture.Head { readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; } }; });
-vi.mock("../../src/core/agent/agy-acp", async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { verifyAcpRuntime() {}, AgyAcpHead: class extends fixture.Head { readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; } }; });
+vi.mock("../../src/core/agent/agy-acp-verify", () => ({ verifyAcpRuntime() {} }));
+vi.mock("../../src/core/agent/agy-acp-head", async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { AgyAcpHead: class extends fixture.Head { readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; } }; });
 import { Bot } from "../../src/core/bot";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts, PAUSE_NOTE, RESUME_NOTE } from "../../src/core/prompts";

@@ -24,6 +24,7 @@ import { chatState, chatStyleSetting } from "../../src/renderer/payload";
 import type { BotView } from "../../src/contract";
 import type { ChatState } from "../../../Web/src/types";
 import type { MessageView } from "../../../Web/src/types";
+import { declarations, parseCssRules, type CssRule } from "../helpers/css-rules";
 
 const message = (id: string, role: MessageView["role"], extra: Partial<MessageView> = {}): MessageView => ({
   id, role, text: `${role} ${id}`, stamp: null, avatar: null, choices: null, chosen: null, answer: null, open: false, display: null,
@@ -718,68 +719,13 @@ describe("BoardFollow: the newest board stays on its bottom while a reply stream
   });
 });
 
-/** One CSS rule as written: its selectors (split at top-level commas), its declarations by property (a later one wins), and the at-rule it sits in. */
-interface CssRule { selectors: string[]; decls: Map<string, string>; media: string }
-
-/** Split `text` at `separator`, except inside parentheses or quotes (`:is(a, b)` stays one selector; `url(data:…;base64,…)` one value). */
-function splitTop(text: string, separator: string): string[] {
-  const out: string[] = [];
-  let depth = 0;
-  let quote = "";
-  let part = "";
-  for (const char of text) {
-    if (quote) { if (char === quote) quote = ""; }
-    else if (char === '"' || char === "'") quote = char;
-    else if (char === "(") depth++;
-    else if (char === ")") depth--;
-    if (char === separator && depth === 0 && !quote) { out.push(part); part = ""; } else part += char;
-  }
-  out.push(part);
-  return out.map((piece) => piece.replace(/\s+/g, " ").trim()).filter(Boolean);
-}
-
-/** The style rules of a stylesheet in source order (comments and `@import`/`@charset` lines dropped, `@media`/`@supports` bodies flattened with their prelude in `media`). */
-function parseCss(source: string, media = ""): CssRule[] {
-  const text = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@(?:import|charset|namespace)\b[^;{}]*;/g, "");
-  const rules: CssRule[] = [];
-  let at = 0;
-  for (;;) {
-    const open = text.indexOf("{", at);
-    if (open < 0) return rules;
-    let depth = 1;
-    let end = open + 1;
-    while (end < text.length && depth > 0) { if (text[end] === "{") depth++; else if (text[end] === "}") depth--; end++; }
-    const prelude = text.slice(at, open).replace(/\s+/g, " ").trim();
-    const body = text.slice(open + 1, end - 1);
-    if (prelude.startsWith("@")) { if (/^@(media|supports|layer)\b/.test(prelude)) rules.push(...parseCss(body, prelude)); }
-    else {
-      const decls = new Map<string, string>();
-      for (const declaration of splitTop(body, ";")) {
-        const colon = declaration.indexOf(":");
-        if (colon > 0) decls.set(declaration.slice(0, colon).trim().toLowerCase(), declaration.slice(colon + 1).trim());
-      }
-      rules.push({ selectors: splitTop(prelude, ","), decls, media });
-    }
-    at = end;
-  }
-}
-
-/** What the cascade gives `selector` from every rule that lists it exactly (a later rule's property wins). */
-function declarations(rules: CssRule[], selector: string): Map<string, string> {
-  const found = rules.filter((rule) => rule.selectors.includes(selector));
-  expect(found.length, selector).toBeGreaterThan(0);
-  const merged = new Map<string, string>();
-  for (const rule of found) for (const [property, value] of rule.decls) merged.set(property, value);
-  return merged;
-}
-
 const selectorsOf = (rules: CssRule[]): string[] => rules.flatMap((rule) => rule.selectors);
 
 
 describe("the stylesheets: what the board's look depends on (parsed into rules; nothing is opened)", () => {
-  const cssRules = parseCss(readChatCss());
-  const boardRules = parseCss(readFileSync(join(__dirname, "../../../Web/src/chat/07-notes-board.css"), "utf8"));
-  const tokenRules = parseCss(readFileSync(join(__dirname, "../../../Web/src/tokens.css"), "utf8"));
+  const cssRules = parseCssRules(readChatCss());
+  const boardRules = parseCssRules(readFileSync(join(__dirname, "../../../Web/src/chat/07-notes-board.css"), "utf8"));
+  const tokenRules = parseCssRules(readFileSync(join(__dirname, "../../../Web/src/tokens.css"), "utf8"));
   const pluginDir = join(__dirname, "../../builtin-plugins");
   const ON = "body.chat-board";
   const ROW_NOTE = `${ON} #messages .row.note`;
@@ -891,7 +837,7 @@ describe("the stylesheets: what the board's look depends on (parsed into rules; 
     // User report 2026-11-24: capping `.row.note .markdown > :is(p, ul, ol, blockquote, h1..h6)` at `72ch` left the right
     // half of a wide desktop note empty while the note card and `<hr>` stretched full width. Check every rule in chat.css
     // and desktop frame.css against a real board note DOM so no narrow max-width cap can squeeze prose back to half width.
-    const frameRules = parseCss(readFileSync(join(__dirname, "../../src/renderer/chat-frame/frame.css"), "utf8"));
+    const frameRules = parseCssRules(readFileSync(join(__dirname, "../../src/renderer/chat-frame/frame.css"), "utf8"));
     const narrowRules: { selector: string; value: string }[] = [];
     for (const rule of [...cssRules, ...frameRules]) {
       const cap = rule.decls.get("max-width");
@@ -961,9 +907,9 @@ describe("the stylesheets: what the board's look depends on (parsed into rules; 
   });
 
   it("the pin bar's reserve: `.pin-holder` sets 64px, and the chart title stops short of it", () => {
-    expect(declarations(parseCss(readFileSync(join(pluginDir, "botling.board/src/board.css"), "utf8")), ".pin-holder").get("--pin-reserve")).toBe("64px");
+    expect(declarations(parseCssRules(readFileSync(join(pluginDir, "botling.board/src/board.css"), "utf8")), ".pin-holder").get("--pin-reserve")).toBe("64px");
     const page = new DOMParser().parseFromString(readFileSync(join(pluginDir, "botling.cards/history/inline-chart.html"), "utf8"), "text/html");
-    const chart = parseCss([...page.querySelectorAll("style")].map((style) => style.textContent).join("\n"));
+    const chart = parseCssRules([...page.querySelectorAll("style")].map((style) => style.textContent).join("\n"));
     expect(declarations(chart, ".ch-title").get("padding-inline-end")).toBe("var(--pin-reserve,0)");
     // A sandboxed frame does not inherit the chat page's properties: the chat surface sets the same value itself.
     expect(declarations(chart, 'html[data-surface="chat"]').get("--pin-reserve")).toBe("64px");

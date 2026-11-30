@@ -4,7 +4,7 @@
 // - Codex: test/fixtures/codex-recordings.json (real `codex app-server` 0.163.0 output of a coordinator: an approval, a
 //   steer, an interrupt), cut to one scenario each;
 // - Claude and Antigravity: the handshake of a worker recording (test/fixtures/worker-streams), then lines written
-//   from agent/stream.ts and agent/agy-acp.ts (no recording has a head interrupt, steer, approval or failed turn).
+//   from agent/stream.ts and agent/agy-acp-head.ts / agy-acp-protocol.ts (no recording has a head interrupt, steer, approval or failed turn).
 // The header's `source` and `notes` say which lines are recorded and which are not. Run it again after changing it;
 // the files are checked in.
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
@@ -173,7 +173,7 @@ const i = (l) => ({ d: "in", l: typeof l === "string" ? l : JSON.stringify(l) })
 }
 
 // ------------------------------------------------------------------------------------------------
-// Antigravity: the recorded ACP handshake, then session/update lines from agent/agy-acp.ts
+// Antigravity: the recorded ACP handshake, then session/update lines from agent/agy-acp-protocol.ts
 
 {
   const recorded = worker("agy/chunked-text");
