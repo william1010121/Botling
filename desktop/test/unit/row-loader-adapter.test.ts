@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { Command, EventEnvelope } from "../../src/contract";
 import { FeLink, MemoryFeStorage } from "../../src/fe-link";
 import { RendererAdapter } from "../../src/main-v3/renderer-adapter";
-import { BundleRefusedError, type BundleFetcher, type BundleRequest } from "../../src/renderer/shell/row-loader";
+import { BundleRefusedError, type BundleFetcher, type BundleRequest } from "../../src/contract/bundle-ref";
 import { sourceByRef } from "../../src/main-v3/web-by-ref";
 import type { Message } from "../../src/protocol";
 import { FakeClock, FakeServer, flush, SRV_STREAM } from "./fe-link-harness";

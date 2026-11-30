@@ -17,9 +17,8 @@ import { FrameBroker, registerPluginFrame } from "../../src/renderer/frame-broke
 import { panelPage } from "../../src/renderer/panel-page";
 import { pluginFrameHost } from "../../src/renderer/plugin-frame-host";
 import { SHELL_SURFACE, SHELL_STORAGE, rendererKernel } from "../../src/renderer/renderer-kernel";
+import { SHELL_STORAGE_QUOTA_BYTES, ShellStorageError } from "../../src/contract/shell-storage";
 import {
-  SHELL_STORAGE_QUOTA_BYTES,
-  ShellStorageError,
   ShellStorageQuotaError,
   configureShellStorage,
   createMemoryShellStorageBackend,

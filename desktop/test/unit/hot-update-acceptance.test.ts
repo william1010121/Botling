@@ -17,7 +17,8 @@ import { RendererAdapter } from "../../src/main-v3/renderer-adapter";
 import { slotKey, type Message } from "../../src/protocol";
 import { Kernel } from "../../../Web/src/plugin-kernel";
 import type { InPageSource } from "../../src/renderer/shell/inpage-loader";
-import { RowLoader, followRows, webInstance, type BundleFetcher, type BundleRequest, type OutcomeItem, type RowsLink } from "../../src/renderer/shell/row-loader";
+import { RowLoader, followRows, webInstance, type OutcomeItem, type RowsLink } from "../../src/renderer/shell/row-loader";
+import type { BundleFetcher, BundleRequest } from "../../src/contract/bundle-ref";
 import { BOT, FakeClock, FakeServer, flush, react } from "./fe-link-harness";
 
 const hex = (text: string) => createHash("sha256").update(text).digest("hex");

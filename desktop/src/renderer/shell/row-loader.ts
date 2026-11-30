@@ -25,14 +25,10 @@
 //
 // Pure TypeScript over the kernel and two ports (the bundle fetcher, the link's rows): no DOM, no Electron, no Node built-ins.
 import type { Kernel, Loader } from "../../../../Web/src/plugin-kernel";
-import { Sha256 } from "../../fe-link/sha256";
 import { slotKey, type Slot } from "../../protocol";
 import { PluginRow } from "../../protocol/table-rows";
-import { BundleRefusedError, MAX_BUNDLE_BYTES, WEB_REF, webRefOf, type BundleFetcher, type BundleRequest } from "../../contract/bundle-ref";
+import { BundleRefusedError, bundleMatches, webRefOf, type BundleFetcher } from "../../contract/bundle-ref";
 import { InPageLoader, embeddedFeManifest, type FeManifest, type InPageSource } from "./inpage-loader";
-
-// The reference and refusal types live in contract/bundle-ref.ts (main reads them too); re-exported so this module's names stay.
-export { BundleRefusedError, MAX_BUNDLE_BYTES, webRefOf, type BundleFetcher, type BundleRequest };
 
 // The plugin name pattern of the contract (views-settings.ts `PluginName`); the first character rules out `:shell`, `:chat` and `__proto__`.
 const PLUGIN_NAME = /^[a-z0-9][a-z0-9._-]{0,213}$/;
@@ -76,18 +72,6 @@ export function plansOf(rows: ReadonlyMap<string, unknown> | null | undefined): 
 
 // ---------------------------------------------------------------------------------------------
 // The bytes
-
-const sha256Of = (bytes: Uint8Array): string => `sha256:${new Sha256().update(bytes).hex()}`;
-
-/**
- * Whether `text` is, as UTF-8, exactly the content `ref` names. Every consumer of a `BundleFetcher` asks this of what it got, so a
- * fetcher that skipped its own check (or a fake) cannot put other bytes in front of a frame.
- */
-export function bundleMatches(text: string, ref: string): boolean {
-  if (typeof text !== "string" || !WEB_REF.test(ref)) return false;
-  const bytes = new TextEncoder().encode(text);
-  return bytes.byteLength <= MAX_BUNDLE_BYTES && sha256Of(bytes) === ref;
-}
 
 
 // ---------------------------------------------------------------------------------------------

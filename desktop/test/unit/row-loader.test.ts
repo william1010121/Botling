@@ -17,9 +17,11 @@ import { build } from "esbuild";
 import { describe, expect, it } from "vitest";
 import { Kernel } from "../../../Web/src/plugin-kernel";
 import {
-  BundleRefusedError, RowLoader, bundleMatches, followRows, plansOf, webInstance, webRefOf, MAX_BUNDLE_BYTES,
-  type BundleFetcher, type BundleRequest, type OutcomeItem, type RowsLink,
+  RowLoader, followRows, plansOf, webInstance, type OutcomeItem, type RowsLink,
 } from "../../src/renderer/shell/row-loader";
+import {
+  BundleRefusedError, bundleMatches, webRefOf, MAX_BUNDLE_BYTES, type BundleFetcher, type BundleRequest,
+} from "../../src/contract/bundle-ref";
 import type { InPageSource } from "../../src/renderer/shell/inpage-loader";
 import { desktop } from "../helpers";
 

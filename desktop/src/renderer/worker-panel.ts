@@ -3,7 +3,6 @@
 // the log's "Files changed" and the words "Ask <owner>" sends to the owner bot. All from the rows the bots
 // already carry (`subagentRows`: subagents.json, the worker ledger, Codex worker records); nothing is stored.
 import type { BotView, SubagentRowView, SubagentView } from "../contract";
-export { filesChanged } from "../contract/files-changed";
 
 export const EARLIER_DAYS = 7;
 const DAY_MS = 24 * 60 * 60_000;

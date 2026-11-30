@@ -1,6 +1,5 @@
-// The shell storage quota and namespace check. The renderer's storage service (`renderer/shell/storage.ts`, which re-exports these
-// names) and the main process's per-window file store (`main/shell-storage.ts`) both enforce them, so main never imports renderer
-// code. Pure: no I/O, no DOM.
+// The shell storage quota and namespace check. The renderer's storage service (`renderer/shell/storage.ts`) and the main process's
+// per-window file store (`main/shell-storage.ts`) both enforce them, so main never imports renderer code. Pure: no I/O, no DOM.
 export const SHELL_STORAGE_QUOTA_BYTES = 1024 * 1024;
 
 const NAMESPACE_RE = /^(?:[a-z0-9][a-z0-9._-]{0,213}|:[a-z0-9][a-z0-9._-]{0,62})$/;

@@ -1,6 +1,5 @@
-// The files a worker changed, from its steps. The renderer's worker panel (`renderer/worker-panel.ts`, which re-exports it) lists
-// them and the main process's worker-file reader (`main/worker-file.ts`) refuses any file not in the list, so main never imports
-// renderer code.
+// The files a worker changed, from its steps. The renderer's worker panel (`renderer/worker-panel.ts`) lists them and the main
+// process's worker-file reader (`main/worker-file.ts`) refuses any file not in the list, so main never imports renderer code.
 import type { StepView } from "./index";
 
 const FILE_EDIT_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
