@@ -1,3 +1,4 @@
+import { inlineCard } from "./inline-card";
 import { whenNear } from "./component-frames";
 import { inlineVisualKeys } from "./inline-visual-frame";
 import { parseReportBlock, reportBlockFrame } from "./report-block";
@@ -540,7 +541,7 @@ function plotFallback(card: HTMLElement, source: string, reason: "json" | "shape
   card.replaceChildren(notice, raw, actions);
 }
 
-function readyVisual(card: HTMLElement, source: string, label: string, body: HTMLElement, zoom: (sheet: HTMLElement) => void): void {
+function readyVisual(card: HTMLElement, source: string, label: string, body: HTMLElement, zoom: (sheet: HTMLElement) => void, subtitle?: string): void {
   const expand = document.createElement("button");
   expand.type = "button";
   expand.className = "md-card-btn md-plot-expand";
@@ -550,30 +551,60 @@ function readyVisual(card: HTMLElement, source: string, label: string, body: HTM
   const open = () => openPlotZoom(label, zoom);
   expand.addEventListener("click", open);
   body.querySelector(".md-plot-canvas")?.addEventListener("click", open);
-  const actions = document.createElement("div");
-  actions.className = "md-plot-actions";
-  actions.append(createCopyButton(() => source, t(card.classList.contains("md-report-card") ? "block.copyJSON" : "chart.copyJSON")), expand);
+  const copy = createCopyButton(() => source, t(card.classList.contains("md-report-card") ? "block.copyJSON" : "chart.copyJSON"));
+  copy.classList.add("ic-icon-btn");
+  expand.classList.add("ic-icon-btn");
+  const head = inlineCard({ kind: card.dataset.card ?? "plotly", icon: "chart", title: label, sub: subtitle, actions: [copy, expand] }).firstElementChild!;
+  head.querySelector(".ic-sub > span")?.classList.add("md-plot-subtitle");
   card.dataset.plotState = "ready";
   card.removeAttribute("aria-busy");
   // Retain an already mounted frame. Moving it would reload the document.
   for (const child of [...card.children]) if (child !== body) child.remove();
   if (!body.parentElement) card.append(body);
-  card.append(actions);
+  card.prepend(head);
 }
 
 async function drawPlot(card: HTMLElement, source: string, figure: PlotFigure): Promise<void> {
   try {
-    const width = Math.floor(card.getBoundingClientRect().width);
-    const drawing = width >= 120 && width < figure.width ? { ...figure, width } : figure;
+    const drawing = fitFigure(figure, card.clientWidth);
     const svg = await renderPlot(drawing);
     if (!card.isConnected) return;
-    const body = plotBody(figure, svg, false);
+    const body = plotBody({ ...figure, title: "", subtitle: "" }, svg, false);
+    body.querySelector("img")!.alt = figure.title || t("chart.card");
     await body.querySelector("img")!.decode();
     if (!card.isConnected) return;
-    readyVisual(card, source, figure.title || t("chart.card"), body, (sheet) => sheet.append(plotBody(figure, svg, true)));
+    readyVisual(card, source, figure.title || t("chart.card"), body, (sheet) => sheet.append(plotBody(figure, svg, true)), figure.subtitle);
+    watchPlotWidth(card, body, figure, drawing.width);
   } catch {
     plotFallback(card, source, "shape");
   }
+}
+
+function fitFigure(figure: PlotFigure, width: number): PlotFigure {
+  return width >= 120 && width < figure.width ? { ...figure, width } : figure;
+}
+
+function watchPlotWidth(card: HTMLElement, body: HTMLElement, figure: PlotFigure, width: number): void {
+  if (typeof ResizeObserver === "undefined") return;
+  let requested = width;
+  let rendering = false;
+  const observer = new ResizeObserver(async () => {
+    if (!card.isConnected) { observer.disconnect(); return; }
+    if (rendering) return;
+    rendering = true;
+    try {
+      while (card.isConnected) {
+        const drawing = fitFigure(figure, card.clientWidth);
+        if (drawing.width === requested) break;
+        requested = drawing.width;
+        const image = plotImage(await renderPlot(drawing), figure.title || t("chart.card"));
+        await image.decode();
+        if (card.isConnected) body.querySelector("img")?.replaceWith(image);
+      }
+    } catch { /* Keep the last complete chart if the resize fails. */ }
+    finally { rendering = false; }
+  });
+  observer.observe(card);
 }
 
 async function drawReportBlock(card: HTMLElement, source: string, label: string): Promise<void> {
@@ -608,7 +639,8 @@ function drawNear(card: HTMLElement, draw: () => Promise<void>): void {
 function upgradePlot(pre: HTMLElement, streaming: boolean): void {
   const source = (pre.querySelector("code")?.textContent ?? "").replace(/\n$/, "");
   const card = document.createElement("div");
-  card.className = "md-card md-plot-card";
+  card.className = "md-card md-plot-card ic-card";
+  card.dataset.card = pre.dataset.lang === "block" ? "block" : "plotly";
   if (pre.dataset.lang === "block") card.classList.add("md-report-card");
   pre.replaceWith(card);
   if (pre.getAttribute("data-closed") === "0") {

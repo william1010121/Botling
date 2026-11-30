@@ -1,3 +1,4 @@
+import { bindInlineWorkflow, type InlineWorkflowController } from "../../../../Web/src/inline-workflow";
 import type { WorkflowController, WorkflowPlan, WorkflowRun } from "../../../../Web/src/workflow";
 import type { WorkflowRunView, WorkflowStatus } from "../../contract/workflow";
 import type { FrameMessage, ShellMessage } from "./protocol";
@@ -25,7 +26,7 @@ export function workflowRun(view: WorkflowRunView): WorkflowRun {
   };
 }
 
-class WorkflowChat implements WorkflowController {
+class WorkflowChat implements WorkflowController, InlineWorkflowController {
   private readonly lifetime = new AbortController();
   private readonly pending = new Map<string, (reply: Reply) => void>();
   private readonly unsubscribe: () => void;
@@ -63,6 +64,18 @@ class WorkflowChat implements WorkflowController {
         finish(undefined, "The workflow connection is unavailable.");
       }
     });
+  }
+
+  async pipelineStatus(request: string, after?: string): Promise<WorkflowStatus> {
+    const status = await this.call({ type: "workflow.status", request, after, inline: true });
+    if (!status) throw new Error("Missing pipeline status.");
+    return status;
+  }
+
+  async pipelineAction(request: string, action: Parameters<InlineWorkflowController["pipelineAction"]>[1]): Promise<WorkflowStatus> {
+    const status = await this.call({ type: "workflow.action", request, action });
+    if (!status) throw new Error("Missing pipeline status.");
+    return status;
   }
 
   async plan(goal: string, caller: AbortSignal, previous?: WorkflowPlan, instruction?: string): Promise<WorkflowPlan> {
@@ -131,6 +144,7 @@ export function setWorkflowChat(botId: string | null): void {
   if ((current?.botId ?? null) !== botId) {
     current?.close();
     current = botId ? new WorkflowChat(botId) : null;
+    bindInlineWorkflow(current);
   }
   window.ccb.setWorkflow(current);
 }

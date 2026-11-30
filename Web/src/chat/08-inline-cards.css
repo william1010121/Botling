@@ -17,6 +17,9 @@
 .ic-card[data-state="failed"] { --ic-tone: var(--error); --ic-tone-bg: var(--stale-bg); --ic-line: color-mix(in srgb, var(--error) 42%, var(--card-line)); }
 .ic-card[data-state="cancelled"] { --ic-tone: var(--faint); --ic-tone-bg: var(--chip); }
 .ic-card:first-child { margin-top: 0; }
+.ic-card:is(.component, .plugin-component) { container-type: normal; }
+.ic-card.component > iframe { min-width: 0; }
+.ic-body > .choices { margin-top: 0; }
 .ic-card :is(button, input):focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
 
 /* ---- Head: icon, title, status, actions ---- */
@@ -142,7 +145,7 @@
 .question-group.ic-card .question-title { float: left; width: 100%; padding-top: 12px; font-size: 13.5px; }
 .question-group.ic-card .question-title + * { clear: both; }
 .question-group.ic-card .choice { min-height: 44px; border-radius: 10px; border-color: var(--line); background: transparent; }
-.question-group.ic-card .choice:hover:not(:disabled):not(.picked) { background: var(--hover); border-color: var(--strong-line); }
+.question-group.ic-card .choice:hover:not(:disabled):not(.picked) { background: var(--chip); border-color: var(--strong-line); }
 .question-group.ic-card .choice.picked { border-color: var(--accent-line); background: var(--accent-bg); }
 .question-group.ic-card .choice.recommended:not(.picked) { border-color: var(--orange-line); }
 .question-group.ic-card .question-other input { height: 36px; }
@@ -150,4 +153,8 @@
 .question-group.ic-card .question-submit { flex: 0 0 auto; min-height: 32px; height: 32px; padding: 0 14px; border-radius: 9px; border-color: transparent; background: var(--text); color: var(--ground); font-size: 13px; font-weight: 600; }
 .question-group.ic-card .question-submit:disabled { opacity: .45; }
 .question-group.ic-card .question-skip { min-height: 36px; }
-@container ic (max-width: 420px) { .question-group.ic-card .question-submit { flex-basis: 100%; height: 38px; } .question-group.ic-card .choice .detail { display: none; } }
+@container ic (max-width: 420px) { .question-group.ic-card .question-submit { flex-basis: 100%; height: 38px; } .question-group.ic-card .choice .detail { white-space: normal; overflow-wrap: anywhere; } }
+
+/* A size-contained card needs the available chat width, including in a one-line reply. */
+.bubble:has(.ic-card:is([data-card="choices"], [data-card="approval"], [data-card="install"])) { width: min(520px, 100%); }
+.notice-bubble:has(.ic-card:is([data-card="approval"], [data-card="install"])) { padding: 0; border: 0; background: transparent; }

@@ -427,3 +427,96 @@ it("rejects a launcher approval after the reviewed workspace changes", async () 
   expect(await service.workflowAction("owner", request, "approve")).toMatchObject({ kind: "unavailable" });
   expect(started).toHaveLength(0);
 });
+
+it("treats inline proposals and stale cards as references, and wakes progress on native approval and cancel", async () => {
+  const fx = fixture();
+  const { pipeline_id: id } = await fx.prepare(step("left"), step("right"));
+  const { service } = fx;
+  const proposed = await service.workflowStatus("owner", id, undefined, true);
+  expect(proposed).toMatchObject({ kind: "pipeline", pipeline: { state: "ready", approvalRequested: false } });
+  expect(await service.workflowStatus("other", id, undefined, true)).toMatchObject({ kind: "unavailable" });
+  await expect(service.workflowAction("other", id, "request")).rejects.toThrow("No such inline workflow");
+  await expect(service.workflowAction("owner", id, "approve")).rejects.toThrow("No such workflow review");
+  const approvalEvent = service.workflowStatus("owner", id, proposed.version, true);
+  await service.workflowAction("owner", id, "request");
+  const pending = await approvalEvent;
+  expect(pending).toMatchObject({ kind: "pipeline", pipeline: { state: "ready", approvalRequested: true } });
+  expect(fx.cards).toHaveLength(1);
+  expect(fx.started).toHaveLength(0);
+  const started = Promise.all([fx.waitStart("left"), fx.waitStart("right")]);
+  const runEvent = service.workflowStatus("owner", id, pending.version, true);
+  fx.cards[0]!.choose(true);
+  expect(await runEvent).toMatchObject({ kind: "pipeline", pipeline: { state: "running" } });
+  await started;
+  expect(await service.workflowAction("owner", id, "cancel-inline")).toMatchObject({ kind: "pipeline", pipeline: {
+    state: "cancelled", run: { report: expect.stringContaining("cancelled") },
+  } });
+  const reopened = await fx.restart();
+  expect(await reopened.workflowStatus("owner", id, undefined, true)).toMatchObject({ pipeline: { state: "cancelled" } });
+  await reopened.workflowAction("owner", id, "request");
+  expect(fx.started).toHaveLength(2);
+  expect(fx.cards).toHaveLength(1);
+});
+
+it("persists one separately approved retry and reuses successful dependency results after reopening", async () => {
+  const fx = fixture();
+  const { pipeline_id: id } = await fx.prepare(step("read-input"), { ...step("write-output", ["read-input"]), access: "write" },
+    step("collect", ["write-output"]));
+  await fx.service.workflowAction("owner", id, "request");
+  const first = fx.waitStart("read-input");
+  const second = fx.waitStart("write-output");
+  fx.cards[0]!.choose(true);
+  await first;
+  end(fx.started[0]!.handle, "Preserved input");
+  await second;
+  const failed = deferred<string>();
+  fx.owner.report = (_id, text) => failed.resolve(text);
+  end(fx.started[1]!.handle, "Write failed", false);
+  expect(await failed.promise).toContain("collect · skipped");
+
+  await expect(fx.service.workflowAction("other", id, "retry")).rejects.toThrow("No such inline workflow");
+  const [retry, duplicate] = await Promise.all([
+    fx.service.workflowAction("owner", id, "retry"), fx.service.workflowAction("owner", id, "retry"),
+  ]);
+  expect(duplicate).toEqual(retry);
+  expect(retry).toMatchObject({ pipeline: { state: "ready", approvalRequested: true, retrySteps: ["write-output", "collect"] } });
+  if (retry.kind !== "pipeline") throw new Error("Missing retry view");
+  const attempt = retry.pipeline.attempt;
+  expect(fx.cards).toHaveLength(2);
+  expect(fx.cards[1]!.text).toContain("write-output · codex:exact-model · Workspace write (sandboxed)");
+  expect(fx.cards[1]!.text).toContain("collect · codex:exact-model · Read only");
+  expect(fx.cards[1]!.text).toContain("Reused completed steps: read-input");
+  expect(fx.cards[1]!.text).not.toContain("read-input · codex:");
+  await expect(fx.tool("app_pipeline_run", { pipeline_id: attempt })).rejects.toThrow("native approval");
+  expect(fx.started.map(row => row.name)).toEqual(["read-input", "write-output"]);
+
+  const restored = await fx.restart();
+  expect(fx.cards).toHaveLength(3);
+  expect(await restored.workflowStatus("owner", id, undefined, true)).toMatchObject({ pipeline: { state: "ready", attempt } });
+  fx.cards[1]!.choose(true); // The closed service's callback has no authority.
+  expect(fx.started).toHaveLength(2);
+  const again = fx.waitStart("write-output");
+  fx.cards[2]!.choose(true);
+  fx.cards[2]!.choose(true);
+  await again;
+  await restored.workflowAction("owner", id, "retry");
+  await expect(restored.workflowAction("owner", attempt, "retry")).rejects.toThrow("cannot be retried");
+  expect(fx.started.at(-1)?.words).toContain("Preserved input");
+  expect(fx.started.map(row => row.name)).toEqual(["read-input", "write-output", "write-output"]);
+  const collect = fx.waitStart("collect");
+  end(fx.started[2]!.handle, "Output written");
+  await collect;
+  const done = deferred<string>();
+  fx.owner.report = (_id, text) => done.resolve(text);
+  end(fx.started[3]!.handle, "Checks passed");
+  expect(await done.promise).toContain("Checks passed");
+
+  const reopened = await fx.restart();
+  const finished = await reopened.workflowStatus("owner", id, undefined, true);
+  expect(finished).toMatchObject({ pipeline: { state: "done", attempt, canRetry: false } });
+  await reopened.workflowAction("owner", id, "request");
+  await reopened.workflowAction("owner", id, "retry");
+  await expect(reopened.workflowAction("owner", attempt, "retry")).rejects.toThrow("cannot be retried");
+  expect(fx.cards).toHaveLength(3);
+  expect(fx.started).toHaveLength(4);
+});

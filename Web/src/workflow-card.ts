@@ -21,10 +21,11 @@ export interface WorkflowRunExtras {
   interrupted?: string[];
   /** Folded to its head (an old finished card). */
   collapsed?: boolean;
+  result?: HTMLElement;
 }
 
 export type WorkflowCardView =
-  | { kind: "proposed"; plan: WorkflowPlanView; starting?: boolean; declined?: boolean }
+  | { kind: "proposed"; plan: WorkflowPlanView; starting?: boolean; approvalRequested?: boolean; retrySteps?: string[] }
   | ({ kind: "run"; run: WorkflowRunView } & WorkflowRunExtras);
 
 /** What the buttons do; each is the user's own press. Missing: the button is not drawn. */
@@ -88,13 +89,14 @@ function stepRow(step: WorkflowReviewStep, ctx: RowContext): HTMLElement {
   const name = el("div", "wfc-name");
   name.append(el("span", "wfc-num", String(ctx.order.get(step.id))), el("span", "wfc-title", step.id));
   if (ctx.showNeeds && step.needs.length) {
-    const steps = step.needs.map((id) => ctx.order.get(id)).join("、");
+    const steps = step.needs.map((id) => ctx.order.get(id) ?? id).join("、");
     name.append(el("span", "wfc-needs", step.needs.length > 1 ? w("waitAll", { steps }) : w("needs", { steps })));
   }
   main.append(name);
   let note = step.task;
   let tone = "";
-  if (ctx.interrupted?.has(step.id)) { note = c("interrupted"); tone = " bad"; }
+  if (state === "done") { note = info?.result ?? step.task; }
+  else if (ctx.interrupted?.has(step.id)) { note = c("interrupted"); tone = " bad"; }
   else if (state === "running") { note = info?.result ?? step.task; tone = " live"; }
   else if (state === "failed") { note = info?.result ?? w("state.failed"); tone = " bad"; }
   else if (state === "skipped") {
@@ -130,7 +132,7 @@ function stepList(steps: WorkflowReviewStep[], states?: RowContext["states"], ex
     head.append(el("span", "wfc-wave-title", w("waveRun", { n: group.length })));
     const first = [...group[0]!.needs].sort().join(",");
     const shared = group.every((step) => [...step.needs].sort().join(",") === first);
-    if (shared && group[0]!.needs.length) head.append(el("span", "wfc-wave-needs", w("waveWait", { steps: group[0]!.needs.map((id) => order.get(id)).join("、") })));
+    if (shared && group[0]!.needs.length) head.append(el("span", "wfc-wave-needs", w("waveWait", { steps: group[0]!.needs.map((id) => order.get(id) ?? id).join("、") })));
     head.append(el("span", "wfc-gap"));
     if (states) head.append(el("span", "wfc-count", w("progress", { done: kinds.filter((k) => k === "done").length, total: group.length })));
     wave.append(head, ...group.map((step) => stepRow(step, { order, states, showNeeds: !shared && !states, ...extra })));
@@ -144,7 +146,10 @@ function segments(steps: WorkflowReviewStep[], states: RowContext["states"]): HT
   box.setAttribute("role", "img");
   for (const group of waves(steps)) {
     const column = el("span", "wf-seg-col" + (group.length > 1 ? " parallel" : ""));
-    for (const step of group) column.append(el("span", `wf-seg is-${({ waiting: "pending" } as Record<string, string>)[states?.get(step.id)?.state ?? "waiting"] ?? states?.get(step.id)?.state}`));
+    for (const step of group) {
+      const state = states?.get(step.id)?.state;
+      column.append(el("span", `wf-seg is-${!state || state === "waiting" ? "pending" : state}`));
+    }
     box.append(column);
   }
   return box;
@@ -161,10 +166,11 @@ export function workflowCard(view: WorkflowCardView, on: WorkflowCardHandlers = 
 
 function proposedCard(view: Extract<WorkflowCardView, { kind: "proposed" }>, on: WorkflowCardHandlers): HTMLElement {
   const { plan } = view;
-  const widest = Math.max(...waves(plan.steps).map((group) => group.length));
-  const order = new Map(plan.steps.map((step, index) => [step.id, index + 1]));
-  const body: Node[] = [stepList(plan.steps)];
-  const unsandboxed = plan.steps.filter((step) => step.workspaceWrite === "unsandboxed");
+  const shown = view.retrySteps ? plan.steps.filter(step => view.retrySteps?.includes(step.id)) : plan.steps;
+  const widest = Math.max(...waves(shown).map((group) => group.length));
+  const order = new Map(shown.map((step, index) => [step.id, index + 1]));
+  const body: Node[] = [stepList(shown)];
+  const unsandboxed = shown.filter((step) => step.workspaceWrite === "unsandboxed");
   if (unsandboxed.length) {
     const warn = el("div", "ic-alert note");
     warn.setAttribute("role", "note");
@@ -172,18 +178,19 @@ function proposedCard(view: Extract<WorkflowCardView, { kind: "proposed" }>, on:
     warn.append(el("span", "", w("writeWarn", { steps: unsandboxed.map((step) => order.get(step.id)).join("、") })));
     body.push(warn);
   }
+  if (view.approvalRequested) body.push(el("div", "ic-alert note", c("approvalRequested")));
   const buttons: HTMLElement[] = [];
   if (on.decline) buttons.push(cardButton({ kind: "ghost", icon: "close", label: c("decline"), onClick: () => on.decline!(plan), disabled: view.starting }));
   if (on.revise) buttons.push(cardButton({ kind: "ghost", icon: "message", label: c("revise"), onClick: () => on.revise!(plan), disabled: view.starting }));
-  buttons.push(cardButton({ kind: "primary", icon: "play", text: view.starting ? w("starting") : c("approve"), disabled: view.starting, onClick: () => on.approve?.(plan) }));
+  if (on.approve) buttons.push(cardButton({ kind: "primary", icon: "play", text: view.starting ? w("starting") : c("approve"), disabled: view.starting, onClick: () => on.approve?.(plan) }));
   const noteNode = el("span", "");
   noteNode.style.display = "contents";
   noteNode.innerHTML = icon("folder", 13);
   noteNode.append(el("span", "", plan.workspace));
   noteNode.title = w("workspace", { path: plan.workspace });
   return inlineCard({
-    kind: "workflow", icon: "workflow", title: plan.goal, state: "pending",
-    sub: w("meta", { n: plan.steps.length, p: widest }),
+    kind: "workflow", icon: "workflow", title: view.retrySteps ? c("retryReview") : plan.goal, state: "pending",
+    sub: w("meta", { n: shown.length, p: widest }),
     body, note: noteNode, buttons,
   });
 }
@@ -210,6 +217,7 @@ function runCard(view: Extract<WorkflowCardView, { kind: "run" }>, on: WorkflowC
 
   const statusText = run.state === "done" ? w("allDone") : run.state === "cancelling" ? w("cancelling") : undefined;
   const body: Node[] = [stepList(steps, states, { times: view.times, interrupted })];
+  if (view.result) body.push(view.result);
 
   let note: string | Node | undefined;
   const buttons: HTMLElement[] = [];

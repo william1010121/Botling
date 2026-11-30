@@ -1,11 +1,14 @@
 /* The workflow card (workflow-card.ts): the inline-card frame (08-inline-cards.css) with the plan or the run inside it.
    One card from proposal to result: the rows stay, only their state changes. Steps that start together sit in one framed wave
    (the 2A parallel grouping of the input box's workflow dock). */
+.bot-bubble:has(.inline-workflow) { width: min(calc(640px + 2 * var(--chat-inset)), 100%); }
+.inline-workflow { margin-block: 10px; }
+.wfc-report pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wfc-steps { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.wfc-wave { margin: 2px 0; padding: 4px; border: 1px solid var(--line); border-radius: 11px; }
-.wfc-wave.is-live { border-color: var(--accent-line); }
-.wfc-wave.is-done { border-color: color-mix(in srgb, var(--green) 26%, var(--line)); }
-.wfc-wave.is-failed { border-color: color-mix(in srgb, var(--error) 40%, var(--line)); }
+.wfc-wave { margin: 2px 0; padding: 4px; border: 1px solid var(--strong-line); border-radius: 11px; background: color-mix(in srgb, var(--chip) 35%, var(--card)); }
+.wfc-wave.is-live { border-color: color-mix(in srgb, var(--blue) 65%, var(--strong-line)); }
+.wfc-wave.is-done { border-color: color-mix(in srgb, var(--green) 45%, var(--strong-line)); }
+.wfc-wave.is-failed { border-color: color-mix(in srgb, var(--error) 50%, var(--strong-line)); }
 .wfc-wave-head { display: flex; align-items: center; gap: 6px; min-height: 24px; margin: 2px 6px 0; color: var(--link); font-size: 12px; font-weight: 600; }
 .wfc-wave-head svg { flex: none; }
 .wfc-wave-title { white-space: nowrap; }
@@ -42,6 +45,7 @@
 .wfc-access.unsandboxed { background: var(--stale-bg); color: var(--error); border-color: color-mix(in srgb, var(--error) 45%, var(--line)); }
 .wfc-access.unsandboxed svg { color: var(--error); }
 .wfc-monitor { margin-top: 2px; font-size: 11.5px; color: var(--faint); }
+.ic-card[data-state="pending"] .wfc-task { display: block; white-space: pre-wrap; }
 .wfc-segs { flex: none; display: inline-flex; align-items: center; gap: 3px; }
 .wfc-restored { color: var(--muted); }
 

@@ -16,6 +16,13 @@ export function pipelineRun(plan: PipelinePlan): PipelineRun {
   };
 }
 
+const UNCONFIRMED_SHUTDOWN = "Worker shutdown could not be confirmed.";
+
+export function retryablePipelineSteps(run: PipelineRun): PipelineStepRun[] {
+  if (run.state !== "failed" || run.steps.some(step => step.result === UNCONFIRMED_SHUTDOWN)) return [];
+  return run.steps.filter(step => step.state === "failed" || step.state === "skipped");
+}
+
 const WORKER_EXCERPT = 2_000;
 
 interface RunnerOptions {
@@ -85,13 +92,13 @@ export class PipelineRunner {
         row.state = "cancelled";
       } catch {
         row.state = "failed";
-        row.result = "Worker shutdown could not be confirmed.";
+        row.result = UNCONFIRMED_SHUTDOWN;
       }
       this.finishMonitor(row);
       this.save();
     }));
     await this.closeWorkers();
-    this.finish(this.run.steps.some(step => step.state === "failed" && step.result === "Worker shutdown could not be confirmed.")
+    this.finish(this.run.steps.some(step => step.state === "failed" && step.result === UNCONFIRMED_SHUTDOWN)
       ? "failed" : "cancelled");
   }
 

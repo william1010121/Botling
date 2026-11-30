@@ -130,7 +130,7 @@ export class CoreCommands {
         return {};
       }
       case "workflow.status":
-        return this.host.pipelines.workflowStatus(this.bot(cmd.botId).id, cmd.request, cmd.after);
+        return this.host.pipelines.workflowStatus(this.bot(cmd.botId).id, cmd.request, cmd.after, cmd.inline);
       case "workflow.action":
         return this.host.pipelines.workflowAction(this.bot(cmd.botId).id, cmd.request, cmd.action);
       case "chat.send":

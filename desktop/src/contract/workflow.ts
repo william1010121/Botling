@@ -28,8 +28,19 @@ export interface WorkflowRunView {
   endedAt?: number;
 }
 
+export type PipelineCardView = {
+  attempt: string;
+  plan: WorkflowPlanView;
+  retrySteps?: string[];
+} & (
+  | { state: "ready"; approvalRequested: boolean }
+  | { state: "denied" | "expired" }
+  | { state: WorkflowRunView["state"]; run: WorkflowRunView; canRetry: boolean }
+);
+
 export type WorkflowStatus = { version: string } & (
   | { kind: "idle" | "planning" | "unavailable" }
   | { kind: "review"; plan: WorkflowPlanView }
   | { kind: "run"; run: WorkflowRunView }
+  | { kind: "pipeline"; pipeline: PipelineCardView }
 );

@@ -118,11 +118,11 @@
 .md-mermaid-card pre.md-mermaid-source[hidden] { display: none; }
 
 /* ---- Chart card: a ```plotly block drawn in place (plotly-chart.ts, upgradePlot in markdown-cards.ts) ----
-   Frameless: it reads as part of the reply. Copy and enlarge float top right and show on hover or focus. */
-.md-plot-card { position: relative; margin: 14px 0; max-width: 760px; border: none; border-radius: 0; background: transparent; overflow: visible; }
+   Charts use the shared card frame. Copy and enlarge remain in its header. */
+.md-plot-card { position: relative; margin-block: 10px; max-width: 760px; }
 .md-plot-body { min-width: 0; }
 .md-plot-title { font-size: 15px; font-weight: 650; line-height: 1.35; color: var(--text); overflow-wrap: anywhere; padding-right: 76px; }
-.md-plot-subtitle { margin-top: 3px; font-size: 12.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.md-plot-body .md-plot-subtitle { margin-top: 3px; font-size: 12.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
 .md-plot-canvas { margin-top: 12px; min-width: 0; cursor: zoom-in; }
 .md-plot-body > .md-plot-canvas:first-child { margin-top: 0; }
 .plot-svg { display: block; max-width: 100%; height: auto; }
@@ -135,7 +135,7 @@
 }
 .md-plot-card:hover > .md-plot-actions, .md-plot-card:focus-within > .md-plot-actions { opacity: 1; pointer-events: auto; }
 @media (hover: none) { .md-plot-actions { opacity: 1; pointer-events: auto; } }
-.md-plot-status { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+.md-plot-status { padding: 8px 12px 0; display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
 .md-plot-status svg { color: var(--link); flex-shrink: 0; }
 .md-plot-skeleton {
   display: flex; align-items: flex-end; gap: 10px; height: 150px; margin-top: 10px; padding: 0 2px; box-sizing: border-box;
@@ -153,7 +153,6 @@
 @keyframes md-plot-pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .md-plot-skeleton i { animation: none; } }
 /* A chart that cannot be drawn keeps the quiet frame of the other cards: what is under it is code. */
-.md-plot-card[data-plot-state="fallback"] { border: 1px solid var(--card-line); border-radius: 12px; background: var(--card); overflow: hidden; }
 .md-plot-card[data-plot-state="fallback"] > .md-plot-actions { top: 4px; right: 6px; }
 .md-plot-notice {
   display: flex; align-items: center; gap: 7px; padding: 7px 12px; font-size: 12px; line-height: 1.4;
@@ -175,7 +174,7 @@
 }
 .md-plot-sheet .md-plot-body { padding: 22px 28px 20px; }
 .md-plot-sheet .md-plot-title { font-size: 18px; padding-right: 36px; }
-.md-plot-sheet .md-plot-subtitle { font-size: 13.5px; }
+.md-plot-sheet .md-plot-body .md-plot-subtitle { font-size: 13.5px; }
 .md-plot-sheet .md-plot-canvas { cursor: default; margin-top: 16px; }
 .md-plot-close { position: absolute; top: 10px; right: 10px; z-index: 1; width: 30px; height: 30px; }
 @media (max-width: 480px) {

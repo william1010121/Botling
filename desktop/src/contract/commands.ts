@@ -199,8 +199,8 @@ const BASE_COMMANDS = [
     goal: z.string().trim().min(1).max(4_000), revision: z.strictObject({
       request: z.string().uuid(), instruction: z.string().trim().min(1).max(2_000),
     }).optional() }),
-  z.strictObject({ type: z.literal("workflow.status"), botId, request: z.string().uuid().optional(), after: z.string().uuid().optional() }),
-  z.strictObject({ type: z.literal("workflow.action"), botId, request: z.string().uuid(), action: z.enum(["approve", "cancel"]) }),
+  z.strictObject({ type: z.literal("workflow.status"), botId, request: z.string().uuid().optional(), after: z.string().uuid().optional(), inline: z.literal(true).optional() }),
+  z.strictObject({ type: z.literal("workflow.action"), botId, request: z.string().uuid(), action: z.enum(["approve", "cancel", "request", "cancel-inline", "retry"]) }),
   z.strictObject({ type: z.literal("chat.send"), botId, text: z.string().max(MESSAGE_TEXT_LIMIT), replyTo: id.optional(), to: AnswerTarget.optional() }),
   /** Main only: the + button's file picker (main's dialog); what you pick waits in the input box. */
   z.strictObject({ type: z.literal("files.pick"), botId }),

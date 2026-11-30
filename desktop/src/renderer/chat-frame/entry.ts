@@ -103,8 +103,8 @@ fromShell(message => {
     inputTrace()?.mark("frame.early.snapshot", () => ({ early, ...inputTrace()!.snapshot() }));
     // The chat the page draws, before it draws it (its local pictures are asked for as this bot's).
     shownChat = state.botID;
-    window.ccb.setState(state);
     setWorkflowChat(state.workflowEnabled ? state.botID : null);
+    window.ccb.setState(state);
     inputTrace()?.mark("frame.state.applied", () => inputTrace()!.snapshot());
     if (early) keepTyped(early);
     // Which chat the page shows (the input box keeps a draft per chat, so typing before the first
