@@ -8,6 +8,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { HEAD_CAPABILITIES } from "../../src/core/agent/head-adapter";
 import { Core as RealCore } from "../../src/core/server";
 import type { Core } from "../../src/core/server";
 import type { Bot } from "../../src/core/bot";
@@ -142,7 +143,7 @@ describe("item 4: the plugin a turn stems from is fixed when the turn starts", (
     const waiting = t.queue()[0]!;
     const canSteer = (next: Turn) => (t.main.turns as unknown as { canSteer(current: Turn, next: Turn): boolean }).canSteer(current, next);
     // The turn under way is one a user's message would be read into: a head that runs it, nothing waiting behind it.
-    const head = { running: true };
+    const head = { running: true, engine: "claude", capabilities: HEAD_CAPABILITIES.claude };
     vi.spyOn(t.main, "head", "get").mockReturnValue(head as never);
     Object.assign(current, { open: true, sent: true, head, conducted: false });
     t.main.queue.length = 0;

@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import { logCore } from "./core-log";
 import { writeFileAtomic } from "./durable/atomic";
 import type { SwapEntry, SwapQueued } from "./hot-swap";
+import { HEAD_CAPABILITIES } from "./agent/head-adapter";
 import { isEngine } from "./heads";
 import type { WorkerRecord } from "./agent/codex";
 
@@ -71,7 +72,7 @@ function pauseReason(intent: RestartIntent, entry: RestartEntry, now: number): s
   if (intent.phase !== "ready") return "Shutdown did not confirm the restart checkpoint.";
   if (entry.state === "claimed") return "Continuation delivery is uncertain after a crash.";
   if (entry.continue && entry.sessionStarted === false) return "Provider session creation was not confirmed.";
-  if (entry.continue && entry.engine === "codex" && !entry.providerTurnId?.trim()) {
+  if (entry.continue && HEAD_CAPABILITIES[entry.engine].confirmsRestartTurn && !entry.providerTurnId?.trim()) {
     // Older journals also used continue for worker-only recovery. There is no coordinator turn to replay.
     if (entry.turnId === undefined && entry.workers?.length) return;
     return "Coordinator turn delivery is unconfirmed; reconcile the original thread.";
