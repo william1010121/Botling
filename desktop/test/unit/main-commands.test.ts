@@ -87,6 +87,13 @@ describe("the origin check (createAppFrameGuard)", () => {
     expect(notes[0]).toContain("an unknown frame");
   });
 
+  it("refuses when the sender frame and the window's main frame are both gone", () => {
+    const { guard, notes } = build();
+    expect(guard({ sender: { id: 7, mainFrame: null }, senderFrame: null })).toBe(false);
+    expect(guard({ sender: { id: 7, mainFrame: undefined }, senderFrame: undefined })).toBe(false);
+    expect(notes).toHaveLength(2);
+  });
+
   it("refuses a window that is not one of the app's", () => {
     const { mainFrame, guard } = build();
     expect(guard({ sender: { id: 8, mainFrame }, senderFrame: mainFrame })).toBe(false);
@@ -98,7 +105,7 @@ describe("the origin check (createAppFrameGuard)", () => {
     expect(guard({ sender: { id: 7, mainFrame }, senderFrame: child })).toBe(false);
   });
 
-  it.each(["https://evil.example/", "botling-chat://chat/chat.html", "botling-card://page/1", "app://botling.evil/index.html", "app://botling", "app://other/index.html", ""])(
+  it.each(["https://evil.example/", "https://evil.example/?next=app://botling/index.html", "botling-chat://chat/chat.html", "botling-card://page/1", "app://botling.evil/index.html", "app://botling", "app://other/index.html", ""])(
     "refuses the origin %s even for the app's top frame and records it",
     (url) => {
       const { guard, notes } = build();
@@ -219,6 +226,22 @@ describe("botling:post routes every local command through the origin check", () 
     const w = setup();
     w.post(w.event(), { v: PROTOCOL_VERSION, cancel: "r9" });
     expect(w.core.cancel).toHaveBeenCalledWith("w7.r9");
+  });
+
+  it("a reply to a destroyed window is dropped, not thrown", async () => {
+    const w = setup();
+    w.sender.isDestroyed = () => true;
+    expect(() => w.post(w.event(), envelope("r1", { type: "updates.open" }))).not.toThrow();
+    await w.settle();
+    expect(w.handlers["updates.open"]).toHaveBeenCalledTimes(1);
+    expect(w.sent).toEqual([]);
+  });
+
+  it("outside a component shot, plugins.web goes to the core like any other command", async () => {
+    const w = setup();
+    w.post(w.event(), envelope("r1", { type: "plugins.web" }));
+    await w.settle();
+    expect(w.core.request).toHaveBeenCalledWith({ type: "plugins.web" }, "w7.r1");
   });
 
   it("a component shot answers plugins.web itself and starts no core request", async () => {
