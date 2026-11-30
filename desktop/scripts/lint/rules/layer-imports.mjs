@@ -8,6 +8,8 @@ const edgeRules = [
   { id: "main-renderer", why: "main / main-v3 must not import renderer", from: (p) => /^desktop\/src\/main(-v3)?\//.test(p), to: (t) => t.startsWith(`${D}renderer/`) },
   { id: "agent-up", why: "core/agent must not import core/bot, core/server or core/prompt-arch", from: (p) => p.startsWith(`${D}core/agent/`), to: (t) => /^desktop\/src\/core\/(bot|server|prompt-arch)(\/|$)/.test(t) },
   { id: "web-desktop", why: "Web/src must not import desktop", from: (p) => p.startsWith("Web/src/"), to: (t) => t.startsWith("desktop/") },
+  // P1/P2: the host's event names and the plugin method table live in desktop/src/contract/ (core may not import Web/); these two files are the only entries.
+  { id: "web-host-desktop", why: "Web/host may import only desktop/src/contract/plugin-events and plugin-api-table", from: (p) => p.startsWith("Web/host/"), to: (t) => t.startsWith("desktop/") && !/^desktop\/src\/contract\/plugin-(?:events|api-table)(\.ts)?$/.test(t) },
   { id: "plugin-host", why: "built-in plugins must not import Web/src, Web/host or desktop/src (use the plugin API)", from: (p) => p.startsWith("desktop/builtin-plugins/"), to: (t) => /^(Web\/src|Web\/host|desktop\/src)(\/|$)/.test(t) },
   { id: "src-plugin", why: "desktop/src must not import a plugin's src", from: (p) => p.startsWith(D), to: (t) => /^desktop\/builtin-plugins\/[^/]+\/src\//.test(t) },
 ];

@@ -1,6 +1,7 @@
 export interface SourceFile { path: string; text: string }
 export interface Finding { key: string; file: string; line: number; message: string }
-export interface RuleResult { counts: Record<string, number>; violations: Finding[]; advice?: Omit<Finding, "key">[]; hard?: Finding[] }
+export interface PendingFinding extends Finding { card: string }
+export interface RuleResult { counts: Record<string, number>; violations: Finding[]; pending?: PendingFinding[]; advice?: Omit<Finding, "key">[]; hard?: Finding[] }
 export interface Rule {
   id: string;
   description: string;
@@ -8,7 +9,7 @@ export interface Rule {
   advice?: boolean;
   run(files: SourceFile[], ctx: Context): RuleResult;
 }
-export interface Context { desktopPackage?: { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> }; extraTexts?: string[]; tsconfigTypes?: string[] }
+export interface Context { desktopPackage?: { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> }; extraTexts?: string[]; tsconfigTypes?: string[]; assets?: SourceFile[] }
 export interface Baseline { version: number; rules: Record<string, Record<string, number>> }
 export interface Regression { rule: string; key: string; was: number; now: number; granular: boolean; findings: Finding[] }
 export interface Comparison { regressions: Regression[]; improved: { rule: string; key: string; was: number; now: number }[]; hard: (Finding & { rule: string })[] }

@@ -35,6 +35,60 @@ export function lineOf(text, index) {
   return line;
 }
 
+/**
+ * The text with `//` and block comments blanked to spaces (newlines kept, so line numbers and offsets stay the same).
+ * Quotes (", ', `) are skipped so a `//` inside a string stays; a template literal is read to its closing backtick without
+ * looking at `${}` nesting, and a regex literal is not recognised (an unbalanced quote inside one can confuse it).
+ */
+export function stripComments(text) {
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i];
+    const next = text[i + 1];
+    if (c === "/" && next === "/") {
+      while (i < text.length && text[i] !== "\n") { out += " "; i++; }
+    } else if (c === "/" && next === "*") {
+      const end = text.indexOf("*/", i + 2);
+      const stop = end === -1 ? text.length : end + 2;
+      for (; i < stop; i++) out += text[i] === "\n" ? "\n" : " ";
+    } else if (c === '"' || c === "'" || c === "`") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== c && !(c !== "`" && text[j] === "\n")) j += text[j] === "\\" ? 2 : 1;
+      out += text.slice(i, j + 1);
+      i = j + 1;
+    } else {
+      out += c;
+      i++;
+    }
+  }
+  return out;
+}
+
+/** The file with exactly this repo-relative path, or undefined. */
+export function fileAt(files, p) {
+  return files.find((f) => f.path === p);
+}
+
+/**
+ * The files for which `test(path)` holds, as `{ path, text, raw }` (`text` is comment-stripped, `raw` the file as is).
+ * For code that may live in one file today and move into its neighbours tomorrow (App.tsx and renderer/app/*): a check
+ * then looks across the group instead of naming one file.
+ */
+export function groupOf(files, test) {
+  return files.filter((f) => test(f.path)).map((f) => ({ path: f.path, text: stripComments(f.text), raw: f.text }));
+}
+
+/** Index of the `close` that matches the `open` at `openAt` (same-kind nesting only, no string awareness), or -1. */
+export function matching(text, openAt, open = "{", close = "}") {
+  let depth = 0;
+  for (let i = openAt; i < text.length; i++) {
+    if (text[i] === open) depth++;
+    else if (text[i] === close && --depth === 0) return i;
+  }
+  return -1;
+}
+
 export function isTestFile(p) {
   return /(^|\/)test\//.test(p) || /\.test\.[cm]?[jt]sx?$/.test(p) || /(^|\/)__tests__\//.test(p);
 }
@@ -69,10 +123,11 @@ export function resolveRelative(fromPath, spec) {
   return path.posix.normalize(path.posix.join(path.posix.dirname(fromPath), spec));
 }
 
-/** Result helpers. A rule returns `{ counts: { key: number }, violations: [{ key, file, line, message }], advice?: [...] }`. */
+/** Result helpers. A rule returns `{ counts: { key: number }, violations: [{ key, file, line, message }], pending?: [{ card, key, file, line, message }], advice?: [...] }`. */
 export function makeResult() {
   const counts = Object.create(null);
   const violations = [];
+  const pending = [];
   return {
     counts,
     violations,
@@ -80,8 +135,16 @@ export function makeResult() {
       counts[key] = (counts[key] ?? 0) + 1;
       violations.push({ key, file, line, message });
     },
+    /** A finding that is reported but does not fail: the code is being moved by `card` (see "pending" in the README). */
+    addPending(card, key, file, line, message) {
+      pending.push({ card, key, file, line, message });
+    },
+    /** `add`, except keys in `pendingMap` ({ key: card }) go to `addPending`. Delete a map entry to make that check fail again. */
+    router(pendingMap) {
+      return (key, file, line, message) => (Object.hasOwn(pendingMap, key) ? this.addPending(pendingMap[key], key, file, line, message) : this.add(key, file, line, message));
+    },
     done(extra = {}) {
-      return { counts: { ...counts }, violations, ...extra };
+      return { counts: { ...counts }, violations, pending, ...extra };
     },
   };
 }

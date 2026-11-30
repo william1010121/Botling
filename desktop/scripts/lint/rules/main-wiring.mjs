@@ -1,0 +1,105 @@
+// Main-process wiring that tests used to assert by reading main.ts as text (T2a/T2b "Move to lint"). Precise text matches on
+// comment-stripped source, keyed `<check>`; a missing anchor counts as a violation. Not an AST: see renderer-wiring.mjs.
+import { fileAt, lineOf, makeResult, matching, stripComments } from "../lib.mjs";
+
+const M = "desktop/src/main/main.ts";
+const V3 = "desktop/src/main-v3/main.ts";
+const BROWSER_HOST = "desktop/src/main/browser-host.ts";
+
+// Checks reported but not failing while another card moves the code they read: { key: "<card>" }. Empty: card F3 (commands out of
+// main.ts) is merged and every check here holds on the merged tree, so they fail like the rest.
+const PENDING = {};
+
+export default {
+  id: "main-wiring",
+  description: "main.ts: hidden app before ready, settings after core.start, paint chain, traffic lights, hardenSession owner, show:false; main-v3 stays Electron-free",
+  granular: true,
+  run(files) {
+    const r = makeResult();
+    const fail = r.router(PENDING);
+    const main = fileAt(files, M);
+    if (!main) {
+      fail("anchor", M, 1, `${M} is gone; update this rule to the new place of the code it guards`);
+    } else {
+      const text = stripComments(main.text);
+      const lacks = (key, re, message) => {
+        if (!re.test(text)) fail(key, M, 1, message);
+      };
+
+      // The hidden activation policy is installed before the app is ready (and so before any window).
+      const hidden = text.indexOf("configureHiddenApp(app)");
+      const ready = text.indexOf("app.whenReady()");
+      if (hidden === -1 || ready === -1 || hidden > ready) fail("hidden-app-first", M, 1, "configureHiddenApp(app) must run before app.whenReady()");
+
+      // Saved settings are read only after the core is started: asked before core.start() the core cannot answer.
+      const readyAt = text.indexOf("app.whenReady().then(");
+      const body = readyAt === -1 ? "" : text.slice(readyAt);
+      const start = body.indexOf("core.start();");
+      if (start === -1) fail("settings-after-core-start", M, 1, "app.whenReady().then( body has no core.start();");
+      const reads = [...body.matchAll(/settings\.get"|applySavedSettings\(\)/g)];
+      if (readyAt !== -1 && reads.length === 0) fail("settings-after-core-start", M, 1, "the ready handler no longer applies the saved settings (applySavedSettings())");
+      for (const m of reads) if (start !== -1 && m.index < start) fail("settings-after-core-start", M, lineOf(main.text, readyAt + m.index), "settings.get / applySavedSettings() before core.start(): the core cannot answer yet");
+      const saved = text.indexOf("function applySavedSettings");
+      const savedBody = saved === -1 ? "" : text.slice(saved, matching(text, text.indexOf("{", saved)) + 1);
+      if (!savedBody.includes('type: "settings.get"') || !savedBody.includes("applyAppTheme(")) fail("settings-after-core-start", M, saved === -1 ? 1 : lineOf(main.text, saved), 'applySavedSettings must send { type: "settings.get" } and call applyAppTheme(');
+
+      // The native chat view paints with the window: on creation and on every change of the look.
+      const paint = text.indexOf("function paintBackgrounds");
+      const paintBody = paint === -1 ? "" : text.slice(paint, matching(text, text.indexOf("{", paint)) + 1);
+      if (!paintBody.includes("window.setBackgroundColor(color)") || !paintBody.includes("syncNativeEditorBackgrounds()")) fail("paint-chain", M, paint === -1 ? 1 : lineOf(main.text, paint), "paintBackgrounds must call window.setBackgroundColor(color) and syncNativeEditorBackgrounds()");
+      lacks("paint-chain", /nativeTheme\.on\("updated",\s*paintBackgrounds\)/, 'main must register nativeTheme.on("updated", paintBackgrounds)');
+      const theme = text.indexOf("function applyAppTheme");
+      const themeBody = theme === -1 ? "" : text.slice(theme, matching(text, text.indexOf("{", theme)) + 1);
+      if (!themeBody.includes("paintBackgrounds()")) fail("paint-chain", M, theme === -1 ? 1 : lineOf(main.text, theme), "applyAppTheme must call paintBackgrounds()");
+      lacks("paint-chain", /prepareNativeEditorHost\([^)]*background:\s*\(\)\s*=>\s*windowBackground\(appDark\(\)\)/, "prepareNativeEditorHost must get background:()=>windowBackground(appDark())");
+
+      // macOS traffic lights: hiddenInset on darwin, never a hand-placed position.
+      lacks("traffic-light", /titleBarStyle:\s*process\.platform === "darwin" \? "hiddenInset"/, 'the main window needs titleBarStyle: process.platform === "darwin" ? "hiddenInset"');
+
+      // Permission checks use the one ownedContents helper (the app's own contents and the native editor host).
+      const harden = text.indexOf("function hardenSession");
+      const hardenBody = harden === -1 ? "" : text.slice(harden, matching(text, text.indexOf("{", harden)) + 1);
+      const owned = hardenBody.match(/owned:\s*ownedContents\(contents\)/g) ?? [];
+      if (owned.length !== 2) fail("harden-owned", M, harden === -1 ? 1 : lineOf(main.text, harden), `hardenSession must pass owned: ownedContents(contents) to permissionAllowed exactly twice (found ${owned.length})`);
+      const def = /const ownedContents\s*=[^\n]*/.exec(text)?.[0] ?? "";
+      if (!def.includes("appContents.has(") || !def.includes("isNativeEditorHost(")) fail("harden-owned", M, 1, "ownedContents must be defined from appContents.has( and isNativeEditorHost(");
+
+      // Every window main makes stays hidden until it is ready to show.
+      const re = /new BrowserWindow\(/g;
+      let windows = 0;
+      for (let m = re.exec(text); m; m = re.exec(text)) {
+        windows++;
+        const open = m.index + m[0].length - 1;
+        const arg = text.slice(open, matching(text, open, "(", ")") + 1);
+        if (!/\bshow:\s*false\b/.test(arg)) fail("window-show-false", M, lineOf(main.text, m.index), "new BrowserWindow without show: false (a window must not appear before it is told to)");
+      }
+      if (windows === 0) fail("window-show-false", M, 1, "no new BrowserWindow( found in main.ts any more; update this rule");
+    }
+
+    for (const p of [M, BROWSER_HOST]) {
+      const f = fileAt(files, p);
+      if (!f) {
+        if (p === BROWSER_HOST) fail("anchor", p, 1, `${p} is gone; update this rule`);
+        continue;
+      }
+      const m = /\b(?:trafficLightPosition|setWindowButtonPosition)\b/.exec(stripComments(f.text));
+      if (m) fail("traffic-light", p, lineOf(f.text, m.index), "trafficLightPosition / setWindowButtonPosition: use titleBarStyle hiddenInset");
+    }
+
+    // The v3 entry never loads the 2.x main, its guard, or an Electron window.
+    const v3 = fileAt(files, V3);
+    if (!v3) {
+      fail("main-v3-electron-free", V3, 1, `${V3} is gone; update this rule`);
+    } else {
+      const text = stripComments(v3.text);
+      const specs = [...text.matchAll(/(?:^|[\n;])\s*(?:import|export)\b[^;"']*?\bfrom\s*["']([^"']+)["']|(?:^|[\n;])\s*import\s*["']([^"']+)["']/g)];
+      for (const m of specs) {
+        const spec = m[1] ?? m[2];
+        if (/^\.\/guard(?:\.[mc]?[jt]s)?$/.test(spec) || /^\.\.\/main\/main(?:\.[mc]?[jt]s)?$/.test(spec)) fail("main-v3-electron-free", V3, lineOf(v3.text, m.index + 1), `static import of ${spec}: main-v3 must not load the 2.x main or its guard`);
+      }
+      const bw = /\bBrowserWindow\b/.exec(text);
+      if (bw) fail("main-v3-electron-free", V3, lineOf(v3.text, bw.index), "BrowserWindow in main-v3/main.ts: botlingd opens no window");
+    }
+    return r.done();
+  },
+};
