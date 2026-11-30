@@ -17,6 +17,7 @@ import { frameEvent, type BuiltinCommand, type FrameRequest } from "../../../Web
 import { panelPage, type PanelFit } from "./panel-page";
 import { frameNeedsReload, pluginStamp } from "./plugin-stamp";
 import { pluginFrameHost, type PluginFrameHostDeps } from "./plugin-frame-host";
+import { hostStatusRelay, PluginSandboxFrame } from "./plugin-sandbox-frame";
 import { asksLine, canInstall, installCommand, waitingForAllow } from "./plugin-grant";
 
 const why = (failure: unknown) => (failure instanceof RequestFailed ? failure.error.message : String((failure as Error)?.message ?? failure));
@@ -546,13 +547,9 @@ function usePluginFrame(client: Client, plugin: string, panel: string, onBuiltin
   useEffect(() => {
     if (!url) return;
     // The state of its program part (`ccb.host.onStatus`): told when the plugin list changes it (the first list is told too).
-    let lastHost: string | undefined;
+    const tellHost = hostStatusRelay(plugin, (message) => frame.current?.contentWindow?.postMessage(message, "*"));
     return client.onEvent(({ event }) => {
-      if (event.type === "plugins.updated") {
-        const state = event.plugins.plugins.find((each) => each.name === plugin)?.hostState ?? "none";
-        if (state !== lastHost) { lastHost = state; frame.current?.contentWindow?.postMessage(frameEvent("hostStatus", state), "*"); }
-        return;
-      }
+      if (event.type === "plugins.updated") return tellHost(event.plugins.plugins);
       if (event.type !== "plugins.emit" || event.plugin !== plugin) return;
       if (event.forBot !== undefined && event.forBot !== botKey) return;
       frame.current?.contentWindow?.postMessage(frameEvent(event.name, event.data), "*");
@@ -616,7 +613,7 @@ export function PanelFrame({ client, plugin, panel, title, onClose, onBuiltin, .
       </div>
       {problem && <p className="plugins-problem">{problem}</p>}
       {note && <p className="plugins-result" role="status">{note}</p>}
-      {url && <iframe ref={frame} className="plugin-panel-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" src={url} title={title} />}
+      <PluginSandboxFrame frameRef={frame} className="plugin-panel-frame" url={url} title={title} />
     </div>
   );
 }
@@ -630,7 +627,7 @@ export function MainTabFrame({ client, plugin, view, title, onBuiltin, botId, ov
     <div className="main-tab" role="region" aria-label={title} data-plugin={plugin}>
       {problem && <p className="plugins-problem">{problem}</p>}
       {note && <p className="plugins-result" role="status">{note}</p>}
-      {url && <iframe ref={frame} className="main-tab-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" src={url} title={title} />}
+      <PluginSandboxFrame frameRef={frame} className="main-tab-frame" url={url} title={title} />
       {overlay}
     </div>
   );
@@ -646,7 +643,7 @@ export function SlotFrame({ client, plugin, view, title, fontSize, onBuiltin, bo
     <div className="plugin-slot" data-plugin={plugin} data-view={view}>
       {problem && <p className="plugins-problem">{problem}</p>}
       {note && <p className="plugins-result" role="status">{note}</p>}
-      {url && <iframe ref={frame} className="plugin-slot-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" src={url} title={title} style={{ height }} />}
+      <PluginSandboxFrame frameRef={frame} className="plugin-slot-frame" url={url} title={title} style={{ height }} />
     </div>
   );
 }
@@ -663,7 +660,7 @@ export const BottomPanelFrame = forwardRef<HTMLIFrameElement | null, { client: C
       <div className="bottom-panel-body" data-plugin={plugin} data-view={view}>
         {problem && <p className="plugins-problem">{problem}</p>}
         {note && <p className="plugins-result" role="status">{note}</p>}
-        {url && <iframe ref={frame} className="bottom-panel-frame" sandbox="allow-scripts" referrerPolicy="no-referrer" src={url} title={title} />}
+        <PluginSandboxFrame frameRef={frame} className="bottom-panel-frame" url={url} title={title} />
       </div>
     );
   });
