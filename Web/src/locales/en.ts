@@ -536,6 +536,12 @@ export const en = {
   "workflow.skippedBy": "Skipped because step {step} did not finish",
   "workflow.allDone": "All steps done",
   "workflow.failedAt": "{step} failed",
+  "workflow.waveRun": "Run {n} together",
+  "workflow.waveWait": "all after {steps}",
+  "workflow.waitAll": "waits for {steps}",
+  "workflow.waveWrite": "Steps {steps} all write to the workspace; make sure they change different files",
+  "workflow.together": "{n} at once",
+  "workflow.waiting": "Waiting for {steps}",
   "workflow.progress": "{done}/{total}",
 } as const satisfies Record<string, Word>;
 

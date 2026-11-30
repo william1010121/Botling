@@ -31,8 +31,10 @@ export interface WorkflowController {
 }
 
 const svg = (body: string, size = 16, extra = "") => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${body}</svg>`;
-export const workflowIcon = svg(`<circle cx="5.5" cy="12" r="2.2"/><circle cx="18.5" cy="5.5" r="2.2"/><circle cx="18.5" cy="18.5" r="2.2"/><path d="M7.7 12h3c2.6 0 2.4-6.5 5.6-6.5M7.7 12h3c2.6 0 2.4 6.5 5.6 6.5"/>`);
+const forkBody = `<circle cx="5.5" cy="12" r="2.2"/><circle cx="18.5" cy="5.5" r="2.2"/><circle cx="18.5" cy="18.5" r="2.2"/><path d="M7.7 12h3c2.6 0 2.4-6.5 5.6-6.5M7.7 12h3c2.6 0 2.4 6.5 5.6 6.5"/>`;
+export const workflowIcon = svg(forkBody);
 const icons = {
+  fork: svg(forkBody, 13),
   close: svg(`<path d="M6 6l12 12M18 6 6 18"/>`, 14),
   chevron: svg(`<path d="m6 9 6 6 6-6"/>`, 14),
   caret: svg(`<path d="m7 10 5 5 5-5"/>`, 11, 'stroke-width="2.4"'),
@@ -91,6 +93,12 @@ export function waves(steps: WorkflowStep[]): WorkflowStep[][] {
   const out: WorkflowStep[][] = [];
   for (const step of steps) (out[of(step)] ??= []).push(step);
   return out.filter(Boolean);
+}
+
+/** What every step in `group` waits for, when it is the same for all (else null: each shows its own). */
+function sharedNeeds(group: WorkflowStep[]): string[] | null {
+  const key = (step: WorkflowStep) => [...step.needs].sort().join(",");
+  return group.every((step) => key(step) === key(group[0])) ? group[0].needs : null;
 }
 
 type Stage = { kind: "goal"; goal: string } | { kind: "planning"; goal: string } | { kind: "review"; plan: WorkflowPlan; revising: boolean };
@@ -250,12 +258,10 @@ export class WorkflowLauncher {
     const widest = Math.max(...groups.map((group) => group.length));
     const order = new Map(plan.steps.map((step, index) => [step.id, index + 1]));
     const list = el("div", "wf-steps");
-    for (const group of groups) {
-      const wave = el("div", "wf-wave" + (group.length > 1 ? " parallel" : ""));
-      if (group.length > 1) wave.title = w("parallel");
-      for (const step of group) wave.append(this.stepRow(plan, step, order));
-      list.append(wave);
-    }
+    groups.forEach((group, index) => {
+      if (index) list.append(el("span", "wf-link"));
+      list.append(group.length > 1 ? this.parallelWave(plan, group, order) : this.stepRow(plan, group[0], order));
+    });
     const warn = plan.steps.filter((step) => step.access === "write" && step.engine !== "codex");
     const parts: HTMLElement[] = [this.head(w("review"), w("meta", { n: plan.steps.length, p: widest })), this.goalLine(plan.goal), list];
     if (warn.length) {
@@ -282,13 +288,38 @@ export class WorkflowLauncher {
     return parts;
   }
 
-  private stepRow(plan: WorkflowPlan, step: WorkflowStep, order: Map<string, number>): HTMLElement {
+  /** Steps that start together: one frame, a side-by-side lane each, and the wait they share said once in its head. */
+  private parallelWave(plan: WorkflowPlan, group: WorkflowStep[], order: Map<string, number>): HTMLElement {
+    const wave = el("div", "wf-wave parallel");
+    const head = el("div", "wf-wave-head");
+    const mark = el("span", "wf-wave-mark"); mark.innerHTML = icons.fork;
+    head.append(mark, el("span", "wf-wave-title", w("waveRun", { n: group.length })));
+    const shared = sharedNeeds(group);
+    if (shared?.length) head.append(el("span", "wf-needs", w("waveWait", { steps: shared.map((id) => order.get(id)).join("、") })));
+    wave.append(head);
+    const lanes = el("div", "wf-lanes");
+    for (const step of group) lanes.append(this.stepRow(plan, step, order, !shared));
+    wave.append(lanes);
+    const writers = group.filter((step) => step.access === "write");
+    if (writers.length > 1) {
+      const note = el("div", "wf-wave-warn");
+      note.innerHTML = icons.write;
+      note.append(el("span", "", w("waveWrite", { steps: writers.map((step) => order.get(step.id)).join("、") })));
+      wave.append(note);
+    }
+    return wave;
+  }
+
+  private stepRow(plan: WorkflowPlan, step: WorkflowStep, order: Map<string, number>, showNeeds = true): HTMLElement {
     const row = el("div", "wf-step");
     row.dataset.step = step.id;
     const text = el("div", "wf-text");
     const name = el("div", "wf-name");
     name.append(el("span", "wf-step-title", step.title));
-    if (step.needs.length) name.append(el("span", "wf-needs", w("needs", { steps: step.needs.map((id) => order.get(id)).join("、") })));
+    if (showNeeds && step.needs.length) {
+      const steps = step.needs.map((id) => order.get(id)).join("、");
+      name.append(el("span", "wf-needs", step.needs.length > 1 ? w("waitAll", { steps }) : w("needs", { steps })));
+    }
     text.append(name, el("div", "wf-task", step.task));
     const pick = el("button", "wf-engine");
     pick.type = "button";
@@ -364,15 +395,15 @@ export class WorkflowLauncher {
 
   // ---- The progress dock over the box ----
 
-  private overall(run: WorkflowRun): { kind: "running" | "done" | "failed" | "cancelled"; done: number; current?: WorkflowStep; failed?: WorkflowStep } {
+  private overall(run: WorkflowRun): { kind: "running" | "done" | "failed" | "cancelled"; done: number; running: WorkflowStep[]; failed?: WorkflowStep } {
     const states = run.steps.map((step) => ({ step, state: run.progress[step.id]?.state ?? "pending" }));
     const done = states.filter((entry) => entry.state === "done").length;
     const failed = states.find((entry) => entry.state === "failed")?.step;
-    const current = states.find((entry) => entry.state === "running")?.step;
-    if (failed) return { kind: "failed", done, failed };
-    if (states.some((entry) => entry.state === "cancelled")) return { kind: "cancelled", done };
-    if (done === run.steps.length) return { kind: "done", done };
-    return { kind: "running", done, current };
+    const running = states.filter((entry) => entry.state === "running").map((entry) => entry.step);
+    if (failed) return { kind: "failed", done, running, failed };
+    if (states.some((entry) => entry.state === "cancelled")) return { kind: "cancelled", done, running };
+    if (done === run.steps.length) return { kind: "done", done, running };
+    return { kind: "running", done, running };
   }
 
   private drawDock(): void {
@@ -393,18 +424,31 @@ export class WorkflowLauncher {
     toggle.append(state, el("span", "wf-dock-goal", run.goal));
     const segments = el("span", "wf-segments");
     segments.setAttribute("role", "img");
-    for (const step of run.steps) {
-      const segment = el("span", `wf-seg is-${run.progress[step.id]?.state ?? "pending"}`);
-      segment.title = `${order.get(step.id)} · ${step.title} · ${w(`state.${run.progress[step.id]?.state ?? "pending"}`)}`;
-      segments.append(segment);
+    for (const group of waves(run.steps)) {
+      const column = el("span", "wf-seg-col" + (group.length > 1 ? " parallel" : ""));
+      for (const step of group) {
+        const segment = el("span", `wf-seg is-${run.progress[step.id]?.state ?? "pending"}`);
+        segment.title = `${order.get(step.id)} · ${step.title} · ${w(`state.${run.progress[step.id]?.state ?? "pending"}`)}`;
+        column.append(segment);
+      }
+      segments.append(column);
     }
     const count = el("span", "wf-count", w("progress", { done: summary.done, total: run.steps.length }));
     const live = el("span", "wf-live");
-    if (summary.kind === "running" && summary.current) { live.append(engineMark(summary.current.engine), el("span", "", summary.current.title)); }
+    if (summary.kind === "running" && summary.running.length) {
+      for (const step of summary.running) live.append(engineMark(step.engine));
+      live.append(el("span", "", summary.running.map((step) => step.title).join("、")));
+    }
     else if (summary.kind === "failed" && summary.failed) live.append(el("span", "", w("failedAt", { step: summary.failed.title })));
     else if (summary.kind === "done") live.append(el("span", "", w("allDone")));
     else if (summary.kind === "cancelled") live.append(el("span", "", w("state.cancelled")));
-    toggle.append(segments, count, live, el("span", "wf-elapsed", run.elapsed));
+    toggle.append(segments, count);
+    if (summary.kind === "running" && summary.running.length > 1) {
+      const together = el("span", "wf-together", w("together", { n: summary.running.length }));
+      together.insertAdjacentHTML("afterbegin", icons.fork);
+      toggle.append(together);
+    }
+    toggle.append(live, el("span", "wf-elapsed", run.elapsed));
     const chev = el("span", "wf-chev"); chev.innerHTML = icons.chevron;
     toggle.append(chev);
     toggle.addEventListener("click", () => this.setRun(run, !this.expanded));
@@ -414,19 +458,17 @@ export class WorkflowLauncher {
     const parts: HTMLElement[] = [bar];
     if (this.expanded) {
       const list = el("div", "wf-dock-steps");
-      for (const step of run.steps) {
-        const info = run.progress[step.id] ?? { state: "pending" as StepState };
-        const row = el("div", `wf-run-step is-${info.state}`);
-        const mark = el("span", `wf-run-state is-${info.state}`); mark.innerHTML = icons.state[info.state]; mark.title = w(`state.${info.state}`);
-        const head = el("div", "wf-run-head");
-        head.append(el("span", "wf-run-num", String(order.get(step.id))), el("span", "wf-step-title", step.title), engineMark(step.engine));
-        const blocker = info.state === "skipped" ? step.needs.find((id) => run.progress[id]?.state === "failed" || run.progress[id]?.state === "skipped") : undefined;
-        const note = info.note ?? (blocker ? w("skippedBy", { step: order.get(blocker) ?? blocker }) : "");
-        const body = el("div", "wf-run-body");
-        body.append(head);
-        if (note) body.append(el("div", "wf-run-note", note));
-        row.append(mark, body, el("span", "wf-run-time", info.elapsed ?? ""));
-        list.append(row);
+      for (const group of waves(run.steps)) {
+        const rows = group.map((step) => this.runStep(run, step, order));
+        if (group.length < 2) { list.append(...rows); continue; }
+        const finished = group.filter((step) => run.progress[step.id]?.state === "done").length;
+        const active = group.some((step) => run.progress[step.id]?.state === "running");
+        const wave = el("div", "wf-run-wave" + (active ? " is-live" : ""));
+        const head = el("div", "wf-wave-head");
+        const mark = el("span", "wf-wave-mark"); mark.innerHTML = icons.fork;
+        head.append(mark, el("span", "wf-wave-title", w("waveRun", { n: group.length })), el("span", "wf-gap"), el("span", "wf-count", w("progress", { done: finished, total: group.length })));
+        wave.append(head, ...rows);
+        list.append(wave);
       }
       parts.push(list);
       if (summary.kind !== "running" && run.hasReport) {
@@ -438,5 +480,21 @@ export class WorkflowLauncher {
       }
     }
     this.dock.replaceChildren(...parts);
+  }
+
+  private runStep(run: WorkflowRun, step: WorkflowStep, order: Map<string, number>): HTMLElement {
+    const info = run.progress[step.id] ?? { state: "pending" as StepState };
+    const row = el("div", `wf-run-step is-${info.state}`);
+    const mark = el("span", `wf-run-state is-${info.state}`); mark.innerHTML = icons.state[info.state]; mark.title = w(`state.${info.state}`);
+    const head = el("div", "wf-run-head");
+    head.append(el("span", "wf-run-num", String(order.get(step.id))), el("span", "wf-step-title", step.title), engineMark(step.engine));
+    const blocker = info.state === "skipped" ? step.needs.find((id) => run.progress[id]?.state === "failed" || run.progress[id]?.state === "skipped") : undefined;
+    const open = info.state === "pending" ? step.needs.filter((id) => run.progress[id]?.state !== "done") : [];
+    const note = info.note ?? (blocker ? w("skippedBy", { step: order.get(blocker) ?? blocker }) : open.length ? w("waiting", { steps: open.map((id) => order.get(id)).join("、") }) : "");
+    const body = el("div", "wf-run-body");
+    body.append(head);
+    if (note) body.append(el("div", "wf-run-note", note));
+    row.append(mark, body, el("span", "wf-run-time", info.elapsed ?? ""));
+    return row;
   }
 }

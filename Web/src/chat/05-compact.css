@@ -164,10 +164,27 @@
 @media (prefers-reduced-motion: reduce) { .wf-spin { animation-duration: 3s; } .wf-skeleton .wf-bar { animation: none; } }
 
 /* The plan: numbered steps; steps that can run together sit in one wave with a bar down its side */
-.wf-steps { display: flex; flex-direction: column; gap: 4px; }
+.wf-steps { display: flex; flex-direction: column; gap: 0; }
+.wf-link { align-self: flex-start; width: 2px; height: 10px; margin-left: 15px; border-radius: 1px; background: var(--strong-line); }
+.wf-wave.parallel { padding: 6px 8px 8px; border: 1px solid var(--accent-line); border-radius: 12px; background: var(--accent-bg); }
+.wf-wave-head { display: flex; align-items: center; gap: 6px; min-height: 22px; margin: 0 2px 6px; }
+.wf-wave-mark { display: inline-flex; color: var(--link); }
+.wf-wave-title { font-size: 12px; font-weight: 600; color: var(--link); white-space: nowrap; }
+.wf-wave-head .wf-needs { margin-left: 4px; }
+.wf-lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 8px; }
+.wf-lanes .wf-step {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr) 24px; grid-template-areas: "num text access" ". engine ."; align-items: start; column-gap: 8px; row-gap: 8px;
+  min-height: 0; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--raised);
+}
+.wf-lanes .wf-step:hover { background: var(--raised); border-color: var(--strong-line); }
+.wf-lanes .wf-num { grid-area: num; margin-top: 1px; }
+.wf-lanes .wf-text { grid-area: text; }
+.wf-lanes .wf-access { grid-area: access; }
+.wf-lanes .wf-engine { grid-area: engine; justify-self: start; }
+.wf-lanes .wf-task { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; margin-top: 2px; }
+.wf-wave-warn { display: flex; align-items: flex-start; gap: 6px; margin: 8px 2px 0; font-size: 12px; line-height: 1.4; color: var(--orange-text); }
+.wf-wave-warn svg { flex: none; margin-top: 1px; color: var(--orange); }
 .wf-wave { position: relative; display: flex; flex-direction: column; gap: 2px; }
-.wf-wave.parallel { padding-left: 10px; }
-.wf-wave.parallel::before { content: ""; position: absolute; left: 0; top: 6px; bottom: 6px; width: 2px; border-radius: 2px; background: var(--accent-line); }
 .wf-step { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 4px 4px 4px 6px; border-radius: 9px; }
 .wf-step:hover { background: var(--hover); }
 .wf-num, .wf-run-num {
@@ -232,8 +249,11 @@
 .wf-dock-state.is-failed, .wf-run-state.is-failed { color: var(--error); }
 .wf-dock-state.is-cancelled, .wf-run-state.is-cancelled, .wf-run-state.is-skipped, .wf-run-state.is-pending { color: var(--faint); }
 .wf-dock-goal { flex: 0 1 auto; min-width: 0; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.wf-segments { flex: none; display: inline-flex; gap: 3px; }
+.wf-segments { flex: none; display: inline-flex; align-items: center; gap: 3px; }
+.wf-seg-col { display: flex; flex-direction: column; gap: 2px; }
 .wf-seg { width: 18px; height: 5px; border-radius: 3px; background: var(--chip); }
+.wf-seg-col.parallel .wf-seg { height: 3px; }
+.wf-together { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 20px; padding: 0 7px; border-radius: 10px; background: var(--accent-bg); color: var(--link); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
 .wf-seg.is-done { background: var(--green); }
 .wf-seg.is-running { background: var(--blue); animation: wf-pulse 1.2s ease-in-out infinite; }
 .wf-seg.is-failed { background: var(--error); }
@@ -246,8 +266,12 @@
 .wf-chev { flex: none; display: inline-flex; color: var(--faint); transition: transform .15s; }
 .wf-dock-toggle[aria-expanded="true"] .wf-chev { transform: rotate(180deg); }
 .wf-stop:hover:not(:disabled) { color: var(--error); }
-@container composer (max-width: 480px) { .wf-live { display: none; } .wf-dock-goal { max-width: none; flex: 1; } }
+@container composer (max-width: 480px) { .wf-live, .wf-together { display: none; } .wf-dock-goal { max-width: none; flex: 1; } }
 .wf-dock-steps { display: flex; flex-direction: column; padding: 2px 0 6px; }
+.wf-run-wave { margin: 2px 0; padding: 4px 4px 4px; border: 1px solid var(--line); border-radius: 11px; }
+.wf-run-wave.is-live { border-color: var(--accent-line); }
+.wf-run-wave > .wf-wave-head { margin: 2px 6px 2px; }
+.wf-run-wave .wf-count { font-size: 11.5px; }
 .wf-run-step { display: flex; align-items: flex-start; gap: 10px; padding: 6px 6px; border-radius: 8px; }
 .wf-run-state { flex: none; display: inline-flex; margin-top: 3px; }
 .wf-run-body { flex: 1; min-width: 0; }

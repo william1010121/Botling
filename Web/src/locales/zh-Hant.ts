@@ -535,5 +535,11 @@ export const zhHant: Dictionary = {
   "workflow.skippedBy": "步驟 {step} 未完成，已略過",
   "workflow.allDone": "全部完成",
   "workflow.failedAt": "{step} 失敗",
+  "workflow.waveRun": "同時執行 {n} 步",
+  "workflow.waveWait": "都接在 {steps} 之後",
+  "workflow.waitAll": "等 {steps} 都完成",
+  "workflow.waveWrite": "步驟 {steps} 同時寫入工作區，請確認它們改的是不同檔案",
+  "workflow.together": "{n} 同時",
+  "workflow.waiting": "等 {steps}",
   "workflow.progress": "{done}/{total}",
 };
