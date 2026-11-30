@@ -521,7 +521,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
     {bot && rightPinned && !(takeover && takeoverView) && (
       <TaskDetails
         onUnpin={() => pinPanel(false)} unpinLabel={chromeWords(view.settings?.effectiveLanguage).unpinPanel}
-        onDrawerSettings={() => setBotSettings(true)}
+        onDrawerSettings={() => setBotSettings(true)} lang={view.settings?.effectiveLanguage}
         bot={bot} bots={view.bots} waiting={view.waiting} look={view.settings?.botLook ?? "original"}
         status={{ key: status(bot), text: statusText(bot) }}
         results={results} watching={watching} collapsed={rightFolded}

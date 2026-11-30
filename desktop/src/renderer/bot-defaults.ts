@@ -3,6 +3,7 @@
 // and the one line "N bots use their own settings". "Use app defaults" is the bot.configure change that gives a bot the
 // defaults again. Nothing here changes how defaults reach bots (server.ts and bot.ts keep that).
 import type { BotSettingsView, Command, SettingsView } from "../contract";
+import { botSettingsWords } from "./bot-settings-text";
 
 export type EngineId = "claude" | "codex" | "agy";
 export const ENGINE_NAMES: Record<EngineId, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity" };
@@ -11,8 +12,7 @@ export type ChoiceRow = { engine: EngineId; field: ChoiceField; value: string | 
 export type ConfigureChange = Omit<Extract<Command, { type: "bot.configure" }>, "type" | "botId">;
 
 const MODEL_NAMES: Record<string, string> = { haiku: "Haiku", sonnet: "Sonnet", opus: "Opus" };
-const EFFORT_NAMES: Record<string, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
-export const FIELD_LABELS: Record<ChoiceField, string> = { model: "Head model", effort: "Head effort", workerModel: "Workers’ model", workerEffort: "Workers’ effort", workerFast: "Workers’ fast mode" };
+export const FIELD_LABELS = botSettingsWords("en").fields;
 
 /** The Codex workers' choice the app gives bots: none while it follows ~/.codex/config.toml. */
 export function appCodexWorkers(settings: SettingsView): { model: string | null; effort: string | null; fast: boolean | null } {
@@ -20,24 +20,26 @@ export function appCodexWorkers(settings: SettingsView): { model: string | null;
 }
 
 /** How a value reads: a model's name, an effort's, or what null means for that field. */
-export function choiceLabel(engine: EngineId, field: ChoiceField, value: string | boolean | null): string {
-  if (field === "workerFast") return value === true ? "Fast" : value === false ? "Standard" : "Same as head";
-  if (value === null || value === "") return field === "model" ? `${ENGINE_NAMES[engine]} default` : field === "effort" ? "Default" : "Same as head";
+export function choiceLabel(engine: EngineId, field: ChoiceField, value: string | boolean | null, lang?: string | null): string {
+  const words = botSettingsWords(lang);
+  if (field === "workerFast") return value === true ? words.fast : value === false ? words.standard : words.sameAsHead;
+  if (value === null || value === "") return field === "model" ? words.engineDefault(ENGINE_NAMES[engine]) : field === "effort" ? words.default : words.sameAsHead;
   const text = String(value);
-  return field === "effort" || field === "workerEffort" ? EFFORT_NAMES[text] ?? text : engine === "claude" ? MODEL_NAMES[text] ?? text : text;
+  if (field === "effort" || field === "workerEffort") {
+    return Object.hasOwn(words.efforts, text) ? words.efforts[text as keyof typeof words.efforts] : text;
+  }
+  return engine === "claude" && Object.hasOwn(MODEL_NAMES, text) ? MODEL_NAMES[text]! : text;
 }
 
-/**
- * "Same as head (Opus 5.5)": what a workers' choice left to the head means in this bot — its head's own model or
- * effort (claude-workers.ts falls back to the head's config), or the engine's default when the head has none.
- */
-export function sameAsHead(view: BotSettingsView, engine: EngineId, field: "workerModel" | "workerEffort", modelName?: (id: string) => string | null | undefined): string {
+/** Names the head value that an unset worker choice inherits. */
+export function sameAsHead(view: BotSettingsView, engine: EngineId, field: "workerModel" | "workerEffort", modelName?: (id: string) => string | null | undefined, lang?: string | null): string {
+  const words = botSettingsWords(lang);
   if (field === "workerEffort") {
     const effort = view.efforts?.[engine] ?? view.effort ?? null;
-    return `Same as head (${effort ? EFFORT_NAMES[effort] ?? effort : "Default"})`;
+    return words.inherited(choiceLabel(engine, "effort", effort, lang));
   }
   const model = engine === "claude" ? view.model : engine === "codex" ? view.codexModel : view.agyModel;
-  return `Same as head (${model ? modelName?.(model) ?? choiceLabel(engine, "model", model) : `${ENGINE_NAMES[engine]} default`})`;
+  return words.inherited((model ? modelName?.(model) : null) ?? choiceLabel(engine, "model", model ?? null, lang));
 }
 
 /** Stands in for the app's settings before they are known (every default null). */

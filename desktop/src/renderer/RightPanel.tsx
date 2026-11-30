@@ -18,6 +18,7 @@ import { Icon, SubagentMark } from "./icons";
 import { AgentMenuButton, OwnerMark } from "./Rail";
 import { PANEL_UNAVAILABLE, type PanelBlock } from "./panel-names";
 import { usePanelState } from "./panel-slot";
+import { botSettingsWords } from "./bot-settings-text";
 
 // The overview's blocks (waiting, results, settled) and the folded strip's icons are the bot-panel plugin's contributions to `panel/main`
 // (M7-03a; plugins/bot-panel/index.ts): `usePanelState()` says which are registered, in order. The head, the Now card, the bot's own
@@ -50,6 +51,7 @@ export interface RightPanelProps {
   onSettings: () => void;
   /** The bot's settings shown in the overview's place, and their page (1.x's SettingsPage). */
   showingSettings?: boolean;
+  lang?: string | null;
   settingsPage?: ReactNode;
   /** The blocks plugins add under its Now card (`rightPanel.section` views: botling.git's Worktrees). */
   pluginSections?: ReactNode;
@@ -70,12 +72,13 @@ export function RightPanel(props: RightPanelProps) {
 }
 
 /** The bot's settings in the overview's place (1.x's SettingsPage): Back, "<bot> settings", then the page. */
-function SettingsPanel({ bot, settingsPage, onCloseSettings }: RightPanelProps) {
+function SettingsPanel({ bot, settingsPage, onCloseSettings, lang }: RightPanelProps) {
+  const words = botSettingsWords(lang);
   return (
     <aside className="detail-panel" aria-label="Details">
       <div className="detail-head settings-panel-head">
-        <button type="button" className="panel-back" aria-label="Back" onClick={onCloseSettings}><Icon name="chevronLeft" size={14} /></button>
-        <span className="detail-name">{bot.name} settings</span>
+        <button type="button" className="panel-back" aria-label={words.back} onClick={onCloseSettings}><Icon name="chevronLeft" size={14} /></button>
+        <span className="detail-name">{words.heading(bot.name)}</span>
       </div>
       <div className="panel-settings">{settingsPage}</div>
     </aside>
