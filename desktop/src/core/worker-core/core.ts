@@ -318,9 +318,10 @@ export class WorkerCore implements WorkerHost {
     const adapter = this.adapterOf(r);
     if (!adapter) return { ok: false, reason: "This worker's engine is not available here." };
     const run = r.run;
+    const owner = r.owner;
     return this.ops.exclusive(r.id, () => then(this.recover(r, adapter), (blocker) => {
       if (blocker) return { ok: false, reason: blocker };
-      if (this.closed || this.find(r.id) !== r || r.run !== run || r.status !== "interrupted") return WorkerCore.BUSY;
+      if (this.closed || this.find(r.id) !== r || r.run !== run || r.owner !== owner || r.status !== "interrupted") return WorkerCore.BUSY;
       beforeLaunch?.();
       return then(this.launch(r, words, false, true), (error): WorkerSendResult => (error ? { ok: false, reason: error } : { ok: true, how: "newRun", run: r.run }));
     }), () => WorkerCore.BUSY);

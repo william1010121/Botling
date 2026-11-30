@@ -261,3 +261,63 @@ it("holds the report through a synchronous reentrant delivery and records it onc
   ]);
   expect(store.get(task_id).report).toMatchObject({ state: "acknowledged", attempts: 1 });
 });
+
+describe("report disposition after a reentrant port call", () => {
+  it("counts a report attempt once when its turn also finishes inside deliver", async () => {
+    const port = new FakePort("checkpoint");
+    const { core, adapter, store } = setup({ port });
+    const { task_id, run } = await core.handoff("claude-process", { instructions: "Go" });
+    const take = port.deliver.bind(port);
+    let began = false;
+    port.deliver = (report, text) => {
+      const disposition = take(report, text);
+      began = core.beginReport(task_id, run);
+      core.finishReport(task_id, run, true);
+      return disposition;
+    };
+
+    adapter.emit(task_id, normal("completed in the port"));
+    expect(began).toBe(true);
+    expect(port.delivered).toHaveLength(1);
+    expect(store.get(task_id).report).toMatchObject({ state: "pending", attempts: 1 });
+  });
+
+  it("does not write a late receipt after the port begins closing the core", async () => {
+    const { core, adapter, port, store } = setup();
+    const { task_id } = await core.handoff("claude-process", { instructions: "Go" });
+    const take = port.deliver.bind(port);
+    let closing: Promise<void> | undefined;
+    port.deliver = (report, text) => {
+      const result = take(report, text);
+      closing = core.close();
+      return result;
+    };
+
+    adapter.emit(task_id, normal("awaiting receipt"));
+    expect(closing).toBeDefined();
+    await closing;
+    expect(port.delivered).toHaveLength(1);
+    expect(store.get(task_id).report).toMatchObject({ state: "pending", attempts: 0 });
+  });
+
+  it("does not mark a new run queued when an old delivery advances the task", async () => {
+    const { core, adapter, port, store } = setup();
+    const { task_id, run } = await core.handoff("claude-process", { instructions: "Go" });
+    port.answer = "busy";
+    adapter.emit(task_id, normal("old report"));
+    const take = port.deliver.bind(port);
+    let sent: ReturnType<WorkerCore["sendToWorker"]> | undefined;
+    port.deliver = (report, text) => {
+      if (report.run !== run) return take(report, text);
+      sent = core.sendToWorker(task_id, "new run");
+      return "queued";
+    };
+
+    core.redeliver();
+    expect(sent).toEqual({ ok: true, how: "newRun", run: run + 1 });
+    port.answer = "taken";
+    adapter.emit(task_id, normal("new report"));
+    expect(port.delivered.at(-1)?.report).toMatchObject({ id: task_id, run: run + 1, text: "new report" });
+    expect(store.get(task_id).report).toMatchObject({ state: "acknowledged", attempts: 1 });
+  });
+});
