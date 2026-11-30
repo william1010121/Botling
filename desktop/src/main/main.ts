@@ -1,4 +1,4 @@
-import { INLINE_VISUAL_URLS, isInlineVisualUrl } from "../editor-host-wire";
+import { isInlineVisualUrl } from "../editor-host-wire";
 // Electron main: thin. It owns windows, sessions and protocols, checks every IPC message (who sent
 // it and what it is), and relays the rest to the core process. It runs no agents and keeps no chat.
 import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeImage, nativeTheme, protocol, safeStorage, session, shell, net, type WebContents, type Session, type IpcMainEvent } from "electron";
@@ -18,7 +18,7 @@ import {nativeEditorNavigation,hasNativeEditorHost,isNativeEditorHost,prepareNat
 import {windowPicture,shotFor} from "./window-shot";
 import {appMenuTemplate} from "./app-menu";
 import {bindingsFor} from "../contract/shortcuts";
-import {CHAT_FILES,preloadFiles,rendererFiles,rendererResponse} from "./renderer-loading";
+import { allowInlineVisualNavigation, CHAT_CSP, CHAT_FILES, preloadFiles, rendererFiles, rendererResponse } from "./renderer-loading";
 import { installShellStorageIpc } from "./shell-storage";
 import { autoUpdater } from "electron-updater";
 import { CHECK_EVERY_MS, updateChannel, Updater } from "./updates";
@@ -158,10 +158,6 @@ const CHAT_URL = `${CHAT_ORIGIN}/chat.html`;
 const APP_CSP = [
   "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:", "font-src 'self'",
   "frame-src botling-chat: botling-card:", "connect-src 'none'", "base-uri 'none'", "form-action 'none'", "object-src 'none'",
-].join("; ");
-const CHAT_CSP = [
-  "default-src 'none'", "script-src 'self' blob:", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:",
-  "media-src 'self' data: blob:", `frame-src botling-card: ${INLINE_VISUAL_URLS.join(" ")}`, "connect-src 'none'", "base-uri 'none'", "form-action 'none'", "object-src 'none'",
 ].join("; ");
 
 /** What the security checks refused or noticed, for tests (read through Playwright's main-process evaluate). */
@@ -889,7 +885,7 @@ app.on("web-contents-created", (_, contents: WebContents) => {
     if (details.url === CHAT_URL || details.url.startsWith(`${CHAT_URL}?`)) {
       allowed = (!hasNativeEditorHost(contents)||details.url.startsWith(`${CHAT_URL}?panel=`)) && parent === mainFrame && (!initiator || initiator === mainFrame);
     } else if (isInlineVisualUrl(details.url)) {
-      allowed = chatFrame(parent) && initiator === parent;
+      allowed = allowInlineVisualNavigation(chatFrame(parent), parent, initiator);
     } else if (details.url.startsWith(PAGE_PREFIX)) {
       allowed = (!initiator || initiator === mainFrame || chatFrame(initiator)) && (parent === mainFrame || chatFrame(parent));
       // A tile a plugin's panel asked for (`ccb.tile`), inside that panel.

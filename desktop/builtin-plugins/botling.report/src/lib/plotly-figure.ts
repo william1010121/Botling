@@ -98,7 +98,10 @@ export function preparePlotlyFigure(json: string): string {
         marker: { line: { width: 0 }, cornerradius: 3 }, cliponaxis: false,
         textfont: { size: 13.5, color: TEXT }, textposition: "outside",
       }],
-      sankey: [{ textfont: { size: 13.5, color: TEXT, shadow: "none" } }],
+      sankey: [{
+        textfont: { size: 13.5, color: TEXT, shadow: "none" },
+        link: { color: "rgba(47,111,224,0.32)" },
+      }],
       treemap: [{ textfont: { size: 13.5, color: TEXT }, pathbar: { visible: false }, root: { color: TRANSPARENT } }],
     },
   };

@@ -1,13 +1,18 @@
 // @vitest-environment jsdom
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { historicalInlineComponent } from "../../../Web/src/historical-inline";
+import { keepFrames } from "../../../Web/src/component-frames";
+import { redrawKeepingMedia } from "../../../Web/src/media-keep";
+import { allowInlineVisualNavigation, CHAT_CSP, CHAT_FILES } from "../../src/main/renderer-loading";
 import { messageElement } from "../../../Web/src/messages";
 import { renderMarkdown } from "../../../Web/src/markdown";
 import * as charts from "../../../Web/src/plotly-chart";
 import { inlineVisualFrame } from "../../../Web/src/inline-visual-frame";
-import { parseReportBlock } from "../../../Web/src/report-block";
+import * as blocks from "../../../Web/src/report-block";
 import type { MessageView } from "../../../Web/src/types";
 import { Command, RENDERER_COMMANDS } from "../../src/contract";
 import { ComponentsContext, displayView } from "../../src/core/components/service";
@@ -16,6 +21,7 @@ import { FileBotStore } from "../../src/core/store/bot-store";
 import { chatState, slashLists } from "../../src/renderer/payload";
 import { desktop, tempDir } from "../helpers";
 
+const { parseReportBlock } = blocks;
 const bar = { type: "bar", x: ["A", "B"], y: [3, 7] };
 const source = JSON.stringify({ data: [bar], layout: { title: { text: "Counts", subtitle: { text: "By group" } } } });
 const fence = (body: string, close = true) => "```plotly\n" + body + (close ? "\n```" : "");
@@ -53,6 +59,36 @@ describe("inline plotly Markdown", () => {
     expect(render).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the same ready chart and block frame through streaming redraws and draws changed data", async () => {
+    const plot = vi.spyOn(charts, "renderPlot").mockResolvedValue(svg);
+    const block = vi.spyOn(blocks, "reportBlockFrame").mockImplementation(() => ({
+      frame: document.createElement("iframe"), ready: Promise.resolve(),
+    }));
+    Object.defineProperty(HTMLImageElement.prototype, "decode", { value: () => Promise.resolve(), configurable: true });
+    const text = fence(source) + '\n\n```block\n{"type":"kpi","items":[]}\n```';
+    const old = reply(text, true);
+    await vi.waitFor(() => expect(old.querySelectorAll('[data-plot-state="ready"]')).toHaveLength(2));
+    const [chart, report] = old.querySelectorAll(".md-plot-card");
+    const frame = report!.querySelector("iframe");
+    const fresh = reply(text + "\n\nStill writing", true);
+    fresh.remove();
+    expect(redrawKeepingMedia(old, fresh, keepFrames)).toBe(old);
+    expect(old.textContent).toContain("Still writing");
+    expect([...old.querySelectorAll(".md-plot-card")]).toEqual([chart, report]);
+    expect(old.querySelector("iframe")).toBe(frame);
+    await Promise.resolve();
+    expect(plot).toHaveBeenCalledTimes(1);
+    expect(block).toHaveBeenCalledTimes(1);
+
+    const changed = reply(text.replace("Counts", "Updated"), true);
+    changed.remove();
+    const next = redrawKeepingMedia(old, changed, keepFrames);
+    await vi.waitFor(() => expect(next.querySelector('img[alt="Updated"]')).not.toBeNull());
+    expect(next.querySelector("iframe")).toBe(frame);
+    expect(plot).toHaveBeenCalledTimes(2);
+    expect(block).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps invalid or failed chart data and following prose as text", async () => {
     const render = vi.spyOn(charts, "renderPlot").mockRejectedValue(new Error("render failed"));
     const invalid = "<img src=x onerror=alert(1)>";
@@ -62,6 +98,85 @@ describe("inline plotly Markdown", () => {
     expect(row.textContent).toContain("After");
     expect(render).toHaveBeenCalledTimes(1);
     expect(row.querySelector('[aria-busy="true"]')).toBeNull();
+  });
+});
+
+it("tears down a timed-out Plotly frame and drains more than twelve waiting renders in a new one", async () => {
+  vi.useFakeTimers();
+  try {
+    const frames: HTMLIFrameElement[] = [];
+    const append = document.body.append.bind(document.body);
+    vi.spyOn(document.body, "append").mockImplementation((...nodes) => {
+      append(...nodes);
+      const host = nodes[0];
+      if (!(host instanceof HTMLIFrameElement)) return;
+      frames.push(host);
+      const ordinal = frames.length;
+      Object.defineProperty(host.contentWindow!, "postMessage", {
+        value: (_message: unknown, _origin: string, transfer: MessagePort[]) => {
+          if (ordinal > 1) transfer[0]?.postMessage(imageUrl(svg));
+        },
+      });
+      host.dispatchEvent(new Event("load"));
+    });
+    const figure = (value: number) => {
+      const parsed = charts.parsePlot(JSON.stringify({ data: [{ ...bar, y: [value, 7] }], layout: {} }));
+      if (!parsed.ok) throw new Error("invalid test figure");
+      return parsed.figure;
+    };
+    const timedOut = expect(charts.renderPlot(figure(100))).rejects.toThrow("timed out");
+    const following = Promise.all(Array.from({ length: 13 }, (_, i) => charts.renderPlot(figure(101 + i))));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await timedOut;
+    vi.useRealTimers();
+    expect(await following).toHaveLength(13);
+    expect(frames).toHaveLength(2);
+    expect(frames[0]!.isConnected).toBe(false);
+    expect(await charts.renderPlot(figure(100))).toContain("<svg");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+describe("inline frame boundaries", () => {
+  it("requires a trusted chat parent to initiate the inline visual navigation", () => {
+    const chat = {};
+    expect(allowInlineVisualNavigation(true, chat, chat)).toBe(true);
+    expect(allowInlineVisualNavigation(true, chat, {})).toBe(false);
+    expect(allowInlineVisualNavigation(true, chat, null)).toBe(false);
+    expect(allowInlineVisualNavigation(false, chat, chat)).toBe(false);
+  });
+
+  it("limits chat framing to card pages and the two exact inline-visual URLs", () => {
+    const frames = CHAT_CSP.split("; ").find(value => value.startsWith("frame-src "));
+    expect(frames?.split(" ").slice(1)).toEqual(["botling-card:", "botling-chat://chat/plotly.html", "botling-chat://chat/block.html"]);
+  });
+
+  it("serves only the chat allowlist, including the two offline visual documents", () => {
+    for (const path of ["/chat.html", "/plotly.html", "/block.html", "/chat.js", "/chat.js.map", "/chat.css", "/frame.css"]) {
+      expect(CHAT_FILES.test(path)).toBe(true);
+    }
+    for (const path of ["/index.html", "/renderer.js", "/nested/plotly.html", "/block.html.bak", "/plotlyXhtml"]) {
+      expect(CHAT_FILES.test(path)).toBe(false);
+    }
+  });
+
+  it("ignores non-parent messages before asking Plotly to draw", async () => {
+    const parent = {};
+    const draw = vi.fn().mockResolvedValue("SVG");
+    const port = { postMessage: vi.fn(), close: vi.fn() };
+    const listeners: Array<(event: { source: object; ports: [typeof port]; data: string }) => Promise<void>> = [];
+    const frameSource = readFileSync(join(desktop, "../Web/src/plotly-frame.js"), "utf8");
+    runInNewContext(frameSource, {
+      window: { parent, addEventListener: (_name: string, fn: typeof listeners[number]) => listeners.push(fn) },
+      renderPlotlySvg: draw,
+    });
+    await listeners[0]!({ source: {}, ports: [port], data: source });
+    expect(draw).not.toHaveBeenCalled();
+    expect(port.postMessage).not.toHaveBeenCalled();
+    await listeners[0]!({ source: parent, ports: [port], data: source });
+    expect(draw).toHaveBeenCalledWith(source);
+    expect(port.postMessage).toHaveBeenCalledWith("SVG");
   });
 });
 
@@ -102,6 +217,13 @@ function historicalTemplates(): void {
   vi.stubGlobal("__HISTORICAL_INLINE_TEMPLATES__", Object.fromEntries(["inline-chart", "inline-report-block"].map(name =>
     [name, readFileSync(join(desktop, "builtin-plugins/botling.cards/history", name + ".html"), "utf8")])));
 }
+
+it("resolves historical templates only from own entries for the two reserved names", () => {
+  const entries = Object.assign(Object.create({ "inline-chart": "inherited" }), { custom: "unrelated" });
+  vi.stubGlobal("__HISTORICAL_INLINE_TEMPLATES__", entries);
+  expect(historicalInlineComponent("inline-chart")).toBeUndefined();
+  expect(historicalInlineComponent("custom")).toBeUndefined();
+});
 
 it.each([
   ["inline-chart", '{"kind":"bars","title":"Historical example","items":[{"label":"A","value":3}]}'],

@@ -1,3 +1,5 @@
+import { whenNear } from "./component-frames";
+import { inlineVisualKeys } from "./inline-visual-frame";
 import { parseReportBlock, reportBlockFrame } from "./report-block";
 import { renderFilePreview } from "./file-preview";
 import { t } from "./i18n";
@@ -561,7 +563,9 @@ function readyVisual(card: HTMLElement, source: string, label: string, body: HTM
 
 async function drawPlot(card: HTMLElement, source: string, figure: PlotFigure): Promise<void> {
   try {
-    const svg = await renderPlot(figure);
+    const width = Math.floor(card.getBoundingClientRect().width);
+    const drawing = width >= 120 && width < figure.width ? { ...figure, width } : figure;
+    const svg = await renderPlot(drawing);
     if (!card.isConnected) return;
     const body = plotBody(figure, svg, false);
     await body.querySelector("img")!.decode();
@@ -596,6 +600,11 @@ async function drawReportBlock(card: HTMLElement, source: string, label: string)
   }
 }
 
+function drawNear(card: HTMLElement, draw: () => Promise<void>): void {
+  const start = () => { if (card.isConnected) void draw(); };
+  if (!whenNear(card, start)) queueMicrotask(start);
+}
+
 function upgradePlot(pre: HTMLElement, streaming: boolean): void {
   const source = (pre.querySelector("code")?.textContent ?? "").replace(/\n$/, "");
   const card = document.createElement("div");
@@ -607,11 +616,12 @@ function upgradePlot(pre: HTMLElement, streaming: boolean): void {
     else plotFallback(card, source, "json");
     return;
   }
+  inlineVisualKeys.set(card, `${pre.dataset.lang}\n${source}`);
   if (pre.dataset.lang === "block") {
     const parsed = parseReportBlock(source);
     if (!parsed.ok) { plotFallback(card, source, parsed.reason); return; }
     plotPending(card);
-    void drawReportBlock(card, source, parsed.label || t("block.card"));
+    drawNear(card, () => drawReportBlock(card, source, parsed.label || t("block.card")));
     return;
   }
   const parsed = parsePlot(source);
@@ -620,7 +630,7 @@ function upgradePlot(pre: HTMLElement, streaming: boolean): void {
     return;
   }
   plotPending(card);
-  void drawPlot(card, source, parsed.figure);
+  drawNear(card, () => drawPlot(card, source, parsed.figure));
 }
 
 function upgradeFencedCode(pre: HTMLElement): void {
@@ -668,5 +678,5 @@ export function enhanceMarkdownCards(root: HTMLElement, streaming = false): void
 
 /** Live and subagent prose only upgrades charts, preserving its existing Markdown presentation. */
 export function enhancePlotBlocks(root: HTMLElement, streaming = false): void {
-  for (const fence of root.querySelectorAll<HTMLElement>('pre[data-lang="plotly"], pre[data-lang="block"]')) upgradePlot(fence, streaming);
+  root.querySelectorAll<HTMLElement>('pre[data-lang="plotly"], pre[data-lang="block"]').forEach((fence) => upgradePlot(fence, streaming));
 }

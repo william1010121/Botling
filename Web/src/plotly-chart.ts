@@ -4,13 +4,13 @@ import { preparePlotlyFigure, themePlotlyPaint } from "../../desktop/builtin-plu
 
 const MAX_SOURCE_BYTES = 128 * 1024;
 const MAX_SVG_CHARS = 512 * 1024;
-const MAX_QUEUED = 12;
 const RENDER_TIMEOUT = 10_000;
 
 export interface PlotFigure {
   title: string;
   subtitle: string;
   json: string;
+  width: number;
 }
 
 type PlotParse = { ok: true; figure: PlotFigure } | { ok: false; reason: "json" | "shape" };
@@ -34,7 +34,7 @@ export function parsePlot(source: string): PlotParse {
     delete layout.title;
     delete layout.subtitle;
     layout.template.layout.margin.t = 14;
-    return { ok: true, figure: { title, subtitle, json: JSON.stringify({ data, layout }) } };
+    return { ok: true, figure: { title, subtitle, width: layout.width, json: JSON.stringify({ data, layout }) } };
   } catch (error) {
     return { ok: false, reason: error instanceof Error && error.message.startsWith("invalid Plotly figure JSON") ? "json" : "shape" };
   }
@@ -51,7 +51,6 @@ export function prepareChartImage(dataUrl: unknown): string {
 let frame: HTMLIFrameElement | undefined;
 let ready: Promise<void> | undefined;
 let queue: Promise<unknown> = Promise.resolve();
-let queued = 0;
 const cache = new Map<string, Promise<string>>();
 
 async function renderInFrame(json: string): Promise<string> {
@@ -69,19 +68,25 @@ async function renderInFrame(json: string): Promise<string> {
   const host = frame;
   const { port1, port2 } = new MessageChannel();
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const lifetime = new AbortController();
   try {
     const result = await Promise.race([
       (async () => {
         await ready;
         const target = host.contentWindow;
-        if (!target) throw new Error("Plotly frame is unavailable");
+        if (lifetime.signal.aborted || !target) throw new Error("Plotly frame is unavailable");
         return new Promise<unknown>((resolve) => {
           port1.onmessage = (event) => resolve(event.data);
           target.postMessage(json, "*", [port2]); // An opaque frame has no target origin. Only its port can reply.
         });
       })(),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("Plotly render timed out")), RENDER_TIMEOUT);
+        timer = setTimeout(() => {
+          // Unload the scripting document before allowing any queued render to start.
+          lifetime.abort();
+          host.remove();
+          reject(new Error("Plotly render timed out"));
+        }, RENDER_TIMEOUT);
       }),
     ]);
     return prepareChartImage(result);
@@ -98,15 +103,16 @@ async function renderInFrame(json: string): Promise<string> {
 }
 
 export function renderPlot(figure: PlotFigure): Promise<string> {
-  const cached = cache.get(figure.json);
+  const prepared = JSON.parse(figure.json);
+  prepared.layout.width = figure.width;
+  const json = JSON.stringify(prepared);
+  const cached = cache.get(json);
   if (cached) return cached;
-  if (queued >= MAX_QUEUED) return Promise.reject(new Error("Too many charts are queued"));
-  queued++;
-  const result = queue.then(() => renderInFrame(figure.json)).finally(() => { queued--; });
+  const result = queue.then(() => renderInFrame(json));
   queue = result.catch(() => {
-    if (cache.get(figure.json) === result) cache.delete(figure.json);
+    if (cache.get(json) === result) cache.delete(json);
   });
-  cache.set(figure.json, result);
+  cache.set(json, result);
   if (cache.size > 12) {
     const oldest = cache.keys().next().value;
     if (oldest !== undefined) cache.delete(oldest);

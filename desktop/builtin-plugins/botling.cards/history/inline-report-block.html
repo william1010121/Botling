@@ -922,7 +922,7 @@ html,body,#ccb-root,.ib,.ib .full,.ib .mini{background:transparent}
         var best = 0, bs = null;
         for (var s3 = 0; s3 + 1 < pts.length; s3++) { var len = Math.abs(pts[s3 + 1][0] - pts[s3][0]) + Math.abs(pts[s3 + 1][1] - pts[s3][1]); if (len > best) { best = len; bs = [pts[s3], pts[s3 + 1]]; } }
         var lw = Math.ceil(tw(e.label, 12)) + 12, horiz = Math.abs(bs[1][1] - bs[0][1]) < 0.5, mx = (bs[0][0] + bs[1][0]) / 2, my = (bs[0][1] + bs[1][1]) / 2;
-        lab = horiz ? { x: mx - lw / 2, y: my + 5, w: lw, t: e.label } : { x: mx - lw - 5, y: my - 9, w: lw, t: e.label };
+        lab = horiz ? { x: mx - lw / 2, y: my + 9, w: lw, t: e.label } : { x: mx - lw - 9, y: my - 9, w: lw, t: e.label };
       }
       paths.push({ d: roundPath(pts, 8), dash: edges[i].dash, lab: lab });
     });
