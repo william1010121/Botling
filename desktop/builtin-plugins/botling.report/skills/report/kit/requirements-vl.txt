@@ -1,0 +1,3 @@
+# Optional report chart engine. These minimum versions were tested with Python 3.9.
+altair>=6.0.0
+vl-convert-python>=1.9.0.post1
