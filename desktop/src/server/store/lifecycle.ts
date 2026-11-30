@@ -126,14 +126,16 @@ export async function openStorePromise(dataDir: string, options: OpenStoreOption
     return { scope, store };
   }));
   let closing: Promise<void> | undefined;
+  let closed = false;
   return {
     ...store,
     close() {
       // Close admission in this turn, before running the asynchronous finalizers.
-      if (!closing) {
-        void store.writer.close();
-        closing = runPromise(Scope.close(scope, Exit.void));
-      }
+      if (closing) return closing;
+      if (closed) return Promise.resolve();
+      closed = true;
+      void store.writer.close();
+      closing = runPromise(Scope.close(scope, Exit.void)).finally(() => { closing = undefined; });
       return closing;
     },
   };

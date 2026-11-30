@@ -117,7 +117,7 @@ export class Writer {
     if (this.closed) return Promise.reject(new WriterClosedError());
     return new Promise<T>((resolve, reject) => {
       this.queue.push({ run, resolve: resolve as (value: unknown) => void, reject });
-      this.draining ??= this.startDrain();
+      if (!this.draining) this.startDrain();
     });
   }
 
@@ -132,17 +132,23 @@ export class Writer {
     return this.idle();
   }
 
-  private startDrain(): Promise<void> {
-    // A failed driver cannot be restarted with an uncertain queue.
-    const fail = (error: unknown) => {
+  private startDrain(): void {
+    let finish!: () => void;
+    this.draining = new Promise<void>((resolve) => { finish = resolve; });
+    void this.drain(finish);
+  }
+
+  private async drain(finish: () => void): Promise<void> {
+    try {
+      // A receipt can enqueue more work before the previous fiber finishes.
+      while (this.queue.length > 0) await this.runDrain(() => this.drainBatch());
+    } catch (error) {
+      // A failed driver cannot be restarted with an uncertain queue.
       this.closed = true;
       for (const pending of this.queue.splice(0)) pending.reject(error);
-    };
-    try {
-      return this.runDrain(() => this.drainBatch()).catch(fail);
-    } catch (error) {
-      fail(error);
-      return Promise.resolve();
+    } finally {
+      this.draining = undefined;
+      finish();
     }
   }
 
@@ -186,9 +192,7 @@ export class Writer {
       if (outcome.ok) pending.resolve(outcome.value);
       else pending.reject(outcome.error);
     });
-    if (this.queue.length > 0) return true;
-    this.draining = undefined;
-    return false;
+    return this.queue.length > 0;
   }
 
   private runOne(pending: Pending, context: CommandContext): { ok: true; value: unknown } | { ok: false; error: unknown } {

@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 
-/** The Promise writer owns one fiber per busy period and joins it before releasing SQLite. */
+/** Run one drain fiber. The writer joins it before starting a successor or releasing SQLite. */
 export function runWriterDrain(runBatch: () => boolean): Promise<void> {
   // An immediate per batch lets I/O (including online SQLite backup) run between transactions.
   const nextBatch = Effect.callback<boolean>((resume) => {
