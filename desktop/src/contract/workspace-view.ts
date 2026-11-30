@@ -2,7 +2,10 @@
 // store (`renderer/store.ts`, which re-exports these names) and the main process's renderer adapter
 // (`main-v3/adapter-*.ts`), so main never imports renderer code. Nothing here may import renderer-only
 // modules; keep it pure (no I/O, no clocks).
-import type { DoctorView, WaitingView, PendingFileView, PluginsView, SettingsView, BotView, ChatDecoration, ComponentInfoView, Event, HeadsView, ImportView, MessageView, RoutineView, RunningView, StepView, SubagentView } from "./index";
+import type {
+  DoctorView, WaitingView, PendingFileView, PluginsView, SettingsView, BotView, ChatDecoration, ComponentInfoView,
+  Event, HeadsView, ImportView, MessageView, RoutineView, RunningView, StepView, SubagentView,
+} from "./index";
 
 /** A turn under way and its steps so far (with two heads, two can run at once). */
 export interface RunState { turnId: string; messageId: string; head?: "claude" | "codex" | "agy"; live: StepView[] }
