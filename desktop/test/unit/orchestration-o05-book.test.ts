@@ -352,3 +352,19 @@ describe("O05 item 3: a send does not start a run that drops the report the bot 
     expect(core.log.sent).toEqual([]);
   });
 });
+
+it.each(["owner", "run", "missing"])("workers.send refuses when the approved worker is stale (%s)", async (changed) => {
+  const core = fakeCore(), written = { cards: 0, answer: undefined as undefined | (() => void) };
+  const { workers } = book(core, undefined, {}, written);
+  const { taskId } = await workers.start("p", params);
+  const state = { run: 1, running: true, status: "running", report: "", ownerId: null as string | null };
+  core.ledger.set(taskId, state);
+  written.answer = () => {
+    if (changed === "missing") core.ledger.delete(taskId);
+    else if (changed === "owner") state.ownerId = "other-bot";
+    else state.run += 1;
+  };
+  await expect(workers.send("p", taskId, "old instruction")).rejects.toThrow(changed === "missing" ? /report/ : /owner or run changed/);
+  expect(written.cards).toBe(2);
+  expect(core.log.sent).toEqual([]);
+});

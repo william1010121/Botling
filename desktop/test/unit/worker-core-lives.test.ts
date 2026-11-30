@@ -241,3 +241,23 @@ describe("report port callbacks", () => {
     expect(core.completionDependencies).toEqual([]);
   });
 });
+
+it("holds the report through a synchronous reentrant delivery and records it once", async () => {
+  const { core, adapter, port, store } = setup();
+  const { task_id, run } = await core.handoff("claude-process", { instructions: "Go" });
+  const take = port.deliver.bind(port);
+  port.deliver = (report, text) => {
+    const taken = take(report, text);
+    if (port.delivered.length === 1) {
+      core.redeliver();
+      expect(core.setWorkerOwner(task_id, { botId: "moved", name: "Moved", agentId: "moved-agent" })).toMatchObject({ ok: false });
+    }
+    return taken;
+  };
+  adapter.emit(task_id, normal("one report"), normal("duplicate end"));
+  core.redeliver();
+  expect(port.delivered.map(({ report }) => report)).toEqual([
+    { id: task_id, run, engine: "claude", status: "done", text: "one report" },
+  ]);
+  expect(store.get(task_id).report).toMatchObject({ state: "acknowledged", attempts: 1 });
+});

@@ -1,7 +1,9 @@
 // The run life-cycle half of WorkerCore (M7-S83): launching a run, its events, its end, the report port callbacks and the
 // slots. It owns `lives` (the run under way on each worker), `queued` (reports the port holds) and `activeReports`; the
-// core keeps the records, the options, `closed`, the one-operation-per-worker rule (`exclusive`, `track`) and the app tools,
+// core keeps the records, the options, `closed`, the task gates and the app tools,
 // and lends them through `LivesHost`.
+import * as Effect from "effect/Effect";
+import { fromPromise } from "../effect/from-promise";
 import type { CodexItem, WorkerDependency } from "../agent/codex";
 import { workerRunStarted } from "../agent/workers";
 import { processStartTime } from "../process/kill-tree";
@@ -10,6 +12,7 @@ import { classifyRun } from "./classify";
 import type { WorkerCoreOptions } from "./core";
 import type { RunEnd, RunHandle, WorkerEvent } from "./events";
 import { MAX_PROCESSES, MAX_WORKER_RECORDS, trimRecords, type WorkerLedgerRecord } from "./ledger";
+import type { Maybe, WorkerOperations } from "./operations";
 import { RunPipeline, type ControlEvent } from "./pipeline";
 import { ownedWorkerReport, REPORT_LIMIT, reportTag, wireStatus, withDeniedNote, type WorkerReport } from "./report";
 import { reportOwed } from "./status";
@@ -42,7 +45,6 @@ export interface Live {
   done: boolean;
 }
 
-export type Maybe<T> = T | Promise<T>;
 const then = <T, U>(value: Maybe<T>, next: (value: T) => Maybe<U>): Maybe<U> => (value instanceof Promise ? value.then(next) : next(value));
 /** Exported as `whenDone`: a module that exports a name `then` is a thenable and `import()` would call it. */
 export { then as whenDone };
@@ -62,8 +64,7 @@ export interface LivesHost {
   emit(item: CodexItem): void;
   adapterOf(r: Pick<WorkerLedgerRecord, "adapter">): WorkerAdapter | undefined;
   visible(r: WorkerLedgerRecord | undefined): boolean;
-  exclusive<T>(id: string, op: () => Maybe<T>, busy: (() => T) | "wait"): Maybe<T>;
-  track<T>(id: string, work: Promise<T>): Promise<T>;
+  readonly operations: WorkerOperations;
 }
 
 export class WorkerLives {
@@ -73,6 +74,8 @@ export class WorkerLives {
   queued = new Set<string>();
   /** Report turns under way (beginReport → finishReport), by task id: its run. */
   activeReports = new Map<string, number>();
+  /** The synchronous port can call back into the core before returning its disposition. */
+  private readonly delivering = new Set<WorkerLedgerRecord["report"]>();
 
   constructor(private host: LivesHost) {}
 
@@ -87,8 +90,6 @@ export class WorkerLives {
   private emit(item: CodexItem) { this.host.emit(item); }
   private adapterOf(r: Pick<WorkerLedgerRecord, "adapter">) { return this.host.adapterOf(r); }
   private visible(r: WorkerLedgerRecord | undefined): r is WorkerLedgerRecord { return this.host.visible(r); }
-  private exclusive<T>(id: string, op: () => Maybe<T>, busy: (() => T) | "wait"): Maybe<T> { return this.host.exclusive(id, op, busy); }
-  private track<T>(id: string, work: Promise<T>): Promise<T> { return this.host.track(id, work); }
 
   // ------------------------------------------------------------------------------------------
   // Coordinator port callbacks
@@ -239,7 +240,7 @@ export class WorkerLives {
       live.starting = false;
       const held = live.held;
       live.held = [];
-      if (live.done) return null;
+      if (this.closed || live.done) return null;
       // Identity first (a Claude session known up front shows in the opening items), then the run's own events.
       for (const event of held) if (event.type === "session" || event.type === "process") live.pipeline.feed(event);
       if (opening) this.opening(r, adapter, words);
@@ -250,7 +251,7 @@ export class WorkerLives {
       live.starting = false;
       live.held = [];
       const message = (error as Error)?.message || String(error);
-      if (live.done) return null;
+      if (this.closed || live.done) return null;
       if (undo) { live.done = true; undo(); this.startWaiting(); return message; }
       // A run that waited for a slot was already shown at work: it fails like any run.
       live.pipeline.feed({ type: "end", end: { how: "error", finalText: null, error: `The worker could not start: ${message}`, detail: "start" } });
@@ -258,7 +259,9 @@ export class WorkerLives {
     };
     let result: void | Promise<void>;
     try { result = adapter.start(r, words, live.handle); } catch (error) { return failed(error); }
-    return result instanceof Promise ? result.then(started, failed) : started();
+    return result instanceof Promise
+      ? Effect.runPromise(Effect.match(fromPromise(() => result), { onSuccess: started, onFailure: failed }))
+      : started();
   }
 
   private opening(r: WorkerLedgerRecord, adapter: WorkerAdapter, words: string) {
@@ -338,20 +341,20 @@ export class WorkerLives {
     Object.assign(r, { status: verdict.status, endedAt: this.now(), report: { state: "pending", text, status: verdict.status, attempts: 0 } });
     this.options.log(`worker ${r.id} run ${r.run}: ${verdict.status} (${verdict.reason}; engine ${end.how}${end.detail ? ` ${end.detail}` : ""})`);
     const adapter = this.adapterOf(r);
-    if (!adapter?.cleanup) {
+    const cleanup = adapter?.cleanup;
+    if (!cleanup) {
       this.save();
       this.reported(r);
       return;
     }
     r.cleanup = "pending";
     this.save();
-    void this.track(r.id, adapter.cleanup(r).then((result) => result.cleaned, () => false).then((cleaned) => {
-      if (this.records.get(r.id) !== r || this.lives.get(r.id) !== live) return;
-      delete r.cleanup;
-      if (cleaned) this.save();
-      else this.cleanupFailed(r);
-      this.reported(r);
-    }));
+    const work = this.cleanupResult(() => cleanup.call(adapter, r), (cleaned) => {
+      if (this.lives.get(r.id) === live && this.settleCleanup(r, live.run, cleaned)) this.reported(r);
+    });
+    void this.host.operations.track(r.id, work).catch(() => {
+      this.options.log(`worker ${r.id}: terminal cleanup could not be recorded`);
+    });
   }
 
   /** A run's end is out: subagentEnded, the report's delivery, and a waiting run may take the slot. */
@@ -371,27 +374,38 @@ export class WorkerLives {
     this.save();
   }
 
+  deliveringReport(r: WorkerLedgerRecord): boolean { return this.delivering.has(r.report); }
+
   deliver(r: WorkerLedgerRecord) {
-    if (this.closed || r.report.state !== "pending" || r.status === "running" || r.cleanup === "pending" || this.queued.has(r.id)) return;
-    const report: WorkerReport = { id: r.id, run: r.run, engine: r.engine, status: r.report.status ?? "failed", text: r.report.text ?? "" };
+    const disposition = r.report;
+    if (this.closed || disposition.state !== "pending" || r.status === "running" || r.cleanup === "pending"
+      || this.queued.has(r.id) || this.delivering.has(disposition)) return;
+    const report: WorkerReport = { id: r.id, run: r.run, engine: r.engine, status: disposition.status ?? "failed", text: disposition.text ?? "" };
     if (r.owner) {
       // Another bot owns it: the app routes the report there (the coordinator never sees it).
-      r.report.state = "routed";
+      disposition.state = "routed";
       this.save();
       this.emit(ownedWorkerReport({ id: r.id, run: r.run, engine: r.engine, status: wireStatus(report.status), report: report.text }));
       return;
     }
-    let taken: "taken" | "queued" | "busy";
-    try { taken = this.options.port.deliver(report, reportTag(report, this.options.port.ack)); } catch (error) {
-      this.options.log(`worker ${r.id}: report delivery failed: ${(error as Error).message}`);
-      taken = "busy";
+    const attempts = disposition.attempts;
+    this.delivering.add(disposition);
+    try {
+      let taken: ReturnType<WorkerCoreOptions["port"]["deliver"]>;
+      try { taken = this.options.port.deliver(report, reportTag(report, this.options.port.ack)); } catch {
+        this.options.log(`worker ${r.id}: report delivery failed`);
+        return;
+      }
+      // A port may begin a report turn or settle it synchronously. Its disposition takes precedence.
+      if (this.closed || this.records.get(r.id) !== r || r.run !== report.run || r.report !== disposition || disposition.state !== "pending" || disposition.attempts !== attempts) return;
+      if (taken === "queued") { this.queued.add(r.id); return; }
+      if (taken !== "taken") return;
+      disposition.attempts += 1;
+      disposition.state = this.options.port.ack === "none" ? "acknowledged" : "delivered";
+      this.save();
+    } finally {
+      this.delivering.delete(disposition);
     }
-    // A port may begin the report turn before it returns: then it is no longer waiting in the port's queue.
-    if (taken === "queued") { if (r.report.state === "pending") this.queued.add(r.id); return; }
-    if (taken !== "taken") return;
-    r.report.attempts += 1;
-    r.report.state = this.options.port.ack === "none" ? "acknowledged" : "delivered";
-    this.save();
   }
 
   /** Stops its run: no report is made; its adapter ends the run's turn/process. */
@@ -413,16 +427,27 @@ export class WorkerLives {
    */
   cleanUp(r: WorkerLedgerRecord, adapter: WorkerAdapter | undefined): Maybe<void> {
     const run = r.run;
-    const settle = (cleaned: boolean) => {
-      if (this.records.get(r.id) !== r || r.run !== run || r.cleanup !== "pending") return;
-      if (cleaned) { delete r.cleanup; this.save(); }
-      else this.cleanupFailed(r);
-    };
+    const settle = (cleaned: boolean) => { this.settleCleanup(r, run, cleaned); };
     let stopped: Maybe<{ cleaned: boolean }>;
-    try { stopped = adapter?.stop(r) ?? { cleaned: true }; } catch { stopped = { cleaned: false }; }
+    try { stopped = adapter ? adapter.stop(r) : { cleaned: true }; } catch { stopped = { cleaned: false }; }
     // An adapter done at once settles it now (a follow-up right after the stop finds it clean).
-    if (!(stopped instanceof Promise)) return settle(stopped.cleaned);
-    return stopped.then((result) => result.cleaned, () => false).then(settle);
+    if (!(stopped instanceof Promise)) return settle(stopped?.cleaned === true);
+    const pending = stopped;
+    return Effect.runPromise(this.cleanupResult(() => pending, settle));
+  }
+
+  private cleanupResult(start: () => Promise<{ cleaned: boolean }>, settle: (cleaned: boolean) => void) {
+    return Effect.match(fromPromise(start), {
+      onSuccess: (result) => settle(result?.cleaned === true),
+      onFailure: () => settle(false),
+    });
+  }
+
+  private settleCleanup(r: WorkerLedgerRecord, run: number, cleaned: boolean): boolean {
+    if (this.closed || this.records.get(r.id) !== r || r.run !== run || r.cleanup !== "pending") return false;
+    if (cleaned) { delete r.cleanup; this.save(); }
+    else this.cleanupFailed(r);
+    return true;
   }
 
   /** The limit may have changed (Settings): waiting workers start if there is room now; none at work is stopped. */
@@ -440,7 +465,7 @@ export class WorkerLives {
       const adapter = this.adapterOf(r);
       if (!adapter) { live.pipeline.feed({ type: "end", end: { how: "error", finalText: null, error: "This worker's engine is not available here.", detail: "start" } }); continue; }
       // Through the worker's one operation (a start may be asynchronous): still this run's when it begins, or nothing.
-      void this.exclusive(r.id, () => (this.records.get(r.id) === r && this.lives.get(r.id) === live && !live.done && r.status === "running"
+      void this.host.operations.exclusive(r.id, () => (!this.closed && this.records.get(r.id) === r && this.lives.get(r.id) === live && !live.done && r.status === "running"
         ? this.begin(r, live, adapter, words, false, null) : null), "wait");
     }
   }
