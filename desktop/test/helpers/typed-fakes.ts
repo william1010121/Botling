@@ -5,6 +5,7 @@ import type { BotProfile } from "../../src/core/store/workspace";
 import type { Client } from "../../src/renderer/client";
 import type { Bot } from "../../src/core/bot";
 import type { AgentHead, Turn } from "../../src/core/bot/types";
+import type { WorkerLedgerRecord } from "../../src/core/worker-core/ledger";
 import type { Engine } from "../../src/core/heads";
 import type { Core } from "../../src/core/server";
 
@@ -45,6 +46,7 @@ export function coreInternals(core: Core): CoreInternals {
 /** `Bot` members that are `private` in the class. */
 export interface BotInternals {
   workerReport(text: string, workerId?: string): boolean;
+  projectWorker(record: WorkerLedgerRecord, atStart?: boolean): void;
   backgroundTurn(head: AgentHead, origin?: "background" | "app"): Turn;
 }
 /** `Bot.engine` is `readonly`; a test that needs a bot on another engine without a real head of it sets it here. */

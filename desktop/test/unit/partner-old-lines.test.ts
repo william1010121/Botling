@@ -7,11 +7,17 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../helpers";
-import { Bot } from "../../src/core/bot";
+import { Bot, type BotOptions } from "../../src/core/bot";
+import type { Event } from "../../src/contract";
+import type { AgentPort } from "../../src/core/agent-registry";
+import type { ChatRecord, Role } from "../../src/core/store/records";
+import type { WorkerLedgerRecord } from "../../src/core/worker-core/ledger";
+import { botInternals, fake } from "../helpers/typed-fakes";
 import { mainProfile } from "../../src/core/store/workspace";
 import { ProcessLedger } from "../../src/core/process/ledger";
 
 const roots: string[] = [], bots: Bot[] = [];
+const updatedEvents = (sent: { mock: { calls: [Event][] } }) => sent.mock.calls.flatMap(([e]) => (e.type === "subagent.updated" ? [e] : []));
 beforeEach(() => vi.useFakeTimers());
 afterEach(async () => {
   for (const bot of bots.splice(0)) await bot.shutdown({ tidy: false });
@@ -22,7 +28,7 @@ afterEach(async () => {
 const DAY = 86_400;
 const OLD = "F316ACE1-263D-4F3D-A03D-D90D523198B7", NEW = "D69F9704-E70F-4735-806C-093D917A3DD8";
 const U1 = "A32DE800-0000-4000-8000-000000000001", B1 = "F412891F-0000-4000-8000-000000000002", U2 = "DBDEB39C-0000-4000-8000-000000000003";
-const line = (id: string, role: string, text: string, date: number, extra: Record<string, unknown> = {}) => ({ id, role, text, date, ...extra });
+const line = (id: string, role: Role, text: string, date: number, extra: Partial<ChatRecord> = {}): ChatRecord => ({ id, role, text, date, ...extra });
 
 function fixture() {
   const root = tempDir("partner-old-lines"); roots.push(root);
@@ -43,11 +49,11 @@ function fixture() {
   writeFileSync(join(profile.storeDir, "chat.json"), JSON.stringify(recent));
   mkdirSync(join(profile.storeDir, "partner-codex"), { recursive: true });
   writeFileSync(join(profile.storeDir, "partner-codex", "chat.json"), JSON.stringify([old]));
-  const events: any[] = [];
-  const options = (primary?: Bot) => ({
-    profile, primary, engine: (primary ? "codex" : "claude") as any, deferStartup: true,
+  const events: Event[] = [];
+  const options = (primary?: Bot): BotOptions => ({
+    profile, primary, engine: primary ? "codex" : "claude", deferStartup: true,
     headConfig() { throw Error("No CLI in this test"); }, prompts() { throw Error("No turn"); },
-    ledger: new ProcessLedger(join(root, "ledger.json")), emit: (event: any) => events.push(event), log: vi.fn(),
+    ledger: new ProcessLedger(join(root, "ledger.json")), emit: (event) => events.push(event), log: vi.fn(),
     approvalTimeoutMs: 100, idleMs: 100, interruptGraceMs: 100,
   });
   const primary = new Bot(options()); bots.push(primary);
@@ -57,39 +63,39 @@ function fixture() {
 
 it("a partner's update to an old line outside the shared chat does not append it as a new line", () => {
   const f = fixture();
-  const before = (f.primary as any).records.map((record: any) => record.id);
+  const before = f.primary.records.map((record) => record.id);
   // What Bot.projectWorker -> subagentChanged does for an old worker when the partner head's worker core starts.
-  const record = (f.partner as any).records.find((r: any) => r.id === OLD);
-  (f.partner as any).changed(record);
-  expect((f.primary as any).records.map((r: any) => r.id)).toEqual(before);
+  const record = f.partner.records.find((r) => r.id === OLD);
+  f.partner.changed(record);
+  expect(f.primary.records.map((r) => r.id)).toEqual(before);
   expect(f.events.some((e) => e.type === "message.added" && e.message?.id === OLD)).toBe(false);
 });
 
 it("a partner's genuinely new line still joins the shared chat", () => {
   const f = fixture();
   const fresh = line(NEW, "bot", "已派出 1 個研究工作代理。", 816_249_100, { engine: "codex", state: "done" });
-  (f.partner as any).add(fresh);
-  expect((f.primary as any).records.at(-1)?.id).toBe(NEW);
+  f.partner.add(fresh);
+  expect(f.primary.records.at(-1)?.id).toBe(NEW);
 });
 
 it("re-drawing an old worker's row at the partner head's start does not bring its dispatch line back as new", () => {
   const f = fixture();
-  const before = (f.primary as any).records.map((r: any) => r.id);
+  const before = f.primary.records.map((r) => r.id);
   // Its row, as the worker ledger projects it when the head's worker core starts (projectAll).
-  (f.partner as any).onSubagentItem({ kind: "subagentStarted", id: "w1", description: "arch-investigation", type: "agy-worker", prompt: "Work", background: true });
-  (f.partner as any).subagentChanged((f.partner as any).subagents.get("w1"));
-  expect((f.primary as any).records.map((r: any) => r.id)).toEqual(before);
+  f.partner.onSubagentItem({ kind: "subagentStarted", id: "w1", description: "arch-investigation", type: "agy-worker", prompt: "Work", background: true });
+  f.partner.subagentChanged(f.partner.subagents.get("w1"));
+  expect(f.primary.records.map((r) => r.id)).toEqual(before);
 });
 
 it("a partner line it moves below your new line (joinTurn: removed, then added) stays in the shared chat", () => {
   const f = fixture();
   const fresh = line(NEW, "bot", "查到一半。", 816_249_100, { engine: "codex", state: "streaming" });
-  (f.partner as any).add(fresh, { archive: false });
-  (f.partner as any).records.splice((f.partner as any).records.indexOf(fresh), 1);
-  (f.partner as any).emit({ type: "message.removed", botId: "x", messageId: NEW });
-  (f.partner as any).add(fresh, { archive: false });
-  expect((f.primary as any).records.filter((r: any) => r.id === NEW)).toHaveLength(1);
-  expect((f.primary as any).records.at(-1)?.id).toBe(NEW);
+  f.partner.add(fresh, { archive: false });
+  f.partner.records.splice(f.partner.records.indexOf(fresh), 1);
+  f.partner.emit({ type: "message.removed", botId: "x", messageId: NEW });
+  f.partner.add(fresh, { archive: false });
+  expect(f.primary.records.filter((r) => r.id === NEW)).toHaveLength(1);
+  expect(f.primary.records.at(-1)?.id).toBe(NEW);
 });
 
 // Seen 2026-11-18 (build cb8bfcba): WorkerCore.projectAll re-projects every old worker when a bot starts; 230 of them
@@ -97,63 +103,65 @@ it("a partner line it moves below your new line (joinTurn: removed, then added) 
 // runtime.start wait about 5 s. An unchanged row is told to the registry and nothing else.
 it("an old worker re-projected unchanged at the head's start only tells the registry: no save, no subagent.updated", () => {
   const f = fixture();
-  const bot = f.partner as any;
-  bot.options.agents = { observed: vi.fn(), ended: vi.fn(), retained: () => [], movedOut: () => new Set() };
+  const bot = f.partner;
+  const agents = { observed: vi.fn(), ended: vi.fn(), retained: () => [], movedOut: () => new Set<string>() };
+  bot.options.agents = fake<AgentPort>(agents);
   bot.onSubagentItem({ kind: "subagentStarted", id: "w1", description: "arch-investigation", type: "agy-worker", prompt: "Work", background: true });
-  const ledger = { v: 3, id: "w1", engine: "agy", adapter: "agy-acp", name: "arch-investigation", status: "done", run: 1,
-    report: { status: "done", state: "none", text: "報告完成。", attempts: 0 }, createdAt: 1, endedAt: 2 };
+  const ledger = fake<WorkerLedgerRecord>({ v: 3, id: "w1", engine: "agy", adapter: "agy-acp", name: "arch-investigation", status: "done", run: 1,
+    report: { status: "done", state: "none", text: "報告完成。", attempts: 0 }, createdAt: 1, endedAt: 2 });
   const sent = vi.spyOn(bot, "emit");
   const saved = vi.spyOn(bot, "saveSubagents");
-  const updates = () => sent.mock.calls.filter(([e]: any[]) => e.type === "subagent.updated").length;
-  bot.projectWorker(ledger); // its end: the row changes, it is saved and told
+  const updates = () => updatedEvents(sent).length;
+  botInternals(bot).projectWorker(ledger); // its end: the row changes, it is saved and told
   const updatesAfterEnd = updates(), savesAfterEnd = saved.mock.calls.length;
   expect(updatesAfterEnd).toBeGreaterThanOrEqual(1);
   expect(savesAfterEnd).toBeGreaterThanOrEqual(1);
-  const observed = bot.options.agents.observed.mock.calls.length;
-  bot.projectWorker(structuredClone(ledger)); // projectAll at the next start: nothing changed
-  bot.projectWorker(structuredClone(ledger));
+  const observed = agents.observed.mock.calls.length;
+  botInternals(bot).projectWorker(structuredClone(ledger)); // projectAll at the next start: nothing changed
+  botInternals(bot).projectWorker(structuredClone(ledger));
   expect(updates()).toBe(updatesAfterEnd);
   expect(saved.mock.calls.length).toBe(savesAfterEnd);
-  expect(bot.options.agents.observed.mock.calls.length).toBe(observed + 2); // the registry still hears of each
+  expect(agents.observed.mock.calls.length).toBe(observed + 2); // the registry still hears of each
   // The final state is the one told at the end.
-  const last = sent.mock.calls.map(([e]: any[]) => e).filter((e: any) => e.type === "subagent.updated").at(-1);
-  expect(last.subagent.status).not.toBe("running");
+  const last = updatedEvents(sent).at(-1);
+  expect(last?.subagent.status).not.toBe("running");
 });
 
 // A row the start itself changed (a crash cut the worker off; subagents.json older than the ledger) was told to nobody,
 // so the first projection after it must tell it in full: the log, the plugins (workerEnded) and the windows hold "running".
 it("a row the start changed (a worker cut off by a crash) is told in full by the next projection, once", () => {
   const f = fixture();
-  const bot = f.partner as any; // no registry here: the row is still told (the test of the guard on `agents`)
+  const bot = f.partner; // no registry here: the row is still told (the test of the guard on `agents`)
   bot.onSubagentItem({ kind: "subagentStarted", id: "w2", description: "cut-off", type: "agy-worker", prompt: "Work", background: true });
-  const cut = { v: 3, id: "w2", engine: "agy", adapter: "agy-acp", name: "cut-off", status: "interrupted", interruptedBy: "crash", run: 1,
-    report: { status: "interrupted", state: "none", text: "The app went away.", attempts: 0 }, createdAt: 1, endedAt: 2 };
+  const cut = fake<WorkerLedgerRecord>({ v: 3, id: "w2", engine: "agy", adapter: "agy-acp", name: "cut-off", status: "interrupted", interruptedBy: "crash", run: 1,
+    report: { status: "interrupted", state: "none", text: "The app went away.", attempts: 0 }, createdAt: 1, endedAt: 2 });
   const sent = vi.spyOn(bot, "emit");
-  const updates = () => sent.mock.calls.filter(([e]: any[]) => e.type === "subagent.updated").length;
-  bot.projectWorker(structuredClone(cut), true); // projectLedgerAtStart: the row turns interrupted, nobody is told
+  const updates = () => updatedEvents(sent).length;
+  botInternals(bot).projectWorker(structuredClone(cut), true); // projectLedgerAtStart: the row turns interrupted, nobody is told
   expect(updates()).toBe(0);
-  bot.projectWorker(structuredClone(cut)); // the core's first projection: the log still says running
+  botInternals(bot).projectWorker(structuredClone(cut)); // the core's first projection: the log still says running
   expect(updates()).toBe(1);
-  const told = sent.mock.calls.map(([e]: any[]) => e).find((e: any) => e.type === "subagent.updated");
-  expect(told.subagent.status).not.toBe("running");
-  bot.projectWorker(structuredClone(cut)); // and not again
+  const told = updatedEvents(sent)[0];
+  expect(told?.subagent.status).not.toBe("running");
+  botInternals(bot).projectWorker(structuredClone(cut)); // and not again
   expect(updates()).toBe(1);
 });
 
 it("an old worker re-projected unchanged when its head starts does not redraw the line that sent it", () => {
   const f = fixture();
-  const bot = f.partner as any;
-  bot.options.agents = { observed: vi.fn(), ended: vi.fn(), retained: () => [], movedOut: () => new Set() };
+  const bot = f.partner;
+  const agents = { observed: vi.fn(), ended: vi.fn(), retained: () => [], movedOut: () => new Set<string>() };
+  bot.options.agents = fake<AgentPort>(agents);
   bot.onSubagentItem({ kind: "subagentStarted", id: "w1", description: "arch-investigation", type: "agy-worker", prompt: "Work", background: true });
-  const ledger = { v: 3, id: "w1", engine: "agy", adapter: "agy-acp", name: "arch-investigation", status: "done", run: 1,
-    report: { status: "done", state: "none", text: "報告完成。", attempts: 0 }, createdAt: 1, endedAt: 2 };
+  const ledger = fake<WorkerLedgerRecord>({ v: 3, id: "w1", engine: "agy", adapter: "agy-acp", name: "arch-investigation", status: "done", run: 1,
+    report: { status: "done", state: "none", text: "報告完成。", attempts: 0 }, createdAt: 1, endedAt: 2 });
   // What the partner itself sends (before the shared chat's own rule in fromPartner).
   const sent = vi.spyOn(bot, "emit");
-  const redrawn = () => sent.mock.calls.filter(([e]: any[]) => e.type === "message.updated" && e.message?.id === OLD).length;
-  bot.projectWorker(ledger); // its end: the row changes, the line is drawn again
+  const redrawn = () => sent.mock.calls.filter(([e]) => e.type === "message.updated" && e.message?.id === OLD).length;
+  botInternals(bot).projectWorker(ledger); // its end: the row changes, the line is drawn again
   expect(redrawn()).toBe(1);
-  const observed = bot.options.agents.observed.mock.calls.length;
-  bot.projectWorker(structuredClone(ledger)); // WorkerCore.projectAll at the next head start: nothing changed
+  const observed = agents.observed.mock.calls.length;
+  botInternals(bot).projectWorker(structuredClone(ledger)); // WorkerCore.projectAll at the next head start: nothing changed
   expect(redrawn()).toBe(1);
-  expect(bot.options.agents.observed.mock.calls.length).toBe(observed + 1); // the registry still hears of it
+  expect(agents.observed.mock.calls.length).toBe(observed + 1); // the registry still hears of it
 });
