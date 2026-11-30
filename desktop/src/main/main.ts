@@ -50,7 +50,7 @@ import { attachmentLine, attachmentTarget, cardImageToken } from "../contract/at
 import { PROTOCOL_VERSION, type EventEnvelope, type UpdateView } from "../contract";
 import { createMainCommandTable } from "./commands/registry";
 import { createPostHandler } from "./commands/post";
-import { createAppFrameGuard } from "./commands/origin";
+import { APP_ORIGIN, createAppFrameGuard } from "./commands/origin";
 
 // Startup milestones (startup-marks.ts), written to <logs>/startup.log once the log folder is known.
 const startup = new StartupMarks({ file: null });
@@ -111,7 +111,6 @@ if (!shotMode) startup.setFile(join(profileDir, "logs", "startup.log"));
 // Tests: safeStorage seals with Chromium's mock keychain instead of the user's login keychain.
 if (process.env.BOTLING_MOCK_KEYCHAIN === "1") app.commandLine.appendSwitch("use-mock-keychain");
 
-const APP_ORIGIN = "app://botling";
 /** Component pages (Web/src's `componentPage`) the chat page hands over for its sandboxed frames. */
 const PAGE_PREFIX = "botling-card://page/";
 /** Settings → Appearance → Report pages (kept in step with the core's settings). */
@@ -464,7 +463,7 @@ const commands = createMainCommandTable({
   browserFor, addPage, markdownStyles: markdownPageStyles, reportTheme: () => reportTheme, appDark,
 });
 ipcMain.on("botling:post", createPostHandler({
-  appContents, appOrigin: APP_ORIGIN, note, core, commands, shotMode,
+  appContents, note, core, commands, shotMode,
   shotWebSpecs: () => shotWebSpecs(builtinPluginsDir),
   milestone: (name, detail) => startup.mark(name, detail),
 }));

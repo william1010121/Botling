@@ -1,6 +1,9 @@
 // The origin check on every IPC message from the app's renderer: a PERMISSION BOUNDARY (CS-03, CS-12).
 // It stays in its own file with no Electron import so a test can drive it with plain objects.
 
+/** The app page's origin: the one place it is written (the `app` protocol, the IPC checks and the navigation rules all use it). */
+export const APP_ORIGIN = "app://botling";
+
 /** The parts of an `ipcMain` event the check reads (an `IpcMainEvent` fits). */
 export interface AppFrameEvent {
   sender: { id: number; mainFrame: unknown };

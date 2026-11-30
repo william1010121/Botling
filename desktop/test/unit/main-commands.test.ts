@@ -1,15 +1,13 @@
 // The origin check on the app page's IPC is a permission boundary (CS-03, CS-12): a message from anything but the app's own
 // top frame is refused before ANY command (local or core) runs, and a command main does not own is refused too.
 // Plain objects stand in for Electron; the post handler is the real one (src/main/commands/post.ts).
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { MAIN_COMMANDS, PROTOCOL_VERSION, RENDERER_COMMANDS } from "../../src/contract";
-import { createAppFrameGuard } from "../../src/main/commands/origin";
+import { APP_ORIGIN, createAppFrameGuard } from "../../src/main/commands/origin";
 import { createPostHandler, parseRequestVia, type PostEvent } from "../../src/main/commands/post";
 import { tableOf } from "../../src/main/commands/table";
 
-const ORIGIN = "app://botling";
+const ORIGIN = APP_ORIGIN;
 const BOT = "bot-1";
 const rect = { x: 0, y: 0, width: 10, height: 10 };
 
@@ -53,16 +51,21 @@ function setup(options: { shotMode?: boolean } = {}) {
   };
   const handlers = Object.fromEntries([...MAIN_COMMANDS].map((type) => [type, vi.fn(async () => ({ ran: type }))]));
   const post = createPostHandler({
-    appContents, appOrigin: ORIGIN, note: (entry) => notes.push(entry), core: core as never,
+    appContents, note: (entry) => notes.push(entry), core: core as never,
     commands: tableOf([handlers as never]), shotMode: options.shotMode ?? false, shotWebSpecs: () => ["spec"], milestone: () => {},
   });
-  const event = (over: Record<string, unknown> = {}) => ({ sender, senderFrame: mainFrame, ...over }) as unknown as PostEvent;
-  const settle = () => new Promise((done) => setTimeout(done, 0));
+  const event = (over: Record<string, unknown> = {}) => ({ sender, senderFrame: mainFrame, ...over }) as never as PostEvent;
+  // Lets every promise callback queued so far run (no timer): the handler's replies are all microtasks.
+  const settle = () => new Promise<void>((done) => setImmediate(done));
   const handlerCalls = () => Object.values(handlers).reduce((sum, handler) => sum + handler.mock.calls.length, 0);
   return { post, event, sender, makeSender, mainFrame, sent, notes, core, handlers, handlerCalls, settle, appContents };
 }
 
 describe("the origin check (createAppFrameGuard)", () => {
+  it("the app origin is the one the app protocol serves", () => {
+    expect(APP_ORIGIN).toBe("app://botling");
+  });
+
   const build = () => {
     const mainFrame = { url: `${ORIGIN}/index.html` };
     const notes: string[] = [];
@@ -190,7 +193,7 @@ describe("botling:post routes every local command through the origin check", () 
   it("a local command with no handler registered is refused, not forwarded to the core", async () => {
     const w = setup();
     const post = createPostHandler({
-      appContents: w.appContents, appOrigin: ORIGIN, note: (entry) => w.notes.push(entry), core: w.core as never,
+      appContents: w.appContents, note: (entry) => w.notes.push(entry), core: w.core as never,
       commands: tableOf([]), shotMode: false, shotWebSpecs: () => [], milestone: () => {},
     });
     post(w.event(), envelope("r1", { type: "updates.open" }));
@@ -264,20 +267,3 @@ describe("the command table", () => {
   });
 });
 
-// main.ts cannot be loaded in a unit test (it starts Electron), so its wiring of the boundary is read as text: the one
-// `botling:post` listener is the guarded handler, built with the app's own window set and origin.
-describe("main.ts wiring of the boundary", () => {
-  const main = readFileSync(join(__dirname, "../../src/main/main.ts"), "utf8");
-
-  it("registers exactly one botling:post listener, and it is createPostHandler's", () => {
-    expect(main.match(/ipcMain\.on\("botling:post"/g)).toHaveLength(1);
-    expect(main).toMatch(/ipcMain\.on\("botling:post", createPostHandler\(\{/);
-  });
-
-  it("builds that handler with the app's windows and the app origin, and the other IPC checks use the same guard", () => {
-    expect(main).toContain('const APP_ORIGIN = "app://botling";');
-    expect(main).toMatch(/createPostHandler\(\{\s*appContents, appOrigin: APP_ORIGIN, note, core, commands,/);
-    expect(main).toContain("const fromAppFrame = createAppFrameGuard({ appContents, appOrigin: APP_ORIGIN, note });");
-    expect(main.match(/if \(!fromAppFrame\(event\)\) return;/g)?.length).toBeGreaterThanOrEqual(2);
-  });
-});

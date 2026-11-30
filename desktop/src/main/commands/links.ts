@@ -37,7 +37,10 @@ export function linkCommands(ctx: MainCommandContext): { handlers: CommandHandle
     const markdown = markdownLinkPath(url);
     return markdown ? markdownPreview(markdown, url) : openLink(url);
   }
-  async function openOrdinaryLink(botId: string, url: string, source: "user" | "component", messageId?:string,pinId?:string,reveal=false,preview=false,cardImage?:string,external=false,sender?:WebContents,report=false): Promise<{opened:boolean;previewURL?:string}> {
+  async function openOrdinaryLink(
+    botId: string, url: string, source: "user" | "component", messageId?:string,pinId?:string,reveal=false,preview=false,
+    cardImage?:string,external=false,sender?:WebContents,report=false,
+  ): Promise<{opened:boolean;previewURL?:string}> {
     // A file attached in this chat, as the chat page shows it (served by the chat origin): the file it
     // names, which the core accepts only when a line of this chat has it (1.x opens it like any link).
     url = attachmentFile(url, botId) ?? url;
@@ -123,12 +126,17 @@ export function linkCommands(ctx: MainCommandContext): { handlers: CommandHandle
       const { cwd } = await core.call({ type: "worker.cwd", botId: cmd.botId, subagentId: cmd.subagentId });
       return openWorkerFile(steps, cwd, cmd.path, {
         exists: existsSync, realpath: (path) => realpathSync(path),
-        preview: async (path) => { openedResults.push(path); if (process.env.BOTLING_NO_EXTERNAL !== "1") await new Promise<void>((done, fail) => execFile("open", ["-a", "Preview", path], (error) => error ? fail(error) : done())); },
+        preview: async (path) => {
+          openedResults.push(path);
+          if (process.env.BOTLING_NO_EXTERNAL !== "1") await new Promise<void>((done, fail) => execFile("open", ["-a", "Preview", path], (error) => error ? fail(error) : done()));
+        },
         open: async (path) => { openedResults.push(path); if (process.env.BOTLING_NO_EXTERNAL !== "1") { const problem = await shell.openPath(path); if (problem) throw new Error(problem); } },
         reveal: (path) => { openedResults.push(path); if (process.env.BOTLING_NO_EXTERNAL !== "1") shell.showItemInFolder(path); },
       });
     },
-    "link.open": (cmd, sender) => openOrdinaryLink(cmd.botId, cmd.url, cmd.source,cmd.messageId,cmd.pinId,cmd.reveal===true,cmd.preview===true,cmd.cardImage,cmd.external===true,sender,cmd.report===true),
+    "link.open": (cmd, sender) => openOrdinaryLink(
+      cmd.botId, cmd.url, cmd.source, cmd.messageId, cmd.pinId, cmd.reveal === true, cmd.preview === true, cmd.cardImage, cmd.external === true, sender, cmd.report === true,
+    ),
     "plugins.openLink": (cmd, sender) => openPluginLink(cmd, sender),
   };
   return { handlers, ops: { openLink, markdownPreview } };

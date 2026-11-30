@@ -1,5 +1,5 @@
 // `botling:post`: every request the app page sends. The ORIGIN CHECK comes first and is built here, from the app's
-// window ids and origin, so no command (local or core) can be reached without it (CS-03, CS-12). Then: schema,
+// window ids and the app origin (origin.ts), so no command (local or core) can be reached without it (CS-03, CS-12). Then: schema,
 // the renderer's command set, the `via` attribution, and then a local command (registry.ts) or the core.
 import type { IpcMainEvent } from "electron";
 import {
@@ -7,7 +7,7 @@ import {
   type Command, type ResponseEnvelope,
 } from "../../contract";
 import type { ServerClient as CoreClient } from "../../main-v3/server-client";
-import { createAppFrameGuard } from "./origin";
+import { APP_ORIGIN, createAppFrameGuard } from "./origin";
 import type { MainCommandTable } from "./table";
 
 const PLUGIN_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,213}$/;
@@ -27,8 +27,6 @@ export function parseRequestVia(raw: unknown): { plugin: string } | null {
 export interface PostHandlerDeps {
   /** Contents ids of the app's own windows. */
   appContents: ReadonlySet<number>;
-  /** The app page's origin, e.g. `app://botling`. */
-  appOrigin: string;
   note(entry: string): void;
   core: Pick<CoreClient, "cancel" | "request">;
   commands: MainCommandTable;
@@ -44,7 +42,7 @@ export type PostEvent = Pick<IpcMainEvent, "sender" | "senderFrame">;
 /** The listener for `botling:post`. */
 export function createPostHandler(deps: PostHandlerDeps): (event: PostEvent, raw: unknown, rawVia?: unknown) => void {
   const { note, core, commands } = deps;
-  const fromAppFrame = createAppFrameGuard({ appContents: deps.appContents, appOrigin: deps.appOrigin, note });
+  const fromAppFrame = createAppFrameGuard({ appContents: deps.appContents, appOrigin: APP_ORIGIN, note });
   return (event, raw, rawVia) => {
     if (!fromAppFrame(event)) return;
     const parsed = parseInbound(raw);

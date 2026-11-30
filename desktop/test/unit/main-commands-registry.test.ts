@@ -32,7 +32,7 @@ function context(over: Partial<Record<keyof MainCommandContext, unknown>> = {}) 
     announce: vi.fn((view: unknown) => view), withInstallRequest: <T>(action: () => Promise<T>) => action(), restartWithContinuation: vi.fn(async () => {}),
     ...over,
   };
-  return { ctx: ctx as unknown as MainCommandContext, raw: ctx, core, calls, answers, table: createMainCommandTable(ctx as unknown as MainCommandContext) };
+  return { ctx: ctx as never, raw: ctx, core, calls, answers, table: createMainCommandTable(ctx as never) };
 }
 
 afterEach(() => { vi.unstubAllEnvs(); });
