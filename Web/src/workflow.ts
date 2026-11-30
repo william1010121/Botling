@@ -101,6 +101,10 @@ function sharedNeeds(group: WorkflowStep[]): string[] | null {
   return group.every((step) => key(step) === key(group[0])) ? group[0].needs : null;
 }
 
+function getStepProgress(run: WorkflowRun, id: string): StepProgress | undefined {
+  return Object.hasOwn(run.progress, id) ? run.progress[id] : undefined;
+}
+
 type Stage = { kind: "goal"; goal: string } | { kind: "planning"; goal: string } | { kind: "review"; plan: WorkflowPlan; revising: boolean };
 
 export class WorkflowLauncher {
@@ -396,7 +400,7 @@ export class WorkflowLauncher {
   // ---- The progress dock over the box ----
 
   private overall(run: WorkflowRun): { kind: "running" | "done" | "failed" | "cancelled"; done: number; running: WorkflowStep[]; failed?: WorkflowStep } {
-    const states = run.steps.map((step) => ({ step, state: run.progress[step.id]?.state ?? "pending" }));
+    const states = run.steps.map((step) => ({ step, state: getStepProgress(run, step.id)?.state ?? "pending" }));
     const done = states.filter((entry) => entry.state === "done").length;
     const failed = states.find((entry) => entry.state === "failed")?.step;
     const running = states.filter((entry) => entry.state === "running").map((entry) => entry.step);
@@ -427,8 +431,8 @@ export class WorkflowLauncher {
     for (const group of waves(run.steps)) {
       const column = el("span", "wf-seg-col" + (group.length > 1 ? " parallel" : ""));
       for (const step of group) {
-        const segment = el("span", `wf-seg is-${run.progress[step.id]?.state ?? "pending"}`);
-        segment.title = `${order.get(step.id)} · ${step.title} · ${w(`state.${run.progress[step.id]?.state ?? "pending"}`)}`;
+        const segment = el("span", `wf-seg is-${getStepProgress(run, step.id)?.state ?? "pending"}`);
+        segment.title = `${order.get(step.id)} · ${step.title} · ${w(`state.${getStepProgress(run, step.id)?.state ?? "pending"}`)}`;
         column.append(segment);
       }
       segments.append(column);
@@ -461,8 +465,8 @@ export class WorkflowLauncher {
       for (const group of waves(run.steps)) {
         const rows = group.map((step) => this.runStep(run, step, order));
         if (group.length < 2) { list.append(...rows); continue; }
-        const finished = group.filter((step) => run.progress[step.id]?.state === "done").length;
-        const active = group.some((step) => run.progress[step.id]?.state === "running");
+        const finished = group.filter((step) => getStepProgress(run, step.id)?.state === "done").length;
+        const active = group.some((step) => getStepProgress(run, step.id)?.state === "running");
         const wave = el("div", "wf-run-wave" + (active ? " is-live" : ""));
         const head = el("div", "wf-wave-head");
         const mark = el("span", "wf-wave-mark"); mark.innerHTML = icons.fork;
@@ -483,13 +487,13 @@ export class WorkflowLauncher {
   }
 
   private runStep(run: WorkflowRun, step: WorkflowStep, order: Map<string, number>): HTMLElement {
-    const info = run.progress[step.id] ?? { state: "pending" as StepState };
+    const info = getStepProgress(run, step.id) ?? { state: "pending" as StepState };
     const row = el("div", `wf-run-step is-${info.state}`);
     const mark = el("span", `wf-run-state is-${info.state}`); mark.innerHTML = icons.state[info.state]; mark.title = w(`state.${info.state}`);
     const head = el("div", "wf-run-head");
     head.append(el("span", "wf-run-num", String(order.get(step.id))), el("span", "wf-step-title", step.title), engineMark(step.engine));
-    const blocker = info.state === "skipped" ? step.needs.find((id) => run.progress[id]?.state === "failed" || run.progress[id]?.state === "skipped") : undefined;
-    const open = info.state === "pending" ? step.needs.filter((id) => run.progress[id]?.state !== "done") : [];
+    const blocker = info.state === "skipped" ? step.needs.find((id) => getStepProgress(run, id)?.state === "failed" || getStepProgress(run, id)?.state === "skipped") : undefined;
+    const open = info.state === "pending" ? step.needs.filter((id) => getStepProgress(run, id)?.state !== "done") : [];
     const note = info.note ?? (blocker ? w("skippedBy", { step: order.get(blocker) ?? blocker }) : open.length ? w("waiting", { steps: open.map((id) => order.get(id)).join("、") }) : "");
     const body = el("div", "wf-run-body");
     body.append(head);
