@@ -1,15 +1,14 @@
 // M7-S62: the first three collaborators cut out of `Core` (core/server.ts): `CoreWatch` here, `CorePeerInbox` (peer-inbox.ts) and
-// `CoreProjects` (projects.ts). The bridge convention for every class under core/server/ (the equivalent of M7-S41's `BotContext` for
+// `CoreProjects` (projects.ts). The convention for every class under core/server/ (the equivalent of M7-S41's `BotContext` for
 // core/bot/), written down once, here:
 //
-//   * A collaborator class holds `host`, the `Core` that made it, and begins with a block of one-line forwarders, one per name it
-//     borrows from `Core` (`private get options() { return this.host.options; }`, `private log(...a: Parameters<Core["log"]>) {
-//     return this.host.log(...a); }`). The moved method bodies then compile byte for byte: `this.log(...)` is still `this.log(...)`.
-//     The block is the collaborator's whole interface to the rest of the core, in one screen; it holds no logic.
-//     (`CoreWatch`, `CoreCopies` and `CoreSwap` no longer have the block: each takes a narrow type, `WatchHost`, `CopiesHost`,
-//     `SwapHost`, a `Readonly<Pick<Core, …>>` of exactly the members it uses, and calls `this.host.x` directly.)
-//   * A forwarder that sets another owner's field (`private set x(v) { this.host.x = v; }`) is allowed only until the refinement cards
-//     replace it with a named transition on the owner. This card has none.
+//   * A collaborator class holds `host` and takes a narrow type declared in its own file (`WatchHost`, `WaitingHost`, `CommandsHost`, …):
+//     a `Readonly<Pick<Core, …>>` of exactly the members it uses. It calls `this.host.x` directly; there is no block of forwarders and no
+//     `private get x() { return this.host.x; }`. `Core` still passes itself (`new CoreWatch(this)`); the type is the narrow interface, and
+//     `Core` is imported as a type only. The type's member list is the collaborator's whole interface to the rest of the core, in one
+//     screen; a new borrowed member is a new line in that list, which a review can see.
+//   * A collaborator does not set another owner's field through `host` (`Readonly` forbids it): a field has one owner and changes through
+//     a named transition on it (for example `Core.nextSeq`).
 //   * A field is declared in exactly one class, the one whose methods write it most. `Core` keeps a forwarding accessor
 //     (`private get routineClock() { return this.coreWatch.routineClock; }`, and a setter where `Core` itself writes it) for every moved
 //     field that its own code, a test or a spec adapter reaches, and a one-line delegate for every moved method that it calls or that
@@ -18,7 +17,7 @@
 //   * The members `Core` and the other collaborators reach are public in the collaborator (the `private` of the old class is dropped);
 //     what the collaborator borrows from `Core` is public on `Core` for the same reason, because a type cannot reach a private member.
 //   * A collaborator does not touch `host` while it is being built (`Core` makes it on first use, which may be before its own constructor
-//     body runs): the forwarders read `host` only when a method runs.
+//     body runs): its methods read `host` only when they run.
 //
 // `CoreWatch`: what the core looks at on a clock or a file watch: the plugin and component library, the plugins' Claude parts,
 // the stall and network checks, the developer project, feedback, and the bots' routines.

@@ -30,7 +30,7 @@ The window is only a front end, exactly as it is for the local `botlingd` today.
 - **Authentication:** SSH keys (agent or key file; `BatchMode=yes`, so a password prompt is never needed or shown). The
   user's `~/.ssh/config` is the host list. Host keys are checked strictly; the app never turns host-key checking off.
   Botling adds no account, no token exchange and no cryptography of its own. **(design)**
-- **Protocol:** unchanged. The window's link (`desktop/src/fe-link`, dial in `desktop/src/main-v3/unix-dial.ts`) already
+- **Protocol:** unchanged. The window's link (`desktop/src/fe-link`, dial in `desktop/src/server/unix-dial.ts`) already
   dials a Unix socket path and sends a `hello` with the local token (`session.ts`); pointing it at the forwarded socket
   is a different path string, not a different protocol. See "What `fe-link` needs".
 
@@ -121,7 +121,7 @@ Homebrew or `~/.local/bin` are not on its `PATH`. **(design)**
 
 **Nothing new on the wire.** The link already:
 
-- dials by a socket path and re-dials with backoff when the dial fails (`unix-dial.ts` reports ENOENT/ECONNREFUSED);
+- dials by a socket path and re-dials with backoff when the dial fails (`desktop/src/server/unix-dial.ts` reports ENOENT/ECONNREFUSED);
 - keeps a durable outbox with an origin epoch and per-stream cursors (`desktop/src/fe-link/outbox.ts`, `cursors.ts`), so
   commands sent while the connection was down are delivered once after reconnect, and streams catch up from their cursor;
 - negotiates through `welcome` (`protocol` range, `minFeVersion`).
