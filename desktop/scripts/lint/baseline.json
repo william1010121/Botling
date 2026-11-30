@@ -26,8 +26,8 @@
       "d3-shape": 1
     },
     "effect-boundary": {
-      "effect-sync": 73,
-      "run-outside-runtime": 30
+      "effect-sync": 65,
+      "run-outside-runtime": 29
     },
     "engine-name-ratchet": {
       "core/bot|compare": 51,
