@@ -7,7 +7,7 @@
 // Every engine has every scenario in SCENARIOS; what all engines must agree on is SHARED, what differs (the reply's
 // words, step counts, the engine's stop request) is in <scenario>.expect.json. A head must also write what the
 // recording shows it wrote (its requests, answers and stops, in order) and ask for every response the stream answers.
-// test:changed runs this file when replay.ts or an adapter changes, or a head's code (head.ts, codex.ts, agy-acp.ts,
+// test:changed runs this file when replay.ts or an adapter changes, or a head's code (head.ts, codex.ts, agy-acp-head.ts, agy-acp-protocol.ts,
 // stream.ts, head-turn.ts, worker-core).
 //
 // HEAD_CONTRACT_BUG puts known head bugs back at the shared seams, without editing code; each must turn the suite red

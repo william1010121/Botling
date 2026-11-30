@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
-// What an app-managed Antigravity WORKER may do. The head (main chat) is not governed here: it keeps `ACP_TOOLS` (agy-acp.ts) and
+// What an app-managed Antigravity WORKER may do. The head (main chat) is not governed here: it keeps `ACP_TOOLS` (agy-acp-wire.ts) and
 // its own `agyBypassPermissions` choice. Everything that decides a worker's permission mode and native tool inventory is in
 // this file, so going back is one constant each.
 

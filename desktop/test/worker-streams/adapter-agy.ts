@@ -1,5 +1,5 @@
 // Antigravity's registration for the worker contract suite (shared-core spec §5.2; the shape is replay.ts's header).
-// The adapter is the real AgyAcpAdapter (agy-workers.ts) and the protocol the real AgyAcpProtocol (agy-acp.ts); only
+// The adapter is the real AgyAcpAdapter (agy-workers.ts) and the protocol the real AgyAcpProtocol (agy-acp-protocol.ts); only
 // the worker head's process is replaced by a recorded one (`replayHead`).
 //
 // What the recording cannot hold, and how the replayed head stands in for it:
