@@ -8,7 +8,10 @@ Run with plain `python3` (do NOT pass `-I`, which hides user site-packages). If 
 anyway, this helper adds the user site-packages directory automatically before importing matplotlib.
 
 The script is an ordinary matplotlib script (no plt.show()). It uses "C0".."C5" as colours
-(blue, orange, green, purple, red, grey); they switch with the theme, matching shell.html.
+(blue, orange, teal-green, purple, red, grey); each theme has its own validated steps of the same hues,
+set on the report card surface (shell.html --bubble). The theme is quiet on purpose: no tick marks, hairline
+gridlines on the value axis only, left-aligned semibold titles, muted axis text. `recipes/_style.py` has the
+shared helpers (tints, rounded bars, text halos, title/subtitle header, unit note) for scripts that want them.
 Keep figsize width <= 9 inches and font sizes >= 11.5-12 pt so text renders >= 12 px on the page.
 """
 import os
@@ -19,20 +22,36 @@ import sys
 DEFAULT_DPI = 144
 MAX_RECOMMENDED_WIDTH_IN = 9.2
 
+# Card surface each figure sits on (shell.html --bubble); tints and text halos are mixed toward it.
+# Categorical steps validated with the dataviz palette checker against that surface (adjacent pairs:
+# CVD >= 9.7 light / 9.8 dark, normal vision >= 20). C5 is the neutral for totals and context marks.
 PAL = {
     "light": {
+        "surface": "#FFFFFF",
         "text": "#1C1C1F",
         "muted": "#5F5F68",
-        "line": "#DADADF",
-        "c": ["#2F6FE0", "#B26A00", "#1E8A55", "#7A4FD6", "#D0342C", "#8A8A93"],
+        "faint": "#8A8A93",
+        "line": "#D4D4DA",
+        "grid": "#ECECF0",
+        "c": ["#3B6FD6", "#DD8435", "#13957E", "#7D5DD6", "#D2504C", "#9C9CA6"],
     },
     "dark": {
+        "surface": "#1B1B1F",
         "text": "#EDEDF0",
         "muted": "#A0A0A8",
-        "line": "#2E2E35",
-        "c": ["#4C8DFF", "#C97A1E", "#4CC38A", "#B18CFF", "#FF8A80", "#6C6C75"],
+        "faint": "#7C7C85",
+        "line": "#3A3A42",
+        "grid": "#29292F",
+        "c": ["#4A84EC", "#C97C30", "#169F80", "#8F74E2", "#DE5F58", "#6E6E78"],
     },
 }
+
+# Latin from the system UI face (as shell.html's -apple-system), CJK from PingFang through matplotlib's
+# per-glyph font fallback; the rest cover other machines (Linux: Noto Sans CJK TC, then DejaVu Sans).
+FONTS = [
+    "System Font", "Helvetica Neue", "PingFang TC", "PingFang HK", "Hiragino Sans CNS", "Heiti TC",
+    "Noto Sans CJK TC", "Noto Sans TC", "Microsoft JhengHei", "Arial Unicode MS", "DejaVu Sans",
+]
 
 
 def ensure_matplotlib():
@@ -86,6 +105,18 @@ def quantize_png(path, dpi):
         quantized.save(path, format="PNG", optimize=True, dpi=dpi_info)
 
 
+def polish_titles(fig, color):
+    """Give axes titles and the suptitle a semibold look (the CJK system faces ship one weight here)."""
+    from matplotlib import patheffects
+
+    titles = [getattr(ax, name) for ax in fig.axes for name in ("title", "_left_title", "_right_title")]
+    if fig._suptitle is not None:
+        titles.append(fig._suptitle)
+    for text in titles:
+        if text.get_text() and not text.get_path_effects():
+            text.set_path_effects([patheffects.withStroke(linewidth=0.55, foreground=color)])
+
+
 def draw(mode, base, script, args, dpi=DEFAULT_DPI):
     ensure_matplotlib()
     import matplotlib
@@ -93,45 +124,75 @@ def draw(mode, base, script, args, dpi=DEFAULT_DPI):
     import matplotlib.pyplot as plt
     from cycler import cycler
 
+    from matplotlib import font_manager
+
     pal = PAL[mode]
+    installed = {entry.name for entry in font_manager.fontManager.ttflist}
+    fonts = [name for name in FONTS if name in installed] or ["DejaVu Sans"]
     plt.close("all")
     plt.rcParams.update({
-        "font.family": "sans-serif",
-        "font.sans-serif": [
-            "PingFang TC", "PingFang HK", "Heiti TC", "Hiragino Sans CNS",
-            "Noto Sans CJK TC", "Microsoft JhengHei", "Arial Unicode MS", "DejaVu Sans",
-        ],
-        "axes.unicode_minus": False,
+        "font.family": fonts,  # a list (not "sans-serif") turns on per-glyph fallback
+        "font.sans-serif": fonts,
+        "axes.unicode_minus": True,
         "figure.facecolor": "none",
         "axes.facecolor": "none",
         "savefig.facecolor": "none",
         "savefig.transparent": True,
+        "savefig.pad_inches": 0.16,
+        "figure.constrained_layout.h_pad": 0.08,
+        "figure.constrained_layout.w_pad": 0.08,
         "text.color": pal["text"],
-        "axes.labelcolor": pal["text"],
+        "axes.labelcolor": pal["muted"],
         "axes.titlecolor": pal["text"],
-        "xtick.color": pal["muted"],
-        "ytick.color": pal["muted"],
-        "xtick.labelcolor": pal["text"],
-        "ytick.labelcolor": pal["text"],
+        "xtick.color": pal["line"],
+        "ytick.color": pal["line"],
+        "xtick.labelcolor": pal["muted"],
+        "ytick.labelcolor": pal["muted"],
+        "xtick.major.size": 0,
+        "ytick.major.size": 0,
+        "xtick.minor.size": 0,
+        "ytick.minor.size": 0,
+        "xtick.major.pad": 7,
+        "ytick.major.pad": 7,
         "axes.edgecolor": pal["line"],
-        "grid.color": pal["line"],
-        "legend.labelcolor": pal["text"],
-        "legend.frameon": False,
-        "axes.axisbelow": True,
+        "axes.linewidth": 0.9,
         "axes.spines.top": False,
         "axes.spines.right": False,
+        "axes.spines.left": False,
         "axes.grid": True,
-        "grid.linewidth": 0.6,
+        "axes.grid.axis": "y",
+        "axes.axisbelow": True,
+        "grid.color": pal["grid"],
+        "grid.linewidth": 0.9,
         "axes.prop_cycle": cycler(color=pal["c"]),
+        "axes.labelpad": 8,
+        "axes.titlepad": 12,
+        "axes.titlelocation": "left",
+        "axes.titlesize": 13.5,
+        "axes.titleweight": "normal",
+        "axes.xmargin": 0.03,
+        "legend.labelcolor": pal["text"],
+        "legend.frameon": False,
+        "legend.handlelength": 1.0,
+        "legend.handleheight": 0.8,
+        "legend.handletextpad": 0.5,
+        "legend.columnspacing": 1.6,
+        "legend.borderaxespad": 0.2,
         "patch.edgecolor": "none",
-        "lines.linewidth": 1.6,
+        "patch.linewidth": 0,
+        "lines.linewidth": 2.0,
+        "lines.solid_capstyle": "round",
+        "lines.solid_joinstyle": "round",
+        "lines.markersize": 7,
+        "lines.markeredgewidth": 1.6,
+        "scatter.edgecolors": "face",
+        "image.cmap": "Blues",
         "font.size": 12,
-        "axes.titlesize": 12.5,
-        "axes.titleweight": "bold",
         "axes.labelsize": 12,
         "xtick.labelsize": 11.5,
         "ytick.labelsize": 11.5,
         "legend.fontsize": 11.5,
+        "figure.titlesize": 14,
     })
 
     sys.argv = [script] + args
@@ -144,6 +205,7 @@ def draw(mode, base, script, args, dpi=DEFAULT_DPI):
     fig = plt.gcf()
     if not fig.axes:
         sys.exit("mkfig.py: the script drew no figure")
+    polish_titles(fig, pal["text"])
 
     width_in = fig.get_figwidth()
     if mode == "light" and width_in > MAX_RECOMMENDED_WIDTH_IN:

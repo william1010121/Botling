@@ -46,6 +46,23 @@ describe("botling.report: LaTeX math in a built page", () => {
     expect(count(html, /class="katex-display"/g)).toBe(2);
   });
 
+  it("keeps a multiline display equation separate from prices and HTML attributes", () => {
+    const html = typeset(String.raw`<p title="> $attribute$">Limit $20
+$$
+\begin{aligned}
+x &amp;= a + b \\
+
+y &amp;= a - b
+\end{aligned}
+$$
+</p><!-- > $comment$ -->`);
+    expect(count(html, /class="katex-display"/g)).toBe(1);
+    expect(html).toContain('title="> $attribute$"');
+    expect(html).toContain('Limit $20');
+    expect(html).toContain('<!-- > $comment$ -->');
+    expect(html).not.toContain('class="math-error"');
+  });
+
   it("does not turn currency like \"$4 and $20\" into math", () => {
     const html = typeset("<p>價格是 $4 and $20，也可能是 $5 to $10。</p>");
     expect(html).not.toContain("katex");

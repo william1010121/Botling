@@ -3,23 +3,14 @@
 // diagrams (data-diagram), inlines local figures as base64 with PNG size/DPI checks, typesets offline
 // KaTeX math with subsetted WOFF2 fonts, adds click-to-zoom lightbox + aria labels, rejects external
 // URLs / scripts / path escapes, and reports editorial warnings.
-import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, resolve, sep } from "node:path";
 import { mathCss, typesetHtml } from "./lib/math";
 import { renderDiagram } from "./diagram";
-
-/** Common technical acronyms that do not require first-use definition. */
-export const ACRONYM_WHITELIST = new Set([
-  "HTML", "CSS", "JS", "TS", "JSON", "YAML", "TOML", "XML", "SVG", "PNG", "JPG", "JPEG", "WEBP", "GIF",
-  "PDF", "CSV", "TSV", "API", "CLI", "GUI", "TUI", "UI", "UX", "URL", "URI", "HTTP", "HTTPS", "RPC",
-  "IPC", "TCP", "UDP", "TLS", "SSL", "SSH", "DNS", "SQL", "DOM", "MIME", "UTF", "ASCII", "CJK", "DPI",
-  "RGB", "RGBA", "KB", "MB", "GB", "TB", "MS", "NS", "FPS", "CPU", "GPU", "RAM", "SSD", "HDD", "OS",
-  "PID", "EOF", "TTY", "PTY", "OK", "PR", "CI", "CD", "QA", "ID", "UUID", "SHA", "MD5", "HMAC", "AES",
-  "RSA", "JWT", "AI", "ML", "LLM", "MCP", "ACP", "SDK", "IDE", "NPM", "NODE", "CJS", "ESM", "KPI",
-  "FAQ", "TBD", "WIP", "SLA", "SLO", "P50", "P90", "P95", "P99", "SD", "SE", "IO", "AB", "WKWebView",
-  "KaTeX", "LaTeX", "MacOS", "macOS", "iOS", "GitHub", "GitLab", "SQLite", "WebView", "TypeScript",
-  "JavaScript", "Markdown", "Electron", "Chromium", "Python", "Botling",
-]);
+import { sanitizeChartSvg } from "./lib/chart-svg";
+import { MAX_FIGURE_BYTES, preparePlotlyFigure, themePlotlyPaint, type PlotlyRenderResult } from "./lib/plotly-figure";
+import { handwritingCss } from "./lib/handwriting";
+import { SKETCH_CSS } from "./lib/sketch";
 
 const MIME_BY_EXT: Record<string, string> = {
   ".png": "image/png",
@@ -41,10 +32,15 @@ const measure=()=>{c.style.transform='';r0=c.getBoundingClientRect();const p=c.t
 const nw=p&&p.naturalWidth;max=Math.max(8,nw&&r0.width?4*nw/r0.width:0)};
 const fit=()=>{if(!c)return;measure();place(0,0,1)};
 const onResize=()=>{if(!c)return;const k=s,kx=x,ky=y;measure();place(kx,ky,k)};
-const dedupSvg=el=>{if(el.tagName.toLowerCase()!=='svg')return;const ids=[];el.querySelectorAll('[id]').forEach(n=>{const id=n.getAttribute('id');if(id){ids.push(id);n.setAttribute('id',id+'-lb')}});
-if(ids.length){el.querySelectorAll('[marker-end],[marker-start],[clip-path],[fill],[stroke]').forEach(n=>{for(const a of ['marker-end','marker-start','clip-path','fill','stroke']){const v=n.getAttribute(a);if(!v)continue;let nv=v;for(const id of ids)nv=nv.split('url(#'+id+')').join('url(#'+id+'-lb)');if(nv!==v)n.setAttribute(a,nv)}})}};
+const dedupSvg=el=>{if(el.tagName.toLowerCase()!=='svg')return;const ids=new Map();
+const nodes=[el,...el.querySelectorAll('*')];for(const n of nodes){const id=n.getAttribute('id');if(id){ids.set(id,id+'-lb');n.setAttribute('id',id+'-lb')}}
+const refs=v=>v.replace(/url\\(\\s*(['"]?)#([^'")\\s]+)\\1\\s*\\)/g,(m,_q,id)=>ids.has(id)?'url(#'+ids.get(id)+')':m);
+for(const n of nodes){for(const a of ['marker-end','marker-mid','marker-start','clip-path','mask','fill','stroke','style','href','xlink:href']){
+const v=n.getAttribute(a);if(!v)continue;const next=v[0]==='#'&&ids.has(v.slice(1))?'#'+ids.get(v.slice(1)):refs(v);if(next!==v)n.setAttribute(a,next)}
+if(n.tagName.toLowerCase()==='style')n.textContent=refs(n.textContent.replace(/#([\\w-]+)(?=[^{}]*\\{)/g,(m,id)=>ids.has(id)?'#'+ids.get(id):m))}};
 const open=el=>{close();from=el;o=document.createElement('div');o.className='lb';o.setAttribute('role','dialog');o.setAttribute('aria-modal','true');o.tabIndex=-1;
-c=el.cloneNode(true);['data-zoom','tabindex','role','style','width','height','id'].forEach(a=>c.removeAttribute(a));dedupSvg(c);c.classList.add('lb-fig');c.setAttribute('role','img');c.setAttribute('draggable','false');
+const svg=el.hasAttribute('data-chart-kind')&&[...el.querySelectorAll(':scope > svg')].find(n=>getComputedStyle(n).display!=='none');
+c=(svg||el).cloneNode(true);['data-zoom','tabindex','role','style','width','height'].forEach(a=>c.removeAttribute(a));dedupSvg(c);c.classList.add('lb-fig');c.setAttribute('role','img');c.setAttribute('draggable','false');
 if(c.tagName==='IMG'&&!c.alt)c.alt='';const bar=document.createElement('div');bar.className='lb-bar';label=document.createElement('output');label.setAttribute('aria-live','polite');
 const x_=document.createElement('button');x_.type='button';x_.className='lb-x';x_.textContent='✕';x_.setAttribute('aria-label','Close');bar.append(label,x_);
 o.append(c,bar);document.body.appendChild(o);s=1;x=y=0;fit();addEventListener('resize',onResize);
@@ -124,32 +120,25 @@ function stripTags(markup: string): string {
   return unescHtml(markup.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
 }
 
-/** Approximate CJK character units (CJK/fullwidth = 1, ASCII = 0.45). */
-function cjkUnits(val: string): number {
-  let n = 0;
-  for (const ch of val) n += ch.charCodeAt(0) > 0x2e80 ? 1 : 0.45;
-  return n;
-}
-
 /** Resolve a local asset path strictly inside `rootReal` (L-001: realpathSync.native containment). */
 function resolveInside(rootReal: string, relPath: string, kind: string): { path?: string; error?: string } {
   const trimmed = relPath.trim();
   if (!trimmed) return { error: `${kind} path is empty` };
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) || trimmed.startsWith("//")) {
-    return { error: `external or URI ${kind} is not allowed: "${trimmed}"` };
+    return { error: `external or URI ${kind} is not allowed: ${JSON.stringify(trimmed)}` };
   }
   const candidate = resolve(rootReal, trimmed);
   if (!existsSync(candidate)) {
-    return { error: `${kind} not found: "${trimmed}"` };
+    return { error: `${kind} not found: ${JSON.stringify(trimmed)}` };
   }
   let real: string;
   try {
     real = realpathSync.native(candidate);
   } catch {
-    return { error: `${kind} cannot be resolved: "${trimmed}"` };
+    return { error: `${kind} cannot be resolved: ${JSON.stringify(trimmed)}` };
   }
   if (real !== rootReal && !real.startsWith(rootReal + sep)) {
-    return { error: `${kind} escapes the body directory: "${trimmed}"` };
+    return { error: `${kind} escapes the body directory: ${JSON.stringify(trimmed)}` };
   }
   return { path: real };
 }
@@ -159,57 +148,41 @@ function resolveInside(rootReal: string, relPath: string, kind: string): { path?
  * final symlink and without blocking on a FIFO, require a regular file, then require that `relPath` still resolves inside
  * `rootReal` to the same path and that path to the same dev:ino as the open file.
  */
-function readInside(rootReal: string, relPath: string, checkedReal: string, kind: string): { bytes?: Buffer; error?: string } {
+function readInside(rootReal: string, relPath: string, checkedReal: string, kind: string, maxBytes?: number): { bytes?: Buffer; error?: string } {
   let fd: number | null = null;
   try {
     fd = openSync(checkedReal, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     const opened = fstatSync(fd);
-    if (!opened.isFile()) return { error: `${kind} is not a regular file: "${relPath.trim()}"` };
+    if (!opened.isFile()) return { error: `${kind} is not a regular file: ${JSON.stringify(relPath.trim())}` };
     const again = resolveInside(rootReal, relPath, kind);
     if (again.error) return { error: again.error };
     const now = statSync(checkedReal);
     if (again.path !== checkedReal || now.dev !== opened.dev || now.ino !== opened.ino) {
-      return { error: `${kind} changed while it was read: "${relPath.trim()}"` };
+      return { error: `${kind} changed while it was read: ${JSON.stringify(relPath.trim())}` };
     }
-    return { bytes: readFileSync(fd) };
+    if (maxBytes === undefined) return { bytes: readFileSync(fd) };
+    if (opened.size > maxBytes) return { error: `${kind} exceeds ${maxBytes} bytes` };
+    const bytes = Buffer.allocUnsafe(opened.size + 1);
+    let count = 0;
+    while (count < bytes.length) {
+      const n = readSync(fd, bytes, count, bytes.length - count, null);
+      if (!n) break;
+      count += n;
+    }
+    if (count !== opened.size) return { error: `${kind} changed while it was read: ${JSON.stringify(relPath.trim())}` };
+    return { bytes: bytes.subarray(0, count) };
   } catch {
-    return { error: `${kind} cannot be read: "${relPath.trim()}"` };
+    return { error: `${kind} cannot be read: ${JSON.stringify(relPath.trim())}` };
   } finally {
     if (fd !== null) closeSync(fd);
   }
-}
-
-/** Check whether a <table> is a symbol-only capability matrix (allowed in the main body). */
-function isSymbolOnlyMatrix(tableHtml: string): boolean {
-  const cells = [...tableHtml.matchAll(/<td\b[^>]*>([\s\S]*?)<\/td>/gi)];
-  if (cells.length === 0) return false;
-  for (const cell of cells) {
-    const plain = stripTags(cell[1] ?? "");
-    if (!plain) continue;
-    if (/\d/.test(plain)) return false;
-    if (!/^[●○◐◑◒◓✓✔✗✘✕×—–\-·•/|\s]+$/.test(plain)) return false;
-  }
-  return true;
-}
-
-function isWhitelistedAcronym(token: string): boolean {
-  if (ACRONYM_WHITELIST.has(token)) return true;
-  if (token.endsWith("s") && ACRONYM_WHITELIST.has(token.slice(0, -1))) return true;
-  return false;
-}
-
-function hasBracketDefinition(haystack: string, token: string): boolean {
-  const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // Matches: 中文詞（ABC）, 中文詞 (ABC), 中文詞（ABC 說明）, ABC（中文解釋）, ABC (explanation)
-  const reBefore = new RegExp(`[（(][^）)]{0,24}\\b${escaped}\\b[^）)]{0,24}[）)]`);
-  const reAfter = new RegExp(`\\b${escaped}[^\\s（(]{0,3}\\s*[（(][^）)]{1,60}[）)]`);
-  return reBefore.test(haystack) || reAfter.test(haystack);
 }
 
 export interface BuildReportOptions {
   bodyPath: string;
   shellPath: string;
   strict?: boolean;
+  renderPlotly?: (figureJson: string) => Promise<PlotlyRenderResult>;
 }
 
 export interface BuildReportResult {
@@ -222,12 +195,13 @@ export interface BuildReportResult {
     bytes: number;
     figures: number;
     diagrams: number;
+    charts: number;
     hasMath: boolean;
   };
 }
 
 /** Assemble a free-form report body into Botling's fixed shell and run security + editorial checks. */
-export function buildReport(opts: BuildReportOptions): BuildReportResult {
+export async function buildReport(opts: BuildReportOptions): Promise<BuildReportResult> {
   const errors: string[] = [];
   const warnings: string[] = [];
   const addErr = (m: string) => errors.push(m);
@@ -236,10 +210,10 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
   const absBody = resolve(opts.bodyPath);
   const absShell = resolve(opts.shellPath);
   if (!existsSync(absBody)) {
-    return { ok: false, title: "", errors: [`body file not found: ${opts.bodyPath}`], warnings, stats: { bytes: 0, figures: 0, diagrams: 0, hasMath: false } };
+    return { ok: false, title: "", errors: [`body file not found: ${opts.bodyPath}`], warnings, stats: { bytes: 0, figures: 0, diagrams: 0, charts: 0, hasMath: false } };
   }
   if (!existsSync(absShell)) {
-    return { ok: false, title: "", errors: [`shell file not found: ${opts.shellPath}`], warnings, stats: { bytes: 0, figures: 0, diagrams: 0, hasMath: false } };
+    return { ok: false, title: "", errors: [`shell file not found: ${opts.shellPath}`], warnings, stats: { bytes: 0, figures: 0, diagrams: 0, charts: 0, hasMath: false } };
   }
 
   const bodyDir = realpathSync.native(dirname(absBody));
@@ -266,6 +240,91 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
       addErr(`external or unsafe CSS url("${val}") is not allowed`);
     }
   }
+
+  // Hand-written <svg> check on what the author wrote: kit charts arrive through data-chart below, native
+  // diagrams through data-diagram (a pasted --diagram SVG keeps its mark), KaTeX later.
+  for (const m of body.matchAll(/<svg\b[^>]*>/gi)) {
+    if (!/\bdata-botling-diagram="(?:flowchart|sequence)"/i.test(m[0])) {
+      addWarn("hand-written <svg> found: use data-plotly for figures, data-chart for kit SVGs, or --diagram for flowcharts/sequence diagrams");
+      break;
+    }
+  }
+
+  // 2a. Inline chart SVGs. Keep replacement order so clip IDs are unique and the offscreen renderer is reused serially.
+  let chartCount = 0;
+  const chartMarkup = /<(div|figure)\b([^>]*?)\sdata-(chart|plotly)\s*=\s*(?:"([^"]*)"|'([^']*)')([^>]*)>([\s\S]*?)<\/\1>/gi;
+  const chartParts: string[] = [];
+  let chartEnd = 0;
+  let rendererFailed = false;
+  if (!errors.length) for (const match of body.matchAll(chartMarkup)) {
+    const [full, tag, pre, kind, doubleQuoted, singleQuoted, post, inner] = match;
+    chartParts.push(body.slice(chartEnd, match.index));
+    chartEnd = match.index + full.length;
+
+    const plotly = kind?.toLowerCase() === "plotly";
+    if (plotly && rendererFailed) { chartParts.push(full); continue; }
+    const rel = unescHtml((doubleQuoted ?? singleQuoted ?? "").trim());
+    const attrs = `${pre}${post}`;
+    const labelMatch = /\baria-label=(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+    const label = labelMatch ? unescHtml(labelMatch[1] ?? labelMatch[2] ?? "") : "";
+    if (!label) addWarn(`chart ${JSON.stringify(rel)} has no aria-label: say what the chart shows`);
+    const pair = !plotly && /-light\.svg$/i.test(rel) ? [rel, rel.replace(/-light\.svg$/i, "-dark.svg")] : [rel];
+    const svgs: string[] = [];
+
+    for (const [i, file] of pair.entries()) {
+      const name = plotly ? "Plotly figure" : "chart";
+      const quoted = JSON.stringify(file);
+      const checked = resolveInside(bodyDir, file, name);
+      if (checked.error || !checked.path) { addErr(checked.error ?? `${name} not found: ${quoted}`); break; }
+      const extension = plotly ? ".json" : ".svg";
+      if (extname(checked.path).toLowerCase() !== extension) { addErr(`${name} ${quoted} must be an ${extension} file`); break; }
+      const read = readInside(bodyDir, file, checked.path, name, plotly ? MAX_FIGURE_BYTES : 4 * 1024 * 1024);
+      if (read.error || !read.bytes) { addErr(read.error ?? `${name} cannot be read: ${quoted}`); break; }
+
+      try {
+        let source = read.bytes.toString("utf8");
+        if (plotly) {
+          if (!opts.renderPlotly) throw new Error("run Botling --build-report to render data-plotly");
+          const prepared = preparePlotlyFigure(source);
+          let result: PlotlyRenderResult;
+          try {
+            result = await opts.renderPlotly(prepared);
+          } catch {
+            rendererFailed = true;
+            throw new Error("Botling could not render the Plotly figure offline");
+          }
+          if (typeof result !== "string") {
+            const detail = result.figureError.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim();
+            const message = Array.from(detail).slice(0, 200).join("");
+            throw new Error(message || "Plotly could not render the figure");
+          }
+          source = result;
+          if (Buffer.byteLength(source) > 4 * 1024 * 1024) throw new Error("Plotly SVG exceeds 4 MiB");
+          source = source.replace(/<svg\b/i, '<svg data-botling-chart="plotly"');
+        }
+        const bytes = Buffer.byteLength(source);
+        if (bytes > 600 * 1024) addWarn(`chart ${quoted} is ${(bytes / 1024).toFixed(0)} KB (> 600 KB); thin out the points or use a PNG`);
+        const chart = sanitizeChartSvg(source, `bc${++chartCount}-`, {
+          extraClass: pair.length === 2 ? (i === 0 ? "fg-l" : "fg-d") : undefined,
+          label: label || undefined,
+          mapPaint: plotly ? themePlotlyPaint : undefined,
+        });
+        if (!chart.engine) addWarn(`chart ${quoted} is not marked as kit output (data-botling-chart); hand-written SVG charts are harder to keep readable in both themes`);
+        if (pair.length === 1 && !chart.themed) addWarn(`chart ${quoted} has fixed colours: use the report palette or a -light.svg file with its -dark.svg twin`);
+        if (chart.removed.length) addWarn(`chart ${quoted}: removed ${chart.removed.join(", ")}`);
+        svgs.push(chart.svg);
+      } catch (error) {
+        addErr(`${name} ${quoted} failed: ${error instanceof Error ? error.message : String(error)}`);
+        break;
+      }
+    }
+    const withFg = /\bclass=(["'])[^"']*\bfg\b/i.test(attrs) ? attrs
+      : /\bclass=(["'])/i.test(attrs) ? attrs.replace(/\bclass=(["'])/i, (_m, q: string) => `class=${q}fg `) : `${attrs} class="fg"`;
+    chartParts.push(svgs.length === pair.length
+      ? `<${tag}${withFg} data-chart-kind="${pair.length === 2 ? "pair" : "themed"}">${svgs.join("")}${inner}</${tag}>`
+      : full);
+  }
+  if (chartParts.length) body = chartParts.join("") + body.slice(chartEnd);
 
   // 2. Expand declarative native diagrams: <div class="fl-wrap" data-diagram="figs/flow.json"></div>
   let diagramCount = 0;
@@ -343,7 +402,7 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
       const info = parsePngInfo(bytes);
       if (info && info.widthPx > 0) {
         const widthIn = info.widthPx / info.dpiX;
-        const displayScale = Math.min(1, 916 / info.widthPx);
+        const displayScale = Math.min(1, 772 / info.widthPx);
         const estTextPx = (11.5 / 72) * info.dpiX * displayScale;
         if (widthIn > 9.5) {
           addWarn(`figure "${rawSrc}" is ~${widthIn.toFixed(1)} in wide (set figsize width ≤ 9 in; warns above 9.5 in after tight cropping)`);
@@ -357,7 +416,7 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
   });
 
   // 4. Add click-to-zoom and aria-label automatically to .fg figure containers.
-  body = body.replace(/<div\b([^>]*?\bclass="[^"]*\bfg\b[^"]*"[^>]*)>([\s\S]*?)<\/div>/gi, (_full, attrs: string, inner: string) => {
+  body = body.replace(/<(div|figure)\b([^>]*?\bclass=(["'])[^"']*\bfg\b[^"']*\3[^>]*)>([\s\S]*?)<\/\1>/gi, (_full, tag: string, attrs: string, _quote: string, inner: string) => {
     let nextAttrs = attrs;
     if (!/\bdata-zoom\b/i.test(nextAttrs)) nextAttrs += ' data-zoom=""';
     if (!/\btabindex\s*=/i.test(nextAttrs)) nextAttrs += ' tabindex="0"';
@@ -367,139 +426,33 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
       const labelVal = altMatch?.[1] ? `放大檢視：${unescHtml(altMatch[1])}` : "放大檢視圖表";
       nextAttrs += ` aria-label="${escHtml(labelVal)}"`;
     }
-    return `<div${nextAttrs}>${inner}</div>`;
+    return `<${tag}${nextAttrs}>${inner}</${tag}>`;
   });
 
-  // 5. Typeset offline math with KaTeX (subsets WOFF2 fonts to only what is used).
-  body = typesetHtml(body);
-  const katexStyle = mathCss(body);
-  const hasMath = katexStyle.length > 0;
-
-  // 6. Editorial & structural checks (warnings, promoted to errors under --strict).
+  // Read the title before KaTeX inserts both visual and accessible representations of a formula.
   const h1Match = /<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(body);
-  const title = h1Match ? stripTags(h1Match[1] ?? "") : "Botling 報告";
-  if (!h1Match) addWarn("no <h1> title");
-
-  const verdictMatch = /<section\b[^>]*class="[^"]*\bverdict\b[^"]*"[^>]*>[\s\S]*?<\/section>/i.exec(body);
-  const verdictHtml = verdictMatch?.[0] ?? "";
-  if (!verdictHtml) {
-    addWarn('no verdict card (<section class="verdict">)');
-  } else {
-    const vlineRaw = /<p\b[^>]*class="[^"]*\bvline\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i.exec(verdictHtml)?.[1] ?? "";
-    const first = stripTags(vlineRaw);
-    if (!first) {
-      addWarn("verdict card has no .vline (the one-sentence answer)");
-    } else {
-      if (/^(本報告|本文|為了|We (ran|did|looked)|This (report|page))/i.test(first)) {
-        addWarn(`verdict opens with background, not the answer: "${first.slice(0, 24)}…"`);
-      }
-      const vUnits = cjkUnits(first);
-      if (vUnits > 80) {
-        addWarn(`verdict .vline is longer than ~80 CJK chars (~${Math.round(vUnits)} units); tighten the opening sentence`);
-      }
-    }
-    if (!/\bclass="[^"]*\bvimpact\b/.test(verdictHtml)) addWarn("verdict card has no impact line (.vimpact)");
-    const riskCount = [...verdictHtml.matchAll(/\bclass="[^"]*\bvrisk\b/g)].length;
-    if (riskCount === 0) addWarn("verdict card has no biggest-risk line (.vrisk)");
-    else if (riskCount > 2) addWarn(`verdict card has ${riskCount} .vrisk items (max 2)`);
-    if (!/\bclass="[^"]*\bplan\b/.test(verdictHtml)) addWarn("verdict card has no next steps (.plan)");
-  }
-
-  if (!/<section\b[^>]*class="[^"]*\basks\b/i.test(body)) {
-    addWarn('no asks section (<section class="asks">; write "不需要你處理。" when there is nothing to decide)');
-  }
-
-  const detailsRanges = [...body.matchAll(/<details\b[^>]*class="[^"]*\bmore\b[^"]*"[\s\S]*?<\/details>/gi)].map(
-    (m) => [m.index ?? 0, (m.index ?? 0) + m[0].length] as const,
-  );
-  const inDetails = (idx: number) => detailsRanges.some(([a, b]) => idx >= a && idx < b);
-
-  for (const m of body.matchAll(/<section\b[^>]*class="[^"]*\bsec\b[^"]*"[^>]*>[\s\S]*?<\/section>/gi)) {
-    if (inDetails(m.index ?? 0)) continue;
-    const kicker = stripTags(/class="[^"]*\bkicker\b[^"]*"[^>]*>([\s\S]*?)<\/p>/i.exec(m[0])?.[1] ?? "");
-    const h2 = stripTags(/<h2[^>]*>([\s\S]*?)<\/h2>/i.exec(m[0])?.[1] ?? "");
-    if (!h2) {
-      addWarn(`a section has no takeaway headline (<h2>), kicker "${kicker}"`);
-    } else {
-      if (kicker && h2 === kicker) addWarn(`headline is only the topic: "${h2}"`);
-      if (cjkUnits(h2) > 48) addWarn(`headline longer than ~48 units: "${h2.slice(0, 24)}…"`);
-    }
-  }
-
-  // Hand-written <svg> check: allow SVGs generated by Botling's native diagram tool only.
-  for (const m of body.matchAll(/<svg\b[^>]*>/gi)) {
-    if (!/\bdata-botling-diagram="(flowchart|sequence)"/i.test(m[0])) {
-      addWarn("hand-written <svg> found: use matplotlib (mkfig.py) for charts or --diagram for flowcharts/sequence diagrams");
-      break;
-    }
-  }
+  const heading = h1Match ? stripTags(h1Match[1] ?? "") : "";
+  const title = heading || "Botling 報告";
+  if (!heading) addWarn("no <h1> title");
 
   // Image alt & light/dark pair checks.
   for (const m of body.matchAll(/<img\b[^>]*>/gi)) {
     if (!/\balt="[^"]+"/i.test(m[0])) addWarn("an <img> has no alt text");
   }
-  const figBlocks = [...body.matchAll(/<div\b[^>]*class="[^"]*\bfg\b[^"]*"[^>]*>[\s\S]*?<\/div>/gi)];
-  if (figBlocks.length > 8) addWarn(`${figBlocks.length} charts (max 8)`);
+  const figBlocks = [...body.matchAll(/<(div|figure)\b[^>]*class=(["'])[^"']*\bfg\b[^"']*\2[^>]*>[\s\S]*?<\/\1>/gi)];
   for (const f of figBlocks) {
+    if (/\bdata-chart-kind="themed"|\bdata-(?:chart|plotly)\s*=/i.test(f[0])) continue;
     if (!/\bclass="[^"]*\bfg-l\b/.test(f[0]) || !/\bclass="[^"]*\bfg-d\b/.test(f[0])) {
       addWarn("a chart lacks its light (.fg-l) or dark (.fg-d) copy");
     }
   }
 
-  // Max 1 KPI row per page.
-  const kpiRows = [...body.matchAll(/\bclass="[^"]*\bblk-kpi\b/g)].length;
-  if (kpiRows > 1) addWarn(`${kpiRows} KPI rows (.blk-kpi) on the page (max 1)`);
-
-  // Main-body tables (symbol-only capability matrix is allowed), callouts, and bullet lists.
-  let mainTables = 0;
-  for (const m of body.matchAll(/<table\b[\s\S]*?<\/table>/gi)) {
-    if (inDetails(m.index ?? 0)) continue;
-    if (!isSymbolOnlyMatrix(m[0])) mainTables += 1;
-  }
-  if (mainTables > 0) {
-    addWarn(`${mainTables} numeric/prose table(s) in the main part: turn it into a chart, keep only a symbol capability matrix (●○◐), or move it into <details class="more">`);
-  }
-
-  let mainCallouts = 0;
-  for (const m of body.matchAll(/\bclass="[^"]*\bblk-callout\b/g)) {
-    if (!inDetails(m.index ?? 0)) mainCallouts += 1;
-  }
-  if (mainCallouts > 1) addWarn(`${mainCallouts} callouts in the main part (max 1)`);
-
-  for (const m of body.matchAll(/<ul\b[^>]*>[\s\S]*?<\/ul>/gi)) {
-    if (!inDetails(m.index ?? 0) && (m[0].match(/<li\b/gi) ?? []).length > 3) {
-      addWarn("a bullet list in the main part has more than 3 items");
-    }
-  }
-
-  // Acronyms used in verdict card: ignore whitelist, accept glossary <dt> or bracket def anywhere (including inside verdict).
-  if (verdictHtml) {
-    const dtTerms = [...body.matchAll(/<dt[^>]*>([\s\S]*?)<\/dt>/gi)]
-      .map((m) => stripTags(m[1] ?? ""))
-      .join(" ");
-    const glossaryDefs = new Set(dtTerms.match(/\b[A-Z][A-Za-z0-9]*[A-Z][A-Za-z0-9]*\b|\b[A-Z]{2,}\b/g) ?? []);
-    const fullPlain = stripTags(
-      body
-        .replace(/<svg\b[\s\S]*?<\/svg>/gi, " ")
-        .replace(/<code\b[\s\S]*?<\/code>/gi, " ")
-        .replace(/<pre\b[\s\S]*?<\/pre>/gi, " "),
-    );
-    const verdictPlain = stripTags(
-      verdictHtml
-        .replace(/<code\b[\s\S]*?<\/code>/gi, " ")
-        .replace(/<pre\b[\s\S]*?<\/pre>/gi, " "),
-    );
-    const checkedTokens = new Set<string>();
-    for (const m of verdictPlain.matchAll(/\b([A-Z][A-Za-z0-9]*[A-Z][A-Za-z0-9]*|[A-Z]{2,})\b/g)) {
-      const tok = m[1] ?? "";
-      const idx = m.index ?? 0;
-      if (!tok || checkedTokens.has(tok)) continue;
-      if (/\d/.test(verdictPlain[idx - 1] ?? "")) continue; // e.g. 40KB, 12MS
-      checkedTokens.add(tok);
-      if (isWhitelistedAcronym(tok) || glossaryDefs.has(tok)) continue;
-      if (hasBracketDefinition(fullPlain, tok)) continue;
-      addWarn(`"${tok}" is used in the verdict card without a definition (glossary entry or "白話說明（${tok}）")`);
-    }
+  // Typeset offline after checking author markup. KaTeX can emit its own SVG accents.
+  body = typesetHtml(body);
+  const katexStyle = mathCss(body);
+  const hasMath = katexStyle.length > 0;
+  if (body.includes('class="math-error"')) {
+    addWarn("a LaTeX formula could not be rendered; inspect the marked source in the preview");
   }
 
   if (errors.length > 0) {
@@ -508,15 +461,16 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
       title,
       errors,
       warnings,
-      stats: { bytes: 0, figures: figBlocks.length || figureImgCount, diagrams: diagramCount, hasMath },
+      stats: { bytes: 0, figures: figBlocks.length || figureImgCount, diagrams: diagramCount, charts: chartCount, hasMath },
     };
   }
 
   // 7. Assemble final self-contained HTML inside shell.html.
+  const diagramStyle = diagramCount ? SKETCH_CSS + handwritingCss(body) : "";
   const lightboxTag = /\bdata-zoom\b/.test(body) ? `<script>${LIGHTBOX_JS}</script>` : "";
   let out = shellHtml
     .replace("{{TITLE}}", () => escHtml(title))
-    .replace("/*KATEX_CSS*/", () => katexStyle)
+    .replace("/*KATEX_CSS*/", () => katexStyle + diagramStyle)
     .replace("{{BODY}}", () => body);
   if (out.includes("<!--LIGHTBOX_SCRIPT-->")) {
     out = out.replace("<!--LIGHTBOX_SCRIPT-->", () => lightboxTag);
@@ -540,6 +494,6 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
     title,
     errors,
     warnings,
-    stats: { bytes: outBytes, figures: figBlocks.length || figureImgCount, diagrams: diagramCount, hasMath },
+    stats: { bytes: outBytes, figures: figBlocks.length || figureImgCount, diagrams: diagramCount, charts: chartCount, hasMath },
   };
 }
