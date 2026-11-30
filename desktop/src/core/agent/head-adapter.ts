@@ -26,7 +26,7 @@ export type PauseScope = "any" | "conducted" | "never";
 export interface HeadCapabilities {
   /** Answers "can your words join a turn under way, and how?" (`canSteer`, `steerInto`, `hearNow`). */
   readonly steer: SteerMode;
-  /** Answers "may your message pause work you did not start?" (`canPause`): any such turn, only handed-over (conducted) work, or never. */
+  /** Answers "may your message pause work you did not start?" (`canPause`): every such turn, only handed-over (conducted) work, or never. */
   readonly pause: PauseScope;
   /** Answers "can a line ride on the next tool result of the turn under way?" (`offerInsert`, `withdrawInsert`): every tool it calls is the app's. */
   readonly insertAtToolResult: boolean;

@@ -42,8 +42,7 @@ function copySkillTree(src: string, dest: string, visited: Set<string>) {
     mkdirSync(dest, { recursive: true, mode: 0o700 });
     for (const entry of readdirSync(src, { withFileTypes: true })) {
       if (entry.name.startsWith(".")) continue;
-      const from = join(src, entry.name);
-      const to = join(dest, entry.name);
+      const from = join(src, entry.name), to = join(dest, entry.name);
       let st;
       try { st = statSync(from); } catch { continue; }
       if (st.isDirectory()) copySkillTree(from, to, visited);
@@ -61,8 +60,7 @@ function copySkillTree(src: string, dest: string, visited: Set<string>) {
  * removed). Rebuilt at every head and worker start; no skills: the folder is removed so nothing stale stays behind.
  */
 export function writeAgySkills(home: string, roots: readonly string[]) {
-  const configDir = join(home, "config");
-  const skillsDir = join(configDir, "skills");
+  const configDir = join(home, "config"), skillsDir = join(configDir, "skills");
   rmSync(join(configDir, "skills.json"), { force: true });
   if (!roots.length) { rmSync(skillsDir, { recursive: true, force: true }); return; }
   mkdirSync(configDir, { recursive: true, mode: 0o700 });
@@ -578,8 +576,7 @@ export const AGY_GROUP_UNCONFIRMED = "ACP process group unconfirmed. Stop the re
 // Per-turn reminder for Antigravity main heads: natural Markdown, no filler, report page only when asked/agreed.
 export const AGY_REPLY_REMINDER = "(Reply rule: lead with the answer in natural Markdown (short answers stay concise; longer answers use clear headings, lists or tables); no opening praise or filler; make a report page only when the user asks for it or agrees after you ask in the chat; after dispatching workers say only how many and what for, in one sentence.)";
 export class AgyAcpHead implements HeadAdapter {
-  readonly engine = "agy" as const;
-  readonly capabilities = HEAD_CAPABILITIES.agy;
+  readonly engine = "agy" as const; readonly capabilities = HEAD_CAPABILITIES.agy;
   private process?: ManagedProcess;
   private bridge?: AgyMcpBridge;
   private workers?: AgyWorkers;
