@@ -2,6 +2,7 @@
 // milestones, botlingd's `shell.*` asks answered with the 2.x app ops), its Unix-socket dial, the build that swaps
 // the client in, and the check that the 2.x main entry pulls in nothing of Botling 3. Headless: no Electron, no window.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { once } from "node:events";
 import { createServer, type Server, type Socket } from "node:net";
 import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -172,6 +173,82 @@ describe("server client", () => {
     }
   });
 
+  it("stops during storage acquisition, disposes the late link once, and never dials", async () => {
+    const storage = new MemoryFeStorage();
+    const close = vi.spyOn(storage, "close");
+    let completeLoad!: () => void;
+    const loadGate = new Promise<void>((resolve) => { completeLoad = resolve; });
+    let loadStarted!: () => void;
+    const loading = new Promise<void>((resolve) => { loadStarted = resolve; });
+    const load = storage.load.bind(storage);
+    vi.spyOn(storage, "load").mockImplementation(async () => {
+      loadStarted();
+      await loadGate;
+      return load();
+    });
+    const dial = vi.fn(new FakeServer().dial);
+    const c = new ServerClient(
+      { script: "/build/out/core/main.cjs", env: {}, onEvent: () => {}, audit: () => {} },
+      { storage: () => storage, dial },
+    );
+    clients.push(c);
+    c.start();
+    await loading;
+    await c.stop();
+    completeLoad();
+    await c.ready();
+    await c.stop();
+    expect(c.linkForTests).toBeNull();
+    expect(dial).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("releases the window's adapter, reads, shell replies and storage together", async () => {
+    const server = new FakeServer();
+    const storage = new MemoryFeStorage();
+    const close = vi.spyOn(storage, "close");
+    let finishApp!: (answer: { ok: boolean }) => void;
+    const appResult = new Promise<{ ok: boolean }>((resolve) => { finishApp = resolve; });
+    const app = vi.fn(() => appResult);
+    const c = new ServerClient(
+      { script: "/build/out/core/main.cjs", env: {}, onEvent: () => {}, audit: () => {}, app },
+      { dial: server.dial, storage: () => storage, clock: new FakeClock(), feVersion: "3.0.0" },
+    );
+    clients.push(c);
+    c.start();
+    await c.ready();
+    await flush();
+    server.send({ t: "shell.screenshot", req: "late" });
+    await flush();
+    expect(app).toHaveBeenCalledOnce();
+    let seenRead!: () => void;
+    const receivedRead = new Promise<void>((resolve) => { seenRead = resolve; });
+    server.onMessage = (message) => { if (message.t === "req" && message.cmd.type === "settings.get") seenRead(); };
+    const read = c.request({ type: "settings.get" });
+    await receivedRead;
+    await Promise.all([c.stop(), c.stop()]);
+    await expect(read).resolves.toMatchObject({ ok: false, error: { code: "core_unavailable" } });
+    expect(server.connected).toBe(false);
+    expect(close).toHaveBeenCalledTimes(1);
+    finishApp({ ok: true });
+    await flush();
+    expect(dones(server)).toEqual([]);
+  });
+
+  it("settles requests waiting for the first attach when the window closes", async () => {
+    const server = new FakeServer();
+    server.refuse = true;
+    const { c } = client(server);
+    c.start();
+    await c.ready();
+    const snapshot = c.request({ type: "chat.snapshot" });
+    const settings = c.request({ type: "settings.get" });
+    await c.stop();
+    for (const request of [snapshot, settings]) {
+      await expect(request).resolves.toMatchObject({ ok: false, error: { code: "core_unavailable" } });
+    }
+  });
+
   it("paths: botlingd's folder, socket and token under the app data; the server build beside the core build", () => {
     expect(serverPaths({ BOTLING_APP_DATA_DIR: "/d" })).toEqual({ serverDir: "/d/server", socket: "/d/server/botlingd.sock", token: "/d/server/botlingd.token", feStorage: "/d/electron/fe-link.sqlite" });
     expect(serverPaths({ BOTLING_APP_DATA_DIR: "/d", BOTLING_SERVER_DATA_DIR: "/s", BOTLING_SERVER_SOCKET: "/k.sock" })).toMatchObject({ serverDir: "/s", socket: "/k.sock", token: "/s/botlingd.token" });
@@ -218,8 +295,11 @@ describe("unix socket dial", () => {
     await new Promise((r) => setTimeout(r, 10));
     peer.write(both.slice(3));
     await vi.waitFor(() => expect(frames).toEqual(["{\"a\":1}", "{\"b\":\"ü\"}"]));
+    const peerClosed = once(peer, "close");
     socket.close();
     expect(closed).toBe("closed by the front end");
+    await peerClosed;
+    expect(server.listening).toBe(true);
   });
 
   it("no server: the dial closes and reports ENOENT", async () => {

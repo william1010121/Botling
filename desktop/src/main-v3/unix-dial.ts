@@ -18,20 +18,34 @@ export function unixDial(options: UnixDialOptions): Dial {
     const close = (detail?: string) => {
       if (closed) return;
       closed = true;
+      socket.off("connect", onConnect);
+      socket.off("data", onData);
       socket.destroy();
       handlers.close(detail);
     };
-    socket.on("connect", () => { if (!closed) handlers.open(); });
-    socket.on("data", (chunk: Buffer) => {
+    const onConnect = () => { if (!closed) handlers.open(); };
+    const onData = (chunk: Buffer) => {
       if (closed) return;
       const split = splitter.push(new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength));
       if (!split.ok) { close(split.detail); return; }
       for (const frame of split.frames) { if (closed) return; handlers.frame(frame); }
+    };
+    const onError = (error: NodeJS.ErrnoException) => {
+      if (closed) return;
+      try { options.onError?.(error); }
+      finally { close(error.code ?? error.message); }
+    };
+    socket.once("connect", onConnect);
+    socket.on("data", onData);
+    // Keep the error listener through Node's close event: destroy can still be followed by a queued error.
+    socket.on("error", onError);
+    socket.once("close", () => {
+      socket.off("error", onError);
+      close("closed");
     });
-    socket.on("error", (error: NodeJS.ErrnoException) => { options.onError?.(error); close(error.code ?? error.message); });
-    socket.on("close", () => close("closed"));
     return {
       send(frame: string) { if (!closed) socket.write(packFrame(frame)); },
+      // FeLink calls this from its session scope. The admin CLI uses the same synchronous close port.
       close() { close("closed by the front end"); },
     };
   };

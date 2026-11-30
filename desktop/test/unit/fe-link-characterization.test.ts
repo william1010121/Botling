@@ -5,7 +5,7 @@
 // connection and its reconnect, a stale live stream, a server switch, and the `via` of a command (plan change N1).
 // The goldens are plain arrays in the test body (frames as short lines, listener calls as short lines); a change of
 // behaviour in link.ts, even one that keeps the end state, changes a line here.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FeLink, type Dial, type FeLinkEvent, type FeLinkOptions, type FeSocket, type SocketHandlers } from "../../src/fe-link/link";
 import { MemoryFeStorage } from "../../src/fe-link/storage";
 import { encodeFrame, encodeWireFrame, type Message, type Slot, type StreamId, type Via } from "../../src/protocol";
@@ -668,6 +668,37 @@ describe("a closed connection and the reconnect (§13.3, D18)", () => {
     expect(r.wire.dials).toBe(1);
   });
 
+  it("close drains the follow-up outbox settlement before releasing storage", async () => {
+    const r = await rig({ subscribe: false });
+    await attach(r);
+    const item = await r.link.submit(BOT, react("m1"));
+    const write = r.storage.write.bind(r.storage);
+    const close = vi.spyOn(r.storage, "close");
+    let finishSettle!: () => void;
+    const settleGate = new Promise<void>((resolve) => { finishSettle = resolve; });
+    let settleStarted!: () => void;
+    const settling = new Promise<void>((resolve) => { settleStarted = resolve; });
+    vi.spyOn(r.storage, "write").mockImplementation(async (ops) => {
+      if (ops.some((op) => op.op === "delete")) {
+        settleStarted();
+        await settleGate;
+      }
+      await write(ops);
+    });
+    r.wire.deliver(resultOf(item.slot, { kind: "applied" }));
+    const closing = r.link.close();
+    await settling;
+    await flush();
+    try {
+      expect(close).not.toHaveBeenCalled();
+    } finally {
+      finishSettle();
+    }
+    await closing;
+    expect(close).toHaveBeenCalledOnce();
+    expect(r.storage.snapshot().items).toEqual([]);
+  });
+
   it("start() twice dials once; replaceSocket before start does nothing", async () => {
     const r = await rig({ start: false });
     r.link.replaceSocket();
@@ -902,6 +933,47 @@ describe("commands and the via of N1 (§11, D49, D53)", () => {
     expect(restarted.link.pending().map((p) => [p.slot.n, p.state])).toEqual([[1, "waiting"], [2, "waiting"]]);
   });
 
+  it("reconnect replays only unconfirmed commands while the confirmation is still being written", async () => {
+    const r = await rig();
+    await attach(r);
+    const confirmed = await r.link.submit(BOT, react("m1"));
+    await r.link.submit(BOT, react("m2"));
+    r.wire.take();
+    let finishWrite!: () => void;
+    const write = new Promise<void>((resolve) => { finishWrite = resolve; });
+    r.storage.gate = () => write;
+    try {
+      r.wire.deliver(resultOf(confirmed.slot, { kind: "applied" }));
+      r.wire.drop();
+      r.clock.advance(250);
+      r.wire.open();
+      r.wire.deliver(welcome());
+      r.wire.deliver(snapOf(SRV_STREAM, SRV_LOG));
+      expect(r.link.pending(BOT)[0]?.state).toBe("waiting");
+      expect(r.wire.take().filter((line) => line.startsWith("cmd "))).toEqual([
+        `cmd bot:b1#2 inc=${SRV_LOG} floor=1`,
+      ]);
+    } finally {
+      finishWrite();
+    }
+    await flush();
+    r.wire.deliver(resultOf(confirmed.slot, { kind: "applied" }));
+    await flush();
+    expect(r.events.filter((line) => line === "outcome bot:b1#1 applied")).toHaveLength(1);
+  });
+
+  it("a retry queued before a confirmation cannot resend the confirmed slot", async () => {
+    const r = await rig();
+    await attach(r);
+    const item = await r.link.submit(BOT, react("m1"));
+    r.wire.take();
+    r.wire.deliver({ t: "cmd.retry", slot: item.slot, inc: SRV_LOG });
+    r.wire.deliver(resultOf(item.slot, { kind: "applied" }));
+    await flush();
+    expect(r.wire.take()).toEqual([]);
+    expect(r.events).toContain("outcome bot:b1#1 applied");
+  });
+
   it("each unresolved item goes once per session, and in slot order; the floor is the smallest n still held", async () => {
     const r = await rig();
     await attach(r);
@@ -1060,6 +1132,20 @@ describe("requests and the content path (§9A, §11.1)", () => {
     const flight = r.link.request({ type: "plugins.web" } as never);
     r.wire.drop();
     await expect(flight).rejects.toThrow("fe-link: the session ended");
+  });
+
+  it("socket replacement settles requests from the old session and late frames cannot answer the new session", async () => {
+    const r = await rig();
+    await attach(r);
+    const old = r.wire.last;
+    const flight = r.link.request({ type: "settings.get" });
+    r.link.replaceSocket();
+    await expect(flight).rejects.toThrow("fe-link: the session ended");
+    await attach(r);
+    const next = r.link.request({ type: "settings.get" });
+    r.wire.deliver({ t: "res", req: "r2", ok: true, result: "stale" }, old);
+    r.wire.deliver({ t: "res", req: "r2", ok: true, result: "new" });
+    await expect(next).resolves.toBe("new");
   });
 
   it("history: the frame, the page resolves; a page of a retired logId is refused", async () => {

@@ -57,6 +57,9 @@ export type { AdapterAnswer, LinkPort, RendererAdapterOptions } from "./adapter-
 
 export const RequestViaSchema = z.strictObject({ plugin: PluginName });
 
+const WINDOW_CLOSING = "The window is closing.";
+const closingAnswer = (): AdapterAnswer => ({ ok: false, error: { code: "core_unavailable", message: WINDOW_CLOSING } });
+
 export class RendererAdapter {
   private readonly entries: AdapterEntries;
   private readonly models = new Map<string, BotModel>();
@@ -68,7 +71,8 @@ export class RendererAdapter {
   private everAttached = false;
   /** A snapshot was answered, so the renderer holds an epoch to keep in step with. */
   private served = false;
-  private readonly attachWaiters = new Set<() => void>();
+  private readonly attachWaiters = new Set<(attached: boolean) => void>();
+  private stopped = false;
   private unsubscribe: (() => void) | null = null;
   /**
    * The last `plugins.web` answer (every web part's source, ~2 MB with the built-in plugins). The 2.x window asks for it
@@ -103,15 +107,18 @@ export class RendererAdapter {
   /** Starts listening to the link (call before the link dials). */
   start(): void {
     if (this.unsubscribe) return;
+    this.stopped = false;
     this.unsubscribe = this.options.link.on((event) => this.onLink(event));
     this.onState(this.options.link.status);
   }
 
   stop(): void {
+    this.stopped = true;
     this.unsubscribe?.();
     this.unsubscribe = null;
     if (this.noticeTimer !== undefined) this.options.clock.clearTimeout(this.noticeTimer);
-    for (const resolve of this.waiting.values()) resolve({ ok: false, error: { code: "core_unavailable", message: "The window is closing." } });
+    for (const done of this.attachWaiters) done(false);
+    for (const resolve of this.waiting.values()) resolve(closingAnswer());
     this.waiting.clear();
   }
 
@@ -125,6 +132,7 @@ export class RendererAdapter {
   // Renderer requests
 
   async request(cmd: Command, via?: RequestVia): Promise<AdapterAnswer> {
+    if (this.stopped) return closingAnswer();
     try {
       let validVia: RequestVia | undefined;
       if (via !== undefined) {
@@ -154,12 +162,12 @@ export class RendererAdapter {
 
   /** Resolves once attached (at once when attached); with `ms`, false when that passes first. */
   private whenAttached(ms?: number): Promise<boolean> {
+    if (this.stopped) return Promise.resolve(false);
     if (this.attached()) return Promise.resolve(true);
     return new Promise((resolve) => {
       let timer: unknown;
-      const done = (value: boolean) => { this.attachWaiters.delete(wake); if (timer !== undefined) this.options.clock.clearTimeout(timer); resolve(value); };
-      const wake = () => done(true);
-      this.attachWaiters.add(wake);
+      const done = (value: boolean) => { this.attachWaiters.delete(done); if (timer !== undefined) this.options.clock.clearTimeout(timer); resolve(value); };
+      this.attachWaiters.add(done);
       if (ms !== undefined) timer = this.options.clock.setTimeout(() => done(false), ms);
     });
   }
@@ -169,6 +177,7 @@ export class RendererAdapter {
       const wait = this.everAttached ? 0 : (this.options.firstAttachWaitMs ?? 15_000);
       if (!wait || !(await this.whenAttached(wait))) return { ok: false, error: { code: "core_unavailable", message: "The Botling server is not connected." } };
     }
+    if (this.stopped) return closingAnswer();
     if (cmd.type === "plugins.web") return { ok: true, result: await this.pluginsWebAnswer() };
     const result = await this.options.link.request(cmd);
     if (cmd.type === "plugins.panel") {
@@ -248,15 +257,19 @@ export class RendererAdapter {
     let target: Target;
     if (botId) target = streamOf(botId);
     else {
-      if (!this.options.link.server) await this.whenAttached();
+      if (!this.options.link.server && !(await this.whenAttached())) return closingAnswer();
       target = `srv:${this.options.link.server}` as Target;
     }
     const link = this.options.link;
     if (cmd.type === "chat.send" && botId) {
       // The user moved on: a "history restored" notice and the "not sent" lines of this chat have been seen.
       if (link.status.state === "history restored") link.dismissRestored();
-      for (const item of link.pending(target)) if (item.state === "not sent" || item.lost) await link.dismiss(item.slot);
+      for (const item of link.pending(target)) {
+        if (this.stopped) return closingAnswer();
+        if (item.state === "not sent" || item.lost) await link.dismiss(item.slot);
+      }
     }
+    if (this.stopped) return closingAnswer();
     // Authority at use (L-008): re-read the plugin row after any await so hot swaps or uninstalls never stamp a stale hash.
     let resolvedVia: Via | undefined;
     if (via) {
@@ -270,9 +283,10 @@ export class RendererAdapter {
       ? await link.submit(target, cmd, basisArg, resolvedVia)
       : await link.submit(target, cmd, basisArg);
     if (cmd.type === "chat.send" && botId) {
-      this.reconcile();
+      if (!this.stopped) this.reconcile();
       return { ok: true, result: { messageId: pendingLineId(item.slot), turnId: null } };
     }
+    if (this.stopped) return closingAnswer();
     const key = slotKey(item.slot);
     return new Promise((resolve) => {
       this.waiting.set(key, resolve);
@@ -293,7 +307,8 @@ export class RendererAdapter {
     const generation = ++this.snapshotGeneration;
     let fresh = false;
     if (this.attached() || !this.base) {
-      if (!this.attached()) await this.whenAttached();
+      if (!this.attached() && !(await this.whenAttached())) throw new Error(WINDOW_CLOSING);
+      if (this.stopped) throw new Error(WINDOW_CLOSING);
       try {
         const held = this.base && this.componentsStamp ? this.componentsStamp : null;
         const eventsBefore = this.componentEvents;
@@ -460,7 +475,7 @@ export class RendererAdapter {
   private onState(status: ConnModel): void {
     const attached = status.attached;
     if (attached) {
-      for (const wake of [...this.attachWaiters]) wake();
+      for (const done of this.attachWaiters) done(true);
       // The renderer's view may be behind on what changed while detached: a new epoch makes it take a fresh snapshot.
       if (!this.wasAttached && this.everAttached && this.served) this.bumpEpoch();
       this.everAttached = true;
