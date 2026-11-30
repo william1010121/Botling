@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BotView, PluginsView } from "../../src/contract";
 import { settingsView } from "../../src/core/settings";
 import { App } from "../../src/renderer/App";
-import { WorkspaceStore, type WorkspaceView } from "../../src/renderer/store";
+import { WorkspaceStore, type ChatRenderView, type WorkspaceView } from "../../src/renderer/store";
 import { feBuildManifestFile } from "../../fe-build-manifest.mjs";
 import { Kernel } from "../../../Web/src/plugin-kernel";
 import { BOT_PANEL_PLUGIN } from "../../src/renderer/panel-names";
@@ -62,7 +62,7 @@ async function mountPage(plugins: PluginsView | null = pluginsView()) {
   localStorage.setItem("botling.mainWhiteboard", "0");
   const defaults = new WorkspaceStore(async () => { throw new Error("Unexpected snapshot"); }).getView();
   const view: WorkspaceView = { ...defaults, ready: true, bots: [bot], settings: settingsView({ rightPanelPinned: true }), plugins, chat: { botId: BOT, messages: [], running: null, live: [] } };
-  const store = fake<WorkspaceStore>({ getView: () => view, getChatView: () => view, subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} });
+  const store = fake<WorkspaceStore>({ getView: () => view, getChatView: () => foreign<ChatRenderView>(view), subscribe: () => () => {}, subscribeChat: () => () => {}, showBoard: () => {} });
   let pages = 0;
   const client = fakeClient(vi.fn(async (command: { type: string; name?: unknown }) => {
     if (command.type === "plugins.panel") return { title: command.name, source: "", settings: {} };

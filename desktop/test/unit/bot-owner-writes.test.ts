@@ -125,7 +125,7 @@ describe("HeadEvents: the report of a worker that owns a hand-off goes back as t
     const head = fake<AgentHead>({});
     b.headRun.head = head;
     setup(b.workers);
-    b.onItem(head, { kind: "backgroundTurn", taskId });
+    b.onItem(head, { kind: "backgroundTurn", taskId: taskId ?? null });
     return { turn, w: b.workers };
   }
 
