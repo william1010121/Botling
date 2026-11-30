@@ -1,5 +1,6 @@
 // Card T6a: private members of product classes that tests reach, kept in one place beside typed-fakes.ts (which T6b may
 // also extend), so a refactor of the private shape changes this file only.
+import type { Conversations, ConversationsDeps } from "../../src/core/conversations";
 import type { Core } from "../../src/core/server";
 import type { DbBotStore } from "../../src/server/botstore";
 import { foreign } from "./typed-fakes";
@@ -18,4 +19,18 @@ export interface DbBotStoreInternals {
 }
 export function dbBotStoreInternals(store: DbBotStore): DbBotStoreInternals {
   return foreign<DbBotStoreInternals>(store);
+}
+
+/** `Conversations.followUps` and `Conversations.deps` are `private`: the pending follow-up wakes and the dependencies the class was built with. */
+export interface ConversationsPrivate {
+  followUps: Map<string, { depth: number; until: number }>;
+  deps: ConversationsDeps;
+}
+export function conversationsPrivate(conversations: Conversations): ConversationsPrivate {
+  return foreign<ConversationsPrivate>(conversations);
+}
+
+/** The mocked `WebContents` of editor-host-main.test.ts is destroyed by this flag, which the real type does not have. */
+export function markMockContentsDead(contents: object): void {
+  Reflect.set(contents, "dead", true);
 }

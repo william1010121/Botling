@@ -13,6 +13,7 @@ import { chatState } from "../../src/renderer/payload";
 import type { ChatView } from "../../src/renderer/store";
 import { tempDir } from "../helpers";
 import { fake } from "../helpers/typed-fakes";
+import { conversationsPrivate } from "../helpers/typed-fakes-a";
 
 const BOTLING = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const FLUX = "6AC64E3A-C7D7-4000-8000-000000000001";
@@ -130,7 +131,7 @@ describe("a bot's @ that the app does not send", () => {
     const h = fixture();
     try {
       const flux = held(h.flux);
-      h.conversations.followUps.set(BOTLING, { depth: 2, until: Date.now() + 60_000 });
+      conversationsPrivate(h.conversations).followUps.set(BOTLING, { depth: 2, until: Date.now() + 60_000 });
       h.conversations.receiveBotMention(reply("R1", "請部署 2.3.3"), h.caller);
       expect(h.notices).toHaveLength(1);
       expect(h.notices[0]).toMatch(/^Not sent to flux-k8s with @: /);
@@ -172,7 +173,7 @@ describe("a bot's @ that the app does not send", () => {
   it("says so when the bot it named is gone by its turn, or its turn could not start", async () => {
     const h = fixture();
     try {
-      const bot = vi.spyOn(h.conversations.deps, "bot").mockReturnValue(null);
+      const bot = vi.spyOn(conversationsPrivate(h.conversations).deps, "bot").mockReturnValue(null);
       h.conversations.receiveBotMention(reply("R1", "請部署 2.3.3"), h.caller);
       await vi.waitFor(() => expect(h.notices).toHaveLength(1));
       expect(h.notices[0]).toMatch(/flux-k8s/);

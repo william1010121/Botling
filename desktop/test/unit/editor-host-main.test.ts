@@ -5,6 +5,7 @@ import {Menu,clipboard,ipcMain,type MenuItem,type MenuItemConstructorOptions,typ
 import {prepareNativeEditorHost,nativeEditorNavigation,editorBounds,reloadNativeEditor,nativeEditorLayer,isNativeEditorHost,syncNativeEditorBackgrounds} from '../../src/main/editor-host';
 import {EDITOR_CHANNEL,EDITOR_URL} from '../../src/editor-host-wire';
 import {fake,foreign} from '../helpers/typed-fakes';
+import {markMockContentsDead} from '../helpers/typed-fakes-a';
 vi.mock('electron',async()=>{
  const {EventEmitter}=await import('node:events');
  class Contents extends EventEmitter {id=2;mainFrame:any={url:EDITOR_URL,parent:null};dead=false;send=vi.fn();focus=vi.fn();isFocused=vi.fn(()=>false);copy=vi.fn();cut=vi.fn();paste=vi.fn();pasteAndMatchStyle=vi.fn();selectAll=vi.fn();undo=vi.fn();redo=vi.fn();copyImageAt=vi.fn();capturePage=vi.fn(async()=>({isEmpty:()=>false,toDataURL:()=> 'data:image/png;base64,AA=='}));loadURL=vi.fn(async()=>{});
@@ -30,7 +31,7 @@ const asFrame=(value:object)=>foreign<EditorFrame>(value);
 const viewOptions=(view:object)=>foreign<{webPreferences:Record<string,unknown>}>(Reflect.get(view,'options'));
 const clickArgs:ClickArgs=[foreign<MenuItem>({}),undefined,foreign<ClickArgs[2]>({})];
 function fixture(ownerReady:Promise<void>=Promise.resolve(),options:Parameters<typeof prepareNativeEditorHost>[4]={}){
- const contents=Object.assign(new EventEmitter(),{id:1,mainFrame:{url:'app://botling/index.html',parent:null},isDestroyed:()=>false,send:vi.fn(),focus:vi.fn(),getZoomFactor:()=>1});
+ const contents=Object.assign(new EventEmitter(),{id:1,mainFrame:{url:'app://botling/index.html',parent:null},isDestroyed:()=>false,send:vi.fn(),focus:vi.fn(),getZoomFactor:():number=>1});
  const owner=Object.assign(new EventEmitter(),{webContents:contents,isVisible:():boolean=>false,isFocused:():boolean=>false,isDestroyed:():boolean=>false,getContentBounds:()=>({x:0,y:0,width:1120,height:820}),contentView:{addChildView:vi.fn(),removeChildView:vi.fn()},focus:vi.fn(),show:vi.fn()});
  const result=prepareNativeEditorHost(asOwner(owner),'/Volumes/My-SSD/synthetic/desktop',ownerReady,undefined,options);disposers.push(result.dispose);return{owner,...result};
 }
@@ -329,7 +330,7 @@ it('a failed chat page load disposes the editor instead of leaving a dead view b
 });
 
 it('loads the editor preload from a chosen developer preload directory',async()=>{
- const contents=Object.assign(new EventEmitter(),{id:1,mainFrame:{url:'app://botling/index.html',parent:null},isDestroyed:()=>false,send:vi.fn(),focus:vi.fn(),getZoomFactor:()=>1});
+ const contents=Object.assign(new EventEmitter(),{id:1,mainFrame:{url:'app://botling/index.html',parent:null},isDestroyed:()=>false,send:vi.fn(),focus:vi.fn(),getZoomFactor:():number=>1});
  const owner=Object.assign(new EventEmitter(),{webContents:contents,isVisible:()=>false,isFocused:()=>false,isDestroyed:()=>false,getContentBounds:()=>({x:0,y:0,width:1120,height:820}),contentView:{addChildView:vi.fn(),removeChildView:vi.fn()},focus:vi.fn(),show:vi.fn()});
  const result=prepareNativeEditorHost(asOwner(owner),'/Volumes/My-SSD/synthetic/desktop',Promise.resolve(),'/Volumes/My-SSD/synthetic/dev-preload');disposers.push(result.dispose);
  expect(viewOptions(result.view).webPreferences.preload).toBe(join('/Volumes/My-SSD/synthetic/dev-preload','editor-host.cjs'));
@@ -337,14 +338,14 @@ it('loads the editor preload from a chosen developer preload directory',async()=
 });
 it('offers the chat view to a window picture only while it is laid out and uncovered',async()=>{
  const f=fixture(),stamp=await f.ready,contents=f.view.webContents,owner=f.owner.webContents,event={sender:owner,senderFrame:owner.mainFrame},bounds={x:248,y:86,width:600,height:600};
- expect(nativeEditorLayer(asOwner(owner))).toBeNull();
+ expect(nativeEditorLayer(asContents(owner))).toBeNull();
  ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds});
- const layer=nativeEditorLayer(asOwner(owner))!;expect(layer.bounds).toEqual(bounds);
+ const layer=nativeEditorLayer(asContents(owner))!;expect(layer.bounds).toEqual(bounds);
  await layer.capture();expect(contents.capturePage).toHaveBeenLastCalledWith(undefined,{stayHidden:true,stayAwake:false});
- ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds,occluded:true});expect(nativeEditorLayer(asOwner(owner))).toBeNull();
- ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds});expect(nativeEditorLayer(asOwner(owner))).not.toBeNull();
- ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds:null});expect(nativeEditorLayer(asOwner(owner))).toBeNull();
- ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds});f.dispose();expect(nativeEditorLayer(asOwner(owner))).toBeNull();
+ ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds,occluded:true});expect(nativeEditorLayer(asContents(owner))).toBeNull();
+ ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds});expect(nativeEditorLayer(asContents(owner))).not.toBeNull();
+ ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds:null});expect(nativeEditorLayer(asContents(owner))).toBeNull();
+ ipcMain.emit(EDITOR_CHANNEL.layout,event,{stamp,bounds});f.dispose();expect(nativeEditorLayer(asContents(owner))).toBeNull();
 });
 
 it('reveals Quick settings immediately despite a pending capture and restores chat on close',async()=>{
@@ -473,7 +474,7 @@ it('handles clipboard shortcuts (Cmd+C/X/V/Shift+V) on the chat view and leaves 
  expect(contents.copy).toHaveBeenCalledTimes(1);
 
  // Destroyed contents takes no command and does not prevent default.
- contents.dead=true;
+ markMockContentsDead(contents);
  expect(press('c')).not.toHaveBeenCalled();
  expect(contents.copy).toHaveBeenCalledTimes(1);
 
@@ -530,7 +531,7 @@ it('shows a native context menu on the chat view for selection, editable input, 
  f.owner.isDestroyed=()=>true;
  contents.emit('context-menu',{},{x:1,y:1,isEditable:false,selectionText:'x',linkURL:'',hasImageContents:false,mediaType:'none',editFlags:{canUndo:false,canRedo:false,canCut:false,canCopy:true,canPaste:false,canSelectAll:true}});
  expect(buildMenu).toHaveBeenCalledTimes(2);
- f.owner.isDestroyed=()=>false;contents.dead=true;
+ f.owner.isDestroyed=()=>false;markMockContentsDead(contents);
  contents.emit('context-menu',{},{x:1,y:1,isEditable:false,selectionText:'x',linkURL:'',hasImageContents:false,mediaType:'none',editFlags:{canUndo:false,canRedo:false,canCut:false,canCopy:true,canPaste:false,canSelectAll:true}});
  expect(buildMenu).toHaveBeenCalledTimes(2);
 });
