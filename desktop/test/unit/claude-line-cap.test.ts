@@ -109,6 +109,10 @@ describe("the cap on a claude stdout line", () => {
     const deltas: string[] = [];
     const outcomes: TurnOutcome[] = [];
     const reader = new StreamJsonReader({ onDelta: (text) => deltas.push(text), onFinish: (outcome) => outcomes.push(outcome) });
+    // Trimming is String.trim, wider than JSON's own whitespace: a no-break space or a byte order mark around a line is dropped.
+    reader.push(Buffer.from(`\u00a0${deltaLine("nbsp")}\u00a0\n\ufeff${deltaLine("bom")}\n`));
+    expect(deltas).toEqual(["nbsp", "bom"]);
+    deltas.length = 0;
     reader.push(Buffer.from(`\r\n\n  \t \nnot json\n{"type":\n${deltaLine("one")}\r\n   ${deltaLine("two")}  \n`));
     expect(deltas).toEqual(["one", "two"]);
     // 你好🙂 cut at every byte offset: the whole text arrives.

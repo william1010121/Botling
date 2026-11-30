@@ -97,11 +97,11 @@ export class StreamJsonReader {
   finished: TurnOutcome | null = null;
   private readonly lines = ndjsonLines({
     maxLineBytes: MAX_CLI_LINE_CHARS,
-    // Each line is trimmed and an empty one dropped (not only a trailing "\r"). After an overflow nothing more is read,
-    // not even the lines that follow the long one in the same chunk.
+    // Each line is trimmed (all whitespace, not only a trailing "\r") and an empty one dropped. After an overflow the turn
+    // is finished, so line() reads nothing more, not even the lines that follow the long one in the same chunk.
     onLine: (raw) => {
       const line = raw.trim();
-      if (line && !this.overflowed) this.line(line);
+      if (line) this.line(line);
     },
     onOversize: () => this.overflow(),
   });
