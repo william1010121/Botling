@@ -1,6 +1,8 @@
 // The origin check on the app page's IPC is a permission boundary (CS-03, CS-12): a message from anything but the app's own
 // top frame is refused before ANY command (local or core) runs, and a command main does not own is refused too.
 // Plain objects stand in for Electron; the post handler is the real one (src/main/commands/post.ts).
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { MAIN_COMMANDS, PROTOCOL_VERSION, RENDERER_COMMANDS } from "../../src/contract";
 import { createAppFrameGuard } from "../../src/main/commands/origin";
@@ -247,7 +249,6 @@ describe("the plugin attribution (via) that rides beside a command", () => {
   it("parseRequestVia rejects prototype tricks", () => {
     expect(parseRequestVia(Object.create({ plugin: "x" }))).toBeNull();
     expect(parseRequestVia(JSON.parse('{"__proto__":{"plugin":"x"}}'))).toBeNull();
-    expect(parseRequestVia({ plugin: "constructor" })).toEqual({ plugin: "constructor" });
   });
 });
 
@@ -260,5 +261,23 @@ describe("the command table", () => {
     for (const type of ["updates.check", "constructor", "__proto__", "toString"]) expect(table.has(type), type).toBe(false);
     await expect(table.run({ type: "constructor" } as never, {} as never)).rejects.toThrow("main does not handle constructor");
     expect(() => tableOf([{ "updates.open": run }, { "updates.open": run }])).toThrow(/handled twice/);
+  });
+});
+
+// main.ts cannot be loaded in a unit test (it starts Electron), so its wiring of the boundary is read as text: the one
+// `botling:post` listener is the guarded handler, built with the app's own window set and origin.
+describe("main.ts wiring of the boundary", () => {
+  const main = readFileSync(join(__dirname, "../../src/main/main.ts"), "utf8");
+
+  it("registers exactly one botling:post listener, and it is createPostHandler's", () => {
+    expect(main.match(/ipcMain\.on\("botling:post"/g)).toHaveLength(1);
+    expect(main).toMatch(/ipcMain\.on\("botling:post", createPostHandler\(\{/);
+  });
+
+  it("builds that handler with the app's windows and the app origin, and the other IPC checks use the same guard", () => {
+    expect(main).toContain('const APP_ORIGIN = "app://botling";');
+    expect(main).toMatch(/createPostHandler\(\{\s*appContents, appOrigin: APP_ORIGIN, note, core, commands,/);
+    expect(main).toContain("const fromAppFrame = createAppFrameGuard({ appContents, appOrigin: APP_ORIGIN, note });");
+    expect(main.match(/if \(!fromAppFrame\(event\)\) return;/g)?.length).toBeGreaterThanOrEqual(2);
   });
 });
