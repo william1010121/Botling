@@ -527,10 +527,6 @@
       "web-desktop|Web/src/workflow.ts|desktop/src/contract/workflow": 1
     },
     "sqlite-single-entry": {
-      "desktop/src/core/agent/codex-retry-log.ts": 1,
-      "desktop/src/core/agy-usage-db.ts": 1,
-      "desktop/src/core/note-db.ts": 1,
-      "desktop/src/core/note-tree.ts": 1,
       "desktop/src/main/chromium-cookies.ts": 1,
       "desktop/src/server/store/sqlite.ts": 1
     },
