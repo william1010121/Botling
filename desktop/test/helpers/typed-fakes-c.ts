@@ -1,6 +1,8 @@
 // More typed stand-ins for the tests of card T6c. Same rule as `typed-fakes.ts` (read-only, owned by T4): a private
 // member a test must reach goes through ONE typed accessor here, so a refactor changes one place.
 import type { Bot } from "../../src/core/bot";
+import type { Event, EventEnvelope } from "../../src/contract";
+import type { CoreHarness } from "../core-harness";
 
 /** `Bot.alwaysAllowed` is a `private` accessor over its questions book: the permanent allow list (read and set by tests). */
 export function botAlwaysAllowed(bot: Bot): string[] {
@@ -8,4 +10,9 @@ export function botAlwaysAllowed(bot: Bot): string[] {
 }
 export function setBotAlwaysAllowed(bot: Bot, rules: string[]): void {
   Reflect.set(bot, "alwaysAllowed", rules);
+}
+
+/** The events of one type that a `CoreHarness` has collected, typed by that type (`harness.of(type)` keeps the whole `Event` union). */
+export function eventsOf<T extends Event["type"]>(harness: CoreHarness, type: T): (EventEnvelope & { event: Extract<Event, { type: T }> })[] {
+  return harness.of(type) as (EventEnvelope & { event: Extract<Event, { type: T }> })[];
 }

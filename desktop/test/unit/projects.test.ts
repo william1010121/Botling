@@ -10,6 +10,7 @@ import { tempDir, until } from "../helpers";
 import { CoreHarness, MAIN } from "../core-harness";
 import { childFolders, defaultName, firstLine, folderPath, memoryItems, nextAvatar, prepareNotesFolder, projectFolders, saveProjectRow } from "../../src/core/projects";
 import { headArguments } from "../../src/core/agent/head";
+import { eventsOf } from "../helpers/typed-fakes-c";
 
 const MAINTAINER = "DEC0DE00-0000-4000-8000-00000000DEC0";
 const harnesses: CoreHarness[] = [];
@@ -30,7 +31,7 @@ const project = (name: string, marker = true) => {
 };
 async function reply(c: CoreHarness, botId: string, text: string) {
   const { turnId } = await c.call({ type: "chat.send", botId, text });
-  return until(() => c.of("turn.finished").find((e) => (e.event as any).turnId === turnId), { what: `reply to ${text}` });
+  return until(() => eventsOf(c, "turn.finished").find((e) => e.event.turnId === turnId), { what: `reply to ${text}` });
 }
 
 describe("the main bot's helpers (Workspace.swift, ProjectBotNaming, MemoryFile)", () => {
@@ -79,9 +80,9 @@ describe("the main bot's helpers (Workspace.swift, ProjectBotNaming, MemoryFile)
 
   it("a head may use more folders (--add-dir), not in harmless mode", () => {
     const base = { command: "claude", cwd: "/w", sessionId: "S", resume: false, allowedTools: [], addDirs: ["/p/.bot", "/q/.bot"] };
-    const args = headArguments(base as any);
+    const args = headArguments(base);
     expect(args.join(" ")).toContain("--add-dir /p/.bot --add-dir /q/.bot");
-    expect(headArguments({ ...base, harmless: true } as any)).not.toContain("--add-dir");
+    expect(headArguments({ ...base, harmless: true })).not.toContain("--add-dir");
   });
 });
 
@@ -94,8 +95,8 @@ describe("projects and the main bot's world through the core", () => {
     expect(added.added).toBe(true);
     expect(await c.call({ type: "projects.add", folder })).toEqual({ botId: added.botId, added: false });
     await expect(c.call({ type: "projects.add", folder: join(folder, "missing") })).rejects.toThrow("not_found");
-    const update = await until(() => c.of("bot.updated").find((e) => (e.event as any).bot.id === added.botId));
-    expect((update.event as any).bot).toMatchObject({ name: "Widget", role: "manager", avatar: "square" });
+    const update = await until(() => eventsOf(c, "bot.updated").find((e) => e.event.bot.id === added.botId));
+    expect(update.event.bot).toMatchObject({ name: "Widget", role: "manager", avatar: "square" });
     const order = (await c.call({ type: "chat.snapshot" })).bots.map((bot: any) => bot.id);
     expect(order.indexOf(added.botId)).toBe(order.indexOf(MAINTAINER) - 1);
     expect(existsSync(join(folder, ".bot", ".gitignore"))).toBe(true);
@@ -183,8 +184,8 @@ describe("projects and the main bot's world through the core", () => {
     expect(c.of("waiting.updated").at(-1)!.event).toEqual({ type: "waiting.updated", waiting: after });
     // A question in a bot's own chat comes first, instead of its memory's list.
     await reply(c, botId, "/choices");
-    const updated = await until(() => c.of("waiting.updated").find((e) => (e.event as any).waiting.items.some((item: any) => item.messageId)), { what: "the question" });
-    const items = (updated.event as any).waiting.items;
+    const updated = await until(() => eventsOf(c, "waiting.updated").find((e) => e.event.waiting.items.some((item) => item.messageId)), { what: "the question" });
+    const items = updated.event.waiting.items;
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ botId, messageId: expect.any(String) });
   });
