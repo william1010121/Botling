@@ -118,12 +118,12 @@ describe("applyV3Guard & main-v3/guard", () => {
     else process.env.BOTLING_UPDATE_CHANNEL = savedChannel;
   });
 
-  it("sets BOTLING_DATA_DIR and BOTLING_UPDATE_CHANNEL='v3' and throws on 2.x folders", () => {
+  it("sets BOTLING_DATA_DIR (not an update channel: updates.ts takes it from the app version) and throws on 2.x folders", () => {
     const appData = "/mock/app-data";
     const env: Record<string, string | undefined> = {};
     expect(applyV3Guard({ root: "/repo/desktop", env, packaged: { appData } })).toBe(join(appData, "Botling 3"));
     expect(env.BOTLING_DATA_DIR).toBe(join(appData, "Botling 3"));
-    expect(env.BOTLING_UPDATE_CHANNEL).toBe("v3");
+    expect(env.BOTLING_UPDATE_CHANNEL).toBeUndefined();
 
     expect(() =>
       applyV3Guard({
@@ -134,7 +134,7 @@ describe("applyV3Guard & main-v3/guard", () => {
     ).toThrow(EXACT_2X_REFUSAL);
   });
 
-  it("guard.ts configures packaged appData and channel 'v3' without throwing", async () => {
+  it("guard.ts configures packaged appData without throwing and leaves the update channel alone", async () => {
     const appData = "/tmp/fake-app-data";
     delete process.env.BOTLING_DATA_DIR;
     delete process.env.BOTLING_UPDATE_CHANNEL;
@@ -144,7 +144,7 @@ describe("applyV3Guard & main-v3/guard", () => {
     }));
     await import("../../src/main-v3/guard");
     expect(process.env.BOTLING_DATA_DIR).toBe(join(resolve(appData), "Botling 3"));
-    expect(process.env.BOTLING_UPDATE_CHANNEL).toBe("v3");
+    expect(process.env.BOTLING_UPDATE_CHANNEL).toBeUndefined();
     expect((globalThis as { __botlingV3Window?: boolean }).__botlingV3Window).toBe(true);
   });
 });

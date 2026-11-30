@@ -11,5 +11,6 @@ applyV3Guard({
   env: process.env,
   packaged: app.isPackaged ? { appData: app.getPath("appData") } : undefined,
 });
-// Marks this process as the Botling 3 window (not the environment, which children inherit): main.ts follows `v3`.
+// Marks this process as the Botling 3 window (not the environment, which children inherit). The update channel is not set
+// here: main.ts takes it from the app version (updates.ts updateChannel).
 (globalThis as { __botlingV3Window?: boolean }).__botlingV3Window = true;

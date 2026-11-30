@@ -59,6 +59,5 @@ export function applyV3Guard(options: {
   const chosen = v3DataDir(options.root, options.env, options.packaged);
   if (!chosen.ok) throw new Error(chosen.error);
   options.env.BOTLING_DATA_DIR = chosen.dataDir;
-  options.env.BOTLING_UPDATE_CHANNEL = "v3";
   return chosen.dataDir;
 }

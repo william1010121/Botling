@@ -1,81 +1,93 @@
-// Read-only release gate for Botling 3. Never changes configuration, signs or publishes.
-//   node scripts/release-check.mjs [--tag v3.2.2-v3]
-//                                                      the 3.x.y version, lockfile and `v3.x.y-v3` tag agree
+// Read-only release gate for Botling 3 and 4. Never changes configuration, signs or publishes. The update channel of a
+// release line is `v<major>` of package.json (../release-channel.cjs): 3.x -> v3 (tag v3.x.y-v3, feed v3-mac.yml),
+// 4.x -> v4 (tag v4.x.y-v4, feed v4-mac.yml).
+//   node scripts/release-check.mjs [--track v3|v4] [--tag v3.2.2-v3]
+//                                                      the version, lockfile and `v<version>-v<major>` tag agree
+//                                                      (--track must name the package version's own line)
 //   node scripts/release-check.mjs --print-plan <tag|''>
 //                                                      key=value lines for the workflow: track, version, release_flags
-//   node scripts/release-check.mjs --published v3 --tag <tag> --release <view.json> [--latest-tag <tag>]
-//                                                      a v3 release is a pre-release and never GitHub's Latest
+//   node scripts/release-check.mjs --published v3|v4 --tag <tag> --release <view.json> [--latest-tag <tag>]
+//                                                      a release is a pre-release and never GitHub's Latest
 //   node scripts/release-check.mjs --ci-green <sha> --runs <runs.json>
 //                                                      the CI workflow's runs for that commit (gh run list --commit <sha>
 //                                                      --workflow ci.yml --json databaseId,status,conclusion,headSha,createdAt):
 //                                                      fails unless there is one and it has finished with success
 //   node scripts/release-check.mjs --artifacts <dir> --platform mac
-//                                                      the installers and the update feed (v3-mac.yml) that
+//                                                      the installers and the update feed (v<major>-mac.yml) that
 //                                                      electron-updater reads are all there, and the feed's
 //                                                      checksums match the files
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
 
-/** The update channel Botling 3 follows (electron-builder.config.cjs `publish.channel`, src/main/updates.ts UPDATE_CHANNELS). */
-export const V3_CHANNEL = 'v3';
+// The channel rule lives in one file shared with electron-builder.config.cjs and src/main/updates.ts.
+const { RELEASE_MAJORS, versionMajor, releaseChannel } = createRequire(import.meta.url)('../release-channel.cjs');
 
-/** The tag of a Botling 3 version. electron-updater, with a channel set, only takes a release whose tag's pre-release
- * part is that channel (GitHubProvider.getLatestVersion), so the tag carries `-v3` while the app's version stays 3.x.y. */
-export const v3Tag = version => `v${version}-${V3_CHANNEL}`;
+export { RELEASE_MAJORS, releaseChannel };
 
-/** The major versions a release build may carry in package.json (the one place to change when the line moves on).
- * package.mjs imports this too. Tags and artifact names are not derived from it: the `-v3` channel and `v3-mac.yml` stay. */
-export const RELEASE_MAJORS = [3, 4];
-
-/** True for a stable `<major>.x.y` version whose major is in RELEASE_MAJORS. */
+/** True for a stable `<major>.x.y` version whose major is in RELEASE_MAJORS. package.mjs imports this too. */
 export const isReleaseVersion = version => {
   const match = /^(\d+)\.\d+\.\d+$/.exec(version ?? '');
   return match !== null && RELEASE_MAJORS.includes(Number(match[1]));
 };
 
-/** The release line's stable version in package.json and the lockfile, and a `v<version>-v3` tag. */
+/** The tag of a release version. electron-updater, with a channel set, only takes a release whose tag's pre-release
+ * part is that channel (GitHubProvider.getLatestVersion), so the tag carries `-v<major>` while the app's version stays x.y.z. */
+export const releaseTag = version => {
+  const channel = releaseChannel(version);
+  if (channel === null) throw new Error(`Cannot tell the release line from version ${version}`);
+  return `v${version}-${channel}`;
+};
+
+const tagRule = major => `Botling ${major} tag must look like v${major}.x.y-v${major}`;
+const channelNote = major => `the -v${major} suffix is the update channel ${major}.x installs follow`;
+
+/** The release line's stable version in package.json and the lockfile, and a `v<version>-v<major>` tag. */
 export function checkMetadata(pkg, lock, tag) {
   if (!isReleaseVersion(pkg.version)) throw new Error(`Expected a stable release version (${RELEASE_MAJORS.map(m => `${m}.x.y`).join(' or ')}), got ${pkg.version}`);
   if (lock.version !== pkg.version || lock.packages?.['']?.version !== pkg.version) throw new Error('Package/lock versions differ');
-  if (tag !== undefined && tag !== v3Tag(pkg.version)) throw new Error(`Botling 3 tag must be ${v3Tag(pkg.version)}: the -${V3_CHANNEL} suffix is the update channel 3.x installs follow`);
+  if (tag !== undefined && tag !== releaseTag(pkg.version)) throw new Error(`Botling ${versionMajor(pkg.version)} tag must be ${releaseTag(pkg.version)}: ${channelNote(versionMajor(pkg.version))}`);
   return pkg.version;
 }
 
-export const checkMetadataV3 = checkMetadata;
-
-/** Validates that a tag (or, with no tag, a package version) belongs to Botling 3 (`v3`). Throws for any other shape,
- * so a `v3.2.2` tag without `-v3` (which 3.x installs would never find) or a retired 2.x tag stops the run. */
+/** Validates that a tag (or, with no tag, a package version) belongs to a release line (`v3`, `v4`). Throws for any other
+ * shape, so a `v3.2.2` tag without `-v3` (which 3.x installs would never find), a `v4.0.0-v3` / `v3.2.2-v4` tag whose
+ * suffix is another line's channel, or a retired 2.x tag stops the run. */
 export function releaseTrack(tag, version) {
   if (tag) {
-    if (/^v3\.\d+\.\d+-v3$/.test(tag)) return 'v3';
-    if (tag.startsWith('v3.')) throw new Error(`Botling 3 tag must look like v3.x.y-${V3_CHANNEL} (got ${tag}): the -${V3_CHANNEL} suffix is the update channel 3.x installs follow`);
+    const shape = /^v([1-9]\d*)\.\d+\.\d+-v(\d+)$/.exec(tag);
+    if (shape && shape[1] === shape[2] && RELEASE_MAJORS.includes(Number(shape[1]))) return `v${shape[1]}`;
+    const major = /^v(\d+)\./.exec(tag)?.[1];
+    if (major !== undefined && RELEASE_MAJORS.includes(Number(major))) throw new Error(`${tagRule(major)} (got ${tag}): ${channelNote(major)}`);
     throw new Error(`Unknown release tag ${tag}`);
   }
-  const major = /^(\d+)\./.exec(version ?? '')?.[1];
-  if (major === '3') return 'v3';
+  const major = versionMajor(version);
+  if (major !== null && RELEASE_MAJORS.includes(major)) return `v${major}`;
   throw new Error(`Cannot tell the release line from version ${version}`);
 }
 
-/** The app version a tag releases (v3.2.2-v3 -> 3.2.2). */
+/** The app version a tag releases (v3.2.2-v3 -> 3.2.2, v4.0.0-v4 -> 4.0.0). */
 export const tagVersion = tag => {
   releaseTrack(tag);
-  return tag.slice(1, -(V3_CHANNEL.length + 1));
+  return tag.slice(1, tag.lastIndexOf('-'));
 };
 
-/** The `gh release edit` flags that finish a Botling 3 release: stays a pre-release and never Latest, so installed
- * Botling 3 apps following channel `v3` pick up `v3-mac.yml` and releases stay draft until published by hand. */
+/** The `gh release edit` flags that finish a release: it stays a pre-release and never Latest, so installed apps following
+ * channel `v<major>` pick up `v<major>-mac.yml` and releases stay draft until published by hand. */
 export const releaseFlags = (track = 'v3') => {
-  if (track === 'v3') return ['--prerelease', '--latest=false'];
+  if (/^v\d+$/.test(track) && RELEASE_MAJORS.includes(Number(track.slice(1)))) return ['--prerelease', '--latest=false'];
   throw new Error(`Unknown release line: ${track}`);
 };
 
-/** What `gh release view --json isPrerelease,tagName` and `gh api .../releases/latest` say once a v3 release is made. */
-export function checkPublishedV3(tag, view, latestTag) {
+/** What `gh release view --json isPrerelease,tagName` and `gh api .../releases/latest` say once a release is made. `track` is
+ * the line the release must belong to (the plan job's `track` output). */
+export function checkPublished(track, tag, view, latestTag) {
+  if (releaseTrack(tag) !== track) throw new Error(`${tag} does not belong to release line ${track}`);
   if (view?.tagName !== tag) throw new Error(`Release ${view?.tagName} is not ${tag}`);
-  if (view.isPrerelease !== true) throw new Error(`${tag} is not marked pre-release: v3 channel updates require a pre-release tag`);
-  if (latestTag === tag) throw new Error(`${tag} is GitHub's Latest release: keep v3 releases off Latest`);
+  if (view.isPrerelease !== true) throw new Error(`${tag} is not marked pre-release: ${track} channel updates require a pre-release tag`);
+  if (latestTag === tag) throw new Error(`${tag} is GitHub's Latest release: keep ${track} releases off Latest`);
 }
 
 /**
@@ -96,13 +108,15 @@ export function checkCiGreen(sha, runs) {
   return newest.databaseId;
 }
 
-/** What electron-builder writes for Botling 3 (electron-builder.config.cjs: artifactName Botling-3-..., publish channel v3 → v3-mac.yml). */
+/** What electron-builder writes (electron-builder.config.cjs: artifactName Botling-3-..., publish channel v<major> → v<major>-mac.yml). */
 export function assetNames(version, platform = 'mac') {
-  if (platform !== 'mac') throw new Error(`Botling 3 releases only macOS so far, not ${platform}`);
-  return { feed: `${V3_CHANNEL}-mac.yml`, files: [`Botling-3-${version}-mac-arm64.zip`, `Botling-3-${version}-mac-arm64.dmg`] };
+  if (platform !== 'mac') throw new Error(`Botling releases only macOS so far, not ${platform}`);
+  const channel = releaseChannel(version);
+  if (channel === null) throw new Error(`Cannot tell the release line from version ${version}`);
+  return { feed: `${channel}-mac.yml`, files: [`Botling-3-${version}-mac-arm64.zip`, `Botling-3-${version}-mac-arm64.dmg`] };
 }
 
-/** The fields of a v3-mac.yml that matter here: its version and each file's url and sha512 (electron-builder writes plain YAML). */
+/** The fields of a v<major>-mac.yml that matter here: its version and each file's url and sha512 (electron-builder writes plain YAML). */
 export function parseFeed(text) {
   const version = /^version:\s*(\S+)/m.exec(text)?.[1];
   const files = [];
@@ -143,17 +157,19 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     try { runs = JSON.parse(readFileSync(file, 'utf8')); } catch { throw new Error(`cannot read the CI run list ${file}`); }
     console.log(`CI run ${checkCiGreen(value('--ci-green'), runs)} for ${value('--ci-green')}: success`);
   } else if (args.includes('--published')) {
-    if (value('--published') !== 'v3') throw new Error('--published checks a v3 release');
+    const published = value('--published');
+    if (!published || published.startsWith('--')) throw new Error('--published needs a release line (v3 or v4)');
+    releaseFlags(published); // throws for a line that is not a release line
     const file = value('--release');
     if (!file) throw new Error('--published needs --release <gh release view json>');
-    checkPublishedV3(value('--tag'), JSON.parse(readFileSync(file, 'utf8')), value('--latest-tag') || undefined);
+    checkPublished(published, value('--tag'), JSON.parse(readFileSync(file, 'utf8')), value('--latest-tag') || undefined);
     console.log(`${value('--tag')}: pre-release, not Latest`);
   } else {
-    const track = value('--track') ?? 'v3';
-    if (track !== 'v3') throw new Error('--track only supports v3');
     const tag = value('--tag');
     if (args.includes('--tag') && !tag) throw new Error('--tag needs a value');
     const version = checkMetadata(pkg, json('package-lock.json'), tag);
+    const track = value('--track') ?? releaseChannel(version);
+    if (track !== releaseChannel(version)) throw new Error(`--track ${track} does not match package version ${version} (release line ${releaseChannel(version)}); --track only supports ${RELEASE_MAJORS.map(m => `v${m}`).join(' or ')}`);
     if (args.includes('--artifacts')) {
       const dir = value('--artifacts'), platform = value('--platform');
       if (!dir || dir.startsWith('--')) throw new Error('--artifacts needs a directory');
