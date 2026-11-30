@@ -7,7 +7,7 @@ import { CODEX_SKILLS_LIST, CODEX_SKILLS_MOUNT, codexExtraRoots, codexSharedRoot
 import { settingsChange, type HotSettings } from "./hot-settings";
 import { RESTART_NOTE } from '../restart-continuation';
 import { codexAutoRiskConfig } from "./auto-risk-policy";
-import { type CodexItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKER_TOOLS, PIPELINE_READ_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
+import { type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, COORDINATOR_CONFIG, MANAGED_TOOLS, WORKER_TOOLS, PIPELINE_READ_TOOLS, codexWorkerTier, handbackFallback, message, json, ADOPTED_RUN, codexToolStarted, writableRootsConfig } from "./codex-types";
 import { type CodexThreadAdapter, reviewerOf } from "./codex-thread";
 import { randomUUID } from "node:crypto";
 import { monitorPayload, type CommandMonitor } from "./monitors";
@@ -46,7 +46,7 @@ export interface CodexSessionHost {
   startTurn(input: Input): CodexOutput[];
   steerCall(input: Input, turnId: string): CodexOutput;
   pendingChanged(): CodexOutput[];
-  item(item: CodexItem): CodexOutput;
+  item(item: HeadItem): CodexOutput;
   requests(method: string, params: any): CodexOutput[];
   result(ok: boolean, text: string, how?: RunEnd["how"]): CodexOutput;
   next(): CodexOutput[];
@@ -58,7 +58,7 @@ export interface CodexSessionHost {
   evidence(shown: { id: string; run: number }): { name: string; task: string; status: string; report: string } | null;
   settleReport(shown: { id: string; run: number } | null, completed: boolean): CodexOutput[];
   learnTurn(id: string): CodexOutput[];
-  completed(item: any): CodexItem[];
+  completed(item: any): HeadItem[];
   turnCompleted(finished: any): CodexOutput[];
   managedTool(rpcId: unknown, params: any): CodexOutput[];
 }
@@ -109,7 +109,7 @@ export class CodexSessionRpc {
   private startTurn(input: Input) { return this.host.startTurn(input); }
   private steerCall(input: Input, turnId: string) { return this.host.steerCall(input, turnId); }
   private pendingChanged() { return this.host.pendingChanged(); }
-  private item(item: CodexItem) { return this.host.item(item); }
+  private item(item: HeadItem) { return this.host.item(item); }
   private requests(method: string, params: any) { return this.host.requests(method, params); }
   private result(ok: boolean, text: string, how?: RunEnd["how"]) { return this.host.result(ok, text, how); }
   private next() { return this.host.next(); }
@@ -126,7 +126,7 @@ export class CodexSessionRpc {
   private managedTool(rpcId: unknown, params: any) { return this.host.managedTool(rpcId, params); }
 
   /** A worker's item (the core's, its adapters', a restart check's): for the bot's worker entry. */
-  workerItem(item: CodexItem): CodexOutput {
+  workerItem(item: HeadItem): CodexOutput {
     return { kind: "item", item, worker: true };
   }
 

@@ -52,7 +52,7 @@ import { join } from "node:path";
 import type { ApprovalAnswerer } from "./agent-registry";
 import type { BotView, ChatSnapshot, Event, MessageView, ResultOf, BotSettingsView, ResultView } from "../contract";
 import type { HeadExit } from "./agent/head";
-import type { CodexItem } from "./agent/codex";
+import type { HeadItem } from "./agent/codex";
 import { Conductor, readHeads, type AnswerTarget, type ConductorAction, type Engine, type Heads } from "./heads";
 import type { CommandState, StreamItem } from "./agent/stream";
 import { archiveAll, type SeenReactions } from "./briefing";
@@ -452,7 +452,7 @@ export class Bot {
 
   workerNote(note: Pick<WorkerNote, "kind" | "name" | "message" | "files"> & { id?: string }, text: string): boolean { return this.workers.workerNote(note, text); }
 
-  onWorkerOutput(item: CodexItem) { this.workers.onWorkerOutput(item); }
+  onWorkerOutput(item: HeadItem) { this.workers.onWorkerOutput(item); }
 
   private projectWorker(record: WorkerLedgerRecord, atStart?: boolean) { this.workers.projectWorker(record, atStart); }
 
@@ -462,9 +462,9 @@ export class Bot {
 
   syncWorkerOwners() { this.workers.syncWorkerOwners(); }
 
-  private workerReported(item: Extract<CodexItem, { kind: "workerReport" }>) { this.workers.workerReported(item); }
+  private workerReported(item: Extract<HeadItem, { kind: "workerReport" }>) { this.workers.workerReported(item); }
 
-  private workerNoted(item: Extract<CodexItem, { kind: "workerNote" }>) { this.workers.workerNoted(item); }
+  private workerNoted(item: Extract<HeadItem, { kind: "workerNote" }>) { this.workers.workerNoted(item); }
 
   /** A worker another bot owns asks for an approval: the owner's chat shows the card (the host's own standing rules still answer what they cover). */
   routeWorkerApproval(head: ApprovalAnswerer, item: Extract<StreamItem, { kind: "permission" }>): boolean { return this.questions.routeWorkerApproval(head, item); }
@@ -606,12 +606,12 @@ export class Bot {
 
   private backgroundTurn(head: AgentHead, origin?: "background" | "app"): Turn { return this.headEvents.backgroundTurn(head, origin); }
 
-  onItem(head: AgentHead, item: CodexItem) { return this.headEvents.onItem(head, item); }
+  onItem(head: AgentHead, item: HeadItem) { return this.headEvents.onItem(head, item); }
 
   /** Only app-owned coordinator records can update a coordinator's monitor chip (`monitorStateOf`: it runs on a bare object as `this` too). */
   monitorState(monitor: CommandMonitor) { monitorStateOf(this, monitor); }
 
-  onSubagentItem(item: CodexItem): boolean { return (this.workers ?? new BotWorkers(this)).onSubagentItem(item); }
+  onSubagentItem(item: HeadItem): boolean { return (this.workers ?? new BotWorkers(this)).onSubagentItem(item); }
   subagentChanged(subagent: SubagentRecord | undefined, progress?: boolean, redrawLine?: boolean) { this.workers.subagentChanged(subagent, progress, redrawLine); }
   subagentEnded(id: string) { this.workers.subagentEnded(id); }
 

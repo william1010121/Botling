@@ -1,7 +1,7 @@
 // T6d: typed stand-ins for the tests of batch D. Builds on `typed-fakes.ts` (read-only there); a name that is private in
 // the product class is written here only, so a refactor of the private shape changes this one file.
 import type { Bot } from "../../src/core/bot";
-import type { CodexItem, CodexSession } from "../../src/core/agent/codex";
+import type { HeadItem, CodexSession } from "../../src/core/agent/codex";
 import type { ClaudeWorkers } from "../../src/core/agent/claude-workers";
 import type { CodexHead } from "../../src/core/agent/codex-head";
 import type { OrchestrationWorld, PluginWorkers } from "../../src/core/orchestration/plugin-workers";
@@ -11,7 +11,7 @@ import { foreign } from "./typed-fakes";
 
 /** `Bot.workerReported` is `private`: a worker's report as the head stream delivers it. */
 export interface BotWorkerReported {
-  workerReported(item: Extract<CodexItem, { kind: "workerReport" }>): void;
+  workerReported(item: Extract<HeadItem, { kind: "workerReport" }>): void;
 }
 export function botWorkerReported(bot: Bot): BotWorkerReported {
   return foreign<BotWorkerReported>(bot);

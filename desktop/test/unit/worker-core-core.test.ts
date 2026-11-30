@@ -2,7 +2,7 @@
 // and a fake coordinator port, with an in-memory store. Every assertion reads only the shared output: the items the
 // core emits, the records it saves and the reports it hands over.
 import { describe, expect, it, vi } from "vitest";
-import type { CodexItem } from "../../src/core/agent/codex";
+import type { HeadItem } from "../../src/core/agent/codex";
 import type { SpeedSample } from "../../src/core/token-speed";
 import { fake, foreign } from "../helpers/typed-fakes";
 import { workerCoreRecords } from "../helpers/typed-fakes-d";
@@ -64,7 +64,7 @@ function setup(over: Partial<WorkerCoreOptions> & { adapter?: FakeAdapter; port?
   const adapter = over.adapter ?? new FakeAdapter();
   const port = over.port ?? new FakePort();
   const store = over.store ?? new MemoryStore();
-  const items: CodexItem[] = [];
+  const items: HeadItem[] = [];
   const logs: string[] = [];
   let n = 0;
   const core = new WorkerCore({
@@ -73,7 +73,7 @@ function setup(over: Partial<WorkerCoreOptions> & { adapter?: FakeAdapter; port?
     ...over,
   });
   ids += 1;
-  const kinds = <K extends CodexItem["kind"]>(kind: K) => items.filter((item): item is Extract<CodexItem, { kind: K }> => item.kind === kind);
+  const kinds = <K extends HeadItem["kind"]>(kind: K) => items.filter((item): item is Extract<HeadItem, { kind: K }> => item.kind === kind);
   return { core, adapter, port, store, items, logs, kinds };
 }
 
@@ -669,7 +669,7 @@ describe("conversation scope", () => {
 
 describe("RunPipeline facts", () => {
   const pipeline = () => {
-    const out: CodexItem[] = [];
+    const out: HeadItem[] = [];
     const ends: unknown[] = [];
     const p = new RunPipeline({ workerId: "w", run: 1, engine: "agy", conversationId: () => null }, (item) => out.push(item), { control: () => undefined, ended: (end) => ends.push(end) });
     return { p, out, ends };

@@ -29,7 +29,7 @@
 // Time is collapsed: lines are fed in recorded order with their recorded `t` (for speed trackers), a macrotask apart.
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { CodexItem } from "../../src/core/agent/codex";
+import type { HeadItem } from "../../src/core/agent/codex";
 import { parseLine, type StreamItem } from "../../src/core/agent/stream";
 import { processStartTime } from "../../src/core/process/kill-tree";
 import { ClaudeRequestTracker } from "../../src/core/token-speed";
@@ -307,7 +307,7 @@ export interface ReplayProjection {
 
 const HOST_KINDS: Record<WorkerAdapterKind, AgentHostKind> = { "claude-process": "claude-process", "codex-thread": "codex-thread", "agy-acp": "agy-acp", "component-editor": "codex-thread" };
 
-function projection(kind: WorkerAdapterKind, engine: string): ReplayProjection & { item(item: CodexItem): void; projected(record: WorkerLedgerRecord): void } {
+function projection(kind: WorkerAdapterKind, engine: string): ReplayProjection & { item(item: HeadItem): void; projected(record: WorkerLedgerRecord): void } {
   const book = new SubagentBook();
   book.workerProjection = true;
   const chats: ChatRecord[] = [];
@@ -341,7 +341,7 @@ export interface ReplayContext {
   projection: ReplayProjection;
   workers: string[];
   source: ReplaySource;
-  items: CodexItem[];
+  items: HeadItem[];
   port: RecordingPort;
   store: MemoryStore;
   /** Feeds one extra line (engine-native, e.g. `synth.permission`'s) to a started process, as if the CLI wrote it. */
@@ -392,7 +392,7 @@ export async function replay(registration: ReplayRegistration, fixtures: Fixture
   const source = new Source(fixtures);
   const store = options.store ?? new MemoryStore();
   const port = new RecordingPort(registration.ack, options.answer ?? "busy");
-  const items: CodexItem[] = [];
+  const items: HeadItem[] = [];
   let n = 0;
   const adapter = options.events ? filtered(registration.create(source), options.events) : registration.create(source);
   const shown = projection(registration.kind, registration.engine);

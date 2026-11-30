@@ -9,7 +9,7 @@ import type { WorkerLedgerRecord } from "../../src/core/worker-core/ledger";
 import { botInternals, foreign } from "../helpers/typed-fakes";
 import { Bot } from "../../src/core/bot";
 import { drainBots } from "../../src/core/hot-swap";
-import type { CodexItem } from "../../src/core/agent/codex";
+import type { HeadItem } from "../../src/core/agent/codex";
 import { BotStore } from "../../src/core/store/bot-store";
 import { readSubagentRows } from "../subagent-disk";
 import { mainProfile } from "../../src/core/store/workspace";
@@ -33,7 +33,7 @@ function fixture(primary?: Bot) {
   bots.push(bot);
   const folder=primary?join(primary.profile.storeDir,'partner-codex'):profile.storeDir;
   const file=join(folder,'subagents.json');
-  const send=(item:CodexItem)=>bot.onSubagentItem(item);
+  const send=(item:HeadItem)=>bot.onSubagentItem(item);
   // A plain subagent: its end notice ends it (an app-managed worker's row is its ledger's projection, tested below).
   const start=(id='worker',type='general-purpose')=>send({kind:'subagentStarted',id,description:'Worker',type,prompt:'Work',background:false});
   const text=(value:string,id='worker')=>send({kind:'subagentText',parent:id,text:value});
@@ -61,7 +61,7 @@ it('persists execution identity/tool completion and late ended-worker metadata',
   const f=fixture();f.start();
   f.send({kind:'subagentExecution',id:'worker',execution:{run:1,threadId:'t',turnId:'u',ownerSessionId:'s'}});
   f.send({kind:'toolUse',id:'read',tool:'Read',title:'Read',detail:'file',parent:'worker',input:{}});
-  f.send({kind:'toolResult',id:'read',output:'done',failed:false,parent:'worker'} as CodexItem);
+  f.send({kind:'toolResult',id:'read',output:'done',failed:false,parent:'worker'} as HeadItem);
   expect(f.disk()[0]).toMatchObject({execution:{threadId:'t'},steps:[{id:'read',done:true}]});
   f.send({kind:'subagentEnded',id:'worker',status:'completed',summary:'report'});
   f.text('late evidence');f.send({kind:'subagentOutput',id:'worker',counter:'run',tokens:456});
@@ -124,7 +124,7 @@ it('commits both parent step and child status/identity for nested Agent results'
   const f=fixture();f.start('parent');
   f.send({kind:'toolUse',id:'child',tool:'Agent',title:'Delegate',detail:'work',parent:'parent',input:{prompt:'Nested task'}});
   expect(f.disk().find(row=>row.id==='child').status).toBe('running');
-  f.send({kind:'toolResult',id:'child',output:'Nested report',failed:false,parent:'parent',launch:{agentId:'nested-agent',background:false}} as CodexItem);
+  f.send({kind:'toolResult',id:'child',output:'Nested report',failed:false,parent:'parent',launch:{agentId:'nested-agent',background:false}} as HeadItem);
   const disk=f.disk();
   expect(disk.find(row=>row.id==='child')).toMatchObject({status:'completed',result:'Nested report',agentID:'nested-agent'});
   expect(disk.find(row=>row.id==='parent').steps[0]).toMatchObject({done:true,output:'Nested report'});

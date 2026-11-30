@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { alive, tempDir, until } from "../helpers";
 import { CoreHarness, MAIN } from "../core-harness";
-import type { CodexItem } from "../../src/core/agent/codex";
+import type { HeadItem } from "../../src/core/agent/codex";
 import { CodexSession, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
 import { AgyMcpBridge } from "../../src/core/agent/agy-mcp";
 import { CLAUDE_APP_TOOLS, CLAUDE_WORKER_POLICY, CLAUDE_WORKER_TOOLS } from "../../src/core/agent/claude-workers";
@@ -47,7 +47,7 @@ function setup(note: ((n: WorkerNote, text: string) => boolean) | null = () => t
   const adapter = new FakeAdapter();
   const reports: string[] = [];
   const port: CoordinatorPort = { ack: "none", deliver: (_r, text) => { reports.push(text); return "taken"; } };
-  const items: CodexItem[] = [];
+  const items: HeadItem[] = [];
   const notes: { note: WorkerNote; text: string }[] = [];
   let n = 0;
   const core = new WorkerCore({

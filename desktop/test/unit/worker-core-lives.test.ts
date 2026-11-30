@@ -2,7 +2,7 @@
 // slot limit, the report port callbacks). Written on the base commit, before the half moved to worker-core/lives.ts;
 // it reads only the shared output (items, saved records, adapter and port calls), so it holds on both sides of the move.
 import { describe, expect, it, vi } from "vitest";
-import type { CodexItem } from "../../src/core/agent/codex";
+import type { HeadItem } from "../../src/core/agent/codex";
 import {
   WorkerCore, type CoordinatorPort, type RecoverResult, type RunHandle, type WorkerAdapter, type WorkerAdapterKind, type WorkerCoreOptions, type WorkerEvent,
   type WorkerLedgerRecord, type WorkerReport, type WorkerStore,
@@ -50,7 +50,7 @@ function setup(over: Partial<WorkerCoreOptions> & { adapter?: FakeAdapter; port?
   const adapter = over.adapter ?? new FakeAdapter();
   const port = over.port ?? new FakePort();
   const store = new MemoryStore();
-  const items: CodexItem[] = [];
+  const items: HeadItem[] = [];
   const core = new WorkerCore({
     store, port, sink: { item: (item) => items.push(item) }, adapters: [adapter], ownerSessionId: () => "coord-session", log: () => {},
     newId: () => `1000000${n % 10}-0000-4000-8000-${String(++n).padStart(12, "0")}`, now: () => 1000, processStartTime: () => "start-time",
@@ -58,7 +58,7 @@ function setup(over: Partial<WorkerCoreOptions> & { adapter?: FakeAdapter; port?
   });
   return { core, adapter, port, store, items };
 }
-const texts = (items: CodexItem[], parent: string) => items.filter((i) => i.kind === "subagentText" && i.parent === parent).map((i: any) => i.text as string);
+const texts = (items: HeadItem[], parent: string) => items.filter((i) => i.kind === "subagentText" && i.parent === parent).map((i: any) => i.text as string);
 
 describe("launch and begin", () => {
   it("a handoff starts run 1 at once: the record is running, the adapter started, the opening items are out", async () => {

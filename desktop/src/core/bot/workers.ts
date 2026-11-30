@@ -12,7 +12,7 @@ import { workspaceRead } from "../app-tools/read";
 import { AgyAcpAdapter } from "../agent/agy-workers";
 import { AgyAcpHead } from "../agent/agy-acp-head";
 import { codexWorkerConfig } from "../agent/codex-types";
-import { CodexHead, CodexThreads, type CodexItem } from "../agent/codex";
+import { CodexHead, CodexThreads, type HeadItem } from "../agent/codex";
 import type { StreamItem } from "../agent/stream";
 import { isWorkerHost, isWorkerType, type WorkerHost, type WorkerOwner, type WorkerOwnerResult, type WorkerSendResult } from "../agent/workers";
 import { ClaudeWorkerAdapter, type ClaudeWorkersOptions, ClaudeWorkers, DEFAULT_CLAUDE_WORKER_LIMIT, claudeWorkersFile } from "../agent/claude-workers";
@@ -97,7 +97,7 @@ export class BotWorkers {
   private endSubagentTasks(ownerId: string) { this.host.tasks.endSubagentTasks(ownerId); }
   private endBackground(id: string, status: string, summary: string | null) { this.host.endBackground(id, status, summary); }
   private checkSettingsHold() { this.host.checkSettingsHold(); }
-  private noteProgressOf(item: CodexItem) { this.host.progress.noteProgressOf(item); }
+  private noteProgressOf(item: HeadItem) { this.host.progress.noteProgressOf(item); }
   private noteRequest(event: RequestEvent) { this.host.views.noteRequest(event); }
   private scheduleIdle() { this.host.headRun.scheduleIdle(); }
   private ownComponents() { return this.host.cards.ownComponents(); }
@@ -343,7 +343,7 @@ export class BotWorkers {
 
   pipelineWorker(step: ResolvedStep, id: string, cwd: string, directory: string, projected: (record: WorkerLedgerRecord) => void,
     observed: (event: MonitorEvent) => void): WorkerCore {
-    const sink = (item: CodexItem) => {
+    const sink = (item: HeadItem) => {
       if (item.kind === "toolResult") observed({ failed: item.failed });
       if (item.kind === "permission") core.answer(item.requestId, false, item.input, "Outside the approved pipeline tool scope.");
     };
@@ -379,7 +379,7 @@ export class BotWorkers {
     });
   }
 
-  private foreignAdapter(engine: Engine, ownerSessionId: () => string, item: (i: CodexItem) => void,
+  private foreignAdapter(engine: Engine, ownerSessionId: () => string, item: (i: HeadItem) => void,
     pipeline?: { step: ResolvedStep; cwd: string; directory: string }) {
     const autoApprove = pipeline?.step.access === "write" && pipelineCapabilities(engine).workspaceWrite === "unsandboxed";
     if (engine === "claude") {
@@ -606,7 +606,7 @@ export class BotWorkers {
    * their own bookkeeping happens here (the book, the step that started one, approvals, usage, speed),
    * never the coordinator's turn. Their state is the ledger's (`projectWorker`).
    */
-  onWorkerOutput(item: CodexItem) {
+  onWorkerOutput(item: HeadItem) {
     if (this.shuttingDown && item.kind !== "subagentEnded" && item.kind !== "permissionCancelled") return;
     switch (item.kind) {
       // Each usage's own spend (the core's), never a running total.
@@ -803,21 +803,21 @@ export class BotWorkers {
   }
 
   /** A worker another bot owns ended a run: its report goes to the registry, which hands it to the owner. */
-  workerReported(item: Extract<CodexItem, { kind: "workerReport" }>) {
+  workerReported(item: Extract<HeadItem, { kind: "workerReport" }>) {
     const port = this.options.agents;
     if (port?.report) { port.report(this.hostFacts(), { nativeId: item.id, run: item.run, status: item.status, text: item.report }); return; }
     this.log(`worker ${item.id} reported for an owner, but there is no registry: its report stays in its row`);
   }
 
   /** A worker another bot owns sent a note: the registry hands it to the owner. */
-  workerNoted(item: Extract<CodexItem, { kind: "workerNote" }>) {
+  workerNoted(item: Extract<HeadItem, { kind: "workerNote" }>) {
     const port = this.options.agents;
     if (port?.note) { port.note(this.hostFacts(), { nativeId: item.id, run: item.run, kind: item.noteKind, name: item.name, message: item.message, files: item.files }); return; }
     this.log(`worker ${item.id} sent a note for an owner, but there is no registry: it was dropped`);
   }
 
   /** Subagent bookkeeping (subagents.json). True when the item was the subagent's own (not the turn's). */
-  onSubagentItem(item: CodexItem): boolean {
+  onSubagentItem(item: HeadItem): boolean {
     switch (item.kind) {
       case "toolUse":
         if (this.subagents.toolUse(item)) this.host.subagentChanged(this.subagents.get(item.parent ?? item.id));

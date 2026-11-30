@@ -10,7 +10,7 @@ import { type ClaudeRestartOutcome } from '../claude-restart';
 import { RESTART_NOTE } from '../restart-continuation';
 import { monitorHandback } from "./monitor-policy";
 import { isolatedGitOwnership, type IsolatedGitOwnership } from "./isolated-git";
-import { type WorkerDependency, codexEffort, type CodexItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, MAX_HANDOFF, isolatedGitOwners, shell, handbackFallback, firstLine, message, key, json, ADOPTED_RUN, syncResult } from "./codex-types";
+import { type WorkerDependency, codexEffort, type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval, MAX_HANDOFF, isolatedGitOwners, shell, handbackFallback, firstLine, message, key, json, ADOPTED_RUN, syncResult } from "./codex-types";
 import { RESOLVED_WORKER_DEFAULTS, type CodexThreadAdapter, codexToolCompleted } from "./codex-thread";
 import { reply } from "./codex-head";
 import { randomUUID } from "node:crypto";
@@ -52,7 +52,7 @@ export interface CodexTurnsHost {
   restartCoordinatorPending: boolean;
   report: { id: string; run: number } | null;
   activeMonitor: string | null;
-  workerItem(item: CodexItem): CodexOutput;
+  workerItem(item: HeadItem): CodexOutput;
   take(): CodexOutput[];
   turnSettings(params: Record<string, unknown>): void;
   nextReviewer(params: Record<string, unknown>): void;
@@ -107,7 +107,7 @@ export class CodexSessionTurns {
   private set report(value: { id: string; run: number } | null) { this.host.report = value; }
   private get activeMonitor() { return this.host.activeMonitor; }
   private set activeMonitor(value: string | null) { this.host.activeMonitor = value; }
-  private workerItem(item: CodexItem) { return this.host.workerItem(item); }
+  private workerItem(item: HeadItem) { return this.host.workerItem(item); }
   private take() { return this.host.take(); }
   private turnSettings(params: Record<string, unknown>) { this.host.turnSettings(params); }
   private nextReviewer(params: Record<string, unknown>) { this.host.nextReviewer(params); }
@@ -307,7 +307,7 @@ export class CodexSessionTurns {
     return { kind: "write", value: { jsonrpc: "2.0", id, method, params } };
   }
 
-  item(item: CodexItem): CodexOutput {
+  item(item: HeadItem): CodexOutput {
     return { kind: "item", item };
   }
 
@@ -764,7 +764,7 @@ export class CodexSessionTurns {
   // Items
 
   /** An item of the coordinator's turn done: words it said (commentary is a step, the final answer the reply), or a tool's result. */
-  completed(item: any): CodexItem[] {
+  completed(item: any): HeadItem[] {
     if (item?.type === "agentMessage" && typeof item.id === "string") {
       const text = typeof item.text === "string" ? item.text : "";
       const phase = typeof item.phase === "string" ? item.phase : null;

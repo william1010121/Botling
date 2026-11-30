@@ -34,7 +34,7 @@
 // Time is collapsed: lines are fed in order, a few macrotasks apart (heads await their own handshakes in between).
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
-import type { CodexItem } from "../../src/core/agent/codex";
+import type { HeadItem } from "../../src/core/agent/codex";
 import type { HeadExit } from "../../src/core/agent/head";
 import type { StreamItem } from "../../src/core/agent/stream";
 import { headTurnContent, headTurnEnd } from "../../src/core/head-turn";
@@ -170,9 +170,9 @@ export function loadHeadFixture(engine: Engine, scenario: string): HeadFixture {
 // The registration
 
 export interface HeadSink {
-  item(item: CodexItem): void;
+  item(item: HeadItem): void;
   /** Items for the Bot's worker entry, not the chat (Codex's workerSink). */
-  worker(item: CodexItem): void;
+  worker(item: HeadItem): void;
   exit(exit: HeadExit): void;
 }
 
@@ -254,15 +254,15 @@ interface Step { id: string; failed: boolean }
 interface ViewTurn { origin: "user" | "background"; reply: ReplyText; steps: Step[]; ended?: { status: string; error: string; reply: string; bubble: boolean } }
 
 export class BotView {
-  readonly items: CodexItem[] = [];
-  readonly workerItems: CodexItem[] = [];
+  readonly items: HeadItem[] = [];
+  readonly workerItems: HeadItem[] = [];
   readonly turns: ViewTurn[] = [];
   private open: ViewTurn | null = null;
   private waiting: ViewTurn[] = [];
   exit: HeadExit | null = null;
   steered: boolean | undefined;
 
-  constructor(private engine: Engine, private drop: (item: CodexItem) => boolean = () => false) {}
+  constructor(private engine: Engine, private drop: (item: HeadItem) => boolean = () => false) {}
 
   private turn(origin: ViewTurn["origin"]): ViewTurn {
     const turn: ViewTurn = { origin, reply: new ReplyText(), steps: [] };
@@ -277,7 +277,7 @@ export class BotView {
     else { this.turns.push(turn); this.open = turn; }
   }
 
-  item(item: CodexItem) {
+  item(item: HeadItem) {
     if (this.drop(item)) return;
     this.items.push(item);
     const kind = item.kind;
@@ -364,7 +364,7 @@ export interface HeadReplay {
 
 export interface HeadReplayOptions {
   /** Items dropped before the Bot sees them (HEAD_CONTRACT_BUG). */
-  drop?: (item: CodexItem) => boolean;
+  drop?: (item: HeadItem) => boolean;
 }
 
 /** Plays a fixture through a registration: acts become head calls, "out" lines its stdout, "exit" its process's end. */

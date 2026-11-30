@@ -34,8 +34,8 @@ import { type ClaudeRestartOutcome } from '../claude-restart';
 // Not ported (2.0 gaps, see desktop/README.md):
 // Codex's own native subagents (off in a coordinator anyway),
 // images in messages.
-import { type WorkerDependency, type CodexItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval } from "./codex-types";
-export { type WorkerDependency, codexEffort, type CodexItem, type CodexOutput, type WorkerRecord, type CodexConfig, MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, WORKER_TOOLS, handbackFallback, firstLine, codexCommand, codexToolStarted } from "./codex-types";
+import { type WorkerDependency, type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, type Call, type Input, type Turn, type Approval } from "./codex-types";
+export { type WorkerDependency, codexEffort, type HeadItem, type CodexOutput, type WorkerRecord, type CodexConfig, MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, WORKER_TOOLS, handbackFallback, firstLine, codexCommand, codexToolStarted } from "./codex-types";
 import { CodexThreadAdapter } from "./codex-thread";
 export { codexToolCompleted, type CodexWire, type CodexWorkerOptions, CodexThreadAdapter } from "./codex-thread";
 export { reply, CodexThreads, type CodexHeadConfig, CodexHead, codexWorkerHost } from "./codex-head";
@@ -136,7 +136,7 @@ export class CodexSession implements CoordinatorPort {
   }
 
   // The RPC half (from the bot, from codex) is CodexSessionRpc; these forward to it so every caller stays as it was.
-  workerItem(item: CodexItem): CodexOutput { return this.rpc.workerItem(item); }
+  workerItem(item: HeadItem): CodexOutput { return this.rpc.workerItem(item); }
   take(): CodexOutput[] { return this.rpc.take(); }
   get managed() { return this.rpc.managed; }
   turnSettings(params: Record<string, unknown>) { this.rpc.turnSettings(params); }
@@ -170,7 +170,7 @@ export class CodexSession implements CoordinatorPort {
   next(): CodexOutput[] { return this.turns.next(); }
   steerCall(input: Input, turnId: string): CodexOutput { return this.turns.steerCall(input, turnId); }
   request(method: string, params: Record<string, unknown>, call: Call): CodexOutput { return this.turns.request(method, params, call); }
-  item(item: CodexItem): CodexOutput { return this.turns.item(item); }
+  item(item: HeadItem): CodexOutput { return this.turns.item(item); }
   result(ok: boolean, text: string, how?: RunEnd["how"]): CodexOutput { return this.turns.result(ok, text, how); }
   approveMonitor(id: string, allow: boolean): CodexOutput[] { return this.turns.approveMonitor(id, allow); }
   completeMonitor(id: string, result: any, error: any): CodexOutput[] { return this.turns.completeMonitor(id, result, error); }
@@ -190,7 +190,7 @@ export class CodexSession implements CoordinatorPort {
   requests(method: string, params: any): CodexOutput[] { return this.turns.requests(method, params); }
   cancelWorkers(ids?: Set<string>): CodexOutput[] { return this.turns.cancelWorkers(ids); }
   exited(reason: string): CodexOutput[] { return this.turns.exited(reason); }
-  completed(item: any): CodexItem[] { return this.turns.completed(item); }
+  completed(item: any): HeadItem[] { return this.turns.completed(item); }
 
   // ------------------------------------------------------------------------------------------
   // App-managed workers
