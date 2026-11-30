@@ -1,9 +1,9 @@
 // Presentation and output for 1.x's background-work chips. File paths stay in the core.
+import { open } from "node:fs/promises";
 import { BackgroundTaskView } from "../contract";
 import type { BackgroundTask } from "./background-tasks";
 import type { SubagentRecord } from "./subagents";
 import { fromSwiftDate } from "./store/records";
-import { runPromise } from "./effect/runtime";
 
 /** A persisted task as the chat draws it. Records come from older/newer builds, so anything the
  * strict view rejects (an unknown kind or status, no start time) is null; unreadable optional
@@ -34,17 +34,55 @@ export function backgroundTaskView(value: unknown): BackgroundTaskView | null {
   return parsed.success ? parsed.data : null;
 }
 
+/** BackgroundTask.tail: read at most 16 KiB, discard a partial first line, keep eight nonblank lines.
+ * A file that cannot be opened or read gives null (the caller falls back to the saved report); the
+ * handle is closed on every path and a close failure reaches the caller unchanged. */
+async function tail(path: string): Promise<string | null> {
+  let file: Awaited<ReturnType<typeof open>>;
+  try { file = await open(path, "r"); } catch { return null; }
+  try {
+    const { size } = await file.stat();
+    const from = Math.max(0, size - 16_384);
+    const bytes = Buffer.alloc(Math.min(size, 16_384));
+    const { bytesRead } = await file.read(bytes, 0, bytes.length, from);
+    let text = bytes.subarray(0, bytesRead).toString("utf8");
+    if (from > 0 && text.includes("\n")) text = text.slice(text.indexOf("\n") + 1);
+    return text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").split("\n")
+      .map((line) => line.split("\r").filter(Boolean).at(-1)?.trim() ?? "").filter(Boolean)
+      .map((line) => [...line].length > 300 ? [...line].slice(0, 300).join("") + "…" : line).slice(-8).join("\n");
+  } catch {
+    return null;
+  } finally {
+    await file.close();
+  }
+}
+
 /** Bot.backgroundTaskOutput: a command's tail, a report, recent subagent steps, or its state. */
 export async function backgroundTaskOutput(task: BackgroundTask, subagent?: SubagentRecord): Promise<string> {
-  const [BackgroundWork, Effect] = await Promise.all([
-    import("./background-work-effect"),
-    import("effect/Effect"),
-  ]);
-  return runPromise(BackgroundWork.BackgroundWork.use((service) => service.output(task, subagent)).pipe(
-    Effect.provide(BackgroundWork.layer),
-    // The legacy function let a file-close rejection reach its caller unchanged.
-    Effect.mapError((error) => error.cause),
-  ));
+  if (task.kind === "command" && task.outputFile) {
+    const text = await tail(task.outputFile);
+    if (text) return text;
+  }
+  if (task.kind === "wakeup" || task.kind === "cron") {
+    const when = typeof task.fireAt === "number" ? `Fires ${new Date(fromSwiftDate(task.fireAt)).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" })}` : null;
+    const schedule = task.schedule ? `cron ${task.schedule}${task.recurring === false ? " (once)" : ""}` : null;
+    return [[schedule, task.status === "running" ? when : task.summary].filter(Boolean).join(" · "), task.detail].filter(Boolean).join("\n\n");
+  }
+  if (task.summary != null && (task.status !== "running" || task.kind === "command" || task.kind === "monitor")) return task.summary;
+  if (task.kind === "agent" && subagent) {
+    if (subagent.status !== "running" && subagent.result) return subagent.result;
+    const recent = subagent.steps.slice(-4).map((step) => {
+      const line = step.title.split(/[\r\n\u2028\u2029]/)[0] ?? "";
+      return step.kind === "text" ? `· ${line}` : step.kind === "message" ? `← ${step.detail ?? line}` : `› ${step.title}`;
+    });
+    if (recent.length) return recent.join("\n");
+  }
+  switch (task.status) {
+    case "running": return task.kind === "agent" ? "Working; nothing to show yet." : task.kind === "monitor" ? "Watching; no event yet." : "No output yet.";
+    case "stopped": return "The bot's process ended before this reported back.";
+    case "interrupted": return "The app restarted while this ran; it was killed.";
+    default: return "No output was kept.";
+  }
 }
 
 /** LaunchText.outputFile: older CLI results carry the output path in their text. */

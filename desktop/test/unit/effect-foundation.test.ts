@@ -4,7 +4,6 @@ import { join } from "node:path";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vitest";
 import { backgroundTaskOutput } from "../../src/core/background-work";
-import * as BackgroundWork from "../../src/core/background-work-effect";
 import { workspaceRead } from "../../src/core/app-tools/read";
 import { Logger, fromPromise, getAppRuntime, runPromise, toContractError, toPromise } from "../../src/core/effect";
 import { runTestEffect } from "../../src/core/effect/testing";
@@ -59,13 +58,6 @@ it("maps a tagged error to its safe contract message without the cause", () => {
   expect(toContractError(error, "internal").toWire()).toEqual({ code: "internal", message: "Could not do the thing." });
 });
 
-it("runs migrated task output directly through its service layer", async () => {
-  const output = BackgroundWork.BackgroundWork.use((service) => service.output({
-    id: "monitor", title: "Monitor", kind: "monitor", status: "running", startedAt: 0,
-  }));
-  await expect(runTestEffect(output, BackgroundWork.layer)).resolves.toBe("Watching; no event yet.");
-});
-
 const commandTask = {
   id: "command", title: "Command", kind: "command", status: "completed", startedAt: 0,
   outputFile: "/unused/command.log", summary: "Saved report",
@@ -92,6 +84,28 @@ it("preserves the exact file close rejection across the Promise boundary", async
   const failure = new Error("close failed");
   file.close.mockRejectedValueOnce(failure);
   await expect(backgroundTaskOutput(commandTask)).rejects.toBe(failure);
+});
+
+it("falls back to the saved report when file.stat fails and still closes the handle", async () => {
+  const file = mockOutputHandle();
+  file.stat.mockRejectedValueOnce(new Error("stat failed"));
+  await expect(backgroundTaskOutput(commandTask)).resolves.toBe("Saved report");
+  expect(file.read).not.toHaveBeenCalled();
+  expect(file.close).toHaveBeenCalledOnce();
+});
+
+it("lets a close failure win over a read failure, after trying to close once", async () => {
+  const file = mockOutputHandle();
+  const failure = new Error("close failed");
+  file.read.mockRejectedValueOnce(new Error("read failed"));
+  file.close.mockRejectedValueOnce(failure);
+  await expect(backgroundTaskOutput(commandTask)).rejects.toBe(failure);
+  expect(file.close).toHaveBeenCalledOnce();
+});
+
+it("falls back to the saved report when the output file cannot be opened, with nothing to close", async () => {
+  vi.mocked(open).mockRejectedValueOnce(Object.assign(new Error("gone"), { code: "ENOENT" }));
+  await expect(backgroundTaskOutput(commandTask)).resolves.toBe("Saved report");
 });
 
 it("falls back to the saved report when file.read fails and still closes the handle", async () => {
