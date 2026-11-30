@@ -26,12 +26,16 @@ import {mainProfile} from '../../src/core/store/workspace';
 import {botPrompts} from '../../src/core/prompts';
 import {CodexThreads} from '../../src/core/agent/codex';
 import {tempDir,until} from '../helpers';
+import {fake,foreign} from '../helpers/typed-fakes';
+import type {Approval,Turn} from '../../src/core/bot/types';
+import type {ProcessLedger} from '../../src/core/process/ledger';
+import type {SubagentRecord} from '../../src/core/subagents';
 const bots:Bot[]=[];
 afterEach(async()=>{for(const b of bots.splice(0))await b.shutdown({tidy:false});fixture.heads.length=0;});
 function make(engine:'claude'|'codex'|'agy'){
  const folder=tempDir('steer-ux'),profile=mainProfile(folder);mkdirSync(profile.storeDir,{recursive:true});
  writeFileSync(join(profile.storeDir,'bot.json'),JSON.stringify({engine,model:'m',agyModel:'m',heads:{engines:[engine],answerWith:engine,codexModel:'m'}}));
- const b=new Bot({profile,deferStartup:true,ledger:{record(){},forget(){}} as any,
+ const b=new Bot({profile,deferStartup:true,ledger:fake<ProcessLedger>({record(){},forget(){}}),
  headConfig(_p,c){return {...c,command:'/never-spawn',cwd:folder,allowedTools:[]};},
  agyConfig(_p,c){return {...c,transport:'acp',command:'/never-spawn'};},
  codexConfig(_p,c){return {command:'/never-spawn',cwd:folder,threads:new CodexThreads(join(folder,'threads')),sessionId:c.sessionId,resume:c.resume,model:c.codexModel,effort:c.effort,instructions:c.systemPrompt,workerInstructions:null};},
@@ -43,7 +47,7 @@ async function working(engine:'claude'|'codex'|'agy'){
  b.send('first');await until(()=>fixture.heads[0]?.sent.length);
  return {b,head:fixture.heads[0]};
 }
-const line=(b:Bot,text:string)=>b.snapshot().messages.find((m:any)=>m.role==='user'&&m.text.includes(text)) as any;
+const line=(b:Bot,text:string)=>b.snapshot().messages.find(m=>m.role==='user'&&m.text.includes(text))!;
 
 it('baseline: Claude takes a message into its turn',async()=>{
  const {b,head}=await working('claude');
@@ -60,7 +64,7 @@ it('Claude takes your message in at once (priority now), the first one as an ord
 
 it('Claude takes a message into its turn even with an approval open',async()=>{
  const {b,head}=await working('claude');
- (b as any).approvals.set('a1',{});
+ b.approvals.set('a1',fake<Approval>({}));
  b.send('second');await settle();
  expect(head.sent).toHaveLength(2);expect(head.sent[1]).toContain('second');
  expect(line(b,'second').queued).toBeFalsy();
@@ -68,21 +72,21 @@ it('Claude takes a message into its turn even with an approval open',async()=>{
 
 it('Claude takes a message into its turn while a foreground subagent works',async()=>{
  const {b,head}=await working('claude');
- (b as any).subagents.list.push({id:'fg',description:'d',prompt:'p',status:'running',background:false,startedAt:0,steps:[]});
+ b.subagents.list.push(foreign<SubagentRecord>({id:'fg',description:'d',prompt:'p',status:'running',background:false,startedAt:0,steps:[]}));
  b.send('second');await settle();
  expect(head.sent).toHaveLength(2);expect(head.sent[1]).toContain('second');
 });
 
 it('Claude still queues behind a message already waiting, so the order holds',async()=>{
  const {b,head}=await working('claude');
- (b as any).queue.push({open:true,sent:false,origin:'user',userId:null,words:'older',messageId:'m0',resolve(){}});
+ b.queue.push(foreign<Turn>({open:true,sent:false,origin:'user',userId:null,words:'older',messageId:'m0',resolve(){}}));
  b.send('second');await settle();
  expect(head.sent).toHaveLength(1);
 });
 
 it('Codex takes a message with turn/steer even with an approval open',async()=>{
  const {b,head}=await working('codex');
- (b as any).approvals.set('a1',{});
+ b.approvals.set('a1',fake<Approval>({}));
  b.send('second');await settle();
  expect(head.steered).toHaveLength(1);expect(head.steered[0]).toContain('second');
 });
@@ -112,7 +116,7 @@ it('a queued line sent with onDelivery is told when its turn begins, or that it 
  b.send('second',{onDelivery:(delivered)=>told.push(delivered)});
  b.send('third',{onDelivery:(delivered)=>dropped.push(delivered)});await settle();
  expect(told).toEqual([]);
- await b.stop((b as any).queue[1].id);await settle();
+ await b.stop(b.queue[1]!.id);await settle();
  expect(dropped).toEqual([false]);
  head.endTurn();await until(()=>told.length);
  expect(told).toEqual([true]);
