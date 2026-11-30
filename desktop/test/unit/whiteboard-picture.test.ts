@@ -74,11 +74,14 @@ const send = (from: HTMLIFrameElement | null, data: unknown, origin = "null") =>
  * environment flag is off while we wait (no "not wrapped in act" noise) and back on for the test's own clicks.
  */
 async function sendAndWait(from: HTMLIFrameElement, data: unknown, ready: () => unknown, what: string): Promise<void> {
-  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;
+  const reactGlobal = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean };
+  reactGlobal.IS_REACT_ACT_ENVIRONMENT = false;
   try {
     send(from, data);
     await until(ready, { what });
-  } finally { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; }
+  } finally {
+    reactGlobal.IS_REACT_ACT_ENVIRONMENT = true;
+  }
 }
 
 /** The core as the app page's client sees it: what each command answers, and every command sent. */
