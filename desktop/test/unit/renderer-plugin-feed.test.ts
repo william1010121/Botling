@@ -10,6 +10,7 @@ import type { PluginsView } from "../../src/contract";
 import { FEED_MENU_SLOTS, FEED_SLOTS, FEED_VIEWS, PLUGIN_OWNED_SLOTS } from "../../src/renderer/shell/feed-slots";
 import { PluginFeed, type FeedEntry } from "../../src/renderer/shell/plugin-feed";
 import { desktop, envCount } from "../helpers";
+import { seeded } from "../helpers/prng";
 
 const SHELL = ":shell";
 const CHAT = ":chat";
@@ -276,18 +277,6 @@ describe("the plugin feed holds the plugin list in the kernel", () => {
     expect(kernel.plugins().filter((name) => !name.startsWith(":"))).toEqual([]);
   });
 });
-
-// A small seeded generator (mulberry32), so a failing sequence is reproduced by its number.
-function seeded(seed: number): () => number {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 const POOL = ["alpha", "beta", "gamma", "constructor", "zed.tools", "a-b", "x1", "delta"];
 const MENUS = FEED_MENU_SLOTS.map((slot) => slot.slice("menu/".length));
