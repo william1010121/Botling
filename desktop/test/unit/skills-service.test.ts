@@ -1,11 +1,11 @@
 // Settings → Skills (M8b follow-up): the settings writer for a bot's special skills, the shared list's pending edits and how they are
 // applied to `<data>/common-skills`, the skill list with its categories, and the service (auto-apply when no bot runs, confirm when
 // one does, the `seen` guard). Real folders under a temp dir; no bots, no window.
-import { existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ContractError, SkillsView } from "../../src/contract";
-import { codexExtraRoots } from "../../src/core/agent/codex-skills";
+import { codexExtraRoots, discoverCodexSkills } from "../../src/core/agent/codex-skills";
 import { writeAgySkills } from "../../src/core/agent/agy-acp";
 import { commonSkillsStamp } from "../../src/core/plugins/engine-skills";
 import { specialSkillNames } from "../../src/core/special-skills";
@@ -213,6 +213,59 @@ describe("listSkills", () => {
     expect(matrix.get("report")).toEqual({ claude: ["common-skills", "portable"], codex: ["portable"], agy: ["portable"] });
     expect(matrix.get("claude-personal")).toEqual({});
   });
+
+  it.skipIf(process.platform === "win32")("asks Codex about linked personal skills from an isolated home and keeps their source", async () => {
+    const w = world();
+    const name = "crazy-scientist-hillclimb";
+    const userHome = join(w.home, ".codex");
+    const personal = skill(join(userHome, "skills"), name, "Personal hillclimb");
+    const userOnly = skill(join(userHome, "skills"), "only-native");
+    const shared = skill(w.common, name, "Bundled hillclimb");
+    const commonOnly = skill(w.common, "common-only");
+    const rpc = join(w.dir, "codex-fixture");
+    writeFileSync(rpc, `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const readline = require("node:readline");
+const home = process.env.CODEX_HOME;
+const original = ${JSON.stringify(userHome)};
+if (home === original || home === process.env.HOME) process.exit(2);
+let roots = [];
+let mountSeen = false;
+const discover = folder => {
+  const file = path.join(folder, "SKILL.md");
+  return { name: path.basename(folder), path: fs.realpathSync(file), scope: "user", enabled: true };
+};
+readline.createInterface({ input: process.stdin }).on("line", line => {
+  const req = JSON.parse(line);
+  let result = {};
+  if (req.method === "skills/extraRoots/set") {
+    roots = req.params.extraRoots;
+    if (roots.length !== 1 || roots[0] !== ${JSON.stringify(commonOnly)}) process.exit(3);
+    mountSeen = true;
+  }
+  if (req.method === "skills/list") {
+    if (req.params.forceReload && !mountSeen) process.exit(4);
+    const dir = path.join(home, "skills");
+    const personal = fs.readdirSync(dir).map(name => path.join(dir, name));
+    result = { data: [{ skills: [...personal, ...roots].map(discover) }] };
+  }
+  if (req.id) process.stdout.write(JSON.stringify({ id: req.id, result }) + "\n");
+});
+`);
+    chmodSync(rpc, 0o700);
+    for (let run = 0; run < 10; run++) {
+      const inventory = await discoverCodexSkills(rpc, [w.common], w.env, w.home);
+      expect(inventory?.native).toEqual(new Set([personal, userOnly].map(path => realpathSync.native(join(path, "SKILL.md")))));
+      expect(inventory?.mounted).not.toContain(realpathSync.native(join(shared, "SKILL.md")));
+      const list = listSkills({ dataDir: w.data, env: w.env, home: w.home, pluginRoots: [], pending: { add: [], remove: [], whenIdle: false }, codex: inventory });
+      expect(list.find(row => row.name === name)?.availableFrom).toEqual({
+        claude: ["common-skills"], codex: ["~/.codex/skills"], agy: ["common-skills"],
+      });
+      expect(list.find(row => row.name === "only-native")?.availableFrom).toEqual({ codex: ["~/.codex/skills"] });
+    }
+    expect(existsSync(join(userHome, "skills", ".system"))).toBe(false);
+  }, 15_000);
 
   it("a missing source and a link to nowhere are skipped", () => {
     const w = world();

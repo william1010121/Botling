@@ -496,21 +496,13 @@ button { font: inherit; color: inherit; }
 .skills-views { margin-top: 10px; }
 .skills-lead { margin: 12px 4px 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
 .skills-search { width: 100%; box-sizing: border-box; margin: 12px 0 0; }
-.skills-source-note { color: var(--faint); font-size: 12px; margin: -2px 4px 6px; line-height: 1.5; }
 .skills-count { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
-.skill-row { align-items: flex-start; }
-.skill-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .skill-name { color: var(--text); font-weight: 500; }
-.skill-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; margin-top: 3px; font-size: 11.5px; color: var(--muted); }
-.skill-meta .faint { color: var(--faint); }
 .skill-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
 .skill-chip .engine-icon { display: block; }
 .engine-icon.claude { color: var(--claude); }
 .engine-icon.codex { color: var(--codex); }
 .engine-icon.agy { color: #8B7CF6; }
-.skill-more { all: unset; display: block; margin: 8px 4px 0; color: var(--blue); font-size: 12.5px; cursor: pointer; }
-.skill-more:hover { text-decoration: underline; }
-.skill-more:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 3px; }
 /* Layout B: a table, one column per engine. */
 .skills-toolbar { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .skills-toolbar .skills-search { margin: 0; flex: 1; min-width: 0; }
@@ -522,7 +514,9 @@ button { font: inherit; color: inherit; }
 .skills-matrix td { padding: 9px 6px; border-bottom: 1px solid var(--line); vertical-align: top; text-align: center; }
 .skills-matrix td.skill-cell-skill { width: auto; padding-right: 14px; }
 .skills-matrix td.skill-cell-from { width: 150px; text-align: left; color: var(--muted); font-size: 12px; }
-.skills-matrix th.skill-col-engine, .skills-matrix td.skill-cell-engine { width: 84px; }
+.skill-origin { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.skill-origin + .skill-origin { margin-top: 3px; }
+.skill-origin .engine-icon { width: 11px; height: 11px; }
 .skills-matrix th.skill-col-from { width: 150px; text-align: left; }
 .skill-yes { color: var(--green); display: inline-flex; }
 .skill-no { color: var(--faint); opacity: .5; }

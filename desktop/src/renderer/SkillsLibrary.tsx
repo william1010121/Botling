@@ -32,7 +32,7 @@ export function SkillsLibrary({ view, lang }: { view: SkillsView; lang: string |
             <tr>
               <th scope="col">{words.matrix.skill}</th>
               <th scope="col" className="skill-col-from">{words.matrix.from}</th>
-              {ENGINES.map((engine) => <th key={engine} scope="col" className="skill-col-engine"><EngineChip engine={engine} /></th>)}
+              {ENGINES.map((engine) => <th key={engine} scope="col" className="skill-col-engine"><EngineChip engine={engine} withName /></th>)}
             </tr>
           </thead>
           <tbody>
@@ -46,7 +46,13 @@ export function SkillsLibrary({ view, lang }: { view: SkillsView; lang: string |
                     {skill.description && <span className="settings-hint">{skill.description}</span>}
                     {given.length > 0 && <span className="skill-given">{words.matrix.given(given.join(words.sep))}</span>}
                   </td>
-                  <td className="skill-cell-from">{sources.map(where => <div key={where}>{fromText(where, words)}</div>)}</td>
+                  <td className="skill-cell-from">{sources.map(where => (
+                    <div className="skill-origin" key={where}>
+                      <span>{fromText(where, words)}</span>
+                      {sources.length > 1 && ENGINES.filter(engine => skill.availableFrom?.[engine]?.includes(where))
+                        .map(engine => <EngineChip key={engine} engine={engine} />)}
+                    </div>
+                  ))}</td>
                   {ENGINES.map((engine) => {
                     const from = skill.availableFrom?.[engine] ?? [];
                     const unknown = engine === "codex" && view.codexChecked === false;
