@@ -89,7 +89,7 @@ export class Core {
   private get coreProjects(): CoreProjects { return (this.madeProjects ??= new CoreProjects(this)); }
   private madePipelines?: PipelineService;
   get pipelines(): PipelineService {
-    return this.madePipelines ??= new PipelineService(this.options.dataDir, id => this.coreBots.pipelineOwner(id));
+    return this.madePipelines ??= new PipelineService(this.options.dataDir, id => this.coreBots.pipelineOwner(id), line => this.log(line));
   }
 
   private madeBots?: CoreBots;

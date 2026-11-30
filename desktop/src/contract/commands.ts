@@ -5,6 +5,7 @@ import { BotId, Engine, AnswerTarget, MESSAGE_TEXT_LIMIT, QUESTION_OPTIONS_MAX, 
 import { SettingsChange, PluginName, Effort, ModelId } from "./views-settings";
 import { SkillName } from "./skills";
 import { ExternalMcpHash, ExternalMcpName, ExternalMcpSource } from "./external-mcp";
+import { WORKFLOW_COMMANDS } from "./workflow";
 
 const id = ContractId;
 const AgentMoveTo = z.discriminatedUnion("kind", [
@@ -195,12 +196,7 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("task.output"), botId, messageId: id, taskId: z.string().min(1).max(200) }),
   /** A message; while a reply is being written it joins or follows that turn (as 1.x steers). `replyTo`: a line it answers. */
   /** Your words and the files waiting in the input box (either may be empty, not both). */
-  z.strictObject({ type: z.literal("workflow.plan"), botId, request: z.string().uuid(),
-    goal: z.string().trim().min(1).max(4_000), revision: z.strictObject({
-      request: z.string().uuid(), instruction: z.string().trim().min(1).max(2_000),
-    }).optional() }),
-  z.strictObject({ type: z.literal("workflow.status"), botId, request: z.string().uuid().optional(), after: z.string().uuid().optional() }),
-  z.strictObject({ type: z.literal("workflow.action"), botId, request: z.string().uuid(), action: z.enum(["approve", "cancel"]) }),
+  ...WORKFLOW_COMMANDS,
   z.strictObject({ type: z.literal("chat.send"), botId, text: z.string().max(MESSAGE_TEXT_LIMIT), replyTo: id.optional(), to: AnswerTarget.optional() }),
   /** Main only: the + button's file picker (main's dialog); what you pick waits in the input box. */
   z.strictObject({ type: z.literal("files.pick"), botId }),
