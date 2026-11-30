@@ -44,7 +44,10 @@ vi.mock("node:child_process", async (importOriginal) => {
         unref: () => child,
       });
       setTimeout(() => {
+        // Like a real child: it says "spawn" (the process layer waits for it before any stop) and has its exit code before "exit".
+        child.emit("spawn");
         (child.stderr as PassThrough).end("blocked ELECTRON_RUN_AS_NODE spawn in test\n");
+        Object.assign(child, { exitCode: 1 });
         child.emit("exit", 1, null);
         child.emit("close", 1, null);
       }, 5);
