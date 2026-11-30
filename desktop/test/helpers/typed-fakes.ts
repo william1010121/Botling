@@ -1,6 +1,6 @@
 // Typed stand-ins for the tests: the few places where a test must reach a private member or build a partial fake
 // of a big interface go through here, so a refactor of the private shape changes ONE file, and a test file carries
-// no `as any` / `as unknown as`.
+// no cast to `any`.
 import type { BotProfile } from "../../src/core/store/workspace";
 import type { Command } from "../../src/contract";
 import type { Client } from "../../src/renderer/client";
