@@ -164,6 +164,24 @@ describe("offline Plotly reports", () => {
     expect(JSON.parse(prepared).layout.template.layout.font).toMatchObject({ size: 14, color: "#1C1C1F" });
   });
 
+  it("centres labels on horizontal bar axes while respecting explicit report axis styling", () => {
+    const { layout } = JSON.parse(preparePlotlyFigure(JSON.stringify({
+      data: [
+        { type: "scatter", y: [3] },
+        { type: "bar", orientation: "h", yaxis: "y2", x: [7], y: ["甲"] },
+        { type: "bar", orientation: "h", yaxis: "y3", x: [9], y: ["乙"] },
+      ],
+      layout: {
+        yaxis2: { autorange: "reversed" },
+        yaxis3: { ticklabelposition: "inside" },
+      },
+    })));
+    expect(layout.yaxis2).toEqual({ autorange: "reversed", ticklabelposition: "outside" });
+    expect(layout.yaxis3).toEqual({ ticklabelposition: "inside" });
+    expect(layout.yaxis).toBeUndefined();
+    expect(layout.template.layout.yaxis.ticklabelposition).toBe("inside top");
+  });
+
   it("reports a single bounded figure error and still renders the following chart", async () => {
     const { body, out, run, stdout } = setup();
     const twoFigures = readFileSync(body, "utf8").replace("</main>",
