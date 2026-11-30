@@ -1,8 +1,11 @@
-name: Botling 3 release candidate
+name: Botling release candidate
 
-# Single Botling 3 release line (tag `v3.x.y-v3`, macOS arm64 only, packaged with `npm run dist:mac`).
-# The `-v3` suffix is the update channel: installed Botling 3 apps follow channel `v3`, and electron-updater
-# only takes a release whose tag ends in it; it reads `v3-mac.yml`. A `v3.x.y` tag without the suffix stops the run.
+# Two release lines, macOS arm64 only, packaged with `npm run dist:mac`: Botling 3 (tag `v3.x.y-v3`, channel `v3`) and
+# Botling 4 (tag `v4.x.y-v4`, channel `v4`). The channel is `v<major>` of desktop/package.json (desktop/release-channel.cjs,
+# the one place; release-check.mjs --print-plan hands it to the jobs below as `track`). The `-v<major>` suffix is the update
+# channel: installed apps follow their own line's channel, and electron-updater only takes a release whose tag ends in it; it
+# reads `<channel>-mac.yml` (`v3-mac.yml`, `v4-mac.yml`). Installed 3.x apps stay on `v3` and are never upgraded to 4 by an update.
+# A `v3.x.y` / `v4.x.y` tag without the suffix, or with another line's suffix (`v4.0.0-v3`), stops the run.
 # The release is a pre-release, never Latest, and stays a DRAFT until published by hand
 # (`gh release edit <tag> --draft=false --prerelease --latest=false`).
 #
@@ -21,7 +24,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing tag to publish (e.g. v3.2.2-v3). Requires run_id.'
+        description: 'Existing tag to publish (e.g. v3.2.2-v3 or v4.0.0-v4). Requires run_id.'
         required: false
         default: ''
       run_id:
@@ -29,7 +32,7 @@ on:
         required: false
         default: ''
   push:
-    tags: ['v3.*']
+    tags: ['v3.*', 'v4.*']
 
 permissions:
   contents: read
@@ -79,6 +82,8 @@ jobs:
         working-directory: desktop
     env:
       BOTLING_RELEASE_BUILD: '1'
+      # The release line from the plan job (v3 or v4): the update feed is `$TRACK-mac.yml`.
+      TRACK: ${{ needs.plan.outputs.track }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -153,12 +158,12 @@ jobs:
           spctl --assess --type execute --verbose=4 "$APP"
       - name: Check the installers and the update feed
         run: node scripts/release-check.mjs --artifacts dist --platform mac
-      - name: Record source and checksums (Botling 3)
+      - name: Record source and checksums
         run: |
           VERSION=$(node -p 'require("./package.json").version')
           git rev-parse HEAD > dist/SOURCE_COMMIT.txt
           cd dist
-          shasum -a 256 "Botling-3-$VERSION-mac-arm64.zip" "Botling-3-$VERSION-mac-arm64.dmg" v3-mac.yml > SHA256SUMS.txt
+          shasum -a 256 "Botling-3-$VERSION-mac-arm64.zip" "Botling-3-$VERSION-mac-arm64.dmg" "$TRACK-mac.yml" > SHA256SUMS.txt
           echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
@@ -168,7 +173,7 @@ jobs:
           path: |
             desktop/dist/Botling-3-${{ env.RELEASE_VERSION }}-mac-arm64.zip
             desktop/dist/Botling-3-${{ env.RELEASE_VERSION }}-mac-arm64.dmg
-            desktop/dist/v3-mac.yml
+            desktop/dist/${{ needs.plan.outputs.track }}-mac.yml
             desktop/dist/SHA256SUMS.txt
             desktop/dist/SOURCE_COMMIT.txt
 
@@ -205,9 +210,9 @@ jobs:
           ls -la "$RUNNER_TEMP/assets"
       - name: Check the assets match the tag
         run: |
-          FILES="Botling-3-$VERSION-mac-arm64.zip Botling-3-$VERSION-mac-arm64.dmg v3-mac.yml SHA256SUMS.txt"
+          FILES="Botling-3-$VERSION-mac-arm64.zip Botling-3-$VERSION-mac-arm64.dmg $TRACK-mac.yml SHA256SUMS.txt"
           for f in latest-mac.yml latest-linux.yml latest.yml; do
-            [ ! -e "$RUNNER_TEMP/assets/$f" ] || { echo "::error::A v3 release must not hold $f"; exit 1; }
+            [ ! -e "$RUNNER_TEMP/assets/$f" ] || { echo "::error::A $TRACK release must not hold $f"; exit 1; }
           done
           for f in $FILES; do
             [ -f "$RUNNER_TEMP/assets/$f" ] || { echo "::error::Missing asset $f for $TAG"; exit 1; }
@@ -216,7 +221,7 @@ jobs:
         run: |
           SHA=$(git rev-parse HEAD)
           TITLE="Botling $VERSION"
-          SIGNING="The macOS (Apple silicon) build is Developer ID signed and notarized. Botling 3 installs update from it."
+          SIGNING="The macOS (Apple silicon) build is Developer ID signed and notarized. Botling ${TRACK#v} installs update from it."
           {
             awk -v v="$VERSION" '$0 ~ "^## " v "$" {f=1; next} /^## /{f=0} f' CHANGELOG.md
             echo
@@ -228,10 +233,10 @@ jobs:
             gh release create "$TAG" --verify-tag --draft --title "$TITLE" --notes-file "$RUNNER_TEMP/notes.md"
           fi
           gh release upload "$TAG" "$RUNNER_TEMP"/assets/* --clobber
-          # The flags come from the plan job (release-check.mjs releaseFlags): Botling 3 stays a pre-release draft.
+          # The flags come from the plan job (release-check.mjs releaseFlags): the release stays a pre-release draft.
           gh release edit "$TAG" $RELEASE_FLAGS
-      - name: Check a v3 release is a pre-release and not GitHub's Latest
+      - name: Check the release is a pre-release and not GitHub's Latest
         run: |
           gh release view "$TAG" --json tagName,isPrerelease,isDraft > "$RUNNER_TEMP/view.json"
           LATEST=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
-          node desktop/scripts/release-check.mjs --published v3 --tag "$TAG" --release "$RUNNER_TEMP/view.json" --latest-tag "$LATEST"
+          node desktop/scripts/release-check.mjs --published "$TRACK" --tag "$TAG" --release "$RUNNER_TEMP/view.json" --latest-tag "$LATEST"
