@@ -18,3 +18,23 @@ export function whenEmitted(emitter: EventEmitter, event: string, ready: () => b
     emitter.on(event, check);
   });
 }
+
+/**
+ * Promises a fake hands out (a storage's answer, a request's reply) that a test must see delivered before it looks at the result.
+ * `track` wraps one; `drained()` resolves when none is outstanding, including ones made while it waited. The store under test
+ * subscribed to each promise before `drained()` did, so its handler has already run when `drained()` returns.
+ */
+export function pendingPromises() {
+  const outstanding = new Set<Promise<unknown>>();
+  return {
+    track<T>(answer: Promise<T>): Promise<T> {
+      outstanding.add(answer);
+      const drop = (): void => { outstanding.delete(answer); };
+      answer.then(drop, drop);
+      return answer;
+    },
+    async drained(): Promise<void> {
+      while (outstanding.size > 0) await Promise.allSettled([...outstanding]);
+    },
+  };
+}
