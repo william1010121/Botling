@@ -93,8 +93,13 @@ describe("Dialog", () => {
     const [open, setOpen] = useState(false);
     return createElement("div", null,
       createElement("button", { id: "trigger", onClick: () => setOpen(true) }, "open"),
-      createElement(Dialog, { open, onOpenChange: (next: boolean) => { onChange?.(next); setOpen(next); }, onRequestClose: guard, label: "Sample" },
-        createElement("div", { id: "panel" }, createElement("button", { id: "inside" }, "ok"))));
+      createElement(Dialog, {
+        open,
+        onOpenChange: (next: boolean) => { onChange?.(next); setOpen(next); },
+        onRequestClose: guard,
+        label: "Sample",
+        children: createElement("div", { id: "panel" }, createElement("button", { id: "inside" }, "ok")),
+      }));
   }
   const dialogOf = (host: HTMLElement) => host.querySelector("dialog")!;
   const openIt = (host: HTMLElement) => { const trigger = host.querySelector<HTMLButtonElement>("#trigger")!; trigger.focus(); act(() => trigger.click()); return trigger; };
@@ -199,7 +204,14 @@ describe("Popover", () => {
     return createElement("div", null,
       createElement("button", { id: "anchor", ref: anchor, onClick: () => setOpen((value) => !value) }),
       createElement("button", { id: "elsewhere" }),
-      createElement(Popover, { open, onOpenChange: (next: boolean) => { onChange?.(next); setOpen(next); }, anchor, className: "pop", role: "dialog" }, createElement("button", { id: "item" })));
+      createElement(Popover, {
+        open,
+        onOpenChange: (next: boolean) => { onChange?.(next); setOpen(next); },
+        anchor,
+        className: "pop",
+        role: "dialog",
+        children: createElement("button", { id: "item" }),
+      }));
   }
 
   it("uses the popover attribute, is placed from the anchor's box, and is a shell overlay while open", () => {
