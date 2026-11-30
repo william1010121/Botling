@@ -1,6 +1,6 @@
 // The CLI's side of the local socket for `admin` requests (`botlingd plugins`): a front end like any other on
 // botlingd's Unix socket (hello with the local token), which sends `admin` and receives `res`. It dials with the
-// desktop window's own local-socket dial (main-v3/unix-dial.ts), so botlingd's only socket writer stays session.ts.
+// desktop window's own local-socket dial (server/unix-dial.ts), so botlingd's only socket writer stays session.ts.
 import { randomBytes } from "node:crypto";
 import type { FeSocket } from "../fe-link";
 import { unixDial } from "./unix-dial";

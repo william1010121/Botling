@@ -22,9 +22,6 @@ export const COMPONENT_CSP = [
   "base-uri 'none'",
 ].join("; ");
 
-// PREVIEW_CSP and PREVIEW_TYPES moved to src/contract/preview-policy.ts (the server serves files with them too).
-export { PREVIEW_CSP, PREVIEW_TYPES } from "../contract/preview-policy";
-
 /**
  * A plugin panel's page (its web part in a sandboxed frame): as COMPONENT_CSP, plus `blob:` scripts so
  * the plugin's module (its own source text, given by the core) can be imported, and frames of card pages

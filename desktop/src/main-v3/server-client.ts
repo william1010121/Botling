@@ -43,7 +43,7 @@ export interface CoreClientOptions {
 import { RendererAdapter, type LinkPort } from "./renderer-adapter";
 import { BundleRefusedError, MAX_BUNDLE_BYTES, type BundleFetcher } from "../renderer/shell/row-loader";
 import type { RequestVia } from "../renderer/client";
-import { unixDial } from "./unix-dial";
+import { unixDial } from "../server/unix-dial";
 import { INHERITED_IMPORT_VARS } from "../server/inherited-env";
 import { isPackagedElectron } from "../server/packaged-electron";
 

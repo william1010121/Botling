@@ -1,5 +1,5 @@
 // Botling 3's content path in main (M1 step 13, protocol v1 §9A.4, §9A.7): range answers identical to 2.x
-// preview-response.ts (a shared property test), the entry as proof, a `pin: path` file never serving other bytes, the
+// previewResponse (a shared property test), the entry as proof, a `pin: path` file never serving other bytes, the
 // wrapping of Electron's protocol calls, and no `file:` load for chat media or PDFs on the v3 path. No window, no Electron.
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
@@ -9,9 +9,9 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { attachmentURL, localMediaSource } from "../../src/contract/attachment-url";
-import { previewResponse } from "../../src/main/preview-response";
+import { ContentChangedError, previewResponse, serveContentFile } from "../../src/server/content/serve-file";
 import {
-  CHAT_MEDIA_CSP, CONTENT_SCHEME, ContentChangedError, ContentProtocol, contentUrl, FileGrants, installContentProtocol, serveContentFile,
+  CHAT_MEDIA_CSP, CONTENT_SCHEME, ContentProtocol, contentUrl, FileGrants, installContentProtocol,
   type ContentLink, type CustomSchemeLike, type ProtocolLike,
 } from "../../src/main-v3/content-protocol";
 import * as pdfV3 from "../../src/main-v3/browser-pdf-v3";
@@ -74,7 +74,7 @@ beforeEach(() => { scratch = mkdtempSync(join(tmpdir(), "botling-content-main-")
 afterEach(() => rmSync(scratch, { recursive: true, force: true }));
 
 // -------------------------------------------------------------------------------------------------
-describe("byte ranges: the content path answers exactly as preview-response.ts (shared property test)", () => {
+describe("byte ranges: the content path answers exactly as previewResponse (shared property test)", () => {
   function ranges(size: number, next: () => number): Array<string | null> {
     const n = (max: number) => Math.floor(next() * (max + 1));
     const out: Array<string | null> = [null, "bytes=0-", "bytes=0-0", `bytes=${size}-`, `bytes=${Math.max(0, size - 1)}-`, "bytes=-1", `bytes=-${size + 10}`, "bytes=-0", "bytes=-", "bytes=5-2",

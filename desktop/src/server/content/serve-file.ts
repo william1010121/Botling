@@ -1,7 +1,7 @@
 // How the server serves one local file to a reader: the headers, the byte ranges of a response (1.x `bytes=` rules),
 // a streaming preview response, and Botling 3's pinned content files (checked against their stat signature or chunk
-// hashes). Node only, no Electron: the Electron shell (main/preview-response.ts, main-v3/content-protocol.ts)
-// re-exports these names, and the daemon's plugin reads (content/plugin-read.ts) call them directly.
+// hashes). Node only, no Electron: the Electron shell (main/main.ts, main-v3/content-protocol.ts) and the
+// daemon's plugin reads (content/plugin-read.ts) both call it.
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, stat, type FileHandle } from "node:fs/promises";

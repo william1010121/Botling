@@ -20,9 +20,6 @@ import { attachmentLine, attachmentTarget } from "../contract/attachment-url";
 import type { MessageOf, StreamId } from "../protocol";
 import { goneResponse, previewResponse, serveContentFile } from "../server/content/serve-file";
 
-// The file serving moved to the server (server/content/serve-file.ts); these names stay importable from here.
-export { ContentChangedError, goneResponse, serveContentFile, type ServeContentOptions } from "../server/content/serve-file";
-
 export const CONTENT_SCHEME = "botling-content";
 /** Electron scheme privileges of `botling-content:` (`stream` lets `<video>` seek through a custom protocol). */
 export const CONTENT_PRIVILEGES = { standard: true, secure: true, supportFetchAPI: true, stream: true } as const;

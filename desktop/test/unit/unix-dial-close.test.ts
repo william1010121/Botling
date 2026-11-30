@@ -1,7 +1,7 @@
 import { EventEmitter } from "node:events";
 import { createConnection, type Socket } from "node:net";
 import { expect, it, vi } from "vitest";
-import { unixDial } from "../../src/main-v3/unix-dial";
+import { unixDial } from "../../src/server/unix-dial";
 
 vi.mock("node:net", () => ({ createConnection: vi.fn() }));
 

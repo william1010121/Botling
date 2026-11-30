@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveReportTheme, themeHtml } from "../../src/main/report-theme";
-import { previewResponse } from "../../src/main/preview-response";
+import { previewResponse } from "../../src/server/content/serve-file";
 import { applySetting, settingsView } from "../../src/core/settings";
 
 let dir = "";

@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FeLink, MemoryFeStorage, type FeLinkEvent } from "../../src/fe-link";
-import { unixDial } from "../../src/main-v3/unix-dial";
+import { unixDial } from "../../src/server/unix-dial";
 import { decodeFrame, encodeFrame, FrameSplitter, packFrame, type Message, type StreamId } from "../../src/protocol";
 import { Session, type SessionHost } from "../../src/server/session/session";
 

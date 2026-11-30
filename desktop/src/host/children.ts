@@ -8,7 +8,7 @@
 // (`detached`, setsid), and tells main each group's id. Main keeps
 // them per host and ends every group (SIGTERM, then SIGKILL) when that host exits for any reason —
 // shut down, killed, crashed — and when the app quits; groups are also kept in the core's ledger so
-// that the next start ends what a crashed app left (src/main/plugin-children.ts).
+// that the next start ends what a crashed app left (src/server/plugin-children.ts).
 //
 // Windows (unverified, nothing has run there): `detached` means a console of its own, so it is not
 // set; the pid is reported all the same and main ends it with `taskkill /T /F`. The planned
