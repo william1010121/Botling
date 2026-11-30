@@ -5,13 +5,16 @@
 // The host is NOT the trusted core. It is a separate process in its own process group, started with
 // a small allow-listed environment (no BOTLING_* variables, no core paths, no secrets of other
 // plugins: each plugin's own secrets reach it only in that plugin's spec), in the plugin-data folder,
-// with stderr captured and capped. Everything it sends is checked (shape, size, which methods may
+// with plugin stderr excluded from core logs. Everything it sends is checked (shape, size, which methods may
 // be called at all) before the core acts on it; what a request may do is decided in index.ts.
 // If it dies it is started again after 300 ms and the plugins are loaded again; the plugins whose
 // code it was running are blamed (three times in ten minutes turns one off).
 import { mkdirSync } from "node:fs";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
 import { z } from "zod";
 import { processTreeAdapter, type ManagedProcess } from "../process/tree";
+import { HostConnection, sleepUnref } from "./host-connection";
 import type { HostSpec } from "./registry";
 
 export interface HostCommand {
@@ -62,6 +65,11 @@ const PASSED_ENV = /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_[A-Z]+|TZ|TMPDIR|TEMP
 
 export type Outcome = { send: string } | { stoppedBy: string };
 
+const waitWhile = Effect.fn("PluginHost.waitWhile")(function* (waiting: () => boolean, timeout: number) {
+  const deadline = (yield* Clock.currentTimeMillis) + timeout;
+  while (waiting() && (yield* Clock.currentTimeMillis) < deadline) yield* Effect.sleep(20);
+});
+
 export class PluginHostClient {
   running = false;
   beforeSendHooks = 0;
@@ -94,15 +102,14 @@ export class PluginHostClient {
   private loaded = new Set<string>();
   /** Loads asked of the host so far (the newest one's answer says what runs). */
   private loads = 0;
-  private process: HostProcess | null = null;
+  private connection: HostConnection | null = null;
+  private closing: Promise<void> | null = null;
+  private shuttingDown: Promise<void> | null = null;
   private buffer = "";
-  private stderr = "";
-  private pending = new Map<number, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }>();
-  private blame = new Map<number, string>();
   private nextId = 1;
   private stopping = false;
   private shutDown = false;
-  private restartTimer: NodeJS.Timeout | null = null;
+  private restartWait: AbortController | null = null;
 
   constructor(
     private readonly script: string,
@@ -114,14 +121,14 @@ export class PluginHostClient {
     private readonly owner?: string,
   ) {}
 
-  get pid(): number | null { return this.process?.pid ?? null; }
+  get pid(): number | null { return this.connection?.process.pid ?? null; }
 
   /** Runs exactly these plugins; with none, the host does not run at all. */
   update(specs: HostSpec[]) {
-    if (JSON.stringify(specs) === JSON.stringify(this.specs) && (this.process || !specs.length)) return;
+    if (JSON.stringify(specs) === JSON.stringify(this.specs) && (this.connection || !specs.length)) return;
     this.specs = specs;
     if (!specs.length) this.stop();
-    else if (!this.process) this.start();
+    else if (!this.connection) this.start();
     else if (this.running) void this.load();
   }
 
@@ -131,12 +138,18 @@ export class PluginHostClient {
    */
   replace(specs: HostSpec[]) {
     this.specs = specs;
-    if (this.process) this.stop();
+    if (this.connection) this.stop();
     else if (specs.length) this.start();
   }
 
   stop() {
     this.stopping = true;
+    this.cancelRestart();
+    if (this.connection) void this.close(this.connection).catch(() => { /* close reported the failure */ });
+    else this.clearRegistration();
+  }
+
+  private clearRegistration() {
     this.running = false;
     this.beforeSendHooks = 0;
     this.afterReplyHooks = 0;
@@ -144,25 +157,27 @@ export class PluginHostClient {
     this.exposed.clear();
     this.events.clear();
     this.loaded.clear();
-    if (this.restartTimer) { clearTimeout(this.restartTimer); this.restartTimer = null; }
-    const process = this.process;
-    if (process) void process.terminate(1_000);
   }
 
   /** Ends it and waits (quitting). */
-  async shutdown() {
+  shutdown(): Promise<void> {
     this.stopping = true;
     this.shutDown = true;
-    if (this.restartTimer) { clearTimeout(this.restartTimer); this.restartTimer = null; }
-    const process = this.process;
-    if (!process) return;
-    try { await this.request("shutdown", {}, null, 1_000); } catch { /* it goes anyway */ }
-    await process.terminate(1_000);
+    this.cancelRestart();
+    const connection = this.connection;
+    if (!connection) return Promise.resolve();
+    return this.shuttingDown ??= this.shutdownConnection(connection);
+  }
+
+  private async shutdownConnection(connection: HostConnection) {
+    if (connection.connected) {
+      try { await this.request("shutdown", {}, null, 1_000); } catch { /* it goes anyway */ }
+    }
+    await this.close(connection);
   }
 
   async waitUntilReady(timeout = this.timing.ready): Promise<boolean> {
-    const deadline = Date.now() + timeout;
-    while (!this.running && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20));
+    await Effect.runPromise(waitWhile(() => !this.running, timeout));
     return this.running;
   }
 
@@ -244,39 +259,25 @@ export class PluginHostClient {
   async webCall(plugin: string, method: string, params: unknown, from: "frame" | "chat"): Promise<unknown> {
     const waitStarted = Date.now();
     await this.whenLoaded(plugin, this.timing.load);
-    if (Date.now() - waitStarted > 50) this.log(`plugin host: ${plugin}.${method} waited ${Date.now() - waitStarted} ms for the plugin to load`);
+    if (Date.now() - waitStarted > 50) this.log(`plugin host: a web call waited ${Date.now() - waitStarted} ms for the plugin to load`);
     if (this.running && this.loaded.has(plugin) && !this.exposed.get(plugin)?.has(method)) throw new Error(`Plugin "${plugin}" does not handle "${method}".`);
     return this.request("web", { plugin, method, params, from }, plugin, this.timing.call);
   }
 
   /** Resolves once the host runs `plugin`, it is no longer meant to, or `timeout` ms went by. */
-  async whenLoaded(plugin: string, timeout: number) {
-    const deadline = Date.now() + timeout;
-    while (Date.now() < deadline && !this.stopping && this.specs.some((spec) => spec.name === plugin) && !(this.running && this.loaded.has(plugin))) {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+  whenLoaded(plugin: string, timeout: number): Promise<void> {
+    return Effect.runPromise(waitWhile(() => !this.stopping && this.specs.some((spec) => spec.name === plugin) && !this.runs(plugin), timeout));
   }
 
   request(method: string, params: unknown, plugin: string | null = null, timeout = this.timing.hook): Promise<unknown> {
-    if (!this.process) return Promise.reject(new Error("The plugin host is not running."));
+    const connection = this.connection;
+    if (!connection?.connected) return Promise.reject(new Error("The plugin host is not running."));
     const id = this.nextId++;
-    if (plugin) this.blame.set(id, plugin);
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => this.finish(id, new Error(`The plugin host did not answer within ${timeout / 1000} s.`)), timeout);
-      timer.unref?.();
-      this.pending.set(id, { resolve, reject, timer });
-      this.write({ id, method, params });
-    });
-  }
-
-  private finish(id: number, outcome: Error | { value: unknown }) {
-    this.blame.delete(id);
-    const waiter = this.pending.get(id);
-    if (!waiter) return;
-    this.pending.delete(id);
-    clearTimeout(waiter.timer);
-    if (outcome instanceof Error) waiter.reject(outcome);
-    else waiter.resolve(outcome.value);
+    // Dispatch before returning to legacy callers. In particular, an update followed by another
+    // update sends both loads in order; a grant check just above a call gets no new async gap.
+    return Effect.runPromise(connection.request(id, plugin, timeout, () => {
+      connection.process.write(JSON.stringify({ id, method, params }) + "\n");
+    }));
   }
 
   // ------------------------------------------------------------------------------------------
@@ -289,6 +290,7 @@ export class PluginHostClient {
   }
 
   private start() {
+    this.cancelRestart();
     if (!this.node) {
       this.problem = "Node not found, so plugins' program parts can't run.";
       return;
@@ -296,30 +298,32 @@ export class PluginHostClient {
     this.problem = null;
     this.stopping = false;
     this.shutDown = false;
+    this.shuttingDown = null;
     mkdirSync(this.cwd, { recursive: true });
-    let child: HostProcess;
+    const node = this.node;
+    let connection: HostConnection | undefined;
     const handlers: HostHandlers = {
-      data: (chunk) => { if (this.process === child) this.read(chunk); },
-      stderr: (chunk) => { this.stderr = (this.stderr + chunk).slice(-8_000); },
-      exit: (code, signal) => this.exited(child, code, signal),
-      error: (error) => { this.problem = `The plugin host failed: ${error.message}`; },
+      data: (chunk) => { if (connection?.connected) this.read(connection, chunk); },
+      stderr: () => { /* Plugin output may contain secrets. */ },
+      exit: (code, signal) => { if (connection?.connected) this.exited(connection, code, signal); },
+      error: (error) => { if (connection?.connected) this.problem = `The plugin host failed: ${error.message}`; },
     };
     try {
-      child = this.node.launch
-        ? this.node.launch(this.script, this.cwd, this.environment(), handlers)
-        : this.spawnNode(this.node, handlers);
+      connection = Effect.runSync(HostConnection.acquire(() => {
+        const child = node.launch
+          ? node.launch(this.script, this.cwd, this.environment(), handlers)
+          : this.spawnNode(node, handlers);
+        if (child.pid < 0) throw new Error("It did not return a process.");
+        return child;
+      }, (pid) => { if (!node.launch) this.onPid(pid, false); }));
     } catch (error) {
       this.problem = `The plugin host failed to start: ${(error as Error).message}`;
       return;
     }
-    if (child.pid < 0) {
-      this.problem = "The plugin host failed to start.";
-      return;
-    }
-    this.process = child;
+    this.connection = connection;
     this.buffer = "";
-    if (!this.node.launch) this.onPid(child.pid, true);
-    this.log(`plugin host started pid ${child.pid}${this.node.launch ? " (utility process)" : ""}`);
+    if (!node.launch) this.onPid(connection.process.pid, true);
+    this.log(`plugin host started pid ${connection.process.pid}${node.launch ? " (utility process)" : ""}`);
   }
 
   /** The host as a Node child in its own process group (headless cores, BOTLING_NODE_PATH). */
@@ -339,46 +343,70 @@ export class PluginHostClient {
     return {
       pid: managed.pid,
       write: (line) => { const stdin = managed.child.stdin; if (!stdin.destroyed) stdin.write(line); },
-      terminate: (graceMs) => managed.terminate({ graceMs }),
+      terminate: async (graceMs) => {
+        const ended = await managed.terminate({ graceMs });
+        if (ended.alive) throw new Error("The plugin host process group is still alive.");
+      },
     };
   }
 
-  private exited(child: HostProcess, code: number | null, signal: string | null) {
-    if (!this.node?.launch) this.onPid(child.pid, false);
-    if (child !== this.process) return;
-    const blamed = new Set(this.blame.values());
-    this.process = null;
-    this.running = false;
-    this.loaded.clear();
-    this.events.clear();
-    for (const id of [...this.pending.keys()]) this.finish(id, new Error("The plugin host exited."));
-    if (this.stopping) {
-      if (!this.shutDown && this.specs.length) this.restart();
-      return;
-    }
+  private close(connection: HostConnection): Promise<void> {
+    if (this.connection !== connection) return Promise.resolve();
+    if (this.closing) return this.closing;
+    this.clearRegistration();
+    this.buffer = "";
+    // Scope.close does not wait for an already-started close. Share the first close result.
+    this.closing = Effect.runPromise(connection.dispose()).then(() => {
+      this.connection = null;
+      this.closing = null;
+      if (this.shutDown || !this.specs.length) return;
+      if (this.stopping) this.restart();
+      else this.scheduleRestart();
+    }, () => {
+      this.problem = "The plugin host did not stop.";
+      this.closing = null;
+      this.shuttingDown = null;
+      this.log("plugin host: termination could not be confirmed");
+      throw new Error(this.problem);
+    });
+    return this.closing;
+  }
+
+  private exited(connection: HostConnection, code: number | null, signal: string | null) {
+    const blamed = connection.blamedPlugins();
+    void this.close(connection).catch(() => { /* close reported the failure */ });
+    if (this.stopping) return;
     const status = signal ?? code ?? "?";
-    this.log(`plugin host exited (${status})${this.stderr ? `: ${this.stderr.slice(-400)}` : ""}`);
+    this.log(`plugin host exited (${status})`);
     if (!blamed.size) this.onPluginFailure(this.owner ?? null, `The plugin host exited (${status})`, false);
     for (const plugin of blamed) this.onPluginFailure(plugin, `The plugin host crashed while running it (${status})`, false);
-    if (this.stopping) return;
-    this.restarts++;
-    this.restartTimer = setTimeout(() => {
-      this.restartTimer = null;
-      if (!this.process && !this.stopping && this.specs.length) this.restart();
-    }, this.timing.restartDelay);
-    this.restartTimer.unref?.();
+    if (!this.stopping) this.restarts++;
+  }
+
+  private scheduleRestart() {
+    const wait = this.restartWait = new AbortController();
+    void Effect.runPromise(sleepUnref(this.timing.restartDelay), { signal: wait.signal }).then(() => {
+      if (this.restartWait !== wait) return;
+      this.restartWait = null;
+      if (!this.connection && !this.stopping && this.specs.length) this.restart();
+    }, () => { /* stopped during the delay */ });
+  }
+
+  private cancelRestart() {
+    this.restartWait?.abort();
+    this.restartWait = null;
   }
 
   private restart() {
     this.beforeRestart?.();
-    if (!this.process && !this.shutDown && this.specs.length) this.start();
+    if (!this.connection && !this.shutDown && this.specs.length) this.start();
   }
 
   private write(message: HostMessage) {
-    this.process?.write(JSON.stringify(message) + "\n");
+    if (this.connection?.connected) this.connection.process.write(JSON.stringify(message) + "\n");
   }
 
-  private read(chunk: string) {
+  private read(connection: HostConnection, chunk: string) {
     this.buffer += chunk;
     if (this.buffer.length > MAX_LINE && !this.buffer.includes("\n")) {
       this.log("plugin host: a line longer than 4 MB was dropped");
@@ -386,14 +414,14 @@ export class PluginHostClient {
       return;
     }
     let at: number;
-    while ((at = this.buffer.indexOf("\n")) >= 0) {
+    while (connection.connected && (at = this.buffer.indexOf("\n")) >= 0) {
       const line = this.buffer.slice(0, at);
       this.buffer = this.buffer.slice(at + 1);
-      if (line.trim() && line.length <= MAX_LINE) this.receive(line);
+      if (line.trim() && line.length <= MAX_LINE) this.receive(connection, line);
     }
   }
 
-  private receive(line: string) {
+  private receive(connection: HostConnection, line: string) {
     let raw: unknown;
     try { raw = JSON.parse(line); } catch { return; }
     const parsed = HostMessage.safeParse(raw);
@@ -404,17 +432,16 @@ export class PluginHostClient {
         const id = message.id;
         // The host asks the core for something: the core decides (index.ts), and answers once, to the process that
         // asked (M5-18c review: a host started after it died reuses the ids and would take the answer as its own).
-        const asker = this.process;
-        const answer = (reply: HostMessage) => { if (this.process === asker) this.write(reply); };
+        const answer = (reply: HostMessage) => { if (connection.connected) this.write(reply); };
         void Promise.resolve()
-          .then(() => this.onRequest(message.method!, message.params ?? null))
+          .then(() => connection.connected ? this.onRequest(message.method!, message.params ?? null) : null)
           .then((result) => answer({ id, result: result ?? null }))
           .catch((error) => answer({ id, error: { message: String((error as Error)?.message ?? error).slice(0, 2_000) } }));
       } else {
         this.notified(message.method, message.params ?? null);
       }
     } else if (message.id !== undefined) {
-      this.finish(message.id, message.error ? new Error(message.error.message) : { value: message.result ?? null });
+      connection.finish(message.id, message.error ? new Error(message.error.message) : { value: message.result ?? null });
     }
   }
 
@@ -444,6 +471,8 @@ export class PluginHostClient {
   }
 
   private async load() {
+    const connection = this.connection;
+    if (!connection?.connected || this.stopping) return;
     let result: unknown;
     const asked = this.specs;
     try { this.beforeLoad?.(); }
@@ -452,12 +481,22 @@ export class PluginHostClient {
     const loadStarted = Date.now();
     try {
       result = await this.request("load", { plugins: asked }, null, this.timing.load);
-    } catch (error) {
-      this.log(`plugin host: loading failed: ${(error as Error).message}`);
+    } catch {
+      this.log("plugin host: loading failed");
       return;
     }
+    if (!connection.connected) return;
     const failed = (result as { failed?: unknown })?.failed;
-    this.log(`plugin host: loaded in ${Date.now() - loadStarted} ms; per plugin ${JSON.stringify((result as { timings?: unknown })?.timings ?? {})}`);
+    const durations = (result as { timings?: unknown })?.timings;
+    const timings = new Map<string, number>();
+    if (durations && typeof durations === "object") {
+      const values = durations as Record<string, unknown>;
+      for (const { name } of asked) {
+        const ms = Object.hasOwn(values, name) ? values[name] : undefined;
+        if (typeof ms === "number" && Number.isFinite(ms) && ms >= 0) timings.set(name, ms);
+      }
+    }
+    this.log(`plugin host: loaded in ${Date.now() - loadStarted} ms; per plugin ${JSON.stringify(Object.fromEntries(timings))}`);
     // An older load's answer can arrive after a newer one's: it does not say what runs now (the newer one did), and a
     // failure it reports of code it asked for counts only while that code is still asked for (a failure is recorded
     // against the plugin's current files, so the older code's failure would turn off the newer code).
@@ -470,7 +509,7 @@ export class PluginHostClient {
       const tried = asked.find((spec) => spec.name === name);
       const now = this.specs.find((spec) => spec.name === name);
       if (tried && (!now || tried.fingerprint !== now.fingerprint || tried.main !== now.main)) {
-        this.log(`plugin host: ${name}'s older code failed after newer code was asked for (not recorded): ${typeof why === "string" ? why.slice(0, 500) : ""}`);
+        this.log(`plugin host: ${JSON.stringify(tried.name)}'s older code failed after newer code was asked for (not recorded)`);
         continue;
       }
       loaded.delete(name);
@@ -479,10 +518,11 @@ export class PluginHostClient {
     // Cleanups of unloaded plugins that threw, rejected or hung (the host's plugin kernel); logged, never counted as crashes.
     const unloadFailed = (result as { unloadFailed?: unknown })?.unloadFailed;
     for (const failure of Array.isArray(unloadFailed) ? unloadFailed : []) {
-      const { name, message } = (failure ?? {}) as { name?: unknown; message?: unknown };
-      this.log(`plugin host: a cleanup of ${typeof name === "string" ? name : "?"} failed: ${typeof message === "string" ? message.slice(0, 500) : ""}`);
+      const { name } = (failure ?? {}) as { name?: unknown };
+      const known = typeof name === "string" && asked.some((spec) => spec.name === name);
+      this.log(`plugin host: a cleanup of ${known ? JSON.stringify(name) : "?"} failed`);
     }
-    if (this.stopping) return;
+    if (!connection.connected || this.stopping) return;
     this.loaded = loaded;
     this.running = true;
     const early = this.early.splice(0).filter((event) => Date.now() - event.at < 30_000);
