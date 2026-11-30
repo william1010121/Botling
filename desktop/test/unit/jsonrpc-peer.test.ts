@@ -87,6 +87,7 @@ describe("JsonRpcPeer", () => {
     const a = peer.request("a").catch((error: Error) => error) as Promise<Error>;
     const b = peer.request("b").catch((error: Error) => error) as Promise<Error>;
     peer.close("engine exited");
+    expect(peer.pendingCount).toBe(0);
     expect((await a).message).toBe("engine exited");
     expect((await b).message).toBe("engine exited");
     await expect(peer.request("c")).rejects.toThrow("engine exited");
