@@ -15,4 +15,14 @@ export const shell: Record<keyof typeof en, Word> = {
   "shell.approval.allow": "允許並執行",
   "shell.approval.refused": "沒有允許這個指令：卡片已經變了或不見了。請關掉這個視窗，再從卡片重按一次。",
   "shell.approval.failed": "無法允許這個指令：{why}",
+  // discuss-text.ts
+  "shell.discuss.about": "開一個用完即丟的討論室（子 bot），離開時可選擇保留或刪除它的檔案",
+  "shell.discuss.closeTitle": "離開討論「{name}」？",
+  "shell.discuss.closeBody": "它的記憶、筆記、排程、成品、附件和進度檔可以一起刪除，也可以保留。對話紀錄一律保留。",
+  "shell.discuss.cancel": "取消",
+  "shell.discuss.keep": "保留並關閉",
+  "shell.discuss.keepTip": "關閉討論室，保留它的記憶、筆記、排程、成品、附件和進度檔",
+  "shell.discuss.delete": "刪除並關閉",
+  "shell.discuss.deleteTip": "關閉討論室，並刪除它的記憶、筆記、排程、成品、附件和進度檔；對話紀錄仍保留",
+  "shell.discuss.notDeleted": "討論已關閉，但有些檔案沒能刪除。",
 };

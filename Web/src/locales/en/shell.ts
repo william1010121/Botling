@@ -15,4 +15,14 @@ export const shell = {
   "shell.approval.allow": "Allow and run",
   "shell.approval.refused": "This command was not allowed: the card changed or is gone. Close this and try again from the card.",
   "shell.approval.failed": "Could not allow this command: {why}",
+  // discuss-text.ts
+  "shell.discuss.about": "Open a throw-away discussion room (a sub bot); on leaving, you choose to keep or delete its files",
+  "shell.discuss.closeTitle": "Leave the discussion \"{name}\"?",
+  "shell.discuss.closeBody": "Delete its memory, notes, routines, artifacts, attachments and progress files with it, or keep them. The conversation record stays either way.",
+  "shell.discuss.cancel": "Cancel",
+  "shell.discuss.keep": "Keep and close",
+  "shell.discuss.keepTip": "Close the room and keep its memory, notes, routines, artifacts, attachments and progress files",
+  "shell.discuss.delete": "Delete and close",
+  "shell.discuss.deleteTip": "Close the room and delete its memory, notes, routines, artifacts, attachments and progress files; the conversation record stays",
+  "shell.discuss.notDeleted": "The discussion is closed, but some of its files could not be deleted.",
 } as const satisfies Record<string, Word>;
