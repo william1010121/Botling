@@ -178,7 +178,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
     parts: { lead: web?.headerLead, header: <>{botCardButton(false)}{bottomControlsSlot}</>, bar: switchBar, alerts, page: storagePage, worker: workerBar, error: errorBar } } }}
     inline={[RAIL_SLOT]} legacy={(
     <LegacyShell client={client} store={store} view={view} web={web} bot={bot} rail={rail} railCollapsed={railCollapsed} rightFolded={rightFolded} takeover={takeover} pane={pane}
-      floatMemory={pane.floatMemory} runBuiltin={runBuiltin} ask={approval.ask} fail={fail}>
+      runBuiltin={runBuiltin} ask={approval.ask} fail={fail}>
       <AppDialogs client={client} view={view} bot={bot} dialogs={dialogs} settings={settings} subagent={{ moveSubagent, messageSubagent, stopSubagent }} pinned={pinned} togglePin={togglePin}
         runCommand={runCommand} closeSubBot={closeSubBot} removeBot={removeBot} fail={fail} setError={setError} approvalSheet={approval.sheet} onOpenBot={openBot} />
     </LegacyShell>

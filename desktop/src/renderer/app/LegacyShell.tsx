@@ -5,7 +5,6 @@ import type { WebChrome } from "../app-shared";
 import type { useApprovalSheet } from "../ApprovalSheet";
 import { BrowserPane } from "../BrowserPane";
 import { ColumnDivider } from "../ColumnDivider";
-import type { useFloatMemory } from "../FloatingChat";
 import { Icon, isIconName } from "../icons";
 import { PanelFrame, type BuiltinRunner } from "../Plugins";
 import { browserPlugins } from "../browser-slot";
@@ -27,7 +26,6 @@ export interface LegacyShellProps {
   rightFolded: boolean;
   takeover: Takeover | null;
   pane: ReturnType<typeof useBrowserPane>;
-  floatMemory: ReturnType<typeof useFloatMemory>;
   runBuiltin: BuiltinRunner;
   ask: ReturnType<typeof useApprovalSheet>["ask"];
   fail: (failure: unknown) => void;
@@ -36,8 +34,8 @@ export interface LegacyShellProps {
 }
 
 /** The page as the shell frame draws it: its layout (rail, chat column, browser pane, right panel), with a `<RegionSlot>` where each region sits. */
-export function LegacyShell({ client, store, view, web, bot, rail, railCollapsed, rightFolded, takeover, pane, floatMemory, runBuiltin, ask, fail, children }: LegacyShellProps) {
-  const { browserState, paneOpen, browserFull, miniChat, setMiniChat, browserDocked, browserFloat, stripLine } = pane;
+export function LegacyShell({ client, store, view, web, bot, rail, railCollapsed, rightFolded, takeover, pane, runBuiltin, ask, fail, children }: LegacyShellProps) {
+  const { browserState, paneOpen, browserFull, miniChat, setMiniChat, floatMemory, browserDocked, browserFloat, stripLine } = pane;
   return (
     <div className={`shell${paneOpen ? " browser-on" : ""}${browserFull ? " browser-full" : ""}${browserDocked ? " browser-mini" : ""}${browserFloat ? " browser-float" : ""}`}
       data-ready={view.ready ? "1" : "0"}>
