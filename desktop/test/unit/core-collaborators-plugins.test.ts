@@ -10,14 +10,16 @@ import type { ChatRecord } from "../../src/core/store/records";
 import { ContractError } from "../../src/contract";
 
 /** A host with exactly the members of `H`: a missing or an extra member is a type error here, the values are only doubles. */
-function hostOf<H>(members: Record<keyof H, unknown>): H { return members as unknown as H; }
+function hostOf<H>(members: Record<keyof H, unknown>): H { return members as H; }
 
 const profile = (id: string, extra: Partial<BotProfile> = {}): BotProfile => ({
   id, name: `Bot ${id}`, role: "bot", avatar: "a", folder: `/nowhere/${id}`, memoryPath: "memory.md", storeDir: `/nowhere/${id}/.bot`,
   tools: [], job: null, problem: null, instructions: null, ...extra,
 });
 /** The one place a bot double is made: only what the collaborator under test reads. */
-const botDouble = (id: string, extra: object = {}, role: BotProfile["role"] = "bot"): Bot => ({ id, profile: profile(id, { role }), awake: true, ...extra }) as unknown as Bot;
+const botDouble = (id: string, extra: object = {}, role: BotProfile["role"] = "bot"): Bot => ({ id, profile: profile(id, { role }), awake: true, ...extra }) as Bot;
+
+const record = (text: string) => ({ text, role: "assistant" }) as ChatRecord;
 
 describe("CorePluginSide on PluginSideHost", () => {
   function sideHost() {
@@ -83,7 +85,7 @@ describe("CorePluginSide on PluginSideHost", () => {
     const side = new CorePluginSide(host);
     const child = botDouble("C1");
     (child.profile as { parent?: string }).parent = "B1";
-    side.replied(child, { text: "hi", role: "assistant" } as unknown as ChatRecord);
+    side.replied(child, record("hi"));
     expect(calls.replied).toHaveBeenCalledWith({ id: "out-C1", name: "Bot C1", role: "bot", awake: true }, "hi");
     expect(calls.subBotReplied).toHaveBeenCalledWith(child);
     expect(calls.receiveBotMention).toHaveBeenCalledTimes(1);
@@ -94,14 +96,14 @@ describe("CorePluginSide on PluginSideHost", () => {
   it("the main bot's reply delivers the inboxes; Maintainer's reply is settled while it is the active plugin writer, and not after", () => {
     const { host, bots, calls } = sideHost();
     const side = new CorePluginSide(host);
-    side.replied(botDouble("main-1", {}, "main"), { text: "x", role: "assistant" } as unknown as ChatRecord);
+    side.replied(botDouble("main-1", {}, "main"), record("x"));
     expect(calls.deliverInboxes).toHaveBeenCalledTimes(1);
 
     const maintainer = botDouble("maintainer", { view: () => ({ working: false }), views: { subagentsAtWork: false } });
     bots.set("maintainer", maintainer);
     let during: string | null = "unset";
     calls.settle.mockImplementation(() => { during = side.activePluginWriter(); });
-    side.replied(maintainer, { text: "done", role: "assistant" } as unknown as ChatRecord);
+    side.replied(maintainer, record("done"));
     expect(calls.settle).toHaveBeenCalledTimes(1);
     expect(during).toBe("maintainer");
     expect(side.activePluginWriter()).toBeNull();
