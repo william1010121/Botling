@@ -8,6 +8,15 @@ release is a `v<version>` tag and is published as GitHub's Latest; a Botling 3 r
 installs stay on `v3` and never see it. The app keeps the name "Botling 3" for 4.0.0 (product name, app id and data
 folder unchanged).
 
+## 4.0.0
+
+- **4.x has its own update channel.** A 4.x release is a `v4.x.y-v4` tag and its update feed is `v4-mac.yml`. Installed 3.x apps stay on the `v3` channel and will not update themselves to 4.x; the first 4.x install is manual, and a 4.x app then follows `v4`.
+- **The app is still called "Botling 3".** The product name, app id and data folder are unchanged, so your bots and settings carry over; the 4.0.0 download is `Botling-3-4.0.0-mac-arm64.zip`.
+- **Routine schedules read the same way everywhere.** The task list and the routine chip now share one cron reader, so a malformed schedule (for example `*/0 * * * *` or `0x5`) is left as written instead of being described as "Every 0 min" or fired.
+- **Plugin host and Codex/Claude connections are stricter about their input.** Output lines are read with one reader that skips blank lines, caps each line (Codex model list: 8 MiB), and answers a request it does not know with "Method not found" instead of dropping the skills probe.
+- **Plugin API:** the `cards.*` methods are declared once in a table; the plugin API version is unchanged.
+- **Internal.** Large core and app files were split into smaller named parts with narrow interfaces, engines are asked by capability instead of by name, there is one SQLite entry point, and dead tests and tooling were removed; the interface looks and behaves the same. The docs now match the real release scripts (`docs/release-v3.md`), the remote `botlingd` design is in `docs/remote-server-ssh.md`, and `npm run lint` checks code-structure rules in CI.
+
 ## 3.3.0
 
 - Chat plugins can mount content above the messages or composer with plugin API 2.9. The Board uses the composer edge for its existing pin strip.
