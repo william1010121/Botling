@@ -105,7 +105,7 @@ it("admits only active coordinator calls from ordinary turns", async () => {
   bot.turn = turn;
   const call = () => bot.workers.botTool("app_pipeline_status", {});
   expect(await call()).toBe("admitted");
-  expect(route).toHaveBeenCalledWith(id, "app_pipeline_status", {}, expect.any(Function));
+  expect(route).toHaveBeenCalledWith(id, "app_pipeline_status", {}, expect.any(Function), turn.id);
 
   const refused = async () => { await expect(call()).rejects.toThrow("active coordinator"); };
   try {

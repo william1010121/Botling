@@ -11,7 +11,8 @@ import { TEST_TRACE_QUERY } from "../../test-trace";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { cardImageOf } from "../../contract/attachment-url";
 import { bindingsFor, commandBindings } from "../../contract/shortcuts";
-import { type ApprovalAskView, type BotView } from "../../contract";
+import type { WorkflowStatus } from "../../contract/workflow";
+import { Command, type ApprovalAskView, type BotView } from "../../contract";
 import { Client, RequestFailed } from "../client";
 import { DELIVERY_UNCONFIRMED } from "../delivery";
 import { WorkspaceStore } from "../store";
@@ -20,7 +21,7 @@ import { composerModelChange } from "./composer-model-keys";
 import { chatPlugins, useChatSlotsVersion } from "../chat-slot";
 import { chatLinkOffered, keybindingsOf, offered, type PluginMenu } from "../plugin-commands";
 import { ChatStateChannel } from "../chat-state-channel";
-import { CHAT_ORIGIN, CHAT_PAGE, CHAT_FRAME_ALLOW, CHAT_SANDBOX, CHAT_TARGET, type FrameMessage, type ShellMessage } from "./protocol";
+import { WEB, CHAT_ORIGIN, CHAT_PAGE, CHAT_FRAME_ALLOW, CHAT_SANDBOX, CHAT_TARGET, type FrameMessage, type ShellMessage } from "./protocol";
 import { newSinceMark, withNewSince } from "../sub-bot-nav";
 import { askOwnerText, askReference, type AskWorker } from "../worker-panel";
 import { currentSource, runChatCard } from "../card-approval";
@@ -105,6 +106,7 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     });
     // Back in a project bot from its sub bot: "New while you were in Release" over what came meanwhile.
     if (!current.subagent) {
+      state.workflowEnabled = !WEB && !bot.problem && !!bot.folder && !bot.ephemeral;
       state.messages = withNewSince(state.messages, newSinceMark(leaveMarks.current[bot.id], state.messages), (id, text) => ({
         id, role: "divider", text, stamp: null, avatar: null, choices: null, chosen: null, answer: null, open: false,
         attachments: null, replyTo: null, replyPreview: null, openable: false, reactionEnabled: false }));
@@ -260,6 +262,28 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     const receive = (message: FrameMessage | null) => {
       if (!message || typeof message !== "object") return;
       const chat = store.getView().chat;
+      if (message.botling === "workflow") {
+        if (WEB || typeof message.id !== "string") return;
+        const reply = (status?: WorkflowStatus, error?: string) =>
+          postToChat({ botling: "workflowReply", id: message.id, status, error });
+        const parsed = Command.safeParse(message.command);
+        if (!parsed.success || !chat || store.getView().subagent) { reply(undefined, "The workflow chat is unavailable."); return; }
+        const command = parsed.data;
+        switch (command.type) {
+          case "workflow.plan":
+          case "workflow.status":
+          case "workflow.action": {
+            if (command.botId !== chat.botId) { reply(undefined, "The workflow chat has changed."); return; }
+            const result: Promise<WorkflowStatus | undefined> = command.type === "workflow.plan"
+              ? client.request(command).then(() => undefined)
+              : client.request<"workflow.status" | "workflow.action">(command);
+            void result.then(status => reply(status), error =>
+              reply(undefined, error instanceof RequestFailed ? error.error.message : "The workflow request failed."));
+            return;
+          }
+          default: return;
+        }
+      }
       if (message.botling === "stop") {
         // Every turn under way (with two heads, both may work).
         const runs = chat?.runs?.length ? chat.runs : chat?.running ? [chat.running] : [];

@@ -47,6 +47,12 @@ const call = (name: string) => ({ type: "plugins.call", name, method: "m", param
 const byId = (type: string, id: string) => ({ type, id, botId: BOT, messageId: "m", tabId: "t", url: "https://x.test/" }) as unknown as Command;
 const PLUGIN_GRANT = { type: "plugin.grant", plugin: "my.plugin", codeHash: H1, tier: "write", reads: [], requests: [] } as Command;
 
+it("refuses attempts by an installed plugin to approve a workflow", () => {
+  const command = { type: "workflow.action", botId: "00000000-0000-4000-8000-000000000001",
+    request: "00000000-0000-4000-8000-000000000002", action: "approve" } as const;
+  expect(grantAllows({ ...row(), author: "builtin" }, via(), command, NAME).ok).toBe(false);
+});
+
 describe("2026-11-16 trust model: grantAllows (pure)", () => {
   it("an uninstalled plugin is refused: no row, or a row with no approval record (a bot or a copied folder put it there)", () => {
     expect(grantAllows(null, via(), send(), NAME)).toEqual({ ok: false, detail: `plugin my.plugin is not installed on ${NAME}` });

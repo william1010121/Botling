@@ -3,6 +3,8 @@
 // checks who sent a message (`event.source`) and its origin, so a card frame inside the chat frame
 // cannot pass for either.
 import type { ChatState, StatePatch } from "../../../../Web/src/types";
+import type { Command } from "../../contract";
+import type { WorkflowStatus } from "../../contract/workflow";
 import type { WebPluginSpecView } from "../../contract";
 import type { FrameExtras } from "../payload";
 
@@ -32,6 +34,7 @@ export const CHAT_FRAME_ALLOW = WEB ? "clipboard-write; fullscreen" : "fullscree
 export type FrameMessage =
   /** Something the chat page posted for "the app" (`Action` in Web/src/types.ts). */
   | { botling: "action"; reportPreview?: boolean; linkSource?: "user" | "component"; linkExternal?: boolean; linkMessageId?:string; linkPinId?:string; action: { type: string; [key: string]: unknown } }
+  | { botling: "workflow"; id: string; command: Extract<Command, { type: `workflow.${string}` }> }
   /** The Stop button the desktop adds to the input box. */
   | { botling: "stop" }
   /** Launch focus recovery belongs only to the composer until the user chooses another control. */
@@ -98,6 +101,7 @@ export type ShellMessage =
   /** What a plugin's program part pushed (`ui.emit`) to the right panel's page opened for it (`ccb.on`). */
   | { botling: "pluginEvent"; plugin: string; name: string; data: unknown }
   /** A component's `ccb.runDetail` answer (`ccb.detailReply`). */
+  | { botling: "workflowReply"; id: string; status?: WorkflowStatus; error?: string }
   | { botling: "detailReply"; requestID: number; ok: boolean; value: string }
   /** The cursor back in the input box (after the left column's search; `ccb.focus`). */
   | { botling: "focus" }

@@ -4,7 +4,7 @@
 //  - the skills are found in the sources in order, only with a SKILL.md; the Claude plugin folder is made for the bot that has them and no other;
 //  - the text: the special skills are the very last lines of a v2 text, everything before them is byte for byte the text without them, and without
 //    skills (or for any other engine) nothing about them is in the text;
-//  - the common skill default is ego-browser and clean-flowchart and nothing else.
+//  - the default common skill list agrees with the seed script.
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -200,8 +200,8 @@ describe("the text", () => {
 });
 
 describe("the common skill default", () => {
-  it("is ego-browser and clean-flowchart, and nothing else", () => {
-    expect([...COMMON_SKILLS_DEFAULT]).toEqual(["ego-browser", "clean-flowchart"]);
+  it("is ego-browser, clean-flowchart and crazy-scientist-hillclimb", () => {
+    expect([...COMMON_SKILLS_DEFAULT]).toEqual(["ego-browser", "clean-flowchart", "crazy-scientist-hillclimb"]);
   });
   it("is what scripts/seed-common-skills.sh puts in <data>/common-skills (and no other skill name)", () => {
     const script = readFileSync(join(__dirname, "..", "..", "scripts", "seed-common-skills.sh"), "utf8");
@@ -297,7 +297,7 @@ describe("scripts/seed-common-skills.sh", () => {
     expect(readFileSync(join(link, "SKILL.md"), "utf8")).toContain("name: ego-browser");
     expect(owner.length).toBeGreaterThan(0);
   });
-  it("leaves an entry that is already there as it is, and puts nothing but the two defaults in", () => {
+  it("leaves existing entries as they are and adds the missing bundled skill", () => {
     const { home, data, run } = setup();
     symlinkSync(join(home, "owner", "ego-browser"), join(home, ".claude", "skills", "ego-browser"));
     mkdirSync(join(data, "common-skills", "clean-flowchart"), { recursive: true });
@@ -310,7 +310,13 @@ describe("scripts/seed-common-skills.sh", () => {
     expect(out.status, out.stderr).toBe(0);
     expect(readFileSync(join(data, "common-skills", "clean-flowchart", "SKILL.md"), "utf8")).toBe("mine");
     expect(readFileSync(join(data, "common-skills", "ego-browser", "SKILL.md"), "utf8")).toBe("kept");
-    expect(readdirSync(join(data, "common-skills")).sort()).toEqual(["clean-flowchart", "ego-browser"]);
+    expect(readdirSync(join(data, "common-skills")).sort()).toEqual([...COMMON_SKILLS_DEFAULT].sort());
+    const rel = join("crazy-scientist-hillclimb", "SKILL.md");
+    const installed = join(data, "common-skills", rel);
+    expect(readFileSync(installed)).toEqual(readFileSync(join(__dirname, "..", "..", "common-skills", rel)));
+    writeFileSync(installed, "custom hillclimb");
+    expect(run().status).toBe(0);
+    expect(readFileSync(installed, "utf8")).toBe("custom hillclimb");
     expect(out.stdout).toContain("left as it is");
   });
   it("copies the account-synced clean-flowchart, and a dry run writes nothing", () => {
@@ -332,5 +338,20 @@ describe("scripts/seed-common-skills.sh", () => {
     expect(existsSync(join(data, "common-skills"))).toBe(false);
     expect(spawnSync("bash", [script, join(data, "missing")], { encoding: "utf8" }).status).toBe(2);
     expect(execFileSync("bash", ["-n", script]).length).toBe(0);
+  });
+  it("preserves a symlink entry and refuses to seed through a symlinked common folder", () => {
+    const { data, run } = setup();
+    const common = join(data, "common-skills"), elsewhere = temp();
+    symlinkSync(elsewhere, common, "dir");
+    expect(run().status).toBe(1);
+    expect(readdirSync(elsewhere)).toEqual([]);
+    rmSync(common);
+    mkdirSync(common);
+    const dangling = join(common, "crazy-scientist-hillclimb");
+    const missing = join(elsewhere, "missing");
+    symlinkSync(missing, dangling, "dir");
+    expect(run().status).toBe(0);
+    expect(readlinkSync(dangling)).toBe(missing);
+    expect(readdirSync(elsewhere)).toEqual([]);
   });
 });

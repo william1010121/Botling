@@ -55,6 +55,8 @@ await Promise.all([
   // The first-party plugins (builtin-plugins/: ccb-latex, botling.cards, botling.design), shipped beside app.asar.
   buildBuiltinPlugins({ root: here, outdir: join(out, "builtin-plugins") }),
 ]);
+// The bundled defaults botlingd seeds (also shipped beside app.asar).
+cpSync(join(here, "common-skills"), join(out, "common-skills"), { recursive: true });
 // Standalone Markdown pages embed KaTeX fonts under their existing no-network policy.
 const katexDist = join(here, "node_modules/katex/dist");
 const markdownKatex = join(out, "markdown/katex");

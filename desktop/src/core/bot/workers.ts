@@ -466,8 +466,8 @@ export class BotWorkers {
       const active = this.turn;
       const current = () => !!active?.open && this.turn === active && !active.plugin && !active.guest &&
         active.origin !== "tidy" && !this.shuttingDown;
-      if (caller !== "coordinator" || !this.options.pipelineTool || !current()) throw new Error("Pipeline tools require an active coordinator.");
-      return this.options.pipelineTool(name, args, current);
+      if (caller !== "coordinator" || !active || !this.options.pipelineTool || !current()) throw new Error("Pipeline tools require an active coordinator.");
+      return this.options.pipelineTool(name, args, current, active.id);
     }
     if (name === LIST_MODELS_TOOL) {
       if (caller !== "coordinator" || this.turn?.plugin) throw new Error("Model discovery requires a coordinator outside a plugin turn.");
