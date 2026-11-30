@@ -96,3 +96,41 @@ describe("ENGINE_CAPABILITIES members that replaced engine-name comparisons in c
     expect(ENGINES.filter((e) => ENGINE_CAPABILITIES[e].workersRunIn === "own-process")).toEqual(["claude"]);
   });
 });
+
+// The members the rest of core, prompt-arch and the server will read (card E10-0; cards E10a, E10b, E11a do the reading).
+// Each row is the comparison it will replace, written out as the old predicate, so a changed value fails here before it
+// changes which engine gets which behavior.
+describe("ENGINE_CAPABILITIES members that will replace engine-name comparisons outside core/bot", () => {
+  const replaced: Record<string, { member: (e: Engine) => unknown; was: (e: Engine) => unknown }> = {
+    "artifactTool (prompt-arch/context.ts publishing)": { member: (e) => ENGINE_CAPABILITIES[e].artifactTool, was: (e) => !(e === "codex" || e === "agy") },
+    "specialSkills (server/send.ts, fragments/v2.ts v2.bot-skills)": { member: (e) => ENGINE_CAPABILITIES[e].specialSkills, was: (e) => e === "claude" },
+    "singleActionApprovals (bot/context.ts)": { member: (e) => ENGINE_CAPABILITIES[e].singleActionApprovals, was: (e) => e === "agy" },
+    "readsOwnMemory (bot/decisions.ts withSavedMemory, bot/delivery.ts wakeLine)": { member: (e) => ENGINE_CAPABILITIES[e].readsOwnMemory, was: (e) => e === "claude" },
+    "imagePathAnyType (bot/delivery.ts)": { member: (e) => ENGINE_CAPABILITIES[e].imagePathAnyType, was: (e) => e === "codex" },
+    "resumesAfterExit (bot/head-events.ts)": { member: (e) => ENGINE_CAPABILITIES[e].resumesAfterExit, was: (e) => e === "agy" },
+    "routeNeedsEnabledHead (bot/context.ts allowsEngineRoute)": { member: (e) => ENGINE_CAPABILITIES[e].routeNeedsEnabledHead, was: (e) => e === "agy" },
+    "routesDecisionAnswers (bot/decisions.ts resolveDecision)": { member: (e) => ENGINE_CAPABILITIES[e].routesDecisionAnswers, was: (e) => e === "claude" || e === "codex" },
+    "handoffAskable (server/agents.ts)": { member: (e) => ENGINE_CAPABILITIES[e].handoffAskable, was: (e) => e === "codex" },
+    "rateLimitSnapshotWhole (core/usage.ts note)": { member: (e) => ENGINE_CAPABILITIES[e].rateLimitSnapshotWhole, was: (e) => e === "codex" },
+    "monitorChipFromRecord (bot/head-events.ts monitorStateOf)": { member: (e) => ENGINE_CAPABILITIES[e].monitorChipFromRecord, was: (e) => e === "codex" },
+  };
+  for (const [name, { member, was }] of Object.entries(replaced)) {
+    it(`${name} gives every engine the answer the old comparison gave`, () => {
+      for (const engine of ENGINES) expect(member(engine), engine).toBe(was(engine));
+    });
+  }
+
+  it("has a row in this file for every boolean member added by E6 and E10-0 plus the earlier contract flags", () => {
+    const known = new Set([
+      "inTurnSteer", "workerAdapterSteers", "effortLevels", "externalMcpOptIn", "quotaProbe", "isolatedGit", "drawsComponents",
+      "workspaceWrite", "toolTransport", "appWorkers", "workersRunIn", "pluginWorkers", "nativeSubagents", "launchPromptFixed",
+      "promptCacheWindow", "launchCarriesUserRules", "restartReconcilesWorkers", "reportTurnFollowsTidy", "keepsConversationRecord",
+      ...Object.keys(replaced).map((row) => row.split(" ")[0]!),
+    ]);
+    for (const engine of ENGINES) expect(Object.keys(ENGINE_CAPABILITIES[engine]).filter((key) => !known.has(key)), engine).toEqual([]);
+  });
+
+  it("agrees with HEAD_CAPABILITIES on whether words join a turn under way", () => {
+    for (const engine of ENGINES) expect(HEAD_CAPABILITIES[engine].steer !== "none", engine).toBe(ENGINE_CAPABILITIES[engine].inTurnSteer);
+  });
+});
