@@ -62,12 +62,12 @@ function fixture() {
     service.activate();
     return service;
   };
-  start();
+  const initial = start();
   cleanups.push(async () => { await service.close(); rmSync(root, { recursive: true, force: true }); });
   const tool = (name: PipelineTool, args: Record<string, unknown>, id = "owner", current = () => true) =>
     service.tool(id, name, args, current) as Promise<Result>;
   return {
-    root, data, workspace, cards, started, stops, reports, owner, tool, service,
+    root, data, workspace, cards, started, stops, reports, owner, tool, service: initial,
     prepare: (...steps: (ReturnType<typeof step> & { access?: "read" | "write" })[]) => tool("app_pipeline_preflight", { spec: { version: 1, steps } }),
     waitStart(id: string) { const waiting = deferred<void>(); ways.set(id, waiting); return waiting.promise; },
     async restart(beforeRestore?: () => void) { await service.close(); beforeRestore?.(); return start(); },
