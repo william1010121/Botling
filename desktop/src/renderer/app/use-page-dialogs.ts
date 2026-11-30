@@ -23,5 +23,6 @@ export function useRailDialogs() {
   const [subBotMenu, setSubBotMenu] = useState<{ botId: string; x: number; y: number } | null>(null);
   const [closingSubBot, setClosingSubBot] = useState<BotView | null>(null);
   const [picking, setPicking] = useState<{ botId: string; ids: string[] } | null>(null);
-  return { makingBot, setMakingBot, creating, setCreating, menu, setMenu, agentMenu, setAgentMenu, removing, setRemoving, subBotMenu, setSubBotMenu, closingSubBot, setClosingSubBot, picking, setPicking };
+  return { makingBot, setMakingBot, creating, setCreating, menu, setMenu, agentMenu, setAgentMenu, removing, setRemoving, subBotMenu, setSubBotMenu, closingSubBot, setClosingSubBot, picking,
+    setPicking };
 }

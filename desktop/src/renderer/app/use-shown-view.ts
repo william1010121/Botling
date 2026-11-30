@@ -11,7 +11,8 @@ import { useTabPicks } from "../app-hooks";
  * What the main area shows for the bot on screen: its chat, the worker watched, the plugin takeover, the main tabs and the one picked (a
  * plugin's tab, Storage, the whiteboard or Chat). `chatSlots` is the `main/tab` slot's version: the tabs are read again when it changes.
  */
-export function useShownView(client: Client, store: WorkspaceStore, view: WorkspaceView, web: WebChrome | undefined, chatSlots: number, whiteboardOn: boolean, setError: (message: string | null) => void) {
+export function useShownView(client: Client, store: WorkspaceStore, view: WorkspaceView, web: WebChrome | undefined, chatSlots: number, whiteboardOn: boolean,
+  setError: (message: string | null) => void) {
   const chat = view.chat;
   const results = useMemo<ResultView[]>(() => (chat ? resultLinks(chat.messages) : []), [chat]);
   const watching = view.subagent?.id ?? null;
