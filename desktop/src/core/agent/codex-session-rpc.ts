@@ -353,9 +353,12 @@ export class CodexSessionRpc {
         return [initialized, this.startThread()];
       }
       case "nativeSkills": {
-        const nativeHillclimb = !error && Array.isArray(result?.data) && result.data.some(entry =>
-          Array.isArray(entry?.skills) && entry.skills.some(skill =>
-            skill?.name === HILLCLIMB_SKILL && skill.scope === "user" && skill.enabled === true));
+        const data: unknown = result?.data;
+        const nativeHillclimb = !error && Array.isArray(data) && data.some(entry => {
+          const skills: unknown = entry?.skills;
+          return Array.isArray(skills) && skills.some(skill =>
+            skill?.name === HILLCLIMB_SKILL && skill.scope === "user" && skill.enabled === true);
+        });
         const roots = this.config.skillRoots ?? [];
         const extraRoots = nativeHillclimb ? withoutSharedHillclimb(roots, call.common) : roots;
         if (!extraRoots.length) return [this.startThread()];
