@@ -84,8 +84,8 @@ describe("JsonRpcPeer", () => {
 
   it("close(reason) rejects every pending request, refuses new ones and ignores later data", async () => {
     const { peer, written, reply } = setup();
-    const a = peer.request("a").catch(error => error);
-    const b = peer.request("b").catch(error => error);
+    const a = peer.request("a").catch((error: Error) => error) as Promise<Error>;
+    const b = peer.request("b").catch((error: Error) => error) as Promise<Error>;
     peer.close("engine exited");
     expect((await a).message).toBe("engine exited");
     expect((await b).message).toBe("engine exited");
