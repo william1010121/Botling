@@ -56,3 +56,8 @@ export function botWorkerAdmit(bot: Bot): WorkerAdmit {
 export function workerCoreRecords(core: WorkerCore): Map<string, WorkerLedgerRecord> {
   return foreign<{ records: Map<string, WorkerLedgerRecord> }>(core).records;
 }
+
+/** `Bot.prototype.onSubagentItem` is `private`: a test calls it with a partial `this` (the few members it reads). Pass `Bot.prototype` as `proto`. */
+export function onSubagentItem(proto: Bot, self: object, event: unknown): void {
+  foreign<{ onSubagentItem(this: object, event: unknown): void }>(proto).onSubagentItem.call(self, event);
+}
