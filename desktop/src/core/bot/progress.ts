@@ -3,15 +3,39 @@ import type { BotView } from "../../contract";
 import type { CodexItem } from "../agent/codex";
 import { ReplyText } from "../agent/stream";
 import { API_RETRY_NOTE, apiRetryDelays, apiRetryText } from "../api-retry";
-import type { Bot, Status } from "../bot";
+import type { Status } from "../bot";
+import type { Engine } from "../heads";
 import { WARM_WINDOW_MS, restoredText, resumeMode, resumeNote, type CutOff, type Outage } from "../network-resume";
-import { fromSwiftDate as fromSwiftDateMs, newId, toSwiftDate } from "../store/records";
+import type { HeadState } from "../store/bot-store";
+import { fromSwiftDate as fromSwiftDateMs, newId, toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotContext } from "./context";
 import type { Turn } from "./types";
 import { subagentOf } from "./view-functions";
 
+/** What BotProgress needs from the `Bot` it belongs to (CB2): 16 members. `Bot` satisfies it by passing `this`. */
+export interface ProgressHost {
+  // the head and the turn under way
+  readonly head: { readonly running: boolean } | null;
+  readonly session: HeadState;
+  readonly turn: Turn | null;
+  readonly shuttingDown: boolean;
+  readonly problem: string | null;
+  readonly tidying: boolean;
+  readonly approvals: ReadonlyMap<string, unknown>;
+  readonly headRun: { sessionResumed(sessionId: string): void };
+  readonly decisions: { withSavedMemory(prompt: string): { words: string; briefed: string[] } };
+  clearIdle(): void;
+  checkSettingsHold(): void;
+  // the chat: what it says, and the turns it hands the head
+  add(record: ChatRecord, options?: { archive?: boolean }): void;
+  bumpUnread(): void;
+  updated(): void;
+  deliverTo(head: Engine, words: string, userId: string | null, extra?: Partial<Pick<Turn, "origin" | "briefed">>): Pick<Turn, "relayTo">;
+  finishTurn(turn: Turn, status: Status, error?: string): void;
+}
+
 export class BotProgress {
-  constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
+  constructor(private readonly host: ProgressHost, private readonly ctx: BotContext) {}
 
   // ---- Bridge: shared names from `BotContext`, Bot-owned names from `Bot` ----
   private get peers() { return this.ctx.peers; }
@@ -31,8 +55,8 @@ export class BotProgress {
   private clearIdle() { this.host.clearIdle(); }
   private updated() { this.host.updated(); }
   private checkSettingsHold() { this.host.checkSettingsHold(); }
-  private add(...a: Parameters<Bot["add"]>) { return this.host.add(...a); }
-  private deliverTo(...a: Parameters<Bot["deliverTo"]>) { return this.host.deliverTo(...a); }
+  private add(...a: Parameters<ProgressHost["add"]>) { return this.host.add(...a); }
+  private deliverTo(...a: Parameters<ProgressHost["deliverTo"]>) { return this.host.deliverTo(...a); }
   private withSavedMemory(prompt: string) { return this.host.decisions.withSavedMemory(prompt); }
   private finishTurn(turn: Turn, status: Status, error?: string) { this.host.finishTurn(turn, status, error); }
   private bumpUnread() { this.host.bumpUnread(); }
