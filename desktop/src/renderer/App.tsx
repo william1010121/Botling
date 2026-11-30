@@ -37,7 +37,7 @@ import { StorageTab } from "./StorageTab";
 import { BotSettings, SettingsSheet, type SettingsSection } from "./Settings";
 import { TaskDetails } from "./TaskDetails";
 import { idleList } from "./rail-idle";
-import { markViewed, readViewedWorkers, seenInChat } from "./rail-workers";
+import { markViewed, readViewedWorkers } from "./rail-workers";
 import { SubBotNav } from "./SubBotNav";
 import { flashMs, headerNav, leaveMark, movePinned, newSubBotAsk, NEW_SINCE_PREFIX, pinnedTarget, rememberRoom, roomStep, togglePinned, type LastRooms } from "./sub-bot-nav";
 import { useAppKeys, useBottomControls, useBuiltinRunner, useTabPicks } from "./app-hooks";
@@ -167,7 +167,7 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
     changeLayout((current) => ({ idleBots: idleList(current.idleBots.filter((id) => store.getView().bots.some((candidate) => candidate.id === id)), botId, away) }));
   }, [changeLayout, store]);
   // Finished workers you opened (the left column's worker lists, rail-workers.ts).
-  const [viewedWorkers, setViewedWorkers] = useState<ReadonlySet<string>>(() => readViewedWorkers());
+  const [viewedWorkers, setViewedWorkers] = useState(readViewedWorkers);
   // Navigation v5: the Sub bots menu left of Chat | Storage (⌘⇧S), and ⌘[ / ⌘] between a project bot and the
   // sub bot last shown under it (kept for this window only, never in a bot's context).
   const [subBotsOpen, setSubBotsOpen] = useState(false);
@@ -304,11 +304,14 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   // and opening a failed one counts as seen.
   const shownWorker = useMemo(() => watchedWorker(bot, view.subagent ?? null), [bot, view.subagent]);
   useEffect(() => { if (shownWorker?.status === "failed") seeWorker(shownWorker.id); }, [shownWorker?.id, shownWorker?.status, seeWorker]);
-  // A finished worker opened in the main area is viewed: its blue dot goes, and it leaves the list once you move on.
-  useEffect(() => { if (shownWorker && shownWorker.status !== "running") setViewedWorkers(markViewed(shownWorker.id)); }, [shownWorker?.id, shownWorker?.status]);
-  // A bot's chat open counts its finished workers' reports as seen: they leave the list (a sub bot's, in its own chat).
-  const seenNow = !watching && bot ? seenInChat(bot, viewedWorkers) : [];
-  useEffect(() => { if (seenNow.length) setViewedWorkers(markViewed(...seenNow)); }, [seenNow.join(",")]);
+  // Opening a finished worker or its owner's chat counts the completion on screen as seen.
+  useEffect(() => {
+    if (!bot || (watching && !shownWorker)) return;
+    // The owner chat acknowledges reports. A worker explicitly restored to the rail stays there until opened.
+    const rows = shownWorker ? [shownWorker] : bot.subagentRows.map((row) => row.unsettledAt === null ? row : { ...row, unsettledAt: null });
+    const viewed = markViewed(viewedWorkers, bot.id, rows);
+    if (viewed !== viewedWorkers) setViewedWorkers(viewed);
+  }, [bot, shownWorker, watching, viewedWorkers]);
   useEffect(() => {
     setWorkersMenu(workersMenuAfterMove(workersMenuPending.current, chat?.botId));
     workersMenuPending.current = null;

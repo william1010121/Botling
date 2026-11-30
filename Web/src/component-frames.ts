@@ -345,7 +345,8 @@ export function componentElement(
   if (surface === "board" || surface === "pinned") info ??= historicalInlineComponent(name);
   if (!info) return null;
   const wrap = document.createElement("div");
-  wrap.className = "component";
+  wrap.className = surface === "chat" ? "component ic-card" : "component";
+  if (surface === "chat") wrap.dataset.card = "component";
   wrap.dataset.surface = surface;
   const frame = document.createElement("iframe") as ComponentFrame;
   frame.className = "component-frame";

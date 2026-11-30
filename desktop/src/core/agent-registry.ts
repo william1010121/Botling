@@ -303,10 +303,13 @@ export class AgentRegistry {
       else if (handle.kind === "claude-session" && previous.handle.kind === "claude-session") previous.handle = { ...previous.handle, sessionId: handle.sessionId || previous.handle.sessionId };
     }
     previous.endedAt = rec.status === "running" ? null : previous.endedAt ?? now;
+    const reopened = previous.ownerView.settledAt !== null && typeof rec.runStartedAt === "number"
+      && fromSwiftDate(rec.runStartedAt) > previous.ownerView.settledAt;
+    if (reopened) previous.ownerView = { settledAt: null, unsettledAt: null };
     if (JSON.stringify(before) === JSON.stringify(previous)) return previous;
     previous.updatedAt = now;
     previous.rev++;
-    this.save(stateChanged);
+    this.save(stateChanged || reopened);
     this.changed(previous, before);
     return previous;
   }

@@ -77,7 +77,7 @@ describe("a worker whose words wait for its background work", () => {
 
   it("its left-column row says what it waits for and for how long", () => {
     const row: SubagentRowView = { id: "w", title: "board-zero-downtime", status: "running", head: "claude", startedAt: NOW - 40 * 60_000, endedAt: null, unsettledAt: null, settled: false, prompt: "Run five", waitingOn: waiting };
-    const item = railWorkerItems({ ...bot, subagentRows: [row] }, NOW, { viewed: new Set(), since: 0, watching: null, folded: new Set(), all: new Set() })[0]!;
+    const item = railWorkerItems({ ...bot, subagentRows: [row] }, NOW, { viewed: { legacy: new Set(), legacyBefore: 0, completions: new Map() }, since: 0, watching: null, folded: new Set(), all: new Set() })[0]!;
     expect(railStateWord(item, "en")).toBe("Waiting for background command: Write deploy record and update TODO");
     expect(railWorkerTime(item, NOW, "en")).toBe("25m");
     expect(railStateWord(item, "zh-Hant")).toBe("等背景指令：Write deploy record and update TODO");
@@ -110,7 +110,7 @@ describe("a worker whose own Monitor runs", () => {
 
   it("its left-column row says Monitor running, in both languages", () => {
     const row: SubagentRowView = { id: "w", title: "deploy-watch", status: "running", head: "claude", startedAt: NOW - 40 * 60_000, endedAt: null, unsettledAt: null, settled: false, prompt: "Watch", waitingOn: monitoring } as SubagentRowView;
-    const item = railWorkerItems({ ...bot, subagentRows: [row] }, NOW, { viewed: new Set(), since: 0, watching: null, folded: new Set(), all: new Set() })[0]!;
+    const item = railWorkerItems({ ...bot, subagentRows: [row] }, NOW, { viewed: { legacy: new Set(), legacyBefore: 0, completions: new Map() }, since: 0, watching: null, folded: new Set(), all: new Set() })[0]!;
     expect(railStateWord(item, "en")).toBe("Monitor running: watch the deploy log");
     expect(railStateWord(item, "zh-Hant")).toBe("Monitor 執行中：watch the deploy log");
     expect(railWorkerTime(item, NOW, "en")).toBe("12m");

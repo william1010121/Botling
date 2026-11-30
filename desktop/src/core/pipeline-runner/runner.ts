@@ -6,7 +6,14 @@ import type { PipelinePlan, ResolvedStep } from "./spec";
 
 export type PipelineState = "ready" | "running" | "cancelling" | "done" | "failed" | "cancelled" | "denied" | "expired";
 type StepState = "waiting" | "running" | "done" | "failed" | "skipped" | "cancelled";
-export interface PipelineStepRun { id: string; workerId: string; state: StepState; result: string | null; monitor?: MonitorState }
+export interface PipelineStepRun {
+  id: string;
+  workerId: string;
+  state: StepState;
+  result: string | null;
+  monitor?: MonitorState;
+  unconfirmed?: "restart" | "shutdown";
+}
 export interface PipelineRun { id: string; plan: PipelinePlan; state: PipelineState; steps: PipelineStepRun[]; report?: string }
 
 export function pipelineRun(plan: PipelinePlan): PipelineRun {
@@ -14,6 +21,11 @@ export function pipelineRun(plan: PipelinePlan): PipelineRun {
     id: randomUUID(), plan: structuredClone(plan), state: "ready",
     steps: plan.steps.map(step => ({ id: step.id, workerId: randomUUID(), state: "waiting", result: null })),
   };
+}
+
+export function retryablePipelineSteps(run: PipelineRun): PipelineStepRun[] {
+  if (run.state !== "failed" || run.steps.some(step => step.unconfirmed)) return [];
+  return run.steps.filter(step => step.state === "failed" || step.state === "skipped");
 }
 
 const WORKER_EXCERPT = 2_000;
@@ -79,20 +91,21 @@ export class PipelineRunner {
     await Promise.all(this.run.plan.steps.map(async step => {
       const row = this.steps.get(step.id)!;
       if (row.state !== "running" && row.state !== "waiting") return;
+      let worker = this.workers.get(step.id);
       try {
-        const worker = this.workers.get(step.id) ?? (restoring && row.state === "running" ? this.open(step, row) : undefined);
+        if (!worker && restoring && row.state === "running") worker = this.open(step, row);
         if (worker && !await worker.cancelManaged(row.workerId)) throw new Error("Worker cleanup was not confirmed.");
         row.state = "cancelled";
       } catch {
         row.state = "failed";
-        row.result = "Worker shutdown could not be confirmed.";
+        row.unconfirmed = "shutdown";
+        row.result ??= worker?.get(row.workerId)?.report.text?.slice(0, WORKER_EXCERPT) ?? null;
       }
       this.finishMonitor(row);
       this.save();
     }));
     await this.closeWorkers();
-    this.finish(this.run.steps.some(step => step.state === "failed" && step.result === "Worker shutdown could not be confirmed.")
-      ? "failed" : "cancelled");
+    this.finish(this.run.steps.some(step => step.unconfirmed) ? "failed" : "cancelled");
   }
 
   async close(): Promise<void> {
@@ -139,13 +152,15 @@ export class PipelineRunner {
   }
 
   private async dispatch(step: ResolvedStep, row: PipelineStepRun, inputs: PipelineStepRun[], restoring = false): Promise<void> {
+    let record: WorkerLedgerRecord | undefined;
     try {
       const stored = restoring ? this.open(step, row) : undefined;
-      const record = stored?.get(row.workerId);
+      record = stored?.get(row.workerId);
       if (record && record.status !== "interrupted") { this.observe(step, row, record); return; }
       if (row.monitor) this.monitor(row)?.arm();
       if (record && (record.interruptedBy !== "restart" || !record.conversationId || !this.options.canResume?.(record))) {
-        this.settle(row, "failed", "Worker restart could not be confirmed. Its task was not replayed.");
+        row.unconfirmed = "restart";
+        this.settle(row, "failed", record.report.text?.slice(0, WORKER_EXCERPT) ?? null);
         return;
       }
       await this.options.verify(step);
@@ -171,7 +186,9 @@ export class PipelineRunner {
       await worker.handoff(route.kind, route.args);
     } catch {
       if (!this.paused && this.run.state === "running" && row.state === "running") {
-        this.settle(row, "failed", "Worker could not start or the approved model or scope is unavailable.");
+        if (restoring && (!record || record.recovery === "required")) row.unconfirmed = "restart";
+        this.settle(row, "failed", record?.report.text?.slice(0, WORKER_EXCERPT) ??
+          "Worker could not start or the approved model or scope is unavailable.");
       }
     }
   }
@@ -195,7 +212,9 @@ export class PipelineRunner {
     this.finishMonitor(row, record.endedAt ?? undefined);
     if (record.cleanup === "pending") return;
     const state = record.status === "done" && !record.cleanup && !record.recovery ? "done" : "failed";
-    this.settle(row, state, (record.report.text ?? "Worker ended without a report.").slice(0, WORKER_EXCERPT));
+    if (record.cleanup === "failed" || record.recovery === "required") row.unconfirmed = "shutdown";
+    const result = record.report.text ?? "Worker ended without a report.";
+    this.settle(row, state, result.slice(0, WORKER_EXCERPT));
   }
 
   private monitor(row: PipelineStepRun): TaskBoundMonitor | undefined {
@@ -213,7 +232,7 @@ export class PipelineRunner {
     this.monitors.delete(row.id);
   }
 
-  private settle(row: PipelineStepRun, state: "done" | "failed", result: string): void {
+  private settle(row: PipelineStepRun, state: "done" | "failed", result: string | null): void {
     this.finishMonitor(row);
     row.state = state;
     row.result = result;
@@ -222,8 +241,18 @@ export class PipelineRunner {
   }
 
   private async closeWorkers(): Promise<void> {
-    const workers = [...this.workers.values()];
+    const workers = [...this.workers];
     this.workers.clear();
-    await Promise.allSettled(workers.map(worker => worker.close()));
+    await Promise.all(workers.map(async ([id, worker]) => {
+      try { await worker.close(); }
+      catch {
+        const row = this.steps.get(id)!;
+        row.unconfirmed ??= "shutdown";
+        row.state = "failed";
+        row.result ??= worker.get(row.workerId)?.report.text?.slice(0, WORKER_EXCERPT) ?? null;
+        this.finishMonitor(row);
+        this.save();
+      }
+    }));
   }
 }

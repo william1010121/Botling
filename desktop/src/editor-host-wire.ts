@@ -84,6 +84,7 @@ const messageGuards: Record<Direction, Record<string, MessageGuard>> = {
      &&(status.reason===undefined||WorkflowPlanningFailure.safeParse(status.reason).success);
     case 'review':return isPreviewRequest(status.version)&&keys(status,['kind','version','plan'])&&object(status.plan);
     case 'run':return isPreviewRequest(status.version)&&keys(status,['kind','version','run'])&&object(status.run);
+    case 'pipeline':return isPreviewRequest(status.version)&&keys(status,['kind','version','pipeline'])&&object(status.pipeline);
     default:return false;
    }
   },

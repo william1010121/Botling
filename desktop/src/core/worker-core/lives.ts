@@ -266,7 +266,7 @@ export class WorkerLives {
 
   private opening(r: WorkerLedgerRecord, adapter: WorkerAdapter, words: string) {
     const runtime = adapter.runtime?.(r) ?? { reasoningEffort: null };
-    for (const item of workerRunStarted({ id: r.id, engine: r.engine, name: shownName(r), ...(r.group ? { group: r.group } : {}), run: r.run, conversationId: r.conversationId, ownerSessionId: this.options.ownerSessionId() }, words, runtime, adapter.subagentType))
+    for (const item of workerRunStarted({ id: r.id, engine: r.engine, name: shownName(r), ...(r.group ? { group: r.group } : {}), run: r.run, segment: r.segment, conversationId: r.conversationId, ownerSessionId: this.options.ownerSessionId() }, words, runtime, adapter.subagentType))
       this.emit(item);
   }
 

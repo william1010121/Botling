@@ -48,7 +48,7 @@ export interface SidebarRailProps {
   makingBot: boolean;
   setMakingBot: (making: boolean) => void;
   creating: boolean;
-  viewedWorkers: ReadonlySet<string>;
+  viewedWorkers: RailMarks["viewed"];
   settingsOpen: boolean;
   onOpenSettings: (section?: SettingsSection) => void;
   onCreateBot: (made: { name: string; job: string } | null) => void;

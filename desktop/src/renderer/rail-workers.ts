@@ -17,8 +17,7 @@ export type Lang = "en" | "zh-Hant";
 export type RailWorkerState = "running" | "done" | "failed" | "stopped";
 
 export interface RailMarks {
-  /** Workers you opened after they ended (ids). */
-  viewed: ReadonlySet<string>;
+  viewed: ViewedWorkers;
   /** Workers that ended before this time count as viewed (the list's first start). */
   since: number;
   /** The worker open in the main area, and its owner. */
@@ -46,6 +45,8 @@ export interface RailWorkerItem {
   viewed: boolean;
   /** Open in the main area now. */
   selected: boolean;
+  /** Has a row in the rail, including inside an expanded job. */
+  listed: boolean;
 }
 
 /** Several workers of one bot opened for one job: one item, its workers shown once it is clicked open. */
@@ -89,7 +90,9 @@ const stateOf = (status: SubagentRowView["status"]): RailWorkerState => (status 
 export const UNREAD_FOR_MS = 24 * 3_600_000;
 const RANK: Record<string, number> = { unreadFailed: 0, unread: 1, running: 2, rest: 3 };
 
-/** A bot's own items (labelled `subBot` when it is a sub bot under the listed one), unsorted; `all`: the gone ones too. */
+const workerKey = (botId: string, row: SubagentRowView) => JSON.stringify([botId, row.head, row.id, ended(row)]);
+
+/** A bot's items, unsorted. `all` keeps hidden workers for job summaries. */
 function collect(bot: Pick<BotView, "id" | "name" | "subagentRows">, now: number, marks: RailMarks, subBot: RailWorkerItem["subBot"], all = false): RailWorkerItem[] {
   const items: RailWorkerItem[] = [];
   for (const row of workerRowsOf(bot)) {
@@ -97,39 +100,39 @@ function collect(bot: Pick<BotView, "id" | "name" | "subagentRows">, now: number
     const state = stateOf(row.status);
     const selected = marks.watching?.botId === bot.id && marks.watching.id === row.id;
     const base = { kind: "worker" as const, row, ownerId: bot.id, subBot, groupKey: row.group ? `${bot.id}|${row.group.id}` : row.id, state, selected };
-    if (state === "running") { items.push({ ...base, unread: false, viewed: false }); continue; }
-    const unread = !marks.viewed.has(row.id) && ended(row) >= marks.since && now - ended(row) <= UNREAD_FOR_MS;
-    const back = row.unsettledAt !== null && now - row.unsettledAt < LISTED_AFTER_ENDING_MS;
-    if (!all && !unread && !selected && !back) continue;
-    items.push({ ...base, unread: unread && !selected, viewed: !unread || selected });
+    if (state === "running") { items.push({ ...base, unread: false, viewed: false, listed: true }); continue; }
+    const seen = marks.viewed.completions.get(workerKey(bot.id, row));
+    const legacySeen = ended(row) <= marks.viewed.legacyBefore && marks.viewed.legacy.has(row.id);
+    const unread = seen === undefined && !legacySeen && ended(row) >= marks.since && now - ended(row) <= UNREAD_FOR_MS;
+    const back = row.unsettledAt !== null && row.unsettledAt >= ended(row)
+      && now - row.unsettledAt < LISTED_AFTER_ENDING_MS && (seen === undefined || seen < row.unsettledAt);
+    const listed = unread || selected || back;
+    if (all || listed) items.push({ ...base, unread: unread && !selected, viewed: !unread || selected, listed });
   }
   return items;
 }
-
-/** Whether a worker is listed on its own (running, not seen yet, open, or brought back). */
-const listed = (item: RailWorkerItem, now: number) =>
-  item.state === "running" || item.unread || item.selected || (item.row.unsettledAt !== null && now - item.row.unsettledAt < LISTED_AFTER_ENDING_MS);
 
 /**
  * Sorted items with one job's workers merged into one item where it first comes (two or more of them; one alone stays
  * a worker). A job is listed while any of its workers is, and then holds all its workers that are not settled.
  */
-function merged(everyone: RailWorkerItem[], now: number, marks: RailMarks): RailEntry[] {
+function merged(everyone: RailWorkerItem[], marks: RailMarks): RailEntry[] {
   const byKey = new Map<string, RailWorkerItem[]>();
   for (const item of everyone) byKey.set(item.groupKey, [...(byKey.get(item.groupKey) ?? []), item]);
   const out: RailEntry[] = [];
   const done = new Set<string>();
   for (const item of everyone) {
-    if (!listed(item, now) || done.has(item.groupKey)) continue;
+    if (!item.listed || done.has(item.groupKey)) continue;
     const members = byKey.get(item.groupKey)!;
     if (!item.row.group || members.length < 2) { out.push(item); continue; }
     done.add(item.groupKey);
     const open = marks.jobsOpen?.has(item.groupKey) ?? false;
     const all = marks.all.has(item.groupKey);
-    const shown = !open ? [] : all ? members : members.slice(0, RAIL_WORKERS_AT_MOST);
+    const listed = members.filter((member) => member.listed);
+    const shown = !open ? [] : all ? listed : listed.slice(0, RAIL_WORKERS_AT_MOST);
     out.push({
       kind: "job", key: item.groupKey, title: item.row.group.title || item.row.title, ownerId: item.ownerId, subBot: item.subBot,
-      members, open, shown, more: open ? members.length - shown.length : 0, showingAll: open && all && members.length > RAIL_WORKERS_AT_MOST, selected: members.some((member) => member.selected),
+      members, open, shown, more: open ? listed.length - shown.length : 0, showingAll: open && all && listed.length > RAIL_WORKERS_AT_MOST, selected: members.some((member) => member.selected),
     });
   }
   return out;
@@ -147,11 +150,6 @@ export function railWorkerItems(bot: Pick<BotView, "id" | "name" | "subagentRows
   return sorted(collect(bot, now, marks, null));
 }
 
-/** A bot's own finished workers its chat being open counts as seen (not its sub bots': theirs are seen in their chats). */
-export function seenInChat(bot: Pick<BotView, "subagentRows">, viewed: ReadonlySet<string>): string[] {
-  return workerRowsOf(bot).filter((row) => row.status !== "running" && !viewed.has(row.id)).map((row) => row.id);
-}
-
 /** Its sub bots, theirs under each (depth-first, as the bots list orders them). */
 function subBotsUnder(bot: BotView, bots: BotView[], depth = 0): BotView[] {
   if (depth >= 8) return [];
@@ -163,8 +161,8 @@ export function railWorkers(bot: BotView, bots: BotView[], now: number, marks: R
   const items = merged(sorted([
     ...collect(bot, now, marks, null, true),
     ...subBotsUnder(bot, bots).flatMap((sub) => collect(sub, now, marks, { id: sub.id, name: sub.name }, true)),
-  ]), now, marks);
-  const workers = items.flatMap((entry) => (entry.kind === "job" ? entry.members : [entry]));
+  ]), marks);
+  const workers = items.flatMap((entry) => (entry.kind === "job" ? entry.members.filter((item) => item.listed) : [entry]));
   const total = workers.length, unread = workers.filter((item) => item.unread).length;
   const folded = marks.folded.has(bot.id);
   if (folded) return { total, unread, folded, items: [], more: 0, showingAll: false };
@@ -246,6 +244,7 @@ export function railStateWord(item: RailWorkerItem, lang: string | null | undefi
 
 // Kept in this window's storage (it survives a restart; storage refused: only until reload).
 const VIEWED_KEY = "botling.railWorkers.viewed";
+const COMPLETIONS_KEY = "botling.railWorkers.viewedCompletions";
 const SINCE_KEY = "botling.railWorkers.since";
 const FOLD_KEY = "botling.railWorkers.fold";
 const JOBS_KEY = "botling.railWorkers.jobsOpen";
@@ -258,18 +257,50 @@ function writeJSON(key: string, value: unknown): void {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage refused */ }
 }
 
-export function readViewedWorkers(): Set<string> {
-  return new Set(strings(readJSON(VIEWED_KEY)));
+export interface ViewedWorkers {
+  /** The old id-only marks apply to completions already present at upgrade. */
+  legacy: ReadonlySet<string>;
+  legacyBefore: number;
+  /** Completion key → last completion or explicit restore acknowledged by the user. */
+  completions: ReadonlyMap<string, number>;
 }
 
-/** Marks workers viewed; the kept set, newest last (at most 500). */
-export function markViewed(...ids: string[]): Set<string> {
-  const viewed = readViewedWorkers();
-  const fresh = ids.filter((id) => !viewed.has(id));
-  if (!fresh.length) return viewed;
-  const next = [...viewed, ...new Set(fresh)].slice(-500);
-  writeJSON(VIEWED_KEY, next);
-  return new Set(next);
+function completionEntries(value: unknown, now: number): Map<string, number> {
+  const entries = new Map<string, number>();
+  if (Array.isArray(value)) for (const entry of value) {
+    if (Array.isArray(entry) && typeof entry[0] === "string" && typeof entry[1] === "number"
+      && Number.isFinite(entry[1]) && now - entry[1] <= UNREAD_FOR_MS) entries.set(entry[0], entry[1]);
+  }
+  return entries;
+}
+
+export function readViewedWorkers(now = Date.now()): ViewedWorkers {
+  const kept = readJSON(COMPLETIONS_KEY) as { legacyBefore?: unknown; entries?: unknown } | null;
+  const legacyBefore = typeof kept?.legacyBefore === "number" && Number.isFinite(kept.legacyBefore) ? kept.legacyBefore : now;
+  if (kept === null) writeJSON(COMPLETIONS_KEY, { legacyBefore, entries: [] });
+  const legacy = new Set(now - legacyBefore <= UNREAD_FOR_MS ? strings(readJSON(VIEWED_KEY)) : []);
+  return { legacy, legacyBefore, completions: completionEntries(kept?.entries, now) };
+}
+
+/** Keep marks for as long as their rows can be listed, regardless of how many workers finished. */
+export function markViewed(viewed: ViewedWorkers, botId: string, rows: SubagentRowView[], now = Date.now()): ViewedWorkers {
+  let next: Map<string, number> | undefined;
+  for (const row of rows) {
+    if (row.subBot || row.settled || row.status === "running") continue;
+    const at = Math.max(ended(row), row.unsettledAt ?? 0);
+    if (now - at > UNREAD_FOR_MS) continue;
+    const key = workerKey(botId, row);
+    const seen = (next ?? viewed.completions).get(key);
+    if (seen !== undefined && seen >= at) continue;
+    (next ??= completionEntries([...viewed.completions], now)).set(key, at);
+  }
+  if (!next) return viewed;
+  // Keep other windows' marks when writing this window's changes.
+  const saved = readViewedWorkers(now);
+  for (const [key, at] of saved.completions) next.set(key, Math.max(next.get(key) ?? at, at));
+  const legacyBefore = Math.min(viewed.legacyBefore, saved.legacyBefore);
+  writeJSON(COMPLETIONS_KEY, { legacyBefore, entries: [...next] });
+  return { ...viewed, legacyBefore, completions: next };
 }
 
 /** The jobs clicked open (kept). */

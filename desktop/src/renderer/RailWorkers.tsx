@@ -32,7 +32,7 @@ function WorkerItem({ item, now, lang, actions }: { item: RailWorkerItem; now: n
   const classes = ["rail-wk-row", item.state, waiting ? "waiting" : "", item.viewed ? "viewed" : "", item.selected ? "selected" : ""].filter(Boolean).join(" ");
   return (
     <div className={classes} data-worker={item.row.id}>
-      <button type="button" className="rail-wk-open" title={item.row.prompt} onClick={() => actions.onOpen(item.ownerId, item.row)}
+      <button type="button" className="rail-wk-open" title={[name, item.row.prompt].filter(Boolean).join("\n")} onClick={() => actions.onOpen(item.ownerId, item.row)}
         aria-current={item.selected ? "page" : undefined} aria-label={[name, item.subBot ? w.ofSubBot(item.subBot.name) : "", state, time].filter(Boolean).join(", ")}>
         <span className="subagent-arrow" aria-hidden="true"><Icon name="turnDownRight" size={11} /></span>
         <StateMark state={item.state} viewed={item.viewed} />
