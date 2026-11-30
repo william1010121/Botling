@@ -26,26 +26,30 @@ export function workflowRun(view: WorkflowRunView): WorkflowRun {
   };
 }
 
+// The editor document stays mounted when a page covers the chat or another bot uses it.
+const chats = new Map<string, WorkflowChat>();
+let current: WorkflowChat | null = null;
+let binding = new AbortController();
+let connection = new AbortController();
+const pending = new Map<string, (reply: Reply) => void>();
+fromShell(message => {
+  if (message?.botling === "workflowReply") pending.get(message.id)?.(message);
+});
+
+function waitForBindingChange(shown: AbortSignal, signal: AbortSignal): Promise<void> {
+  const changed = AbortSignal.any([shown, signal]);
+  return changed.aborted ? Promise.resolve() : new Promise(resolve => {
+    changed.addEventListener("abort", () => resolve(), { once: true });
+  });
+}
+
 class WorkflowChat implements WorkflowController, InlineWorkflowController {
-  private readonly lifetime = new AbortController();
-  private readonly pending = new Map<string, (reply: Reply) => void>();
-  private readonly unsubscribe: () => void;
   private track?: AbortController;
   private active?: string;
 
-  constructor(readonly botId: string) {
-    this.unsubscribe = fromShell(message => {
-      if (message?.botling === "workflowReply") this.pending.get(message.id)?.(message);
-    });
-    void this.restore();
-  }
+  constructor(readonly botId: string) {}
 
-  close(): void {
-    this.lifetime.abort();
-    this.unsubscribe();
-  }
-
-  private call(command: ScopedCommand, signal: AbortSignal = this.lifetime.signal): Promise<WorkflowStatus | undefined> {
+  private call(command: ScopedCommand, signal: AbortSignal = binding.signal): Promise<WorkflowStatus | undefined> {
     const id = crypto.randomUUID();
     return new Promise((resolve, reject) => {
       const abortReason = () => signal.reason?.name === "TimeoutError" ? "planningTimedOut" : "unavailable";
@@ -53,14 +57,14 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
       const finish = (status?: WorkflowStatus, error?: ConstructorParameters<typeof WorkflowRequestError>[0]) => {
         clearTimeout(timer);
         signal.removeEventListener("abort", cancel);
-        this.pending.delete(id);
+        pending.delete(id);
         if (error) reject(new WorkflowRequestError(error));
         else resolve(status);
       };
       const cancel = () => finish(undefined, abortReason());
       const timer = setTimeout(() => finish(undefined, "requestTimedOut"), requestTimeout);
       signal.addEventListener("abort", cancel, { once: true });
-      this.pending.set(id, reply => finish(reply.status, reply.error));
+      pending.set(id, reply => finish(reply.status, reply.error));
       if (!toShell({ botling: "workflow", id, command: { ...command, botId: this.botId } })) {
         finish(undefined, "disconnected");
       }
@@ -80,23 +84,42 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
   }
 
   async plan(goal: string, caller: AbortSignal, previous?: WorkflowPlan, instruction?: string): Promise<WorkflowPlan> {
-    const signal = AbortSignal.any([caller, this.lifetime.signal, AbortSignal.timeout(planningTimeout)]);
+    const signal = AbortSignal.any([caller, connection.signal, AbortSignal.timeout(planningTimeout)]);
     const request = crypto.randomUUID();
-    await this.call({ type: "workflow.plan", request, goal, ...(previous && instruction ? {
-      revision: { request: previous.id, instruction },
-    } : {}) }, signal);
+    let started = false;
     let after: string | undefined;
     while (!signal.aborted) {
-      const status = await this.call({ type: "workflow.status", request, after }, signal);
-      if (status?.kind === "review") return status.plan;
-      if (status?.kind !== "planning") throw new WorkflowRequestError(status?.kind === "unavailable" ? status.reason ?? "notValidated" : "notValidated");
-      after = status.version;
+      const shown = binding.signal;
+      if (current !== this) {
+        await waitForBindingChange(shown, signal);
+        continue;
+      }
+      // A status already in flight can complete while away. Subsequent reads wait until
+      // this bot is shown again, since the shell only accepts calls for the visible chat.
+      try {
+        if (!started) {
+          await this.call({ type: "workflow.plan", request, goal, ...(previous && instruction ? {
+            revision: { request: previous.id, instruction },
+          } : {}) }, signal);
+          started = true;
+          continue;
+        }
+        const status = await this.call({ type: "workflow.status", request, after }, signal);
+        if (status?.kind === "review") return status.plan;
+        if (status?.kind !== "planning") throw new WorkflowRequestError(status?.kind === "unavailable" ? status.reason ?? "notValidated" : "notValidated");
+        after = status.version;
+      } catch (error) {
+        // The shell can switch chats before its next state reaches this document. A
+        // quick round trip may be batched into one update and leave the binding unchanged.
+        if (!(error instanceof WorkflowRequestError) || error.reason !== "chatChanged") throw error;
+        await waitForBindingChange(shown, AbortSignal.any([signal, AbortSignal.timeout(1_000)]));
+      }
     }
     throw new WorkflowRequestError(signal.reason?.name === "TimeoutError" ? "planningTimedOut" : "unavailable");
   }
 
   async run(plan: WorkflowPlan): Promise<void> {
-    const result = await this.call({ type: "workflow.action", request: plan.id, action: "approve" });
+    const result = await this.call({ type: "workflow.action", request: plan.id, action: "approve" }, connection.signal);
     if (result?.kind !== "run") throw new WorkflowRequestError("reviewUnavailable");
     this.follow(result);
   }
@@ -108,20 +131,21 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
     if (this.active === request && result?.kind === "run") this.follow(result);
   }
 
-  private async restore(): Promise<void> {
+  async restore(signal: AbortSignal): Promise<void> {
+    const request = this.active;
     try {
-      const status = await this.call({ type: "workflow.status" });
-      if (!this.active && status?.kind === "run") this.follow(status);
+      const status = await this.call({ type: "workflow.status", request }, signal);
+      if (!signal.aborted && this.active === request && status?.kind === "run") this.follow(status);
     } catch { /* The next chat binding takes a fresh snapshot. */ }
   }
 
   private follow(status: Extract<WorkflowStatus, { kind: "run" }>): void {
-    if (this.lifetime.signal.aborted) return;
-    this.track?.abort();
     this.active = status.run.plan.id;
+    if (current !== this) return;
+    this.track?.abort();
     window.ccb.setWorkflowRun(workflowRun(status.run));
     const track = this.track = new AbortController();
-    void this.watch(status, AbortSignal.any([track.signal, this.lifetime.signal]));
+    void this.watch(status, AbortSignal.any([track.signal, binding.signal]));
   }
 
   private async watch(status: Extract<WorkflowStatus, { kind: "run" }>, signal: AbortSignal): Promise<void> {
@@ -140,13 +164,26 @@ class WorkflowChat implements WorkflowController, InlineWorkflowController {
   }
 }
 
-let current: WorkflowChat | null = null;
 export function setWorkflowChat(botId: string | null): void {
-  if ((current?.botId ?? null) !== botId) {
-    current?.close();
-    current = botId ? new WorkflowChat(botId) : null;
-    bindInlineWorkflow(current);
+  if ((current?.botId ?? null) === botId) {
+    window.ccb.setWorkflow(current);
+    return;
   }
+  binding.abort();
+  binding = new AbortController();
+  let next = botId === null ? null : chats.get(botId);
+  if (botId !== null && !next) {
+    next = new WorkflowChat(botId);
+    chats.set(botId, next);
+  }
+  current = next ?? null;
+  bindInlineWorkflow(current);
   window.ccb.setWorkflow(current);
+  void current?.restore(binding.signal);
 }
-onTransportDisconnect(() => setWorkflowChat(null));
+
+onTransportDisconnect(() => {
+  connection.abort();
+  connection = new AbortController();
+  setWorkflowChat(null);
+});

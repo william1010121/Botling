@@ -9,23 +9,35 @@ const result: WorkflowPlan = { id: "review", goal: "Check the notes", workspace:
     { id: "report", task: "Summarize", engine: "agy", model: "neon", effort: null, access: "read", needs: ["check", "inspect"] },
   ] };
 
-it("keeps the goal editor open when the cancelled planning request resolves", async () => {
+it("invalidates a cancelled planning attempt even after a new attempt starts", async () => {
   const root = document.createElement("div");
   document.body.append(root);
   const launcher = new WorkflowLauncher(root);
-  let resolve!: (plan: WorkflowPlan) => void;
-  const pending = new Promise<WorkflowPlan>(done => { resolve = done; });
-  const plan = vi.fn((_goal: string, _signal: AbortSignal) => pending);
+  let resolveFirst!: (plan: WorkflowPlan) => void;
+  let resolveSecond!: (plan: WorkflowPlan) => void;
+  const first = new Promise<WorkflowPlan>(done => { resolveFirst = done; });
+  const second = new Promise<WorkflowPlan>(done => { resolveSecond = done; });
+  const plan = vi.fn<NonNullable<Parameters<WorkflowLauncher["setController"]>[0]>["plan"]>()
+    .mockReturnValueOnce(first).mockReturnValueOnce(second);
   launcher.setController({ plan, async run() {}, async cancel() {} });
-  launcher.openGoal(result.goal);
+  const draft = `  ${result.goal}
+`;
+  launcher.openGoal(draft);
   root.querySelector<HTMLButtonElement>(".wf-primary")!.click();
   root.querySelector<HTMLButtonElement>(".wf-ghost")!.click();
   expect(plan.mock.calls[0]?.[1].aborted).toBe(true);
-  resolve(result);
-  await pending;
+  expect(root.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe(draft);
+  expect(plan.mock.calls[0]?.[0]).toBe(result.goal);
+  root.querySelector<HTMLButtonElement>(".wf-primary")!.click();
 
-  expect(root.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe(result.goal);
+  resolveFirst(result);
+  await first;
+  expect(root.querySelector(".wf-status[role=status]")).not.toBeNull();
   expect(root.querySelector(".wf-step[data-step]")).toBeNull();
+  resolveSecond({ ...result, goal: "Current plan" });
+  await second;
+  expect(root.querySelector(".wf-goal-line")?.textContent).toBe("Current plan");
+
   launcher.close(false);
   root.remove();
 });
