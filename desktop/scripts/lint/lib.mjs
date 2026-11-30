@@ -70,6 +70,15 @@ export function fileAt(files, p) {
   return files.find((f) => f.path === p);
 }
 
+/**
+ * The files for which `test(path)` holds, as `{ path, text, raw }` (`text` is comment-stripped, `raw` the file as is).
+ * For code that may live in one file today and move into its neighbours tomorrow (App.tsx and renderer/app/*): a check
+ * then looks across the group instead of naming one file.
+ */
+export function groupOf(files, test) {
+  return files.filter((f) => test(f.path)).map((f) => ({ path: f.path, text: stripComments(f.text), raw: f.text }));
+}
+
 /** Index of the `close` that matches the `open` at `openAt` (same-kind nesting only, no string awareness), or -1. */
 export function matching(text, openAt, open = "{", close = "}") {
   let depth = 0;

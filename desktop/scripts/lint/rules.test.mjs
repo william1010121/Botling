@@ -185,3 +185,28 @@ test("unsafe-apis: counts per area, native realpath and tests are fine", () => {
   assert.deepEqual(run("desktop/test/unit/a.test.ts", text), {});
   assert.deepEqual(run("Web/src/a.ts", "const x = retrieval(1); medieval(2);\n"), {});
 });
+
+test("renderer-wiring: F2 rules (tab address, chat header views, composer bar view)", () => {
+  const app = `${R}App.tsx`;
+  assert.deepEqual(keysAfter("renderer-wiring", app, without(["url: browserTabAddress(tab) ?? tab.url", "url: tab.url"])), ["browser-tab-address"]);
+  assert.deepEqual(keysAfter("renderer-wiring", app, without(["tabActions={browserTabActions(browserPlugins(view.plugins), browserTabAddress(", "tabActions={browserTabActions(browserPlugins(view.plugins), ("])), ["browser-tab-address"]);
+  assert.deepEqual(keysAfter("renderer-wiring", app, without(["views={view.plugins?.chatHeaderViews ?? []}", "views={[]}"])), ["chat-header-views"]);
+  assert.deepEqual(keysAfter("renderer-wiring", app, without(["useComposerBarView(view.plugins, bot && !web ? bot : null)", "useComposerBarView(view.plugins, bot)"])), ["composer-bar-view"]);
+  assert.deepEqual(keysAfter("renderer-wiring", app, append("const old = composerBarFor(view);")), ["composer-bar-view"]);
+  assert.deepEqual(keysAfter("renderer-wiring", app, append("// composerBarFor( was removed")), []);
+});
+
+test("renderer-wiring / ui-wiring: the app page may move into renderer/app/ and main.ts into main/commands/", () => {
+  // The whole of App.tsx (main.ts) is copied to a neighbour and the original emptied: every check must still find its code.
+  const moved = (from, to) => baseFiles.map((f) => (f.path === from ? { ...f, text: "export {};\n" } : f)).concat([{ path: to, text: baseFiles.find((f) => f.path === from).text }]);
+  for (const id of ["renderer-wiring", "ui-wiring"]) {
+    const files = moved(`${R}App.tsx`, `${R}app/Everything.tsx`);
+    assert.deepEqual(runRules([byId(id)], files, ctx)[id].violations.map((v) => v.message), [], id);
+  }
+  const mainMoved = moved(M, "desktop/src/main/commands/links.ts");
+  assert.deepEqual(runRules([byId("ui-wiring")], mainMoved, ctx)["ui-wiring"].violations.map((v) => v.message), []);
+  // ...and with the code gone from the whole group, they fail.
+  const gone = baseFiles.map((f) => (f.path === `${R}App.tsx` ? { ...f, text: "export {};\n" } : f));
+  const keys = Object.keys(runRules([byId("renderer-wiring"), byId("ui-wiring")], gone, ctx)["renderer-wiring"].counts);
+  assert.ok(["discuss-wiring", "bot-settings-relay", "column-order", "browser-tab-address", "chat-header-views", "composer-bar-view"].every((k) => keys.includes(k)), keys.join(","));
+});

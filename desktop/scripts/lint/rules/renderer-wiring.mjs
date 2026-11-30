@@ -1,11 +1,13 @@
 // Wiring that tests used to assert by reading source text (T2a/T2b "Move to lint"). Each check is a precise text/structure
 // match on comment-stripped source, keyed `<check>`; a missing anchor file counts as a violation (a rename must update the
 // rule, not silence it). Not an AST: a match inside a string or a differently formatted copy of the same code is not seen.
-import { fileAt, isTestFile, lineOf, makeResult, stripComments } from "../lib.mjs";
+import { fileAt, groupOf, isTestFile, lineOf, makeResult, stripComments } from "../lib.mjs";
 
 const R = "desktop/src/renderer/";
 const CHAT_FRAME = `${R}chat-frame/ChatFrame.tsx`;
 const CARD_ANSWER = `${R}chat-frame/card-answer.ts`;
+// App.tsx and, once its hooks and regions move out (F2), the files in renderer/app/: checks on "the app page" look at the group.
+const isAppPage = (p) => (p === `${R}App.tsx` || p.startsWith(`${R}app/`)) && !isTestFile(p) && /\.tsx?$/.test(p);
 const rendererSources = (files) => files.filter((f) => f.path.startsWith(R) && !isTestFile(f.path) && /\.tsx?$/.test(f.path));
 
 export default {
@@ -103,11 +105,14 @@ export default {
       // 8. The chat page gets the bot's chat style.
       lacks("chat-style-wired", frame, /chatStyle:\s*chatStyleSetting\(current\.settings\)/, "ChatFrame must pass chatStyle: chatStyleSetting(current.settings) into chatState(...)");
     }
-    const app = need("discuss-wiring", `${R}App.tsx`);
-    if (app) {
-      lacks("discuss-wiring", app, /<CloseSubBotDialog \{\.\.\.closeDialogProps\(closingSubBot,/, "App.tsx must draw <CloseSubBotDialog {...closeDialogProps(closingSubBot, ...)} />");
-      lacks("discuss-wiring", app, /void confirmClose\(target, deleteFiles, \{ client, store, fail, setError, closeDialog:/, "App.tsx must confirm the close through confirmClose(target, deleteFiles, {...})");
-    }
+    need("discuss-wiring", `${R}App.tsx`);
+    const app = groupOf(files, isAppPage);
+    // Somewhere in the app page (App.tsx, or renderer/app/* after the split): the pattern must appear at least once.
+    const inApp = (key, re, message) => {
+      if (!app.some((g) => re.test(g.text))) fail(key, `${R}App.tsx`, 1, `${message} (looked in App.tsx and renderer/app/)`);
+    };
+    inApp("discuss-wiring", /<CloseSubBotDialog \{\.\.\.closeDialogProps\(closingSubBot,/, "the app page must draw <CloseSubBotDialog {...closeDialogProps(closingSubBot, ...)} />");
+    inApp("discuss-wiring", /void confirmClose\(target, deleteFiles, \{ client, store, fail, setError, closeDialog:/, "the app page must confirm the close through confirmClose(target, deleteFiles, {...})");
 
     // 9. ChatFrame's "regather" action (the page's "make it a visual report"): the one chat.send to this chat's bot.
     if (frame) {
@@ -134,17 +139,17 @@ export default {
       lacks("bot-settings-relay", frame, /"botSettings"/, 'ChatFrame\'s shellCommand list must include "botSettings"');
       lacks("bot-settings-relay", frame, /const change = composerModelChange\(action\.value\);\s*if \(!change\) throw new Error\('Invalid model setting'\);/, "ChatFrame must validate a model change: composerModelChange(action.value), throw 'Invalid model setting' when null");
     }
-    if (app) lacks("bot-settings-relay", app, /\(event as CustomEvent\)\.detail === "botSettings"/, 'App.tsx must listen for the "botSettings" chat command');
+    inApp("bot-settings-relay", /\(event as CustomEvent\)\.detail === "botSettings"/, 'the app page must listen for the "botSettings" chat command');
 
-    // 11. The column-layout fixture mirrors App.tsx / TaskDetails.tsx (dividers beside their columns).
-    if (app) {
-      const text = stripped(app);
-      const at = (s) => text.indexOf(s);
-      const order = [at('<ColumnDivider column="rail" />'), at('<RegionSlot region="main" />'), at('<ColumnDivider column="browser" />'), at("<BrowserPane bot={bot}"), at('<RegionSlot region="side" />')];
-      if (order.some((n) => n === -1) || order.some((n, i) => i > 0 && n < order[i - 1])) fail("column-order", app.path, 1, "App.tsx order must be rail divider, main RegionSlot, browser divider, <BrowserPane, side RegionSlot (test/fixtures/column-layout/entry.tsx mirrors it)");
-      lacks("column-order", app, /\{!railCollapsed && <ColumnDivider column="rail" \/>\}/, "the rail divider must stay {!railCollapsed && <ColumnDivider column=\"rail\" />}");
-      lacks("column-order", app, /\{paneOpen && bot && !browserFull && <ColumnDivider column="browser" \/>\}/, "the browser divider must stay {paneOpen && bot && !browserFull && <ColumnDivider column=\"browser\" />}");
-    }
+    // 11. The column-layout fixture mirrors the app page / TaskDetails.tsx (dividers beside their columns).
+    const marks = ['<ColumnDivider column="rail" />', '<RegionSlot region="main" />', '<ColumnDivider column="browser" />', "<BrowserPane bot={bot}", '<RegionSlot region="side" />'];
+    const ordered = (text, list) => {
+      const at = list.map((m) => text.indexOf(m));
+      return at.every((n) => n !== -1) && at.every((n, i) => i === 0 || n > at[i - 1]);
+    };
+    if (!app.some((g) => ordered(g.text, marks))) fail("column-order", `${R}App.tsx`, 1, "one file of the app page (App.tsx or renderer/app/*) must draw: rail divider, main RegionSlot, browser divider, <BrowserPane, side RegionSlot, in that order (test/fixtures/column-layout/entry.tsx mirrors it)");
+    inApp("column-order", /\{!railCollapsed && <ColumnDivider column="rail" \/>\}/, 'the rail divider must stay {!railCollapsed && <ColumnDivider column="rail" />}');
+    inApp("column-order", /\{paneOpen && bot && !browserFull && <ColumnDivider column="browser" \/>\}/, 'the browser divider must stay {paneOpen && bot && !browserFull && <ColumnDivider column="browser" />}');
     const details = need("column-order", `${R}TaskDetails.tsx`);
     if (details) lacks("column-order", details, /\{!props\.collapsed && <ColumnDivider column="right" \/>\}<RightPanel \{\.\.\.props\} \/>/, "TaskDetails must draw {!props.collapsed && <ColumnDivider column=\"right\" />}<RightPanel {...props} />");
     const fixture = need("column-order", "desktop/test/fixtures/column-layout/entry.tsx");
@@ -152,6 +157,17 @@ export default {
       const text = stripped(fixture);
       const order = [text.indexOf('<aside className="rail">'), text.indexOf('<ColumnDivider column="rail" />'), text.indexOf('<ColumnDivider column="browser" />'), text.indexOf("<BrowserPane bot={bot}"), text.indexOf('<ColumnDivider column="right" />')];
       if (order.some((n) => n === -1) || order.some((n, i) => i > 0 && n < order[i - 1])) fail("column-order", fixture.path, 1, "the fixture must draw aside.rail, rail divider, browser divider, <BrowserPane, right divider in App.tsx's order");
+    }
+
+    // 12. (F2) The browser pane's tab buttons are matched and clicked by the tab's address (browserTabAddress), never the bare tab URL.
+    inApp("browser-tab-address", /<BrowserPane\b[\s\S]{0,1200}?tabActions=\{browserTabActions\(browserPlugins\(view\.plugins\),\s*browserTabAddress\(/, "<BrowserPane must get tabActions={browserTabActions(browserPlugins(view.plugins), browserTabAddress(...))}");
+    inApp("browser-tab-address", /type: "plugins\.tabCommand"[^}]*url: browserTabAddress\(tab\)/, 'a tab action must send type: "plugins.tabCommand" with url: browserTabAddress(tab)');
+    // 13. (F2) The chat header draws the plugins' header views; the composer bar's view comes from the one hook.
+    inApp("chat-header-views", /<ChatHeaderViews client=\{client\} views=\{view\.plugins\?\.chatHeaderViews \?\? \[\]\}/, "the chat header must draw <ChatHeaderViews client={client} views={view.plugins?.chatHeaderViews ?? []}");
+    inApp("composer-bar-view", /useComposerBarView\(view\.plugins, bot && !web \? bot : null\)/, "the app page must use useComposerBarView(view.plugins, bot && !web ? bot : null)");
+    for (const g of app) {
+      const at = g.text.indexOf("composerBarFor(");
+      if (at !== -1) fail("composer-bar-view", g.path, lineOf(g.raw, at), "composerBarFor( is gone: the bar's view comes from useComposerBarView");
     }
     return r.done();
   },
