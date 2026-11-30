@@ -3,6 +3,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../helpers";
+import type { Event } from "../../src/contract";
+import type { ChatRecord } from "../../src/core/store/records";
+import type { WorkerLedgerRecord } from "../../src/core/worker-core/ledger";
+import { botInternals, foreign } from "../helpers/typed-fakes";
 import { Bot } from "../../src/core/bot";
 import { drainBots } from "../../src/core/hot-swap";
 import type { CodexItem } from "../../src/core/agent/codex";
@@ -21,7 +25,7 @@ afterEach(async () => {
 });
 function fixture(primary?: Bot) {
   const root=tempDir('subagent-journal'); roots.push(root);
-  const profile=mainProfile(root), events: any[]=[], log=vi.fn();
+  const profile=mainProfile(root), events: Event[]=[], log=vi.fn();
   const bot=new Bot({profile,primary,engine:primary?'codex':'claude',deferStartup:true,
     headConfig(){throw Error('No CLI in persistence tests');},prompts(){throw Error('No turn');},
     ledger:new ProcessLedger(join(root,'ledger.json')),emit:event=>events.push(event),log,
@@ -29,7 +33,7 @@ function fixture(primary?: Bot) {
   bots.push(bot);
   const folder=primary?join(primary.profile.storeDir,'partner-codex'):profile.storeDir;
   const file=join(folder,'subagents.json');
-  const send=(item:CodexItem)=>(bot as any).onSubagentItem(item);
+  const send=(item:CodexItem)=>bot.onSubagentItem(item);
   // A plain subagent: its end notice ends it (an app-managed worker's row is its ledger's projection, tested below).
   const start=(id='worker',type='general-purpose')=>send({kind:'subagentStarted',id,description:'Worker',type,prompt:'Work',background:false});
   const text=(value:string,id='worker')=>send({kind:'subagentText',parent:id,text:value});
@@ -49,7 +53,7 @@ it.each(['completed','failed','stopped'])('publishes %s only after its pending p
   const f=fixture();f.start();f.text('final evidence');
   f.send({kind:'subagentEnded',id:'worker',status,summary:'final report'});
   expect(f.disk()[0]).toMatchObject({status,result:'final report',steps:[{title:'final evidence'}]});
-  expect(f.events.findLast(e=>e.type==='subagent.updated').subagent.status).toBe(status);
+  expect(f.events.findLast((e): e is Extract<Event,{type:'subagent.updated'}>=>e.type==='subagent.updated')!.subagent.status).toBe(status);
   await f.bot.shutdown({tidy:false});
   expect(readSubagentRows(f.file)).toEqual(f.bot.subagents.list);
 });
@@ -70,13 +74,13 @@ it('failed step append throws before publishing; retry includes terminal state a
   const events=f.events.length;
   expect(()=>f.send({kind:'subagentEnded',id:'worker',status:'completed',summary:'final'})).toThrow();
   expect(f.events.slice(events).some(e=>e.type==='subagent.updated')).toBe(false);
-  expect(readSubagentRows(f.file).find((r:any)=>r.id==='worker')!.status).toBe('running');
+  expect(readSubagentRows(f.file).find((r)=>r.id==='worker')!.status).toBe('running');
   rmSync(f.steps);
   f.text('concurrent progress','other');await vi.advanceTimersByTimeAsync(1000);
   expect(f.disk()).toEqual(f.bot.subagents.list);
 });
 it('shutdown flushes appended steps and both heads',async()=>{
-  const f=fixture(),p=fixture(f.bot);(f.bot as any).partners.set(p.bot.engine,p.bot);
+  const f=fixture(),p=fixture(f.bot);f.bot.partners.set(p.bot.engine,p.bot);
   f.start();p.start();f.text('primary');p.text('partner');
   await f.bot.shutdown({tidy:false});
   for(const current of [f,p]){
@@ -84,7 +88,7 @@ it('shutdown flushes appended steps and both heads',async()=>{
   }
 });
 it('a failed index write rejects shutdown but preserves chat; explicit retry succeeds',async()=>{
-  const f=fixture(),p=fixture(f.bot);(f.bot as any).partners.set(p.bot.engine,p.bot);
+  const f=fixture(),p=fixture(f.bot);f.bot.partners.set(p.bot.engine,p.bot);
   f.start();p.start();await f.bot.flushForSwap();f.text('primary');p.text('partner');
   const savedCheckpoint=readFileSync(f.file);
   rmSync(f.file);mkdirSync(f.file);
@@ -94,7 +98,7 @@ it('a failed index write rejects shutdown but preserves chat; explicit retry suc
   await f.bot.shutdown({tidy:false});expect(readSubagentRows(f.file)).toEqual(f.bot.subagents.list);
 });
 it('core handover waits for both heads and refuses success on persistence failure',async()=>{
-  const f=fixture(),p=fixture(f.bot);(f.bot as any).partners.set(p.bot.engine,p.bot);f.start();p.start();await f.bot.flushForSwap();
+  const f=fixture(),p=fixture(f.bot);f.bot.partners.set(p.bot.engine,p.bot);f.start();p.start();await f.bot.flushForSwap();
   f.text('pending');p.text('partner');rmSync(f.steps,{recursive:true,force:true});writeFileSync(f.steps,'blocked');
   await expect(drainBots([f.bot],{timeoutMs:0,boundaryMs:0})).rejects.toThrow();
   expect(readSubagentRows(p.file)).toEqual(p.bot.subagents.list);
@@ -104,7 +108,7 @@ it('message acceptance keeps durable chat and worker state',async()=>{
   const f=fixture();f.start();f.bot.holdForSwap(true);
   const accepted=f.bot.send('queued synthetic message');
   expect(accepted.messageId).toBeTruthy();
-  expect(JSON.parse(readFileSync(join(f.folder,'chat.json'),'utf8')).some((r:any)=>r.role==='user'&&r.text==='queued synthetic message')).toBe(true);
+  expect((JSON.parse(readFileSync(join(f.folder,'chat.json'),'utf8')) as ChatRecord[]).some((r)=>r.role==='user'&&r.text==='queued synthetic message')).toBe(true);
   expect(f.disk()[0].status).toBe('running');
   await f.bot.flushForSwap();expect(readSubagentRows(f.file)).toEqual(f.bot.subagents.list);
 });
@@ -141,7 +145,7 @@ it('a restarted bot loads the index without steps; opening one subagent reads ju
   const worker=join(f.steps,'worker.jsonl');
   writeFileSync(worker,readFileSync(worker,'utf8')+'{corrupt\n');
   rmSync(join(f.steps,'other.jsonl')); // a missing file is an empty history
-  const profile=mainProfile(roots[0]!),events:any[]=[];
+  const profile=mainProfile(roots[0]!),events:Event[]=[];
   const bot=new Bot({profile,engine:'claude',deferStartup:true,headConfig(){throw Error('No CLI');},prompts(){throw Error('No turn');},
     ledger:new ProcessLedger(join(roots[0]!,'ledger2.json')),emit:e=>events.push(e),log:vi.fn(),approvalTimeoutMs:100,idleMs:100,interruptGraceMs:100});
   bots.push(bot);
@@ -157,18 +161,18 @@ it('an app-managed worker ends by its ledger projection, durable before it is pu
   const f=fixture();f.start('worker','codex-worker');f.text('final evidence');
   f.send({kind:'subagentEnded',id:'worker',status:'completed',summary:'from the engine'});
   expect(f.disk()[0]).toMatchObject({status:'running'});
-  (f.bot as any).projectWorker({v:3,id:'worker',engine:'codex',adapter:'codex-thread',name:'Worker',instructions:'Work',type:null,ownerSessionId:'s',run:1,status:'done',
-    report:{state:'pending',text:'final report',status:'done',attempts:0},conversationId:null,processes:[],createdAt:0,runStartedAt:0,endedAt:Date.now(),engineData:{}});
+  botInternals(f.bot).projectWorker(foreign<WorkerLedgerRecord>({v:3,id:'worker',engine:'codex',adapter:'codex-thread',name:'Worker',instructions:'Work',type:null,ownerSessionId:'s',run:1,status:'done',
+    report:{state:'pending',text:'final report',status:'done',attempts:0},conversationId:null,processes:[],createdAt:0,runStartedAt:0,endedAt:Date.now(),engineData:{}}));
   expect(f.disk()[0]).toMatchObject({status:'completed',result:'final report',steps:[{title:'final evidence'}]});
-  expect(f.events.findLast(e=>e.type==='subagent.updated').subagent.status).toBe('completed');
+  expect(f.events.findLast((e): e is Extract<Event,{type:'subagent.updated'}>=>e.type==='subagent.updated')!.subagent.status).toBe('completed');
 });
 it('#4 a run that ended before its opening items arrived (Codex buffers them) shows its ledger end, not running',async()=>{
   const f=fixture();
   const view=(status:string,run=1)=>({v:3,id:'w4',engine:'claude',adapter:'component-editor',name:'Editor',instructions:'Edit',type:'ccb-core:component-editor',ownerSessionId:'s',run,status,
     report:{state:status==='running'?'none':'pending',text:status==='running'?null:'The worker could not start: no definition',status:status==='running'?null:'failed',attempts:0},conversationId:null,processes:[],createdAt:0,runStartedAt:0,endedAt:status==='running'?null:Date.now(),engineData:{}});
-  (f.bot as any).projectWorker(view('running'));
-  (f.bot as any).projectWorker(view('failed'));
-  (f.bot as any).onWorkerOutput({kind:'subagentStarted',id:'w4',description:'Editor',type:'ccb-core:component-editor',prompt:'Edit',background:true,execution:{run:1,ownerSessionId:null,threadId:null,turnId:null}});
+  botInternals(f.bot).projectWorker(foreign<WorkerLedgerRecord>(view('running')));
+  botInternals(f.bot).projectWorker(foreign<WorkerLedgerRecord>(view('failed')));
+  f.bot.onWorkerOutput({kind:'subagentStarted',id:'w4',description:'Editor',type:'ccb-core:component-editor',prompt:'Edit',background:true,execution:{run:1,ownerSessionId:null,threadId:null,turnId:null}});
   expect(f.bot.subagents.get('w4')).toMatchObject({status:'failed',result:'The worker could not start: no definition'});
   expect(f.disk()[0]).toMatchObject({status:'failed'});
 });
