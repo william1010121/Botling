@@ -1,0 +1,504 @@
+// The workflow button in the input box's toolbar, the panel it opens (describe → the head plans → review and run) and the
+// progress dock over the box once a run is going. It is the face of the app's PipelineRunner (`app_pipeline_preflight` /
+// `_run` / `_status` / `_cancel` and the one-click approval card): the page only draws views and calls a `WorkflowController`;
+// the app owns the plan, the approval and the run. With no controller the button stays hidden.
+import { ENGINE_ICONS, ENGINE_NAMES, type EngineKey } from "./engine-icons";
+import { t, type Key } from "./i18n";
+
+export type StepState = "pending" | "running" | "done" | "failed" | "skipped" | "cancelled";
+export interface WorkflowStep {
+  id: string;
+  /** A short name for the step; `task` says what it does. */
+  title: string;
+  task: string;
+  engine: EngineKey;
+  model: string;
+  access: "read" | "write";
+  needs: string[];
+}
+export interface WorkflowPlan { goal: string; steps: WorkflowStep[]; defaults: Record<EngineKey, string> }
+export interface StepProgress { state: StepState; elapsed?: string; note?: string }
+export interface WorkflowRun { goal: string; steps: WorkflowStep[]; progress: Record<string, StepProgress>; elapsed: string; hasReport?: boolean }
+export interface WorkflowTemplate { id: string; name: string; engines: EngineKey[]; goal: string }
+export interface WorkflowController {
+  templates: WorkflowTemplate[];
+  /** Asks the head to plan `goal` (and, when revising, to change `plan` as `instruction` says). */
+  plan(goal: string, plan?: WorkflowPlan, instruction?: string): Promise<WorkflowPlan>;
+  /** The user's one approval: the app shows its approval card and starts the run. */
+  run(plan: WorkflowPlan): void;
+  cancel(): void;
+  openReport(): void;
+}
+
+const svg = (body: string, size = 16, extra = "") => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" ${extra}>${body}</svg>`;
+const forkBody = `<circle cx="5.5" cy="12" r="2.2"/><circle cx="18.5" cy="5.5" r="2.2"/><circle cx="18.5" cy="18.5" r="2.2"/><path d="M7.7 12h3c2.6 0 2.4-6.5 5.6-6.5M7.7 12h3c2.6 0 2.4 6.5 5.6 6.5"/>`;
+export const workflowIcon = svg(forkBody);
+const icons = {
+  fork: svg(forkBody, 13),
+  close: svg(`<path d="M6 6l12 12M18 6 6 18"/>`, 14),
+  chevron: svg(`<path d="m6 9 6 6 6-6"/>`, 14),
+  caret: svg(`<path d="m7 10 5 5 5-5"/>`, 11, 'stroke-width="2.4"'),
+  play: svg(`<path d="M7 5.5v13l11-6.5z" fill="currentColor"/>`, 14),
+  stop: svg(`<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>`, 14),
+  spark: svg(`<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z" fill="currentColor" stroke="none"/>`, 14),
+  send: svg(`<path d="M12 19V5M6 11l6-6 6 6"/>`, 14, 'stroke-width="2.4"'),
+  read: svg(`<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/>`, 14),
+  write: svg(`<path d="M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19z"/>`, 14),
+  report: svg(`<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h4"/>`, 14),
+  state: {
+    pending: svg(`<circle cx="12" cy="12" r="8" stroke-dasharray="3 3.6"/>`, 16),
+    running: svg(`<circle cx="12" cy="12" r="8" opacity=".22"/><path d="M12 4a8 8 0 0 1 8 8"/>`, 16, 'class="wf-spin"'),
+    done: svg(`<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="m8 12.4 2.8 2.8L16.2 9.6" stroke="var(--ground)" stroke-width="2.4"/>`, 16),
+    failed: svg(`<circle cx="12" cy="12" r="9" fill="currentColor" stroke="none"/><path d="M9 9l6 6M15 9l-6 6" stroke="var(--ground)" stroke-width="2.4"/>`, 16),
+    skipped: svg(`<circle cx="12" cy="12" r="8"/><path d="M8.5 12h7"/>`, 16),
+    cancelled: svg(`<circle cx="12" cy="12" r="8"/><path d="M8.5 12h7"/>`, 16),
+  } satisfies Record<StepState, string>,
+};
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function iconButton(cls: string, html: string, label: string, onClick: () => void): HTMLButtonElement {
+  const button = el("button", cls);
+  button.type = "button";
+  button.innerHTML = html;
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  button.addEventListener("click", onClick);
+  return button;
+}
+function engineMark(engine: EngineKey): HTMLElement {
+  const mark = el("span", "wf-engine-mark");
+  mark.title = ENGINE_NAMES[engine];
+  mark.innerHTML = ENGINE_ICONS[engine];
+  return mark;
+}
+const w = (key: string, values?: Record<string, string | number>) => t(`workflow.${key}` as Key, values);
+
+/** Steps by the wave they start in: a step waits for every step it needs, so a wave is what can run together. */
+export function waves(steps: WorkflowStep[]): WorkflowStep[][] {
+  const depth = new Map<string, number>();
+  const byId = new Map(steps.map((step) => [step.id, step]));
+  const of = (step: WorkflowStep): number => {
+    const known = depth.get(step.id);
+    if (known !== undefined) return known;
+    depth.set(step.id, 0);
+    const value = step.needs.reduce((max, id) => { const need = byId.get(id); return need ? Math.max(max, of(need) + 1) : max; }, 0);
+    depth.set(step.id, value);
+    return value;
+  };
+  const out: WorkflowStep[][] = [];
+  for (const step of steps) (out[of(step)] ??= []).push(step);
+  return out.filter(Boolean);
+}
+
+/** What every step in `group` waits for, when it is the same for all (else null: each shows its own). */
+function sharedNeeds(group: WorkflowStep[]): string[] | null {
+  const key = (step: WorkflowStep) => [...step.needs].sort().join(",");
+  return group.every((step) => key(step) === key(group[0])) ? group[0].needs : null;
+}
+
+function getStepProgress(run: WorkflowRun, id: string): StepProgress | undefined {
+  return Object.hasOwn(run.progress, id) ? run.progress[id] : undefined;
+}
+
+type Stage = { kind: "goal"; goal: string } | { kind: "planning"; goal: string } | { kind: "review"; plan: WorkflowPlan; revising: boolean };
+
+export class WorkflowLauncher {
+  readonly button: HTMLButtonElement;
+  readonly dock: HTMLElement;
+  private panel: HTMLElement | null = null;
+  private stage: Stage | null = null;
+  private controller: WorkflowController | null = null;
+  private run: WorkflowRun | null = null;
+  private expanded = false;
+  private ticket = 0;
+  private menu: HTMLElement | null = null;
+  private lifetime: AbortController | null = null;
+
+  constructor(private readonly root: HTMLElement, private readonly seed: () => string = () => "") {
+    this.button = el("button", "workflow-open");
+    this.button.type = "button";
+    this.button.hidden = true;
+    this.button.innerHTML = workflowIcon;
+    this.button.setAttribute("aria-haspopup", "dialog");
+    this.button.setAttribute("aria-expanded", "false");
+    this.button.addEventListener("click", () => (this.panel ? this.close() : this.openGoal()));
+    this.dock = el("div", "workflow-dock");
+    this.dock.hidden = true;
+  }
+
+  /** The app's controller, or null where the chat cannot run workflows (the button then hides). */
+  setController(controller: WorkflowController | null): void {
+    this.controller = controller;
+    this.button.hidden = !controller;
+    const label = w("open");
+    this.button.title = label;
+    this.button.setAttribute("aria-label", label);
+    if (!controller) { this.close(false); this.setRun(null); }
+  }
+
+  isOpen(): boolean { return !!this.panel; }
+
+  close(focus = true): void {
+    ++this.ticket;
+    this.closeMenu();
+    this.lifetime?.abort();
+    this.lifetime = null;
+    this.panel?.remove();
+    this.panel = null;
+    this.stage = null;
+    this.button.setAttribute("aria-expanded", "false");
+    if (focus) this.button.focus();
+  }
+
+  openGoal(goal = this.seed()): void { this.show({ kind: "goal", goal }); }
+
+  /** Shows the head's plan for review (also what the planning call returns). */
+  showPlan(plan: WorkflowPlan, revising = false): void { this.show({ kind: "review", plan, revising }); }
+
+  showPlanning(goal: string): void { this.show({ kind: "planning", goal }); }
+
+  /** The newest status from the app (`app_pipeline_status`); null clears the dock. */
+  setRun(run: WorkflowRun | null, expanded = this.expanded): void {
+    this.run = run;
+    this.expanded = expanded;
+    this.drawDock();
+  }
+
+  private show(stage: Stage): void {
+    this.stage = stage;
+    if (!this.panel) {
+      this.panel = el("div", "workflow-popover");
+      this.panel.setAttribute("role", "dialog");
+      this.panel.tabIndex = -1;
+      this.root.append(this.panel);
+      this.button.setAttribute("aria-expanded", "true");
+      this.lifetime = new AbortController();
+      const signal = this.lifetime.signal;
+      document.addEventListener("pointerdown", (event) => {
+        const target = event.target as Node;
+        if (this.menu && !this.menu.contains(target)) this.closeMenu();
+        if (!this.panel?.contains(target) && !this.button.contains(target)) this.close(false);
+      }, { signal });
+      this.panel.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); this.menu ? this.closeMenu() : this.close(); }
+      });
+    }
+    this.panel.setAttribute("aria-label", stage.kind === "review" ? w("review") : w("new"));
+    this.panel.replaceChildren(...this.draw(stage));
+  }
+
+  private head(title: string, meta = ""): HTMLElement {
+    const head = el("div", "wf-head");
+    const icon = el("span", "wf-head-icon"); icon.innerHTML = workflowIcon;
+    head.append(icon, el("span", "wf-title", title));
+    if (meta) head.append(el("span", "wf-meta", meta));
+    head.append(el("span", "wf-gap"), iconButton("wf-icon-btn", icons.close, w("close"), () => this.close()));
+    return head;
+  }
+
+  private draw(stage: Stage): HTMLElement[] {
+    if (stage.kind === "goal") return this.drawGoal(stage.goal);
+    if (stage.kind === "planning") return this.drawPlanning(stage.goal);
+    return this.drawReview(stage.plan, stage.revising);
+  }
+
+  private drawGoal(goal: string): HTMLElement[] {
+    const box = el("textarea", "wf-goal");
+    box.rows = 2;
+    box.value = goal;
+    box.placeholder = w("goalPlaceholder");
+    const go = el("button", "wf-primary");
+    go.type = "button";
+    go.innerHTML = `${icons.spark}<span>${w("plan")}</span>`;
+    const submit = () => { const text = box.value.trim(); if (text) void this.plan(text); };
+    go.addEventListener("click", submit);
+    box.addEventListener("input", () => { go.disabled = !box.value.trim(); });
+    box.addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); submit(); } });
+    go.disabled = !goal.trim();
+    const list = el("div", "wf-templates");
+    list.append(el("div", "wf-section", w("templates")));
+    for (const template of this.controller?.templates ?? []) {
+      const row = el("button", "wf-template");
+      row.type = "button";
+      const chain = el("span", "wf-chain");
+      template.engines.forEach((engine, index) => { if (index) chain.insertAdjacentHTML("beforeend", `<span class="wf-arrow">›</span>`); chain.append(engineMark(engine)); });
+      row.append(el("span", "wf-template-name", template.name), chain);
+      row.addEventListener("click", () => { box.value = template.goal; go.disabled = false; box.focus(); });
+      list.append(row);
+    }
+    queueMicrotask(() => box.focus());
+    return [this.head(w("new")), box, list, this.foot(go)];
+  }
+
+  private drawPlanning(goal: string): HTMLElement[] {
+    const status = el("div", "wf-status");
+    status.setAttribute("role", "status");
+    status.innerHTML = `${icons.state.running}<span>${w("planning")}</span>`;
+    const skeleton = el("div", "wf-steps wf-skeleton");
+    for (let i = 0; i < 4; i += 1) {
+      const row = el("div", "wf-step");
+      row.append(el("span", "wf-num"), el("span", "wf-bar wf-bar-title"), el("span", "wf-bar wf-bar-engine"));
+      skeleton.append(row);
+    }
+    const cancel = el("button", "wf-ghost", w("cancel"));
+    cancel.type = "button";
+    cancel.addEventListener("click", () => this.openGoal(goal));
+    return [this.head(w("review")), this.goalLine(goal), status, skeleton, this.foot(cancel)];
+  }
+
+  private goalLine(goal: string): HTMLElement {
+    const line = el("div", "wf-goal-line", goal);
+    line.title = goal;
+    return line;
+  }
+
+  private drawReview(plan: WorkflowPlan, revising: boolean): HTMLElement[] {
+    const groups = waves(plan.steps);
+    const widest = Math.max(...groups.map((group) => group.length));
+    const order = new Map(plan.steps.map((step, index) => [step.id, index + 1]));
+    const list = el("div", "wf-steps");
+    groups.forEach((group, index) => {
+      if (index) list.append(el("span", "wf-link"));
+      list.append(group.length > 1 ? this.parallelWave(plan, group, order) : this.stepRow(plan, group[0], order));
+    });
+    const warn = plan.steps.filter((step) => step.access === "write" && step.engine !== "codex");
+    const parts: HTMLElement[] = [this.head(w("review"), w("meta", { n: plan.steps.length, p: widest })), this.goalLine(plan.goal), list];
+    if (warn.length) {
+      const note = el("div", "wf-warn");
+      note.setAttribute("role", "note");
+      note.innerHTML = icons.write;
+      note.append(el("span", "", w("writeWarn", { steps: warn.map((step) => order.get(step.id)).join("、") })));
+      parts.push(note);
+    }
+    const input = el("input", "wf-revise");
+    input.type = "text";
+    input.placeholder = w("revisePlaceholder");
+    input.disabled = revising;
+    const send = iconButton("wf-icon-btn wf-revise-send", icons.send, w("revise"), () => void this.revise(plan, input));
+    input.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); void this.revise(plan, input); } });
+    const field = el("label", "wf-revise-field");
+    field.append(input, send);
+    const run = el("button", "wf-primary");
+    run.type = "button";
+    run.disabled = revising;
+    run.innerHTML = `${icons.play}<span>${w("run")}</span>`;
+    run.addEventListener("click", () => { this.controller?.run(plan); this.close(false); });
+    parts.push(this.foot(field, run));
+    return parts;
+  }
+
+  /** Steps that start together: one frame, a side-by-side lane each, and the wait they share said once in its head. */
+  private parallelWave(plan: WorkflowPlan, group: WorkflowStep[], order: Map<string, number>): HTMLElement {
+    const wave = el("div", "wf-wave parallel");
+    const head = el("div", "wf-wave-head");
+    const mark = el("span", "wf-wave-mark"); mark.innerHTML = icons.fork;
+    head.append(mark, el("span", "wf-wave-title", w("waveRun", { n: group.length })));
+    const shared = sharedNeeds(group);
+    if (shared?.length) head.append(el("span", "wf-needs", w("waveWait", { steps: shared.map((id) => order.get(id)).join("、") })));
+    wave.append(head);
+    const lanes = el("div", "wf-lanes");
+    for (const step of group) lanes.append(this.stepRow(plan, step, order, !shared));
+    wave.append(lanes);
+    const writers = group.filter((step) => step.access === "write");
+    if (writers.length > 1) {
+      const note = el("div", "wf-wave-warn");
+      note.innerHTML = icons.write;
+      note.append(el("span", "", w("waveWrite", { steps: writers.map((step) => order.get(step.id)).join("、") })));
+      wave.append(note);
+    }
+    return wave;
+  }
+
+  private stepRow(plan: WorkflowPlan, step: WorkflowStep, order: Map<string, number>, showNeeds = true): HTMLElement {
+    const row = el("div", "wf-step");
+    row.dataset.step = step.id;
+    const text = el("div", "wf-text");
+    const name = el("div", "wf-name");
+    name.append(el("span", "wf-step-title", step.title));
+    if (showNeeds && step.needs.length) {
+      const steps = step.needs.map((id) => order.get(id)).join("、");
+      name.append(el("span", "wf-needs", step.needs.length > 1 ? w("waitAll", { steps }) : w("needs", { steps })));
+    }
+    text.append(name, el("div", "wf-task", step.task));
+    const pick = el("button", "wf-engine");
+    pick.type = "button";
+    pick.setAttribute("aria-haspopup", "menu");
+    pick.title = `${w("engine")} · ${ENGINE_NAMES[step.engine]}`;
+    pick.append(engineMark(step.engine), el("span", "wf-model", step.model));
+    pick.insertAdjacentHTML("beforeend", icons.caret);
+    pick.addEventListener("click", () => this.openMenu(pick, plan, step));
+    const access = el("span", `wf-access ${step.access}`);
+    access.innerHTML = step.access === "write" ? icons.write : icons.read;
+    access.title = w(step.access === "write" ? "access.write" : "access.read");
+    row.append(el("span", "wf-num", String(order.get(step.id))), text, pick, access);
+    return row;
+  }
+
+  private openMenu(anchor: HTMLElement, plan: WorkflowPlan, step: WorkflowStep): void {
+    this.closeMenu();
+    const menu = el("div", "wf-menu");
+    menu.setAttribute("role", "menu");
+    (["claude", "codex", "agy"] as EngineKey[]).forEach((engine) => {
+      const item = el("button", "wf-menu-item" + (engine === step.engine ? " picked" : ""));
+      item.type = "button";
+      item.setAttribute("role", "menuitemradio");
+      item.setAttribute("aria-checked", String(engine === step.engine));
+      item.append(engineMark(engine), el("span", "wf-menu-name", ENGINE_NAMES[engine]), el("span", "wf-menu-model", plan.defaults[engine]));
+      item.addEventListener("click", () => {
+        step.engine = engine;
+        step.model = plan.defaults[engine];
+        this.showPlan(plan);
+      });
+      menu.append(item);
+    });
+    const panel = this.panel!;
+    const box = anchor.getBoundingClientRect();
+    const host = panel.getBoundingClientRect();
+    panel.append(menu);
+    menu.style.top = `${box.bottom - host.top + 4}px`;
+    menu.style.right = `${host.right - box.right}px`;
+    this.menu = menu;
+  }
+
+  private closeMenu(): void { this.menu?.remove(); this.menu = null; }
+
+  private foot(...parts: HTMLElement[]): HTMLElement {
+    const foot = el("div", "wf-foot");
+    foot.append(...parts);
+    return foot;
+  }
+
+  private async plan(goal: string): Promise<void> {
+    const ticket = ++this.ticket;
+    this.showPlanning(goal);
+    try {
+      const plan = await this.controller?.plan(goal);
+      if (plan && ticket === this.ticket && this.panel) this.showPlan(plan);
+    } catch {
+      if (ticket === this.ticket && this.panel) this.openGoal(goal);
+    }
+  }
+
+  private async revise(plan: WorkflowPlan, input: HTMLInputElement): Promise<void> {
+    const instruction = input.value.trim();
+    if (!instruction || !this.controller) return;
+    const ticket = ++this.ticket;
+    this.showPlan(plan, true);
+    try {
+      const next = await this.controller.plan(plan.goal, plan, instruction);
+      if (ticket === this.ticket && this.panel) this.showPlan(next);
+    } catch {
+      if (ticket === this.ticket && this.panel) this.showPlan(plan);
+    }
+  }
+
+  // ---- The progress dock over the box ----
+
+  private overall(run: WorkflowRun): { kind: "running" | "done" | "failed" | "cancelled"; done: number; running: WorkflowStep[]; failed?: WorkflowStep } {
+    const states = run.steps.map((step) => ({ step, state: getStepProgress(run, step.id)?.state ?? "pending" }));
+    const done = states.filter((entry) => entry.state === "done").length;
+    const failed = states.find((entry) => entry.state === "failed")?.step;
+    const running = states.filter((entry) => entry.state === "running").map((entry) => entry.step);
+    if (failed) return { kind: "failed", done, running, failed };
+    if (states.some((entry) => entry.state === "cancelled")) return { kind: "cancelled", done, running };
+    if (done === run.steps.length) return { kind: "done", done, running };
+    return { kind: "running", done, running };
+  }
+
+  private drawDock(): void {
+    const run = this.run;
+    this.dock.hidden = !run;
+    this.root.classList.toggle("has-workflow", !!run);
+    if (!run) { this.dock.replaceChildren(); return; }
+    const summary = this.overall(run);
+    this.dock.dataset.state = summary.kind;
+    const order = new Map(run.steps.map((step, index) => [step.id, index + 1]));
+    const bar = el("div", "wf-dock-bar");
+    const state = el("span", `wf-dock-state is-${summary.kind}`);
+    state.innerHTML = summary.kind === "running" ? icons.state.running : summary.kind === "done" ? icons.state.done : summary.kind === "failed" ? icons.state.failed : icons.state.cancelled;
+    const toggle = el("button", "wf-dock-toggle");
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", String(this.expanded));
+    toggle.title = w(this.expanded ? "collapse" : "expand");
+    toggle.append(state, el("span", "wf-dock-goal", run.goal));
+    const segments = el("span", "wf-segments");
+    segments.setAttribute("role", "img");
+    for (const group of waves(run.steps)) {
+      const column = el("span", "wf-seg-col" + (group.length > 1 ? " parallel" : ""));
+      for (const step of group) {
+        const segment = el("span", `wf-seg is-${getStepProgress(run, step.id)?.state ?? "pending"}`);
+        segment.title = `${order.get(step.id)} · ${step.title} · ${w(`state.${getStepProgress(run, step.id)?.state ?? "pending"}`)}`;
+        column.append(segment);
+      }
+      segments.append(column);
+    }
+    const count = el("span", "wf-count", w("progress", { done: summary.done, total: run.steps.length }));
+    const live = el("span", "wf-live");
+    if (summary.kind === "running" && summary.running.length) {
+      for (const step of summary.running) live.append(engineMark(step.engine));
+      live.append(el("span", "", summary.running.map((step) => step.title).join("、")));
+    }
+    else if (summary.kind === "failed" && summary.failed) live.append(el("span", "", w("failedAt", { step: summary.failed.title })));
+    else if (summary.kind === "done") live.append(el("span", "", w("allDone")));
+    else if (summary.kind === "cancelled") live.append(el("span", "", w("state.cancelled")));
+    toggle.append(segments, count);
+    if (summary.kind === "running" && summary.running.length > 1) {
+      const together = el("span", "wf-together", w("together", { n: summary.running.length }));
+      together.insertAdjacentHTML("afterbegin", icons.fork);
+      toggle.append(together);
+    }
+    toggle.append(live, el("span", "wf-elapsed", run.elapsed));
+    const chev = el("span", "wf-chev"); chev.innerHTML = icons.chevron;
+    toggle.append(chev);
+    toggle.addEventListener("click", () => this.setRun(run, !this.expanded));
+    bar.append(toggle);
+    if (summary.kind === "running") bar.append(iconButton("wf-icon-btn wf-stop", icons.stop, w("stop"), () => this.controller?.cancel()));
+    else bar.append(iconButton("wf-icon-btn", icons.close, w("dismiss"), () => this.setRun(null)));
+    const parts: HTMLElement[] = [bar];
+    if (this.expanded) {
+      const list = el("div", "wf-dock-steps");
+      for (const group of waves(run.steps)) {
+        const rows = group.map((step) => this.runStep(run, step, order));
+        if (group.length < 2) { list.append(...rows); continue; }
+        const finished = group.filter((step) => getStepProgress(run, step.id)?.state === "done").length;
+        const active = group.some((step) => getStepProgress(run, step.id)?.state === "running");
+        const wave = el("div", "wf-run-wave" + (active ? " is-live" : ""));
+        const head = el("div", "wf-wave-head");
+        const mark = el("span", "wf-wave-mark"); mark.innerHTML = icons.fork;
+        head.append(mark, el("span", "wf-wave-title", w("waveRun", { n: group.length })), el("span", "wf-gap"), el("span", "wf-count", w("progress", { done: finished, total: group.length })));
+        wave.append(head, ...rows);
+        list.append(wave);
+      }
+      parts.push(list);
+      if (summary.kind !== "running" && run.hasReport) {
+        const report = el("button", "wf-report");
+        report.type = "button";
+        report.innerHTML = `${icons.report}<span>${w("report")}</span>`;
+        report.addEventListener("click", () => this.controller?.openReport());
+        parts.push(report);
+      }
+    }
+    this.dock.replaceChildren(...parts);
+  }
+
+  private runStep(run: WorkflowRun, step: WorkflowStep, order: Map<string, number>): HTMLElement {
+    const info = getStepProgress(run, step.id) ?? { state: "pending" as StepState };
+    const row = el("div", `wf-run-step is-${info.state}`);
+    const mark = el("span", `wf-run-state is-${info.state}`); mark.innerHTML = icons.state[info.state]; mark.title = w(`state.${info.state}`);
+    const head = el("div", "wf-run-head");
+    head.append(el("span", "wf-run-num", String(order.get(step.id))), el("span", "wf-step-title", step.title), engineMark(step.engine));
+    const blocker = info.state === "skipped" ? step.needs.find((id) => getStepProgress(run, id)?.state === "failed" || getStepProgress(run, id)?.state === "skipped") : undefined;
+    const open = info.state === "pending" ? step.needs.filter((id) => getStepProgress(run, id)?.state !== "done") : [];
+    const note = info.note ?? (blocker ? w("skippedBy", { step: order.get(blocker) ?? blocker }) : open.length ? w("waiting", { steps: open.map((id) => order.get(id)).join("、") }) : "");
+    const body = el("div", "wf-run-body");
+    body.append(head);
+    if (note) body.append(el("div", "wf-run-note", note));
+    row.append(mark, body, el("span", "wf-run-time", info.elapsed ?? ""));
+    return row;
+  }
+}
