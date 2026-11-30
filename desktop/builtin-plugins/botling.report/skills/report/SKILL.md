@@ -14,6 +14,7 @@ Every report page is written as free-form HTML (`body.html`) inside Botling's fi
 ## Steps
 
 1. **Read `guide.md` in this folder** (the exact path is given in your instructions; `<skill-dir>` is its parent folder). If this is an ML or benchmark experiment report, also read `ml-experiments.md` in this folder.
+   - Read `charts.md` only when the **選哪種圖** chooser is insufficient or you need a recipe’s input format.
 2. **Generate visuals before writing `body.html`:**
    - **Data charts (matplotlib PNG):** write a small `.py` script that reads data from files, then run `python3 '<skill-dir>/kit/mkfig.py' figs/<name> script.py [args...]` (plain `python3`, NOT `python3 -I`) to get `<name>-light.png` and `<name>-dark.png` (144 dpi, quantized).
    - **Flowcharts & sequence diagrams (native inline SVG):** write a small declarative JSON (`nodes`/`edges` or `actors`/`messages`), then reference it in `body.html` with `<div class="fl-wrap" data-diagram="figs/flow.json"></div>` or render it directly with `<report command> --diagram figs/flow.json figs/flow.svg`. Never hand-compute coordinates or hand-write SVG.
