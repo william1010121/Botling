@@ -12,7 +12,7 @@ import { SettingsChange, SettingsView } from "../../src/contract";
 import { applySetting, launchSettings, readSettings, settingsView, writeSettings } from "../../src/core/settings";
 import { SettingsSheet } from "../../src/renderer/Settings";
 import { workerLimitWords } from "../../src/renderer/worker-limit-text";
-import type { Client } from "../../src/renderer/client";
+import { fakeClient, setReactActEnvironment } from "../helpers/typed-fakes";
 import { claudeHarness } from "../claude-workers-fake";
 import { loadSettingsShell, type SettingsShell } from "../settings-shell";
 // Settings draws only from the settings plugin's slots (M7-02d): a test that renders it loads the plugin as the shell does.
@@ -87,12 +87,12 @@ describe("the Settings row", () => {
 
   it("shows the current limit in Engines and saves a new one", async () => {
     const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    setReactActEnvironment(true);
     const changes: unknown[] = [];
-    const client = { request: async (cmd: any) => {
-      if (cmd.type === "settings.set") { changes.push(cmd.change); return settingsView(applySetting({}, cmd.change)); }
+    const client = fakeClient(async (cmd) => {
+      if (cmd.type === "settings.set") { changes.push(cmd.change); return settingsView(applySetting({}, cmd.change as SettingsChange)); }
       return { models: [] };
-    } } as unknown as Client;
+    });
     try {
       await act(async () => root.render(createElement(SettingsSheet, { client, settings: settingsView({}), bot: null, plugins: null, initialSection: "engines", onClose() {} })));
       const select = host.querySelector<HTMLSelectElement>('select[aria-label="Claude workers at once"]')!;
@@ -105,17 +105,17 @@ describe("the Settings row", () => {
         select.dispatchEvent(new Event("change", { bubbles: true }));
       });
       expect(changes).toEqual([{ key: "claudeWorkerLimit", value: 6 }]);
-    } finally { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; }
+    } finally { await act(async () => root.unmount()); host.remove(); setReactActEnvironment(false); }
   });
 
   it("is in Traditional Chinese when the app is", async () => {
     const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
-    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
-    const client = { request: async () => ({ models: [] }) } as unknown as Client;
+    setReactActEnvironment(true);
+    const client = fakeClient(async () => ({ models: [] }));
     try {
       await act(async () => root.render(createElement(SettingsSheet, { client, settings: settingsView({ languageChoice: "zh-Hant", claudeWorkerLimit: 2 }), bot: null, plugins: null, initialSection: "engines", onClose() {} })));
       const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${workerLimitWords("zh-Hant").label}"]`)!;
       expect(select.value).toBe("2");
-    } finally { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; }
+    } finally { await act(async () => root.unmount()); host.remove(); setReactActEnvironment(false); }
   });
 });

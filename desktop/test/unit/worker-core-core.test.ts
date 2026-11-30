@@ -3,6 +3,9 @@
 // core emits, the records it saves and the reports it hands over.
 import { describe, expect, it, vi } from "vitest";
 import type { CodexItem } from "../../src/core/agent/codex";
+import type { SpeedSample } from "../../src/core/token-speed";
+import { fake, foreign } from "../helpers/typed-fakes";
+import { workerCoreRecords } from "../helpers/typed-fakes-d";
 import { isWorkerHost } from "../../src/core/agent/workers";
 import {
   agentState, chipStatus, CLEANUP_FAILED_NOTE, RunPipeline, INTERRUPTED_REPORT, NO_REPORT, REPORT_TAIL, stepFailed, subagentStatus, UNRESOLVED_REPORT, WorkerCore, workerState,
@@ -70,7 +73,7 @@ function setup(over: Partial<WorkerCoreOptions> & { adapter?: FakeAdapter; port?
     ...over,
   });
   ids += 1;
-  const kinds = (kind: string) => items.filter((item) => item.kind === kind) as any[];
+  const kinds = <K extends CodexItem["kind"]>(kind: K) => items.filter((item): item is Extract<CodexItem, { kind: K }> => item.kind === kind);
   return { core, adapter, port, store, items, logs, kinds };
 }
 
@@ -136,7 +139,7 @@ describe("a run: handoff → events → end → report", () => {
       { type: "toolUse", id: "t1", tool: "Bash", title: "Run git status", detail: "git status", input: { command: "git status" } },
       { type: "toolResult", id: "t1", output: "fatal: not a git repository", failed: true },
       { type: "usage", tokens: tokens(40), cost: 0.2 },
-      { type: "request", request: { id: "r1", sample: { tokens: 40, seconds: 2 } } as any },
+      { type: "request", request: { id: "r1", sample: foreign<SpeedSample>({ tokens: 40, seconds: 2 }) } },
       { type: "permissionDenied", toolUseId: "t1", tool: "Bash", reason: "no", confirmed: true },
       { type: "connectionLost" },
       { type: "textWhole", text: "DONE — git failed as expected.", phase: null },
@@ -585,7 +588,7 @@ describe("slots (maxRunning)", () => {
     adapter.emit(a, normal("A done"));
     expect(adapter.started.at(-1)).toEqual({ id: b, run: 1, words: "B\n\nAlso C" });
     // The opening items came once, when it was first listed.
-    expect(items.filter((i) => i.kind === "subagentStarted" && (i as any).id === b)).toHaveLength(1);
+    expect(items.filter((i) => i.kind === "subagentStarted" && i.id === b)).toHaveLength(1);
   });
 
   it("a waiting run that cannot start fails like any run", async () => {
@@ -705,7 +708,7 @@ describe("a port that begins the report turn at once", () => {
       ack: "checkpoint", shown: 0,
       deliver(report) { this.shown += 1; core.beginReport(report.id, report.run); return "queued"; },
     };
-    const env = setup({ adapter, port: port as unknown as FakePort });
+    const env = setup({ adapter, port: fake<FakePort>(port) });
     core = env.core;
     const { task_id: id } = await core.handoff("codex-thread", { instructions: "Go" });
     adapter.emit(id, normal("DONE"));
@@ -737,9 +740,9 @@ describe("S4b: the member core's rules", () => {
   });
 
   it("an unresolved report keeps nobody awake and is no completion dependency", async () => {
-    const { core, adapter } = setup({ port: new FakePort("checkpoint"), pendingSignal: true });
+    const { core, adapter, port } = setup({ port: new FakePort("checkpoint"), pendingSignal: true });
     const { task_id } = await core.handoff("claude-process", { instructions: "Go." });
-    (core as any).options.port.answer = "queued";
+    port.answer = "queued";
     adapter.emit(task_id, { type: "textWhole", text: "Done.", phase: null }, normal());
     for (let i = 0; i < 2; i++) { expect(core.beginReport(task_id, 1)).toBe(true); core.finishReport(task_id, 1, true); }
     expect(core.get(task_id)!.report.state).toBe("unresolved");
@@ -749,8 +752,8 @@ describe("S4b: the member core's rules", () => {
 
   it("a session-scoped core keeps nobody awake for another conversation's report", async () => {
     let session = "a";
-    const { core, adapter } = setup({ sessionScoped: true, ownerSessionId: () => session });
-    (core as any).options.port.answer = "busy";
+    const { core, adapter, port } = setup({ sessionScoped: true, ownerSessionId: () => session });
+    port.answer = "busy";
     const { task_id } = await core.handoff("claude-process", { instructions: "Go." });
     adapter.emit(task_id, { type: "textWhole", text: "Done.", phase: null }, normal());
     expect(core.hostedLive).toEqual([task_id]);
@@ -820,7 +823,7 @@ describe("review round 3", () => {
     const { task_id } = await core.handoff("claude-process", { instructions: "Go." });
     adapter.emit(task_id, { type: "textWhole", text: "Done.", phase: null }, normal());
     Object.assign(store.get(task_id), {});
-    (core as any).records.get(task_id).recovery = "required";
+    workerCoreRecords(core).get(task_id)!.recovery = "required";
     adapter.recover = () => new Promise((resolve) => { recovered = resolve; }) as never;
     const followUp = core.sendToWorker(task_id, "Again.");
     const stop = core.stopWorker(task_id);
@@ -915,8 +918,8 @@ describe("review fixes", () => {
       ownerSessionId: "coord-session", run: 1, status: "done", report: { state: "pending", text: "r", status: "done", attempts: 0 }, conversationId: null,
       processes: [], createdAt: i, runStartedAt: 0, endedAt: 1, engineData: {} });
     const store = new MemoryStore(Array.from({ length: 200 }, (_, i) => owed(i)));
-    const { core, adapter } = setup({ store });
-    (core as any).options.port.answer = "busy";
+    const { core, adapter, port } = setup({ store });
+    port.answer = "busy";
     const { task_id } = await core.handoff("claude-process", { instructions: "One more." });
     expect(adapter.started).toHaveLength(1);
     expect(core.get(task_id)).toMatchObject({ status: "running" });
@@ -1114,7 +1117,7 @@ describe("review regressions for recovery and shutdown", () => {
       expect(await reopened.core.sendToWorker(task_id, "new follow-up")).toMatchObject({ ok: true, run: run + 1 });
     } else {
       // The task gate rules out a normal overlapping operation. Exercise invalidated ledger identities directly.
-      const { records } = first.core as unknown as { records: Map<string, WorkerLedgerRecord> };
+      const records = workerCoreRecords(first.core);
       const record = records.get(task_id)!;
       if (changed === "replaced") records.set(task_id, { ...record });
       else record.run++;

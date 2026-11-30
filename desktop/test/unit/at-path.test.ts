@@ -4,12 +4,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { BotView } from "../../src/contract";
 import { Core } from "../../src/core/server";
 import type { Bot, GuestAnswer } from "../../src/core/bot";
 import { saveProjectRow } from "../../src/core/projects";
 import { projectProfile } from "../../src/core/store/workspace";
 import { mentionNames } from "../../src/renderer/payload";
 import { tempDir } from "../helpers";
+import { foreign } from "../helpers/typed-fakes";
 
 const BOTLING = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const FLUX = "6AC64E3A-C7D7-4000-8000-000000000001";
@@ -31,17 +33,16 @@ function fixture({ tlaProject = false } = {}) {
   if (tlaProject) saveProjectRow(dir, { id: TLA_PROJECT, name: "TLA", folder: fluxFolder, avatar: "cloud" });
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
-  const bots: Map<string, Bot> = (core as any).bots;
-  const conversations = (core as any).conversations;
+  const { bots, conversations } = core;
   const caller = bots.get(BOTLING)!;
   const notices: string[] = [];
-  vi.spyOn(caller, "appNotice").mockImplementation(((text: string) => { notices.push(text); return "n"; }) as any);
-  vi.spyOn(caller, "appMessage").mockImplementation((() => {}) as any);
+  vi.spyOn(caller, "appNotice").mockImplementation((text) => { notices.push(text); return "n"; });
+  vi.spyOn(caller, "appMessage").mockImplementation(() => null);
   /** A sub bot added after the Core started, attached as the app does. */
   const sub = (id: string, name: string, parent: string, at: string) => {
     const row = { id, name, folder: at, avatar: "triangle", job: "Specs", parent, createdAt: 1_700_000_000_000, handoff: id.slice(-2) };
     saveProjectRow(dir, row);
-    (core as any).attach(projectProfile(dir, { ...row, folder: "file://" + at, createdAt: 1 }));
+    core.attach(projectProfile(dir, { ...row, folder: "file://" + at, createdAt: 1 }));
     return held(bots.get(id)!);
   };
   return { core, conversations, caller, notices, sub, folder, fluxFolder };
@@ -62,7 +63,7 @@ describe("@Parent/Sub", () => {
     try {
       // The project bot "TLA" and botling's own sub bot "TLA".
       const a = h.sub(TLA, "TLA", BOTLING, h.folder);
-      const b = held((h.core as any).bots.get(TLA_PROJECT));
+      const b = held(h.core.bots.get(TLA_PROJECT)!);
       say(h, "R1", "@TLA 請確認 spec");
       expect(h.notices).toHaveLength(1);
       expect(h.notices[0]).not.toMatch(/more than one bot at the start of a line/);
@@ -142,7 +143,7 @@ describe("@Parent/Sub", () => {
 
 describe("the @ menu", () => {
   it("shows the full path for a sub bot whose name another bot also has", () => {
-    const view = (id: string, name: string, parent: string | null = null) => ({ id, name, parent }) as any;
+    const view = (id: string, name: string, parent: string | null = null) => foreign<BotView>({ id, name, parent });
     const bots = [view(BOTLING, "botling"), view(FLUX, "Flux 部署"), view(TLA, "TLA", BOTLING), view(FLUX_TLA, "TLA", FLUX), view(DEPLOYER, "deployer", FLUX)];
     expect(mentionNames(bots[0], bots).allMentions).toEqual(["Flux 部署", "botling/TLA", "Flux 部署/TLA", "deployer"]);
   });

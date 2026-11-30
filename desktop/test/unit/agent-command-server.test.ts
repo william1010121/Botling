@@ -1,8 +1,11 @@
 // The owner's follow-up and stop (agent.message / agent.stop, <agent-message> / <agent-stop>) for a worker hosted by a Codex, an
 // Antigravity and a Claude bot: only the owner may command; Antigravity cannot steer a worker at work, so its words wait for the run's end.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Bot } from "../../src/core/bot";
 import { Core } from "../../src/core/server";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
+import { foreign } from "../helpers/typed-fakes";
+import { botWorkerReported } from "../helpers/typed-fakes-d";
 import { fixture, messages, notices, OTHER, PROJECT, relays, rows, stubTurns, turns, W1, W2 } from "../agent-owner-fake";
 
 const opened: Core[] = [];
@@ -14,13 +17,13 @@ describe.each(["codex", "agy", "claude"] as const)("a worker hosted by a %s bot,
   it("only its owner may follow it up or stop it; a busy host that cannot steer gets the words after the run", async () => {
     const f = open();
     const moved = await f.core.moveAgent(PROJECT, W1, { kind: "bot", botId: OTHER });
-    await expect((f.core as any).agentMessageCommand(PROJECT, W1, "hi")).rejects.toThrow(/belongs to Helper; only its owner/);
-    const sent = await (f.core as any).agentMessageCommand(OTHER, W1, "Also check v2.");
+    await expect(f.core.agentMessageCommand(PROJECT, W1, "hi")).rejects.toThrow(/belongs to Helper; only its owner/);
+    const sent = await f.core.agentMessageCommand(OTHER, W1, "Also check v2.");
     if (engine === "agy") {
       expect(sent).toMatchObject({ how: "queued", run: null });
       expect(f.host.sent).toEqual([]);
       f.host.states.set(W1, "idle");
-      (f.bots.get(PROJECT) as any).workerReported({ kind: "workerReport", id: W1, run: 1, engine, status: "completed", report: "v1 done." });
+      botWorkerReported(f.bots.get(PROJECT)!).workerReported({ kind: "workerReport", id: W1, run: 1, engine, status: "completed", report: "v1 done." });
       await new Promise((done) => setTimeout(done, 5));
       expect(f.host.sent).toEqual([{ id: W1, text: "Also check v2." }]);
       expect(notices(f.bots, OTHER, /Sent the words you left for "Research the API"; it started run 2/)).toHaveLength(1);
@@ -29,13 +32,13 @@ describe.each(["codex", "agy", "claude"] as const)("a worker hosted by a %s bot,
       expect(f.host.sent).toEqual([{ id: W1, text: "Also check v2." }]);
     }
     // The tag form, from the owner and from another bot.
-    await (f.core as any).agentTag(f.bots.get(PROJECT), { kind: "agentStop", to: moved.agentId });
+    await f.core.agentTag(f.bots.get(PROJECT)!, { kind: "agentStop", to: moved.agentId });
     expect(f.host.stopped).toEqual([]);
     expect(notices(f.bots, PROJECT, /Did not stop "Research the API"/)).toHaveLength(1);
     f.host.states.set(W1, "running");
-    await (f.core as any).agentTag(f.bots.get(OTHER), { kind: "agentStop", to: moved.agentId });
+    await f.core.agentTag(f.bots.get(OTHER)!, { kind: "agentStop", to: moved.agentId });
     expect(f.host.stopped).toEqual([W1]);
-    await expect((f.core as any).agentStopCommand(OTHER, W1)).rejects.toThrow(/not at work/);
+    await expect(f.core.agentStopCommand(OTHER, W1)).rejects.toThrow(/not at work/);
   });
 
 });
@@ -47,15 +50,14 @@ describe("a worker's own view shows the words it has not read yet as queued line
     opened.push(f.core);
     await f.core.moveAgent(PROJECT, W1, { kind: "bot", botId: OTHER });
     const base = { id: W1, title: "t", owner: "o", status: "running", type: null, model: null, engine: "agy", runtime: null, outputTokens: null, tokenSpeed: null, execution: null, prompt: "go", steps: [], result: null, startedAt: new Date(0).toISOString(), endedAt: null };
-    for (const bot of f.bots.values()) (bot as any).subagentView = () => ({ subagent: structuredClone(base) });
-    for (const bot of f.bots.values()) (bot as any).agentFacts ??= () => ({});
-    await (f.core as any).agentMessageCommand(OTHER, W1, "Also check v2.");
-    const view = (f.core as any).agentView(f.bots.has(PROJECT) ? PROJECT : OTHER, W1);
+    for (const bot of f.bots.values()) vi.spyOn(bot, "subagentView").mockImplementation(() => foreign<ReturnType<Bot["subagentView"]>>({ subagent: structuredClone(base) }));
+    await f.core.agentMessageCommand(OTHER, W1, "Also check v2.");
+    const view = f.core.agentView(f.bots.has(PROJECT) ? PROJECT : OTHER, W1);
     expect(view.subagent.steps).toHaveLength(1);
     expect(view.subagent.steps[0]).toMatchObject({ kind: "message", title: "Also check v2.", queued: true, from: "owner" });
     f.host.states.set(W1, "idle");
-    (f.bots.get(PROJECT) as any).workerReported({ kind: "workerReport", id: W1, run: 1, engine: "agy", status: "completed", report: "v1 done." });
+    botWorkerReported(f.bots.get(PROJECT)!).workerReported({ kind: "workerReport", id: W1, run: 1, engine: "agy", status: "completed", report: "v1 done." });
     await new Promise((done) => setTimeout(done, 5));
-    expect((f.core as any).agentView(PROJECT, W1).subagent.steps).toEqual([]);
+    expect(f.core.agentView(PROJECT, W1).subagent.steps).toEqual([]);
   });
 });

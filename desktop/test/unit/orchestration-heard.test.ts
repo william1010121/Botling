@@ -10,11 +10,12 @@ import { Core as RealCore } from "../../src/core/server";
 import { mainProfile } from "../../src/core/store/workspace";
 import { coreProcessOptions } from "../../src/core/core-process";
 import { CodexHead, type CodexOutput } from "../../src/core/agent/codex";
-import type { Bot } from "../../src/core/bot";
 import { ADMITTED, PluginWorkers, type OrchestrationWorld, type PluginFacts, type WorkerPort } from "../../src/core/orchestration/plugin-workers";
 import type { Core } from "../../src/core/server";
 import type { AppAnswer, AppQuestion } from "../../src/core/plugins";
 import { tempDir } from "../helpers";
+import { foreign } from "../helpers/typed-fakes";
+import { botWorkerAdmit, coreOrchestration, pluginRequest, pluginWorkersWorld } from "../helpers/typed-fakes-d";
 import { drainMicrotasks } from "../helpers/wait-c";
 import { claudeHarness } from "../claude-workers-fake";
 
@@ -223,7 +224,7 @@ describe("G1: a plugin a bot wrote is asked again for a new instruction, and wor
   it("a worker started on a bot the plugin made can be sent to even after the world forgot the bot (the send is checked at use)", async () => {
     const t = book({ written: true });
     const { taskId } = await t.workers.start("p", { bot: "b1", instructions: "x" });
-    (t.workers as unknown as { deps: { world: OrchestrationWorld } }).deps.world.made = () => false;
+    pluginWorkersWorld(t.workers).made = () => false;
     await expect(t.workers.send("p", taskId, "more")).rejects.toThrow(/made itself/);
   });
 });
@@ -288,15 +289,15 @@ function realCore(options: { grant?: boolean | undefined; codex?: boolean } = {}
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0,
   });
   running.push(core);
-  const bots = (core as unknown as { bots: Map<string, Bot> }).bots;
+  const bots = core.bots;
   const main = [...bots.values()].find((bot) => bot.profile.role === "main") ?? [...bots.values()][0]!;
   const sent = vi.spyOn(main, "send").mockReturnValue({ messageId: "m", turnId: null } as never);
   const routines = vi.spyOn(main, "addRoutine").mockReturnValue(true);
-  const ask = (method: string, params: unknown) => (core.plugins as unknown as { requested(m: string, p: unknown): Promise<unknown> }).requested(method, params);
+  const ask = (method: string, params: unknown) => pluginRequest(core.plugins, method, params);
   /** What the bot's `app_handoff` does in a turn that stems from `plugin` (none: the user's, or the bot's own). */
   const admit = (kind: string, args: Record<string, unknown>, plugin?: string) => {
     const ran = { n: 0 };
-    const result = (main as unknown as { options: { workerAdmit: (k: string, a: Record<string, unknown>, run: () => Promise<Handoff>, plugin: string | undefined) => Promise<Handoff> } }).options.workerAdmit(kind, args, async () => { ran.n += 1; return { task_id: "H", run: 1 }; }, plugin);
+    const result = botWorkerAdmit(main)(kind, args, async () => { ran.n += 1; return { task_id: "H", run: 1 }; }, plugin);
     return { ran, result };
   };
   return { core, main, ask, admit, routines, sent };
@@ -340,7 +341,7 @@ describe("F6 in the real core: a message from a plugin that is not shipped carri
 
 describe("R7 and Maintainer in the real core", () => {
   it("nobody has orchestrate unless pluginCapability says so: unset refuses, false refuses, true allows", () => {
-    const orchestration = (grant?: boolean) => (realCore({ grant }).core.plugins as unknown as { options: { world: { orchestration: OrchestrationWorld } } }).options.world.orchestration;
+    const orchestration = (grant?: boolean) => coreOrchestration(realCore({ grant }).core);
     expect(orchestration(undefined).granted("written")).toBe(false);
     expect(orchestration(false).granted("written")).toBe(false);
     expect(orchestration(true).granted("written")).toBe(true);
@@ -358,8 +359,7 @@ describe("R7 and Maintainer in the real core", () => {
   it("starts the designer requested through workers.start on a Codex main bot and routes the workerReport back", async () => {
     const t = realCore({ grant: true, codex: true });
     expect(t.main.engine).toBe("codex");
-    const plugins = t.core.plugins as unknown as { hostFor(name: string): { runs(name: string): boolean; deliver(event: string, data: unknown): boolean } };
-    const host = plugins.hostFor("design-duel");
+    const host = t.core.plugins.hostFor("design-duel");
     vi.spyOn(host, "runs").mockImplementation(name => name === "design-duel");
     const delivered = vi.spyOn(host, "deliver").mockReturnValue(true);
     const { taskId } = await t.ask("workers.start", { plugin: "design-duel", bot: "main", name: "設計師", instructions: "preview for match A", model: "sonnet" }) as { taskId: string };
@@ -420,7 +420,7 @@ describe("R7 and Maintainer in the real core", () => {
       await expect(t.ask("workers.send", { plugin: "design-duel", taskId: designer, message: "from outside the turn" })).rejects.toThrow(/not taken/);
       await probe("app_send_message", { task_id: designer, message: "old turn" }, false, /not taken/, "stale-turn");
       await probe("app_send_message", { task_id: designer, run: 7, message: "wrong run" }, false, /stale run/i);
-      const world = (t.core.plugins as unknown as { options: { world: { orchestration: OrchestrationWorld } } }).options.world.orchestration;
+      const world = coreOrchestration(t.core);
       const grant = vi.spyOn(world, "granted").mockReturnValue(false);
       await probe("app_send_message", { task_id: designer, message: "after revocation" }, false, /plugin/i);
       grant.mockRestore();
@@ -436,8 +436,8 @@ describe("R7 and Maintainer in the real core", () => {
 
   it("Maintainer is a target only for design-duel, and a bot is 'made' by a plugin only when its profile says so", () => {
     const t = realCore({ grant: true });
-    const world = (t.core.plugins as unknown as { options: { world: { orchestration: OrchestrationWorld } } }).options.world.orchestration;
-    const maintainer = (t.core as unknown as { maintainerId: string }).maintainerId;
+    const world = coreOrchestration(t.core);
+    const maintainer = t.core.maintainerId;
     expect(world.workers(maintainer)).toMatch(/Maintainer/);
     // Another plugin, a missing plugin name and a near-miss name are refused too; only design-duel (the user's decision of 2026-11-18) is a target.
     for (const plugin of ["written", "shipped", "design-duel2", "Design-Duel", "design-duel ", "", "constructor", "__proto__"]) expect(world.workers(maintainer, plugin)).toMatch(/may not start workers on Maintainer/);
@@ -481,10 +481,10 @@ describe("the wire from the bot's own app_handoff to the book", () => {
   it("startFor gives its handoff the ADMITTED symbol and the pluginStarted mark; a handoff of the bot's own has neither", async () => {
     const h = claudeHarness();
     try {
-      const handoff = vi.spyOn((h.workers as unknown as { core: { handoff: (kind: string, args: Record<string, unknown>) => Promise<unknown> } }).core, "handoff");
+      const handoff = vi.spyOn(h.workers.core, "handoff");
       await h.workers.startFor({ instructions: "from a plugin" });
       await h.workers.tool("app_handoff", { instructions: "from the bot" });
-      const [fromPlugin, fromBot] = handoff.mock.calls.map((call) => call[1] as Record<string | symbol, unknown>);
+      const [fromPlugin, fromBot] = handoff.mock.calls.map((call) => foreign<Record<string | symbol, unknown>>(call[1]));
       expect(fromPlugin![ADMITTED]).toBe(true);
       expect(fromPlugin!.pluginStarted).toBe(true);
       expect(fromBot![ADMITTED]).toBeUndefined();
