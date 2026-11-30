@@ -10,7 +10,7 @@
 import { randomUUID } from "node:crypto";
 import { ContractError } from "../../contract";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
-import { AgyAcpHead } from "../agent/agy-acp";
+import { AGY_GROUP_UNCONFIRMED, AgyAcpHead } from "../agent/agy-acp";
 import { CLAUDE_AGENT_GUARD, CLAUDE_APP_SERVER, CLAUDE_APP_TOOLS, CLAUDE_ROUTINE_TOOLS, type ClaudeWorkers } from "../agent/claude-workers";
 import { CodexHead, type CodexItem } from "../agent/codex";
 import { ClaudeHead, type HeadExit } from "../agent/head";
@@ -65,7 +65,10 @@ export class BotHead {
   private ensureClaudeWorkers(): ClaudeWorkers { return this.host.ensureClaudeWorkers(); }
   private newTurn(origin: Origin, words: string, userId: string | null, ids?: PresetTurnIds): Turn { return this.host.newTurn(origin, words, userId, ids); }
   private next() { this.host.next(); }
-  private onExit(head: AgentHead, exit: HeadExit) { this.host.onExit(head, exit); }
+  private onExit(head: AgentHead, exit: HeadExit) {
+    if (exit.groupUnconfirmed && head instanceof AgyAcpHead) this.retiringAcp = head;
+    this.host.onExit(head, exit);
+  }
   private onItem(head: AgentHead, item: CodexItem) { this.host.onItem(head, item); }
   private onWorkerOutput(item: CodexItem) { this.host.onWorkerOutput(item); }
   private prompts(): BotPrompts { return this.host.prompts(); }
@@ -84,6 +87,7 @@ export class BotHead {
 
   // ---- Fields owned here (`Bot` reads and writes them through accessors) ----
   head: AgentHead | null = null;
+  private retiringAcp?: AgyAcpHead;
   startupActive = false;
   /** Tidying memory.md before it sleeps. */
   tidying = false;
@@ -162,6 +166,12 @@ export class BotHead {
 
   ensureHead(): AgentHead {
     this.requireEngineRoute(this.engine, this.owner.engine);
+    if (this.retiringAcp) {
+      if (!this.retiringAcp.groupConfirmedGone()) throw new Error(AGY_GROUP_UNCONFIRMED);
+      this.options.ledger.forget(this.retiringAcp.pid);
+      this.retiringAcp = undefined;
+    }
+    if (this.head instanceof AgyAcpHead && this.head.retiring) throw new Error("ACP is stopping. Wait for process group exit.");
     if (this.head?.running) return this.head;
     // It fell asleep before its switch of engine was done: it wakes on the new one.
     this.host.settings.applySleepingSwitch();
@@ -239,7 +249,11 @@ export class BotHead {
     // Workers it hosts for another bot: their host learns who owns them before any report goes out (a move made while it slept).
     if (this.engine !== "claude") this.syncWorkerOwners();
     this.sessionCost = { last: 0 };
-    if (head.pid > 0) this.options.ledger.record(head.pid);
+    // ACP registers before its first RPC and takes ownership of registration failure itself.
+    if (head.pid > 0 && !(head instanceof AgyAcpHead)) {
+      try { this.options.ledger.record(head.pid); }
+      catch { this.log(`could not record head pid ${head.pid} for crash cleanup`); }
+    }
     this.log(`head started pid ${head.pid} session ${this.session.sessionId}${resume ? " (resumed)" : " (new)"}`);
     this.store.saveHead(this.session);
     this.updated();

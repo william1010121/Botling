@@ -553,7 +553,7 @@ export class HeadEvents {
   }
 
   onExit(head: AgentHead, exit: HeadExit) {
-    if (head.pid > 0) this.options.ledger.forget(head.pid);
+    if (head.pid > 0 && !exit.groupUnconfirmed) this.options.ledger.forget(head.pid);
     this.drained(head);
     if (head !== this.head) return;
     // Gone because of the network (or gone while waiting for it): its session and the subagents still

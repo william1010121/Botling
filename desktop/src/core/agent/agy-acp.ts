@@ -1,3 +1,7 @@
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import { NOTE_AGY_INSERT, NOTE_AGY_RESTART, NOTE_AGY_WORKER_INSERT, agyWorkersBusy } from "../prompt-arch/notes";
 import { AgyTurnClock, agyPromptRequest } from "../token-speed";
 import { registerAntigravityQuotaReader } from "../antigravity-quota";
@@ -25,6 +29,7 @@ import { AGY_AUTO_ALLOWED_TOOLS, AGY_LOCAL_TOOLS, AgyMcpBridge, verifyAgyFileHel
 import { agy15PermissionAction, agySpawnArgs, agyWorkerEnabledTools, buildAgy15PolicyHooks, extractBotlingToolName, isAgy15Command, isSupportedAcpServer, resolveAgyFileHelper, verifyAgy15Signature } from "./agy-worker-policy";
 import { isBotTool } from "../bot-tools";
 import { agySkillSources } from "../plugins/engine-skills";
+import { waitForExit } from "../process/supervision";
 import { processTreeAdapter, type ManagedProcess, type ProcessTreeAdapter, type TerminateResult } from "../process/tree";
 
 function copySkillTree(src: string, dest: string, visited: Set<string>) {
@@ -85,7 +90,7 @@ type Obj = Record<string, any>;
 const obj = (v: unknown): Obj => v && typeof v === "object" && !Array.isArray(v) ? v as Obj : {};
 const str = (v: unknown): string => typeof v === "string" ? v : "";
 const json = (v: unknown): string => typeof v === "string" ? v : v === undefined ? "" : JSON.stringify(v);
-type Pending = { method: string; resolve(value: Obj): void; reject(error: Error): void; timer: ReturnType<typeof setTimeout> };
+type Pending = { method: string; reply: Deferred.Deferred<Obj, Error> };
 /**
  * What `session/load` says when the conversation is not in this profile's GEMINI_HOME (ACP error -32002), as the head's
  * failure text. Unlike any other failed resume (auth, a timeout) the conversation can never come back by itself, so the
@@ -100,7 +105,8 @@ export class AgyAcpProtocol {
   /** What agy's conversation file says each turn used (its calls, retries and models), when there is one. */
   private dbUsage?: AgyTurnUsage;
   private seq = 0;
-  private pending = new Map<number, Pending>();
+  private readonly pending = new Map<number, Pending>();
+  private readonly connection = Scope.makeUnsafe();
   private approvals = new Map<string, { id: string | number; allow: string; deny: string; title: string; input: Obj }>();
   private tools = new Set<string>();
   private completedTools = new Set<string>();
@@ -138,15 +144,29 @@ export class AgyAcpProtocol {
   /** A model/effort change being applied between turns: a prompt waits for it. */
   private settingsPending?: Promise<boolean>;
   private initialization: Promise<void> | null = null;
-  constructor(private config: AgyConfig, private write: (message: Obj) => void, private emit: (item: StreamItem) => void, private fatal: (error: Error) => void, private transport: { localToolEvents?: boolean; mcpServers?: Promise<Obj[]>; onAllow?: (title: string, args: Obj) => void; onPolicy?: (state: "negotiating" | "ready" | "active" | "stopped" | "error", message: string) => void; revoke?: () => void } = {}) { this.mode = config.bypassPermissions === true ? "yolo" : "default"; }
+  constructor(private config: AgyConfig, private write: (message: Obj) => void, private emit: (item: StreamItem) => void, private fatal: (error: Error) => void, private transport: { localToolEvents?: boolean; mcpServers?: Promise<Obj[]>; onAllow?: (title: string, args: Obj) => void; onPolicy?: (state: "negotiating" | "ready" | "active" | "stopped" | "error", message: string) => void; revoke?: () => void } = {}) {
+    this.mode = config.bypassPermissions === true ? "yolo" : "default";
+    Effect.runSync(Scope.addFinalizer(this.connection, Effect.sync(() => {
+      for (const { reply } of this.pending.values()) Deferred.doneUnsafe(reply, Effect.fail(new Error("ACP connection closed.")));
+      this.pending.clear();
+    })));
+  }
   private call(method: string, params: Obj, timeout = 30_000): Promise<Obj> {
     if (this.closed) return Promise.reject(new Error("ACP connection closed."));
     const id = ++this.seq;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`ACP ${method} timed out.`)); }, timeout);
-      this.pending.set(id, { method, resolve, reject, timer });
-      this.write({ jsonrpc: "2.0", id, method, params });
-    });
+    const reply = Deferred.makeUnsafe<Obj, Error>();
+    // Enter synchronously at the stdio boundary: a peer may reply from within write().
+    return Effect.runPromise(Effect.acquireUseRelease(
+      Effect.sync(() => this.pending.set(id, { method, reply })),
+      () => Effect.try({
+        try: () => this.write({ jsonrpc: "2.0", id, method, params }),
+        catch: () => new Error("ACP request could not be written."),
+      }).pipe(Effect.andThen(Deferred.await(reply)), Effect.timeoutOrElse({
+        duration: timeout,
+        orElse: () => Effect.fail(new Error(`ACP ${method} timed out.`)),
+      })),
+      () => Effect.sync(() => { this.pending.delete(id); }),
+    ));
   }
   start(): Promise<void> {
     return this.initialization ??= this.initialize().catch(error => { this.fail(error); throw error; });
@@ -285,6 +305,7 @@ export class AgyAcpProtocol {
       const clock = this.turnClock = new AgyTurnClock(promptStart);
       const live = this.turnLive = { id: uuid, startMs: promptStart, calls: [] as AgyCall[], tokens: 0, segments: [] as number[], sent: 0 };
       const result = await this.call("session/prompt", { sessionId: this.sessionId, prompt }, 30 * 60_000);
+      if (this.closed) throw new Error("ACP connection closed.");
       const promptEnd = Date.now();
       this.turnClock = undefined; this.turnLive = undefined;
       this.cancelApprovals();
@@ -323,12 +344,21 @@ export class AgyAcpProtocol {
       if (message.jsonrpc !== "2.0") throw new Error("Invalid ACP frame.");
       if (!message.method && message.id !== undefined) {
         const pending = this.pending.get(message.id);
-        if (!pending) throw new Error("Unexpected ACP response.");
-        this.pending.delete(message.id); clearTimeout(pending.timer);
+        if (!pending) {
+          // IDs are never reused. A duplicate or late response for an issued ID
+          // cannot advance the current request. A never-issued ID remains a protocol fault.
+          if (Number.isSafeInteger(message.id) && message.id > 0 && message.id <= this.seq) return;
+          throw new Error("Unexpected ACP response.");
+        }
+        if (Object.hasOwn(message, "result") === Object.hasOwn(message, "error")) throw new Error("Invalid ACP response.");
+        this.pending.delete(message.id);
         // Avoid relaying authentication URLs/codes or secrets in server error details.
-        if (message.error && pending.method === "session/load" && Number(message.error.code) === -32002) pending.reject(new Error(AGY_CONVERSATION_GONE));
-        else if (message.error) pending.reject(new Error(`ACP request failed (${Number(message.error.code) || "protocol error"}). Conversation retained; check ACP authentication and availability.`));
-        else pending.resolve(obj(message.result));
+        if (Object.hasOwn(message, "error")) {
+          const code = Number(obj(message.error).code);
+          const error = pending.method === "session/load" && code === -32002 ? AGY_CONVERSATION_GONE
+            : `ACP request failed (${code || "protocol error"}). Conversation retained; check ACP authentication and availability.`;
+          Deferred.doneUnsafe(pending.reply, Effect.fail(new Error(error)));
+        } else Deferred.doneUnsafe(pending.reply, Effect.succeed(obj(message.result)));
         return;
       }
       if (message.method === "session/request_permission") { this.permission(message); return; }
@@ -432,30 +462,37 @@ export class AgyAcpProtocol {
     this.approvals.delete(requestId);
     if (!allow) { this.turnFailure = "permission_denied"; this.transport.revoke?.(); }
     if (allow) this.transport.onAllow?.(pending.title, pending.input);
-    this.write({ jsonrpc: "2.0", id: pending.id, result: { outcome: { outcome: "selected", optionId: allow ? pending.allow : pending.deny } } });
+    try {
+      this.write({ jsonrpc: "2.0", id: pending.id, result: { outcome: { outcome: "selected", optionId: allow ? pending.allow : pending.deny } } });
+    } catch { this.fail(new Error("ACP permission decision could not be written.")); }
   }
   private cancelApprovals() {
     if (this.approvals.size && this.busy && (!this.turnFailure || this.turnFailure === "tool_failed")) this.turnFailure = "cancelled";
-    for (const [requestId, pending] of this.approvals) {
-      this.write({ jsonrpc: "2.0", id: pending.id, result: { outcome: { outcome: "cancelled" } } });
+    const approvals = [...this.approvals];
+    this.approvals.clear();
+    for (const [requestId, pending] of approvals) {
+      this.writeCancellation({ jsonrpc: "2.0", id: pending.id, result: { outcome: { outcome: "cancelled" } } });
       this.emit({ kind: "permissionCancelled", requestId });
     }
-    this.approvals.clear();
   }
-  interrupt() {
+  private writeCancellation(message: Obj) {
+    try { this.write(message); } catch { this.fail(new Error("ACP cancellation could not be written.")); }
+  }
+  private cancelTurn() {
     this.submitting = false; this.confirmed = false; this.transport.revoke?.();
     this.cancelEpoch++;
     if (this.busy) { this.turnCancelled = true; if (!this.turnFailure || this.turnFailure === "tool_failed") this.turnFailure = "cancelled"; }
-    if (this.sessionId && !this.closed) this.write({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
+    if (this.sessionId) this.writeCancellation({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: this.sessionId } });
     this.cancelApprovals();
   }
+  interrupt() { if (!this.closed) this.cancelTurn(); }
   close() {
     if (this.closed) return;
-    this.interrupt(); this.closed = true; this.ready = false;
+    this.closed = true; this.ready = false;
+    Effect.runSync(Scope.close(this.connection, Exit.void));
+    this.cancelTurn();
     this.releaseQuota?.(); this.releaseQuota = undefined;
     this.transport.onPolicy?.("stopped", "Session process stopped; no active tool permission.");
-    for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(new Error("ACP connection closed.")); }
-    this.pending.clear();
   }
   private fail(error: Error) { if (this.closed) return; this.close(); this.transport.onPolicy?.("error", error.message); this.fatal(error); }
 }
@@ -534,6 +571,9 @@ export const agyInsertTiming = { waitMs: 20_000, recheckMs: 2_000 };
 /** Heads a turn sent again after it was cancelled for words that no tool result carried (`insertStalled`). */
 export const AGY_RESTART_NOTE = NOTE_AGY_RESTART;
 export const AGY_WORKER_INSERT_NOTE = NOTE_AGY_WORKER_INSERT;
+// Leave room for the callers' five-second deadline to observe the terminal notification.
+const ACP_EXIT_DEADLINE_MS = 4_000;
+export const AGY_GROUP_UNCONFIRMED = "ACP process group unconfirmed. Stop the remaining process before continuing.";
 // Per-turn reminder for Antigravity main heads: natural Markdown, no filler, report page only when asked/agreed.
 export const AGY_REPLY_REMINDER = "(Reply rule: lead with the answer in natural Markdown (short answers stay concise; longer answers use clear headings, lists or tables); no opening praise or filler; make a report page only when the user asks for it or agrees after you ask in the chat; after dispatching workers say only how many and what for, in one sentence.)";
 export class AgyAcpHead {
@@ -550,6 +590,9 @@ export class AgyAcpHead {
   private restarting?: { texts: string[]; result?: CodexItem };
   private reportTimer?: ReturnType<typeof setTimeout>;
   private stopped = false;
+  private awaitingSpawn = false;
+  private watchExit?: () => void;
+  private closingDependents?: Promise<void>;
   private protocol?: AgyAcpProtocol;
   private buffer = "";
   private expected = false;
@@ -566,6 +609,7 @@ export class AgyAcpHead {
   get completionDependencies() { return this.workers?.completionDependencies ?? []; }
   get pid() { return this.process?.pid ?? -1; }
   start() {
+    if (this.process) throw new Error("ACP process already started.");
     try { this.startRuntime(); }
     catch(error) { updateAgyPermissions(this,{state:"error",message:(error as Error).message}); throw error; }
   }
@@ -573,7 +617,7 @@ export class AgyAcpHead {
     if (this.config.worker && !agyWorkerRuntimeEnabled()) throw new Error("Antigravity app workers are disabled pending live lifecycle validation.");
     registerAgyPermissions(this, {sessionId:this.config.sessionId, mode:this.config.bypassPermissions === true ? "yolo" : "default", state:"negotiating", message:"Starting Antigravity; mode is not active yet."}, () => {
       this.protocol?.close(); this.bridge?.revoke(); this.stopped = true;
-      void this.terminate(500).catch(() => updateAgyPermissions(this,{state:"error",message:"Permission revoked, but process cleanup failed. Stop the remaining process before continuing."}));
+      this.requestStop(500);
     });
     try { verifyAcpRuntime(this.config.command); } catch (error) { updateAgyPermissions(this, {state:"error",message:(error as Error).message}); throw error; }
     const helperPath = resolveAgyFileHelper(this.config.command);
@@ -599,43 +643,137 @@ export class AgyAcpHead {
     for (const key of ["HOME", "USER", "PATH", "TMPDIR", "LANG"]) if (process.env[key]) env[key] = process.env[key];
     const mcpServers = this.connectTools(cwd, home, helperPath);
     void mcpServers.catch(() => {});
-    this.process = (this.tree ?? processTreeAdapter()).spawn(this.config.command, agySpawnArgs(this.config.command, home, this.config.addDirs), { cwd, env });
-    const child = this.process.child; this.running = true;
-    this.protocol = new AgyAcpProtocol(this.config, value => { if (child.stdin.writable) child.stdin.write(JSON.stringify(value) + "\n"); }, item => this.protocolItem(item), error => {
-      this.failure = error.message; this.stopped = true; void this.workers?.close(); void this.bridge?.close(); void this.process?.terminate({ graceMs: 500 });
-    }, { localToolEvents: true, mcpServers, onAllow: (title, args) => this.bridge?.grant(title, args), revoke: () => this.bridge?.revoke(), onPolicy: (state,message) => { if (state === "active") this.bridge?.beginTurn(); updateAgyPermissions(this,{state,message}); } });
-    child.stdin.on("error", () => {});
+    try {
+      this.process = (this.tree ?? processTreeAdapter()).spawn(this.config.command, agySpawnArgs(this.config.command, home, this.config.addDirs), { cwd, env });
+    } catch (error) {
+      signIn.release();
+      void this.closeDependents().catch(() => {});
+      throw error;
+    }
+    const child = this.process.child;
+    this.protocol = new AgyAcpProtocol(this.config, value => {
+      if (!child.stdin.writable) throw new Error("ACP input closed.");
+      child.stdin.write(JSON.stringify(value) + "\n");
+    }, item => this.protocolItem(item), error => this.transportFailed(error.message),
+      { localToolEvents: true, mcpServers, onAllow: (title, args) => this.bridge?.grant(title, args), revoke: () => this.bridge?.revoke(), onPolicy: (state,message) => { if (state === "active") this.bridge?.beginTurn(); updateAgyPermissions(this,{state,message}); } });
+    this.attachTransport(this.process, signIn.release);
+    try { if (this.pid > 0) this.config.processStarted?.(this.pid); }
+    catch {
+      // Hand the now-stopped head back to its owner, so that a registration
+      // failure cannot allow a second head to spawn over an unconfirmed group.
+      this.transportFailed("Cannot register ACP process for cleanup.");
+    }
+  }
+
+  private attachTransport(managed: ManagedProcess, releaseSignIn: () => void) {
+    const child = managed.child;
+    this.running = true;
+    this.awaitingSpawn = true;
+    child.once("spawn", () => {
+      this.awaitingSpawn = false;
+      if (!this.stopped) void this.protocol?.start().then(() => this.drain()).catch(() => {});
+    });
+    child.stdin.on("error", () => {
+      if (!this.stopped) this.transportFailed("ACP input closed.");
+    });
     child.stdout.setEncoding("utf8");
     // Official ACP stderr can contain OAuth entry URLs; never expose it in chat/logs.
     child.stderr.resume();
     child.stdout.on("data", (chunk: string) => {
+      if (this.buffer.length + chunk.length > 8 * 1024 * 1024) { this.transportFailed("ACP frame exceeds limit."); return; }
       this.buffer += chunk;
-      if (this.buffer.length > 8 * 1024 * 1024) { this.failure = "ACP frame exceeds limit."; this.protocol?.close(); void this.process?.terminate(); return; }
       let at: number;
       while ((at = this.buffer.indexOf("\n")) >= 0) {
         const line = this.buffer.slice(0, at); this.buffer = this.buffer.slice(at + 1);
         if (!line.trim()) continue;
         try { this.protocol?.receive(JSON.parse(line)); }
-        catch { this.failure = "Invalid ACP JSON."; this.protocol?.close(); void this.process?.terminate(); }
+        catch { this.transportFailed("Invalid ACP JSON."); return; }
       }
     });
-    let reported = false;
-    const report = (code: number | null, signal: NodeJS.Signals | null) => {
-      if (reported) return; reported = true; this.running = false; signIn.release();
-      this.protocol?.close(); this.stopped = true; clearTimeout(this.reportTimer); this.reportTimer = undefined;
-      void Promise.allSettled([this.workers?.close(), this.bridge?.close(), this.process?.terminate({ graceMs: 500 })]).then(results => {
-        if (results.some(result => result.status === "rejected")) this.failure ||= "ACP cleanup incomplete.";
-        if (this.failure) updateAgyPermissions(this,{state:"error",message:this.failure});
-        else forgetAgyPermissions(this);
-        this.exitedResolve();
-        this.handlers.onExit({ code, signal, stderr: this.failure, expected: this.expected, silent: true });
-      });
+    let status: { code: number | null; signal: NodeJS.Signals | null } | undefined;
+    let close!: () => void;
+    const closed = new Promise<void>((resolve) => { close = resolve; });
+    this.watchExit = () => {
+      this.watchExit = undefined;
+      this.stopped = true;
+      // Start on leader exit or requested stop, even when descendants hold the
+      // pipes open or the leader never exits. Keep reading final stdout until close.
+      void this.reportExit(closed, () => status, releaseSignIn).catch(() => this.cleanupIncomplete());
     };
-    child.once("error", () => { this.failure = "Unable to start verified ACP runtime."; report(null, null); });
+    const report = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (status || !this.running) return;
+      status = { code, signal };
+      close();
+      this.watchExit?.();
+    };
+    child.once("exit", () => this.watchExit?.());
+    child.once("error", () => { this.failure ||= "Unable to start verified ACP runtime."; report(null, null); });
     child.once("close", report);
-    try { if (this.pid > 0) this.config.processStarted?.(this.pid); }
-    catch (error) { this.failure = "Cannot register ACP process for cleanup."; void this.terminate(500); throw error; }
-    void this.protocol.start().then(() => this.drain()).catch(() => {});
+  }
+
+  private async reportExit(closed: Promise<void>, status: () => { code: number | null; signal: NodeJS.Signals | null } | undefined, releaseSignIn: () => void) {
+    const confirmed = () => this.groupConfirmedGone();
+    const cleanup = Promise.allSettled([this.closeDependents(), this.stopProcess(500)]);
+    const completed = await Effect.runPromise(Effect.gen(function* () {
+      yield* Effect.promise(() => closed);
+      yield* Effect.promise(() => cleanup);
+      yield* waitForExit(confirmed, 100);
+      return true;
+    }).pipe(Effect.timeoutOrElse({ duration: ACP_EXIT_DEADLINE_MS, orElse: () => Effect.succeed(false) })));
+    const groupUnconfirmed = !confirmed();
+    if (groupUnconfirmed) this.failure = AGY_GROUP_UNCONFIRMED;
+    else if (!completed || (await cleanup).some((result) => result.status === "rejected")) this.cleanupIncomplete();
+    this.protocol?.close();
+    this.closeInserts();
+    clearTimeout(this.reportTimer);
+    this.reportTimer = undefined;
+    releaseSignIn();
+    this.running = false;
+    if (this.failure) updateAgyPermissions(this,{state:"error",message:this.failure});
+    else forgetAgyPermissions(this);
+    const native = status();
+    this.exitedResolve();
+    this.handlers.onExit({
+      code: groupUnconfirmed || !completed ? 1 : native?.code ?? null,
+      signal: native?.signal ?? null,
+      stderr: this.failure,
+      expected: completed && !groupUnconfirmed && this.expected,
+      silent: completed && !groupUnconfirmed,
+      ...(groupUnconfirmed ? { groupUnconfirmed: true } : {}),
+    });
+  }
+
+  get retiring(): boolean { return this.stopped; }
+
+  groupConfirmedGone(): boolean {
+    try { return this.gone() === true; }
+    catch { return false; }
+  }
+
+  private cleanupIncomplete() {
+    this.failure ||= "ACP cleanup incomplete.";
+    updateAgyPermissions(this, { state: "error", message: this.failure });
+  }
+
+  private transportFailed(message: string) {
+    this.failure ||= message;
+    this.stopped = true;
+    this.protocol?.close();
+    this.watchExit?.();
+  }
+
+  private closeDependents(): Promise<void> {
+    return this.closingDependents ??= Promise.allSettled([this.workers?.close(), this.bridge?.close()]).then((results) => {
+      if (results.some((result) => result.status === "rejected")) {
+        this.closingDependents = undefined;
+        this.cleanupIncomplete();
+        throw new Error(this.failure);
+      }
+    });
+  }
+
+  private async stopProcess(graceMs: number): Promise<TerminateResult> {
+    return await this.process?.terminate({ graceMs }) ?? { killed: [], forced: false };
   }
   /** The protocol's items: the end of an attempt cancelled for a resend is held back (the turn goes on); another closes the offers. */
   private protocolItem(item: CodexItem) {
@@ -662,7 +800,7 @@ export class AgyAcpHead {
     this.queue.unshift({text: sent, uuid, images}); void this.drain();
   }
   private async drain() {
-    if (this.sending || this.stopped || !this.protocol) return;
+    if (this.sending || this.stopped || this.awaitingSpawn || !this.protocol) return;
     const request = this.queue[0]; if (!request) return;
     if (request.taskId && this.config.canStartReport && !this.config.canStartReport()) {
       clearTimeout(this.reportTimer);
@@ -763,7 +901,7 @@ export class AgyAcpHead {
   }
   allow(_rules: string[]): never { throw new Error("ACP accepts single-action approval only; persistent allow rules are unavailable."); }
   // Stop ends the coordinator's turn only: app-managed workers are their own processes and carry on (workers.ts).
-  interrupt(): string { this.closeInserts(); clearTimeout(this.reportTimer); this.reportTimer = undefined; this.queue = this.queue.filter(q => !!q.taskId); this.protocol?.interrupt(); void this.bridge?.cancel(); if (!this.protocol?.initialized) void this.terminate(500); return randomUUID(); }
+  interrupt(): string { this.closeInserts(); clearTimeout(this.reportTimer); this.reportTimer = undefined; this.queue = this.queue.filter(q => !!q.taskId); this.protocol?.interrupt(); void this.bridge?.cancel(); if (!this.protocol?.initialized) this.requestStop(500); return randomUUID(); }
   /** Its model and effort in place (`AgyAcpProtocol.applySettings`), where that is on; false: restart it instead. */
   canApplySettings(target: HotSettings): boolean {
     return agyHotSettingsEnabled() && !this.stopped && !this.sending && !!this.protocol?.canApplySettings(target);
@@ -782,10 +920,25 @@ export class AgyAcpHead {
   sendToWorker(id: string, text: string): WorkerSendResult | Promise<WorkerSendResult> { return this.workerHost.sendToWorker(id, text); }
   stopWorker(id: string): Promise<boolean> { return this.workerHost.stopWorker(id); }
   setWorkerOwner(id: string, owner: WorkerOwner | null): WorkerOwnerResult { return this.workerHost.setWorkerOwner(id, owner); }
-  finish() { void this.terminate(500); }
+  finish() { this.requestStop(500); }
+  private requestStop(graceMs: number) { void this.terminate(graceMs).catch(() => this.cleanupIncomplete()); }
   /** Whether its process tree is gone, checked now (no process: nothing to wait for; unknown: undefined). */
   gone(): boolean | undefined { return this.process ? this.process.gone?.() : true; }
-  async terminate(graceMs = 1500): Promise<TerminateResult> { this.closeInserts(); this.expected = true; this.stopped = true; clearTimeout(this.reportTimer); this.reportTimer = undefined; this.queue = []; this.protocol?.close(); const cleanup = await Promise.allSettled([this.workers?.close(), this.bridge?.close(), this.process?.terminate({ graceMs })]);
-    if (cleanup.some(result => result.status === "rejected")) { this.failure ||= "ACP cleanup incomplete."; throw new Error(this.failure); }
-    const processResult = cleanup[2]; return processResult?.status === "fulfilled" && processResult.value ? processResult.value : { killed: [], forced: false }; }
+  async terminate(graceMs = 1500): Promise<TerminateResult> {
+    this.closeInserts();
+    this.expected = true;
+    this.stopped = true;
+    clearTimeout(this.reportTimer);
+    this.reportTimer = undefined;
+    this.queue = [];
+    this.protocol?.close();
+    const cleanup = Promise.allSettled([this.closeDependents(), this.stopProcess(graceMs)]);
+    this.watchExit?.();
+    const [dependents, process] = await cleanup;
+    if (dependents.status === "rejected" || process.status === "rejected") {
+      this.cleanupIncomplete();
+      throw new Error(this.failure);
+    }
+    return process.value;
+  }
 }
