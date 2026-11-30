@@ -32,6 +32,7 @@
     "test:packaged": "playwright test -c playwright.packaged.config.ts",
     "release:check": "node scripts/release-check.mjs",
     "test:release": "node --test scripts/release-check.test.mjs",
+    "test:lib": "node --test scripts/lib/lib.test.mjs",
     "check:move": "node scripts/check-move.mjs",
     "check:shell-version": "node scripts/check-shell-version.mjs",
     "lint": "node scripts/lint/check.mjs",
