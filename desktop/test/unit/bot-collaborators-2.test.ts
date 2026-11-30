@@ -61,7 +61,7 @@ describe("BotSubagentRows over a SubagentRowsHost", () => {
 
   it("results and files come from the host's chat records", () => {
     const { book, host } = rows(null);
-    (host.records as ChatRecord[]).push(line({ text: "See https://example.com/a" }));
+    (host.records as ChatRecord[]).push(line({ text: "See [Docs](https://example.com/a)" }));
     expect(book.results().map((result) => result.url)).toEqual(["https://example.com/a"]);
   });
 });
