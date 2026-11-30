@@ -8,6 +8,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve as resolvePath } from "node:path";
 import { z } from "zod";
 import { ContractError, type ApprovalAskView } from "../../contract";
+import { CARDS_ACCESS } from "../../contract/plugin-api-table";
 import { bindingsFor, pluginBindings } from "../../contract/shortcuts";
 import type { PluginTag } from "../reply";
 import { commandSurfaces } from "./commands";
@@ -355,8 +356,8 @@ export function asked<T extends z.ZodTypeAny>(this: HostEventsHost, schema: T, p
 
 /** The cards a chat shows and their commands are for the plugins that ship with Botling and say so (`cards` in package.json). */
 export function cardsAllowed(this: HostEventsHost, plugin: InstalledPlugin) {
-  this.needs(plugin, "cards", "Reading and running a chat's cards");
-  if (!this.shipped(plugin.manifest.name)) throw new Error("Only a plugin shipped with Botling may use a chat's cards.");
+  this.needs(plugin, CARDS_ACCESS.permission, CARDS_ACCESS.what);
+  if (CARDS_ACCESS.shipped !== undefined && !this.shipped(plugin.manifest.name)) throw new Error(CARDS_ACCESS.shipped);
 }
 
 /** A bot's note (`notes.*`): the core alone says where it is; a plugin never names a path. */

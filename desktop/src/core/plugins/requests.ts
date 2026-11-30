@@ -5,6 +5,8 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { apiMethod, type ApiMethod, type ApiMethodName } from "../../contract/plugin-api-table";
+import { TABLE_HANDLERS } from "./handlers";
 import { findConflict, legacyKey } from "../../contract/shortcuts";
 import { commandSurfaces } from "./commands";
 import { ofKind, type Contribution } from "./contributions";
@@ -26,7 +28,7 @@ import type { MarkedTabs } from "./marked-tabs";
 import type { MessageDecoration, PluginsOptions } from "./types";
 import { str } from "./snapshot";
 import type { PluginWorkers } from "../orchestration/plugin-workers";
-import { SendParams, BotParams, NoteWriteParams, NoteAssetParams, NoteRefsParams, NoteLocalizeParams, NoteParseParams, NoteOutlineParams, NoteModeParams, NoteCardsParams, NoteRunParams, WakeParams, PickParams, InputParams, ViewParams, TakeoverParams, ShowTabParams, SettingParams, SecretGetParams, SecretSetParams, KeyParams, ApprovalParams, RunParams, ComponentParams, RoutineParams, CreateParams, PluginOnly, AgyUsageParams, AgyWorkerParams, RoutinesListParams, RoutinesChangeParams, CardsStates, CardsRun, CardsAsk, CardsNotes, ChatDataParams, CHAT_DATA_BYTES, TasksParams, HistoryParams, ResultsParams, IgnoreParams, FaceParams, ChatParams, DecorateParams, FolderParams, FoldersParams, EngineParams, ContentReadParams, ContentFetchParams, WorkerStartParams, WorkerSendParams, WorkerCancelParams, DECORATION_BYTES, BOT_INSTRUCTIONS_LIMIT, type PluginBotExtras } from "./request-params";
+import { SendParams, BotParams, NoteWriteParams, NoteAssetParams, NoteRefsParams, NoteLocalizeParams, NoteParseParams, NoteOutlineParams, NoteModeParams, NoteCardsParams, NoteRunParams, WakeParams, PickParams, InputParams, ViewParams, TakeoverParams, ShowTabParams, SettingParams, SecretGetParams, SecretSetParams, KeyParams, ApprovalParams, RunParams, ComponentParams, RoutineParams, CreateParams, PluginOnly, AgyUsageParams, AgyWorkerParams, RoutinesListParams, RoutinesChangeParams, ChatDataParams, CHAT_DATA_BYTES, TasksParams, HistoryParams, ResultsParams, IgnoreParams, FaceParams, ChatParams, DecorateParams, FolderParams, FoldersParams, EngineParams, ContentReadParams, ContentFetchParams, WorkerStartParams, WorkerSendParams, WorkerCancelParams, DECORATION_BYTES, BOT_INSTRUCTIONS_LIMIT, type PluginBotExtras } from "./request-params";
 
 /** What `requested` uses of `Plugins` through `this` (the class implements it; its members are not `private` for that). */
 export interface RequestHost {
@@ -80,6 +82,17 @@ function workersRequest(host: RequestHost, method: string, params: unknown): Pro
   return host.workers().cancel(plugin.manifest.name, data.taskId);
 }
 
+/**
+ * A request for a method of the table: its params must pass the row's schema (and name a loaded plugin), the plugin must list the row's
+ * permission, and a row that says `shipped` is for plugins shipped with Botling only. Each refusal comes before the world is touched.
+ */
+function tabled(host: RequestHost, method: ApiMethodName, row: ApiMethod, params: unknown): unknown {
+  const { plugin, data } = host.asked(row.params, params);
+  host.needs(plugin, row.access.permission, row.access.what);
+  if (row.access.shipped !== undefined && !host.shipped(plugin.manifest.name)) throw new Error(row.access.shipped);
+  return (TABLE_HANDLERS[method] as (world: PluginsOptions["world"], data: unknown) => unknown)(host.options.world, data);
+}
+
 export async function requested(this: RequestHost, method: string, params: unknown, owner?: string): Promise<unknown> {
   // M7-O04: a request names the code it was made by (`code`, the plugin's fingerprint). Older code a host still runs after a
   // swap is refused here, before any method sees it; the method's own params never carry the field.
@@ -96,6 +109,9 @@ export async function requested(this: RequestHost, method: string, params: unkno
     if (claimed !== undefined && claimed !== owner) throw new Error(`This host may only act for "${owner}".`);
   }
   const { world } = this.options;
+  // A method of the table (contract/plugin-api-table.ts) is checked and routed from its row, before the switch: the row wins.
+  const row = apiMethod(method);
+  if (row) return tabled(this, method as ApiMethodName, row, params);
   switch (method) {
     case "bots.list":
       return world.bots();
@@ -573,40 +589,6 @@ export async function requested(this: RequestHost, method: string, params: unkno
       if (byPlugin.size) this.chatDatas.set(botId, byPlugin); else this.chatDatas.delete(botId);
       if (text !== before && !(value === null && before === undefined)) world.dataChanged?.(botId, name, value);
       return null;
-    }
-    case "cards.library":
-    case "cards.shown": {
-      const { plugin, data } = this.asked(BotParams, params);
-      this.cardsAllowed(plugin);
-      const answer = method === "cards.library" ? world.cards?.library(data.bot) : world.cards?.shown(data.bot);
-      if (answer === undefined) throw new Error("Cards are not available here.");
-      return answer;
-    }
-    case "cards.states": {
-      const { plugin, data } = this.asked(CardsStates, params);
-      this.cardsAllowed(plugin);
-      return world.cards?.states(data.bot, data.cards) ?? null;
-    }
-    case "cards.run": {
-      const { plugin, data } = this.asked(CardsRun, params);
-      this.cardsAllowed(plugin);
-      return world.cards?.run(data.bot, data.card, data.command, data.force) ?? false;
-    }
-    case "cards.ask": {
-      const { plugin, data } = this.asked(CardsAsk, params);
-      this.cardsAllowed(plugin);
-      return world.cards?.ask(data.bot, data.card, data.command, data.name) ?? null;
-    }
-    case "cards.setNotes": {
-      const { plugin, data } = this.asked(CardsNotes, params);
-      this.cardsAllowed(plugin);
-      if (!world.cards?.setNotes(data.bot, data.notes)) throw new Error("No such bot.");
-      return null;
-    }
-    case "cards.legacyPins": {
-      const { plugin, data } = this.asked(BotParams, params);
-      this.cardsAllowed(plugin);
-      return world.cards?.legacyPins(data.bot) ?? null;
     }
     case "engines.cli": {
       const { data } = this.asked(EngineParams, params);
