@@ -57,27 +57,6 @@ export interface StepRecord {
 /** `MessageReaction`: an emoji on a line, and who put it there ("user", "head:claude"). */
 export interface ReactionRecord { emoji: string; actor: string }
 
-/** Status of Layer 2 Haiku-injected inline charts on a bot reply. */
-export type ChartOverlayStatus = "loading" | "ready" | "empty" | "failed";
-
-/** One validated inline chart anchored to a UTF-16 offset in the reply text. */
-export interface ChartOverlayItemRecord {
-  id: string;
-  anchor: string;
-  at: number;
-  data: string;
-}
-
-/** Persisted Layer 2 chart overlay on a `ChatRecord`; never mutates `text` or `displays`. */
-export interface ChartOverlayRecord {
-  status: ChartOverlayStatus;
-  model: string;
-  updatedAt: number;
-  sourceHash: string;
-  error?: string;
-  charts: ChartOverlayItemRecord[];
-}
-
 /** `ChatMessage` in Models.swift, plus 2.0's own keys. Unknown keys are kept as they were. */
 export interface ChatRecord {
   id: string;
@@ -126,8 +105,6 @@ export interface ChatRecord {
   displays?: { name: string; data: string; at?: number; command?: string; savedAt?: number; id?: string; refresh?: number; [key: string]: unknown }[];
   /** Worker cards of its `<card>` tags (worker-cards.ts), each bound to the worker it started. */
   workerCards?: WorkerCardRecord[];
-  /** Layer 2 Haiku-injected inline charts (on-demand overlay); never mutates `text` or `displays`. */
-  chartOverlay?: ChartOverlayRecord;
   // ---- 2.0 only (1.x ignores these) ----
   turnID?: string;
   state?: "streaming" | "done" | "stopped" | "failed";

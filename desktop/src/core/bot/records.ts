@@ -138,11 +138,6 @@ export class BotRecords {
         record.text += (record.text ? "\n\n" : "") + "(Interrupted: the core restarted during this reply. It was not sent again.)";
         changed = true;
       }
-      // A chart overlay that was mid-flight when the core restarted never finished: clear it so it does not stay stuck loading.
-      if (record.chartOverlay?.status === "loading") {
-        delete record.chartOverlay;
-        changed = true;
-      }
       // A tool question (or the app's own question) from before a restart has nobody waiting for it any more.
       if ((record.permissionTool || record.appQuestion) && isOpenQuestion(record)) {
         // A copied question can later inherit its source's Ignore. Keep this system transition

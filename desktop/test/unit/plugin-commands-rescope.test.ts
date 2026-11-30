@@ -63,7 +63,7 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
 
   it("every other command keeps the scope it had at the base (hash of the table without the four, taken at bb212ac7; plugins.secret is admin since M6-06 F1)", () => {
     // Commands added after the base are left out of the hash and checked on their own (N2: `slot.result`, a read).
-    const added: Record<string, string> = { "slot.result": "read", "card.redo": "manage", "skills.view": "admin", "skills.setBot": "admin", "skills.common": "admin", "skills.apply": "admin", "externalMcp.view": "admin", "externalMcp.setBot": "admin", "chat.injectCharts": "reply", "subbot.discuss": "manage" };
+    const added: Record<string, string> = { "slot.result": "read", "card.redo": "manage", "skills.view": "admin", "skills.setBot": "admin", "skills.common": "admin", "skills.apply": "admin", "externalMcp.view": "admin", "externalMcp.setBot": "admin", "subbot.discuss": "manage" };
     for (const [type, scope] of Object.entries(added)) expect(COMMAND_SCOPES[type as keyof typeof COMMAND_SCOPES], type).toBe(scope);
     const rest = Object.entries(COMMAND_SCOPES).filter(([type]) => !(PLUGIN_COMMANDS as readonly string[]).includes(type) && !Object.hasOwn(added, type)).map(([type, scope]) => `${type}:${scope}`).sort();
     expect(rest).toHaveLength(103);
@@ -71,7 +71,7 @@ describe("M5-16: the scope table (nothing but the four moved)", () => {
     // The `reply` list read as words, so a diff is readable: the old reply commands plus exactly the four.
     const reply = Object.entries(COMMAND_SCOPES).filter(([, scope]) => scope === "reply").map(([type]) => type).sort();
     expect(reply).toEqual([
-      "agent.message", "chat.answer", "chat.choose", "chat.ignoreQuestion", "chat.injectCharts", "chat.react", "chat.send", "files.data", "files.remove", "handoff.stop",
+      "agent.message", "chat.answer", "chat.choose", "chat.ignoreQuestion", "chat.react", "chat.send", "files.data", "files.remove", "handoff.stop",
       "plugins.call", "plugins.command", "plugins.linkCommand", "plugins.tabCommand", "rounds.stop", "turn.stop", "waiting.ignore",
     ]);
   });

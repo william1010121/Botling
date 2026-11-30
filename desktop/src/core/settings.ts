@@ -18,11 +18,6 @@ import { claudeModelOrNull } from "../contract/claude-model";
 export const LANGUAGES = ["en", "zh-Hant"] as const;
 /** The component editor's model when none (or a value that is not a Claude model) is saved. */
 export const DEFAULT_COMPONENT_EDITOR_MODEL = "sonnet";
-/** The Layer 2 in-place chart injector model when none (or an invalid value) is saved. */
-export const DEFAULT_CHART_INJECTOR_MODEL = "haiku";
-export function chartInjectorModel(raw: RawSettings): string {
-  return claudeModelOrNull(raw.chartInjectorModel) ?? DEFAULT_CHART_INJECTOR_MODEL;
-}
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 export const RESULT_PUBLISHING = ["artifactUnlessSensitive", "localOnly", "artifactAlways"] as const;
 export const STALL_CHOICES = [5, 10, 15, 30, 60, 0];

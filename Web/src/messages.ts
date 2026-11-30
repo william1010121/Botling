@@ -1,7 +1,6 @@
 import { post } from "./bridge";
 import { t } from "./i18n";
 import { acceptPictures, type Picture } from "./pictures";
-import { canInjectCharts, chartInjectButton } from "./chart-overlays";
 import { engineIcon, engineKey, ENGINE_NAMES } from "./engine-icons";
 import type { ComponentRender } from "./plugins";
 import { attachmentStrip, botBody, chevron, jumpTo } from "./message-body";
@@ -358,14 +357,13 @@ export function avatar(src: string | null): HTMLElement {
 }
 
 /**
- * A bot reply's hover column: Reply, on-demand chart visualization (when eligible), in
+ * A bot reply's hover column: Reply, in
  * developer mode the "not right" flag, and the plugins' quick entries and "⋯".
  */
 function actionColumn(message: MessageView): HTMLElement {
   const column = document.createElement("div");
   column.className = "message-actions";
   column.append(replyButton(message));
-  if (canInjectCharts(message)) column.append(chartInjectButton(message));
   if (feedback.enabled) column.append(feedbackFlag(message));
   // A plugin's quick entries are buttons of their own; the rest are rows of "⋯".
   for (const item of messageMenu.items.filter((entry) => entry.quick)) column.append(quickButton(message, item, "message/context"));

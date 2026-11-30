@@ -1,9 +1,10 @@
 import { renderFilePreview } from "./file-preview";
 import { t } from "./i18n";
+import { parsePlot, renderPlot, type PlotFigure } from "./plotly-chart";
 
 /**
  * Deterministic post-render upgrades for `.markdown` blocks: large/wide tables, multi-group checklists,
- * diffs, large JSON blocks, and Mermaid diagrams. Short plain prose, single checklists, small tables,
+ * diffs, large JSON blocks, Mermaid diagrams, and `plotly` chart blocks. Short plain prose, single checklists, small tables,
  * and short code stay untouched inline (zero `.md-card` elements). Also tags direct top-level blocks
  * with `data-md-block="0,1,2..."` for downstream anchors.
  */
@@ -427,6 +428,168 @@ function upgradeMermaid(pre: HTMLElement, rawText: string, linesCount: number): 
   }
 }
 
+const plotIconSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/></svg>`;
+const expandIconSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>`;
+const closeIconSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>`;
+const warnIconSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>`;
+
+/** Title, grey subtitle and the SVG, in one block: the card shows it, and so does the enlarged view. */
+function plotBody(figure: PlotFigure, zoom: boolean): { body: HTMLElement; draw: () => void } {
+  const body = document.createElement("div");
+  body.className = zoom ? "md-plot-body zoom" : "md-plot-body";
+  if (figure.title) {
+    const title = document.createElement("div");
+    title.className = "md-plot-title";
+    title.textContent = figure.title;
+    body.append(title);
+  }
+  if (figure.subtitle) {
+    const subtitle = document.createElement("div");
+    subtitle.className = "md-plot-subtitle";
+    subtitle.textContent = figure.subtitle;
+    body.append(subtitle);
+  }
+  const canvas = document.createElement("div");
+  canvas.className = "md-plot-canvas";
+  body.append(canvas);
+  let drawnWidth = 0;
+  const draw = () => {
+    const width = Math.floor(canvas.clientWidth || (zoom ? 960 : 600));
+    if (Math.abs(width - drawnWidth) < 2) return;
+    drawnWidth = width;
+    canvas.replaceChildren(renderPlot(figure, width, zoom));
+  };
+  if (typeof ResizeObserver === "function") {
+    let frame = 0;
+    new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); }).observe(canvas);
+  }
+  return { body, draw };
+}
+
+let plotZoom: { box: HTMLElement; restore: Element | null } | null = null;
+function closePlotZoom(): void {
+  if (!plotZoom) return;
+  const { box, restore } = plotZoom;
+  plotZoom = null;
+  box.remove();
+  document.removeEventListener("keydown", onPlotZoomKey, true);
+  if (restore instanceof HTMLElement) restore.focus();
+}
+function onPlotZoomKey(event: KeyboardEvent): void {
+  if (event.key !== "Escape") return;
+  event.preventDefault();
+  event.stopPropagation();
+  closePlotZoom();
+}
+
+/** The chart enlarged over the chat, dimmed behind it; Esc, the close button or a click outside closes it. */
+export function openPlotZoom(figure: PlotFigure): void {
+  closePlotZoom();
+  const box = document.createElement("div");
+  box.className = "md-plot-lightbox";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-label", figure.title || t("chart.card"));
+  const sheet = document.createElement("div");
+  sheet.className = "md-plot-sheet";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "md-card-btn md-plot-close";
+  close.setAttribute("aria-label", t("common.close"));
+  close.title = t("common.close");
+  close.innerHTML = closeIconSvg;
+  close.addEventListener("click", closePlotZoom);
+  const { body, draw } = plotBody(figure, true);
+  sheet.append(close, body);
+  box.append(sheet);
+  box.addEventListener("click", (event) => { if (event.target === box) closePlotZoom(); });
+  plotZoom = { box, restore: document.activeElement };
+  document.body.append(box);
+  document.addEventListener("keydown", onPlotZoomKey, true);
+  draw();
+  close.focus();
+}
+
+/**
+ * A ```plotly fenced block (Plotly figure JSON) becomes a chart card in place:
+ * - still being written (no closing fence yet, JSON incomplete): a quiet placeholder, no error;
+ * - written: the drawn chart, with copy-JSON and enlarge buttons (clicking the chart enlarges it too);
+ * - JSON that cannot be read or drawn: a one-line notice and the raw data (the JSON, or its numbers as a table).
+ */
+function upgradePlot(pre: HTMLElement, rawText: string): void {
+  const source = rawText.endsWith("\n") ? rawText.slice(0, -1) : rawText;
+  const closed = pre.getAttribute("data-closed") !== "0";
+  const parsed = parsePlot(source);
+  const card = document.createElement("div");
+  card.className = "md-card md-plot-card";
+
+  const head = document.createElement("div");
+  head.className = "md-card-head";
+  const left = document.createElement("div");
+  left.className = "md-card-head-left";
+  const badge = document.createElement("span");
+  badge.className = "md-card-badge md-plot-badge";
+  badge.title = t("chart.card");
+  badge.innerHTML = plotIconSvg;
+  left.append(badge);
+  const actions = document.createElement("div");
+  actions.className = "md-card-actions";
+  head.append(left, actions);
+
+  if (!parsed.ok && !closed && parsed.reason !== "tooLarge") {
+    card.dataset.plotState = "pending";
+    card.setAttribute("aria-busy", "true");
+    const status = document.createElement("span");
+    status.className = "md-plot-status";
+    status.textContent = t("chart.writing");
+    left.append(status);
+    const skeleton = document.createElement("div");
+    skeleton.className = "md-plot-skeleton";
+    skeleton.setAttribute("aria-hidden", "true");
+    skeleton.innerHTML = `<i style="height:34%"></i><i style="height:58%"></i><i style="height:46%"></i><i style="height:76%"></i><i style="height:62%"></i><i style="height:88%"></i>`;
+    card.append(head, skeleton);
+    pre.replaceWith(card);
+    return;
+  }
+
+  if (parsed.ok) {
+    card.dataset.plotState = "ready";
+    const { body, draw } = plotBody(parsed.figure, false);
+    const expand = document.createElement("button");
+    expand.type = "button";
+    expand.className = "md-card-btn md-plot-expand";
+    expand.setAttribute("aria-label", t("chart.expand"));
+    expand.title = t("chart.expand");
+    expand.innerHTML = expandIconSvg;
+    const open = () => openPlotZoom(parsed.figure);
+    expand.addEventListener("click", open);
+    body.querySelector(".md-plot-canvas")?.addEventListener("click", open);
+    actions.append(createCopyButton(() => source, t("chart.copyJSON")), expand);
+    card.append(head, body);
+    pre.replaceWith(card);
+    draw();
+    return;
+  }
+
+  card.dataset.plotState = "fallback";
+  const notice = document.createElement("div");
+  notice.className = "md-plot-notice";
+  notice.innerHTML = warnIconSvg;
+  const noticeText = document.createElement("span");
+  noticeText.textContent = t(parsed.reason === "json" || parsed.reason === "empty" ? "chart.badJSON" : "chart.badShape");
+  notice.append(noticeText);
+  const raw = document.createElement("pre");
+  raw.className = "md-plot-source";
+  raw.setAttribute("data-lang", "json");
+  const code = document.createElement("code");
+  code.className = "language-json";
+  code.textContent = source;
+  raw.append(code);
+  actions.append(createCopyButton(() => source, t("chart.copyJSON")));
+  card.append(head, notice, raw);
+  pre.replaceWith(card);
+}
+
 function upgradeFencedCode(pre: HTMLElement): void {
   const code = pre.querySelector<HTMLElement>(":scope > code") ?? pre.querySelector("code");
   if (!code) return;
@@ -443,6 +606,8 @@ function upgradeFencedCode(pre: HTMLElement): void {
     upgradeJson(pre, rawText, linesCount);
   } else if (lang === "mermaid") {
     upgradeMermaid(pre, rawText, linesCount);
+  } else if (lang === "plotly") {
+    upgradePlot(pre, rawText);
   }
 }
 
@@ -450,7 +615,7 @@ function upgradeFencedCode(pre: HTMLElement): void {
  * Post-render deterministic upgrade pass on a `.markdown` container:
  * 1. Multi-group checklists -> `.md-checklist-grid` of `.md-card.md-checklist-card`
  * 2. Tables (`> 5` body rows or `>= 4` cols) -> `.md-card.md-table-card` (+ `data-chartable="1"` on numeric tables)
- * 3. `diff`, large `json`, and `mermaid` fenced code blocks -> `.md-card.*`
+ * 3. `diff`, large `json`, `mermaid` and `plotly` fenced code blocks -> `.md-card.*`
  * 4. Tag every direct top-level block with `data-md-block="0,1,2..."`
  */
 export function enhanceMarkdownCards(root: HTMLElement): void {

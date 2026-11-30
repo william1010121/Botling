@@ -209,7 +209,6 @@ const rows: Row[] = [
   { type: "chat.answer", before: (v, h) => { v.q2 = h.core.mainBot()!.appNotice("Say what?", [{ label: "Yes" }]); }, cmd: (v) => ({ type: "chat.answer", botId: MAIN, messageId: v.q2, text: "my words" }), ok: { accepted: true },
     events: ["message.updated", "message.added", "message.updated", "turn.started", "bot.updated", "message.added", "turn.delta", "turn.finished", "message.updated", "bot.updated"] },
   { type: "chat.react", cmd: (v) => ({ type: "chat.react", botId: MAIN, messageId: v.q1, emoji: "👍", present: true }), ok: { changed: true }, events: ["message.updated"] },
-  { type: "chat.injectCharts", cmd: () => ({ type: "chat.injectCharts", botId: MAIN, messageId: UNKNOWN }), err: ["not_found", "No such message."], events: [] },
   { type: "chat.history", cmd: (v) => ({ type: "chat.history", botId: MAIN, before: v.q1 }), pick: (r) => ({ ...r, messages: r.messages.map((m: any) => [m.role, m.text]) }), events: [],
     ok: { messages: [["notice", 'New bot "Scout": Look around'], ["notice", 'Removed the bot "Scout". Its folder stays at <data>/bots/<uuid>.'], ["notice", "Ignore me?"]], hasMore: false, older: 0, found: false } },
   { type: "task.output", cmd: (v) => ({ type: "task.output", botId: MAIN, messageId: v.q1, taskId: "t1" }), ok: { text: "" }, events: [] },

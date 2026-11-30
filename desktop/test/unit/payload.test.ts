@@ -46,26 +46,6 @@ describe("chat state for the Web/src page", () => {
     expect(cards[1]).not.toHaveProperty("taskId", expect.anything());
   });
 
-  it("projects chartOverlay onto WebMessage with { id, name, data, at } and omits it when absent", () => {
-    const plain: MessageView = { id: "p", role: "bot", text: "Plain", time: at(0) };
-    const withCharts: MessageView = {
-      id: "c", role: "bot", text: "Numbers here", time: at(1),
-      chartOverlay: {
-        status: "ready",
-        charts: [{
-          id: "chart-abc123", name: "inline-chart", data: "{\"kind\":\"bars\"}", at: 12,
-          command: null, folder: null, detail: null, card: null, status: null, error: null, ranAt: null, images: null, every: null,
-        }],
-      },
-    };
-    const { state } = chatState(bot, { botId: "B", messages: [plain, withCharts], running: null, live: [] });
-    expect(state.messages[0]).not.toHaveProperty("chartOverlay");
-    expect(state.messages[1]!.chartOverlay).toEqual({
-      status: "ready",
-      charts: [{ id: "chart-abc123", name: "inline-chart", data: "{\"kind\":\"bars\"}", at: 12 }],
-    });
-  });
-
   it("maps approvals, stopped replies, steps and the running reply", () => {
     const messages: MessageView[] = [
       { id: "u1", role: "user", text: "Clean up", time: at(0) },
