@@ -1,6 +1,6 @@
 import { BottomPanels } from "./BottomPanels";
 import { ChatHeaderViews } from "./ChatHeaderViews";
-import { BotCardButton, openBotSettingsIn } from "./BotCard";
+import { BotCardButton } from "./BotCard";
 import { chromeWords } from "./chrome-text";
 import { AttentionChips, BarIcon, EngineDots, TitleStrip, TopBar } from "./TopBar";
 import { titleBarMode } from "./title-bar";
@@ -9,380 +9,99 @@ import { useComposerBar, useComposerBarView } from "./ComposerBar";
 // The left column lists the bots (as the Swift app's sidebar); the chat area hosts Web/src's chat page in a same-origin
 // frame (chat-frame/), fed with the state ChatPayload.swift would build (payload.ts). The frame posts what the user does
 // (send, a pick on an approval, Stop); this page turns that into contract commands. Only this page has the bridge to main.
+// Its state lives in the hooks of app/ (use-*.ts), called here in the order the code stood.
 import { ShellFrame } from "./shell/ShellFrame";
 import { RailSlot } from "./SidebarRail";
 import { RAIL_SLOT } from "./sidebar-names";
-import { useRailLayout, type LayoutKey, type RailLayout } from "./sidebar-layout";
 import { RegionSlot } from "./shell/regions";
-import { openReport } from "./report-opener";
-import { askChatToQuote, setComposerQuoter } from "./composer-quote";
-import { shellOverlayActive } from "./ShellOverlay";
-import { postToChat } from "./editor-surface";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useMemo, useState, useSyncExternalStore } from "react";
 import { status, statusText } from "../contract/bot-status";
 import { commandBindings, formatCombo } from "../contract/shortcuts";
 import { say, setShortcutLabels, shellPlatform, shortcutLabel } from "./shortcut-labels";
-import { isMaintainer, resultLinks, type BotView, type ResultView, type RoutineView, type SettingsChange, type SubagentRowView } from "../contract";
-import { Client, RequestFailed } from "./client";
+import { isMaintainer } from "../contract";
+import { Client } from "./client";
 import { WorkspaceStore } from "./store";
 import { browserTabActions, browserTabAddress, keybindingsOf, menuItems } from "./plugin-commands";
 import { browserPlugins, useBrowserSlotsVersion } from "./browser-slot";
-import { chatMainTabs, useChatSlotsVersion } from "./chat-slot";
-import { sameHeldColors, setBotColors } from "./avatars";
+import { useChatSlotsVersion } from "./chat-slot";
 import { MainTabFrame, PanelFrame, SlotFrame } from "./Plugins";
 import { TakeoverPage } from "./TakeoverPage";
-import { alwaysShown, mainTabsFor, pinnedFor, rightPanelSectionsFor, shownChat, shownTab, STORAGE_TAB, tabKey, visibleTabs, WHITEBOARD_PLUGIN, type MainTab } from "./main-tabs";
+import { alwaysShown, rightPanelSectionsFor, STORAGE_TAB, tabKey, type MainTab } from "./main-tabs";
 import { MoreTabs } from "./TabMore";
 import { StorageTab } from "./StorageTab";
-import { BotSettings, SettingsSheet, type SettingsSection } from "./Settings";
+import { BotSettings, SettingsSheet } from "./Settings";
 import { TaskDetails } from "./TaskDetails";
-import { idleList } from "./rail-idle";
-import { markViewed, readViewedWorkers } from "./rail-workers";
+import { readViewedWorkers } from "./rail-workers";
 import { SubBotNav } from "./SubBotNav";
-import { flashMs, headerNav, leaveMark, movePinned, newSubBotAsk, NEW_SINCE_PREFIX, pinnedTarget, rememberRoom, roomStep, togglePinned, type LastRooms } from "./sub-bot-nav";
-import { useAppKeys, useBottomControls, useBuiltinRunner, useTabPicks } from "./app-hooks";
-import { PINNED_KEYS, leaveMarks, useWhiteboardChoice, type WebChrome } from "./app-shared";
+import { movePinned, togglePinned } from "./sub-bot-nav";
+import { useAppKeys, useBottomControls, useBuiltinRunner } from "./app-hooks";
+import { failureText, PINNED_KEYS, useWhiteboardChoice, type WebChrome } from "./app-shared";
 export type { WebChrome } from "./app-shared";
+import { useRailState } from "./app/use-rail-state";
+import { useRailDialogs, useSettingsSheet } from "./app/use-page-dialogs";
+import { useRightPanel } from "./app/use-right-panel";
+import { useWorkersState } from "./app/use-workers-state";
+import { useRailActions } from "./app/use-rail-actions";
+import { useHeaderNav, useSubBotState } from "./app/use-sub-bot-nav";
+import { useShownView } from "./app/use-shown-view";
+import { useCameBack } from "./app/use-came-back";
+import { useBotActions, useSubagentActions } from "./app/use-bot-actions";
+import { useShownWorker } from "./app/use-shown-worker";
+import { useBotSettingsPanel } from "./app/use-bot-settings-panel";
+import { useOpenTabRequest, useReadUnread, useShownReport } from "./app/use-page-sync";
+import { useBrowserPane, useToggleBrowser } from "./app/use-browser-pane";
+import { useNoteDock } from "./app/use-note-dock";
 import { ChatFrame } from "./chat-frame/ChatFrame";
-import { focusComposer, rowTarget, runPluginCommand, SubBotTitle } from "./rail-parts";
+import { focusComposer, runPluginCommand, SubBotTitle } from "./rail-parts";
 export { BotRow, focusComposer, railMatches, RailStrip, rowTarget, runPluginCommand, SubBotTitle } from "./rail-parts";
-import { closeDialogProps, confirmClose } from "./discuss";
-import { AgentMenu, BotMenu, CloseSubBotDialog, RemoveDialog, SubBotMenu, useMinuteClock, type AgentMoveTo, type AgentTargets } from "./Rail";
+import { closeDialogProps } from "./discuss";
+import { AgentMenu, BotMenu, CloseSubBotDialog, RemoveDialog, SubBotMenu, useMinuteClock, type AgentTargets } from "./Rail";
 import { Icon, isIconName } from "./icons";
 import { useApprovalSheet } from "./ApprovalSheet";
 import { WorkerAskBar, WorkersBadge, WorkersMenu } from "./Workers";
-import { filesChanged, readSeenFailed, watchedWorker, workersMenuAfterMove, writeSeenFailed, type AskWorker } from "./worker-panel";
+import { filesChanged } from "./worker-panel";
 import { BrowserPane } from "./BrowserPane";
 import { ColumnDivider } from "./ColumnDivider";
-import { FloatingChat, useFloatMemory } from "./FloatingChat";
-import { lastLine } from "./floating-chat";
+import { FloatingChat } from "./FloatingChat";
 import { ChatBody } from "./NoteDock";
-import { dockKey, docked as dockShown, keepDock, toggleDock } from "./note-dock";
-import { browserStore, useBrowser } from "./browser-state";
 
 export function App({ client, store, web }: { client: Client; store: WorkspaceStore; web?: WebChrome }) {
   const view = useSyncExternalStore(store.subscribe, store.getView);
   const chatSlots = useChatSlotsVersion(); // the main tabs come from the kernel's `main/tab` slot (chat-slot.ts `chatMainTabs`): draw again when it changes
   useBrowserSlotsVersion(); // the pane's toolbar buttons come from the kernel's `browser/tab` slot (browser-slot.ts): draw again when it changes
-  // The left column's layout (folded into a strip of faces, ⌃⌘S; the pinned bots; Idle: 1.x's RailView) is the sidebar plugin's (M7-05a): kept in
-  // the shell's storage while the plugin is up, in the settings keys otherwise. Read first: the bot colours below settle by the pinned bots.
-  const writeLayout = useCallback((key: LayoutKey, value: RailLayout[LayoutKey]) => {
-    void client.request({ type: "settings.set", change: { key, value } as SettingsChange }).catch(() => {});
-  }, [client]);
-  const { layout, read: readLayout, change: changeLayout } = useRailLayout(view.settings, !web, writeLayout);
-  const railCollapsed = layout.railCollapsed;
-  const toggleRail = useCallback((collapse?: boolean) => {
-    changeLayout((now) => ({ railCollapsed: collapse ?? !now.railCollapsed }));
-  }, [changeLayout]);
-  // Bots whose colours clash get the least clashing one (avatars.ts); before any face below is drawn.
-  // Once settled a colour is held in settings.json `botColors`, so nothing later moves it.
-  const heldColors = setBotColors(view.bots, layout.pinnedBots, view.settings?.botColors);
-  const heldToWrite = view.settings && !web && view.bots.length > 0 && !sameHeldColors(view.settings.botColors, heldColors) ? heldColors : null;
-  useEffect(() => {
-    if (heldToWrite) void client.request({ type: "settings.set", change: { key: "botColors", value: heldToWrite } }).catch(() => {});
-  }, [client, heldToWrite]);
+  const { layout, readLayout, changeLayout, railCollapsed, toggleRail } = useRailState(client, view, web);
   const [error, setError] = useState<string | null>(null);
   const [bottomControls, setBottomControls] = useBottomControls();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
-  const openSettings = useCallback((section: SettingsSection = "general") => { setSettingsSection(section); setSettingsOpen(true); }, []);
-  /** The New bot form, a row's menu, and the bot being asked about before it is removed. */
-  const [makingBot, setMakingBot] = useState(false);
-  const [creating, setCreating] = useState(false);
-  const [menu, setMenu] = useState<{ bot: BotView; x: number; y: number } | null>(null);
-  /** A subagent row's "⋯" menu: the bot whose row it is, the row, and where it opens. */
-  const [agentMenu, setAgentMenu] = useState<{ botId: string; row: SubagentRowView; x: number; y: number } | null>(null);
-  const [removing, setRemoving] = useState<BotView | null>(null);
-  /** A sub bot row's "⋯" menu, the sub bot being asked about before it is closed, and the worker rows picked for one new sub bot. */
-  const [subBotMenu, setSubBotMenu] = useState<{ botId: string; x: number; y: number } | null>(null);
-  const [closingSubBot, setClosingSubBot] = useState<BotView | null>(null);
-  const [picking, setPicking] = useState<{ botId: string; ids: string[] } | null>(null);
+  const { settingsOpen, setSettingsOpen, settingsSection, openSettings } = useSettingsSheet();
+  const { makingBot, setMakingBot, creating, setCreating, menu, setMenu, agentMenu, setAgentMenu, removing, setRemoving, subBotMenu, setSubBotMenu, closingSubBot, setClosingSubBot, picking, setPicking } = useRailDialogs();
   const now = useMinuteClock();
   /** The main bot's main view: its chat, or the whiteboard plugin's tab (kept for the next start). */
   const [whiteboardOn, setWhiteboardOn] = useWhiteboardChoice();
-  const collapsed = view.settings?.rightPanelCollapsed ?? false;
-  const toggleRight = useCallback(() => {
-    void client.request({ type: "settings.set", change: { key: "rightPanelCollapsed", value: !(store.getView().settings?.rightPanelCollapsed ?? false) } }).catch(() => {});
-  }, [client, store]);
-  // Compact chrome: the right panel is not in the default layout; its contents are the bot card (opened from the title bar's bot name). "Pin as right
-  // panel" brings the column back (settings `rightPanelPinned`), and its unpin button takes it off again. Botling Web has no panel column either.
-  const rightPinned = !web && (view.settings?.rightPanelPinned ?? false);
-  const [botCard, setBotCard] = useState(false);
-  const pinPanel = useCallback((pin: boolean) => {
-    if (pin) setBotCard(false);
-    if (pin && store.getView().settings?.rightPanelCollapsed) void client.request({ type: "settings.set", change: { key: "rightPanelCollapsed", value: false } }).catch(() => {});
-    void client.request({ type: "settings.set", change: { key: "rightPanelPinned", value: pin } }).catch(() => {});
-  }, [client, store]);
-  // ⌃⌘I: folds or opens the pinned column; with none pinned it opens or closes the bot card.
-  const toggleRightKey = useCallback(() => {
-    if (store.getView().settings?.rightPanelPinned) toggleRight(); else setBotCard((open) => !open);
-  }, [store, toggleRight]);
-  // Navigation v5: the workers badge's menu (open for the bot on screen) and the failed workers whose log you opened
-  // (the badge stops showing them as failed). A worker opens in the main area, like a left-column click.
-  const [workersMenu, setWorkersMenu] = useState<string | null>(null);
-  // ⌘⇧W on a watched worker: the menu to keep open once the chat is back (the move would otherwise close it).
-  const workersMenuPending = useRef<string | null>(null);
-  const [seenFailed, setSeenFailed] = useState<ReadonlySet<string>>(() => readSeenFailed());
-  const seeWorker = useCallback((workerId: string) => setSeenFailed((seen) => {
-    if (seen.has(workerId)) return seen;
-    const next = new Set(seen).add(workerId);
-    writeSeenFailed(next);
-    return next;
-  }), []);
-  // "Ask <owner>": the worker shown as a reference in that owner's input box until you send or ×.
-  const [askAbout, setAskAbout] = useState<{ botId: string; worker: AskWorker; ownerName: string } | null>(null);
-  // The badge and ⌘⇧W open or close the menu; ⌘⇧W on a worker shown in the main area goes back to the chat with the menu open.
-  const toggleWorkers = useCallback(() => {
-    const shown = store.getView().chat?.botId;
-    if (!shown) return;
-    if (store.getView().subagent) { workersMenuPending.current = shown; store.watch(null); setWorkersMenu(shown); return; }
-    setWorkersMenu((open) => (open === shown ? null : shown));
-  }, [store]);
-  // The Browser button in the chat header and ⌘⇧B: the in-app browser pane of the bot on screen, shown or hidden.
-  const toggleBrowser = useCallback(() => {
-    const current = store.getView();
-    if (web || !current.chat?.botId) return;
-    browserStore.toggle(current.chat.botId);
-  }, [store, web]);
-  // The left column's search (⌘K); its layout (folded, pinned, Idle) is read above, next to the bot colours that depend on the pinned bots.
-  const [query, setQuery] = useState("");
-  const search = useRef<HTMLInputElement>(null);
-  const startSearch = useCallback(() => {
-    if (readLayout().railCollapsed) toggleRail(false);
-    // After the open column (and its field) is drawn.
-    setTimeout(() => search.current?.focus(), 50);
-  }, [readLayout, toggleRail]);
-  const pinned = useMemo(() => {
-    return layout.pinnedBots.filter((id) => view.bots.some((candidate) => candidate.id === id && candidate.role !== "main" && !isMaintainer(candidate)));
-  }, [layout.pinnedBots, view.bots]);
-  const togglePin = useCallback((botId: string) => {
-    changeLayout((current) => {
-      const now = current.pinnedBots.filter((id) => store.getView().bots.some((candidate) => candidate.id === id));
-      return { pinnedBots: now.includes(botId) ? now.filter((id) => id !== botId) : [...now, botId] };
-    });
-  }, [changeLayout, store]);
-  // Idle (the left column's bottom group): only the user sends a bot there, with the clock on its row; the back arrow brings it back.
-  const idle = layout.idleBots;
-  const setIdle = useCallback((botId: string, away: boolean) => {
-    changeLayout((current) => ({ idleBots: idleList(current.idleBots.filter((id) => store.getView().bots.some((candidate) => candidate.id === id)), botId, away) }));
-  }, [changeLayout, store]);
+  const { collapsed, toggleRight, rightPinned, botCard, setBotCard, pinPanel, toggleRightKey } = useRightPanel(client, store, view, web);
+  const { workersMenu, setWorkersMenu, workersMenuPending, seenFailed, seeWorker, askAbout, setAskAbout, toggleWorkers } = useWorkersState(store);
+  const toggleBrowser = useToggleBrowser(store, web);
+  const { query, setQuery, search, startSearch, pinned, togglePin, idle, setIdle } = useRailActions(store, view, layout, readLayout, changeLayout, toggleRail);
   // Finished workers you opened (the left column's worker lists, rail-workers.ts).
   const [viewedWorkers, setViewedWorkers] = useState(readViewedWorkers);
-  // Navigation v5: the Sub bots menu left of Chat | Storage (⌘⇧S), and ⌘[ / ⌘] between a project bot and the
-  // sub bot last shown under it (kept for this window only, never in a bot's context).
-  const [subBotsOpen, setSubBotsOpen] = useState(false);
-  const lastRooms = useRef<LastRooms>({});
-  const toggleSubBots = useCallback(() => {
-    const current = store.getView();
-    const shown = current.bots.find((candidate) => candidate.id === current.chat?.botId);
-    // Only where the header has the button or the breadcrumb (a bot with sub bots, or a sub bot).
-    if (shown && headerNav(shown, current.bots, current.waiting, Date.now()).kind !== "none") setSubBotsOpen((open) => !open);
-  }, [store]);
-  const stepRoom = useCallback((direction: "back" | "forward") => {
-    const current = store.getView();
-    const shown = current.bots.find((candidate) => candidate.id === current.chat?.botId);
-    const target = shown ? roomStep(direction, shown, current.bots, lastRooms.current) : null;
-    if (target) { setSubBotsOpen(false); setError(null); void store.select(target); }
-  }, [store]);
-  // Pinned sub bots (the menu's Pinned section, ⌘⌥1–9), kept in settings in the order dragged.
-  const pinnedSubBots = view.settings?.pinnedSubBots ?? [];
-  const setPinnedSubBots = useCallback((change: (now: string[]) => string[]) => {
-    const now = (store.getView().settings?.pinnedSubBots ?? []).filter((id) => store.getView().bots.some((candidate) => candidate.id === id));
-    void client.request({ type: "settings.set", change: { key: "pinnedSubBots", value: change(now) } }).catch(() => {});
-  }, [client, store]);
-  const openPinned = useCallback((n: number) => {
-    const current = store.getView();
-    const shown = current.bots.find((candidate) => candidate.id === current.chat?.botId);
-    const target = shown ? pinnedTarget(n, shown, current.bots, current.settings?.pinnedSubBots ?? []) : null;
-    if (target && target !== shown?.id) { setSubBotsOpen(false); setError(null); void store.select(target); }
-  }, [store]);
-  // Routines of the sub bots in the menu (read-only, each from its own routines.cron), asked for whenever the menu opens.
-  const [subBotRoutines, setSubBotRoutines] = useState<Record<string, RoutineView[]>>({});
+  const { subBotsOpen, setSubBotsOpen, lastRooms, toggleSubBots, stepRoom, pinnedSubBots, setPinnedSubBots, openPinned, subBotRoutines, setSubBotRoutines } = useSubBotState(client, store, view, setError);
   // The app's keys (Settings > Shortcuts): ⌘, Settings, ⌃⌘I the right panel, ⌃⌘S the left column, ⌘K its search, by default.
   const shortcutBindings = useMemo(() => setShortcutLabels(view.settings?.shortcuts), [view.settings?.shortcuts]);
   // Plugin commands' keys (plugin-platform.md §3.3), after the app's: the same table the chat page relays.
   const pluginKeys = useMemo(() => commandBindings(keybindingsOf(view.plugins), view.settings?.shortcuts), [view.plugins, view.settings?.shortcuts]);
   const runCommand = useCallback((id: string, args: string[] = [], caller?: { from: "frame"; name: string }) => {
-    runPluginCommand(client, store.getView().plugins, id, args, (failure) => setError(failure instanceof RequestFailed ? failure.error.message : String((failure as Error)?.message ?? failure)), caller);
+    runPluginCommand(client, store.getView().plugins, id, args, (failure) => setError(failureText(failure)), caller);
   }, [client, store]);
   const forwardKey = useAppKeys({ openSettings, toggleRight: toggleRightKey, toggleWorkers, toggleBrowser, toggleRail, startSearch, toggleSubBots, stepRoom, openPinned, shortcutBindings, pluginKeys, runCommand });
-  const chat = view.chat;
-  const results = useMemo<ResultView[]>(() => (chat ? resultLinks(chat.messages) : []), [chat]);
-  const watching = view.subagent?.id ?? null;
-  const bot = useMemo(() => view.bots.find((candidate) => candidate.id === chat?.botId) ?? null, [view.bots, chat?.botId]);
-  // A plugin's page that a program part opened in the right panel's place (`ui.takeover`), while that bot's chat is shown.
-  const takeover = !web && !watching && bot && view.plugins?.takeover?.botId === bot.id ? view.plugins.takeover : null;
-  const takeoverView = takeover ? view.plugins?.takeovers?.find((entry) => entry.plugin === takeover.plugin && entry.id === takeover.view) ?? null : null;
-  // A plugin's tab in the main area (plan W2), the one this bot showed last; it takes the whiteboard's place too.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const tabs = useMemo(() => (bot && !web ? mainTabsFor(chatMainTabs(view.plugins), bot) : []), [bot, web, view.plugins, chatSlots]);
-  // botling.whiteboard's tab; with that plugin off there is no whiteboard.
-  const boardTab = bot?.role === "main" ? tabs.find((candidate) => candidate.plugin === WHITEBOARD_PLUGIN) ?? null : null;
-  // Each bot's tab: the pick at once, settings.json's when none of ours is on its way (useTabPicks).
-  const tabPicks = useTabPicks(client, store, useCallback((failure: unknown) => setError(failure instanceof RequestFailed ? failure.error.message : String((failure as Error)?.message ?? failure)), []));
-  const shownKey = bot ? tabPicks.shown(bot.id) : null;
-  const remembered = bot && !watching ? shownTab(tabs, shownKey ?? undefined) : null;
-  // The app's own Storage tab (StorageTab.tsx), right of the plugins' tabs; not in Botling Web.
-  const storageOn = !!bot && !web && !watching && shownKey === STORAGE_TAB;
-  // The main bot opens on the whiteboard unless you last picked Chat (or Storage): the choice is kept for the next start.
-  const tab = storageOn ? null : remembered ?? (boardTab && whiteboardOn && !watching ? boardTab : null);
-  // Dynamic tabs: the header draws Note and the Whiteboard, the tabs this bot pinned, the one on screen and the ones a plugin marked it for;
-  // the "More tabs" menu offers the rest (main-tabs.ts `visibleTabs`).
-  const pinnedKeys = pinnedFor(view.settings?.pinnedTabs, bot?.id ?? "");
-  const { shown: headerTabs } = useMemo(() => visibleTabs(tabs, { pinned: pinnedKeys, current: tab }), [tabs, pinnedKeys, tab]);
-  const menuTabs = useMemo(() => tabs.filter((candidate) => !alwaysShown(candidate)), [tabs]);
-  // The header's left side (navigation v5): this bot's Sub bots button, or inside a sub bot the way back.
-  const nav = useMemo(() => (bot && !web ? headerNav(bot, view.bots, view.waiting, now, subBotRoutines) : { kind: "none" as const }), [bot, web, view.bots, view.waiting, now, subBotRoutines]);
-  const navIds = nav.kind === "none" ? "" : nav.rows.map((row) => row.id).join(",");
-  useEffect(() => {
-    if (!subBotsOpen || !navIds) return;
-    let live = true;
-    for (const botId of navIds.split(",")) {
-      void client.request({ type: "routines.list", botId }).then((result) => {
-        if (live) setSubBotRoutines((known) => ({ ...known, [botId]: result.routines }));
-      }, () => {});
-    }
-    return () => { live = false; };
-  }, [subBotsOpen, navIds, client]);
-  // Back in a project bot from its sub bot: the Sub bots button rings blue for 600 ms and "⌘] <sub bot>" shows beside it.
-  const [cameBack, setCameBack] = useState<{ botId: string; from: string; flash: boolean } | null>(null);
-  const previousBot = useRef<{ id: string; parent: string | null } | null>(null);
-  // The newest line of the chat on screen, read when you leave it (for "New while you were in X").
-  const newestLine = useRef<{ botId: string; id: string | null } | null>(null);
-  useEffect(() => {
-    const before = previousBot.current;
-    previousBot.current = bot ? { id: bot.id, parent: bot.parent ?? null } : null;
-    setSubBotsOpen(false);
-    if (!bot) return;
-    if (before && before.id !== bot.id) {
-      const lastId = newestLine.current?.botId === before.id ? newestLine.current.id : null;
-      leaveMarks.current = leaveMark(leaveMarks.current, { id: before.id, parent: before.parent, lastId }, bot);
-    }
-    lastRooms.current = rememberRoom(lastRooms.current, bot);
-    if (before?.parent !== bot.id) { setCameBack(null); return; }
-    setCameBack({ botId: bot.id, from: before.id, flash: true });
-    // With Reduce motion the ring stays still for 1.2 s instead of 600 ms.
-    const reduced = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const timer = setTimeout(() => setCameBack((shown) => (shown?.botId === bot.id ? { ...shown, flash: false } : shown)), flashMs(reduced));
-    return () => clearTimeout(timer);
-  }, [bot?.id]);
-  useEffect(() => {
-    if (chat) newestLine.current = { botId: chat.botId, id: chat.messages.findLast((message) => !message.id.startsWith(NEW_SINCE_PREFIX))?.id ?? null };
-  }, [chat]);
-  const cameFrom = cameBack && cameBack.botId === bot?.id ? view.bots.find((candidate) => candidate.id === cameBack.from && candidate.parent === bot.id) ?? null : null;
+  const { chat, results, watching, bot, takeover, takeoverView, boardTab, tabPicks, tab, storageOn, pinnedKeys, headerTabs, menuTabs } = useShownView(client, store, view, web, chatSlots, whiteboardOn, setError);
+  const nav = useHeaderNav(client, view, bot, web, now, subBotsOpen, subBotRoutines, setSubBotRoutines);
+  const { cameBack, cameFrom } = useCameBack(view, bot, chat, lastRooms, setSubBotsOpen);
 
-  const fail = useCallback((failure: unknown) => {
-    setError(failure instanceof RequestFailed ? failure.error.message : String((failure as Error)?.message ?? failure));
-  }, []);
+  const fail = useCallback((failure: unknown) => setError(failureText(failure)), []);
   // A card's command waiting for your OK (from the chat page or a plugin's right panel): this page's own sheet asks.
   const approval = useApprovalSheet(client, view.settings?.effectiveLanguage ?? null, fail);
-
-  /** A bot's chat again. */
-  const selectBot = useCallback((botId: string) => {
-    setError(null);
-    void store.select(botId);
-  }, [client, store]);
-
-  // "Add project": main's folder picker; the new (or existing) project's chat is shown.
-  const addProject = useCallback(() => {
-    setError(null);
-    void client.request({ type: "projects.pick" }).then((result) => { if (result.botId) void store.select(result.botId); }, fail);
-  }, [client, store, fail]);
-
-  // A subagent's row (left column or Settled): its conversation in the chat's place (its bot's chat first).
-  const openSubagent = useCallback((botId: string, row: Pick<SubagentRowView, "id" | "subBot">) => {
-    setError(null);
-    // A sub bot is a bot of its own: its chat opens, with the input box (a subagent's view is read-only).
-    const target = rowTarget(row);
-    if (target.kind === "bot") { void store.select(target.botId); return; }
-    const show = () => client.request({ type: "subagent.view", botId, subagentId: row.id })
-      .then((result) => { if (store.getView().chat?.botId === botId) store.watch(result.subagent); }, fail);
-    if (store.getView().chat?.botId === botId) void show();
-    else void store.select(botId).then(show);
-  }, [client, store, fail]);
-  // A worker in the main area (the watched subagent is one of the shown bot's workers): "Ask <owner>" under it,
-  // and opening a failed one counts as seen.
-  const shownWorker = useMemo(() => watchedWorker(bot, view.subagent ?? null), [bot, view.subagent]);
-  useEffect(() => { if (shownWorker?.status === "failed") seeWorker(shownWorker.id); }, [shownWorker?.id, shownWorker?.status, seeWorker]);
-  // Opening a finished worker or its owner's chat counts the completion on screen as seen.
-  useEffect(() => {
-    if (!bot || (watching && !shownWorker)) return;
-    // The owner chat acknowledges reports. A worker explicitly restored to the rail stays there until opened.
-    const rows = shownWorker ? [shownWorker] : bot.subagentRows.map((row) => row.unsettledAt === null ? row : { ...row, unsettledAt: null });
-    const viewed = markViewed(viewedWorkers, bot.id, rows);
-    if (viewed !== viewedWorkers) setViewedWorkers(viewed);
-  }, [bot, shownWorker, watching, viewedWorkers]);
-  useEffect(() => {
-    setWorkersMenu(workersMenuAfterMove(workersMenuPending.current, chat?.botId));
-    workersMenuPending.current = null;
-  }, [chat?.botId, watching]);
-  const askOwner = useCallback((ownerId: string, worker: AskWorker) => {
-    const owner = store.getView().bots.find((candidate) => candidate.id === ownerId);
-    if (!owner) return;
-    setAskAbout({ botId: ownerId, worker, ownerName: owner.name });
-    store.watch(null);
-    if (store.getView().chat?.botId !== ownerId) selectBot(ownerId);
-    setTimeout(focusComposer, 0);
-  }, [store, selectBot]);
-  const settleSubagent = useCallback((botId: string, row: SubagentRowView, settled: boolean) => {
-    void client.request({ type: "subagent.settle", botId, subagentId: row.id, settled }).catch(fail);
-  }, [client, fail]);
-  // "Move to…": it keeps running where it is; its row and reports go to the other bot (the chats say so).
-  const moveSubagent = useCallback((botId: string, row: SubagentRowView, to: AgentMoveTo) => {
-    setAgentMenu(null);
-    setError(null);
-    void client.request({ type: "agent.move", botId, subagentId: row.id, to }).catch(fail);
-  }, [client, fail]);
-  const openAgentMenu = useCallback((botId: string, row: SubagentRowView, at: { x: number; y: number }) => setAgentMenu({ botId, row, ...at }), []);
-  // Its owner's follow-up and stop: through its host, whatever engine runs it (the chat says what happened).
-  const messageSubagent = useCallback((botId: string, row: SubagentRowView, text: string) => {
-    setAgentMenu(null);
-    setError(null);
-    void client.request({ type: "agent.message", botId, subagentId: row.id, text: text.slice(0, 64_000) }).catch(fail);
-  }, [client, fail]);
-  const stopSubagent = useCallback((botId: string, row: SubagentRowView) => {
-    setAgentMenu(null);
-    setError(null);
-    void client.request({ type: "agent.stop", botId, subagentId: row.id }).catch(fail);
-  }, [client, fail]);
-  const togglePick = useCallback((botId: string, row: SubagentRowView) => setPicking((current) => {
-    if (!current || current.botId !== botId) return { botId, ids: [row.id] };
-    return { botId, ids: current.ids.includes(row.id) ? current.ids.filter((id) => id !== row.id) : [...current.ids, row.id].slice(0, 20) };
-  }), []);
-  const groupSubagents = useCallback((botId: string, name: string) => {
-    const ids = picking?.botId === botId ? picking.ids : [];
-    if (!ids.length) return;
-    setPicking(null);
-    setError(null);
-    void client.request({ type: "agent.group", botId, subagentIds: ids, name: name.slice(0, 400) })
-      .then((result) => { void store.select(result.ownerBotId); }, fail);
-  }, [client, store, fail, picking]);
-  // "Close sub bot": its agents go back to their host; then its project bot's chat is shown again.
-  const closeSubBot = useCallback((target: BotView, deleteFiles?: boolean) => {
-    void confirmClose(target, deleteFiles, { client, store, fail, setError, closeDialog: () => setClosingSubBot(null) });
-  }, [client, store, fail]);
-
-  // "+ New sub bot…" (Navigation v5): only a project bot opens sub bots, so it is asked in its chat, as you would yourself.
-  const newSubBot = useCallback(async (projectId: string, name: string, purpose: string) => {
-    await client.request({ type: "chat.send", botId: projectId, text: newSubBotAsk(name, purpose) });
-    setSubBotsOpen(false);
-    if (store.getView().chat?.botId !== projectId) void store.select(projectId);
-  }, [client, store]);
-
-  // "New bot": made, set up (it writes its routines and says hello), and shown.
-  const createBot = useCallback((made: { name: string; job: string } | null) => {
-    if (!made) { setMakingBot(false); return; }
-    setError(null);
-    setCreating(true);
-    void client.request({ type: "bots.create", name: made.name.slice(0, 400), job: made.job.slice(0, 4_000) })
-      .then((result) => { setMakingBot(false); void store.select(result.botId); }, fail)
-      .finally(() => setCreating(false));
-  }, [client, store, fail]);
-  const removeBot = useCallback((target: BotView) => {
-    setRemoving(null);
-    setError(null);
-    void client.request({ type: "bots.remove", botId: target.id }).catch(fail);
-  }, [client, fail]);
+  const { selectBot, addProject, closeSubBot, newSubBot, createBot, removeBot, openResult } = useBotActions({ client, store, fail, setError, chat, setClosingSubBot, setSubBotsOpen, setMakingBot, setCreating, setRemoving });
+  const { openSubagent, settleSubagent, moveSubagent, openAgentMenu, messageSubagent, stopSubagent } = useSubagentActions({ client, store, fail, setError, setAgentMenu, picking, setPicking });
+  const { shownWorker, askOwner } = useShownWorker({ store, bot, chat, watching, subagent: view.subagent, viewedWorkers, setViewedWorkers, seeWorker, setWorkersMenu, workersMenuPending, setAskAbout, selectBot });
 
   /** Shows a plugin tab for a bot, the Storage tab (`STORAGE_TAB`), or none (Chat), at once, and keeps it for next time. */
   const chooseTab = tabPicks.choose;
@@ -392,123 +111,14 @@ export function App({ client, store, web }: { client: Client; store: WorkspaceSt
   }, [client, fail]);
   // Botling's own commands a plugin frame may run: a bot's chat (its Chat tab), one of a bot's results.
   const runBuiltin = useBuiltinRunner({ client, store, fail, setError, chooseTab, setWhiteboardOn, selectBot, dockNow: () => quoteNow.current });
-  // A plugin's program part asked to show a bot with one of its tabs (`ui.showTab(…, { open: true })`): as its frame's openTab would.
-  const openTabSeq = view.openTab?.seq ?? 0;
-  useEffect(() => {
-    const asked = store.getView().openTab;
-    if (web || !asked) return;
-    runBuiltin(asked.plugin, { id: "botling.openTab", botId: asked.botId, plugin: asked.plugin, view: asked.view });
-  }, [openTabSeq]);
+  useOpenTabRequest(store, web, view, runBuiltin);
   // A plugin's view at the right end of the row above the input box (`composerBar`), drawn in the chat page.
   useComposerBar({ client, view: useComposerBarView(view.plugins, bot && !web ? bot : null), botId: bot?.id ?? null, onBuiltin: runBuiltin, components: view.components, bots: view.bots, ask: approval.ask });
-
-  // A result opens in the browser, the app's Markdown preview or with its own app; main checks it is one of this chat's links.
-  const openResult = useCallback((result: ResultView) => {
-    if (!chat) return;
-    setError(null);
-    // A Markdown result comes back as a report page (main never hands .md to the system's app).
-    const botId = chat.botId;
-    void client.request({ type: "result.open", botId, url: result.url })
-      .then((opened) => { if (opened.previewURL) openReport(botId, opened.previewURL); }).catch(fail);
-  }, [client, chat, fail]);
-
-  // The bot's settings, one level in in the right panel (1.x's DetailPanel `showingSettings`); a new bot shows its overview.
-  const [botSettings, setBotSettings] = useState(false);
-  // Settings → Models & workers → "Open" on a bot with its own settings: that bot, with its settings panel open.
-  const openingBotSettings = useRef<string | null>(null);
-  useEffect(() => {
-    const opening = !!bot && openingBotSettings.current === bot.id;
-    setBotSettings(opening);
-    // No pinned column: the settings open in the bot card.
-    setBotCard(opening && !store.getView().settings?.rightPanelPinned);
-    openingBotSettings.current = null;
-  }, [bot?.id]);
-  const openBotSettings = useCallback(() => {
-    openBotSettingsIn(rightPinned, collapsed, { unfold: toggleRight, openCard: () => setBotCard(true), showSettings: () => setBotSettings(true) });
-  }, [rightPinned, collapsed, toggleRight]);
-  // The chat's ⚙ popover ("Full settings…"): this bot's settings page, as the right panel's slider button opens it.
-  useEffect(() => {
-    const onCommand = (event: Event) => { if ((event as CustomEvent).detail === "botSettings") openBotSettings(); };
-    window.addEventListener("botling:chat-command", onCommand);
-    return () => window.removeEventListener("botling:chat-command", onCommand);
-  }, [openBotSettings]);
-
-  // The core learns what the main window shows, for plugins' `workspace.current`; said again after every snapshot
-  // (a restarted core knows nothing). Botling Web's page never says it: it is not the main window.
-  const shownTabKey = tab ? tabKey(tab) : null;
-  useEffect(() => {
-    if (web || !view.ready) return;
-    void client.request(shownChat(bot?.id ?? null, { subagent: !!watching, tab, storage: storageOn })).catch(() => {});
-  }, [client, web, view.ready, view.resyncs, bot?.id, watching, shownTabKey, storageOn]);
-
-  // The in-app browser pane beside the chat (BrowserPane.tsx): open for this bot once a link opened in it. While it is
-  // open the right panel folds to its strip unless you open it again; full screen hides everything else but the pane
-  // (and the chat, docked beside it, when you open it from the bot's bubble).
-  const browser = useBrowser();
-  const browserState = bot ? browser.states[bot.id] : undefined;
-  // The Browser button (⌘⇧B) opens it with no tabs too: an empty new tab with the address bar focused.
-  const paneOpen = !web && !!bot && !!browser.open[bot.id];
-  const browserFull = paneOpen && browser.full;
-  const [miniChat, setMiniChat] = useState(false);
-  // The floating chat (FloatingChat.tsx): each place floats the chat over its page, or docks it beside as before.
-  const floatMemory = useFloatMemory();
-  const browserDocked = browserFull && miniChat && floatMemory.browser.docked;
-  const browserFloat = browserFull && miniChat && !floatMemory.browser.docked;
-  // The strip's line: the bot's newest line in the chat on screen.
-  const chatMessages = chat && bot && chat.botId === bot.id ? chat.messages : null;
-  const stripLine = useMemo(() => lastLine(chatMessages ?? []), [chatMessages]);
-  const [rightWithPane, setRightWithPane] = useState(false);
-  useEffect(() => { if (!paneOpen) { setRightWithPane(false); if (browser.full) browserStore.setFull(false); } }, [paneOpen]);
-  useEffect(() => { if (!browserFull) setMiniChat(false); }, [browserFull]);
-  // The Note tab's strip (note-dock.ts, FloatingChat.tsx): opens this bot's chat floating over the Note, or docked
-  // beside it when that was chosen in the panel's header; another tab or bot closes it.
-  const noteKey = web || browserFull ? null : dockKey(bot?.id, tab, !!watching);
-  const [noteDockAt, setNoteDockAt] = useState<string | null>(null);
-  const noteOpen = dockShown(noteDockAt, noteKey);
-  const noteDocked = noteOpen && floatMemory.note.docked;
-  useEffect(() => { setNoteDockAt((open) => keepDock(open, noteKey)); }, [noteKey]);
-  const openNoteChat = useCallback((open: boolean) => {
-    if (open === noteOpen) return;
-    setNoteDockAt((now) => toggleDock(now, noteKey));
-  }, [noteOpen, noteKey]);
-  const noteArea = useCallback(() => document.querySelector<HTMLElement>(".chat-column .main-tab"), []);
-  // A plugin frame's `ccb.composer.insertQuote` (the Note's "ask about this block", composer-quote.ts): the text goes into
-  // the bot's input box in the chat page; to focus it while the Note fills the chat column, its floating (or docked) chat
-  // opens first.
-  const quoteNow = useRef({ botId: bot?.id ?? null, noteKey, noteOpen, openNoteChat });
-  quoteNow.current = { botId: bot?.id ?? null, noteKey, noteOpen, openNoteChat };
-  useEffect(() => setComposerQuoter(async (botId, text, focus) => {
-    const now = quoteNow.current;
-    const opening = focus && !!now.noteKey && now.botId === botId && !now.noteOpen;
-    if (opening) now.openNoteChat(true);
-    const inserted = await askChatToQuote(postToChat, botId, text, focus);
-    // Opening the chat focuses its input box once it has its place; already open, it is focused here.
-    if (inserted && focus && !opening) focusComposer();
-    return inserted;
-  }), []);
-  // Open: the input box gets the focus once the chat has its place; Esc (in the app's own page) closes it.
-  useEffect(() => {
-    if (!noteOpen) return;
-    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(() => focusComposer()); });
-    const settle = setTimeout(focusComposer, 120);
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented || shellOverlayActive()) return;
-      event.preventDefault();
-      setNoteDockAt(null);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => { cancelAnimationFrame(frame); clearTimeout(settle); window.removeEventListener("keydown", onKey); };
-  }, [noteOpen]);
-  const rightFolded = collapsed || (paneOpen && !rightWithPane);
-  const toggleRightHere = useCallback(() => {
-    if (!paneOpen) { toggleRight(); return; }
-    if (rightFolded) { setRightWithPane(true); if (collapsed) toggleRight(); } else setRightWithPane(false);
-  }, [paneOpen, rightFolded, collapsed, toggleRight]);
-
-  // Reading a chat clears its unread count.
-  useEffect(() => {
-    if (bot && bot.unread > 0) void client.request({ type: "chat.read", botId: bot.id }).catch(() => {});
-  }, [client, bot]);
+  const { botSettings, setBotSettings, openingBotSettings, openBotSettings } = useBotSettingsPanel(store, bot, rightPinned, collapsed, toggleRight, setBotCard);
+  useShownReport(client, web, view, bot, watching, tab, storageOn);
+  const { browserState, paneOpen, browserFull, miniChat, setMiniChat, floatMemory, browserDocked, browserFloat, stripLine, rightFolded, toggleRightHere } = useBrowserPane(web, bot, chat, collapsed, toggleRight);
+  const { noteKey, noteOpen, noteDocked, openNoteChat, noteArea, quoteNow } = useNoteDock(web, bot, tab, watching, browserFull, floatMemory);
+  useReadUnread(client, bot);
 
   // The regions of the page that are slots of the shell (shell/regions.tsx): drawn where the page places its `<RegionSlot>`.
   const bottomRegion = web ? null : (
