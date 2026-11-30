@@ -612,7 +612,7 @@
     },
     "test-hygiene": {
       "fixed-wait": 30,
-      "read-src-text": 17
+      "read-src-text": 18
     }
   }
 }
