@@ -31,7 +31,7 @@ const append = (s) => (t) => `${t}\n${s}\n`;
 const R = "desktop/src/renderer/";
 const M = "desktop/src/main/main.ts";
 
-for (const id of ["renderer-wiring", "main-wiring", "file-url", "pure-files", "ui-wiring", "page-no-node"]) {
+for (const id of ["renderer-wiring", "main-wiring", "file-url", "pure-files", "app-wiring", "page-no-node"]) {
   test(`${id}: no findings on this checkout`, () => {
     const res = runRules([byId(id)], baseFiles, ctx)[id];
     assert.deepEqual(res.violations.map((v) => `${v.file}:${v.line} ${v.message}`), []);
@@ -135,20 +135,20 @@ test("layer-imports: Web/host may import only desktop/src/contract/plugin-events
   assert.deepEqual(run('import { x } from "../../../desktop/src/core/bot/head";\n'), ["web-host-desktop"]);
 });
 
-test("ui-wiring: each dropped wiring check fails when its code changes", () => {
-  const ui = (path, ...edits) => keysAfter("ui-wiring", path, without(...edits));
+test("app-wiring: each dropped wiring check fails when its code changes", () => {
+  const ui = (path, ...edits) => keysAfter("app-wiring", path, without(...edits));
   assert.deepEqual(ui(M, ["linkOpenWay(", "linkOpenWayX("]).includes("md-link-preview"), true);
-  assert.deepEqual(keysAfter("ui-wiring", M, (t) => t.replace(/markdownLinkPath\(/g, "mdPath(")), ["md-link-preview"]);
+  assert.deepEqual(keysAfter("app-wiring", M, (t) => t.replace(/markdownLinkPath\(/g, "mdPath(")), ["md-link-preview"]);
   assert.deepEqual(ui(`${R}App.tsx`, ["const openResult = useCallback", "const openResult2 = useCallback"]), ["md-link-preview"]);
-  assert.deepEqual(keysAfter("ui-wiring", `${R}app-hooks.ts`, (t) => t.replace(/previewURL/g, "previewHref")), ["md-link-preview"]);
+  assert.deepEqual(keysAfter("app-wiring", `${R}app-hooks.ts`, (t) => t.replace(/previewURL/g, "previewHref")), ["md-link-preview"]);
   assert.deepEqual(ui(`${R}App.tsx`, ["<ChatBody docked={noteDocked}>", "<ChatBody>"]), ["note-dock"]);
   assert.deepEqual(ui(`${R}BrowserPane.tsx`, ['<FloatingChat place="browser"', '<FloatingChat place="pane"']), ["note-dock"]);
-  assert.deepEqual(keysAfter("ui-wiring", `${R}FloatingChat.tsx`, (t) => t.replaceAll("<BotBubble bot={bot}", "<Bubble bot={bot}")), ["note-dock"]);
+  assert.deepEqual(keysAfter("app-wiring", `${R}FloatingChat.tsx`, (t) => t.replaceAll("<BotBubble bot={bot}", "<Bubble bot={bot}")), ["note-dock"]);
   assert.deepEqual(ui(`${R}Plugins.tsx`, ['frameEvent("hostStatus", state)', 'frameEvent("status", state)']), ["plugin-host-status"]);
   assert.deepEqual(ui(`${R}chat-frame/ChatFrame.tsx`, ["bubble={bubble ?", "bubble={undefined ?"]), ["report-viewer-bubble"]);
   assert.deepEqual(ui(`${R}App.tsx`, ['<span className="workers-badge-slot">', '<span className="workers-slot">']), ["workers-header"]);
   assert.deepEqual(ui(`${R}chat-frame/ChatFrame.tsx`, ['aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>', 'aria-label="Chat">']), ["workers-header"]);
-  assert.deepEqual(keysAfter("ui-wiring", `${R}SidebarSettings.tsx`, append('const flat = { value: "flat" };')), ["chat-style-row"]);
+  assert.deepEqual(keysAfter("app-wiring", `${R}SidebarSettings.tsx`, append('const flat = { value: "flat" };')), ["chat-style-row"]);
 });
 
 test("page-no-node: Node in page code, but not in comments or main", () => {
@@ -177,8 +177,8 @@ test("cron-single-parser: a second comma-then-slash splitter in Web/src", () => 
   assert.deepEqual(run("Web/src/other.ts", 'const a = x.split(",");\nconst b = y.split("/");\n' + "\n".repeat(0)).length, 1);
 });
 
-test("unsafe-apis: counts per area, native realpath and tests are fine", () => {
-  const run = (path, text) => runRules([byId("unsafe-apis")], [{ path, text }], ctx)["unsafe-apis"].counts;
+test("risky-apis: counts per area, native realpath and tests are fine", () => {
+  const run = (path, text) => runRules([byId("risky-apis")], [{ path, text }], ctx)["risky-apis"].counts;
   const text = 'a(realpathSync(p));\nb(fs.realpathSync.native(p));\nel.innerHTML = x;\nel.innerHTML += x;\nif (a.innerHTML === b) {}\nel.insertAdjacentHTML("beforeend", x);\neval("1");\nnew Function("a");\n// el.innerHTML = z;\n';
   assert.deepEqual(run("desktop/src/core/a.ts", text), { "desktop/src|realpath-js": 1, "desktop/src|inner-html": 3, "desktop/src|dynamic-code": 2 });
   assert.deepEqual(run("Web/src/a.ts", text)["Web|inner-html"], 3);
@@ -196,17 +196,17 @@ test("renderer-wiring: F2 rules (tab address, chat header views, composer bar vi
   assert.deepEqual(keysAfter("renderer-wiring", app, append("// composerBarFor( was removed")), []);
 });
 
-test("renderer-wiring / ui-wiring: the app page may move into renderer/app/ and main.ts into main/commands/", () => {
+test("renderer-wiring / app-wiring: the app page may move into renderer/app/ and main.ts into main/commands/", () => {
   // The whole of App.tsx (main.ts) is copied to a neighbour and the original emptied: every check must still find its code.
   const moved = (from, to) => baseFiles.map((f) => (f.path === from ? { ...f, text: "export {};\n" } : f)).concat([{ path: to, text: baseFiles.find((f) => f.path === from).text }]);
-  for (const id of ["renderer-wiring", "ui-wiring"]) {
+  for (const id of ["renderer-wiring", "app-wiring"]) {
     const files = moved(`${R}App.tsx`, `${R}app/Everything.tsx`);
     assert.deepEqual(runRules([byId(id)], files, ctx)[id].violations.map((v) => v.message), [], id);
   }
   const mainMoved = moved(M, "desktop/src/main/commands/links.ts");
-  assert.deepEqual(runRules([byId("ui-wiring")], mainMoved, ctx)["ui-wiring"].violations.map((v) => v.message), []);
+  assert.deepEqual(runRules([byId("app-wiring")], mainMoved, ctx)["app-wiring"].violations.map((v) => v.message), []);
   // ...and with the code gone from the whole group, they fail.
   const gone = baseFiles.map((f) => (f.path === `${R}App.tsx` ? { ...f, text: "export {};\n" } : f));
-  const keys = Object.keys(runRules([byId("renderer-wiring"), byId("ui-wiring")], gone, ctx)["renderer-wiring"].counts);
+  const keys = Object.keys(runRules([byId("renderer-wiring"), byId("app-wiring")], gone, ctx)["renderer-wiring"].counts);
   assert.ok(["discuss-wiring", "bot-settings-relay", "column-order", "browser-tab-address", "chat-header-views", "composer-bar-view"].every((k) => keys.includes(k)), keys.join(","));
 });

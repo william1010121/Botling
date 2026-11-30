@@ -9,8 +9,8 @@ Self-test of the wiring rules (no vitest, no product code run): `node --test scr
 
 | Family | Rules | Baseline |
 |---|---|---|
-| Ratchets (counts only go down) | `layer-imports`, `sqlite-single-entry`, `engine-name-ratchet`, `any-ratchet`, `file-size`, `test-hygiene`, `effect-boundary`, `dead-deps`, `unsafe-apis`, `startup-imports`, `page-no-node`, `cron-single-parser` | per key in `baseline.json` |
-| Wiring (an invariant that must hold; a finding is a regression at once) | `renderer-wiring`, `main-wiring`, `ui-wiring`, `file-url`, `pure-files` | none today (all hold) |
+| Ratchets (counts only go down) | `layer-imports`, `sqlite-single-entry`, `engine-name-ratchet`, `any-ratchet`, `file-size`, `test-hygiene`, `effect-boundary`, `dead-deps`, `risky-apis`, `startup-imports`, `page-no-node`, `cron-single-parser` | per key in `baseline.json` |
+| Wiring (an invariant that must hold; a finding is a regression at once) | `renderer-wiring`, `main-wiring`, `app-wiring`, `file-url`, `pure-files` | none today (all hold) |
 
 The wiring rules replace source-text assertions that tests used to make (T2a/T2b "Move to lint"). Each check is a precise
 text match on comment-stripped source (`lib.mjs` `stripComments`), keyed by the check name:
@@ -20,7 +20,7 @@ text match on comment-stripped source (`lib.mjs` `stripComments`), keyed by the 
   `browser-tab-address`, `chat-header-views`, `composer-bar-view`.
 - `main-wiring`: `hidden-app-first`, `settings-after-core-start`, `paint-chain`, `traffic-light`, `harden-owned`, `window-show-false`,
   `main-v3-electron-free`.
-- `ui-wiring`: `md-link-preview`, `note-dock`, `plugin-host-status`, `report-viewer-bubble`, `workers-header`, `chat-style-row`.
+- `app-wiring`: `md-link-preview`, `note-dock`, `plugin-host-status`, `report-viewer-bubble`, `workers-header`, `chat-style-row`.
 - `file-url`: `file-mention` (allowlist in the rule), `chat-csp`. `pure-files`: browser-safe files import no Node.
 
 Checks on the app page look at `App.tsx` and `renderer/app/*` together, and checks on main's link code at `main/main.ts`
@@ -34,6 +34,6 @@ is a finding too: update the rule to the new place, do not delete the check.
 - A differently formatted copy of the guarded code (line breaks inside a call, a renamed local) is not recognised: the
   rule fails and the fix is to update the pattern in the rule together with the code.
 - `startup-imports` reads only the entry files (`server/botlingd*.ts`, `core/main.ts`, `main-v3/main.ts`): a new import
-  inside a module they already import is not seen. `page-no-node` and `unsafe-apis` count text, so an HTML template that
+  inside a module they already import is not seen. `page-no-node` and `risky-apis` count text, so an HTML template that
   mentions `.innerHTML =` counts.
 - `window-show-false` reads `main/main.ts` only (`main/browser-host.ts:401` also has a `new BrowserWindow` without `show: false`; whether that is intended was not decided, so it is not checked).

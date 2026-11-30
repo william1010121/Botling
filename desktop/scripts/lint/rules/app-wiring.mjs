@@ -11,7 +11,7 @@ const isAppPage = (p) => (p === `${R}App.tsx` || p.startsWith(`${R}app/`)) && !i
 const isMainSide = (p) => (p === "desktop/src/main/main.ts" || p.startsWith("desktop/src/main/commands/")) && !isTestFile(p);
 
 export default {
-  id: "ui-wiring",
+  id: "app-wiring",
   description: "md link preview, note dock, plugin host status, report viewer bubble, workers header, chat-style row wiring",
   granular: true,
   run(files) {

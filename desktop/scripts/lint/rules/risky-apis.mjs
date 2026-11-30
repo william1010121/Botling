@@ -13,7 +13,7 @@ const CHECKS = [
 const AREAS = [["desktop/src", "desktop/src/"], ["builtin-plugins", "desktop/builtin-plugins/"], ["Web", "Web/"]];
 
 export default {
-  id: "unsafe-apis",
+  id: "risky-apis",
   description: "realpathSync without .native, innerHTML assignment, eval / new Function per area (only down)",
   run(files) {
     const r = makeResult();

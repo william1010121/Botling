@@ -19,6 +19,7 @@
       "desktop/test|as-unknown-as": 365,
       "desktop/test|colon-any": 1000
     },
+    "app-wiring": {},
     "cron-single-parser": {
       "Web/src/tasks.ts": 1
     },
@@ -537,6 +538,13 @@
     "page-no-node": {},
     "pure-files": {},
     "renderer-wiring": {},
+    "risky-apis": {
+      "Web|inner-html": 108,
+      "builtin-plugins|inner-html": 66,
+      "builtin-plugins|realpath-js": 5,
+      "desktop/src|inner-html": 6,
+      "desktop/src|realpath-js": 34
+    },
     "sqlite-single-entry": {
       "desktop/src/core/agent/codex-retry-log.ts": 1,
       "desktop/src/core/agy-usage-db.ts": 1,
@@ -621,14 +629,6 @@
     "test-hygiene": {
       "fixed-wait": 95,
       "read-src-text": 47
-    },
-    "ui-wiring": {},
-    "unsafe-apis": {
-      "Web|inner-html": 108,
-      "builtin-plugins|inner-html": 66,
-      "builtin-plugins|realpath-js": 5,
-      "desktop/src|inner-html": 6,
-      "desktop/src|realpath-js": 34
     }
   }
 }
