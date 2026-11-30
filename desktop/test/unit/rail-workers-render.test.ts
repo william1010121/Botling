@@ -17,7 +17,7 @@ const bot = (over: Partial<BotView> & { id: string }): BotView => ({
   name: over.id, role: "manager", avatar: "square", folder: "/w", phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0,
   problem: null, heads: ["claude"], job: null, subagentRows: [], ...over,
 } as BotView);
-const marks: RailMarks = { viewed: new Set(), since: 0, watching: null, folded: new Set(), all: new Set() };
+const marks: RailMarks = { viewed: { legacy: new Set(), legacyBefore: 0, completions: new Map() }, since: 0, watching: null, folded: new Set(), all: new Set() };
 const actions: RailWorkerActions = { onOpen() {}, onSettle() {}, onAll() {}, onToggleJob() {} };
 
 const root = bot({ id: "botling", subagentRows: [
@@ -35,6 +35,7 @@ describe("the worker list as drawn", () => {
     const out = draw(null);
     expect(out).toContain('<span class="rail-wk-name">Fix scrolling</span>');
     expect(out).toContain('class="rail-wk-row done"');
+    expect(out).toContain('title="Fix scrolling\ndo it"');
     expect(out).toContain('<span class="rail-wk-state">Done</span>・ran 12m');
     expect(out).toContain('<span class="rail-wk-state">Running</span>・4m');
     expect(out).toContain('aria-label="Settle down Fix scrolling"');

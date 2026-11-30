@@ -299,6 +299,9 @@ export class SubagentBook {
   started(item: { id: string; description: string; type: string | null; prompt: string; background: boolean; agentID?: string; execution?: SubagentExecution; previousRunEnd?: PreviousRunEnd; group?: string }, now = toSwiftDate(), job?: { turnId: string; title: string }): boolean {
     const existing = this.get(item.id) ?? (item.agentID ? this.resolve(item.agentID) : undefined);
     if (existing) {
+      // A managed worker can replay a start after its run has already ended. Only a newer run can reopen it.
+      if (item.execution && existing.execution && (item.execution.run < existing.execution.run
+        || (item.execution.run === existing.execution.run && existing.status !== "running"))) return false;
       if(item.agentID)existing.agentID=item.agentID;
       if(item.id!==existing.id)existing.providerCallIDs=[...new Set([...(existing.providerCallIDs??[]),item.id])].slice(-20);
       if (existing.status !== "running" || (item.execution && existing.execution && item.execution.run !== existing.execution.run)) {

@@ -273,6 +273,10 @@ it("a settled worker given a new run comes back to the left column (socrate/boar
   book.ended({ id: "w", status: "completed", summary: "done" } as never, 20);
   expect(book.settle("w", true, 30)).toBe(true);
   expect(book.rows("claude")[0]).toMatchObject({ status: "completed", settled: true });
+  // A replay after reload cannot reopen the same finished run or erase its settlement.
+  const restored = new SubagentBook(structuredClone(book.list));
+  expect(restored.started({ ...base, execution: { run: 1, ownerSessionId: null, threadId: null, turnId: null } }, 35)).toBe(false);
+  expect(restored.rows("claude")[0]).toMatchObject({ status: "completed", settled: true });
   // A follow-up starts its next run: listed again, and settling it again works.
   book.started({ ...base, execution: { run: 2, ownerSessionId: null, threadId: null, turnId: null } }, 40);
   expect(book.rows("claude")[0]).toMatchObject({ status: "running", settled: false });

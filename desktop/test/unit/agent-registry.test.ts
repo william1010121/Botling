@@ -99,6 +99,21 @@ describe("owners and hosts", () => {
     expect(r.get(record.id)!.owner.history.map((h) => h.botId)).toEqual([A, B]);
   });
 
+  it("keeps a moved worker settled after reload and only clears it when a new run starts", () => {
+    const now = 1_795_000_000_000;
+    const dir = tempDir("moved-worker-settled");
+    const r = new AgentRegistry(new AgentStore(dir), () => now);
+    const finished = sub("w", { type: "codex-worker", status: "completed", runStartedAt: toSwiftDate(now - 10_000) });
+    const record = r.observe(codexHost, finished);
+    moveTo(r, record, B);
+    expect(r.settle(B, "w", true)).toEqual({ changed: true });
+
+    const restored = new AgentRegistry(new AgentStore(dir), () => now + 10_000);
+    expect(restored.observe(codexHost, { ...finished }).ownerView.settledAt).toBe(now);
+    expect(restored.observe(codexHost, { ...finished, status: "running", runStartedAt: toSwiftDate(now + 1_000) }).ownerView.settledAt).toBeNull();
+    expect(new AgentRegistry(new AgentStore(dir)).get(record.id)?.ownerView.settledAt).toBeNull();
+  });
+
   it("allows one move at a time, and a pending move keeps the record from trimming", () => {
     const r = memory();
     const record = r.observe(codexHost, sub("task-1", { type: "codex-worker" }));
