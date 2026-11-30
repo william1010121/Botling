@@ -88,10 +88,11 @@ describe("wiring (Electron main and the window, not unit-testable)", () => {
     expect(tabs).toMatch(/\bfileUrl: pdfTabFileUrl\b/);
   });
   it("the window matches toolbar buttons and sends clicks with browserTabAddress, never the bare tab URL", () => {
-    const app = source("renderer/App.tsx");
+    // Stopgap text read (Move to lint): the pane is drawn by app/LegacyShell.tsx since App was split.
+    const app = source("renderer/app/LegacyShell.tsx");
     const start = app.indexOf("<BrowserPane ");
     const pane = app.slice(start, app.indexOf("/>", app.indexOf("onTabAction=", start)));
-    expect(pane).toMatch(/tabActions=\{browserTabActions\(browserPlugins\(view\.plugins\), browserTabAddress\(/);
+    expect(pane).toMatch(/tabActions=\{browserTabActions\(browserPlugins\(view\.plugins\),\s*browserTabAddress\(/);
     expect(pane).toMatch(/type: "plugins\.tabCommand"[^}]*url: browserTabAddress\(tab\)/);
   });
   it("a bot's tab list (app_browser_tabs) does not carry fileUrl", () => {
