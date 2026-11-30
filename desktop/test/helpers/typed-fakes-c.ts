@@ -3,6 +3,7 @@
 import type { Bot } from "../../src/core/bot";
 import type { Event, EventEnvelope } from "../../src/contract";
 import type { CoreHarness } from "../core-harness";
+import { foreign } from "./typed-fakes";
 
 /** `Bot.alwaysAllowed` is a `private` accessor over its questions book: the permanent allow list (read and set by tests). */
 export function botAlwaysAllowed(bot: Bot): string[] {
@@ -15,4 +16,9 @@ export function setBotAlwaysAllowed(bot: Bot, rules: string[]): void {
 /** The events of one type that a `CoreHarness` has collected, typed by that type (`harness.of(type)` keeps the whole `Event` union). */
 export function eventsOf<T extends Event["type"]>(harness: CoreHarness, type: T): (EventEnvelope & { event: Extract<Event, { type: T }> })[] {
   return harness.of(type) as (EventEnvelope & { event: Extract<Event, { type: T }> })[];
+}
+
+/** An event as a test builds it by hand, with a loose payload (overrides merged into a plain object): the one place it becomes the contract's `Event`. */
+export function fakeEvent(value: { type: string } & Record<string, unknown>): Event {
+  return foreign<Event>(value);
 }
