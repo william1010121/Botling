@@ -8,12 +8,15 @@
 //      `this.owner`. Nothing in a body is rewritten to make it compile.
 //   2. So the class begins with a BRIDGE BLOCK: one line per borrowed name, no logic, one forwarder each, e.g.
 //      `get options(): BotOptions { return this.host.options; }`, `log(line: string) { this.host.log(line); }`.
-//      The block is the collaborator's whole interface to the rest of `Bot`, readable on one screen.
 //      A name the collaborator owns itself is not in the block; a name another collaborator owns is forwarded to it.
-//   3. A forwarder that SETS another owner's field (`set turn(v) { this.host.turn = v; }`) is allowed only until the
-//      refinement cards (M7-S54 ...) replace it by a named transition on the owner.
+//      Since card C6 the collaborators it converted (records, cards, questions) take a narrow `XHost` interface declared in
+//      `bot/hosts.ts` instead of the whole `Bot`: that interface is their door to `Bot`, and their block only forwards the
+//      shared context. The classes not converted yet still read `this.host: Bot` through the block.
+//   3. A forwarder that SETS another owner's field (`set turn(v) { this.host.turn = v; }`) is not allowed in new code:
+//      the owner offers a named transition instead (`bot-foreign-writes.test.ts`, "no set accessor in a bridge block", checks it).
 //   4. `Bot` keeps a one-line delegate for every name it moved (`private get chat() { return this.ctx.chat; }`), so
-//      importers, spec adapters and the private names of `bot-private-names.test.ts` stay as they were. A delegate is
+//      importers and spec adapters stay as they were (no test freezes the private names any more;
+//      `core-bot-behavior.test.ts` checks behavior). A delegate is
 //      a method or accessor, never an arrow stored in a field: `emit` is passed around as a value and a delegate keeps
 //      `this` bound the way the old method did.
 //   5. Where a body names `this` as the Bot itself (not a field of it), it cannot move unchanged; it stays in `Bot`

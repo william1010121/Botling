@@ -11,6 +11,7 @@ import type { Client } from "../../src/renderer/client";
 import type { BotSettingsView, BotView, PluginsView, SettingsChange, SettingsView } from "../../src/contract";
 import { applySetting, settingsView } from "../../src/core/settings";
 import { loadSettingsShell, type SettingsShell } from "../settings-shell";
+import { pendingPromises } from "../helpers/wait-d";
 // Settings draws only from the settings plugin's slots (M7-02d): a test that renders it loads the plugin as the shell does.
 let settingsShell: SettingsShell;
 beforeEach(async () => { settingsShell = await loadSettingsShell(); });
@@ -41,12 +42,11 @@ const MODELS = [
 ];
 
 /** Requests the fake clients have not answered yet: `render` waits for these to drain (the event), not for a timer. */
-const inflight = new Set<Promise<unknown>>();
+const pending = pendingPromises();
+let tracked = 0;
 function track<T>(answer: Promise<T>): Promise<T> {
-  inflight.add(answer);
-  const drop = () => { inflight.delete(answer); };
-  answer.then(drop, drop);
-  return answer;
+  tracked++;
+  return pending.track(answer);
 }
 
 function fakeClient(raw: Record<string, unknown>, sent: unknown[], botView?: BotSettingsView, extra: Partial<SettingsView> = {}) {
@@ -75,7 +75,7 @@ async function render(element: ReturnType<typeof createElement>) {
   (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
   await act(async () => root.render(element));
   // Until every request the page made has been answered and drawn (an answer can make the page ask again).
-  do { await act(async () => { await Promise.allSettled([...inflight]); }); } while (inflight.size > 0);
+  for (let seen = -1; seen !== tracked;) { seen = tracked; await act(async () => { await pending.drained(); }); }
   return { host, rerender: async (next: ReturnType<typeof createElement>) => { await act(async () => root.render(next)); }, done: async () => { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; } };
 }
 
