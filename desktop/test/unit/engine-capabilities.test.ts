@@ -15,6 +15,7 @@ import { ComponentEditorAdapter } from "../../src/core/agent/component-editor";
 import { DELEGATION_CAPS } from "../../src/core/prompts/delegation";
 import { EFFORTS_BY_ENGINE } from "../../src/contract/efforts";
 import { ENGINES, type Engine } from "../../src/core/heads";
+import { HEAD_CAPABILITIES } from "../../src/core/agent/head-adapter";
 
 const ENGINE_LIST: Engine[] = ["claude", "codex", "agy"];
 
@@ -66,5 +67,32 @@ describe("ENGINE_CAPABILITIES", () => {
   it("is what the Antigravity worker gate reads", () => {
     expect(agyWorkerRuntimeEnabled()).toBe(ENGINE_CAPABILITIES.agy.appWorkers);
     expect(agyWorkerRuntimeEnabled()).toBe(true);
+  });
+});
+
+// The members core/bot reads in place of `engine === "…"` (card E6). Each row is the comparison it replaced, written
+// out as the old predicate, so a changed value fails here before it changes which engine gets which behavior.
+describe("ENGINE_CAPABILITIES members that replaced engine-name comparisons in core/bot", () => {
+  const replaced: Record<string, { member: (e: Engine) => unknown; was: (e: Engine) => unknown }> = {
+    "workersRunIn (workers.ts, restart.ts, head.ts, turn-control.ts)": { member: (e) => ENGINE_CAPABILITIES[e].workersRunIn === "head", was: (e) => e === "codex" || e === "agy" },
+    "nativeSubagents (restart.ts nativeChildren, turn-control.ts reportFinished, workers.ts label)": { member: (e) => ENGINE_CAPABILITIES[e].nativeSubagents, was: (e) => e === "claude" },
+    "launchPromptFixed (head.ts, restart.ts freshSessionAsked)": { member: (e) => ENGINE_CAPABILITIES[e].launchPromptFixed, was: (e) => e === "claude" },
+    "promptCacheWindow (head.ts cacheCold)": { member: (e) => ENGINE_CAPABILITIES[e].promptCacheWindow, was: (e) => e === "claude" },
+    "launchCarriesUserRules (workers.ts claudeOptions)": { member: (e) => ENGINE_CAPABILITIES[e].launchCarriesUserRules, was: (e) => e === "claude" },
+    "restartReconcilesWorkers (restart.ts blocked)": { member: (e) => ENGINE_CAPABILITIES[e].restartReconcilesWorkers, was: (e) => e !== "agy" },
+    "reportTurnFollowsTidy (head.ts maintenance)": { member: (e) => ENGINE_CAPABILITIES[e].reportTurnFollowsTidy, was: (e) => e === "codex" },
+    "keepsConversationRecord (head.ts newSession, settings.ts)": { member: (e) => ENGINE_CAPABILITIES[e].keepsConversationRecord, was: (e) => e === "agy" },
+    "pluginWorkers (workers.ts pluginWorkerPort)": { member: (e) => ENGINE_CAPABILITIES[e].pluginWorkers, was: (e) => e === "claude" || e === "codex" },
+    "confirmsRestartTurn (restart.ts retry of a continue; HEAD_CAPABILITIES)": { member: (e) => HEAD_CAPABILITIES[e].confirmsRestartTurn, was: (e) => e === "codex" },
+  };
+  for (const [name, { member, was }] of Object.entries(replaced)) {
+    it(`${name} gives every engine the answer the old comparison gave`, () => {
+      for (const engine of ENGINES) expect(member(engine), engine).toBe(was(engine));
+    });
+  }
+
+  it("keeps own-process workers (Claude) and head-hosted workers exclusive", () => {
+    for (const engine of ENGINES) expect(["own-process", "head"]).toContain(ENGINE_CAPABILITIES[engine].workersRunIn);
+    expect(ENGINES.filter((e) => ENGINE_CAPABILITIES[e].workersRunIn === "own-process")).toEqual(["claude"]);
   });
 });
