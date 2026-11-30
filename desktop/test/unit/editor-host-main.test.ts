@@ -28,10 +28,12 @@ it('creates only a sandboxed separate native root with narrow preload, no focus/
  expect((f.view as any).options.webPreferences).toMatchObject({preload:'/Volumes/My-SSD/synthetic/desktop/out/preload/editor-host.cjs',sandbox:true,contextIsolation:true,nodeIntegration:false,nodeIntegrationInSubFrames:false,nodeIntegrationInWorker:false,webSecurity:true,additionalArguments:['--botling-editor-host=1']});
  expect(nativeEditorNavigation(contents,{isMainFrame:true,url:EDITOR_URL})).toBe(true);await f.ready;
  expect(f.owner.show).not.toHaveBeenCalled();expect(f.owner.focus).not.toHaveBeenCalled();expect(nativeEditorNavigation(contents,{isMainFrame:true,url:EDITOR_URL})).toBe(false);
- const plotly='botling-chat://chat/plotly.html',child={parent:root,url:plotly} as any;
+ for(const leaf of ['plotly.html','block.html']){
+ const plotly='botling-chat://chat/'+leaf,child={parent:root,url:plotly} as any;
  expect(nativeEditorNavigation(contents,{isMainFrame:false,url:plotly,frame:child,initiator:root})).toBe(true);
  expect(nativeEditorNavigation(contents,{isMainFrame:false,url:plotly,frame:child,initiator:child})).toBe(false);
  expect(nativeEditorNavigation(contents,{isMainFrame:false,url:plotly,frame:{parent:child} as any,initiator:root})).toBe(false);
+ }
  expect(nativeEditorNavigation(contents,{isMainFrame:false,url:'botling-card://page/synthetic',frame:{parent:root} as any,initiator:root})).toBe(true);
  expect(nativeEditorNavigation(contents,{isMainFrame:false,url:'botling-card://preview/synthetic',frame:{parent:{parent:root,url:'botling-card://page/synthetic'}} as any})).toBe(true);
  for(const url of ['app://botling/index.html','https://example.invalid','file:///synthetic','botling-chat://chat/chat.html','botling-card://card/synthetic'])expect(nativeEditorNavigation(contents,{isMainFrame:false,url,frame:{parent:root} as any,initiator:root})).toBe(false);

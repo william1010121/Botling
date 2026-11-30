@@ -93,16 +93,16 @@ describe("the tag alone decides: knowledge, usage and UI read the same projectio
 
   it("no name is kept in the app: the shipped inline blocks and the preview card are built in only while their about.md carries the tag", async () => {
     const { core, flux, library, retag } = rig({
-      "inline-chart": ABOUT("Inline chart", "Built-in: yes"), "inline-report-block": ABOUT("Inline report block", "Built-in: yes"), "網頁預覽卡片": ABOUT("Preview card", "Built-in: yes"),
+      "tagged-chart": ABOUT("Inline chart", "Built-in: yes"), "tagged-report": ABOUT("Inline report block", "Built-in: yes"), "網頁預覽卡片": ABOUT("Preview card", "Built-in: yes"),
     });
     try {
       const yours = (name: string) => flux.workers.componentUsage({ name }, "coordinator").yours as boolean;
       const head = () => componentKnowledgeFor(library, flux.cards.ownComponents()).own.map((entry) => entry.name);
-      expect(head().sort()).toEqual(["inline-chart", "inline-report-block", "status", "網頁預覽卡片"].sort());
-      expect(["inline-chart", "inline-report-block", "網頁預覽卡片"].map(yours)).toEqual([true, true, true]);
-      for (const name of ["inline-chart", "inline-report-block", "網頁預覽卡片"]) retag(name, ABOUT(name, ""));
+      expect(head().sort()).toEqual(["status", "tagged-chart", "tagged-report", "網頁預覽卡片"].sort());
+      expect(["tagged-chart", "tagged-report", "網頁預覽卡片"].map(yours)).toEqual([true, true, true]);
+      for (const name of ["tagged-chart", "tagged-report", "網頁預覽卡片"]) retag(name, ABOUT(name, ""));
       expect(head()).toEqual(["status"]);
-      expect(["inline-chart", "inline-report-block", "網頁預覽卡片"].map(yours)).toEqual([false, false, false]);
+      expect(["tagged-chart", "tagged-report", "網頁預覽卡片"].map(yours)).toEqual([false, false, false]);
       expect(componentKnowledgeFor(library, []).own).toEqual([]);
       expect(flux.cards.cardLibrary().offered).not.toContain("網頁預覽卡片");
     } finally { await core.shutdown(); }

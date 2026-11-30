@@ -94,7 +94,10 @@ describe("the built-in plugins as shipped", () => {
 
   it("bring the web preview card the app seeded into the library until now, unchanged", () => {
     const components = join(built, "botling.cards", "components");
-    expect(readdirSync(components).sort()).toEqual(["inline-chart", "inline-report-block", "網頁預覽卡片"]);
+    expect(readdirSync(components).sort()).toEqual(["網頁預覽卡片"]);
+    for (const name of ["inline-chart", "inline-report-block"]) {
+      expect(existsSync(join(built, "botling.cards", "history", name + ".html"))).toBe(true);
+    }
     const folder = join(components, "網頁預覽卡片");
     expect(readFileSync(join(folder, "template.html"), "utf8")).toBe(PREVIEW_TEMPLATE);
     expect(readFileSync(join(folder, "about.md"), "utf8")).toBe(PREVIEW_ABOUT);

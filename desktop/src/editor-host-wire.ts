@@ -1,7 +1,8 @@
 // Native-editor transport. Never a core-command or editing-event bridge.
 import {isPreviewRequest,validCardPreviewFields} from './contract/card-preview';
 import {FILE_DATA_LIMIT} from './contract/editor-card';
-export const PLOTLY_FRAME_URL = "botling-chat://chat/plotly.html";
+export const INLINE_VISUAL_URLS = ["botling-chat://chat/plotly.html", "botling-chat://chat/block.html"];
+export const isInlineVisualUrl = (url: string) => INLINE_VISUAL_URLS.includes(url);
 export const EDITOR_URL='botling-chat://chat/chat.html?nativeHost=1';
 export const EDITOR_ARGUMENT='--botling-editor-host=1';
 export const EDITOR_CHANNEL={up:'botling:editor:up',down:'botling:editor:down',bound:'botling:editor:bound',unbound:'botling:editor:unbound',shell:'botling:editor:shell',layout:'botling:editor:layout',snapshot:'botling:editor:snapshot',

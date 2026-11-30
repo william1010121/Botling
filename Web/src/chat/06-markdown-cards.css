@@ -198,3 +198,10 @@
 }
 .chart-overlay-pill:hover { background: var(--chip); color: var(--text); border-color: var(--strong-line); }
 .chart-overlay-pill:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+
+/* An iframe has a 300px intrinsic width. Give block layouts the same room
+   as a default Plotly figure, while allowing the row to shrink on narrow screens. */
+.bot-bubble:has(.md-report-card) { width: min(640px, 100%); }
+.md-report-frame { display: block; width: 100%; min-width: 0; border: 0; }
+[data-plot-state="pending"] > .md-report-frame { position: absolute; top: 0; left: 0; opacity: 0; pointer-events: none; }
+.md-plot-sheet .md-report-card { position: relative; }

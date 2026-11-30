@@ -1,5 +1,5 @@
 // A separate, in-memory Chromium session for the report CLI. Figure data never enters the app window.
-import { PLOTLY_RENDER_SOURCE } from "../../builtin-plugins/botling.report/src/lib/plotly-runtime";
+import { PLOTLY_RENDER_SOURCE } from "../../builtin-plugins/botling.report/src/lib/plotly-runtime.mjs";
 import type { PlotlyRenderResult } from "../../builtin-plugins/botling.report/src/lib/plotly-figure";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

@@ -1,3 +1,4 @@
+import { parseReportBlock, reportBlockFrame } from "./report-block";
 import { renderFilePreview } from "./file-preview";
 import { t } from "./i18n";
 import { parsePlot, plotImage, renderPlot, type PlotFigure } from "./plotly-chart";
@@ -473,13 +474,13 @@ function onPlotZoomKey(event: KeyboardEvent): void {
 }
 
 /** The chart enlarged over the chat, dimmed behind it; Esc, the close button or a click outside closes it. */
-function openPlotZoom(figure: PlotFigure, svg: string): void {
+function openPlotZoom(label: string, mount: (sheet: HTMLElement) => void): void {
   closePlotZoom();
   const box = document.createElement("div");
   box.className = "md-plot-lightbox";
   box.setAttribute("role", "dialog");
   box.setAttribute("aria-modal", "true");
-  box.setAttribute("aria-label", figure.title || t("chart.card"));
+  box.setAttribute("aria-label", label);
   const sheet = document.createElement("div");
   sheet.className = "md-plot-sheet";
   const close = document.createElement("button");
@@ -489,7 +490,8 @@ function openPlotZoom(figure: PlotFigure, svg: string): void {
   close.title = t("common.close");
   close.innerHTML = closeIconSvg;
   close.addEventListener("click", closePlotZoom);
-  sheet.append(close, plotBody(figure, svg, true));
+  sheet.append(close);
+  mount(sheet);
   box.append(sheet);
   box.addEventListener("click", (event) => { if (event.target === box) closePlotZoom(); });
   plotZoom = { box, restore: document.activeElement };
@@ -505,7 +507,7 @@ function plotPending(card: HTMLElement): void {
   status.className = "md-plot-status";
   status.innerHTML = plotIconSvg;
   const words = document.createElement("span");
-  words.textContent = t("chart.writing");
+  words.textContent = t(card.classList.contains("md-report-card") ? "block.writing" : "chart.writing");
   status.append(words);
   const skeleton = document.createElement("div");
   skeleton.className = "md-plot-skeleton";
@@ -521,7 +523,8 @@ function plotFallback(card: HTMLElement, source: string, reason: "json" | "shape
   notice.className = "md-plot-notice";
   notice.innerHTML = warnIconSvg;
   const noticeText = document.createElement("span");
-  noticeText.textContent = t(reason === "json" ? "chart.badJSON" : "chart.badShape");
+  const block = card.classList.contains("md-report-card");
+  noticeText.textContent = t(block ? "block.badData" : reason === "json" ? "chart.badJSON" : "chart.badShape");
   notice.append(noticeText);
   const raw = document.createElement("pre");
   raw.className = "md-plot-source";
@@ -531,8 +534,29 @@ function plotFallback(card: HTMLElement, source: string, reason: "json" | "shape
   raw.append(code);
   const actions = document.createElement("div");
   actions.className = "md-plot-actions";
-  actions.append(createCopyButton(() => source, t("chart.copyJSON")));
+  actions.append(createCopyButton(() => source, t(card.classList.contains("md-report-card") ? "block.copyJSON" : "chart.copyJSON")));
   card.replaceChildren(notice, raw, actions);
+}
+
+function readyVisual(card: HTMLElement, source: string, label: string, body: HTMLElement, zoom: (sheet: HTMLElement) => void): void {
+  const expand = document.createElement("button");
+  expand.type = "button";
+  expand.className = "md-card-btn md-plot-expand";
+  expand.setAttribute("aria-label", t("chart.expand"));
+  expand.title = t("chart.expand");
+  expand.innerHTML = expandIconSvg;
+  const open = () => openPlotZoom(label, zoom);
+  expand.addEventListener("click", open);
+  body.querySelector(".md-plot-canvas")?.addEventListener("click", open);
+  const actions = document.createElement("div");
+  actions.className = "md-plot-actions";
+  actions.append(createCopyButton(() => source, t(card.classList.contains("md-report-card") ? "block.copyJSON" : "chart.copyJSON")), expand);
+  card.dataset.plotState = "ready";
+  card.removeAttribute("aria-busy");
+  // Retain an already mounted frame. Moving it would reload the document.
+  for (const child of [...card.children]) if (child !== body) child.remove();
+  if (!body.parentElement) card.append(body);
+  card.append(actions);
 }
 
 async function drawPlot(card: HTMLElement, source: string, figure: PlotFigure): Promise<void> {
@@ -542,21 +566,31 @@ async function drawPlot(card: HTMLElement, source: string, figure: PlotFigure): 
     const body = plotBody(figure, svg, false);
     await body.querySelector("img")!.decode();
     if (!card.isConnected) return;
-    const expand = document.createElement("button");
-    expand.type = "button";
-    expand.className = "md-card-btn md-plot-expand";
-    expand.setAttribute("aria-label", t("chart.expand"));
-    expand.title = t("chart.expand");
-    expand.innerHTML = expandIconSvg;
-    const open = () => openPlotZoom(figure, svg);
-    expand.addEventListener("click", open);
-    body.querySelector(".md-plot-canvas")?.addEventListener("click", open);
-    const actions = document.createElement("div");
-    actions.className = "md-plot-actions";
-    actions.append(createCopyButton(() => source, t("chart.copyJSON")), expand);
-    card.dataset.plotState = "ready";
-    card.removeAttribute("aria-busy");
-    card.replaceChildren(body, actions);
+    readyVisual(card, source, figure.title || t("chart.card"), body, (sheet) => sheet.append(plotBody(figure, svg, true)));
+  } catch {
+    plotFallback(card, source, "shape");
+  }
+}
+
+async function drawReportBlock(card: HTMLElement, source: string, label: string): Promise<void> {
+  try {
+    const { frame, ready } = reportBlockFrame(source, label);
+    card.append(frame);
+    await ready;
+    if (!card.isConnected) return;
+    readyVisual(card, source, label, frame, (sheet) => {
+      const content = document.createElement("div");
+      content.className = "md-plot-body md-report-card";
+      plotPending(content);
+      sheet.append(content);
+      const zoom = reportBlockFrame(source, label);
+      content.append(zoom.frame);
+      void zoom.ready.then(() => {
+        content.dataset.plotState = "ready";
+        content.removeAttribute("aria-busy");
+        for (const child of [...content.children]) if (child !== zoom.frame) child.remove();
+      }, () => plotFallback(content, source, "shape"));
+    });
   } catch {
     plotFallback(card, source, "shape");
   }
@@ -566,10 +600,18 @@ function upgradePlot(pre: HTMLElement, streaming: boolean): void {
   const source = (pre.querySelector("code")?.textContent ?? "").replace(/\n$/, "");
   const card = document.createElement("div");
   card.className = "md-card md-plot-card";
+  if (pre.dataset.lang === "block") card.classList.add("md-report-card");
   pre.replaceWith(card);
   if (pre.getAttribute("data-closed") === "0") {
     if (streaming) plotPending(card);
     else plotFallback(card, source, "json");
+    return;
+  }
+  if (pre.dataset.lang === "block") {
+    const parsed = parseReportBlock(source);
+    if (!parsed.ok) { plotFallback(card, source, parsed.reason); return; }
+    plotPending(card);
+    void drawReportBlock(card, source, parsed.label || t("block.card"));
     return;
   }
   const parsed = parsePlot(source);
@@ -626,5 +668,5 @@ export function enhanceMarkdownCards(root: HTMLElement, streaming = false): void
 
 /** Live and subagent prose only upgrades charts, preserving its existing Markdown presentation. */
 export function enhancePlotBlocks(root: HTMLElement, streaming = false): void {
-  for (const fence of root.querySelectorAll<HTMLElement>('pre[data-lang="plotly"]')) upgradePlot(fence, streaming);
+  for (const fence of root.querySelectorAll<HTMLElement>('pre[data-lang="plotly"], pre[data-lang="block"]')) upgradePlot(fence, streaming);
 }

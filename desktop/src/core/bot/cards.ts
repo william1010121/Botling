@@ -1,3 +1,4 @@
+import { isHistoricalInline } from "../../../../Web/src/historical-inline";
 // BotCards (M7-S43): the components of a bot and their cards. Its own component list and what it is told about them
 // (`componentNote`, `componentNotes`), the `<show>` cards of its chat (`updateCards`, `displayViews`, `previews`), a card's
 // commands and their approval (`componentCommand`, `componentApprove`, `componentDetail`, `pluginCommand`), `ccb.save`, and
@@ -112,7 +113,7 @@ export class BotCards {
     const context = this.context;
     if (!context) return [];
     const own = new Set([...(this.owner.cards.componentList ?? []), ...context.library.builtInNames()]);
-    return context.library.names.filter((name) => own.has(name));
+    return context.library.names.filter((name) => !isHistoricalInline(name) && own.has(name));
   }
 
   /**
@@ -422,7 +423,7 @@ export class BotCards {
   /** What the bot may draw: its list (the whole library while it keeps none) and the built-ins, no pin-only one. The built-ins come first in their placed order (the tag), the rest as the list has them: the `/` menu and the pin picker read this, so they follow the same projection as the notes. */
   private offeredComponents(library: ComponentLibrary): string[] {
     const roles = componentRoles(library);
-    return roles.order([...new Set([...(this.componentList ?? library.names), ...roles.builtIn])].filter((name) => library.names.includes(name) && !library.pinOnly(name)));
+    return roles.order([...new Set([...(this.componentList ?? library.names), ...roles.builtIn])].filter((name) => !isHistoricalInline(name) && library.names.includes(name) && !library.pinOnly(name)));
   }
 
   /** The component library as a card-keeping plugin sees it, with the folder commands run in. null: no component context. */

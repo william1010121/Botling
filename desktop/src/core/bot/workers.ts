@@ -1,3 +1,4 @@
+import { isHistoricalInline } from "../../../../Web/src/historical-inline";
 // BotWorkers (M7-S49): app-managed workers, worker ledger projection, call-in work routes, and subagent item bookkeeping.
 import { existsSync } from "node:fs";
 import { join, basename } from "node:path";
@@ -515,7 +516,7 @@ export class BotWorkers {
           : own.length === 0 ? { note: "No components in the library yet." } : {}),
       };
     }
-    const known = library.names.filter((each) => !library.pinOnly(each));
+    const known = library.names.filter((each) => !isHistoricalInline(each) && !library.pinOnly(each));
     const name = known.find((each) => each === wanted) ?? known.find((each) => each.toLowerCase() === wanted.toLowerCase());
     if (!name) throw new Error(`No component named "${wanted}". The library has: ${known.join(", ")}.`);
     // The bot's list and the tagged built-ins (`ownComponents`); `choices` is the core's own interaction protocol, whatever a tag says. No other name is kept here.

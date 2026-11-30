@@ -44,14 +44,18 @@ function dimension(value: unknown, fallback: number): number {
   return value;
 }
 
+/** Reject keys that recursive merges could interpret as object prototypes. */
+export function parseStaticJson(json: string): unknown {
+  return JSON.parse(json, (key, value: unknown) => {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") throw new Error("reserved object key");
+    return value;
+  });
+}
+
 export function preparePlotlyFigure(json: string): string {
   let figure: unknown;
   try {
-    // Reject keys that third-party recursive merges could interpret as object prototypes.
-    figure = JSON.parse(json, (key, value: unknown) => {
-      if (key === "__proto__" || key === "constructor" || key === "prototype") throw new Error();
-      return value;
-    });
+    figure = parseStaticJson(json);
   } catch {
     throw new Error("invalid Plotly figure JSON or reserved object key");
   }

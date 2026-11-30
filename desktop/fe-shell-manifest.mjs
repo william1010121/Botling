@@ -38,9 +38,12 @@ export const PAGE_ASSETS = [
 /** The code that makes the renderer output, beside its assets: a change to how files are copied or listed changes what ships. */
 export const PLOTLY_FRAME = "Web/src/plotly-frame.js";
 export const PLOTLY_ASSET = "desktop/builtin-plugins/botling.report/assets/plotly.min.js.br";
-const PLOTLY_RUNTIME = "desktop/builtin-plugins/botling.report/src/lib/plotly-runtime.ts";
+const PLOTLY_RUNTIME = "desktop/builtin-plugins/botling.report/src/lib/plotly-runtime.mts";
+export const HISTORY_DIR = "desktop/builtin-plugins/botling.cards/history";
+export const HISTORY_NAMES = ["inline-chart", "inline-report-block"];
+const HISTORY_TEMPLATES = HISTORY_NAMES.map((name) => `${HISTORY_DIR}/${name}.html`);
 const SHARED_CHART_INPUTS = [
-  PLOTLY_ASSET, PLOTLY_RUNTIME,
+  PLOTLY_ASSET, PLOTLY_RUNTIME, ...HISTORY_TEMPLATES,
   "desktop/builtin-plugins/botling.report/src/lib/plotly-figure.ts",
   "desktop/builtin-plugins/botling.report/src/lib/chart-svg.ts",
 ];
@@ -86,7 +89,7 @@ function buildInputs(options) {
 export function shellAssetPaths(repoRoot) {
   const found = new Set();
   const add = (path) => { if (existsSync(join(repoRoot, path))) found.add(path); };
-  [...PAGE_BUILD_FILES, PLOTLY_FRAME, PLOTLY_ASSET, PLOTLY_RUNTIME].forEach(add);
+  [...PAGE_BUILD_FILES, PLOTLY_FRAME, PLOTLY_ASSET, PLOTLY_RUNTIME, ...HISTORY_TEMPLATES].forEach(add);
   for (const { from, tokens, append } of PAGE_ASSETS) {
     add(from);
     if (append) add(append);

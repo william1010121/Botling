@@ -1,3 +1,4 @@
+import { inlineVisualFrame } from "./inline-visual-frame";
 import { sanitizeChartSvg } from "../../desktop/builtin-plugins/botling.report/src/lib/chart-svg";
 import { preparePlotlyFigure, themePlotlyPaint } from "../../desktop/builtin-plugins/botling.report/src/lib/plotly-figure";
 
@@ -55,13 +56,11 @@ const cache = new Map<string, Promise<string>>();
 
 async function renderInFrame(json: string): Promise<string> {
   if (!frame) {
-    const host = document.createElement("iframe");
+    const host = inlineVisualFrame("plotly.html");
     // Keep layout measurable for Plotly's text and margins while the frame stays out of sight.
     host.style.cssText = "position:fixed;left:-10000px;top:0;width:760px;height:480px;opacity:0;pointer-events:none";
     host.tabIndex = -1;
     host.setAttribute("aria-hidden", "true");
-    host.setAttribute("sandbox", "allow-scripts");
-    host.src = "plotly.html";
     ready = new Promise((resolve) => host.addEventListener("load", () => resolve(), { once: true }));
     frame = host;
     document.body.append(host);

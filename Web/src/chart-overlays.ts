@@ -1,4 +1,5 @@
 import { componentElement } from "./components";
+import { historicalInlineComponent } from "./historical-inline";
 import { t } from "./i18n";
 import type { ComponentInfo, DisplayView, MessageView } from "./types";
 
@@ -33,7 +34,7 @@ export function chartOverlaySlot(
 ): HTMLElement {
   const name = "inline-chart";
   const key = `${message.id}/chart-${chart.id ?? index}`;
-  const info = Object.hasOwn(components, name) ? components[name] : undefined;
+  const info = historicalInlineComponent(name) ?? (Object.hasOwn(components, name) ? components[name] : undefined);
   const card = info
     ? componentElement(name, info, chart.data, null, key, chart.images, null, undefined, "chat", false, null, false)
     : null;

@@ -13,7 +13,7 @@ export const V2_SECTIONS: V2SectionLayout = [
     "v2.reply-main",
     "v2.reply-choices",
     "v2.reply-form",
-    "v2.reply-charts",
+    "v2.reply-visuals",
     "v2.reply-slot",
   ] },
   { section: "work", fragments: [

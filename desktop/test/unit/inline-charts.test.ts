@@ -1,15 +1,18 @@
 // @vitest-environment jsdom
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { messageElement } from "../../../Web/src/messages";
 import { renderMarkdown } from "../../../Web/src/markdown";
 import * as charts from "../../../Web/src/plotly-chart";
-import type { ComponentInfo, MessageView } from "../../../Web/src/types";
+import { parseReportBlock } from "../../../Web/src/report-block";
+import type { MessageView } from "../../../Web/src/types";
 import { Command, RENDERER_COMMANDS } from "../../src/contract";
+import { ComponentsContext, displayView } from "../../src/core/components/service";
 import { messageView } from "../../src/core/bot/view-functions";
 import { FileBotStore } from "../../src/core/store/bot-store";
-import { chatState } from "../../src/renderer/payload";
+import { chatState, slashLists } from "../../src/renderer/payload";
 import { desktop, tempDir } from "../helpers";
 
 const bar = { type: "bar", x: ["A", "B"], y: [3, 7] };
@@ -30,6 +33,7 @@ function reply(text: string, streaming = false): HTMLElement {
 afterEach(() => {
   document.body.replaceChildren();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 describe("inline plotly Markdown", () => {
@@ -93,7 +97,69 @@ describe("inline chart guards", () => {
   });
 });
 
+function historicalTemplates(): void {
+  vi.stubGlobal("__HISTORICAL_INLINE_TEMPLATES__", Object.fromEntries(["inline-chart", "inline-report-block"].map(name =>
+    [name, readFileSync(join(desktop, "builtin-plugins/botling.cards/history", name + ".html"), "utf8")])));
+}
+
+it.each([
+  ["inline-chart", '{"kind":"bars","title":"Historical example","items":[{"label":"A","value":3}]}'],
+  ["inline-report-block", '{"type":"kpi","title":"Historical example","items":[{"label":"Done","value":7}]}'],
+])("draws historical <show> display %s with an empty component library", (name, data) => {
+  historicalTemplates();
+  const record = {
+    id: "ABCDEFAB-0000-4000-8000-000000000001", role: "bot" as const, date: 800_000_000, text: "",
+    displays: [{ name, data, at: 0 }],
+  };
+  const context = new ComponentsContext(tempDir("historical-display"), () => []);
+  const view = messageView(record, undefined, undefined,
+    record.displays.map(display => displayView(context, display, "stored", "bot", context.root)));
+  const state = chatState(fixtureBot("/tmp"), { botId: "b", running: null, live: [], messages: [view] }).state;
+  const row = messageElement(state.messages[0]!, {});
+  document.body.append(row);
+  expect(row.querySelector("iframe")?.srcdoc).toContain("Historical example");
+  expect(row.querySelector(".unknown-component")).toBeNull();
+  expect(slashLists(fixtureBot("/tmp"), [name, "網頁預覽卡片"]).slashComponents).toEqual(["網頁預覽卡片"]);
+});
+
+const fixtureBot = (folder: string) => ({
+  id: "b", name: "Bot", role: "main" as const, avatar: "circle" as const, folder, heads: ["claude" as const],
+  phase: "awake" as const, working: false, approvals: 0, unread: 0, subagents: 0, problem: null, job: null, subagentRows: [],
+});
+
+describe("report block guards", () => {
+  it.each([
+    '{"type":"image","src":"https://example.invalid/image"}',
+    '{"type":"kpi","items":[],"__proto__":{}}',
+    '{"type":"kpi","items":[{"constructor":{}}]}',
+    '{"type":"kpi","items":[{"prototype":{}}]}',
+    '{"output":"{\"type\":\"image\"}"}',
+    JSON.stringify({ type: "table", rows: Array.from({ length: 201 }, () => ["x"]) }),
+    '{"type":"callout","text":"' + "臺".repeat(44_000) + '"}',
+    '[{"type":"kpi"}]',
+  ])("holds offline typed, bounded input", (source) => {
+    expect(parseReportBlock(source).ok).toBe(false);
+  });
+
+  it("accepts inline KPI data and keeps a streamed fence pending until it closes", () => {
+    const source = '{"type":"kpi","title":"Review","items":[{"label":"Passed","value":7}]}';
+    expect(parseReportBlock(source)).toEqual({ ok: true, label: "Review" });
+    expect(reply("```block\n" + source, true).querySelector(".md-report-card")?.getAttribute("data-plot-state")).toBe("pending");
+    expect(reply("```block\n" + source).querySelector(".md-plot-source")?.textContent).toBe(source);
+  });
+
+  it.each(["plotly", "block"])("ships the %s frame with an offline, hash-pinned script", (name) => {
+    const document = readFileSync(join(desktop, "out/renderer", name + ".html"), "utf8");
+    const script = /<script>([\s\S]+)<\/script>$/.exec(document)?.[1];
+    expect(script).toBeTruthy();
+    const hash = createHash("sha256").update(script!).digest("base64");
+    expect(document.slice(0, 500)).toContain(`default-src 'none'; script-src 'sha256-${hash}'`);
+    expect(document.slice(0, 500)).not.toMatch(/(?:https?:|unsafe-eval)/);
+  });
+});
+
 it("loads a historical Haiku overlay and draws its inline-chart component at the saved offset", () => {
+  historicalTemplates();
   const folder = tempDir("stored-inline-chart");
   const text = "Before the card.\n\nAfter the card.";
   const data = '{"kind":"bars","title":"Saved plot","items":[{"label":"A","value":3},{"label":"B","value":7}]}';
@@ -102,14 +168,8 @@ it("loads a historical Haiku overlay and draws its inline-chart component at the
     chartOverlay: { status: "ready", model: "haiku", updatedAt: 1, sourceHash: "old", charts: [{ id: "old-1", anchor: "Before the card.", at: 18, data }] },
   }]));
   const { records } = new FileBotStore(folder).loadMessages();
-  const bot = { id: "b", name: "Bot", role: "main", avatar: "circle", folder, heads: ["claude"] } as const;
-  const { state } = chatState({ ...bot, heads: [...bot.heads], phase: "awake", working: false, approvals: 0, unread: 0, subagents: 0, problem: null, job: null, subagentRows: [] },
-    { botId: bot.id, running: null, live: [], messages: records.map(record => messageView(record)) });
-  const components = { "inline-chart": {
-    template: readFileSync(join(desktop, "builtin-plugins/botling.cards/components/inline-chart/template.html"), "utf8"),
-    version: 1, working: false, updated: false, hasPrevious: false, sizes: [], icon: null, title: null,
-  } } satisfies Record<string, ComponentInfo>;
-  const row = messageElement(state.messages[0]!, components);
+  const { state } = chatState(fixtureBot(folder), { botId: "b", running: null, live: [], messages: records.map(record => messageView(record)) });
+  const row = messageElement(state.messages[0]!, {});
   const slot = row.querySelector(".chart-overlay-slot")!;
   expect(slot.previousElementSibling?.textContent).toContain("Before the card.");
   expect(slot.nextElementSibling?.textContent).toContain("After the card.");

@@ -1,6 +1,7 @@
 import { findMessageRow } from "./message-navigation";
 import { chartOverlaySlot, precedingTableBlock } from "./chart-overlays";
 import { artifactCard } from "./artifacts";
+import { historicalInlineComponent } from "./historical-inline";
 import { longReply } from "./long-reply";
 import { enhanceMarkdownCards } from "./markdown-cards";
 import { isReportEntry, reportButtonData, reportCard } from "./report-button";
@@ -215,6 +216,11 @@ function componentView(
   options: { keyId?: string; readOnly?: boolean } = {},
 ): HTMLElement | null {
   const targetId = options.keyId ?? message.id;
+  const historical = historicalInlineComponent(display.name);
+  if (historical) {
+    return componentElement(display.name, historical, display.data, null, `${targetId}/historical-${index}`,
+      display.images, null, undefined, "chat", false, null, true);
+  }
   // Shown with no data and nothing to get it from: nothing to draw, and no error card in the
   // user's chat (the app tells the bot with the user's next message).
   if (display.status === "empty" && !display.command) return null;

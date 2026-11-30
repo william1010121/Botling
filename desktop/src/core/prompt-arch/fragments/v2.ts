@@ -84,16 +84,18 @@ const REPLY_FORM = lines(
   "When a message signals doubt or confusion, restate the question and your hypothesis and wait for confirmation.",
 );
 
-const REPLY_CHARTS = lines(
-  "Draw a chart in the reply when it makes the numbers clearer: a comparison, trend, composition or distribution.",
-  "Use the real values under discussion. Never invent data. Skip charts for single counts, versions, IDs and standalone dates.",
-  "Use at most three charts per reply. Place each where it helps the reader.",
-  'Use a fenced `plotly` block with one Plotly figure JSON object containing `data` and `layout`.',
-  'Use inline arrays and static traces. Give it a short `layout.title.text` and, when useful, a `layout.title.subtitle.text`.',
-  "Example format (replace the example values with the actual data):",
+const REPLY_VISUALS = lines(
+  "Draw a chart when a comparison, trend, composition or distribution makes the numbers clearer. Use real values and never invent data.",
+  "Skip charts for single counts, versions, IDs and standalone dates. Use at most three charts per reply.",
+  'Use a fenced `plotly` block with one JSON object containing `data` and `layout`. Use static traces, inline arrays and a short `layout.title.text`.',
   "```plotly",
-  '{"data":[{"type":"bar","x":["A","B"],"y":[3,7],"text":[3,7]}],"layout":{"title":{"text":"Counts by group"}}}',
+  '{"data":[{"type":"bar","x":["A","B"],"y":[3,7],"text":["3","7"]}],"layout":{"title":{"text":"Counts by group"}}}',
   "```",
+  'Use a fenced `block` with one typed JSON object for a KPI, table, options, flowchart, timeline or steps when it helps the reply.',
+  "```block",
+  '{"type":"kpi","title":"Review","items":[{"label":"Passed","value":7}]}',
+  "```",
+  "Place each block where it helps, and replace example values with the actual data.",
 );
 
 // ---------------------------------------------------------------- work
@@ -339,7 +341,7 @@ export const V2_FRAGMENTS: Fragment[] = [
     why: "B13: Main bot's one-sentence routing/setup confirmations and the rule against claiming a hand-off without the tag or inbox line." },
   { id: "v2.reply-choices", section: "reply", text: () => REPLY_CHOICES, why: "States that the app draws <choices> as clickable buttons whenever the user must choose, approve or give go-ahead." },
   { id: "v2.reply-form", section: "reply", text: () => REPLY_FORM, why: "Natural Markdown reply guidance, language matching (B8), links/file:// paths, inline media, LaTeX, and doubt confirmation." },
-  { id: "v2.reply-charts", section: "reply", text: () => REPLY_CHARTS },
+  { id: "v2.reply-visuals", section: "reply", text: () => REPLY_VISUALS },
   { id: "v2.reply-slot", section: "reply", when: (ctx) => slotTexts(ctx, "reply.output").length > 0, text: (ctx) => slotTexts(ctx, "reply.output").join("\n") },
   { id: "v2.work-main-routing", section: "work", when: whenKind(["mainBot"]), text: mainRoutingText, why: "B13 / M8: Main bot's numbered routing rules (1–6), project-list memory reads, <open-question>, and engine-accurate worker/file routing." },
   { id: "v2.work-maintainer", section: "work", when: whenKind(["maintainer"]), text: maintainerWorkText, why: "B14 / M8: Direct component-editor route per engine/transport (no legacy maintainerEditorRoute patch) + pointer to botling-maintainer skill & PLUGINS.md." },
