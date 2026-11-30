@@ -25,9 +25,19 @@ export const V3_CHANNEL = 'v3';
  * part is that channel (GitHubProvider.getLatestVersion), so the tag carries `-v3` while the app's version stays 3.x.y. */
 export const v3Tag = version => `v${version}-${V3_CHANNEL}`;
 
-/** Botling 3: a stable 3.x.y version in package.json and the lockfile, and a `v3.x.y-v3` tag. */
+/** The major versions a release build may carry in package.json (the one place to change when the line moves on).
+ * package.mjs imports this too. Tags and artifact names are not derived from it: the `-v3` channel and `v3-mac.yml` stay. */
+export const RELEASE_MAJORS = [3, 4];
+
+/** True for a stable `<major>.x.y` version whose major is in RELEASE_MAJORS. */
+export const isReleaseVersion = version => {
+  const match = /^(\d+)\.\d+\.\d+$/.exec(version ?? '');
+  return match !== null && RELEASE_MAJORS.includes(Number(match[1]));
+};
+
+/** The release line's stable version in package.json and the lockfile, and a `v<version>-v3` tag. */
 export function checkMetadata(pkg, lock, tag) {
-  if (!/^3\.\d+\.\d+$/.test(pkg.version)) throw new Error('Expected stable Botling 3 version (3.x.y)');
+  if (!isReleaseVersion(pkg.version)) throw new Error(`Expected a stable release version (${RELEASE_MAJORS.map(m => `${m}.x.y`).join(' or ')}), got ${pkg.version}`);
   if (lock.version !== pkg.version || lock.packages?.['']?.version !== pkg.version) throw new Error('Package/lock versions differ');
   if (tag !== undefined && tag !== v3Tag(pkg.version)) throw new Error(`Botling 3 tag must be ${v3Tag(pkg.version)}: the -${V3_CHANNEL} suffix is the update channel 3.x installs follow`);
   return pkg.version;
