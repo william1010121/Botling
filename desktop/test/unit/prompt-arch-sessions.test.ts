@@ -24,7 +24,7 @@ const fixture = vi.hoisted(() => {
   return { heads, FakeHead };
 });
 
-vi.mock("../../src/core/agent/head", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...(await original<any>()), ClaudeHead: class extends fixture.FakeHead { readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return (this as any).config; } } }; });
+vi.mock("../../src/core/agent/head", async (original) => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return { ...(await original<any>()), ClaudeHead: class extends fixture.FakeHead { readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } } }; });
 vi.mock("../../src/core/agent/agy-capabilities", () => ({ agyWorkerRuntimeEnabled: () => true }));
 
 import { Bot } from "../../src/core/bot";

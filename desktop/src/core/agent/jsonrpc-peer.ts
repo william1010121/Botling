@@ -123,7 +123,10 @@ export class JsonRpcPeer {
 }
 
 /** The transport of a child process with piped stdin/stdout. Writes to a closed stdin are dropped (the child's own close event reports it). */
-export function stdioTransport(child: { stdin: { writable: boolean; write(data: string): unknown }; stdout: { on(event: "data", listener: (chunk: Buffer | string) => void): unknown } }): JsonRpcTransport {
+export function stdioTransport(child: {
+  stdin: { writable: boolean; write(data: string): unknown };
+  stdout: { on(event: "data", listener: (chunk: Buffer | string) => void): unknown };
+}): JsonRpcTransport {
   return {
     write: line => { if (child.stdin.writable) child.stdin.write(line + "\n"); },
     onData: handler => { child.stdout.on("data", handler); },
