@@ -1,6 +1,6 @@
 // Phase 5c: what a plugin's program part starts ends with its plugin host — the utility process main
 // runs — whether the host crashes, is stopped (the plugin turned off) or the app quits. Each child
-// leads a process group of its own (src/host/children.ts) that main ends (src/main/plugin-children.ts),
+// leads a process group of its own (src/host/children.ts) that main ends (src/server/plugin-children.ts),
 // grandchildren included.
 import { expect, test } from "@playwright/test";
 import { mkdirSync, writeFileSync } from "node:fs";
