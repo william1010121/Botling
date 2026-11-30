@@ -3,7 +3,7 @@
 // old card read back. It is drawn from the app's own views (`WorkflowPlanView` the PipelineRunner preflight returned, and
 // `WorkflowRunView` its status): what the card lists is what will run, and nothing here starts a run except the approve button.
 import type { WorkflowPlanView, WorkflowReviewStep, WorkflowRunView } from "../../desktop/src/contract/workflow";
-import { ENGINE_ICONS, ENGINE_NAMES, type EngineKey } from "./engine-icons";
+import { ENGINE_ICONS, ENGINE_NAMES } from "./engine-icons";
 import { t, type Key } from "./i18n";
 import { cardButton, el, icon, inlineCard, stateIcons, type CardState } from "./inline-card";
 import { waves } from "./workflow";
@@ -43,7 +43,7 @@ const w = (key: string, values?: Record<string, string | number>) => t(`workflow
 const c = (key: string, values?: Record<string, string | number>) => t(`wfcard.${key}` as Key, values);
 
 function engineChip(step: WorkflowReviewStep, bare = false): HTMLElement {
-  const engine = (step.engine === "antigravity" ? "agy" : step.engine) as EngineKey;
+  const { engine } = step;
   const chip = el("span", "wfc-engine" + (bare ? " bare" : ""));
   const name = step.effort ? `${step.model} (${step.effort})` : step.model;
   chip.title = `${ENGINE_NAMES[engine]} · ${name}`;
@@ -243,4 +243,3 @@ function runCard(view: Extract<WorkflowCardView, { kind: "run" }>, on: WorkflowC
   card.dataset.restored = view.restoredAt ? "true" : "false";
   return card;
 }
-

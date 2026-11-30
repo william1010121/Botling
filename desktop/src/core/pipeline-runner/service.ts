@@ -227,7 +227,7 @@ export class PipelineService {
     if (state === "ready") pipeline = { ...base, state, approvalRequested: requested };
     else if (state === "denied" || state === "expired") pipeline = { ...base, state };
     else pipeline = { ...base, state, run: { state, plan, steps, report: report ?? null },
-      canRetry: retryablePipelineSteps(run).length > 0 };
+      canRetry: retryablePipelineSteps(source).length > 0 };
     return { kind: "pipeline", pipeline, version: this.versions.get(root) ?? run.id };
   }
 
