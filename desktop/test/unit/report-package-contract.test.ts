@@ -14,7 +14,7 @@ describe("report package content", () => {
     const skill = readFileSync(new URL("SKILL.md", folder), "utf8");
     expect(skill).toMatch(/A report page is made ONLY when the user explicitly asks for a report or a page, or after you asked in the chat/);
     expect(skill).toContain("never on your own, however long or visual the result is");
-    expect(skill).toContain("The page opens with one sentence that answers the user's question");
+    expect(skill).toContain("choose a structure for the topic using the guide");
     expect(skill).toContain("free-form HTML");
     expect(skill).not.toContain("ReportSpec");
     expect(skill).toContain("guide.md");
@@ -38,22 +38,14 @@ describe("report package content", () => {
       expect(existsSync(new URL(rel, folder)), rel).toBe(true);
     }
     const freeGuide = readFileSync(new URL("guide.md", folder), "utf8");
-    expect(freeGuide).toContain("白名單");
     expect(freeGuide).toContain("--diagram");
     expect(freeGuide).toContain("shot.py");
     expect(freeGuide).toContain("ml-experiments.md");
-    // The writing and uncertainty rules the old ReportSpec guide carried (docs/report-blocks.md, deleted in Phase 2) live on here.
-    expect(freeGuide).toContain("主動語態、直接動詞");
-    expect(freeGuide).toContain("因果要留在同一句");
-    expect(freeGuide).toContain("絕不臆測歸因");
-    expect(freeGuide).toContain("**講清楚不確定性。**");
-    expect(freeGuide).toContain("分開「已驗證的事實」和「待驗證的推論」");
-    expect(freeGuide).toContain("每個推論附理由並寫出還沒查的部分");
-    expect(freeGuide).toContain("沒有方法支撐就不給機率百分比");
-    expect(freeGuide).toContain("省略例行免責聲明");
-    expect(freeGuide).toContain("會影響決策的不確定與失敗檢查要寫");
-    expect(freeGuide).toContain("不隱瞞缺陷，不宣稱沒做過的驗證");
-    expect(freeGuide).toContain("內文不放長路徑、雜湊或 log");
+    expect(freeGuide).toContain("架構或概念");
+    expect(freeGuide).toContain("進度或決策");
+    expect(freeGuide).toContain("實驗結果");
+    expect(freeGuide).toContain("放在正文");
+    expect(freeGuide).toContain("$$");
   });
 });
 

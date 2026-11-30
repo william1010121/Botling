@@ -61,6 +61,7 @@ describe("the built-in plugins as shipped", () => {
       "build-report.cjs", "NOTICE", "THIRD_PARTY_LICENSES.txt",
       "skills/report/SKILL.md", "skills/report/guide.md", "skills/report/ml-experiments.md",
       "skills/report/shell.html", "skills/report/kit/mkfig.py", "skills/report/kit/shot.py", "skills/report/kit/diagram.mjs",
+      "skills/report/charts.md", "skills/report/kit/recipes/treemap.py", "skills/report/kit/recipes/smoke.py",
     ]) expect(existsSync(join(folder, file)), file).toBe(true);
     expect(readFileSync(join(folder, "skills", "report", "SKILL.md"), "utf8")).toMatch(/^---\nname: report\ndescription: ".+"\n---\n/);
     const notices = readFileSync(join(folder, "THIRD_PARTY_LICENSES.txt"), "utf8");

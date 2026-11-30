@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { buildReport, parsePngInfo } from "../../builtin-plugins/botling.report/src/build-report";
 import { runCli, writeFileAtomicSafe } from "../../builtin-plugins/botling.report/src/build-cli";
 import { renderDiagram } from "../../builtin-plugins/botling.report/src/diagram";
+import { layoutGraph } from "../../builtin-plugins/botling.report/src/lib/graph";
 import { runBuildReportCommand } from "../../src/main-v3/report-cli";
 import { desktop, tempDir } from "../helpers";
 
@@ -54,15 +55,15 @@ ${extra}
 </main>`;
 }
 
-function captureCli(args: string[]) {
+async function captureCli(args: string[]) {
   let stdout = "";
   let stderr = "";
-  const code = runCli(args, { stdout: (s) => { stdout += s; }, stderr: (s) => { stderr += s; } });
+  const code = await runCli(args, { stdout: (s) => { stdout += s; }, stderr: (s) => { stderr += s; } });
   return { code, stdout, stderr };
 }
 
 describe("botling.report free-form builder and native diagram tool", () => {
-  it("builds a complete self-contained HTML with base64 PNGs, offline KaTeX math, native diagram SVG, lightbox, and zero warnings", () => {
+  it("builds a complete self-contained HTML with base64 PNGs, offline KaTeX math, native diagram SVG, lightbox, and zero warnings", async () => {
     const dir = tempDir("report-build-full");
     mkdirSync(join(dir, "figs"), { recursive: true });
     writeFileSync(join(dir, "figs", "perf-light.png"), fakePng(1224, 480, 144)); // 8.5 in at 144 dpi -> est text ~17.2px
@@ -101,7 +102,7 @@ describe("botling.report free-form builder and native diagram tool", () => {
 </details>
 `));
 
-    const res = captureCli([bodyPath, outPath, "--shell", SHELL]);
+    const res = await captureCli([bodyPath, outPath, "--shell", SHELL]);
     expect(res.code).toBe(0);
     expect(res.stderr).toBe("");
     expect(res.stdout).toContain("built ");
@@ -121,7 +122,7 @@ describe("botling.report free-form builder and native diagram tool", () => {
     expect(html).toContain("className='lb'");
   });
 
-  it("renders flowchart and sequence JSON via --diagram (string names, 0-based indices, and prototype-key safety)", () => {
+  it("renders flowchart and sequence JSON via --diagram (string names, 0-based indices, and prototype-key safety)", async () => {
     const dir = tempDir("report-diagram-cli");
     const seqPath = join(dir, "seq.json");
     const seqOut = join(dir, "seq.svg");
@@ -134,7 +135,7 @@ describe("botling.report free-form builder and native diagram tool", () => {
       ],
     }));
 
-    const res = captureCli(["--diagram", seqPath, seqOut]);
+    const res = await captureCli(["--diagram", seqPath, seqOut]);
     expect(res.code).toBe(0);
     expect(res.stderr).toBe("");
     const svg = readFileSync(seqOut, "utf8");
@@ -159,54 +160,154 @@ describe("botling.report free-form builder and native diagram tool", () => {
     })).toThrow(/unknown node id "missing"/);
   });
 
-  it("enforces all editorial checks: acronym whitelist + verdict def, .vline length, max 2 .vrisk, max 1 KPI, main tables, hand SVG, PNG width/text", () => {
-    const dir = tempDir("report-checks");
-    mkdirSync(join(dir, "figs"), { recursive: true });
-    // Oversized 14 in wide PNG -> triggers both width > 9.5 in AND estTextPx < 12 px!
-    writeFileSync(join(dir, "figs", "wide-light.png"), fakePng(2016, 400, 144));
-    writeFileSync(join(dir, "figs", "wide-dark.png"), fakePng(2016, 400, 144));
-    expect(parsePngInfo(readFileSync(join(dir, "figs", "wide-light.png")))).toMatchObject({ widthPx: 2016, heightPx: 400, hasPhys: true });
-
+  it("builds a plain explainer in strict mode with visible numeric evidence and no decision template", async () => {
+    const dir = tempDir("report-explainer");
     const bodyPath = join(dir, "body.html");
-    const longVline = "這是一段故意寫得非常長的結論卡第一句，包含未定義縮寫 FOOBAR、TLA+（系統規格語言）與已定義縮寫（BARBAZ）以及白名單縮寫 API 與 JSON，測試長度超過八十個中文字的時候是否會正確發出警告給作者修改。";
-    const extraRisks = `<div class="vrisk"><dt>風險二</dt><dd>二</dd></div><div class="vrisk"><dt>風險三</dt><dd>三</dd></div>`;
-    writeFileSync(bodyPath, validBody(`
-<section class="sec"><header class="sh"><p class="kicker">KPI</p><h2>第一組 KPI</h2></header>
-  <figure class="blk blk-kpi n2"><dl class="kpis"><div class="kpi"><dt>A</dt><dd class="kv"><b>1</b></dd></div></dl></figure>
-  <figure class="blk blk-kpi n2"><dl class="kpis"><div class="kpi"><dt>B</dt><dd class="kv"><b>2</b></dd></div></dl></figure>
-</section>
-<section class="sec"><header class="sh"><p class="kicker">圖表</p><h2>太寬的圖與手寫圖</h2></header>
-  <figure class="blk blk-figure"><div class="fg"><img class="fg-l" alt="寬圖" src="figs/wide-light.png"><img class="fg-d" alt="寬圖" src="figs/wide-dark.png"></div></figure>
-  <svg width="20" height="20"><rect width="20" height="20"/></svg>
-  <table class="tbl"><tbody><tr><th>指標</th><td>99%</td></tr></tbody></table>
-</section>
-`, extraRisks, longVline));
-
-    const result = buildReport({ bodyPath, shellPath: SHELL });
-    expect(result.ok).toBe(true);
-    const joined = result.warnings.join("\n");
-    expect(joined).toContain("longer than ~80 CJK chars");
-    expect(joined).toContain("3 .vrisk items (max 2)");
-    expect(joined).toContain("2 KPI rows (.blk-kpi)");
-    expect(joined).toContain("hand-written <svg>");
-    expect(joined).toContain("numeric/prose table(s)");
-    expect(joined).toContain("14.0 in wide");
-    expect(joined).toContain("< 12 px at page width");
-    expect(joined).toContain('"FOOBAR" is used in the verdict card without a definition');
-    // Whitelisted acronyms and bracket-defined acronyms inside verdict must NOT warn.
-    expect(joined).not.toContain('"API"');
-    expect(joined).not.toContain('"JSON"');
-    expect(joined).not.toContain('"HTML"');
-    expect(joined).not.toContain('"BARBAZ"');
-    expect(joined).not.toContain('"TLA"');
-
-    // --strict fails on warnings.
-    const strictRes = captureCli(["--check", "--strict", bodyPath, "--shell", SHELL]);
-    expect(strictRes.code).toBe(1);
-    expect(strictRes.stderr).toContain("--strict failed");
+    writeFileSync(bodyPath, `<main class="rp"><header class="rp-head"><h1>How the codec scores $x$</h1></header>
+      <section class="sec"><h2>What it measures</h2>
+        <p>The comparison uses a shared example.</p>
+        <table><tbody><tr><th>Rate</th><td>0.15 bpp</td></tr></tbody></table>
+        <ol><li>One</li><li>Two</li><li>Three</li><li>Four</li></ol>
+      </section></main>`);
+    const result = await buildReport({ bodyPath, shellPath: SHELL, strict: true });
+    expect(result).toMatchObject({ ok: true, warnings: [], title: "How the codec scores $x$" });
+    expect(result.html).toContain("<title>How the codec scores $x$</title>");
+    expect(result.html).toContain('class="katex"');
+    expect(result.html).not.toContain('<section class="verdict');
   });
 
-  it("blocks security violations: author <script>, external URLs, file:// img src, path traversal, symlink escapes, and symlink overwrite (L-001/L-002)", () => {
+  it("warns about unreadable assets and unrendered math", async () => {
+    const dir = tempDir("report-checks");
+    writeFileSync(join(dir, "wide.png"), fakePng(2016, 400, 144));
+    expect(parsePngInfo(readFileSync(join(dir, "wide.png")))).toMatchObject({ widthPx: 2016, heightPx: 400, hasPhys: true });
+
+    const bodyPath = join(dir, "body.html");
+    writeFileSync(bodyPath, validBody(`
+      <div class="fg"><img src="wide.png"></div>
+      <svg width="20" height="20"><rect width="20" height="20"/></svg>
+      <p>$$\\frac{a}{}+\\undefinedmacro$$</p>
+    `));
+    const result = await buildReport({ bodyPath, shellPath: SHELL });
+    expect(result.ok).toBe(true);
+    const warnings = result.warnings.join("\n");
+    expect(warnings).toContain("hand-written <svg>");
+    expect(warnings).toContain("14.0 in wide");
+    expect(warnings).toContain("< 12 px at page width");
+    expect(warnings).toContain("no alt text");
+    expect(warnings).toContain("lacks its light");
+    expect(warnings).toContain("LaTeX formula could not be rendered");
+  });
+
+  it("routes branches, a long edge, and feedback orthogonally outside node interiors", () => {
+    const nodes = ["start", "a", "b", "end"].map(id => ({ id, label: id }));
+    const edges = [
+      { from: "start", to: "a" },
+      { from: "start", to: "b", label: "文字很長時仍然保留完整的分支標籤" },
+      { from: "a", to: "end" },
+      { from: "b", to: "end" },
+      { from: "start", to: "end" },
+      { from: "end", to: "start", kind: "dashed" },
+      { from: "b", to: "b" },
+    ];
+    for (const dir of ["LR", "TB"] as const) {
+      const layout = layoutGraph(nodes, edges, dir);
+      const { labelBox } = layout.edges[1];
+      expect(labelBox?.lines.join("")).toBe(edges[1].label);
+      for (const edge of layout.edges) {
+        expect(edge.points.length).toBeGreaterThanOrEqual(2);
+        for (let i = 1; i < edge.points.length; i++) {
+          const [x1, y1] = edge.points[i - 1];
+          const [x2, y2] = edge.points[i];
+          expect(x1 === x2 || y1 === y2).toBe(true);
+          for (const node of layout.nodes) {
+            const throughNode = x1 === x2
+              ? x1 > node.x && x1 < node.x + node.w && Math.min(y1, y2) < node.y + node.h && Math.max(y1, y2) > node.y
+              : y1 > node.y && y1 < node.y + node.h && Math.min(x1, x2) < node.x + node.w && Math.max(x1, x2) > node.x;
+            expect(throughNode, `${dir} ${edge.from} → ${edge.to} through ${node.id}`).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it("fits wider vertical nodes and two skip routes in a narrow diagram column", () => {
+    const nodes = ["input", "encode", "features", "side", "prior", "residuals", "stream"]
+      .map(id => ({ id, label: id }));
+    const edges = [
+      { from: "input", to: "encode" },
+      { from: "encode", to: "features" },
+      { from: "features", to: "side" },
+      { from: "side", to: "prior" },
+      { from: "features", to: "residuals" },
+      { from: "prior", to: "residuals" },
+      { from: "side", to: "stream" },
+      { from: "residuals", to: "stream" },
+    ];
+    const layout = layoutGraph(nodes, edges, "TB", 184);
+    expect(layout.nodes.map(node => node.w)).toEqual(nodes.map(() => 184));
+    expect(layout.w).toBeLessThanOrEqual(275);
+    for (const id of ["features", "side"]) {
+      const ports = layout.edges.filter(edge => edge.from === id).map(edge => edge.points[0]);
+      expect(new Set(ports.map(([x]) => x)).size).toBe(ports.length);
+    }
+    for (const id of ["residuals", "stream"]) {
+      const ports = layout.edges.filter(edge => edge.to === id).map(edge => edge.points.at(-1)?.[0]);
+      expect(new Set(ports).size).toBe(ports.length);
+    }
+    const figure = renderDiagram({ dir: "TB", minNodeWidth: 184, nodes, edges });
+    expect(figure.svg).toContain('<rect class="nb" width="184"');
+  });
+
+  it("routes a grid detour, preserves label math and embeds both handwriting subsets offline", async () => {
+    const raw = {
+      layout: "grid",
+      nodes: [
+        { id: "a", at: [0, 0], label: "主特徵 $y$", shape: "[B,256,h,w]", group: "tensor" },
+        { id: "b", at: [0, 1], label: "中間節點" },
+        { id: "c", at: [0, 2], label: "rANS 寫入" },
+      ],
+      edges: [{ from: "a", to: "c", via: [[-.5, 0], [-.5, 2]] }],
+      legend: [{ id: "tensor", label: "張量", tone: "purple" }],
+    };
+    const diagram = renderDiagram(raw);
+    expect(renderDiagram(raw).svg).toBe(diagram.svg);
+    expect(diagram.svg).toContain('class="sk-box sk-purple"');
+    expect(diagram.svg).toContain("<foreignObject");
+    expect(diagram.svg).toContain('class="katex"');
+    expect(diagram.svg).toContain("[B,256,h,w]");
+    expect(() => renderDiagram({ ...raw, edges: [{ from: "a", to: "c" }] })).toThrow(/crosses a node/);
+    expect(() => renderDiagram({ ...raw, edges: [{ from: "a", to: "c", via: [[-.5, .5]] }] })).toThrow(/orthogonal waypoints/);
+
+    const dir = tempDir("report-sketch");
+    const bodyPath = join(dir, "body.html");
+    writeFileSync(join(dir, "flow.json"), JSON.stringify(raw));
+    writeFileSync(bodyPath, validBody('<div class="fl-wrap" data-diagram="flow.json"></div>'));
+    const report = await buildReport({ bodyPath, shellPath: SHELL, strict: true });
+    expect(report.warnings).toEqual([]);
+    expect(report.ok).toBe(true);
+    expect(report.html?.split("data:font/ttf;base64,")).toHaveLength(3);
+    expect(report.html).toContain('font-family:"Report WenKai"');
+    expect(report.html).toContain('font-family:"Report Kalam"');
+  });
+
+  it("draws grid regions behind their nodes and positions edge labels beside a route", () => {
+    const raw = {
+      layout: "grid",
+      gridGap: [96, 72],
+      nodes: [{ id: "a", at: [0, 0], label: "① 編碼" }, { id: "b", at: [1, 0], label: "② 殘差" }],
+      regions: [{ kind: "lane", label: "編碼端", nodes: ["a", "b"] }, { label: "超先驗", nodes: ["a"] }],
+      edges: [{ from: "a", to: "b", label: "[B,64,h,w]", labelAt: [.5, -.18] }],
+    };
+    const { svg } = renderDiagram(raw);
+    expect(svg.indexOf("sk-region-lane")).toBeLessThan(svg.indexOf('class="edge"'));
+    expect(svg).toContain("sk-region-group");
+    expect(svg).toContain("[B,64,h,w]");
+    expect(() => renderDiagram({ ...raw, layout: "auto" })).toThrow(/require layout/);
+    expect(() => renderDiagram({ ...raw, regions: [{ label: "missing", nodes: ["c"] }] })).toThrow(/unknown node/);
+    expect(() => renderDiagram({ ...raw, edges: [{ ...raw.edges[0], labelAt: [0, 0] }] })).toThrow(/label overlaps a node/);
+  });
+
+  it("blocks security violations: author <script>, external URLs, file:// img src, path traversal, symlink escapes, and symlink overwrite (L-001/L-002)", async () => {
     const dir = tempDir("report-security");
     const outside = tempDir("report-security-outside");
     writeFileSync(join(outside, "secret.png"), fakePng(400, 200, 144));
@@ -230,7 +331,7 @@ describe("botling.report free-form builder and native diagram tool", () => {
       const bodyPath = join(dir, `bad-${name.replace(/\s+/g, "-")}.html`);
       const outPath = join(dir, `out-${name.replace(/\s+/g, "-")}.html`);
       writeFileSync(bodyPath, html);
-      const res = captureCli([bodyPath, outPath, "--shell", SHELL]);
+      const res = await captureCli([bodyPath, outPath, "--shell", SHELL]);
       expect(res.code, name).toBe(1);
       expect(res.stderr, name).toMatch(pattern);
       expect(existsSync(outPath), `${name} must not write output`).toBe(false);
@@ -246,7 +347,7 @@ describe("botling.report free-form builder and native diagram tool", () => {
     expect(readFileSync(victim, "utf8")).toBe("KEEP");
   });
 
-  it("inlines only regular image files inside the body folder: sibling-prefix folders, other extensions, folders, FIFOs, bad data URIs and bad diagram JSON fail", () => {
+  it("inlines only regular image files inside the body folder: sibling-prefix folders, other extensions, folders, FIFOs, bad data URIs and bad diagram JSON fail", async () => {
     const parent = tempDir("report-reads");
     const dir = join(parent, "rep");
     const sibling = join(parent, "rep-x");
@@ -268,7 +369,7 @@ describe("botling.report free-form builder and native diagram tool", () => {
     for (const [name, extra, pattern] of cases) {
       const bodyPath = join(dir, "body.html");
       writeFileSync(bodyPath, validBody(extra));
-      const result = buildReport({ bodyPath, shellPath: SHELL });
+      const result = await buildReport({ bodyPath, shellPath: SHELL });
       expect(result.ok, name).toBe(false);
       expect(result.html, name).toBeUndefined();
       expect(result.errors.join("\n"), name).toMatch(pattern);
@@ -276,7 +377,7 @@ describe("botling.report free-form builder and native diagram tool", () => {
     expect(madeFifo || process.platform === "win32").toBe(true);
   });
 
-  it("writes output safely: never through a link planted at the temp name, only a missing artifacts folder is made, and a failed --strict build writes nothing", () => {
+  it("writes output safely: never through a link planted at the temp name, only a missing artifacts folder is made, and a failed --strict build writes nothing", async () => {
     const dir = tempDir("report-writes");
     const outside = tempDir("report-writes-outside");
     const victim = join(outside, "victim.html");
@@ -292,15 +393,15 @@ describe("botling.report free-form builder and native diagram tool", () => {
     expect(readFileSync(join(dir, "artifacts", "page.html"), "utf8")).toBe("made");
 
     const bodyPath = join(dir, "body.html");
-    writeFileSync(bodyPath, validBody("<ul><li>1</li><li>2</li><li>3</li><li>4</li></ul>"));
+    writeFileSync(bodyPath, validBody().replace(/<h1>.*?<\/h1>/, ""));
     const outPath = join(dir, "strict.html");
-    const res = captureCli([bodyPath, outPath, "--strict", "--shell", SHELL]);
+    const res = await captureCli([bodyPath, outPath, "--strict", "--shell", SHELL]);
     expect(res.code).toBe(1);
     expect(res.stderr).toContain("--strict failed");
     expect(existsSync(outPath)).toBe(false);
   });
 
-  it("wires --build-report through runBuildReportCommand (ignoring the old unstamped override folder)", () => {
+  it("wires --build-report through runBuildReportCommand (ignoring the old unstamped override folder)", async () => {
     const dir = tempDir("report-cli-wire");
     const builtIns = join(dir, "builtins");
     const pluginDir = join(builtIns, "botling.report");
@@ -312,7 +413,7 @@ describe("botling.report free-form builder and native diagram tool", () => {
     writeFileSync(join(pluginDir, "build-report.cjs"), "module.exports = { runCli(args, io) { io.stdout('shipped:' + args.join(',')); return 0; } };");
 
     let out = "";
-    const code1 = runBuildReportCommand(["body.html", "out.html"], builtIns, {}, { stdout: (s) => { out += s; }, stderr: () => {} });
+    const code1 = await runBuildReportCommand(["body.html", "out.html"], builtIns, {}, { stdout: (s) => { out += s; }, stderr: () => {} });
     expect(code1).toBe(0);
     expect(out).toBe("shipped:body.html,out.html");
 
@@ -327,7 +428,7 @@ describe("botling.report free-form builder and native diagram tool", () => {
     writeFileSync(join(overDir, "build-report.cjs"), "module.exports = { runCli(args, io) { io.stdout('override:' + args.join(',')); return 0; } };");
 
     out = "";
-    const code2 = runBuildReportCommand(["--diagram", "a.json"], builtIns, { BOTLING_APP_DATA_DIR: dataDir }, { stdout: (s) => { out += s; }, stderr: () => {} });
+    const code2 = await runBuildReportCommand(["--diagram", "a.json"], builtIns, { BOTLING_APP_DATA_DIR: dataDir }, { stdout: (s) => { out += s; }, stderr: () => {} });
     expect(code2).toBe(0);
     expect(out).toBe("shipped:--diagram,a.json");
 

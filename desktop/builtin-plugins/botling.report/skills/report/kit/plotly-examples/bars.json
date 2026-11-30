@@ -1,0 +1,77 @@
+{
+  "data": [
+    {
+      "marker": {
+        "color": [
+          "rgba(138,138,147,0.72)",
+          "rgba(138,138,147,0.72)",
+          "rgba(138,138,147,0.72)",
+          "rgba(138,138,147,0.72)",
+          "#2F6FE0"
+        ]
+      },
+      "orientation": "h",
+      "text": [
+        "8 分",
+        "12 分",
+        "19 分",
+        "27 分",
+        "<b>42</b> 分"
+      ],
+      "textfont": {
+        "color": [
+          "#5F5F68",
+          "#5F5F68",
+          "#5F5F68",
+          "#5F5F68",
+          "#1C1C1F"
+        ]
+      },
+      "x": [
+        8,
+        12,
+        19,
+        27,
+        42
+      ],
+      "y": [
+        "寄送通知",
+        "確認格式",
+        "整理附件",
+        "欄位比對",
+        "人工複核"
+      ],
+      "type": "bar"
+    }
+  ],
+  "layout": {
+    "margin": {
+      "r": 40
+    },
+    "title": {
+      "subtitle": {
+        "text": "每批平均耗時，單位為分鐘（示意）"
+      },
+      "text": "人工複核是最耗時的步驟"
+    },
+    "xaxis": {
+      "visible": false,
+      "range": [
+        0,
+        47
+      ]
+    },
+    "yaxis": {
+      "tickfont": {
+        "size": 13.5,
+        "color": "#1C1C1F"
+      },
+      "showgrid": false,
+      "ticklabelposition": "outside",
+      "ticksuffix": "  "
+    },
+    "width": 640,
+    "height": 280,
+    "bargap": 0.38
+  }
+}

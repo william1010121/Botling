@@ -5,7 +5,7 @@
 //   `start` catches Electron's `before-quit` (`systemQuitSource`): this process is the same app bundle as the window, so
 //   `quit app "Botling 3"` may reach it; botlingd passes the quit on to the window instead of being ended at once.
 // - Otherwise run the Botling 3 window: `./guard` first, content/editor hooks, then `../main/main`.
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { shotCommand, shotWrapperDirs } from "../core/shot-command";
@@ -143,7 +143,8 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
   require("./guard");
   const buildReportAt = argv.indexOf("--build-report");
   if (buildReportAt >= 0 && !argv.includes("--check-plugin") && !argv.includes("--inspect-plugins")) {
-    const { app } = require("electron") as typeof import("electron");
+    const electron = require("electron") as typeof import("electron");
+    const { app } = electron;
     const { configureHiddenApp } = require("../main/hidden-mode") as typeof import("../main/hidden-mode");
     configureHiddenApp(app);
     scrubEnvironment(process.env, app.isPackaged);
@@ -152,7 +153,20 @@ export async function runMainV3(deps: MainV3Deps = {}): Promise<void> {
     const { runBuildReportCommand } = require("./report-cli") as typeof import("./report-cli");
     const appData = resolve(process.env.BOTLING_APP_DATA_DIR || process.env.BOTLING_DATA_DIR ||
       (app.isPackaged ? join(app.getPath("appData"), "Botling 3") : join(root, ".data-v3")));
-    const code = runBuildReportCommand(argv.slice(buildReportAt + 1), builtIns, { ...process.env, BOTLING_APP_DATA_DIR: appData });
+    const { createPlotlyRenderer } = require("./report-plotly") as typeof import("./report-plotly");
+    // A CLI invocation can start next to the installed app or another report process.
+    // Chromium must open its caches and profile in a directory owned by this invocation.
+    const profile = mkdtempSync(join(tmpdir(), "botling-report-"));
+    let code: number;
+    try {
+      app.setPath("userData", profile);
+      app.setPath("sessionData", profile);
+      code = await runBuildReportCommand(argv.slice(buildReportAt + 1), builtIns,
+        { ...process.env, BOTLING_APP_DATA_DIR: appData }, undefined, (pluginDir) => createPlotlyRenderer(electron, pluginDir));
+    } finally {
+      // Open Chromium files can outlive the window on Windows.
+      try { rmSync(profile, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
+    }
     // Electron can return from process.exit while it schedules quit. Never fall through to the window.
     return process.exit(code);
   }
