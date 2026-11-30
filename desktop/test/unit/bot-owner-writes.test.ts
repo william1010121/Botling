@@ -8,7 +8,10 @@ import { Bot } from "../../src/core/bot";
 import { BotSubagentRows } from "../../src/core/bot/subagent-rows";
 import { mainProfile } from "../../src/core/store/workspace";
 import { botPrompts } from "../../src/core/prompts";
+import type { AgentHead, Turn } from "../../src/core/bot/types";
+import type { ProcessLedger } from "../../src/core/process/ledger";
 import { tempDir } from "../helpers";
+import { fake, foreign } from "../helpers/typed-fakes";
 
 const bots: Bot[] = [];
 afterEach(async () => { for (const b of bots.splice(0)) await b.shutdown({ tidy: false }).catch(() => {}); });
@@ -16,7 +19,7 @@ afterEach(async () => { for (const b of bots.splice(0)) await b.shutdown({ tidy:
 function make(engine: "claude" | "codex" = "claude") {
   const folder = tempDir("bot-owner-writes"), profile = mainProfile(folder); mkdirSync(profile.storeDir, { recursive: true });
   writeFileSync(join(profile.storeDir, "bot.json"), JSON.stringify({ engine, model: "m", heads: { engines: [engine], answerWith: engine } }));
-  const b = new Bot({ profile, deferStartup: true, ledger: { record() {}, forget() {} } as any,
+  const b = new Bot({ profile, deferStartup: true, ledger: fake<ProcessLedger>({ record() {}, forget() {} }),
     headConfig(_p, c) { return { ...c, command: "/never-spawn", cwd: folder, allowedTools: [] }; },
     prompts: (e, heads) => botPrompts({ profile, engine: e, heads }),
     emit() {}, log() {}, idleMs: 600000, approvalTimeoutMs: 1000, interruptGraceMs: 10 });
@@ -27,7 +30,7 @@ function make(engine: "claude" | "codex" = "claude") {
 describe("BotSubagentRows.queueNote hands the note to the primary's delivery, and only while its head runs", () => {
   it("a running head keeps the note on the delivery, a later note replaces it", () => {
     const b = make();
-    b.headRun.head = { running: true } as any;
+    b.headRun.head = fake<AgentHead>({ running: true });
     b.subagentRowBook.queueNote("first");
     expect(b.delivery.queuedNote).toBe("first");
     b.subagentRowBook.queueNote("second");
@@ -36,7 +39,7 @@ describe("BotSubagentRows.queueNote hands the note to the primary's delivery, an
 
   it("no running head: the note is dropped (an asleep bot reads it all at its wake)", () => {
     const b = make();
-    b.headRun.head = { running: false } as any;
+    b.headRun.head = fake<AgentHead>({ running: false });
     b.subagentRowBook.queueNote("lost");
     expect(b.delivery.queuedNote).toBeNull();
     b.headRun.head = null;
@@ -46,12 +49,12 @@ describe("BotSubagentRows.queueNote hands the note to the primary's delivery, an
 
   it("with a primary the note goes to the primary, not to the bot that holds the rows", () => {
     const primary = make(), other = make();
-    primary.headRun.head = { running: true } as any;
-    other.headRun.head = { running: true } as any;
-    BotSubagentRows.prototype.queueNote.call({ options: { primary }, host: other } as any, "for the primary");
+    primary.headRun.head = fake<AgentHead>({ running: true });
+    other.headRun.head = fake<AgentHead>({ running: true });
+    BotSubagentRows.prototype.queueNote.call(foreign<BotSubagentRows>({ options: { primary }, host: other }), "for the primary");
     expect(primary.delivery.queuedNote).toBe("for the primary");
     expect(other.delivery.queuedNote).toBeNull();
-    BotSubagentRows.prototype.queueNote.call({ options: {}, host: other } as any, "for itself");
+    BotSubagentRows.prototype.queueNote.call(foreign<BotSubagentRows>({ options: {}, host: other }), "for itself");
     expect(other.delivery.queuedNote).toBe("for itself");
     expect(primary.delivery.queuedNote).toBe("for the primary");
   });
@@ -80,10 +83,10 @@ describe("BotWorkers: endTaskHandoff and takeManagedHandback", () => {
 describe("the other owners", () => {
   it("BotGuests.offerPicks keeps the card's picks; forgetPicks takes back that card only", () => {
     const g = make().guests;
-    g.offerPicks("m1", [{ kind: "a" } as any]); g.offerPicks("m2", [{ kind: "b" } as any]);
+    g.offerPicks("m1", [{ goWith: "claude" }]); g.offerPicks("m2", [{ goWith: "codex" }]);
     expect([...g.cardPicks.keys()]).toEqual(["m1", "m2"]);
-    g.offerPicks("m1", [{ kind: "c" } as any]);
-    expect(g.cardPicks.get("m1")).toEqual([{ kind: "c" }]);
+    g.offerPicks("m1", [{ oneMoreRound: true }]);
+    expect(g.cardPicks.get("m1")).toEqual([{ oneMoreRound: true }]);
     g.forgetPicks("m1"); g.forgetPicks("never-there");
     expect([...g.cardPicks.keys()]).toEqual(["m2"]);
   });
@@ -99,7 +102,7 @@ describe("the other owners", () => {
   it("BotSettings.setHeads shuts a dropped engine's partner down and forgets it", async () => {
     const b = make();
     const gone: string[] = [];
-    const partner = (engine: string) => ({ engine, store: { loadSettings: () => ({}) }, shutdown: async () => { gone.push(engine); } }) as unknown as Bot;
+    const partner = (engine: string) => foreign<Bot>({ engine, store: { loadSettings: () => ({}) }, shutdown: async () => { gone.push(engine); } });
     b.group.partners.set("codex", partner("codex"));
     await b.setHeads(["claude"]);
     expect(gone).toEqual(["codex"]);
@@ -115,15 +118,15 @@ describe("the other owners", () => {
 
 describe("HeadEvents: the report of a worker that owns a hand-off goes back as that hand-off's reply", () => {
   function report(taskId: string | undefined, setup: (w: Bot["workers"]) => void) {
-    const b = make("codex") as any;
-    const turn: any = { ended: [], conducted: false, handoffId: null };
-    vi.spyOn(b.headEvents, "backgroundTurn").mockReturnValue(turn);
+    const b = make("codex");
+    const turn = { ended: [] as string[], conducted: false, handoffId: null as string | null };
+    vi.spyOn(b.headEvents, "backgroundTurn").mockReturnValue(foreign<Turn>(turn));
     vi.spyOn(b.workers, "relayIfCallInWork").mockImplementation(() => {});
-    const head = {} as any;
+    const head = fake<AgentHead>({});
     b.headRun.head = head;
     setup(b.workers);
     b.onItem(head, { kind: "backgroundTurn", taskId });
-    return { turn, w: b.workers as Bot["workers"] };
+    return { turn, w: b.workers };
   }
 
   it("a hand-off that waits for its hand-back: the turn is conducted for it, and both routes are used up", () => {
