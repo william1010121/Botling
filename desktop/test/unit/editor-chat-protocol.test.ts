@@ -1,8 +1,10 @@
 import { expect, it } from "vitest";
-import { EDITOR_CHANNEL, EDITOR_URL, type EditorPacket } from "../../src/editor-host-wire";
+import { WorkflowCommand } from "../../src/contract/workflow";
+import { EDITOR_CHANNEL, EDITOR_URL, editorMessageKinds, type EditorPacket } from "../../src/editor-host-wire";
 import { EditorHostBoundary } from "../../src/main/editor-host-boundary";
 import { editorBridge } from "../../src/preload/editor-bridge";
 import type { FrameMessage, ShellMessage } from "../../src/renderer/chat-frame/protocol";
+import { workflowChatDecision, workflowErrorReason } from "../../src/renderer/chat-frame/workflow-shell";
 
 type Samples<T extends { botling: string }> = {
   [K in T["botling"]]: { native: boolean; messages: Extract<T, { botling: K }>[] };
@@ -16,17 +18,20 @@ const state = { botID: botId, botName: "Review", messages: [], working: false, a
   replyingTo: null, pendingFiles: [], components: {}, workflowEnabled: true };
 const extras = { botId, running: false, states: {} };
 const plan = { id: request, goal: "Review", workspace: "/work", steps: [] };
+const planCommand = { type: "workflow.plan", botId, request, goal: "Review" } as const;
+const statusCommand = { type: "workflow.status", botId, request, after: version } as const;
+const actionCommand = { type: "workflow.action", botId, request, action: "approve" } as const;
 
 // Indexed by the renderer's unions so every new message needs a fixture and an explicit routing decision.
 const up = {
   action: { native: true, messages: [{ botling: "action", action: { type: "send", text: "Hello" } }] },
   workflow: { native: true, messages: [
-    { botling: "workflow", id, command: { type: "workflow.plan", botId, request, goal: "Review" } },
+    { botling: "workflow", id, command: planCommand },
     { botling: "workflow", id, command: { type: "workflow.plan", botId, request, goal: '漢\\\n"'.repeat(1_000),
       revision: { request: id, instruction: '漢\\\n"'.repeat(500) } } },
     { botling: "workflow", id, command: { type: "workflow.status", botId } },
-    { botling: "workflow", id, command: { type: "workflow.status", botId, request, after: version } },
-    { botling: "workflow", id, command: { type: "workflow.action", botId, request, action: "approve" } },
+    { botling: "workflow", id, command: statusCommand },
+    { botling: "workflow", id, command: actionCommand },
     { botling: "workflow", id, command: { type: "workflow.action", botId, request, action: "cancel" } },
   ] },
   stop: { native: true, messages: [{ botling: "stop" }] },
@@ -130,6 +135,11 @@ function fixture(direction: "up" | "down") {
 }
 
 for (const [direction, samples] of [["up", up], ["down", down]] as const) {
+  it(`${direction} fixtures cover exactly the native allowlist kinds`, () => {
+    const nativeKinds = Object.entries(samples).filter(([, sample]) => sample.native).map(([kind]) => kind);
+    expect(new Set(nativeKinds)).toEqual(new Set(editorMessageKinds(direction)));
+    for (const botling of ["constructor", "__proto__", "toString"]) fixture(direction).check({ botling }, false);
+  });
   for (const [name, { native, messages }] of Object.entries(samples)) {
     it(`${direction} ${name} ${native ? "crosses" : "stays off"} the native editor bridge`, () => {
       for (const message of messages) fixture(direction).check(message, native);
@@ -145,5 +155,76 @@ it("rejects workflow packets outside the command, reply and direction contract",
   for (const message of [send, { ...reply, id: "invalid" }, { ...reply, extra: 1 }, { ...reply, error: "provider secret" },
     { ...reply, error: "disconnected", status: { kind: "idle", version: "" } },
     { ...reply, status: { kind: "missing", version } }]) fixture("down").check(message, false);
-  fixture("down").check({ botling: "composerResult", requestID: id, ok: true, uncertain: true }, false);
+});
+
+const statuses = down.workflowReply.messages.flatMap(message => "status" in message && message.status ? [message.status] : []);
+
+it.each(statuses)("rejects extra fields and bad versions in a $kind status", status => {
+  fixture("down").check({ botling: "workflowReply", id, status: { ...status, extra: true } }, false);
+  fixture("down").check({ botling: "workflowReply", id, status: { ...status, version: "invalid" } }, false);
+});
+
+it.each([
+  { kind: "unavailable", version, reason: "wrongReason" },
+  { kind: "review", version, plan: "invalid" },
+  { kind: "run", version, run: [] },
+])("rejects an invalid payload in a $kind status", status => {
+  fixture("down").check({ botling: "workflowReply", id, status }, false);
+});
+
+it.each([
+  { ok: true, uncertain: true },
+  { ok: false, uncertain: true, error: "Send failed" },
+  { ok: false, uncertain: "yes" },
+])("rejects invalid composer uncertainty %j", result => {
+  fixture("down").check({ botling: "composerResult", requestID: id, ...result }, false);
+});
+
+it.each([planCommand, statusCommand, actionCommand])("rejects invalid common fields in $type", command => {
+  for (const invalid of [
+    { ...command, extra: true },
+    { ...command, request: "invalid" },
+    { ...command, botId: "x".repeat(65) },
+    { ...command, botId: "path/part" },
+  ]) fixture("up").check({ botling: "workflow", id, command: invalid }, false);
+});
+
+it.each([
+  ["revision instruction over limit", { ...planCommand, revision: { request: id, instruction: "x".repeat(2_001) } }],
+  ["extra revision field", { ...planCommand, revision: { request: id, instruction: "Revise", extra: true } }],
+  ["invalid revision request", { ...planCommand, revision: { request: "invalid", instruction: "Revise" } }],
+  ["invalid status cursor", { ...statusCommand, after: "invalid" }],
+  ["invalid action", { ...actionCommand, action: "x" }],
+] as const)("rejects a workflow command with %s", (_label, command) => {
+  fixture("up").check({ botling: "workflow", id, command }, false);
+});
+
+it("routes a maximum-length goal that expands to six JSON bytes per character", () => {
+  const goal = "\u0000".repeat(4_000);
+  const command = { ...planCommand, goal };
+  const message = { botling: "workflow", id, command };
+  expect(WorkflowCommand.parse(command)).toEqual(command);
+  expect(Buffer.byteLength(JSON.stringify(goal), "utf8")).toBe(24_002);
+  expect(Buffer.byteLength(JSON.stringify(message), "utf8")).toBeLessThanOrEqual(1024 * 1024);
+  fixture("up").check(message, true);
+});
+
+it("checks the workflow command against the current shell chat", () => {
+  expect(workflowChatDecision(undefined, { botId }, false)).toBe("unavailable");
+  expect(workflowChatDecision(planCommand, null, false)).toBe("chatChanged");
+  expect(workflowChatDecision(planCommand, { botId }, true)).toBe("chatChanged");
+  for (const command of [planCommand, statusCommand, actionCommand]) {
+    expect(workflowChatDecision(command, { botId: id }, false)).toBe("chatChanged");
+    expect(workflowChatDecision(command, { botId }, false)).toBe("allow");
+  }
+});
+
+it.each([
+  ["workflow.status", "core_unavailable", "disconnected"],
+  ["workflow.action", "not_found", "reviewUnavailable"],
+  ["workflow.plan", "not_found", "unavailable"],
+  ["workflow.action", "conflict", "unavailable"],
+  ["workflow.status", undefined, "unavailable"],
+] as const)("maps a %s error %s to %s", (type, code, expected) => {
+  expect(workflowErrorReason(type, code)).toBe(expected);
 });

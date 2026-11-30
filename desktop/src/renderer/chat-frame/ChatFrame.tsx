@@ -1,5 +1,6 @@
 // The reused chat page in a frame: the app page's side of it (moved out of App.tsx; the lines below are unchanged).
 import { chatAnswerCommand, sendChatAnswer } from "./card-answer";
+import { workflowChatDecision, workflowErrorReason } from "./workflow-shell";
 import { composerBarMessage } from "../ComposerBar";
 import { inputTrace } from "../input-trace";
 import { ReportViewer } from "../ReportViewer";
@@ -267,22 +268,19 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
         const reply = (status?: WorkflowStatus, error?: WorkflowReplyError) =>
           postToChat({ botling: "workflowReply", id: message.id, status, error });
         const parsed = Command.safeParse(message.command);
-        if (!parsed.success) { reply(undefined, "unavailable"); return; }
-        if (!chat || store.getView().subagent) { reply(undefined, "chatChanged"); return; }
         const command = parsed.data;
-        switch (command.type) {
+        const decision = workflowChatDecision(command, chat, Boolean(store.getView().subagent));
+        if (decision !== "allow") { reply(undefined, decision); return; }
+        switch (command?.type) {
           case "workflow.plan":
           case "workflow.status":
           case "workflow.action": {
-            if (command.botId !== chat.botId) { reply(undefined, "chatChanged"); return; }
             const result: Promise<WorkflowStatus | undefined> = command.type === "workflow.plan"
               ? client.request(command).then(() => undefined)
               : client.request<"workflow.status" | "workflow.action">(command);
             void result.then(status => reply(status), error => {
               const code = error instanceof RequestFailed ? error.error.code : undefined;
-              const reason = code === "core_unavailable" ? "disconnected"
-                : code === "not_found" && command.type === "workflow.action" ? "reviewUnavailable" : "unavailable";
-              reply(undefined, reason);
+              reply(undefined, workflowErrorReason(command.type, code));
             });
             return;
           }

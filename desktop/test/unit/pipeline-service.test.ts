@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import * as pipelineAccess from "../../src/core/agent/pipeline-access";
 import type { ModelDiscovery } from "../../src/contract/model-discovery";
+import { editorMessageAllowed } from "../../src/editor-host-wire";
 import { PipelineService, type PipelineOwner } from "../../src/core/pipeline-runner/service";
 import type { PipelineTool } from "../../src/core/pipeline-runner/tools";
 import { WorkerCore, WorkerLedger, type RunHandle } from "../../src/core/worker-core";
@@ -384,8 +385,10 @@ it.each(["unconfirmed session", "crashed worker"] as const)("does not resume an 
 });
 
 it("streams the launcher's validated review and real run states, and accepts only the owner's approval", async () => {
-  const { service, started, waitStart, cards } = fixture();
+  const { service, started, waitStart, cards, log } = fixture();
   const request = randomUUID();
+  const idle = await service.workflowStatus("owner");
+  expect(idle.kind).toBe("idle");
   const turn = deferred<void>();
   let turnId = "";
   service.startWorkflow("owner", request, "Review the project", undefined, id => { turnId = id; return turn.promise; });
@@ -399,7 +402,10 @@ it("streams the launcher's validated review and real run states, and accepts onl
   const review = await reviewEvent;
   expect(review).toMatchObject({ kind: "review", plan: { id: request, steps: [{ engine: "codex" }, { engine: "codex" }] } });
   turn.resolve();
-  expect((await service.workflowStatus("other", request)).kind).toBe("unavailable");
+  await turn.promise;
+  expect(log).not.toHaveBeenCalled();
+  const unavailable = await service.workflowStatus("other", request);
+  expect(unavailable.kind).toBe("unavailable");
   await expect(service.workflowAction("other", request, "approve")).rejects.toThrow("No such workflow review");
   await expect(service.tool("owner", "app_pipeline_run", { pipeline_id }, () => true)).rejects.toThrow("Workflow review");
   expect(cards).toHaveLength(0);
@@ -411,6 +417,10 @@ it("streams the launcher's validated review and real run states, and accepts onl
   await workers;
   expect(started.map(worker => worker.name)).toEqual(["left", "right"]);
   const running = await service.workflowStatus("owner", request);
+  expect(running.kind).toBe("run");
+  for (const status of [idle, planning, review, unavailable, running]) {
+    expect(editorMessageAllowed("down", { botling: "workflowReply", id: request, status }), status.kind).toBe(true);
+  }
   const statusEvent = service.workflowStatus("owner", request, running.version);
   const cancel = service.workflowAction("owner", request, "cancel");
   expect(await statusEvent).toMatchObject({ kind: "run", run: { state: "cancelling" } });
@@ -427,9 +437,27 @@ it.each([
   const planning = await service.workflowStatus("owner", request);
   const result = service.workflowStatus("owner", request, planning.version);
   turn.resolve(status);
-  expect(await result).toMatchObject({ kind: "unavailable", reason });
+  const unavailable = await result;
+  expect(unavailable).toMatchObject({ kind: "unavailable", reason });
+  expect(editorMessageAllowed("down", { botling: "workflowReply", id: request, status: unavailable })).toBe(true);
   expect(await service.workflowStatus("other", request)).toEqual({ kind: "unavailable", version: "" });
   expect(log).toHaveBeenCalledExactlyOnceWith(`workflow.plan ${request}: ${reason}`);
+});
+
+it("does not log a planning turn that finishes after its draft timed out", async () => {
+  vi.useFakeTimers();
+  const { service, log } = fixture();
+  const request = randomUUID();
+  const turn = deferred<string>();
+  service.startWorkflow("owner", request, "Review", undefined, () => turn.promise);
+  expect((await service.workflowStatus("owner", request)).kind).toBe("planning");
+  await vi.advanceTimersToNextTimerAsync();
+  expect(await service.workflowStatus("owner", request)).toEqual({ kind: "unavailable", version: "" });
+  expect(log).toHaveBeenCalledExactlyOnceWith(`workflow.plan ${request}: planningTimedOut`);
+
+  turn.resolve("failed");
+  await turn.promise;
+  expect(log).toHaveBeenCalledTimes(1);
 });
 
 it("rejects a launcher approval after the reviewed workspace changes", async () => {
