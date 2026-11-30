@@ -2,6 +2,7 @@
 // of a big interface go through here, so a refactor of the private shape changes ONE file, and a test file carries
 // no `as any` / `as unknown as`.
 import type { BotProfile } from "../../src/core/store/workspace";
+import type { Command } from "../../src/contract";
 import type { Client } from "../../src/renderer/client";
 import type { Bot } from "../../src/core/bot";
 import type { AgentHead, Turn } from "../../src/core/bot/types";
@@ -21,6 +22,11 @@ export function fake<T extends object>(partial: Partial<T>): T {
 /** The same as `fake`, for a value the real type cannot describe at all (an invalid input on purpose, a foreign shape). */
 export function foreign<T>(value: unknown): T {
   return value as T;
+}
+
+/** A command as a test builds it by hand: a type string that is not a literal, or a payload a guard must refuse (invalid on purpose, so not a `Command` the schema would let through). */
+export function fakeCommand(value: { type: string } & Record<string, unknown>): Command {
+  return foreign<Command>(value);
 }
 
 /** A renderer `Client` whose `request` answers from the test (a `vi.fn` works too) and whose `onEvent` defaults to a no-op subscription. */
