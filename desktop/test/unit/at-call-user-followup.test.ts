@@ -12,6 +12,7 @@ import { callInWorkNote } from "../../src/core/groups";
 import { saveProjectRow } from "../../src/core/projects";
 import { isOpenQuestion } from "../../src/core/store/records";
 import { tempDir } from "../helpers";
+import { botInternals } from "../helpers/typed-fakes";
 
 const BOTLING = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const FLOW = "6AC64E3A-C7D7-4000-8000-0000000000F1";
@@ -26,32 +27,31 @@ function fixture() {
   saveProjectRow(dir, { id: FLOW, name: "make_flowchart", folder: flowFolder, avatar: "cloud" });
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
-  const bots: Map<string, Bot> = (core as any).bots;
-  const conversations = (core as any).conversations;
+  const { bots, conversations } = core;
   const caller = bots.get(BOTLING)!, flow = bots.get(FLOW)!;
   const woken: string[] = [];
-  vi.spyOn(caller, "appMessage").mockImplementation(((text: string) => { woken.push(text); return "m"; }) as any);
-  vi.spyOn(caller as any, "deliver").mockImplementation(async () => {});
-  vi.spyOn(flow as any, "deliver").mockImplementation(async () => {});
+  vi.spyOn(caller, "appMessage").mockImplementation((text: string) => { woken.push(text); return "m"; });
+  vi.spyOn(caller, "deliver").mockImplementation(async () => {});
+  vi.spyOn(flow, "deliver").mockImplementation(async () => {});
   return { core, conversations, caller, flow, woken };
 }
 
 async function answer(bot: Bot, text: string, origin?: string) {
-  await vi.waitFor(() => expect((bot as any).turn?.open && (!origin || (bot as any).turn.origin === origin)).toBe(true));
-  const turn = (bot as any).turn;
+  await vi.waitFor(() => expect(bot.turn?.open && (!origin || bot.turn.origin === origin)).toBe(true));
+  const turn = bot.turn!;
   turn.reply.text = text;
-  (bot as any).finishTurn(turn, "done");
+  bot.finishTurn(turn, "done");
 }
 
 /** The user's @ in botling's chat; make_flowchart starts a worker in its call-in turn; later it answers the report. */
 async function userCallInWithWorker(h: ReturnType<typeof fixture>) {
-  (h.caller as any).add({ id: "U1", role: "user", text: "你可以幫我用 @make_flowchart 幫我畫一個現在的進度跟做了什麼嗎。", date: 0 });
+  h.caller.add({ id: "U1", role: "user", text: "你可以幫我用 @make_flowchart 幫我畫一個現在的進度跟做了什麼嗎。", date: 0 });
   h.conversations.startCallIn(h.caller, [{ id: FLOW, name: "make_flowchart" }], "U1", null);
-  await vi.waitFor(() => expect((h.flow as any).turn?.callIn).toBe(BOTLING));
-  (h.flow as any).onWorkerOutput({ kind: "subagentStarted", id: "W1", description: "flowchart", type: "claude-worker", prompt: "Draw.", background: true });
+  await vi.waitFor(() => expect(h.flow.turn?.callIn).toBe(BOTLING));
+  h.flow.onWorkerOutput({ kind: "subagentStarted", id: "W1", description: "flowchart", type: "claude-worker", prompt: "Draw.", background: true });
   await answer(h.flow, "我已經派 worker 開工。");
   await vi.waitFor(() => expect(h.caller.lines().some((l) => l.sourceID === FLOW && l.text === "我已經派 worker 開工。")).toBe(true));
-  (h.flow as any).workerReport("<app_task_result task_id=\"W1\">done</app_task_result>", "W1");
+  botInternals(h.flow).workerReport("<app_task_result task_id=\"W1\">done</app_task_result>", "W1");
   await answer(h.flow, `Botling 快取進度圖畫好了。\n\n${PICTURE}\n\n剩下的黃色那項要你決定。\n<choices>\n- 交給 Botling 開工做這一項\n- 也先不做\n</choices>`, "app");
   const original = h.flow.lines().find((l) => l.role === "bot" && l.choices?.length)!;
   expect(original).toBeTruthy();
@@ -73,8 +73,8 @@ describe("a bot the user @-called: its later reply on its worker's result shows 
       // The user asked, not botling's bot: it is not woken as if it had asked make_flowchart itself.
       expect(h.woken.some((text) => text.includes("sent news on that request"))).toBe(false);
       // A pick on the copy goes to make_flowchart, the bot that asked it (called into botling's chat with it).
-      expect((h.core as any).calledInPick(BOTLING, copy.id, 0)).toEqual({ accepted: true });
-      await vi.waitFor(() => expect((h.flow as any).turn?.callIn).toBe(BOTLING));
+      expect(h.core.calledInPick(BOTLING, copy.id, 0)).toEqual({ accepted: true });
+      await vi.waitFor(() => expect(h.flow.turn?.callIn).toBe(BOTLING));
       await answer(h.flow, "好，我轉給 Botling。");
       await vi.waitFor(() => expect(h.caller.line(copy.id)!.chosen).toBe(0));
       // Its own card in its own chat shows the same answer.
