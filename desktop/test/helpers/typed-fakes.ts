@@ -5,6 +5,7 @@ import type { BotProfile } from "../../src/core/store/workspace";
 import type { Client } from "../../src/renderer/client";
 import type { Bot } from "../../src/core/bot";
 import type { AgentHead, Turn } from "../../src/core/bot/types";
+import type { Engine } from "../../src/core/heads";
 import type { Core } from "../../src/core/server";
 
 /** A partial fake of a big interface. The one place a `Partial<T>` becomes a `T`: the test supplies what the code under test reads. */
@@ -46,6 +47,11 @@ export interface BotInternals {
   workerReport(text: string, workerId?: string): boolean;
   backgroundTurn(head: AgentHead, origin?: "background" | "app"): Turn;
 }
+/** `Bot.engine` is `readonly`; a test that needs a bot on another engine without a real head of it sets it here. */
+export function forceEngine(bot: Bot, engine: Engine): void {
+  Reflect.set(bot, "engine", engine);
+}
+
 export function botInternals(bot: Bot): BotInternals {
   return foreign<BotInternals>(bot);
 }

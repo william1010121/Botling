@@ -14,6 +14,8 @@ import { handoffFolder, progressFile } from "../../src/core/sub-bots";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { Layout } from "../../src/core/store/workspace";
 import { tempDir } from "../helpers";
+import { coreInternals, forceEngine, foreign } from "../helpers/typed-fakes";
+import type { AgentHead } from "../../src/core/bot/types";
 
 const PROJECT = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const SUB = "A1B2C3D4-0000-4000-8000-000000000001";
@@ -28,9 +30,9 @@ function fixture(extra: { sub?: boolean } = {}) {
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
   return { dir, folder, open };
 }
-const bots = (core: Core): Map<string, Bot> => (core as any).bots;
-const profileOf = (core: Core, id: string) => (core as any).profiles.find((p: any) => p.id === id);
-const handle = async (core: Core, cmd: unknown) => (core as any).handle(Command.parse(cmd), new AbortController().signal) as Promise<any>;
+const bots = (core: Core): Map<string, Bot> => core.bots;
+const profileOf = (core: Core, id: string) => core.profiles.find((p) => p.id === id)!;
+const handle = async (core: Core, cmd: unknown): Promise<any> => core.handle(Command.parse(cmd), new AbortController().signal);
 const activated = async (core: Core) => { await handle(core, { type: "boot.commit" }); return core; };
 const notesOf = (folder: string, id: string) => join(folder, ".bot", "sub-bots", id);
 
@@ -56,7 +58,7 @@ describe("subbot.discuss: the room that is made", () => {
     const h = fixture(), core = await activated(h.open());
     try {
       const parent = bots(core).get(PROJECT)!;
-      (parent as any).engine = "codex";
+      forceEngine(parent, "codex");
       const result = await handle(core, { type: "subbot.discuss", botId: PROJECT });
       expect(result).toEqual({ subBotId: expect.any(String) });
       const sub = bots(core).get(result.subBotId)!;
@@ -116,11 +118,11 @@ describe("subbot.discuss: the room that is made", () => {
   ])("is refused under %s, and nothing is made", async (_name, pick, code) => {
     const h = fixture({ sub: true }), core = await activated(h.open());
     try {
-      const before = (core as any).profiles.length;
+      const before = core.profiles.length;
       const rooms = () => existsSync(join(h.folder, ".bot", "sub-bots")) ? readdirSync(join(h.folder, ".bot", "sub-bots")) : [];
       const files = rooms();
       await expect(handle(core, { type: "subbot.discuss", botId: pick(core) })).rejects.toMatchObject({ code });
-      expect((core as any).profiles).toHaveLength(before);
+      expect(core.profiles).toHaveLength(before);
       expect(rooms()).toEqual(files);
     } finally { await core.shutdown(); }
   });
@@ -133,11 +135,11 @@ describe("subbot.discuss: the room that is made", () => {
     saveProjectRow(h.dir, { id: GONE, name: "Lost", folder: gone, avatar: "circle" });
     const core = await activated(h.open());
     try {
-      const before = (core as any).profiles.length;
+      const before = core.profiles.length;
       await expect(handle(core, { type: "subbot.discuss", botId: OWN })).rejects.toMatchObject({ code: "bad_request" });
       expect(profileOf(core, GONE).problem).toBeTruthy();
       await expect(handle(core, { type: "subbot.discuss", botId: GONE })).rejects.toMatchObject({ code: "conflict" });
-      expect((core as any).profiles).toHaveLength(before);
+      expect(core.profiles).toHaveLength(before);
       // Starting the head already makes the folder of a project bot (its chat archive, `Bot.activateStartup`), so the folder itself says nothing:
       // what the refusal promises is that no room was made under it.
       expect(existsSync(join(gone, ".bot", "sub-bots"))).toBe(false);
@@ -170,19 +172,19 @@ describe("a room is kept out of what names the project bot's sub bots", () => {
   it("the project bot's wake note lists the ordinary sub bots but never the room", async () => {
     const r = await withRoom({ sub: true });
     try {
-      const note = (r.core as any).subBotNote(profileOf(r.core, PROJECT)) as string;
+      const note = coreInternals(r.core).subBotNote(profileOf(r.core, PROJECT));
       expect(note).toContain("Settings page");
       expect(note).not.toContain(DISCUSSION_NAME);
       expect(note).not.toContain(r.subBotId);
     } finally { await r.core.shutdown(); }
     const alone = await withRoom();
-    try { expect((alone.core as any).subBotNote(profileOf(alone.core, PROJECT))).toBe(""); } finally { await alone.core.shutdown(); }
+    try { expect(coreInternals(alone.core).subBotNote(profileOf(alone.core, PROJECT))).toBe(""); } finally { await alone.core.shutdown(); }
   });
 
   it("an @ in any chat cannot reach it, by its name or its full path (an ordinary sub bot still can)", async () => {
     const r = await withRoom({ sub: true });
     try {
-      const conversations = (r.core as any).conversations;
+      const conversations = r.core.conversations;
       for (const chat of [PROJECT, SUB, r.subBotId]) {
         expect(conversations.resolveMention("@Discuss hello", chat), `@Discuss in ${chat}`).toEqual({ kind: "unknown" });
         // "@botling/Discuss" starts with the project bot's own name: at most that bot is named, never the room.
@@ -200,15 +202,15 @@ describe("a room is kept out of what names the project bot's sub bots", () => {
       const said: string[] = [];
       vi.spyOn(parent, "appNotice").mockImplementation(((text: string) => { said.push(text); return "n"; }) as never);
       vi.spyOn(parent, "queueNote").mockImplementation((text: string) => { said.push(text); });
-      await (r.core as any).removeSubBotRequested(parent, { name: "discuss" });
+      await r.core.removeSubBotRequested(parent, { name: "discuss" });
       expect(bots(r.core).has(r.subBotId)).toBe(true);
       expect(said.join("\n")).toContain('you have no sub bot named "discuss"');
       said.length = 0;
       mkdirSync(handoffFolder(r.h.folder, r.subBotId), { recursive: true });
       writeFileSync(progressFile(r.h.folder, r.subBotId), "Status: done\n");
-      (r.core as any).subBotReplied(bots(r.core).get(r.subBotId)!);
+      r.core.subBotReplied(bots(r.core).get(r.subBotId)!);
       expect(said).toEqual([]);
-      expect([...(r.core as any).subBotsReported]).toEqual([]);
+      expect([...coreInternals(r.core).subBotsReported]).toEqual([]);
     } finally { vi.restoreAllMocks(); await r.core.shutdown(); }
   });
 
@@ -230,8 +232,8 @@ describe("a room is kept out of what names the project bot's sub bots", () => {
       const sleepOf = async (id: string) => {
         const bot = bots(r.core).get(id)!;
         const head = { running: true, finish() { head.running = false; }, exited: Promise.resolve(), terminate: async () => {} };
-        (bot as any).headRun.head = head;
-        const tidy = vi.spyOn((bot as any).headRun, "maintenance").mockResolvedValue("OK");
+        bot.headRun.head = foreign<AgentHead>(head);
+        const tidy = vi.spyOn(bot.headRun, "maintenance").mockResolvedValue("OK");
         await bot.sleep({ tidyMs: 50 });
         return { tidied: tidy.mock.calls.length, ended: !head.running };
       };
