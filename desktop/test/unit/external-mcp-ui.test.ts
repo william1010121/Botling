@@ -10,7 +10,7 @@ import { settingsView } from "../../src/core/settings";
 import { BotExternalMcp, isExternalMcpView } from "../../src/renderer/BotExternalMcp";
 import { BotSettings } from "../../src/renderer/BotPanelSettings";
 import { externalMcpWords } from "../../src/renderer/external-mcp-text";
-import type { Client } from "../../src/renderer/client";
+import { fakeClient, setReactActEnvironment } from "../helpers/typed-fakes";
 
 type Req = Record<string, unknown>;
 const H1 = "a".repeat(64);
@@ -23,14 +23,14 @@ function makeView(servers: ExternalMcpServerView[], over: Partial<ExternalMcpVie
 async function mount(component: unknown, props: Record<string, unknown>) {
   const el = document.createElement("div");
   const root = createRoot(el);
-  (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  setReactActEnvironment(true);
   await act(async () => root.render(createElement(component as ComponentType<Record<string, unknown>>, props)));
   await act(async () => {});
   return {
     el,
     done: async () => {
       await act(async () => root.unmount());
-      (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+      setReactActEnvironment(false);
     },
   };
 }
@@ -51,13 +51,13 @@ describe("BotExternalMcp UI", () => {
     ]);
     const m = await mount(BotExternalMcp, {
       botId: "EXT1", lang: "en", onProblem: () => {},
-      client: {
-        request: async (cmd: Req) => {
+      client: fakeClient(
+        async (cmd: Req) => {
           calls.push(cmd);
           if (cmd.type === "externalMcp.setBot" && cmd.name === "tampermonkey") enabled = cmd.on === true;
           return currentView();
         },
-      } as unknown as Client,
+      ),
     });
     try {
       expect(m.el.textContent).toContain("tampermonkey");
@@ -99,13 +99,13 @@ describe("BotExternalMcp UI", () => {
     ]);
     const m = await mount(BotExternalMcp, {
       botId: "EXT1", lang: "en", onProblem: () => {},
-      client: {
-        request: async (cmd: Req) => {
+      client: fakeClient(
+        async (cmd: Req) => {
           calls.push(cmd);
           if (cmd.type === "externalMcp.setBot" && cmd.name === "projtool" && cmd.on) state = "active";
           return view();
         },
-      } as unknown as Client,
+      ),
     });
     try {
       expect(m.el.textContent).toContain(words.changedTag);
@@ -130,13 +130,13 @@ describe("BotExternalMcp UI", () => {
     ]);
     const m = await mount(BotExternalMcp, {
       botId: "EXT1", lang: "en", onProblem: () => {},
-      client: {
-        request: async (cmd: Req) => {
+      client: fakeClient(
+        async (cmd: Req) => {
           calls.push(cmd);
           if (cmd.type === "externalMcp.setBot") return new Promise((resolve) => { release = resolve; });
           return base;
         },
-      } as unknown as Client,
+      ),
     });
     try {
       const box = toggle(m.el, words.toggle("tampermonkey", "claude-user"))!;
@@ -150,12 +150,12 @@ describe("BotExternalMcp UI", () => {
     const problems: (string | null)[] = [];
     const mErr = await mount(BotExternalMcp, {
       botId: "EXT1", lang: "en", onProblem: (p: string | null) => problems.push(p),
-      client: {
-        request: async (cmd: Req) => {
+      client: fakeClient(
+        async (cmd: Req) => {
           if (cmd.type === "externalMcp.setBot") throw new Error("Server configuration changed on disk.");
           return base;
         },
-      } as unknown as Client,
+      ),
     });
     try {
       await click(toggle(mErr.el, words.toggle("tampermonkey", "claude-user")));
@@ -167,7 +167,7 @@ describe("BotExternalMcp UI", () => {
     expect(isExternalMcpView({ engineDefaults: {} })).toBe(false);
     const mInvalid = await mount(BotExternalMcp, {
       botId: "EXT1", lang: "en", onProblem: () => {},
-      client: { request: async () => ({ engineDefaults: {} }) } as unknown as Client,
+      client: fakeClient(async () => ({ engineDefaults: {} })),
     });
     try {
       expect(mInvalid.el.textContent).toBe("");
@@ -183,15 +183,15 @@ describe("BotExternalMcp UI", () => {
     ]);
     for (const [engines, shown] of [[["claude"], true], [["codex", "claude"], true], [["codex"], false], [["agy"], false]] as const) {
       const m = await mount(BotSettings, {
-        bot: { id: "EXT1", heads: engines } as unknown as Record<string, unknown>,
+        bot: { id: "EXT1", heads: engines },
         settings: settingsView({}),
-        client: {
-          request: async (cmd: Req) => {
+        client: fakeClient(
+          async (cmd: Req) => {
             if (cmd.type === "bot.settings") return botView([...engines]);
             if (cmd.type === "externalMcp.view") return mcpView;
             return { models: [], status: "error", source: "", message: "x" };
           },
-        } as unknown as Client,
+      ),
       });
       try {
         expect(!!toggle(m.el, words.toggle("tampermonkey", "claude-user")), engines.join("+")).toBe(shown);
@@ -202,11 +202,11 @@ describe("BotExternalMcp UI", () => {
 
     const zh = await mount(BotExternalMcp, {
       botId: "EXT1", lang: "zh-Hant", onProblem: () => {},
-      client: {
-        request: async () => makeView([
+      client: fakeClient(
+        async () => makeView([
           { name: "tampermonkey", source: "claude-user", transport: "stdio", summary: "npx tm", envKeys: [], headerKeys: [], enabled: true, trustState: "changed", configHash: H2 },
         ]),
-      } as unknown as Client,
+      ),
     });
     try {
       expect(zh.el.textContent).toContain("外部 MCP");
