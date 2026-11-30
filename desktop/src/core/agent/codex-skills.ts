@@ -2,13 +2,15 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { HILLCLIMB_SKILL } from "../plugins/engine-skills";
 import { resolveExecutable } from "../process/executable";
 import { processTreeAdapter, type ProcessTreeAdapter } from "../process/tree";
+import { JsonRpcPeer, stdioTransport } from "./jsonrpc-peer";
 import { childEnvironment } from "./runner";
 
 export const codexHome = (env: NodeJS.ProcessEnv, home: string) => resolve(env.CODEX_HOME || join(home, ".codex"));
+// The probe reads a skill inventory; one line past 4 MiB is not one.
+const MAX_LINE_BYTES = 4 * 1024 * 1024;
 export const CODEX_SKILLS_LIST = "skills/list";
 export const CODEX_SKILLS_MOUNT = "skills/extraRoots/set";
 
@@ -79,47 +81,47 @@ export async function discoverCodexSkills(command: string, roots: readonly strin
     const spawn = options.spawn ?? adapter.spawn.bind(adapter);
     const proc = spawn(resolveExecutable(command, launchEnv), ["app-server", "-c", `log_dir=${JSON.stringify(profile)}`], { env: launchEnv, cwd: profile });
     const child = proc.child;
-    const lines = createInterface({ input: child.stdout });
     try {
       return await new Promise<CodexSkillInventory | null>((done) => {
         let native: Set<string> | null = null;
-        let bytes = 0;
         let settled = false;
         const finish = (result: CodexSkillInventory | null) => {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
-          lines.close();
+          peer.close("finished");
           done(result);
         };
         const timer = setTimeout(() => finish(null), options.timeoutMs ?? 4_000);
-        const send = (method: string, id?: number, params?: object) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+        // Garbage, an over-cap line or a reply nobody asked for means the probe failed: never a default inventory.
+        const peer = new JsonRpcPeer(stdioTransport(child), {
+          maxLineBytes: MAX_LINE_BYTES,
+          onOversize: () => finish(null),
+          onMalformed: () => finish(null),
+          onUnmatched: msg => { if (typeof msg.id === "number") finish(null); },
+        });
         child.once("error", () => finish(null));
         child.once("close", () => finish(null));
         child.stdin.once("error", () => finish(null));
         child.stderr.resume();
-        child.stdout.prependListener("data", chunk => { bytes += chunk.length; if (bytes > 4 * 1024 * 1024) finish(null); });
-        lines.on("line", line => {
-          if (settled) return;
-          let msg;
-          try { msg = JSON.parse(line); } catch { finish(null); return; }
-          if (msg?.id === 1 && !msg.error) {
-            send("initialized");
-            send(CODEX_SKILLS_LIST, 2, { cwds: [profile] });
-          } else if (msg?.id === 2 && (native = enabledFiles(msg.result))) {
+        // Each step is sent from the callback of the one before, in the order the replies are read.
+        peer.requestWith("initialize", { clientInfo: { name: "botling_skills", version: "1" }, capabilities: { experimentalApi: true } }, {}, (error) => {
+          if (error) { finish(null); return; }
+          peer.notify("initialized");
+          peer.requestWith(CODEX_SKILLS_LIST, { cwds: [profile] }, {}, (listError, listed) => {
+            if (listError || !(native = enabledFiles(listed))) { finish(null); return; }
             const common = codexSharedRoot(roots);
-            const extraRoots = common ? codexExtraRoots(roots, common, msg.result) : roots;
-            if (extraRoots.length) send(CODEX_SKILLS_MOUNT, 3, { extraRoots });
-            else finish({ native, mounted: new Set() });
-          } else if (msg?.id === 3 && native) {
-            if (msg.error) finish({ native, mounted: new Set() });
-            else send(CODEX_SKILLS_LIST, 4, { cwds: [profile], forceReload: true });
-          } else if (msg?.id === 4 && native) {
-            const mounted = enabledFiles(msg.result);
-            finish(mounted ? { native, mounted } : null);
-          } else if (typeof msg?.id === "number") finish(null);
+            const extraRoots = common ? codexExtraRoots(roots, common, listed) : roots;
+            if (!extraRoots.length) { finish({ native, mounted: new Set() }); return; }
+            peer.requestWith(CODEX_SKILLS_MOUNT, { extraRoots }, {}, (mountError) => {
+              if (mountError) { finish({ native: native!, mounted: new Set() }); return; }
+              peer.requestWith(CODEX_SKILLS_LIST, { cwds: [profile], forceReload: true }, {}, (reloadError, reloaded) => {
+                const mounted = reloadError ? null : enabledFiles(reloaded);
+                finish(mounted ? { native: native!, mounted } : null);
+              });
+            });
+          });
         });
-        send("initialize", 1, { clientInfo: { name: "botling_skills", version: "1" }, capabilities: { experimentalApi: true } });
       });
     } finally { await proc.terminate({ graceMs: 200 }); }
   } catch { return null; }

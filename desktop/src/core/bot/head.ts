@@ -66,7 +66,7 @@ export class BotHead {
   private newTurn(origin: Origin, words: string, userId: string | null, ids?: PresetTurnIds): Turn { return this.host.newTurn(origin, words, userId, ids); }
   private next() { this.host.next(); }
   private onExit(head: AgentHead, exit: HeadExit) {
-    if (exit.groupUnconfirmed && head instanceof AgyAcpHead) this.retiringAcp = head;
+    if (exit.groupUnconfirmed && head.groupConfirmedGone) this.retiringAcp = head;
     this.host.onExit(head, exit);
   }
   private onItem(head: AgentHead, item: CodexItem) { this.host.onItem(head, item); }
@@ -87,7 +87,7 @@ export class BotHead {
 
   // ---- Fields owned here (`Bot` reads and writes them through accessors) ----
   head: AgentHead | null = null;
-  private retiringAcp?: AgyAcpHead;
+  private retiringAcp?: AgentHead;
   startupActive = false;
   /** Tidying memory.md before it sleeps. */
   tidying = false;
@@ -167,11 +167,11 @@ export class BotHead {
   ensureHead(): AgentHead {
     this.requireEngineRoute(this.engine, this.owner.engine);
     if (this.retiringAcp) {
-      if (!this.retiringAcp.groupConfirmedGone()) throw new Error(AGY_GROUP_UNCONFIRMED);
+      if (!this.retiringAcp.groupConfirmedGone?.()) throw new Error(AGY_GROUP_UNCONFIRMED);
       this.options.ledger.forget(this.retiringAcp.pid);
       this.retiringAcp = undefined;
     }
-    if (this.head instanceof AgyAcpHead && this.head.retiring) throw new Error("ACP is stopping. Wait for process group exit.");
+    if (this.head?.retiring) throw new Error("ACP is stopping. Wait for process group exit.");
     if (this.head?.running) return this.head;
     if (this.shuttingDown) throw new ContractError("core_unavailable", "The core is shutting down.");
     if (this.host.settings.retiringHead) throw new ContractError("conflict", "The previous head's process tree has not finished.");
@@ -252,7 +252,7 @@ export class BotHead {
     if (this.engine !== "claude") this.syncWorkerOwners();
     this.sessionCost = { last: 0 };
     // ACP registers before its first RPC and takes ownership of registration failure itself.
-    if (head.pid > 0 && !(head instanceof AgyAcpHead)) {
+    if (head.pid > 0 && !head.capabilities.registersOwnPid) {
       try { this.options.ledger.record(head.pid); }
       catch { this.log(`could not record head pid ${head.pid} for crash cleanup`); }
     }

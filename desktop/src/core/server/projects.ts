@@ -1,5 +1,5 @@
-// M7-S62: `CoreProjects` cut out of `Core` (core/server.ts). The project list: add a project, the bot requests about projects and the 1.x import. Same bridge convention as `CoreWatch` (core/server/watch.ts, in its header): a
-// block of one-line forwarders to `host` first, then the members as they were in `Core`, byte for byte.
+// M7-S62: `CoreProjects` cut out of `Core` (core/server.ts). The project list: add a project, the bot requests about projects and the 1.x import. Same convention as `CoreWatch` (core/server/watch.ts, in its header): what it
+// borrows from `Core` is the narrow `ProjectsHost` below, used as `this.host.x`; then the members as they were in `Core`, byte for byte.
 import { appNote, NOTE_PROJECT_LIST_CHANGED, projectsAdded, projectsDeclined } from "../prompt-arch/notes";
 import type { Core } from "../server";
 import { ProjectFiles } from "../project-files";
@@ -15,24 +15,26 @@ import { projectProfile, type BotProfile } from "../store/workspace";
 import { maintainerProfile } from "../maintainer";
 import { type BotRequest } from "../reply";
 
-export class CoreProjects {
-  constructor(private readonly host: Core) {}
+/** What `CoreProjects` borrows from `Core`: exactly these members (`Core` passes itself; the type is the narrow interface). */
+export type ProjectsHost = Readonly<Pick<Core,
+  | "agentTag"
+  | "attach"
+  | "botRequested"
+  | "bots"
+  | "log"
+  | "mainBot"
+  | "maintainerId"
+  | "options"
+  | "profiles"
+  | "removeBotRequested"
+  | "removeSubBotRequested"
+  | "seedEngineDefaults"
+  | "showOpenQuestion"
+  | "subBotRequested"
+>>;
 
-  // The bridge: everything this class borrows from `Core`.
-  private agentTag(...a: Parameters<Core["agentTag"]>) { return this.host.agentTag(...a); }
-  private attach(...a: Parameters<Core["attach"]>) { return this.host.attach(...a); }
-  private botRequested(...a: Parameters<Core["botRequested"]>) { return this.host.botRequested(...a); }
-  private get bots() { return this.host.bots; }
-  private log(...a: Parameters<Core["log"]>) { return this.host.log(...a); }
-  private mainBot(...a: Parameters<Core["mainBot"]>) { return this.host.mainBot(...a); }
-  private get maintainerId() { return this.host.maintainerId; }
-  private get options() { return this.host.options; }
-  private get profiles() { return this.host.profiles; }
-  private removeBotRequested(...a: Parameters<Core["removeBotRequested"]>) { return this.host.removeBotRequested(...a); }
-  private removeSubBotRequested(...a: Parameters<Core["removeSubBotRequested"]>) { return this.host.removeSubBotRequested(...a); }
-  private seedEngineDefaults(...a: Parameters<Core["seedEngineDefaults"]>) { return this.host.seedEngineDefaults(...a); }
-  private showOpenQuestion(...a: Parameters<Core["showOpenQuestion"]>) { return this.host.showOpenQuestion(...a); }
-  private subBotRequested(...a: Parameters<Core["subBotRequested"]>) { return this.host.subBotRequested(...a); }
+export class CoreProjects {
+  constructor(private readonly host: ProjectsHost) {}
 
   imported: ImportView | null = null;
 
@@ -48,15 +50,15 @@ export class CoreProjects {
   addProject(path: string): { botId: string; added: boolean } {
     const folder = folderPath(path);
     if (!folder || !existsSync(folder) || !statSync(folder).isDirectory()) throw new ContractError("not_found", `There is no folder at ${path}.`);
-    const existing = this.profiles.find((profile) => profile.role !== "main" && !profile.parent && profile.folder === folder);
+    const existing = this.host.profiles.find((profile) => profile.role !== "main" && !profile.parent && profile.folder === folder);
     if (existing) return { botId: existing.id, added: false };
     const id = randomUUID().toUpperCase();
-    const row = { id, name: defaultName(folder), folder, avatar: nextAvatar(this.profiles.filter((profile) => profile.role !== "main" && profile.id !== this.maintainerId).map((profile) => profile.avatar)) };
+    const row = { id, name: defaultName(folder), folder, avatar: nextAvatar(this.host.profiles.filter((profile) => profile.role !== "main" && profile.id !== this.host.maintainerId).map((profile) => profile.avatar)) };
     prepareNotesFolder(folder);
-    this.seedEngineDefaults(id);
-    saveProjectRow(this.options.dataDir, row);
-    this.attach(projectProfile(this.options.dataDir, { id, name: row.name, folder: folderURLText(folder), avatar: row.avatar }));
-    this.log(`added project ${row.name} (${folder})`);
+    this.host.seedEngineDefaults(id);
+    saveProjectRow(this.host.options.dataDir, row);
+    this.host.attach(projectProfile(this.host.options.dataDir, { id, name: row.name, folder: folderURLText(folder), avatar: row.avatar }));
+    this.host.log(`added project ${row.name} (${folder})`);
     return { botId: id, added: true };
   }
 
@@ -72,15 +74,15 @@ export class CoreProjects {
     const later: (() => void)[] = [];
     const rest: BotRequest[] = [];
     for (const request of requests) {
-      if (request.kind === "newBot") { if (main || bot.id === this.maintainerId) later.push(() => this.botRequested(request.name, request.job, main ? null : bot.profile.name)); }
-      else if (request.kind === "openQuestion") { if (main) later.push(() => this.showOpenQuestion(request.from)); }
-      else if (request.kind === "subBot") later.push(() => { void this.subBotRequested(bot, request); });
-      else if (request.kind === "removeSubBot") later.push(() => { void this.removeSubBotRequested(bot, request); });
-      else if (request.kind === "removeBot") later.push(() => this.removeBotRequested(bot, request));
-      else if (request.kind === "agentMessage" || request.kind === "agentStop") later.push(() => { void this.agentTag(bot, request); });
+      if (request.kind === "newBot") { if (main || bot.id === this.host.maintainerId) later.push(() => this.host.botRequested(request.name, request.job, main ? null : bot.profile.name)); }
+      else if (request.kind === "openQuestion") { if (main) later.push(() => this.host.showOpenQuestion(request.from)); }
+      else if (request.kind === "subBot") later.push(() => { void this.host.subBotRequested(bot, request); });
+      else if (request.kind === "removeSubBot") later.push(() => { void this.host.removeSubBotRequested(bot, request); });
+      else if (request.kind === "removeBot") later.push(() => this.host.removeBotRequested(bot, request));
+      else if (request.kind === "agentMessage" || request.kind === "agentStop") later.push(() => { void this.host.agentTag(bot, request); });
       else rest.push(request);
     }
-    if (later.length) setImmediate(() => { for (const act of later) { try { act(); } catch (error) { this.log(`request: ${(error as Error).message}`); } } });
+    if (later.length) setImmediate(() => { for (const act of later) { try { act(); } catch (error) { this.host.log(`request: ${(error as Error).message}`); } } });
     return this.newProjectRequests(bot, rest);
   }
 
@@ -92,7 +94,7 @@ export class CoreProjects {
     if (bot.profile.role !== "main") return requests.filter((request) => request.kind !== "newProject");
     const main = bot;
     const home = homedir();
-    const own = resolvePath(this.options.dataDir);
+    const own = resolvePath(this.host.options.dataDir);
     const adding: { folder: string; task: string }[] = [];
     const missing: string[] = [];
     const tooBroad: string[] = [];
@@ -120,9 +122,9 @@ export class CoreProjects {
       const folder = folderPath(path);
       if (!folder || !existsSync(folder) || !statSync(folder).isDirectory()) { missing.push(path); continue; }
       if (folder === "/" || folder === home || folder === own || folder.startsWith(own + "/")) { tooBroad.push(folder); continue; }
-      const existing = this.profiles.find((profile) => profile.role !== "main" && !profile.parent && profile.folder === folder);
+      const existing = this.host.profiles.find((profile) => profile.role !== "main" && !profile.parent && profile.folder === folder);
       if (existing) {
-        if (task) { try { this.bots.get(existing.id)?.relay(task); } catch { /* read-only */ } }
+        if (task) { try { this.host.bots.get(existing.id)?.relay(task); } catch { /* read-only */ } }
         handed.push(existing.name);
         continue;
       }
@@ -165,7 +167,7 @@ export class CoreProjects {
   private answerProjects(question: string, add: boolean) {
     const folders = this.projectQuestions.get(question);
     this.projectQuestions.delete(question);
-    const main = this.mainBot();
+    const main = this.host.mainBot();
     if (!folders || !main) return;
     const paths = folders.map((entry) => entry.folder).join(", ");
     if (!add) { main.queueNote(projectsDeclined(paths)); return; }
@@ -173,10 +175,10 @@ export class CoreProjects {
     for (const { folder, task } of folders) {
       try {
         const { botId } = this.addProject(folder);
-        names.push(this.bots.get(botId)!.profile.name);
-        if (task) this.bots.get(botId)?.relay(task);
+        names.push(this.host.bots.get(botId)!.profile.name);
+        if (task) this.host.bots.get(botId)?.relay(task);
       } catch (error) {
-        this.log(`adding ${folder}: ${(error as Error).message}`);
+        this.host.log(`adding ${folder}: ${(error as Error).message}`);
       }
     }
     if (!names.length) { main.appNotice(`Couldn't add ${paths} as ${folders.length === 1 ? "a project" : "projects"}.`); return; }
@@ -196,52 +198,52 @@ export class CoreProjects {
   projectBriefing(): string {
     const row = (profile: BotProfile, about: string): BriefingRow => ({
       name: profile.name, about, memory: join(profile.folder, profile.memoryPath), inbox: join(profile.folder, ".bot", "inbox.md"),
-      question: this.bots.get(profile.id)?.guests.openQuestion()?.text ?? null,
+      question: this.host.bots.get(profile.id)?.guests.openQuestion()?.text ?? null,
     });
-    const maintainer = this.profiles.find((profile) => profile.id === this.maintainerId) ?? maintainerProfile(this.options.dataDir, "", this.maintainerId);
+    const maintainer = this.host.profiles.find((profile) => profile.id === this.host.maintainerId) ?? maintainerProfile(this.host.options.dataDir, "", this.host.maintainerId);
     return projectBriefingText({
-      projects: this.profiles.filter((profile) => profile.role === "manager" && profile.id !== this.maintainerId).map((profile) => row(profile, `folder ${profile.folder}`)),
-      bots: this.profiles.filter((profile) => profile.role === "bot" && !profile.parent).map((profile) => row(profile, firstLine(profile.job ?? ""))),
+      projects: this.host.profiles.filter((profile) => profile.role === "manager" && profile.id !== this.host.maintainerId).map((profile) => row(profile, `folder ${profile.folder}`)),
+      bots: this.host.profiles.filter((profile) => profile.role === "bot" && !profile.parent).map((profile) => row(profile, firstLine(profile.job ?? ""))),
       maintainer: row(maintainer, "plugin-library extensions and in-chat components only"),
     });
   }
 
   /** An awake main bot hears about bots made or removed with its next message (`briefAwakeMainBot`). */
   briefAwakeMainBot() {
-    this.mainBot()?.queueNote(NOTE_PROJECT_LIST_CHANGED + this.projectBriefing());
+    this.host.mainBot()?.queueNote(NOTE_PROJECT_LIST_CHANGED + this.projectBriefing());
   }
 
   /** Hands what the main bot wrote into an inbox.md to that bot, emptying the file (`deliverInboxes`). */
   deliverInboxes() {
-    if (!this.mainBot()) return;
-    for (const profile of this.profiles) {
+    if (!this.host.mainBot()) return;
+    for (const profile of this.host.profiles) {
       // A sub bot shares its project bot's folder, so that folder's inbox is the project bot's alone.
       if (profile.role === "main" || profile.parent || profile.problem) continue;
       const file = join(profile.folder, ".bot", "inbox.md");
       let text: string;
       try { text = readFileSync(file, "utf8"); } catch { continue; }
       if (!text.trim()) continue;
-      const bot = this.bots.get(profile.id);
+      const bot = this.host.bots.get(profile.id);
       if (!bot) continue;
       // Handed over first, then emptied: a bot that cannot take it now (read-only, closing) keeps it for later.
-      try { bot.relay(text); } catch (error) { this.log(`inbox of ${profile.name} kept: ${(error as Error).message}`); continue; }
-      try { writeFileSync(file, ""); } catch (error) { this.log(`inbox of ${profile.name} not emptied: ${(error as Error).message}`); }
+      try { bot.relay(text); } catch (error) { this.host.log(`inbox of ${profile.name} kept: ${(error as Error).message}`); continue; }
+      try { writeFileSync(file, ""); } catch (error) { this.host.log(`inbox of ${profile.name} not emptied: ${(error as Error).message}`); }
     }
   }
 
   importOnce() {
-    const source = this.options.importFrom;
-    const root = this.options.dataDir;
+    const source = this.host.options.importFrom;
+    const root = this.host.options.dataDir;
     if (source && needsImport(root)) {
       if (looksLike1x(source)) {
         try {
           const report = importFrom1x(source, root);
-          this.log(`imported ${report.bots.length} bot(s) and ${report.messages} message(s) from ${source} (read-only); skipped ${report.skipped.length}`);
+          this.host.log(`imported ${report.bots.length} bot(s) and ${report.messages} message(s) from ${source} (read-only); skipped ${report.skipped.length}`);
         } catch (error) {
-          this.log(`import from ${source} failed: ${(error as Error).message}`);
+          this.host.log(`import from ${source} failed: ${(error as Error).message}`);
         }
       } else {
-        this.log(`nothing to import: ${source} is not a Botling 1.x data folder`);
+        this.host.log(`nothing to import: ${source} is not a Botling 1.x data folder`);
       }
     }
     const report = importRecord(root);

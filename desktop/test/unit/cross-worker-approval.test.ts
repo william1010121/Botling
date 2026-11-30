@@ -13,16 +13,20 @@ import { launchSettings } from "../../src/core/settings";
 import { tempDir, until } from "../helpers";
 
 const children = vi.hoisted(() => [] as { config:AgyConfig; handlers:HeadHandlers; answer: ReturnType<typeof vi.fn> }[]);
-vi.mock("../../src/core/agent/agy-acp", async original => ({
+vi.mock("../../src/core/agent/agy-acp", async original => {
+  const { HEAD_CAPABILITIES } = await import("../../src/core/agent/head-adapter");
+  return {
   ...await original<typeof import("../../src/core/agent/agy-acp")>(),
   AgyAcpHead: class {
+    readonly engine = "agy" as const; readonly capabilities = HEAD_CAPABILITIES.agy;
     answer = vi.fn();
     constructor(readonly config:AgyConfig,readonly handlers:HeadHandlers){ children.push(this); }
     start(){ this.handlers.onItem({kind:"init",sessionId:this.config.sessionId}); }
     send(){}
     async terminate(){ return {killed:[],forced:false}; }
   },
-}));
+  };
+});
 afterEach(()=>{children.length=0;});
 
 it("relays an ACP worker's exact input through the Codex owner's Allow card and refuses altered input", async () => {

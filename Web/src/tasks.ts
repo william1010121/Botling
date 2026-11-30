@@ -6,6 +6,7 @@
 // to the one pressed; pressing a task shows its last lines of output, which the app reads (`taskOutput`
 // action with the id of the message that started it, answered by `ccb.taskOutput`).
 import { post } from "./bridge";
+import { parseCronFields } from "./cron-fields";
 import { t, type Key } from "./i18n";
 import type { TaskChipView } from "./types";
 
@@ -111,47 +112,9 @@ export function until(ms: number): string {
   return t("tasks.inDays", { n: Math.round(hours / 24) });
 }
 
-interface Cron {
-  minutes: Set<number>;
-  hours: Set<number>;
-  days: Set<number>;
-  months: Set<number>;
-  weekdays: Set<number>;
-  daysRestricted: boolean;
-  weekdaysRestricted: boolean;
-}
-
-/** A cron field ("*", "5", "1-5", "1,3", "*\/15", "0-30/10") as its values; null if it is not one. */
-function cronValues(field: string, low: number, high: number): Set<number> | null {
-  const values = new Set<number>();
-  for (const part of field.split(",")) {
-    const [range, stepText] = part.split("/");
-    const step = stepText === undefined ? 1 : Number(stepText);
-    if (!Number.isInteger(step) || step <= 0) return null;
-    let from: number;
-    let to: number;
-    if (range === "*") [from, to] = [low, high];
-    else if (range.includes("-")) [from, to] = range.split("-").map(Number) as [number, number];
-    else [from, to] = [Number(range), stepText === undefined ? Number(range) : high];
-    if (!Number.isInteger(from) || !Number.isInteger(to) || from < low || to > high || from > to) return null;
-    for (let value = from; value <= to; value += step) values.add(value);
-  }
-  return values.size ? values : null;
-}
-
-function parseCron(text: string): Cron | null {
-  const fields = text.trim().split(/\s+/);
-  if (fields.length !== 5) return null;
-  const sets = [cronValues(fields[0], 0, 59), cronValues(fields[1], 0, 23), cronValues(fields[2], 1, 31), cronValues(fields[3], 1, 12), cronValues(fields[4], 0, 7)];
-  if (sets.some((set) => !set)) return null;
-  const [minutes, hours, days, months, weekdays] = sets as Set<number>[];
-  if (weekdays.has(7)) weekdays.add(0);
-  return { minutes, hours, days, months, weekdays, daysRestricted: fields[2] !== "*", weekdaysRestricted: fields[4] !== "*" };
-}
-
 /** The first minute after `now` (local time) when a cron line runs, within a year; null if none or not a cron line. */
 export function nextCronFire(text: string, now: number): number | null {
-  const cron = parseCron(text);
+  const cron = parseCronFields(text);
   if (!cron) return null;
   const time = new Date(now);
   time.setSeconds(0, 0);
@@ -190,11 +153,10 @@ function hhmm(hour: number, minute: number): string {
 
 /** A cron line in words: "Every 30 min", "Hourly at :07", "Daily 09:00", "Weekdays 09:00", "Every Mon, Thu 18:30", "10/22 09:00"; the line itself when it is not that simple. */
 export function describeCron(text: string): string {
-  const cron = parseCron(text);
+  const cron = parseCronFields(text);
   if (!cron) return text;
-  const fields = text.trim().split(/\s+/);
-  const [minute, hour, day, month, weekday] = fields;
-  const one = (set: Set<number>) => (set.size === 1 ? [...set][0] : null);
+  const { minute, hour, dom: day, month, dow: weekday } = cron;
+  const one = (set: ReadonlySet<number>) => (set.size === 1 ? [...set][0] : null);
   const allDays = day === "*" && month === "*" && weekday === "*";
   const step = /^\*\/(\d+)$/;
   if (step.test(minute) && hour === "*" && allDays) return t("tasks.cronEveryMinutes", { n: minute.match(step)![1] });
@@ -210,7 +172,7 @@ export function describeCron(text: string): string {
     if (weekday === "*") return t("tasks.cronDaily", { at });
     if (weekday === "1-5") return t("tasks.cronWeekdays", { at });
     if (weekday === "0,6" || weekday === "6,0" || weekday === "6-7") return t("tasks.cronWeekends", { at });
-    const days = [...cron.weekdays].filter((d) => d !== 7).sort((a, b) => a - b);
+    const days = [...cron.weekdays].sort((a, b) => a - b);
     const names = weekdayNames();
     return t("tasks.cronWeekly", { days: days.map((d) => names[d]).join(t("tasks.listSeparator")), at });
   }

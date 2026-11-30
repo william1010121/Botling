@@ -2,7 +2,7 @@
 // save over a newer file on disk refused (so a bot's edit is never overwritten), and changes on disk told once.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { tempDir, until } from "../helpers";
 import { NoteWatcher, notePath, readNote, writeNote } from "../../src/core/bot-note";
 
@@ -121,14 +121,19 @@ describe("NoteWatcher", () => {
     watcher.watch("B1", file, mtime);
     const ours = writeNote(file, "from the editor", mtime);
     if (ours.saved) watcher.watch("B1", file, ours.mtime);
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(heard).toEqual([]);
     writeFileSync(file, "from the bot");
     const later = Date.now() / 1000 + 5;
     utimesSync(file, later, later);
-    await until(() => heard.length > 0);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(heard).toEqual([["B1", expect.any(Number)]]);
+    await until(() => heard.length > 0, { what: "the bot's change" });
+    // The first thing told is the bot's change (stamped 5 s ahead), not the editor's own save before it.
+    expect(heard[0][1]).toBeGreaterThan(Date.now() + 1_000);
+    // A second change is the marker that comes after any repeat of the first: told once means the next thing heard is it.
+    const next = later + 5;
+    writeFileSync(file, "from the bot again");
+    utimesSync(file, next, next);
+    await until(() => heard.length > 1, { what: "the second change" });
+    expect(heard).toEqual([["B1", expect.any(Number)], ["B1", expect.any(Number)]]);
+    expect(heard[1][1]).toBeGreaterThan(heard[0][1]!);
   });
 
   it("tells a removed note as null, and stops when unwatched", async () => {
@@ -142,8 +147,14 @@ describe("NoteWatcher", () => {
     expect(heard).toEqual([["B1", null]]);
     watcher.unwatch("B1");
     writeFileSync(file, "again");
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(heard).toHaveLength(1);
+    // A change to another bot's note, made after the unwatched one, is the marker: it is told, the unwatched one was not.
+    const other = join(dirname(file), "other.md");
+    watcher.watch("B2", other, readNote(other).mtime);
+    writeFileSync(other, "changed");
+    const later = Date.now() / 1000 + 5;
+    utimesSync(other, later, later);
+    await until(() => heard.length > 1, { what: "the other note's change" });
+    expect(heard).toEqual([["B1", null], ["B2", expect.any(Number)]]);
     expect(existsSync(file)).toBe(true);
   });
 

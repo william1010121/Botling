@@ -3,6 +3,8 @@
 // copy of the cron words; Web/test/routine-words.test.ts holds the two together in English). English only, pure, no DOM.
 // Times are the viewer's own; the zone a routine was set in is named beside them, never converted away.
 
+import { parseCronFields } from "./cron-fields";
+
 /** What these words need of a routine (a `RoutineView` of the contract, a `RoutineRow` of the plugin api). */
 export interface RoutineLike {
   kind: "once" | "recurring" | "legacy";
@@ -82,59 +84,40 @@ export function zoneName(routine: Pick<RoutineLike, "timezone">): string | null 
   return routine.timezone.split("/").pop()!.replace(/_/g, " ");
 }
 
-/** A cron field's values (a star, "5", "1-5", "1,3", a star with a step), or null when it is not one. */
-function values(field: string, low: number, high: number): number[] | null {
-  const out = new Set<number>();
-  for (const part of field.split(",")) {
-    const match = /^(?:\*|(\d+)(?:-(\d+))?)(?:\/(\d+))?$/.exec(part);
-    if (!match) return null;
-    const from = match[1] === undefined ? low : Number(match[1]);
-    const to = match[1] === undefined ? high : match[2] === undefined ? (match[3] === undefined ? from : high) : Number(match[2]);
-    const step = match[3] === undefined ? 1 : Number(match[3]);
-    if (step < 1 || from < low || to > high || from > to) return null;
-    for (let value = from; value <= to; value += step) out.add(value);
-  }
-  return [...out].sort((a, b) => a - b);
-}
-
 /**
  * Five cron fields in words, the same words the chat page's background-work row uses in English (Web/src/tasks.ts describeCron):
  * "Every 30 min", "Hourly at :07", "Daily 09:00", "Weekdays 09:00", "Every Mon, Thu 18:30", "10/22 09:00"; the fields themselves otherwise.
  */
 export function cronWords(cron: string): string {
-  const fields = cron.trim().split(/\s+/);
-  if (fields.length !== 5) return cron;
-  const [minute, hour, dom, month, dow] = fields as [string, string, string, string, string];
+  const fields = parseCronFields(cron);
+  if (!fields) return cron;
+  const { minute, hour, dom, month, dow } = fields;
   const step = (field: string) => /^\*\/(\d+)$/.exec(field)?.[1];
   const allDays = dom === "*" && month === "*" && dow === "*";
   if (minute === "*" && hour === "*" && allDays) return "Every minute";
   if (step(minute) && hour === "*" && allDays) return `Every ${step(minute)} min`;
-  const minutes = values(minute, 0, 59);
-  const hours = values(hour, 0, 23);
-  if (!minutes || !hours || values(dom, 1, 31) === null || values(month, 1, 12) === null || values(dow, 0, 7) === null) return cron;
-  if (minutes.length !== 1) return cron;
-  if (hour === "*" && allDays) return `Hourly at :${pad(minutes[0]!)}`;
+  if (fields.minutes.size !== 1) return cron;
+  const only = (set: ReadonlySet<number>) => [...set][0]!;
+  if (hour === "*" && allDays) return `Hourly at :${pad(only(fields.minutes))}`;
   if (step(hour) && allDays) return `Every ${step(hour)} h`;
-  if (hours.length !== 1) return cron;
-  const at = `${pad(hours[0]!)}:${pad(minutes[0]!)}`;
+  if (fields.hours.size !== 1) return cron;
+  const at = `${pad(only(fields.hours))}:${pad(only(fields.minutes))}`;
   if (dom === "*" && month === "*") {
     if (dow === "*") return `Daily ${at}`;
     if (dow === "1-5") return `Weekdays ${at}`;
     if (dow === "0,6" || dow === "6,0" || dow === "6-7") return `Weekends ${at}`;
-    const days = [...new Set(values(dow, 0, 7)!.map((value) => value % 7))].sort((a, b) => a - b);
+    const days = [...fields.weekdays].sort((a, b) => a - b);
     return `Every ${days.map((value) => DAYS[value]).join(", ")} ${at}`;
   }
-  const dates = values(dom, 1, 31)!;
-  const months = values(month, 1, 12)!;
-  if (dates.length === 1 && months.length === 1 && dow === "*") return `${months[0]}/${dates[0]} ${at}`;
-  if (dates.length === 1 && month === "*" && dow === "*") return `Monthly on day ${dates[0]} ${at}`;
+  if (fields.days.size === 1 && fields.months.size === 1 && dow === "*") return `${only(fields.months)}/${only(fields.days)} ${at}`;
+  if (fields.days.size === 1 && month === "*" && dow === "*") return `Monthly on day ${only(fields.days)} ${at}`;
   return cron;
 }
 
 /** How often it runs, in words; a one-time routine is "One time". The cron fields win over the app's own phrase, so every place says it alike. */
 export function cadence(routine: Pick<RoutineLike, "kind" | "schedule" | "cron">): string {
   if (routine.kind === "once") return "One time";
-  const cron = routine.cron && routine.cron !== "@once" ? routine.cron : /^[\d*/,-]+(\s+[\d*/,-]+){4}$/.test(routine.schedule.trim()) ? routine.schedule : null;
+  const cron = routine.cron && routine.cron !== "@once" ? routine.cron : parseCronFields(routine.schedule) ? routine.schedule : null;
   return cron ? cronWords(cron) : routine.schedule;
 }
 

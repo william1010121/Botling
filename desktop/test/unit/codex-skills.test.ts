@@ -21,13 +21,13 @@ function world() {
   return { home, probe, clean };
 }
 
-function rpc(roots: string[] = []) {
+function rpc(roots: string[] = [], timeoutMs = 300) {
   const fixture = world();
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough() });
   child.on("error", () => {}); // A real failed spawn can send an error before its close.
   const terminate = vi.fn(async () => ({ killed: [], forced: false }));
   const result = fixture.probe("codex-fixture", roots, {
-    timeoutMs: 300,
+    timeoutMs,
     spawn: () => ({ pid: 0, child: child as unknown as ManagedProcess["child"], terminate }),
   });
   const send = (id: number, result: unknown, error?: object) => child.stdout.write(JSON.stringify({ id, result, error }) + "\n");
@@ -68,6 +68,17 @@ describe("isolated Codex skill probe", () => {
     child.stdout.write("malformed\n");
     send(2, list(native));
     expect(await result).toBeNull();
+    clean();
+  });
+
+  it("fails at once on a reply with an unknown numeric id, long before the timeout", async () => {
+    const { result, send, clean, terminate } = rpc([], 10_000);
+    send(1, {});
+    send(99, {}); // Nobody asked for id 99.
+    const stillPending = Symbol();
+    const tick = new Promise(resolve => setTimeout(() => resolve(stillPending), 1_000));
+    expect(await Promise.race([result, tick])).toBeNull();
+    expect(terminate).toHaveBeenCalledOnce();
     clean();
   });
 

@@ -1,7 +1,7 @@
 // M7-S83: characterization of the run life-cycle half of WorkerCore (launch, begin, ended, the queued start, the
 // slot limit, the report port callbacks). Written on the base commit, before the half moved to worker-core/lives.ts;
 // it reads only the shared output (items, saved records, adapter and port calls), so it holds on both sides of the move.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { CodexItem } from "../../src/core/agent/codex";
 import {
   WorkerCore, type CoordinatorPort, type RecoverResult, type RunHandle, type WorkerAdapter, type WorkerAdapterKind, type WorkerCoreOptions, type WorkerEvent,
@@ -147,7 +147,7 @@ describe("ended", () => {
     expect(store.get(task_id)).toMatchObject({ status: "done", cleanup: "pending" });
     expect(port.delivered).toEqual([]);
     finish();
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => { expect(store.get(task_id).cleanup).toBeUndefined(); expect(port.delivered).toHaveLength(1); }); // the cleanup ended and the report went out
     expect(store.get(task_id).cleanup).toBeUndefined();
     expect(port.delivered).toHaveLength(1);
   });

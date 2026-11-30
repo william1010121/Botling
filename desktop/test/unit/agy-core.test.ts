@@ -27,11 +27,15 @@ it('preserves failed resume identity and recovery across next message and restar
  expect(h.saved()).toMatchObject({agyConversation:session,agyRecovery:{state:'resume-required'}});
 });
 // A conversation the profile no longer holds (ACP -32002) never comes back: the message goes again on a new one, once.
-async function exitedWith(stderr:string,make:(b:any,head:any)=>any){
+async function exitedWith(stderr:string,make:(b:any,head:any)=>any,relaunch=true){
  const h=harness(),b=h.make(),head={pid:-1,running:false};(b as any).head=head;
  const turn=make(b,head);(b as any).turn=turn;
  (b as any).onExit(head,{code:null,signal:'SIGTERM',stderr,expected:false,silent:true});
- await new Promise(r=>setTimeout(r,50));return {h,turn};
+ // The retry starts a new agent through deliver(), which is async: wait for that launch.
+ if(relaunch)await until(()=>h.launches.length>0,{what:'the new conversation launch'});
+ // CS-08: fixed delay kept — proves that no launch happens; there is no event to wait for when nothing should start.
+ else await new Promise(r=>setTimeout(r,50));
+ return {h,turn};
 }
 const openTurn=(origin:string,guest=false)=>(b:any,head:any)=>{const t=b.newTurn(origin,'hello',null);t.open=true;t.head=head;t.sent=true;if(guest)t.guest=true;return t;};
 it('a conversation missing from the profile (-32002) restarts on a new one and sends the message again',async()=>{
@@ -46,7 +50,7 @@ it('a call-in turn (a guest) also moves to a new conversation when the old one i
 });
 it('any other failed resume keeps the conversation identity and does not start a new one',async()=>{
  for(const [stderr,origin] of [['ACP request failed (-32000). Conversation retained; check ACP authentication and availability.','user'],[AGY_CONVERSATION_GONE,'background']] as const){
-  const {h,turn}=await exitedWith(stderr,openTurn(origin));
+  const {h,turn}=await exitedWith(stderr,openTurn(origin),false);
   expect(turn.retried).toBeFalsy();expect(h.launches).toHaveLength(0);expect(h.saved()).toMatchObject({agyConversation:session});
  }
 });
