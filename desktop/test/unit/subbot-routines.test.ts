@@ -196,6 +196,8 @@ it.each([
 it("delivers a Codex routine once during a pending manual handover to Claude", async () => {
   const { root, profiles } = workspace();
   const bot = make(root, profiles.eeg, []);
+  // A switch only goes to an engine the bot's heads include (8591c5ddd); make() saves claude alone.
+  bot.headsSettings.engines = ["claude", "codex"];
   bot.settings.switchEngine("codex");
   bot.ensureHead();
   bot.settings.switchEngine("claude");
@@ -265,6 +267,8 @@ it("keeps the wake reservation when dispatch acceptance is uncertain", async () 
 it("sends the due routine to Codex after the old head exits before a pending switch", async () => {
   const { root, profiles } = workspace();
   const bot = make(root, profiles.eeg, []);
+  // A switch only goes to an engine the bot's heads include (8591c5ddd); make() saves claude alone.
+  bot.headsSettings.engines = ["claude", "codex"];
   bot.settings.switchEngine("codex");
   const old = bot.ensureHead();
   bot.settings.switchEngine("claude");
