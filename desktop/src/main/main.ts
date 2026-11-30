@@ -2,10 +2,10 @@ import { createChatDiagramRenderer, registerChatDiagramIpc } from "./chat-diagra
 import { isInlineVisualUrl } from "../editor-host-wire";
 // Electron main: thin. It owns windows, sessions and protocols, checks every IPC message (who sent
 // it and what it is), and relays the rest to the core process. It runs no agents and keeps no chat.
-import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeImage, nativeTheme, protocol, safeStorage, session, shell, net, type WebContents, type Session, type IpcMainEvent } from "electron";
+import { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, protocol, safeStorage, session, net, type WebContents, type Session } from "electron";
 import { dirname, join, normalize, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync, writeSync, existsSync } from "node:fs";
+import { pathToFileURL } from "node:url";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { isRequested as isShotRequested, withProbe } from "../core/component-shot";
 import { runShot, SHOT_HTML, SHOT_JS } from "./shot";
@@ -16,24 +16,22 @@ import {configureHiddenApp,hidden} from "./hidden-mode";
 import { permissionAllowed } from "./permissions";
 import { sealWithSafeStorage } from "./safe-seal";
 import {nativeEditorNavigation,hasNativeEditorHost,isNativeEditorHost,prepareNativeEditorHost,reloadNativeEditor,syncNativeEditorBackgrounds} from "./editor-host";
-import {windowPicture,shotFor} from "./window-shot";
+import { windowPicture } from "./window-shot";
 import {appMenuTemplate} from "./app-menu";
 import {bindingsFor} from "../contract/shortcuts";
 import { allowInlineVisualNavigation, CHAT_CSP, CHAT_FILES, preloadFiles, rendererFiles, rendererResponse } from "./renderer-loading";
 import { installShellStorageIpc } from "./shell-storage";
 import { autoUpdater } from "electron-updater";
 import { CHECK_EVERY_MS, updateChannel, Updater } from "./updates";
-import { linkOpenWay, markdownLinkPath, reportPreviewURL, shellReportNavigation } from "./report-preview";
-import { MARKDOWN_CSP, markdownPage, markdownResponse, markdownStyles } from "./markdown-page";
-import { pluginLinkRoute } from "../core/plugin-link";
+import { shellReportNavigation } from "./report-preview";
+import { MARKDOWN_CSP, markdownResponse, markdownStyles } from "./markdown-page";
 import { createBrowserHost, type BrowserHost } from "./browser-host";
 import { SiteToolStore } from "./site-tools";
 import { SITE_TOOLS_GUIDE_TEXT } from "./site-tools-guide";
 import { SITE_TOOLS_FOLDER } from "../core/site-tools-guard";
 import { BrowserBotHost } from "./browser-bot-host";
 import { parseBrowserBotRequest } from "../browser-bot";
-import { BROWSER_CHANNEL, isWebUrl, parseBrowserUp } from "../browser-wire";
-import { linkPdfPath } from "../main-v3/browser-pdf-v3";
+import { BROWSER_CHANNEL, parseBrowserUp } from "../browser-wire";
 import { previewResponse } from "./preview-response";
 import { reportNeedsMark, resolveReportTheme, themeHtml, type ReportTheme } from "./report-theme";
 import { themeSourceFor, windowBackground, type AppTheme } from "./app-theme";
@@ -45,18 +43,14 @@ import { checkReport } from "../core/plugins/check-report";
 import { INSPECT_FLAG, inspectReport } from "../core/plugins/inspect-report";
 import { ServerClient as CoreClient } from "../main-v3/server-client";
 import { readLockHolder } from "../core/store/data-dir-lock";
-import { copyDoctorFix } from "./doctor-copy";
 import { CardPages } from "./card-pages";
 import { COMPONENT_CSP, PANEL_CSP, PREVIEW_CSP, PREVIEW_TYPES, tileNavigation, cardPreviewNavigation } from "./card-page";
 import { PAGE_COMPONENT, previewFile } from "../core/preview-url";
-import { linkDragTarget } from "./link-drag";
-import { attachmentFile, attachmentLine, attachmentTarget, cardImageToken } from "../contract/attachment-url";
-import { execFile } from "node:child_process";
-import { openWorkerFile } from "./worker-file";
-import {
-  MAIN_COMMANDS, PROTOCOL_VERSION, RENDERER_COMMANDS, errorResponse, okResponse, parseInbound,
-  type Command, type EventEnvelope, type ResponseEnvelope, type UpdateView,
-} from "../contract";
+import { attachmentLine, attachmentTarget, cardImageToken } from "../contract/attachment-url";
+import { PROTOCOL_VERSION, type EventEnvelope, type UpdateView } from "../contract";
+import { createMainCommandTable } from "./commands/registry";
+import { createPostHandler } from "./commands/post";
+import { createAppFrameGuard } from "./commands/origin";
 
 // Startup milestones (startup-marks.ts), written to <logs>/startup.log once the log folder is known.
 const startup = new StartupMarks({ file: null });
@@ -406,12 +400,8 @@ function hardenSession(target: Session) {
 // ----------------------------------------------------------------------------------------------
 // IPC from the app's renderer
 
-function fromAppFrame(event: Pick<IpcMainEvent, "sender" | "senderFrame">): boolean {
-  const frame = event.senderFrame;
-  const ok = !!frame && appContents.has(event.sender.id) && frame === event.sender.mainFrame && frame.url.startsWith(`${APP_ORIGIN}/`);
-  if (!ok) note(`refused IPC from ${frame?.url ?? "an unknown frame"} (contents ${event.sender.id})`);
-  return ok;
-}
+/** Who may talk to main: the app page itself, in one of the app's windows (commands/origin.ts; every IPC below goes through it). */
+const fromAppFrame = createAppFrameGuard({ appContents, appOrigin: APP_ORIGIN, note });
 
 // A separate diagnostic channel: renderer arguments cannot grant main persistence authority.
 ipcMain.on(TEST_TRACE_CHANNEL,(event,record:unknown)=>acceptTraceIPC(traceWriter,()=>{
@@ -436,74 +426,6 @@ ipcMain.on(BROWSER_CHANNEL, (event, raw: unknown) => {
 });
 installShellStorageIpc(ipcMain, dataDir, fromAppFrame);
 
-const PLUGIN_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,213}$/;
-
-/** Validates the optional attribution argument carried beside `botling:post` from `PluginFrameHost` (M5-12b). */
-function parseRequestVia(raw: unknown): { plugin: string } | null {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
-  const proto = Object.getPrototypeOf(raw);
-  if (proto !== Object.prototype && proto !== null) return null;
-  const keys = Reflect.ownKeys(raw);
-  if (keys.length !== 1 || keys[0] !== "plugin") return null;
-  const plugin = (raw as { plugin?: unknown }).plugin;
-  if (typeof plugin !== "string" || !PLUGIN_NAME_RE.test(plugin)) return null;
-  return { plugin };
-}
-
-ipcMain.on("botling:post", (event, raw: unknown, rawVia?: unknown) => {
-  if (!fromAppFrame(event)) return;
-  const parsed = parseInbound(raw);
-  const reply = (response: ResponseEnvelope) => { if (!event.sender.isDestroyed()) event.sender.send("botling:message", response); };
-  if (!parsed.ok) {
-    note(`refused a malformed message: ${parsed.error.code} ${parsed.error.message}`);
-    if (parsed.id) reply(errorResponse(parsed.id, parsed.error));
-    return;
-  }
-  const message = parsed.value;
-  // Renderer ids are scoped per window so two windows cannot collide in (or cancel) each other's.
-  const scoped = (id: string) => `w${event.sender.id}.${id}`.slice(0, 64);
-  if ("cancel" in message) {
-    core.cancel(scoped(message.cancel));
-    return;
-  }
-  const { id, cmd } = message;
-  let validVia: { plugin: string } | undefined;
-  if (rawVia !== undefined) {
-    const parsedVia = parseRequestVia(rawVia);
-    if (!parsedVia) {
-      note(`refused a malformed via for ${cmd.type}`);
-      reply(errorResponse(id, { code: "bad_request", message: "Malformed request attribution (via)." }));
-      return;
-    }
-    validVia = parsedVia;
-  }
-  if (!RENDERER_COMMANDS.has(cmd.type)) {
-    note(`refused renderer command ${cmd.type}`);
-    reply(errorResponse(id, { code: "forbidden", message: `${cmd.type} is not available to the app page.` }));
-    return;
-  }
-  // A component shot starts no core: botling.board's web part (the pins the chat page draws) comes from the built-in plugins folder.
-  if (shotMode && cmd.type === "plugins.web") {
-    reply(okResponse(id, { specs: shotWebSpecs(builtinPluginsDir) }));
-    return;
-  }
-  if (MAIN_COMMANDS.has(cmd.type)) {
-    void Promise.resolve().then(() => handleInMain(cmd, event.sender, validVia)).then(
-      (result) => reply(okResponse(id, result)),
-      (error) => {
-        const code = (error as { code?: string }).code === "not_found" ? "not_found" : "bad_request";
-        reply(errorResponse(id, { code, message: (error as Error).message }));
-      },
-    );
-    return;
-  }
-  const coreRequest = core.request as (cmd: Command, id?: string, via?: { plugin: string }) => Promise<ResponseEnvelope>;
-  void (validVia ? coreRequest.call(core, cmd, scoped(id), validVia) : core.request(cmd, scoped(id))).then((response) => {
-    if (cmd.type === "chat.snapshot") startup.mark("snapshot.first", { ok: response.ok });
-    reply({ ...response, id });
-  });
-});
-
 /**
  * Component pages by token: what the chat page built for a component frame (its template, the
  * data, the `ccb` runtime), served once from botling-card://page/<token> under COMPONENT_CSP. The
@@ -516,122 +438,15 @@ function addPage(html: string, panel = false, markdown = false): string {
   return `${PAGE_PREFIX}${pages.add(html, panel, markdown, (text) => (shotMode && !panel && !markdown ? withProbe(text) : text))}`;
 }
 
-/**
- * The + button's picker: main's own dialog, so the paths that reach the core are ones you chose
- * (a page never names a path). Tests (unpackaged only) answer it with BOTLING_TEST_PICK, a JSON list.
- */
-async function pickFiles(botId: string, sender: WebContents): Promise<unknown> {
-  let paths: string[];
-  if (!app.isPackaged && process.env.BOTLING_TEST_PICK) {
-    paths = JSON.parse(process.env.BOTLING_TEST_PICK) as string[];
-  } else {
-    const owner = BrowserWindow.fromWebContents(sender);
-    const options: Electron.OpenDialogOptions = { properties: ["openFile", "multiSelections"], buttonLabel: "Add" };
-    const answer = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
-    if (answer.canceled) return { files: [] };
-    paths = answer.filePaths;
-  }
-  if (!paths.length) return { files: [] };
-  return core.call({ type: "files.add", botId, paths: paths.slice(0, 50) });
-}
-
-/**
- * The Storage tab's files dropped in (from Finder: their paths; from the chat: a file: link or a chat attachment of this bot):
- * only files that are there are remembered, by path (references, nothing copied; core/storage.ts). A folder is left out.
- */
-async function storageAdd(botId: string, paths: string[], urls: string[]): Promise<{ added: number }> {
-  const named = [...paths, ...urls.map((url) => {
-    const link = attachmentFile(url, botId) ?? url;
-    try { return link.startsWith("file:") ? fileURLToPath(link) : ""; } catch { return ""; }
-  })];
-  const files = [...new Set(named.filter((path) => {
-    if (!path.startsWith("/")) return false;
-    try { return statSync(path).isFile(); } catch { return false; }
-  }).map((path) => normalize(path)))].slice(0, 50);
-  if (!files.length) return { added: 0 };
-  return core.call({ type: "storage.add", botId, paths: files, urls: [] });
-}
-
-/** The Storage tab's "Add files": main's own picker (as the + button's); tests (unpackaged only) answer with BOTLING_TEST_PICK. */
-async function storagePick(botId: string, sender: WebContents): Promise<{ added: number }> {
-  let paths: string[];
-  if (!app.isPackaged && process.env.BOTLING_TEST_PICK) {
-    paths = JSON.parse(process.env.BOTLING_TEST_PICK) as string[];
-  } else {
-    const owner = BrowserWindow.fromWebContents(sender);
-    const options: Electron.OpenDialogOptions = { properties: ["openFile", "multiSelections"], buttonLabel: "Add" };
-    const answer = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
-    if (answer.canceled) return { added: 0 };
-    paths = answer.filePaths;
-  }
-  return storageAdd(botId, paths, []);
-}
-
-/** A Storage row's file, as the core lists it for that bot now (a page cannot name another path); missing: not_found. */
-async function storageFile(botId: string, id: string): Promise<string> {
-  const { items } = await core.call({ type: "storage.list", botId });
-  const item = items.find((candidate) => candidate.id === id);
-  if (!item) throw Object.assign(new Error("That file is no longer in Storage."), { code: "not_found" });
-  if (item.missing || !existsSync(item.path)) throw Object.assign(new Error("That file is not there any more (moved or deleted)."), { code: "not_found" });
-  return item.path;
-}
-
-/**
- * Opens a Storage row: a page or Markdown file in the app's report preview (from the preview origin when it is in an
- * artifacts folder, a Markdown file elsewhere drawn once as a page), anything else (PDF, pictures, documents) with its
- * app, as a chat result opens; `reveal`: shown in Finder.
- */
-async function storageOpen(botId: string, id: string, reveal: boolean): Promise<{ opened: boolean; previewURL?: string }> {
-  const path = await storageFile(botId, id);
-  if (reveal) return openLink(path, true);
-  if (/\.(md|markdown)$/i.test(path)) return markdownPreview(path);
-  if (/\.html?$/i.test(path)) {
-    try { const previewURL = reportPreviewURL(path); openedResults.push(path); return { opened: true, previewURL }; } catch { /* not in an artifacts folder: its app */ }
-  }
-  return openLink(path);
-}
-
+/** Tests: the results main opened (BOTLING_NO_EXTERNAL=1 opens nothing for real). */
+const openedResults: string[] = [];
+(globalThis as unknown as { __botlingOpenedResults: string[] }).__botlingOpenedResults = openedResults;
 /** Tests: the files a Storage drag started with (the OS drag itself needs a real pointer). */
 const storageDrags: string[] = [];
 (globalThis as unknown as { __botlingStorageDrags: string[] }).__botlingStorageDrags = storageDrags;
-
-/**
- * A Storage row's drag began in the app page: an OS-level file drag of that file (webContents.startDrag), so it can be
- * dropped anywhere a file can: a web page's file input or drop zone in the Browser pane (its own WebContentsView) gets
- * it as a real upload, and Finder or another app gets the file too.
- */
-async function storageDrag(botId: string, id: string, sender: WebContents): Promise<{ started: boolean }> {
-  const path = await storageFile(botId, id);
-  return startFileDrag(path, sender, storageDrags);
-}
 /** Tests: the files a chat link drag started with. */
 const linkDrags: string[] = [];
 (globalThis as unknown as { __botlingLinkDrags: string[] }).__botlingLinkDrags = linkDrags;
-/**
- * A local file's link, file chip or picture dragged out of the chat: the same OS file drag as a Storage row, so a web page
- * in the Browser pane takes it as an upload (and Finder as the file). Only a file that is there, and only one a line of
- * this chat links or attaches (the core's link.authorize, as a click on it): the page cannot ask for any path it likes.
- */
-async function linkDrag(botId: string, url: string, sender: WebContents): Promise<{ started: boolean }> {
-  const target = linkDragTarget(url, botId, (path) => statSync(path).isFile());
-  if (!target) throw Object.assign(new Error("That file is not there."), { code: "not_found" });
-  const access = await core.call({ type: "link.authorize", source: "user", botId, url: target.link });
-  if (!access.linked) throw Object.assign(new Error("That link is not in this chat."), { code: "not_found" });
-  // startDrag drags from the sender's window (macOS: its content view), so the shell's own contents serve the native chat too.
-  return startFileDrag(target.path, sender, linkDrags);
-}
-/** An OS-level file drag of `path` from `sender` (webContents.startDrag), with the file's icon when the system has one. */
-async function startFileDrag(path: string, sender: WebContents, record: string[]): Promise<{ started: boolean }> {
-  let icon: Electron.NativeImage | null = null;
-  try { icon = await Promise.race([app.getFileIcon(path, { size: "normal" }), new Promise<null>((done) => setTimeout(() => done(null), 150))]); } catch { icon = null; }
-  if (!icon || icon.isEmpty()) icon = nativeImage.createFromDataURL(DRAG_ICON);
-  if (sender.isDestroyed()) return { started: false };
-  record.push(path);
-  sender.startDrag({ file: path, icon });
-  return { started: true };
-}
-/** A plain 16×16 document glyph for a drag when the system has no icon for the file. */
-const DRAG_ICON = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAJklEQVR4nGNgoCY4ceLcf2IwXgNsbFye4cOjBowaMFIMoCgzkQMAtlQwzK1akYkAAAAASUVORK5CYII=";
 
 /**
  * A file dropped on the chat, by its path on disk: it waits in the input box like a picked one, so the
@@ -643,213 +458,16 @@ async function droppedFile(botId: string, path: string): Promise<boolean> {
   return answer.ok;
 }
 
-/**
- * "Add project": main's folder picker (1.x's NSOpenPanel, "Add as project"), then the core makes it a
- * project (or finds the one it already is). Tests (unpackaged only) answer with BOTLING_TEST_PICK_FOLDER.
- */
-async function pickProject(sender: WebContents): Promise<unknown> {
-  let folder: string | undefined;
-  if (!app.isPackaged && process.env.BOTLING_TEST_PICK_FOLDER !== undefined) {
-    folder = process.env.BOTLING_TEST_PICK_FOLDER || undefined;
-  } else {
-    const owner = BrowserWindow.fromWebContents(sender);
-    const options: Electron.OpenDialogOptions = {
-      properties: ["openDirectory", "createDirectory"], buttonLabel: "Add as project",
-      message: "Pick a project folder; Botling will give it a manager.",
-    };
-    const answer = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
-    folder = answer.canceled ? undefined : answer.filePaths[0];
-  }
-  if (!folder) return { botId: null, added: false };
-  return core.call({ type: "projects.add", folder });
-}
-
-/** Files a result may open with their own app (1.x opens a result page in a window of its own); anything else is shown in Finder. */
-const RESULT_TYPES = new Set([".html", ".htm", ".md", ".txt", ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".csv", ".json", ".mp4", ".mov", ".m4v", ".webm", ".mp3", ".m4a", ".wav"]);
-/** Tests: the results main opened (BOTLING_NO_EXTERNAL=1 opens nothing for real). */
-const openedResults: string[] = [];
-(globalThis as unknown as { __botlingOpenedResults: string[] }).__botlingOpenedResults = openedResults;
-
-/**
- * One of a bot's results (the right panel's Results): only a link that is in that bot's chat. A web link
- * opens in the browser; a local file opens with its app when it is a page, a picture, a video or a
- * document, and is shown in Finder otherwise (never run).
- */
-async function openResult(botId: string, url: string): Promise<{ opened: boolean; previewURL?: string }> {
-  const access = await core.call({type:"link.authorize",botId,url});
-  if (!access.result) throw Object.assign(new Error("That link is not one of this bot's results."), { code: "not_found" });
-  const markdown = markdownLinkPath(url);
-  return markdown ? markdownPreview(markdown, url) : openLink(url);
-}
-async function openOrdinaryLink(botId: string, url: string, source: "user" | "component", messageId?:string,pinId?:string,reveal=false,preview=false,cardImage?:string,external=false,sender?:WebContents,report=false): Promise<{opened:boolean;previewURL?:string}> {
-  // A file attached in this chat, as the chat page shows it (served by the chat origin): the file it
-  // names, which the core accepts only when a line of this chat has it (1.x opens it like any link).
-  url = attachmentFile(url, botId) ?? url;
-  // A report button's press is the user's own (ChatFrame drops any other); a `report` from anywhere else is refused.
-  if (report && source !== "user") throw Object.assign(new Error("A report opens only from your own press of its button."),{code:"not_found"});
-  const access = await core.call({type:"link.authorize",source,botId,url,...(messageId?{messageId}:{}),...(pinId?{pinId}:{}),...(cardImage?{cardImage}:{})});
-  if (!(source === "user" && /^(https?|mailto):/i.test(url)) && !access.linked) throw Object.assign(new Error("That link is not in this chat."),{code:"not_found"});
-  const pane = sender ? browserFor(sender) : null;
-  const way = linkOpenWay({ url, source, preview, reveal, external, report, pane: !!pane });
-  if (way === "pane") {
-    // A local PDF (browser-pdf.ts) the pane cannot show (not a readable PDF) opens as any other file does.
-    const pdf = linkPdfPath(url);
-    if (pdf && !(await pane!.openFile(botId, pdf))) return openLink(url, reveal);
-    openedResults.push(url);
-    if (!pdf) pane!.open(botId, url);
-    return { opened: true };
-  }
-  if (way === "markdown") return markdownPreview(markdownLinkPath(url)!, url);
-  if (way === "preview") return { opened: true, previewURL: reportPreviewURL(url) };
-  return openLink(url, reveal);
-}
-/**
- * A local Markdown file in the app's report preview (chat links, plugin links): an artifacts one from the preview origin
- * like a chat report, any other drawn once as a page. Never the system's app for .md.
- */
-function markdownPreview(path: string, link = path): { opened: boolean; previewURL: string } {
-  if (!existsSync(path)) throw Object.assign(new Error("That file is not there."), { code: "not_found" });
-  openedResults.push(link);
-  try { return { opened: true, previewURL: reportPreviewURL(path) }; } catch { /* not in an artifacts folder */ }
-  let text: string;
-  try { text = readFileSync(path, "utf8"); } catch { throw Object.assign(new Error("That file could not be read."), { code: "not_found" }); }
-  const page = markdownPage(text, path, markdownPageStyles(), resolveReportTheme(reportTheme, appDark));
-  return { opened: true, previewURL: addPage(page, false, true) };
-}
-/**
- * A plugin frame's `ccb.openLink` (the Note tab's links): the core says what the href names (plugin-link.ts), and it opens
- * as a chat link does. A web link in the default browser; a Markdown file in the app's report preview (an artifacts one
- * from the preview origin like a chat report, any other drawn once as a page; the page shows `previewURL`); any other file
- * with its app when it is a page, picture, video or document, else in Finder (never run). No prompt.
- */
-async function openPluginLink(cmd: Extract<Command, { type: "plugins.openLink" }>, sender?: WebContents): Promise<{ opened: boolean; previewURL?: string }> {
-  const target = await core.call({ type: "plugins.linkTarget", name: cmd.name, botId: cmd.botId, href: cmd.href });
-  const route = pluginLinkRoute(target);
-  // A web page opens in the app's browser pane, for the bot the plugin named (mailto: still goes outside).
-  const pane = sender ? browserFor(sender) : null;
-  if (target.kind === "web" && pane && isWebUrl(target.url)) { openedResults.push(target.url); pane.open(cmd.botId, target.url); return { opened: true }; }
-  if (target.kind === "web") return openLink(target.url);
-  if (route === "markdown") return markdownPreview(target.path);
-  // `botling.openFile`: a page in an `artifacts` folder opens in the app's report view (as a Storage row's page does); any other page as before.
-  if (target.kind === "file" && pluginLinkRoute(target, cmd.preview === true) === "preview") {
-    try { const previewURL = reportPreviewURL(target.path); openedResults.push(target.path); return { opened: true, previewURL }; } catch { /* not in an artifacts folder: its app */ }
-  }
-  return openLink(target.path);
-}
-/** `reveal`: the lightbox's "Show in Finder" (a local file only, shown in Finder rather than opened). */
-async function openLink(url: string, reveal = false): Promise<{opened:boolean}> {
-  const external = process.env.BOTLING_NO_EXTERNAL === "1";
-  if (/^(https?|mailto):/i.test(url)) {
-    if (reveal) throw Object.assign(new Error("Only a file can be shown in Finder."), { code: "not_found" });
-    openedResults.push(url);
-    if (!external) await shell.openExternal(url);
-    return { opened: true };
-  }
-  let path: string;
-  try { path = url.startsWith("file:") ? fileURLToPath(url) : url.startsWith("/") ? url : ""; } catch { path = ""; }
-  if (!path || !existsSync(path)) throw Object.assign(new Error("That result's file is not there."), { code: "not_found" });
-  openedResults.push(url);
-  if (external) return { opened: true };
-  const dot = path.lastIndexOf(".");
-  if (!reveal && RESULT_TYPES.has(dot >= 0 ? path.slice(dot).toLowerCase() : "")) {
-    const problem = await shell.openPath(path);
-    if (problem) throw new Error(problem);
-  } else {
-    shell.showItemInFolder(path);
-  }
-  return { opened: true };
-}
-
-/**
- * A component card's report: the card as it looks now (1.x's `snapshot(of:in:)`), taken from the app's
- * window at `rect`, goes to the core with the user's words and pictures. A page cannot supply its own.
- */
-async function reportComponent(cmd: Extract<Command, { type: "component.report" }>, sender: WebContents): Promise<unknown> {
-  const { screenshot: _ignored, ...rest } = cmd;
-  const screenshot = cmd.rect ? await shotFor(sender, cmd.rect, rest, "component report", note) : undefined;
-  return core.call({ ...rest, ...(screenshot ? { screenshot } : {}) });
-}
-
-/**
- * A plugin frame's `ccb.snapshot` (the Note tab's "freeze to image"): that part of the app's window, taken here (a page
- * cannot hand in its own), as PNG, or JPEG when the PNG is past what a note takes as bytes; the core keeps it in the note.
- */
-async function noteSnapshot(cmd: Extract<Command, { type: "plugins.noteSnapshot" }>, sender: WebContents, via?: { plugin: string }): Promise<unknown> {
-  const { picture: _ignored, ...rest } = cmd;
-  let picture: { base64: string; name: string } | undefined;
-  try {
-    const rect = { x: Math.max(0, Math.round(cmd.rect.x)), y: Math.max(0, Math.round(cmd.rect.y)), width: Math.max(1, Math.round(cmd.rect.width)), height: Math.max(1, Math.round(cmd.rect.height)) };
-    const image = await windowPicture(sender, rect);
-    if (!image.isEmpty()) {
-      const png = image.toPNG();
-      picture = png.length <= 2_400_000 ? { base64: png.toString("base64"), name: "card.png" } : { base64: image.toJPEG(85).toString("base64"), name: "card.jpg" };
-    }
-  } catch (error) {
-    note(`note snapshot: no picture (${(error as Error).message})`);
-  }
-  const payload = { ...rest, ...(picture ? { picture } : {}) };
-  if (!via) return core.call(payload);
-  const coreRequest = core.request as (cmd: Command, id?: string, via?: { plugin: string }) => Promise<ResponseEnvelope>;
-  const response = await coreRequest.call(core, payload, undefined, via);
-  if (!response.ok) throw new Error(`${response.error.code}: ${response.error.message}`);
-  return response.result;
-}
-
-/** "Not right" on a reply: the chat as you saw it (its frame's rect), then the core sends the report. */
-async function withScreenshot(cmd: Extract<Command, { type: "chat.feedback" }>, sender: WebContents): Promise<unknown> {
-  const { screenshot: _ignored, ...rest } = cmd;
-  const screenshot = await shotFor(sender, cmd.rect, rest, "feedback", note);
-  return core.call({ ...rest, ...(screenshot ? { screenshot } : {}) });
-}
-
-async function handleInMain(cmd: Command, sender: WebContents, via?: { plugin: string }): Promise<unknown> {
-  switch (cmd.type) {
-    case "result.open": return openResult(cmd.botId, cmd.url);
-    case "worker.file": {
-      const steps = (await core.call({ type: "subagent.view", botId: cmd.botId, subagentId: cmd.subagentId })).subagent.steps;
-      const { cwd } = await core.call({ type: "worker.cwd", botId: cmd.botId, subagentId: cmd.subagentId });
-      return openWorkerFile(steps, cwd, cmd.path, {
-        exists: existsSync, realpath: (path) => realpathSync(path),
-        preview: async (path) => { openedResults.push(path); if (process.env.BOTLING_NO_EXTERNAL !== "1") await new Promise<void>((done, fail) => execFile("open", ["-a", "Preview", path], (error) => error ? fail(error) : done())); },
-        open: async (path) => { openedResults.push(path); if (process.env.BOTLING_NO_EXTERNAL !== "1") { const problem = await shell.openPath(path); if (problem) throw new Error(problem); } },
-        reveal: (path) => { openedResults.push(path); if (process.env.BOTLING_NO_EXTERNAL !== "1") shell.showItemInFolder(path); },
-      });
-    }
-    case "link.open": return openOrdinaryLink(cmd.botId, cmd.url, cmd.source,cmd.messageId,cmd.pinId,cmd.reveal===true,cmd.preview===true,cmd.cardImage,cmd.external===true,sender,cmd.report===true);
-    case "doctor.copy": return copyDoctorFix(cmd.tool, await core.call({ type: "doctor.view" }), text => clipboard.writeText(text));
-    case "chat.reloadPage": return { reloaded: await reloadNativeEditor(sender) };
-    case "updates.check": return announce(await updater.check(cmd.manual));
-    case "updates.stage": return withInstallRequest(async () => {
-      const state = await updater.check(true);
-      if (!state.newer) throw new Error("There is no newer release to download");
-      return updater.download();
-    });
-    case "updates.restart": return withInstallRequest(async () => {
-      await restartWithContinuation();
-      return { restarting: true };
-    });
-    case "updates.open": {
-      const page = updater.releasePage();
-      if (!page) throw Object.assign(new Error("There is no newer release to open."), { code: "not_found" });
-      openedReleases.push(page);
-      if (process.env.BOTLING_NO_EXTERNAL !== "1") await shell.openExternal(page);
-      return { opened: true };
-    }
-    case "component.report": return reportComponent(cmd, sender);
-    case "plugins.noteSnapshot": return noteSnapshot(cmd, sender, via);
-    case "plugins.openLink": return openPluginLink(cmd, sender);
-    case "chat.feedback": return withScreenshot(cmd, sender);
-    case "files.pick": return pickFiles(cmd.botId, sender);
-    case "storage.add": return storageAdd(cmd.botId, cmd.paths, cmd.urls);
-    case "storage.pick": return storagePick(cmd.botId, sender);
-    case "storage.open": return storageOpen(cmd.botId, cmd.id, cmd.reveal === true);
-    case "storage.drag": return storageDrag(cmd.botId, cmd.id, sender);
-    case "link.drag": return linkDrag(cmd.botId, cmd.url, sender);
-    case "projects.pick": return pickProject(sender);
-    case "card.page": return { url: addPage(cmd.html, cmd.panel === true) };
-    default: throw new Error(`main does not handle ${cmd.type}`);
-  }
-}
+// The local commands (MAIN_COMMANDS; src/main/commands/): reached only through the origin-checked `botling:post` handler.
+const commands = createMainCommandTable({
+  core, note, openedResults, openedReleases, storageDrags, linkDrags, updater, announce, withInstallRequest, restartWithContinuation,
+  browserFor, addPage, markdownStyles: markdownPageStyles, reportTheme: () => reportTheme, appDark,
+});
+ipcMain.on("botling:post", createPostHandler({
+  appContents, appOrigin: APP_ORIGIN, note, core, commands, shotMode,
+  shotWebSpecs: () => shotWebSpecs(builtinPluginsDir),
+  milestone: (name, detail) => startup.mark(name, detail),
+}));
 
 // ----------------------------------------------------------------------------------------------
 // Every web contents: no popups, no navigation away, no <webview>.
