@@ -53,7 +53,11 @@
 <div class="fg" data-plotly="figs/name.json" aria-label="圖表要讓讀者看見的比較"></div>
 ```
 
-Botling 內建的 Chromium 會在建置時離線產生一份隨主題變色的 SVG。選圖、配色，以及 mkfig／Altair 備用路徑見 [charts.md](charts.md)。
+Botling 內建的 Chromium 會在建置時離線產生一份隨主題變色的 SVG。選圖與配色見 [charts.md](charts.md)。
+
+## 不再維護（Unmaintained）
+
+`kit/mkfig.py`（matplotlib）與 `kit/mkvl.py`（Altair）已不再維護，下一版移除；新報告一律用 `kit/mkplotly.py` 的 Plotly 路徑。兩支工具現在仍可執行，會在 stderr 印出提示。
 
 ## 公式和圖表
 
