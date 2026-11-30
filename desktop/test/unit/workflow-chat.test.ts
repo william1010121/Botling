@@ -1,0 +1,238 @@
+// @vitest-environment jsdom
+import { expect, it, vi } from "vitest";
+import { WorkflowLauncher, type WorkflowPlan } from "../../../Web/src/workflow";
+import type { WorkflowStatus } from "../../src/contract/workflow";
+import type { FrameMessage, ShellMessage } from "../../src/renderer/chat-frame/protocol";
+import { setWorkflowChat } from "../../src/renderer/chat-frame/workflow";
+
+type Call = Extract<FrameMessage, { botling: "workflow" }>;
+const wire = vi.hoisted(() => ({
+  listeners: new Set<(reply: ShellMessage) => void>(),
+  disconnected: new Set<() => void>(),
+  send: vi.fn<(call: Call) => boolean>(),
+}));
+
+vi.mock("../../src/renderer/chat-frame/transport", () => ({
+  fromShell: (listen: (reply: ShellMessage) => void) => {
+    wire.listeners.add(listen);
+    return () => wire.listeners.delete(listen);
+  },
+  onTransportDisconnect: (listen: () => void) => {
+    wire.disconnected.add(listen);
+    return () => wire.disconnected.delete(listen);
+  },
+  toShell: wire.send,
+}));
+
+function reply(call: Call, status?: WorkflowStatus, error?: Extract<ShellMessage, { botling: "workflowReply" }>["error"]): void {
+  for (const listen of wire.listeners) listen({ botling: "workflowReply", id: call.id, status, error });
+}
+
+it.each(["pending", "review", "planning", "chatChanged"] as const)("restores the bot's panel after navigation (%s)", async (awayReply) => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const launcher = new WorkflowLauncher(root);
+  const bindings = vi.fn<Window["ccb"]["setWorkflow"]>(controller => launcher.setController(controller));
+  vi.stubGlobal("ccb", { setWorkflow: bindings, setWorkflowRun: (run: Parameters<WorkflowLauncher["setRun"]>[0]) => launcher.setRun(run) });
+  const polledBots: string[] = [];
+  let boundBot: string | null = null;
+  const select = (id: string | null) => {
+    boundBot = id;
+    setWorkflowChat(id);
+  };
+  let onStatus: ((call: Call) => void) | undefined;
+  const nextStatus = () => new Promise<Call>(resolve => { onStatus = resolve; });
+  wire.send.mockImplementation(call => {
+    if (call.command.type === "workflow.plan") reply(call);
+    else if (call.command.type === "workflow.status") {
+      if (!call.command.request) reply(call, { kind: "idle", version: "" });
+      else {
+        if (boundBot !== call.command.botId) polledBots.push(call.command.botId);
+        onStatus?.(call);
+      }
+    }
+    return true;
+  });
+  const bot = `bot-${awayReply}`;
+  const goal = "Review the notes";
+  const statusSent = nextStatus();
+  try {
+    select(bot);
+    const controller = bindings.mock.lastCall![0]!;
+    const planning = vi.spyOn(controller, "plan");
+    launcher.openGoal();
+    const draft = root.querySelector<HTMLTextAreaElement>(".wf-goal")!;
+    draft.value = goal;
+    draft.dispatchEvent(new Event("input"));
+    root.querySelector<HTMLButtonElement>(".wf-primary")!.click();
+
+    const call = await statusSent;
+    expect(call.command.botId).toBe(bot);
+    if (call.command.type !== "workflow.status") throw new Error("Expected the first planning status request");
+    const completion = planning.mock.results[0].value;
+    const plan: WorkflowPlan = { id: "review", goal, workspace: "/project",
+      steps: [{ id: "read", task: "Read the notes", engine: "claude", model: "sonnet", effort: null, access: "read", needs: [] }] };
+
+    select("another-bot");
+    expect(root.querySelector(".workflow-popover")).toBeNull();
+    launcher.openGoal();
+    const otherDraft = root.querySelector<HTMLTextAreaElement>(".wf-goal")!;
+    otherDraft.value = "Another bot's goal";
+    otherDraft.dispatchEvent(new Event("input"));
+    if (awayReply === "review") {
+      reply(call, { kind: "review", version: "review", plan });
+      // Attach a rejection handler so the pre-fix implementation fails on the restored UI.
+      await completion.catch(() => {});
+      expect(root.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe("Another bot's goal");
+    }
+    if (awayReply === "planning" || awayReply === "chatChanged") {
+      if (awayReply === "planning") reply(call, { kind: "planning", version: "planning" });
+      else reply(call, undefined, "chatChanged");
+      // Let the delivered reply and its promise continuations finish before selecting the bot again.
+      await new Promise<void>(resolve => setImmediate(resolve));
+    }
+
+    const resumed = nextStatus();
+    select(bot);
+    expect(root.querySelector(".wf-goal-line")?.textContent).toBe(goal);
+    if (awayReply !== "review") {
+      expect(root.querySelector(".wf-status[role=status]")).not.toBeNull();
+      const lastCall = awayReply === "pending" ? call : await resumed;
+      expect(lastCall.command).toMatchObject({ botId: bot, type: "workflow.status", request: call.command.request });
+      reply(lastCall, { kind: "review", version: "review", plan });
+      await completion;
+    }
+    expect(root.querySelector('[data-step="read"]')?.textContent).toContain("Read the notes");
+    expect(polledBots).toEqual([]);
+    expect(wire.send.mock.calls.filter(([message]) => message.command.type === "workflow.plan")).toHaveLength(1);
+
+    const instruction = root.querySelector<HTMLInputElement>(".wf-revise")!;
+    instruction.value = "Check the dates too";
+    instruction.dispatchEvent(new Event("input"));
+    select(null);
+    select(bot);
+    expect(root.querySelector('[data-step="read"]')?.textContent).toContain("Read the notes");
+    expect(root.querySelector<HTMLInputElement>(".wf-revise")?.value).toBe(instruction.value);
+    select("another-bot");
+    expect(root.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe("Another bot's goal");
+  } finally {
+    select(bot);
+    launcher.close(false);
+    select("another-bot");
+    launcher.close(false);
+    select(null);
+    vi.unstubAllGlobals();
+    wire.send.mockReset();
+    root.remove();
+  }
+});
+
+it("restores a run that finished while away and remembers when the dock is dismissed", async () => {
+  const root = document.createElement("div");
+  const launcher = new WorkflowLauncher(root);
+  const setRun = vi.fn<Window["ccb"]["setWorkflowRun"]>(run => launcher.setRun(run));
+  const setWorkflow = vi.fn<Window["ccb"]["setWorkflow"]>(controller => launcher.setController(controller));
+  vi.stubGlobal("ccb", { setWorkflow, setWorkflowRun: setRun });
+  const bot = "done-bot";
+  const plan: WorkflowPlan = { id: "run", goal: "Review the notes", workspace: "/project",
+    steps: [{ id: "read", task: "Read the notes", engine: "claude", model: "sonnet", effort: null, access: "read", needs: [] }] };
+  const running = { kind: "run", version: "running", run: {
+    plan, state: "running", steps: [{ id: "read", state: "running", result: null }], report: null,
+  } } satisfies WorkflowStatus;
+  const done = { kind: "run", version: "done", run: {
+    ...running.run, state: "done", steps: [{ ...running.run.steps[0], state: "done" }], report: "Review complete.",
+  } } satisfies WorkflowStatus;
+  let terminal = false;
+  let onSnapshot: ((call: Call) => void) | undefined;
+  let restored!: () => void;
+  const restoration = new Promise<void>(resolve => { restored = resolve; });
+  setRun.mockImplementation(run => {
+    launcher.setRun(run);
+    if (run?.state === "done") restored();
+  });
+  wire.send.mockImplementation(call => {
+    const { command } = call;
+    if (command.type === "workflow.action") reply(call, running);
+    else if (command.type === "workflow.status" && !command.after) {
+      reply(call, terminal && command.request === plan.id ? done : { kind: "idle", version: "" });
+      onSnapshot?.(call);
+    }
+    return true;
+  });
+  try {
+    setWorkflowChat(bot);
+    const controller = setWorkflow.mock.lastCall![0]!;
+    const approve = vi.spyOn(controller, "run");
+    launcher.showPlan(plan);
+    root.querySelector<HTMLButtonElement>(".wf-primary")!.click();
+    await approve.mock.results[0].value;
+    expect(launcher.dock.dataset.state).toBe("running");
+
+    setWorkflowChat(null);
+    expect(launcher.dock.hidden).toBe(true);
+    terminal = true;
+    setWorkflowChat(bot);
+    await restoration;
+    expect(launcher.dock.hidden).toBe(false);
+    expect(launcher.dock.dataset.state).toBe("done");
+
+    launcher.dock.querySelector<HTMLButtonElement>('.wf-icon-btn[aria-label="Dismiss"]')!.click();
+    expect(launcher.dock.hidden).toBe(true);
+    setWorkflowChat(null);
+    const snapshot = new Promise<Call>(resolve => { onSnapshot = resolve; });
+    setWorkflowChat(bot);
+    expect((await snapshot).command).toMatchObject({ type: "workflow.status", botId: bot, request: undefined });
+    expect(launcher.dock.hidden).toBe(true);
+    expect(setRun.mock.calls.filter(([run]) => run?.state === "done")).toHaveLength(1);
+  } finally {
+    launcher.close(false);
+    setWorkflowChat(null);
+    vi.unstubAllGlobals();
+    wire.send.mockReset();
+  }
+});
+
+it("keeps the draft and shows the connection error when planning is interrupted", async () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const launcher = new WorkflowLauncher(root);
+  const setWorkflow = vi.fn<Window["ccb"]["setWorkflow"]>(controller => launcher.setController(controller));
+  vi.stubGlobal("ccb", { setWorkflow, setWorkflowRun: vi.fn() });
+  const bot = "disconnected-bot";
+  const draft = "  Review the notes before posting.  ";
+  const polling = new Promise<Call>(resolve => {
+    wire.send.mockImplementation(call => {
+      if (call.command.type === "workflow.plan") reply(call);
+      else if (call.command.type === "workflow.status") {
+        if (call.command.request) resolve(call);
+        else reply(call, { kind: "idle", version: "" });
+      }
+      return true;
+    });
+  });
+  try {
+    setWorkflowChat(bot);
+    const planning = vi.spyOn(setWorkflow.mock.lastCall![0]!, "plan");
+    launcher.openGoal(draft);
+    root.querySelector<HTMLButtonElement>(".wf-primary")!.click();
+    const call = await polling;
+    expect(root.querySelector(".wf-status")).not.toBeNull();
+    for (const disconnect of wire.disconnected) disconnect();
+    await expect(planning.mock.results[0].value).rejects.toMatchObject({ reason: "disconnected" });
+    expect(root.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe(draft);
+    expect(root.querySelector("[role=alert]")?.textContent).toContain("connection is unavailable");
+    expect(launcher.isOpen()).toBe(true);
+
+    reply(call, { kind: "review", version: "late", plan: { id: "late", goal: draft, workspace: "/project", steps: [] } });
+    setWorkflowChat(bot);
+    expect(root.querySelector(".wf-revise")).toBeNull();
+    expect(root.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe(draft);
+    expect(wire.send.mock.lastCall?.[0].command).toMatchObject({ type: "workflow.status", botId: bot, request: undefined });
+  } finally {
+    launcher.close(false);
+    setWorkflowChat(null);
+    vi.unstubAllGlobals();
+    wire.send.mockReset();
+    root.remove();
+  }
+});

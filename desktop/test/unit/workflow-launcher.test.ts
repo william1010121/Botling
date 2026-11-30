@@ -9,23 +9,35 @@ const result: WorkflowPlan = { id: "review", goal: "Check the notes", workspace:
     { id: "report", task: "Summarize", engine: "agy", model: "neon", effort: null, access: "read", needs: ["check", "inspect"] },
   ] };
 
-it("keeps the goal editor open when the cancelled planning request resolves", async () => {
+it("invalidates a cancelled planning attempt even after a new attempt starts", async () => {
   const root = document.createElement("div");
   document.body.append(root);
   const launcher = new WorkflowLauncher(root);
-  let resolve!: (plan: WorkflowPlan) => void;
-  const pending = new Promise<WorkflowPlan>(done => { resolve = done; });
-  const plan = vi.fn((_goal: string, _signal: AbortSignal) => pending);
+  let resolveFirst!: (plan: WorkflowPlan) => void;
+  let resolveSecond!: (plan: WorkflowPlan) => void;
+  const first = new Promise<WorkflowPlan>(done => { resolveFirst = done; });
+  const second = new Promise<WorkflowPlan>(done => { resolveSecond = done; });
+  const plan = vi.fn<NonNullable<Parameters<WorkflowLauncher["setController"]>[0]>["plan"]>()
+    .mockReturnValueOnce(first).mockReturnValueOnce(second);
   launcher.setController({ plan, async run() {}, async cancel() {} });
-  launcher.openGoal(result.goal);
+  const draft = `  ${result.goal}
+`;
+  launcher.openGoal(draft);
   root.querySelector<HTMLButtonElement>(".wf-primary")!.click();
   root.querySelector<HTMLButtonElement>(".wf-ghost")!.click();
   expect(plan.mock.calls[0]?.[1].aborted).toBe(true);
-  resolve(result);
-  await pending;
+  expect(root.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe(draft);
+  expect(plan.mock.calls[0]?.[0]).toBe(result.goal);
+  root.querySelector<HTMLButtonElement>(".wf-primary")!.click();
 
-  expect(root.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe(result.goal);
+  resolveFirst(result);
+  await first;
+  expect(root.querySelector(".wf-status[role=status]")).not.toBeNull();
   expect(root.querySelector(".wf-step[data-step]")).toBeNull();
+  resolveSecond({ ...result, goal: "Current plan" });
+  await second;
+  expect(root.querySelector(".wf-goal-line")?.textContent).toBe("Current plan");
+
   launcher.close(false);
   root.remove();
 });
@@ -74,10 +86,44 @@ it("shows a specific planning or approval failure and preserves the goal and rev
   expect(root.querySelector<HTMLTextAreaElement>(".wf-goal")?.value).toBe(result.goal);
 
   launcher.showPlan(result);
+  const instruction = root.querySelector<HTMLInputElement>(".wf-revise")!;
+  instruction.value = "Check the dates too";
+  instruction.dispatchEvent(new Event("input"));
+  root.querySelector<HTMLButtonElement>(".wf-revise-send")!.click();
+  expect(root.querySelector<HTMLInputElement>(".wf-revise")?.value).toBe(instruction.value);
+  await Promise.resolve();
+  expect(root.querySelector("[role=alert]")?.textContent).toContain("planning timed out");
+  expect(root.querySelector<HTMLInputElement>(".wf-revise")?.value).toBe(instruction.value);
+
   root.querySelector<HTMLButtonElement>(".wf-primary")!.click();
   await Promise.resolve();
   expect(root.querySelector("[role=alert]")?.textContent).toContain("no longer available to run");
   expect(root.querySelectorAll(".wf-step")).toHaveLength(result.steps.length);
   launcher.close(false);
   root.remove();
+});
+
+it("keeps planning open and the request alive on an outside pointerdown", async () => {
+  const root = document.createElement("div");
+  document.body.append(root);
+  const launcher = new WorkflowLauncher(root);
+  let complete!: (plan: WorkflowPlan) => void;
+  const pending = new Promise<WorkflowPlan>(resolve => { complete = resolve; });
+  const plan = vi.fn<NonNullable<Parameters<WorkflowLauncher["setController"]>[0]>["plan"]>(() => pending);
+  launcher.setController({ plan, async run() {}, async cancel() {} });
+  try {
+    launcher.openGoal(result.goal);
+    root.querySelector<HTMLButtonElement>(".wf-primary")!.click();
+    document.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(plan.mock.calls[0][1].aborted).toBe(false);
+    expect(launcher.isOpen()).toBe(true);
+    expect(root.querySelector(".wf-status[role=status]")).not.toBeNull();
+    complete(result);
+    await pending;
+    expect(root.querySelector(".wf-goal-line")?.textContent).toBe(result.goal);
+    expect(root.querySelectorAll(".wf-step[data-step]")).toHaveLength(result.steps.length);
+  } finally {
+    launcher.close(false);
+    root.remove();
+  }
 });
