@@ -38,17 +38,17 @@ function fixture() {
   }
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
-  const bots: Map<string, Bot> = (core as any).bots;
-  const conversations = (core as any).conversations;
+  const bots: Map<string, Bot> = core.bots;
+  const conversations = core.conversations;
   const notices: string[] = [];
   const intern = bots.get(INTERN)!;
-  vi.spyOn(intern, "appNotice").mockImplementation(((text: string) => { notices.push(text); return "n"; }) as any);
-  vi.spyOn(intern, "appMessage").mockImplementation((() => {}) as any);
+  vi.spyOn(intern, "appNotice").mockImplementation((text: string) => { notices.push(text); return "n"; });
+  vi.spyOn(intern, "appMessage").mockImplementation(() => null);
   /** A sub bot of another project bot with the same name as a sibling, attached as the app does. */
   const cousin = () => {
     const row = { id: FLUX_RESUME, name: "履歷", folder: "x", avatar: "triangle", job: "Job", parent: FLUX, createdAt: 1_700_000_000_000, handoff: "63" };
     saveProjectRow(dir, row);
-    (core as any).attach(projectProfile(dir, { ...row, folder: "file://" + fluxFolder, createdAt: 1 }));
+    core.attach(projectProfile(dir, { ...row, folder: "file://" + fluxFolder, createdAt: 1 }));
     return held(bots.get(FLUX_RESUME)!);
   };
   const say = (id: string, text: string) => conversations.receiveBotMention({ id, role: "bot", text, date: 0 }, intern);
@@ -140,19 +140,19 @@ describe("a sub bot's @ to its sibling sub bots and its project bot", () => {
   it("the sibling's answer is posted in the sub bot's own chat, and a pick on its card goes back to the sibling", async () => {
     const h = fixture();
     try {
-      const resume: Bot = (h.core as any).bots.get(RESUME);
+      const resume: Bot = h.core.bots.get(RESUME)!;
       const asked: string[] = [];
       vi.spyOn(resume, "groupTurn").mockImplementation(async (text: string) => {
         asked.push(text);
         return { kind: "reply", text: asked.length === 1 ? "要哪一份？\n<choices>\n- 甲\n- 乙\n</choices>" : "收到。", engine: "claude", steps: [] } as GuestAnswer;
       });
       h.say("R1", `@履歷 ${ASK}`);
-      const intern: Bot = (h.core as any).bots.get(INTERN);
+      const intern: Bot = h.core.bots.get(INTERN)!;
       const card = await vi.waitFor(() => { const line = intern.lines().find((l) => l.sourceID === RESUME && l.choices?.length); expect(line).toBeTruthy(); return line!; });
       expect(card.text).toContain("要哪一份");
       // The card is a called-in bot's line in a sub bot's chat: the pick reaches the sibling that asked.
       expect(h.conversations.isCalledIn(card, INTERN)).toBe(true);
-      expect((h.core as any).calledInPick(INTERN, card.id, 1)).toEqual({ accepted: true });
+      expect(h.core.calledInPick(INTERN, card.id, 1)).toEqual({ accepted: true });
       await vi.waitFor(() => expect(asked).toHaveLength(2));
       expect(asked[1]).toContain("乙");
     } finally { vi.restoreAllMocks(); await h.core.shutdown(); }
