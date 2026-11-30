@@ -151,11 +151,12 @@ test("pure-files: node: and out-of-prefix imports in note-pdf-quote", () => {
   assert.deepEqual(keysAfter("pure-files", p, (t) => `import { x } from "./note-format";\n${t}`), [p]);
 });
 
-test("layer-imports: Web/host may import only desktop/src/contract/plugin-events", () => {
+test("layer-imports: Web/host may import only desktop/src/contract/plugin-events and plugin-api-table", () => {
   const rule = byId("layer-imports");
   const run = (text) => runRules([rule], [{ path: "Web/host/src/api-events.ts", text }], ctx)["layer-imports"].violations.map((v) => v.key.split("|")[0]);
   assert.deepEqual(run('export { PLUGIN_EVENTS } from "../../../desktop/src/contract/plugin-events";\n'), []);
   assert.deepEqual(run('export type { A } from "../../../desktop/src/contract/plugin-events";\n'), []);
+  assert.deepEqual(run('import type { T } from "../../../desktop/src/contract/plugin-api-table";\n'), []);
   assert.deepEqual(run('import { x } from "../../../desktop/src/contract/other";\n'), ["web-host-desktop"]);
   assert.deepEqual(run('import { x } from "../../../desktop/src/core/bot/head";\n'), ["web-host-desktop"]);
 });
@@ -240,12 +241,12 @@ test("bot-set-accessor: a bridge setter fails, the listed settings.ts exception 
   const rule = byId("bot-set-accessor");
   const settings = "desktop/src/core/bot/settings.ts";
   const run = (list) => runRules([rule], list, ctx)["bot-set-accessor"];
-  const real = baseFiles.find((f) => f.path === settings);
-  assert.ok(/set switching\(/.test(real.text), "settings.ts still has the exception this test relies on");
+  // The real tree: no finding either way (settings.ts has the listed setter before card X2 is merged, and none after).
   assert.deepEqual(run(baseFiles.filter((f) => f.path.startsWith("desktop/src/core/bot/"))).violations, []);
   // a new setter anywhere in the folder fails, also in settings.ts next to the exception
   const bad = (path, text) => run([{ path: "desktop/src/core/bot/a.ts", text: "export class A {}\n" }, { path, text }]);
   assert.deepEqual(bad("desktop/src/core/bot/head.ts", "class H {\n  private set busy(v: boolean) { this.host.busy = v; }\n}\n").violations.map((v) => `${v.file}:${v.line}`), ["desktop/src/core/bot/head.ts:2"]);
+  assert.deepEqual(run([{ path: settings, text: "class S {\n  set switching(v: boolean) {}\n}\n" }]).violations, []);
   assert.deepEqual(bad(settings, "class S {\n  set switching(v: boolean) {}\n  set other(v: boolean) {}\n}\n").violations.map((v) => v.message.slice(0, 16)), ["`set other(` acc"]);
   // getters, comments and other folders are fine
   assert.deepEqual(bad("desktop/src/core/bot/b.ts", "class B {\n  get x() { return 1; }\n  // set y(v) {}\n  settle(v: number) {}\n}\n").violations, []);
