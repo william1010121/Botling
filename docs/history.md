@@ -49,8 +49,6 @@ art is in `desktop/assets/avatars-static`). Web/src is *bundled from source* int
 from `desktop/node_modules`);
 `Web/src/contract.json` is read (for the shared `ccb.save` limit), never written.
 
-**2026-10-26: user-authorized development trial, 2.0.0-dev.20261026.1.** Ship the existing input route with known launch/focus input loss; the dormant native editor host is not activated and later input adapters are deferred. This is not formal 2.0 acceptance. See [dev trial / 安全隔離試用](docs/dev-trial.md) for the manual external-volume shortcut, separate profile, disabled automatic 1.x import and exact limitations. Production update trust remains null; no live self-update. Full GUI/native focus/packaged-update checks remain deferred under the no-interruption restriction; current delivery evidence distinguishes artifact validation from runtime checks. Older D-pass artifacts are not this trial. Current [trial validation evidence](docs/dev-trial-validation.md) records the fresh artifacts and exact deferred checks.
-
 ## Spike verdicts
 
 | # | Spike | Verdict | Evidence |
