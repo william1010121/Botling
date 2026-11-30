@@ -228,6 +228,7 @@ describe("botlingd start in process: the quit reaches the real daemon (server/ma
       expect(exit).not.toHaveBeenCalled();
 
       client.close();
+      // CS-08: fixed delay kept — the daemon has no observable "window detached" event (the shell bridge only calls internal detach listeners); the positive marker is the exit after the next quit, below.
       await new Promise((resolve) => setTimeout(resolve, 200));
       listener!(false);
       listener!(false); // a second quit while stopping stops once

@@ -6,13 +6,18 @@ import {AgyWorkers,type AgyWorkerHead} from '../../src/core/agent/agy-workers';
 import {CLEANUP_FAILED_NOTE} from '../../src/core/worker-core';
 import type {HeadHandlers} from '../../src/core/agent/head';
 import type {AgyConfig} from '../../src/core/agent/agy';
+import type {StreamItem} from '../../src/core/agent/stream';
+import type {RunHandle,WorkerLedgerRecord} from '../../src/core/worker-core';
+import {agyWorkersInternals,fake} from '../helpers/typed-fakes';
 const managers:AgyWorkers[]=[];
+const toolUse=(id:string,tool:string,title:string,detail:string):StreamItem=>({kind:'toolUse',id,tool,title,detail,input:{},parent:null});
+const toolResult=(id:string,output:string,failed:boolean):StreamItem=>({kind:'toolResult',id,output,failed,parent:null,launch:null});
 const settle=()=>new Promise<void>(r=>setImmediate(r));
 afterEach(async()=>{for(const m of managers.splice(0))await m.close();});
 function harness(home=mkdtempSync(join(tmpdir(),'botling-agy-workers-')),resume=false, onStart?: () => void){
- const events:any[]=[],reports:any[]=[],starts:{config:AgyConfig,h:HeadHandlers,sent:any[],answers:any[],stopped:boolean,cleanup?:Promise<void>,cleanupError?:boolean}[]=[];
+ const events:any[]=[],reports:any[]=[],starts:{config:AgyConfig,h:HeadHandlers,sent:any[],answers:any[],stopped:boolean,cleanup?:Promise<void>,cleanupError?:boolean,offered:{id:string,text:string}[],deliver():void}[]=[];
  const m=new AgyWorkers({command:'not-executed',cwd:home,acpHome:home,sessionId:'owner',resume,systemPrompt:'You are the coordinator',workerInstructions:'Execution fixture context'},i=>events.push(i),(id,text)=>reports.push({id,text}),(config,h)=>{
-  const state:{config:AgyConfig,h:HeadHandlers,sent:any[],answers:any[],stopped:boolean,cleanup?:Promise<void>,cleanupError?:boolean}={config,h,sent:[],answers:[],stopped:false};starts.push(state);
+  const state:(typeof starts)[number]={config,h,sent:[],answers:[],stopped:false,offered:[],deliver(){}};starts.push(state);
   const head:AgyWorkerHead={start(){onStart?.();},send(...args){state.sent.push(args);},answer(...args){state.answers.push(args);},async terminate(){state.stopped=true;await state.cleanup;if(state.cleanupError)throw Error("fixture cleanup failed");return {killed:[],forced:false};}};return head;
  });managers.push(m);return {m,events,reports,starts,home};
 }
@@ -150,8 +155,8 @@ it('a denied approval is a note in the report, not a failure',async()=>{
 
 it('a failed tool call that was not an approval denial does not fail a worker that completes',async()=>{
  const h=harness(),a=await h.m.tool('app_handoff',{instructions:'task'}),w=h.starts[0]!;
- w.h.onItem({kind:'toolUse',id:'t1',tool:'Bash',title:'git status',detail:'git status',input:{}} as any);
- w.h.onItem({kind:'toolResult',id:'t1',output:'fatal: not a git repository',failed:true} as any);
+ w.h.onItem(toolUse('t1','Bash','git status','git status'));
+ w.h.onItem(toolResult('t1','fatal: not a git repository',true));
  w.h.onItem({kind:'result',ok:true,text:'report written',error:'',subtype:'end_turn'});await settle();
  expect(h.reports[0].text).toContain('status="completed"');expect(h.reports[0].text).not.toContain('blocked by denied');expect(a.task_id).toBeTruthy();
 });
@@ -187,10 +192,10 @@ it('cancel closes pending approval cards and stale answers cannot reach the stop
 // way to a valid PDF; the head ended the turn normally (now ok, subtype tool_failed), yet the card said Failed.
 it('a worker whose turn ended normally after failed tool calls is completed, not failed',async()=>{
  const h=harness(),a=await h.m.tool('app_handoff',{instructions:'Compile the LaTeX attachment into a PDF'}),w=h.starts[0]!;
- w.h.onItem({kind:'toolUse',id:'t1',tool:'other',title:'botling_run_command',detail:'which xelatex pdflatex lualatex tectonic',input:{}} as any);
- w.h.onItem({kind:'toolResult',id:'t1',output:'{"exitCode":1,"output":"/opt/homebrew/bin/pdflatex\\n"}',failed:true} as any);
- w.h.onItem({kind:'toolUse',id:'t2',tool:'other',title:'botling_run_command',detail:'git status --short',input:{}} as any);
- w.h.onItem({kind:'toolResult',id:'t2',output:'{"exitCode":128,"output":"fatal: not a git repository"}',failed:true} as any);
+ w.h.onItem(toolUse('t1','other','botling_run_command','which xelatex pdflatex lualatex tectonic'));
+ w.h.onItem(toolResult('t1','{"exitCode":1,"output":"/opt/homebrew/bin/pdflatex\\n"}',true));
+ w.h.onItem(toolUse('t2','other','botling_run_command','git status --short'));
+ w.h.onItem(toolResult('t2','{"exitCode":128,"output":"fatal: not a git repository"}',true));
  w.h.onItem({kind:'result',ok:true,text:'### Execution Report\n\n**Status:** Completed successfully',error:'',subtype:'tool_failed'});await settle();
  expect(h.events.find(e=>e.kind==='subagentEnded'&&e.id===a.task_id)).toMatchObject({status:'completed'});
  expect(h.reports[0].text).toContain('status="completed"');expect(h.reports[0].text).toContain('Completed successfully');
@@ -213,8 +218,8 @@ it('a worker that stopped early or wrote no report after a failed tool failed; o
 it('reports the last text block, not the whole turn',async()=>{
  const h=harness(),a=await h.m.tool('app_handoff',{instructions:'task'}),w=h.starts[0]!;
  w.h.onItem({kind:'delta',text:'Looking at the '});w.h.onItem({kind:'delta',text:'folder first.'});
- w.h.onItem({kind:'textBlock'});w.h.onItem({kind:'toolUse',id:'t1',tool:'other',title:'botling_run_command',detail:'ls',input:{}} as any);
- w.h.onItem({kind:'toolResult',id:'t1',output:'a.txt',failed:false} as any);
+ w.h.onItem({kind:'textBlock'});w.h.onItem(toolUse('t1','other','botling_run_command','ls'));
+ w.h.onItem(toolResult('t1','a.txt',false));
  w.h.onItem({kind:'delta',text:'One file: '});w.h.onItem({kind:'delta',text:'a.txt.'});
  w.h.onItem({kind:'result',ok:true,how:'normal',text:'Looking at the folder first.One file: a.txt.',error:'',subtype:'end_turn'});await settle();
  expect(h.events.filter(e=>e.kind==='subagentText').map(e=>e.text)).toEqual(['Looking at the folder first.','One file: a.txt.']);
@@ -235,10 +240,10 @@ it('streamed chunks of one message become one step, split only where a tool runs
  const texts=()=>h.events.filter(e=>e.kind==='subagentText').map(e=>e.text);
  for(const text of ['Compiling `05B44','DD6-73BB (1) (','1).tex`.'])w.h.onItem({kind:'delta',text});
  expect(texts()).toEqual([]);
- w.h.onItem({kind:'textBlock'});w.h.onItem({kind:'toolUse',id:'t1',tool:'other',title:'botling_run_command',detail:'pdflatex',input:{}} as any);
+ w.h.onItem({kind:'textBlock'});w.h.onItem(toolUse('t1','other','botling_run_command','pdflatex'));
  expect(texts()).toEqual(['Compiling `05B44DD6-73BB (1) (1).tex`.']);
  expect(h.events.findIndex(e=>e.kind==='subagentText')).toBeLessThan(h.events.findIndex(e=>e.kind==='toolUse'&&e.parent===a.task_id));
- w.h.onItem({kind:'toolResult',id:'t1',output:'ok',failed:false} as any);
+ w.h.onItem(toolResult('t1','ok',false));
  for(const text of ['- **Integrity check',' (SHA-256)**: ok\n','- Size: 147,889 bytes'])w.h.onItem({kind:'delta',text});
  w.h.onItem({kind:'result',ok:true,text:'report',error:'',subtype:'end_turn'});await settle();
  expect(texts()).toEqual(['Compiling `05B44DD6-73BB (1) (1).tex`.','- **Integrity check (SHA-256)**: ok\n- Size: 147,889 bytes']);
@@ -409,9 +414,9 @@ it('round 4 #4 a cleanup decides by a live check: a stale "still alive" answer n
  const {mkdtempSync}=await import('node:fs');const {tmpdir}=await import('node:os');const {join:joinPath}=await import('node:path');
  let gone=false;
  const head={start(){},send(){},answer(){},terminate:async()=>({killed:[7],forced:true,alive:true}),gone:()=>gone};
- const adapter=new AgyAcpAdapter({acpHome:mkdtempSync(joinPath(tmpdir(),'agy-confirm-'))} as any,()=>head as any,{processStartTime:()=>null});
- const record:any={id:'11111111-1111-4111-8111-111111111111',engine:'agy',conversationId:null,processes:[],engineData:{},run:1};
- adapter.start(record,'go',{workerId:record.id,run:1,emit(){},setEngineData(){}} as any);
+ const adapter=new AgyAcpAdapter(fake<AgyConfig>({acpHome:mkdtempSync(joinPath(tmpdir(),'agy-confirm-'))}),()=>fake<AgyWorkerHead>(head),{processStartTime:()=>null});
+ const record=fake<WorkerLedgerRecord>({id:'11111111-1111-4111-8111-111111111111',engine:'agy',conversationId:null,processes:[],engineData:{},run:1});
+ adapter.start(record,'go',fake<RunHandle>({workerId:record.id,run:1,emit(){},setEngineData(){}}));
  expect(await adapter.stop(record)).toEqual({cleaned:false});
  gone=true;
  expect(await adapter.cleanup(record)).toEqual({cleaned:true});
@@ -420,17 +425,17 @@ it('round 4 #4 a cleanup decides by a live check: a stale "still alive" answer n
 // app_send_message to a running Antigravity worker: the words ride on its next tool result (agy-mid-turn-insert.test.ts),
 // once; a run that ends before another tool call carries them into its next run.
 function withInsert(h:ReturnType<typeof harness>){
- const original=(h.m as any).adapter.factory;
- (h.m as any).adapter.factory=(config:AgyConfig,handlers:HeadHandlers)=>{
-  const head=original(config,handlers) as any;const state=h.starts.at(-1) as any;state.offered=[];
+ const adapter=agyWorkersInternals(h.m).adapter,original=adapter.factory;
+ adapter.factory=(config,handlers)=>{
+  const head=original(config,handlers);const state=h.starts.at(-1)!;state.offered=[];
   head.offerInsert=(id:string,text:string)=>{state.offered.push({id,text});return true;};
-  state.deliver=()=>{for(const {id} of state.offered.splice(0))handlers.onItem({kind:'inserted',id} as any);};
+  state.deliver=()=>{for(const {id} of state.offered.splice(0))handlers.onItem({kind:'inserted',id});};
   return head;
  };
 }
 it('app_send_message to a running Antigravity worker joins its run at its next tool call',async()=>{
  const h=harness();withInsert(h);
- const a=await h.m.tool('app_handoff',{instructions:'task'}),w=h.starts[0]! as any;
+ const a=await h.m.tool('app_handoff',{instructions:'task'}),w=h.starts[0]!;
  const sent=await h.m.tool('app_send_message',{task_id:a.task_id,run:1,message:'also check the README'});
  expect(sent).toMatchObject({accepted:true,task_id:a.task_id,run:1});
  expect(w.offered).toHaveLength(1);expect(w.offered[0].text).toBe('also check the README');
@@ -442,14 +447,14 @@ it('app_send_message to a running Antigravity worker joins its run at its next t
 });
 it('a steered message the run ended before reading goes into the worker\'s next run, once',async()=>{
  const h=harness();withInsert(h);
- const a=await h.m.tool('app_handoff',{instructions:'task'}),w=h.starts[0]! as any;
+ const a=await h.m.tool('app_handoff',{instructions:'task'}),w=h.starts[0]!;
  await h.m.tool('app_send_message',{task_id:a.task_id,run:1,message:'also check the README'});
  w.h.onItem({kind:'result',ok:true,text:'report',error:'',subtype:'end_turn'});await settle();
  h.m.beginReport(a.task_id,1);await h.m.tool('app_task_checkpoint',{task_id:a.task_id,run:1,outcome:'blocked',evidence:'fixture report reviewed; next authorized step explicit'});
  await h.m.tool('app_send_message',{task_id:a.task_id,run:1,message:'next'});
  const words=h.starts[1]!.sent[0][0] as string;
  expect(words).toContain('also check the README');expect(words).toContain('next');
- (h.starts[1] as any).h.onItem({kind:'result',ok:true,text:'report 2',error:'',subtype:'end_turn'});await settle();
+ h.starts[1]!.h.onItem({kind:'result',ok:true,text:'report 2',error:'',subtype:'end_turn'});await settle();
  h.m.beginReport(a.task_id,2);await h.m.tool('app_task_checkpoint',{task_id:a.task_id,run:2,outcome:'blocked',evidence:'fixture report reviewed; next authorized step explicit'});
  await h.m.tool('app_send_message',{task_id:a.task_id,run:2,message:'third'});
  expect(h.starts[2]!.sent[0][0]).not.toContain('also check the README');
@@ -458,7 +463,7 @@ it('a steered message the run ended before reading goes into the worker\'s next 
 it('a request timed while the worker runs reaches its row at once, scoped to the worker (its speed shows mid-run)',async()=>{
  const h=harness(),a=await h.m.tool('app_handoff',{instructions:'task'}),w=h.starts[0]!;
  w.h.onItem({kind:'init',sessionId:'11111111-2222-4333-8444-555555555555'});
- w.h.onItem({kind:'request',request:{scope:null,id:'turn',estimated:true,sample:{outputTokens:2000,startMs:0,endMs:20000,complete:true,segmentsMs:[20000]}}} as any);
+ w.h.onItem({kind:'request',request:{scope:null,id:'turn',estimated:true,sample:{outputTokens:2000,startMs:0,endMs:20000,complete:true,segmentsMs:[20000]}}});
  expect(h.m.running).toEqual([a.task_id]);
  expect(h.events.filter(e=>e.kind==='request')).toEqual([{kind:'request',request:{scope:a.task_id,id:'turn',estimated:true,sample:{outputTokens:2000,startMs:0,endMs:20000,complete:true,segmentsMs:[20000]}}}]);
 });

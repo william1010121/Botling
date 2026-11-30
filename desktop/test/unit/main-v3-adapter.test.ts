@@ -254,12 +254,23 @@ describe("snapshots", () => {
     await flush();
     expect(r.link.status.state).toBe("live");
     expect(r.link.cursor(BOT)).toBeNull();
+    // CS-08: the confirmation comes from the fake server's SlotEngine, whose first command through the server Writer waits
+    // for a lazy `import("./writer-effect")` (real module I/O, far longer than any number of flush rounds). Wait for the
+    // outcome event itself; register before the send so it cannot be missed.
+    const delivered = new Promise<void>((resolve) => {
+      const offOutcome = r.link.on((event) => {
+        if (event.type !== "outcome" || event.item.state !== "delivered") return;
+        offOutcome();
+        resolve();
+      });
+    });
     const answer = await r.adapter.request({ type: "chat.send", botId: "b1", text: "durable" });
     const pending = (answer as { result: { messageId: string } }).result.messageId;
     expect(r.ids()).toEqual([pending]);
     const snapshots: string[][] = [];
     const off = r.store.subscribe(() => snapshots.push(r.ids()));
-    await flush();
+    await delivered;
+    await flush(); // the adapter's reconcile after the outcome, and the replayed cmd.result, are in-process only
     off();
     expect(r.link.pending(BOT)[0]).toMatchObject({ state: "delivered", confirmedMessageId: "u-1" });
     expect(r.server.received.filter((frame) => frame.t === "sub" && frame.stream === BOT)).toHaveLength(1);

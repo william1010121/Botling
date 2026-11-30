@@ -15,13 +15,13 @@
 // switching it back to file mode writes a note.md without ids.
 import { copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { readNote, writeNote, type NoteState, type NoteWrite } from "./bot-note";
 import { exportNote, noteTree, treeShape, type TreeItem } from "./note-cells";
 import {
   Model, NOTE_SCHEMA, applyTree, flattenTree, matchTree,
   type BlockRow, type NoteDbHooks, type NoteMode, type NotePathStep, type NoteRow, type RouteRow,
 } from "./note-tree";
+import { openStore, type StoreDb } from "./store-open";
 export {
   NOTE_SCHEMA, NoteConflict, ROOT, align, evenKeys, keyBetween, withoutBlankEdges,
   type NoteDbHooks, type NoteMode, type NotePathStep, type OutlineBlock, type OutlineFork, type OutlineItem,
@@ -42,7 +42,7 @@ export interface NoteTx<T> { (model: Model): T }
 export interface WriteResult { note_rev: number; changed: { id: string; rev: number; deleted?: true }[]; conflict_file?: string }
 
 export class NoteDb {
-  private db: DatabaseSync | null = null;
+  private db: StoreDb | null = null;
 
   constructor(readonly file: string, readonly bot: string, private readonly hooks: NoteDbHooks = {}) {}
 
@@ -50,24 +50,20 @@ export class NoteDb {
   private log(message: string) { this.hooks.log?.(`note ${this.bot}: ${message}`); }
 
   /** Opens note.db, moving the note in first when there is none. */
-  open(): DatabaseSync {
+  open(): StoreDb {
     if (this.db) return this.db;
     const path = noteDbPath(this.file);
     const fresh = !existsSync(path);
     if (fresh) readNote(this.file);
-    const db = new DatabaseSync(path);
-    try {
-      db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=2000;");
-      db.exec(`CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, bot TEXT NOT NULL, rev INTEGER NOT NULL, schema_version INTEGER NOT NULL, mode TEXT NOT NULL, mode_reason TEXT, exported_text TEXT, exported_mtime REAL, migrated_at INTEGER);
+    const db = openStore(path, {
+      pragmas: ["journal_mode=WAL", "synchronous=NORMAL", "busy_timeout=2000"],
+      setup: (opened) => opened.exec(`CREATE TABLE IF NOT EXISTS notes (id TEXT PRIMARY KEY, bot TEXT NOT NULL, rev INTEGER NOT NULL, schema_version INTEGER NOT NULL, mode TEXT NOT NULL, mode_reason TEXT, exported_text TEXT, exported_mtime REAL, migrated_at INTEGER);
         CREATE TABLE IF NOT EXISTS blocks (id TEXT PRIMARY KEY, parent TEXT NOT NULL, sort_key TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, name TEXT, rev INTEGER NOT NULL, deleted_at INTEGER, deleted_rev INTEGER);
         CREATE INDEX IF NOT EXISTS blocks_parent ON blocks(parent, sort_key);
         CREATE TABLE IF NOT EXISTS routes (id TEXT PRIMARY KEY, branch_id TEXT NOT NULL, name TEXT NOT NULL, sort_key TEXT NOT NULL, rev INTEGER NOT NULL, implicit INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER);
         CREATE TABLE IF NOT EXISTS ops (seq INTEGER PRIMARY KEY AUTOINCREMENT, note_rev INTEGER NOT NULL, actor TEXT NOT NULL, op TEXT NOT NULL, target TEXT, before TEXT, after TEXT, at INTEGER NOT NULL);
-        CREATE INDEX IF NOT EXISTS ops_target ON ops(target);`);
-    } catch (error) {
-      db.close();
-      throw error;
-    }
+        CREATE INDEX IF NOT EXISTS ops_target ON ops(target);`),
+    });
     this.db = db;
     if (fresh || !this.row()) this.migrate();
     return db;

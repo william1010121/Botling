@@ -80,8 +80,8 @@ it('mounts App with a placeholder, routes state/send through the authenticated p
   expect(host.querySelector('.strip-peek')).not.toBeNull();
   expect(shell.send.mock.calls.at(-1)).toMatchObject([EDITOR_CHANNEL.layout,{occluded:true}]);
   await act(async()=>face.dispatchEvent(new MouseEvent('mouseout',{bubbles:true})));
-  await act(async()=>new Promise(resolve=>setTimeout(resolve,300)));
-  expect(host.querySelector('.strip-peek')).toBeNull();
+  await vi.waitFor(async()=>{await act(async()=>{});expect(host.querySelector('.strip-peek')).toBeNull();});
+
   expect(shell.send.mock.calls.at(-1)?.[0]).toBe(EDITOR_CHANNEL.layout);
   expect(shell.send.mock.calls.at(-1)?.[1]).not.toHaveProperty('occluded');
   await act(async()=>shell.receive({botling:'action',action:{type:'shellCommand',command:'settings'}}));

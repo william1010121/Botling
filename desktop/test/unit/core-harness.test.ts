@@ -15,5 +15,6 @@ it('reports an exited core immediately, including signal, pending command and ca
 it('cleanup joins an already exited child without waiting for a lost exit event',async()=>{
  const c=new CoreHarness(tempDir('harness-join'));
  await c.call({type:'settings.get'});const exited=once(c.child,'exit');c.child.kill('SIGTERM');await exited;
+ // CS-08: fixed delay kept — a deadline race, not a wait: kill() must finish within 250 ms of an already-exited child; the race resolves as soon as it does.
  const done=c.kill();expect(await Promise.race([done.then(()=>true),new Promise(r=>setTimeout(()=>r(false),250))])).toBe(true);
 });
