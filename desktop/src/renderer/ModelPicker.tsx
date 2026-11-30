@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ModelDiscovery, ModelEngine } from '../contract/model-discovery';
 import type { Client } from './client';
 import { CUSTOM_CHOICE, CustomModelBox, type CustomModelEntry } from './settings-controls';
+import { botSettingsWords } from './bot-settings-text';
 
 export function useModelDiscovery(client: Client, botId: string, engine: ModelEngine, enabled: boolean) {
   const [result, setResult] = useState<ModelDiscovery | null>(null);
@@ -22,11 +23,13 @@ export function useModelDiscovery(client: Client, botId: string, engine: ModelEn
   return { result, loading, refresh: () => setRevision(value => value + 1) };
 }
 /** `custom`: a last option "Custom model…" for an id the engine's list does not have (Claude: any `claude-*`). */
-export function ModelPicker({ label, value, blank = 'Engine default', discovery, onChange, subagents = false, custom }: {
+export function ModelPicker({ label, value, blank, discovery, onChange, subagents = false, custom, lang }: {
   label: string; value: string | null; blank?: string;
   discovery: ReturnType<typeof useModelDiscovery>;
-  onChange: (value: string | null) => void; subagents?: boolean; custom?: CustomModelEntry;
+  onChange: (value: string | null) => void; subagents?: boolean; custom?: CustomModelEntry; lang?: string | null;
 }) {
+  const words = botSettingsWords(lang);
+  const unset = blank ?? words.default;
   const [typing, setTyping] = useState(false);
   const { result, loading, refresh } = discovery;
   const models = result?.status === 'ready' ? result.models : [];
@@ -34,23 +37,25 @@ export function ModelPicker({ label, value, blank = 'Engine default', discovery,
   const missing = value !== null && !selected;
   return <div className="model-picker">
     <div className="model-picker-controls">
-      <select title={value ?? "Use the account / engine default"} aria-label={label} value={typing ? CUSTOM_CHOICE : value ?? ''} onChange={event => { if (event.target.value === CUSTOM_CHOICE) { setTyping(true); return; } setTyping(false); onChange(event.target.value || null); }}>
-        <button type="button" tabIndex={-1}><span className="model-selected-text">{typing ? 'Custom model…' : value === null ? blank : selected?.name ?? `${value} (saved)`}</span></button>
-        <option value="">{blank}</option>
-        {missing && <option value={value!}>{value} (saved)</option>}
-        {models.length > 0 && <optgroup label="Reported by engine">
-          {models.map(model => <option key={model.id} value={model.id}>{model.name}{model.isDefault && !/default/i.test(model.name) ? ' (default)' : ''}</option>)}
+      <select title={value ?? unset} aria-label={label} value={typing ? CUSTOM_CHOICE : value ?? ''} onChange={event => { if (event.target.value === CUSTOM_CHOICE) { setTyping(true); return; } setTyping(false); onChange(event.target.value || null); }}>
+        <button type="button" tabIndex={-1}><span className="model-selected-text">{typing ? words.custom : value === null ? unset : selected?.name ?? words.saved(value)}</span></button>
+        <option value="">{unset}</option>
+        {missing && <option value={value!}>{words.saved(value)}</option>}
+        {models.length > 0 && <optgroup label={words.reported}>
+          {models.map(model => <option key={model.id} value={model.id}>{model.name}{model.isDefault && !/default/i.test(model.name) ? ` (${words.default})` : ''}</option>)}
         </optgroup>}
-        {custom && <option value={CUSTOM_CHOICE}>Custom model…</option>}
+        {custom && <option value={CUSTOM_CHOICE}>{words.custom}</option>}
       </select>
-      <button type="button" disabled={loading} aria-label={`Refresh ${label}`} onClick={refresh}>{loading ? 'Loading' : result?.status === 'ready' ? 'Refresh' : 'Retry'}</button>
+      <button type="button" disabled={loading} aria-label={words.refreshLabel(label)} onClick={refresh}>{loading ? words.loading : result?.status === 'ready' ? words.refresh : words.retry}</button>
     </div>
     <p className="settings-note" role="status">
-      {loading ? 'Loading models from the engine…' : result ? <>{result.status === 'ready' ? `${models.length ? 'From ' + (result.source.startsWith('Claude') ? 'Claude Code' : result.source.startsWith('Codex') ? 'Codex' : 'Antigravity ACP') : 'No models returned'} · access checked when used.` : result.message}</> : 'Models have not been loaded.'}
+      {loading ? words.loadingModels : result?.status === 'ready'
+        ? <>{models.length ? words.modelSource(result.source.startsWith('Claude') ? 'Claude Code' : result.source.startsWith('Codex') ? 'Codex' : 'Antigravity ACP') : words.noModels} · {words.checkedOnUse}</>
+        : result?.message ?? words.noCatalog}
     </p>
-    {custom && typing && <div className="model-picker-controls"><CustomModelBox label={label} initial={value ?? ''} custom={custom} onSave={id => { setTyping(false); onChange(id); }} onCancel={() => setTyping(false)} /></div>}
-    {missing && !loading && <p className="settings-note">Saved ID is not in the current list; kept unchanged.</p>}
-    {subagents && <p className="settings-note">Uses Claude’s catalog; whether workers can use a model is not reported separately.</p>}
+    {custom && typing && <div className="model-picker-controls"><CustomModelBox label={label} customIdLabel={words.customModelId} initial={value ?? ''} custom={custom} onSave={id => { setTyping(false); onChange(id); }} onCancel={() => setTyping(false)} /></div>}
+    {missing && !loading && <p className="settings-note">{words.missing}</p>}
+    {subagents && <p className="settings-note">{words.claudeCatalog}</p>}
   </div>;
 }
 

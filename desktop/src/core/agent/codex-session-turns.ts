@@ -4,6 +4,7 @@
 // this class reaches them through the bridge block below, one forwarder per name, over `CodexTurnsHost` (the shape
 // `CodexSession` has, so no import cycle). Its own state (the call counter, tool receipts, the pending flag, the report
 // hand-over flag and the next task id) is declared here.
+import { workerModelOrHead } from "../../contract/worker-default-model";
 import { CodexRequestTracker } from "../token-speed";
 import { type ClaudeRestartOutcome } from '../claude-restart';
 import { RESTART_NOTE } from '../restart-continuation';
@@ -586,7 +587,7 @@ export class CodexSessionTurns {
       }
       let configured = false;
       let defaultEffort = this.config.workerEffort ?? this.config.effort;
-      let defaultModel = this.config.workerModel ?? this.config.model;
+      let defaultModel = workerModelOrHead(this.config.workerModel, this.config.model);
       if (!args.role) {
         let route;
         try { route = this.core.route(args, this.config.model); }
@@ -594,7 +595,7 @@ export class CodexSessionTurns {
         configured = route.configured;
         if (configured && route.kind === "codex-thread") {
           defaultEffort = route.alternateDefaults?.effort ?? this.config.effort;
-          defaultModel = route.alternateDefaults?.model ?? this.config.model;
+          defaultModel = workerModelOrHead(route.alternateDefaults?.model, this.config.model);
           Object.assign(route.args, { [RESOLVED_WORKER_DEFAULTS]: { model: defaultModel, effort: defaultEffort } });
         }
         if (route.kind !== "codex-thread" || this.core.inPluginTurn) {

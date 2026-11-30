@@ -1,5 +1,6 @@
 // An app-managed Codex worker: one thread of the coordinator's app-server, run through the shared worker core
 // (split out of codex.ts, M7-S10b; the coordinator `CodexSession` stays there).
+import { workerModelOrHead } from "../../contract/worker-default-model";
 import { appNote } from "../prompt-arch/notes";
 import { CodexRequestTracker } from "../token-speed";
 import { composeCodexWorkerStandalone } from "../prompt-arch/compose";
@@ -164,7 +165,7 @@ export class CodexThreadAdapter implements WorkerAdapter {
     w.isolatedGit = record.engineData.isolatedGit as IsolatedGitOwnership | undefined;
     w.effort = this.effortOf(record);
     w.chosenModel = typeof record.engineData.model === "string" ? record.engineData.model :
-      record.engineData.resolvedDefaults === true ? null : this.o.config.workerModel ?? this.o.config.model;
+      record.engineData.resolvedDefaults === true ? null : workerModelOrHead(this.o.config.workerModel, this.o.config.model);
     return w;
   }
 

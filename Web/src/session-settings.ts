@@ -5,7 +5,8 @@
 // opens that page. No skills here, and the engines' own pickers in the "Answer with" row stay as they are.
 import { composerHost, type ModelCatalog, type ModelChange, type ModelEngine, type ModelPreferences } from "./composer-host";
 import { t } from "./i18n";
-import { ENGINE_ICONS, ENGINE_NAMES } from "./engine-icons";
+import { ENGINE_ICONS, ENGINE_NAMES, engineIcon } from "./engine-icons";
+import { defaultWorkerModel, defaultWorkerRoute } from "../../desktop/src/contract/worker-default-model";
 
 const EFFORT_NAMES: Record<string, string> = { low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" };
 const BASE_EFFORTS = ["low", "medium", "high"];
@@ -128,8 +129,11 @@ export class SessionSettings {
       if (epoch !== this.generation) return;
       this.settings = settings;
       this.draw();
+      const coordinator = sessionRows(settings).head.engine;
+      const destination = defaultWorkerRoute(coordinator, settings.workerRoutes?.[coordinator]).engine;
+      const engines = [...new Set([...settings.engines, destination])];
       const catalogs = await Promise.all(
-        settings.engines.map(async (engine) => [engine, await composerHost!.modelCatalog!(bot, engine).catch((): ModelCatalog => ({ status: "error", message: "", models: [] }))] as const),
+        engines.map(async (engine) => [engine, await composerHost!.modelCatalog!(bot, engine).catch((): ModelCatalog => ({ status: "error", message: "", models: [] }))] as const),
       );
       if (epoch !== this.generation) return;
       this.catalogs = Object.fromEntries(catalogs);
@@ -230,6 +234,15 @@ export class SessionSettings {
       grid.className = "session-grid";
       grid.append(...this.rowElement(head, busy), ...this.rowElement(workers, busy));
       panel.append(grid);
+      const route = defaultWorkerModel(head.engine, settings.workerRoutes?.[head.engine], settings);
+      const catalog = this.catalogs[route.engine];
+      const model = route.model
+        ? catalog?.models.find((entry) => entry.id === route.model)?.name ?? route.model
+        : t("session.engineDefault");
+      const dispatch = document.createElement("div");
+      dispatch.className = "session-status";
+      dispatch.append(t("session.dispatchModel"), " · ", engineIcon(route.engine), " ", t("session.resolvedDefault", { model }));
+      panel.append(dispatch);
       if (others.length) {
         const more = document.createElement("div");
         more.className = "session-more";

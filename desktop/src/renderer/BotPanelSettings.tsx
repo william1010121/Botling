@@ -3,12 +3,16 @@
 // marked); each engine has "Use app defaults". Changing the app's defaults is Settings → Models & workers.
 import React, { useEffect, useState } from "react";
 import type { BotSettingsView, BotView, SettingsView } from "../contract";
+import { CLAUDE_MODEL_HINT } from "../contract/claude-model";
+import { defaultWorkerModel } from "../contract/worker-default-model";
 import type { Client } from "./client";
 import { ModelPicker, useModelDiscovery } from "./ModelPicker";
 import { BotSkills } from "./BotSkills";
+import { ENGINE_ICONS } from "../../../Web/src/engine-icons";
 import { BotExternalMcp } from "./BotExternalMcp";
 import { Group, Row, SelectSetting, Toggle, claudeCustom, effortOptions, why } from "./settings-controls";
-import { choiceLabel, defaultsChange, sameAsHead, engineChoices, ENGINE_NAMES, FIELD_LABELS, type ChoiceRow, type ConfigureChange, type EngineId } from "./bot-defaults";
+import { botSettingsWords } from "./bot-settings-text";
+import { choiceLabel, defaultsChange, sameAsHead, engineChoices, ENGINE_NAMES, type ChoiceRow, type ConfigureChange, type EngineId } from "./bot-defaults";
 
 export function BotSettings({ client, bot, settings = null, onOpenAppSettings, onOpenSkills }: { client: Client; bot: BotView; settings?: SettingsView | null; onOpenAppSettings?: () => void; onOpenSkills?: () => void }) {
   const [problem, setProblem] = useState<string | null>(null);
@@ -26,10 +30,12 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
   // The app's defaults, to compare with (asked for when the caller has none; a reply without them compares nothing).
   const settings = appSettings ?? (fetched?.engineDefaults ? fetched : null);
   const engines = view?.engines ?? bot.heads;
+  const routes = settings ? settings.workerRoutes : view?.workerRoutes;
+  const discovers = (engine: EngineId) => engines.includes(engine) || engines.some((head) => routes?.[head]?.engine === engine);
   const discovery = {
-    claude: useModelDiscovery(client, bot.id, "claude", engines.includes("claude")),
-    codex: useModelDiscovery(client, bot.id, "codex", engines.includes("codex")),
-    agy: useModelDiscovery(client, bot.id, "agy", engines.includes("agy")),
+    claude: useModelDiscovery(client, bot.id, "claude", discovers("claude")),
+    codex: useModelDiscovery(client, bot.id, "codex", discovers("codex")),
+    agy: useModelDiscovery(client, bot.id, "agy", discovers("agy")),
   };
   useEffect(() => { void client.request({ type: "bot.settings", botId: bot.id }).then(setView, (failure) => onProblem(why(failure))); }, [client, bot.id, bot.heads.length, onProblem]);
   useEffect(() => { if (!appSettings) void client.request({ type: "settings.get" }).then(setFetched, () => {}); }, [client, appSettings]);
@@ -44,35 +50,44 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
   if (!view) return null;
   const two = view.engines.length > 1;
   const workers = view.codexWorkers ?? { model: null, effort: null, fast: null };
+  const lang = settings?.effectiveLanguage;
+  const words = botSettingsWords(lang);
+  const custom = { ...claudeCustom, invalid: words.invalidClaude(CLAUDE_MODEL_HINT) };
+  const modelName = (engine: EngineId, id: string) => {
+    const found = discovery[engine].result;
+    return found?.status === "ready" ? found.models.find((model) => model.id === id)?.name : undefined;
+  };
   /** The control of one row: what it shows and the change it makes. */
   const control = (row: ChoiceRow): React.ReactNode => {
     const name = ENGINE_NAMES[row.engine];
-    const label = `${name} ${FIELD_LABELS[row.field].replace("’", "'").toLowerCase()}`;
+    const label = words.controlLabel(name, words.fields[row.field]);
     const value = typeof row.value === "string" ? row.value : null;
     const effort = (blank: string, onChange: (level: BotSettingsView["effort"]) => void) =>
-      <SelectSetting label={label} blank={blank} options={effortOptions(row.engine)} value={value} onChange={(level) => onChange(level as BotSettingsView["effort"])} />;
+      <SelectSetting label={label} blank={blank} options={effortOptions(row.engine).map(({ id }) => ({ id, label: words.efforts[id] }))} value={value} onChange={(level) => onChange(level as BotSettingsView["effort"])} />;
     // What "Same as head" is in this bot: its head's model (by the engine's own name for it) or effort.
-    const modelName = (id: string) => { const found = discovery[row.engine].result; return found?.status === "ready" ? found.models.find((m) => m.id === id)?.name : null; };
-    const head = (field: "workerModel" | "workerEffort") => sameAsHead(view, row.engine, field, modelName);
+    const head = (field: "workerModel" | "workerEffort") => sameAsHead(view, row.engine, field, (id) => modelName(row.engine, id), lang);
     switch (`${row.engine}.${row.field}`) {
       // Models: what the engine reports, with its loading state, Refresh and a saved ID kept when the list lacks it.
-      case "claude.model": return <ModelPicker label={label} blank="Claude default" discovery={discovery.claude} value={value} custom={claudeCustom} onChange={(model) => configure({ model })} />;
-      case "claude.workerModel": return <ModelPicker label={label} blank={head("workerModel")} discovery={discovery.claude} value={value} subagents custom={claudeCustom} onChange={(subagentModel) => configure({ subagentModel })} />;
+      case "claude.model": return <ModelPicker lang={lang} label={label} blank={words.engineDefault(name)} discovery={discovery.claude} value={value} custom={custom} onChange={(model) => configure({ model })} />;
+      case "claude.workerModel": return <ModelPicker lang={lang} label={label} blank={head("workerModel")} discovery={discovery.claude} value={value} subagents custom={custom} onChange={(subagentModel) => configure({ subagentModel })} />;
       case "claude.workerEffort": return effort(head("workerEffort"), (subagentEffort) => configure({ subagentEffort }));
-      case "codex.model": return <ModelPicker label={label} blank="Codex default" discovery={discovery.codex} value={value} onChange={(codexModel) => configure({ codexModel })} />;
-      case "codex.workerModel": return <ModelPicker label={label} blank={head("workerModel")} discovery={discovery.codex} value={value} onChange={(model) => configure({ codexWorkers: { ...workers, model } })} />;
+      case "codex.model": return <ModelPicker lang={lang} label={label} blank={words.engineDefault(name)} discovery={discovery.codex} value={value} onChange={(codexModel) => configure({ codexModel })} />;
+      case "codex.workerModel": return <ModelPicker lang={lang} label={label} blank={head("workerModel")} discovery={discovery.codex} value={value} onChange={(model) => configure({ codexWorkers: { ...workers, model } })} />;
       case "codex.workerEffort": return effort(head("workerEffort"), (level) => configure({ codexWorkers: { ...workers, effort: level ?? null } }));
-      case "codex.workerFast": return <SelectSetting label={label} blank="Same as head" options={[{ id: "fast", label: "Fast" }, { id: "standard", label: "Standard" }]} value={row.value === true ? "fast" : row.value === false ? "standard" : null}
+      case "codex.workerFast": return <SelectSetting label={label} blank={words.sameAsHead} options={[{ id: "fast", label: words.fast }, { id: "standard", label: words.standard }]} value={row.value === true ? "fast" : row.value === false ? "standard" : null}
         onChange={(choice) => configure({ codexWorkers: { ...workers, fast: choice === null ? null : choice === "fast" } })} />;
-      case "agy.model": return <ModelPicker label={label} blank="Antigravity default" discovery={discovery.agy} value={value} onChange={(agyModel) => configure({ agyModel })} />;
-      case "agy.workerModel": return <ModelPicker label={label} blank={head("workerModel")} discovery={discovery.agy} value={value} onChange={(agyWorkerModel) => configure({ agyWorkerModel })} />;
+      case "agy.model": return <ModelPicker lang={lang} label={label} blank={words.engineDefault(name)} discovery={discovery.agy} value={value} onChange={(agyModel) => configure({ agyModel })} />;
+      case "agy.workerModel": return <ModelPicker lang={lang} label={label} blank={head("workerModel")} discovery={discovery.agy} value={value} onChange={(agyWorkerModel) => configure({ agyWorkerModel })} />;
       case "agy.workerEffort": return effort(head("workerEffort"), (agyWorkerEffort) => configure({ agyWorkerEffort }));
-      default: return effort("Default", (level) => configure({ efforts: { [row.engine]: level } }));
+      default: return effort(words.default, (level) => configure({ efforts: { [row.engine]: level } }));
     }
   };
+  const hintFor = (row: ChoiceRow) => !settings ? undefined : row.own
+    ? words.own(choiceLabel(row.engine, row.field, row.appDefault, lang)) : words.appDefault;
+
   return (
     <>
-      <Group title="Engines in this bot" note="Choose a primary recipient in the composer. Enabled engines can collaborate when needed. Antigravity requires the verified official ACP runtime and Google sign-in.">
+      <Group title={words.engines} note={words.enginesHelp}>
         {(["claude", "codex", "agy"] as const).map((engine) => {
           const on = view.engines.includes(engine);
           // 1.x's "Engines in this bot": the only head cannot go; turning off the first of two runs the bot on the other, through a handoff.
@@ -81,9 +96,9 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
         })}
       </Group>
       {two && (
-        <Group title="Primary engine" note="Who a message goes to unless you pick another in the composer.">
-          <Row label="Primary engine" className={view.primary ? "own" : undefined} hint={view.primary ? `Own · app default: ${ENGINE_NAMES[settings?.engineDefaults.primary ?? view.engines[0]!]}` : "App default"}>
-            <SelectSetting label="Primary engine" blank={`Follow app default (${ENGINE_NAMES[view.primaryEffective ?? view.engines[0]!]})`} options={view.engines.map((engine) => ({ id: engine, label: ENGINE_NAMES[engine] }))} value={view.primary ?? null}
+        <Group title={words.primary} note={words.primaryHelp}>
+          <Row label={words.primary} className={view.primary ? "own" : undefined} hint={view.primary ? words.own(ENGINE_NAMES[settings?.engineDefaults.primary ?? view.engines[0]!]) : words.appDefault}>
+            <SelectSetting label={words.primary} blank={words.followPrimary(ENGINE_NAMES[view.primaryEffective ?? view.engines[0]!])} options={view.engines.map((engine) => ({ id: engine, label: ENGINE_NAMES[engine] }))} value={view.primary ?? null}
               onChange={(value) => configure({ primary: value as BotSettingsView["engines"][number] | null })} />
           </Row>
         </Group>
@@ -91,27 +106,66 @@ function ThisBot({ client, bot, appSettings, onProblem, onOpenAppSettings, onOpe
       {view.engines.map((engine) => {
         const rows = engineChoices(view, settings, engine);
         const own = rows.some((row) => row.own);
+        const route = routes?.[engine];
+        const worker = defaultWorkerModel(engine, route, view);
+        const crossEngine = worker.engine !== engine;
+        const routedModel = crossEngine || !!route?.model;
+        const engineName = ENGINE_NAMES[engine];
+        const disclosed = rows.filter((row) => routedModel && (
+          row.field === "workerModel" || (crossEngine || !!route?.effort) && row.field === "workerEffort"
+          || crossEngine && row.field === "workerFast"
+        ));
+        const hasOverride = disclosed.some((row) => row.own);
         return (
           <Group key={engine} title={ENGINE_NAMES[engine]} className="bot-engine"
             action={<>
-              {engine === "agy" && <span className="settings-tag">Workers: Preview</span>}
+              {engine === "agy" && <span className="settings-tag">{words.preview}</span>}
               {settings && <span className="settings-group-action">{own
-                ? <button type="button" className="settings-link" aria-label={`${ENGINE_NAMES[engine]}: use app defaults`} onClick={() => configure(defaultsChange(view, settings!, engine))}>Use app defaults</button>
-                : <span className="settings-hint">Follows app defaults</span>}</span>}
+                ? <button type="button" className="settings-link" aria-label={`${engineName}: ${words.useDefaults.toLowerCase()}`} onClick={() => configure(defaultsChange(view, settings!, engine))}>{words.useDefaults}</button>
+                : <span className="settings-hint">{words.follows}</span>}</span>}
             </>}
-            note={engine === "agy" ? "ACP uses single-action approval cards and app-managed tools. Native agents, workflows and global plugins are disabled." : engine === "codex" ? "Workers’ choices are used from the Codex head’s next wake." : undefined}>
-            {rows.map((row) => (
-              <Row key={row.field} label={FIELD_LABELS[row.field]} className={row.own ? "own" : undefined}
-                hint={!settings ? undefined : row.own ? `Own · app default: ${choiceLabel(engine, row.field, row.appDefault)}` : "App default"}>
-                {control(row)}
-              </Row>
-            ))}
+            note={engine === "agy" ? words.agyHelp : engine === "codex" ? words.codexHelp : undefined}>
+            {rows.map((row) => {
+              const label = words.fields[row.field];
+              if (row.field !== "workerModel" && disclosed.includes(row)) return null;
+              if (row.field === "workerModel" && routedModel) {
+                const workerName = (worker.model ? modelName(worker.engine, worker.model) : null)
+                  ?? choiceLabel(worker.engine, "model", worker.model, lang);
+                return (
+                  <Row key={row.field} label={label} className="bot-worker-model">
+                    <span className="bot-worker-route">
+                      <span role="img" aria-label={ENGINE_NAMES[worker.engine]} title={ENGINE_NAMES[worker.engine]}
+                        dangerouslySetInnerHTML={{ __html: ENGINE_ICONS[worker.engine] }} />
+                      <strong>{workerName}</strong>
+                      <span className="settings-hint">· {words.routing}</span>
+                      {route?.effort && <span className="settings-hint">· {words.routedEffort(choiceLabel(worker.engine, "workerEffort", route.effort, lang))}</span>}
+                    </span>
+                    <details className="bot-worker-engine-options">
+                      <summary>{label}{hasOverride && <span className="settings-tag">{words.override}</span>}</summary>
+                      <p className="settings-note">{crossEngine ? words.explicitDispatch(engineName) : words.engineFallback(engineName)}</p>
+                      {hintFor(row) && <p className="settings-note">{hintFor(row)}</p>}
+                      {control(row)}
+                      {disclosed.filter((setting) => setting !== row).map((setting) => (
+                        <Row key={setting.field} label={words.fields[setting.field]} className={setting.own ? "own" : undefined} hint={hintFor(setting)}>
+                          {control(setting)}
+                        </Row>
+                      ))}
+                    </details>
+                  </Row>
+                );
+              }
+              return (
+                <Row key={row.field} label={label} className={row.own ? "own" : undefined} hint={hintFor(row)}>
+                  {control(row)}
+                </Row>
+              );
+            })}
           </Group>
         );
       })}
-      {view.engines.includes("claude") && <BotSkills client={client} botId={bot.id} lang={(settings ?? appSettings)?.effectiveLanguage ?? null} onProblem={onProblem} onOpenSkills={onOpenSkills} />}
-      {view.engines.includes("claude") && <BotExternalMcp client={client} botId={bot.id} lang={(settings ?? appSettings)?.effectiveLanguage ?? null} onProblem={onProblem} />}
-      {onOpenAppSettings && <p className="settings-note"><button type="button" className="settings-link" onClick={onOpenAppSettings}>Change app defaults in Settings → Models &amp; workers</button></p>}
+      {view.engines.includes("claude") && <BotSkills client={client} botId={bot.id} lang={lang ?? null} onProblem={onProblem} onOpenSkills={onOpenSkills} />}
+      {view.engines.includes("claude") && <BotExternalMcp client={client} botId={bot.id} lang={lang ?? null} onProblem={onProblem} />}
+      {onOpenAppSettings && <p className="settings-note"><button type="button" className="settings-link" onClick={onOpenAppSettings}>{words.openDefaults}</button></p>}
     </>
   );
 }

@@ -6,6 +6,9 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import { RightPanel, type RightPanelProps } from "../../src/renderer/RightPanel";
+import { BotSettings } from "../../src/renderer/BotPanelSettings";
+import { settingsView } from "../../src/core/settings";
+import type { Client } from "../../src/renderer/client";
 import { sameAsHead } from "../../src/renderer/bot-defaults";
 import type { BotSettingsView, BotView } from "../../src/contract";
 
@@ -42,4 +45,74 @@ describe("the settings page's header", () => {
       expect(host.querySelector(".detail-head")!.textContent).toBe("Math settings");
     } finally { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; }
   });
+});
+
+it.each([
+  { lang: "en", label: "Workers’ model", routing: "App default routing", override: "Override", picker: "Claude workers' model", help: "explicitly to Claude", routedEffort: "Medium effort", effortPicker: "Claude workers' effort" },
+  { lang: "zh-Hant", label: "Worker 模型", routing: "全域預設路由", override: "自訂", picker: "Claude Worker 模型", help: "明確派工到 Claude", routedEffort: "思考強度：中", effortPicker: "Claude Worker 思考強度" },
+] as const)("shows a single workers’ model row and preserves the engine picker in $lang", async ({ lang, label, routing, override, picker, help, routedEffort, effortPicker }) => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+  let botPrefs = view({ model: "opus", subagentModel: "sonnet", subagentEffort: "high", engines: ["claude", "codex", "agy"], codexWorkers: { model: "gpt-6.2-sol", effort: null, fast: null }, agyWorkerModel: "gemini-4" });
+  const changes: unknown[] = [];
+  const client = { request: async (command: { type: string; subagentModel?: string; engine?: string }) => {
+    if (command.type === "bot.settings") return botPrefs;
+    if (command.type === "bot.configure") {
+      changes.push(command);
+      botPrefs = { ...botPrefs, subagentModel: command.subagentModel ?? null };
+      return botPrefs;
+    }
+    if (command.type === "engine.models" && command.engine === "claude") return {
+      status: "ready", source: "Claude Code", models: [{ id: "opus", name: "Opus" }, { id: "sonnet", name: "Sonnet" }],
+    };
+    return null;
+  } } as unknown as Client;
+  const render = (model: string) => act(async () => root.render(createElement(BotSettings, {
+    bot, client, settings: settingsView({ agyWorkerModelDefault: "gemini-4", workerRoutes: { claude: { engine: "codex", model, effort: "medium" },
+      agy: { engine: "agy", model: "gemini-route", effort: "medium" },
+    } }, lang),
+  })));
+  const section = (engine: string) => host.querySelector(`section.bot-engine[aria-label="${engine}"]`)!;
+  try {
+    await render("gpt-6.2-sol");
+    const claude = section("Claude");
+    const row = claude.querySelector(".bot-worker-model")!;
+    const summary = row.querySelector(".bot-worker-route")!;
+    expect(row.querySelector(".settings-label")?.textContent).toBe(label);
+    expect(summary.textContent).toContain("gpt-6.2-sol");
+    expect(summary.textContent).toContain(routing);
+    expect(summary.textContent).toContain(routedEffort);
+    expect(summary.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Codex");
+    expect([...claude.querySelectorAll(".settings-label")].filter((node) => node.textContent?.startsWith(label))).toHaveLength(1);
+    const details = row.querySelector("details")!;
+    expect(details.open).toBe(false);
+    const disclosure = details.querySelector("summary")!;
+    expect(disclosure.firstChild?.textContent).toBe(label);
+    expect(disclosure.querySelector(".settings-tag")?.textContent).toBe(override);
+    expect(details.textContent).toContain(help);
+    expect(details.querySelector<HTMLSelectElement>(`select[aria-label="${effortPicker}"]`)?.value).toBe("high");
+    expect(claude.querySelectorAll(`select[aria-label="${effortPicker}"]`)).toHaveLength(1);
+    details.open = true;
+    const engineModel = details.querySelector<HTMLSelectElement>(`select[aria-label="${picker}"]`)!;
+    expect(engineModel.value).toBe("sonnet");
+    await act(async () => {
+      engineModel.value = "opus";
+      engineModel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(changes).toEqual([{ type: "bot.configure", botId: bot.id, subagentModel: "opus" }]);
+    expect(summary.textContent).toContain("gpt-6.2-sol");
+    await render("gpt-6.2-astra");
+    expect(summary.textContent).toContain("gpt-6.2-astra");
+
+    const agy = section("Antigravity");
+    expect(agy.querySelector(".bot-worker-route strong")?.textContent).toBe("gemini-route");
+    expect(agy.querySelector("details")?.open).toBe(false);
+    expect(agy.querySelector("summary .settings-tag")).toBeNull();
+    expect(agy.querySelector("details")?.textContent).not.toContain(help);
+    const codex = section("Codex");
+    expect(codex.querySelector("details")).toBeNull();
+    expect(codex.querySelector<HTMLSelectElement>(`select[aria-label="Codex ${lang === "en" ? "workers' model" : "Worker 模型"}"]`)?.value).toBe("gpt-6.2-sol");
+  } finally { await act(async () => root.unmount()); host.remove(); (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false; }
 });

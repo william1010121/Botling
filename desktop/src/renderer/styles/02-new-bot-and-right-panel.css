@@ -291,6 +291,13 @@
 .panel-settings .settings-group:first-child { margin-top: 0; }
 .panel-settings .settings-row { flex-wrap: wrap; gap: 6px 16px; }
 .panel-settings .settings-control { flex-wrap: wrap; max-width: 100%; }
+.panel-settings .bot-worker-model .settings-control { display: grid; min-width: 0; gap: 4px; }
+.bot-worker-route { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; overflow-wrap: anywhere; }
+.bot-worker-route svg { display: block; }
+.bot-worker-route .settings-hint { margin: 0; }
+.bot-worker-engine-options > summary { width: fit-content; cursor: pointer; color: var(--muted); font-size: 12px; }
+.bot-worker-engine-options .settings-note { margin-left: 0; }
+.bot-worker-engine-options .model-picker { margin-top: 4px; }
 .panel-settings .settings-problem { margin: 0 0 8px; }
 
 /* A plugin's main-area tab (plan W2): its frame in the chat's place, the chat page kept loaded under it. */
