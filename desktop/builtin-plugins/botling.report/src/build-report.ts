@@ -7,6 +7,7 @@ import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, re
 import { dirname, extname, resolve, sep } from "node:path";
 import { mathCss, typesetHtml } from "./lib/math";
 import { renderDiagram } from "./diagram";
+import { sanitizeChartSvg } from "./lib/chart-svg";
 import { handwritingCss } from "./lib/handwriting";
 import { SKETCH_CSS } from "./lib/sketch";
 
@@ -177,6 +178,7 @@ export interface BuildReportResult {
     bytes: number;
     figures: number;
     diagrams: number;
+    charts: number;
     hasMath: boolean;
   };
 }
@@ -191,10 +193,10 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
   const absBody = resolve(opts.bodyPath);
   const absShell = resolve(opts.shellPath);
   if (!existsSync(absBody)) {
-    return { ok: false, title: "", errors: [`body file not found: ${opts.bodyPath}`], warnings, stats: { bytes: 0, figures: 0, diagrams: 0, hasMath: false } };
+    return { ok: false, title: "", errors: [`body file not found: ${opts.bodyPath}`], warnings, stats: { bytes: 0, figures: 0, diagrams: 0, charts: 0, hasMath: false } };
   }
   if (!existsSync(absShell)) {
-    return { ok: false, title: "", errors: [`shell file not found: ${opts.shellPath}`], warnings, stats: { bytes: 0, figures: 0, diagrams: 0, hasMath: false } };
+    return { ok: false, title: "", errors: [`shell file not found: ${opts.shellPath}`], warnings, stats: { bytes: 0, figures: 0, diagrams: 0, charts: 0, hasMath: false } };
   }
 
   const bodyDir = realpathSync.native(dirname(absBody));
@@ -221,6 +223,61 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
       addErr(`external or unsafe CSS url("${val}") is not allowed`);
     }
   }
+
+  // Hand-written <svg> check on what the author wrote: kit charts arrive through data-chart below, native
+  // diagrams through data-diagram (a pasted --diagram SVG keeps its mark), KaTeX later.
+  for (const m of body.matchAll(/<svg\b[^>]*>/gi)) {
+    if (!/\bdata-botling-diagram="(?:flowchart|sequence)"/i.test(m[0])) {
+      addWarn("hand-written <svg> found: draw charts with the kit (mkplotly.py / mkfig.py) and embed them with data-chart, or use --diagram for flowcharts/sequence diagrams");
+      break;
+    }
+  }
+
+  // 2a. Inline kit chart SVGs: <div class="fg" data-chart="figs/name.svg" aria-label="…"></div>. A file whose colours are
+  // the shell's CSS variables is inlined once; figs/name-light.svg is inlined with figs/name-dark.svg as a .fg-l/.fg-d pair.
+  let chartCount = 0;
+  const readChart = (rel: string): string | null => {
+    const checked = resolveInside(bodyDir, rel, "chart");
+    if (checked.error || !checked.path) { addErr(checked.error ?? `chart not found: ${rel}`); return null; }
+    if (extname(checked.path).toLowerCase() !== ".svg") { addErr(`chart "${rel}" must be an .svg file`); return null; }
+    const read = readInside(bodyDir, rel, checked.path, "chart");
+    if (read.error || !read.bytes) { addErr(read.error ?? `chart cannot be read: ${rel}`); return null; }
+    if (read.bytes.length > 600 * 1024) addWarn(`chart "${rel}" is ${(read.bytes.length / 1024).toFixed(0)} KB (> 600 KB); thin out the points or use a PNG`);
+    return read.bytes.toString("utf8");
+  };
+  body = body.replace(
+    /<(div|figure)\b([^>]*?)\sdata-chart=(?:"([^"]+)"|'([^']+)')([^>]*)>([\s\S]*?)<\/\1>/gi,
+    (full, tag: string, pre: string, c1: string | undefined, c2: string | undefined, post: string, inner: string) => {
+      const rel = (c1 ?? c2 ?? "").trim();
+      const attrs = `${pre}${post}`;
+      const labelMatch = /\baria-label=(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+      const label = labelMatch ? unescHtml(labelMatch[1] ?? labelMatch[2] ?? "") : "";
+      if (!label) addWarn(`chart "${rel}" has no aria-label: say what the chart shows`);
+      const pair = /-light\.svg$/i.test(rel) ? [rel, rel.replace(/-light\.svg$/i, "-dark.svg")] : [rel];
+      const parts: string[] = [];
+      for (const [i, file] of pair.entries()) {
+        const source = readChart(file);
+        if (source === null) return full;
+        chartCount += 1;
+        try {
+          const chart = sanitizeChartSvg(source, `bc${chartCount}-`, {
+            extraClass: pair.length === 2 ? (i === 0 ? "fg-l" : "fg-d") : undefined,
+            label: label || undefined,
+          });
+          if (!chart.engine) addWarn(`chart "${file}" is not marked as kit output (data-botling-chart); hand-written SVG charts are harder to keep readable in both themes`);
+          if (pair.length === 1 && !chart.themed) addWarn(`chart "${file}" has fixed colours: give the -light.svg file (with its -dark.svg twin) or use mkplotly.py, which follows the theme`);
+          if (chart.removed.length) addWarn(`chart "${file}": removed ${chart.removed.join(", ")}`);
+          parts.push(chart.svg);
+        } catch (err) {
+          addErr(`chart "${file}" failed: ${err instanceof Error ? err.message : String(err)}`);
+          return full;
+        }
+      }
+      const withFg = /\bclass=(["'])[^"']*\bfg\b/i.test(attrs) ? attrs
+        : /\bclass=(["'])/i.test(attrs) ? attrs.replace(/\bclass=(["'])/i, (_m, q: string) => `class=${q}fg `) : `${attrs} class="fg"`;
+      return `<${tag}${withFg} data-chart-kind="${pair.length === 2 ? "pair" : "themed"}">${parts.join("")}${inner}</${tag}>`;
+    },
+  );
 
   // 2. Expand declarative native diagrams: <div class="fl-wrap" data-diagram="figs/flow.json"></div>
   let diagramCount = 0;
@@ -331,20 +388,13 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
   const title = heading || "Botling 報告";
   if (!heading) addWarn("no <h1> title");
 
-  // Hand-written <svg> check: allow SVGs generated by Botling's native diagram tool only.
-  for (const m of body.matchAll(/<svg\b[^>]*>/gi)) {
-    if (!/\b(?:data-botling-diagram="(?:flowchart|sequence)"|data-botling-math="")/i.test(m[0])) {
-      addWarn("hand-written <svg> found: use matplotlib (mkfig.py) for charts or --diagram for flowcharts/sequence diagrams");
-      break;
-    }
-  }
-
   // Image alt & light/dark pair checks.
   for (const m of body.matchAll(/<img\b[^>]*>/gi)) {
     if (!/\balt="[^"]+"/i.test(m[0])) addWarn("an <img> has no alt text");
   }
   const figBlocks = [...body.matchAll(/<div\b[^>]*class="[^"]*\bfg\b[^"]*"[^>]*>[\s\S]*?<\/div>/gi)];
   for (const f of figBlocks) {
+    if (/\bdata-chart-kind="themed"/.test(f[0])) continue;
     if (!/\bclass="[^"]*\bfg-l\b/.test(f[0]) || !/\bclass="[^"]*\bfg-d\b/.test(f[0])) {
       addWarn("a chart lacks its light (.fg-l) or dark (.fg-d) copy");
     }
@@ -364,7 +414,7 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
       title,
       errors,
       warnings,
-      stats: { bytes: 0, figures: figBlocks.length || figureImgCount, diagrams: diagramCount, hasMath },
+      stats: { bytes: 0, figures: figBlocks.length || figureImgCount, diagrams: diagramCount, charts: chartCount, hasMath },
     };
   }
 
@@ -397,6 +447,6 @@ export function buildReport(opts: BuildReportOptions): BuildReportResult {
     title,
     errors,
     warnings,
-    stats: { bytes: outBytes, figures: figBlocks.length || figureImgCount, diagrams: diagramCount, hasMath },
+    stats: { bytes: outBytes, figures: figBlocks.length || figureImgCount, diagrams: diagramCount, charts: chartCount, hasMath },
   };
 }

@@ -73,6 +73,14 @@
 - **時序圖**寫 `{"actors":["讀者","解碼器"],"messages":[{"from":0,"to":1,"label":"讀取位元流"},{"from":1,"to":0,"label":"回傳影像","kind":"reply"}]}`。`from`、`to` 可用名稱或索引，`kind` 也支援 `call`、`note`。用 `.sq-wrap` 和 `data-diagram` 嵌入。兩種圖都可用報告指令的 `--diagram figs/flow.json figs/flow.svg` 單獨預覽。
 - **數據圖**由 `python3 '<skill-dir>/kit/mkfig.py' figs/name plot.py data.csv` 產生淺深色 PNG。從資料檔讀值，類別用 `C0` 至 `C5` 配色。把兩張圖放在 `.fg` 中，分別加 `.fg-l`、`.fg-d` 和替代文字。優先在圖上直接標示系列和重要數值。
 
+## 內嵌 SVG 圖表
+
+kit 產生的圖表 SVG 用 `data-chart` 嵌入：`<div class="fg" data-chart="figs/name.svg" aria-label="圖在說什麼"></div>`。建置時會清掉 script、事件屬性、外部連結和頁面以外的字型，id 加前綴，文字保持真文字並使用頁面字型。
+
+- `python3 '<skill-dir>/kit/mkplotly.py' figs/name plot.py data.json` 畫 Plotly 圖，輸出的 `name.svg` 用外殼的顏色變數，一份就跟著淺深色切換。需要 `plotly`、`kaleido` 和 Chrome 系瀏覽器。範例在 `kit/plotly-examples/`。
+- 顏色固定的 kit SVG（如 vl-convert）寫 `data-chart="figs/name-light.svg"`，同資料夾的 `name-dark.svg` 會一起嵌入並隨主題切換。
+- 沒有 kit 標記（`data-botling-chart`）或直接寫在正文的 `<svg>` 會出警告。
+
 ## 建置後實際讀一遍
 
 執行系統提供的 `<report command> body.html /絕對路徑/.bot/artifacts/name.html --strict`。它把本機圖片和公式字型嵌進 HTML，展開圖表 JSON，並檢查標題、圖片、公式和離線資源。依建置結果修正。

@@ -9,7 +9,7 @@ A report page is made ONLY when the user explicitly asks for a report or a page,
 
 Open with what the reader needs to understand or decide, then choose a structure for the topic using the guide.
 
-Every report page is written as free-form HTML (`body.html`) inside Botling's fixed shell (`shell.html`, which handles light/dark theme, typography, collapsed details, click-to-zoom, and offline KaTeX math) and assembled with the app's report build command (`--build-report`). Do NOT write custom CSS or `<script>`, and do NOT hand-write SVG charts.
+Every report page is written as free-form HTML (`body.html`) inside Botling's fixed shell (`shell.html`, which handles light/dark theme, typography, collapsed details, click-to-zoom, and offline KaTeX math) and assembled with the app's report build command (`--build-report`). Do NOT write custom CSS or `<script>`, and do NOT hand-write SVG charts: chart SVGs come from the kit and are embedded with `data-chart`.
 
 ## Steps
 
@@ -17,6 +17,7 @@ Every report page is written as free-form HTML (`body.html`) inside Botling's fi
    - Read `charts.md` only when the **選哪種圖** chooser is insufficient or you need a recipe’s input format.
 2. **Generate visuals before writing `body.html`:**
    - **Data charts (matplotlib PNG):** write a small `.py` script that reads data from files, then run `python3 '<skill-dir>/kit/mkfig.py' figs/<name> script.py [args...]` (plain `python3`, NOT `python3 -I`) to get `<name>-light.png` and `<name>-dark.png` (144 dpi, quantized).
+   - **Data charts (Plotly inline SVG, optional):** when `python3 -c 'import plotly, kaleido'` works and a Chrome-family browser is installed, run `python3 '<skill-dir>/kit/mkplotly.py' figs/<name> script.py [args...]` (the script leaves a plotly `fig`; colours from `from mkplotly import C, INK, tint`). Embed the theme-following `figs/<name>.svg` with `<div class="fg" data-chart="figs/<name>.svg" aria-label="…"></div>`; a fixed-colour kit SVG pair is embedded as `data-chart="figs/<name>-light.svg"` (its `-dark.svg` twin comes along).
    - **Flowcharts & sequence diagrams (native inline SVG):** write a small declarative JSON (`nodes`/`edges` or `actors`/`messages`), then reference it in `body.html` with `<div class="fl-wrap" data-diagram="figs/flow.json"></div>` or render it directly with `<report command> --diagram figs/flow.json figs/flow.svg`. Never hand-compute coordinates or hand-write SVG.
 3. **Write `body.html`** (`<main class="rp">…</main>`) using the writing and layout guidance in `guide.md`.
 4. **Assemble and check:** Run the report command your instructions name, exactly as quoted (`env -u ELECTRON_RUN_AS_NODE … --build-report`), passing `body.html` and the output path inside your artifacts folder:

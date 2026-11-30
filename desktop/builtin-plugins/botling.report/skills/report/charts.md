@@ -127,6 +127,12 @@
 - **矩形樹圖與樹狀圖。** 矩形樹圖用面積比較份額，樹狀圖畫隸屬關係。
 - **流程圖、循序圖與甘特圖。** 分支和轉換看流程圖；跨角色的呼叫順序看循序圖；任務的實際或計畫工期看甘特圖。
 
+## Plotly 引擎（inline SVG）
+
+`kit/mkplotly.py` 用 Plotly 畫圖，輸出一份隨淺深主題變色的 SVG 和兩張 PNG，以 `data-chart` 嵌入。適合桑基圖、矩形樹圖、旭日圖、平行座標等 Plotly 原生支援的圖，也適合需要精緻折線、散佈與小倍數的頁面。腳本把圖留在變數 `fig`，顏色只用 `C[0]`–`C[5]`、`INK` 和 `tint()`，y 軸標題用 `ynote(fig, "單位")` 橫寫在軸上方。`kit/plotly-examples/` 有折線、長條、散佈、小倍數、桑基和矩形樹圖的寫法，資料格式見同資料夾的 `data.json`。
+
+需要 `python3 -m pip install --user plotly kaleido`（Python 3.9 會裝到 plotly 6）和 Chrome、Edge、Brave 或 Chromium；沒有瀏覽器時可執行一次 `plotly_get_chrome` 下載 Chrome for Testing。畫圖時不連網。
+
 ## 範本輸入
 
 在 mkfig 的腳本中寫 `from recipes import <module>`，用報告資料呼叫 `plot`，回傳 Figure 並沿用 mkfig 主題。
