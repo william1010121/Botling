@@ -8,7 +8,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { writeFileAtomic } from "../durable/atomic";
-import { launchSettings, readSettings, seedEngineDefaults } from "../settings";
+import { readSettings, seedEngineDefaults } from "../settings";
 import { HANDED_OUT, botName, firstLine, folderURLText, nextAvatar, prepareNotesFolder, removeProjectRow, saveProjectRow, updateProjectRow } from "../projects";
 import { ContractError, PROTOCOL_VERSION, rowPromptPreview, type SubagentRowView } from "../../contract";
 import { Bot } from "../bot";
@@ -18,34 +18,20 @@ import { isOpenQuestion } from "../store/records";
 import { Layout, projectProfile, type BotProfile } from "../store/workspace";
 import { progressFile, progressStatus, subBotBriefing } from "../sub-bots";
 import { type BotInfo } from "../plugins";
-import { agentContributions, agentStamp } from "../plugins/agent-contributions";
-import { pluginMcpServers } from "../agent/engine-layer";
-import { externalMcpStamp } from "../agent/external-mcp";
-import { specialSkillsStamp } from "../special-skills";
-import { commonSkillsStamp } from "../plugins/engine-skills";
-import { siteToolsFolder } from "../site-tools-guard";
-import type { CodexThreads } from "../agent/codex";
-import type { maintainerEditorBinding } from "../agent/component-editor";
 
 /**
  * What `CoreBots` borrows from `Core`: exactly these members (`Core` passes itself; the type is the narrow interface). Grouped by the collaborator
- * a member really belongs to; that grouping is where a later split of this class (the Bot options of `build`, the list changes) would start.
+ * a member really belongs to. Making the `Bot` for a profile is `CoreBotOptions` (bot-options.ts), which has its own host.
  */
 export type BotsHost = Readonly<Pick<Core,
   // Core's own state
-  | "activated"
-  | "buildTally"
-  | "conversations"
   | "copies"
   | "epoch"
-  | "ledger"
-  | "maintainer"
   | "maintainerId"
   | "mainBotId"
   | "options"
-  | "plugins"
-  | "usage"
   | "pipelines"
+  | "plugins"
   // Core's own functions
   | "checkBot"
   | "event"
@@ -54,29 +40,13 @@ export type BotsHost = Readonly<Pick<Core,
   | "nextSeq"
   | "refreshWaiting"
   // agents (CoreAgents)
-  | "agentPort"
   | "agentsOfRemovedBot"
-  | "ownedAgentsNote"
-  // send (CoreSend)
-  | "agentWiring"
-  | "agyWorkerPrompt"
-  | "codexWorkerPrompt"
-  | "orchestrationRules"
-  | "prompts"
-  | "specialSkills"
   // plugin side (CorePluginSide)
   | "botInfo"
   | "botView"
   | "pluginBot"
-  | "replied"
-  | "workerNoted"
   // projects (CoreProjects)
   | "briefAwakeMainBot"
-  | "projectBriefing"
-  | "projectRequests"
-  // watch (CoreWatch)
-  | "components"
-  | "developerBriefing"
   // sub bots (CoreSubBots)
   | "makeSubBot"
 >>;
@@ -113,94 +83,6 @@ export class CoreBots {
         return { close: outcome => bot.settleAppQuestion(message, { answer: outcome }) };
       },
     };
-  }
-
-  /** Makes the `Bot` for a profile (`newBot` adds it to `bots`): what it is given from the core's options and the plugins, every callback reading the core when asked. */
-  build(profile: BotProfile, threads: CodexThreads, editorBinding: ReturnType<typeof maintainerEditorBinding>): Bot {
-    const options = this.host.options;
-    const codexConfig = options.codexConfig;
-    const sessionFolder = () => (profile.role === "main" || profile.id === this.host.maintainerId ? null : this.host.plugins.sessionFolder(profile.id)?.cwd ?? profile.folder);
-    const bot: Bot = new Bot({
-      profile,
-      deferStartup: options.deferStartup && !this.host.activated,
-      ...(this.host.buildTally ? { buildTally: this.host.buildTally } : {}),
-      headConfig: options.headConfig,
-      engineModels: options.engineModels,
-      pipelineTool: (name, args, current, turnId) => this.host.pipelines.tool(profile.id, name, args, current, turnId),
-      agyConfig: options.agyConfig ? (p, config) => options.agyConfig!(p, { ...config, rules: () => this.host.orchestrationRules() }) : options.agyConfig,
-      orchestrationRules: () => this.host.orchestrationRules(),
-      shotCommand: () => options.shotCommand ?? null,
-      workerAdmit: (kind, args, run, plugin) => this.host.plugins.admitWorker(profile.id, kind, args, run, plugin),
-      workerGate: (taskId, words, plugin, receiving) => this.host.plugins.gateWorkerMessage(plugin, taskId, words, receiving),
-      codexConfig: codexConfig ? (p, session) => ({
-        ...codexConfig(p, session, threads),
-        componentEditor: editorBinding(p, session),
-        editorStarted: (pid) => { if (pid > 0) this.host.ledger.record(pid); },
-      }) : null,
-      claimWaitMs: options.claimWaitMs,
-      prompts: (engine, heads) => this.host.prompts(profile, engine, heads, sessionFolder()),
-      codexWorkerInstructions: () => this.host.codexWorkerPrompt(profile, sessionFolder()),
-      agyWorkerInstructions: (rules) => this.host.agyWorkerPrompt(profile, sessionFolder(), rules),
-      // A project's manager works in the user's own folder, shared with 1.x: one Botling at a time.
-      tidyTimeoutMs: options.tidyTimeoutMs,
-      quitTidyMs: options.quitTidyMs,
-      ledger: this.host.ledger,
-      emit: (event) => this.host.event(event),
-      log: (line) => this.host.log(line),
-      approvalTimeoutMs: options.approvalTimeoutMs ?? 10 * 60_000,
-      idleMs: options.idleMs ?? 50 * 60_000,
-      interruptGraceMs: options.interruptGraceMs ?? 2_000,
-      // The main bot wakes with the project list (`mainBot.wakeNote`) and may write every inbox (`--add-dir`).
-      wakeNote: profile.role === "main" ? () => this.host.projectBriefing()
-        // The developer project's manager hears what developer mode lets it do (`developerBriefing`).
-        : profile.id !== this.host.maintainerId
-          ? () => [profile.role === "manager" ? this.host.developerBriefing(profile.id) : "", this.host.plugins.sessionFolder(profile.id)?.note ?? "", this.subBotNote(profile), this.host.ownedAgentsNote(profile)].filter(Boolean).join("\n\n")
-          : undefined,
-      // A plugin may decide where a project's or bot's session starts (an app-made worktree: botling.git); the main bot and Maintainer never move.
-      worktree: profile.role === "main" || profile.id === this.host.maintainerId ? undefined : () => {
-        const folder = this.host.plugins.sessionFolder(profile.id);
-        return folder && folder.cwd !== profile.folder ? { cwd: folder.cwd, addDirs: folder.addDirs } : null;
-      },
-      addDirs: profile.role === "main" ? () => this.profiles.filter((other) => other.role !== "main" && !other.parent && !other.problem).map((other) => join(other.folder, ".bot"))
-        // Maintainer: the folders you let it read (<need-folder>).
-        // and the browser's site tools, which are its alone.
-        : profile.id === this.host.maintainerId ? () => [siteToolsFolder(options.dataDir, options.app?.dataDir), ...this.host.maintainer.approvedFolders()] : undefined,
-      // Every other bot's Claude head and workers are refused writes into the site tools folder (site-tools-guard.ts).
-      siteToolsFolder: profile.id === this.host.maintainerId ? undefined : siteToolsFolder(options.dataDir, options.app?.dataDir),
-      subBotRows: profile.role === "main" || profile.id === this.host.maintainerId ? undefined : () => this.subBotRows(profile.id),
-      components: this.host.components,
-      onRequests: (bot, requests) => this.host.maintainer.handle(bot, this.host.projectRequests(bot, requests)),
-      // What each turn used, by bot, and the subscriptions' limits (1.x's `record`, `note`).
-      usage: (name, spent, tokens) => this.host.usage.record(spent, tokens, name),
-      rateLimits: (engine, limits) => this.host.usage.note(engine, limits),
-      // What a line shows besides itself for the component studio (botling.component-studio, through its seam): the library component a
-      // reply already is. The studio draws its chips under replies itself (chat.decorate).
-      lineExtras: (_bot, record) => this.host.plugins.studioLineExtras(record),
-      replyFilter: (): ((text: string) => Promise<string>) | null => this.host.plugins.afterReplyFilter(() => this.host.botInfo(bot)),
-      replied: (bot, record) => this.host.replied(bot, record),
-      pluginTags: (bot, tags) => this.host.plugins.replyTags(this.host.botInfo(bot), tags),
-      plugins: () => this.host.agentWiring(profile),
-      // The special skills (special-skills.ts) are in the stamp: a change restarts this bot's head once it is free.
-      pluginStamp: () => [
-        ...agentStamp(this.host.plugins.registry),
-        ...commonSkillsStamp(join(this.host.options.dataDir, "common-skills")),
-        ...specialSkillsStamp(this.host.specialSkills(profile)),
-        ...externalMcpStamp(readSettings(Layout.settings(this.host.options.dataDir)), profile, { pluginMcp: pluginMcpServers(agentContributions(this.host.plugins.registry).claude) }),
-      ],
-      launch: () => launchSettings(readSettings(Layout.settings(this.host.options.dataDir))),
-      // (Asked while the bots are made, before the conversations exist.)
-      guest: () => this.host.conversations?.speakers.get(profile.id) ?? null,
-      callIns: () => this.host.conversations?.callIns(profile.id) ?? [],
-      answeringIn: () => this.host.conversations?.answeringIn(profile.id) ?? null,
-      callInNote: () => this.host.conversations?.callInStatus(profile.id) ?? null,
-      callInFollowUp: (caller, asked, record, by) => this.host.conversations?.callInFollowUp(caller, bot, asked, record, by),
-      callInFollowUpMissed: (caller, asked, why, by) => this.host.conversations?.callInFollowUpMissed(caller, bot, asked, why, by),
-      workerNoted: (note) => this.host.workerNoted(profile.id, note),
-      agents: this.host.agentPort(profile),
-      ...(options.deferTurn ? { deferTurn: options.deferTurn } : {}),
-      ...(options.botStore ? { botStore: options.botStore } : {}),
-    });
-    return bot;
   }
 
   /** Bots taken out of the left column: what they still say goes nowhere. */
