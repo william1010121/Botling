@@ -9,7 +9,8 @@ import type { BotContext } from "./context";
 import type { Turn } from "./types";
 
 /** What `BotTasks` borrows from the `Bot` it belongs to: exactly these members. */
-export type TasksHost = Readonly<Pick<Bot, "records" | "turn" | "session" | "managedPending" | "outage" | "steered" | "changed" | "checkSettingsHold" | "subagents" | "engine">> & {
+export type TasksHost = Readonly<Pick<Bot, "records" | "turn" | "managedPending" | "outage" | "steered" | "changed" | "checkSettingsHold" | "subagents" | "engine">> & {
+  readonly session: Pick<Bot["session"], "sessionId">;
   readonly recordsBook: Pick<Bot["recordsBook"], "ownRecords">;
 };
 

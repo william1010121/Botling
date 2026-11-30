@@ -18,7 +18,8 @@ import type { BotOptions, Turn } from "./types";
 import { clip, firstLine, iso, stepView, subagentView } from "./view-functions";
 
 /** What `BotViews` borrows from the `Bot` it belongs to: exactly these members. */
-export type ViewsHost = Readonly<Pick<Bot, "records" | "problem" | "head" | "switching" | "tidying" | "turn" | "headsSettings" | "conductor" | "rounds" | "components" | "changed" | "messageView" | "subagentChanged">> & {
+export type ViewsHost = Readonly<Pick<Bot, "records" | "problem" | "switching" | "tidying" | "turn" | "headsSettings" | "conductor" | "rounds" | "components" | "changed" | "messageView" | "subagentChanged">> & {
+  readonly head: Pick<NonNullable<Bot["head"]>, "running"> | null;
   readonly recordsBook: Pick<Bot["recordsBook"], "unread">;
   readonly routines: Pick<Bot["routines"], "routineStorePath">;
   readonly subagentRowBook: Pick<Bot["subagentRowBook"], "subagentRows">;

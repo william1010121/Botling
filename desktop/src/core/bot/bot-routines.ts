@@ -21,7 +21,7 @@ import { clip, iso, routinesKey } from "./view-functions";
 
 /** What `BotRoutines` borrows from the `Bot` it belongs to: exactly these members. */
 export type RoutinesHost = Readonly<Pick<Bot, "readOnly" | "problem" | "shuttingDown" | "notice" | "add" | "deliverTo">> & {
-  readonly group: Pick<Bot["group"], "prepareDelivery">;
+  readonly group: { prepareDelivery(...args: Parameters<Bot["group"]["prepareDelivery"]>): () => unknown };
 };
 
 export class BotRoutines {

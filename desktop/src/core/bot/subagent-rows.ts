@@ -9,7 +9,12 @@ import type { BotContext } from "./context";
 import type { BotOptions } from "./types";
 
 /** What `BotSubagentRows` borrows from the `Bot` it belongs to (and, as the primary, from the bot it serves): exactly these members. */
-export type SubagentRowsHost = Readonly<Pick<Bot, "records" | "readOnly" | "shuttingDown" | "head" | "delivery" | "recordsBook" | "subagentRowBook" | "updated">>;
+export type SubagentRowsHost = Readonly<Pick<Bot, "records" | "readOnly" | "shuttingDown" | "updated">> & {
+  readonly head: Pick<NonNullable<Bot["head"]>, "running"> | null;
+  readonly delivery: Pick<Bot["delivery"], "queueNote">;
+  readonly recordsBook: Pick<Bot["recordsBook"], "lastRows">;
+  readonly subagentRowBook: Pick<Bot["subagentRowBook"], "subagentRows">;
+};
 
 export class BotSubagentRows {
   constructor(private readonly host: SubagentRowsHost, private readonly ctx: BotContext) {}
