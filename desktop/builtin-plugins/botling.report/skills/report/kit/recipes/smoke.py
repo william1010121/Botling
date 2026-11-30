@@ -26,13 +26,31 @@ def render(name):
         groups = {"Research": [("Compute", 22), ("Data", 8)],
                   "Product": [("Build", 25), ("QA", 13), ("Design", 12)],
                   "Operations": [("Hosting", 15), ("Support", 5)]}
-        ax = treemap.plot(groups).axes[0]
-        filled = [patch for patch in ax.patches if patch.get_alpha() == 0.16]
-        assert len(filled) == 7
-        assert math.isclose(sum(p.get_width() * p.get_height() for p in filled), 2)
-        assert sorted(round(p.get_width() * p.get_height(), 6) for p in filled) == [
-            v / 50 for v in [5, 8, 12, 13, 15, 22, 25]
+        import numpy as np
+
+        totals = [(name, sum(value for _, value in items)) for name, items in groups.items()]
+        areas = [
+            width * height
+            for name, _, parent in treemap._squarify(totals, 0, 0, 2, 1)
+            for _, _, (_, _, width, height) in treemap._squarify(groups[name], *parent)
         ]
+        assert len(areas) == 7
+        assert math.isclose(sum(areas), 2)
+        assert sorted(round(area, 6) for area in areas) == [v / 50 for v in [5, 8, 12, 13, 15, 22, 25]]
+
+        fig = treemap.plot(groups)
+        ax = fig.axes[0]
+        fig.canvas.draw()
+        pixels = np.asarray(fig.canvas.buffer_rgba())
+
+        def alpha_at(x, y):
+            col, row_from_bottom = ax.transData.transform((x, y))
+            return pixels[pixels.shape[0] - 1 - int(row_from_bottom), int(col), 3]
+
+        assert alpha_at(0.50, 0.15) == 0  # Build / QA
+        assert alpha_at(0.75, 0.52) == 0  # QA / Design
+        assert alpha_at(0.25, 0.15) > 0  # Build fill
+        assert {"Build", "QA", "Design"} <= {text.get_text().splitlines()[0] for text in ax.texts}
     elif name == "gantt":
         tasks = [("Extract", 0, 3), ("Validate", 3, 5), ("Compare", 5, 9)]
         ax = gantt.plot(tasks, xlabel="Elapsed days", dependencies=[("Extract", "Validate"),

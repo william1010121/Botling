@@ -62,10 +62,11 @@ def plot(groups):
         x, y, w, h = bounds
         ax.add_patch(Rectangle((x, y), w, h, fill=False, edgecolor=color, linewidth=1.2))
         for label, value, (rx, ry, rw, rh) in _squarify(groups[name], *bounds):
-            tile = Rectangle((rx, ry), rw, rh, facecolor=color, alpha=0.16)
+            # Leave transparent gutters so the report background separates adjacent tiles.
+            inset = min(0.006, rw / 5, rh / 5)
+            tile = Rectangle((rx + inset, ry + inset), rw - 2 * inset, rh - 2 * inset,
+                             facecolor=color, alpha=0.16)
             ax.add_patch(tile)
-            ax.add_patch(Rectangle((rx, ry), rw, rh, fill=False,
-                                   edgecolor=color, alpha=0.6, linewidth=0.7))
             text = ax.text(rx + rw / 2, ry + rh / 2, f"{label}\n{value:g}",
                            ha="center", va="center", in_layout=False)
             labels.append((tile, text))
