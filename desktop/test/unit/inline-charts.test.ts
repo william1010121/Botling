@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { messageElement } from "../../../Web/src/messages";
 import { renderMarkdown } from "../../../Web/src/markdown";
 import * as charts from "../../../Web/src/plotly-chart";
+import { inlineVisualFrame } from "../../../Web/src/inline-visual-frame";
 import { parseReportBlock } from "../../../Web/src/report-block";
 import type { MessageView } from "../../../Web/src/types";
 import { Command, RENDERER_COMMANDS } from "../../src/contract";
@@ -92,7 +93,7 @@ describe("inline chart guards", () => {
     const clean = charts.prepareChartImage(imageUrl(unsafe));
     expect(clean).toContain('fill="var(--text)">real label');
     expect(clean).not.toMatch(/bad\(|onload|<image|example\.invalid/);
-    expect(() => charts.prepareChartImage("data:text/html," + encodeURIComponent(svg))).toThrow();
+    expect(() => charts.prepareChartImage("data:image/png+xml," + encodeURIComponent(svg))).toThrow();
     expect(() => charts.prepareChartImage(imageUrl(svg) + " ".repeat(512 * 1024))).toThrow();
   });
 });
@@ -146,6 +147,12 @@ describe("report block guards", () => {
     expect(parseReportBlock(source)).toEqual({ ok: true, label: "Review" });
     expect(reply("```block\n" + source, true).querySelector(".md-report-card")?.getAttribute("data-plot-state")).toBe("pending");
     expect(reply("```block\n" + source).querySelector(".md-plot-source")?.textContent).toBe(source);
+  });
+
+  it.each(["plotly.html", "block.html"] as const)("uses an opaque scripting sandbox for %s", (name) => {
+    const frame = inlineVisualFrame(name);
+    expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+    expect(frame.getAttribute("src")).toBe(name);
   });
 
   it.each(["plotly", "block"])("ships the %s frame with an offline, hash-pinned script", (name) => {
