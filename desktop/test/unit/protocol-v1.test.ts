@@ -7,7 +7,6 @@ import {
   encodeFrame, encodeWireFrame, entryHashInput, outcomeOf, packFrame, queueKey, roleRefusal, slotKey, type Entry, type Message, type MessageType,
   type Sender, type SessionKind,
 } from "../../src/protocol";
-import { decodeUnsub } from "../../src/protocol/unsub-schema";
 import { m2Samples, type M2Type } from "./protocol-m2-samples";
 
 const bot = "6A0B0000-0000-4000-8000-000000000002";
@@ -179,14 +178,13 @@ describe("protocol v1: round trips", () => {
   });
 });
 
-describe("protocol v1: unsubscribe Schema bridge", () => {
-  it.each([local, remote])("matches the Zod value and wire bytes for session %j", (session) => {
+describe("protocol v1: unsubscribe validation", () => {
+  it.each([local, remote])("accepts the message with the Zod value and wire bytes for session %j", (session) => {
     const sample = MESSAGES.unsub.parse(samples.unsub.message);
     // Reverse the input key order and use the longest stream suffix.
     const input = { stream: `srv:${"x".repeat(64)}`, t: sample.t };
     const expected = MESSAGES.unsub.parse(input);
     const text = JSON.stringify(expected);
-    expect(decodeUnsub(input)).toStrictEqual(expected);
     expect(checkWireMessage(input, "fe", session)).toStrictEqual({ ok: true, message: expected });
     expect(decodeWireFrame(new TextEncoder().encode(JSON.stringify(input)), "fe", session)).toStrictEqual({ ok: true, message: expected });
     expect(encodeWireFrame(input, "fe", session)).toStrictEqual({ ok: true, text });
@@ -204,7 +202,6 @@ describe("protocol v1: unsubscribe Schema bridge", () => {
     if (legacy.success) throw new Error("Expected Zod to refuse the fixture");
     const detail = `unsub: ${describeIssues(legacy.error)}`;
     const expected = { ok: false, reason: "malformed", detail, bye: { t: "bye", reason: "malformed", detail } };
-    expect(decodeUnsub(input)).toBeUndefined();
     expect(checkWireMessage(input, "fe", local)).toStrictEqual(expected);
     expect(decodeWireFrame(JSON.stringify(input), "fe", local)).toStrictEqual(expected);
     expect(encodeWireFrame(input as Message, "fe", local)).toStrictEqual({ ok: false, reason: "malformed", detail });

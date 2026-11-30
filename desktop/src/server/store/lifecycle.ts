@@ -13,7 +13,7 @@ import type { OpenStoreOptions, ServerStore } from "./index";
 import { migrate, MIGRATIONS, schemaVersion, SchemaTooNewError, type Migration } from "./schema";
 import type { Db } from "./sqlite";
 import { Writer } from "./writer";
-import { runWriterDrain } from "./writer-effect";
+import { runWriterDrain } from "./writer-drain";
 
 export class StoreOpenError extends Schema.TaggedError<StoreOpenError>()("StoreOpenError", {
   cause: Schema.Defect(),

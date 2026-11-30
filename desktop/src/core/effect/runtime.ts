@@ -1,10 +1,4 @@
 import type * as Effect from "effect/Effect";
-import type { Clock } from "./clock";
-import type { Config } from "./config";
-import type { FileSystem } from "./file-system";
-import type { Logger } from "./logger";
-
-export type AppServices = Clock | Config | FileSystem | Logger;
 
 let loading: Promise<typeof import("./app-live")> | undefined;
 
@@ -19,7 +13,7 @@ export async function getAppRuntime() {
 }
 
 /** Invoke from a legacy Promise boundary. Effect v4 rejects with the failure value. */
-export async function runPromise<A, E>(effect: Effect.Effect<A, E, AppServices>, options?: Effect.RunOptions): Promise<A> {
+export async function runPromise<A, E>(effect: Effect.Effect<A, E>, options?: Effect.RunOptions): Promise<A> {
   return (await getAppRuntime()).runPromise(effect, options);
 }
 
