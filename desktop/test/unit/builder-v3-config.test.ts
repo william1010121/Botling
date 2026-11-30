@@ -56,8 +56,8 @@ describe("Botling 3 unified electron-builder config", () => {
     expect(cfg.dmg.contents.map((item: Record<string, any>) => item.name)).not.toContain("Launch Dev Trial.command");
     expect(cfg.dmg.writeUpdateInfo).toBe(false);
 
-    // 2.x mobile/dist extraResource is retired; builtin-plugins stays.
-    expect(cfg.extraResources).toEqual([{ from: "out/builtin-plugins", to: "builtin-plugins" }]);
+    // 2.x mobile/dist extraResource is retired; builtin-plugins and common-skills stay.
+    expect(cfg.extraResources).toEqual([{ from: "out/builtin-plugins", to: "builtin-plugins" }, { from: "out/common-skills", to: "common-skills" }]);
     expect(cfg.win).toBeUndefined();
     expect(cfg.nsis).toBeUndefined();
     expect(cfg.linux).toBeUndefined();
