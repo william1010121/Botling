@@ -7,15 +7,16 @@
 import { Worker as ElkWorker } from 'elkjs/lib/elk-worker.min.js';
 import type { ElkExtendedEdge, ElkNode } from 'elkjs/lib/elk-api';
 import { textWidth, wrapText, r1 } from './text';
+import type { Point } from './sketch';
 
-export type GNode = { id: string; label: string; sub?: string; kind?: string; status?: string; statusLabel?: string };
-export type GEdge = { from: string; to: string; label?: string; kind?: string };
+export type GNode = { id: string; label: string; sub?: string; kind?: string; status?: string; statusLabel?: string; shape?: string; at?: Point; group?: string };
+export type GEdge = { from: string; to: string; label?: string; kind?: string; route?: 'hv' | 'vh' | 'hvh' | 'vhv'; via?: Point[] };
 export type PlacedNode = GNode & { x: number; y: number; w: number; h: number; lines: string[]; subLines: string[]; statusLines: string[] };
 export type PlacedEdge = GEdge & { points: Array<[number, number]>; labelBox?: { x: number; y: number; w: number; h: number; lines: string[] } };
 export type GraphLayout = { w: number; h: number; nodes: PlacedNode[]; edges: PlacedEdge[] };
 
 const NODE_FONT = 15;
-const SUB_FONT = 12;
+const SUB_FONT = 13;
 const LABEL_FONT = 13;
 export const LINE = 20;
 export const SUB_LINE = 16;
@@ -38,7 +39,7 @@ function nodeSize(node: GNode, maxWidth: number, minWidth: number) {
   const padding = node.kind === 'start' || node.kind === 'end' ? 44 : 32;
   const innerWidth = maxWidth - padding;
   const lines = wrapText(node.label, NODE_FONT, innerWidth);
-  const subLines = wrapText(node.sub ?? '', SUB_FONT, innerWidth);
+  const subLines = wrapText([node.sub, node.shape].filter(Boolean).join('\n'), SUB_FONT, innerWidth);
   const statusLines = wrapText(node.statusLabel ?? '', SUB_FONT, innerWidth);
   const textWidthPx = Math.max(
     ...lines.map(line => textWidth(line, NODE_FONT)),
@@ -105,17 +106,90 @@ export function layoutGraph(nodes: GNode[], edges: GEdge[], dir: 'LR' | 'TB', mi
   return { w: Math.ceil(graph.width!), h: Math.ceil(graph.height!), nodes: placed, edges: placedEdges };
 }
 
-/** Soften orthogonal bends while keeping the arrow tip on the destination boundary. */
-export function roundedPath(points: Array<[number, number]>, radius = 4): string {
-  if (points.length < 2) return '';
-  let d = `M${points[0][0]} ${points[0][1]}`;
-  for (let i = 1; i < points.length - 1; i++) {
-    const [px, py] = points[i - 1], [x, y] = points[i], [nx, ny] = points[i + 1];
-    const r = Math.min(radius, Math.hypot(x - px, y - py) / 2, Math.hypot(nx - x, ny - y) / 2);
-    const ax = x - Math.sign(x - px) * r, ay = y - Math.sign(y - py) * r;
-    const bx = x + Math.sign(nx - x) * r, by = y + Math.sign(ny - y) * r;
-    d += `L${r1(ax)} ${r1(ay)}Q${x} ${y} ${r1(bx)} ${r1(by)}`;
+/** Fixed grid for diagrams whose branches and stage alignment are known by the author. */
+export function layoutGrid(nodes: GNode[], edges: GEdge[], dir: 'LR' | 'TB', minWidth = 98): GraphLayout {
+  const sizes = nodes.map(node => ({ ...node, ...nodeSize(node, 202, minWidth) }));
+  const colWidth = Math.max(...sizes.map(node => node.w)) + 44;
+  const rowHeight = Math.max(...sizes.map(node => node.h)) + 44;
+  const center = ([column, row]: Point): Point => [r1(column * colWidth), r1(row * rowHeight)];
+  const cells = new Set<string>();
+  const placed = sizes.map(node => {
+    if (!node.at) throw new Error(`grid node "${node.id}" needs at: [column, row]`);
+    const key = node.at.join(',');
+    if (cells.has(key)) throw new Error(`multiple nodes at grid cell ${key}`);
+    cells.add(key);
+    const [cx, cy] = center(node.at);
+    return { ...node, x: cx - node.w / 2, y: cy - node.h / 2 };
+  });
+  const byId = new Map(placed.map(node => [node.id, node]));
+  const placedEdges = edges.map((edge): PlacedEdge => {
+    const source = byId.get(edge.from)!;
+    const target = byId.get(edge.to)!;
+    const a = center(source.at!);
+    const b = center(target.at!);
+    const points = [a, ...(edge.via ? edge.via.map(center) : bends(a, b, edge.route ?? (dir === 'LR' ? 'hvh' : 'vhv'))), b]
+      .filter(([x, y], i, arr) => i === 0 || x !== arr[i - 1][0] || y !== arr[i - 1][1]);
+    if (points.length < 2 || points.some(([x, y], i) => i && x !== points[i - 1][0] && y !== points[i - 1][1])) {
+      throw new Error(`grid edge "${edge.from}" → "${edge.to}" needs orthogonal waypoints`);
+    }
+    points[0] = port(source, a, points[1]);
+    points[points.length - 1] = port(target, b, points[points.length - 2]);
+    if (points.some((p, i) => i && placed.some(node => cutsNode(points[i - 1], p, node)))) {
+      throw new Error(`grid edge "${edge.from}" → "${edge.to}" crosses a node; set route or via`);
+    }
+    const labelBox = edge.label ? labelBeside(points, edge.label) : undefined;
+    return { ...edge, points, labelBox };
+  });
+
+  const bounds = [
+    ...placed.map(({ x, y, w, h }) => ({ x, y, w, h })),
+    ...placedEdges.flatMap(edge => edge.points.map(([x, y]) => ({ x, y, w: 0, h: 0 }))),
+    ...placedEdges.flatMap(edge => edge.labelBox ? [edge.labelBox] : []),
+  ];
+  const left = Math.min(...bounds.map(box => box.x)) - 9;
+  const top = Math.min(...bounds.map(box => box.y)) - 9;
+  const width = Math.ceil(Math.max(...bounds.map(box => box.x + box.w)) - left + 9);
+  const height = Math.ceil(Math.max(...bounds.map(box => box.y + box.h)) - top + 9);
+  for (const node of placed) { node.x = r1(node.x - left); node.y = r1(node.y - top); }
+  for (const edge of placedEdges) {
+    edge.points = edge.points.map(([x, y]) => [r1(x - left), r1(y - top)]);
+    if (edge.labelBox) { edge.labelBox.x -= left; edge.labelBox.y -= top; }
   }
-  const [x, y] = points[points.length - 1];
-  return d + `L${x} ${y}`;
+  return { w: width, h: height, nodes: placed, edges: placedEdges };
+}
+
+function bends([ax, ay]: Point, [bx, by]: Point, route: NonNullable<GEdge['route']>): Point[] {
+  if (ax === bx || ay === by) return [];
+  const mx = (ax + bx) / 2, my = (ay + by) / 2;
+  switch (route) {
+    case 'hv': return [[bx, ay]];
+    case 'vh': return [[ax, by]];
+    case 'hvh': return [[mx, ay], [mx, by]];
+    case 'vhv': return [[ax, my], [bx, my]];
+  }
+}
+
+function port(node: PlacedNode, [x, y]: Point, [tx, ty]: Point): Point {
+  return x === tx ? [x, y + Math.sign(ty - y) * node.h / 2] : [x + Math.sign(tx - x) * node.w / 2, y];
+}
+
+function cutsNode([ax, ay]: Point, [bx, by]: Point, { x, y, w, h }: PlacedNode): boolean {
+  return ax === bx
+    ? x < ax && ax < x + w && Math.min(ay, by) < y + h && Math.max(ay, by) > y
+    : y < ay && ay < y + h && Math.min(ax, bx) < x + w && Math.max(ax, bx) > x;
+}
+
+function labelBeside(points: Point[], text: string): NonNullable<PlacedEdge['labelBox']> {
+  let a = points[0], b = points[1], longest = -1;
+  for (let i = 1; i < points.length; i++) {
+    const [ax, ay] = points[i - 1], [bx, by] = points[i];
+    const length = Math.abs(ax - bx) + Math.abs(ay - by);
+    if (length > longest) { a = points[i - 1]; b = points[i]; longest = length; }
+  }
+  const lines = wrapText(text, LABEL_FONT, 136);
+  const w = Math.ceil(Math.max(...lines.map(line => textWidth(line, LABEL_FONT)))) + 14;
+  const h = lines.length * LABEL_LINE + 6;
+  const x = (a[0] + b[0]) / 2;
+  const y = (a[1] + b[1]) / 2;
+  return { x: a[0] === b[0] ? x + 5 : x - w / 2, y: a[0] === b[0] ? y - h / 2 : y - h - 5, w, h, lines };
 }

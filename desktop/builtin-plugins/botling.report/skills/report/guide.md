@@ -38,8 +38,10 @@
 
 關鍵公式獨立成段，前面先說它回答什麼，下面解釋符號和怎麼讀結果。例如 `<p>$$R + \\lambda D$$</p>`。多行可用 `aligned`，行內只放短式，例如 `$\\lambda$`。LaTeX 在建置時離線排版。HTML 裡的 `&`、`<` 請寫成 `&amp;`、`&lt;`。字面的錢字號可用 `\\$`，程式碼區會保留原樣。
 
-- **流程圖**寫 JSON，例如 `{"dir":"LR","nodes":[{"id":"a","label":"讀取影像"},{"id":"b","label":"寫出位元流"}],"edges":[{"from":"a","to":"b"}]}`。`LR` 適合短橫向流程，`TB` 適合直向分支。節點用簡短的動作或資料名稱，可加 `sub`、`kind`（`start|step|decision|end`）和 `status`。邊可加 `label` 或 `kind:"dashed"`。架構圖保留真正改變資料的步驟、分支與合流。編碼和解碼可分成並排的兩張圖，用同一組術語標示接點。直向圖可用 `minNodeWidth`（98–190 px）拉齊節點寬度，並在窄窗檢查走線和標籤。
-- **時序圖**寫 `{"actors":["讀者","解碼器"],"messages":[{"from":0,"to":1,"label":"讀取位元流"},{"from":1,"to":0,"label":"回傳影像","kind":"reply"}]}`。`from`、`to` 可用名稱或索引，`kind` 也支援 `call`、`note`。用 `.sq-wrap` 和 `data-diagram` 嵌入。兩種圖都可用報告指令的 `--diagram figs/flow.json figs/flow.svg` 單獨預覽。
+- **流程圖**預設用手寫標籤、輕微筆觸和直角走線。只需 `nodes`、`edges` 就可自動排版，`dir` 選 `LR` 或 `TB`。標籤可用 `label`、`sub`，張量輸出用 `shape`（如 `[B,256,H/16,W/16]`），縮放、kernel 或 stride 放在 `sub`。短公式可寫行內 `$…$`。先定義尺寸的順序、補邊與取整方式。完整流程分成可並讀的階段，每階段保留真正影響資料的算子、分支與合流。
+- **格線**用 `"layout":"grid"`，每個節點給 `"at":[欄,列]`（從 0 起算）。對齊的節點直接連線。轉彎可用 `"route":"hv"`、`"vh"`、`"hvh"`、`"vhv"`；也可用 `"via":[[欄,列],…]` 指定轉角，例如 0.5 表示兩個中心的中間。轉角之間須水平或垂直，箭頭從節點邊緣進出，穿節點的路線會報錯。保留 44 px 左右的間距，讓短分支在相鄰格合流。需要統一節點寬度時可設 `minNodeWidth`（98–190 px）。
+- **圖例**用頂層 `"legend":[{"id":"tensor","label":"張量","tone":"purple"}]`，節點加 `"group":"tensor"` 對應。可用 `blue`、`purple`、`orange`。每種顏色代表資料或運算的類別，階段名稱放在每張圖的標題。淺色與深色預覽都要確認字型、尺寸、線條和窄窗裁切。
++- **時序圖**寫 `{"actors":["讀者","解碼器"],"messages":[{"from":0,"to":1,"label":"讀取位元流"},{"from":1,"to":0,"label":"回傳影像","kind":"reply"}]}`。`from`、`to` 可用名稱或索引，`kind` 也支援 `call`、`note`。用 `.sq-wrap` 和 `data-diagram` 嵌入。兩種圖都可用報告指令的 `--diagram figs/flow.json figs/flow.svg` 單獨預覽。
 - **數據圖**由 `python3 '<skill-dir>/kit/mkfig.py' figs/name plot.py data.csv` 產生淺深色 PNG。從資料檔讀值，用 `C0` 至 `C5` 配色。把兩張圖放在 `.fg` 中，分別加 `.fg-l`、`.fg-d` 和替代文字。優先在圖上直接標示系列和重要數值。
 
 ## 建置後實際讀一遍

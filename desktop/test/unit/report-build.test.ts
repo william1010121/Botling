@@ -258,6 +258,38 @@ describe("botling.report free-form builder and native diagram tool", () => {
     expect(figure.svg).toContain('<rect class="nb" width="184"');
   });
 
+  it("routes a grid detour, preserves label math and embeds both handwriting subsets offline", () => {
+    const raw = {
+      layout: "grid",
+      nodes: [
+        { id: "a", at: [0, 0], label: "主特徵 $y$", shape: "[B,256,h,w]", group: "tensor" },
+        { id: "b", at: [0, 1], label: "中間節點" },
+        { id: "c", at: [0, 2], label: "rANS 寫入" },
+      ],
+      edges: [{ from: "a", to: "c", via: [[-.5, 0], [-.5, 2]] }],
+      legend: [{ id: "tensor", label: "張量", tone: "purple" }],
+    };
+    const diagram = renderDiagram(raw);
+    expect(renderDiagram(raw).svg).toBe(diagram.svg);
+    expect(diagram.svg).toContain('class="sk-box sk-purple"');
+    expect(diagram.svg).toContain("<foreignObject");
+    expect(diagram.svg).toContain('class="katex"');
+    expect(diagram.svg).toContain("[B,256,h,w]");
+    expect(() => renderDiagram({ ...raw, edges: [{ from: "a", to: "c" }] })).toThrow(/crosses a node/);
+    expect(() => renderDiagram({ ...raw, edges: [{ from: "a", to: "c", via: [[-.5, .5]] }] })).toThrow(/orthogonal waypoints/);
+
+    const dir = tempDir("report-sketch");
+    const bodyPath = join(dir, "body.html");
+    writeFileSync(join(dir, "flow.json"), JSON.stringify(raw));
+    writeFileSync(bodyPath, validBody('<div class="fl-wrap" data-diagram="flow.json"></div>'));
+    const report = buildReport({ bodyPath, shellPath: SHELL, strict: true });
+    expect(report.warnings).toEqual([]);
+    expect(report.ok).toBe(true);
+    expect(report.html?.split("data:font/ttf;base64,")).toHaveLength(3);
+    expect(report.html).toContain('font-family:"Report WenKai"');
+    expect(report.html).toContain('font-family:"Report Kalam"');
+  });
+
   it("blocks security violations: author <script>, external URLs, file:// img src, path traversal, symlink escapes, and symlink overwrite (L-001/L-002)", () => {
     const dir = tempDir("report-security");
     const outside = tempDir("report-security-outside");

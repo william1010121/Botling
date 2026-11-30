@@ -5,7 +5,10 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
-import { layoutGraph, LINE, SUB_LINE, LABEL_LINE, roundedPath, type GEdge, type GNode, type PlacedNode } from "./lib/graph";
+import { layoutGraph, layoutGrid, LINE, SUB_LINE, LABEL_LINE, type GEdge, type GNode, type PlacedNode } from "./lib/graph";
+import { handwritingCss } from "./lib/handwriting";
+import { mathCss, splitMath, typesetHtml } from "./lib/math";
+import { sketchBox, sketchPath, SKETCH_CSS } from "./lib/sketch";
 import { labels, statusEnum, statusTone, type Lang, type Status } from "./lib/i18n";
 import { r1, textWidth, wrapText } from "./lib/text";
 
@@ -29,11 +32,32 @@ function shortId(seed: string): string {
   return createHash("sha256").update(seed).digest("hex").slice(0, 8);
 }
 
+function lettering(value: string, attributes: string): string {
+  return `<text ${attributes} data-sk-label="${escXml(value)}">${escXml(value)}</text>`;
+}
+
+function flowLabel(value: string, x: number, y: number, width: number, size: number, cssClass: string): string {
+  const segments = splitMath(value);
+  if (!segments.some(segment => segment.kind === "math" && !segment.display)) {
+    return lettering(value, `class="${cssClass}" x="${x}" y="${y}" text-anchor="middle"`);
+  }
+  const literal = segments.filter(segment => segment.kind !== "math").map(segment => segment.kind === "dollar" ? "$" : segment.raw).join("");
+  const math = typesetHtml(escXml(value)).replace(/<svg\b/g, '<svg data-botling-math=""');
+  return `<foreignObject x="${x - width / 2}" y="${y - size + 1}" width="${width}" height="${size + 5}"><div xmlns="http://www.w3.org/1999/xhtml" class="sk-label ${cssClass}" style="font-size:${size}px" data-sk-label="${escXml(literal)}">${math}</div></foreignObject>`;
+}
+
+function sketchBorder(w: number, h: number, seed: string): string {
+  return `<path class="sk-box" d="${sketchBox(w, h, seed)}"/><path class="sk-second" transform="translate(.6 -.5)" d="${sketchBox(w, h, seed + ":2")}"/>`;
+}
+
 const FlowNodeSchema = z.object({
   id: z.string().trim().min(1).max(40).regex(/^[A-Za-z0-9_.:-]+$/),
   label: z.string().trim().min(1).max(60).optional(),
   text: z.string().trim().min(1).max(120).optional(),
   sub: z.string().trim().min(1).max(60).optional(),
+  shape: z.string().trim().min(1).max(100).optional(),
+  group: z.string().trim().min(1).max(32).optional(),
+  at: z.tuple([z.number().int().min(0).max(24), z.number().int().min(0).max(24)]).optional(),
   status: statusEnum.optional(),
   kind: z.enum(["step", "decision", "start", "end"]).optional(),
 }).refine((n) => Boolean(n.label || n.text), { message: "node requires label" });
@@ -44,6 +68,8 @@ const FlowEdgeSchema = z.object({
   label: z.string().trim().min(1).max(32).optional(),
   kind: z.enum(["solid", "dashed"]).optional(),
   dashed: z.boolean().optional(),
+  route: z.enum(["hv", "vh", "hvh", "vhv"]).optional(),
+  via: z.array(z.tuple([z.number().min(-1).max(25), z.number().min(-1).max(25)])).min(1).max(12).optional(),
 });
 
 const FlowchartSchema = z.object({
@@ -53,6 +79,12 @@ const FlowchartSchema = z.object({
   dir: z.enum(["LR", "TB"]).optional(),
   direction: z.enum(["LR", "TB"]).optional(),
   lang: z.enum(["zh-Hant", "en"]).optional(),
+  layout: z.enum(["auto", "grid"]).optional(),
+  legend: z.array(z.object({
+    id: z.string().trim().min(1).max(32),
+    label: z.string().trim().min(1).max(32),
+    tone: z.enum(["blue", "purple", "orange"]),
+  })).max(6).optional(),
   minNodeWidth: z.number().int().min(98).max(190).optional(),
   nodes: z.array(FlowNodeSchema).min(2).max(25),
   edges: z.array(FlowEdgeSchema).max(50).default([]),
@@ -118,6 +150,9 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
     return {
       id: n.id,
       label: mainLabel,
+      shape: n.shape,
+      at: n.at,
+      group: n.group,
       ...(subLabel ? { sub: subLabel } : {}),
       ...(n.kind ? { kind: n.kind } : {}),
       ...(n.status ? { status: n.status } : {}),
@@ -131,6 +166,8 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
     return {
       from: e.from,
       to: e.to,
+      route: e.route,
+      via: e.via,
       ...(e.label ? { label: e.label } : {}),
       ...(edgeKind === "dashed" ? { kind: "dashed" } : {}),
     };
@@ -139,24 +176,45 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
   const sample = [parsed.title ?? "", ...gNodes.map((n) => `${n.label} ${n.sub ?? ""}`)].join(" ");
   const lang = detectLang(sample, parsed.lang);
   const dict = labels[lang];
-  const graph = layoutGraph(gNodes.map(n => ({
+  const legend = parsed.legend ?? [];
+  const tones = new Map(legend.map(entry => [entry.id, entry.tone]));
+  if (tones.size !== legend.length) throw new Error("diagram legend ids must be unique");
+  for (const node of gNodes) {
+    if (node.group && !tones.has(node.group)) throw new Error(`node "${node.id}" uses an unknown legend group`);
+  }
+  if (parsed.layout !== "grid" && (gNodes.some(node => node.at) || gEdges.some(edge => edge.route || edge.via))) {
+    throw new Error('at, route and via require layout: "grid"');
+  }
+  const layout = parsed.layout === "grid" ? layoutGrid : layoutGraph;
+  const graph = layout(gNodes.map(n => ({
     ...n,
     statusLabel: n.status && Object.hasOwn(dict.status, n.status) ? dict.status[n.status as Status] : undefined,
   })), gEdges, dir, parsed.minNodeWidth);
+  const width = Math.max(graph.w, ...legend.map(entry => Math.ceil(textWidth(entry.label, 13)) + 32));
+  let legendX = 9, legendY = graph.h + 13;
+  const keys: string[] = [];
+  for (const entry of legend) {
+    const entryWidth = Math.ceil(textWidth(entry.label, 13)) + 34;
+    if (legendX > 9 && legendX + entryWidth > width) { legendX = 9; legendY += 21; }
+    keys.push(`<rect class="sk-box sk-${entry.tone}" x="${legendX}" y="${legendY - 10}" width="12" height="12" rx="3"/>`);
+    keys.push(lettering(entry.label, `class="sk-key" x="${legendX + 18}" y="${legendY + 1}"`));
+    legendX += entryWidth;
+  }
+  const height = legend.length ? legendY + 11 : graph.h;
   const markerId = `fl-${shortId(JSON.stringify({ dir, gNodes, gEdges }))}-a`;
   const ariaLabel = parsed.title ?? gNodes.map((n) => n.label).join(" → ");
 
   const parts: string[] = [];
   parts.push(
-    `<svg xmlns="http://www.w3.org/2000/svg" class="fl wide" data-botling-diagram="flowchart" viewBox="0 0 ${r1(graph.w)} ${r1(graph.h)}" width="${r1(graph.w)}" height="${r1(graph.h)}" style="max-width:${r1(graph.w)}px" role="img" aria-label="${escXml(ariaLabel)}" data-zoom="" tabindex="0">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" class="fl wide sketch" data-botling-diagram="flowchart" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" style="max-width:${width}px" role="img" aria-label="${escXml(ariaLabel)}" data-zoom="" tabindex="0">`,
   );
   parts.push(
-    `<defs><marker id="${markerId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9" class="ah"/></marker></defs>`,
+    `<defs><marker id="${markerId}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1Q4 2.7 9 5Q4.8 7 1 9.1" class="ah"/></marker></defs>`,
   );
 
   for (const e of graph.edges) {
     const cls = e.kind === "dashed" ? "edge dash" : "edge";
-    parts.push(`<path class="${cls}" d="${roundedPath(e.points)}" marker-end="url(#${markerId})"/>`);
+    parts.push(`<path class="${cls}" d="${sketchPath(e.points, `${e.from}:${e.to}`)}" marker-end="url(#${markerId})"/>`);
   }
 
   for (const { labelBox } of graph.edges) {
@@ -164,7 +222,7 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
     const { x, y, w, h, lines } = labelBox;
     parts.push(`<g class="el" transform="translate(${x} ${y})"><rect width="${w}" height="${h}" rx="5"/>`);
     lines.forEach((line, i) => {
-      parts.push(`<text x="${r1(w / 2)}" y="${16 + i * LABEL_LINE}" text-anchor="middle">${escXml(line)}</text>`);
+      parts.push(flowLabel(line, r1(w / 2), 16 + i * LABEL_LINE, w, 13, "sk-key"));
     });
     parts.push("</g>");
   }
@@ -174,24 +232,26 @@ function renderFlowchart(parsed: z.infer<typeof FlowchartSchema>): DiagramResult
     const tone = status && Object.hasOwn(statusTone, status) ? statusTone[status] : "none";
     const hot = status === "blocked" || status === "risk" ? " hot" : "";
     const x = r1(n.w / 2);
-    parts.push(`<g class="nd k-${n.kind ?? "step"} t-${tone}${hot}" transform="translate(${n.x} ${n.y})">`);
+    const swatch = n.group ? ` sk-${tones.get(n.group)}` : "";
+    parts.push(`<g class="nd k-${n.kind ?? "step"} t-${tone}${hot}${swatch}" transform="translate(${n.x} ${n.y})">`);
     parts.push(renderFlowNodeShape(n));
+    parts.push(sketchBorder(n.w, n.h, n.id));
     n.lines.forEach((line, i) => {
-      parts.push(`<text class="nt" x="${x}" y="${26 + i * LINE}" text-anchor="middle">${escXml(line)}</text>`);
+      parts.push(flowLabel(line, x, 26 + i * LINE, n.w, 16, "nt"));
     });
     let y = 24 + n.lines.length * LINE;
     for (const line of n.subLines) {
-      parts.push(`<text class="ns" x="${x}" y="${y}" text-anchor="middle">${escXml(line)}</text>`);
+      parts.push(flowLabel(line, x, y, n.w, 13, "ns"));
       y += SUB_LINE;
     }
     for (const line of n.statusLines) {
-      parts.push(`<text class="ns sc" x="${x}" y="${y}" text-anchor="middle">${escXml(line)}</text>`);
+      parts.push(flowLabel(line, x, y, n.w, 13, "ns sc"));
       y += SUB_LINE;
     }
     parts.push("</g>");
   }
 
-  parts.push("</svg>");
+  parts.push(...keys, "</svg>");
   return { kind: "flowchart", svg: parts.join(""), ariaLabel };
 }
 
@@ -309,15 +369,15 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
 
   const parts: string[] = [];
   parts.push(
-    `<svg xmlns="http://www.w3.org/2000/svg" class="sq-svg" data-botling-diagram="sequence" viewBox="0 0 ${r1(totalW)} ${r1(totalH)}" width="${r1(totalW)}" height="${r1(totalH)}" style="max-width:${r1(totalW)}px" role="img" aria-label="${escXml(ariaLabel)}" data-zoom="" tabindex="0">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" class="sq-svg sketch" data-botling-diagram="sequence" viewBox="0 0 ${r1(totalW)} ${r1(totalH)}" width="${r1(totalW)}" height="${r1(totalH)}" style="max-width:${r1(totalW)}px" role="img" aria-label="${escXml(ariaLabel)}" data-zoom="" tabindex="0">`,
   );
   parts.push(
     `<defs>` +
-      `<marker id="${uid}-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5L9 5L1 8.5" class="sq-ah"/></marker>` +
-      `<marker id="${uid}-a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5L9 5L1 8.5" class="sq-ah t-warn"/></marker>` +
-      `<marker id="${uid}-a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5L9 5L1 8.5" class="sq-ah t-bad"/></marker>` +
-      `<marker id="${uid}-a-info" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5L9 5L1 8.5" class="sq-ah t-info"/></marker>` +
-      `<marker id="${uid}-a-good" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5L9 5L1 8.5" class="sq-ah t-good"/></marker>` +
+      `<marker id="${uid}-a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5Q5 3 9 5Q5.2 7 1 8.5" class="sq-ah"/></marker>` +
+      `<marker id="${uid}-a-warn" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5Q5 3 9 5Q5.2 7 1 8.5" class="sq-ah t-warn"/></marker>` +
+      `<marker id="${uid}-a-bad" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5Q5 3 9 5Q5.2 7 1 8.5" class="sq-ah t-bad"/></marker>` +
+      `<marker id="${uid}-a-info" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5Q5 3 9 5Q5.2 7 1 8.5" class="sq-ah t-info"/></marker>` +
+      `<marker id="${uid}-a-good" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1.5Q5 3 9 5Q5.2 7 1 8.5" class="sq-ah t-good"/></marker>` +
     `</defs>`,
   );
 
@@ -331,14 +391,14 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
       const a = actors[i]!;
       const bx = r1(cx[i]! - a.boxW / 2);
       parts.push(`<g class="sq-actor" transform="translate(${bx} ${r1(y)})">`);
-      parts.push(`<rect class="sq-ab" width="${r1(a.boxW)}" height="${r1(headerH)}" rx="10"/>`);
+      parts.push(sketchBorder(a.boxW, headerH, a.id));
       const textBlockH = a.lines.length * 18 + a.subLines.length * 16;
       const startY = (headerH - textBlockH) / 2 + 13;
       a.lines.forEach((line, li) => {
-        parts.push(`<text class="sq-at" x="${r1(a.boxW / 2)}" y="${r1(startY + li * 18)}" text-anchor="middle">${escXml(line)}</text>`);
+        parts.push(lettering(line, `class="sq-at" x="${r1(a.boxW / 2)}" y="${r1(startY + li * 18)}" text-anchor="middle"`));
       });
       a.subLines.forEach((line, li) => {
-        parts.push(`<text class="sq-as" x="${r1(a.boxW / 2)}" y="${r1(startY + a.lines.length * 18 + li * 16)}" text-anchor="middle">${escXml(line)}</text>`);
+        parts.push(lettering(line, `class="sq-as" x="${r1(a.boxW / 2)}" y="${r1(startY + a.lines.length * 18 + li * 16)}" text-anchor="middle"`));
       });
       parts.push("</g>");
     }
@@ -363,7 +423,7 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
       parts.push(`<g class="sq-step sq-note${toneCls}">`);
       parts.push(`<rect class="sq-nb" x="${r1(nx)}" y="${r1(ny)}" width="${r1(noteW)}" height="${r1(noteH)}" rx="8"/>`);
       s.lines.forEach((line, li) => {
-        parts.push(`<text class="sq-mt" x="${r1(nx + noteW / 2)}" y="${r1(ny + 17 + li * 16)}" text-anchor="middle">${escXml(line)}</text>`);
+        parts.push(lettering(line, `class="sq-mt" x="${r1(nx + noteW / 2)}" y="${r1(ny + 17 + li * 16)}" text-anchor="middle"`));
       });
       parts.push("</g>");
       continue;
@@ -385,9 +445,9 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
       const lyBot = lyTop + 20;
       parts.push(`<g class="sq-step${toneCls}">`);
       s.lines.forEach((line, li) => {
-        parts.push(`<text class="sq-mt" x="${r1(labelX)}" y="${r1(s.y + 13 + li * 16)}" text-anchor="${anchor}">${escXml(line)}</text>`);
+        parts.push(lettering(line, `class="sq-mt" x="${r1(labelX)}" y="${r1(s.y + 13 + li * 16)}" text-anchor="${anchor}"`));
       });
-      parts.push(`<path class="${lineCls}" d="M ${r1(x1)} ${r1(lyTop)} H ${r1(x1 + loopW)} V ${r1(lyBot)} H ${r1(x1 + side * 3)}" marker-end="url(#${mk})"/>`);
+      parts.push(`<path class="${lineCls}" d="${sketchPath([[x1, lyTop], [x1 + loopW, lyTop], [x1 + loopW, lyBot], [x1 + side * 3, lyBot]], s.lines.join(""))}" marker-end="url(#${mk})"/>`);
       parts.push("</g>");
       continue;
     }
@@ -403,9 +463,9 @@ function renderSequence(parsed: z.infer<typeof SequenceSchema>): DiagramResult {
     const labelH = s.lines.length * 16 + 4;
     parts.push(`<rect class="sq-lbg" x="${r1(midX - labelW / 2)}" y="${r1(s.y - 1)}" width="${r1(labelW)}" height="${r1(labelH)}" rx="4"/>`);
     s.lines.forEach((line, li) => {
-      parts.push(`<text class="sq-mt" x="${r1(midX)}" y="${r1(s.y + 12 + li * 16)}" text-anchor="middle">${escXml(line)}</text>`);
+      parts.push(lettering(line, `class="sq-mt" x="${r1(midX)}" y="${r1(s.y + 12 + li * 16)}" text-anchor="middle"`));
     });
-    parts.push(`<line class="${lineCls}" x1="${r1(startX)}" y1="${r1(arrowY)}" x2="${r1(endX)}" y2="${r1(arrowY)}" marker-end="url(#${mk})"/>`);
+    parts.push(`<path class="${lineCls}" d="${sketchPath([[startX, arrowY], [endX, arrowY]], s.lines.join(""))}" marker-end="url(#${mk})"/>`);
     parts.push("</g>");
   }
 
@@ -444,5 +504,7 @@ export function renderDiagram(raw: unknown): DiagramResult {
 /** Read and render a diagram JSON file on disk. */
 export function renderDiagramFile(filePath: string): DiagramResult {
   const raw = JSON.parse(readFileSync(filePath, "utf8")) as unknown;
-  return renderDiagram(raw);
+  const result = renderDiagram(raw);
+  const css = SKETCH_CSS + handwritingCss(result.svg) + mathCss(result.svg);
+  return { ...result, svg: result.svg.replace(/^(<svg[^>]*>)/, (_tag, open) => `${open}<style>${css}</style>`) };
 }
