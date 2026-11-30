@@ -1,0 +1,136 @@
+// Self-test of the wiring rules added for T2a/T2b: each rule passes on this checkout, and every check fails when the code it
+// guards is changed (the file text is edited in memory, nothing is written). No vitest, no product code is run:
+//   node --test scripts/lint/rules.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { loadContext, loadRules, runRules } from "./check.mjs";
+import { loadFiles, matching, stripComments } from "./lib.mjs";
+
+const rules = await loadRules();
+const byId = (id) => rules.find((r) => r.id === id);
+const baseFiles = loadFiles();
+const ctx = loadContext();
+
+/** Run one rule with `edit(text)` applied to the file at `path` (or `edit` on the asset); returns the finding keys. */
+function keysAfter(id, path, edit) {
+  const files = baseFiles.map((f) => (f.path === path ? { ...f, text: edit(f.text) } : f));
+  assert.ok(files.some((f) => f.path === path) && baseFiles.find((f) => f.path === path).text !== edit(baseFiles.find((f) => f.path === path).text), `edit changes ${path}`);
+  return Object.keys(runRules([byId(id)], files, ctx)[id].counts);
+}
+function keysAfterAsset(id, path, edit) {
+  const assets = ctx.assets.map((a) => (a.path === path ? { ...a, text: edit(a.text) } : a));
+  return Object.keys(runRules([byId(id)], baseFiles, { ...ctx, assets })[id].counts);
+}
+function without(...parts) {
+  return (text) => parts.reduce((t, [from, to = ""]) => {
+    assert.ok(t.includes(from), `anchor present: ${from}`);
+    return t.replace(from, to);
+  }, text);
+}
+const append = (s) => (t) => `${t}\n${s}\n`;
+const R = "desktop/src/renderer/";
+const M = "desktop/src/main/main.ts";
+
+for (const id of ["renderer-wiring", "main-wiring", "file-url", "pure-files"]) {
+  test(`${id}: no findings on this checkout`, () => {
+    const res = runRules([byId(id)], baseFiles, ctx)[id];
+    assert.deepEqual(res.violations.map((v) => `${v.file}:${v.line} ${v.message}`), []);
+  });
+}
+
+test("helpers: stripComments keeps offsets and strings, matching finds the closer", () => {
+  const t = 'a // c "x"\nb "http://y" /* z\n w */ c `//q` d // e';
+  const s = stripComments(t);
+  assert.equal(s.length, t.length);
+  assert.equal(s, 'a         \nb "http://y"     \n      c `//q` d     ');
+  assert.equal(matching("x{a{b}c}d", 1), 7);
+  assert.equal(matching("x{a", 1), -1);
+});
+
+test("renderer-wiring: card answers", () => {
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, append('const x = { type: "chat.answer" };')), ["chat-answer-single"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, append('// type: "chat.answer" in a comment is fine')), []);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, without(["chatAnswerCommand(action, chat?.botId)", "chatAnswerCommand(action)"])), ["chat-answer-single"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}App.tsx`, append("function approveRoute() {}")), ["approve-route-single"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/card-answer.ts`, without(['"../shell/approve-route"', '"./approve-route"'])), ["approve-route-single"]);
+});
+
+test("renderer-wiring: manifest, :chat stand-in, css import, ui-zoom order", () => {
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/card-answer.ts`, append("fetchFeManifest();")), ["no-fetch-fe-manifest"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, append("// fetchFeManifest() is for the browser page")), []);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}shell/inpage-host.ts`, without(["embeddedFeManifest()", "otherManifest()"], ["embeddedFeManifest()", "otherManifest()"])).includes("no-fetch-fe-manifest"), true);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}composer-quote.ts`, append('const surface = ":chat";')), ["no-chat-standin"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}renderer-kernel.ts`, append("const s = CHAT_SURFACE;")), ["no-chat-standin"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}App.tsx`, append('import "./styles.css";')), ["renderer-no-css-import"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}plugins/chat/index.ts`, append('import "./x.css";')), ["renderer-no-css-import"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}App.tsx`, append('import "./styles";')), []);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}main.tsx`, (t) => `${without(['import "./ui-zoom";\n'])(t)}\nimport "./ui-zoom";`), ["ui-zoom-first"]);
+});
+
+test("renderer-wiring: chat iframes, discuss, chat style", () => {
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}TakeoverPage.tsx`, without([" allow={CHAT_FRAME_ALLOW}"])), ["chat-iframe-allow"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, without([" allow={CHAT_FRAME_ALLOW}"])), ["chat-iframe-allow"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, (t) => `const early = !offered(current, action.id, via, menu);\n${t}`), ["discuss-wiring"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}App.tsx`, without(["void confirmClose(", "void confirmCloseNow("])), ["discuss-wiring"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}chat-frame/ChatFrame.tsx`, without(["chatStyle: chatStyleSetting(current.settings)", "chatStyle: null"])), ["chat-style-wired"]);
+});
+
+test("renderer-wiring: regather and the botSettings relay", () => {
+  const frame = `${R}chat-frame/ChatFrame.tsx`;
+  assert.deepEqual(keysAfter("renderer-wiring", frame, without(["!action.text.trim() || !paced(\"regather\")", "!paced(\"regather\")"])), ["chat-regather"]);
+  assert.deepEqual(keysAfter("renderer-wiring", frame, without(['!action.text.trim() || !paced("regather")', '!action.text.trim()'])), ["chat-regather"]);
+  assert.deepEqual(keysAfter("renderer-wiring", frame, without(["replyTo: action.messageID }).then((result) => {\n            if (result.stoppedBy) { onError", "replyTo: undefined }).then((result) => {\n            if (result.stoppedBy) { onError"])), ["chat-regather"]);
+  assert.deepEqual(keysAfter("renderer-wiring", frame, without(['case "regather": {', 'case "regather": {\n          const k = "chat.feedback";'])), ["chat-regather"]);
+  assert.deepEqual(keysAfter("renderer-wiring", frame, without(['case "regather": {', 'case "regathered": {'])), ["chat-regather"]);
+  assert.deepEqual(keysAfter("renderer-wiring", frame, without(['"rightPanel", "botSettings", ', '"rightPanel", '])), ["bot-settings-relay"]);
+  assert.deepEqual(keysAfter("renderer-wiring", frame, without(["if (!change) throw new Error('Invalid model setting');", "if (!change) return;"])), ["bot-settings-relay"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}App.tsx`, without(['(event as CustomEvent).detail === "botSettings"', '(event as CustomEvent).detail === "settings"'])), ["bot-settings-relay"]);
+});
+
+test("renderer-wiring: column order mirrors App.tsx", () => {
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}App.tsx`, without(['<RegionSlot region="side" />', ""])), ["column-order"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}App.tsx`, without(['{!railCollapsed && <ColumnDivider column="rail" />}', '<ColumnDivider column="rail" />'])), ["column-order"]);
+  assert.deepEqual(keysAfter("renderer-wiring", `${R}TaskDetails.tsx`, without(['{!props.collapsed && <ColumnDivider column="right" />}', '<ColumnDivider column="right" />'])), ["column-order"]);
+  assert.deepEqual(keysAfter("renderer-wiring", "desktop/test/fixtures/column-layout/entry.tsx", without(['<ColumnDivider column="browser" />', ""])), ["column-order"]);
+});
+
+test("main-wiring: startup order, paint chain, hardening, windows", () => {
+  assert.deepEqual(keysAfter("main-wiring", M, without(["configureHiddenApp(app);", ""])), ["hidden-app-first"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["app.whenReady().then(async () => {", 'app.whenReady().then(async () => {\n  void core.call({ type: "settings.get" });'])), ["settings-after-core-start"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["window.setBackgroundColor(color)", "window.noop(color)"])), ["paint-chain"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(['nativeTheme.on("updated", paintBackgrounds)', "void 0"])), ["paint-chain"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["background:()=>windowBackground(appDark())", "background:()=>'#000'"])), ["paint-chain"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(['? "hiddenInset"', '? "default"'])), ["traffic-light"]);
+  assert.deepEqual(keysAfter("main-wiring", M, append("win.setWindowButtonPosition({ x: 1, y: 1 });")), ["traffic-light"]);
+  assert.deepEqual(keysAfter("main-wiring", "desktop/src/main/browser-host.ts", append("const o = { trafficLightPosition: { x: 1, y: 1 } };")), ["traffic-light"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["owned: ownedContents(contents)", "owned: true"])), ["harden-owned"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["backgroundColor: windowBackground(appDark()), show: false,", "backgroundColor: windowBackground(appDark()),"])), ["window-show-false"]);
+  assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append('import "../main/main";')), ["main-v3-electron-free"]);
+  assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append("const w = BrowserWindow;")), ["main-v3-electron-free"]);
+  assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append('const lazy = require("../main/hidden-mode");')), []);
+});
+
+test("file-url: a new file: mention and the chat page's policy", () => {
+  assert.deepEqual(keysAfter("file-url", `${R}App.tsx`, append('const u = "file:///etc/hosts";')), ["file-mention"]);
+  assert.deepEqual(keysAfter("file-url", `${R}App.tsx`, append("function f(file: File) { return file; }")), []);
+  assert.deepEqual(keysAfter("file-url", "Web/src/lightbox.ts", append('const v = "file:///x";')), ["file-mention"]);
+  const loading = baseFiles.find((f) => /const CHAT_CSP = \[/.test(f.text) && f.path.startsWith("desktop/src/main/")).path;
+  assert.deepEqual(keysAfter("file-url", loading, without(["img-src 'self' data: blob:", "img-src 'self' file: data: blob:"])), ["chat-csp"]);
+  assert.deepEqual(keysAfter("file-url", loading, without(["img-src 'self' data: blob:", "img-src data: blob:"])), ["chat-csp"]);
+  assert.deepEqual(keysAfterAsset("file-url", `${R}chat-frame/chat.html`, append('<img src="file:///x">')), ["file-mention", "chat-csp"]);
+});
+
+test("pure-files: node: and out-of-prefix imports in note-pdf-quote", () => {
+  const p = "desktop/src/core/note-pdf-quote.ts";
+  assert.deepEqual(keysAfter("pure-files", p, (t) => `import { createHash } from "node:crypto";\n${t}`), [p]);
+  assert.deepEqual(keysAfter("pure-files", p, (t) => `import { x } from "./note-format";\n${t}`), [p]);
+});
+
+test("layer-imports: Web/host may import only desktop/src/contract/plugin-events", () => {
+  const rule = byId("layer-imports");
+  const run = (text) => runRules([rule], [{ path: "Web/host/src/api-events.ts", text }], ctx)["layer-imports"].violations.map((v) => v.key.split("|")[0]);
+  assert.deepEqual(run('export { PLUGIN_EVENTS } from "../../../desktop/src/contract/plugin-events";\n'), []);
+  assert.deepEqual(run('export type { A } from "../../../desktop/src/contract/plugin-events";\n'), []);
+  assert.deepEqual(run('import { x } from "../../../desktop/src/contract/other";\n'), ["web-host-desktop"]);
+  assert.deepEqual(run('import { x } from "../../../desktop/src/core/bot/head";\n'), ["web-host-desktop"]);
+});
