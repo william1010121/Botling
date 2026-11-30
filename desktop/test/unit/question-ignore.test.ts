@@ -3,8 +3,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseInbound } from "../../src/contract";
 import { Core } from "../../src/core/server";
+import type { Bot } from "../../src/core/bot";
 import { saveProjectRow } from "../../src/core/projects";
-import { MAIN_BOT_ID, isOpenQuestion } from "../../src/core/store/records";
+import { MAIN_BOT_ID, isOpenQuestion, type ChatRecord } from "../../src/core/store/records";
 import { tempDir } from "../helpers";
 
 const PROJECT = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
