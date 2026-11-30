@@ -1,0 +1,238 @@
+// The workflow as an inline chat card: the bot proposes a plan, the card is drawn in place, the user approves with one press, the
+// same card becomes the live progress, then the result (all done, failed at a step, cancelled) and, after the app restarts, the
+// old card read back. It is drawn from the app's own views (`WorkflowPlanView` the PipelineRunner preflight returned, and
+// `WorkflowRunView` its status): what the card lists is what will run, and nothing here starts a run except the approve button.
+import type { WorkflowPlanView, WorkflowReviewStep, WorkflowRunView } from "../../desktop/src/contract/workflow";
+import { ENGINE_ICONS, ENGINE_NAMES, type EngineKey } from "./engine-icons";
+import { t, type Key } from "./i18n";
+import { cardButton, el, icon, inlineCard, stateIcons, type CardState } from "./inline-card";
+import { waves } from "./workflow";
+
+export type StepRunState = WorkflowRunView["steps"][number]["state"];
+
+/** What the card needs besides the app's views: when it was drawn from a saved run, how long steps took, who got cut off. */
+export interface WorkflowRunExtras {
+  elapsed?: string;
+  /** Per-step elapsed text ("1:12"). */
+  times?: Record<string, string>;
+  /** The run came back from disk after the app restarted ("14:08" is when it was last seen alive). */
+  restoredAt?: string;
+  /** Steps the restart cut off: shown, never started again by themselves. */
+  interrupted?: string[];
+  /** Folded to its head (an old finished card). */
+  collapsed?: boolean;
+}
+
+export type WorkflowCardView =
+  | { kind: "proposed"; plan: WorkflowPlanView; starting?: boolean; declined?: boolean }
+  | ({ kind: "run"; run: WorkflowRunView } & WorkflowRunExtras);
+
+/** What the buttons do; each is the user's own press. Missing: the button is not drawn. */
+export interface WorkflowCardHandlers {
+  approve?(plan: WorkflowPlanView): void;
+  decline?(plan: WorkflowPlanView): void;
+  revise?(plan: WorkflowPlanView): void;
+  stop?(): void;
+  retry?(): void;
+  rerun?(): void;
+  openReport?(): void;
+}
+
+const w = (key: string, values?: Record<string, string | number>) => t(`workflow.${key}` as Key, values);
+const c = (key: string, values?: Record<string, string | number>) => t(`wfcard.${key}` as Key, values);
+
+function engineChip(step: WorkflowReviewStep, bare = false): HTMLElement {
+  const engine = (step.engine === "antigravity" ? "agy" : step.engine) as EngineKey;
+  const chip = el("span", "wfc-engine" + (bare ? " bare" : ""));
+  const name = step.effort ? `${step.model} (${step.effort})` : step.model;
+  chip.title = `${ENGINE_NAMES[engine]} · ${name}`;
+  chip.innerHTML = ENGINE_ICONS[engine];
+  if (!bare) chip.append(el("span", "", name));
+  return chip;
+}
+
+function accessMark(step: WorkflowReviewStep): HTMLElement {
+  if (step.access !== "write") {
+    const mark = el("span", "wfc-access read");
+    mark.innerHTML = icon("eye", 15);
+    mark.title = w("access.read");
+    return mark;
+  }
+  const unsandboxed = step.workspaceWrite === "unsandboxed";
+  const mark = el("span", `wfc-access write${unsandboxed ? " unsandboxed" : ""}`);
+  mark.innerHTML = icon(unsandboxed ? "shield" : "pen", 13);
+  mark.append(el("span", "", c(unsandboxed ? "writeUnsandboxed" : "writeSandboxed")));
+  mark.title = w(unsandboxed ? "access.unsandboxed" : "access.sandboxed");
+  return mark;
+}
+
+interface RowContext {
+  order: Map<string, number>;
+  /** Run: each step's state; proposal: undefined. */
+  states?: Map<string, WorkflowRunView["steps"][number]>;
+  times?: Record<string, string>;
+  interrupted?: Set<string>;
+  showNeeds: boolean;
+}
+
+function stepRow(step: WorkflowReviewStep, ctx: RowContext): HTMLElement {
+  const info = ctx.states?.get(step.id);
+  const state: StepRunState = info?.state ?? "waiting";
+  const row = el("div", `wfc-step is-${state}`);
+  row.dataset.step = step.id;
+  const mark = el("span", "wfc-st");
+  mark.innerHTML = stateIcons[state === "waiting" ? "pending" : state];
+  if (ctx.states) mark.title = w(`state.${state === "waiting" ? "pending" : state}` as string);
+
+  const main = el("div", "wfc-main");
+  const name = el("div", "wfc-name");
+  name.append(el("span", "wfc-num", String(ctx.order.get(step.id))), el("span", "wfc-title", step.id));
+  if (ctx.showNeeds && step.needs.length) {
+    const steps = step.needs.map((id) => ctx.order.get(id)).join("、");
+    name.append(el("span", "wfc-needs", step.needs.length > 1 ? w("waitAll", { steps }) : w("needs", { steps })));
+  }
+  main.append(name);
+  let note = step.task;
+  let tone = "";
+  if (ctx.interrupted?.has(step.id)) { note = c("interrupted"); tone = " bad"; }
+  else if (state === "running") { note = info?.result ?? step.task; tone = " live"; }
+  else if (state === "failed") { note = info?.result ?? w("state.failed"); tone = " bad"; }
+  else if (state === "skipped") {
+    const blocker = step.needs.find((id) => ctx.states?.get(id)?.state === "failed" || ctx.states?.get(id)?.state === "skipped");
+    note = blocker ? w("skippedBy", { step: ctx.order.get(blocker) ?? blocker }) : w("state.skipped");
+  } else if (state === "waiting" && ctx.states) {
+    const open = step.needs.filter((id) => ctx.states?.get(id)?.state !== "done");
+    note = open.length ? w("waiting", { steps: open.map((id) => ctx.order.get(id)).join("、") }) : step.task;
+  }
+  const task = el("div", `wfc-task${tone}`, note);
+  task.title = note;
+  main.append(task);
+  if (!ctx.states && step.monitor) main.append(el("div", "wfc-monitor", w("monitor", { minutes: step.monitor.maxMinutes })));
+
+  const side = el("div", "wfc-side");
+  side.append(engineChip(step));
+  if (!ctx.states || step.access === "write") side.append(accessMark(step));
+  const time = ctx.times?.[step.id];
+  if (time && state !== "waiting") side.append(el("span", "wfc-time", time));
+  row.append(mark, main, side);
+  return row;
+}
+
+function stepList(steps: WorkflowReviewStep[], states?: RowContext["states"], extra: Partial<RowContext> = {}): HTMLElement {
+  const order = new Map(steps.map((step, index) => [step.id, index + 1]));
+  const list = el("div", "wfc-steps");
+  for (const group of waves(steps)) {
+    if (group.length < 2) { list.append(stepRow(group[0]!, { order, states, showNeeds: !states, ...extra })); continue; }
+    const kinds = group.map((step) => states?.get(step.id)?.state);
+    const wave = el("div", "wfc-wave" + (kinds.includes("running") ? " is-live" : kinds.includes("failed") ? " is-failed" : kinds.length && kinds.every((k) => k === "done") ? " is-done" : ""));
+    const head = el("div", "wfc-wave-head");
+    head.innerHTML = icon("workflow", 13);
+    head.append(el("span", "wfc-wave-title", w("waveRun", { n: group.length })));
+    const first = [...group[0]!.needs].sort().join(",");
+    const shared = group.every((step) => [...step.needs].sort().join(",") === first);
+    if (shared && group[0]!.needs.length) head.append(el("span", "wfc-wave-needs", w("waveWait", { steps: group[0]!.needs.map((id) => order.get(id)).join("、") })));
+    head.append(el("span", "wfc-gap"));
+    if (states) head.append(el("span", "wfc-count", w("progress", { done: kinds.filter((k) => k === "done").length, total: group.length })));
+    wave.append(head, ...group.map((step) => stepRow(step, { order, states, showNeeds: !shared && !states, ...extra })));
+    list.append(wave);
+  }
+  return list;
+}
+
+function segments(steps: WorkflowReviewStep[], states: RowContext["states"]): HTMLElement {
+  const box = el("span", "wfc-segs");
+  box.setAttribute("role", "img");
+  for (const group of waves(steps)) {
+    const column = el("span", "wf-seg-col" + (group.length > 1 ? " parallel" : ""));
+    for (const step of group) column.append(el("span", `wf-seg is-${({ waiting: "pending" } as Record<string, string>)[states?.get(step.id)?.state ?? "waiting"] ?? states?.get(step.id)?.state}`));
+    box.append(column);
+  }
+  return box;
+}
+
+const mmss = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
+export { mmss as workflowElapsed };
+
+/** The card for one moment of a workflow. Redraw it with `replaceWith` when the app's view changes: the frame stays put. */
+export function workflowCard(view: WorkflowCardView, on: WorkflowCardHandlers = {}): HTMLElement {
+  if (view.kind === "proposed") return proposedCard(view, on);
+  return runCard(view, on);
+}
+
+function proposedCard(view: Extract<WorkflowCardView, { kind: "proposed" }>, on: WorkflowCardHandlers): HTMLElement {
+  const { plan } = view;
+  const widest = Math.max(...waves(plan.steps).map((group) => group.length));
+  const order = new Map(plan.steps.map((step, index) => [step.id, index + 1]));
+  const body: Node[] = [stepList(plan.steps)];
+  const unsandboxed = plan.steps.filter((step) => step.workspaceWrite === "unsandboxed");
+  if (unsandboxed.length) {
+    const warn = el("div", "ic-alert note");
+    warn.setAttribute("role", "note");
+    warn.innerHTML = icon("alert", 15);
+    warn.append(el("span", "", w("writeWarn", { steps: unsandboxed.map((step) => order.get(step.id)).join("、") })));
+    body.push(warn);
+  }
+  const buttons: HTMLElement[] = [];
+  if (on.decline) buttons.push(cardButton({ kind: "ghost", icon: "close", label: c("decline"), onClick: () => on.decline!(plan), disabled: view.starting }));
+  if (on.revise) buttons.push(cardButton({ kind: "ghost", icon: "message", label: c("revise"), onClick: () => on.revise!(plan), disabled: view.starting }));
+  buttons.push(cardButton({ kind: "primary", icon: "play", text: view.starting ? w("starting") : c("approve"), disabled: view.starting, onClick: () => on.approve?.(plan) }));
+  const noteNode = el("span", "");
+  noteNode.style.display = "contents";
+  noteNode.innerHTML = icon("folder", 13);
+  noteNode.append(el("span", "", plan.workspace));
+  noteNode.title = w("workspace", { path: plan.workspace });
+  return inlineCard({
+    kind: "workflow", icon: "workflow", title: plan.goal, state: "pending",
+    sub: w("meta", { n: plan.steps.length, p: widest }),
+    body, note: noteNode, buttons,
+  });
+}
+
+function runCard(view: Extract<WorkflowCardView, { kind: "run" }>, on: WorkflowCardHandlers): HTMLElement {
+  const { run } = view;
+  const steps = run.plan.steps;
+  const states = new Map(run.steps.map((step) => [step.id, step]));
+  const done = run.steps.filter((step) => step.state === "done").length;
+  const failed = run.steps.find((step) => step.state === "failed");
+  const order = new Map(steps.map((step, index) => [step.id, index + 1]));
+  const state: CardState = run.state === "cancelling" ? "running" : run.state;
+  const interrupted = new Set(view.interrupted ?? []);
+
+  const sub = el("span", "");
+  sub.style.display = "contents";
+  if (view.restoredAt) {
+    sub.innerHTML = icon("history", 12);
+    sub.append(el("span", "wfc-restored", c("restored", { time: view.restoredAt })));
+  } else {
+    sub.append(segments(steps, states), el("span", "", w("progress", { done, total: steps.length })));
+    if (view.elapsed) sub.append(el("span", "", view.elapsed));
+  }
+
+  const statusText = run.state === "done" ? w("allDone") : run.state === "cancelling" ? w("cancelling") : undefined;
+  const body: Node[] = [stepList(steps, states, { times: view.times, interrupted })];
+
+  let note: string | Node | undefined;
+  const buttons: HTMLElement[] = [];
+  if (run.state === "running" || run.state === "cancelling") {
+    note = c("running", { done, total: steps.length }) + (view.elapsed ? ` · ${view.elapsed}` : "");
+    if (on.stop) buttons.push(cardButton({ kind: "danger", icon: "stop", text: w("stop"), disabled: run.state === "cancelling", onClick: on.stop }));
+  } else if (run.state === "done") {
+    note = view.elapsed ? `${w("progress", { done, total: steps.length })} · ${view.elapsed}` : w("progress", { done, total: steps.length });
+    if (run.report && on.openReport) buttons.push(cardButton({ kind: "accent", icon: "report", text: w("report"), onClick: on.openReport }));
+  } else if (run.state === "failed") {
+    note = failed ? c("failedStep", { step: order.get(failed.id) ?? failed.id }) : w("state.failed");
+    if (run.report && on.openReport) buttons.push(cardButton({ kind: "ghost", icon: "report", text: w("report"), onClick: on.openReport }));
+    if (on.retry) buttons.push(cardButton({ kind: "primary", icon: "retry", text: c("retry"), onClick: on.retry }));
+  } else {
+    note = c("cancelledAt", { done, total: steps.length });
+    if (run.report && on.openReport) buttons.push(cardButton({ kind: "ghost", icon: "report", text: w("report"), onClick: on.openReport }));
+    if (on.rerun) buttons.push(cardButton({ kind: "ghost", icon: "workflow", text: c("rerun"), onClick: on.rerun }));
+  }
+  const card = inlineCard({
+    kind: "workflow", icon: "workflow", title: run.plan.goal, sub, state, statusText,
+    body, note, buttons, collapsed: view.collapsed ?? false,
+  });
+  card.dataset.restored = view.restoredAt ? "true" : "false";
+  return card;
+}
+

@@ -1,0 +1,153 @@
+/* The one frame every inline card in the chat wears (inline-card.ts): chart, workflow, choices, "enter the arena", schedule and
+   plugin confirmations. A card is  head (icon · title · status · actions)  /  body  /  foot (note · buttons).
+   Everything is tokens.css: dark and light follow with no rule of their own. A card's state sets --ic-tone, --ic-tone-bg and
+   --ic-line; nothing inside a card names a colour of its own. States: idle (no life cycle: a chart), pending (waits for you),
+   running, done, failed, cancelled. The card measures itself (container "ic"), not the window, so the same card is right in a
+   640px column, a phone and a Board tile. */
+
+.ic-card {
+  --ic-tone: var(--faint); --ic-tone-bg: var(--chip); --ic-line: var(--card-line);
+  container: ic / inline-size;
+  margin: 10px 0 0; border: 1px solid var(--ic-line); border-radius: 12px; background: var(--card); color: var(--text);
+  overflow: hidden; min-width: 0; font-size: 13.5px; line-height: 1.45;
+}
+.ic-card[data-state="pending"] { --ic-tone: var(--orange); --ic-tone-bg: var(--waiting-bg); --ic-line: color-mix(in srgb, var(--orange) 42%, var(--card-line)); }
+.ic-card[data-state="running"] { --ic-tone: var(--blue); --ic-tone-bg: var(--accent-bg); --ic-line: color-mix(in srgb, var(--blue) 45%, var(--card-line)); }
+.ic-card[data-state="done"] { --ic-tone: var(--green); --ic-tone-bg: var(--done-bg); }
+.ic-card[data-state="failed"] { --ic-tone: var(--error); --ic-tone-bg: var(--stale-bg); --ic-line: color-mix(in srgb, var(--error) 42%, var(--card-line)); }
+.ic-card[data-state="cancelled"] { --ic-tone: var(--faint); --ic-tone-bg: var(--chip); }
+.ic-card:first-child { margin-top: 0; }
+.ic-card :is(button, input):focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+
+/* ---- Head: icon, title, status, actions ---- */
+.ic-head {
+  display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 8px 8px 8px 12px;
+  background: color-mix(in srgb, var(--notice) 55%, var(--card)); border-bottom: 1px solid var(--line);
+}
+.ic-icon {
+  flex: none; width: 26px; height: 26px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center;
+  color: var(--ic-tone); background: var(--ic-tone-bg);
+}
+.ic-card[data-state="idle"] .ic-icon { color: var(--link); background: var(--accent-bg); }
+.ic-titles { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.ic-title { font-size: 13.5px; font-weight: 600; line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ic-sub { font-size: 12px; line-height: 1.35; color: var(--muted); display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
+.ic-sub > span { overflow: hidden; text-overflow: ellipsis; }
+.ic-sub svg { flex: none; }
+.ic-status {
+  flex: none; display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 9px 0 7px; border-radius: 999px;
+  background: var(--ic-tone-bg); color: var(--ic-tone); font-size: 11.5px; font-weight: 600; white-space: nowrap;
+}
+.ic-card[data-state="running"] .ic-status { color: var(--link); }
+.ic-card[data-state="idle"] .ic-status { display: none; }
+.ic-actions { flex: none; display: inline-flex; align-items: center; gap: 2px; }
+.ic-icon-btn {
+  flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.ic-icon-btn:hover:not(:disabled) { background: var(--chip); color: var(--text); }
+.ic-icon-btn:disabled { opacity: .4; cursor: default; }
+.ic-icon-btn.danger:hover:not(:disabled) { color: var(--error); }
+.ic-chevron svg { transition: transform .15s; }
+.ic-card.collapsed .ic-chevron svg { transform: rotate(180deg); }
+.ic-card.collapsed > :not(.ic-head) { display: none; }
+.ic-card.collapsed .ic-head { border-bottom: 0; }
+.ic-spin { animation: ic-spin 0.9s linear infinite; transform-origin: 50% 50%; }
+@keyframes ic-spin { to { transform: rotate(360deg); } }
+
+/* ---- Body ---- */
+.ic-body { padding: 12px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.ic-body.flush { padding: 0; gap: 0; }
+.ic-lead { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.ic-quote { margin: 0; padding: 8px 10px; border-left: 2px solid var(--strong-line); border-radius: 0 8px 8px 0; background: var(--chip); color: var(--soft-text); font-size: 13px; line-height: 1.5; }
+.ic-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.ic-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.ic-chip { display: inline-flex; align-items: center; gap: 5px; height: 24px; max-width: 100%; padding: 0 9px; border-radius: 8px; background: var(--chip); color: var(--soft-text); font-size: 12px; white-space: nowrap; }
+.ic-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.ic-chip svg { flex: none; color: var(--faint); }
+.ic-chip.warn { background: var(--waiting-bg); color: var(--orange-text); }
+.ic-chip.warn svg { color: var(--orange); }
+
+/* Rows of  icon · label · value  (a schedule's when and what; a plugin's permissions) */
+.ic-rows { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.ic-row { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 6px 0; min-width: 0; }
+.ic-row + .ic-row { border-top: 1px solid var(--line); }
+.ic-row-icon { flex: none; width: 20px; display: inline-flex; justify-content: center; color: var(--faint); }
+.ic-row.warn .ic-row-icon { color: var(--orange); }
+.ic-row-label { flex: none; width: 64px; font-size: 12px; color: var(--muted); }
+.ic-row-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ic-row-text small { display: block; font-size: 12px; color: var(--faint); }
+.ic-row-tag { flex: none; font-size: 11.5px; font-weight: 600; color: var(--orange-text); }
+
+/* ---- Foot: a note on the left, the buttons on the right ---- */
+.ic-foot { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.ic-foot-note { flex: 1 1 140px; min-width: 0; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--faint); overflow: hidden; white-space: nowrap; }
+.ic-foot-note > span { overflow: hidden; text-overflow: ellipsis; }
+.ic-foot-note svg { flex: none; }
+.ic-btn {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 9px; background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap;
+}
+.ic-btn:hover:not(:disabled) { background: var(--chip); border-color: var(--strong-line); }
+.ic-btn:disabled { opacity: .45; cursor: default; }
+.ic-btn.primary { border-color: transparent; background: var(--text); color: var(--ground); font-weight: 600; }
+.ic-btn.primary:hover:not(:disabled) { background: var(--text); opacity: .88; }
+.ic-btn.accent { border-color: var(--accent-line); background: var(--accent-bg); color: var(--link); }
+.ic-btn.accent:hover:not(:disabled) { background: var(--accent-bg-hover); border-color: var(--accent-line); }
+.ic-btn.ghost { border-color: transparent; color: var(--muted); }
+.ic-btn.ghost:hover:not(:disabled) { color: var(--text); }
+.ic-btn.danger { color: var(--error); }
+.ic-btn.danger:hover:not(:disabled) { background: var(--stale-bg); border-color: color-mix(in srgb, var(--error) 40%, var(--border)); }
+.ic-btn.square { width: 32px; padding: 0; }
+
+/* ---- Loading and error ---- */
+.ic-loading { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
+.ic-loading-line { display: flex; align-items: center; gap: 8px; color: var(--link); font-size: 12.5px; }
+.ic-skel { display: block; height: 10px; border-radius: 5px; background: var(--chip); animation: ic-pulse 1.4s ease-in-out infinite; }
+.ic-skel:nth-child(2) { animation-delay: .15s; }
+.ic-skel:nth-child(3) { animation-delay: .3s; }
+.ic-skel-plot { height: 150px; border-radius: 8px; }
+@keyframes ic-pulse { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+.ic-alert {
+  display: flex; align-items: flex-start; gap: 8px; margin: 0; padding: 8px 10px; border: 1px solid color-mix(in srgb, var(--error) 35%, var(--line)); border-radius: 9px;
+  background: var(--stale-bg); color: var(--error); font-size: 12.5px; line-height: 1.45;
+}
+.ic-alert > svg { flex: none; margin-top: 1px; }
+.ic-alert > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ic-alert .ic-btn { height: 26px; padding: 0 8px; font-size: 12px; color: inherit; border-color: currentColor; }
+.ic-alert.note { border-color: var(--orange-line); background: var(--waiting-bg); color: var(--orange-text); }
+.ic-alert.note > svg { color: var(--orange); }
+.ic-card.has-alert > .ic-alert { margin: 0 12px 12px; }
+@media (prefers-reduced-motion: reduce) { .ic-spin { animation-duration: 3s; } .ic-skel { animation: none; } }
+
+/* ---- Narrow: the status keeps its icon only (its words are the tooltip), the subtitle goes, buttons take the full row ---- */
+@container ic (max-width: 420px) {
+  .ic-status { padding: 0; width: 22px; justify-content: center; }
+  .ic-status-text, .ic-sub.optional { display: none; }
+  .ic-head { padding-left: 10px; gap: 8px; }
+  .ic-foot { gap: 8px; }
+  .ic-foot-note { flex: 1 1 100%; }
+  .ic-foot > .ic-btn { height: 38px; }
+  .ic-foot > .ic-btn:not(.square) { flex: 1 1 auto; }
+  .ic-foot > .ic-btn.square { width: 38px; }
+  .ic-row-label { width: 48px; }
+}
+
+/* ---- Choices wear the frame (question-group.ts): the sections are the body, the footer is the foot ---- */
+.choices.question-group.ic-card { gap: 0; min-width: 0; margin-top: 10px; }
+.question-group.ic-card .question { padding: 0 12px; }
+.question-group.ic-card .question + .question { border-top: 1px solid var(--line); }
+.question-group.ic-card .question:last-of-type { padding-bottom: 12px; }
+/* A fieldset draws its legend on its top edge and ignores the padding; floated, the legend is an ordinary line and the spacing holds. */
+.question-group.ic-card .question-title { float: left; width: 100%; padding-top: 12px; font-size: 13.5px; }
+.question-group.ic-card .question-title + * { clear: both; }
+.question-group.ic-card .choice { min-height: 44px; border-radius: 10px; border-color: var(--line); background: transparent; }
+.question-group.ic-card .choice:hover:not(:disabled):not(.picked) { background: var(--hover); border-color: var(--strong-line); }
+.question-group.ic-card .choice.picked { border-color: var(--accent-line); background: var(--accent-bg); }
+.question-group.ic-card .choice.recommended:not(.picked) { border-color: var(--orange-line); }
+.question-group.ic-card .question-other input { height: 36px; }
+.question-group.ic-card .question-footer { margin: 0; padding: 8px 12px; border-top: 1px solid var(--line); }
+.question-group.ic-card .question-submit { flex: 0 0 auto; min-height: 32px; height: 32px; padding: 0 14px; border-radius: 9px; border-color: transparent; background: var(--text); color: var(--ground); font-size: 13px; font-weight: 600; }
+.question-group.ic-card .question-submit:disabled { opacity: .45; }
+.question-group.ic-card .question-skip { min-height: 36px; }
+@container ic (max-width: 420px) { .question-group.ic-card .question-submit { flex-basis: 100%; height: 38px; } .question-group.ic-card .choice .detail { display: none; } }

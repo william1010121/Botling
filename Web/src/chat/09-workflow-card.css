@@ -1,0 +1,53 @@
+/* The workflow card (workflow-card.ts): the inline-card frame (08-inline-cards.css) with the plan or the run inside it.
+   One card from proposal to result: the rows stay, only their state changes. Steps that start together sit in one framed wave
+   (the 2A parallel grouping of the input box's workflow dock). */
+.wfc-steps { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.wfc-wave { margin: 2px 0; padding: 4px; border: 1px solid var(--line); border-radius: 11px; }
+.wfc-wave.is-live { border-color: var(--accent-line); }
+.wfc-wave.is-done { border-color: color-mix(in srgb, var(--green) 26%, var(--line)); }
+.wfc-wave.is-failed { border-color: color-mix(in srgb, var(--error) 40%, var(--line)); }
+.wfc-wave-head { display: flex; align-items: center; gap: 6px; min-height: 24px; margin: 2px 6px 0; color: var(--link); font-size: 12px; font-weight: 600; }
+.wfc-wave-head svg { flex: none; }
+.wfc-wave-title { white-space: nowrap; }
+.wfc-wave-needs { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--faint); font-size: 11.5px; }
+.wfc-gap { flex: 1; }
+.wfc-count { flex: none; font-size: 11.5px; font-weight: 400; color: var(--faint); font-variant-numeric: tabular-nums; }
+
+.wfc-step { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: 10px; align-items: start; padding: 7px 8px; border-radius: 9px; }
+.wfc-step.is-running { background: var(--accent-bg); }
+.wfc-step.is-failed { background: var(--stale-bg); }
+.wfc-st { display: inline-flex; margin-top: 2px; color: var(--faint); }
+.wfc-step.is-running .wfc-st { color: var(--blue); }
+.wfc-step.is-done .wfc-st { color: var(--green); }
+.wfc-step.is-failed .wfc-st { color: var(--error); }
+.wfc-main { min-width: 0; }
+.wfc-name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.wfc-num { flex: none; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.wfc-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; font-size: 13.5px; }
+.wfc-needs { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--faint); }
+.wfc-task { margin-top: 1px; font-size: 12px; line-height: 1.45; color: var(--faint); display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.ic-card[data-state="pending"] .wfc-task, .wfc-task.live, .wfc-task.bad { -webkit-line-clamp: 2; }
+.wfc-task.live { color: var(--muted); }
+.wfc-task.bad { color: var(--error); }
+.wfc-step.is-waiting .wfc-title, .wfc-step.is-skipped .wfc-title, .wfc-step.is-cancelled .wfc-title { color: var(--faint); font-weight: 400; }
+.wfc-side { display: inline-flex; align-items: center; gap: 6px; min-height: 22px; }
+.wfc-engine { display: inline-flex; align-items: center; gap: 6px; height: 24px; max-width: 168px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; color: var(--soft-text); font-size: 12px; white-space: nowrap; }
+.wfc-engine .engine-icon { width: 14px; height: 14px; flex: none; }
+.wfc-engine > span { overflow: hidden; text-overflow: ellipsis; }
+.wfc-engine.bare { height: auto; padding: 0; border: 0; }
+.wfc-time { flex: none; min-width: 34px; text-align: right; font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; }
+.wfc-access { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 24px; min-width: 24px; border-radius: 8px; color: var(--faint); }
+.wfc-access.write { padding: 0 8px 0 6px; background: var(--waiting-bg); color: var(--orange-text); border: 1px solid var(--orange-line); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.wfc-access.write svg { color: var(--orange); }
+.wfc-access.unsandboxed { background: var(--stale-bg); color: var(--error); border-color: color-mix(in srgb, var(--error) 45%, var(--line)); }
+.wfc-access.unsandboxed svg { color: var(--error); }
+.wfc-monitor { margin-top: 2px; font-size: 11.5px; color: var(--faint); }
+.wfc-segs { flex: none; display: inline-flex; align-items: center; gap: 3px; }
+.wfc-restored { color: var(--muted); }
+
+@container ic (max-width: 480px) {
+  .wfc-step { grid-template-columns: 18px minmax(0, 1fr); row-gap: 6px; }
+  .wfc-side { grid-column: 2; flex-wrap: wrap; }
+  .wfc-time { margin-left: auto; }
+  .wfc-engine { max-width: 100%; }
+}
