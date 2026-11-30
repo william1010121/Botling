@@ -14,10 +14,10 @@
       "desktop/src|as-any": 9,
       "desktop/src|as-unknown-as": 35,
       "desktop/src|colon-any": 132,
-      "desktop/test|angle-any": 74,
-      "desktop/test|as-any": 1188,
-      "desktop/test|as-unknown-as": 368,
-      "desktop/test|colon-any": 1009
+      "desktop/test|angle-any": 73,
+      "desktop/test|as-any": 1164,
+      "desktop/test|as-unknown-as": 365,
+      "desktop/test|colon-any": 1000
     },
     "dead-deps": {
       "@types/d3-scale": 1,
