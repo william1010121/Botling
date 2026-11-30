@@ -129,3 +129,36 @@ Before you say "done" (mistakes found in reviews since 2026-11-15; answer each i
 
 Hand-offs also paste every hard rule above and the one-line rules of the lessons whose tags match the
 card (`fs`, `wire`, `ui`, `grant`, `import`, `test`, `merge`, `secret`, `build`).
+
+## Mechanical checks
+
+Some rules are checked by a script instead of a reviewer's eyes. `desktop/scripts/lint/` has Node-only checks (no new
+package; the `typescript` package that is already installed is loaded only for the advice rule) with a committed
+baseline, `desktop/scripts/lint/baseline.json`. Today's code passes; a number can only go down.
+
+Run it: `cd desktop && npm run lint` (about 3 s, allowed on the Mac: it is not `tsc`, it reads `git ls-files`). CI runs the
+same command in the desktop job. It prints only regressions, one per line as `file:line rule message`, and exits 1.
+`npm run lint -- --list <rule>` prints every finding of one rule; `--advice` also prints advice that never fails.
+
+What each rule enforces (`desktop/scripts/lint/rules/`):
+
+| Rule | Enforces |
+|---|---|
+| `layer-imports` | Direction `contract` ← `protocol` ← `core` / `server` / `fe-link` ← `main`, `main-v3`, `renderer`. No new edge from `core` to `renderer` / `main` / `main-v3` / `Web`, from `main*` to `renderer`, from `core/agent` to `core/bot` / `core/server` / `core/prompt-arch`, from `Web/src` to `desktop`, from a built-in plugin to `Web/src` / `Web/host` / `desktop/src` (use the plugin API), or from `desktop/src` into a plugin's `src`. Today's edges are the allowlist (one entry per file and target). Tests are not checked. |
+| `sqlite-single-entry` | `node:sqlite` is imported only by the non-test files that do so today; `server/store/sqlite.ts` is the intended single entry. |
+| `engine-name-ratchet` | Count of `=== "claude" / "codex" / "agy"` style comparisons, `case "codex":` and `instanceof <X>Head` in `core/bot`, `core/server` and the rest of `core` outside `core/agent` (`docs/engine-contract.md`: use the capabilities table). |
+| `any-ratchet` | Count of `as any`, `as unknown as`, `: any`, `<any>` per area (`desktop/src`, `desktop/test`, `Web`, `builtin-plugins`). |
+| `file-size` | A `.ts` / `.tsx` file under a `src` over 800 lines may not grow (its current length is the limit); no new file over 800. Lines over 200 characters: a file may not get more of them, a file with none stays at none. |
+| `test-hygiene` | In `desktop/test/unit`: `new Promise(r => setTimeout(…` without a `// CS-08: fixed delay kept — <reason>` comment on the same or previous line (CS-08), `readFileSync(` of a path with `src/` (CS-04), both only down; `.only(` is always an error. |
+| `effect-boundary` | `Effect.runPromise(` / `Effect.runSync(` outside `core/effect/`, and `Effect.sync(` (only down). |
+| `dead-deps` | A dependency of `desktop/package.json` that nothing imports or names fails, unless it is already in the baseline (`d3-scale`, `d3-shape` and their `@types`). |
+| `hasown-hint` | CS-01 advice only (`--advice`): `obj[key]` where `key` is a parameter named `id` / `key` / `name` / `hash` in a function with no `Object.hasOwn` / `.has(` guard. Never fails. |
+
+Baseline rule: **baseline numbers only go down.** After your work lowers a count, run `npm run lint:update` and commit
+`baseline.json` with it; `--update` refuses to raise any number. A raise (`--allow-increase <rule>`) needs the
+coordinator's word, quoted in the commit message. Prefer fixing the code; for a fixed delay in a test that cannot be
+replaced, write the `// CS-08:` comment instead of raising the count. Counts are a text scan: a match inside a comment or
+a string counts too.
+
+Mutation checks (CS-03 / CS-09) have a fixed harness: `desktop/scripts/mutation/run.mjs` (see its README), for boundary
+diffs only.
