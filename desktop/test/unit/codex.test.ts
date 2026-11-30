@@ -70,6 +70,43 @@ describe("Codex head: one coordinator thread", () => {
     expect(new Out(plain.receive(init!)).methods).toEqual(["initialized", "thread/start"]);
   });
 
+  it("prefers an enabled native hillclimb skill while keeping the other shared and plugin skills", () => {
+    const home = tempDir("codex-native-skills");
+    const common = join(home, "common-skills");
+    const bundled = join(common, "crazy-scientist-hillclimb");
+    const other = join(home, "other-shared");
+    for (const folder of [bundled, other]) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "SKILL.md"), "test skill");
+    }
+    const linked = join(common, "ego-browser");
+    symlinkSync(other, linked, "dir");
+    const plugin = join(home, "plugin", "skills");
+    const roots = [plugin, common];
+    const native = { name: "crazy-scientist-hillclimb", scope: "user", enabled: true };
+    const session = new CodexSession(config({ skillRoots: roots }));
+    session.start();
+    const first = new Out(session.receive(recordings.helloAndApproval![0]!));
+    expect(first.methods).toEqual(["initialized", "skills/list"]);
+    expect(first.params("skills/list")).toEqual({ cwds: ["/tmp/bot"] });
+    const id = first.writes.find(w => w.method === "skills/list").id;
+    const filtered = new Out(session.receive(JSON.stringify({ id, result: { data: [{ skills: [native] }] } })));
+    expect(filtered.methods).toEqual(["skills/extraRoots/set"]);
+    expect(filtered.params("skills/extraRoots/set")).toEqual({ extraRoots: [plugin, linked] });
+    expect(new Out(session.receive(JSON.stringify({ id: filtered.writes[0].id, result: {} }))).methods).toEqual(["thread/start"]);
+    for (const response of [
+      { result: { data: [{ skills: [] }] } },
+      { result: { data: [{ skills: [{ ...native, enabled: false }, { ...native, scope: "repo" }] }] } },
+      { error: { code: -32601, message: "unknown method" } },
+    ]) {
+      const fallback = new CodexSession(config({ skillRoots: roots }));
+      fallback.start();
+      const listing = new Out(fallback.receive(recordings.helloAndApproval![0]!));
+      const mounted = new Out(fallback.receive(JSON.stringify({ id: listing.writes[1].id, ...response })));
+      expect(mounted.params("skills/extraRoots/set")).toEqual({ extraRoots: roots });
+    }
+  });
+
   it("its other folders are writable roots of the workspace sandbox, as in 1.x; none adds nothing", () => {
     const session = new CodexSession(config({ writableRoots: ["/tmp/other/.bot", "/tmp/shared"] }));
     session.start();
