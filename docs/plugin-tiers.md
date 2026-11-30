@@ -1,12 +1,14 @@
 # Built-in Plugin & Distributed Surface Tiers
 
-Botling ships **18** built-in plugins under `desktop/builtin-plugins/` plus cross-machine distributed surfaces. To keep verification, UI polish, and maintenance cost proportional to daily product value, every built-in plugin and distributed surface is assigned to **Tier 1 (Active Core)** or **Tier 2 (Maintenance-Frozen)**.
+Botling ships **18** built-in plugins under `desktop/builtin-plugins/` plus one cross-machine surface (the SSH-managed remote `botlingd`). To keep verification, UI polish, and maintenance cost proportional to daily product value, every built-in plugin and distributed surface is assigned to **Tier 1 (Active Core)** or **Tier 2 (Maintenance-Frozen)**.
 
-## Tier 1 — Active Core (8 built-in plugins)
+Updated 2026-12-01 for Botling 4.0.0 (architecture review): `botling.report` is core-interactive, the SSH-managed remote `botlingd` is Tier 1, and the stale distributed rows are gone (see below).
 
-Actively maintained, refined, and evolved alongside Botling 3 core.
+## Tier 1 — Active Core (8 built-in plugins + the SSH-managed remote server)
 
-### Core interactive plugins (5)
+Actively maintained, refined, and evolved alongside the Botling core.
+
+### Core interactive plugins (6)
 | Plugin | Scope |
 |---|---|
 | `botling.note` | Per-bot structured Note tab (`.bot/note.md`, `note.db`, cells/branches/routes, `note` skill). |
@@ -14,15 +16,20 @@ Actively maintained, refined, and evolved alongside Botling 3 core.
 | `botling.cards` | Built-in chat card templates (`網頁預覽卡片` web preview card). |
 | `botling.catchup` | Unread chat summaries and catch-up decorations. |
 | `botling.routines` | Chat header Routines popover (list, pause, resume, cancel schedules). |
+| `botling.report` | Free-form HTML `report` skill (guide, shell, chart/diagram kit), `--build-report` command wiring, and report delivery to the chat. It has its own `src`, a large skill and tool tree and bundled assets, parts of the app import its source, and it is the most-changed plugin. It is **not** a light manifest. |
 
-### Lightweight rule / skill / command manifests (3)
+### Lightweight rule / skill / command manifests (2)
 | Plugin | Scope |
 |---|---|
 | `botling.orchestration` | Default orchestration rule manifest (`rules.json`). |
-| `botling.report` | Free-form HTML `report` skill (guide, shell, chart/diagram kit) and `--build-report` command wiring. |
 | `botling.design` | Lightweight `/design` slash command manifest. |
 
-## Tier 2 — Maintenance-Frozen (10 built-in plugins + distributed surfaces)
+### Cross-machine surface (Tier 1, remote server only)
+| Surface | Scope |
+|---|---|
+| SSH-managed remote `botlingd` | The desktop app installs the same-version `botlingd` on a machine the user owns over SSH, runs it there as a service, and reaches its Unix socket through an SSH forward (user decision 2026-12-01: real cross-machine use with no Tailscale). Design: `docs/remote-server-ssh.md`. Only this surface moves back to Tier 1; the stacks below stay out. |
+
+## Tier 2 — Maintenance-Frozen (10 built-in plugins)
 
 Keep building cleanly and passing existing tests. **Severe regression and security bugfixes only — no new features, no cross-app UI micro-tuning, and no new core/shell hooks added solely for Tier 2.**
 
@@ -40,11 +47,24 @@ Keep building cleanly and passing existing tests. **Severe regression and securi
 | `botling.deps` | Read-only Plugin dependencies & App features board. |
 | `ccb-latex` | KaTeX math typesetting and composer formula preview. |
 
-### Frozen distributed / cross-machine surfaces
-| Surface | Code areas |
+### Removed and obsolete distributed surfaces (not Tier 1 or Tier 2)
+These no longer exist in the tree (the stack was removed on 2026-11-27) and are **not** revived by the Tier 1 move above.
+
+| Surface | Status |
 |---|---|
-| Peer file fetch | `desktop/src/protocol/fetch.ts`, `desktop/src/server/fetch/`, `app_fetch` |
-| Mobile relay & phone bridge extensions | `relay/`, `desktop/src/mobile-bridge/`, `desktop/src/remote/relay/` |
+| Mobile relay, phone bridge, HTTPS bridge, relay-based machines | Removed (`relay/`, `desktop/src/mobile-bridge/`, `desktop/src/mobile-relay/`). `docs/mobile-relay.md` is history. |
+| Remote workers over ssh or relay (`botling-agent`) | Removed (`desktop/src/remote/`). `docs/remote-workers.md` is history. |
+| Peer file fetch (`app_fetch`) | Removed (`desktop/src/protocol/fetch.ts`, `desktop/src/server/fetch/` no longer exist). |
+
+Mobile over public HTTPS is a possible phase 2 of the remote server and needs its own security review first (`docs/remote-server-ssh.md`). Until that review is accepted it is not Tier 1.
+
+## Plugin split-out plan
+
+The plugin library catalog (`catalog.ts`) lists several built-ins as "once built in", while this tree still ships all 18, so two copies of some sources exist. Plugins call into the app by relative imports (`Web/src`, `Web/host/src`, `desktop/src`), so a plugin that leaves the repo takes a vendored copy of that code with it.
+
+- **Split out first** (small, Tier 2, rarely changed, little vendored code): `botling.deps`, `botling.whiteboard`, `botling.usage`. They prove the catalog flow.
+- **Wait for the plugin SDK** (`@botling/plugin-sdk`, not started): `botling.report`, `botling.catchup`, `botling.cards` (Tier 1, changing daily; splitting them now means every change touches two repos), and `botling.pin-area`, `botling.chat-extras`, `ccb-latex` (large vendored copies). They move when the SDK has cut the vendored copy to close to nothing.
+- **Stay built in:** `botling.note`, `botling.board`, `botling.routines`, `botling.orchestration`, `botling.design`, and the Tier 2 plugins not named above (`botling.git`, `botling.terminal`, `botling.component-studio`, `botling.dev`) until someone decides otherwise.
 
 ## Governance Rules
 
@@ -53,4 +73,4 @@ Keep building cleanly and passing existing tests. **Severe regression and securi
    - **Allowed:** Fixes for build breakage, crashes, data loss, security/permission regressions, or API breaks caused by core/Tier 1 updates.
    - **Not allowed:** New user-facing features, new settings/knobs, speculative refactors, or cross-app CSS/layout micro-tuning.
    - **Build & test health:** Tier 2 plugins stay in `build:plugins` and existing tests must stay green; do not let Tier 2 rot into a broken build.
-3. **Re-tiering:** Moving a plugin or surface between Tier 1 and Tier 2 requires explicit owner confirmation.
+3. **Re-tiering:** Moving a plugin or surface between Tier 1 and Tier 2 requires explicit owner confirmation. The 2026-12-01 moves above (`botling.report` listed as core-interactive, the SSH-managed remote `botlingd` to Tier 1) were confirmed by the owner.
