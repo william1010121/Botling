@@ -275,6 +275,11 @@ describe("the plugin attribution (via) that rides beside a command", () => {
   it("parseRequestVia rejects prototype tricks", () => {
     expect(parseRequestVia(Object.create({ plugin: "x" }))).toBeNull();
     expect(parseRequestVia(JSON.parse('{"__proto__":{"plugin":"x"}}'))).toBeNull();
+    // An own `plugin` key on an object that is not plain (a class instance, a custom prototype) is not an attribution either.
+    class Attribution { plugin = "botling.note"; }
+    expect(parseRequestVia(new Attribution())).toBeNull();
+    expect(parseRequestVia(Object.assign(Object.create({ inherited: 1 }), { plugin: "botling.note" }))).toBeNull();
+    expect(parseRequestVia(Object.assign(Object.create(null), { plugin: "botling.note" }))).toEqual({ plugin: "botling.note" });
   });
 });
 

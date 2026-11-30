@@ -80,7 +80,10 @@ describe("links: what a press may open", () => {
   it("a result link that is not one of the bot's results is refused", async () => {
     const { table, answers, raw } = context();
     answers["link.authorize"] = { linked: false, result: false };
-    await expect(table.run({ type: "result.open", botId: BOT, url: "/tmp/a.html" } as never, sender)).rejects.toMatchObject({ code: "not_found" });
+    const file = scratchFile("a.html");
+    await expect(table.run({ type: "result.open", botId: BOT, url: file } as never, sender)).rejects.toMatchObject({
+      code: "not_found", message: "That link is not one of this bot's results.",
+    });
     expect(raw.openedResults).toEqual([]);
   });
 });
