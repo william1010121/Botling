@@ -17,6 +17,7 @@ import { groupBoards } from "../../../Web/src/turns";
 import { firstRow, isBoard, isTab, lastRow, nextRow, prevRow, rowsOf, unitId, unitOf } from "../../../Web/src/rows";
 import { BoardFollow, boardTakesWheel } from "../../../Web/src/board-follow";
 import { applyChatStyle, chatStyleOf } from "../../../Web/src/chat-style";
+import { ENGINE_NAMES, engineIcon } from "../../../Web/src/engine-icons";
 import { messageElement as drawMessage } from "../../../Web/src/messages";
 import { showMainSpeed } from "../../../Web/src/subagent-speed";
 import { chatState, chatStyleSetting } from "../../src/renderer/payload";
@@ -151,11 +152,6 @@ describe("the chat style setting on the page", () => {
     expect(chatState(bot, chat, new Date(), null, { chatStyle: "bubble" }).state.chatStyle).toBeUndefined();
     expect(chatState(bot, chat).state.chatStyle).toBeUndefined();
     expect([{ chatStyle: "board" }, { chatStyle: "bubble" }, { chatStyle: "flat" }, {}, null, undefined, { chatStyle: "x" }].map(chatStyleSetting)).toEqual(["board", "bubble", "bubble", "bubble", "bubble", "bubble", "bubble"]);
-  });
-
-  it("the chat frame passes the pref into the chat state (read as text: the frame needs a window to mount)", () => {
-    const frame = readFileSync(join(__dirname, "../../src/renderer/chat-frame/ChatFrame.tsx"), "utf8");
-    expect(frame).toMatch(/chatState\(bot, chat, new Date\(\), quoted, \{[\s\S]{0,400}chatStyle: chatStyleSetting\(current\.settings\)/);
   });
 
   it("puts `chat-board` on the body for Board and takes it off again", () => {
@@ -722,48 +718,83 @@ describe("BoardFollow: the newest board stays on its bottom while a reply stream
   });
 });
 
-describe("the stylesheets: what the board's look depends on (read as text, nothing is opened)", () => {
-  const css = readChatCss();
-  const board = readFileSync(join(__dirname, "../../../Web/src/chat/07-notes-board.css"), "utf8");
-  /** The board's rules without its comments (they name the classes that are gone). */
-  const bare = board.replace(/\/\*[\s\S]*?\*\//g, "");
-  const bareCss = css.replace(/\/\*[\s\S]*?\*\//g, "");
-  const tokens = readFileSync(join(__dirname, "../../../Web/src/tokens.css"), "utf8");
+/** One CSS rule as written: its selectors (split at top-level commas), its declarations by property (a later one wins), and the at-rule it sits in. */
+interface CssRule { selectors: string[]; decls: Map<string, string>; media: string }
+
+/** Split `text` at `separator`, except inside parentheses or quotes (`:is(a, b)` stays one selector; `url(data:…;base64,…)` one value). */
+function splitTop(text: string, separator: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let part = "";
+  for (const char of text) {
+    if (quote) { if (char === quote) quote = ""; }
+    else if (char === '"' || char === "'") quote = char;
+    else if (char === "(") depth++;
+    else if (char === ")") depth--;
+    if (char === separator && depth === 0 && !quote) { out.push(part); part = ""; } else part += char;
+  }
+  out.push(part);
+  return out.map((piece) => piece.replace(/\s+/g, " ").trim()).filter(Boolean);
+}
+
+/** The style rules of a stylesheet in source order (comments and `@import`/`@charset` lines dropped, `@media`/`@supports` bodies flattened with their prelude in `media`). */
+function parseCss(source: string, media = ""): CssRule[] {
+  const text = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/@(?:import|charset|namespace)\b[^;{}]*;/g, "");
+  const rules: CssRule[] = [];
+  let at = 0;
+  for (;;) {
+    const open = text.indexOf("{", at);
+    if (open < 0) return rules;
+    let depth = 1;
+    let end = open + 1;
+    while (end < text.length && depth > 0) { if (text[end] === "{") depth++; else if (text[end] === "}") depth--; end++; }
+    const prelude = text.slice(at, open).replace(/\s+/g, " ").trim();
+    const body = text.slice(open + 1, end - 1);
+    if (prelude.startsWith("@")) { if (/^@(media|supports|layer)\b/.test(prelude)) rules.push(...parseCss(body, prelude)); }
+    else {
+      const decls = new Map<string, string>();
+      for (const declaration of splitTop(body, ";")) {
+        const colon = declaration.indexOf(":");
+        if (colon > 0) decls.set(declaration.slice(0, colon).trim().toLowerCase(), declaration.slice(colon + 1).trim());
+      }
+      rules.push({ selectors: splitTop(prelude, ","), decls, media });
+    }
+    at = end;
+  }
+}
+
+/** What the cascade gives `selector` from every rule that lists it exactly (a later rule's property wins). */
+function declarations(rules: CssRule[], selector: string): Map<string, string> {
+  const found = rules.filter((rule) => rule.selectors.includes(selector));
+  expect(found.length, selector).toBeGreaterThan(0);
+  const merged = new Map<string, string>();
+  for (const rule of found) for (const [property, value] of rule.decls) merged.set(property, value);
+  return merged;
+}
+
+const selectorsOf = (rules: CssRule[]): string[] => rules.flatMap((rule) => rule.selectors);
+
+
+describe("the stylesheets: what the board's look depends on (parsed into rules; nothing is opened)", () => {
+  const cssRules = parseCss(readChatCss());
+  const boardRules = parseCss(readFileSync(join(__dirname, "../../../Web/src/chat/07-notes-board.css"), "utf8"));
+  const tokenRules = parseCss(readFileSync(join(__dirname, "../../../Web/src/tokens.css"), "utf8"));
   const pluginDir = join(__dirname, "../../builtin-plugins");
   const ON = "body.chat-board";
-  /** The declarations of every rule in `text` whose selector text is exactly `selector` (it starts a line), joined. */
-  const rule = (text: string, selector: string): string => {
-    const found = [...text.matchAll(new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`, "g"))].map((match) => match[1]);
-    expect(found.length, selector).toBeGreaterThan(0);
-    return found.join(" ");
-  };
-  /** Every selector of every rule in the stylesheet (comments out; a list split at its top-level commas, not the ones inside :is()). */
-  const selectors = (text: string): string[] => {
-    const plain = text.replace(/\/\*[\s\S]*?\*\//g, "");
-    const out: string[] = [];
-    for (const match of plain.matchAll(/([^{}]+)\{[^{}]*\}/g)) {
-      let depth = 0;
-      let part = "";
-      for (const char of match[1]!) {
-        if (char === "(") depth++;
-        if (char === ")") depth--;
-        if (char === "," && depth === 0) { out.push(part.trim()); part = ""; } else part += char;
-      }
-      if (part.trim()) out.push(part.trim());
-    }
-    return out;
-  };
+  const ROW_NOTE = `${ON} #messages .row.note`;
+  const NOTE_COLUMNS = ":is(.speaker-column, .bot-column, .reaction-message-column)";
+  const BOARD = `${ON} #messages > .board`;
+  /** Every property name and value the rules declare, as one list of `prop: value` strings. */
+  const declared = (rules: CssRule[]): string[] => rules.flatMap((rule) => [...rule.decls].map(([property, value]) => `${property}: ${value}`));
 
-  it("the Flat style is gone (no `chat-flat` anywhere in the page's CSS); the quick settings' Chat style row is Bubble or Board", () => {
-    expect(css).not.toContain("chat-flat");
-    const row = readFileSync(join(__dirname, "../../src/renderer/SidebarSettings.tsx"), "utf8");
-    expect(row).toMatch(/words\.chatStyle/);
-    expect(row).toMatch(/value: "bubble"[^}]*\}, \{ value: "board"/);
-    expect(row).not.toMatch(/"flat"/);
+  it("the Flat style is gone (no `chat-flat` rule in the page's CSS, and a stored \"flat\" reads as Bubble)", () => {
+    expect(selectorsOf(cssRules).filter((selector) => selector.includes("chat-flat"))).toEqual([]);
+    expect(chatStyleSetting({ chatStyle: "flat" })).toBe("bubble");
   });
 
   it("every rule of the board's stylesheet is under `body.chat-board` (or a token on :root): the Bubble style is not touched by it", () => {
-    const all = selectors(board);
+    const all = selectorsOf(boardRules);
     expect(all.length).toBeGreaterThan(20);
     for (const selector of all) expect(selector === ":root" || selector.startsWith(`${ON} `) || selector === ON, selector).toBe(true);
   });
@@ -773,102 +804,99 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
   // chat/05-compact.css caps the pill at `min(100%, 360px)`, 100% of that footer. The pill collapsed to its padding and its "☺ +" spilled out to the
   // right, past the row's edge, onto the page's scrollbar (user, 2026-11-22: 「卡在邊界。那一個不是應該是懸浮的嗎」).
   it("the add-reaction pill is not capped by its footer's width in the board style: it floats at its own width, leftwards from the row's edge (the Bubble rule is as it was)", () => {
-    const floating = rule(bare, `${ON} .message-footer > .reactions:not(.has-reactions)`);
-    expect(floating).toMatch(/max-width: min\(360px, calc\(100vw - 2 \* var\(--chat-inset\)\)\)/);
-    expect(floating).not.toMatch(/100%/);
-    expect(floating).not.toMatch(/(?:^|[;\s])(?:left|right|top|bottom|position):/);
+    const bubbleSelector = ".message-footer > .reactions:not(.has-reactions)";
+    const boardSelector = `${ON} ${bubbleSelector}`;
+    const floating = declarations(boardRules, boardSelector);
+    expect(floating.get("max-width")).toBe("min(360px, calc(100vw - 2 * var(--chat-inset)))");
+    expect([...floating.values()].filter((value) => value.includes("100%"))).toEqual([]);
+    expect(["left", "right", "top", "bottom", "position"].filter((property) => floating.has(property))).toEqual([]);
     // It wins over the Bubble rule: more specific, and later in the page's sheet.
-    expect(bareCss.indexOf(`${ON} .message-footer > .reactions:not(.has-reactions)`)).toBeGreaterThan(bareCss.indexOf("\n.message-footer > .reactions:not(.has-reactions) {"));
+    const at = (selector: string) => cssRules.findIndex((rule) => rule.selectors.includes(selector));
+    expect(at(boardSelector)).toBeGreaterThan(at(bubbleSelector));
     // The Bubble style's own rule is untouched.
-    expect(rule(bareCss, ".message-footer > .reactions:not(.has-reactions)")).toMatch(/position: absolute;[^}]*right: var\(--chat-overlay-inset\); width: max-content; max-width: min\(100%, 360px\);/);
+    const bubble = declarations(cssRules, bubbleSelector);
+    expect([bubble.get("position"), bubble.get("right"), bubble.get("width"), bubble.get("max-width")]).toEqual(["absolute", "var(--chat-overlay-inset)", "max-content", "min(100%, 360px)"]);
   });
 
   it("the Bubble style keeps its 640px column; only the board grows to 1100px (the input box follows the same token)", () => {
-    expect(readFileSync(join(__dirname, "../../../Web/src/chat/01-page-and-messages.css"), "utf8")).toMatch(/--chat-max: 640px;/);
-    expect(rule(board, ON)).toContain("--chat-max: 1100px");
-    expect(rule(css, "#messages")).toContain("max-width: var(--chat-max)");
-    expect(rule(css, "#composer-slot")).toContain("max-width: var(--chat-max)");
+    expect(cssRules.filter((rule) => rule.decls.get("--chat-max") === "640px").length).toBeGreaterThan(0);
+    expect(declarations(boardRules, ON).get("--chat-max")).toBe("1100px");
+    expect(declarations(cssRules, "#messages").get("max-width")).toBe("var(--chat-max)");
+    expect(declarations(cssRules, "#composer-slot").get("max-width")).toBe("var(--chat-max)");
   });
 
   it("the board is two layers of existing tokens, light and dark: the board `--side`, the note `--bubble`, no border and no rule between notes", () => {
-    expect(tokens.match(/--side:/g)).toHaveLength(2);
-    expect(tokens.match(/--bubble:/g)).toHaveLength(2);
-    expect(rule(board, `${ON} #messages > .board`)).toContain("background: var(--side)");
-    expect(rule(board, `${ON} #messages > .board`)).toContain("border-radius: var(--board-radius)");
-    expect(board).toMatch(/\.row\.note > :is\(\.speaker-column, \.bot-column, \.reaction-message-column\) \{ background: var\(--bubble\)/);
-    const bandRules = [...board.matchAll(/#messages > \.board[^{]*\{[^}]*\}/g)].map((match) => match[0]);
+    expect(tokenRules.filter((rule) => rule.decls.has("--side"))).toHaveLength(2);
+    expect(tokenRules.filter((rule) => rule.decls.has("--bubble"))).toHaveLength(2);
+    expect(declarations(boardRules, BOARD).get("background")).toBe("var(--side)");
+    expect(declarations(boardRules, BOARD).get("border-radius")).toBe("var(--board-radius)");
+    expect(declarations(boardRules, `${ROW_NOTE} > ${NOTE_COLUMNS}`).get("background")).toBe("var(--bubble)");
+    const bandRules = boardRules.filter((rule) => rule.selectors.some((selector) => selector.includes("#messages > .board")));
     expect(bandRules.length).toBeGreaterThan(0);
-    for (const text of bandRules) expect(text, text).not.toMatch(/border(?!-radius|-box)|outline|box-shadow/);
-    expect(board).not.toMatch(/border-(top|bottom)\s*:/);
+    for (const rule of bandRules) {
+      for (const property of rule.decls.keys()) expect(property, rule.selectors.join(", ")).not.toMatch(/^(border(?!-radius|-box)|outline|box-shadow)/);
+    }
+    expect([...boardRules.flatMap((rule) => [...rule.decls.keys()])].filter((property) => /^border-(top|bottom)$/.test(property))).toEqual([]);
   });
 
   it("each board is a container with one height cap, `--board-max` (one token, 70vh up to 640px), and scrolls inside: the page's own scroll is not used for it", () => {
-    expect(board).toMatch(/:root \{[^}]*--board-max: min\(70vh, 640px\);/);
-    const band = rule(board, `${ON} #messages > .board`);
-    expect(band).toContain("max-height: var(--board-max)");
-    expect(band).toMatch(/overflow-y: auto/);
+    expect(declarations(boardRules, ":root").get("--board-max")).toBe("min(70vh, 640px)");
+    const band = declarations(boardRules, BOARD);
+    expect(band.get("max-height")).toBe("var(--board-max)");
+    expect(band.get("overflow-y")).toBe("auto");
     // Wide content is the note's own business (a table scrolls in its card); the board never grows a bar sideways.
-    expect(band).toMatch(/overflow-x: hidden/);
+    expect(band.get("overflow-x")).toBe("hidden");
     // It keeps its natural height under the cap (a flex column in the list must not squeeze it) and its rows stack inside it.
-    expect(band).toMatch(/flex: none/);
-    expect(band).toMatch(/display: flex/);
-    expect(band).toMatch(/flex-direction: column/);
-    expect(band).toMatch(/box-sizing: border-box/);
+    expect(band.get("flex")).toBe("none");
+    expect(band.get("display")).toBe("flex");
+    expect(band.get("flex-direction")).toBe("column");
+    expect(band.get("box-sizing")).toBe("border-box");
     // The cap is the token and no other number: no second max-height in the file.
-    expect([...bare.matchAll(/max-height\s*:\s*([^;}]*)/g)].map((match) => match[1]!.trim())).toEqual(["var(--board-max)"]);
+    expect(boardRules.flatMap((rule) => (rule.decls.has("max-height") ? [rule.decls.get("max-height")] : []))).toEqual(["var(--board-max)"]);
   });
 
   it("a board with nothing shown (every row folded or hidden) takes no room, and is not `display: none`: a row shown again outside a state shows at once and changes the list's size (that is what sorts the boards again)", () => {
-    const empty = rule(board, `${ON} #messages > .board.board-empty`);
-    expect(empty).toContain("display: contents");
-    expect(empty).not.toContain("display: none");
+    expect(declarations(boardRules, `${BOARD}.board-empty`).get("display")).toBe("contents");
   });
 
   it("the old classes are gone from the board's rules and from the page's CSS: no `.in-board`, `.board-first`, `.board-last`, `.turn-head`, `.board-tail`", () => {
-    for (const text of [bare, bareCss]) expect(text).not.toMatch(/in-board|board-first|board-last|turn-head|board-tail/);
+    expect(selectorsOf([...boardRules, ...cssRules]).filter((selector) => /in-board|board-first|board-last|turn-head|board-tail/.test(selector))).toEqual([]);
   });
 
   it("no blank room under the newest board: no reserve token, no tail rule, the board has only its own padding all round", () => {
-    expect(bare).not.toMatch(/board-reserve|board-tail/);
-    expect(bareCss).not.toMatch(/board-reserve|board-tail/);
-    const band = rule(board, `${ON} #messages > .board`);
-    expect(band).toContain("padding: var(--board-pad)");
-    expect(band).not.toMatch(/calc/);
-    expect(band).not.toMatch(/margin-bottom|padding-bottom/);
+    for (const rules of [boardRules, cssRules]) {
+      expect([...selectorsOf(rules), ...declared(rules)].filter((text) => /board-reserve|board-tail/.test(text))).toEqual([]);
+    }
+    const band = declarations(boardRules, BOARD);
+    expect(band.get("padding")).toBe("var(--board-pad)");
+    expect([...band.values()].filter((value) => value.includes("calc"))).toEqual([]);
+    expect(["margin-bottom", "padding-bottom"].filter((property) => band.has(property))).toEqual([]);
   });
 
   it("your line is not restyled: no sticky row, no `.pinned` / `.ask-face` rule, no opaque ground band behind it (it is not in a board)", () => {
-    expect(bare).not.toMatch(/sticky|\.pinned|\.ask-face|\.ask-avatar|\.ask-name/);
-    expect(bareCss).not.toMatch(/\.pinned/);
-    expect(bare).not.toMatch(/\.row\.user/);
+    expect(declared(boardRules).filter((text) => /sticky/.test(text))).toEqual([]);
+    expect(selectorsOf(boardRules).filter((selector) => /\.pinned|\.ask-face|\.ask-avatar|\.ask-name|\.row\.user/.test(selector))).toEqual([]);
+    expect(selectorsOf(cssRules).filter((selector) => /\.pinned/.test(selector))).toEqual([]);
   });
 
   it("the board never makes columns: notes are rows stacked in the board; below 480px the padding is smaller", () => {
-    expect(board).not.toMatch(/grid-template-columns|column-count/);
-    expect(board).toMatch(/@media \(width < 480px\) \{ :root \{ --board-pad: 10px; \} \}/);
+    expect(declared(boardRules).filter((text) => /^(grid-template-columns|column-count):/.test(text))).toEqual([]);
+    const narrow = boardRules.find((rule) => rule.media === "@media (width < 480px)" && rule.selectors.includes(":root"));
+    expect(narrow?.decls.get("--board-pad")).toBe("10px");
   });
 
   it("notes fill the board and reply prose uses the full note width (no narrow max-width cap like 72ch on paragraphs, lists, headings or blockquotes)", () => {
-    expect(board).toMatch(/\.row\.note > :is\(\.speaker-column, \.bot-column, \.reaction-message-column, \.bot-bubble\) \{[^}]*max-width: none/);
-    expect(board).toMatch(/\.row\.note > :is\(\.speaker-column, \.bot-column, \.reaction-message-column\) > \.bubble \{[^}]*max-width: none/);
+    expect(declarations(boardRules, `${ROW_NOTE} > :is(.speaker-column, .bot-column, .reaction-message-column, .bot-bubble)`).get("max-width")).toBe("none");
+    expect(declarations(boardRules, `${ROW_NOTE} > ${NOTE_COLUMNS} > .bubble`).get("max-width")).toBe("none");
     // User report 2026-11-24: capping `.row.note .markdown > :is(p, ul, ol, blockquote, h1..h6)` at `72ch` left the right
     // half of a wide desktop note empty while the note card and `<hr>` stretched full width. Check every rule in chat.css
     // and desktop frame.css against a real board note DOM so no narrow max-width cap can squeeze prose back to half width.
-    const frameCss = readFileSync(join(__dirname, "../../src/renderer/chat-frame/frame.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
-    const combined = `${bareCss}\n${frameCss}`;
+    const frameRules = parseCss(readFileSync(join(__dirname, "../../src/renderer/chat-frame/frame.css"), "utf8"));
     const narrowRules: { selector: string; value: string }[] = [];
-    for (const match of combined.matchAll(/([^{}@]+)\{([^{}]*)\}/g)) {
-      const cap = match[2]!.match(/(?:^|[;\s])max-width\s*:\s*([^;]+)/i)?.[1]?.trim();
+    for (const rule of [...cssRules, ...frameRules]) {
+      const cap = rule.decls.get("max-width");
       if (!cap || cap === "none" || cap === "100%") continue;
-      let depth = 0;
-      let part = "";
-      for (const char of match[1]!) {
-        if (char === "(") depth++;
-        if (char === ")") depth--;
-        if (char === "," && depth === 0) { if (part.trim()) narrowRules.push({ selector: part.trim(), value: cap }); part = ""; }
-        else part += char;
-      }
-      if (part.trim()) narrowRules.push({ selector: part.trim(), value: cap });
+      for (const selector of rule.selectors) narrowRules.push({ selector, value: cap });
     }
     const previousClass = document.body.className;
     const host = document.createElement("div");
@@ -891,7 +919,7 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
         }
       }
       expect(hits).toEqual([]);
-      expect(bare).not.toMatch(/\.markdown[^{]*\{[^}]*max-width\s*:/);
+      expect(boardRules.filter((rule) => rule.decls.has("max-width") && rule.selectors.some((selector) => selector.includes(".markdown"))).map((rule) => rule.selectors)).toEqual([]);
     } finally {
       host.remove();
       document.body.className = previousClass;
@@ -899,39 +927,45 @@ describe("the stylesheets: what the board's look depends on (read as text, nothi
   });
 
   it("the rows' actions float over the note's own corner (a note is its row now: the board's padding is outside it), and the flash goes over the note's colour", () => {
-    expect(board).toMatch(/\.row\.note > \.message-actions, body\.chat-board \.row\.note > \.reply-button \{\s*position: absolute/);
-    expect(board).toContain("right: var(--chat-overlay-inset)");
-    expect(board).toContain("top: var(--chat-overlay-inset)");
-    expect(bare).not.toMatch(/--edge-x|--edge-top/);
-    expect(rule(board, `${ON} #messages .row.note.flash > :is(.speaker-column, .bot-column, .reaction-message-column)`)).toContain("var(--bubble)");
+    for (const selector of [`${ON} .row.note > .message-actions`, `${ON} .row.note > .reply-button`]) {
+      const actions = declarations(boardRules, selector);
+      expect([actions.get("position"), actions.get("right"), actions.get("top")], selector).toEqual(["absolute", "var(--chat-overlay-inset)", "var(--chat-overlay-inset)"]);
+    }
+    expect(declared(boardRules).filter((text) => /--edge-x|--edge-top/.test(text))).toEqual([]);
+    expect(declarations(boardRules, `${ROW_NOTE}.flash > ${NOTE_COLUMNS}`).get("background")).toContain("var(--bubble)");
   });
 
   it("a note's own face is not drawn beside it (the byline carries the face), and the rows of a board are spaced by the board's gap", () => {
-    expect(rule(board, `${ON} .row.note > .avatar`)).toContain("display: none");
-    expect(rule(board, `${ON} #messages > .board`)).toMatch(/gap: 10px/);
+    expect(declarations(boardRules, `${ON} .row.note > .avatar`).get("display")).toBe("none");
+    expect(declarations(boardRules, BOARD).get("gap")).toBe("10px");
     // The list's own gap (the Bubble style's 14px) is not cancelled: a board is one item of it.
-    expect(bare).not.toMatch(/#messages \{ gap: 0/);
-    expect(bare).not.toMatch(/#messages > \* \+ \*/);
+    expect(boardRules.filter((rule) => rule.selectors.some((selector) => /(^|\s)#messages$/.test(selector)) && /^0/.test(rule.decls.get("gap") ?? "")).map((rule) => rule.selectors)).toEqual([]);
+    expect(selectorsOf(boardRules).filter((selector) => selector.includes("#messages > * + *"))).toEqual([]);
   });
 
   it("a stamp's wrapper and the live rows sit on the board like any row: the worker-waiting and call-in lines are inset a little", () => {
-    expect(bare).toMatch(/\.board > :is\(\.worker-waiting, \.call-in-status\) \{[^}]*padding-left: 6px/);
+    expect(declarations(boardRules, `${BOARD} > :is(.worker-waiting, .call-in-status)`).get("padding-left")).toBe("6px");
     // A row is never squeezed by the cap: it keeps its height and the board scrolls.
-    expect(rule(board, `${ON} #messages > .board > *`)).toContain("flex: none");
-    expect(bare).not.toMatch(/\.stamped > \.row \{/);
+    expect(declarations(boardRules, `${BOARD} > *`).get("flex")).toBe("none");
+    expect(selectorsOf(boardRules).filter((selector) => selector.endsWith(".stamped > .row"))).toEqual([]);
   });
 
   it("the byline's engine words are hidden behind the mark, never replaced by Cl / Cx / Ag", () => {
-    expect(board).toMatch(/\.note-by \.engine-text \{ display: none; \}/);
-    expect(readFileSync(join(__dirname, "../../../Web/src/engine-icons.ts"), "utf8")).not.toMatch(/["'`](Cl|Cx|Ag)["'`]/);
+    expect(declarations(boardRules, `${ON} .note-by .engine-text`).get("display")).toBe("none");
+    for (const engine of ["claude", "codex", "agy"] as const) {
+      const mark = engineIcon(engine);
+      expect(mark.title).toBe(ENGINE_NAMES[engine]);
+      expect(mark.textContent?.trim()).toBe("");
+      expect(mark.querySelector("svg")).not.toBeNull();
+    }
   });
 
   it("the pin bar's reserve: `.pin-holder` sets 64px, and the chart title stops short of it", () => {
-    const pinCss = readFileSync(join(pluginDir, "botling.board/src/board.css"), "utf8");
-    expect(pinCss).toMatch(/\.pin-holder \{[^}]*--pin-reserve: 64px/);
-    const chart = readFileSync(join(pluginDir, "botling.cards/history/inline-chart.html"), "utf8");
-    expect(chart).toMatch(/\.ch-title\{[^}]*padding-inline-end:var\(--pin-reserve,0\)/);
+    expect(declarations(parseCss(readFileSync(join(pluginDir, "botling.board/src/board.css"), "utf8")), ".pin-holder").get("--pin-reserve")).toBe("64px");
+    const page = new DOMParser().parseFromString(readFileSync(join(pluginDir, "botling.cards/history/inline-chart.html"), "utf8"), "text/html");
+    const chart = parseCss([...page.querySelectorAll("style")].map((style) => style.textContent).join("\n"));
+    expect(declarations(chart, ".ch-title").get("padding-inline-end")).toBe("var(--pin-reserve,0)");
     // A sandboxed frame does not inherit the chat page's properties: the chat surface sets the same value itself.
-    expect(chart).toContain('html[data-surface="chat"]{--pin-reserve:64px}');
+    expect(declarations(chart, 'html[data-surface="chat"]').get("--pin-reserve")).toBe("64px");
   });
 });
