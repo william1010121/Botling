@@ -5,7 +5,8 @@
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { apiMethod, type ApiMethod, type ApiMethodName, type ApiParams } from "../../contract/plugin-api-table";
+import { apiMethod, type ApiMethod, type ApiMethodName } from "../../contract/plugin-api-table";
+import { TABLE_HANDLERS } from "./handlers";
 import { findConflict, legacyKey } from "../../contract/shortcuts";
 import { commandSurfaces } from "./commands";
 import { ofKind, type Contribution } from "./contributions";
@@ -80,28 +81,6 @@ function workersRequest(host: RequestHost, method: string, params: unknown): Pro
   const { plugin, data } = host.asked(WorkerCancelParams, params);
   return host.workers().cancel(plugin.manifest.name, data.taskId);
 }
-
-/** What a table method does once it is allowed: one handler per method, typed from the row (a method in the table with no handler here does not compile). */
-const TABLE_HANDLERS: { [M in ApiMethodName]: (world: PluginsOptions["world"], data: ApiParams<M>) => unknown } = {
-  "cards.library": (world, data) => {
-    const answer = world.cards?.library(data.bot);
-    if (answer === undefined) throw new Error("Cards are not available here.");
-    return answer;
-  },
-  "cards.shown": (world, data) => {
-    const answer = world.cards?.shown(data.bot);
-    if (answer === undefined) throw new Error("Cards are not available here.");
-    return answer;
-  },
-  "cards.states": (world, data) => world.cards?.states(data.bot, data.cards) ?? null,
-  "cards.run": (world, data) => world.cards?.run(data.bot, data.card, data.command, data.force) ?? false,
-  "cards.ask": (world, data) => world.cards?.ask(data.bot, data.card, data.command, data.name) ?? null,
-  "cards.setNotes": (world, data) => {
-    if (!world.cards?.setNotes(data.bot, data.notes)) throw new Error("No such bot.");
-    return null;
-  },
-  "cards.legacyPins": (world, data) => world.cards?.legacyPins(data.bot) ?? null,
-};
 
 /**
  * A request for a method of the table: its params must pass the row's schema (and name a loaded plugin), the plugin must list the row's

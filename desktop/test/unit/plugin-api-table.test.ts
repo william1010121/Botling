@@ -8,7 +8,9 @@
 import { mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
-import { apiMethod, PLUGIN_API_TABLE, type ApiArgs, type ApiMethodName, type ApiResult } from "../../src/contract/plugin-api-table";
+import { apiMethod, PLUGIN_API_AREAS, PLUGIN_API_TABLE, type ApiArgs, type ApiMethodName, type ApiResult } from "../../src/contract/plugin-api-table";
+import { FEATURE_AREAS } from "../../src/core/plugins/app-features";
+import { HANDLER_AREAS } from "../../src/core/plugins/handlers";
 import { asked, needs } from "../../src/core/plugins/host-events";
 import type { InstalledPlugin } from "../../src/core/plugins/registry";
 import { requested, type RequestHost } from "../../src/core/plugins/requests";
@@ -109,6 +111,31 @@ describe("the table's rows", () => {
   it("looks a name up as an own key only: prototype keys and unknown names are no row", () => {
     for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf", "cards.nothing", "cards.", "", "bots.list"]) expect(apiMethod(name), name).toBeUndefined();
     for (const method of METHODS) expect(apiMethod(method), method).toBe(PLUGIN_API_TABLE[method]);
+  });
+});
+
+describe("the areas (one table file and one handler file each)", () => {
+  const areas = Object.keys(PLUGIN_API_AREAS);
+
+  it("has an area for every host area of app-features.ts, and no other", () => {
+    const hostAreas = FEATURE_AREAS.filter((area) => area.side === "host").map((area) => area.id.replace(/^api\./, ""));
+    expect([...areas].sort()).toEqual([...hostAreas].sort());
+  });
+
+  it("holds each method in exactly one area, named `<area>.<member>`, and the table is all of them", () => {
+    let total = 0;
+    for (const [area, rows] of Object.entries(PLUGIN_API_AREAS)) {
+      for (const method of Object.keys(rows)) expect(method.startsWith(`${area}.`), `${method} in ${area}`).toBe(true);
+      total += Object.keys(rows).length;
+    }
+    expect(Object.keys(PLUGIN_API_TABLE).length).toBe(total);
+  });
+
+  it("has a handler for every method of every area, and none for a method that is not a row", () => {
+    expect(Object.keys(HANDLER_AREAS).sort()).toEqual([...areas].sort());
+    for (const area of areas) {
+      expect(Object.keys(HANDLER_AREAS[area as keyof typeof HANDLER_AREAS]).sort(), area).toEqual(Object.keys(PLUGIN_API_AREAS[area as keyof typeof PLUGIN_API_AREAS]).sort());
+    }
   });
 });
 
