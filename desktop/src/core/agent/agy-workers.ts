@@ -5,6 +5,7 @@
 // checkpoints) is the shared WorkerCore's. `AgyWorkers` keeps the constructor and methods agy-acp.ts uses, over the
 // member's core the bot injects (its worker ledger, importing <acpHome>/workers.json once); without one (tests), a core
 // over <acpHome>/workers.json (AgyLegacyStore).
+import { workerModelOrHead } from "../../contract/worker-default-model";
 import { NOTE_AGY_CARRIED } from "../prompt-arch/notes";
 import {composeAgyWorkerStandalone} from '../prompt-arch/compose';
 import {randomUUID} from 'node:crypto';
@@ -58,7 +59,7 @@ export function agyWorkerModelEffort(config:Pick<AgyConfig,'model'|'effort'|'wor
   if(engine!=='agy')return head;
   let choice:{model?:string|null;effort?:string|null}={};
   try{choice=config.workerChoice?.()??{};}catch{choice={};}
-  const model=typeof choice.model==='string'&&choice.model.trim()?choice.model.trim():head.model;
+  const model=workerModelOrHead(typeof choice.model === 'string' ? choice.model.trim() || null : null, head.model);
   const effort=typeof choice.effort==='string'&&AGY_WORKER_EFFORTS.includes(choice.effort)?choice.effort:head.effort;
   return {model,effort};
 }

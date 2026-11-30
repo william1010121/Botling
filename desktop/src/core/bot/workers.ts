@@ -1,5 +1,6 @@
 import { isHistoricalInline } from "../../../../Web/src/historical-inline";
 // BotWorkers (M7-S49): app-managed workers, worker ledger projection, call-in work routes, and subagent item bookkeeping.
+import { defaultWorkerModel } from "../../contract/worker-default-model";
 import { existsSync } from "node:fs";
 import { join, basename } from "node:path";
 import { type SubagentRowView, type Event } from "../../contract";
@@ -257,10 +258,11 @@ export class BotWorkers {
       workerRoute: () => this.options.launch?.().workerRoutes?.[coordinator],
       alternateWorkerDefaults: engine => {
         const choices = this.owner.choices();
-        if (engine === "claude") return { model: choices.subagentModel, effort: choices.subagentEffort, headModel: choices.model };
-        if (engine === "agy") return { model: choices.agyWorkerModel, effort: choices.agyWorkerEffort, headModel: this.owner.settingsView().agyModel };
-        const { workerModel, workerEffort } = codexWorkerConfig(choices.codexWorkers);
-        return { model: workerModel ?? null, effort: workerEffort ?? null, headModel: this.ctx.heads.codexModel };
+        // Keep the raw worker and head choices separate. route() can compare against an awake head's model.
+        const { workerModel: model, headModel } = this.workerModels(engine, choices);
+        const effort = engine === "claude" ? choices.subagentEffort
+          : engine === "agy" ? choices.agyWorkerEffort : codexWorkerConfig(choices.codexWorkers).workerEffort;
+        return { model, effort, headModel };
       },
       store: new WorkerLedger(this.workerLedgerFile, legacy),
       projected: (record) => this.projectWorker(record),
@@ -369,6 +371,14 @@ export class BotWorkers {
     return record.adapter !== "claude-process" || record.engineData.sessionStarted === true;
   }
 
+  private workerModels(engine: Engine, choices: ReturnType<Bot["choices"]>) {
+    return defaultWorkerModel(engine, undefined, {
+      ...choices,
+      codexModel: engine === "codex" ? this.ctx.heads.codexModel : null,
+      agyModel: engine === "agy" ? this.owner.settingsView().agyModel : null,
+    });
+  }
+
   private foreignAdapter(engine: Engine, ownerSessionId: () => string, item: (i: CodexItem) => void,
     pipeline?: { step: ResolvedStep; cwd: string; directory: string }) {
     const autoApprove = pipeline?.step.access === "write" && pipelineCapabilities(engine).workspaceWrite === "unsandboxed";
@@ -446,10 +456,11 @@ export class BotWorkers {
       defaults: () => {
         if (pipeline) return { model: pipeline.step.model, effort: pipeline.step.effort };
         const choices = this.owner.choices();
-        if (engine === "agy") return { model: choices.agyWorkerModel ?? this.owner.settingsView().agyModel ?? null, effort: choices.agyWorkerEffort ?? choices.efforts.agy };
-        const { workerModel, workerEffort } = codexWorkerConfig(choices.codexWorkers);
+        const { model } = this.workerModels(engine, choices);
+        if (engine === "agy") return { model, effort: choices.agyWorkerEffort ?? choices.efforts.agy };
+        const { workerEffort } = codexWorkerConfig(choices.codexWorkers);
         const headEffort = choices.efforts.codex;
-        return { model: workerModel ?? this.ctx.heads.codexModel, effort: workerEffort ?? (headEffort === "max" ? "xhigh" : headEffort) };
+        return { model, effort: workerEffort ?? (headEffort === "max" ? "xhigh" : headEffort) };
       },
     });
   }
