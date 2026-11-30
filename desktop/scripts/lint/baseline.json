@@ -538,8 +538,8 @@
       "desktop/src/server/store/sqlite.ts": 1
     },
     "test-hygiene": {
-      "fixed-wait": 115,
-      "read-src-text": 61
+      "fixed-wait": 95,
+      "read-src-text": 47
     }
   }
 }
