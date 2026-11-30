@@ -14,6 +14,8 @@ import { fallbackHandoff, handoffFile, progressFile, progressStatus, runHandoff,
 import { Layout, projectProfile } from "../../src/core/store/workspace";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
 import { tempDir } from "../helpers";
+import { coreInternals } from "../helpers/typed-fakes";
+import type { Engine } from "../../src/core/heads";
 
 const PROJECT = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 const SUB = "A1B2C3D4-0000-4000-8000-000000000001";
@@ -209,7 +211,7 @@ function fixture(extra: { sub?: boolean; subName?: string } = {}) {
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0, ...more });
   return { dir, folder, events, open };
 }
-const bots = (core: Core): Map<string, Bot> => (core as any).bots;
+const bots = (core: Core): Map<string, Bot> => core.bots;
 
 describe("a sub bot in the core", () => {
   it("is a full bot hidden from the left column: its view names its project bot, and the project bot's rows list it", async () => {
@@ -242,7 +244,7 @@ describe("a sub bot in the core", () => {
       // The folder's inbox is the project bot's: delivered once, to it, never to the sub bot.
       writeFileSync(join(h.folder, ".bot", "inbox.md"), "do the thing");
       const relayed: string[] = [];
-      for (const [id, bot] of bots(core)) vi.spyOn(bot, "relay").mockImplementation(() => { relayed.push(id); return { messageId: "m", turnId: "t" } as any; });
+      for (const [id, bot] of bots(core)) vi.spyOn(bot, "relay").mockImplementation(() => { relayed.push(id); return { messageId: "m", turnId: "t" }; });
       core.deliverInboxes();
       expect(relayed).toEqual([PROJECT]);
       expect(core.waiting().items.map((item) => item.botId)).not.toContain(SUB);
@@ -255,9 +257,9 @@ describe("a sub bot in the core", () => {
     try {
       mkdirSync(join(h.folder, ".bot", "subagents", "a1b2c3"), { recursive: true });
       writeFileSync(progressFile(h.folder, "a1b2c3"), "Status: working\n");
-      const note = (core as any).subBotNote((core as any).profiles.find((p: any) => p.id === PROJECT));
+      const note = coreInternals(core).subBotNote(core.profiles.find((p) => p.id === PROJECT)!);
       expect(note).toContain(`Settings page (working): progress file ${progressFile(h.folder, "a1b2c3")}`);
-      expect((core as any).subBotNote((core as any).profiles.find((p: any) => p.id === SUB))).toBe("");
+      expect(coreInternals(core).subBotNote(core.profiles.find((p) => p.id === SUB)!)).toBe("");
     } finally { await core.shutdown(); }
   });
 
@@ -279,11 +281,11 @@ describe("a sub bot in the core", () => {
       const note = vi.spyOn(parent, "queueNote");
       const sub = bots(core).get(SUB)!;
       writeFileSync(progressFile(h.folder, "a1b2c3"), "Status: working\n");
-      (core as any).subBotReplied(sub);
+      core.subBotReplied(sub);
       expect(notice).not.toHaveBeenCalled();
       writeFileSync(progressFile(h.folder, "a1b2c3"), "Status: done\nall shipped\n");
-      (core as any).subBotReplied(sub);
-      (core as any).subBotReplied(sub);
+      core.subBotReplied(sub);
+      core.subBotReplied(sub);
       expect(notice).toHaveBeenCalledTimes(1);
       expect(note.mock.calls[0]![0]).toContain("Settings page");
     } finally { await core.shutdown(); }
@@ -305,13 +307,13 @@ describe("a sub bot in the core", () => {
         "",
         "@bench-correction Botling 剛重啟過，請照 4090-2 上的狀態接續工作，不要重跑已完成的部分。另外 `gctnet_EMG_old_s0` 在 17:57 OOM 掛掉了（log 在 ~/eeg-bench-baselines/logs/gctnet_EMG_old_s0.log），dispatcher 卻還把它算成 running 0ep，請在 GPU 記憶體有空時重新排進佇列。之後每 30 分鐘更新一次 progress.md。",
       ].join("\n");
-      (core as any).conversations.receiveBotMention({ id: "R1", role: "bot", text, date: 0 }, parent);
+      core.conversations.receiveBotMention({ id: "R1", role: "bot", text, date: 0 }, parent);
       await vi.waitFor(() => expect(asked).toHaveLength(1));
       expect(asked[0]).toContain("Botling 剛重啟過，請照 4090-2 上的狀態接續工作");
       expect(JSON.parse(readFileSync(join(h.dir, "bot-mentions.json"), "utf8"))).toMatchObject([{ sender: PROJECT, recipient: SUB }]);
       // Yours in its project bot's chat calls it in too; from any other chat it is not there to call.
-      expect((core as any).conversations.calledIn("@bench-correction 你有收到嗎", PROJECT).map((m: any) => m.id)).toEqual([SUB]);
-      expect((core as any).conversations.calledIn("@bench-correction 你有收到嗎", MAIN_BOT_ID)).toEqual([]);
+      expect(core.conversations.calledIn("@bench-correction 你有收到嗎", PROJECT).map((m) => m.id)).toEqual([SUB]);
+      expect(core.conversations.calledIn("@bench-correction 你有收到嗎", MAIN_BOT_ID)).toEqual([]);
     } finally { vi.restoreAllMocks(); await core.shutdown(); }
   });
 
@@ -323,7 +325,7 @@ describe("a sub bot in the core", () => {
       const asked: string[] = [];
       vi.spyOn(parent, "groupTurn").mockImplementation(async (text: string) => { asked.push(text); return { kind: "busy" }; });
       vi.spyOn(sub, "appNotice").mockImplementation(() => "n");
-      (core as any).conversations.receiveBotMention({ id: "R2", role: "bot", text: `@${parent.profile.name} please fetch the data`, date: 0 }, sub);
+      core.conversations.receiveBotMention({ id: "R2", role: "bot", text: `@${parent.profile.name} please fetch the data`, date: 0 }, sub);
       await vi.waitFor(() => expect(asked).toHaveLength(1));
       expect(asked[0]).toContain("please fetch the data");
     } finally { vi.restoreAllMocks(); await core.shutdown(); }
@@ -331,16 +333,16 @@ describe("a sub bot in the core", () => {
 });
 
 describe("making a sub bot directly", () => {
-  async function direct(request: { name: string; note: string; engine?: string }, over: { heads?: string[]; parentId?: string } = {}) {
+  async function direct(request: { name: string; note: string; engine?: string }, over: { heads?: Engine[]; parentId?: string } = {}) {
     const h = fixture({ sub: false }), core = h.open();
     const parent = bots(core).get(over.parentId ?? PROJECT)!;
-    if (over.heads) vi.spyOn(parent, "headEngines", "get").mockReturnValue(over.heads as any);
+    if (over.heads) vi.spyOn(parent, "headEngines", "get").mockReturnValue(over.heads);
     const notices: string[] = [];
-    vi.spyOn(parent, "appNotice").mockImplementation(((text: string) => { notices.push(text); return "n"; }) as any);
+    vi.spyOn(parent, "appNotice").mockImplementation((text: string) => { notices.push(text); return "n"; });
     vi.spyOn(parent, "queueNote").mockImplementation(() => {});
     const relays: { text: string; id: string }[] = [];
-    vi.spyOn(Bot.prototype, "relay").mockImplementation(function (this: Bot, text: string) { relays.push({ text, id: this.id }); return { messageId: "m", turnId: "t" } as any; });
-    await (core as any).subBotRequested(parent, { subagent: "", ...request });
+    vi.spyOn(Bot.prototype, "relay").mockImplementation(function (this: Bot, text: string) { relays.push({ text, id: this.id }); return { messageId: "m", turnId: "t" }; });
+    await core.subBotRequested(parent, { subagent: "", ...request });
     return { h, core, notices, relays, subs: [...bots(core).values()].filter((bot) => bot.profile.parent) };
   }
 
@@ -366,7 +368,7 @@ describe("making a sub bot directly", () => {
       expect(row.handoff).toBeUndefined();
       expect(r.core.snapshot().bots.find((bot) => bot.id === PROJECT)!.subagentRows.some((x) => x.subBot === sub.id)).toBe(true);
       // Its progress file is found again for the wake note.
-      expect((r.core as any).subBotNote((r.core as any).profiles.find((p: any) => p.id === PROJECT))).toContain(`Docs (working): progress file ${progress}`);
+      expect(coreInternals(r.core).subBotNote(r.core.profiles.find((p) => p.id === PROJECT)!)).toContain(`Docs (working): progress file ${progress}`);
     } finally { vi.restoreAllMocks(); await r.core.shutdown(); }
   });
 
@@ -392,10 +394,10 @@ describe("making a sub bot directly", () => {
     try {
       const sub = bots(core).get(SUB)!;
       const notices: string[] = [];
-      vi.spyOn(sub, "appNotice").mockImplementation(((text: string) => { notices.push(text); return "n"; }) as any);
+      vi.spyOn(sub, "appNotice").mockImplementation((text: string) => { notices.push(text); return "n"; });
       vi.spyOn(sub, "queueNote").mockImplementation(() => {});
       const before = bots(core).size;
-      await (core as any).subBotRequested(sub, { name: "X", subagent: "", note: "t" });
+      await core.subBotRequested(sub, { name: "X", subagent: "", note: "t" });
       expect(bots(core).size).toBe(before);
       expect(notices.join("\n")).toContain("cannot make another sub bot");
     } finally { vi.restoreAllMocks(); await core.shutdown(); }
@@ -403,27 +405,28 @@ describe("making a sub bot directly", () => {
 });
 
 describe("making a sub bot from a subagent", () => {
-  const found = (over: Record<string, unknown> = {}) => ({ id: "toolu_1", status: "running" as const, head: "claude" as const, engine: "claude" as const, description: "build settings", prompt: "Build the settings page", result: "", steps: [], threadId: null, run: null, ...over });
+  type Found = NonNullable<ReturnType<Bot["findSubagent"]>>;
+  const found = (over: Partial<Found> = {}): Found => ({ id: "toolu_1", status: "running", head: "claude", engine: "claude", description: "build settings", prompt: "Build the settings page", result: "", steps: [], threadId: null, run: null, ...over });
 
-  async function run(opts: { statuses: string[]; head?: string; engine?: string; subagent?: unknown; handoffBefore?: boolean; parentId?: string; mode?: "ask" | "steer" | "stop"; heads?: string[]; over?: Record<string, unknown>; wrapUp?: (text: string, statuses: string[]) => void; waitMs?: number }) {
+  async function run(opts: { statuses: Found["status"][]; head?: Engine; engine?: Engine; subagent?: unknown; handoffBefore?: boolean; parentId?: string; mode?: "ask" | "steer" | "stop"; heads?: Engine[]; over?: Partial<Found>; wrapUp?: (text: string, statuses: Found["status"][]) => void; waitMs?: number }) {
     const h = fixture({ sub: false }), core = h.open({ subBotWaitMs: opts.waitMs ?? 100 });
     const parent = bots(core).get(opts.parentId ?? PROJECT)!;
     const statuses = [...opts.statuses];
-    const lookup = opts.subagent === null ? () => null : () => found({ status: statuses.length > 1 ? statuses.shift() : statuses[0], ...(opts.head ? { head: opts.head } : {}), ...(opts.engine ? { engine: opts.engine } : {}), ...(opts.over ?? {}) });
-    vi.spyOn(parent, "findSubagent").mockImplementation(lookup as any);
+    const lookup = opts.subagent === null ? () => null : () => found({ status: statuses.length > 1 ? statuses.shift()! : statuses[0]!, ...(opts.head ? { head: opts.head } : {}), ...(opts.engine ? { engine: opts.engine } : {}), ...(opts.over ?? {}) });
+    vi.spyOn(parent, "findSubagent").mockImplementation(lookup);
     vi.spyOn(parent, "handoffMode").mockImplementation(() => opts.mode ?? "ask");
-    if (opts.heads) vi.spyOn(parent, "headEngines", "get").mockReturnValue(opts.heads as any);
+    if (opts.heads) vi.spyOn(parent, "headEngines", "get").mockReturnValue(opts.heads);
     const asks: string[] = [];
-    vi.spyOn(parent, "askForHandoff").mockImplementation(((_id: string, text: string) => { asks.push(text); opts.wrapUp?.(text, statuses); return true; }) as any);
+    vi.spyOn(parent, "askForHandoff").mockImplementation((_id: string, text: string) => { asks.push(text); opts.wrapUp?.(text, statuses); return true; });
     const stop = vi.spyOn(parent, "stopForHandoff").mockImplementation(async () => { statuses.splice(0, statuses.length, "stopped"); });
     const notices: string[] = [];
-    vi.spyOn(parent, "appNotice").mockImplementation(((text: string) => { notices.push(text); return "n"; }) as any);
+    vi.spyOn(parent, "appNotice").mockImplementation((text: string) => { notices.push(text); return "n"; });
     vi.spyOn(parent, "queueNote").mockImplementation(() => {});
     const relays: { text: string; id: string }[] = [];
-    vi.spyOn(Bot.prototype, "relay").mockImplementation(function (this: Bot, text: string) { relays.push({ text, id: this.id }); return { messageId: "m", turnId: "t" } as any; });
+    vi.spyOn(Bot.prototype, "relay").mockImplementation(function (this: Bot, text: string) { relays.push({ text, id: this.id }); return { messageId: "m", turnId: "t" }; });
     const file = handoffFile(h.folder, "agent-1");
     if (opts.handoffBefore) { mkdirSync(join(file, ".."), { recursive: true }); writeFileSync(file, "# written by the subagent\nnext: finish tabs"); }
-    await (core as any).subBotRequested(parent, { name: "Settings page", subagent: "agent-1", note: "" });
+    await core.subBotRequested(parent, { name: "Settings page", subagent: "agent-1", note: "" });
     return { h, core, notices, relays, stop, asks, file, subs: [...bots(core).values()].filter((bot) => bot.profile.parent) };
   }
 
@@ -527,13 +530,14 @@ describe("making a sub bot from a subagent", () => {
   });
 
   it("refuses an unknown subagent, one that ended without any record, and a sub bot or the main bot as the asker, saying why", async () => {
-    for (const [what, opts, why] of [
+    const cases: [string, Parameters<typeof run>[0], RegExp][] = [
       ["unknown", { statuses: ["running"], subagent: null }, /no subagent/],
       ["codex ended, no record", { statuses: ["completed"], head: "codex", engine: "codex", mode: "steer" }, /no record/],
       ["agy ended, no record", { statuses: ["failed"], head: "agy", engine: "agy", mode: "stop" }, /no record/],
       ["main", { statuses: ["running"], parentId: MAIN_BOT_ID }, /only a project/],
-    ] as const) {
-      const r = await run(opts as any);
+    ];
+    for (const [what, opts, why] of cases) {
+      const r = await run(opts);
       try {
         expect(r.subs, what).toHaveLength(0);
         expect(r.notices.join("\n"), what).toMatch(/No sub bot was made/);
@@ -548,13 +552,13 @@ describe("making a sub bot from a subagent", () => {
   it("will not move the same subagent twice", async () => {
     const h = fixture({ sub: false }), core = h.open({ subBotWaitMs: 50 });
     const parent = bots(core).get(PROJECT)!;
-    vi.spyOn(parent, "findSubagent").mockImplementation((() => found({ status: "completed", result: "done" })) as any);
+    vi.spyOn(parent, "findSubagent").mockImplementation(() => found({ status: "completed", result: "done" }));
     const notices: string[] = [];
-    vi.spyOn(parent, "appNotice").mockImplementation(((text: string) => { notices.push(text); return "n"; }) as any);
-    vi.spyOn(Bot.prototype, "relay").mockImplementation((() => ({ messageId: "m", turnId: "t" })) as any);
+    vi.spyOn(parent, "appNotice").mockImplementation((text: string) => { notices.push(text); return "n"; });
+    vi.spyOn(Bot.prototype, "relay").mockImplementation(() => ({ messageId: "m", turnId: "t" }));
     try {
-      await (core as any).subBotRequested(parent, { name: "A", subagent: "agent-1", note: "" });
-      await (core as any).subBotRequested(parent, { name: "B", subagent: "agent-1", note: "" });
+      await core.subBotRequested(parent, { name: "A", subagent: "agent-1", note: "" });
+      await core.subBotRequested(parent, { name: "B", subagent: "agent-1", note: "" });
       expect([...bots(core).values()].filter((bot) => bot.profile.parent)).toHaveLength(1);
       expect(notices.at(-1)).toMatch(/already moved/);
     } finally { vi.restoreAllMocks(); await core.shutdown(); }
