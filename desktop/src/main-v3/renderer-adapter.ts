@@ -42,13 +42,13 @@ import {
 } from "../protocol";
 import { PluginRow } from "../protocol/table-rows";
 import type { ConnModel, FeLinkEvent, OutboxItem } from "../fe-link";
-import type { RequestVia } from "../renderer/client";
+import type { RequestVia } from "../contract/request-via";
 import {
   botIdOf, botOfStream, CARD_COMMANDS, emptyChat, pendingLineId, READ_COMMANDS, streamOf,
   type AdapterAnswer, type BotModel, type ChatSnapshot, type RendererAdapterOptions, type Snapshot,
 } from "./adapter-types";
 import { AdapterEntries } from "./adapter-entries";
-import { BundleRefusedError } from "../renderer/shell/row-loader";
+import { BundleRefusedError } from "../contract/bundle-ref";
 import { panelByRef, rowWeb, specsByRef } from "./web-by-ref";
 
 // The names that used to be defined here, still exported from this path.
