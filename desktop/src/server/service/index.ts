@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, realpathSync, rmSync, writeFileSync }
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { isPackagedElectron } from "../packaged-electron";
-import { botlingdPaths } from "../session";
+import { botlingdPaths } from "../session/paths";
 import { DEFAULT_SERVICE_LABEL, launchAgentPath, launchAgentPlist, serviceLabel } from "./launchd";
 import { SYSTEMD_UNIT_NAME, systemdUnit, systemdUnitPath } from "./systemd";
 

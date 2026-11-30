@@ -10,9 +10,10 @@ import type { SessionOptions } from "./session";
 import { grantTierOf, pluginApproved } from "./slots/grant-check";
 import type { CompactionOptions, Db } from "./store";
 
+export { BOTLINGD_VERSION } from "./botlingd-setup";
+
 /** How `welcome.servers` names this server (single machine, this Mac). */
 export const SERVER_NAME = "This Mac";
-export const BOTLINGD_VERSION = "3.0.0-m1";
 /** Fallback poll interval (ms) for catching non-manifest plugin edits when plugins.updated does not fire. */
 export const PLUGIN_POLL_MS = 60_000;
 
