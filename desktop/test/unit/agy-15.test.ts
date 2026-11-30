@@ -6,7 +6,8 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AgyAcpProtocol, verifyAcpRuntime, type AcpVerifyDeps } from "../../src/core/agent/agy-acp";
+import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
+import { verifyAcpRuntime, type AcpVerifyDeps } from "../../src/core/agent/agy-acp-verify";
 import { AgyMcpBridge } from "../../src/core/agent/agy-mcp";
 import { AgyWorkers, type AgyWorkerHead } from "../../src/core/agent/agy-workers";
 import {

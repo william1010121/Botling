@@ -10,7 +10,7 @@ import { pipelineCapabilities } from "../agent/pipeline-access";
 import { appTools } from "../app-tools/registry";
 import { workspaceRead } from "../app-tools/read";
 import { AgyAcpAdapter } from "../agent/agy-workers";
-import { AgyAcpHead } from "../agent/agy-acp";
+import { AgyAcpHead } from "../agent/agy-acp-head";
 import { codexWorkerConfig } from "../agent/codex-types";
 import { CodexHead, CodexThreads, type CodexItem } from "../agent/codex";
 import type { StreamItem } from "../agent/stream";

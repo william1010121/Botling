@@ -32,8 +32,7 @@ is a finding too: update the rule to the new place, do not delete the check.
 A check listed in a rule's `PENDING` map (`{ key: "<card>" }`) is still run, but a finding is printed as
 `file:line rule/key (pending <card>) message` and does not fail. Today: `renderer-wiring/discuss-order` and `chat-style-wired`
 → F4 (ChatFrame's order becomes behavior tests). The F3 entries (`main-wiring`, md-link) were dropped when F3 merged and the
-checks held on the merged tree. When the card is merged, delete the map entry. `bot-set-accessor` lists one exception
-(`settings.ts` `set switching(`, card X2); once the setter is gone the rule prints a pending note asking to delete the exception.
+checks held on the merged tree. When the card is merged, delete the map entry.
 
 ## Limits (text scan, not an AST)
 

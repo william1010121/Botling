@@ -29,7 +29,8 @@ vi.mock("../../src/core/agent/agy-capabilities", () => ({ agyWorkerRuntimeEnable
 
 import { Bot } from "../../src/core/bot";
 import { CodexSession, CodexThreads, MANAGED_TOOLS, MANAGED_TOOL_SIGNATURE, type CodexConfig, type CodexOutput } from "../../src/core/agent/codex";
-import { AgyAcpProtocol, writeAgySkills } from "../../src/core/agent/agy-acp";
+import { AgyAcpProtocol } from "../../src/core/agent/agy-acp-protocol";
+import { writeAgySkills } from "../../src/core/agent/agy-acp-skills";
 import { botPrompts, desktopPrompts, withPluginSlots } from "../../src/core/prompts";
 import { DEFAULT_ORCHESTRATION_RULES } from "../../src/core/orchestration/default-rules";
 import type { Engine } from "../../src/core/heads";

@@ -2,7 +2,7 @@
 // `worker: true`). What is the engine's lives here, in `AgyAcpAdapter`: the head's config and process identities,
 // ACP's items translated into WorkerEvents, process-group cleanup and crash recovery, and approvals answered only with
 // the exact input they asked. Everything else (state, text, the end and its report, the approvals table, report
-// checkpoints) is the shared WorkerCore's. `AgyWorkers` keeps the constructor and methods agy-acp.ts uses, over the
+// checkpoints) is the shared WorkerCore's. `AgyWorkers` keeps the constructor and methods agy-acp-head.ts uses, over the
 // member's core the bot injects (its worker ledger, importing <acpHome>/workers.json once); without one (tests), a core
 // over <acpHome>/workers.json (AgyLegacyStore).
 import { workerModelOrHead } from "../../contract/worker-default-model";

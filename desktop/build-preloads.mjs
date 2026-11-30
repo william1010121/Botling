@@ -3,9 +3,10 @@
 // or Reload Chat Page (editor-host.cjs) without restarting the app. Never touches main, core,
 // renderer or the plugin host; publishes each file by atomic rename (a failed build keeps the last).
 import { build } from "esbuild";
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { writeFileAtomic } from "./scripts/lib/atomic-write.mjs";
 
 export const desktopRoot = dirname(fileURLToPath(import.meta.url));
 export const PRELOADS = { "preload.cjs": "src/preload/preload.ts", "editor-host.cjs": "src/preload/editor-host.ts" };
@@ -20,9 +21,7 @@ export async function buildPreloads({ root = desktopRoot, outdir = join(root, "o
   })));
   for (const file of results.flatMap(result => result.outputFiles)) {
     mkdirSync(dirname(file.path), { recursive: true });
-    const temporary = `${file.path}.${process.pid}.tmp`;
-    try { writeFileSync(temporary, file.contents); renameSync(temporary, file.path); }
-    finally { rmSync(temporary, { force: true }); }
+    writeFileAtomic(file.path, file.contents);
   }
   return outdir;
 }

@@ -17,12 +17,15 @@ const fixture=vi.hoisted(()=>{
 });
 vi.mock('../../src/core/agent/head',async original=>{ const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {...await original<any>(),ClaudeHead:class extends fixture.Head{ readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } }}; });
 vi.mock('../../src/core/agent/codex',async original=>{ const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {...await original<any>(),CodexHead:class extends fixture.Head{ readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; }}; });
-vi.mock('../../src/core/agent/agy-acp',async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {verifyAcpRuntime(){},AgyAcpHead:class extends fixture.Head{ readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; }}; });
+vi.mock('../../src/core/agent/agy-acp-verify', () => ({ verifyAcpRuntime() {} }));
+vi.mock('../../src/core/agent/agy-acp-head',async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {AgyAcpHead:class extends fixture.Head{ readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; }}; });
 import {Bot} from '../../src/core/bot';
 import {mainProfile} from '../../src/core/store/workspace';
 import {botPrompts} from '../../src/core/prompts';
 import {CodexThreads} from '../../src/core/agent/codex';
+import type {ProcessLedger} from '../../src/core/process/ledger';
 import {tempDir,until} from '../helpers';
+import {fake,foreign} from '../helpers/typed-fakes';
 const bots:Bot[]=[];
 afterEach(async()=>{for(const b of bots.splice(0))await b.shutdown({tidy:false});fixture.heads.length=0;});
 
@@ -30,13 +33,13 @@ let system='system v1';
 function make(engine:'claude'|'codex'='claude'){
  const folder=tempDir('prompt-hash'),profile=mainProfile(folder);mkdirSync(profile.storeDir,{recursive:true});
  writeFileSync(join(profile.storeDir,'bot.json'),JSON.stringify({engine,heads:{engines:[engine],answerWith:engine}}));
- const b=new Bot({profile,deferStartup:true,ledger:{record(){},forget(){}} as any,
+ const b=new Bot({profile,deferStartup:true,ledger:fake<ProcessLedger>({record(){},forget(){}}),
  headConfig(_p,c){return {...c,command:'/never-spawn',cwd:folder,allowedTools:[]};},
  codexConfig(_p,c){return {command:'/never-spawn',cwd:folder,threads:new CodexThreads(join(folder,'threads')),sessionId:c.sessionId,resume:c.resume,model:c.codexModel,effort:c.effort,instructions:c.systemPrompt,workerInstructions:null};},
  prompts:(engine,heads)=>({...botPrompts({profile,engine,heads}),system}),emit(){},log(){},idleMs:600000,approvalTimeoutMs:1000,interruptGraceMs:10});bots.push(b);return b;
 }
-const headJSON=(b:Bot)=>JSON.parse(readFileSync(join((b as any).profile.storeDir,'head.json'),'utf8'));
-const dividers=(b:Bot)=>(b.snapshot() as any,(b as any).chat.filter((r:any)=>r.role==='divider').map((r:any)=>r.text));
+const headJSON=(b:Bot)=>JSON.parse(readFileSync(join(b.profile.storeDir,'head.json'),'utf8'));
+const dividers=(b:Bot)=>(b.snapshot(),b.records.filter(r=>r.role==='divider').map(r=>r.text));
 /** One turn, then a restart that keeps the session (a model change), so the next message decides resume or not. */
 async function firstThenRestart(b:Bot){
  b.send('first');await until(()=>fixture.heads[0]?.sent.length);
@@ -80,7 +83,7 @@ it('different hash: a new session with the wake briefing (memory and recent chat
 
 it('older data without a hash counts as different (once)',async()=>{
  const b=make();await firstThenRestart(b);
- delete (b as any).session.promptHash;
+ delete b.session.promptHash;
  b.send('second');await until(()=>fixture.heads[1]?.sent.length);
  expect(fixture.heads[1].config.resume).toBe(false);
  expect(dividers(b)).toContain('New session (instructions updated)');
@@ -111,7 +114,7 @@ it('Restart bot while asleep: the next wake is a new session, once',async()=>{
  fixture.heads[0].endTurn();await new Promise(r=>setImmediate(r));
  b.configure({model:'x'});b.send('second');await until(()=>fixture.heads[1]?.sent.length);
  fixture.heads[1].endTurn();await new Promise(r=>setImmediate(r));
- (b as any).head.finish();
+ foreign<{finish():void}>(b.head).finish();
  expect(b.restartNow()).toEqual({restart:'asleep'});
  b.send('third');await until(()=>fixture.heads[2]?.sent.length);
  expect(fixture.heads[2].config.resume).toBe(false);

@@ -19,7 +19,8 @@ const fixture=vi.hoisted(()=>{
 });
 vi.mock('../../src/core/agent/head',async original=>{ const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {...await original<any>(),ClaudeHead:class extends fixture.Head{ readonly engine = 'claude' as const; readonly capabilities = HEAD_CAPABILITIES.claude; get nativeConfig() { return Reflect.get(this, "config"); } }}; });
 vi.mock('../../src/core/agent/codex',async original=>{ const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {...await original<any>(),CodexHead:class extends fixture.Head{ readonly engine = 'codex' as const; readonly capabilities = HEAD_CAPABILITIES.codex; }}; });
-vi.mock('../../src/core/agent/agy-acp',async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {verifyAcpRuntime(){},AgyAcpHead:class extends fixture.Head{ readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; }}; });
+vi.mock('../../src/core/agent/agy-acp-verify', () => ({ verifyAcpRuntime() {} }));
+vi.mock('../../src/core/agent/agy-acp-head',async () => { const { HEAD_CAPABILITIES } = await import('../../src/core/agent/head-adapter'); return {AgyAcpHead:class extends fixture.Head{ readonly engine = 'agy' as const; readonly capabilities = HEAD_CAPABILITIES.agy; }}; });
 import {AgyWorkers} from '../../src/core/agent/agy-workers';
 import {Bot} from '../../src/core/bot';
 import {mainProfile} from '../../src/core/store/workspace';
@@ -204,7 +205,7 @@ it('resumes an Antigravity session with an uncertain old report and accepts a mo
  }]}));
  const reports = vi.fn();
  const workers = new AgyWorkers(config, first.handlers.onItem, reports, () => { throw Error('unexpected launch'); });
- const {AgyAcpHead} = await vi.importActual<typeof import('../../src/core/agent/agy-acp')>('../../src/core/agent/agy-acp');
+ const {AgyAcpHead} = await vi.importActual<typeof import('../../src/core/agent/agy-acp-head')>('../../src/core/agent/agy-acp-head');
  const acp = new AgyAcpHead(config, first.handlers);
  // Run the real end-of-turn managedPending calculation against the restored worker ledger.
  Object.assign(acp, {workers, protocol: {send: async () => { first.endTurn(); return true; }, close() {}}});
@@ -230,7 +231,7 @@ it('sends the held message once when the last Antigravity report turn fails', as
  const b = make('agy');
  const first = await idleFirstTurn(b);
  const config = {...first.config, acpHome: tempDir('agy-report-hold')};
- const {AgyAcpHead} = await vi.importActual<typeof import('../../src/core/agent/agy-acp')>('../../src/core/agent/agy-acp');
+ const {AgyAcpHead} = await vi.importActual<typeof import('../../src/core/agent/agy-acp-head')>('../../src/core/agent/agy-acp-head');
  const acp = new AgyAcpHead(config, first.handlers);
  let worker!: Parameters<ConstructorParameters<typeof AgyWorkers>[3]>[1];
  const reports: string[] = [];

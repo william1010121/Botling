@@ -1,7 +1,6 @@
 // M7-S63: `CoreBots` cut out of `Core` (core/server.ts). The bot list and what changes it: `profiles`, `bots`, `order` and `removed`, making a bot
-// (a bot of its own, a plugin's bot), attaching and removing one, the machine a tag names, and the main bot's <new-bot>. Same bridge convention
-// as `CoreWatch` (core/server/watch.ts, in its header): a block of one-line forwarders to `host` first, then the members as they were in `Core`,
-// byte for byte (a member that `Core` or another collaborator calls lost its `private`).
+// (a bot of its own, a plugin's bot), attaching and removing one, the machine a tag names, and the main bot's <new-bot>. What it borrows from `Core` is the narrow
+// `BotsHost` below, used as `this.host.x` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
 import type { PipelineOwner } from "../pipeline-runner/service";
 import { botCreated } from "../prompt-arch/notes";
 import { type BotMaking, type Core } from "../server";
@@ -9,7 +8,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { writeFileAtomic } from "../durable/atomic";
-import { launchSettings, readSettings, seedEngineDefaults } from "../settings";
+import { readSettings, seedEngineDefaults } from "../settings";
 import { HANDED_OUT, botName, firstLine, folderURLText, nextAvatar, prepareNotesFolder, removeProjectRow, saveProjectRow, updateProjectRow } from "../projects";
 import { ContractError, PROTOCOL_VERSION, rowPromptPreview, type SubagentRowView } from "../../contract";
 import { Bot } from "../bot";
@@ -19,54 +18,41 @@ import { isOpenQuestion } from "../store/records";
 import { Layout, projectProfile, type BotProfile } from "../store/workspace";
 import { progressFile, progressStatus, subBotBriefing } from "../sub-bots";
 import { type BotInfo } from "../plugins";
-import { agentContributions, agentStamp } from "../plugins/agent-contributions";
-import { pluginMcpServers } from "../agent/engine-layer";
-import { externalMcpStamp } from "../agent/external-mcp";
-import { specialSkillsStamp } from "../special-skills";
-import { commonSkillsStamp } from "../plugins/engine-skills";
-import { siteToolsFolder } from "../site-tools-guard";
-import type { CodexThreads } from "../agent/codex";
-import type { maintainerEditorBinding } from "../agent/component-editor";
+
+/**
+ * What `CoreBots` borrows from `Core`: exactly these members (`Core` passes itself; the type is the narrow interface). Grouped by the collaborator
+ * a member really belongs to. Making the `Bot` for a profile is `CoreBotOptions` (bot-options.ts), which has its own host.
+ */
+export type BotsHost = Readonly<Pick<Core,
+  // Core's own state
+  | "copies"
+  | "epoch"
+  | "maintainerId"
+  | "mainBotId"
+  | "options"
+  | "pipelines"
+  | "plugins"
+  // Core's own functions
+  | "checkBot"
+  | "event"
+  | "log"
+  | "mainBot"
+  | "nextSeq"
+  | "refreshWaiting"
+  // agents (CoreAgents)
+  | "agentsOfRemovedBot"
+  // plugin side (CorePluginSide)
+  | "botInfo"
+  | "botView"
+  | "pluginBot"
+  // projects (CoreProjects)
+  | "briefAwakeMainBot"
+  // sub bots (CoreSubBots)
+  | "makeSubBot"
+>>;
 
 export class CoreBots {
-  constructor(private readonly host: Core) {}
-
-  // The bridge: everything this class borrows from `Core`.
-  private get activated() { return this.host.activated; }
-  private agentPort(...a: Parameters<Core["agentPort"]>) { return this.host.agentPort(...a); }
-  private agentsOfRemovedBot(...a: Parameters<Core["agentsOfRemovedBot"]>) { return this.host.agentsOfRemovedBot(...a); }
-  private get agents() { return this.host.agents; }
-  private agentWiring(...a: Parameters<Core["agentWiring"]>) { return this.host.agentWiring(...a); }
-  private botInfo(...a: Parameters<Core["botInfo"]>) { return this.host.botInfo(...a); }
-  private botView(...a: Parameters<Core["botView"]>) { return this.host.botView(...a); }
-  private briefAwakeMainBot(...a: Parameters<Core["briefAwakeMainBot"]>) { return this.host.briefAwakeMainBot(...a); }
-  private checkBot(...a: Parameters<Core["checkBot"]>) { return this.host.checkBot(...a); }
-  private get components() { return this.host.components; }
-  private get conversations() { return this.host.conversations; }
-  private get copies() { return this.host.copies; }
-  private developerBriefing(...a: Parameters<Core["developerBriefing"]>) { return this.host.developerBriefing(...a); }
-  private get epoch() { return this.host.epoch; }
-  private event(...a: Parameters<Core["event"]>) { return this.host.event(...a); }
-  private get ledger() { return this.host.ledger; }
-  private log(...a: Parameters<Core["log"]>) { return this.host.log(...a); }
-  private mainBot(...a: Parameters<Core["mainBot"]>) { return this.host.mainBot(...a); }
-  private get maintainer() { return this.host.maintainer; }
-  private get mainBotId() { return this.host.mainBotId; }
-  private get maintainerId() { return this.host.maintainerId; }
-  private makeSubBot(...a: Parameters<Core["makeSubBot"]>) { return this.host.makeSubBot(...a); }
-  private nextSeq(...a: Parameters<Core["nextSeq"]>) { return this.host.nextSeq(...a); }
-  private get options() { return this.host.options; }
-  private ownedAgentsNote(...a: Parameters<Core["ownedAgentsNote"]>) { return this.host.ownedAgentsNote(...a); }
-  private pluginBot(...a: Parameters<Core["pluginBot"]>) { return this.host.pluginBot(...a); }
-  private get plugins() { return this.host.plugins; }
-  private projectBriefing(...a: Parameters<Core["projectBriefing"]>) { return this.host.projectBriefing(...a); }
-  private projectRequests(...a: Parameters<Core["projectRequests"]>) { return this.host.projectRequests(...a); }
-  private prompts(...a: Parameters<Core["prompts"]>) { return this.host.prompts(...a); }
-  private specialSkills(...a: Parameters<Core["specialSkills"]>) { return this.host.specialSkills(...a); }
-  private refreshWaiting(...a: Parameters<Core["refreshWaiting"]>) { return this.host.refreshWaiting(...a); }
-  private replied(...a: Parameters<Core["replied"]>) { return this.host.replied(...a); }
-  private get usage() { return this.host.usage; }
-  private workerNoted(...a: Parameters<Core["workerNoted"]>) { return this.host.workerNoted(...a); }
+  constructor(private readonly host: BotsHost) {}
 
   bots = new Map<string, Bot>();
 
@@ -79,13 +65,13 @@ export class CoreBots {
 
   pipelineOwner(id: string): PipelineOwner | undefined {
     const bot = this.bots.get(id);
-    const query = this.options.engineModels;
+    const query = this.host.options.engineModels;
     if (!bot || !query || bot.shuttingDown || bot.problem || bot.profile.problem || bot.profile.plugin || bot.profile.ephemeral) return;
     return {
       folder: () => bot.options.worktree?.()?.cwd ?? bot.commandFolder,
       models: engine => query(engine, bot.profile),
       worker: (step, workerId, cwd, projected, observed) => bot.workers.pipelineWorker(step, workerId, cwd,
-        join(this.options.dataDir, "pipeline-workers", workerId), projected, observed),
+        join(this.host.options.dataDir, "pipeline-workers", workerId), projected, observed),
       report: (pipelineId, text) => {
         const key = `pipeline:${pipelineId}`;
         if (!bot.lines().some(line => line.moveNotice === key)) bot.appNotice(text, undefined, undefined, { moveNotice: key });
@@ -97,94 +83,6 @@ export class CoreBots {
         return { close: outcome => bot.settleAppQuestion(message, { answer: outcome }) };
       },
     };
-  }
-
-  /** Makes the `Bot` for a profile (`newBot` adds it to `bots`): what it is given from the core's options and the plugins, every callback reading the core when asked. */
-  build(profile: BotProfile, threads: CodexThreads, editorBinding: ReturnType<typeof maintainerEditorBinding>): Bot {
-    const options = this.options;
-    const codexConfig = options.codexConfig;
-    const sessionFolder = () => (profile.role === "main" || profile.id === this.maintainerId ? null : this.plugins.sessionFolder(profile.id)?.cwd ?? profile.folder);
-    const bot: Bot = new Bot({
-      profile,
-      deferStartup: options.deferStartup && !this.activated,
-      ...(this.host.buildTally ? { buildTally: this.host.buildTally } : {}),
-      headConfig: options.headConfig,
-      engineModels: options.engineModels,
-      pipelineTool: (name, args, current, turnId) => this.host.pipelines.tool(profile.id, name, args, current, turnId),
-      agyConfig: options.agyConfig ? (p, config) => options.agyConfig!(p, { ...config, rules: () => this.host.orchestrationRules() }) : options.agyConfig,
-      orchestrationRules: () => this.host.orchestrationRules(),
-      shotCommand: () => options.shotCommand ?? null,
-      workerAdmit: (kind, args, run, plugin) => this.plugins.admitWorker(profile.id, kind, args, run, plugin),
-      workerGate: (taskId, words, plugin, receiving) => this.plugins.gateWorkerMessage(plugin, taskId, words, receiving),
-      codexConfig: codexConfig ? (p, session) => ({
-        ...codexConfig(p, session, threads),
-        componentEditor: editorBinding(p, session),
-        editorStarted: (pid) => { if (pid > 0) this.ledger.record(pid); },
-      }) : null,
-      claimWaitMs: options.claimWaitMs,
-      prompts: (engine, heads) => this.prompts(profile, engine, heads, sessionFolder()),
-      codexWorkerInstructions: () => this.host.codexWorkerPrompt(profile, sessionFolder()),
-      agyWorkerInstructions: (rules) => this.host.agyWorkerPrompt(profile, sessionFolder(), rules),
-      // A project's manager works in the user's own folder, shared with 1.x: one Botling at a time.
-      tidyTimeoutMs: options.tidyTimeoutMs,
-      quitTidyMs: options.quitTidyMs,
-      ledger: this.ledger,
-      emit: (event) => this.event(event),
-      log: (line) => this.log(line),
-      approvalTimeoutMs: options.approvalTimeoutMs ?? 10 * 60_000,
-      idleMs: options.idleMs ?? 50 * 60_000,
-      interruptGraceMs: options.interruptGraceMs ?? 2_000,
-      // The main bot wakes with the project list (`mainBot.wakeNote`) and may write every inbox (`--add-dir`).
-      wakeNote: profile.role === "main" ? () => this.projectBriefing()
-        // The developer project's manager hears what developer mode lets it do (`developerBriefing`).
-        : profile.id !== this.maintainerId
-          ? () => [profile.role === "manager" ? this.developerBriefing(profile.id) : "", this.plugins.sessionFolder(profile.id)?.note ?? "", this.subBotNote(profile), this.ownedAgentsNote(profile)].filter(Boolean).join("\n\n")
-          : undefined,
-      // A plugin may decide where a project's or bot's session starts (an app-made worktree: botling.git); the main bot and Maintainer never move.
-      worktree: profile.role === "main" || profile.id === this.maintainerId ? undefined : () => {
-        const folder = this.plugins.sessionFolder(profile.id);
-        return folder && folder.cwd !== profile.folder ? { cwd: folder.cwd, addDirs: folder.addDirs } : null;
-      },
-      addDirs: profile.role === "main" ? () => this.profiles.filter((other) => other.role !== "main" && !other.parent && !other.problem).map((other) => join(other.folder, ".bot"))
-        // Maintainer: the folders you let it read (<need-folder>).
-        // and the browser's site tools, which are its alone.
-        : profile.id === this.maintainerId ? () => [siteToolsFolder(options.dataDir, options.app?.dataDir), ...this.maintainer.approvedFolders()] : undefined,
-      // Every other bot's Claude head and workers are refused writes into the site tools folder (site-tools-guard.ts).
-      siteToolsFolder: profile.id === this.maintainerId ? undefined : siteToolsFolder(options.dataDir, options.app?.dataDir),
-      subBotRows: profile.role === "main" || profile.id === this.maintainerId ? undefined : () => this.subBotRows(profile.id),
-      components: this.components,
-      onRequests: (bot, requests) => this.maintainer.handle(bot, this.projectRequests(bot, requests)),
-      // What each turn used, by bot, and the subscriptions' limits (1.x's `record`, `note`).
-      usage: (name, spent, tokens) => this.usage.record(spent, tokens, name),
-      rateLimits: (engine, limits) => this.usage.note(engine, limits),
-      // What a line shows besides itself for the component studio (botling.component-studio, through its seam): the library component a
-      // reply already is. The studio draws its chips under replies itself (chat.decorate).
-      lineExtras: (_bot, record) => this.plugins.studioLineExtras(record),
-      replyFilter: (): ((text: string) => Promise<string>) | null => this.plugins.afterReplyFilter(() => this.botInfo(bot)),
-      replied: (bot, record) => this.replied(bot, record),
-      pluginTags: (bot, tags) => this.plugins.replyTags(this.botInfo(bot), tags),
-      plugins: () => this.agentWiring(profile),
-      // The special skills (special-skills.ts) are in the stamp: a change restarts this bot's head once it is free.
-      pluginStamp: () => [
-        ...agentStamp(this.plugins.registry),
-        ...commonSkillsStamp(join(this.options.dataDir, "common-skills")),
-        ...specialSkillsStamp(this.specialSkills(profile)),
-        ...externalMcpStamp(readSettings(Layout.settings(this.options.dataDir)), profile, { pluginMcp: pluginMcpServers(agentContributions(this.plugins.registry).claude) }),
-      ],
-      launch: () => launchSettings(readSettings(Layout.settings(this.options.dataDir))),
-      // (Asked while the bots are made, before the conversations exist.)
-      guest: () => this.conversations?.speakers.get(profile.id) ?? null,
-      callIns: () => this.conversations?.callIns(profile.id) ?? [],
-      answeringIn: () => this.conversations?.answeringIn(profile.id) ?? null,
-      callInNote: () => this.conversations?.callInStatus(profile.id) ?? null,
-      callInFollowUp: (caller, asked, record, by) => this.conversations?.callInFollowUp(caller, bot, asked, record, by),
-      callInFollowUpMissed: (caller, asked, why, by) => this.conversations?.callInFollowUpMissed(caller, bot, asked, why, by),
-      workerNoted: (note) => this.workerNoted(profile.id, note),
-      agents: this.agentPort(profile),
-      ...(options.deferTurn ? { deferTurn: options.deferTurn } : {}),
-      ...(options.botStore ? { botStore: options.botStore } : {}),
-    });
-    return bot;
   }
 
   /** Bots taken out of the left column: what they still say goes nowhere. */
@@ -211,26 +109,26 @@ export class CoreBots {
     if (others.some((other) => same(other, name))) return { kind: "taken" };
     if (options.plugin && this.removedPluginBots.has(`${options.plugin}/${name}`.toLowerCase())) return { kind: "removedByUser" };
     const id = randomUUID().toUpperCase();
-    const folder = Layout.standalone(this.options.dataDir, id);
+    const folder = Layout.standalone(this.host.options.dataDir, id);
     mkdirSync(folder, { recursive: true });
-    const avatar = options.avatar && HANDED_OUT.includes(options.avatar) ? options.avatar : nextAvatar(this.profiles.filter((profile) => profile.role !== "main" && profile.id !== this.maintainerId).map((profile) => profile.avatar));
+    const avatar = options.avatar && HANDED_OUT.includes(options.avatar) ? options.avatar : nextAvatar(this.profiles.filter((profile) => profile.role !== "main" && profile.id !== this.host.maintainerId).map((profile) => profile.avatar));
     prepareNotesFolder(folder);
     this.seedEngineDefaults(id);
     // A plugin's bot that does its work itself runs on Claude, the engine whose coordinator has tools of its own.
     if (options.delegation) this.singleEngine(id, "claude");
     const instructionsFile = this.writeInstructions(folder, id, false, options.instructions);
     const extras = { ...(options.plugin ? { plugin: options.plugin } : {}), ...(options.delegation ? { delegation: options.delegation } : {}), ...(instructionsFile ? { instructionsFile } : {}) };
-    saveProjectRow(this.options.dataDir, { id, name, folder, avatar, job, ...extras });
-    const profile = projectProfile(this.options.dataDir, { id, name, folder: folderURLText(folder), avatar, job, ...extras });
+    saveProjectRow(this.host.options.dataDir, { id, name, folder, avatar, job, ...extras });
+    const profile = projectProfile(this.host.options.dataDir, { id, name, folder: folderURLText(folder), avatar, job, ...extras });
     this.attach(profile);
-    this.mainBot()?.appNotice(`${options.by ? `New bot "${name}" (made by ${options.by})` : `New bot "${name}"`}: ${firstLine(job)}`, undefined, undefined, { sourceID: id });
-    this.briefAwakeMainBot();
+    this.host.mainBot()?.appNotice(`${options.by ? `New bot "${name}" (made by ${options.by})` : `New bot "${name}"`}: ${firstLine(job)}`, undefined, undefined, { sourceID: id });
+    this.host.briefAwakeMainBot();
     if (options.setUp) {
       try {
         this.bots.get(id)?.relay(botCreated(job));
-      } catch (error) { this.log(`new bot ${name}: ${(error as Error).message}`); }
+      } catch (error) { this.host.log(`new bot ${name}: ${(error as Error).message}`); }
     }
-    this.log(`made the bot ${name} (${folder})`);
+    this.host.log(`made the bot ${name} (${folder})`);
     return { kind: "made", botId: id };
   }
 
@@ -245,12 +143,12 @@ export class CoreBots {
     const info = (id: string, created: boolean) => {
       const bot = this.bots.get(id);
       if (!bot) throw new Error("The bot could not be started.");
-      return { ...this.botInfo(bot), created };
+      return { ...this.host.botInfo(bot), created };
     };
     if (input.parent !== undefined) {
-      const parent = this.pluginBot(input.parent)?.profile;
+      const parent = this.host.pluginBot(input.parent)?.profile;
       if (!parent) throw new Error("No such bot.");
-      if (parent.role === "main" || parent.id === this.maintainerId) throw new Error("A sub bot's parent is a project bot or a bot of its own, not the main bot or Maintainer.");
+      if (parent.role === "main" || parent.id === this.host.maintainerId) throw new Error("A sub bot's parent is a project bot or a bot of its own, not the main bot or Maintainer.");
       if (parent.parent) throw new Error("A sub bot cannot have a sub bot of its own; name its project bot as the parent.");
       const name = botName(input.name);
       if (!name || !input.job.trim()) throw new Error("A bot needs a name and a job.");
@@ -260,7 +158,7 @@ export class CoreBots {
         this.setPluginBotExtras(existing, input.instructions, input.delegation);
         return info(existing.id, false);
       }
-      const id = this.makeSubBot(parent, name, input.job.trim().slice(0, 1_000), undefined, delegation ? "claude" : undefined, { plugin, delegation, instructions: input.instructions });
+      const id = this.host.makeSubBot(parent, name, input.job.trim().slice(0, 1_000), undefined, delegation ? "claude" : undefined, { plugin, delegation, instructions: input.instructions });
       const progress = progressFile(parent.folder, id);
       mkdirSync(join(progress, ".."), { recursive: true });
       writeFileAtomic(progress, "Status: working\n");
@@ -299,7 +197,7 @@ export class CoreBots {
     if (file && profile.instructionsFile !== file) { profile.instructionsFile = file; patch.instructionsFile = file; }
     if (delegation === "onRequest" && profile.delegation !== "onRequest") { profile.delegation = "onRequest"; patch.delegation = "onRequest"; }
     if (delegation === "default" && profile.delegation) { delete profile.delegation; patch.delegation = undefined; }
-    if (Object.keys(patch).length) updateProjectRow(this.options.dataDir, profile.id, patch);
+    if (Object.keys(patch).length) updateProjectRow(this.host.options.dataDir, profile.id, patch);
   }
 
   /** A sub bot (a hidden bot under a project bot) as opposed to a bot in the left column. */
@@ -327,36 +225,36 @@ export class CoreBots {
 
   /** The store of the bot kept in `directory`: 2.x's files, or Botling 3's server store (`CoreOptions.botStore`). */
   storeOf(directory: string): BotStore {
-    return this.options.botStore ? this.options.botStore(directory) : new BotStore(directory);
+    return this.host.options.botStore ? this.host.options.botStore(directory) : new BotStore(directory);
   }
 
   /** A new bot runs on one engine, as a single head (saved before it is made). */
   singleEngine(id: string, engine: Engine) {
-    const store = this.storeOf(Layout.bot(this.options.dataDir, id));
+    const store = this.storeOf(Layout.bot(this.host.options.dataDir, id));
     store.saveSetting("heads", headsJSON(singleHead(engine)));
     store.saveSetting("engine", engine);
   }
 
   /** The app's engine defaults saved into a new bot's bot.json before it is made (`seedEngineDefaults`). */
   seedEngineDefaults(id: string) {
-    const store = this.storeOf(Layout.bot(this.options.dataDir, id));
-    seedEngineDefaults(readSettings(Layout.settings(this.options.dataDir)), (key, value) => store.saveSetting(key, value));
+    const store = this.storeOf(Layout.bot(this.host.options.dataDir, id));
+    seedEngineDefaults(readSettings(Layout.settings(this.host.options.dataDir)), (key, value) => store.saveSetting(key, value));
   }
 
   /** A new project's or bot's row in the left column, before Maintainer (who stays last). */
   attach(profile: BotProfile): Bot {
-    const at = this.profiles.findIndex((candidate) => candidate.id === this.maintainerId);
+    const at = this.profiles.findIndex((candidate) => candidate.id === this.host.maintainerId);
     this.profiles.splice(at < 0 ? this.profiles.length : at, 0, profile);
     const bot = this.newBot(profile);
-    const orderAt = this.order.indexOf(this.maintainerId);
+    const orderAt = this.order.indexOf(this.host.maintainerId);
     this.order.splice(orderAt < 0 ? this.order.length : orderAt, 0, profile.id);
-    this.event({ type: "bot.updated", bot: this.botView(bot) });
+    this.host.event({ type: "bot.updated", bot: this.host.botView(bot) });
     return bot;
   }
 
   /** The main bot's (or Maintainer's) <new-bot name="…">job</new-bot>: made and set up, or why not. */
   botRequested(name: string, job: string, by: string | null) {
-    const main = this.mainBot();
+    const main = this.host.mainBot();
     const made = this.makeBot(name, job, { setUp: true, by });
     if (made.kind === "existing") {
       const old = this.bots.get(made.botId)!;
@@ -372,30 +270,30 @@ export class CoreBots {
    * and its chat files stay. Its questions copied into the main bot's chat can no longer be answered.
    */
   async removeBot(id: string, { quiet = false }: { quiet?: boolean } = {}): Promise<{ removed: boolean }> {
-    this.checkBot(id);
+    this.host.checkBot(id);
     const profile = this.profiles.find((candidate) => candidate.id === id);
     if (!profile) throw new ContractError("not_found", "No such bot.");
-    if (profile.role === "main" || id === this.mainBotId || id === this.maintainerId) throw new ContractError("forbidden", "The main bot and Maintainer cannot be removed.");
+    if (profile.role === "main" || id === this.host.mainBotId || id === this.host.maintainerId) throw new ContractError("forbidden", "The main bot and Maintainer cannot be removed.");
     // Its sub bots go with it (they hang under it, in its folder).
     for (const sub of this.profiles.filter((candidate) => candidate.parent === id)) await this.removeBot(sub.id);
     const bot = this.bots.get(id);
     // Its agents (reconcile rules 4 and 5, at once): ones it ran for another owner are lost; ones it owned go back to their host.
-    this.agentsOfRemovedBot(id);
+    this.host.agentsOfRemovedBot(id);
     this.removed.add(id);
     this.profiles = this.profiles.filter((candidate) => candidate.id !== id);
     this.order = this.order.filter((candidate) => candidate !== id);
     // Start cancellation before removing access to this bot. The rest of removal can proceed while workers stop.
     const pipelineCancellation = this.host.pipelines.cancelOwner(id);
     this.bots.delete(id);
-    removeProjectRow(this.options.dataDir, id);
+    removeProjectRow(this.host.options.dataDir, id);
     if (profile.plugin) {
       this.removedPluginBots.add(`${profile.plugin}/${profile.name}`.toLowerCase());
-      writeFileAtomic(join(this.options.dataDir, "removed-bots.json"), JSON.stringify([...this.removedPluginBots].sort()));
+      writeFileAtomic(join(this.host.options.dataDir, "removed-bots.json"), JSON.stringify([...this.removedPluginBots].sort()));
     }
-    const main = this.mainBot();
-    for (const [copy, source] of [...this.copies]) {
+    const main = this.host.mainBot();
+    for (const [copy, source] of [...this.host.copies]) {
       if (source.botId !== id) continue;
-      this.copies.delete(copy);
+      this.host.copies.delete(copy);
       main?.settleAppQuestion(copy, { answer: "No longer needed" });
     }
     for (const copy of main?.openCopies(id) ?? []) main?.settleAppQuestion(copy.id, { answer: "No longer needed" });
@@ -408,17 +306,17 @@ export class CoreBots {
         }
       }
     }
-    this.options.emit({ v: PROTOCOL_VERSION, epoch: this.epoch, seq: this.nextSeq(), event: { type: "bot.removed", botId: id } });
-    this.plugins.event("botRemoved", { botId: id });
+    this.host.options.emit({ v: PROTOCOL_VERSION, epoch: this.host.epoch, seq: this.host.nextSeq(), event: { type: "bot.removed", botId: id } });
+    this.host.plugins.event("botRemoved", { botId: id });
     // A /discuss room is no project or bot of the list the main bot is told about.
-    if (!profile.ephemeral) this.briefAwakeMainBot();
-    this.refreshWaiting();
+    if (!profile.ephemeral) this.host.briefAwakeMainBot();
+    this.host.refreshWaiting();
     if (!quiet && !profile.ephemeral) main?.appNotice(profile.role === "bot"
       ? `Removed the bot "${profile.name}". Its folder stays at ${profile.folder}.`
       : `Removed the project "${profile.name}" from Botling. Its folder stays at ${profile.folder}, with its notes in .bot/.`);
-    this.log(`removed ${profile.role === "bot" ? "the bot" : "the project"} ${profile.name} (${profile.folder} kept)`);
+    this.host.log(`removed ${profile.role === "bot" ? "the bot" : "the project"} ${profile.name} (${profile.folder} kept)`);
     // It stops at once (no tidy); its chat files stay where they are.
-    await bot?.shutdown({ tidy: false }).catch((error) => this.log(`stopping ${profile.name}: ${(error as Error).message}`));
+    await bot?.shutdown({ tidy: false }).catch((error) => this.host.log(`stopping ${profile.name}: ${(error as Error).message}`));
     await pipelineCancellation;
     return { removed: true };
   }
