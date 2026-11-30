@@ -7,9 +7,9 @@ import { Bot } from "../src/core/bot";
 import { saveProjectRow } from "../src/core/projects";
 import { Layout } from "../src/core/store/workspace";
 import { INDEX_FORMAT } from "../src/core/store/subagent-store";
-import type { AgentRegistry } from "../src/core/agent-registry";
 import type { WorkerHost, WorkerInfo, WorkerOwner } from "../src/core/agent/workers";
 import { tempDir } from "./helpers";
+import { foreign } from "./helpers/typed-fakes";
 
 export const PROJECT = "98BDBF26-850C-4521-AEB4-CCF9073E8BD0";
 export const OTHER = "C0FFEE00-0000-4000-8000-000000000009";
@@ -58,10 +58,10 @@ export function fixture(engine: Engine) {
   writeFileSync(join(store, "subagents.json"), JSON.stringify({ format: INDEX_FORMAT, subagents: [record(W1, "Research the API"), record(W2, "Write the client")] }));
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit() {}, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
-  const bots: Map<string, Bot> = (core as any).bots;
+  const bots = core.bots;
   const host = fakeHost(engine, [W1, W2]);
   vi.spyOn(bots.get(PROJECT)!, "workerHostFor").mockImplementation((id: string) => (host.listWorkers().some((w) => w.id === id) ? host : null));
-  return { dir, folder, core, bots, host, registry: (core as any).agents as AgentRegistry };
+  return { dir, folder, core, bots, host, registry: core.agents };
 }
 
 export const messages: { id: string; text: string }[] = [];
@@ -70,8 +70,8 @@ export let turns = 0;
 export function stubTurns() {
   messages.length = 0; relays.length = 0;
   vi.spyOn(Bot.prototype, "appMessage").mockImplementation(function (this: Bot, text: string) { messages.push({ id: this.id, text }); return `turn-${++turns}`; });
-  vi.spyOn(Bot.prototype, "relay").mockImplementation(function (this: Bot, text: string) { relays.push({ id: this.id, text }); return { messageId: "m", turnId: "t" } as any; });
+  vi.spyOn(Bot.prototype, "relay").mockImplementation(function (this: Bot, text: string) { relays.push({ id: this.id, text }); return foreign<ReturnType<Bot["relay"]>>({ messageId: "m", turnId: "t" }); });
 }
-export const notices = (bots: Map<string, Bot>, id: string, pattern: RegExp) => ((bots.get(id) as any).records as { role: string; text: string }[]).filter((r) => r.role === "notice" && pattern.test(r.text));
+export const notices = (bots: Map<string, Bot>, id: string, pattern: RegExp) => bots.get(id)!.records.filter((r) => r.role === "notice" && pattern.test(r.text));
 export const rows = (core: Core, id: string) => core.snapshot().bots.find((bot) => bot.id === id)?.subagentRows ?? [];
 
