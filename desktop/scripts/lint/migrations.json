@@ -78,7 +78,7 @@
       "ownerCards": ["P13a", "P13b", "P13c", "P13d"],
       "started": "2026-12-01",
       "trigger": "The pattern lists today's plugin ids; a literal of a plugin added later is not counted until the list is extended." },
-    { "id": "whole-host-constructor", "count": 20, "status": "open",
+    { "id": "whole-host-constructor", "count": 10, "status": "open",
       "concept": "collaborator-host",
       "old": { "pattern": "constructor\\([^)]*\\bhost: (?:Core|Bot)\\b", "globs": ["desktop/src/core/**"] },
       "new": "a small XHost = Readonly<Pick<...>> declared in the collaborator's own file",
