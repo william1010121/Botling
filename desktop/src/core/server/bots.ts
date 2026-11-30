@@ -153,7 +153,6 @@ export class CoreBots {
       siteToolsFolder: profile.id === this.maintainerId ? undefined : siteToolsFolder(options.dataDir, options.app?.dataDir),
       subBotRows: profile.role === "main" || profile.id === this.maintainerId ? undefined : () => this.subBotRows(profile.id),
       components: this.components,
-      ...(options.engineCli ? { engineCli: options.engineCli } : {}),
       onRequests: (bot, requests) => this.maintainer.handle(bot, this.projectRequests(bot, requests)),
       // What each turn used, by bot, and the subscriptions' limits (1.x's `record`, `note`).
       usage: (name, spent, tokens) => this.usage.record(spent, tokens, name),

@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from "node:path";
 import { statSync } from "node:fs";
 import { validateRendererDirectory } from "../../renderer-config.mjs";
 /** What the chat origin serves from out/renderer: the page, its script and styles (the rest is the shell's; KaTeX's files are the built-in ccb-latex plugin's, under /plugin-files/). */
-export const CHAT_FILES = /^\/(?:chat\.html|chat\.js|chat\.js\.map|chat\.css|frame\.css)$/;
+export const CHAT_FILES = /^\/(?:plotly\.html|chat\.html|chat\.js|chat\.js\.map|chat\.css|frame\.css)$/;
 export interface RendererFiles { directory: string; development: boolean }
 export function rendererFiles(root: string, packaged: boolean, argv: string[]): RendererFiles {
   const bundled = { directory: join(root, "out", "renderer"), development: !packaged };

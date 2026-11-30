@@ -97,18 +97,6 @@ export function createMarkdown(): MarkdownIt {
   };
   md.renderer.rules.table_close = (tokens, index, options, _env, self) => `${self.renderToken(tokens, index, options)}</div>\n`;
 
-  // Whether a fence has its closing line yet: an unclosed one is a block still being written (streaming), so a
-  // `plotly` chart card shows its placeholder instead of an error until the closing fence arrives.
-  md.core.ruler.push("fence_closed", (state) => {
-    const lines = state.src.split("\n");
-    for (const token of state.tokens) {
-      if (token.type !== "fence" || !token.map) continue;
-      const last = (lines[token.map[1] - 1] ?? "").trim();
-      const mark = token.markup;
-      token.meta = { closed: token.map[1] - token.map[0] >= 2 && last.length >= mark.length && last === mark[0]!.repeat(last.length) };
-    }
-  });
-
   // Annotate fenced code blocks with normalized language and line count for post-render cards.
   const defaultFence = md.renderer.rules.fence;
   md.renderer.rules.fence = (tokens, index, options, env, self) => {
@@ -120,7 +108,10 @@ export function createMarkdown(): MarkdownIt {
     const html = defaultFence
       ? defaultFence(tokens, index, options, env, self)
       : `<pre><code${lang ? ` class="language-${escapeHTML(lang)}"` : ""}>${escapeHTML(raw)}</code></pre>\n`;
-    const closed = (token.meta as { closed?: boolean } | null)?.closed === false ? ' data-closed="0"' : "";
+    // Markdown-it counts the closing fence in map, and leaves it out of content.
+    // This also works for fences inside a list or block quote and for indented backticks inside the data.
+    const closed = lang === "plotly" && token.map && token.map[1] - token.map[0] <= 1 + lines
+      ? ' data-closed="0"' : "";
     return html.replace(/^<pre\b/, `<pre data-lang="${escapeHTML(lang)}" data-lines="${lines}"${closed}`);
   };
 

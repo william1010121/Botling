@@ -36,6 +36,14 @@ export const PAGE_ASSETS = [
   { from: "Web/src/chat.css", to: "chat.css", tokens: true },
 ];
 /** The code that makes the renderer output, beside its assets: a change to how files are copied or listed changes what ships. */
+export const PLOTLY_FRAME = "Web/src/plotly-frame.js";
+export const PLOTLY_ASSET = "desktop/builtin-plugins/botling.report/assets/plotly.min.js.br";
+const SHARED_CHART_INPUTS = [
+  PLOTLY_ASSET,
+  "desktop/builtin-plugins/botling.report/src/lib/plotly-figure.ts",
+  "desktop/builtin-plugins/botling.report/src/lib/chart-svg.ts",
+];
+
 export const PAGE_BUILD_FILES = ["desktop/build-renderer.mjs", "desktop/fe-build-manifest.mjs", "desktop/fe-shell-manifest.mjs", "desktop/fe-manifest-define.mjs"];
 /** Where `MIN_FE_VERSION` is looked for (by name). */
 export const MIN_FE_VERSION_ROOT = "desktop/src";
@@ -47,7 +55,8 @@ const inside = (path, roots) => roots.some((root) => path === root || path.start
 const NOT_CODE_DIR = /(?:^|\/)(?:node_modules|dist|test|tests|__tests__|fixtures)\//;
 const NOT_CODE_FILE = /(?:\.(?:test|spec)\.[a-z]+|\.md|\.DS_Store|dist\.inputs\.json)$/;
 
-export const isPluginSourcePath = (path) => inside(path, PLUGIN_SOURCE_ROOTS);
+// The report's Plotly files are also chat shell inputs and are versioned with that shell.
+export const isPluginSourcePath = (path) => inside(path, PLUGIN_SOURCE_ROOTS) && !SHARED_CHART_INPUTS.includes(path);
 /** A test, a doc or a note: changes that cannot make a plugin-only commit into a shell commit. */
 export const isNeutralPath = (path) => NOT_CODE_DIR.test(path) || NOT_CODE_FILE.test(path) || /^(?:docs|\.bot)\//.test(path);
 
@@ -76,7 +85,7 @@ function buildInputs(options) {
 export function shellAssetPaths(repoRoot) {
   const found = new Set();
   const add = (path) => { if (existsSync(join(repoRoot, path))) found.add(path); };
-  PAGE_BUILD_FILES.forEach(add);
+  [...PAGE_BUILD_FILES, PLOTLY_FRAME, PLOTLY_ASSET].forEach(add);
   for (const { from, tokens, append } of PAGE_ASSETS) {
     add(from);
     if (append) add(append);

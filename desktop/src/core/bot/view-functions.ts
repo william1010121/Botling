@@ -257,6 +257,27 @@ export function messageView(record: ChatRecord, approval?: { expires: number }, 
   if (typeof record.decisionID === "string" && /^[A-Za-z0-9_.:-]{1,64}$/.test(record.decisionID)) view.decisionId = record.decisionID;
   if (isUUID(record.sourceID)) view.sourceId = record.sourceID.toUpperCase();
   if (displays?.length) view.displays = displays.map((display) => ({ ...display, name: display.name.slice(0, 200), data: display.data.slice(0, 1_100_000) }));
+  if (record.chartOverlay && typeof record.chartOverlay === "object") {
+    const overlay = record.chartOverlay;
+    if (overlay.status === "loading" || overlay.status === "ready" || overlay.status === "empty" || overlay.status === "failed") {
+      const charts: DisplayView[] = Array.isArray(overlay.charts)
+        ? overlay.charts.slice(0, 4)
+          .filter((c) => c && typeof c === "object" && typeof c.id === "string" && typeof c.data === "string" && typeof c.at === "number" && Number.isFinite(c.at) && c.at >= 0)
+          .map((c) => ({
+            id: c.id.slice(0, 200),
+            name: "inline-chart",
+            data: c.data.slice(0, 1_100_000),
+            at: Math.floor(c.at),
+            command: null, folder: null, detail: null, card: null, status: null, error: null, ranAt: null, images: null, every: null,
+          }))
+        : [];
+      view.chartOverlay = {
+        status: overlay.status,
+        ...(typeof overlay.error === "string" && overlay.error ? { error: overlay.error.slice(0, 1_000) } : {}),
+        charts,
+      };
+    }
+  }
   if (Array.isArray(record.reactions) && record.reactions.length) {
     view.reactions = record.reactions.slice(0, 60).filter((r) => typeof r?.emoji === "string" && typeof r?.actor === "string")
       .map((r) => ({ emoji: r.emoji.slice(0, 16), actor: r.actor.slice(0, 200) }));

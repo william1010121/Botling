@@ -1,12 +1,14 @@
 // Renderer-only builds never remove out/ or touch main, core, preloads or the plugin host.
 import { build } from "esbuild";
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { brotliDecompressSync } from "node:zlib";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inlineTokens } from "../Web/kit/build.mjs";
 import { FE_MANIFEST_FILE, feBuildManifestFile } from "./fe-build-manifest.mjs";
 import { feManifestDefine } from "./fe-manifest-define.mjs";
-import { PAGE_ASSETS } from "./fe-shell-manifest.mjs";
+import { PAGE_ASSETS, PLOTLY_ASSET, PLOTLY_FRAME } from "./fe-shell-manifest.mjs";
 
 export const desktopRoot = dirname(fileURLToPath(import.meta.url));
 /** The bot look "Cute"'s pictures (base64 PNG by character and expression): bundled into the page, and
@@ -49,6 +51,15 @@ export async function buildRenderer({ root = desktopRoot, outdir = join(root, "o
     if (append) content = Buffer.concat([content, Buffer.from("\n"), readFileSync(join(repo, append))]);
     files.set(join(outdir, to), content);
   }
+  // A single offline document. The script hash covers both trusted inputs and
+  // the outer chat CSP can keep forbidding inline scripts.
+  if (existsSync(join(repo, PLOTLY_FRAME))) {
+    const script = (brotliDecompressSync(readFileSync(join(repo, PLOTLY_ASSET))).toString("utf8")
+      + "\n;\n" + readFileSync(join(repo, PLOTLY_FRAME), "utf8")).replace(/<\/script/gi, "<\\/script");
+    const hash = createHash("sha256").update(script).digest("base64");
+    const csp = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'`;
+    files.set(join(outdir, "plotly.html"), Buffer.from(`<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}"><body><div id="chart"></div><script>${script}</script>`));
+  }
   files.set(join(outdir, FE_MANIFEST_FILE), feManifest);
   for (const [file, contents] of files) {
     mkdirSync(dirname(file), { recursive: true });
@@ -74,7 +85,7 @@ export function rendererStamp(root = desktopRoot) {
     }
   };
   for (const directory of ["src", "../Web/src", "../Web/kit/generated",
-    "assets/avatars-static"]) visit(join(root, directory));
+    "assets/avatars-static", "builtin-plugins/botling.report/src/lib", "builtin-plugins/botling.report/assets"]) visit(join(root, directory));
   return rows.sort().join("\n");
 }
 export async function watchRenderer({ root = desktopRoot, outdir = join(root, "out/renderer"), interval = 300,

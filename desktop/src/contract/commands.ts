@@ -231,7 +231,6 @@ const BASE_COMMANDS = [
   z.strictObject({ type: z.literal("chat.ignoreQuestion"), botId, messageId: id }),
   /** The user's own reaction on a line (one of 👍 ❤️ 😂 🎉 🤔 👀). */
   z.strictObject({ type: z.literal("chat.react"), botId, messageId: id, emoji: z.string().min(1).max(16), present: z.boolean() }),
-  /** Injects (or clears) Layer 2 Haiku-generated inline charts on a bot reply without mutating text or displays. */
   /** A subagent's own conversation (the Agent call's id). */
   z.strictObject({ type: z.literal("subagent.view"), botId, subagentId: z.string().min(1).max(200).regex(/^[A-Za-z0-9_.:-]+$/) }),
   /** Settles a subagent's row out of the left column into the right panel's "Settled" (false: back). It keeps working. */

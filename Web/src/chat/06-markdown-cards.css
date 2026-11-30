@@ -125,10 +125,8 @@
 .md-plot-subtitle { margin-top: 3px; font-size: 12.5px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
 .md-plot-canvas { margin-top: 12px; min-width: 0; cursor: zoom-in; }
 .md-plot-body > .md-plot-canvas:first-child { margin-top: 0; }
-.plot-svg { display: block; max-width: 100%; height: auto; overflow: visible; }
-.plot-text { font-variant-numeric: tabular-nums; white-space: pre; }
-.plot-grid { stroke: color-mix(in srgb, var(--strong-line) 65%, transparent); stroke-width: 1; shape-rendering: crispEdges; }
-.plot-line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+.plot-svg { display: block; max-width: 100%; height: auto; }
+.md-plot-sheet .plot-svg { width: 100%; }
 .md-plot-actions {
   position: absolute; top: -4px; right: 0; z-index: 1; display: inline-flex; align-items: center; gap: 1px; padding: 2px;
   border: 1px solid var(--card-line); border-radius: 9px; background: var(--raised);
@@ -188,3 +186,15 @@
 .bubble:has(.md-plot-card) .long-reply-toggle { display: none; }
 .bubble:has(.md-plot-card) .long-reply.collapsed { max-height: none; overflow: visible; }
 .bubble:has(.md-plot-card) .long-reply.collapsed::after { display: none; }
+
+/* Stored inline-chart components share the reply with their original table. */
+.chart-overlay-slot { position: relative; margin: 10px 0; min-width: 0; }
+.chart-overlay-slot > .component { margin-top: 0; }
+.bubble .md-source-collapsed { display: none; }
+.chart-overlay-pill {
+  height: 22px; padding: 0 9px; border: 1px solid var(--card-line); border-radius: 999px;
+  background: var(--card); color: var(--muted); font: inherit; font-size: 11.5px; line-height: 1;
+  cursor: pointer; white-space: nowrap;
+}
+.chart-overlay-pill:hover { background: var(--chip); color: var(--text); border-color: var(--strong-line); }
+.chart-overlay-pill:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }

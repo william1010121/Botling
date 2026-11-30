@@ -181,6 +181,8 @@ export const zhHant: Dictionary = {
   "subagent.hours": "{h} 小時 {m} 分鐘",
   "subagent.underMinute": "不到 1 分鐘",
   "subagent.you": "你",
+  "chart.showTable": "檢視原始表格",
+  "chart.hideTable": "隱藏原始表格",
   "chart.card": "圖表",
   "chart.writing": "圖表繪製中…",
   "chart.expand": "放大",

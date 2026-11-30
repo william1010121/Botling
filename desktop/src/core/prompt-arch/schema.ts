@@ -31,19 +31,20 @@ export const LEGACY_ANCHOR_SLOT: Readonly<Record<"show" | "results" | "end", Plu
  * The size of each section of the v2 layout, in characters (design.md §1: head budgets). `bot` is the fixed facts only: the user's job and instructions come on top.
  * A test reports the sizes and fails when a section is over (prompt-arch-v2.test.ts).
  */
-export const V2_SECTION_BUDGETS = { role: 700, invariants: 1_000, reply: 1_500, work: 2_200, state: 1_400, actions: 1_400, engine: 900, bot: 1_500 } as const;
+// The inline chart rule and fenced example add about 650 characters to <reply> for every head.
+export const V2_SECTION_BUDGETS = { role: 700, invariants: 1_000, reply: 2_200, work: 2_200, state: 1_400, actions: 1_400, engine: 900, bot: 1_500 } as const;
 /** The whole v2 head text without the user's job and instructions (design.md §1 totals, per engine). */
-export const V2_HEAD_BUDGET = 8_500;
-export const V2_CODEX_HEAD_BUDGET = 8_500;
-export const V2_AGY_HEAD_BUDGET = 8_200;
+export const V2_HEAD_BUDGET = 9_200;
+export const V2_CODEX_HEAD_BUDGET = 9_200;
+export const V2_AGY_HEAD_BUDGET = 8_900;
 
 /** Main bot v2 budgets (design.md §1 & B13): numbered routing rules add ~1.3k to <work>. */
 export const V2_MAIN_SECTION_BUDGETS = { ...V2_SECTION_BUDGETS, work: 3_500 } as const;
-export const V2_MAIN_BUDGET = 9_500;
+export const V2_MAIN_BUDGET = 10_200;
 
 /** Maintainer v2 budgets (design.md §1 & B14): direct editor route & library pointers add to <work>; build-first/shelf/visual-tool steps live in botling-maintainer skill. */
 export const V2_MAINTAINER_SECTION_BUDGETS = { ...V2_SECTION_BUDGETS, work: 3_500, actions: 1_500 } as const;
-export const V2_MAINTAINER_BUDGET = 9_500;
+export const V2_MAINTAINER_BUDGET = 10_200;
 
 /**
  * The size of each section of a v2 worker text, in characters (design.md §1: worker budgets).

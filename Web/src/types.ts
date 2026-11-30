@@ -86,6 +86,9 @@ export interface MessageView {
   display?: DisplayView | null;
   /** Historical worker cards from older chat.json logs: saved `displays` are rendered read-only. */
   workerCards?: WorkerCardView[] | null;
+  streaming?: boolean;
+  /** Historical inline charts stored on the reply. */
+  chartOverlay?: ChartOverlayView | null;
   attachments: FileView[] | null;
   replyTo: string | null;
   replyPreview: string | null;
@@ -195,6 +198,12 @@ export interface SpecChipView {
 
 export type SpecStatus = "draft" | "building" | "done";
 export type SpecOrigin = "user" | "maintainer" | "app";
+
+export interface ChartOverlayView {
+  status: "loading" | "ready" | "empty" | "failed";
+  error?: string;
+  charts: DisplayView[];
+}
 
 /** Historical worker card shape kept read-only so saved `displays` in older chat.json logs still render. */
 export interface WorkerCardView {

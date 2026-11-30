@@ -245,6 +245,14 @@ export const DisplayView = z.strictObject({
 });
 export type DisplayView = z.infer<typeof DisplayView>;
 
+/** Layer 2 Haiku-injected inline charts overlay on a bot reply; never mutates message text or displays. */
+export const ChartOverlayView = z.strictObject({
+  status: z.enum(["loading", "ready", "empty", "failed"]),
+  error: z.string().max(1_000).optional(),
+  charts: z.array(DisplayView).max(4),
+});
+export type ChartOverlayView = z.infer<typeof ChartOverlayView>;
+
 /**
  * A card's command waiting for the user's OK, as the core has it (never as a frame said it): what the app
  * page's ApprovalSheet shows before it sends `component.approve` / `plugins.approve`.
@@ -374,6 +382,8 @@ export const MessageView = z.strictObject({
   displays: z.array(DisplayView).max(20).optional(),
   /** Worker cards its `<card>` tags drew. */
   workerCards: z.array(WorkerCardView).max(20).optional(),
+  /** Layer 2 Haiku-injected in-place charts overlay. */
+  chartOverlay: ChartOverlayView.optional(),
   /** The result pages it links to, as 「網頁預覽卡片」 cards under its text (Phase 5c, 1.x's `previews`). */
   previews: z.array(z.strictObject({ name: z.string().max(200), data: z.string().max(20_000) })).max(3).optional(),
   /** The bot that said it, when it is not this chat's own (a bot called in with @, a group's member; 1.x's `sourceID`). */

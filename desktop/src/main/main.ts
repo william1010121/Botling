@@ -1,3 +1,4 @@
+import { PLOTLY_FRAME_URL } from "../editor-host-wire";
 // Electron main: thin. It owns windows, sessions and protocols, checks every IPC message (who sent
 // it and what it is), and relays the rest to the core process. It runs no agents and keeps no chat.
 import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, nativeImage, nativeTheme, protocol, safeStorage, session, shell, net, type WebContents, type Session, type IpcMainEvent } from "electron";
@@ -160,7 +161,7 @@ const APP_CSP = [
 ].join("; ");
 const CHAT_CSP = [
   "default-src 'none'", "script-src 'self' blob:", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:",
-  "media-src 'self' data: blob:", "frame-src botling-card:", "connect-src 'none'", "base-uri 'none'", "form-action 'none'", "object-src 'none'",
+  "media-src 'self' data: blob:", `frame-src botling-card: ${PLOTLY_FRAME_URL}`, "connect-src 'none'", "base-uri 'none'", "form-action 'none'", "object-src 'none'",
 ].join("; ");
 
 /** What the security checks refused or noticed, for tests (read through Playwright's main-process evaluate). */
@@ -887,6 +888,8 @@ app.on("web-contents-created", (_, contents: WebContents) => {
     let allowed = false;
     if (details.url === CHAT_URL || details.url.startsWith(`${CHAT_URL}?`)) {
       allowed = (!hasNativeEditorHost(contents)||details.url.startsWith(`${CHAT_URL}?panel=`)) && parent === mainFrame && (!initiator || initiator === mainFrame);
+    } else if (details.url === PLOTLY_FRAME_URL) {
+      allowed = chatFrame(parent) && initiator === parent;
     } else if (details.url.startsWith(PAGE_PREFIX)) {
       allowed = (!initiator || initiator === mainFrame || chatFrame(initiator)) && (parent === mainFrame || chatFrame(parent));
       // A tile a plugin's panel asked for (`ccb.tile`), inside that panel.

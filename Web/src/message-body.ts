@@ -1,4 +1,5 @@
 import { findMessageRow } from "./message-navigation";
+import { chartOverlaySlot, precedingTableBlock } from "./chart-overlays";
 import { artifactCard } from "./artifacts";
 import { longReply } from "./long-reply";
 import { enhanceMarkdownCards } from "./markdown-cards";
@@ -33,7 +34,8 @@ export function botBody(message: MessageView, components: Record<string, Compone
       keyId: `${message.id}:card-${cardIndex}`,
     }));
   });
-  // The text in pieces, with each component drawn where it was written.
+  const overlays = message.chartOverlay?.status === "ready" ? message.chartOverlay.charts : [];
+  // The text in pieces, with components and stored charts at their saved offsets.
   let from = 0;
   let pieces = 0;
   const appendText = (to: number) => {
@@ -43,9 +45,9 @@ export function botBody(message: MessageView, components: Record<string, Compone
     const text = document.createElement("div");
     text.className = "markdown";
     text.innerHTML = renderMarkdown(piece, message.id);
-    enhanceMarkdownCards(text);
+    enhanceMarkdownCards(text, message.streaming === true && to === message.text.length);
     // A long bot reply folds behind an expand control (long-reply.ts); one with a chart card in it is read whole.
-    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`, text.querySelector(".md-plot-card") !== null) : text);
+    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`, overlays.length > 0 || text.querySelector(".md-plot-card") !== null) : text);
   };
   // A component in it spans the reply edge to edge, and the reply the whole message column: the
   // bubble is its frame, as a tile is on the Board (a plugin's own component keeps its place).
@@ -66,6 +68,11 @@ export function botBody(message: MessageView, components: Record<string, Compone
     if (isWideFigure(display.name)) element.classList.add("figure-wide");
   };
   const parts = [
+    ...overlays.map((chart, index) => ({
+      at: typeof chart.at === "number" ? Math.min(Math.max(chart.at, 0), message.text.length) : null,
+      order: 2_000 + index,
+      draw: () => appendWide(chartOverlaySlot(message, chart, index, components, precedingTableBlock(bubble), unknownComponentCard)),
+    })),
     ...displays.map((shown) => ({ at: shown.at, order: shown.index, draw: () => appendComponent(shown) })),
     ...legacyCardDisplays.map((shown) => ({ at: shown.at, order: shown.order, draw: () => appendComponent({ display: shown.display, index: shown.index, keyId: shown.keyId, readOnly: true }) })),
   ];

@@ -182,6 +182,8 @@ export const en = {
   "subagent.hours": "{h} h {m} min",
   "subagent.underMinute": "under a minute",
   "subagent.you": "you",
+  "chart.showTable": "Show table",
+  "chart.hideTable": "Hide table",
   "chart.card": "Chart",
   "chart.writing": "Drawing the chart…",
   "chart.expand": "Enlarge",

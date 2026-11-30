@@ -1,6 +1,6 @@
 import { renderFilePreview } from "./file-preview";
 import { t } from "./i18n";
-import { parsePlot, renderPlot, type PlotFigure } from "./plotly-chart";
+import { parsePlot, plotImage, renderPlot, type PlotFigure } from "./plotly-chart";
 
 /**
  * Deterministic post-render upgrades for `.markdown` blocks: large/wide tables, multi-group checklists,
@@ -434,7 +434,7 @@ const closeIconSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none
 const warnIconSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>`;
 
 /** Title, grey subtitle and the SVG, in one block: the card shows it, and so does the enlarged view. */
-function plotBody(figure: PlotFigure, zoom: boolean): { body: HTMLElement; draw: () => void } {
+function plotBody(figure: PlotFigure, svg: string, zoom: boolean): HTMLElement {
   const body = document.createElement("div");
   body.className = zoom ? "md-plot-body zoom" : "md-plot-body";
   if (figure.title) {
@@ -451,19 +451,9 @@ function plotBody(figure: PlotFigure, zoom: boolean): { body: HTMLElement; draw:
   }
   const canvas = document.createElement("div");
   canvas.className = "md-plot-canvas";
+  canvas.append(plotImage(svg, figure.title || t("chart.card")));
   body.append(canvas);
-  let drawnWidth = 0;
-  const draw = () => {
-    const width = Math.floor(canvas.clientWidth || (zoom ? 960 : 600));
-    if (Math.abs(width - drawnWidth) < 2) return;
-    drawnWidth = width;
-    canvas.replaceChildren(renderPlot(figure, width, zoom));
-  };
-  if (typeof ResizeObserver === "function") {
-    let frame = 0;
-    new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(draw); }).observe(canvas);
-  }
-  return { body, draw };
+  return body;
 }
 
 let plotZoom: { box: HTMLElement; restore: Element | null } | null = null;
@@ -483,7 +473,7 @@ function onPlotZoomKey(event: KeyboardEvent): void {
 }
 
 /** The chart enlarged over the chat, dimmed behind it; Esc, the close button or a click outside closes it. */
-export function openPlotZoom(figure: PlotFigure): void {
+function openPlotZoom(figure: PlotFigure, svg: string): void {
   closePlotZoom();
   const box = document.createElement("div");
   box.className = "md-plot-lightbox";
@@ -499,90 +489,96 @@ export function openPlotZoom(figure: PlotFigure): void {
   close.title = t("common.close");
   close.innerHTML = closeIconSvg;
   close.addEventListener("click", closePlotZoom);
-  const { body, draw } = plotBody(figure, true);
-  sheet.append(close, body);
+  sheet.append(close, plotBody(figure, svg, true));
   box.append(sheet);
   box.addEventListener("click", (event) => { if (event.target === box) closePlotZoom(); });
   plotZoom = { box, restore: document.activeElement };
   document.body.append(box);
   document.addEventListener("keydown", onPlotZoomKey, true);
-  draw();
   close.focus();
 }
 
-/**
- * A ```plotly fenced block (Plotly figure JSON) becomes a chart card in place:
- * - still being written (no closing fence yet, JSON incomplete): a quiet placeholder, no error;
- * - written: the drawn chart with no frame, copy-JSON and enlarge buttons on hover (clicking the chart enlarges it too);
- * - JSON that cannot be read or drawn: a one-line notice and the raw data (the JSON, or its numbers as a table).
- */
-function upgradePlot(pre: HTMLElement, rawText: string): void {
-  const source = rawText.endsWith("\n") ? rawText.slice(0, -1) : rawText;
-  const closed = pre.getAttribute("data-closed") !== "0";
-  const parsed = parsePlot(source);
-  const card = document.createElement("div");
-  card.className = "md-card md-plot-card";
+function plotPending(card: HTMLElement): void {
+  card.dataset.plotState = "pending";
+  card.setAttribute("aria-busy", "true");
+  const status = document.createElement("div");
+  status.className = "md-plot-status";
+  status.innerHTML = plotIconSvg;
+  const words = document.createElement("span");
+  words.textContent = t("chart.writing");
+  status.append(words);
+  const skeleton = document.createElement("div");
+  skeleton.className = "md-plot-skeleton";
+  skeleton.setAttribute("aria-hidden", "true");
+  skeleton.innerHTML = `<i style="height:34%"></i><i style="height:58%"></i><i style="height:46%"></i><i style="height:76%"></i><i style="height:62%"></i><i style="height:88%"></i>`;
+  card.replaceChildren(status, skeleton);
+}
 
-  // No frame, no header: the chart sits in the reply like its own paragraphs. Copy and enlarge float at the top
-  // right and show on hover or keyboard focus (always, on a screen with no hover).
+function plotFallback(card: HTMLElement, source: string, reason: "json" | "shape"): void {
+  card.dataset.plotState = "fallback";
+  card.removeAttribute("aria-busy");
+  const notice = document.createElement("div");
+  notice.className = "md-plot-notice";
+  notice.innerHTML = warnIconSvg;
+  const noticeText = document.createElement("span");
+  noticeText.textContent = t(reason === "json" ? "chart.badJSON" : "chart.badShape");
+  notice.append(noticeText);
+  const raw = document.createElement("pre");
+  raw.className = "md-plot-source";
+  raw.setAttribute("data-lang", "json");
+  const code = document.createElement("code");
+  code.textContent = source;
+  raw.append(code);
   const actions = document.createElement("div");
   actions.className = "md-plot-actions";
+  actions.append(createCopyButton(() => source, t("chart.copyJSON")));
+  card.replaceChildren(notice, raw, actions);
+}
 
-  if (!parsed.ok && !closed && parsed.reason !== "tooLarge") {
-    card.dataset.plotState = "pending";
-    card.setAttribute("aria-busy", "true");
-    const status = document.createElement("div");
-    status.className = "md-plot-status";
-    status.innerHTML = plotIconSvg;
-    const words = document.createElement("span");
-    words.textContent = t("chart.writing");
-    status.append(words);
-    const skeleton = document.createElement("div");
-    skeleton.className = "md-plot-skeleton";
-    skeleton.setAttribute("aria-hidden", "true");
-    skeleton.innerHTML = `<i style="height:34%"></i><i style="height:58%"></i><i style="height:46%"></i><i style="height:76%"></i><i style="height:62%"></i><i style="height:88%"></i>`;
-    card.append(status, skeleton);
-    pre.replaceWith(card);
-    return;
-  }
-
-  if (parsed.ok) {
-    card.dataset.plotState = "ready";
-    const { body, draw } = plotBody(parsed.figure, false);
+async function drawPlot(card: HTMLElement, source: string, figure: PlotFigure): Promise<void> {
+  try {
+    const svg = await renderPlot(figure);
+    if (!card.isConnected) return;
+    const body = plotBody(figure, svg, false);
+    await body.querySelector("img")!.decode();
+    if (!card.isConnected) return;
     const expand = document.createElement("button");
     expand.type = "button";
     expand.className = "md-card-btn md-plot-expand";
     expand.setAttribute("aria-label", t("chart.expand"));
     expand.title = t("chart.expand");
     expand.innerHTML = expandIconSvg;
-    const open = () => openPlotZoom(parsed.figure);
+    const open = () => openPlotZoom(figure, svg);
     expand.addEventListener("click", open);
     body.querySelector(".md-plot-canvas")?.addEventListener("click", open);
+    const actions = document.createElement("div");
+    actions.className = "md-plot-actions";
     actions.append(createCopyButton(() => source, t("chart.copyJSON")), expand);
-    card.append(body, actions);
-    pre.replaceWith(card);
-    draw();
+    card.dataset.plotState = "ready";
+    card.removeAttribute("aria-busy");
+    card.replaceChildren(body, actions);
+  } catch {
+    plotFallback(card, source, "shape");
+  }
+}
+
+function upgradePlot(pre: HTMLElement, streaming: boolean): void {
+  const source = (pre.querySelector("code")?.textContent ?? "").replace(/\n$/, "");
+  const card = document.createElement("div");
+  card.className = "md-card md-plot-card";
+  pre.replaceWith(card);
+  if (pre.getAttribute("data-closed") === "0") {
+    if (streaming) plotPending(card);
+    else plotFallback(card, source, "json");
     return;
   }
-
-  // Cannot be drawn: this one keeps a quiet frame, as the raw data under it is code.
-  card.dataset.plotState = "fallback";
-  const notice = document.createElement("div");
-  notice.className = "md-plot-notice";
-  notice.innerHTML = warnIconSvg;
-  const noticeText = document.createElement("span");
-  noticeText.textContent = t(parsed.reason === "json" || parsed.reason === "empty" ? "chart.badJSON" : "chart.badShape");
-  notice.append(noticeText);
-  const raw = document.createElement("pre");
-  raw.className = "md-plot-source";
-  raw.setAttribute("data-lang", "json");
-  const code = document.createElement("code");
-  code.className = "language-json";
-  code.textContent = source;
-  raw.append(code);
-  actions.append(createCopyButton(() => source, t("chart.copyJSON")));
-  card.append(notice, raw, actions);
-  pre.replaceWith(card);
+  const parsed = parsePlot(source);
+  if (!parsed.ok) {
+    plotFallback(card, source, parsed.reason);
+    return;
+  }
+  plotPending(card);
+  void drawPlot(card, source, parsed.figure);
 }
 
 function upgradeFencedCode(pre: HTMLElement): void {
@@ -601,8 +597,6 @@ function upgradeFencedCode(pre: HTMLElement): void {
     upgradeJson(pre, rawText, linesCount);
   } else if (lang === "mermaid") {
     upgradeMermaid(pre, rawText, linesCount);
-  } else if (lang === "plotly") {
-    upgradePlot(pre, rawText);
   }
 }
 
@@ -613,8 +607,9 @@ function upgradeFencedCode(pre: HTMLElement): void {
  * 3. `diff`, large `json`, `mermaid` and `plotly` fenced code blocks -> `.md-card.*`
  * 4. Tag every direct top-level block with `data-md-block="0,1,2..."`
  */
-export function enhanceMarkdownCards(root: HTMLElement): void {
+export function enhanceMarkdownCards(root: HTMLElement, streaming = false): void {
   upgradeChecklists(root);
+  enhancePlotBlocks(root, streaming);
 
   for (const child of Array.from(root.children)) {
     if (child.classList.contains("table-scroll")) {
@@ -627,4 +622,9 @@ export function enhanceMarkdownCards(root: HTMLElement): void {
   Array.from(root.children).forEach((child, index) => {
     child.setAttribute("data-md-block", String(index));
   });
+}
+
+/** Live and subagent prose only upgrades charts, preserving its existing Markdown presentation. */
+export function enhancePlotBlocks(root: HTMLElement, streaming = false): void {
+  for (const fence of root.querySelectorAll<HTMLElement>('pre[data-lang="plotly"]')) upgradePlot(fence, streaming);
 }
