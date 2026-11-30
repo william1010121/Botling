@@ -14,7 +14,7 @@ import type { Bot } from "../bot";
 import type { RecordsHost } from "./hosts";
 import type { Engine } from "../heads";
 import type { BotContext } from "./context";
-import { NO_LONGER_NEEDED, type BotOptions, type PresetTurnIds, type StoredSpec, type Turn } from "./types";
+import { NO_LONGER_NEEDED, type BotOptions, type StoredSpec } from "./types";
 import { messageView, union } from "./view-functions";
 
 export class BotRecords {
