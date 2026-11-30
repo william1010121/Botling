@@ -68,7 +68,7 @@ export const makeDaemonLifetime = Effect.fn("Botlingd.makeLifetime")(function* (
     })));
   const acquire = <A, E, R>(stage: StopStage, make: Effect.Effect<A, E, R>, label: string, close: (resource: A) => unknown) =>
     Effect.acquireRelease(make, (resource) => release(label, stage === "sessions"
-      ? withinBudgetEffect(until, label, () => close(resource), log)
+      ? withinBudgetEffect(until, label, () => close(resource), log, Date.now, (error) => { failures.push(error); })
       : fromPromise(async () => close(resource)))).pipe(Scope.provide(stages.get(stage)!));
   const finalize = (stage: StopStage, label: string, close: () => unknown) =>
     Scope.addFinalizer(stages.get(stage)!, release(label, fromPromise(async () => close())));
@@ -76,6 +76,7 @@ export const makeDaemonLifetime = Effect.fn("Botlingd.makeLifetime")(function* (
   const close = (exit: Exit.Exit<unknown, unknown>) => Scope.close(scope, exit);
   const stop = Effect.gen(function* () {
     yield* close(Exit.void);
+    // A detached session close can report later. Only failures observed so far can affect the settled stop result.
     log(`stopped${failures.length ? ` with ${failures.length} failure(s)` : ""}`);
     if (failures.length) return yield* Effect.fail(failures[0]);
   });

@@ -47,12 +47,24 @@ export function withinBudget(until: number, what: string, run: () => unknown, lo
   return runPromise(withinBudgetEffect(until, what, run, log, now));
 }
 
-export function withinBudgetEffect(until: number, what: string, run: () => unknown, log: (line: string) => void, now = Date.now) {
+export function withinBudgetEffect(
+  until: number, what: string, run: () => unknown, log: (line: string) => void,
+  now = Date.now, onLateFailure?: (error: Error) => void,
+) {
   return Effect.gen(function* () {
     const left = until - now();
+    const pending = Promise.resolve().then(run);
+    const observeLateClose = () => {
+      void pending.catch(() => {
+        const message = `stop: ${what} failed after the network budget expired`;
+        try {
+          onLateFailure?.(new Error(message));
+          log(message);
+        } catch { /* Diagnostics on the detached close are best effort. */ }
+      });
+    };
     if (left <= 0) {
-      // Start the legacy close even when the caller has no time to wait for it.
-      void Promise.resolve().then(run).catch(() => undefined);
+      observeLateClose();
       log(`stop: ${what} was not waited for (the network budget was used up)`);
       return false;
     }
@@ -61,9 +73,12 @@ export function withinBudgetEffect(until: number, what: string, run: () => unkno
       timer.unref();
       return Effect.sync(() => clearTimeout(timer));
     });
-    // Losing the race interrupts only the wait. The legacy close has no cancellation hook.
-    const done = yield* Effect.raceFirst(fromPromise(() => Promise.resolve().then(run)).pipe(Effect.as(true)), alarm);
-    if (!done) log(`stop: ${what} did not finish within the network budget; going on without it`);
+    // Losing the race interrupts only the wait. Observe the result of the legacy close separately.
+    const done = yield* Effect.raceFirst(fromPromise(() => pending).pipe(Effect.as(true)), alarm);
+    if (!done) {
+      observeLateClose();
+      log(`stop: ${what} did not finish within the network budget; going on without it`);
+    }
     return done;
   });
 }

@@ -180,6 +180,7 @@ export class Botlingd {
     return answerSystemQuit(this.shell, systemEnding, this.log);
   }
 
+  /** Await this Promise before disposing the app runtime. The runtime runs the finalizers that close the store and release the lock. */
   stop(): Promise<void> {
     this.stopping ??= this.closeLifetime();
     return this.stopping;

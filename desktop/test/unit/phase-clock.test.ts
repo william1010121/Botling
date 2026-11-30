@@ -34,9 +34,12 @@ describe("PhaseClock", () => {
 
 describe("withinBudget", () => {
   it("a close that never answers is left behind when the budget is used up (the stop goes on)", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const lines: string[] = [];
-    const result = withinBudget(Date.now() + 5_000, "sessions", () => new Promise<void>(() => undefined), (line) => lines.push(line));
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const result = withinBudget(Date.now() + 5_000, "sessions", () => new Promise<void>(() => markStarted()), (line) => lines.push(line));
+    await started;
     await vi.advanceTimersByTimeAsync(4_999);
     expect(lines).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
@@ -45,9 +48,15 @@ describe("withinBudget", () => {
   });
 
   it("a close that finishes in time is waited for and the budget timer does not stay", async () => {
-    vi.useFakeTimers();
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
     const lines: string[] = [];
-    const result = withinBudget(Date.now() + 5_000, "pairing", () => new Promise<void>((resolve) => setTimeout(resolve, 300)), (line) => lines.push(line));
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => { markStarted = resolve; });
+    const result = withinBudget(Date.now() + 5_000, "pairing", () => new Promise<void>((resolve) => {
+      setTimeout(resolve, 300);
+      markStarted();
+    }), (line) => lines.push(line));
+    await started;
     await vi.advanceTimersByTimeAsync(300);
     expect(await result).toBe(true);
     expect(lines).toEqual([]);
@@ -65,7 +74,10 @@ describe("withinBudget", () => {
     expect(result).toBe(false);
     await new Promise((resolve) => setImmediate(resolve));
     expect(started).toBe(true);
-    expect(lines).toEqual(["stop: peer sessions was not waited for (the network budget was used up)"]);
+    expect(lines).toEqual([
+      "stop: peer sessions was not waited for (the network budget was used up)",
+      "stop: peer sessions failed after the network budget expired",
+    ]);
   });
 
   it("the budget is five seconds", () => { expect(NETWORK_STOP_BUDGET_MS).toBe(5_000); });
