@@ -5,9 +5,10 @@
 // interrupted too). Pressing one opens the list, grouped by those four and filtered
 // to the one pressed; pressing a task shows its last lines of output, which the app reads (`taskOutput`
 // action with the id of the message that started it, answered by `ccb.taskOutput`).
+import { formatDuration } from "../../desktop/src/contract/duration";
 import { post } from "./bridge";
 import { parseCronFields } from "./cron-fields";
-import { t, type Key } from "./i18n";
+import { language, t, type Key } from "./i18n";
 import type { TaskChipView } from "./types";
 
 let clock: () => number = () => Date.now();
@@ -88,16 +89,6 @@ export function resetTaskChips(): void {
   view.expanded = false;
   view.filter = "all";
   open.clear();
-}
-
-/** "45 sec", "3 min 12 sec", "1 h 5 min" (in the page's language). */
-export function elapsed(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  if (hours > 0) return t("tasks.elapsedHours", { h: hours, m: minutes });
-  if (minutes > 0) return t("tasks.elapsedMinutes", { m: minutes, s: seconds % 60 });
-  return t("tasks.elapsedSeconds", { s: seconds });
 }
 
 /** "in 45 sec", "in 20 min", "in 3 h 5 min", "in 2 days"; "due now" once it is time. */
@@ -235,7 +226,7 @@ type Running = { kind: string; started: number; fires: number | null; schedule: 
 function runningWords(item: Running, now: number): string {
   if (item.routine) return routineWords(item, now);
   if (item.kind === "wakeup" || item.kind === "cron") return scheduledWords(item.kind, item.fires, item.schedule, item.recurring, now);
-  return elapsed(now - item.started);
+  return formatDuration(now - item.started, { style: "exact", lang: language() });
 }
 
 function runningOf(task: TaskChipView): Running {
@@ -267,8 +258,8 @@ function status(task: TaskChipView, now: number): string {
   if (task.status === "completed" && (task.kind === "wakeup" || task.kind === "cron")) {
     return task.kind === "cron" && task.recurring !== false ? t("tasks.cronEnded", { when: describeCron(task.schedule ?? "") }) : t("tasks.fired");
   }
-  if (task.status === "completed") return task.ended != null ? elapsed(task.ended - task.started) : words;
-  const took = task.ended != null && task.status === "failed" ? ` · ${elapsed(task.ended - task.started)}` : "";
+  if (task.status === "completed") return task.ended != null ? formatDuration(task.ended - task.started, { style: "exact", lang: language() }) : words;
+  const took = task.ended != null && task.status === "failed" ? ` · ${formatDuration(task.ended - task.started, { style: "exact", lang: language() })}` : "";
   return `${words}${took}`;
 }
 
