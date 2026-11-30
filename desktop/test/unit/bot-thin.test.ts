@@ -258,7 +258,7 @@ describe("the constructor's worker restore is BotWorkers.restoreAtStart", () => 
     const order: string[] = [];
     vi.spyOn(BotWorkers.prototype, "projectLedgerAtStart").mockImplementation(() => { order.push("projectLedgerAtStart"); });
     vi.spyOn(SubagentBook.prototype, "stopRunning").mockImplementation(() => { order.push("stopRunning"); return false; });
-    vi.spyOn(BotWorkers.prototype, "ensureClaudeWorkers").mockImplementation((() => { order.push("ensureClaudeWorkers"); return fake<ClaudeWorkers>({ redeliver: () => { order.push("redeliver"); } }); });
+    vi.spyOn(BotWorkers.prototype, "ensureClaudeWorkers").mockImplementation(() => { order.push("ensureClaudeWorkers"); return fake<ClaudeWorkers>({ redeliver: () => { order.push("redeliver"); } }); });
     make(order, { files: { "worker-ledger.json": "[]" } });
     expect(order).toEqual(["projectLedgerAtStart", "stopRunning", "ensureClaudeWorkers"]);
     await until(() => order.includes("redeliver"), { what: "the report to be handed over again" });
@@ -268,7 +268,7 @@ describe("the constructor's worker restore is BotWorkers.restoreAtStart", () => 
   it("claude with only claude-workers.json counts the same; with neither file no Claude workers are made", () => {
     const order: string[] = [];
     vi.spyOn(BotWorkers.prototype, "projectLedgerAtStart").mockImplementation(() => { order.push("projectLedgerAtStart"); });
-    vi.spyOn(BotWorkers.prototype, "ensureClaudeWorkers").mockImplementation((() => { order.push("ensureClaudeWorkers"); return fake<ClaudeWorkers>({ redeliver() {} }); });
+    vi.spyOn(BotWorkers.prototype, "ensureClaudeWorkers").mockImplementation(() => { order.push("ensureClaudeWorkers"); return fake<ClaudeWorkers>({ redeliver() {} }); });
     make(order, { files: { "claude-workers.json": "{}" } });
     expect(order).toEqual(["projectLedgerAtStart", "ensureClaudeWorkers"]);
     order.length = 0;
@@ -279,7 +279,7 @@ describe("the constructor's worker restore is BotWorkers.restoreAtStart", () => 
   it("a codex bot never makes Claude workers, whatever files it has", () => {
     const order: string[] = [];
     vi.spyOn(BotWorkers.prototype, "projectLedgerAtStart").mockImplementation(() => { order.push("projectLedgerAtStart"); });
-    vi.spyOn(BotWorkers.prototype, "ensureClaudeWorkers").mockImplementation((() => { order.push("ensureClaudeWorkers"); return fake<ClaudeWorkers>({ redeliver() {} }); });
+    vi.spyOn(BotWorkers.prototype, "ensureClaudeWorkers").mockImplementation(() => { order.push("ensureClaudeWorkers"); return fake<ClaudeWorkers>({ redeliver() {} }); });
     make(order, { engine: "codex", files: { "worker-ledger.json": "[]", "claude-workers.json": "{}" } });
     expect(order).toEqual(["projectLedgerAtStart"]);
   });
