@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Core } from "../../src/core/server";
 import { Bot } from "../../src/core/bot";
 import { MAIN_BOT_ID } from "../../src/core/store/records";
-import { coreAgentsInternals } from "../helpers/typed-fakes";
+import { coreAgentsInternals } from "../helpers/typed-fakes-a";
 import { fixture, messages, notices, OTHER, PROJECT, relays, rows, stubTurns, turns, W1, W2 } from "../agent-owner-fake";
 
 const opened: Core[] = [];
