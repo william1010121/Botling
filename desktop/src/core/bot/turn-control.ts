@@ -12,6 +12,7 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { ContractError, type Event, type ResultOf } from "../../contract";
+import { capabilitiesOf } from "../agent/capabilities";
 import type { CommandState } from "../agent/stream";
 import type { Bot, Status } from "../bot";
 import { archiveLine, reportNote } from "../briefing";
@@ -558,11 +559,11 @@ export class TurnControl {
   /** `Bot.reportFinishedSubagents`: the bot answered a finished subagent's news with nothing. */
   reportFinished(ids: string[]) {
     // Codex: a worker's report turn is on its way (or under way); it says what came of it.
-    if ((this.engine === "codex" || this.engine === "agy") && this.managedPending) return this.next();
+    if (capabilitiesOf(this.engine).workersRunIn === "head" && this.managedPending) return this.next();
     const moved = this.options.agents?.movedOut(this.engine);
     const finished = [...new Set(ids)].filter((id) => !moved?.has(id)).map((id) => this.subagents.get(id)).filter((subagent): subagent is SubagentRecord => !!subagent && subagent.status !== "running");
     const ask = finished.filter((subagent) => !this.reportAsked.has(subagent.id));
-    if (ask.length && this.engine === "claude" && this.head?.running && !this.queue.length) {
+    if (ask.length && capabilitiesOf(this.engine).nativeSubagents && this.head?.running && !this.queue.length) {
       for (const subagent of ask) this.reportAsked.add(subagent.id);
       const turn = this.newTurn("app", reportNote(ask), null);
       turn.ended = ask.map((subagent) => subagent.id);
