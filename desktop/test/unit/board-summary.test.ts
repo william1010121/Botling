@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { readChatCss } from "../../../Web/test/helpers/chat-css";
 import { DecorationLayer, type DecorationRenderer, type PlacedContext } from "../../../Web/src/decorations";
 import { ASK_LIMIT_MS, boardMode, resetBoardAsks, setBoardMode } from "../../../Web/src/board-summary";
+import { parseCss } from "../helpers/css-rules";
 import { chatStyleOf } from "../../../Web/src/chat-style";
 import { dictionaries, setLanguage, t } from "../../../Web/src/i18n";
 import { firstRow, lastRow, nextRow, prevRow, rowsOf, unitId } from "../../../Web/src/rows";
@@ -1084,70 +1085,80 @@ describe("a stale summary: a second button asks again, the toggle is untouched",
 });
 
 describe("the stylesheet", () => {
-  const board = readFileSync(join(__dirname, "../../../Web/src/chat/07-notes-board.css"), "utf8");
-  const page = readFileSync(join(__dirname, "../../../Web/src/chat/01-page-and-messages.css"), "utf8");
   const css = readChatCss();
+  const rules = parseCss(css);
   const ON = "body.chat-board";
+  /** The declarations of every rule (outside `@media`) whose selector list has `selector`, later rules over earlier ones. */
+  const decl = (selector: string): Record<string, string> =>
+    Object.assign({}, ...rules.filter((rule) => rule.media === null && rule.selectors.includes(selector)).map((rule) => rule.decl));
+  const hasRule = (selector: string): boolean => rules.some((rule) => rule.media === null && rule.selectors.includes(selector));
 
   it("the switch is a zero-height list item before its board, on the board's top edge: the gap before the board is the same with it as without", () => {
-    const anchor = board.match(/\n(body\.chat-board #messages > \.board-tab) \{([^}]*)\}/);
-    expect(anchor, "a rule for the switch's anchor").not.toBeNull();
-    expect(anchor![2]).toMatch(/position: relative/);
-    expect(anchor![2]).toMatch(/height: 0/);
-    expect(anchor![2]).toMatch(/margin-bottom: calc\(-1 \* var\(--messages-gap\)\)/);
-    expect(page).toMatch(/#messages \{[^}]*--messages-gap: 14px;[^}]*gap: var\(--messages-gap\);/);
-    expect(board).toMatch(/body\.chat-board #messages > \.board-tab\[hidden\] \{ display: none; \}/);
+    const anchor = decl(`${ON} #messages > .board-tab`);
+    expect(hasRule(`${ON} #messages > .board-tab`), "a rule for the switch's anchor").toBe(true);
+    expect(anchor.position).toBe("relative");
+    expect(anchor.height).toBe("0");
+    expect(anchor["margin-bottom"]).toBe("calc(-1 * var(--messages-gap))");
+    const messages = decl("#messages");
+    expect(messages["--messages-gap"]).toBe("14px");
+    expect(messages.gap).toBe("var(--messages-gap)");
+    expect(decl(`${ON} #messages > .board-tab[hidden]`).display).toBe("none");
   });
 
   it("the button hangs over the board's top edge at its left (user, 2026-11-22: 「放到左邊」), and every rule of it is under `body.chat-board`", () => {
-    const button = board.match(/\n(body\.chat-board \.board-tab-button) \{([^}]*)\}/);
-    expect(button, "a rule for the button").not.toBeNull();
-    expect(button![2]).toMatch(/position: absolute/);
-    expect(button![2]).toMatch(/top: -\d+px/);
-    expect(button![2]).toMatch(/(?:^|[;\s])left: \d+px/);
-    expect(button![2]).not.toMatch(/(?:^|[;\s])right:/);
-    for (const selector of board.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/([^{}]+)\{/g)) {
-      for (const part of selector[1]!.split(",")) if (part.includes("board-tab")) expect(part.trim().startsWith(ON), part).toBe(true);
-    }
+    expect(hasRule(`${ON} .board-tab-button`), "a rule for the button").toBe(true);
+    const button = decl(`${ON} .board-tab-button`);
+    expect(button.position).toBe("absolute");
+    expect(button.top).toMatch(/^-\d+px$/);
+    expect(button.left).toMatch(/^\d+px$/);
+    expect(button).not.toHaveProperty("right");
+    const parts = rules.flatMap((rule) => rule.selectors).filter((part) => part.includes("board-tab"));
+    expect(parts.length).toBeGreaterThan(0);
+    for (const part of parts) expect(part.startsWith(ON), part).toBe(true);
   });
 
   it("the busy and failed states of the switch have their own lines under `body.chat-board`: a spinner that turns (the page's own `spin` keyframes), and the error colour", () => {
-    expect(board).toMatch(/body\.chat-board \.board-tab-button\[data-mode="busy"\][^{]*\{[^}]*cursor: progress/);
-    expect(board).toMatch(/body\.chat-board \.board-tab-spinner \{[^}]*animation: spin /);
-    expect(css).toMatch(/@keyframes spin \{/);
-    expect(board).toMatch(/body\.chat-board \.board-tab-button\[data-mode="failed"\] \{[^}]*color: var\(--error\)/);
+    expect(decl(`${ON} .board-tab-button[data-mode="busy"]`).cursor).toBe("progress");
+    expect(decl(`${ON} .board-tab-spinner`).animation).toMatch(/^spin /);
+    expect(css).toMatch(/@keyframes spin \{/); // parseCss skips @keyframes blocks
+    expect(decl(`${ON} .board-tab-button[data-mode="failed"]`).color).toBe("var(--error)");
   });
 
   it("the second button sits beside the toggle on the board's edge, its own rules are under `body.chat-board`: stale takes the orange token (dark and light values in tokens.css), busy and failed are the toggle's", () => {
-    const redo = board.match(/\n(body\.chat-board \.board-tab-redo) \{([^}]*)\}/);
-    expect(redo, "a rule for the second button").not.toBeNull();
-    const left = Number(redo![2]!.match(/(?:^|[;\s])left: (\d+)px/)?.[1]);
-    const toggle = board.match(/\nbody\.chat-board \.board-tab-button \{([^}]*)\}/)!;
-    const toggleLeft = Number(toggle[1]!.match(/(?:^|[;\s])left: (\d+)px/)?.[1]);
-    const width = Number(toggle[1]!.match(/(?:^|[;\s])width: (\d+)px/)?.[1]);
+    expect(hasRule(`${ON} .board-tab-redo`), "a rule for the second button").toBe(true);
+    const left = parseInt(decl(`${ON} .board-tab-redo`).left ?? "", 10);
+    const toggle = decl(`${ON} .board-tab-button`);
+    const toggleLeft = parseInt(toggle.left ?? "", 10);
+    const width = parseInt(toggle.width ?? "", 10);
     // Beside it with a gap, not on it.
     expect(left).toBeGreaterThan(toggleLeft + width);
-    expect(board).toMatch(/body\.chat-board \.board-tab-redo\[data-mode="stale"\] \{[^}]*color: var\(--orange-text\)/);
-    const tokens = readFileSync(join(__dirname, "../../../Web/src/tokens.css"), "utf8");
-    expect(tokens.match(/--orange-text:/g)!.length).toBeGreaterThanOrEqual(2);
+    expect(decl(`${ON} .board-tab-redo[data-mode="stale"]`).color).toBe("var(--orange-text)");
+    // The dark and the light value of the token are both defined (two rules carry it).
+    const tokens = parseCss(readFileSync(join(__dirname, "../../../Web/src/tokens.css"), "utf8"));
+    expect(tokens.filter((rule) => "--orange-text" in rule.decl).length).toBeGreaterThanOrEqual(2);
     // The busy and failed looks come from the toggle's rules (the second button carries its class), so they are not written twice.
-    expect(board).toMatch(/body\.chat-board \.board-tab-button\[data-mode="failed"\] \{[^}]*color: var\(--error\)/);
+    expect(decl(`${ON} .board-tab-button[data-mode="failed"]`).color).toBe("var(--error)");
   });
 
   it("the old footer button, \"Summarize N replies\" under a span's last reply, is away in the notes board style by a rule of this file (its plugin's own sheet hides it too); Bubble is not touched", () => {
-    expect(board).toMatch(/body\.chat-board \.interval-summary-trigger \{ display: none; \}/);
+    expect(decl(`${ON} .interval-summary-trigger`).display).toBe("none");
     // Nothing outside `body.chat-board` is written for it here: the Bubble style's sheet is the plugin's.
-    expect(css.replace(/body\.chat-board \.interval-summary-trigger/g, "")).not.toMatch(/interval-summary-trigger/);
+    const outside = rules.flatMap((rule) => rule.selectors).filter((part) => part.includes("interval-summary-trigger") && !part.startsWith(`${ON} .interval-summary-trigger`));
+    expect(outside).toEqual([]);
   });
 
   it("a hidden decoration is away even though its own plugin gives it a display", () => {
-    expect(css).toMatch(/\.decoration-extra\[hidden\] \{ display: none; \}/);
+    expect(decl(".decoration-extra[hidden]").display).toBe("none");
   });
 
   it("the board itself is as it was: one height cap, its own scroll, `.board-empty` takes no room (the original content is the board now)", () => {
-    expect(board).toMatch(/body\.chat-board #messages > \.board \{[^}]*max-height: var\(--board-max\);[^}]*overflow-y: auto;/);
-    expect(board).toMatch(/body\.chat-board #messages > \.board\.board-empty \{ display: contents; \}/);
-    expect([...board.matchAll(/max-height\s*:\s*([^;}]*)/g)].map((match) => match[1]!.trim())).toEqual(["var(--board-max)"]);
+    const board = decl(`${ON} #messages > .board`);
+    expect(board["max-height"]).toBe("var(--board-max)");
+    expect(board["overflow-y"]).toBe("auto");
+    expect(decl(`${ON} #messages > .board.board-empty`).display).toBe("contents");
+    // No other rule that styles the board (or its switch) caps a height.
+    const capped = rules.filter((rule) => rule.decl["max-height"] !== undefined && rule.selectors.some((part) => part.startsWith(`${ON} #messages > .board`) || part.includes("board-tab")));
+    expect(capped.map((rule) => rule.decl["max-height"])).toEqual(["var(--board-max)"]);
   });
 });
 
