@@ -6,6 +6,10 @@ import type { Client } from "../../src/renderer/client";
 import type { Bot } from "../../src/core/bot";
 import type { AgentHead, Turn } from "../../src/core/bot/types";
 import type { WorkerLedgerRecord } from "../../src/core/worker-core/ledger";
+import type { AgyConfig } from "../../src/core/agent/agy";
+import type { AgyWorkerHead, AgyWorkers } from "../../src/core/agent/agy-workers";
+import type { CodexItem } from "../../src/core/agent/codex";
+import type { HeadHandlers } from "../../src/core/agent/head";
 import type { Engine } from "../../src/core/heads";
 import type { Core } from "../../src/core/server";
 
@@ -56,4 +60,12 @@ export function forceEngine(bot: Bot, engine: Engine): void {
 
 export function botInternals(bot: Bot): BotInternals {
   return foreign<BotInternals>(bot);
+}
+
+/** `AgyWorkers.adapter` is `private`; a test that wraps the head factory (to add `offerInsert`) goes through it. */
+export interface AgyWorkersInternals {
+  adapter: { factory: (config: AgyConfig, handlers: Omit<HeadHandlers, "onItem"> & { onItem(item: CodexItem): void }) => AgyWorkerHead };
+}
+export function agyWorkersInternals(workers: AgyWorkers): AgyWorkersInternals {
+  return foreign<AgyWorkersInternals>(workers);
 }
