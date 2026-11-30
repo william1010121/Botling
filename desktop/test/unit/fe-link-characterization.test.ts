@@ -199,6 +199,14 @@ async function attach(r: Rig, welcomeOver: Partial<Extract<Message, { t: "welcom
   r.seen();
 }
 
+function reconnect(r: Rig): void {
+  r.wire.drop();
+  r.clock.advance(250);
+  r.wire.open();
+  r.wire.deliver(welcome());
+  r.wire.deliver(snapOf(SRV_STREAM, SRV_LOG));
+}
+
 // ---------------------------------------------------------------------------------------------
 
 describe("hello and welcome", () => {
@@ -699,6 +707,55 @@ describe("a closed connection and the reconnect (§13.3, D18)", () => {
     expect(r.storage.snapshot().items).toEqual([]);
   });
 
+  it("K1 stop clears the pending marker, offline and reconnect timers", async () => {
+    const r = await rig();
+    await attach(r);
+    await r.link.submit(BOT, react("m1"));
+    r.wire.drop();
+    const tasks = r.clock["tasks"];
+    expect(tasks.size).toBeGreaterThan(0);
+    await r.link.stop();
+    expect(tasks.size).toBe(0);
+  });
+
+  it("K3 concurrent close calls release storage once", async () => {
+    const r = await rig();
+    const close = vi.spyOn(r.storage, "close");
+    await Promise.all([r.link.close(), r.link.close()]);
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("K5 a submit that finishes after stop does not emit pending or schedule a marker", async () => {
+    const r = await rig();
+    await attach(r);
+    let release!: () => void;
+    const write = new Promise<void>((resolve) => { release = resolve; });
+    r.storage.gate = () => write;
+    const submitted = r.link.submit(BOT, react("m1"));
+    const stopping = r.link.stop();
+    r.seen();
+    release();
+    await submitted;
+    await stopping;
+    expect(r.seen()).toEqual([]);
+    expect(r.clock["tasks"].size).toBe(0);
+  });
+
+  it("K6 a reentrant replacement survives the previous session's scheduled reconnect", async () => {
+    const r = await rig();
+    await attach(r);
+    const second = new Wire();
+    r.link.on((event) => {
+      if (event.type === "attached" && !event.attached) r.link.replaceSocket(second.dial);
+    });
+    r.wire.drop();
+    expect(second.dials).toBe(1);
+    const replacement = second.last;
+    r.clock.advance(250);
+    expect(second.dials).toBe(1);
+    expect(replacement.closedByFe).toBe(false);
+  });
+
   it("start() twice dials once; replaceSocket before start does nothing", async () => {
     const r = await rig({ start: false });
     r.link.replaceSocket();
@@ -960,6 +1017,44 @@ describe("commands and the via of N1 (§11, D49, D53)", () => {
     r.wire.deliver(resultOf(confirmed.slot, { kind: "applied" }));
     await flush();
     expect(r.events.filter((line) => line === "outcome bot:b1#1 applied")).toHaveLength(1);
+  });
+
+  it.each(["outcome", "skip"] as const)("P1 replays the same slot when persisting its %s failed", async (type) => {
+    const r = await rig();
+    await attach(r);
+    const item = await r.link.submit(BOT, react("m1"));
+    r.wire.take();
+    const write = r.storage.write.bind(r.storage);
+    vi.spyOn(r.storage, "write").mockImplementation(async (ops) => {
+      if (ops.some((op) => op.op === "put" && op.item.outcome)) throw new Error("disk full");
+      await write(ops);
+    });
+    if (type === "outcome") r.wire.deliver(resultOf(item.slot, { kind: "applied" }));
+    else r.wire.deliver(batchOf([entry(1, "cmd.skipped", { origin: DEVICE, originEpoch: EPOCH, target: BOT, from: 1, to: 1 })], H(0)));
+    await flush();
+    expect(r.events).toContain("error disk full");
+    reconnect(r);
+    expect(r.wire.take().filter((line) => line.startsWith("cmd "))).toEqual([`cmd bot:b1#1 inc=${SRV_LOG} floor=1`]);
+  });
+
+  it("O3 reconnect excludes a skipped slot while its skip is being written", async () => {
+    const r = await rig();
+    await attach(r);
+    await r.link.submit(BOT, react("m1"));
+    await r.link.submit(BOT, react("m2"));
+    r.wire.take();
+    let release!: () => void;
+    const write = new Promise<void>((resolve) => { release = resolve; });
+    r.storage.gate = () => write;
+    try {
+      r.wire.deliver(batchOf([entry(1, "cmd.skipped", { origin: DEVICE, originEpoch: EPOCH, target: BOT, from: 1, to: 1 })], H(0)));
+      reconnect(r);
+      expect(r.wire.take().filter((line) => line.startsWith("cmd "))).toEqual([`cmd bot:b1#2 inc=${SRV_LOG} floor=1`]);
+    } finally {
+      release();
+    }
+    await flush();
+    expect(r.link.pending(BOT)[0]?.state).toBe("not sent");
   });
 
   it("a retry queued before a confirmation cannot resend the confirmed slot", async () => {

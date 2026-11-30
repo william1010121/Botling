@@ -177,6 +177,7 @@ const SHELL_OPS: Record<string, AppOp> = {
   "shell.screenshot": "screenshot", "shell.browser": "browser", "shell.install": "installRelease", "shell.quit": "quit",
 };
 const LAUNCH_EVERY_MS = 10_000;
+const STOP_TIMEOUT_MS = 3_000;
 
 /** The client main.ts made (one per window process): content-install.ts asks the server through it. */
 let active: ServerClient | null = null;
@@ -188,6 +189,8 @@ export class ServerClient {
   private opening: Promise<void> | null = null;
   private lifetime: Scope.Closeable | null = null;
   private closing: Promise<void> | null = null;
+  private stopping: Promise<void> | null = null;
+  private restartRequested = false;
   private counter = 0;
   private lastLaunch = -Infinity;
   private stopped = false;
@@ -221,9 +224,13 @@ export class ServerClient {
 
   /** Opens the link (the window starts at once; the renderer shows "connecting" until the server answers). */
   start(): void {
+    if (this.stopped && (this.opening || this.closing)) {
+      this.restartRequested = true;
+      return;
+    }
     if (this.link || this.opening) return;
     this.stopped = false;
-    this.closing = null;
+    this.stopping = null;
     const scope = Scope.makeUnsafe();
     this.lifetime = scope;
     this.opening = runPromise(Scope.provide(this.open(), scope)).catch(async (error) => {
@@ -231,12 +238,14 @@ export class ServerClient {
       this.options.audit(`server link did not open: ${String((error as Error)?.message ?? error)}`);
     }).finally(() => {
       this.opening = null;
-      if (this.stopped) this.lifetime = null;
+      this.restartIfRequested();
     });
   }
 
   /** Waits for `start()`'s link to be open (tests). */
-  async ready(): Promise<void> { await this.opening; }
+  async ready(): Promise<void> {
+    while (this.opening || (this.restartRequested && this.closing)) await (this.opening ?? this.closing);
+  }
 
   private readonly open = Effect.fn("desktop.serverClient.open")({ self: this }, function* () {
     // The storage factory and initial durable write cannot be cancelled. A late acquisition into a
@@ -360,6 +369,7 @@ export class ServerClient {
     if (!app) answer = { ok: false, error: "This window cannot do that." };
     else {
       const input: Record<string, string> = op === "browser" && args?.request !== undefined ? { request: args.request } : {};
+      if (this.stopped) return;
       answer = yield* fromPromise(() => app.call(this.options, op, input)).pipe(Effect.catch((error) =>
         Effect.succeed({ ok: false, error: String((error as Error)?.message ?? error) }),
       ));
@@ -392,12 +402,41 @@ export class ServerClient {
 
   /** The window closes; botlingd keeps running (bots go on working without a window). */
   async stop(): Promise<void> {
+    this.restartRequested = false;
+    if (this.stopped) { await this.stopping; return; }
     this.stopped = true;
-    if (this.lifetime) await this.release(this.lifetime);
+    this.link = null;
+    this.adapter = null;
+    const scope = this.lifetime;
+    this.lifetime = null;
+    if (scope) await (this.stopping = this.waitForRelease(this.release(scope)));
+  }
+
+  private async waitForRelease(release: Promise<void>): Promise<void> {
+    const clock = this.clock;
+    let timer: unknown;
+    try {
+      const completed = await Promise.race([
+        release.then(() => true),
+        new Promise<false>((resolve) => { timer = clock.setTimeout(() => resolve(false), STOP_TIMEOUT_MS); }),
+      ]);
+      if (!completed) this.options.audit("server link shutdown timed out");
+    } finally {
+      if (timer !== undefined) clock.clearTimeout(timer);
+    }
   }
 
   private release(scope: Scope.Closeable): Promise<void> {
-    return this.closing ??= Effect.runPromise(Scope.close(scope, Exit.void));
+    return this.closing ??= Effect.runPromise(Scope.close(scope, Exit.void)).finally(() => {
+      this.closing = null;
+      this.restartIfRequested();
+    });
+  }
+
+  private restartIfRequested(): void {
+    if (!this.restartRequested || this.opening || this.closing) return;
+    this.restartRequested = false;
+    this.start();
   }
 
   /** The restart checkpoint lived in the 2.x core; botlingd keeps its own work across window restarts. */
