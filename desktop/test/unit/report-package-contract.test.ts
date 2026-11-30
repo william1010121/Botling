@@ -46,6 +46,10 @@ describe("report package content", () => {
     expect(freeGuide).toContain("實驗結果");
     expect(freeGuide).toContain("放在正文");
     expect(freeGuide).toContain("$$");
+    expect(freeGuide).toContain("絕不臆測歸因");
+    expect(freeGuide).toContain("分開已驗證的事實與推論");
+    expect(freeGuide).toContain("不宣稱沒做過的驗證");
+    expect(freeGuide).toContain("省略例行免責聲明");
   });
 });
 

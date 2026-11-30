@@ -1,12 +1,17 @@
+import * as fs from "node:fs";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { brotliCompressSync } from "node:zlib";
 import { describe, expect, it, vi } from "vitest";
 import { runCli } from "../../builtin-plugins/botling.report/src/build-cli";
-import { preparePlotlyFigure, MAX_FIGURE_BYTES } from "../../builtin-plugins/botling.report/src/lib/plotly-figure";
+import { preparePlotlyFigure, MAX_FIGURE_BYTES, type PlotlyRenderResult } from "../../builtin-plugins/botling.report/src/lib/plotly-figure";
+import { runBuildReportCommand } from "../../src/main-v3/report-cli";
 import { createPlotlyRenderer } from "../../src/main-v3/report-plotly";
 import { desktop, tempDir } from "../helpers";
+
+vi.mock("node:fs", async (original) => ({ ...await original<typeof fs>() }));
+const realFs = await vi.importActual<typeof fs>("node:fs");
 
 const PLUGIN = join(desktop, "builtin-plugins", "botling.report");
 const FIGURE = JSON.stringify({ data: [{ type: "bar", x: ["甲"], y: [7] }], layout: { width: 640 } });
@@ -23,10 +28,49 @@ function setup() {
   writeFileSync(body, '<main class="rp"><h1>圖表</h1><div class="fg" data-plotly="figure.json" aria-label="比較"></div></main>');
   const stdout = vi.fn();
   const stderr = vi.fn();
-  const run = (args: string[], render?: (json: string) => Promise<string>) => runCli(
+  const run = (args: string[], render?: (json: string) => Promise<PlotlyRenderResult>) => runCli(
     [...args, "--shell", join(PLUGIN, "skills", "report", "shell.html"), "--json"], { stdout, stderr }, render,
   );
   return { dir, body, out, stdout, run };
+}
+
+function mockHost() {
+  const plugin = tempDir("report-plotly-host");
+  mkdirSync(join(plugin, "assets"));
+  writeFileSync(join(plugin, "assets", "plotly.min.js.br"), brotliCompressSync("void 0;"));
+  const ready = vi.fn(async () => {});
+  const destroy = vi.fn();
+  const loadURL = vi.fn(async (_url: string) => {});
+  const chart = { replaceChildren: vi.fn() };
+  const Plotly = {
+    newPlot: vi.fn(async () => {}),
+    toImage: vi.fn(async () => "data:image/svg+xml," + encodeURIComponent("<svg/>")),
+    purge: vi.fn(),
+  };
+  const executeJavaScript = vi.fn(async (code: string) => runInNewContext(code, {
+    Plotly, Error, document: { getElementById: () => chart },
+  }) as unknown);
+  const setWindowOpenHandler = vi.fn<(handler: () => { action: string }) => void>();
+  const on = vi.fn<(event: string, handler: (event: { preventDefault(): void }) => void) => void>();
+  const initWindow = vi.fn<(options: Electron.BrowserWindowConstructorOptions) => void>();
+  class Window {
+    constructor(options: Electron.BrowserWindowConstructorOptions) { initWindow(options); }
+    loadURL = loadURL;
+    webContents = { executeJavaScript, setWindowOpenHandler, on };
+    destroy = destroy;
+    isDestroyed = () => false;
+  }
+  type BeforeRequest = (details: { url: string }, reply: (result: { cancel: boolean }) => void) => void;
+  const onBeforeRequest = vi.fn<(listener: BeforeRequest) => void>();
+  const setPermissionRequestHandler = vi.fn();
+  const setPermissionCheckHandler = vi.fn<(handler: () => boolean) => void>();
+  const fromPartition = vi.fn(() => ({
+    webRequest: { onBeforeRequest }, setPermissionRequestHandler, setPermissionCheckHandler,
+  }));
+  const electron = { app: { whenReady: ready }, BrowserWindow: Window, session: { fromPartition } };
+  const renderer = createPlotlyRenderer(electron as unknown as Parameters<typeof createPlotlyRenderer>[0], plugin);
+  return { renderer, destroy, chart, Plotly, executeJavaScript, fromPartition, initWindow, loadURL,
+    onBeforeRequest, setWindowOpenHandler, setPermissionCheckHandler, setPermissionRequestHandler, on };
 }
 
 describe("offline Plotly reports", () => {
@@ -102,51 +146,181 @@ describe("offline Plotly reports", () => {
   it.each([
     ['{"data":[{"type":"bar","__proto__":{}}],"layout":{}}', "reserved object key"],
     ['{"data":[{"type":"bar","constructor":{}}],"layout":{}}', "reserved object key"],
+    ['{"data":[{"type":"bar","prototype":{}}],"layout":{}}', "reserved object key"],
     ['{"data":[{"type":"scattergl"}],"layout":{}}', "unsupported trace type"],
     ['{"data":[],"layout":{}}', "nonempty data array"],
     ['{"data":[{}],"layout":{"images":[]}}', "static inline data only"],
     ['{"data":[{}],"layout":{},"frames":[]}', "static inline data only"],
     ['{"data":[{}],"layout":{"width":1601}}', "between 120 and 1600"],
+    ['{"data":[{}],"layout":{"width":119}}', "between 120 and 1600"],
+    ['{"data":[{}],"layout":{"width":640.5}}', "between 120 and 1600"],
     ['{', "invalid Plotly figure JSON"],
   ])("rejects invalid or unsupported specs (%s)", (input, error) => {
     expect(() => preparePlotlyFigure(input)).toThrow(error);
   });
 
-  it("uses one hidden, offline Chromium window and passes JSON as data to Plotly SVG export", async () => {
-    const plugin = tempDir("report-plotly-host");
-    mkdirSync(join(plugin, "assets"));
-    writeFileSync(join(plugin, "assets", "plotly.min.js.br"), brotliCompressSync("void 0;"));
-    const ready = vi.fn(async () => {});
-    const destroy = vi.fn();
-    const loadURL = vi.fn(async (_url: string) => {});
-    const chart = { replaceChildren: vi.fn() };
-    const Plotly = {
-      newPlot: vi.fn(),
-      toImage: vi.fn(async () => "data:image/svg+xml," + encodeURIComponent("<svg/>")),
-      purge: vi.fn(),
-    };
-    const executeJavaScript = vi.fn(async (code: string) => runInNewContext(code, {
-      Plotly, document: { getElementById: () => chart },
-    }) as unknown);
-    const setWindowOpenHandler = vi.fn<(handler: () => { action: string }) => void>();
-    const on = vi.fn<(event: string, handler: (event: { preventDefault(): void }) => void) => void>();
-    const initWindow = vi.fn<(options: Electron.BrowserWindowConstructorOptions) => void>();
-    class Window {
-      constructor(options: Electron.BrowserWindowConstructorOptions) { initWindow(options); }
-      loadURL = loadURL;
-      webContents = { executeJavaScript, setWindowOpenHandler, on };
-      destroy = destroy;
-      isDestroyed = () => false;
+  it("preserves the report template over a supplied figure template", () => {
+    const prepared = preparePlotlyFigure('{"data":[{}],"layout":{"template":{"layout":{"font":{"size":1}}}}}');
+    expect(JSON.parse(prepared).layout.template.layout.font).toMatchObject({ size: 14, color: "#1C1C1F" });
+  });
+
+  it("reports a single bounded figure error and still renders the following chart", async () => {
+    const { body, out, run, stdout } = setup();
+    const twoFigures = readFileSync(body, "utf8").replace("</main>",
+      '<div class="fg" data-plotly="figure.json" aria-label="第二張"></div></main>');
+    writeFileSync(body, twoFigures);
+    const render = vi.fn(async (_figure: string): Promise<PlotlyRenderResult> => ART);
+    render.mockResolvedValueOnce({ figureError: "bad\n\u001b\u2028\u202e trace " + "字".repeat(250) + "unwanted" });
+    expect(await run([body, out], render)).toBe(1);
+    const report = JSON.parse(stdout.mock.lastCall![0]);
+    expect(report.errors).toEqual(['Plotly figure "figure.json" failed: bad  trace ' + '字'.repeat(189)]);
+    expect(report.stats.charts).toBe(1);
+    expect(render).toHaveBeenCalledTimes(2);
+    expect(fs.existsSync(out)).toBe(false);
+  });
+
+  it.each(["inode", "realpath", "size"] as const)("refuses an asset changed after open (%s)", async (change) => {
+    const { dir, body, out, run, stdout } = setup();
+    const asset = join(dir, "figure.json");
+    const replacement = join(dir, "replacement.json");
+    const render = vi.fn(async () => ART);
+    const checked = change === "realpath" ? join(dir, "old.json") : asset;
+    if (change === "realpath") {
+      fs.renameSync(asset, checked);
+      fs.symlinkSync(checked, asset);
+      writeFileSync(replacement, FIGURE);
     }
-    type BeforeRequest = (details: { url: string }, reply: (result: { cancel: boolean }) => void) => void;
-    const onBeforeRequest = vi.fn<(listener: BeforeRequest) => void>();
-    const setPermissionRequestHandler = vi.fn();
-    const setPermissionCheckHandler = vi.fn<(handler: () => boolean) => void>();
-    const fromPartition = vi.fn(() => ({
-      webRequest: { onBeforeRequest }, setPermissionRequestHandler, setPermissionCheckHandler,
+    const checkedPath = realFs.realpathSync.native(checked);
+    let openedAsset: number | undefined;
+    const stat = change === "size" ? vi.spyOn(fs, "fstatSync").mockImplementation((fd) => {
+      const snapshot = realFs.fstatSync(fd);
+      if (fd === openedAsset) realFs.appendFileSync(checked, " ");
+      return snapshot;
+    }) : undefined;
+    const open = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+      const fd = realFs.openSync(path, flags, mode);
+      if (path === checkedPath) {
+        openedAsset = fd;
+        if (change !== "size") {
+          realFs.renameSync(asset, asset + ".bak");
+          if (change === "inode") realFs.writeFileSync(asset, FIGURE);
+          else realFs.symlinkSync(replacement, asset);
+        }
+      }
+      return fd;
+    });
+    try {
+      expect(await run([body, out], render)).toBe(1);
+      expect(JSON.parse(stdout.mock.lastCall![0]).errors).toEqual(['Plotly figure changed while it was read: "figure.json"']);
+      expect(render).not.toHaveBeenCalled();
+    } finally {
+      open.mockRestore();
+      stat?.mockRestore();
+    }
+  });
+
+  it.skipIf(!realFs.constants.O_NOFOLLOW)("does not open a symlink swapped in just before open", async () => {
+    const { dir, body, out, run } = setup();
+    const asset = join(realFs.realpathSync.native(dir), "figure.json");
+    const external = join(tempDir("plotly-swap-external"), "external.json");
+    writeFileSync(external, FIGURE);
+    let attempted = false;
+    let opened = false;
+    const spy = vi.spyOn(fs, "openSync").mockImplementation((path, flags, mode) => {
+      if (path !== asset) return realFs.openSync(path, flags, mode);
+      attempted = true;
+      realFs.renameSync(asset, asset + ".bak");
+      realFs.symlinkSync(external, asset);
+      const fd = realFs.openSync(path, flags, mode);
+      opened = true;
+      return fd;
+    });
+    try {
+      expect(await run([body, out], vi.fn(async () => ART))).toBe(1);
+      expect(attempted).toBe(true);
+      expect(opened).toBe(false);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("closes the renderer if the plugin command throws and passes the selected plugin directory and callback", async () => {
+    const built = tempDir("plotly-report-cli");
+    const plugin = join(built, "botling.report");
+    mkdirSync(plugin);
+    writeFileSync(join(plugin, "package.json"), JSON.stringify({
+      name: "botling.report", version: "1.0.0", ccb: {
+        contributes: { agentCommands: [{ id: "botling.report.build", flag: "--build-report", script: "build-report.cjs", docs: "skills/report/guide.md" }] },
+      },
     }));
-    const electron = { app: { whenReady: ready }, BrowserWindow: Window, session: { fromPartition } };
-    const renderer = createPlotlyRenderer(electron as unknown as Parameters<typeof createPlotlyRenderer>[0], plugin);
+    writeFileSync(join(plugin, "build-report.cjs"), `exports.runCli = async (_args, _io, render) => {
+      if (await render("figure") !== "rendered") throw Error("renderer missing");
+      throw Error("plugin failed after rendering");
+    };`);
+    const render = vi.fn(async (_figure: string) => "rendered");
+    const close = vi.fn();
+    const factory = vi.fn(() => ({ render, close }));
+    await expect(runBuildReportCommand([], built, {}, { stdout: vi.fn(), stderr: vi.fn() }, factory))
+      .rejects.toThrow("plugin failed after rendering");
+    expect(factory).toHaveBeenCalledWith(plugin);
+    expect(render).toHaveBeenCalledWith("figure");
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("destroys its window if startup fails after the window exists", async () => {
+    const { renderer, destroy, loadURL } = mockHost();
+    loadURL.mockRejectedValueOnce(new Error("startup failed"));
+    await expect(renderer.render(FIGURE)).rejects.toThrow("startup failed");
+    expect(destroy).toHaveBeenCalledOnce();
+  });
+
+  it("destroys its window if Chromium rejects a render request", async () => {
+    const { renderer, destroy, executeJavaScript } = mockHost();
+    await renderer.render(FIGURE);
+    executeJavaScript.mockRejectedValueOnce(new Error("renderer crashed"));
+    await expect(renderer.render(FIGURE)).rejects.toThrow("renderer crashed");
+    expect(destroy).toHaveBeenCalledOnce();
+  });
+
+  it("refuses other image formats and closes on an invalid renderer response", async () => {
+    const { renderer, destroy, Plotly } = mockHost();
+    Plotly.toImage.mockResolvedValueOnce("data:image/png,not-an-svg");
+    await expect(renderer.render(FIGURE)).rejects.toThrow("Plotly did not return an SVG");
+    expect(destroy).toHaveBeenCalledOnce();
+  });
+
+  it("clears a failed figure and reuses the window for the next render", async () => {
+    const { renderer, destroy, chart, Plotly } = mockHost();
+    Plotly.toImage.mockRejectedValueOnce(new Error("invalid trace inside Plotly"));
+    await expect(renderer.render(FIGURE)).resolves.toEqual({ figureError: "invalid trace inside Plotly" });
+    expect(Plotly.purge).toHaveBeenCalledOnce();
+    expect(chart.replaceChildren).toHaveBeenCalledOnce();
+    expect(destroy).not.toHaveBeenCalled();
+    await expect(renderer.render(FIGURE)).resolves.toBe("<svg/>");
+    renderer.close();
+  });
+
+  it("ends a stalled render at the 15 second deadline", async () => {
+    vi.useFakeTimers();
+    const { renderer, destroy, executeJavaScript } = mockHost();
+    try {
+      await renderer.render(FIGURE);
+      executeJavaScript.mockImplementationOnce(() => new Promise(() => {}));
+      const timeout = renderer.render(FIGURE).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(destroy).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(destroy).toHaveBeenCalledOnce();
+      expect(await timeout).toMatchObject({ message: "Plotly rendering timed out in Botling" });
+    } finally {
+      renderer.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses one hidden, offline Chromium window and passes JSON as data to Plotly SVG export", async () => {
+    const { renderer, destroy, chart, Plotly, fromPartition, initWindow, loadURL,
+      onBeforeRequest, setWindowOpenHandler, setPermissionCheckHandler, setPermissionRequestHandler, on } = mockHost();
     const text = '"); throw new Error("this is only text"); //';
     const input = JSON.stringify({ data: [{ text }], layout: { width: 640, height: 370 } });
     expect(await renderer.render(input)).toBe("<svg/>");
@@ -177,6 +351,7 @@ describe("offline Plotly reports", () => {
     });
     expect(Plotly.toImage).toHaveBeenCalledWith(chart, { format: "svg", width: 640, height: 370 });
     expect(Plotly.purge).toHaveBeenCalledTimes(2);
+    expect(chart.replaceChildren).toHaveBeenCalledTimes(2);
     renderer.close();
     renderer.close();
     expect(destroy).toHaveBeenCalledOnce();

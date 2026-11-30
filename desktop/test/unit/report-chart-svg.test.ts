@@ -111,7 +111,62 @@ describe("botling.report: kit chart SVGs embedded with data-chart", () => {
     expect(svg.svg).toContain("#bc7-hs .y{fill:url(#bc7-g)}");
     expect(svg.svg).not.toMatch(/@import|@font-face|@media|evil\.example|Times|fill:red/);
     expect(svg.themed).toBe(true);
+    expect(svg.removed).toContain("CSS at-rule");
     expect(svg.engine).toBe("hand");
+  });
+
+  it("escapes literal text and quotes in attributes without turning labels into elements", () => {
+    const raw = '<img/src=x/onerror=alert(1)>';
+    const encoded = '&lt;img/src=x/onerror=alert(1)>';
+    const { svg } = sanitizeChartSvg(`<svg><text title='標籤"甲'>${encoded} ${raw}</text></svg>`, "probe-");
+    expect(svg).toContain(`<text title="標籤&quot;甲">${encoded} ${encoded}</text>`);
+    expect(svg).not.toContain(raw);
+  });
+
+  it("refuses entity-encoded paint, external CSS functions and styles outside the SVG allowlist", () => {
+    const { svg } = sanitizeChartSvg(`<svg id="chart"><style>
+      #chart + .report{fill:blue}
+      .label{stroke:<broken;fill:green}
+    </style><path id="javascript:unsafe" fill="url&#40;https://e/x&#41;"
+        style="cursor:url(https://e/c);position:fixed;z-index:9999;stroke:blue"/></svg>`, "probe-");
+    expect(svg).not.toMatch(/https:|position:fixed|z-index|javascript:|fill:blue|<broken/);
+    expect(svg).toContain('style="stroke:blue"');
+    expect(svg).toContain("fill:green");
+  });
+
+  it("drops SVG-looking descendants of foreign and discarded elements", () => {
+    const { svg } = sanitizeChartSvg('<svg><foreignObject><rect id="foreign-child"/></foreignObject>' +
+      '<metadata><text id="metadata-child">hidden</text></metadata><text>visible</text></svg>', "probe-");
+    expect(svg).not.toMatch(/foreign-child|metadata-child|hidden/);
+    expect(svg).toContain("<text>visible</text>");
+  });
+
+  it("skips long brace-free style text and keeps the following valid rule", () => {
+    const withoutRules = "x".repeat(400_000);
+    const { svg } = sanitizeChartSvg(`<svg><style>${withoutRules}</style><style>.label{fill:blue}</style></svg>`, "probe-");
+    expect(svg).not.toContain(withoutRules);
+    expect(svg).toContain("#probe-root .label{fill:blue}");
+  });
+
+  it("scans a long CSS identifier with no function call", () => {
+    const identifier = "x".repeat(400_000);
+    const { svg } = sanitizeChartSvg(`<svg><style>.label{position:${identifier};fill:blue}</style></svg>`, "probe-");
+    expect(svg).toContain("#probe-root .label{fill:blue}");
+    expect(svg).not.toContain(identifier);
+  });
+
+  it("accepts a 4 MiB kit SVG and refuses an extra byte before sanitizing it", async () => {
+    const dir = tempDir("report-chart-cap");
+    const path = join(dir, "chart.svg");
+    const placeholder = '<div class="fg" data-chart="chart.svg" aria-label="Chart"></div>';
+    const svg = '<svg data-botling-chart="vega"><text fill="var(--text)">值</text></svg>';
+    const limit = svg.padEnd(svg.length + (4 * 1024 * 1024 - Buffer.byteLength(svg)));
+    writeFileSync(path, limit);
+    expect((await build(dir, placeholder)).ok).toBe(true);
+    writeFileSync(path, limit + " ");
+    const report = await build(dir, placeholder);
+    expect(report.ok).toBe(false);
+    expect(report.errors).toContain("chart exceeds 4194304 bytes");
   });
 
   it("keeps the page intact around broken markup and refuses files outside the body folder or without a twin", async () => {

@@ -1,4 +1,5 @@
 // A separate, in-memory Chromium session for the report CLI. Figure data never enters the app window.
+import type { PlotlyRenderResult } from "../../builtin-plugins/botling.report/src/lib/plotly-figure";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { brotliDecompressSync } from "node:zlib";
@@ -37,7 +38,7 @@ export function createPlotlyRenderer(
 
   return {
     close,
-    async render(figureJson: string): Promise<string> {
+    async render(figureJson: string): Promise<PlotlyRenderResult> {
       if (!win) {
         const plotly = brotliDecompressSync(readFileSync(join(pluginDir, "assets", "plotly.min.js.br"))).toString("utf8");
         await electron.app.whenReady();
@@ -79,9 +80,9 @@ export function createPlotlyRenderer(
         try {
           await Plotly.newPlot(chart, data, layout, { staticPlot: true, displayModeBar: false });
           return await Plotly.toImage(chart, { format: "svg", width: layout.width, height: layout.height });
-        } catch {
-          // Chromium's rejected executeJavaScript promise is reserved for a host failure.
-          return null;
+        } catch (error) {
+          // Only transport or host failures reject executeJavaScript.
+          return { figureError: error instanceof Error ? error.message.slice(0, 1024) : "" };
         } finally {
           Plotly.purge(chart);
           chart.replaceChildren();
@@ -90,7 +91,11 @@ export function createPlotlyRenderer(
         close();
         throw error;
       });
+      if (dataUrl && typeof dataUrl === "object" && "figureError" in dataUrl && typeof dataUrl.figureError === "string") {
+        return { figureError: dataUrl.figureError };
+      }
       if (typeof dataUrl !== "string" || !dataUrl.startsWith(SVG_URL)) {
+        close();
         throw new Error("Plotly did not return an SVG");
       }
       return decodeURIComponent(dataUrl.slice(SVG_URL.length));

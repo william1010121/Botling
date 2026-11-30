@@ -8,7 +8,7 @@ import { dirname, extname, resolve, sep } from "node:path";
 import { mathCss, typesetHtml } from "./lib/math";
 import { renderDiagram } from "./diagram";
 import { sanitizeChartSvg } from "./lib/chart-svg";
-import { MAX_FIGURE_BYTES, preparePlotlyFigure, themePlotlyPaint } from "./lib/plotly-figure";
+import { MAX_FIGURE_BYTES, preparePlotlyFigure, themePlotlyPaint, type PlotlyRenderResult } from "./lib/plotly-figure";
 import { handwritingCss } from "./lib/handwriting";
 import { SKETCH_CSS } from "./lib/sketch";
 
@@ -182,7 +182,7 @@ export interface BuildReportOptions {
   bodyPath: string;
   shellPath: string;
   strict?: boolean;
-  renderPlotly?: (figureJson: string) => Promise<string>;
+  renderPlotly?: (figureJson: string) => Promise<PlotlyRenderResult>;
 }
 
 export interface BuildReportResult {
@@ -278,7 +278,7 @@ export async function buildReport(opts: BuildReportOptions): Promise<BuildReport
       if (checked.error || !checked.path) { addErr(checked.error ?? `${name} not found: ${quoted}`); break; }
       const extension = plotly ? ".json" : ".svg";
       if (extname(checked.path).toLowerCase() !== extension) { addErr(`${name} ${quoted} must be an ${extension} file`); break; }
-      const read = readInside(bodyDir, file, checked.path, name, plotly ? MAX_FIGURE_BYTES : undefined);
+      const read = readInside(bodyDir, file, checked.path, name, plotly ? MAX_FIGURE_BYTES : 4 * 1024 * 1024);
       if (read.error || !read.bytes) { addErr(read.error ?? `${name} cannot be read: ${quoted}`); break; }
 
       try {
@@ -286,12 +286,19 @@ export async function buildReport(opts: BuildReportOptions): Promise<BuildReport
         if (plotly) {
           if (!opts.renderPlotly) throw new Error("run Botling --build-report to render data-plotly");
           const prepared = preparePlotlyFigure(source);
+          let result: PlotlyRenderResult;
           try {
-            source = await opts.renderPlotly(prepared);
+            result = await opts.renderPlotly(prepared);
           } catch {
             rendererFailed = true;
             throw new Error("Botling could not render the Plotly figure offline");
           }
+          if (typeof result !== "string") {
+            const detail = result.figureError.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").trim();
+            const message = Array.from(detail).slice(0, 200).join("");
+            throw new Error(message || "Plotly could not render the figure");
+          }
+          source = result;
           if (Buffer.byteLength(source) > 4 * 1024 * 1024) throw new Error("Plotly SVG exceeds 4 MiB");
           source = source.replace(/<svg\b/i, '<svg data-botling-chart="plotly"');
         }

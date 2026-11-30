@@ -19,4 +19,5 @@ Handwriting and exact Unicode subsetting assets are shipped in assets/.
   and Apache-2.0.txt. The WASM engine runs only during generation.
 - plotly.min.js.br stores the unmodified, Brotli-compressed MIT-licensed Plotly.js 4.1.1 distribution from
   https://registry.npmjs.org/plotly.js-dist-min/-/plotly.js-dist-min-4.1.1.tgz.
-  Plotly-LICENSE.txt accompanies the asset. Its code runs only during report generation.
+  assets/Plotly-LICENSE.txt contains the Plotly MIT licence and the notices for code bundled in
+  the distribution, including MapLibre GL JS 6.9.0 (BSD-3-Clause). The code runs only during report generation.

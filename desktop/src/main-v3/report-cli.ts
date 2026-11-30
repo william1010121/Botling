@@ -1,4 +1,5 @@
 // `Botling --build-report`: runs the shipped or validated pushed build-report.cjs in this process.
+import type { PlotlyRenderResult } from "../../builtin-plugins/botling.report/src/lib/plotly-figure";
 import { writeSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
@@ -13,7 +14,7 @@ interface ReportCliIO {
 }
 
 type PlotlyRendererFactory = (pluginDir: string) => {
-  render(figureJson: string): Promise<string>;
+  render(figureJson: string): Promise<PlotlyRenderResult>;
   close(): void;
 };
 
@@ -33,7 +34,7 @@ export async function runBuildReportCommand(
     return 1;
   }
   const builder = createRequire(__filename)(script) as {
-    runCli(args: string[], io: ReportCliIO, renderPlotly?: (figureJson: string) => Promise<string>): number | Promise<number>;
+    runCli(args: string[], io: ReportCliIO, renderPlotly?: (figureJson: string) => Promise<PlotlyRenderResult>): number | Promise<number>;
   };
   const renderer = createRenderer?.(dirname(script));
   try {
