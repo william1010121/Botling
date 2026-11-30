@@ -26,12 +26,11 @@ function fixture() {
   const events: any[] = [];
   const core = new Core({ dataDir: dir, headConfig() { throw new Error("No agent allowed"); }, emit(event) { events.push(event); }, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
-  const bots: Map<string, Bot> = (core as any).bots;
-  const conversations = (core as any).conversations;
+  const { bots, conversations } = core;
   const caller = bots.get(BOTLING)!, flux = bots.get(FLUX)!;
   const notices: string[] = [];
-  vi.spyOn(caller, "appNotice").mockImplementation(((text: string) => { notices.push(text); return "n"; }) as any);
-  vi.spyOn(caller, "appMessage").mockImplementation((() => {}) as any);
+  vi.spyOn(caller, "appNotice").mockImplementation((text: string) => { notices.push(text); return "n"; });
+  vi.spyOn(caller, "appMessage").mockImplementation(() => null);
   return { dir, core, events, bots, conversations, caller, flux, notices };
 }
 
@@ -71,9 +70,9 @@ describe("an @ that fails is told to the caller bot", () => {
   it("a sub bot of the caller itself is called, so there is nothing to tell", async () => {
     const h = fixture();
     try {
-      saveProjectRow(h.dir, { id: BOTLING_SUB, name: "TLA", folder: (h.caller as any).profile.folder, avatar: "triangle", job: "Specs", parent: BOTLING, createdAt: 1_700_000_000_000, handoff: "t1" });
+      saveProjectRow(h.dir, { id: BOTLING_SUB, name: "TLA", folder: h.caller.profile.folder, avatar: "triangle", job: "Specs", parent: BOTLING, createdAt: 1_700_000_000_000, handoff: "t1" });
       // Registered later than the Core: attach it as the app does.
-      (h.core as any).attach((await import("../../src/core/store/workspace")).projectProfile(h.dir, { id: BOTLING_SUB, name: "TLA", folder: "file://" + (h.caller as any).profile.folder, avatar: "triangle", job: "Specs", parent: BOTLING, createdAt: 1, handoff: "t1" }));
+      h.core.attach((await import("../../src/core/store/workspace")).projectProfile(h.dir, { id: BOTLING_SUB, name: "TLA", folder: "file://" + h.caller.profile.folder, avatar: "triangle", job: "Specs", parent: BOTLING, createdAt: 1, handoff: "t1" }));
       const tla = held(h.bots.get(BOTLING_SUB)!);
       h.conversations.receiveBotMention({ id: "R1", role: "bot", text: "@TLA 請確認 spec", date: 0 }, h.caller);
       await vi.waitFor(() => expect(tla.asked).toHaveLength(1));
