@@ -153,6 +153,7 @@ export function writableRootsConfig(roots: readonly string[] | undefined): Recor
 
 export type Call =
   | { kind: "initialize" | "skillRoots" | "thread" | "turn" | "interrupt" | "other" }
+  | { kind: "nativeSkills"; common: string }
   | { kind: "pipelineConfig" }
   | { kind: "coordinatorInstructions"; thread: string }
   | { kind: "steer"; input: Input }

@@ -58,8 +58,10 @@ export function placedSkillRoot(root: string, command: { plugin: string; folder:
 /** The plugin name the app-managed common skill folder is listed under (Claude: `botling-common:<skill>`). */
 export const COMMON_SKILLS_PLUGIN = "botling.common";
 
-/** What `<data>/common-skills` holds by default, and nothing else (2026-11-20, the user): the folder names; `scripts/seed-common-skills.sh` puts them there. Another skill one bot needs is a special skill (special-skills.ts). */
-export const COMMON_SKILLS_DEFAULT = ["ego-browser", "clean-flowchart"] as const;
+export const HILLCLIMB_SKILL = "crazy-scientist-hillclimb";
+
+/** The default folders seeded by `scripts/seed-common-skills.sh`. Botlingd also seeds the bundled skill on upgrade. */
+export const COMMON_SKILLS_DEFAULT = ["ego-browser", "clean-flowchart", HILLCLIMB_SKILL] as const;
 
 /**
  * `<data>/common-skills`, the one common skill set the app manages besides the plugins' own (M4a: with the engine layer a Claude
