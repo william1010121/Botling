@@ -101,7 +101,12 @@ export class CoreBotOptions {
       wakeNote: profile.role === "main" ? () => this.host.projectBriefing()
         // The developer project's manager hears what developer mode lets it do (`developerBriefing`).
         : profile.id !== this.host.maintainerId
-          ? () => [profile.role === "manager" ? this.host.developerBriefing(profile.id) : "", this.host.plugins.sessionFolder(profile.id)?.note ?? "", this.lists.subBotNote(profile), this.host.ownedAgentsNote(profile)].filter(Boolean).join("\n\n")
+          ? () => [
+            profile.role === "manager" ? this.host.developerBriefing(profile.id) : "",
+            this.host.plugins.sessionFolder(profile.id)?.note ?? "",
+            this.lists.subBotNote(profile),
+            this.host.ownedAgentsNote(profile),
+          ].filter(Boolean).join("\n\n")
           : undefined,
       // A plugin may decide where a project's or bot's session starts (an app-made worktree: botling.git); the main bot and Maintainer never move.
       worktree: profile.role === "main" || profile.id === this.host.maintainerId ? undefined : () => {

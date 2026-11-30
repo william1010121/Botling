@@ -60,7 +60,7 @@ function setup(optionsExtra: object = {}) {
     usage: { record: calls.record, note: calls.note },
     workerNoted: calls.workerNoted,
   });
-  const lists: BotOptionsLists = { subBotNote: calls.subBotNote, subBotRows: calls.subBotRows };
+  const lists: BotOptionsLists = { subBotNote: calls.subBotNote, subBotRows: calls.subBotRows as unknown as BotOptionsLists["subBotRows"] };
   const build = (made1: BotProfile) => {
     new CoreBotOptions(host, lists).build(made1, {} as never, (() => ({})) as never);
     return made.options[made.options.length - 1]!;
