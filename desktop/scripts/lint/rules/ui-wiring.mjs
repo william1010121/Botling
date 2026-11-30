@@ -1,0 +1,112 @@
+// Page wiring that tests dropped when they stopped reading source text (T2b "Dropped wiring checks"): Markdown links open
+// through main's helpers and show the preview main hands back, the note dock draws in App.tsx, the plugin frame hears
+// hostStatus, ChatFrame gives ReportViewer its bubble, the workers badge header order, the chat-style quick row.
+// Each check slices comment-stripped source between two anchors (as the tests did) and looks for calls in the slice.
+// Keyed `<check>`; a missing anchor counts as a violation. Text matching, not an AST: see renderer-wiring.mjs.
+import { fileAt, lineOf, makeResult, stripComments } from "../lib.mjs";
+
+const R = "desktop/src/renderer/";
+
+export default {
+  id: "ui-wiring",
+  description: "md link preview, note dock, plugin host status, report viewer bubble, workers header, chat-style row wiring",
+  granular: true,
+  run(files) {
+    const r = makeResult();
+    const cache = new Map();
+    const source = (key, path) => {
+      const f = fileAt(files, path);
+      if (!f) {
+        r.add(key, path, 1, `${path} is gone; update this rule to the new place of the code it guards`);
+        return null;
+      }
+      if (!cache.has(path)) cache.set(path, { f, text: stripComments(f.text) });
+      return cache.get(path);
+    };
+    /** The text between two anchors (`to` null: `span` characters from `from`); reports a missing anchor. */
+    const slice = (key, src, from, to, span = 600) => {
+      const a = src.text.indexOf(from);
+      if (a === -1) {
+        r.add(key, src.f.path, 1, `anchor \`${from}\` not found; update this rule or restore the code`);
+        return null;
+      }
+      const b = to === null ? a + span : src.text.indexOf(to, a + 1);
+      if (b === -1) {
+        r.add(key, src.f.path, lineOf(src.f.text, a), `anchor \`${to}\` after \`${from}\` not found; update this rule`);
+        return null;
+      }
+      return { text: src.text.slice(a, b), line: lineOf(src.f.text, a), path: src.f.path };
+    };
+    const has = (key, sl, pieces) => {
+      if (!sl) return;
+      for (const p of pieces) {
+        const found = typeof p === "string" ? sl.text.includes(p) : p.test(sl.text);
+        if (!found) r.add(key, sl.path, sl.line, `expected ${String(p)} in this block`);
+      }
+    };
+    const contains = (key, src, pieces) => {
+      if (!src) return;
+      for (const p of pieces) {
+        const found = typeof p === "string" ? src.text.includes(p) : p.test(src.text);
+        if (!found) r.add(key, src.f.path, 1, `expected ${String(p)}`);
+      }
+    };
+    const inOrder = (key, src, marks) => {
+      if (!src) return;
+      const at = marks.map((m) => src.text.indexOf(m));
+      const missing = marks.filter((_, i) => at[i] === -1);
+      if (missing.length) {
+        r.add(key, src.f.path, 1, `anchor(s) not found: ${missing.join(" | ")}`);
+      } else if (at.some((n, i) => i > 0 && n < at[i - 1])) {
+        r.add(key, src.f.path, 1, `must appear in this order: ${marks.join("  <  ")}`);
+      }
+    };
+
+    // Markdown links: main opens chat links by linkOpenWay and draws the preview through one shared helper.
+    const main = source("md-link-preview", "desktop/src/main/main.ts");
+    if (main) {
+      has("md-link-preview", slice("md-link-preview", main, "async function openOrdinaryLink", "async function openPluginLink"), ["linkOpenWay(", "markdownPreview("]);
+      has("md-link-preview", slice("md-link-preview", main, "async function openPluginLink", "async function openLink("), ["markdownPreview("]);
+      has("md-link-preview", slice("md-link-preview", main, "async function openResult", "async function openOrdinaryLink"), ["markdownLinkPath(", "markdownPreview("]);
+    }
+    const app = source("md-link-preview", `${R}App.tsx`);
+    if (app) has("md-link-preview", slice("md-link-preview", app, "const openResult = useCallback", null), [/previewURL/, /openReport\(/]);
+    const hooks = source("md-link-preview", `${R}app-hooks.ts`);
+    if (hooks) has("md-link-preview", slice("md-link-preview", hooks, 'command.id === "botling.openLink"', 'command.id === "botling.openTab"'), [/previewURL/, /openReport\(/]);
+
+    // The note dock: App.tsx wraps the tab and the chat page in ChatBody; the browser pane and the report preview share FloatingChat.
+    if (app) {
+      contains("note-dock", app, [
+        "<ChatBody docked={noteDocked}>",
+        "const noteDocked = noteOpen && floatMemory.note.docked;",
+        '<FloatingChat place="note" bot={bot}',
+        "const noteKey = web || browserFull ? null : dockKey(bot?.id, tab, !!watching);",
+        /event\.key !== "Escape"[^\n]*\n\s*event\.preventDefault\(\);\n\s*setNoteDockAt\(null\)/,
+      ]);
+      inOrder("note-dock", app, ["<ChatBody docked={noteDocked}>", "<MainTabFrame key=", "<ChatFrame client=", "</ChatBody>"]);
+    }
+    contains("note-dock", source("note-dock", `${R}BrowserPane.tsx`), ['<FloatingChat place="browser" bot={bot} look={look} open={miniChat}']);
+    contains("note-dock", source("note-dock", `${R}ReportViewer.tsx`), ['<FloatingChat place="preview" bot={bubble.bot}']);
+    contains("note-dock", source("note-dock", `${R}FloatingChat.tsx`), ["<BotBubble bot={bot}"]);
+
+    // The plugin page tells its frame when the plugin's state changes, from every plugin list it gets.
+    const plugins = source("plugin-host-status", `${R}Plugins.tsx`);
+    if (plugins) has("plugin-host-status", slice("plugin-host-status", plugins, 'event.type === "plugins.updated"', 'event.type !== "plugins.emit"'), ["hostState", 'frameEvent("hostStatus", state)', "state !== lastHost"]);
+
+    // ChatFrame gives the report viewer the chat's bubble.
+    contains("report-viewer-bubble", source("report-viewer-bubble", `${R}chat-frame/ChatFrame.tsx`), [/<ReportViewer url=\{report\.url\}[^\n]*\n\s*bubble=\{bubble \?/]);
+
+    // The mirrored workers header: badge and menu inside .board-switch-bar, before the chat page (which holds the placeholder).
+    if (app) inOrder("workers-header", app, ['<div className="board-switch-bar">', '<span className="workers-badge-slot">', "<WorkersMenu bot={bot}", "<ChatFrame "]);
+    contains("workers-header", source("workers-header", `${R}chat-frame/ChatFrame.tsx`), ['<div id="chat-frame" ref={placeholder} aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>']);
+
+    // The quick settings' Chat style row is Bubble or Board (no Flat).
+    const side = source("chat-style-row", `${R}SidebarSettings.tsx`);
+    if (side) {
+      contains("chat-style-row", side, [/words\.chatStyle/, /value: "bubble"[^}]*\}, \{ value: "board"/]);
+      const flat = /"flat"/.exec(side.text);
+      if (flat) r.add("chat-style-row", side.f.path, lineOf(side.f.text, flat.index), 'the Flat chat style is gone: no "flat" option in the quick row');
+    }
+    return r.done();
+  },
+};

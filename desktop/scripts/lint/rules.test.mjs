@@ -31,7 +31,7 @@ const append = (s) => (t) => `${t}\n${s}\n`;
 const R = "desktop/src/renderer/";
 const M = "desktop/src/main/main.ts";
 
-for (const id of ["renderer-wiring", "main-wiring", "file-url", "pure-files"]) {
+for (const id of ["renderer-wiring", "main-wiring", "file-url", "pure-files", "ui-wiring"]) {
   test(`${id}: no findings on this checkout`, () => {
     const res = runRules([byId(id)], baseFiles, ctx)[id];
     assert.deepEqual(res.violations.map((v) => `${v.file}:${v.line} ${v.message}`), []);
@@ -133,4 +133,20 @@ test("layer-imports: Web/host may import only desktop/src/contract/plugin-events
   assert.deepEqual(run('export type { A } from "../../../desktop/src/contract/plugin-events";\n'), []);
   assert.deepEqual(run('import { x } from "../../../desktop/src/contract/other";\n'), ["web-host-desktop"]);
   assert.deepEqual(run('import { x } from "../../../desktop/src/core/bot/head";\n'), ["web-host-desktop"]);
+});
+
+test("ui-wiring: each dropped wiring check fails when its code changes", () => {
+  const ui = (path, ...edits) => keysAfter("ui-wiring", path, without(...edits));
+  assert.deepEqual(ui(M, ["linkOpenWay(", "linkOpenWayX("]).includes("md-link-preview"), true);
+  assert.deepEqual(keysAfter("ui-wiring", M, (t) => t.replace(/markdownLinkPath\(/g, "mdPath(")), ["md-link-preview"]);
+  assert.deepEqual(ui(`${R}App.tsx`, ["const openResult = useCallback", "const openResult2 = useCallback"]), ["md-link-preview"]);
+  assert.deepEqual(keysAfter("ui-wiring", `${R}app-hooks.ts`, (t) => t.replace(/previewURL/g, "previewHref")), ["md-link-preview"]);
+  assert.deepEqual(ui(`${R}App.tsx`, ["<ChatBody docked={noteDocked}>", "<ChatBody>"]), ["note-dock"]);
+  assert.deepEqual(ui(`${R}BrowserPane.tsx`, ['<FloatingChat place="browser"', '<FloatingChat place="pane"']), ["note-dock"]);
+  assert.deepEqual(keysAfter("ui-wiring", `${R}FloatingChat.tsx`, (t) => t.replaceAll("<BotBubble bot={bot}", "<Bubble bot={bot}")), ["note-dock"]);
+  assert.deepEqual(ui(`${R}Plugins.tsx`, ['frameEvent("hostStatus", state)', 'frameEvent("status", state)']), ["plugin-host-status"]);
+  assert.deepEqual(ui(`${R}chat-frame/ChatFrame.tsx`, ["bubble={bubble ?", "bubble={undefined ?"]), ["report-viewer-bubble"]);
+  assert.deepEqual(ui(`${R}App.tsx`, ['<span className="workers-badge-slot">', '<span className="workers-slot">']), ["workers-header"]);
+  assert.deepEqual(ui(`${R}chat-frame/ChatFrame.tsx`, ['aria-label="Chat" style={{ position: "relative", overflow: "hidden" }}>', 'aria-label="Chat">']), ["workers-header"]);
+  assert.deepEqual(keysAfter("ui-wiring", `${R}SidebarSettings.tsx`, append('const flat = { value: "flat" };')), ["chat-style-row"]);
 });
