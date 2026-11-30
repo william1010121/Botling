@@ -8,7 +8,7 @@
 // The page here is the production one (Web/src/main) with the same media source chat-frame/entry.ts
 // installs, so the test survives moving the code between core, plugins and the chat page.
 import { pathToFileURL } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { SubagentView } from "../../src/contract";
 import { subagentView } from "../../src/core/bot";
 import { readSubagent, SubagentBook } from "../../src/core/subagents";
@@ -44,7 +44,7 @@ describe("a worker's view asks the chat origin for pictures as the bot that owns
     // What chat-frame/entry.ts does with a state before the page draws it.
     setMediaSource((url) => localMediaSource(state.botID, url));
     window.ccb.setState(state);
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await vi.waitFor(() => { expect(document.querySelector(".sub-text img.media")).not.toBeNull(); }); // the page draws the state
 
     const inline = document.querySelector<HTMLImageElement>(".sub-text img.media");
     expect(inline, "the reply's inline picture is drawn").toBeTruthy();

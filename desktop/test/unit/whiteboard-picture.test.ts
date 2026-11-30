@@ -69,9 +69,17 @@ function pluginFrame() {
 }
 const send = (from: HTMLIFrameElement | null, data: unknown, origin = "null") =>
   window.dispatchEvent(new MessageEvent("message", { data, origin, source: (from?.contentWindow ?? null) as MessageEventSource | null }));
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-/** A message whose answer opens the page's sheet: React updates happen inside act. */
-const actSend = (from: HTMLIFrameElement, data: unknown) => act(async () => { send(from, data); for (let i = 0; i < 5; i++) await settle(); });
+/**
+ * A message whose answer changes the page's sheet. The answer comes from the core (the event); React draws it by itself, so act's
+ * environment flag is off while we wait (no "not wrapped in act" noise) and back on for the test's own clicks.
+ */
+async function sendAndWait(from: HTMLIFrameElement, data: unknown, ready: () => unknown, what: string): Promise<void> {
+  (globalThis as any).IS_REACT_ACT_ENVIRONMENT = false;
+  try {
+    send(from, data);
+    await until(ready, { what });
+  } finally { (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true; }
+}
 
 /** The core as the app page's client sees it: what each command answers, and every command sent. */
 function fakeCore() {
@@ -169,16 +177,14 @@ describe("botling.whiteboard's frame asks the app page for a tile and an approva
 
   it("an approval: the sheet shows the core's command and folder; only its Allow sends plugins.approve; the frame hears { allowed }", async () => {
     const { frame, sent, approved } = await page();
-    await actSend(frame.element, { ccb: "approval", id: 1, botId: BOT, command: PICTURE.command, folder: PICTURE.folder, card: "gitlog" });
-    await until(() => document.querySelector(".approval-sheet"));
+    await sendAndWait(frame.element, { ccb: "approval", id: 1, botId: BOT, command: PICTURE.command, folder: PICTURE.folder, card: "gitlog" }, () => document.querySelector(".approval-sheet"), "the approval sheet");
     expect(sent).toEqual([{ type: "plugins.approvalAsk", name: "botling.whiteboard", botId: BOT, command: PICTURE.command, folder: PICTURE.folder, card: "gitlog" }]);
     const sheet = document.querySelector(".approval-sheet")!;
     expect(sheet.querySelector("#approval-line")?.textContent).toBe("“Whiteboard: gitlog” gets its data by running this command in");
     expect(sheet.querySelector(".approval-folder")?.textContent).toBe(PICTURE.folder);
     expect(sheet.querySelector(".approval-command")?.textContent).toBe(PICTURE.command);
     // While it is open, the frame cannot swap what you read: another ask is answered "not allowed" at once.
-    await actSend(frame.element, { ccb: "approval", id: 2, botId: BOT, command: "rm -rf ~", folder: PICTURE.folder });
-    await until(() => frame.posted.length === 1);
+    await sendAndWait(frame.element, { ccb: "approval", id: 2, botId: BOT, command: "rm -rf ~", folder: PICTURE.folder }, () => frame.posted.length === 1, "the refusal of ask 2");
     expect(frame.posted).toEqual([{ ccb: "reply", id: 2, ok: true, value: { allowed: false } }]);
     expect(document.querySelector(".approval-command")?.textContent).toBe(PICTURE.command);
     expect(approved.size).toBe(0);
@@ -188,21 +194,18 @@ describe("botling.whiteboard's frame asks the app page for a tile and an approva
     expect(sent.filter((cmd) => cmd.type === "plugins.approve")).toEqual([{ type: "plugins.approve", name: "botling.whiteboard", botId: BOT, command: PICTURE.command, folder: PICTURE.folder }]);
     for (const cmd of sent) expect(Command.safeParse(cmd).success).toBe(true);
     // Allowed once: asked again, no sheet.
-    await actSend(frame.element, { ccb: "approval", id: 3, botId: BOT, command: PICTURE.command, folder: PICTURE.folder });
-    await until(() => frame.posted.length === 3);
+    await sendAndWait(frame.element, { ccb: "approval", id: 3, botId: BOT, command: PICTURE.command, folder: PICTURE.folder }, () => frame.posted.length === 3, "the answer to ask 3");
     expect(frame.posted[2]).toEqual({ ccb: "reply", id: 3, ok: true, value: { allowed: true } });
     expect(document.querySelector(".approval-sheet")).toBeNull();
   });
 
   it("Cancel allows nothing; a folder that is not the bot's is refused by the core before any sheet", async () => {
     const { frame, sent } = await page();
-    await actSend(frame.element, { ccb: "approval", id: 1, botId: BOT, command: PICTURE.command, folder: PICTURE.folder });
-    await until(() => document.querySelector(".approval-sheet"));
+    await sendAndWait(frame.element, { ccb: "approval", id: 1, botId: BOT, command: PICTURE.command, folder: PICTURE.folder }, () => document.querySelector(".approval-sheet"), "the approval sheet");
     await act(async () => document.querySelector<HTMLButtonElement>(".dialog-cancel")!.click());
     await until(() => frame.posted.length === 1);
     expect(frame.posted[0]).toEqual({ ccb: "reply", id: 1, ok: true, value: { allowed: false } });
-    await actSend(frame.element, { ccb: "approval", id: 2, botId: BOT, command: "rm -rf /", folder: "/" });
-    await until(() => frame.posted.length === 2);
+    await sendAndWait(frame.element, { ccb: "approval", id: 2, botId: BOT, command: "rm -rf /", folder: "/" }, () => frame.posted.length === 2, "the core's refusal of ask 2");
     expect(frame.posted[1]).toEqual({ ccb: "reply", id: 2, ok: false, value: "A plugin's command runs in its bot's folder (/p/site), not /." });
     expect(document.querySelector(".approval-sheet")).toBeNull();
     expect(sent.some((cmd) => cmd.type === "plugins.approve")).toBe(false);
@@ -228,7 +231,8 @@ describe("hostile frames stay contained", () => {
     // Not registered (a tile inside it posting to the top page), or not sandboxed.
     send(stranger.element, { ccb: "approval", id: 4, botId: BOT, ...PICTURE });
     send(frame.element, { ccb: "approval", id: 5, botId: BOT, ...PICTURE }, "botling-card://page");
-    await settle();
+    // The broker judges a message in the event itself (refusals are recorded at once); anything that slipped through would show in
+    // `core.sent`, `asks` and `frame.posted` again after ask 6 below, which is the marker that comes after.
     expect(core.sent).toEqual([]);
     expect(asks).toEqual([]);
     expect(frame.posted).toEqual([]);
