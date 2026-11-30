@@ -15,15 +15,12 @@ type Words = {
 };
 
 type LibraryWords = {
-  views: string; all: string; sharedList: string; search: string; sourceLabel: string; engineLabel: string;
-  sources: { all: string; shared: string; plugin: string; special: string; mine: string };
-  engines: { all: string; claude: string; codex: string; agy: string };
-  count: (shown: number, total: number) => string; legend: string; noMatch: string; clear: string;
-  sharedTitle: string; pluginTitle: string; specialTitle: string; mineTitle: (where: string) => string;
-  everyBot: string; engineBots: (names: string) => string; botCount: (n: number) => string; noBot: string; loads: (engine: string) => string; doesNotLoad: (engine: string) => string;
-  detailWhere: string; detailBots: string; allBots: string;
-  reach: { everyone: string; engines: (names: string) => string; bots: (names: string) => string; nobody: (where: string) => string };
-  fix: { shared: string; special: string };
+  views: string; all: string; sharedList: string; lead: string; search: string; count: (n: number, shown: number) => string; noMatch: string; sep: string;
+  from: { common: string; plugin: (name: string) => string; folder: string; mine: (where: string) => string };
+  who: { everyone: string; engineBots: (engine: string) => string; bots: (names: string) => string; nobody: string };
+  groups: { allTitle: string; allNote: string; someTitle: string; someNote: string; noneTitle: string; noneNote: string; show: (n: number) => string; hide: string };
+  matrix: { skill: string; from: string; filter: string; showAll: string; showUsed: string; showUnused: string; yes: string; no: string; given: (names: string) => string };
+  byEngine: { pick: string; lead: (engine: string, n: number) => string; none: string };
 };
 
 const en: Words = {
@@ -42,21 +39,14 @@ const en: Words = {
   botTitle: "Skills", botNote: "Special skills only this bot has, besides the shared ones. They are the last lines of its instructions, so the rest of its prompt stays cached. Read at the bot’s next start.",
   botCount: (n, max) => `${n} of ${max}`, botFull: "This bot has the most special skills it can have.", sharedByAll: "Every bot has", sharedByAllNone: "No shared skills yet.",
   lib: {
-    views: "Skills view", all: "All skills", sharedList: "Shared list", search: "Search skills", sourceLabel: "Source", engineLabel: "Engine",
-    sources: { all: "All sources", shared: "Shared", plugin: "Plugins", special: "Special", mine: "My folders" },
-    engines: { all: "All engines", claude: "Claude", codex: "Codex", agy: "Antigravity" },
-    count: (shown, total) => (shown === total ? `${total} skills` : `${shown} of ${total} skills`),
-    legend: "A lit engine mark means bots on that engine load the skill; a dim one means they do not.", noMatch: "No skill matches.", clear: "Clear filters",
-    sharedTitle: "Shared with every bot · common-skills", pluginTitle: "From plugins", specialTitle: "Special skills · given to chosen bots", mineTitle: (where) => `Your folder · ${where}`,
-    everyBot: "Every bot", engineBots: (names) => `${names} bots`, botCount: (n) => `${n} bot${n === 1 ? "" : "s"}`, noBot: "No bot", loads: (engine) => `${engine} loads it`, doesNotLoad: (engine) => `${engine} does not load it`,
-    detailWhere: "Where", detailBots: "Bots", allBots: "Every bot",
-    reach: {
-      everyone: "Every bot has it, on Claude, Codex and Antigravity. Plugin skills follow the plugin’s switch.",
-      engines: (names) => `Only ${names} bots read it. The other engines do not have it.`,
-      bots: (names) => `Only the bots it was given to have it (${names}), on Claude.`,
-      nobody: (where) => `It lives in ${where} only, so no Botling bot loads it.`,
-    },
-    fix: { shared: "Share it with every bot in the Shared list.", special: "Give it to one bot in that bot’s own settings (Claude)." },
+    views: "Skills view", all: "All skills", sharedList: "Sharing", lead: "A skill is a how-to guide a bot can use. This page lists every skill found on your computer, where it comes from, and which bots can use it.",
+    search: "Search skills", count: (n, shown) => (n === shown ? `${n} skills` : `${shown} of ${n} skills`), noMatch: "No skill matches.", sep: ", ",
+    from: { common: "Built into Botling", plugin: (name) => `Plugin · ${name}`, folder: "Botling’s special-skills folder", mine: (where) => `Installed by you · ${where}` },
+    who: { everyone: "Every bot", engineBots: (engine) => `Every bot that runs on ${engine}`, bots: (names) => `Only ${names}`, nobody: "No bot uses it yet" },
+    groups: { allTitle: "Every bot can use these", allNote: "Bots on Claude, Codex and Antigravity all have them.", someTitle: "Only some bots can use these", someNote: "Only the bots you picked, or only bots on one engine.",
+      noneTitle: "No bot uses these yet", noneNote: "They only sit in your own folders; Botling’s bots do not load them by themselves. To let a bot use one, give it in that bot’s own settings.", show: (n) => `Show ${n}`, hide: "Hide" },
+    matrix: { skill: "Skill", from: "From", filter: "Show", showAll: "All skills", showUsed: "Used by some bot", showUnused: "Used by no bot", yes: "Can use it", no: "Cannot use it", given: (names) => `Given to ${names}` },
+    byEngine: { pick: "Engine", lead: (engine, n) => `Bots on ${engine} can use ${n} skills right now.`, none: "No skill for this engine." },
   },
   missing: "not installed", editShared: "Change the shared skills in Settings → Skills", nextStart: "Takes effect at the bot’s next start.", botToggle: (name) => `Give ${name} to this bot`, noneToGive: "No other skills to give.",
 };
@@ -76,21 +66,14 @@ const zh: Words = {
   botTitle: "技能", botNote: "只有這個機器人擁有的特殊技能，另外還有共用技能。它們放在指示的最後幾行，所以其餘的提示詞仍保持快取。機器人下次啟動時讀取。",
   botCount: (n, max) => `${n} / ${max}`, botFull: "這個機器人的特殊技能已達上限。", sharedByAll: "所有機器人都有", sharedByAllNone: "尚無共用技能。",
   lib: {
-    views: "技能檢視", all: "全部技能", sharedList: "共用清單", search: "搜尋技能", sourceLabel: "來源", engineLabel: "引擎",
-    sources: { all: "全部來源", shared: "共用", plugin: "外掛", special: "特殊", mine: "我的資料夾" },
-    engines: { all: "全部引擎", claude: "Claude", codex: "Codex", agy: "Antigravity" },
-    count: (shown, total) => (shown === total ? `${total} 個技能` : `${shown} / ${total} 個技能`),
-    legend: "引擎圖示亮起，代表使用該引擎的機器人會載入這個技能；暗的代表不會。", noMatch: "沒有符合的技能。", clear: "清除篩選",
-    sharedTitle: "共用給所有機器人 · common-skills", pluginTitle: "外掛帶來的技能", specialTitle: "特殊技能 · 只給指定的機器人", mineTitle: (where) => `你的資料夾 · ${where}`,
-    everyBot: "所有機器人", engineBots: (names) => `使用 ${names} 的機器人`, botCount: (n) => `${n} 個機器人`, noBot: "沒有機器人", loads: (engine) => `${engine} 會載入`, doesNotLoad: (engine) => `${engine} 不會載入`,
-    detailWhere: "位置", detailBots: "機器人", allBots: "所有機器人",
-    reach: {
-      everyone: "所有機器人都有，Claude、Codex、Antigravity 皆可使用。外掛技能跟著外掛的開關。",
-      engines: (names) => `只有 ${names} 的機器人讀得到，其他引擎沒有。`,
-      bots: (names) => `只有被指定的機器人有（${names}），僅限 Claude。`,
-      nobody: (where) => `它只存在於 ${where}，所以沒有任何 Botling 機器人會載入它。`,
-    },
-    fix: { shared: "可在「共用清單」把它共用給所有機器人。", special: "可在某個機器人自己的設定裡把它給那個機器人（Claude）。" },
+    views: "技能檢視", all: "全部技能", sharedList: "共用設定", lead: "技能是機器人可以使用的「做事說明書」。這裡列出你電腦上找得到的所有技能、它們從哪裡來，以及哪些機器人用得到。",
+    search: "搜尋技能", count: (n, shown) => (n === shown ? `共 ${n} 個技能` : `${shown} / ${n} 個技能`), noMatch: "沒有符合的技能。", sep: "、",
+    from: { common: "Botling 內建", plugin: (name) => `外掛 · ${name}`, folder: "Botling 的特殊技能資料夾", mine: (where) => `你自己裝的 · ${where}` },
+    who: { everyone: "所有機器人", engineBots: (engine) => `所有使用 ${engine} 的機器人`, bots: (names) => `只有 ${names}`, nobody: "目前沒有機器人用" },
+    groups: { allTitle: "所有機器人都能用", allNote: "Claude、Codex、Antigravity 的機器人都有這些技能。", someTitle: "只有部分機器人能用", someNote: "只有你指定的機器人，或只有某一個引擎的機器人才有。",
+      noneTitle: "目前沒有機器人用", noneNote: "它們只放在你自己的資料夾裡，Botling 的機器人不會自動載入。想讓某個機器人用，到那個機器人自己的設定裡指定給它。", show: (n) => `顯示 ${n} 個`, hide: "收起" },
+    matrix: { skill: "技能", from: "來自", filter: "顯示", showAll: "全部技能", showUsed: "有機器人用的", showUnused: "沒有機器人用的", yes: "可以用", no: "不能用", given: (names) => `指定給：${names}` },
+    byEngine: { pick: "引擎", lead: (engine, n) => `使用 ${engine} 的機器人，目前可以用 ${n} 個技能。`, none: "這個引擎沒有技能。" },
   },
   missing: "未安裝", editShared: "到「設定 → 技能」修改共用技能", nextStart: "機器人下次啟動時生效。", botToggle: (name) => `把 ${name} 給這個機器人`, noneToGive: "沒有其他技能可以給。",
 };
