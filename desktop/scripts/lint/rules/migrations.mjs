@@ -239,6 +239,20 @@ export function editEntryLine(text, id, count, status) {
   return re.test(text) ? text.replace(re, `$1${count}$2${status}$3`) : null;
 }
 
+/** New ledger text: counts lowered to today's numbers, `open` entries at 0 closed. Never raises a number. */
+export function planUpdate(text, rows) {
+  const changes = [];
+  for (const { entry, now } of rows) {
+    if (entry.status === "closed" || now >= entry.count) continue;
+    const status = now === 0 && entry.status === "open" ? "closed" : entry.status;
+    const edited = editEntryLine(text, entry.id, now, status);
+    if (edited === null) return { error: `cannot edit "${entry.id}": keep \`{ "id": "…", "count": N, "status": "…"\` on its first line` };
+    text = edited;
+    changes.push({ id: entry.id, from: entry.count, to: now, was: entry.status, status });
+  }
+  return { text, changes };
+}
+
 export function writeDoc(root, entries) {
   const file = path.join(root, DOC_REL);
   const sec = docSection(readOr(file) ?? "");
@@ -261,20 +275,12 @@ function cli(argv) {
   }
   if (argv.includes("--update")) {
     if (problems.length > 0) { for (const p of problems) console.error(`refused: ${p.message}`); return 1; }
-    let text = ledger.text;
-    const next = ledger.entries.map((e) => ({ ...e }));
-    for (const { entry, now } of rows) {
-      if (entry.status === "closed" || now >= entry.count) continue;
-      const status = now === 0 && entry.status === "open" ? "closed" : entry.status;
-      const edited = editEntryLine(text, entry.id, now, status);
-      if (edited === null) { console.error(`cannot edit "${entry.id}": keep \`{ "id": "…", "count": N, "status": "…"\` on its first line`); return 1; }
-      text = edited;
-      const mine = next.find((e) => e.id === entry.id);
-      mine.count = now;
-      mine.status = status;
-      console.log(`${entry.id}: ${entry.count} -> ${now}${status !== entry.status ? ` (now ${status})` : ""}`);
-    }
-    writeFileSync(path.join(root, LEDGER_REL), text);
+    const plan = planUpdate(ledger.text, rows);
+    if (plan.error) { console.error(plan.error); return 1; }
+    for (const c of plan.changes) console.log(`${c.id}: ${c.from} -> ${c.to}${c.status !== c.was ? ` (now ${c.status})` : ""}`);
+    const byId = new Map(plan.changes.map((c) => [c.id, c]));
+    const next = ledger.entries.map((e) => (byId.has(e.id) ? { ...e, count: byId.get(e.id).to, status: byId.get(e.id).status } : e));
+    writeFileSync(path.join(root, LEDGER_REL), plan.text);
     writeDoc(root, next);
     return 0;
   }
