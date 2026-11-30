@@ -87,20 +87,16 @@ const REPLY_FORM = lines(
 const REPLY_VISUALS = lines(
   "Draw a chart when a comparison, trend, composition or distribution makes the numbers clearer. Use real values and never invent data.",
   "Skip charts for single counts, versions, IDs and standalone dates. Use at most three charts per reply.",
-  'Use a fenced `plotly` block with one JSON object containing `data` and `layout`. Use static traces, inline arrays and a short `layout.title.text`.',
+  'Use fenced `plotly` JSON with `data`, `layout`, static traces, inline arrays and a short title.',
   "```plotly",
-  '{"data":[{"type":"bar","x":["A","B"],"y":[3,7],"text":["3","7"]}],"layout":{"title":{"text":"Counts by group"}}}',
+  '{"data":[{"type":"bar","x":["A","B"],"y":[3,7]}],"layout":{"title":{"text":"Counts by group"}}}',
   "```",
-  'Use a fenced `block` with one typed JSON object for a KPI, table, options, flowchart, timeline or steps when it helps the reply.',
-  "```block",
-  '{"type":"kpi","title":"Review","items":[{"label":"Passed","value":7}]}',
-  "```",
-  'For plans, schedules or progress over time, prefer a Gantt (`timeline` with start/end and dependencies in `after`). Use a flowchart only when there is no time dimension.',
-  'Label estimated times ESTIMATED (in the reply language). When dates are unknown, use relative numbers with unit day or week. Never invent precise dates.',
+  'Use fenced `block` JSON for KPI, table, options, flowchart, sequence, timeline or steps.',
+  'Prefer Gantt for plans, schedules or progress over time. Show dependencies in `after`. Use flowcharts only without time.',
+  'Mark estimates ESTIMATED in the reply language. Use relative days/weeks. Never invent precise dates.',
   "```block",
   '{"type":"timeline","title":"Release (ESTIMATED)","unit":"day","items":[{"label":"Build","start":0,"end":2},{"label":"Review","start":2,"end":3,"after":["Build"]}]}',
   "```",
-  "Place each block where it helps, and replace the example values with grounded data or labeled estimates.",
 );
 
 // ---------------------------------------------------------------- work

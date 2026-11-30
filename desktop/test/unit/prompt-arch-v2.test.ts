@@ -234,10 +234,10 @@ describe("what the sections say", () => {
 
   it.each(["claude", "codex", "agy"] as const)("gives %s the same schedule and estimate rules", (engine) => {
     const reply = section("reply", textOf("manager", { engine }));
-    expect(reply).toContain("prefer a Gantt");
+    expect(reply).toContain("Prefer Gantt");
     expect(reply).toContain("dependencies in `after`");
-    expect(reply).toContain("only when there is no time dimension");
-    expect(reply).toContain("Label estimated times ESTIMATED");
+    expect(reply).toContain("only without time");
+    expect(reply).toContain("Mark estimates ESTIMATED");
     expect(reply).toContain("Never invent precise dates");
     expect(reply).toMatch(/```block\n\{"type":"timeline".*"after":\["Build"\]\}.*\n```/);
   });

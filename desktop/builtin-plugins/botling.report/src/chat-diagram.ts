@@ -24,9 +24,9 @@ export function renderChatDiagram(source: unknown): ChatDiagram {
     `<g id="math-${math.push(island) - 1}"></g>`);
   const clean = sanitizeChartSvg(marked, "diagram-").svg
     .replace(/<g id="diagram-math-(\d+)"><\/g>/g, (tag, index: string) => math[Number(index)] ?? tag);
-  const css = DIAGRAM_CSS + handwritingCss(svg) + mathCss(svg);
-  const result = { svg: clean.replace(/^(<svg[^>]*>)/, (_, root: string) => `${root}<style>${css}</style>`), ariaLabel };
+  // Embedded font license comments and KaTeX selectors can contain XML metacharacters.
+  const css = (DIAGRAM_CSS + handwritingCss(svg) + mathCss(svg)).replaceAll("]]>", "]]]]><![CDATA[>");
+  const result = { svg: clean.replace(/^(<svg[^>]*>)/, (_, root: string) => `${root}<style><![CDATA[${css}]]></style>`), ariaLabel };
   if (!isChatDiagram(result)) throw new Error("Diagram output exceeds the chat limit");
   return result;
 }
-

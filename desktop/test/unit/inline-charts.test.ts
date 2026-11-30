@@ -329,6 +329,7 @@ describe("shared chat diagrams", () => {
     const render = createChatDiagramRenderer(join(desktop, "out/builtin-plugins"));
     const value = JSON.stringify(flow);
     const diagram = await render(value);
+    expect(new DOMParser().parseFromString(diagram!.svg, "image/svg+xml").querySelector("parsererror")).toBeNull();
     expect(diagram?.svg).toContain('data-botling-diagram="flowchart"');
     expect(diagram?.svg).toContain('marker-end="url(#diagram-fl-');
     expect(diagram?.svg).toContain('class="sk-region sk-region-lane"');

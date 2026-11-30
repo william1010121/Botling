@@ -123,13 +123,13 @@ export function renderPlot(figure: PlotFigure): Promise<string> {
 // SVG is always decoded in the browser's static image context. The stylesheet
 // here consists only of trusted theme tokens, read from the chat's root.
 const chartImages = new WeakMap<HTMLImageElement, string>();
-const themeTokens = ["text", "muted", "faint", "bubble", "border", "blue", "orange-chart", "green", "purple", "error", "unv", "hover", "orange", "line", "sys"];
+const themeTokens = ["text", "muted", "faint", "bubble", "border", "blue", "orange-chart", "green", "purple", "error", "unv", "hover", "orange", "line"];
 let themeObserver: MutationObserver | undefined;
 
 function setImageSource(image: HTMLImageElement, svg: string): void {
   const theme = getComputedStyle(document.documentElement);
   const paint = themeTokens.map((name) => `--${name}:${theme.getPropertyValue(`--${name}`).trim()}`).join(";");
-  const style = `<style>svg{${paint};font-family:system-ui,sans-serif}</style>`;
+  const style = `<style>svg{${paint};--sys:system-ui,sans-serif;font-family:var(--sys)}</style>`;
   const imageSvg = svg.replace(/^(<svg[^>]*>)/, (_, root: string) => root + style);
   image.src = "data:image/svg+xml," + encodeURIComponent(imageSvg);
 }
