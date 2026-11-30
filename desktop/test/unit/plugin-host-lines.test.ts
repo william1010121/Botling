@@ -98,6 +98,14 @@ describe("the host client reading the plugin host's stdout", () => {
     await flush();
   });
 
+  it("lines after the one that made the host exit, in the same chunk, are not acted on", async () => {
+    const { client, heard, send, exit } = fakeHost();
+    client.onNotification = (method, params) => { heard.push({ method, params }); if (tags(heard).at(-1) === "first") exit(); };
+    send(note("first") + "\n" + note("second") + "\n");
+    expect(tags(heard)).toEqual(["first"]);
+    await client.shutdown();
+  });
+
   it("nothing is read after the host exited", async () => {
     const { client, heard, send, exit } = fakeHost();
     send(note("live") + "\n");
