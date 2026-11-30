@@ -1,11 +1,14 @@
 # Code standards
 
-Read this before you write or review code. It has two parts:
+Read this before you write or review code. It has four parts:
 
 1. **Hard rules.** Breaking one is FIX FIRST in review, with no exceptions.
 2. **Common-mistakes checklist.** Every implementer and reviewer handoff includes it word for word, and every
    implementation note answers each item in a "Standards check" section (done / not applicable). Review files say
    "Standards: checked" or "Standards: broken (<items>)".
+3. **Mechanical checks.** The rules a script enforces (`npm run lint`, `npm run lint:report`), with the baseline rule.
+4. **Structure rules and the four report fields.** S1–S10 and the Reuse / Adds-Removes / Exit / Docs fields every
+   report carries.
 
 Related architecture policies:
 - Engine boundaries & capability flags: [`engine-contract.md`](engine-contract.md) (new features go through Botling MCP; no engine-specific hacks in core).
@@ -153,6 +156,7 @@ What each rule enforces (`desktop/scripts/lint/rules/`):
 | `effect-boundary` | `Effect.runPromise(` / `Effect.runSync(` outside `core/effect/`, and `Effect.sync(` (only down). |
 | `dead-deps` | A dependency of `desktop/package.json` that nothing imports or names fails, unless it is already in the baseline (`d3-scale`, `d3-shape` and their `@types`). |
 | `hasown-hint` | CS-01 advice only (`--advice`): `obj[key]` where `key` is a parameter named `id` / `key` / `name` / `hash` in a function with no `Object.hasOwn` / `.has(` guard. Never fails. |
+| `lint:report` | Not a baseline rule: `npm run lint:report -- <file>` (`scripts/lint/check-report.mjs`) checks a worker report or progress file for the four fields (Reuse, Adds / Removes, Exit, Docs), S1–S10 answers, a card id on every temporary item and before → after numbers in Exit. Exits 1, one line per problem. |
 
 Baseline rule: **baseline numbers only go down.** After your work lowers a count, run `npm run lint:update` and commit
 `baseline.json` with it; `--update` refuses to raise any number. A raise (`--allow-increase <rule>`) needs the
@@ -176,7 +180,7 @@ S1. Reuse first. Before you write a helper longer than 15 lines, a parser, a pro
     a retry loop, a pending-request map or a file-write routine: read the "Reuse" rows of this
     card, then search (where.mjs <name>; grep for the raw pattern). Report what you searched,
     what you found and what you used. If nothing fits and a second caller will need it, put it
-    in the shared place and add its row to docs/one-way.md.
+    in the shared place.
 S2. No third way. If the area has an open migration (docs/migrations.md), new code uses the
     NEW pattern only. Do not start another pattern. Do not wrap old code in the new form for looks.
 S3. Adds / Removes. List every adapter, shim, mirror, compatibility branch, flag, duplicate
@@ -197,8 +201,7 @@ S9. Tests assert behavior through the public entry. An assertion on source text,
 S10. Exit. Report the card's outcome metric and its counter-metric as numbers (before / after).
 ```
 
-`docs/one-way.md` (S1) and `docs/migrations.md` (S2, S3) are written by later cards; until a file exists, the reviewer
-reads S1 / S2 against the diff. S1's 15 lines and S4's 8 members are starting values, not measured limits.
+`docs/migrations.md` (S2, S3) is written by a later card; until it exists, the reviewer reads S2 against the diff. S1's 15 lines and S4's 8 members are starting values, not measured limits.
 
 Narrow-interface cards (a collaborator takes `XHost = Readonly<Pick<…>>` instead of the whole `Core` / `Bot`): their
 `remote-test.sh <sha> --typecheck-only` runs do not count toward the test budget; the one related-test run still counts
