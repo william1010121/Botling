@@ -1,5 +1,5 @@
-// The words of /discuss in the app page (its / row and the leave dialog), in English and Traditional Chinese. Kept here, not in the
-// chat page's dictionaries (Web/src/locales), because the app page is the one that runs it (see chrome-text.ts).
+// The words of /discuss in the app page (its / row and the leave dialog), in English and Traditional Chinese. The words are in the one
+// dictionary (area `shell` of Web/src/locales); this file gives them their shape (see chrome-text.ts).
 import { tIn, type Lang } from "../../../Web/src/i18n";
 export interface DiscussWords {
   /** The / row's hint (the row's name is the command, `discuss`). */

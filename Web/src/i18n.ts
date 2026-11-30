@@ -5,7 +5,8 @@
  *
  * Each word has a key; `{name}` marks are filled from `values`. A pair `[one, other]` is a word
  * that changes with `values.n` (English plurals); languages without plurals give one string. The
- * words themselves are in `locales/`, one file a language; English's keys are the list.
+ * words themselves are in `locales/`, one folder a language and one file an area (`shell` holds the app
+ * shell's own words, read through `tIn`); English's keys are the list.
  */
 
 import { en, type Dictionary, type Key, type Word } from "./locales/en";

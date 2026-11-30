@@ -1,5 +1,5 @@
 // The words of the compact chrome (the thin title strip, the title bar, the bot card, the quick settings popover and the sidebar's bottom row),
-// in English and Traditional Chinese. Kept here, not in the chat page's dictionaries (Web/src/locales), because the chat is another part's.
+// in English and Traditional Chinese. The words are in the one dictionary (area `shell` of Web/src/locales); this file gives them their shape.
 import { tIn, type Lang } from "../../../Web/src/i18n";
 export interface ChromeWords {
   waitingOnYou: string; running: (n: number) => string; failed: string; unread: (n: number) => string;
