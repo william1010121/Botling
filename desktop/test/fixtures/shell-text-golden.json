@@ -1,0 +1,2808 @@
+{
+ "approval": {
+  "en": {
+   "title": "Allow this command to run?",
+   "line": [
+    [
+     [
+      "Alpha"
+     ],
+     "“Alpha” gets its data by running this command in"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "“a {n} $& b {name}” gets its data by running this command in"
+    ]
+   ],
+   "detailLine": "and, for details when you open one, this command:",
+   "remembered": "Remembered for this command in this folder: it runs again without asking.",
+   "cancel": "Cancel",
+   "allow": "Allow and run",
+   "refused": "This command was not allowed: the card changed or is gone. Close this and try again from the card.",
+   "failed": [
+    [
+     [
+      "Alpha"
+     ],
+     "Could not allow this command: Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Could not allow this command: a {n} $& b {name}"
+    ]
+   ]
+  },
+  "zh-Hant": {
+   "title": "允許執行這個指令嗎？",
+   "line": [
+    [
+     [
+      "Alpha"
+     ],
+     "「Alpha」的資料來自執行這個指令，執行位置："
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "「a {n} $& b {name}」的資料來自執行這個指令，執行位置："
+    ]
+   ],
+   "detailLine": "另外，打開詳細內容時會執行這個指令：",
+   "remembered": "這個資料夾會記住這個指令的允許，之後執行不再詢問。",
+   "cancel": "取消",
+   "allow": "允許並執行",
+   "refused": "沒有允許這個指令：卡片已經變了或不見了。請關掉這個視窗，再從卡片重按一次。",
+   "failed": [
+    [
+     [
+      "Alpha"
+     ],
+     "無法允許這個指令：Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "無法允許這個指令：a {n} $& b {name}"
+    ]
+   ]
+  },
+  "null": {
+   "title": "Allow this command to run?",
+   "line": [
+    [
+     [
+      "Alpha"
+     ],
+     "“Alpha” gets its data by running this command in"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "“a {n} $& b {name}” gets its data by running this command in"
+    ]
+   ],
+   "detailLine": "and, for details when you open one, this command:",
+   "remembered": "Remembered for this command in this folder: it runs again without asking.",
+   "cancel": "Cancel",
+   "allow": "Allow and run",
+   "refused": "This command was not allowed: the card changed or is gone. Close this and try again from the card.",
+   "failed": [
+    [
+     [
+      "Alpha"
+     ],
+     "Could not allow this command: Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Could not allow this command: a {n} $& b {name}"
+    ]
+   ]
+  },
+  "fr": {
+   "title": "Allow this command to run?",
+   "line": [
+    [
+     [
+      "Alpha"
+     ],
+     "“Alpha” gets its data by running this command in"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "“a {n} $& b {name}” gets its data by running this command in"
+    ]
+   ],
+   "detailLine": "and, for details when you open one, this command:",
+   "remembered": "Remembered for this command in this folder: it runs again without asking.",
+   "cancel": "Cancel",
+   "allow": "Allow and run",
+   "refused": "This command was not allowed: the card changed or is gone. Close this and try again from the card.",
+   "failed": [
+    [
+     [
+      "Alpha"
+     ],
+     "Could not allow this command: Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Could not allow this command: a {n} $& b {name}"
+    ]
+   ]
+  }
+ },
+ "botSettings": {
+  "en": {
+   "heading": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha settings"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} settings"
+    ]
+   ],
+   "back": "Back",
+   "controlLabel": [
+    [
+     [
+      "Alpha",
+      "Beta"
+     ],
+     "Alpha beta"
+    ],
+    [
+     [
+      "x {y}",
+      "$1 $&"
+     ],
+     "x {y} $1 $&"
+    ],
+    [
+     [
+      "Claude",
+      "Workers’ model"
+     ],
+     "Claude workers' model"
+    ]
+   ],
+   "fields": {
+    "model": "Head model",
+    "effort": "Head effort",
+    "workerModel": "Workers’ model",
+    "workerEffort": "Workers’ effort",
+    "workerFast": "Workers’ fast mode"
+   },
+   "efforts": {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "Extra high",
+    "max": "Max"
+   },
+   "default": "Default",
+   "engineDefault": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha default"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} default"
+    ]
+   ],
+   "sameAsHead": "Same as head",
+   "inherited": [
+    [
+     [
+      "Alpha"
+     ],
+     "Same as head (Alpha)"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Same as head (a {n} $& b {name})"
+    ]
+   ],
+   "fast": "Fast",
+   "standard": "Standard",
+   "appDefault": "App default",
+   "own": [
+    [
+     [
+      "Alpha"
+     ],
+     "Own · app default: Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Own · app default: a {n} $& b {name}"
+    ]
+   ],
+   "follows": "Follows app defaults",
+   "useDefaults": "Use app defaults",
+   "followPrimary": [
+    [
+     [
+      "Alpha"
+     ],
+     "Follow app default (Alpha)"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Follow app default (a {n} $& b {name})"
+    ]
+   ],
+   "engines": "Engines in this bot",
+   "enginesHelp": "Choose a primary recipient in the composer. Enabled engines can collaborate when needed. Antigravity requires the verified official ACP runtime and Google sign-in.",
+   "primary": "Primary engine",
+   "primaryHelp": "Who a message goes to unless you pick another in the composer.",
+   "preview": "Workers: Preview",
+   "agyHelp": "ACP uses single-action approval cards and app-managed tools. Native agents, workflows and global plugins are disabled.",
+   "codexHelp": "Workers’ choices are used from the Codex head’s next wake.",
+   "openDefaults": "Change app defaults in Settings → Models & workers",
+   "routing": "App default routing",
+   "override": "Override",
+   "routedEffort": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha effort"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} effort"
+    ]
+   ],
+   "explicitDispatch": [
+    [
+     [
+      "Alpha"
+     ],
+     "Used when this head sends a worker explicitly to Alpha without specifying a model."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Used when this head sends a worker explicitly to a {n} $& b {name} without specifying a model."
+    ]
+   ],
+   "engineFallback": [
+    [
+     [
+      "Alpha"
+     ],
+     "Used when a handoff to Alpha falls back to this bot’s engine settings."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Used when a handoff to a {n} $& b {name} falls back to this bot’s engine settings."
+    ]
+   ],
+   "custom": "Custom model…",
+   "customModelId": "custom model id",
+   "invalidClaude": [
+    [
+     [
+      "Alpha"
+     ],
+     "Not a Claude model: Alpha."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Not a Claude model: a {n} $& b {name}."
+    ]
+   ],
+   "saved": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha (saved)"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} (saved)"
+    ]
+   ],
+   "reported": "Reported by engine",
+   "refresh": "Refresh",
+   "refreshLabel": [
+    [
+     [
+      "Alpha"
+     ],
+     "Refresh Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Refresh a {n} $& b {name}"
+    ]
+   ],
+   "retry": "Retry",
+   "loading": "Loading",
+   "loadingModels": "Loading models from the engine…",
+   "noCatalog": "Models have not been loaded.",
+   "noModels": "No models returned",
+   "modelSource": [
+    [
+     [
+      "Alpha"
+     ],
+     "From Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "From a {n} $& b {name}"
+    ]
+   ],
+   "checkedOnUse": "Access checked when used.",
+   "missing": "Saved ID is not in the current list; kept unchanged.",
+   "claudeCatalog": "Uses Claude’s catalog; whether workers can use a model is not reported separately."
+  },
+  "zh-Hant": {
+   "heading": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha 的設定"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} 的設定"
+    ]
+   ],
+   "back": "返回",
+   "controlLabel": [
+    [
+     [
+      "Alpha",
+      "Beta"
+     ],
+     "Alpha Beta"
+    ],
+    [
+     [
+      "x {y}",
+      "$1 $&"
+     ],
+     "x {y} $1 $&"
+    ],
+    [
+     [
+      "Claude",
+      "Workers’ model"
+     ],
+     "Claude Workers’ model"
+    ]
+   ],
+   "fields": {
+    "model": "Head 模型",
+    "effort": "Head 思考強度",
+    "workerModel": "Worker 模型",
+    "workerEffort": "Worker 思考強度",
+    "workerFast": "Worker 快速模式"
+   },
+   "efforts": {
+    "low": "低",
+    "medium": "中",
+    "high": "高",
+    "xhigh": "極高",
+    "max": "最高"
+   },
+   "default": "預設",
+   "engineDefault": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha 預設"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} 預設"
+    ]
+   ],
+   "sameAsHead": "沿用 Head",
+   "inherited": [
+    [
+     [
+      "Alpha"
+     ],
+     "沿用 Head（Alpha）"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "沿用 Head（a {n} $& b {name}）"
+    ]
+   ],
+   "fast": "快速",
+   "standard": "標準",
+   "appDefault": "全域預設",
+   "own": [
+    [
+     [
+      "Alpha"
+     ],
+     "自訂 · 全域預設：Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "自訂 · 全域預設：a {n} $& b {name}"
+    ]
+   ],
+   "follows": "沿用全域預設",
+   "useDefaults": "使用全域預設",
+   "followPrimary": [
+    [
+     [
+      "Alpha"
+     ],
+     "沿用全域預設（Alpha）"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "沿用全域預設（a {n} $& b {name}）"
+    ]
+   ],
+   "engines": "此 Bot 的引擎",
+   "enginesHelp": "可在輸入框選擇主要回覆引擎。已啟用的引擎可協作。Antigravity 需要通過驗證的官方 ACP 執行環境與 Google 登入。",
+   "primary": "主要回覆引擎",
+   "primaryHelp": "在輸入框未另選引擎時，由此引擎接收訊息。",
+   "preview": "Worker 預覽",
+   "agyHelp": "ACP 透過單次批准卡與 App 管理的工具運作。原生代理、工作流程與全域外掛皆已停用。",
+   "codexHelp": "Codex head 下次喚醒時會套用 Worker 設定。",
+   "openDefaults": "前往「設定 → 模型與 Worker」調整全域預設",
+   "routing": "全域預設路由",
+   "override": "自訂",
+   "routedEffort": [
+    [
+     [
+      "Alpha"
+     ],
+     "思考強度：Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "思考強度：a {n} $& b {name}"
+    ]
+   ],
+   "explicitDispatch": [
+    [
+     [
+      "Alpha"
+     ],
+     "此 Head 明確派工到 Alpha 且未指定模型時使用。"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "此 Head 明確派工到 a {n} $& b {name} 且未指定模型時使用。"
+    ]
+   ],
+   "engineFallback": [
+    [
+     [
+      "Alpha"
+     ],
+     "派工到 Alpha 並沿用此 Bot 的引擎設定時使用。"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "派工到 a {n} $& b {name} 並沿用此 Bot 的引擎設定時使用。"
+    ]
+   ],
+   "custom": "自訂模型…",
+   "customModelId": "自訂模型 ID",
+   "invalidClaude": [
+    [
+     [
+      "Alpha"
+     ],
+     "Claude 模型格式有誤：Alpha。"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Claude 模型格式有誤：a {n} $& b {name}。"
+    ]
+   ],
+   "saved": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha（已儲存）"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name}（已儲存）"
+    ]
+   ],
+   "reported": "引擎提供的模型",
+   "refresh": "重新整理",
+   "refreshLabel": [
+    [
+     [
+      "Alpha"
+     ],
+     "重新整理 Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "重新整理 a {n} $& b {name}"
+    ]
+   ],
+   "retry": "重試",
+   "loading": "載入中",
+   "loadingModels": "正在向引擎載入模型…",
+   "noCatalog": "尚未載入模型。",
+   "noModels": "引擎未傳回模型",
+   "modelSource": [
+    [
+     [
+      "Alpha"
+     ],
+     "來源為 Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "來源為 a {n} $& b {name}"
+    ]
+   ],
+   "checkedOnUse": "使用時會檢查存取權。",
+   "missing": "已儲存的 ID 未列在目前的清單中，已保留。",
+   "claudeCatalog": "使用 Claude 模型清單。引擎未另外回報 Worker 可用的模型。"
+  },
+  "null": {
+   "heading": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha settings"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} settings"
+    ]
+   ],
+   "back": "Back",
+   "controlLabel": [
+    [
+     [
+      "Alpha",
+      "Beta"
+     ],
+     "Alpha beta"
+    ],
+    [
+     [
+      "x {y}",
+      "$1 $&"
+     ],
+     "x {y} $1 $&"
+    ],
+    [
+     [
+      "Claude",
+      "Workers’ model"
+     ],
+     "Claude workers' model"
+    ]
+   ],
+   "fields": {
+    "model": "Head model",
+    "effort": "Head effort",
+    "workerModel": "Workers’ model",
+    "workerEffort": "Workers’ effort",
+    "workerFast": "Workers’ fast mode"
+   },
+   "efforts": {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "Extra high",
+    "max": "Max"
+   },
+   "default": "Default",
+   "engineDefault": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha default"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} default"
+    ]
+   ],
+   "sameAsHead": "Same as head",
+   "inherited": [
+    [
+     [
+      "Alpha"
+     ],
+     "Same as head (Alpha)"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Same as head (a {n} $& b {name})"
+    ]
+   ],
+   "fast": "Fast",
+   "standard": "Standard",
+   "appDefault": "App default",
+   "own": [
+    [
+     [
+      "Alpha"
+     ],
+     "Own · app default: Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Own · app default: a {n} $& b {name}"
+    ]
+   ],
+   "follows": "Follows app defaults",
+   "useDefaults": "Use app defaults",
+   "followPrimary": [
+    [
+     [
+      "Alpha"
+     ],
+     "Follow app default (Alpha)"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Follow app default (a {n} $& b {name})"
+    ]
+   ],
+   "engines": "Engines in this bot",
+   "enginesHelp": "Choose a primary recipient in the composer. Enabled engines can collaborate when needed. Antigravity requires the verified official ACP runtime and Google sign-in.",
+   "primary": "Primary engine",
+   "primaryHelp": "Who a message goes to unless you pick another in the composer.",
+   "preview": "Workers: Preview",
+   "agyHelp": "ACP uses single-action approval cards and app-managed tools. Native agents, workflows and global plugins are disabled.",
+   "codexHelp": "Workers’ choices are used from the Codex head’s next wake.",
+   "openDefaults": "Change app defaults in Settings → Models & workers",
+   "routing": "App default routing",
+   "override": "Override",
+   "routedEffort": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha effort"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} effort"
+    ]
+   ],
+   "explicitDispatch": [
+    [
+     [
+      "Alpha"
+     ],
+     "Used when this head sends a worker explicitly to Alpha without specifying a model."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Used when this head sends a worker explicitly to a {n} $& b {name} without specifying a model."
+    ]
+   ],
+   "engineFallback": [
+    [
+     [
+      "Alpha"
+     ],
+     "Used when a handoff to Alpha falls back to this bot’s engine settings."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Used when a handoff to a {n} $& b {name} falls back to this bot’s engine settings."
+    ]
+   ],
+   "custom": "Custom model…",
+   "customModelId": "custom model id",
+   "invalidClaude": [
+    [
+     [
+      "Alpha"
+     ],
+     "Not a Claude model: Alpha."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Not a Claude model: a {n} $& b {name}."
+    ]
+   ],
+   "saved": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha (saved)"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} (saved)"
+    ]
+   ],
+   "reported": "Reported by engine",
+   "refresh": "Refresh",
+   "refreshLabel": [
+    [
+     [
+      "Alpha"
+     ],
+     "Refresh Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Refresh a {n} $& b {name}"
+    ]
+   ],
+   "retry": "Retry",
+   "loading": "Loading",
+   "loadingModels": "Loading models from the engine…",
+   "noCatalog": "Models have not been loaded.",
+   "noModels": "No models returned",
+   "modelSource": [
+    [
+     [
+      "Alpha"
+     ],
+     "From Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "From a {n} $& b {name}"
+    ]
+   ],
+   "checkedOnUse": "Access checked when used.",
+   "missing": "Saved ID is not in the current list; kept unchanged.",
+   "claudeCatalog": "Uses Claude’s catalog; whether workers can use a model is not reported separately."
+  },
+  "fr": {
+   "heading": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha settings"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} settings"
+    ]
+   ],
+   "back": "Back",
+   "controlLabel": [
+    [
+     [
+      "Alpha",
+      "Beta"
+     ],
+     "Alpha beta"
+    ],
+    [
+     [
+      "x {y}",
+      "$1 $&"
+     ],
+     "x {y} $1 $&"
+    ],
+    [
+     [
+      "Claude",
+      "Workers’ model"
+     ],
+     "Claude workers' model"
+    ]
+   ],
+   "fields": {
+    "model": "Head model",
+    "effort": "Head effort",
+    "workerModel": "Workers’ model",
+    "workerEffort": "Workers’ effort",
+    "workerFast": "Workers’ fast mode"
+   },
+   "efforts": {
+    "low": "Low",
+    "medium": "Medium",
+    "high": "High",
+    "xhigh": "Extra high",
+    "max": "Max"
+   },
+   "default": "Default",
+   "engineDefault": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha default"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} default"
+    ]
+   ],
+   "sameAsHead": "Same as head",
+   "inherited": [
+    [
+     [
+      "Alpha"
+     ],
+     "Same as head (Alpha)"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Same as head (a {n} $& b {name})"
+    ]
+   ],
+   "fast": "Fast",
+   "standard": "Standard",
+   "appDefault": "App default",
+   "own": [
+    [
+     [
+      "Alpha"
+     ],
+     "Own · app default: Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Own · app default: a {n} $& b {name}"
+    ]
+   ],
+   "follows": "Follows app defaults",
+   "useDefaults": "Use app defaults",
+   "followPrimary": [
+    [
+     [
+      "Alpha"
+     ],
+     "Follow app default (Alpha)"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Follow app default (a {n} $& b {name})"
+    ]
+   ],
+   "engines": "Engines in this bot",
+   "enginesHelp": "Choose a primary recipient in the composer. Enabled engines can collaborate when needed. Antigravity requires the verified official ACP runtime and Google sign-in.",
+   "primary": "Primary engine",
+   "primaryHelp": "Who a message goes to unless you pick another in the composer.",
+   "preview": "Workers: Preview",
+   "agyHelp": "ACP uses single-action approval cards and app-managed tools. Native agents, workflows and global plugins are disabled.",
+   "codexHelp": "Workers’ choices are used from the Codex head’s next wake.",
+   "openDefaults": "Change app defaults in Settings → Models & workers",
+   "routing": "App default routing",
+   "override": "Override",
+   "routedEffort": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha effort"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} effort"
+    ]
+   ],
+   "explicitDispatch": [
+    [
+     [
+      "Alpha"
+     ],
+     "Used when this head sends a worker explicitly to Alpha without specifying a model."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Used when this head sends a worker explicitly to a {n} $& b {name} without specifying a model."
+    ]
+   ],
+   "engineFallback": [
+    [
+     [
+      "Alpha"
+     ],
+     "Used when a handoff to Alpha falls back to this bot’s engine settings."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Used when a handoff to a {n} $& b {name} falls back to this bot’s engine settings."
+    ]
+   ],
+   "custom": "Custom model…",
+   "customModelId": "custom model id",
+   "invalidClaude": [
+    [
+     [
+      "Alpha"
+     ],
+     "Not a Claude model: Alpha."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Not a Claude model: a {n} $& b {name}."
+    ]
+   ],
+   "saved": [
+    [
+     [
+      "Alpha"
+     ],
+     "Alpha (saved)"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "a {n} $& b {name} (saved)"
+    ]
+   ],
+   "reported": "Reported by engine",
+   "refresh": "Refresh",
+   "refreshLabel": [
+    [
+     [
+      "Alpha"
+     ],
+     "Refresh Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Refresh a {n} $& b {name}"
+    ]
+   ],
+   "retry": "Retry",
+   "loading": "Loading",
+   "loadingModels": "Loading models from the engine…",
+   "noCatalog": "Models have not been loaded.",
+   "noModels": "No models returned",
+   "modelSource": [
+    [
+     [
+      "Alpha"
+     ],
+     "From Alpha"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "From a {n} $& b {name}"
+    ]
+   ],
+   "checkedOnUse": "Access checked when used.",
+   "missing": "Saved ID is not in the current list; kept unchanged.",
+   "claudeCatalog": "Uses Claude’s catalog; whether workers can use a model is not reported separately."
+  }
+ },
+ "chrome": {
+  "en": {
+   "waitingOnYou": "Waiting on you",
+   "running": [
+    [
+     [
+      0
+     ],
+     "0 workers running"
+    ],
+    [
+     [
+      1
+     ],
+     "1 worker running"
+    ],
+    [
+     [
+      2
+     ],
+     "2 workers running"
+    ]
+   ],
+   "failed": "Failed",
+   "unread": [
+    [
+     [
+      0
+     ],
+     "0 unread"
+    ],
+    [
+     [
+      1
+     ],
+     "1 unread"
+    ],
+    [
+     [
+      7
+     ],
+     "7 unread"
+    ]
+   ],
+   "add": "New",
+   "addProject": "Add project",
+   "newBot": "New bot",
+   "newBotHint": "A bot of its own, with its own memory and routines (a morning news bot, say)",
+   "plugins": "Plugins",
+   "settings": "Settings",
+   "quickSettings": "Quick settings",
+   "search": "Search bots",
+   "terminal": "Terminal",
+   "browser": "Browser",
+   "routines": "Routines",
+   "engines": "Engines",
+   "subBots": "Sub bots",
+   "workersToday": "Workers",
+   "botCard": "Bot card",
+   "chatStyle": "Chat style",
+   "bubble": "Bubble",
+   "board": "Board",
+   "appearance": "Appearance",
+   "dark": "Dark",
+   "light": "Light",
+   "system": "System",
+   "titleBar": "Title bar",
+   "titleAuto": "Auto-hide",
+   "titleAlways": "Always shown",
+   "moreSwitches": "More switches…",
+   "allSettings": "All settings",
+   "now": "Now",
+   "doing": "Doing",
+   "nothingUnderWay": "Nothing under way",
+   "results": "Results",
+   "waiting": "Waiting on you",
+   "pinPanel": "Pin as right panel",
+   "unpinPanel": "Unpin the right panel",
+   "botSettings": "Bot settings",
+   "fullBotSettings": "Full bot settings…"
+  },
+  "zh-Hant": {
+   "waitingOnYou": "等你回答",
+   "running": [
+    [
+     [
+      0
+     ],
+     "0 worker 執行中"
+    ],
+    [
+     [
+      1
+     ],
+     "1 worker 執行中"
+    ],
+    [
+     [
+      2
+     ],
+     "2 worker 執行中"
+    ]
+   ],
+   "failed": "Failed",
+   "unread": [
+    [
+     [
+      0
+     ],
+     "0 未讀"
+    ],
+    [
+     [
+      1
+     ],
+     "1 未讀"
+    ],
+    [
+     [
+      7
+     ],
+     "7 未讀"
+    ]
+   ],
+   "add": "新增",
+   "addProject": "新增專案",
+   "newBot": "新增 Bot",
+   "newBotHint": "有自己記憶與排程的 bot（例如晨間新聞 bot）",
+   "plugins": "外掛",
+   "settings": "設定",
+   "quickSettings": "快速設定",
+   "search": "搜尋 bot",
+   "terminal": "終端機",
+   "browser": "瀏覽器",
+   "routines": "排程",
+   "engines": "引擎",
+   "subBots": "子 bot",
+   "workersToday": "Workers",
+   "botCard": "Bot 卡",
+   "chatStyle": "聊天樣式",
+   "bubble": "泡泡",
+   "board": "白板",
+   "appearance": "外觀",
+   "dark": "深色",
+   "light": "淺色",
+   "system": "跟隨系統",
+   "titleBar": "標題列",
+   "titleAuto": "自動隱藏",
+   "titleAlways": "一直顯示",
+   "moreSwitches": "其他開關…",
+   "allSettings": "所有設定",
+   "now": "現在",
+   "doing": "進行中",
+   "nothingUnderWay": "目前沒有進行中的事",
+   "results": "結果",
+   "waiting": "等你回答",
+   "pinPanel": "釘成右側欄",
+   "unpinPanel": "取消釘選右側欄",
+   "botSettings": "Bot 設定",
+   "fullBotSettings": "完整 bot 設定…"
+  },
+  "null": {
+   "waitingOnYou": "Waiting on you",
+   "running": [
+    [
+     [
+      0
+     ],
+     "0 workers running"
+    ],
+    [
+     [
+      1
+     ],
+     "1 worker running"
+    ],
+    [
+     [
+      2
+     ],
+     "2 workers running"
+    ]
+   ],
+   "failed": "Failed",
+   "unread": [
+    [
+     [
+      0
+     ],
+     "0 unread"
+    ],
+    [
+     [
+      1
+     ],
+     "1 unread"
+    ],
+    [
+     [
+      7
+     ],
+     "7 unread"
+    ]
+   ],
+   "add": "New",
+   "addProject": "Add project",
+   "newBot": "New bot",
+   "newBotHint": "A bot of its own, with its own memory and routines (a morning news bot, say)",
+   "plugins": "Plugins",
+   "settings": "Settings",
+   "quickSettings": "Quick settings",
+   "search": "Search bots",
+   "terminal": "Terminal",
+   "browser": "Browser",
+   "routines": "Routines",
+   "engines": "Engines",
+   "subBots": "Sub bots",
+   "workersToday": "Workers",
+   "botCard": "Bot card",
+   "chatStyle": "Chat style",
+   "bubble": "Bubble",
+   "board": "Board",
+   "appearance": "Appearance",
+   "dark": "Dark",
+   "light": "Light",
+   "system": "System",
+   "titleBar": "Title bar",
+   "titleAuto": "Auto-hide",
+   "titleAlways": "Always shown",
+   "moreSwitches": "More switches…",
+   "allSettings": "All settings",
+   "now": "Now",
+   "doing": "Doing",
+   "nothingUnderWay": "Nothing under way",
+   "results": "Results",
+   "waiting": "Waiting on you",
+   "pinPanel": "Pin as right panel",
+   "unpinPanel": "Unpin the right panel",
+   "botSettings": "Bot settings",
+   "fullBotSettings": "Full bot settings…"
+  },
+  "fr": {
+   "waitingOnYou": "Waiting on you",
+   "running": [
+    [
+     [
+      0
+     ],
+     "0 workers running"
+    ],
+    [
+     [
+      1
+     ],
+     "1 worker running"
+    ],
+    [
+     [
+      2
+     ],
+     "2 workers running"
+    ]
+   ],
+   "failed": "Failed",
+   "unread": [
+    [
+     [
+      0
+     ],
+     "0 unread"
+    ],
+    [
+     [
+      1
+     ],
+     "1 unread"
+    ],
+    [
+     [
+      7
+     ],
+     "7 unread"
+    ]
+   ],
+   "add": "New",
+   "addProject": "Add project",
+   "newBot": "New bot",
+   "newBotHint": "A bot of its own, with its own memory and routines (a morning news bot, say)",
+   "plugins": "Plugins",
+   "settings": "Settings",
+   "quickSettings": "Quick settings",
+   "search": "Search bots",
+   "terminal": "Terminal",
+   "browser": "Browser",
+   "routines": "Routines",
+   "engines": "Engines",
+   "subBots": "Sub bots",
+   "workersToday": "Workers",
+   "botCard": "Bot card",
+   "chatStyle": "Chat style",
+   "bubble": "Bubble",
+   "board": "Board",
+   "appearance": "Appearance",
+   "dark": "Dark",
+   "light": "Light",
+   "system": "System",
+   "titleBar": "Title bar",
+   "titleAuto": "Auto-hide",
+   "titleAlways": "Always shown",
+   "moreSwitches": "More switches…",
+   "allSettings": "All settings",
+   "now": "Now",
+   "doing": "Doing",
+   "nothingUnderWay": "Nothing under way",
+   "results": "Results",
+   "waiting": "Waiting on you",
+   "pinPanel": "Pin as right panel",
+   "unpinPanel": "Unpin the right panel",
+   "botSettings": "Bot settings",
+   "fullBotSettings": "Full bot settings…"
+  }
+ },
+ "discuss": {
+  "en": {
+   "about": "Open a throw-away discussion room (a sub bot); on leaving, you choose to keep or delete its files",
+   "closeTitle": [
+    [
+     [
+      "Alpha"
+     ],
+     "Leave the discussion \"Alpha\"?"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Leave the discussion \"a {n} $& b {name}\"?"
+    ]
+   ],
+   "closeBody": "Delete its memory, notes, routines, artifacts, attachments and progress files with it, or keep them. The conversation record stays either way.",
+   "cancel": "Cancel",
+   "keep": "Keep and close",
+   "keepTip": "Close the room and keep its memory, notes, routines, artifacts, attachments and progress files",
+   "delete": "Delete and close",
+   "deleteTip": "Close the room and delete its memory, notes, routines, artifacts, attachments and progress files; the conversation record stays",
+   "notDeleted": "The discussion is closed, but some of its files could not be deleted."
+  },
+  "zh-Hant": {
+   "about": "開一個用完即丟的討論室（子 bot），離開時可選擇保留或刪除它的檔案",
+   "closeTitle": [
+    [
+     [
+      "Alpha"
+     ],
+     "離開討論「Alpha」？"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "離開討論「a {n} $& b {name}」？"
+    ]
+   ],
+   "closeBody": "它的記憶、筆記、排程、成品、附件和進度檔可以一起刪除，也可以保留。對話紀錄一律保留。",
+   "cancel": "取消",
+   "keep": "保留並關閉",
+   "keepTip": "關閉討論室，保留它的記憶、筆記、排程、成品、附件和進度檔",
+   "delete": "刪除並關閉",
+   "deleteTip": "關閉討論室，並刪除它的記憶、筆記、排程、成品、附件和進度檔；對話紀錄仍保留",
+   "notDeleted": "討論已關閉，但有些檔案沒能刪除。"
+  },
+  "null": {
+   "about": "Open a throw-away discussion room (a sub bot); on leaving, you choose to keep or delete its files",
+   "closeTitle": [
+    [
+     [
+      "Alpha"
+     ],
+     "Leave the discussion \"Alpha\"?"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Leave the discussion \"a {n} $& b {name}\"?"
+    ]
+   ],
+   "closeBody": "Delete its memory, notes, routines, artifacts, attachments and progress files with it, or keep them. The conversation record stays either way.",
+   "cancel": "Cancel",
+   "keep": "Keep and close",
+   "keepTip": "Close the room and keep its memory, notes, routines, artifacts, attachments and progress files",
+   "delete": "Delete and close",
+   "deleteTip": "Close the room and delete its memory, notes, routines, artifacts, attachments and progress files; the conversation record stays",
+   "notDeleted": "The discussion is closed, but some of its files could not be deleted."
+  },
+  "fr": {
+   "about": "Open a throw-away discussion room (a sub bot); on leaving, you choose to keep or delete its files",
+   "closeTitle": [
+    [
+     [
+      "Alpha"
+     ],
+     "Leave the discussion \"Alpha\"?"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Leave the discussion \"a {n} $& b {name}\"?"
+    ]
+   ],
+   "closeBody": "Delete its memory, notes, routines, artifacts, attachments and progress files with it, or keep them. The conversation record stays either way.",
+   "cancel": "Cancel",
+   "keep": "Keep and close",
+   "keepTip": "Close the room and keep its memory, notes, routines, artifacts, attachments and progress files",
+   "delete": "Delete and close",
+   "deleteTip": "Close the room and delete its memory, notes, routines, artifacts, attachments and progress files; the conversation record stays",
+   "notDeleted": "The discussion is closed, but some of its files could not be deleted."
+  }
+ },
+ "externalMcp": {
+  "en": {
+   "title": "External MCP",
+   "note": "Opt-in servers from ~/.claude.json and this project’s .mcp.json (Claude heads & local Claude workers in Botling 3; unified 3-engine proxy in Botling 4). Changes apply on the bot’s next message.",
+   "count": [
+    [
+     [
+      3,
+      3
+     ],
+     "3 / 3"
+    ],
+    [
+     [
+      2,
+      5
+     ],
+     "2 / 5"
+    ],
+    [
+     [
+      0,
+      0
+     ],
+     "0 / 0"
+    ]
+   ],
+   "refresh": "Refresh external MCP servers",
+   "none": "No external MCP servers found in ~/.claude.json or .mcp.json.",
+   "full": "This bot has reached its external MCP limit.",
+   "sourceLabel": {
+    "claude-user": "~/.claude.json",
+    "project": ".mcp.json"
+   },
+   "changedTag": "Changed",
+   "changedHint": "Configuration changed on disk — paused until you re-trust it.",
+   "retrust": "Re-trust",
+   "missingTag": "Missing",
+   "missingHint": "Not currently found on disk — toggle off to remove.",
+   "envPrefix": "env",
+   "headersPrefix": "headers",
+   "toggle": [
+    [
+     [
+      "Alpha",
+      "Beta"
+     ],
+     "Enable external MCP Alpha (Beta) for this bot"
+    ],
+    [
+     [
+      "x {y}",
+      "$1 $&"
+     ],
+     "Enable external MCP x {y} ($1 $&) for this bot"
+    ],
+    [
+     [
+      "Claude",
+      "Workers’ model"
+     ],
+     "Enable external MCP Claude (Workers’ model) for this bot"
+    ]
+   ]
+  },
+  "zh-Hant": {
+   "title": "外部 MCP",
+   "note": "僅對此機器人啟用 ~/.claude.json 或專案 .mcp.json 的外部 MCP（Botling 3 適用於 Claude；Botling 4 將升級三引擎共用代理）。變更會於下一則訊息自動套用。",
+   "count": [
+    [
+     [
+      3,
+      3
+     ],
+     "3 / 3"
+    ],
+    [
+     [
+      2,
+      5
+     ],
+     "2 / 5"
+    ],
+    [
+     [
+      0,
+      0
+     ],
+     "0 / 0"
+    ]
+   ],
+   "refresh": "重新整理外部 MCP 清單",
+   "none": "在 ~/.claude.json 或 .mcp.json 找不到外部 MCP 伺服器。",
+   "full": "此機器人的外部 MCP 數量已達上限。",
+   "sourceLabel": {
+    "claude-user": "~/.claude.json",
+    "project": ".mcp.json"
+   },
+   "changedTag": "設定已變更",
+   "changedHint": "磁碟上的設定已變動，已暫停載入；請確認後重新信任。",
+   "retrust": "重新信任",
+   "missingTag": "找不到",
+   "missingHint": "目前在磁碟上找不到此設定，可關閉開關移除。",
+   "envPrefix": "env",
+   "headersPrefix": "headers",
+   "toggle": [
+    [
+     [
+      "Alpha",
+      "Beta"
+     ],
+     "對此機器人啟用外部 MCP Alpha（Beta）"
+    ],
+    [
+     [
+      "x {y}",
+      "$1 $&"
+     ],
+     "對此機器人啟用外部 MCP x {y}（$1 $&）"
+    ],
+    [
+     [
+      "Claude",
+      "Workers’ model"
+     ],
+     "對此機器人啟用外部 MCP Claude（Workers’ model）"
+    ]
+   ]
+  },
+  "null": {
+   "title": "External MCP",
+   "note": "Opt-in servers from ~/.claude.json and this project’s .mcp.json (Claude heads & local Claude workers in Botling 3; unified 3-engine proxy in Botling 4). Changes apply on the bot’s next message.",
+   "count": [
+    [
+     [
+      3,
+      3
+     ],
+     "3 / 3"
+    ],
+    [
+     [
+      2,
+      5
+     ],
+     "2 / 5"
+    ],
+    [
+     [
+      0,
+      0
+     ],
+     "0 / 0"
+    ]
+   ],
+   "refresh": "Refresh external MCP servers",
+   "none": "No external MCP servers found in ~/.claude.json or .mcp.json.",
+   "full": "This bot has reached its external MCP limit.",
+   "sourceLabel": {
+    "claude-user": "~/.claude.json",
+    "project": ".mcp.json"
+   },
+   "changedTag": "Changed",
+   "changedHint": "Configuration changed on disk — paused until you re-trust it.",
+   "retrust": "Re-trust",
+   "missingTag": "Missing",
+   "missingHint": "Not currently found on disk — toggle off to remove.",
+   "envPrefix": "env",
+   "headersPrefix": "headers",
+   "toggle": [
+    [
+     [
+      "Alpha",
+      "Beta"
+     ],
+     "Enable external MCP Alpha (Beta) for this bot"
+    ],
+    [
+     [
+      "x {y}",
+      "$1 $&"
+     ],
+     "Enable external MCP x {y} ($1 $&) for this bot"
+    ],
+    [
+     [
+      "Claude",
+      "Workers’ model"
+     ],
+     "Enable external MCP Claude (Workers’ model) for this bot"
+    ]
+   ]
+  },
+  "fr": {
+   "title": "External MCP",
+   "note": "Opt-in servers from ~/.claude.json and this project’s .mcp.json (Claude heads & local Claude workers in Botling 3; unified 3-engine proxy in Botling 4). Changes apply on the bot’s next message.",
+   "count": [
+    [
+     [
+      3,
+      3
+     ],
+     "3 / 3"
+    ],
+    [
+     [
+      2,
+      5
+     ],
+     "2 / 5"
+    ],
+    [
+     [
+      0,
+      0
+     ],
+     "0 / 0"
+    ]
+   ],
+   "refresh": "Refresh external MCP servers",
+   "none": "No external MCP servers found in ~/.claude.json or .mcp.json.",
+   "full": "This bot has reached its external MCP limit.",
+   "sourceLabel": {
+    "claude-user": "~/.claude.json",
+    "project": ".mcp.json"
+   },
+   "changedTag": "Changed",
+   "changedHint": "Configuration changed on disk — paused until you re-trust it.",
+   "retrust": "Re-trust",
+   "missingTag": "Missing",
+   "missingHint": "Not currently found on disk — toggle off to remove.",
+   "envPrefix": "env",
+   "headersPrefix": "headers",
+   "toggle": [
+    [
+     [
+      "Alpha",
+      "Beta"
+     ],
+     "Enable external MCP Alpha (Beta) for this bot"
+    ],
+    [
+     [
+      "x {y}",
+      "$1 $&"
+     ],
+     "Enable external MCP x {y} ($1 $&) for this bot"
+    ],
+    [
+     [
+      "Claude",
+      "Workers’ model"
+     ],
+     "Enable external MCP Claude (Workers’ model) for this bot"
+    ]
+   ]
+  }
+ },
+ "skills": {
+  "en": {
+   "title": "Skills",
+   "loading": "Loading skills…",
+   "note": "The shared skills are in every bot’s skill list. Changing them changes every bot’s prompt, so an edit waits as pending until it can be applied. A skill only one bot needs is given in that bot’s own settings.",
+   "unavailable": "Skills are not available here.",
+   "none": "No skills found. Skills are folders with a SKILL.md in ~/.claude/skills, ~/.agents/skills or the app’s special-skills folder.",
+   "categories": {
+    "browser": "Browser",
+    "charts": "Charts & diagrams",
+    "cloud": "Cloud & servers",
+    "research": "Research",
+    "writing": "Writing",
+    "media": "Images, audio & files",
+    "dev": "Code & development",
+    "other": "Other"
+   },
+   "shared": "Shared with every bot",
+   "pluginTag": "Plugin",
+   "pendingTag": "Pending",
+   "pendingAdd": "Will be shared",
+   "pendingRemove": "Will stop being shared",
+   "undo": "Undo",
+   "sharedToggle": [
+    [
+     [
+      "Alpha"
+     ],
+     "Share Alpha with every bot"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Share a {n} $& b {name} with every bot"
+    ]
+   ],
+   "pendingTitle": "Shared list changes are waiting",
+   "pendingBody": [
+    [
+     [
+      0,
+      0
+     ],
+     ". Applying changes every bot’s skill list, so each bot that is running now loses its prompt cache."
+    ],
+    [
+     [
+      1,
+      0
+     ],
+     "1 to add. Applying changes every bot’s skill list, so each bot that is running now loses its prompt cache."
+    ],
+    [
+     [
+      0,
+      2
+     ],
+     "2 to remove. Applying changes every bot’s skill list, so each bot that is running now loses its prompt cache."
+    ],
+    [
+     [
+      3,
+      4
+     ],
+     "3 to add, 4 to remove. Applying changes every bot’s skill list, so each bot that is running now loses its prompt cache."
+    ]
+   ],
+   "runningNow": [
+    [
+     [
+      "Alpha"
+     ],
+     "Running now: Alpha."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Running now: a {n} $& b {name}."
+    ]
+   ],
+   "waitingIdle": "It will apply by itself once no bot is running.",
+   "applyNow": "Apply now",
+   "applyWhenIdle": "Apply when idle",
+   "applyCancel": "Cancel changes",
+   "applyConfirm": "Apply now anyway",
+   "applying": "Applying…",
+   "back": "Back",
+   "toast": [
+    [
+     [
+      0,
+      0,
+      0
+     ],
+     "Shared list applied (no change). 0 bots will use it from their next start."
+    ],
+    [
+     [
+      1,
+      0,
+      1
+     ],
+     "Shared list applied (+1). 1 bot will use it from their next start."
+    ],
+    [
+     [
+      0,
+      2,
+      1
+     ],
+     "Shared list applied (−2). 1 bot will use it from their next start."
+    ],
+    [
+     [
+      3,
+      1,
+      2
+     ],
+     "Shared list applied (+3 −1). 2 bots will use it from their next start."
+    ]
+   ],
+   "toastFailed": [
+    [
+     [
+      "Alpha"
+     ],
+     "Could not apply: Alpha."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Could not apply: a {n} $& b {name}."
+    ]
+   ],
+   "dismiss": "Dismiss",
+   "botTitle": "Skills",
+   "botNote": "Special skills only this bot has, besides the shared ones. They are the last lines of its instructions, so the rest of its prompt stays cached. Read at the bot’s next start.",
+   "botCount": [
+    [
+     [
+      1,
+      5
+     ],
+     "1 of 5"
+    ],
+    [
+     [
+      0,
+      0
+     ],
+     "0 of 0"
+    ]
+   ],
+   "botFull": "This bot has the most special skills it can have.",
+   "sharedByAll": "Every bot has",
+   "sharedByAllNone": "No shared skills yet.",
+   "lib": {
+    "views": "Skills view",
+    "all": "All skills",
+    "sharedList": "Sharing",
+    "lead": "Skills are how-to guides for bots. A check shows what each engine can load at next start. Claude loads personal skills only through Botling sharing or per-bot settings.",
+    "search": "Search skills",
+    "count": [
+     [
+      [
+       3,
+       3
+      ],
+      "3 skills"
+     ],
+     [
+      [
+       2,
+       5
+      ],
+      "5 of 2 skills"
+     ],
+     [
+      [
+       0,
+       0
+      ],
+      "0 skills"
+     ]
+    ],
+    "noMatch": "No skill matches.",
+    "sep": ", ",
+    "from": {
+     "common": "Shared in Botling",
+     "plugin": [
+      [
+       [
+        "Alpha"
+       ],
+       "Plugin · Alpha"
+      ],
+      [
+       [
+        "a {n} $& b {name}"
+       ],
+       "Plugin · a {n} $& b {name}"
+      ]
+     ],
+     "folder": "Botling’s special-skills folder"
+    },
+    "matrix": {
+     "skill": "Skill",
+     "from": "From",
+     "filter": "Show",
+     "showAll": "All skills",
+     "showUsed": "Used by some bot",
+     "showUnused": "Used by no bot",
+     "yes": "Can use it",
+     "no": "Cannot use it",
+     "unknown": "Availability unknown",
+     "codexUnknown": "Codex availability could not be checked.",
+     "given": [
+      [
+       [
+        "Alpha"
+       ],
+       "Claude · Alpha"
+      ],
+      [
+       [
+        "a {n} $& b {name}"
+       ],
+       "Claude · a {n} $& b {name}"
+      ]
+     ]
+    }
+   },
+   "missing": "not installed",
+   "editShared": "Change the shared skills in Settings → Skills",
+   "nextStart": "Takes effect at the bot’s next start.",
+   "botToggle": [
+    [
+     [
+      "Alpha"
+     ],
+     "Give Alpha to this bot"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Give a {n} $& b {name} to this bot"
+    ]
+   ],
+   "noneToGive": "No other skills to give."
+  },
+  "zh-Hant": {
+   "title": "技能",
+   "loading": "正在讀取技能…",
+   "note": "共用技能會出現在每個機器人的技能清單中。修改共用清單會改變每個機器人的提示詞，所以修改會先標示為「待套用」，等到可以套用時才生效。只有某個機器人需要的技能，請在該機器人自己的設定中給它。",
+   "unavailable": "這裡無法使用技能。",
+   "none": "找不到技能。技能是含有 SKILL.md 的資料夾，放在 ~/.claude/skills、~/.agents/skills 或應用程式的 special-skills 資料夾。",
+   "categories": {
+    "browser": "瀏覽器",
+    "charts": "圖表與流程圖",
+    "cloud": "雲端與伺服器",
+    "research": "研究",
+    "writing": "寫作",
+    "media": "圖片、音訊與檔案",
+    "dev": "程式與開發",
+    "other": "其他"
+   },
+   "shared": "共用給所有機器人",
+   "pluginTag": "外掛",
+   "pendingTag": "待套用",
+   "pendingAdd": "將加入共用",
+   "pendingRemove": "將不再共用",
+   "undo": "復原",
+   "sharedToggle": [
+    [
+     [
+      "Alpha"
+     ],
+     "把 Alpha 共用給所有機器人"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "把 a {n} $& b {name} 共用給所有機器人"
+    ]
+   ],
+   "pendingTitle": "共用清單有待套用的修改",
+   "pendingBody": [
+    [
+     [
+      0,
+      0
+     ],
+     "。套用後每個機器人的技能清單都會改變，正在執行的機器人會失去提示詞快取。"
+    ],
+    [
+     [
+      1,
+      0
+     ],
+     "1 個要加入。套用後每個機器人的技能清單都會改變，正在執行的機器人會失去提示詞快取。"
+    ],
+    [
+     [
+      0,
+      2
+     ],
+     "2 個要移除。套用後每個機器人的技能清單都會改變，正在執行的機器人會失去提示詞快取。"
+    ],
+    [
+     [
+      3,
+      4
+     ],
+     "3 個要加入，4 個要移除。套用後每個機器人的技能清單都會改變，正在執行的機器人會失去提示詞快取。"
+    ]
+   ],
+   "runningNow": [
+    [
+     [
+      "Alpha"
+     ],
+     "目前正在執行：Alpha。"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "目前正在執行：a {n} $& b {name}。"
+    ]
+   ],
+   "waitingIdle": "等到沒有機器人在執行時，會自動套用。",
+   "applyNow": "立即套用",
+   "applyWhenIdle": "閒置時套用",
+   "applyCancel": "取消修改",
+   "applyConfirm": "仍然立即套用",
+   "applying": "套用中…",
+   "back": "返回",
+   "toast": [
+    [
+     [
+      0,
+      0,
+      0
+     ],
+     "共用清單已套用（沒有變動）。0 個機器人會從下次啟動起使用。"
+    ],
+    [
+     [
+      1,
+      0,
+      1
+     ],
+     "共用清單已套用（+1）。1 個機器人會從下次啟動起使用。"
+    ],
+    [
+     [
+      0,
+      2,
+      1
+     ],
+     "共用清單已套用（−2）。1 個機器人會從下次啟動起使用。"
+    ],
+    [
+     [
+      3,
+      1,
+      2
+     ],
+     "共用清單已套用（+3 −1）。2 個機器人會從下次啟動起使用。"
+    ]
+   ],
+   "toastFailed": [
+    [
+     [
+      "Alpha"
+     ],
+     "無法套用：Alpha。"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "無法套用：a {n} $& b {name}。"
+    ]
+   ],
+   "dismiss": "關閉",
+   "botTitle": "技能",
+   "botNote": "只有這個機器人擁有的特殊技能，另外還有共用技能。它們放在指示的最後幾行，所以其餘的提示詞仍保持快取。機器人下次啟動時讀取。",
+   "botCount": [
+    [
+     [
+      1,
+      5
+     ],
+     "1 / 5"
+    ],
+    [
+     [
+      0,
+      0
+     ],
+     "0 / 0"
+    ]
+   ],
+   "botFull": "這個機器人的特殊技能已達上限。",
+   "sharedByAll": "所有機器人都有",
+   "sharedByAllNone": "尚無共用技能。",
+   "lib": {
+    "views": "技能檢視",
+    "all": "全部技能",
+    "sharedList": "共用設定",
+    "lead": "技能是機器人的做事說明書。打勾表示引擎下次啟動時可以載入。Claude 的個人技能須透過 Botling 共用或指定給個別機器人。",
+    "search": "搜尋技能",
+    "count": [
+     [
+      [
+       3,
+       3
+      ],
+      "共 3 個技能"
+     ],
+     [
+      [
+       2,
+       5
+      ],
+      "5 / 2 個技能"
+     ],
+     [
+      [
+       0,
+       0
+      ],
+      "共 0 個技能"
+     ]
+    ],
+    "noMatch": "沒有符合的技能。",
+    "sep": "、",
+    "from": {
+     "common": "Botling 共用",
+     "plugin": [
+      [
+       [
+        "Alpha"
+       ],
+       "外掛 · Alpha"
+      ],
+      [
+       [
+        "a {n} $& b {name}"
+       ],
+       "外掛 · a {n} $& b {name}"
+      ]
+     ],
+     "folder": "Botling 的特殊技能資料夾"
+    },
+    "matrix": {
+     "skill": "技能",
+     "from": "來自",
+     "filter": "顯示",
+     "showAll": "全部技能",
+     "showUsed": "有機器人用的",
+     "showUnused": "沒有機器人用的",
+     "yes": "可以用",
+     "no": "不能用",
+     "unknown": "可用狀態未確認",
+     "codexUnknown": "目前無法確認 Codex 可以載入哪些技能。",
+     "given": [
+      [
+       [
+        "Alpha"
+       ],
+       "Claude · Alpha"
+      ],
+      [
+       [
+        "a {n} $& b {name}"
+       ],
+       "Claude · a {n} $& b {name}"
+      ]
+     ]
+    }
+   },
+   "missing": "未安裝",
+   "editShared": "到「設定 → 技能」修改共用技能",
+   "nextStart": "機器人下次啟動時生效。",
+   "botToggle": [
+    [
+     [
+      "Alpha"
+     ],
+     "把 Alpha 給這個機器人"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "把 a {n} $& b {name} 給這個機器人"
+    ]
+   ],
+   "noneToGive": "沒有其他技能可以給。"
+  },
+  "null": {
+   "title": "Skills",
+   "loading": "Loading skills…",
+   "note": "The shared skills are in every bot’s skill list. Changing them changes every bot’s prompt, so an edit waits as pending until it can be applied. A skill only one bot needs is given in that bot’s own settings.",
+   "unavailable": "Skills are not available here.",
+   "none": "No skills found. Skills are folders with a SKILL.md in ~/.claude/skills, ~/.agents/skills or the app’s special-skills folder.",
+   "categories": {
+    "browser": "Browser",
+    "charts": "Charts & diagrams",
+    "cloud": "Cloud & servers",
+    "research": "Research",
+    "writing": "Writing",
+    "media": "Images, audio & files",
+    "dev": "Code & development",
+    "other": "Other"
+   },
+   "shared": "Shared with every bot",
+   "pluginTag": "Plugin",
+   "pendingTag": "Pending",
+   "pendingAdd": "Will be shared",
+   "pendingRemove": "Will stop being shared",
+   "undo": "Undo",
+   "sharedToggle": [
+    [
+     [
+      "Alpha"
+     ],
+     "Share Alpha with every bot"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Share a {n} $& b {name} with every bot"
+    ]
+   ],
+   "pendingTitle": "Shared list changes are waiting",
+   "pendingBody": [
+    [
+     [
+      0,
+      0
+     ],
+     ". Applying changes every bot’s skill list, so each bot that is running now loses its prompt cache."
+    ],
+    [
+     [
+      1,
+      0
+     ],
+     "1 to add. Applying changes every bot’s skill list, so each bot that is running now loses its prompt cache."
+    ],
+    [
+     [
+      0,
+      2
+     ],
+     "2 to remove. Applying changes every bot’s skill list, so each bot that is running now loses its prompt cache."
+    ],
+    [
+     [
+      3,
+      4
+     ],
+     "3 to add, 4 to remove. Applying changes every bot’s skill list, so each bot that is running now loses its prompt cache."
+    ]
+   ],
+   "runningNow": [
+    [
+     [
+      "Alpha"
+     ],
+     "Running now: Alpha."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Running now: a {n} $& b {name}."
+    ]
+   ],
+   "waitingIdle": "It will apply by itself once no bot is running.",
+   "applyNow": "Apply now",
+   "applyWhenIdle": "Apply when idle",
+   "applyCancel": "Cancel changes",
+   "applyConfirm": "Apply now anyway",
+   "applying": "Applying…",
+   "back": "Back",
+   "toast": [
+    [
+     [
+      0,
+      0,
+      0
+     ],
+     "Shared list applied (no change). 0 bots will use it from their next start."
+    ],
+    [
+     [
+      1,
+      0,
+      1
+     ],
+     "Shared list applied (+1). 1 bot will use it from their next start."
+    ],
+    [
+     [
+      0,
+      2,
+      1
+     ],
+     "Shared list applied (−2). 1 bot will use it from their next start."
+    ],
+    [
+     [
+      3,
+      1,
+      2
+     ],
+     "Shared list applied (+3 −1). 2 bots will use it from their next start."
+    ]
+   ],
+   "toastFailed": [
+    [
+     [
+      "Alpha"
+     ],
+     "Could not apply: Alpha."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Could not apply: a {n} $& b {name}."
+    ]
+   ],
+   "dismiss": "Dismiss",
+   "botTitle": "Skills",
+   "botNote": "Special skills only this bot has, besides the shared ones. They are the last lines of its instructions, so the rest of its prompt stays cached. Read at the bot’s next start.",
+   "botCount": [
+    [
+     [
+      1,
+      5
+     ],
+     "1 of 5"
+    ],
+    [
+     [
+      0,
+      0
+     ],
+     "0 of 0"
+    ]
+   ],
+   "botFull": "This bot has the most special skills it can have.",
+   "sharedByAll": "Every bot has",
+   "sharedByAllNone": "No shared skills yet.",
+   "lib": {
+    "views": "Skills view",
+    "all": "All skills",
+    "sharedList": "Sharing",
+    "lead": "Skills are how-to guides for bots. A check shows what each engine can load at next start. Claude loads personal skills only through Botling sharing or per-bot settings.",
+    "search": "Search skills",
+    "count": [
+     [
+      [
+       3,
+       3
+      ],
+      "3 skills"
+     ],
+     [
+      [
+       2,
+       5
+      ],
+      "5 of 2 skills"
+     ],
+     [
+      [
+       0,
+       0
+      ],
+      "0 skills"
+     ]
+    ],
+    "noMatch": "No skill matches.",
+    "sep": ", ",
+    "from": {
+     "common": "Shared in Botling",
+     "plugin": [
+      [
+       [
+        "Alpha"
+       ],
+       "Plugin · Alpha"
+      ],
+      [
+       [
+        "a {n} $& b {name}"
+       ],
+       "Plugin · a {n} $& b {name}"
+      ]
+     ],
+     "folder": "Botling’s special-skills folder"
+    },
+    "matrix": {
+     "skill": "Skill",
+     "from": "From",
+     "filter": "Show",
+     "showAll": "All skills",
+     "showUsed": "Used by some bot",
+     "showUnused": "Used by no bot",
+     "yes": "Can use it",
+     "no": "Cannot use it",
+     "unknown": "Availability unknown",
+     "codexUnknown": "Codex availability could not be checked.",
+     "given": [
+      [
+       [
+        "Alpha"
+       ],
+       "Claude · Alpha"
+      ],
+      [
+       [
+        "a {n} $& b {name}"
+       ],
+       "Claude · a {n} $& b {name}"
+      ]
+     ]
+    }
+   },
+   "missing": "not installed",
+   "editShared": "Change the shared skills in Settings → Skills",
+   "nextStart": "Takes effect at the bot’s next start.",
+   "botToggle": [
+    [
+     [
+      "Alpha"
+     ],
+     "Give Alpha to this bot"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Give a {n} $& b {name} to this bot"
+    ]
+   ],
+   "noneToGive": "No other skills to give."
+  },
+  "fr": {
+   "title": "Skills",
+   "loading": "Loading skills…",
+   "note": "The shared skills are in every bot’s skill list. Changing them changes every bot’s prompt, so an edit waits as pending until it can be applied. A skill only one bot needs is given in that bot’s own settings.",
+   "unavailable": "Skills are not available here.",
+   "none": "No skills found. Skills are folders with a SKILL.md in ~/.claude/skills, ~/.agents/skills or the app’s special-skills folder.",
+   "categories": {
+    "browser": "Browser",
+    "charts": "Charts & diagrams",
+    "cloud": "Cloud & servers",
+    "research": "Research",
+    "writing": "Writing",
+    "media": "Images, audio & files",
+    "dev": "Code & development",
+    "other": "Other"
+   },
+   "shared": "Shared with every bot",
+   "pluginTag": "Plugin",
+   "pendingTag": "Pending",
+   "pendingAdd": "Will be shared",
+   "pendingRemove": "Will stop being shared",
+   "undo": "Undo",
+   "sharedToggle": [
+    [
+     [
+      "Alpha"
+     ],
+     "Share Alpha with every bot"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Share a {n} $& b {name} with every bot"
+    ]
+   ],
+   "pendingTitle": "Shared list changes are waiting",
+   "pendingBody": [
+    [
+     [
+      0,
+      0
+     ],
+     ". Applying changes every bot’s skill list, so each bot that is running now loses its prompt cache."
+    ],
+    [
+     [
+      1,
+      0
+     ],
+     "1 to add. Applying changes every bot’s skill list, so each bot that is running now loses its prompt cache."
+    ],
+    [
+     [
+      0,
+      2
+     ],
+     "2 to remove. Applying changes every bot’s skill list, so each bot that is running now loses its prompt cache."
+    ],
+    [
+     [
+      3,
+      4
+     ],
+     "3 to add, 4 to remove. Applying changes every bot’s skill list, so each bot that is running now loses its prompt cache."
+    ]
+   ],
+   "runningNow": [
+    [
+     [
+      "Alpha"
+     ],
+     "Running now: Alpha."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Running now: a {n} $& b {name}."
+    ]
+   ],
+   "waitingIdle": "It will apply by itself once no bot is running.",
+   "applyNow": "Apply now",
+   "applyWhenIdle": "Apply when idle",
+   "applyCancel": "Cancel changes",
+   "applyConfirm": "Apply now anyway",
+   "applying": "Applying…",
+   "back": "Back",
+   "toast": [
+    [
+     [
+      0,
+      0,
+      0
+     ],
+     "Shared list applied (no change). 0 bots will use it from their next start."
+    ],
+    [
+     [
+      1,
+      0,
+      1
+     ],
+     "Shared list applied (+1). 1 bot will use it from their next start."
+    ],
+    [
+     [
+      0,
+      2,
+      1
+     ],
+     "Shared list applied (−2). 1 bot will use it from their next start."
+    ],
+    [
+     [
+      3,
+      1,
+      2
+     ],
+     "Shared list applied (+3 −1). 2 bots will use it from their next start."
+    ]
+   ],
+   "toastFailed": [
+    [
+     [
+      "Alpha"
+     ],
+     "Could not apply: Alpha."
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Could not apply: a {n} $& b {name}."
+    ]
+   ],
+   "dismiss": "Dismiss",
+   "botTitle": "Skills",
+   "botNote": "Special skills only this bot has, besides the shared ones. They are the last lines of its instructions, so the rest of its prompt stays cached. Read at the bot’s next start.",
+   "botCount": [
+    [
+     [
+      1,
+      5
+     ],
+     "1 of 5"
+    ],
+    [
+     [
+      0,
+      0
+     ],
+     "0 of 0"
+    ]
+   ],
+   "botFull": "This bot has the most special skills it can have.",
+   "sharedByAll": "Every bot has",
+   "sharedByAllNone": "No shared skills yet.",
+   "lib": {
+    "views": "Skills view",
+    "all": "All skills",
+    "sharedList": "Sharing",
+    "lead": "Skills are how-to guides for bots. A check shows what each engine can load at next start. Claude loads personal skills only through Botling sharing or per-bot settings.",
+    "search": "Search skills",
+    "count": [
+     [
+      [
+       3,
+       3
+      ],
+      "3 skills"
+     ],
+     [
+      [
+       2,
+       5
+      ],
+      "5 of 2 skills"
+     ],
+     [
+      [
+       0,
+       0
+      ],
+      "0 skills"
+     ]
+    ],
+    "noMatch": "No skill matches.",
+    "sep": ", ",
+    "from": {
+     "common": "Shared in Botling",
+     "plugin": [
+      [
+       [
+        "Alpha"
+       ],
+       "Plugin · Alpha"
+      ],
+      [
+       [
+        "a {n} $& b {name}"
+       ],
+       "Plugin · a {n} $& b {name}"
+      ]
+     ],
+     "folder": "Botling’s special-skills folder"
+    },
+    "matrix": {
+     "skill": "Skill",
+     "from": "From",
+     "filter": "Show",
+     "showAll": "All skills",
+     "showUsed": "Used by some bot",
+     "showUnused": "Used by no bot",
+     "yes": "Can use it",
+     "no": "Cannot use it",
+     "unknown": "Availability unknown",
+     "codexUnknown": "Codex availability could not be checked.",
+     "given": [
+      [
+       [
+        "Alpha"
+       ],
+       "Claude · Alpha"
+      ],
+      [
+       [
+        "a {n} $& b {name}"
+       ],
+       "Claude · a {n} $& b {name}"
+      ]
+     ]
+    }
+   },
+   "missing": "not installed",
+   "editShared": "Change the shared skills in Settings → Skills",
+   "nextStart": "Takes effect at the bot’s next start.",
+   "botToggle": [
+    [
+     [
+      "Alpha"
+     ],
+     "Give Alpha to this bot"
+    ],
+    [
+     [
+      "a {n} $& b {name}"
+     ],
+     "Give a {n} $& b {name} to this bot"
+    ]
+   ],
+   "noneToGive": "No other skills to give."
+  }
+ },
+ "workerLimit": {
+  "en": {
+   "label": "Claude workers at once",
+   "hint": "For each bot. More wait in line. Codex and Antigravity workers are not limited."
+  },
+  "zh-Hant": {
+   "label": "同時執行的 Claude 工作者",
+   "hint": "每個 bot 各自計算。超過的會排隊等候。Codex 與 Antigravity 工作者不受限制。"
+  },
+  "null": {
+   "label": "Claude workers at once",
+   "hint": "For each bot. More wait in line. Codex and Antigravity workers are not limited."
+  },
+  "fr": {
+   "label": "Claude workers at once",
+   "hint": "For each bot. More wait in line. Codex and Antigravity workers are not limited."
+  }
+ }
+}
