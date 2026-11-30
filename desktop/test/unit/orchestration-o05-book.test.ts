@@ -33,10 +33,10 @@ function fakeCore() {
   return { ledger, log, hooks, port };
 }
 
-function book(core = fakeCore(), file: { text: string | null } = { text: null }, quota: { atOnce?: number } = {}, written?: { cards: number; answer?: () => void }) {
+function book(core = fakeCore(), file: { text: string | null } = { text: null }, quota: { atOnce?: number } = {}, written?: { cards: number; answer?: () => void; made?: boolean }) {
   const told: Record<string, unknown>[] = [], warns: string[] = [];
   const workers = new PluginWorkers({
-    world: { granted: () => true, workers: () => core.port, quota: () => quota, made: () => true },
+    world: { granted: () => true, workers: () => core.port, quota: () => quota, made: () => written?.made ?? true },
     facts: (): PluginFacts => ({ name: "p", identity: H1, permissions: ALL, botWritten: !!written }),
     ask: async () => { if (written) { written.cards += 1; written.answer?.(); } return { index: 0 }; },
     tell: (_plugin, _event, data) => { told.push(data); },
@@ -351,4 +351,44 @@ describe("O05 item 3: a send does not start a run that drops the report the bot 
     expect(written.cards).toBe(cards + 1);
     expect(core.log.sent).toEqual([]);
   });
+});
+
+it.each(["owner", "run", "missing"])("workers.send refuses when the approved worker is stale (%s)", async (changed) => {
+  const core = fakeCore(), written = { cards: 0, answer: undefined as undefined | (() => void) };
+  const { workers } = book(core, undefined, {}, written);
+  const { taskId } = await workers.start("p", params);
+  const state = { run: 1, running: true, status: "running", report: "", ownerId: null as string | null };
+  core.ledger.set(taskId, state);
+  written.answer = () => {
+    if (changed === "missing") core.ledger.delete(taskId);
+    else if (changed === "owner") state.ownerId = "other-bot";
+    else state.run += 1;
+  };
+  await expect(workers.send("p", taskId, "old instruction")).rejects.toThrow(changed === "missing" ? /report/ : /owner or run changed/);
+  expect(written.cards).toBe(2);
+  expect(core.log.sent).toEqual([]);
+});
+
+it.each([
+  { changed: "entry", reason: /No such worker/ },
+  { changed: "host", reason: /host changed during approval/ },
+  { changed: "bot maker", reason: /made itself/ },
+])("workers.send refuses a changed $changed after approval", async ({ changed, reason }) => {
+  const core = fakeCore();
+  const written = { cards: 0, made: true, answer: undefined as (() => void) | undefined };
+  const { workers } = book(core, undefined, {}, written);
+  const { taskId } = await workers.start("p", params);
+  written.answer = () => {
+    if (changed === "host") core.port.id = "different-host";
+    else if (changed === "bot maker") written.made = false;
+    else {
+      // Model the original book entry being replaced by an equally authorized entry for the same task.
+      const bookEntries = workers as unknown as { entries: { task: string | null }[] };
+      bookEntries.entries = bookEntries.entries.map((entry) => entry.task === taskId ? { ...entry } : entry);
+    }
+  };
+
+  await expect(workers.send("p", taskId, "approved for the original task")).rejects.toThrow(reason);
+  expect(written.cards).toBe(2);
+  expect(core.log.sent).toEqual([]);
 });

@@ -956,3 +956,221 @@ describe("review fixes", () => {
     expect(await core.sendToWorker(task_id, "Again.")).toMatchObject({ ok: true, run: 2 });
   });
 });
+
+describe("task gate and approval identity", () => {
+  it("releases a refused asynchronous start, without blocking other tasks or delivering its held end", async () => {
+    const adapter = new FakeAdapter();
+    let decline!: (error: Error) => void;
+    adapter.onStart = (handle) => {
+      if (handle.run !== 1 || adapter.started.length !== 1) return;
+      handle.emit(normal("late"));
+      return new Promise<void>((_resolve, reject) => { decline = reject; });
+    };
+    const { core, port, store } = setup({ adapter });
+    const starting = core.handoff("claude-process", { instructions: "first" });
+    const failed = expect(starting).rejects.toThrow("Start refused.");
+    const blockedId = core.listWorkers()[0]!.id;
+    const stopping = core.stopWorker(blockedId);
+    const other = await core.handoff("claude-process", { instructions: "independent" });
+    expect(store.get(other.task_id)).toMatchObject({ run: 1, status: "running" });
+    decline(new Error("Start refused."));
+    await failed;
+    await expect(stopping).resolves.toBe(false);
+    expect(core.get(blockedId)).toBeUndefined();
+    expect(port.delivered).toEqual([]);
+  });
+
+  it.each(["owner", "run"])("rejects a stale coordinator send after the %s changes during approval", async (changed) => {
+    let release!: () => void;
+    const approval = new Promise<undefined>((resolve) => { release = () => resolve(undefined); });
+    const { core, adapter } = setup({ gateMessage: () => approval });
+    const { task_id, run } = await core.handoff("claude-process", { instructions: "start" });
+    const sending = core.message({ task_id, message: "approved for original identity" });
+    if (changed === "owner") {
+      expect(core.setWorkerOwner(task_id, { botId: "other", name: "Other", agentId: "other-agent" })).toEqual({ ok: true });
+    } else {
+      adapter.emit(task_id, normal("done"));
+      expect(await core.sendToWorker(task_id, "separate follow-up")).toMatchObject({ ok: true, run: run + 1 });
+    }
+    release();
+    await expect(sending).rejects.toThrow(changed === "owner" ? /Other/ : /Stale run/);
+    expect(adapter.steered).toEqual([]);
+  });
+
+  it("ignores old cleanup and late engine ends after restart, with one delivery of the original run", async () => {
+    const adapter = new FakeAdapter();
+    let finish!: (result: { cleaned: boolean }) => void;
+    adapter.cleanup = () => new Promise((resolve) => { finish = resolve; });
+    const store = new MemoryStore();
+    const first = setup({ adapter, store, closeReason: () => "restart" });
+    const { task_id, run } = await first.core.handoff("claude-process", { instructions: "start" });
+    const oldHandle = adapter.handles.get(task_id)!;
+    oldHandle.emit(normal("original report"));
+    const waitingForCleanup = first.core.stopWorker(task_id);
+    expect(store.get(task_id)).toMatchObject({ run, cleanup: "pending", report: { state: "pending" } });
+
+    await first.core.close();
+    const reopened = setup({ store });
+    reopened.core.redeliver();
+    finish({ cleaned: true });
+    await expect(waitingForCleanup).resolves.toBe(false);
+    oldHandle.emit(normal("late report"));
+    reopened.core.redeliver();
+    expect(first.port.delivered).toEqual([]);
+    expect(reopened.port.delivered.map(({ report }) => report)).toEqual([
+      { id: task_id, run, engine: "claude", status: "done", text: "original report" },
+    ]);
+    expect(store.get(task_id)).toMatchObject({ run, report: { state: "acknowledged", attempts: 1 } });
+  });
+});
+
+it("does not stop a worker that moves to a new owner while cancel recovers its old run", async () => {
+  const adapter = new FakeAdapter();
+  let recovered!: (result: RecoverResult) => void;
+  const { core, store } = setup({ adapter });
+  const { task_id, run } = await core.handoff("claude-process", { instructions: "Go" });
+  adapter.stop = async (record) => { adapter.stopped.push(record.id); return { cleaned: false }; };
+  await core.stopWorker(task_id);
+  adapter.recover = () => new Promise<RecoverResult>((resolve) => { recovered = resolve; }) as never;
+
+  const cancelling = core.cancel(task_id, run);
+  expect(core.setWorkerOwner(task_id, { botId: "new", name: "New owner", agentId: "new-agent" })).toEqual({ ok: true });
+  recovered({ state: "clean" });
+  await expect(cancelling).rejects.toThrow(/New owner/);
+  expect(adapter.stopped).toEqual([task_id]);
+  expect(store.get(task_id)).toMatchObject({ run, status: "stopped", owner: { botId: "new" } });
+});
+
+it("blocks a follow-up when the adapter returns no stop confirmation", async () => {
+  const { core, adapter, store } = setup();
+  const { task_id, run } = await core.handoff("claude-process", { instructions: "Go" });
+  adapter.stop = () => undefined as never;
+  adapter.recovery = { state: "blocked", reason: "Old processes are still running." };
+  await expect(core.cancel(task_id, run)).rejects.toThrow(/cleanup incomplete/);
+  expect(store.get(task_id)).toMatchObject({ run, status: "stopped", cleanup: "failed", recovery: "required" });
+  expect(await core.sendToWorker(task_id, "try again")).toMatchObject({ ok: false, reason: "Old processes are still running." });
+});
+
+describe("review regressions for recovery and shutdown", () => {
+  it("refuses a follow-up when its owner changes during recovery", async () => {
+    const { core, adapter, store } = setup();
+    const { task_id, run } = await core.handoff("claude-process", { instructions: "Go" });
+    adapter.stop = async () => ({ cleaned: false });
+    await core.stopWorker(task_id);
+    expect(store.get(task_id)).toMatchObject({ run, status: "stopped", cleanup: "failed" });
+    let recovered!: (result: RecoverResult) => void;
+    adapter.recover = () => new Promise<RecoverResult>((resolve) => { recovered = resolve; }) as never;
+
+    const sending = core.sendToWorker(task_id, "follow up");
+    expect(core.setWorkerOwner(task_id, { botId: "new", name: "New", agentId: "a" })).toEqual({ ok: true });
+    recovered({ state: "clean" });
+    expect(await sending).toMatchObject({ ok: false });
+    expect(adapter.started).toHaveLength(1);
+    expect(store.get(task_id)).toMatchObject({ run, status: "stopped", owner: { botId: "new" } });
+  });
+
+  it("requires a checkpoint before directly continuing as the coordinator", async () => {
+    const port = new FakePort("checkpoint");
+    port.answer = "busy";
+    const { core, adapter, store } = setup({ port });
+    const { task_id, run } = await core.handoff("claude-process", { instructions: "Go" });
+    adapter.emit(task_id, normal("still owed"));
+    expect(store.get(task_id).report).toMatchObject({ state: "pending", attempts: 0 });
+    await expect(async () => core.sendToWorker(task_id, "next", "coordinator")).rejects.toThrow(/acknowledged/);
+    expect(adapter.started).toHaveLength(1);
+    expect(store.get(task_id)).toMatchObject({ run, report: { state: "pending" } });
+  });
+
+  it("refuses to resume after recovery if the worker was moved during the wait", async () => {
+    const first = setup({ closeReason: () => "restart" });
+    const { task_id, run } = await first.core.handoff("claude-process", { instructions: "Go" });
+    await first.core.close();
+    const { core, adapter, store } = setup({ store: first.store });
+    let recovered!: (result: RecoverResult) => void;
+    adapter.recover = () => new Promise<RecoverResult>((resolve) => { recovered = resolve; }) as never;
+    let launches = 0;
+
+    const resuming = core.resumeRun(task_id, "continue", () => { launches++; });
+    expect(core.setWorkerOwner(task_id, { botId: "new", name: "New", agentId: "a" })).toEqual({ ok: true });
+    recovered({ state: "clean" });
+    expect(await resuming).toMatchObject({ ok: false });
+    expect(launches).toBe(0);
+    expect(adapter.started).toEqual([]);
+    expect(store.get(task_id)).toMatchObject({ run, status: "interrupted", owner: { botId: "new" } });
+  });
+
+  it.each(["closed", "replaced", "advanced"])("discards late recovery when the original record is %s", async (changed) => {
+    const first = setup();
+    const { task_id, run } = await first.core.handoff("claude-process", { instructions: "Go" });
+    first.adapter.stop = async () => ({ cleaned: false });
+    await first.core.stopWorker(task_id);
+    let recovered!: (result: RecoverResult) => void;
+    first.adapter.recover = () => new Promise<RecoverResult>((resolve) => { recovered = resolve; }) as never;
+    const sending = first.core.sendToWorker(task_id, "old follow-up");
+
+    if (changed === "closed") {
+      await first.core.close();
+      const reopened = setup({ store: first.store });
+      expect(await reopened.core.sendToWorker(task_id, "new follow-up")).toMatchObject({ ok: true, run: run + 1 });
+    } else {
+      // The task gate rules out a normal overlapping operation. Exercise invalidated ledger identities directly.
+      const { records } = first.core as unknown as { records: Map<string, WorkerLedgerRecord> };
+      const record = records.get(task_id)!;
+      if (changed === "replaced") records.set(task_id, { ...record });
+      else record.run++;
+    }
+    const before = structuredClone(first.store.records);
+    const saves = first.store.saves;
+    recovered({ state: "clean" });
+    expect(await sending).toMatchObject({ ok: false, reason: "Worker recovery is no longer current." });
+    expect(first.store.records).toEqual(before);
+    expect(first.store.saves).toBe(saves);
+  });
+
+  it.each([undefined, { state: "unknown" }])("requires a positive recovery confirmation (%j)", async (result) => {
+    const { core, adapter, store } = setup();
+    const { task_id, run } = await core.handoff("claude-process", { instructions: "Go" });
+    adapter.stop = async () => ({ cleaned: false });
+    await core.stopWorker(task_id);
+    adapter.recover = () => Promise.resolve(result) as never;
+
+    expect(await core.sendToWorker(task_id, "follow up")).toMatchObject({ ok: false, reason: "Worker recovery failed." });
+    expect(store.get(task_id)).toMatchObject({ run, status: "stopped", cleanup: "failed", recovery: "required" });
+    expect(adapter.started).toHaveLength(1);
+  });
+
+  it("refuses new work from an interruption emitted during close", async () => {
+    let handoff: Promise<unknown> | undefined;
+    const { core, adapter, store } = setup({
+      sink: { item(item) {
+        if (item.kind !== "subagentEnded" || handoff) return;
+        handoff = core.handoff("claude-process", { instructions: "reentrant launch" });
+        void handoff.catch(() => {});
+      } },
+    });
+    const { task_id, run } = await core.handoff("claude-process", { instructions: "initial run" });
+    await core.close();
+
+    expect(handoff).toBeDefined();
+    await expect(handoff).rejects.toThrow("Workers are closed");
+    expect(adapter.started.map(({ id }) => id)).toEqual([task_id]);
+    expect(store.records).toEqual([expect.objectContaining({ id: task_id, run, status: "interrupted" })]);
+  });
+
+  it("holds the start gate for async cleanup triggered by a synchronous start", async () => {
+    const adapter = new FakeAdapter();
+    let finish!: (result: { cleaned: boolean }) => void;
+    adapter.cleanup = () => new Promise((resolve) => { finish = resolve; });
+    adapter.onStart = (handle) => handle.emit(normal("ended inside start"));
+    const { core, store } = setup({ adapter });
+    const { task_id, run } = await core.handoff("claude-process", { instructions: "Go" });
+
+    const cancelled = core.cancel(task_id, run);
+    expect(store.get(task_id)).toMatchObject({ run, status: "done", cleanup: "pending" });
+    expect(adapter.stopped).toEqual([]);
+    finish({ cleaned: true });
+    await expect(cancelled).resolves.toEqual({ status: "done" });
+    expect(adapter.stopped).toEqual([task_id]);
+    expect(store.get(task_id).cleanup).toBeUndefined();
+  });
+});
