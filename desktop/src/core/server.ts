@@ -50,6 +50,7 @@ import { ReleaseNotices, confirmHealthyWhen } from "./self-update";
 import { CoreWatch } from "./server/watch";
 import { CoreProjects } from "./server/projects";
 import { CoreBots } from "./server/bots";
+import { CoreBotOptions } from "./server/bot-options";
 import { CorePluginWorld } from "./server/plugin-world";
 import { CoreSubBots } from "./server/sub-bots";
 import { CoreAgents } from "./server/agents";
@@ -94,6 +95,8 @@ export class Core {
 
   private madeBots?: CoreBots;
   private get coreBots(): CoreBots { return (this.madeBots ??= new CoreBots(this)); }
+  private madeBotOptions?: CoreBotOptions;
+  private get coreBotOptions(): CoreBotOptions { return (this.madeBotOptions ??= new CoreBotOptions(this, this.coreBots)); }
   private madePluginWorld?: CorePluginWorld;
   private get corePluginWorld(): CorePluginWorld { return (this.madePluginWorld ??= new CorePluginWorld(this)); }
   private madeSubBots?: CoreSubBots;
@@ -277,7 +280,7 @@ export class Core {
     this.agents.onChange((record, previous) => this.agentChanged(record, previous));
     marks.lap("agent registry");
     this.newBot = (profile) => {
-      const bot = this.coreBots.build(profile, threads, editorBinding);
+      const bot = this.coreBotOptions.build(profile, threads, editorBinding);
       this.bots.set(profile.id, bot);
       return bot;
     };
