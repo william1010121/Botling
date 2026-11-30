@@ -28,6 +28,7 @@
       "d3-scale": 1,
       "d3-shape": 1
     },
+    "doc-claims": {},
     "effect-boundary": {
       "effect-sync": 65,
       "run-outside-runtime": 29
