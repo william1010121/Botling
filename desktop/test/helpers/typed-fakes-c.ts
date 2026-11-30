@@ -1,0 +1,11 @@
+// More typed stand-ins for the tests of card T6c. Same rule as `typed-fakes.ts` (read-only, owned by T4): a private
+// member a test must reach goes through ONE typed accessor here, so a refactor changes one place.
+import type { Bot } from "../../src/core/bot";
+
+/** `Bot.alwaysAllowed` is a `private` accessor over its questions book: the permanent allow list (read and set by tests). */
+export function botAlwaysAllowed(bot: Bot): string[] {
+  return Reflect.get(bot, "alwaysAllowed") as string[];
+}
+export function setBotAlwaysAllowed(bot: Bot, rules: string[]): void {
+  Reflect.set(bot, "alwaysAllowed", rules);
+}
