@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, copyFileSync, real
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkMetadata, checkMetadataV3, checkFeed, assetNames, parseFeed, releaseTrack, tagVersion, releaseFlags, checkPublishedV3, checkCiGreen, v3Tag, V3_CHANNEL } from './release-check.mjs';
+import { RELEASE_MAJORS, checkMetadata, checkMetadataV3, checkFeed, assetNames, parseFeed, releaseTrack, tagVersion, releaseFlags, checkPublishedV3, checkCiGreen, v3Tag, V3_CHANNEL } from './release-check.mjs';
 import { assertV3ReleaseVersion, resolveBuilderConfigPath } from './package.mjs';
 
 const pkg3 = { version: '3.2.2' };
@@ -20,9 +20,12 @@ test('a v3 tag carries the update channel, and a bare or retired 2.x tag is refu
   for (const tag of ['v3.2.2', 'v3.2.2-v2', 'v3.2.3-v3', 'v2.6.0', '3.2.2-v3']) {
     assert.throws(() => checkMetadata(pkg3, lock3, tag), /tag must be v3\.2\.2-v3/);
   }
-  for (const version of ['2.6.0', '3.0.0-beta.1', '3.2', '4.0.0']) {
-    assert.throws(() => checkMetadata({ version }, { version, packages: { '': { version } } }, undefined), /stable Botling 3 version/);
+  for (const version of ['2.6.0', '3.0.0-beta.1', '3.2', '4.0.0-beta.1', '5.0.0']) {
+    assert.throws(() => checkMetadata({ version }, { version, packages: { '': { version } } }, undefined), /Expected a stable release version/);
   }
+  assert.deepEqual(RELEASE_MAJORS, [3, 4]);
+  const pkg4 = { version: '4.0.0' };
+  assert.equal(checkMetadata(pkg4, { version: '4.0.0', packages: { '': { version: '4.0.0' } } }), '4.0.0');
   assert.throws(() => checkMetadata(pkg3, { ...lock3, version: '3.2.1' }), /differ/);
   assert.throws(() => checkMetadata(pkg3, { ...lock3, packages: { '': { version: '3.2.1' } } }), /differ/);
 });
@@ -183,13 +186,15 @@ test('the command line checks Botling 3 metadata, tags, and v3-mac.yml artifacts
   assert.notEqual(runIn(root2).status, 0);
 });
 
-test('package.mjs validates stable 3.x.y version on release builds and always selects electron-builder.config.cjs', () => {
+test('package.mjs validates a stable 3.x.y or 4.x.y version on release builds and always selects electron-builder.config.cjs', () => {
   assert.equal(resolveBuilderConfigPath([], '/d'), '/d/electron-builder.config.cjs');
   assert.equal(resolveBuilderConfigPath(['--v3', '--mac'], '/d'), '/d/electron-builder.config.cjs');
   const release = { BOTLING_RELEASE_BUILD: '1' };
   assert.doesNotThrow(() => assertV3ReleaseVersion(['--mac'], release, '3.2.3'));
-  assert.throws(() => assertV3ReleaseVersion(['--mac'], release, '2.6.0'), /stable 3\.x\.y/);
-  assert.throws(() => assertV3ReleaseVersion(['--mac'], release, '3.0.0-beta.1'), /stable 3\.x\.y/);
+  assert.doesNotThrow(() => assertV3ReleaseVersion(['--mac'], release, '4.0.0'));
+  assert.throws(() => assertV3ReleaseVersion(['--mac'], release, '2.6.0'), /stable 3\.x\.y or 4\.x\.y/);
+  assert.throws(() => assertV3ReleaseVersion(['--mac'], release, '5.0.0'), /stable 3\.x\.y or 4\.x\.y/);
+  assert.throws(() => assertV3ReleaseVersion(['--mac'], release, '3.0.0-beta.1'), /stable 3\.x\.y or 4\.x\.y/);
   // Local dev builds (without BOTLING_RELEASE_BUILD=1) are not gated.
   assert.doesNotThrow(() => assertV3ReleaseVersion(['--dir'], {}, '3.0.0-dev.1'));
 });
