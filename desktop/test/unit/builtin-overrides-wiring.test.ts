@@ -1,7 +1,7 @@
 // The app's developer mode (settings.json, read at each scan that finds a push) is what lets a pushed built-in plugin run: the core hands
 // it to the plugins (CorePluginWorld.pluginOptions().developerMode), and a core with the mode off runs the build's own copy.
 import { describe, expect, it } from "vitest";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Core } from "../../src/core/server";
 import { writeSettings } from "../../src/core/settings";
@@ -57,6 +57,8 @@ it("uses a valid pushed report command and its guide in a running core, then res
     plugins: { node: null, hostScript: "", sealer: null, builtIns },
   });
   const command = made.plugins.agentCommands()[0]!;
+  expect(made.skillPlace(command.plugin, join(builtIns, "botling.report", "skills"), false)).toBe(join(builtIns, "botling.report", "skills"));
+  expect(existsSync(join(dir, "plugin-guides", "botling.report"))).toBe(false);
   const guide = made.commandGuide(command);
   const run = (env: NodeJS.ProcessEnv = { BOTLING_APP_DATA_DIR: appData }) => {
     let out = "";

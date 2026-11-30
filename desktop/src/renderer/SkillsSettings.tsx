@@ -46,7 +46,7 @@ export function SkillsSettings({ client, lang }: { client: Client; lang: string 
   };
 
   if (failed && !view) return <section className="settings-group" aria-label={words.title}><h3>{words.title}</h3><p className="settings-note">{failed}</p></section>;
-  if (!view) return null;
+  if (!view) return <p className="settings-note" role="status">{words.loading}</p>;
   const counts = pendingCounts(view);
   const done = view.lastApplied && view.lastApplied.at >= openedAt && view.lastApplied.at > dismissed ? view.lastApplied : null;
   const apply = (mode: "now" | "whenIdle" | "cancel") => run(() => client.request({ type: "skills.apply", mode, ...(mode === "now" ? { seen: view.running.map((bot) => bot.id) } : {}) }));

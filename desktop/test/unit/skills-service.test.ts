@@ -1,7 +1,7 @@
 // Settings → Skills (M8b follow-up): the settings writer for a bot's special skills, the shared list's pending edits and how they are
 // applied to `<data>/common-skills`, the skill list with its categories, and the service (auto-apply when no bot runs, confirm when
 // one does, the `seen` guard). Real folders under a temp dir; no bots, no window.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ContractError, SkillsView } from "../../src/contract";
@@ -135,6 +135,14 @@ describe("parseSkillFile / skillCategory", () => {
     expect(text).not.toMatch(/[\u0000-\u001f]/);
     expect(text.length).toBeLessThanOrEqual(400);
   });
+  it("keeps complete words before the ellipsis within the 400-character limit", () => {
+    const prefix = "abcd ".repeat(79).trimEnd();
+    expect(parseSkillFile(`---\ndescription: ${prefix} unfinishedword tail\n---\n`).description).toBe(prefix + "…");
+    const capped = parseSkillFile(`---\ndescription: ${"技能".repeat(240)}\n---\n`).description;
+    expect(capped.endsWith("…")).toBe(true);
+    expect(capped.length).toBeLessThanOrEqual(400);
+  });
+
   it("a declared category wins, then the name's, then the words, else other", () => {
     expect(skillCategory("ego-browser", "", null)).toBe("browser");
     expect(skillCategory("clean-flowchart", "", null)).toBe("charts");
@@ -168,7 +176,7 @@ describe("listSkills", () => {
     expect(by["botling-report"]!.pending).toBeUndefined();
     expect(list[0]!.source).toBe("common");
   });
-  it("keeps a Claude-only plugin, Codex personal precedence, and the first AGY copy visible in the matrix", async () => {
+  it("mirrors legacy Claude plugin mounts, Codex personal precedence, and first AGY copy", async () => {
     const w = world();
     const codex = join(w.home, ".codex", "skills");
     const name = "crazy-scientist-hillclimb";
@@ -182,12 +190,15 @@ describe("listSkills", () => {
     const portable = join(w.dir, "portable");
     const report = skill(portable, "report", "Plugin wins on AGY");
     skill(w.common, "report", "Different common copy");
-    const roots = [portable, w.common];
+    const roots = [portable, nativeClaude, w.common];
+    const review = join(nativeClaude, "review", "SKILL.md");
+    skill(codex, "undiscovered");
+    skill(portable, "unmounted");
     const codexPath = join(personal, "SKILL.md");
     const native = { data: [{ skills: [{ name, path: codexPath, scope: "user", enabled: true }] }] };
     const extra = codexExtraRoots(roots, w.common, native);
     expect(extra).not.toContain(shared);
-    expect(extra).toEqual([portable, join(w.common, "report")]);
+    expect(extra).toEqual([portable, nativeClaude, join(w.common, "report")]);
 
     const profile = join(w.dir, "gemini");
     writeAgySkills(profile, roots);
@@ -196,18 +207,21 @@ describe("listSkills", () => {
 
     const probe = vi.fn(async () => ({
       native: new Set([codexPath, join(onlyPersonal, "SKILL.md")]),
-      mounted: new Set([join(report, "SKILL.md")]),
+      mounted: new Set([review, join(report, "SKILL.md")]),
     }));
     const service = new SkillsService({
       dataDir: w.data, settingsFile: w.settings, env: w.env, home: w.home, bots: () => [],
-      pluginRoots: () => [{ plugin: "portable", root: portable }, { plugin: "native-claude", root: nativeClaude, claudeOnly: true }],
+      pluginRoots: () => [{ plugin: "portable", root: portable }, { plugin: "native-claude", root: nativeClaude }],
       codex: probe,
     });
     const view = SkillsView.parse(await service.readView());
     const matrix = new Map(view.skills.map(row => [row.name, row.availableFrom]));
     expect(probe).toHaveBeenCalledWith(roots);
     expect(view.codexChecked).toBe(true);
-    expect(matrix.get("review")).toEqual({ claude: ["native-claude"] });
+    expect(matrix.get("review")).toEqual({ claude: ["native-claude"], codex: ["native-claude"], agy: ["native-claude"] });
+    expect(readFileSync(join(profile, "config", "skills", "review", "SKILL.md"), "utf8")).toContain("review skill");
+    expect(matrix.get("undiscovered")).toEqual({});
+    expect(matrix.get("unmounted")).toEqual({ claude: ["portable"], agy: ["portable"] });
     expect(matrix.get(name)).toEqual({ claude: ["common-skills"], codex: ["~/.codex/skills"], agy: ["common-skills"] });
     expect(matrix.get("codex-only")).toEqual({ codex: ["~/.codex/skills"] });
     expect(matrix.get("report")).toEqual({ claude: ["common-skills", "portable"], codex: ["portable"], agy: ["portable"] });
@@ -222,6 +236,9 @@ describe("listSkills", () => {
     const userOnly = skill(join(userHome, "skills"), "only-native");
     const shared = skill(w.common, name, "Bundled hillclimb");
     const commonOnly = skill(w.common, "common-only");
+    const hidden = [skill(join(userHome, "skills"), ".system"), skill(join(userHome, "skills"), ".hidden")];
+    const toml = 'model = "test"';
+    writeFileSync(join(userHome, "config.toml"), toml);
     const rpc = join(w.dir, "codex-fixture");
     writeFileSync(rpc, String.raw`#!${process.execPath}
 const fs = require("node:fs");
@@ -229,7 +246,9 @@ const path = require("node:path");
 const readline = require("node:readline");
 const home = process.env.CODEX_HOME;
 const original = ${JSON.stringify(userHome)};
-if (home === original || home === process.env.HOME) process.exit(2);
+if (home === original || home === process.env.HOME || process.env.CODEX_SQLITE_HOME !== home) process.exit(2);
+if (fs.realpathSync(process.cwd()) !== fs.realpathSync(home)) process.exit(5);
+if (fs.readFileSync(path.join(home, "config.toml"), "utf8") !== ${JSON.stringify(toml)}) process.exit(6);
 let roots = [];
 let mountSeen = false;
 const discover = folder => {
@@ -245,9 +264,12 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
     mountSeen = true;
   }
   if (req.method === "skills/list") {
+    if (req.params.cwds.length !== 1 || req.params.cwds[0] !== home) process.exit(7);
     if (req.params.forceReload && !mountSeen) process.exit(4);
     const dir = path.join(home, "skills");
-    const personal = fs.readdirSync(dir).map(name => path.join(dir, name));
+    const names = fs.readdirSync(dir);
+    if (names.some(name => name.startsWith("."))) process.exit(8);
+    const personal = names.map(name => path.join(dir, name));
     result = { data: [{ skills: [...personal, ...roots].map(discover) }] };
   }
   if (req.id) process.stdout.write(JSON.stringify({ id: req.id, result }) + "\n");
@@ -255,17 +277,30 @@ readline.createInterface({ input: process.stdin }).on("line", line => {
 `);
     chmodSync(rpc, 0o700);
     for (let run = 0; run < 10; run++) {
-      const inventory = await discoverCodexSkills(rpc, [w.common], w.env, w.home);
+      const inventory = await discoverCodexSkills(rpc, [w.common], w.env, w.home, { scratchDir: w.dir });
       expect(inventory?.native).toEqual(new Set([personal, userOnly].map(path => realpathSync.native(join(path, "SKILL.md")))));
       expect(inventory?.mounted).not.toContain(realpathSync.native(join(shared, "SKILL.md")));
+      expect(inventory?.mounted).toContain(realpathSync.native(join(commonOnly, "SKILL.md")));
+      expect(readdirSync(w.dir).filter(name => name.startsWith("botling-skills-"))).toEqual([]);
       const list = listSkills({ dataDir: w.data, env: w.env, home: w.home, pluginRoots: [], pending: { add: [], remove: [], whenIdle: false }, codex: inventory });
       expect(list.find(row => row.name === name)?.availableFrom).toEqual({
         claude: ["common-skills"], codex: ["~/.codex/skills"], agy: ["common-skills"],
       });
       expect(list.find(row => row.name === "only-native")?.availableFrom).toEqual({ codex: ["~/.codex/skills"] });
     }
-    expect(existsSync(join(userHome, "skills", ".system"))).toBe(false);
+    for (const folder of hidden) expect(existsSync(join(folder, "SKILL.md"))).toBe(true);
   }, 15_000);
+
+  it("caps distinct sources in a schema-valid matrix row", () => {
+    const w = world();
+    const pluginRoots = Array.from({ length: 21 }, (_, i) => {
+      const root = join(w.dir, `plugin-${i}`);
+      skill(root, "duplicate");
+      return { plugin: `plugin-${i}`, root };
+    });
+    const list = listSkills({ dataDir: w.data, env: w.env, home: w.home, pluginRoots, pending: readPending({}) });
+    expect(list[0]?.availableFrom?.claude).toEqual(pluginRoots.slice(0, 20).map(root => root.plugin));
+  });
 
   it("a missing source and a link to nowhere are skipped", () => {
     const w = world();
@@ -396,6 +431,74 @@ function service(w: ReturnType<typeof world>, bots: SkillsBotRow[], plugins: { p
 const row = (id: string, over: Partial<SkillsBotRow> = {}): SkillsBotRow => ({ id, name: `Bot ${id}`, folder: `/nowhere/${id}`, parent: null, role: "bot", working: false, ...over });
 
 describe("SkillsService", () => {
+  it.each(["absent", "null", "rejected", "throws"])("keeps Codex unknown when the probe is %s", async kind => {
+    const w = world();
+    skill(w.common, "shared");
+    const codex = kind === "absent" ? undefined : () => {
+      if (kind === "throws") throw new Error("probe failed");
+      return kind === "rejected" ? Promise.reject(new Error("probe failed")) : Promise.resolve(null);
+    };
+    const svc = new SkillsService({ dataDir: w.data, settingsFile: w.settings, env: w.env, home: w.home, pluginRoots: () => [], bots: () => [], codex });
+    const view = await svc.readView();
+    expect(view.codexChecked).not.toBe(true);
+    expect(view.skills[0]?.availableFrom).toEqual({ claude: ["common-skills"], agy: ["common-skills"] });
+  });
+
+  it("joins in-flight reads and caches by roots and personal skill changes for 30 seconds", async () => {
+    const w = world();
+    const roots: { plugin: string; root: string }[] = [];
+    const inventory = { native: new Set<string>(), mounted: new Set<string>() };
+    let release!: (value: typeof inventory) => void;
+    const pending = new Promise<typeof inventory>(resolve => { release = resolve; });
+    const codex = vi.fn().mockReturnValueOnce(pending).mockResolvedValue(inventory);
+    let now = 1000;
+    const svc = new SkillsService({ dataDir: w.data, settingsFile: w.settings, env: w.env, home: w.home,
+      pluginRoots: () => roots, bots: () => [], codex, now: () => now });
+    const first = svc.readView(), second = svc.readView();
+    release(inventory);
+    expect((await Promise.all([first, second])).map(view => view.codexChecked)).toEqual([true, true]);
+    expect(codex).toHaveBeenCalledTimes(1);
+    await svc.readView();
+    expect(codex).toHaveBeenCalledTimes(1);
+    skill(join(w.home, ".codex", "skills"), "new");
+    await svc.readView();
+    expect(codex).toHaveBeenCalledTimes(2);
+    roots.push({ plugin: "extra", root: join(w.dir, "extra") });
+    await svc.readView();
+    expect(codex).toHaveBeenCalledTimes(3);
+    now += 30_000;
+    await svc.readView();
+    expect(codex).toHaveBeenCalledTimes(4);
+  });
+
+  it("refuses to share or assign skills installed only for Codex", () => {
+    const w = world();
+    skill(join(w.home, ".codex", "skills"), "native");
+    const { svc } = service(w, [row("A")]);
+    expect(() => svc.setBot("A", "native", true)).toThrow(ContractError);
+    expect(() => svc.common("native", "add")).toThrow(ContractError);
+    expect(existsSync(w.settings)).toBe(false);
+  });
+
+  it("uses the direct Claude root and the placed root for Codex and Antigravity", async () => {
+    const w = world();
+    const direct = join(w.dir, "direct");
+    const placed = join(w.dir, "placed");
+    skill(direct, "direct-only");
+    const file = join(skill(placed, "placed-only"), "SKILL.md");
+    const codexSkills = vi.fn(async () => ({ native: new Set<string>(), mounted: new Set([file]) }));
+    const skillPlace = vi.fn(() => placed);
+    const host = {
+      options: { dataDir: w.data, codexSkills }, bots: new Map(), skillPlace,
+      plugins: { registry: { skillRoots: () => [{ plugin: "native-plugin", root: direct, claude: true }] } },
+    };
+    const view = await new CoreSkills(host as never).service.readView();
+    expect(skillPlace).toHaveBeenCalledWith("native-plugin", direct, false);
+    expect(codexSkills).toHaveBeenCalledWith([placed]);
+    expect(view.skills.find(skill => skill.name === "direct-only")?.availableFrom).toEqual({ claude: ["native-plugin"] });
+    expect(view.skills.find(skill => skill.name === "placed-only")?.availableFrom).toEqual({ agy: ["native-plugin"], codex: ["native-plugin"] });
+  });
+
   it("view: bots with their special skills (including ones no source has), what runs, the cap and the common names", () => {
     const w = world();
     skill(w.common, "ego-browser");

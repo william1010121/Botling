@@ -1,11 +1,11 @@
 // The app-server knows which files passed native discovery and which skills are enabled.
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { skillFoldersIn } from "../plugins/engine-skills";
+import { HILLCLIMB_SKILL } from "../plugins/engine-skills";
 import { resolveExecutable } from "../process/executable";
-import { processTreeAdapter } from "../process/tree";
+import { processTreeAdapter, type ProcessTreeAdapter } from "../process/tree";
 import { childEnvironment } from "./runner";
 
 export const codexHome = (env: NodeJS.ProcessEnv, home: string) => resolve(env.CODEX_HOME || join(home, ".codex"));
@@ -18,18 +18,24 @@ export function codexSkillEntries(result: unknown): unknown[] | null {
 }
 
 export function codexSharedRoot(roots: readonly string[]): string | undefined {
-  return roots.find(root => basename(root) === "common-skills" && !skillFoldersIn(root).next().done);
+  return roots.find(root => basename(root) === "common-skills" && existsSync(join(root, HILLCLIMB_SKILL, "SKILL.md")));
 }
 
-/** Only an enabled native user skill shadows a shared copy. Keep the other shared folders mounted. */
+/** An enabled personal Hillclimb overrides the bundled Hillclimb. Other roots keep their existing order. */
 export function codexExtraRoots(roots: readonly string[], common: string, native: unknown): readonly string[] {
-  const enabled = new Set((codexSkillEntries(native) ?? []).flatMap(entry => {
+  const nativeHillclimb = (codexSkillEntries(native) ?? []).some(entry => {
     const skill = entry as { name?: unknown; enabled?: unknown; scope?: unknown } | null;
-    return typeof skill?.name === "string" && skill.enabled === true && skill.scope === "user" ? [skill.name] : [];
-  }));
-  const shared = [...skillFoldersIn(common)];
-  if (!shared.some(({ name }) => enabled.has(name))) return roots;
-  return roots.flatMap(root => root === common ? shared.filter(({ name }) => !enabled.has(name)).map(({ folder }) => folder) : [root]);
+    return skill?.name === HILLCLIMB_SKILL && skill.enabled === true && skill.scope === "user";
+  });
+  if (!nativeHillclimb) return roots;
+  try {
+    const siblings = readdirSync(common).sort().flatMap(name => {
+      if (name.startsWith(".") || name === HILLCLIMB_SKILL) return [];
+      const path = join(common, name);
+      try { return statSync(path).isDirectory() ? [path] : []; } catch { return []; }
+    });
+    return roots.flatMap(root => root === common ? siblings : [root]);
+  } catch { return roots; }
 }
 
 export interface CodexSkillInventory {
@@ -46,12 +52,18 @@ function enabledFiles(result: unknown): Set<string> | null {
   }));
 }
 
+interface ProbeOptions {
+  timeoutMs?: number;
+  scratchDir?: string;
+  spawn?: ProcessTreeAdapter["spawn"];
+}
+
 /** No turns. Codex can generate .system skills at startup, so give it a disposable CODEX_HOME. */
-export async function discoverCodexSkills(command: string, roots: readonly string[], env: NodeJS.ProcessEnv = process.env, home = homedir()): Promise<CodexSkillInventory | null> {
+export async function discoverCodexSkills(command: string, roots: readonly string[], env: NodeJS.ProcessEnv = process.env, home = homedir(), options: ProbeOptions = {}): Promise<CodexSkillInventory | null> {
   let scratch: string | undefined;
   try {
     const original = codexHome(env, home);
-    const profile = scratch = mkdtempSync(join(tmpdir(), "botling-skills-"));
+    const profile = scratch = mkdtempSync(join(options.scratchDir ?? tmpdir(), "botling-skills-"));
     const skills = join(profile, "skills");
     mkdirSync(skills);
     try {
@@ -63,22 +75,32 @@ export async function discoverCodexSkills(command: string, roots: readonly strin
     catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     // Keep CLI-generated state in the disposable directory. cwd excludes project-specific skills/config.
     const launchEnv = childEnvironment({ ...env, HOME: home, CODEX_HOME: profile, CODEX_SQLITE_HOME: profile });
-    const proc = processTreeAdapter().spawn(resolveExecutable(command, launchEnv), ["app-server", "-c", `log_dir=${JSON.stringify(profile)}`], { env: launchEnv, cwd: profile });
+    const adapter = processTreeAdapter();
+    const spawn = options.spawn ?? adapter.spawn.bind(adapter);
+    const proc = spawn(resolveExecutable(command, launchEnv), ["app-server", "-c", `log_dir=${JSON.stringify(profile)}`], { env: launchEnv, cwd: profile });
     const child = proc.child;
     const lines = createInterface({ input: child.stdout });
     try {
       return await new Promise<CodexSkillInventory | null>((done) => {
         let native: Set<string> | null = null;
         let bytes = 0;
-        const finish = (result: CodexSkillInventory | null) => { clearTimeout(timer); lines.close(); done(result); };
-        const timer = setTimeout(() => finish(null), 4_000);
+        let settled = false;
+        const finish = (result: CodexSkillInventory | null) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          lines.close();
+          done(result);
+        };
+        const timer = setTimeout(() => finish(null), options.timeoutMs ?? 4_000);
         const send = (method: string, id?: number, params?: object) => child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
         child.once("error", () => finish(null));
         child.once("close", () => finish(null));
         child.stdin.once("error", () => finish(null));
         child.stderr.resume();
-        child.stdout.on("data", chunk => { bytes += chunk.length; if (bytes > 4 * 1024 * 1024) finish(null); });
+        child.stdout.prependListener("data", chunk => { bytes += chunk.length; if (bytes > 4 * 1024 * 1024) finish(null); });
         lines.on("line", line => {
+          if (settled) return;
           let msg;
           try { msg = JSON.parse(line); } catch { finish(null); return; }
           if (msg?.id === 1 && !msg.error) {

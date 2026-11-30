@@ -10,7 +10,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { ContractError, type SkillCategory, type SkillEngine, type SkillView, type SkillsView, SKILL_CATEGORIES } from "../contract";
 import { codexHome, type CodexSkillInventory } from "./agent/codex-skills";
-import { portableSkillRoots } from "./plugins/agent-contributions";
+import { skillRootEntries } from "./plugins/agent-contributions";
 import { agySkillSources, commonSkillsRoot, skillFoldersIn } from "./plugins/engine-skills";
 import { realFolder } from "./real-folder";
 import { SPECIAL_SKILL_NAME } from "./prompt-arch/words";
@@ -118,7 +118,18 @@ export function parseSkillFile(text: string): { description: string; category: S
 }
 
 /** One clean line (L-004): control characters and runs of blanks become one space. */
-const clean = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim().slice(0, DESCRIPTION_MAX);
+const oneLine = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").replace(/\s+/g, " ").trim();
+const words = new Intl.Segmenter(undefined, { granularity: "word" });
+function clean(text: string): string {
+  const line = oneLine(text);
+  if (line.length <= DESCRIPTION_MAX) return line;
+  let end = 0;
+  for (const { index, segment } of words.segment(line)) {
+    if (index + segment.length >= DESCRIPTION_MAX) break;
+    end = index + segment.length;
+  }
+  return line.slice(0, end).trimEnd() + "…";
+}
 
 /** The skills the app ships or knows by name; any other skill goes by its words. A category a skill declares in its own front matter wins over both. */
 const KNOWN = new Map<string, SkillCategory>([
@@ -142,14 +153,14 @@ export function skillCategory(name: string, description: string, declared: Skill
 }
 
 interface Found { name: string; source: SkillView["source"]; where: string; folder: string }
-interface SkillRoot { source: SkillView["source"]; where: string; root: string; claudeOnly?: true }
-interface PluginRoot { plugin: string; root: string; claudeOnly?: true }
+interface SkillRoot { source: SkillView["source"]; where: string; root: string }
+interface PluginRoot { plugin: string; root: string; engineRoot?: string }
 
 function commonRoot(dataDir: string): SkillRoot {
   return { source: "common", where: "common-skills", root: join(dataDir, "common-skills") };
 }
 function pluginRoot(entry: PluginRoot): SkillRoot {
-  return { ...entry, source: "plugin", where: clean(entry.plugin).slice(0, 300) };
+  return { ...entry, source: "plugin", where: oneLine(entry.plugin).slice(0, 300) };
 }
 
 function skillsIn(root: SkillRoot): Found[] {
@@ -176,9 +187,10 @@ export function listSkills(input: ListInput): SkillView[] {
     { source: "user", where: "~/.agents/skills", root: agents! },
   ];
   const codexPersonal: SkillRoot = { source: "user", where: env.CODEX_HOME ? "$CODEX_HOME/skills" : "~/.codex/skills", root: join(codexHome(env, home), "skills") };
+  const enginePlugins = skillRootEntries(input.pluginRoots, entry => entry.engineRoot ?? entry.root).map(pluginRoot);
   const managed = [common, ...plugins].flatMap(skillsIn);
   const personal = [codexPersonal, shareable[2]!].flatMap(skillsIn);
-  const all = [...managed, ...shareable.flatMap(skillsIn), ...skillsIn(codexPersonal)];
+  const all = [...managed, ...enginePlugins.flatMap(skillsIn), ...shareable.flatMap(skillsIn), ...skillsIn(codexPersonal)];
 
   const availability = new Map<string, NonNullable<SkillView["availableFrom"]>>();
   const add = (name: string, engine: SkillEngine, where: string) => {
@@ -188,7 +200,7 @@ export function listSkills(input: ListInput): SkillView[] {
     availability.set(name, matrix);
   };
   for (const { name, where } of managed) add(name, "claude", where);
-  const portable = [...portableSkillRoots(plugins), common];
+  const portable = [...enginePlugins, common];
   for (const { name, root } of agySkillSources(portable, root => root.root)) add(name, "agy", root.where);
   if (input.codex) {
     const native = new Set([...input.codex.native].map(file => realFolder(file).replace(/^\/System\/Volumes\/Data(?=\/)/, "")));
@@ -313,17 +325,38 @@ export class SkillsService {
   private sources() { return { dataDir: this.options.dataDir, ...(this.options.env ? { env: this.options.env } : {}), ...(this.options.home ? { home: this.options.home } : {}) }; }
   private list(pending: Pending) { return listSkills({ ...this.sources(), pluginRoots: this.options.pluginRoots(), pending }); }
   private codexPending = new Map<string, Promise<CodexSkillInventory | null>>();
+  private codexCache?: { key: string; until: number; inventory: CodexSkillInventory | null };
+
+  private codexStamp(paths: readonly string[]): string {
+    const env = this.options.env ?? process.env;
+    const home = this.options.home ?? homedir();
+    const profile = codexHome(env, home);
+    const stamp = (path: string) => {
+      try { const file = statSync(path); return [path, file.dev, file.ino, file.mtimeMs, file.ctimeMs]; }
+      catch { return [path]; }
+    };
+    const skills = [join(profile, "skills"), join(home, ".agents", "skills"), ...paths];
+    return JSON.stringify([paths, stamp(join(profile, "config.toml")), ...skills.map(root => [
+      stamp(root), ...Array.from(skillFoldersIn(root), ({ folder }) => stamp(join(folder, "SKILL.md"))),
+    ])]);
+  }
 
   async readView(fallback?: SkillsView): Promise<SkillsView> {
     const probe = this.options.codex;
     if (!probe) return fallback ?? this.view();
     const roots = this.options.pluginRoots();
     const common = commonSkillsRoot(commonRoot(this.options.dataDir).root);
-    const paths = [...new Set([...portableSkillRoots(roots).map(({ root }) => root), ...(common ? [common] : [])])];
-    const key = JSON.stringify(paths);
+    const pluginPaths = skillRootEntries(roots, entry => entry.engineRoot ?? entry.root).map(entry => entry.root);
+    const paths = [...new Set([...pluginPaths, ...(common ? [common] : [])])];
+    const key = this.codexStamp(paths);
+    const now = this.options.now ?? Date.now;
+    if (this.codexCache?.key === key && this.codexCache.until > now()) return this.view(this.codexCache.inventory);
     let query = this.codexPending.get(key);
     if (!query) {
-      query = probe(paths).catch(() => null).finally(() => this.codexPending.delete(key));
+      query = Promise.resolve().then(() => probe(paths)).catch(() => null).then(inventory => {
+        if (this.codexStamp(paths) === key) this.codexCache = { key, until: now() + 30_000, inventory };
+        return inventory;
+      }).finally(() => this.codexPending.delete(key));
       this.codexPending.set(key, query);
     }
     return this.view(await query ?? null);

@@ -2,7 +2,7 @@
 import type { SkillCategory } from "../contract";
 
 type Words = {
-  title: string; note: string; unavailable: string; none: string;
+  title: string; loading: string; note: string; unavailable: string; none: string;
   categories: Record<SkillCategory, string>;
   shared: string; pluginTag: string; pendingTag: string; pendingAdd: string; pendingRemove: string; undo: string;
   sharedToggle: (name: string) => string;
@@ -21,7 +21,7 @@ type LibraryWords = {
 };
 
 const en: Words = {
-  title: "Skills",
+  title: "Skills", loading: "Loading skills…",
   note: "The shared skills are in every bot’s skill list. Changing them changes every bot’s prompt, so an edit waits as pending until it can be applied. A skill only one bot needs is given in that bot’s own settings.",
   unavailable: "Skills are not available here.", none: "No skills found. Skills are folders with a SKILL.md in ~/.claude/skills, ~/.agents/skills or the app’s special-skills folder.",
   categories: { browser: "Browser", charts: "Charts & diagrams", cloud: "Cloud & servers", research: "Research", writing: "Writing", media: "Images, audio & files", dev: "Code & development", other: "Other" },
@@ -44,7 +44,7 @@ const en: Words = {
   missing: "not installed", editShared: "Change the shared skills in Settings → Skills", nextStart: "Takes effect at the bot’s next start.", botToggle: (name) => `Give ${name} to this bot`, noneToGive: "No other skills to give.",
 };
 const zh: Words = {
-  title: "技能",
+  title: "技能", loading: "正在讀取技能…",
   note: "共用技能會出現在每個機器人的技能清單中。修改共用清單會改變每個機器人的提示詞，所以修改會先標示為「待套用」，等到可以套用時才生效。只有某個機器人需要的技能，請在該機器人自己的設定中給它。",
   unavailable: "這裡無法使用技能。", none: "找不到技能。技能是含有 SKILL.md 的資料夾，放在 ~/.claude/skills、~/.agents/skills 或應用程式的 special-skills 資料夾。",
   categories: { browser: "瀏覽器", charts: "圖表與流程圖", cloud: "雲端與伺服器", research: "研究", writing: "寫作", media: "圖片、音訊與檔案", dev: "程式與開發", other: "其他" },

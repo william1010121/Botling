@@ -21,7 +21,7 @@ export class CoreSkills {
       settingsFile: Layout.settings(options.dataDir),
       bots: () => [...host.bots.values()].map((bot) => ({ id: bot.profile.id, name: bot.profile.name, folder: bot.profile.folder, parent: bot.profile.parent ?? null, role: bot.profile.role, working: botAtWork(bot) })),
       pluginRoots: () => host.plugins.registry.skillRoots().map(entry => ({
-        ...entry, root: entry.claude ? entry.root : host.skillPlace(entry.plugin, entry.root, false),
+        ...entry, engineRoot: host.skillPlace(entry.plugin, entry.root, false),
       })),
       codex: options.codexSkills,
       // A bot looks at its stamp (the plugins', common and special skills): one that differs restarts once it is free, in the same session.

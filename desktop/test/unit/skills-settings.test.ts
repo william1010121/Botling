@@ -156,7 +156,7 @@ describe("Settings → Skills page", () => {
     }, {
       ...view.skills[2], availableFrom: { claude: ["botling.report"] },
     }];
-    const m = await mount(SkillsSettings, { lang: "en", client: { request: async () => ({ ...view, skills }) } as unknown as Client });
+    const m = await mount(SkillsSettings, { lang: "en", client: { request: async () => ({ ...view, skills, codexChecked: true }) } as unknown as Client });
     try {
       const rows = [...m.el.querySelectorAll("tbody tr")];
       expect(rows).toHaveLength(2);
@@ -168,6 +168,19 @@ describe("Settings → Skills page", () => {
       await click(button(m.el, words.lib.sharedList));
       expect(m.el.querySelector("table")).toBeNull();
       expect(toggle(m.el, words.sharedToggle("crazy-scientist-hillclimb"))?.checked).toBe(true);
+    } finally { await m.done(); }
+  });
+
+  it.each([undefined, false])("labels unconfirmed Codex availability unknown (%s) and exposes the description on hover", async codexChecked => {
+    const m = await mount(SkillsSettings, { lang: "en", client: { request: async () => baseView({ codexChecked }) } as unknown as Client });
+    try {
+      const row = m.el.querySelector("tbody tr")!;
+      const codex = row.querySelectorAll(".skill-cell-engine")[1]!.firstElementChild!;
+      expect(codex.getAttribute("title")).toBe(words.lib.matrix.unknown);
+      expect(codex.querySelector("svg")).not.toBeNull();
+      expect(m.el.querySelector('[role="status"]')?.textContent).toBe(words.lib.matrix.codexUnknown);
+      const description = row.querySelector(".skill-cell-skill .settings-hint")!;
+      expect(description.getAttribute("title")).toBe(description.textContent);
     } finally { await m.done(); }
   });
 

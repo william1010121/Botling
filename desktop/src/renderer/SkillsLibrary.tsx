@@ -16,7 +16,7 @@ export function SkillsLibrary({ view, lang }: { view: SkillsView; lang: string |
   return (
     <div className="skills-library">
       <p className="skills-lead">{words.lead}</p>
-      {view.codexChecked === false && <p className="settings-hint" role="status">{words.matrix.codexUnknown}</p>}
+      {view.codexChecked !== true && <p className="settings-hint" role="status">{words.matrix.codexUnknown}</p>}
       <div className="skills-toolbar">
         <input className="settings-search skills-search" type="search" placeholder={words.search} aria-label={words.search} value={query} onChange={(event) => setQuery(event.target.value)} />
         <select aria-label={words.matrix.filter} value={show} onChange={(event) => setShow(event.target.value as Show)}>
@@ -43,7 +43,7 @@ export function SkillsLibrary({ view, lang }: { view: SkillsView; lang: string |
                 <tr key={skill.name}>
                   <td className="skill-cell-skill">
                     <span className="skill-name">{skill.name}</span>
-                    {skill.description && <span className="settings-hint">{skill.description}</span>}
+                    {skill.description && <span className="settings-hint" title={skill.description}>{skill.description}</span>}
                     {given.length > 0 && <span className="skill-given">{words.matrix.given(given.join(words.sep))}</span>}
                   </td>
                   <td className="skill-cell-from">{sources.map(where => (
@@ -55,14 +55,16 @@ export function SkillsLibrary({ view, lang }: { view: SkillsView; lang: string |
                   ))}</td>
                   {ENGINES.map((engine) => {
                     const from = skill.availableFrom?.[engine] ?? [];
-                    const unknown = engine === "codex" && view.codexChecked === false;
+                    const unknown = engine === "codex" && view.codexChecked !== true;
                     const label = from.length ? `${words.matrix.yes} · ${from.map(where => fromText(where, words)).join(words.sep)}`
                       : unknown ? words.matrix.unknown : words.matrix.no;
                     return (
                       <td key={engine} className="skill-cell-engine">
                         {from.length > 0
                           ? <span className="skill-yes" role="img" aria-label={label} title={label}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg></span>
-                          : <span className="skill-no" role="img" aria-label={label} title={label}>{unknown ? "?" : "—"}</span>}
+                          : <span className="skill-no" role="img" aria-label={label} title={label}>{unknown
+                            ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="8" /><path d="M9.5 9a2.5 2.5 0 1 1 3.8 2.1c-.8.5-1.3 1-1.3 1.9M12 16h.01" /></svg>
+                            : "—"}</span>}
                       </td>
                     );
                   })}

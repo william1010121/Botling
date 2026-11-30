@@ -46,6 +46,7 @@ const chatAdoptedTokens: Record<string, { dark: string; light: string }> = { "--
 // hard-coded colours onto tokens; each dark value is the colour that was written there before.
 const lightLookTokens = {
   "--selected": { dark: "#26262C", light: "#E2E2E8" }, "--user-bubble": { dark: "#2B2B31", light: "#E9E9EE" },
+  "--agy": { dark: "#8B7CF6", light: "#8B7CF6" },
   "--claude": { dark: "#D97757", light: "#C2603F" }, "--codex": { dark: "#6E9BFF", light: "#3D6FE0" },
   "--popover": { dark: "#1F1F24", light: "#FFFFFF" }, "--strong-line": { dark: "#3A3A42", light: "#CFCFD6" },
   "--active": { dark: "#2B3B5C", light: "#DCE7FB" }, "--info-bg": { dark: "#1A2233", light: "#E6EEFC" },

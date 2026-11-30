@@ -139,7 +139,7 @@ describe("the plugin registry", () => {
     writeFileSync(join(claude, "claude", "skills", "triage", "SKILL.md"), "---\nname: triage\ndescription: x\n---\n");
     writeFileSync(join(claude, "claude", "agents", "helper.md"), "agent");
     writeFileSync(join(claude, "claude", ".mcp.json"), JSON.stringify({ mcpServers: { issues: {} } }));
-    // A portable skill (`contributes.skills`): wrapped for Claude and offered to the other engines.
+    // A skill outside the Claude part (`contributes.skills`): listed for every engine, not handed to Claude.
     const other = plugin(library, "report", { ccb: { contributes: { skills: "skills", settings: { key: { type: "string", title: "K", secret: true, env: "REPORT_KEY" } } } }, web: null });
     mkdirSync(join(other, "skills", "report"), { recursive: true });
     writeFileSync(join(other, "skills", "report", "SKILL.md"), "---\nname: report\ndescription: y\n---\n");
@@ -159,20 +159,20 @@ describe("the plugin registry", () => {
     expect(claudeWiring(list)).toEqual({ dirs: [join(claude, "claude")], env: { GH_TOKEN: "ghs", REPORT_KEY: "rk" }, tools: ["mcp__plugin_gh_issues"] });
     // The Claude plugin folders made for skills outside a Claude part come after the Claude parts.
     expect(claudeWiring(list, ["/data/plugin-skills/claude/report"]).dirs).toEqual([join(claude, "claude"), "/data/plugin-skills/claude/report"]);
-    // The Claude part is Claude-only. Codex and Antigravity only get the portable root.
+    // The skill folders: the Claude part's (Claude has it already) and the other plugin's; every one for Codex and Antigravity.
     expect(list.skillRoots).toEqual([
-      { plugin: "gh", root: join(claude, "claude", "skills"), claude: true, claudeOnly: true },
+      { plugin: "gh", root: join(claude, "claude", "skills"), claude: true },
       { plugin: "report", root: join(other, "skills"), claude: false },
     ]);
-    expect(skillRootsWiring(list)).toEqual([join(other, "skills")]);
-    expect(skillRootsWiring(list, (plugin, root) => (plugin === "report" ? "/data/plugin-guides/report/skills" : root))).toEqual(["/data/plugin-guides/report/skills"]);
+    expect(skillRootsWiring(list)).toEqual([join(claude, "claude", "skills"), join(other, "skills")]);
+    expect(skillRootsWiring(list, (plugin, root) => (plugin === "report" ? "/data/plugin-guides/report/skills" : root))).toEqual([join(claude, "claude", "skills"), "/data/plugin-guides/report/skills"]);
     // The stamp names the skill folder outside a Claude part too, so turning that plugin off restarts heads once free.
     expect(list.stamp.some((entry) => entry === `skills:report:${join(other, "skills")}`)).toBe(true);
     // Turning a plugin off takes its parts away; the stamp follows the Claude parts and the skill folders.
     registry.setEnabled("report", false);
     expect(agentContributions(registry).skills.map((skill) => skill.plugin)).toEqual(["gh"]);
     expect(agentContributions(registry).secrets.map((entry) => entry.plugin)).toEqual(["gh"]);
-    expect(skillRootsWiring(agentContributions(registry))).toEqual([]);
+    expect(skillRootsWiring(agentContributions(registry))).toEqual([join(claude, "claude", "skills")]);
     expect(agentStamp(registry).some((entry) => entry.startsWith("skills:report:"))).toBe(false);
     registry.setEnabled("gh", false);
     expect(agentContributions(registry)).toEqual({ skills: [], agents: [], skillRoots: [], claude: [], secrets: [], stamp: [] });
