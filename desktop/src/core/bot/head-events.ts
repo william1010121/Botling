@@ -439,8 +439,7 @@ export class HeadEvents {
     if (turn.origin === "tidy") {
       if (turn.callIn) this.updated();
       turn.onReply?.(status === "done" ? turn.reply.text : "");
-      this.turns.recordFinished(turn.id, status);
-      turn.resolve(status);
+      this.turns.settle(turn, status);
       this.settleTurnApprovals();
       return; // sleep() goes on from here.
     }
@@ -459,8 +458,7 @@ export class HeadEvents {
       if (turn.record) this.remove(turn.record);
       this.keepTasks(turn, null);
       this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
-      this.turns.recordFinished(turn.id, status);
-      turn.resolve(status);
+      this.turns.settle(turn, status);
       this.relayFollowUp(turn, status, null, error);
       this.afterTurn();
       // Handed work done with nothing to say still goes back to the head that handed it.
@@ -495,8 +493,7 @@ export class HeadEvents {
         if (this.owner.cards.updateCards(record) && !turn.steps.length) {
           if (!fresh) this.remove(record);
           this.emit({ type: "turn.finished", botId: this.id, turnId: turn.id, messageId: turn.messageId, status, text: "" });
-          this.turns.recordFinished(turn.id, status);
-          turn.resolve(status);
+          this.turns.settle(turn, status);
           this.afterTurn();
           if (this.sharesChat) this.headStopped(this.engine);
           this.next();
@@ -523,8 +520,7 @@ export class HeadEvents {
       ...(error ? { error: error.slice(0, 2_000) } : {}),
     });
     this.emit({ type: "message.updated", botId: this.id, message: this.messageView(record) });
-    this.turns.recordFinished(turn.id, status);
-    turn.resolve(status);
+    this.turns.settle(turn, status);
     if (status === "done") {
       this.bumpUnread();
       const left = this.handleRequests(parsed.requests);
@@ -553,7 +549,9 @@ export class HeadEvents {
   }
 
   onExit(head: AgentHead, exit: HeadExit) {
-    if (head.pid > 0 && !exit.groupUnconfirmed) this.options.ledger.forget(head.pid);
+    if (head.pid > 0 && !exit.groupUnconfirmed && head !== this.host.settings.retiringHead) {
+      this.options.ledger.forget(head.pid);
+    }
     this.drained(head);
     if (head !== this.head) return;
     // Gone because of the network (or gone while waiting for it): its session and the subagents still

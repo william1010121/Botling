@@ -1,9 +1,13 @@
 // BotSettings (M7-S48): heads, engine switching/handoff, model & effort settings.
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import { collaborationChanged } from "../prompt-arch/notes";
 import { ContractError, type BotSettingsView, type ResultOf } from "../../contract";
 import { AGY_EXECUTION_BLOCKED } from "../agent/agy";
 import { verifyAcpRuntime } from "../agent/agy-acp";
 import type { Bot } from "../bot";
+import { fromPromise } from "../effect/from-promise";
+import { runPromise } from "../effect/runtime";
 import { EFFORTS_BY_ENGINE, effortsFor, type EngineEfforts } from "../engine-defaults";
 import { displayName, fitted, headsJSON, resolvePrimary, type Engine, type Heads } from "../heads";
 import { isPlainOK, type BotPrompts } from "../prompts";
@@ -11,8 +15,8 @@ import { codexWorkerDefaults, codexWorkersJSON } from "../settings";
 import type { BotStore } from "../store/bot-store";
 import { newId, toSwiftDate, type ChatRecord } from "../store/records";
 import type { BotContext } from "./context";
+import { confirmRetiredHead, retireHead } from "./restart";
 import type { AgentHead, BotOptions } from "./types";
-import { sleep } from "./view-functions";
 
 export class BotSettings {
   constructor(private readonly host: Bot, private readonly ctx: BotContext) {}
@@ -60,7 +64,10 @@ export class BotSettings {
   headsSettings!: Heads;
   switchTo: Engine | null = null;
   clearSwitchTo() { this.switchTo = null; }
-  switching = false;
+  private handingOver = false;
+  retiringHead: AgentHead | null = null;
+  get switching(): boolean { return this.handingOver || this.retiringHead !== null; }
+  set switching(value: boolean) { this.handingOver = value; }
 
   // ---- Moved from `Bot` ----
   /** One head or two (1.x's Settings → Heads). An awake head that goes away tidies first. */
@@ -98,6 +105,8 @@ export class BotSettings {
     for (const bot of this.members) if (bot.head?.running) bot.pendingNote = [bot.pendingNote, collaborationChanged(settings.engines.join(", "))].filter(Boolean).join("\n\n");
     this.updated();
     this.headsChanged();
+    if (this.retiringHead) await this.retryHandoff();
+    else if (!this.switchTo && this.host.queue.length) this.next();
     return { engines: settings.engines };
   }
 
@@ -267,7 +276,7 @@ export class BotSettings {
   /** A live runner or a routine already claimed by this engine keeps the manual switch pending. */
   applySleepingSwitch(): boolean {
     const to = this.switchTo;
-    if (!to || this.head?.running || this.turn?.routineEngine) return false;
+    if (!to || this.retiringHead || this.head?.running || this.turn?.routineEngine || !this.headsSettings.engines.includes(to)) return false;
     this.clearSwitchTo();
     this.becomeEngine(to);
     return true;
@@ -287,7 +296,7 @@ export class BotSettings {
   /** The switch can be done now: nothing would be lost (`restartsBeforeMessage`). */
   get switchReady(): boolean {
     return !!this.switchTo && !this.turn && !this.tidying && !this.switching && !!this.head?.running && !this.approvals.size
-      && !this.inHeadSubagents.length && !this.managedPending && !this.shuttingDown;
+      && !this.inHeadSubagents.length && !this.managedPending && !this.shuttingDown && !this.host.draining;
   }
 
   /**
@@ -299,44 +308,85 @@ export class BotSettings {
   async handOver(): Promise<void> {
     const to = this.switchTo;
     const old = this.head;
-    if (!to || !old?.running) return;
-    this.switchTo = null;
-    this.clearIdle();
+    if (!to || !old || !this.switchReady) return;
+    await this.runHandoff(to, old, false);
+  }
+
+  /** Recheck a paused retirement on the next send, queue advance or settings change. */
+  async retryHandoff(): Promise<void> {
+    const old = this.retiringHead;
+    if (!old || this.handingOver || this.shuttingDown || this.host.swapHold) return;
+    await this.runHandoff(this.switchTo, old, true);
+  }
+
+  private async runHandoff(to: Engine | null, old: AgentHead, retry: boolean): Promise<void> {
     this.switching = true;
-    this.updated();
-    this.log(`handing over to ${displayName(to)}: writing a handoff into memory.md`);
+    // Remember the group before asking the old head to write. It can exit while that turn is running.
+    this.retiringHead = old;
+    let retirementStarted = retry;
+    let completed = false;
     try {
-      // The head that writes it is told in its own terms (1.x sends the new engine's words; see the README).
-      const timeout = this.options.tidyTimeoutMs ?? 5 * 60_000;
-      const written = await this.maintenance(this.prompts().handoff, timeout, old);
+      this.clearIdle();
+      this.updated();
+      if (!retry && to) this.log(`handing over to ${displayName(to)}: writing a handoff into memory.md`);
+      await runPromise(this.handoff(to, old, retry, () => { retirementStarted = true; }));
+      completed = true;
+    } catch {
+      this.add({ id: newId(), role: "error", text: "Handoff could not finish. A later message can retry it.", date: toSwiftDate() });
+    } finally {
+      // An error writing the handoff does not retire a head that is still running.
+      if (!retirementStarted && old.running) this.retiringHead = null;
+      this.switching = false;
+      this.updated();
+      // A failed check waits for the next external trigger instead of retrying in a loop.
+      if (!this.retiringHead && !this.shuttingDown && (completed || this.switchTo !== to)) this.next();
+    }
+  }
+
+  private readonly handoff = Effect.fn("BotSettings.handoff")(function* (
+    this: BotSettings, to: Engine | null, old: AgentHead, retry: boolean, retirementStarted: () => void,
+  ) {
+    const timeout = this.options.tidyTimeoutMs ?? 5 * 60_000;
+    if (!retry && !this.shuttingDown && this.head === old && old.running) {
+      const written = yield* fromPromise(() => this.maintenance(this.prompts().handoff, timeout, old));
       if (written !== null && !isPlainOK(written)) this.log(`its handoff reply was not a plain OK: ${written.slice(0, 200)}`);
-      if (this.shuttingDown) return;
-      if (this.head === old && old.running) {
-        old.finish();
-        const exited = await Promise.race([old.exited.then(() => true), sleep(5_000).then(() => false)]);
-        if (!exited) await old.terminate(1_000);
-      }
-      if (this.shuttingDown) return;
+    }
+
+    if (this.shuttingDown) return;
+    retirementStarted();
+    const retired = yield* Effect.result(retry ? confirmRetiredHead(old) : retireHead(old));
+    if (Result.isFailure(retired)) {
+      if (!retry) yield* Effect.sync(() => this.add({ id: newId(), role: "error", text: retired.failure.message, date: toSwiftDate() }));
+      // Keep the old group in the ledger and the waiting messages behind the switch.
+      return;
+    }
+    yield* Effect.sync(() => {
+      if (old.pid > 0) this.options.ledger.forget(old.pid);
+      this.retiringHead = null;
+    });
+    if (!to || this.shuttingDown || this.switchTo !== to || !this.headsSettings.engines.includes(to)) return;
+    const nextHead = yield* Effect.sync(() => {
+      this.clearSwitchTo();
       this.becomeEngine(to);
       this.add({ id: newId(), role: "divider", text: `Handoff → ${displayName(to)}`, date: toSwiftDate() });
-      let head: AgentHead;
       try {
-        head = this.ensureHead();
+        return this.ensureHead();
       } catch (error) {
         this.add({ id: newId(), role: "error", text: `Restart after handoff failed: ${(error as Error).message}`, date: toSwiftDate() });
-        return;
+        return null;
       }
+    });
+    if (!nextHead) return;
+    const reply = yield* fromPromise(() => {
       this.briefingGiven();
       const briefing = [this.wakeNote(), this.componentNote()].filter(Boolean).join("\n\n");
       const resume = this.prompts().resume;
       const { words, briefed } = this.withSavedMemory(briefing ? `${resume}\n\n${briefing}` : resume);
-      const reply = await this.maintenance(words, timeout, head, briefed);
+      return this.maintenance(words, timeout, nextHead, briefed);
+    });
+    yield* Effect.sync(() => {
       if (reply && !isPlainOK(reply) && !this.shuttingDown) this.showAppReply(reply);
-      if (head.running) this.scheduleIdle();
-    } finally {
-      this.switching = false;
-      this.updated();
-      if (!this.shuttingDown) this.next();
-    }
-  }
+      if (nextHead.running) this.scheduleIdle();
+    });
+  });
 }

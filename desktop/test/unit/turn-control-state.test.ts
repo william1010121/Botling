@@ -323,6 +323,20 @@ describe("TurnBook transitions of stop, drain, pause and results to ignore (M7-S
     expect(peek.pendingEnded).toEqual([]);
   });
 
+  it("reports terminal status before resolving a waiter and stops a deferred turn once", async () => {
+    const r = rig("claude");
+    const turn = r.peek.newTurn("user", "set aside", null);
+    const resolve = vi.spyOn(turn, "resolve").mockImplementation(() => {
+      expect(r.b.finished.get(turn.id)).toBe("stopped");
+    });
+    r.b.turns.setAside(turn);
+    await expect(r.b.stop(turn.id)).resolves.toMatchObject({ stopped: true });
+    await expect(r.b.stop(turn.id)).resolves.toMatchObject({ stopped: false });
+    expect(resolve).toHaveBeenCalledExactlyOnceWith("stopped");
+    expect(r.events.filter(event => event.type === "turn.finished" && event.turnId === turn.id)).toHaveLength(1);
+    r.b.turns.takeBack();
+  });
+
   it("stop holds the drain before the head is asked to interrupt, and lets it go when the head ended the turn", async () => {
     const r = rig("claude", { interruptGraceMs: 2000 });
     r.b.send("hello"); await r.sent(0, 1);
@@ -344,6 +358,56 @@ describe("TurnBook transitions of stop, drain, pause and results to ignore (M7-S
     expect(result.stopped).toBe(true);
     expect(r.peek.ending.has(head)).toBe(true);
     expect(r.peek.draining).toBeNull();
+  });
+
+  it("releases the drain when the forced termination rejects", async () => {
+    const r = rig("claude", { interruptGraceMs: 0 });
+    r.b.send("hello"); await r.sent(0, 1);
+    const head = r.head(0);
+    vi.spyOn(head, "terminate").mockRejectedValueOnce(new Error("termination failed"));
+    const stop = r.b.stop(r.peek.turn.id);
+    const drain = r.b.draining?.promise;
+    expect(drain).toBeDefined();
+    await expect(stop).rejects.toThrow("termination failed");
+    expect(r.b.draining).toBeNull();
+    await drain;
+  });
+
+  it("cancelling a turn waiter leaves the turn available for the next waiter", async () => {
+    const r = rig("claude");
+    const sent = r.b.send("hello");
+    if (!sent.turnId) throw new Error("The accepted message did not get a turn ID.");
+    await r.sent(0, 1);
+    const controller = new AbortController();
+    const waiting = r.b.await(sent.turnId, controller.signal);
+    controller.abort();
+    await expect(waiting).rejects.toMatchObject({ code: "cancelled", message: "Stopped waiting." });
+    expect(r.peek.turn?.id).toBe(sent.turnId);
+
+    const head = r.head(0);
+    head.onInterrupt = () => r.peek.drained(head);
+    await r.b.stop(sent.turnId);
+    await expect(r.b.await(sent.turnId, new AbortController().signal)).resolves.toEqual({ status: "stopped" });
+  });
+
+  it("queues a new message until stop releases the drain, then dispatches it once", async () => {
+    const r = rig("claude", { interruptGraceMs: 2_000 });
+    const first = r.b.send("first");
+    if (!first.turnId) throw new Error("The accepted message did not get a turn ID.");
+    await r.sent(0, 1);
+    const head = r.head(0);
+    const stopped = r.b.stop(first.turnId);
+    const second = r.b.send("second");
+    expect(r.peek.turn).toBeNull();
+    expect(r.peek.queue.map((turn: { id: string }) => turn.id)).toEqual([second.turnId]);
+
+    r.peek.drained(head);
+    await stopped;
+    await r.sent(0, 2);
+    r.peek.next();
+    expect(r.peek.queue).toEqual([]);
+    expect(r.peek.turn?.id).toBe(second.turnId);
+    expect(head.sent).toHaveLength(2);
   });
 
   it("stop also stops the work paused for your message", async () => {
