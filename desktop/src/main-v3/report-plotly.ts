@@ -1,4 +1,5 @@
 // A separate, in-memory Chromium session for the report CLI. Figure data never enters the app window.
+import { PLOTLY_RENDER_SOURCE } from "../../builtin-plugins/botling.report/src/lib/plotly-runtime.mjs";
 import type { PlotlyRenderResult } from "../../builtin-plugins/botling.report/src/lib/plotly-figure";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -64,7 +65,7 @@ export function createPlotlyRenderer(
           win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
           win.webContents.on("will-frame-navigate", (event) => event.preventDefault());
           await win.loadURL(HOST_URL);
-          await win.webContents.executeJavaScript(plotly + "\n;void 0");
+          await win.webContents.executeJavaScript(plotly + "\n;" + PLOTLY_RENDER_SOURCE);
         }).catch((error: unknown) => {
           close();
           throw error;
@@ -74,20 +75,7 @@ export function createPlotlyRenderer(
       // Quote the entire JSON string before interpolating it into trusted code. Plotly receives only data.
       if (!win) throw new Error("Plotly renderer is unavailable");
       const contents = win.webContents;
-      const dataUrl: unknown = await deadline(() => contents.executeJavaScript(`(async () => {
-        const { data, layout } = JSON.parse(${JSON.stringify(figureJson)});
-        const chart = document.getElementById("chart");
-        try {
-          await Plotly.newPlot(chart, data, layout, { staticPlot: true, displayModeBar: false });
-          return await Plotly.toImage(chart, { format: "svg", width: layout.width, height: layout.height });
-        } catch (error) {
-          // Only transport or host failures reject executeJavaScript.
-          return { figureError: error instanceof Error ? error.message.slice(0, 1024) : "" };
-        } finally {
-          Plotly.purge(chart);
-          chart.replaceChildren();
-        }
-      })()`)).catch((error: unknown) => {
+      const dataUrl: unknown = await deadline(() => contents.executeJavaScript(`renderPlotlySvg(${JSON.stringify(figureJson)})`)).catch((error: unknown) => {
         close();
         throw error;
       });

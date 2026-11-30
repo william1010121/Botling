@@ -1,9 +1,13 @@
+import { whenNear } from "./component-frames";
+import { inlineVisualKeys } from "./inline-visual-frame";
+import { parseReportBlock, reportBlockFrame } from "./report-block";
 import { renderFilePreview } from "./file-preview";
 import { t } from "./i18n";
+import { parsePlot, plotImage, renderPlot, type PlotFigure } from "./plotly-chart";
 
 /**
  * Deterministic post-render upgrades for `.markdown` blocks: large/wide tables, multi-group checklists,
- * diffs, large JSON blocks, and Mermaid diagrams. Short plain prose, single checklists, small tables,
+ * diffs, large JSON blocks, Mermaid diagrams, and `plotly` chart blocks. Short plain prose, single checklists, small tables,
  * and short code stay untouched inline (zero `.md-card` elements). Also tags direct top-level blocks
  * with `data-md-block="0,1,2..."` for downstream anchors.
  */
@@ -427,6 +431,208 @@ function upgradeMermaid(pre: HTMLElement, rawText: string, linesCount: number): 
   }
 }
 
+const plotIconSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/></svg>`;
+const expandIconSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>`;
+const closeIconSvg = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>`;
+const warnIconSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>`;
+
+/** Title, grey subtitle and the SVG, in one block: the card shows it, and so does the enlarged view. */
+function plotBody(figure: PlotFigure, svg: string, zoom: boolean): HTMLElement {
+  const body = document.createElement("div");
+  body.className = zoom ? "md-plot-body zoom" : "md-plot-body";
+  if (figure.title) {
+    const title = document.createElement("div");
+    title.className = "md-plot-title";
+    title.textContent = figure.title;
+    body.append(title);
+  }
+  if (figure.subtitle) {
+    const subtitle = document.createElement("div");
+    subtitle.className = "md-plot-subtitle";
+    subtitle.textContent = figure.subtitle;
+    body.append(subtitle);
+  }
+  const canvas = document.createElement("div");
+  canvas.className = "md-plot-canvas";
+  canvas.append(plotImage(svg, figure.title || t("chart.card")));
+  body.append(canvas);
+  return body;
+}
+
+let plotZoom: { box: HTMLElement; restore: Element | null } | null = null;
+function closePlotZoom(): void {
+  if (!plotZoom) return;
+  const { box, restore } = plotZoom;
+  plotZoom = null;
+  box.remove();
+  document.removeEventListener("keydown", onPlotZoomKey, true);
+  if (restore instanceof HTMLElement) restore.focus();
+}
+function onPlotZoomKey(event: KeyboardEvent): void {
+  if (event.key !== "Escape") return;
+  event.preventDefault();
+  event.stopPropagation();
+  closePlotZoom();
+}
+
+/** The chart enlarged over the chat, dimmed behind it; Esc, the close button or a click outside closes it. */
+function openPlotZoom(label: string, mount: (sheet: HTMLElement) => void): void {
+  closePlotZoom();
+  const box = document.createElement("div");
+  box.className = "md-plot-lightbox";
+  box.setAttribute("role", "dialog");
+  box.setAttribute("aria-modal", "true");
+  box.setAttribute("aria-label", label);
+  const sheet = document.createElement("div");
+  sheet.className = "md-plot-sheet";
+  const close = document.createElement("button");
+  close.type = "button";
+  close.className = "md-card-btn md-plot-close";
+  close.setAttribute("aria-label", t("common.close"));
+  close.title = t("common.close");
+  close.innerHTML = closeIconSvg;
+  close.addEventListener("click", closePlotZoom);
+  sheet.append(close);
+  mount(sheet);
+  box.append(sheet);
+  box.addEventListener("click", (event) => { if (event.target === box) closePlotZoom(); });
+  plotZoom = { box, restore: document.activeElement };
+  document.body.append(box);
+  document.addEventListener("keydown", onPlotZoomKey, true);
+  close.focus();
+}
+
+function plotPending(card: HTMLElement): void {
+  card.dataset.plotState = "pending";
+  card.setAttribute("aria-busy", "true");
+  const status = document.createElement("div");
+  status.className = "md-plot-status";
+  status.innerHTML = plotIconSvg;
+  const words = document.createElement("span");
+  words.textContent = t(card.classList.contains("md-report-card") ? "block.writing" : "chart.writing");
+  status.append(words);
+  const skeleton = document.createElement("div");
+  skeleton.className = "md-plot-skeleton";
+  skeleton.setAttribute("aria-hidden", "true");
+  skeleton.innerHTML = `<i style="height:34%"></i><i style="height:58%"></i><i style="height:46%"></i><i style="height:76%"></i><i style="height:62%"></i><i style="height:88%"></i>`;
+  card.replaceChildren(status, skeleton);
+}
+
+function plotFallback(card: HTMLElement, source: string, reason: "json" | "shape"): void {
+  card.dataset.plotState = "fallback";
+  card.removeAttribute("aria-busy");
+  const notice = document.createElement("div");
+  notice.className = "md-plot-notice";
+  notice.innerHTML = warnIconSvg;
+  const noticeText = document.createElement("span");
+  const block = card.classList.contains("md-report-card");
+  noticeText.textContent = t(block ? "block.badData" : reason === "json" ? "chart.badJSON" : "chart.badShape");
+  notice.append(noticeText);
+  const raw = document.createElement("pre");
+  raw.className = "md-plot-source";
+  raw.setAttribute("data-lang", "json");
+  const code = document.createElement("code");
+  code.textContent = source;
+  raw.append(code);
+  const actions = document.createElement("div");
+  actions.className = "md-plot-actions";
+  actions.append(createCopyButton(() => source, t(card.classList.contains("md-report-card") ? "block.copyJSON" : "chart.copyJSON")));
+  card.replaceChildren(notice, raw, actions);
+}
+
+function readyVisual(card: HTMLElement, source: string, label: string, body: HTMLElement, zoom: (sheet: HTMLElement) => void): void {
+  const expand = document.createElement("button");
+  expand.type = "button";
+  expand.className = "md-card-btn md-plot-expand";
+  expand.setAttribute("aria-label", t("chart.expand"));
+  expand.title = t("chart.expand");
+  expand.innerHTML = expandIconSvg;
+  const open = () => openPlotZoom(label, zoom);
+  expand.addEventListener("click", open);
+  body.querySelector(".md-plot-canvas")?.addEventListener("click", open);
+  const actions = document.createElement("div");
+  actions.className = "md-plot-actions";
+  actions.append(createCopyButton(() => source, t(card.classList.contains("md-report-card") ? "block.copyJSON" : "chart.copyJSON")), expand);
+  card.dataset.plotState = "ready";
+  card.removeAttribute("aria-busy");
+  // Retain an already mounted frame. Moving it would reload the document.
+  for (const child of [...card.children]) if (child !== body) child.remove();
+  if (!body.parentElement) card.append(body);
+  card.append(actions);
+}
+
+async function drawPlot(card: HTMLElement, source: string, figure: PlotFigure): Promise<void> {
+  try {
+    const width = Math.floor(card.getBoundingClientRect().width);
+    const drawing = width >= 120 && width < figure.width ? { ...figure, width } : figure;
+    const svg = await renderPlot(drawing);
+    if (!card.isConnected) return;
+    const body = plotBody(figure, svg, false);
+    await body.querySelector("img")!.decode();
+    if (!card.isConnected) return;
+    readyVisual(card, source, figure.title || t("chart.card"), body, (sheet) => sheet.append(plotBody(figure, svg, true)));
+  } catch {
+    plotFallback(card, source, "shape");
+  }
+}
+
+async function drawReportBlock(card: HTMLElement, source: string, label: string): Promise<void> {
+  try {
+    const { frame, ready } = reportBlockFrame(source, label);
+    card.append(frame);
+    await ready;
+    if (!card.isConnected) return;
+    readyVisual(card, source, label, frame, (sheet) => {
+      const content = document.createElement("div");
+      content.className = "md-plot-body md-report-card";
+      plotPending(content);
+      sheet.append(content);
+      const zoom = reportBlockFrame(source, label);
+      content.append(zoom.frame);
+      void zoom.ready.then(() => {
+        content.dataset.plotState = "ready";
+        content.removeAttribute("aria-busy");
+        for (const child of [...content.children]) if (child !== zoom.frame) child.remove();
+      }, () => plotFallback(content, source, "shape"));
+    });
+  } catch {
+    plotFallback(card, source, "shape");
+  }
+}
+
+function drawNear(card: HTMLElement, draw: () => Promise<void>): void {
+  const start = () => { if (card.isConnected) void draw(); };
+  if (!whenNear(card, start)) queueMicrotask(start);
+}
+
+function upgradePlot(pre: HTMLElement, streaming: boolean): void {
+  const source = (pre.querySelector("code")?.textContent ?? "").replace(/\n$/, "");
+  const card = document.createElement("div");
+  card.className = "md-card md-plot-card";
+  if (pre.dataset.lang === "block") card.classList.add("md-report-card");
+  pre.replaceWith(card);
+  if (pre.getAttribute("data-closed") === "0") {
+    if (streaming) plotPending(card);
+    else plotFallback(card, source, "json");
+    return;
+  }
+  inlineVisualKeys.set(card, `${pre.dataset.lang}\n${source}`);
+  if (pre.dataset.lang === "block") {
+    const parsed = parseReportBlock(source);
+    if (!parsed.ok) { plotFallback(card, source, parsed.reason); return; }
+    plotPending(card);
+    drawNear(card, () => drawReportBlock(card, source, parsed.label || t("block.card")));
+    return;
+  }
+  const parsed = parsePlot(source);
+  if (!parsed.ok) {
+    plotFallback(card, source, parsed.reason);
+    return;
+  }
+  plotPending(card);
+  drawNear(card, () => drawPlot(card, source, parsed.figure));
+}
+
 function upgradeFencedCode(pre: HTMLElement): void {
   const code = pre.querySelector<HTMLElement>(":scope > code") ?? pre.querySelector("code");
   if (!code) return;
@@ -450,11 +656,12 @@ function upgradeFencedCode(pre: HTMLElement): void {
  * Post-render deterministic upgrade pass on a `.markdown` container:
  * 1. Multi-group checklists -> `.md-checklist-grid` of `.md-card.md-checklist-card`
  * 2. Tables (`> 5` body rows or `>= 4` cols) -> `.md-card.md-table-card` (+ `data-chartable="1"` on numeric tables)
- * 3. `diff`, large `json`, and `mermaid` fenced code blocks -> `.md-card.*`
+ * 3. `diff`, large `json`, `mermaid` and `plotly` fenced code blocks -> `.md-card.*`
  * 4. Tag every direct top-level block with `data-md-block="0,1,2..."`
  */
-export function enhanceMarkdownCards(root: HTMLElement): void {
+export function enhanceMarkdownCards(root: HTMLElement, streaming = false): void {
   upgradeChecklists(root);
+  enhancePlotBlocks(root, streaming);
 
   for (const child of Array.from(root.children)) {
     if (child.classList.contains("table-scroll")) {
@@ -467,4 +674,9 @@ export function enhanceMarkdownCards(root: HTMLElement): void {
   Array.from(root.children).forEach((child, index) => {
     child.setAttribute("data-md-block", String(index));
   });
+}
+
+/** Live and subagent prose only upgrades charts, preserving its existing Markdown presentation. */
+export function enhancePlotBlocks(root: HTMLElement, streaming = false): void {
+  root.querySelectorAll<HTMLElement>('pre[data-lang="plotly"], pre[data-lang="block"]').forEach((fence) => upgradePlot(fence, streaming));
 }

@@ -2,7 +2,7 @@
 import {Menu,WebContentsView,clipboard,ipcMain,type BrowserWindow,type MenuItemConstructorOptions,type WebContents,type IpcMainEvent,type IpcMainInvokeEvent,type WebFrameMain} from 'electron';
 import {isAbsolute,join} from 'node:path';
 import {EditorHostBoundary} from './editor-host-boundary';
-import {EDITOR_CHANNEL,EDITOR_URL} from '../editor-host-wire';
+import {EDITOR_CHANNEL,EDITOR_URL,isInlineVisualUrl} from '../editor-host-wire';
 import {editCommandFor,pageMenuItems,type EditCommand,type PageMenuEntry} from './browser-edit';
 import type {ChatLayer} from './window-capture';
 const hosts=new Map<WebContents,{loaded:boolean}>(),owners=new Set<WebContents>(),reloaders=new Map<WebContents,()=>Promise<boolean>>(),layers=new Map<WebContents,()=>ChatLayer|null>();
@@ -41,6 +41,7 @@ export function nativeEditorNavigation(contents:WebContents,details:{isMainFrame
  const host=hosts.get(contents);if(!host)return null;
  if(details.isMainFrame)return !host.loaded&&details.url===EDITOR_URL;
  const root=contents.mainFrame,parent=details.frame?.parent,initiator=details.initiator;
+ if(isInlineVisualUrl(details.url))return parent===root&&initiator===root;
  if(card(details.url,'page'))return parent===root&&(!initiator||initiator===root);
  if(card(details.url,'preview'))return !!parent&&parent.parent===root&&card(parent.url,'page')&&(!initiator||initiator===parent);
  return false;

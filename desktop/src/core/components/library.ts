@@ -5,6 +5,7 @@
 // `components/` folder — the first launch imports 1.x's (store/importer.ts, read-only). A change
 // on disk (a template edited by hand) is picked up by `rescan`, and the page draws it anew.
 //
+import { isHistoricalInline } from "../../../../Web/src/historical-inline";
 import { NOTE_COMPONENTS_SHELF, componentMention, componentsHeader, componentsUpdated } from "../prompt-arch/notes";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -22,7 +23,7 @@ export const BUILT_INS = APP_DRAWN;
 /**
  * Built-in components every bot has beyond its own list: the ones whose about.md carries the tag `Built-in: yes` (2026-11-17, the user:
  * "有一個 tag 可以讓 maintainer 決定要怎麼放"). Maintainer decides which components these are, in the plugin library as in a built-in
- * plugin (botling.cards ships `inline-report-block` and `inline-chart` with the tag): nothing here names one. A built-in is on no list,
+ * plugin: nothing here names an available built-in. A built-in is on no list,
  * counts toward no COMPONENT_LIMIT, and no Maintainer request is needed to show it. An optional `Built-in order: N` places it: built-ins
  * come first in a bot's component lines, lowest number first, then by name (default 0). The tag is read from the copy of the component that
  * wins in the library (the plugin library's own, then the plugins'), so a plugin-library copy without the line untags the shipped one.
@@ -56,7 +57,7 @@ export interface ComponentRoles {
 }
 
 export function componentRoles(library: Pick<ComponentLibrary, "names"> & Partial<Pick<ComponentLibrary, "pinOnly" | "builtInNames">>): ComponentRoles {
-  const usable = library.names.filter((name) => !UNLISTED_COMPONENTS.includes(name) && !library.pinOnly?.(name));
+  const usable = library.names.filter((name) => !isHistoricalInline(name) && !UNLISTED_COMPONENTS.includes(name) && !library.pinOnly?.(name));
   const builtIn = (library.builtInNames?.() ?? []).filter((name) => usable.includes(name));
   const rank = (name: string) => { const at = builtIn.indexOf(name); return at < 0 ? builtIn.length : at; };
   return { usable, builtIn, isBuiltIn: (name) => builtIn.includes(name), rank, order: (names) => [...names].sort((a, b) => rank(a) - rank(b)) };
@@ -241,7 +242,7 @@ export class ComponentLibrary {
   /** The components `text` names with /Name (`mentioned(in:)`), in the order they are named. */
   mentioned(text: string): string[] {
     // A pin-only component is no part of what a bot draws, so naming it with / tells the bot nothing.
-    return componentMentions(text, this.names.filter((name) => !this.pinOnly(name)));
+    return componentMentions(text, this.names.filter((name) => !isHistoricalInline(name) && !this.pinOnly(name)));
   }
 
   /** What goes to the bot, unseen, with a message that names components with / (`mentionNote(for:)`). */

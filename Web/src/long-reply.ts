@@ -51,7 +51,7 @@ export function resolveFoldPx(element: HTMLElement): number {
 /**
  * Wrap a bot reply's markdown element in a height-measured container that folds to `var(--long-reply-fold)` only when
  * its rendered DOM height reaches at least 2× the fold height and the user has not expanded `messageId`.
- * Pass `forceOpen = true` (e.g. when ready chart overlays are embedded) to auto-expand without clipping.
+ * Pass `forceOpen = true` (a reply with a chart card in it) to auto-expand without clipping.
  */
 export function longReply(content: HTMLElement, messageId: string, forceOpen = false): HTMLElement {
   if (forceOpen) opened.add(messageId);

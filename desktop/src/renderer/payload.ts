@@ -1,3 +1,4 @@
+import { isHistoricalInline } from "../../../Web/src/historical-inline";
 // The chat page from Web/src (the Swift app's chat surface) draws a `ChatState`, which the Swift
 // side builds in ChatPayload.swift. Here the same state is built from the contract's views, so the
 // page runs unchanged; optional fields it does not receive are treated as absent.
@@ -181,7 +182,7 @@ export function chatStyleSetting(settings: unknown): "bubble" | "board" {
 
 /** A bot's own components first in the / menu; a chat without a list (a group) has them all. A pin-only component (`pinOnly`) is in neither: only the pin strip offers it. */
 export function slashLists(bot: BotView, allNames: string[], pinOnly: readonly string[] = []): { slashComponents: string[]; slashLibrary: string[] } {
-  const names = allNames.filter((name) => !pinOnly.includes(name));
+  const names = allNames.filter((name) => !isHistoricalInline(name) && !pinOnly.includes(name));
   const list = bot.components;
   if (!list) return { slashComponents: names, slashLibrary: [] };
   const own = new Set(list);
@@ -293,6 +294,7 @@ export function chatState(bot: BotView, chat: ChatView, now = new Date(), replyi
       previews: message.previews?.length ? message.previews.map((preview) => ({ name: preview.name, data: preview.data })) : null,
       component: message.component ?? null,
       feedback: message.feedback ?? null,
+      ...(message.state === "streaming" ? { streaming: true } : {}),
       ...(message.chartOverlay ? { chartOverlay: chartOverlayView(message.chartOverlay) } : {}),
     };
   });

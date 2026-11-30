@@ -108,7 +108,11 @@ export function createMarkdown(): MarkdownIt {
     const html = defaultFence
       ? defaultFence(tokens, index, options, env, self)
       : `<pre><code${lang ? ` class="language-${escapeHTML(lang)}"` : ""}>${escapeHTML(raw)}</code></pre>\n`;
-    return html.replace(/^<pre\b/, `<pre data-lang="${escapeHTML(lang)}" data-lines="${lines}"`);
+    // Markdown-it counts the closing fence in map, and leaves it out of content.
+    // This also works for fences inside a list or block quote and for indented backticks inside the data.
+    const closed = (lang === "plotly" || lang === "block") && token.map && token.map[1] - token.map[0] <= 1 + lines
+      ? ' data-closed="0"' : "";
+    return html.replace(/^<pre\b/, `<pre data-lang="${escapeHTML(lang)}" data-lines="${lines}"${closed}`);
   };
 
   return md;

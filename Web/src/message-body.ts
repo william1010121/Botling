@@ -1,6 +1,7 @@
 import { findMessageRow } from "./message-navigation";
+import { chartOverlaySlot, precedingTableBlock } from "./chart-overlays";
 import { artifactCard } from "./artifacts";
-import { chartOverlaySlot, chartOverlayStatus, isChartOverlayHidden, markAutoExpandedForCharts, precedingTableBlock, shouldAutoExpandForCharts } from "./chart-overlays";
+import { historicalInlineComponent } from "./historical-inline";
 import { longReply } from "./long-reply";
 import { enhanceMarkdownCards } from "./markdown-cards";
 import { isReportEntry, reportButtonData, reportCard } from "./report-button";
@@ -18,9 +19,6 @@ import { escapeHTML, queuedBadge } from "./util";
 export function botBody(message: MessageView, components: Record<string, ComponentInfo>, botId: string | null = null): HTMLElement {
   const bubble = document.createElement("div");
   bubble.className = message.role === "notice" ? `bubble notice-bubble${message.open ? " open" : ""}` : "bubble bot-bubble";
-  const hasReadyCharts = message.chartOverlay?.status === "ready" && message.chartOverlay.charts.length > 0;
-  if (hasReadyCharts && isChartOverlayHidden(message.id)) bubble.classList.add("charts-hidden");
-  const autoExpandLongReply = shouldAutoExpandForCharts(message);
   if (message.fromSubagent) bubble.append(fromSubagent(message.fromSubagent));
   if (message.steps?.length) bubble.append(stepsElement(message.id, message.steps, message.earlier === true));
   const displays = (message.displays ?? (message.display ? [message.display] : []))
@@ -37,14 +35,8 @@ export function botBody(message: MessageView, components: Record<string, Compone
       keyId: `${message.id}:card-${cardIndex}`,
     }));
   });
-  const overlayCharts = hasReadyCharts
-    ? message.chartOverlay!.charts.map((chart, index) => ({
-        chart,
-        index,
-        at: typeof chart.at === "number" ? Math.min(Math.max(chart.at, 0), message.text.length) : null,
-      }))
-    : [];
-  // The text in pieces, with each component or embedded chart drawn where it was written.
+  const overlays = message.chartOverlay?.status === "ready" ? message.chartOverlay.charts : [];
+  // The text in pieces, with components and stored charts at their saved offsets.
   let from = 0;
   let pieces = 0;
   const appendText = (to: number) => {
@@ -54,9 +46,9 @@ export function botBody(message: MessageView, components: Record<string, Compone
     const text = document.createElement("div");
     text.className = "markdown";
     text.innerHTML = renderMarkdown(piece, message.id);
-    enhanceMarkdownCards(text);
-    // A long bot reply folds behind an expand control (long-reply.ts); auto-expand when ready chart overlays are embedded.
-    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`, autoExpandLongReply) : text);
+    enhanceMarkdownCards(text, message.streaming === true && to === message.text.length);
+    // A long bot reply folds behind an expand control (long-reply.ts); one with a chart card in it is read whole.
+    bubble.append(message.role === "bot" ? longReply(text, `${message.id}/${pieces++}`, overlays.length > 0 || text.querySelector(".md-plot-card") !== null) : text);
   };
   // A component in it spans the reply edge to edge, and the reply the whole message column: the
   // bubble is its frame, as a tile is on the Board (a plugin's own component keeps its place).
@@ -76,19 +68,14 @@ export function botBody(message: MessageView, components: Record<string, Compone
     element.classList.add("figure");
     if (isWideFigure(display.name)) element.classList.add("figure-wide");
   };
-  const appendChartOverlay = ({ chart, index }: { chart: DisplayView; index: number }) => {
-    const table = precedingTableBlock(bubble);
-    const slot = chartOverlaySlot(message, chart, index, components, table, unknownComponentCard);
-    if (!slot) return;
-    appendWide(slot);
-    if (!slot.classList.contains("wide-part")) return;
-    slot.classList.add("figure");
-    if (isWideFigure(chart.name || "inline-chart")) slot.classList.add("figure-wide");
-  };
   const parts = [
+    ...overlays.map((chart, index) => ({
+      at: typeof chart.at === "number" ? Math.min(Math.max(chart.at, 0), message.text.length) : null,
+      order: 2_000 + index,
+      draw: () => appendWide(chartOverlaySlot(message, chart, index, components, precedingTableBlock(bubble), unknownComponentCard)),
+    })),
     ...displays.map((shown) => ({ at: shown.at, order: shown.index, draw: () => appendComponent(shown) })),
     ...legacyCardDisplays.map((shown) => ({ at: shown.at, order: shown.order, draw: () => appendComponent({ display: shown.display, index: shown.index, keyId: shown.keyId, readOnly: true }) })),
-    ...overlayCharts.map((shown) => ({ at: shown.at, order: 2_000 + shown.index, draw: () => appendChartOverlay(shown) })),
   ];
   // One written at the very end goes after the question, as a single component always has.
   const inline = parts.filter((part) => part.at !== null && part.at < message.text.length).sort((x, y) => x.at! - y.at! || x.order - y.order);
@@ -97,7 +84,6 @@ export function botBody(message: MessageView, components: Record<string, Compone
     shown.draw();
   }
   appendText(message.text.length);
-  if (autoExpandLongReply) markAutoExpandedForCharts(message.id);
   // Cut off before it answered: its words and steps so far stay, and it says so.
   if (message.interrupted) {
     const note = document.createElement("div");
@@ -123,9 +109,6 @@ export function botBody(message: MessageView, components: Record<string, Compone
   }
   // Ones at the end, or with no place (saved before places were kept), come after the text.
   parts.filter((part) => !inline.includes(part)).forEach((part) => part.draw());
-  // Inline status strip for chart overlay generation (loading / transient empty / failed with retry).
-  const overlayStatus = chartOverlayStatus(message);
-  if (overlayStatus) bubble.append(overlayStatus);
   // Result pages it links to, as preview cards under the text (the links stay chips too).
   message.previews?.forEach((preview, index) => {
     // A linked .md/.html report is a button the user may press, never a preview (report-button.ts).
@@ -233,6 +216,11 @@ function componentView(
   options: { keyId?: string; readOnly?: boolean } = {},
 ): HTMLElement | null {
   const targetId = options.keyId ?? message.id;
+  const historical = historicalInlineComponent(display.name);
+  if (historical) {
+    return componentElement(display.name, historical, display.data, null, `${targetId}/historical-${index}`,
+      display.images, null, undefined, "chat", false, null, true);
+  }
   // Shown with no data and nothing to get it from: nothing to draw, and no error card in the
   // user's chat (the app tells the bot with the user's next message).
   if (display.status === "empty" && !display.command) return null;

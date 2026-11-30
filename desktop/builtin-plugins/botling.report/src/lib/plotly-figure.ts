@@ -44,14 +44,18 @@ function dimension(value: unknown, fallback: number): number {
   return value;
 }
 
+/** Reject keys that recursive merges could interpret as object prototypes. */
+export function parseStaticJson(json: string): unknown {
+  return JSON.parse(json, (key, value: unknown) => {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") throw new Error("reserved object key");
+    return value;
+  });
+}
+
 export function preparePlotlyFigure(json: string): string {
   let figure: unknown;
   try {
-    // Reject keys that third-party recursive merges could interpret as object prototypes.
-    figure = JSON.parse(json, (key, value: unknown) => {
-      if (key === "__proto__" || key === "constructor" || key === "prototype") throw new Error();
-      return value;
-    });
+    figure = parseStaticJson(json);
   } catch {
     throw new Error("invalid Plotly figure JSON or reserved object key");
   }
@@ -64,8 +68,8 @@ export function preparePlotlyFigure(json: string): string {
       throw new Error("Plotly figure contains an unsupported trace type (use static, offline SVG traces)");
     }
   }
-  if (Object.hasOwn(layout, "images") || Object.hasOwn(figure, "frames")) {
-    throw new Error("Plotly report figures support static inline data only (no image layers or frames)");
+  if (Object.hasOwn(layout, "images") || Object.hasOwn(layout, "updatemenus") || Object.hasOwn(figure, "frames")) {
+    throw new Error("Plotly figures support static inline data only (no image layers, update menus or frames)");
   }
 
   const template = {
@@ -94,7 +98,10 @@ export function preparePlotlyFigure(json: string): string {
         marker: { line: { width: 0 }, cornerradius: 3 }, cliponaxis: false,
         textfont: { size: 13.5, color: TEXT }, textposition: "outside",
       }],
-      sankey: [{ textfont: { size: 13.5, color: TEXT, shadow: "none" } }],
+      sankey: [{
+        textfont: { size: 13.5, color: TEXT, shadow: "none" },
+        link: { color: "rgba(47,111,224,0.32)" },
+      }],
       treemap: [{ textfont: { size: 13.5, color: TEXT }, pathbar: { visible: false }, root: { color: TRANSPARENT } }],
     },
   };

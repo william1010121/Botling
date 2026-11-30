@@ -668,7 +668,7 @@ html,body,#ccb-root,.ib,.ib .full,.ib .mini{background:transparent}
     if (span > 150) { for (var d0 = new Date(mn * DAY), y = d0.getUTCFullYear(), mo = d0.getUTCMonth() + 1; ; mo++) { var dd = Date.UTC(y, mo, 1) / DAY; if (dd > mx) break; ticks.push(dd); } }
     else { for (var d = mn; d <= mx; d++) if (new Date(d * DAY).getUTCDay() === 0) ticks.push(d); }
     if (!ticks.length) ticks = [mn, mx];
-    var lanes = [], byLane = {};
+    var lanes = [], byLane = Object.create(null);
     items.forEach(function (i) { var k = i.lane; if (!byLane[k]) { byLane[k] = { name: k, items: [] }; lanes.push(byLane[k]); } byLane[k].items.push(i); });
     var rowsH = lanes.map(function (ln) {
       return '<div class="glane">' + (ln.name ? '<p class="glh">' + h(ln.name) + '</p>' : '') + ln.items.map(function (i) {
@@ -771,7 +771,7 @@ html,body,#ccb-root,.ib,.ib .full,.ib .mini{background:transparent}
   function f1(v) { return Math.round(v * 10) / 10; }
 
   function layoutFlow(nodes, edges, dir) {
-    var LR = dir !== 'TB', n = nodes.length, idx = {};
+    var LR = dir !== 'TB', n = nodes.length, idx = Object.create(null);
     nodes.forEach(function (nd, i) { idx[nd.id] = i; });
     var out = nodes.map(function () { return []; });
     edges.forEach(function (e, i) { out[e.f].push({ t: e.t, i: i }); });
@@ -922,7 +922,7 @@ html,body,#ccb-root,.ib,.ib .full,.ib .mini{background:transparent}
         var best = 0, bs = null;
         for (var s3 = 0; s3 + 1 < pts.length; s3++) { var len = Math.abs(pts[s3 + 1][0] - pts[s3][0]) + Math.abs(pts[s3 + 1][1] - pts[s3][1]); if (len > best) { best = len; bs = [pts[s3], pts[s3 + 1]]; } }
         var lw = Math.ceil(tw(e.label, 12)) + 12, horiz = Math.abs(bs[1][1] - bs[0][1]) < 0.5, mx = (bs[0][0] + bs[1][0]) / 2, my = (bs[0][1] + bs[1][1]) / 2;
-        lab = horiz ? { x: mx - lw / 2, y: my + 5, w: lw, t: e.label } : { x: mx - lw - 5, y: my - 9, w: lw, t: e.label };
+        lab = horiz ? { x: mx - lw / 2, y: my + 9, w: lw, t: e.label } : { x: mx - lw - 9, y: my - 9, w: lw, t: e.label };
       }
       paths.push({ d: roundPath(pts, 8), dash: edges[i].dash, lab: lab });
     });
@@ -938,7 +938,7 @@ html,body,#ccb-root,.ib,.ib .full,.ib .mini{background:transparent}
   R.flowchart = R.flow = function (b) {
     var dir = str(b.dir) || 'LR';
     if (dir !== 'LR' && dir !== 'TB') fail('dir', 'dir 必須是 LR 或 TB');
-    var kinds = ['step', 'decision', 'start', 'end'], seen = {};
+    var kinds = ['step', 'decision', 'start', 'end'], seen = Object.create(null);
     var nodes = arr(b.nodes, 'nodes', 2).map(function (nd, i) {
       var p = 'nodes[' + i + ']'; obj(nd, p);
       var id = str(nd.id, p + '.id', true);
@@ -947,7 +947,7 @@ html,body,#ccb-root,.ib,.ib .full,.ib .mini{background:transparent}
       if (kinds.indexOf(kind) < 0) fail(p + '.kind', p + '.kind 必須是 ' + kinds.join(' | '));
       return { id: id, label: str(nd.label, p + '.label', true), sub: str(nd.sub), st: status(nd.status, p + '.status'), kind: kind };
     });
-    var idx = {}; nodes.forEach(function (nd, i) { idx[nd.id] = i; });
+    var idx = Object.create(null); nodes.forEach(function (nd, i) { idx[nd.id] = i; });
     var edges = (b.edges == null ? [] : arr(b.edges, 'edges', 0)).map(function (e, i) {
       var p = 'edges[' + i + ']'; obj(e, p);
       var f = str(e.from, p + '.from', true), t = str(e.to, p + '.to', true);
@@ -1086,6 +1086,25 @@ html,body,#ccb-root,.ib,.ib .full,.ib .mini{background:transparent}
   }
 
   function snap() { try { return JSON.stringify(ccb.data); } catch (e) { return String(Math.random()); } }
+  if (window.ccbFencedBlock) {
+    var scheme = matchMedia('(prefers-color-scheme: light)');
+    function applyTheme() { document.documentElement.dataset.theme = scheme.matches ? 'light' : 'dark'; }
+    scheme.addEventListener('change', applyTheme);
+    applyTheme();
+    window.addEventListener('message', function receive(ev) {
+      var port = ev.ports[0];
+      if (ev.source !== window.parent || !port || typeof ev.data !== 'string') return;
+      window.removeEventListener('message', receive);
+      var result = build(ev.data);
+      if (!result.ok) { port.postMessage(null); port.close(); return; }
+      root.innerHTML = '<div class="full">' + result.html + '</div>';
+      new ResizeObserver(function () {
+        applySize({ px: { width: root.clientWidth } });
+        port.postMessage(Math.ceil(root.getBoundingClientRect().height));
+      }).observe(root);
+    });
+    return;
+  }
   var last = snap();
   function redraw() { last = snap(); try { applySize(); draw(); } catch (e) { fatal(e); } }
   redraw();
