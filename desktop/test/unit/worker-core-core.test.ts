@@ -649,7 +649,15 @@ describe("cleanup after a run (Antigravity's process groups)", () => {
   });
 });
 
-describe("shutdown while worker cleanup is pending", () => {
+describe("worker shutdown", () => {
+  it("quit starts adapter shutdown synchronously when no cleanup is pending", async () => {
+    const { core, adapter } = setup();
+    await core.handoff("claude-process", { instructions: "Go" });
+    const closing = core.close();
+    expect(adapter.closed).toBe(true);
+    await closing;
+  });
+
   it("quit saves successful cleanup before closing the adapter and replays the report once on reopen", async () => {
     const adapter = new FakeAdapter("agy-acp", "agy", false);
     let finish!: (cleaned: boolean) => void;
