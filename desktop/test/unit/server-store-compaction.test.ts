@@ -4,7 +4,7 @@
 // verifies, readers behind the tail get a snap), the read models stay whole, the latest bot.updated / settings.updated
 // of the `srv:` stream stay available to `SummaryRows.reconcile`, it runs once, a stop or crash keeps the log whole, and
 // a low disk skips the VACUUM.
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -16,7 +16,7 @@ import { REBASE_HANGING_SQL } from "../../src/server/log/log-store";
 import { Botlingd } from "../../src/server/botlingd";
 import type { BotlingdOptions } from "../../src/server/botlingd-config";
 import { pruneInBackground, PRUNED_KEY, runStartupVacuum, startBackgroundPrune, VACUUMED_KEY, type CompactionOptions, type PruneDeps, type PruneReport } from "../../src/server/store/compaction";
-import { LATEST_SCHEMA_VERSION, migrate, MIGRATIONS, openServerStore, Writer, type Db, type WriterOptions } from "../../src/server/store";
+import { LATEST_SCHEMA_VERSION, listBackups, migrate, MIGRATIONS, openServerStore, schemaVersion, Writer, type Db, type WriterOptions } from "../../src/server/store";
 import { openDb } from "../../src/server/store/sqlite";
 import { botlingdEnv, testRoot } from "../botlingd-harness";
 import { desktop, until } from "../helpers";
@@ -582,12 +582,15 @@ describe("when it runs at all", () => {
     try {
       expect(store.migrated).toEqual(upgradeFrom14);
       expect(store.meta(VACUUMED_KEY)).toBeDefined();
-      const reader = store.openReader();
+      const backups = listBackups(store.backupsDir, "pre-migration");
+      expect(backups).toHaveLength(1);
+      // Measure VACUUM in the backup it precedes. Dropping the retired tables later frees new pages.
+      const reader = openDb(backups[0], { readOnly: true });
       try {
+        expect(schemaVersion(reader)).toBe(14);
         expect(Number(reader.pragma("auto_vacuum"))).toBe(2);
         expect(Number(reader.pragma("freelist_count"))).toBe(0);
       } finally { reader.close(); }
-      expect(existsSync(join(dir, "backups"))).toBe(true);
     } finally {
       await store.close();
     }
