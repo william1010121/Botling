@@ -6,7 +6,7 @@ import { renderChatDiagram, renderChatDiagramRequest } from "../../builtin-plugi
 import { renderDiagram } from "../../builtin-plugins/botling.report/src/diagram";
 import { MAX_DIAGRAM_BYTES, MAX_DIAGRAM_SVG_BYTES } from "../../src/contract/chat-diagram";
 
-const { handwriting } = vi.hoisted(() => ({ handwriting: vi.fn(() => "") }));
+const { handwriting } = vi.hoisted(() => ({ handwriting: vi.fn<(svg: string) => string>(() => "") }));
 vi.mock("../../builtin-plugins/botling.report/src/lib/handwriting", () => ({ handwritingCss: handwriting }));
 afterEach(() => { handwriting.mockReset().mockReturnValue(""); });
 
