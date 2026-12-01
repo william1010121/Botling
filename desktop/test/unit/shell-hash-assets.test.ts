@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { fsTree, gitTree, PAGE_ASSETS, PAGE_BUILD_FILES, shellAssetPaths, shellHash, shellInputs } from "../../fe-shell-manifest.mjs";
+import { fsTree, gitTree, isPluginSourcePath, PAGE_ASSETS, PAGE_BUILD_FILES, shellAssetPaths, shellHash, shellInputs } from "../../fe-shell-manifest.mjs";
 import { checkChange } from "../../scripts/check-shell-version.mjs";
 
 const desktop = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -99,6 +99,29 @@ describe("the shell hash covers the assets the renderer ships", () => {
     expect(verdict).toEqual({ kind: "plugin-only", problems: [] });
   });
 
+  it("hashes shared chart code and excludes plugin-only report code from the same bundle inputs", () => {
+    const { repo, commit } = makeRepo();
+    const reportLib = "desktop/builtin-plugins/botling.report/src/lib";
+    const sharedChart = `${reportLib}/chart-svg.ts`;
+    const pluginOnly = `${reportLib}/mermaid.ts`;
+    const base = commit({
+      "desktop/src/renderer/chat-frame/entry.ts": [
+        'export { chart } from "../../../builtin-plugins/botling.report/src/lib/chart-svg";',
+        'export { diagram } from "../../../builtin-plugins/botling.report/src/lib/mermaid";',
+      ].join("\n"),
+      [sharedChart]: "export const chart = 1;\n",
+      [pluginOnly]: "export const diagram = 1;\n",
+    });
+    const inputs = shellInputs(repo);
+    expect(inputs).toContain(sharedChart);
+    expect(inputs).not.toContain(pluginOnly);
+    const first = shellHash(gitTree(repo, base), inputs);
+    const pluginChange = commit({ [pluginOnly]: "export const diagram = 2;\n" });
+    expect(shellHash(gitTree(repo, pluginChange), inputs)).toBe(first);
+    const chartChange = commit({ [sharedChart]: "export const chart = 2;\n" });
+    expect(shellHash(gitTree(repo, chartChange), inputs)).not.toBe(first);
+  });
+
   it("fails the plugin-only check for a commit that touches a plugin file and a shell stylesheet", () => {
     const { repo, commit, base } = makeRepo();
     const mixed = commit({ "desktop/builtin-plugins/botling.board/src/board.css": ".board { gap: 9px; }\n", "desktop/src/renderer/styles/01-chrome.css": ".chrome { top: 9px; }\n" });
@@ -163,6 +186,7 @@ describe("the asset list and what build-renderer.mjs copies stay equal", () => {
     for (const path of assets) expect(inputs, path).toContain(path);
     expect(inputs).toContain("desktop/src/renderer/main.tsx");
     expect(inputs).toContain("desktop/src/renderer/chat-frame/entry.ts");
-    expect(inputs.filter((path) => path.includes("node_modules") || /^desktop\/(?:builtin-plugins|src\/renderer\/plugins)\//.test(path))).toEqual([]);
+    expect(inputs).toContain("desktop/builtin-plugins/botling.report/assets/plotly.min.js.br");
+    expect(inputs.filter((path) => path.includes("node_modules") || isPluginSourcePath(path))).toEqual([]);
   }, 120_000);
 });
