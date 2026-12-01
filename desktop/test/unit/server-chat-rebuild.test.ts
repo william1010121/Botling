@@ -6,7 +6,7 @@ import { messageView } from "../../src/core/bot/view-functions";
 import { HISTORY_LIMIT, type ChatRecord } from "../../src/core/store/records";
 import { inspectChatRebuild, rebuildChatTail } from "../../src/server/botstore/chat-rebuild";
 import { encodeMessagePayload } from "../../src/server/botstore/message-codec";
-import { fitBody } from "../../src/server/effects/fit";
+import { cutNote, fitBody } from "../../src/server/effects/fit";
 import { ensureBot } from "../../src/server/effects/log-ops";
 import { appendEntries } from "../../src/server/log/log-store";
 import { MIGRATIONS, migrate } from "../../src/server/store/schema";
@@ -102,6 +102,23 @@ describe("DEC-1 restart shadow rebuild", () => {
     expect(contents()).toEqual(before);
   });
 
+  it.each([
+    { name: "inside the tail", size: 3, first: 1 },
+    { name: "across the 500-row boundary", size: HISTORY_LIMIT + 1, first: 2 },
+  ])("counts and orders a message sequence tie $name", ({ size, first }) => {
+    const { db, openReader } = fixture();
+    // Insert in descending ID order. The first two IDs share the oldest sequence.
+    for (let n = size; n >= 1; n--) putMessage(db, record(n), Math.max(1, n - 1));
+    const audit = () => snapshot(openReader, (reader) => rebuildChatTail(reader, bot, (_db, parent) =>
+      encodeMessagePayload(parent, record(Number(parent.msgId.slice(-12))))));
+    const result = audit();
+    expect(result.counts.sequenceTies).toBe(1);
+    expect(result.candidates.map(({ key }) => key)).toEqual(
+      Array.from({ length: size - first + 1 }, (_, index) => id(first + index)),
+    );
+    expect(audit()).toEqual(result);
+  });
+
   it("keeps old-schema queued and approval views out of Core rows across reopen", () => {
     const { db, openReader } = fixture(true);
     const held = record(1, {
@@ -150,6 +167,21 @@ describe("DEC-1 restart shadow rebuild", () => {
     expect(inspectChatRebuild(openReader)).toMatchObject({ bots: 2, rowOnly: 2, removedRows: 1 });
   });
 
+  it("ignores a removal for a different bot even when it is in this bot's log", () => {
+    const { db, openReader } = fixture();
+    putRow(db, record(1), 1);
+    db.exec("BEGIN");
+    const stream = ensureBot(db, bot);
+    appendEntries(db, stream, [
+      { kind: "message.removed", body: { botId: bot, messageId: id(1) } },
+    ]);
+    // The normal writer rejects a foreign bot. Simulate a mismatched body already on disk.
+    db.prepare("UPDATE entries SET body = ? WHERE stream = ? AND seq = 1")
+      .run(JSON.stringify({ botId: anotherBot, messageId: id(1) }), stream);
+    db.exec("COMMIT");
+    expect(inspectChatRebuild(openReader)).toMatchObject({ rowOnly: 1, removedRows: 0 });
+  });
+
   it("counts older live messages outside the bounded tail separately from absent messages", () => {
     const { db, openReader } = fixture();
     for (let seq = 1; seq <= HISTORY_LIMIT + 1; seq++) putMessage(db, record(seq), seq);
@@ -189,6 +221,69 @@ describe("DEC-1 restart shadow rebuild", () => {
       unresolvedTextCut: 4, textAtViewLimit: 1, preFitTextLoss: 5,
     });
     expect(db.prepare("SELECT COUNT(*) AS n FROM fulltext").get()?.n).toBe(6);
+  });
+
+  const prefix = "fitted prefix";
+  it.each([
+    { name: "a wrong omitted count within the cap", shown: prefix + cutNote(3), full: prefix + "1234", unresolved: 1 },
+    { name: "text over the cap with the right omitted count", shown: prefix + cutNote(400_001 - prefix.length),
+      full: prefix.padEnd(400_001, "字"), unresolved: 1 },
+    { name: "fulltext shorter than the prefix", shown: prefix + cutNote(3), full: prefix.slice(0, -1), unresolved: 1 },
+    { name: "a literal marker with an impossible count", shown: prefix + cutNote(0), full: prefix, unresolved: 0 },
+  ])("refuses $name with a matching revision", ({ shown, full, unresolved }) => {
+    const { db, openReader } = fixture();
+    putMessage(db, record(1, { text: shown }), 1);
+    db.prepare("INSERT INTO fulltext (stream, key, seq, text) VALUES (?, ?, 1, ?)").run(`bot:${bot}`, id(1), full);
+    expect(inspectChatRebuild(openReader)).toMatchObject({
+      viewOnly: 1, candidates: 0, fulltextRecovered: 0, fulltextConflict: 1, unresolvedTextCut: unresolved,
+    });
+  });
+
+  it.each([
+    { name: "role only", fields: { role: "user" } as const },
+    { name: "time only", fields: { date: 20 } },
+  ])("reports a view mismatch for $name", ({ fields }) => {
+    const { db, openReader } = fixture();
+    putMessage(db, record(1), 1);
+    putRow(db, record(1, fields), 1);
+    expect(inspectChatRebuild(openReader)).toMatchObject({ viewOnly: 1, viewMismatch: 1 });
+  });
+
+  it.each([0, -1])("rejects nonpositive insertion and cache sequences (%i) with a valid message revision", (seq) => {
+    const { db, openReader } = fixture();
+    putMessage(db, record(1), seq, bot, 1);
+    putRow(db, record(1), seq);
+    expect(inspectChatRebuild(openReader)).toMatchObject({ invalidParent: 1, invalidRow: 1, viewOnly: 0 });
+  });
+
+  it.each([0, -1, 1.5])("rejects an invalid revision (%s)", (rev) => {
+    const { db, openReader } = fixture();
+    putMessage(db, record(1), 1, bot, rev);
+    expect(inspectChatRebuild(openReader)).toMatchObject({ invalidParent: 1, viewOnly: 0, candidates: 0 });
+  });
+
+  it.each([
+    { name: "missing ID", key: id(1), line: { ...record(1), id: undefined } },
+    { name: "missing role", key: id(1), line: { ...record(1), role: undefined } },
+    { name: "wrong key", key: id(2), line: record(1) },
+    { name: "bad duplicate suffix", key: id(1) + "\0" + "01", line: record(1) },
+  ])("counts an invalid cache row with $name", ({ key, line }) => {
+    const { db, openReader } = fixture();
+    putMessage(db, record(1), 1);
+    db.prepare("INSERT INTO rows (stream, key, rev, body) VALUES (?, ?, 1, ?)")
+      .run(`chat:${bot}`, key, JSON.stringify({ seq: 1, record: line }));
+    expect(inspectChatRebuild(openReader)).toMatchObject({ invalidRow: 1, duplicateRows: 0, messageOnly: 1 });
+  });
+
+  it("requires a caller-owned snapshot for a per-bot read", () => {
+    const { db, openReader } = fixture();
+    putMessage(db, record(1), 1);
+    const reader = openReader();
+    try {
+      expect(() => rebuildChatTail(reader, bot)).toThrow("Chat rebuild requires a read snapshot");
+    } finally {
+      reader.close();
+    }
   });
 
   it("counts malformed parents and payloads without exposing raw diagnostics, and compares own key presence", () => {
