@@ -893,35 +893,83 @@ it.each([
 });
 
 describe("pipeline worker sandbox", () => {
-  function start(access: "read" | "write", configResult: unknown) {
+  function begin(access: "read" | "write", resumeThread: string | null = null) {
     const session = new CodexSession(config({
-      pipelineAccess: access, workerInstructions: null, workerNotify: () => {},
-      bypassPermissions: true, writableRoots: ["/outside"],
+      pipelineAccess: access, workerInstructions: null, workerNotify: () => {}, resumeThread,
+      autoMode: true, bypassPermissions: true, writableRoots: ["/outside"], skillRoots: ["/plugin/skills"],
     }));
-    session.start();
+    const initialize = new Out(session.start()).writes[0];
     session.send("Run the approved task");
-    const configRead = new Out(session.receive(recordings.helloAndApproval![0]!)).writes.find(w => w.method === "config/read");
+    return { session, initialize };
+  }
+
+  function start(access: "read" | "write", configReply: object, resumeThread?: string) {
+    const { session } = begin(access, resumeThread);
+    const initialized = new Out(session.receive(recordings.helloAndApproval![0]!));
+    expect(initialized.methods).toEqual(["initialized", "config/read"]);
+    const configRead = initialized.writes[1];
     expect(configRead.params).toEqual({ cwd: "/tmp/bot" });
-    const response = new Out(session.receive(JSON.stringify({ id: configRead.id, result: configResult })));
+    const response = new Out(session.receive(JSON.stringify({ id: configRead.id, ...configReply })));
     return { session, response };
   }
 
-  it("refuses missing or active external MCP configuration before starting a native thread", () => {
-    for (const configResult of [{}, { config: { mcp_servers: { custom: { enabled: true } } } }]) {
-      const { response } = start("write", configResult);
-      expect(response.writes).toEqual([]);
-      expect(response.all[0]).toMatchObject({ kind: "failed" });
-    }
+  const error = { code: -32603, message: "private-codex-rpc-value" };
+
+  it.each([
+    { result: {} },
+    { result: { config: null } },
+    { result: { config: [] } },
+    { result: { config: { mcp_servers: [] } } },
+    { error },
+    { error, result: { config: {} } },
+  ])("refuses a failed or malformed config/read reply with a safe reason (%j)", configReply => {
+    const { response } = start("write", configReply);
+    expect(response.all).toEqual([{ kind: "failed", message: "Codex could not read its configuration (config/read)." }]);
   });
 
-  it.each(["read", "write"] as const)("opens a %s thread with an explicit sandbox and no inherited writable roots or escalation", access => {
-    const { response, session } = start(access, { config: { mcp_servers: { disabled: { enabled: false } } } });
+  it("redacts an initialize error before reading the configuration", () => {
+    const { session, initialize } = begin("read");
+    expect(session.receive(JSON.stringify({ id: initialize.id, error }))).toEqual([
+      { kind: "failed", message: "Codex could not initialize its app-server." },
+    ]);
+  });
+
+  it("redacts a thread/start error before sending the task", () => {
+    const { session, response } = start("read", { result: { config: {} } });
+    expect(response.methods).toEqual(["thread/start"]);
+    expect(session.receive(JSON.stringify({ id: response.writes[0].id, error }))).toEqual([
+      { kind: "failed", message: "Codex could not open the Workflow thread." },
+    ]);
+  });
+
+  it("redacts an instruction injection error before continuing a resumed task", () => {
+    const thread = "saved-thread";
+    const { session, response } = start("read", { result: { config: {} } }, thread);
+    expect(response.methods).toEqual(["thread/resume"]);
+    const refresh = new Out(session.receive(JSON.stringify({ id: response.writes[0].id, result: { thread: { id: thread } } })));
+    expect(refresh.methods).toEqual(["thread/inject_items"]);
+    expect(session.receive(JSON.stringify({ id: refresh.writes[0].id, error }))).toEqual([
+      { kind: "failed", message: "Codex could not refresh the Workflow thread instructions." },
+    ]);
+  });
+
+  it.each(["read", "write"] as const)("opens a %s thread with enabled MCPs and the step's explicit sandbox and approvals", access => {
+    const { response, session } = start(access, {
+      result: { config: { mcp_servers: {
+        disabled: { enabled: false }, explicit: { enabled: true }, implicit: { command: "test-mcp" },
+      } } },
+    });
+    expect(response.methods).toEqual(["thread/start"]);
     const launch = response.writes.find(write => write.method === "thread/start");
     expect(launch.params).toMatchObject({
       approvalPolicy: "never", approvalsReviewer: "user",
       sandbox: access === "read" ? "read-only" : "workspace-write",
-      config: { "features.hooks": false, "features.apps": false, "features.plugins": false, "features.shell_tool": access === "write",
-        sandbox_workspace_write: { writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true } },
+    });
+    expect(launch.params.config).toEqual({
+      "features.multi_agent": false, "features.multi_agent_v2": false, "agents.enabled": false,
+      "features.hooks": false, "features.apps": false, "features.plugins": false, web_search: "disabled",
+      "features.shell_tool": access === "write",
+      sandbox_workspace_write: { writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true },
     });
     expect(launch.params.dynamicTools.map((tool: { name: string }) => tool.name)).toEqual(access === "read" ? ["app_read"] : []);
     const turn = new Out(session.receive(JSON.stringify({ id: launch.id, result: { thread: { id: "pipeline-thread" } } }))).params("turn/start");

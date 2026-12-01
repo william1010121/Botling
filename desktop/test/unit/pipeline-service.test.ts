@@ -180,19 +180,21 @@ it("refuses preflight if the engine lacks workspace write capability", async () 
   expect(() => readFileSync(join(fx.data, "pipelines.json"))).toThrow();
 });
 
-it("discloses each write mode in preflight and on the approval card before any step starts", async () => {
+it("discloses access modes and the Codex read-only MCP exception in preflight and on the approval card before any step starts", async () => {
   const fx = fixture();
   const preflight = await fx.prepare(
     { ...step("codex-write"), access: "write" },
     { ...step("claude-write"), model: "claude:exact-model", access: "write" },
     { ...step("agy-write"), model: "agy:exact-model", access: "write" },
     { ...step("claude-read"), model: "claude:exact-model" },
+    step("codex-read"),
   );
   expect(preflight).toMatchObject({ state: "ready", plan: { steps: [
     { id: "codex-write", workspaceWrite: "sandboxed" },
     { id: "claude-write", workspaceWrite: "unsandboxed" },
     { id: "agy-write", workspaceWrite: "unsandboxed" },
     { id: "claude-read", access: "read" },
+    { id: "codex-read", access: "read" },
   ] } });
   expect(preflight).not.toHaveProperty("plan.steps.3.workspaceWrite");
   await fx.tool("app_pipeline_run", { pipeline_id: preflight.pipeline_id });
@@ -201,6 +203,7 @@ it("discloses each write mode in preflight and on the approval card before any s
   expect(card).toContain("claude-write · claude:exact-model · Workspace write (no sandbox, auto-approved)");
   expect(card).toContain("agy-write · agy:exact-model · Workspace write (no sandbox, auto-approved)");
   expect(card).toContain("claude-read · claude:exact-model · Read only");
+  expect(card).toContain("codex-read · codex:exact-model · Read only (external MCPs may write)");
   expect(fx.started).toEqual([]);
 });
 
@@ -542,7 +545,7 @@ it("persists one separately approved retry and reuses successful dependency resu
   const attempt = retry.pipeline.attempt;
   expect(fx.cards).toHaveLength(2);
   expect(fx.cards[1]!.text).toContain("write-output · codex:exact-model · Workspace write (sandboxed)");
-  expect(fx.cards[1]!.text).toContain("collect · codex:exact-model · Read only");
+  expect(fx.cards[1]!.text).toContain("collect · codex:exact-model · Read only (external MCPs may write)");
   expect(fx.cards[1]!.text).toContain("Reused completed steps: read-input");
   expect(fx.cards[1]!.text).not.toContain("read-input · codex:");
   await expect(fx.tool("app_pipeline_run", { pipeline_id: attempt })).rejects.toThrow("native approval");

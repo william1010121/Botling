@@ -385,7 +385,7 @@ export class WorkflowLauncher {
     const access = el("span", `wf-access ${step.access}`);
     access.innerHTML = step.access === "write" ? icons.write : icons.read;
     access.title = w(step.workspaceWrite === "sandboxed" ? "access.sandboxed" :
-      step.workspaceWrite === "unsandboxed" ? "access.unsandboxed" : "access.read");
+      step.workspaceWrite === "unsandboxed" ? "access.unsandboxed" : step.engine === "codex" ? "access.codexRead" : "access.read");
     row.append(el("span", "wf-num", String(order.get(step.id))), text, pick, access);
     return row;
   }

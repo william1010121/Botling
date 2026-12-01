@@ -69,7 +69,7 @@ export interface HeadConfig {
    */
   harmless?: boolean;
   harmlessTools?: string[];
-  /** Read-only pipeline workers exclude custom settings, hooks, plugins and MCP servers. */
+  /** Read-only Claude pipeline workers exclude custom settings, hooks, plugins and external MCP servers. */
   pipelineReadOnly?: boolean;
   /** Plugins' Claude parts (`--plugin-dir`); none in harmless mode. */
   pluginDirs?: string[];
@@ -209,6 +209,8 @@ export interface HeadExit {
   code: number | null;
   signal: NodeJS.Signals | null;
   stderr: string;
+  /** An app-authored failure reason that can be shown without exposing engine diagnostics. */
+  reason?: string;
   /** The app ended it (finish, terminate); false: it crashed or quit by itself. */
   expected: boolean;
   /** It printed nothing at all before exiting (a resume of an unknown session, a bad flag). */

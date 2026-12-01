@@ -56,7 +56,7 @@ function accessMark(step: WorkflowReviewStep): HTMLElement {
   if (step.access !== "write") {
     const mark = el("span", "wfc-access read");
     mark.innerHTML = icon("eye", 15);
-    mark.title = w("access.read");
+    mark.title = w(step.engine === "codex" ? "access.codexRead" : "access.read");
     return mark;
   }
   const unsandboxed = step.workspaceWrite === "unsandboxed";

@@ -438,10 +438,16 @@ export class BotWorkers {
           writableRoots: [], skillRoots: [], browser: undefined, workerFast: null,
         } : {}),
       }, { ...handlers,
-        onExit: pipeline ? exit => handlers.onExit({ ...exit, stderr: "" }) : handlers.onExit,
+        onExit: pipeline ? exit => {
+          if (!exit.expected) {
+            const phase = head.session.threadId ? "turn" : "startup";
+            this.log(`Codex pipeline worker exited: pid=${head.pid} phase=${phase} code=${exit.code ?? "none"} signal=${exit.signal ?? "none"}`);
+          }
+          handlers.onExit({ ...exit, stderr: "" });
+        } : handlers.onExit,
         onItem: item => {
           if (pipeline && item.kind === "result" && !item.ok) {
-            handlers.onItem({ ...item, error: "Pipeline worker turn failed.", text: "" });
+            handlers.onItem({ ...item, error: "Codex Workflow turn failed.", text: "" });
             return;
           }
           if (item.kind === "inserted" || item.kind === "init" || item.kind === "delta" || item.kind === "result" || item.kind === "permission" || item.kind === "permissionCancelled" || item.kind === "usage" || item.kind === "textBlock" || item.kind === "toolUse" || item.kind === "toolResult") handlers.onItem(item);

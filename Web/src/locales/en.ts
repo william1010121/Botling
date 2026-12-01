@@ -522,6 +522,7 @@ export const en = {
   "workflow.close": "Close",
   "workflow.cancel": "Cancel",
   "workflow.access.read": "Read only",
+  "workflow.access.codexRead": "Read only (external MCPs may write)",
   "workflow.needs": "after {steps}",
   "workflow.engine": "Which engine runs this step",
   "workflow.state.pending": "Waiting",

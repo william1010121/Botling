@@ -521,6 +521,7 @@ export const zhHant: Dictionary = {
   "workflow.close": "關閉",
   "workflow.cancel": "取消",
   "workflow.access.read": "唯讀",
+  "workflow.access.codexRead": "唯讀（外部 MCP 仍可寫入）",
   "workflow.needs": "接在 {steps} 之後",
   "workflow.engine": "這一步交給哪個引擎",
   "workflow.state.pending": "等待中",

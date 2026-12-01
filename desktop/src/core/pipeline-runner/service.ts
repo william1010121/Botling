@@ -517,7 +517,7 @@ function active(run: PipelineRun): boolean {
 }
 
 function pipelineAccessLabel(step: ResolvedStep): string {
-  if (step.access === "read") return "Read only";
+  if (step.access === "read") return step.engine === "codex" ? "Read only (external MCPs may write)" : "Read only";
   switch (pipelineCapabilities(step.engine).workspaceWrite) {
     case "sandboxed": return "Workspace write (sandboxed)";
     case "unsandboxed": return "Workspace write (no sandbox, auto-approved)";
