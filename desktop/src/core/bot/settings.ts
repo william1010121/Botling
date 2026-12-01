@@ -274,11 +274,12 @@ export class BotSettings {
     this.add({ id: newId(), role: "divider", text: `Switched to ${displayName(to)}`, date: toSwiftDate() });
   }
 
-  /** A live runner or a routine already claimed by this engine keeps the manual switch pending. */
+  /** A live runner, retiring head or claimed routine keeps the switch pending. A missing target ends it. */
   applySleepingSwitch(): boolean {
     const to = this.switchTo;
-    if (!to || this.retiringHead || this.head?.running || this.turn?.routineEngine || !this.headsSettings.engines.includes(to)) return false;
+    if (!to || this.retiringHead || this.head?.running || this.turn?.routineEngine) return false;
     this.clearSwitchTo();
+    if (!this.headsSettings.engines.includes(to)) return false;
     this.becomeEngine(to);
     return true;
   }
