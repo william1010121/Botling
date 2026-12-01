@@ -13,12 +13,12 @@ import { LEGACY_OUTCOME_UNKNOWN, legacyReservation } from "../../src/server/slot
 import { durabilityGate, migrate, openWriterDb, Writer } from "../../src/server/store";
 import { fixture as workerFixture, PROJECT, OTHER, W1, W2 } from "../agent-owner-fake";
 import { writeLibrary } from "../fixtures/components";
-import { tempDir } from "../helpers";
 import { fake } from "../helpers/typed-fakes";
 import { harness, outcomeOf, type Harness } from "./server-intents-harness";
 import { EPOCH_A } from "./server-slots-harness";
 
 const scope = { scope: "local" } as const;
+const unknownOutcome = { kind: "refused", reason: "invalid", detail: LEGACY_OUTCOME_UNKNOWN };
 const pluginName = "replay-helper";
 const source = "https://example.test/replay-helper";
 const runtimes: Harness[] = [];
@@ -97,23 +97,6 @@ const pluginRevert: Prepare = (f) => {
       expect(git.run(["log", "--format=%s", "--", pluginName]).output.split("\n")).toEqual([
         `Revert ${pluginName} to 1.0.0`, "Botling plugin library",
       ]);
-    },
-  };
-};
-
-const approvalAsk: Prepare = ({ dir, core, bots }) => {
-  pluginManifest(join(dir, "plugins", pluginName), "1.0.0");
-  core.plugins.registry.rescan(true);
-  const bot = bots.get(PROJECT)!;
-  const folder = bot.commandFolder;
-  const command = "printf fixture";
-  const before = bot.lines().length;
-  return {
-    cmd: { type: "plugins.approvalAsk", name: pluginName, botId: PROJECT, command, folder },
-    result: { needsApproval: { command, folder, card: "Replay Helper", detail: null } },
-    assertEffect() {
-      expect(bot.lines()).toHaveLength(before);
-      expect(existsSync(join(dir, "approved-commands.json"))).toBe(false);
     },
   };
 };
@@ -224,17 +207,63 @@ const chatFeedback: Prepare = ({ dir, bots }) => {
   };
 };
 
+function setupCore() {
+  const f = workerFixture("codex");
+  fixtures.push(f);
+  f.core.activated = true;
+  // Leave the real relay lines, file writes, and ownership changes intact; don't launch an agent.
+  vi.spyOn(Bot.prototype, "deliverTo").mockReturnValue(fake<Turn>({ id: "fixture-turn", messageId: "fixture-reply" }));
+  return f;
+}
+
+function failReceipt(h: Harness): void {
+  h.db.exec(`
+    CREATE TEMP TRIGGER fail_legacy_receipt BEFORE INSERT ON receipts
+    BEGIN SELECT RAISE(ABORT, 'injected receipt failure'); END;
+  `);
+}
+
+it("plugins.approvalAsk can recompute the sheet after a receipt failure without posting or granting anything", async () => {
+  const h = await start();
+  const f = setupCore();
+  const { dir, core, bots } = f;
+  pluginManifest(join(dir, "plugins", pluginName), "1.0.0");
+  core.plugins.registry.rescan(true);
+  const bot = bots.get(PROJECT)!;
+  const folder = bot.commandFolder;
+  const command = "printf fixture";
+  const before = bot.lines().length;
+  const body = bodyOf(h, { type: "plugins.approvalAsk", name: pluginName, botId: PROJECT, command, folder });
+  const run = useCore(h, f);
+  const wrong = bodyOf(h, body.cmd, "bot:another-bot");
+  expect(outcomeOf(await h.runtime.receive(wrong, scope))).toMatchObject({ kind: "refused", reason: "invalid" });
+  expect(run).not.toHaveBeenCalled();
+  h.db.exec(`
+    CREATE TEMP TRIGGER forbid_approval_ask_reservation BEFORE INSERT ON legacy_reservations
+    BEGIN SELECT RAISE(ABORT, 'unexpected reservation for read-only approval ask'); END;
+  `);
+  failReceipt(h);
+  await expect(h.runtime.receive(body, scope)).rejects.toThrow("injected receipt failure");
+  expect(bot.lines()).toHaveLength(before);
+  expect(existsSync(join(dir, "approved-commands.json"))).toBe(false);
+
+  h.db.exec("DROP TRIGGER fail_legacy_receipt");
+  expect(outcomeOf(await h.runtime.receive(body, scope))).toEqual({
+    kind: "applied", result: { needsApproval: { command, folder, card: "Replay Helper", detail: null } },
+  });
+  expect(run).toHaveBeenCalledTimes(2);
+  expect(bot.lines()).toHaveLength(before);
+  expect(core.components.commands.isApproved(command, folder)).toBe(false);
+  expect(existsSync(join(dir, "approved-commands.json"))).toBe(false);
+});
+
 describe.each<readonly [Command["type"], Prepare]>([
-  ["plugins.revert", pluginRevert], ["plugins.approvalAsk", approvalAsk], ["bot.restart", botRestart],
-  ["agent.group", agentGroup], ["subbot.discuss", subbotDiscuss], ["component.report", componentReport],
+  ["plugins.revert", pluginRevert], ["bot.restart", botRestart], ["agent.group", agentGroup],
+  ["subbot.discuss", subbotDiscuss], ["component.report", componentReport],
   ["component.revert", componentRevert], ["chat.feedback", chatFeedback],
 ])("%s", (_type, prepare) => {
   function setup() {
-    const f = workerFixture("codex");
-    fixtures.push(f);
-    f.core.activated = true;
-    // Leave the real relay lines, file writes, and ownership changes intact; don't launch an agent.
-    vi.spyOn(Bot.prototype, "deliverTo").mockReturnValue(fake<Turn>({ id: "fixture-turn", messageId: "fixture-reply" }));
+    const f = setupCore();
     return { f, scenario: prepare(f) };
   }
 
@@ -259,6 +288,24 @@ describe.each<readonly [Command["type"], Prepare]>([
     scenario.assertEffect();
   });
 
+  it("settles a failed receipt as outcome unknown on resend in the same runtime", async () => {
+    const h = await start();
+    const { f, scenario } = setup();
+    const body = bodyOf(h, scenario.cmd);
+    const run = useCore(h, f);
+    failReceipt(h);
+    await expect(h.runtime.receive(body, scope)).rejects.toThrow("injected receipt failure");
+    expect(legacyReservation(h.db, body.slot)).toBe(cmdHash({ cmd: body.cmd, ...scope }));
+    await scenario.beforeReplay?.();
+    h.db.exec("DROP TRIGGER fail_legacy_receipt");
+
+    expect(outcomeOf(await h.runtime.receive(body, scope))).toEqual(unknownOutcome);
+    expect(outcomeOf(await h.runtime.receive(body, scope))).toEqual(unknownOutcome);
+    expect(legacyReservation(h.db, body.slot)).toBeUndefined();
+    expect(run).toHaveBeenCalledExactlyOnceWith(body.cmd);
+    scenario.assertEffect();
+  });
+
   it("settles as outcome unknown after the handler runs and the receipt transaction fails", async () => {
     const { f, scenario } = setup();
     const file = join(f.dir, "server.db");
@@ -269,10 +316,7 @@ describe.each<readonly [Command["type"], Prepare]>([
     const body = bodyOf(h, scenario.cmd);
     let reservationAtDispatch: string | undefined;
     const run = useCore(h, f, () => { reservationAtDispatch = legacyReservation(db, body.slot); });
-    db.exec(`
-      CREATE TEMP TRIGGER fail_legacy_receipt BEFORE INSERT ON receipts
-      BEGIN SELECT RAISE(ABORT, 'injected receipt failure'); END;
-    `);
+    failReceipt(h);
     await expect(h.runtime.receive(body, scope)).rejects.toThrow("injected receipt failure");
     const hash = cmdHash({ cmd: body.cmd, ...scope });
     expect(reservationAtDispatch).toBe(hash);
@@ -289,9 +333,8 @@ describe.each<readonly [Command["type"], Prepare]>([
     const h2 = await start({ db: reopened, writer: new Writer(reopened), slots: new Map() });
     const rerun = useCore(h2, f);
     expect(legacyReservation(reopened, body.slot)).toBeUndefined();
-    const unknown = { kind: "refused", reason: "invalid", detail: LEGACY_OUTCOME_UNKNOWN };
-    expect(outcomeOf(await h2.runtime.receive(body, scope))).toEqual(unknown);
-    expect(outcomeOf(await h2.runtime.receive(body, scope))).toEqual(unknown);
+    expect(outcomeOf(await h2.runtime.receive(body, scope))).toEqual(unknownOutcome);
+    expect(outcomeOf(await h2.runtime.receive(body, scope))).toEqual(unknownOutcome);
     expect(run).toHaveBeenCalledExactlyOnceWith(body.cmd);
     expect(rerun).not.toHaveBeenCalled();
     scenario.assertEffect();

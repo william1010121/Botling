@@ -113,7 +113,7 @@ export const COMMAND_ROUTES: Record<CommandType, CommandRoute> = {
   "plugins.linkCommand": reserveSlot(ASYNC, "high", "the plugin's link command runs twice"),
   "plugins.tabCommand": reserveSlot(ASYNC, "high", "the plugin's tab command runs twice"),
   "plugins.call": reserveSlot(ASYNC, "high", "the plugin's method runs twice"),
-  "plugins.approvalAsk": reserveSlot("keeps the legacy slot for the app page's ApprovalSheet lookup", "none", "only reads current approval state; posts no card"),
+  "plugins.approvalAsk": legacy("read-only: computes ApprovalSheet data; replay is harmless", "none", "reads the current approval state"),
   "plugins.approve": legacy(OUTSIDE, "none", SAME),
   "plugins.tileImages": legacy(OUTSIDE, "none", "writes the same images again"),
   "plugins.noteSnapshot": legacy(OUTSIDE, "none", "writes the same picture again"),
