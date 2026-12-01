@@ -10,7 +10,7 @@ import type { Event as ContractEvent } from "../../src/contract";
 import { FileBotStore, type BotStore } from "../../src/core/store/bot-store";
 import { HISTORY_LIMIT, type ChatRecord } from "../../src/core/store/records";
 import { DbBotStores } from "../../src/server/botstore";
-import { BotExports, EXPORT_FILES, type ExportResult } from "../../src/server/exports";
+import { BotExports, botExportCallbacks, EXPORT_FILES, type ExportResult } from "../../src/server/exports";
 import type { Clock, TimerHandle } from "../../src/server/live/clock";
 import { openServerStore, type ServerStore } from "../../src/server/store";
 
@@ -60,6 +60,7 @@ let exports: BotExports;
 let clock: FakeClock;
 let results: ExportResult[];
 let errors: unknown[];
+const opened = new Map<string, string>();
 
 let dataDir: string;
 
@@ -74,7 +75,8 @@ async function open(options: { wire?: boolean } = {}) {
     onError: (_botId, error) => errors.push(error),
     onExported: (result) => results.push(result),
   });
-  stores = new DbBotStores(server, options.wire === false ? {} : { onCommitted: (botId, directory) => exports.committed(botId, directory) });
+  opened.clear();
+  stores = new DbBotStores(server, options.wire === false ? {} : botExportCallbacks(opened, exports));
 }
 
 async function close() {
@@ -119,6 +121,50 @@ function expectSameExports(fileDir: string, dbDir: string) {
     expect(readFileSync(three, "utf8"), name).toBe(readFileSync(twoX, "utf8"));
   }
 }
+
+it("does not recreate a retired directory on a pending export, late commit, or startup export", async () => {
+  const directory = join(dataDir, "workflow");
+  const botId = "workflow";
+  const store = stores.open(botId, directory);
+  store.saveMessages([line(1)]);
+  await stores.settled(botId);
+  expect(clock.pending).toBe(1);
+  exports.retire(botId);
+  expect(clock.pending).toBe(0);
+
+  store.saveMessages([line(2)]);
+  await stores.settled(botId);
+  clock.advance(500);
+  expect(await exports.turnEnded(botId, directory)).toBeNull();
+  expect(exports.start([{ botId, directory }])).toEqual([]);
+  expect(existsSync(directory)).toBe(false);
+  expect(errors).toEqual([]);
+});
+
+it("retires only the selected store and its second head while other stores still export commits", async () => {
+  const directory = join(dataDir, "workflow");
+  const otherDirectory = join(dataDir, "other");
+  const partnerDirectory = join(directory, "partner-codex");
+  opened.set("workflow", directory);
+  opened.set("workflow/partner-codex", partnerDirectory);
+  opened.set("other", otherDirectory);
+  const workflow = stores.open("workflow", directory);
+  const partner = stores.open("workflow/partner-codex", partnerDirectory);
+  const other = stores.open("other", otherDirectory);
+
+  workflow.saveMessages([line(1)]);
+  await workflow.durable();
+  expect(exports.pending("workflow")).toBe(true);
+  workflow.retireExports();
+
+  for (const store of [workflow, partner, other]) store.saveMessages([line(2)]);
+  await stores.durable();
+  clock.advance(500);
+  expect(existsSync(directory)).toBe(false);
+  expect(readSorted(join(otherDirectory, "chat.json"))).toBe(JSON.stringify(sorted([line(2)])));
+  expect([...opened.keys()]).toEqual(["other"]);
+  expect(errors).toEqual([]);
+});
 
 describe("golden: exports equal what 2.x's file store writes", () => {
   it("a scripted chat (lines, displays, pins, specs, tasks, subagents, edits) exports the same files in the same place", async () => {

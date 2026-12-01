@@ -234,8 +234,8 @@ export class CoreSubBots {
     }
     await this.host.removeBot(id, { quiet: true });
     const parent = this.host.removed.has(parentId) ? undefined : this.host.bots.get(parentId);
-    // A room leaves no word in its project bot's chat or context; the sub bot is stopped now, so nothing writes into the files below.
-    if (!profile.ephemeral) {
+    // Discussion rooms close silently. The Workflow card already records the outcome.
+    if (!profile.ephemeral && !profile.workflow) {
       const words = subBotClosedNotice({ name: profile.name, returned, stopped });
       parent?.appNotice(words, undefined, undefined, { sourceID: id });
       parent?.queueNote(appNote(words));
