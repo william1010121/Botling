@@ -653,7 +653,7 @@
       "desktop/src/server/botlingd.ts|effect/Exit": 1
     },
     "state-file-reads": {
-      "direct-reads": 55
+      "direct-reads": 63
     },
     "swallowed-catch": {
       "empty-blocks": 285

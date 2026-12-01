@@ -20,3 +20,39 @@ test("new CSS and TSX colors fail, while token declarations, CSS selectors and U
   assert.equal(finding.now, 3);
   assert.deepEqual(finding.findings.map(({ file, line }) => [file, line]), [[tsx, 2], [css, 2], [css, 2]]);
 });
+
+test("TSX text, labels, fragments and invalid hex lengths do not count as colors", () => {
+  const path = "desktop/src/renderer/probe.tsx";
+  const text = [
+    'const label = "issue #123";',
+    'const slug = "#add";',
+    'const title = `issue #123 and #add`;',
+    'const text = <p title="#add" id="#123">issue #123 {"#add"}</p>;',
+    'const link = <a href="#add" data-id="#abc">link</a>;',
+    'const use = <use href="#abcd" fill="url(#add)" />;',
+    'const style = { content: "#add", backgroundColor: "#ab #abcde #abcdef0 #abcdefghi #aBcD-f #12xz" };',
+  ].join("\n");
+  assert.deepEqual(rule.run([{ path, text }], { stylesheets: [] }).violations, []);
+});
+
+test("TSX counts all four valid hex lengths in inline styles, themes and paint attributes", () => {
+  const path = "desktop/src/renderer/probe.tsx";
+  const text = [
+    'const icon = <path fill="#add" stroke={dark ? "#AbCd" : "none"} />;',
+    'const style = { boxShadow: "0 0 #ABC123", borderColor: `#aabbCC12` };',
+    'const palette = { brightWhite: "#FFF", foreground: "#123" };',
+  ].join("\n");
+  assert.deepEqual(rule.run([{ path, text }], { stylesheets: [] }).violations.map(({ line, message }) => [line, message]), [
+    [1, "use a color token for #add"],
+    [1, "use a color token for #AbCd"],
+    [2, "use a color token for #ABC123"],
+    [2, "use a color token for #aabbCC12"],
+    [3, "use a color token for #FFF"],
+    [3, "use a color token for #123"],
+  ]);
+});
+
+test("plain TypeScript is outside the hex color scan", () => {
+  const files = [{ path: "desktop/src/renderer/probe.ts", text: 'export const style = { color: "#abc" };' }];
+  assert.deepEqual(rule.run(files, { stylesheets: [] }).violations, []);
+});
