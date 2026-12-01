@@ -442,11 +442,14 @@ export class WorkerCore implements WorkerHost {
 
   private async closeAdapters(by: "quit" | "restart"): Promise<void> {
     if (by === "quit") {
-      // Let a terminal event already on the stack register its cleanup before joining its gate.
-      await Promise.resolve();
       const pending = [...this.records.values()].filter((r) => r.cleanup === "pending");
-      if (pending.length > 0) await this.waitForQuitCleanup(pending);
+      if (pending.length > 0) {
+        // Let a terminal event already on the stack register its cleanup before joining its gate.
+        await Promise.resolve();
+        await this.waitForQuitCleanup(pending);
+      }
     }
+    // Without a cleanup wait, Codex stop drains the adapter's interrupt on this same stack.
     await Effect.runPromise(Effect.forEach(
       this.options.adapters,
       (adapter) => Effect.exit(fromPromise(() => adapter.close())),
