@@ -257,6 +257,7 @@ describe("who can choose the rules", () => {
     for (const bad of ["botling.orchestration", "__proto__", "../x", "A b", "", 5, null, ["acme"], "x".repeat(65)]) expect(orchestrationPlugin({ orchestrationPlugin: bad }), String(bad)).toBe("builtin");
     expect(orchestrationPluginSha256({ orchestrationPluginSha256: "a".repeat(64) })).toBe("a".repeat(64));
     for (const bad of ["A".repeat(64), "a".repeat(63), 5, null, undefined]) expect(orchestrationPluginSha256({ orchestrationPluginSha256: bad })).toBeNull();
+    expect(Object.keys(shipped[1].ccb).sort()).toEqual(["kernel", "provides", "requires", "uses"]);
   });
 
   it("a chosen plugin's rules.json is read only as a small regular file whose sha256 the user named next to its name (review)", async () => {
@@ -431,10 +432,7 @@ describe("a plugin gives sentences, never a worker's model, effort or engine (F3
     const walk = (value: unknown): string[] => value && typeof value === "object" ? Object.entries(value).flatMap(([k, v]) => [k, ...walk(v)]) : [];
     const shipped = [JSON.parse(readFileSync(RULES_FILE, "utf8")), JSON.parse(readFileSync(join(BUILT, "botling.orchestration", "package.json"), "utf8"))];
     for (const file of shipped) expect(walk(file).filter((k) => /^worker(Model|Effort|Engine)$/.test(k))).toEqual([]);
-    // Since every built-in declares a kernel block (32061a43), only that block plus `contributes.skills`
-    // (the pipeline-runner skill, d19204ed6; read by contributions.ts): no permissions, nothing for rules.
-    expect(Object.keys(shipped[1].ccb).filter((key) => !["kernel", "provides", "requires", "uses", "contributes"].includes(key))).toEqual([]);
-    expect(Object.keys(shipped[1].ccb.contributes)).toEqual(["skills"]);
+    expect(Object.keys(shipped[1].ccb).sort()).toEqual(["kernel", "provides", "requires", "uses"]);
   });
 
   it("a chosen plugin whose rules.json or manifest names a worker model or effort is refused whole; its manifest's own `contributes` is not read for rules", async () => {

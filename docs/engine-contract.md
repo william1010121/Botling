@@ -39,7 +39,7 @@ Every engine adapter must provide these six primitives over its simplest native 
 
 ## 2. Optional `capabilities` Flags
 
-Capabilities beyond the Core Contract are declared explicitly per engine, in one table: `ENGINE_CAPABILITIES` in `desktop/src/core/agent/capabilities.ts` (`Record<Engine, EngineCapabilities>`; each value cites the file it was read from). The flags below are fields of that table, plus the ones code really branches on (`workerAdapterSteers`, `drawsComponents`, `workspaceWrite`, `toolTransport`, `appWorkers`). `test/unit/engine-capabilities.test.ts` holds the readers that still spell a difference themselves (`WorkerAdapter.steersRunning`, `EFFORTS_BY_ENGINE`, `DELEGATION_CAPS`) to the table. UI controls and prompt sections adapt or hide gracefully whenever a flag is `false`. **Never build complex emulation layers or expand cross-engine prompt matrices to paper over a missing engine capability.**
+Capabilities beyond the Core Contract are declared explicitly per engine, in one table: `ENGINE_CAPABILITIES` in `desktop/src/core/agent/capabilities.ts` (`Record<Engine, EngineCapabilities>`; each value cites the file it was read from). The flags below are fields of that table, plus the ones code really branches on (`workerAdapterSteers`, `drawsComponents`, `toolTransport`, `appWorkers`). `test/unit/engine-capabilities.test.ts` holds the readers that still spell a difference themselves (`WorkerAdapter.steersRunning`, `EFFORTS_BY_ENGINE`, `DELEGATION_CAPS`) to the table. UI controls and prompt sections adapt or hide gracefully whenever a flag is `false`. **Never build complex emulation layers or expand cross-engine prompt matrices to paper over a missing engine capability.**
 
 | Capability flag | Meaning | Current support (Claude / Codex / Antigravity) | Graceful behavior when `false` |
 |---|---|---|---|
@@ -49,7 +49,9 @@ Capabilities beyond the Core Contract are declared explicitly per engine, in one
 | `quotaProbe` | Read-only provider subscription quota / rate-limit probe (`quota.ts`, `agy-quota-api.ts`). | Claude: yes · Codex: yes · Antigravity: yes (separate API) | Omit or show unavailable state for that engine's quota ring without failing startup. |
 | `isolatedGit` | Single-request automatic approval for isolated `bot/` worktree commits (`isolated-git.ts`). | Claude: no · Codex: yes · Antigravity: no | Fall back to normal manual approval for git commands; omit isolated-git grant wording. |
 
-The `externalMcpOptIn` flag describes the per-bot toggle. Codex Workflow steps inherit the external MCP servers enabled in Codex's own configuration. The step's access mode controls the native Codex sandbox. An external MCP server can have its own permissions, including writing files or running code during a read-only step.
+A Codex Workflow runs in a regular coordinator sub bot. It and its app workers use the same sandbox
+and approval settings as other Codex coordinators and workers. A step described as read-only is a task
+instruction. It does not change the worker's sandbox or external MCP permissions.
 
 ## 3. Adoption Rules
 

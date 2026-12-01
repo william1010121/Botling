@@ -30,7 +30,6 @@ export type BotOptionsHost = Readonly<Pick<Core,
   | "maintainer"
   | "maintainerId"
   | "options"
-  | "pipelines"
   | "plugins"
   | "profiles"
   | "usage"
@@ -78,7 +77,6 @@ export class CoreBotOptions {
       workflowResume: profile.workflow ? bot => resumeWorkflow(this.host, bot) : undefined,
       workflowCrash: profile.workflow ? bot => failWorkflow(this.host, bot) : undefined,
       workflowFinish: profile.workflow ? (caller, args) => finishWorkflow(this.host, caller, args) : undefined,
-      pipelineTool: (name, args, current, turnId) => this.host.pipelines.tool(profile.id, name, args, current, turnId),
       agyConfig: options.agyConfig ? (p, config) => options.agyConfig!(p, { ...config, rules: () => this.host.orchestrationRules() }) : options.agyConfig,
       orchestrationRules: () => this.host.orchestrationRules(),
       shotCommand: () => options.shotCommand ?? null,

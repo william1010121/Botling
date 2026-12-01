@@ -5,9 +5,6 @@
 import { EFFORTS_BY_ENGINE, type EffortLevel } from "../../contract/efforts";
 import type { Engine } from "../heads";
 
-/** What a pipeline step with write access gets: the engine's own sandbox, no sandbox (auto-approved), or nothing. */
-export type WorkspaceWrite = "sandboxed" | "unsandboxed" | false;
-
 /** How the app's tools reach the engine: an MCP server it connects to, or `dynamicTools` in the thread/start params. */
 export type ToolTransport = "mcp" | "dynamicTools";
 
@@ -32,8 +29,6 @@ export interface EngineCapabilities {
   isolatedGit: boolean;
   /** The bot may answer with `<component>` / `<plugin>` requests; false: the app refuses them (`core/bot/decisions.ts:74-76`). */
   drawsComponents: boolean;
-  /** Write mode a pipeline step with write access gets (`pipelineCapabilities`). */
-  workspaceWrite: WorkspaceWrite;
   /** How the app's tools reach the engine. */
   toolTransport: ToolTransport;
   /** App-managed workers run on this engine (the Antigravity release gate `agyWorkerRuntimeEnabled`). */
@@ -100,7 +95,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     quotaProbe: true, // quota.ts:48 (readClaudeQuota)
     isolatedGit: false, // isolated-git.ts is wired only in codex-types / codex-session-turns / codex-thread
     drawsComponents: true, // bot/decisions.ts:75 (only agy is filtered)
-    workspaceWrite: "unsandboxed", // agent/pipeline-access.ts (before this table): claude → unsandboxed
     toolTransport: "mcp", // claude-workers.ts CLAUDE_APP_SERVER / CLAUDE_APP_TOOLS
     appWorkers: true, // always on
     workersRunIn: "own-process", // bot/workers.ts:745 (workerHost getter: claude → claudeWorkerHost)
@@ -132,7 +126,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     quotaProbe: true, // quota.ts:13 (QuotaRetriever "codex"), usage.ts codexRateLimits
     isolatedGit: true, // codex-types.ts:3, codex-session-turns.ts, codex-thread.ts
     drawsComponents: true, // bot/decisions.ts:75
-    workspaceWrite: "sandboxed", // pipeline-access.ts (before this table): codex → sandboxed
     toolTransport: "dynamicTools", // codex-session-rpc.ts:588-600, codex-thread.ts:308
     appWorkers: true, // always on
     workersRunIn: "head", // bot/workers.ts:745 (head.workerHost), codex-head.ts:457
@@ -164,7 +157,6 @@ export const ENGINE_CAPABILITIES: Record<Engine, EngineCapabilities> = {
     quotaProbe: true, // agy-quota-api.ts (readAgyQuota), registered by agy-acp-protocol.ts (registerAntigravityQuotaReader)
     isolatedGit: false, // isolated-git.ts is Codex only
     drawsComponents: false, // bot/decisions.ts:75-76 refuses <component> and <plugin> from Antigravity
-    workspaceWrite: "unsandboxed", // pipeline-access.ts (before this table): agy → unsandboxed
     toolTransport: "mcp", // agy-mcp.ts (AgyMcpBridge)
     appWorkers: true, // agy-capabilities.ts (the source-only release gate, now read from here)
     workersRunIn: "head", // bot/workers.ts:745 (head.workerHost), agy-workers.ts:370

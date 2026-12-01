@@ -289,7 +289,6 @@ export class AgyAcpHead implements HeadAdapter {
       this.config.worker === true ? this.config.workerNotify : undefined,
       this.config.browser ? (name, args) => this.config.browser!(name, args, this.config.worker === true ? "worker" : "coordinator") : undefined,
       this.config.worker === true ? undefined : this.config.routines,
-      this.config.pipelineReadOnly,
       this.config.worker !== true && this.config.workflow,
     );
     this.bridge.attach = () => this.takeInserts();

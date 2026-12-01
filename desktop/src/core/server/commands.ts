@@ -1,9 +1,7 @@
 // M7-S67: `CoreCommands` cut out of `Core` (core/server.ts). The command switch: `handle` (one case per contract command), `snapshot`, the
 // settings view and `changeSetting`, and the two fields they own (`shownChat`, `snapshotHeld`). What it borrows from `Core` is the narrow
 // `CommandsHost` below, used as `host.<member>` (the convention of `CoreWatch`, core/server/watch.ts); then the members as they were in `Core`.
-import { appNote } from "../prompt-arch/notes";
 import type { Core } from "../server";
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { rmSync } from "node:fs";
 import { agyPermissionSessions, changeAgyPermissions } from "../agent/agy-permissions";
@@ -95,7 +93,6 @@ export type CommandsHost = Readonly<Pick<Core,
   // services
   | "agyInstaller"
   | "doctor"
-  | "pipelines"
   | "skills"
   | "storage"
   | "usage"
@@ -137,22 +134,6 @@ export class CoreCommands {
       }
       case "workflow.start": return startWorkflow(this.host, cmd);
       case "workflow.control": return controlWorkflow(this.host, cmd);
-      case "workflow.plan": {
-        const bot = this.host.bot(cmd.botId);
-        this.host.pipelines.startWorkflow(bot.id, cmd.request, cmd.goal, cmd.revision, (turnId, goal, previous, instruction) => {
-          const words = [
-            appNote("The user asked the current head to plan a workflow for the review panel. Use the pipeline-runner skill and call app_pipeline_preflight with the proposed PipelineSpec. Use app_list_models if needed to find available models. Stop after successful preflight and briefly summarize. Leave execution to the user's review."),
-            `Workflow goal: ${JSON.stringify(goal)}`,
-            ...(previous ? [`Previous validated steps: ${JSON.stringify(previous.steps)}`, `Revision: ${JSON.stringify(instruction)}`] : []),
-          ].join("\n\n");
-          return bot.group.startPresetTurn({ ids: { turnId, messageId: randomUUID().toUpperCase() }, words, origin: "app", userId: null }).done;
-        });
-        return {};
-      }
-      case "workflow.status":
-        return this.host.pipelines.workflowStatus(this.host.bot(cmd.botId).id, cmd.request, cmd.after, cmd.inline, cmd.includeExpired);
-      case "workflow.action":
-        return this.host.pipelines.workflowAction(this.host.bot(cmd.botId).id, cmd.request, cmd.action);
       case "chat.send":
         return this.host.send(cmd.botId, cmd.text, { replyTo: cmd.replyTo, to: cmd.to });
       case "plugins.list": return this.host.plugins.view();
