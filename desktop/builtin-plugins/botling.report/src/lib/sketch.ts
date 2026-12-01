@@ -54,8 +54,9 @@ export const SKETCH_CSS = `
 .sketch .sk-region-lane > path{fill:color-mix(in srgb,var(--sk-text) 3%,var(--sk-paper));stroke:var(--border,#ccc);stroke-opacity:1;stroke-dasharray:none}
 .sketch .sk-region-label{font-size:15px;fill:var(--sk-text)}
 .sketch .sk-region-lane .sk-region-label{font-size:17px;font-weight:600}
-.sketch .sk-region-lane.sk-tinted > path{fill:color-mix(in srgb,var(--sk-hue) 6%,var(--sk-paper));stroke:color-mix(in srgb,var(--sk-hue) 40%,var(--border,#ccc))}
-.sketch .sk-stage{font-size:17px;fill:var(--sk-text)}`;
+.sketch .sk-lane-fill{stroke-width:1;fill:color-mix(in srgb,var(--sk-hue) 6%,var(--sk-paper));stroke:color-mix(in srgb,var(--sk-hue) 40%,var(--border,#ccc))}
+.sketch .sk-stage{font-size:17px;fill:var(--sk-text)}
+.sketch :is(.sk-region-label,.sk-stage){stroke:var(--sk-paper);stroke-width:4px;paint-order:stroke}`;
 
 /** The base diagram styles shared by the report shell and the static chat image. */
 export const DIAGRAM_CSS = `

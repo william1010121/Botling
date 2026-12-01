@@ -61,3 +61,13 @@ it("renders the stored Mermaid fence through the report worker with embedded off
   expect(css.match(/data:font\/ttf;base64,/g)).toHaveLength(2);
   await expect(renderChatDiagramRequest(source + '\nclick A "https://example.invalid"')).rejects.toThrow("Unsupported Mermaid");
 });
+
+it("keeps a hostile Mermaid lane heading literal in the worker's SVG", async () => {
+  const title = "<img src=x onerror=alert(1)>&amp;]]>";
+  const { svg } = await renderChatDiagramRequest(`flowchart TD\nsubgraph G["${title}"]\nA\nend`);
+  const image = new DOMParser().parseFromString(svg, "image/svg+xml");
+  expect(image.querySelector("parsererror, img, script")).toBeNull();
+  const heading = image.querySelector(".sk-region-label");
+  expect(heading?.textContent).toBe(title);
+  expect(heading?.getAttribute("data-sk-label")).toBe(title);
+});
