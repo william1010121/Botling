@@ -390,7 +390,6 @@
       "CoreOptions|members": 52,
       "Core|forwarders": 165,
       "Core|members": 221,
-      "whole-host|desktop/src/core/bot/context.ts": 1,
       "whole-host|desktop/src/core/bot/decisions.ts": 1,
       "whole-host|desktop/src/core/bot/delivery.ts": 1,
       "whole-host|desktop/src/core/bot/group.ts": 1,
