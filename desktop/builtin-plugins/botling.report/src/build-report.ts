@@ -5,6 +5,7 @@
 // URLs / scripts / path escapes, and reports editorial warnings.
 import { closeSync, constants, existsSync, fstatSync, openSync, readFileSync, readSync, realpathSync, statSync } from "node:fs";
 import { dirname, extname, resolve, sep } from "node:path";
+import { defaultTreeAdapter, parseFragment, type DefaultTreeAdapterTypes } from "parse5";
 import { mathCss, typesetHtml } from "./lib/math";
 import { renderDiagram } from "./diagram";
 import { sanitizeChartSvg } from "./lib/chart-svg";
@@ -118,6 +119,71 @@ function escHtml(val: string): string {
 
 function stripTags(markup: string): string {
   return unescHtml(markup.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+}
+
+const SECTION_PROSE_LIMIT = 120;
+const REPORT_PROSE_LIMIT = 600;
+const NON_PROSE_TAGS = new Set(["figcaption", "h1", "h2", "h3", "h4", "h5", "h6"]);
+const NON_VISIBLE_TAGS = new Set(["details", "script", "style", "template"]);
+
+interface EditorialSection {
+  label: string;
+  parent: EditorialSection | undefined;
+  prose: number;
+  hasVisual: boolean;
+}
+
+/** Count the author text once, before diagram expansion and KaTeX duplicate it. */
+function checkFigureFirst(body: string, warn: (message: string) => void): void {
+  const sections: EditorialSection[] = [];
+  const root = parseFragment(body);
+  const pending: Array<{ node: DefaultTreeAdapterTypes.ChildNode; section?: EditorialSection }> =
+    root.childNodes.map(node => ({ node })).reverse();
+  let reportProse = 0;
+
+  while (pending.length) {
+    let { node, section } = pending.pop()!;
+    if (defaultTreeAdapter.isTextNode(node)) {
+      const length = Array.from(node.value.replace(/\s/gu, "")).length;
+      reportProse += length;
+      if (section) section.prose += length;
+      continue;
+    }
+    if (!defaultTreeAdapter.isElementNode(node)) continue;
+
+    const { tagName, attrs, childNodes } = node;
+    if (NON_VISIBLE_TAGS.has(tagName) || attrs.some(attr => attr.name === "hidden")) continue;
+    if (tagName === "section" && attrs.find(attr => attr.name === "class")?.value.split(/\s+/).includes("sec")) {
+      const id = attrs.find(attr => attr.name === "id")?.value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ").trim();
+      const label = `section ${sections.length + 1}${id ? " " + JSON.stringify(Array.from(id).slice(0, 80).join("")) : ""}`;
+      section = { label, parent: section, prose: 0, hasVisual: false };
+      sections.push(section);
+    }
+
+    const visual = tagName === "figure" || tagName === "table" || tagName === "svg" ||
+      (tagName === "img" && attrs.some(attr => attr.name === "src" && attr.value.trim())) ||
+      (tagName === "div" && attrs.some(attr => /^(data-diagram|data-chart|data-plotly)$/.test(attr.name) && attr.value.trim()));
+    if (visual) {
+      if (section) section.hasVisual = true;
+      continue;
+    }
+    if (NON_PROSE_TAGS.has(tagName)) continue;
+    for (let i = childNodes.length - 1; i >= 0; i--) pending.push({ node: childNodes[i]!, section });
+  }
+
+  // Outer sections include their visible subsections. The report total counts each character only once.
+  for (let i = sections.length - 1; i >= 0; i--) {
+    const { parent, prose, hasVisual } = sections[i]!;
+    if (!parent) continue;
+    parent.prose += prose;
+    parent.hasVisual ||= hasVisual;
+  }
+  const shorten = "Keep one or two takeaway sentences. Move dimensions, values and model names to figure labels, and move methods, exact tables and reproduction steps to a closed <details class=\"more\"> (details.more).";
+  for (const { label, prose, hasVisual } of sections) {
+    if (prose > SECTION_PROSE_LIMIT) warn(`${label} has ${prose} visible prose characters (limit ${SECTION_PROSE_LIMIT}). ${shorten}`);
+    if (!hasVisual) warn(`${label} has no visible figure, diagram, chart or table. Add one that carries the section's evidence, or move the section to a closed details.more.`);
+  }
+  if (reportProse > REPORT_PROSE_LIMIT) warn(`report has ${reportProse} visible prose characters (limit ${REPORT_PROSE_LIMIT}). ${shorten}`);
 }
 
 /** Resolve a local asset path strictly inside `rootReal` (L-001: realpathSync.native containment). */
@@ -240,6 +306,8 @@ export async function buildReport(opts: BuildReportOptions): Promise<BuildReport
       addErr(`external or unsafe CSS url("${val}") is not allowed`);
     }
   }
+
+  if (!errors.length) checkFigureFirst(body, addWarn);
 
   // Hand-written <svg> check on what the author wrote: kit charts arrive through data-chart below, native
   // diagrams through data-diagram (a pasted --diagram SVG keeps its mark), KaTeX later.

@@ -7,7 +7,7 @@ description: "Write a standalone Botling report page as free-form HTML inside Bo
 
 A report page is made ONLY when the user explicitly asks for a report or a page, or after you asked in the chat ("Do you want this as a report page?") and they said yes — never on your own, however long or visual the result is. Without that, keep it in chat as text; text still being discussed or explained stays short in chat.
 
-Open with what the reader needs to understand or decide, then choose a structure for the topic using the guide.
+Choose a structure for the topic using the guide. Lead each section with its evidence figure and keep at most two takeaway sentences per section. Label dimensions, values and model names on the figure. Put exact tables, methods and reproduction steps in closed `details.more`.
 
 Every report page is written as free-form HTML (`body.html`) inside Botling's fixed shell (`shell.html`, which handles light/dark theme, typography, collapsed details, click-to-zoom, and offline KaTeX math) and assembled with the app's report build command (`--build-report`). Do NOT write custom CSS or `<script>`, and do NOT hand-write SVG charts: chart SVGs come from the kit and are embedded with `data-chart`.
 
@@ -17,7 +17,7 @@ Every report page is written as free-form HTML (`body.html`) inside Botling's fi
    - Read `charts.md` only when the **選哪種圖** chooser is insufficient or you need a recipe’s input format.
 2. **Generate visuals before writing `body.html`:**
    - **Data charts (Plotly):** write a figure JSON containing `data` and `layout`, then reference it as `<div class="fg" data-plotly="figs/name.json" aria-label="…"></div>`. Botling renders it offline during `--build-report` into one SVG for both themes. Copy a figure in `kit/plotly-examples/` and use your source data.
-   - **Fallbacks:** use `kit/mkfig.py` or Altair via `kit/mkvl.py` for charts that need those engines. See `charts.md` for the palette, the chart list and the embed syntax.
+   - **Older reports:** `kit/mkfig.py` and `kit/mkvl.py` are unmaintained. See `charts.md` for the Plotly palette and examples.
    - **Flowcharts & sequence diagrams (native inline SVG):** write a small declarative JSON (`nodes`/`edges` or `actors`/`messages`), then reference it in `body.html` with `<div class="fl-wrap" data-diagram="figs/flow.json"></div>` or render it directly with `<report command> --diagram figs/flow.json figs/flow.svg`. Never hand-compute coordinates or hand-write SVG.
 3. **Write `body.html`** (`<main class="rp">…</main>`) using the writing and layout guidance in `guide.md`.
 4. **Assemble and check:** Run the report command your instructions name, exactly as quoted (`env -u ELECTRON_RUN_AS_NODE … --build-report`), passing `body.html` and the output path inside your artifacts folder:

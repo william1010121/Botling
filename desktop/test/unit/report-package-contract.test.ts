@@ -14,7 +14,7 @@ describe("report package content", () => {
     const skill = readFileSync(new URL("SKILL.md", folder), "utf8");
     expect(skill).toMatch(/A report page is made ONLY when the user explicitly asks for a report or a page, or after you asked in the chat/);
     expect(skill).toContain("never on your own, however long or visual the result is");
-    expect(skill).toContain("choose a structure for the topic using the guide");
+    expect(skill).toContain("Choose a structure for the topic using the guide");
     expect(skill).toContain("free-form HTML");
     expect(skill).not.toContain("ReportSpec");
     expect(skill).toContain("guide.md");
@@ -49,7 +49,8 @@ describe("report package content", () => {
     expect(freeGuide).toContain("架構或概念");
     expect(freeGuide).toContain("進度或決策");
     expect(freeGuide).toContain("實驗結果");
-    expect(freeGuide).toContain("放在正文");
+    expect(freeGuide).toContain("最多兩句圖說");
+    expect(freeGuide).toContain('class="more"');
     expect(freeGuide).toContain("$$");
     expect(freeGuide).toContain("絕不臆測歸因");
     expect(freeGuide).toContain("分開已驗證的事實與推論");
