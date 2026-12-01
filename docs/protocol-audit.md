@@ -32,10 +32,9 @@ What the audit cannot show: whether a *runtime* path is hit on a given machine (
   `localOnly`, slots/receipts/cancels) **is reachable on one machine** and protects something that already happens on one
   machine: a reconnect, a restore, a crash between handler and receipt, a window whose profile folder was wiped. They are
   also exactly what an SSH-forwarded socket needs more of (connections drop more often over a network).
-- The weak spot is not size but the **60 "legacy" commands** (of 119). They run their handler *before* the transaction that
-  stores the receipt, so a crash in between, or a re-send after a dropped SSH connection, **runs the handler twice**. 7
-  commands are rated `high` risk and 8 `medium` (§6). An SSH remote makes that window much more likely to be hit than the
-  local Unix socket does.
+- The **60 "legacy" commands** (of 119) run their handler *before* the transaction that stores the receipt.
+  If that transaction fails, a resend can run an unprotected handler again. The audit rates 7 commands as `high`
+  risk and 7 as `medium` (§6). SSH adds another way for a client to lose a reply and resend.
 
 ## 2. Single-machine reading guide (one page)
 
@@ -107,7 +106,7 @@ Counts: `src` files/lines · test+plugin files.
 | `localOnly` roles | `protocol/roles.ts` (13 rows) | 16 / 34 (most hits are the unrelated prompt-arch `localOnly`) · 8 | yes: `content.*`, `shell.*`, `admin`, `sub.error` only on the local socket | an SSH-forwarded socket is still a local socket for the server, so these still work; the paths they return are remote-disk paths (`docs/remote-server-ssh.md`, "Attachments and file preview") | **keep** |
 | scopes `read/reply/approve/manage/machine` | `protocol/scopes.ts` (190): `COMMAND_SCOPES`, `REMOTE_READS`, `commandScope` | no `src` caller; test callers only (`skills-settings`, `plugin-row-schema`, `plugin-grant-command`) | **no**: `slots/basis.ts:34` `localOnly` authorize accepts only scope `local` or `admin` | not for an SSH-forwarded socket (it is `local`); only a remote *browser* client (phase 2) would need it | **delete candidate for 4.0.0, keep for phase 2** (see row P-3) |
 | `messages-m3.ts` | `protocol/messages-m3.ts` (17) | `WIRE_MESSAGES`/`decodeWireFrame` | yes: it is the registry for the `rows` message | yes | **keep**; only the file name is stale (rename is a pure mechanical card; S7 forbids `m3` in a new name) |
-| 119 commands' classes | `server/intents/commands.ts` | 11 intent · 31 read · 17 app · **60 legacy** (29 risk none · 16 low · 8 medium · 7 high) | yes | yes | **keep**; fix the 15 medium/high (§6) |
+| 119 commands' classes | `server/intents/commands.ts` | 11 intent · 31 read · 17 app · **60 legacy** (30 risk none · 16 low · 7 medium · 7 high) | yes | yes | **keep**; fix the 14 medium/high (§6) |
 
 ## 4. Delete candidates and stale vocabulary (each row cut-ready)
 
@@ -150,9 +149,9 @@ this protocol unchanged. So the following **stay**, even where one machine alone
 8. **`server/effects/recovery.ts`**: crash recovery is how a remote `botlingd` restarted by systemd shows `turn.interrupted`.
 9. **`server/replica/` tables** (`srv:` rows, tombstones): carry the plugin list the window follows.
 
-## 6. Replay-risk legacy commands (7 high + 8 medium) with a proposed fix each
+## 6. Legacy replay audit (7 high, 7 medium, 1 read-only)
 
-Why they are at risk, with code: `server/intents/legacy.ts:1-22` (header) and `commands.ts:1-8`: the handler runs first,
+Why unprotected writes are at risk, with code: `server/intents/legacy.ts:1-22` (header) and `commands.ts:1-8`: the handler runs first,
 the receipt is stored afterwards; "A crash after the handler ran and before the receipt committed loses the receipt: the
 re-send runs the handler again." In-process duplicates are already collapsed (`legacy.ts` `running` map, key =
 queue + n + command hash), and `SlotEngine.begin` marks the slot begun in memory (`slot-engine.ts:277`) so a *cancel* is
@@ -179,15 +178,15 @@ General fix options (a card can pick one per command):
 | `component.command` | high | the component's command runs twice | G1 |
 | `plugins.revert` | medium | may revert one more change | G2: carry the expected head commit in the command (`revert only if HEAD is X`) |
 | `component.revert` | medium | may revert one more change | G2 as above |
-| `plugins.approvalAsk` | medium | a second approval card may be posted | G2: card id derived from the slot; a repeat finds the card |
+| `plugins.approvalAsk` | none | recomputes ApprovalSheet data without creating a card or writing a grant (`core/plugins/host-events.ts`, `core/bot/cards.ts`) | keep the legacy route without a durable reservation |
 | `bot.restart` | medium | head restarts twice; a turn begun in between is cut | G2: carry the head's start counter/incarnation and restart only if unchanged |
 | `agent.group` | medium | a second sub bot may be made, or refused | G2 keyed by slot (the sub bot's id comes from the slot) |
 | `subbot.discuss` | medium | a second room "Discuss 2" is made | G2: derive the room id from the slot |
 | `component.report` | medium | the report is sent twice | G2: report id from slot; or G1 |
 | `chat.feedback` | medium | the feedback is sent twice | G2: feedback id from slot |
 
-Note on the plan's wording: "upgrade to intent" is G3 and is **not** possible for any of the 15 (all are `ASYNC` or act on
-processes/git/plugin code). The two wider fixes are G1 (one mechanism, one boundary card) and G2 (15 small changes).
+Note on the plan's wording: "upgrade to intent" is G3 and is **not** possible for the 14 replay-risk commands (all are `ASYNC` or act on
+processes/git/plugin code). Their options are G1 (one mechanism, one boundary card) and G2 (per-command changes).
 
 ## 7. Decision options (DEC-5: how far to slim the protocol layer)
 
@@ -197,7 +196,7 @@ Not chosen here.
 |---|---|---|---|---|
 | **A. Comments and names only** | Fix the stale references in §4 (P-4), rename `replica/` and `messages-m3.ts` (P-5) | ~0 lines | none | yes |
 | **B. A + drop the dead policy** | A plus delete `protocol/scopes.ts` and its three test imports (P-3) and the three unreachable connection states (P-2) | ~250 lines + enum members | a phase-2 browser client has to rebuild the scope table (history keeps it) | yes for SSH; a browser client later pays |
-| **C. B + close the replay window** | B plus G1 (persist begun) or G2 for the 15 commands (§6) | same as B | G1 is a boundary change (migration, mutation batch) | **helps** (re-sends over SSH are the case that triggers it) |
+| **C. B + close the replay window** | B plus G1 (persist begun) or G2 for the 14 replay-risk commands (§6) | same as B | G1 is a boundary change (migration, mutation batch) | **helps** (re-sends over SSH are the case that triggers it) |
 | **D. Slim the layer itself** | Merge `server/slots` + `server/intents` + `effects` (3,020 lines) into fewer files, drop the diff/patch storage format | uncertain; no evidence in this audit that it is needed | high: this is the correctness core (exactly-once, recovery); the audit found nothing in it that single machine does not use | would have to be redone for the remote |
 
 What this audit's evidence supports without deciding: A has no downside; the open question for B is only whether phase 2's
