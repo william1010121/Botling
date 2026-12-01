@@ -69,7 +69,7 @@ describe("a bot's cards: what the picker gets and what the bot is offered", () =
     const bot = new BotCards(host, ctx);
     owner.cards = bot;
     bot.componentList = list;
-    return { bot, lib, saved };
+    return { bot, host, lib, saved };
   }
 
   it("`offered` is the bot's list without pin-only ones; `pinOnly` is every pin-only component of the library, with its Command in `entries`", () => {
@@ -88,7 +88,7 @@ describe("a bot's cards: what the picker gets and what the bot is offered", () =
     expect(bot.componentList).toEqual(["table", "clock"]);
     expect(saved.at(-1)).toEqual(["table", "clock"]);
     const first = cards(null);
-    (first.bot as any).host.records = [{ role: "bot", displays: [{ name: "cpu", data: "null" }, { name: "table", data: "{}" }] }];
+    first.host.records = [{ role: "bot", displays: [{ name: "cpu", data: "null" }, { name: "table", data: "{}" }] }];
     first.bot.giveFirstComponents();
     expect(first.bot.componentList).not.toContain("cpu");
     expect(first.bot.componentList).toContain("table");
