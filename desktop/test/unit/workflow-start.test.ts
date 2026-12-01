@@ -32,10 +32,10 @@ vi.mock("../../src/core/agent/head", async (original) => {
       send() {}
       interrupt() {}
       gone() { return !this.running; }
-      finish() {
+      finish(expected = true) {
         if (!this.running) return;
         this.running = false;
-        this.handlers.onExit({ code: 0, signal: null, stderr: "", expected: true, silent: false });
+        this.handlers.onExit({ code: 0, signal: null, stderr: "", expected, silent: false });
       }
       async terminate() { this.finish(); return { killed: [], forced: false }; }
     },
@@ -147,11 +147,14 @@ describe("workflow coordinator tools", () => {
       expect(cards).toHaveLength(1);
       expect(MessageView.parse(parent.messageView(cards[0]!)).workflow?.summary).toBe("Compared both runs.");
       expect(parent.lines().filter(line => line.sourceID === bot.id)).toHaveLength(1);
-      bot.send("What did you finish?");
+      await send({ type: "chat.send", botId: bot.id, text: "Continue comparing." });
       await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
-      await expect(callTool(bot)("app_handoff", { instructions: "New work." })).rejects.toThrow(/has ended/);
+      expect(bot.profile.workflow).toMatchObject({ lastActivityAt: expect.any(Number) });
+      expect(bot.profile.workflow?.endedAt).toBeUndefined();
+      expect(parent.lines().find(line => line.workflow?.subBotId === bot.id)?.workflow?.snapshot).toBeUndefined();
+      await expect(callTool(bot)("app_handoff", { instructions: "New work." })).resolves.toBeDefined();
       await expect(callTool(bot)("app_workflow_finish", { summary: "Replay" })).resolves.toEqual({ finished: true });
-      expect(parent.lines().filter(line => line.sourceID === bot.id)).toHaveLength(1);
+      expect(parent.lines().filter(line => line.sourceID === bot.id)).toHaveLength(2);
       await send(start);
       expect(parent.lines().filter(line => line.workflow?.subBotId === bot.id)).toHaveLength(1);
     } finally { await core.shutdown(); }
@@ -410,5 +413,51 @@ describe("workflow boundaries", () => {
       renameSync(backup, file);
       await core.shutdown();
     }
+  });
+});
+
+describe("workflow coordinator controls", () => {
+  it("stops workers, frees capacity and retains the terminal card after coordinator removal", async () => {
+    const { id, bot, parent, core, send, request, tool } = await activeWorkflow();
+    const control = { type: "workflow.control", botId: id, subBotId: bot.id };
+    try {
+      await tool("app_handoff", { name: "Compare", instructions: "Read results." });
+      await expect(send({ ...control, action: "remove" })).rejects.toThrow(/ended/i);
+      await expect(send({ ...control, botId: bot.id, action: "stop" })).rejects.toThrow(/workflow/i);
+      await send(request());
+      await send(request());
+      await expect(send(request())).rejects.toThrow(/3.*workflow/i);
+      await send({ ...control, action: "stop" });
+      await send(request());
+      await send({ ...control, action: "remove" });
+      expect(core.bots.has(bot.id)).toBe(false);
+      const line = parent.lines().find(row => row.workflow?.subBotId === bot.id)!;
+      expect(MessageView.parse(parent.messageView(line)).workflow?.snapshot).toMatchObject({
+        outcome: "stopped", workers: [expect.objectContaining({ title: "Compare", status: "stopped" })],
+      });
+    } finally { await core.shutdown(); }
+  });
+
+  it("marks an unexpected coordinator exit as failed and allows it to continue", async () => {
+    const { id, bot, parent, head, core, send } = await activeWorkflow();
+    try {
+      Reflect.apply(Reflect.get(head, "finish"), head, [false]);
+      await vi.waitFor(() => expect(bot.profile.workflow?.outcome).toBe("failed"));
+      expect(parent.lines().find(line => line.workflow)?.workflow?.snapshot?.outcome).toBe("failed");
+      await send({ type: "workflow.control", botId: id, subBotId: bot.id, action: "continue" });
+      await vi.waitFor(() => expect(bot.turn?.sent).toBe(true));
+      expect(bot.profile.workflow?.outcome).toBeUndefined();
+    } finally { await core.shutdown(); }
+  });
+
+  it("uses the selected model and effort on the coordinator without changing the parent", async () => {
+    const { id, core, send, request } = await setup();
+    try {
+      const parent = core.bot(id);
+      const prior = parent.store.loadSettings();
+      const result = await send({ ...request(), coordinator: { engine: "claude", model: "sonnet", effort: "high" } }) as { subBotId: string };
+      expect(core.bot(result.subBotId).store.loadSettings()).toMatchObject({ model: "sonnet", efforts: { claude: "high" } });
+      expect(parent.store.loadSettings()).toEqual(prior);
+    } finally { await core.shutdown(); }
   });
 });
