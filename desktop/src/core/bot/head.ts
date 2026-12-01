@@ -31,6 +31,8 @@ import type { SubagentRecord } from "../subagents";
 import type { WorkerCoreFactory } from "../worker-core";
 import { PROMPT_SESSION_DIVIDER, type AgentHead, type Approval, type BotOptions, type Origin, type PresetTurnIds, type SessionStart, type Turn } from "./types";
 import { sleep } from "./view-functions";
+import { hasClaudeTranscript } from "../claude-files";
+import { claudeEnvironment } from "../agent/runner";
 import { recordWorkflowFork, takeWorkflowFork } from "./workflow";
 
 export class BotHead {
@@ -253,7 +255,9 @@ export class BotHead {
       const siteTools = this.options.siteToolsFolder ? { siteToolsGuard: { folder: this.options.siteToolsFolder } } : {};
       // app_routines comes on the same server, also for the native fallback (which gets only that tool).
       const appMcp = config.harmless ? null : { server: CLAUDE_APP_SERVER, tools: workflow && workers ? appTools("claude", { workflow }) : workers ? CLAUDE_APP_TOOLS : CLAUDE_ROUTINE_TOOLS };
-      const fork = workflow && workers && !config.harmless ? takeWorkflowFork(this.profile.workflow, this.engine, resume, this.turn?.userId) : undefined;
+      const intent = workflow && workers && !config.harmless
+        ? takeWorkflowFork(this.profile.workflow, this.engine, resume, this.turn?.userId, config.cwd) : undefined;
+      const fork = intent && hasClaudeTranscript(config.cwd, intent.source, claudeEnvironment(config.env)) ? intent : undefined;
       // Claude copies the source prompt snapshot too. Remember the forked session ID across restarts so
       // resuming that child continues to use its workflow instructions instead of the copied prompt.
       if (fork) this.store.saveSetting("workflowForkSessionId", start.sessionId);

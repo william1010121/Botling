@@ -51,7 +51,8 @@ Capabilities beyond the Core Contract are declared explicitly per engine, in one
 | `isolatedGit` | Single-request automatic approval for isolated `bot/` worktree commits (`isolated-git.ts`). | Claude: no · Codex: yes · Antigravity: no | Fall back to normal manual approval for git commands; omit isolated-git grant wording. |
 
 The Workflow coordinator picker stores its context preference per project on this device. Recent chat is the default.
-The full session choice appears for engines with `forkContext` and uses the same engine as the parent. [check: workflow-start.test.ts]
+The full session choice requires a supported engine, the same coordinator and parent engine, and an available parent transcript.
+If the resolved working directories differ or the transcript is missing at startup, the coordinator uses the parent chat tail. [check: workflow-start.test.ts]
 
 Codex 0.172 `thread/fork` lacks a `dynamicTools` override. It inherits the parent’s tools, so the fork would miss
 `app_workflow_finish` and expose parent-only tools. Revisit when Codex supports per-fork tool inventories. [check: engine-capabilities.test.ts]

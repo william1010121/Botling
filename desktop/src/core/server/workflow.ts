@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { realpathSync, rmSync } from "node:fs";
+import { realpathSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { ContractError, type Command, type ResultOf } from "../../contract";
 import { WorkflowFinishArgs, WORKFLOW_PROJECT_LIMIT, WORKFLOW_SUMMARY_BYTES, type WorkflowRun, type WorkflowSnapshot, workflowWorkers } from "../../contract/workflow";
@@ -27,6 +27,15 @@ function requestKey(botId: string, request: string, kind: string): string {
 function checkCapacity(profiles: StartHost["profiles"], parentId: string): void {
   const active = profiles.filter(row => row.parent === parentId && row.workflow && row.workflow.endedAt === undefined).length;
   if (active >= WORKFLOW_PROJECT_LIMIT) throw new ContractError("conflict", `This project already has ${WORKFLOW_PROJECT_LIMIT} active workflows.`);
+}
+
+function sameWorkingDirectory(parent: Bot, coordinatorCwd: string): boolean {
+  try {
+    const parentCwd = parent.options.worktree?.()?.cwd ?? parent.profile.folder;
+    const source = statSync(realpathSync.native(parentCwd), { bigint: true });
+    const target = statSync(realpathSync.native(coordinatorCwd), { bigint: true });
+    return source.isDirectory() && target.isDirectory() && source.dev === target.dev && source.ino === target.ino;
+  } catch { return false; }
 }
 
 export function startWorkflow(host: StartHost, cmd: Extract<Command, { type: "workflow.start" }>): ResultOf<"workflow.start"> {
@@ -73,8 +82,8 @@ export function startWorkflow(host: StartHost, cmd: Extract<Command, { type: "wo
       const sourceId = parent.session.sessionId;
       prepareWorkflowFork(coordinator.profile.workflow, {
         userId: firstMessageId, goal: authorizedGoal,
-        source: target => target === parent.engine && host.bots.get(parent.id) === parent && !parent.shuttingDown &&
-          parent.session.started && parent.session.sessionId === sourceId ? sourceId : undefined,
+        source: (target, cwd) => target === parent.engine && host.bots.get(parent.id) === parent && !parent.shuttingDown &&
+          parent.session.started && parent.session.sessionId === sourceId && sameWorkingDirectory(parent, cwd) ? sourceId : undefined,
       });
     }
     const context = historicalChatNote(JSON.stringify(tail));

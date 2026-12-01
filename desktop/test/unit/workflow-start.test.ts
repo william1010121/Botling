@@ -2,12 +2,14 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RailWorkerList } from "../../src/renderer/RailWorkers";
 import { markViewed, railWorkers, UNREAD_FOR_MS, type RailMarks } from "../../src/renderer/rail-workers";
-import { existsSync, mkdirSync, renameSync, rmdirSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, renameSync, rmdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { mentionNames } from "../../src/renderer/payload";
 import { profilePaths } from "../../src/core/prompts";
 import { historicalChatNote } from "../../src/core/prompt-arch/notes";
 import { finishWorkflow } from "../../src/core/server/workflow";
+import { WORKFLOW_FINISH_TOOL } from "../../src/contract/workflow";
+import { projectFolderName } from "../../src/core/claude-files";
 import { workflowWorkerPolicy } from "../../src/core/bot/workflow";
 import type { Bot } from "../../src/core/bot";
 import { randomUUID } from "node:crypto";
@@ -34,6 +36,7 @@ vi.mock("../../src/core/agent/head", async (original) => {
       readonly completionDependencies = [];
       running = false;
       constructor(readonly config: HeadConfig, readonly handlers: HeadHandlers) {}
+      get nativeConfig() { return this.config; }
       start() { this.running = true; }
       readonly send = vi.fn();
       interrupt() {}
@@ -71,6 +74,7 @@ vi.mock("../../src/core/agent/codex", async (original) => {
 async function setup(appDataScope = false, alias = false, engine: "claude" | "codex" = "claude") {
   const id = randomUUID().toUpperCase();
   const dataDir = tempDir("workflow-data");
+  const claudeConfig = join(dataDir, "claude");
   const folder = appDataScope ? dataDir : tempDir("workflow-project");
   const siblingId = randomUUID().toUpperCase();
   const parentFolder = alias ? join(tempDir("workflow-alias"), "alias") : folder;
@@ -83,17 +87,35 @@ async function setup(appDataScope = false, alias = false, engine: "claude" | "co
     settings.saveSetting("engine", engine);
     settings.saveSetting("heads", headsJSON(singleHead(engine)));
   }
-  const core = new Core({ dataDir, engineModels: async () => ({ status: "ready", models: [], source: "fixture", message: "" }), headConfig(profile, config) { return { ...config, cwd: profile.folder, command: "/never-spawn", allowedTools: [] }; },
+  const core = new Core({ dataDir, engineModels: async () => ({ status: "ready", models: [], source: "fixture", message: "" }), headConfig(profile, config) { return { ...config, cwd: profile.folder, command: "/never-spawn", allowedTools: [], env: { CLAUDE_CONFIG_DIR: claudeConfig } }; },
     codexConfig(profile, c, threads) { return { ...c, command: "/never-spawn", cwd: profile.folder, threads, instructions: c.systemPrompt }; },
     emit() {}, deferStartup: true,
     routineTickMs: 0, componentScanMs: 0, waitingScanMs: 0, watchMs: 0, quitTidyMs: 0 });
   const send = (input: object) => core.handle(Command.parse(input), new AbortController().signal);
   await send({ type: "boot.commit" });
   const request = () => ({ type: "workflow.start", botId: id, goal: "Compare results", requestId: randomUUID() });
-  return { id, siblingId, core, dataDir, send, request, folder: parentFolder };
+  const writeTranscript = (cwd: string, sessionId: string) => {
+    const directory = join(claudeConfig, "projects", projectFolderName(realpathSync.native(cwd)));
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, sessionId.toLowerCase() + ".jsonl"), "{}\n");
+  };
+  return { id, siblingId, core, dataDir, send, request, folder: parentFolder, writeTranscript };
 }
 
 describe("workflow.start", () => {
+  it.each(["claude", "codex"] as const)("advertises the parent's fork engine only with an available session (%s)", async engine => {
+    const { core, id, folder, writeTranscript } = await setup(false, false, engine);
+    try {
+      const parent = core.bot(id);
+      parent.ensureHead();
+      expect(parent.views.view().workflowForkEngine).toBeUndefined();
+      parent.headRun.sessionStarted();
+      expect(parent.views.view().workflowForkEngine).toBeUndefined();
+      writeTranscript(folder, parent.session.sessionId);
+      expect(parent.views.view().workflowForkEngine).toBe(engine === "claude" ? engine : undefined);
+    } finally { await core.shutdown(); }
+  });
+
   it("replays a request once, adds one parent card, and sends the parent context", async () => {
     const { id, siblingId, core, send, request } = await setup();
     try {
@@ -124,16 +146,32 @@ describe("workflow.start", () => {
     { engine: "claude", optIn: true, started: false, forks: false },
     { engine: "claude", optIn: true, started: true, forks: true },
     { engine: "codex", optIn: true, started: true, forks: false },
-  ] as const)("uses the requested context when available ($engine, opt-in $optIn, source $started)", async ({ engine, optIn, started, forks }) => {
-    const { core, id, send, request } = await setup(false, false, engine);
+    { engine: "codex", coordinator: "claude", optIn: true, started: true, forks: false },
+    { engine: "claude", optIn: true, started: true, transcript: false, forks: false },
+    { engine: "claude", optIn: true, started: true, worktree: true, forks: false },
+    { engine: "claude", optIn: true, started: true, worktree: true, alias: true, forks: true },
+  ] as const)("uses the requested context when available %j", async (fixture) => {
+    const { engine, optIn, started, forks } = fixture;
+    const coordinator = "coordinator" in fixture ? fixture.coordinator : engine;
+    const alias = "alias" in fixture;
+    const { core, id, send, request, folder, writeTranscript } = await setup(false, alias, engine);
     try {
       const parent = core.bot(id);
       expect(parent.engine).toBe(engine);
-      if (started) parent.headRun.sessionStarted();
+      if ("worktree" in fixture) {
+        const cwd = alias ? realpathSync.native(folder) : tempDir("workflow-parent-worktree");
+        parent.options.worktree = () => ({ cwd, addDirs: [] });
+      }
       const source = parent.session.sessionId;
+      if (started && !("transcript" in fixture)) {
+        writeTranscript(parent.options.worktree?.()?.cwd ?? folder, source);
+        // Leave a transcript under the child's cwd too to isolate the cwd gate from the file check.
+        if ("worktree" in fixture && !alias) writeTranscript(folder, source);
+      }
+      if (started) parent.headRun.sessionStarted();
       const tail = "Compare the two runs.";
       parent.appNotice(tail);
-      await send({ ...request(), coordinator: { engine, model: null, effort: null, ...(optIn === undefined ? {} : { forkContext: optIn }) } });
+      await send({ ...request(), coordinator: { engine: coordinator, model: null, effort: null, ...(optIn === undefined ? {} : { forkContext: optIn }) } });
       const child = [...core.bots.values()].find(bot => bot.profile.parent === id)!;
       await vi.waitFor(() => expect(child.head?.send).toHaveBeenCalledTimes(1));
       const words = vi.mocked(child.head!.send).mock.calls[0]?.[0];
@@ -143,6 +181,7 @@ describe("workflow.start", () => {
         const config = Reflect.get(child.head!, "config") as HeadConfig;
         const args = headArguments(config);
         expect(args[args.indexOf("--resume") + 1]).toBe(source);
+        expect(args[args.indexOf("--append-system-prompt") + 1]).toContain(WORKFLOW_FINISH_TOOL);
         expect(args[args.indexOf("--session-id") + 1]).toBe(child.session.sessionId);
         expect(child.session.sessionId).not.toBe(source);
         expect(args).toEqual(expect.arrayContaining(["--fork-session", "--strict-mcp-config", "--system-prompt-snapshot", "off"]));
@@ -163,7 +202,8 @@ describe("workflow.start", () => {
         expect(toolNames(child)).not.toContain("app_routines");
       } else {
         expect(words).toContain(JSON.stringify(tail));
-        if (engine === "claude") expect(headArguments(Reflect.get(child.head!, "config") as HeadConfig)).not.toContain("--fork-session");
+        if (coordinator === "claude") expect(headArguments(Reflect.get(child.head!, "config") as HeadConfig)).not.toContain("--fork-session");
+        expect(child.store.loadSettings().workflowForkSessionId).toBeUndefined();
       }
     } finally { await core.shutdown(); }
   });

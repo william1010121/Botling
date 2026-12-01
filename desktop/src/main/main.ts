@@ -502,7 +502,7 @@ app.on("web-contents-created", (_, contents: WebContents) => {
     const parent = details.frame?.parent ?? null;
     let allowed = false;
     if (details.url === CHAT_URL || details.url.startsWith(`${CHAT_URL}?`)) {
-      allowed = allowShellChatNavigation(details.url, CHAT_URL, hasNativeEditorHost(contents), mainFrame, parent, initiator);
+      allowed = allowShellChatNavigation({ navigation: details, chatUrl: CHAT_URL, native: hasNativeEditorHost(contents), shell: mainFrame });
     } else if (isInlineVisualUrl(details.url)) {
       allowed = allowInlineVisualNavigation(chatFrame(parent), parent, initiator);
     } else if (details.url.startsWith(PAGE_PREFIX)) {

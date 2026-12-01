@@ -14,7 +14,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { ContractId } from "../../contract/editor-card";
 import { cardImageOf } from "../../contract/attachment-url";
 import { bindingsFor, commandBindings } from "../../contract/shortcuts";
-import { ENGINE_CAPABILITIES } from "../../core/agent/capabilities";
 import { EFFORTS_BY_ENGINE } from "../../contract/efforts";
 import { WorkflowControl, workflowGoal } from "../../contract/workflow";
 import { Command, type ApprovalAskView, type BotView } from "../../contract";
@@ -123,9 +122,9 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
       if (state.workflowEnabled) {
         state.workflowEfforts = EFFORTS_BY_ENGINE;
         state.workflowForkContext = {
-          claude: ENGINE_CAPABILITIES.claude.forkContext,
-          codex: ENGINE_CAPABILITIES.codex.forkContext,
-          agy: ENGINE_CAPABILITIES.agy.forkContext,
+          claude: bot.workflowForkEngine === "claude",
+          codex: bot.workflowForkEngine === "codex",
+          agy: bot.workflowForkEngine === "agy",
         };
       }
       const chosen = state.answerWith?.chosen;

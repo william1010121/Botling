@@ -17,9 +17,14 @@ export function allowInlineVisualNavigation(parentIsChat: boolean, parent: objec
 }
 
 /** The native shell can embed the parent chat while the native editor displays its Workflow. */
-export function allowShellChatNavigation(url: string, chatUrl: string, native: boolean, shell: object, parent: object | null, initiator: unknown): boolean {
-  return parent === shell && (!initiator || initiator === shell) &&
-    (!native || url.startsWith(`${chatUrl}?panel=`) || url === `${chatUrl}?${WORKFLOW_PARENT_CHAT_QUERY}`);
+export function allowShellChatNavigation({ navigation, chatUrl, native, shell }: {
+  navigation: { url: string; frame?: { parent: object | null } | null; initiator?: object | null };
+  chatUrl: string; native: boolean; shell: object;
+}): boolean {
+  const { url, frame, initiator } = navigation;
+  if (frame?.parent !== shell || (initiator != null && initiator !== shell)) return false;
+  if (!native) return url === chatUrl || url.startsWith(`${chatUrl}?`);
+  return url.startsWith(`${chatUrl}?panel=`) || url === `${chatUrl}?${WORKFLOW_PARENT_CHAT_QUERY}`;
 }
 
 export interface RendererFiles { directory: string; development: boolean }

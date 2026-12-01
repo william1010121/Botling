@@ -8,7 +8,7 @@ import type { WorkerCore, WorkerCoreOptions } from "../worker-core";
 const workers = new WeakMap<WorkflowRun, Map<Engine, WorkerCore>>();
 const finishing = new WeakSet<WorkflowRun>();
 
-type ForkIntent = { source(engine: Engine): string | undefined; userId: string; goal: string };
+type ForkIntent = { source(engine: Engine, cwd: string): string | undefined; userId: string; goal: string };
 const forks = new WeakMap<WorkflowRun, ForkIntent>();
 const forkedHeads = new WeakMap<AgentHead, Pick<ForkIntent, "userId" | "goal">>();
 
@@ -16,12 +16,12 @@ export function prepareWorkflowFork(workflow: WorkflowRun, intent: ForkIntent): 
   forks.set(workflow, intent);
 }
 
-export function takeWorkflowFork(workflow: WorkflowRun | undefined, engine: Engine, resume: boolean, userId: string | null | undefined) {
+export function takeWorkflowFork(workflow: WorkflowRun | undefined, engine: Engine, resume: boolean, userId: string | null | undefined, cwd: string) {
   if (!workflow || resume || !capabilitiesOf(engine).forkContext) return;
   const intent = forks.get(workflow);
   if (!intent || intent.userId !== userId) return;
   forks.delete(workflow);
-  const source = intent.source(engine);
+  const source = intent.source(engine, cwd);
   if (source) return { source, goal: intent.goal, userId: intent.userId };
 }
 
