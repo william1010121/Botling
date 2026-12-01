@@ -87,7 +87,7 @@ it.each(["native", "iframe"])("%s receives a source preview only in its original
   }
 });
 
-it("forwards scoped workflow panel commands and allows one final snapshot from the outgoing editor", async () => {
+it.each(["forward", "ready", "unbound", "bound", "unsupported snapshot"] as const)("scopes the outgoing workflow flush grant (%s)", async scenario => {
   const bot: BotView = { id: "B", name: "Bot", role: "manager", avatar: "square", folder: "/w", phase: "awake",
     working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
   const store = new WorkspaceStore(async (botId = "B") => ({ epoch: "e", seq: 1, bots: [bot, { ...bot, id: "C" }],
@@ -102,7 +102,11 @@ it("forwards scoped workflow panel commands and allows one final snapshot from t
   const bridge = editorBridge({ on: (ch, fn) => ipc.set(ch, fn), send(ch, packet) {
     if (ch === EDITOR_CHANNEL.down) down.push((packet as EditorPacket).message);
   } }, "shell");
-  vi.stubGlobal("botling", { editorHost: bridge });
+  let receiveShell!: Parameters<typeof bridge.subscribe>[0];
+  vi.stubGlobal("botling", { editorHost: { ...bridge, subscribe(listener: typeof receiveShell) {
+    receiveShell = listener;
+    return bridge.subscribe(listener);
+  } } });
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const element = document.createElement("div");
@@ -127,12 +131,38 @@ it("forwards scoped workflow panel commands and allows one final snapshot from t
     await act(async () => ipc.get(EDITOR_CHANNEL.bound)!({}, stamp));
     await send(command, true);
     await act(async () => store.select("C"));
-    await send(command, false);
-    await send({ ...command, panel }, false);
-    await send({ ...command, panel }, true, true);
-    await send({ ...command, panel }, false, true);
-    await send({ ...command, botId: "C" }, true);
-    await send({ ...command, panel }, false, true);
+    if (scenario === "forward") {
+      await send(command, false);
+      await send({ ...command, panel }, false);
+      await send({ ...command, panel }, true, true);
+      await send({ ...command, panel }, false, true);
+      await send({ ...command, botId: "C" }, true);
+      await send({ ...command, panel }, false, true);
+    } else if (scenario === "ready") {
+      await act(async () => ipc.get(EDITOR_CHANNEL.shell)!({}, { stamp, message: { botling: "action", action: { type: "ready" } } }));
+      await send({ ...command, panel }, false, true);
+    } else if (scenario === "bound") {
+      const rebound = { ...stamp, documentGeneration: "new-editor" };
+      await act(async () => ipc.get(EDITOR_CHANNEL.bound)!({}, rebound));
+      request.mockClear();
+      down.length = 0;
+      await act(async () => ipc.get(EDITOR_CHANNEL.shell)!({}, {
+        stamp: rebound, message: { botling: "workflow", id, flush: true, command: { ...command, panel } },
+      }));
+      expect(request).not.toHaveBeenCalled();
+      expect(down).toContainEqual({ botling: "workflowReply", id, status: undefined, error: "chatChanged" });
+    } else {
+      if (scenario === "unbound") await act(async () => ipc.get(EDITOR_CHANNEL.unbound)!({}, stamp));
+      // Exercise the shell's own guard independently of the preload's validation and stamp checks.
+      const snapshots = scenario === "unbound" ? [panel] : [null, { kind: "planning", goal: "Review", request: id }];
+      for (const snapshot of snapshots) {
+        request.mockClear();
+        await act(async () => receiveShell({ stamp, message: {
+          botling: "workflow", id, flush: true, command: { ...command, panel: snapshot },
+        } }));
+        expect(request).not.toHaveBeenCalled();
+      }
+    }
   } finally {
     await act(async () => root.unmount());
     element.remove();

@@ -542,3 +542,33 @@ it("resends the unsaved draft at rebind even after an older write is acknowledge
     wire.send.mockReset();
   }
 });
+
+it.each([
+  { kind: "planning", request: "00000000-0000-4000-8000-000000000001", goal: "Review" },
+  null,
+] satisfies WorkflowPanelDraft[])("retries a non-eligible snapshot on switch without a flush grant (%j)", async panel => {
+  const writes: Call[] = [];
+  wire.send.mockImplementation(call => {
+    if (call.command.type === "workflow.panel") {
+      if (call.command.panel === undefined) replyPanel(call, null);
+      else writes.push(call);
+    } else reply(call, { kind: "idle", version: "" });
+    return true;
+  });
+  try {
+    const editor = await freshEditor();
+    editor.select("switch-with-pending-write");
+    editor.setWorkflow.mock.lastCall![0]!.savePanel!(panel);
+    editor.select(null);
+    expect(writes).toHaveLength(2);
+    for (const call of writes) {
+      expect(call.command).toMatchObject({ type: "workflow.panel", panel });
+      expect(call.flush).toBeUndefined();
+      replyPanel(call, panel);
+    }
+    await drained();
+  } finally {
+    vi.unstubAllGlobals();
+    wire.send.mockReset();
+  }
+});

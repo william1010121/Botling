@@ -824,3 +824,57 @@ it("cleans up only the removed owner's panel state even when runner cancellation
     expect(await restarted.workflowStatus("other", otherReady.request)).toMatchObject({ kind: "review" });
   } finally { cancel.mockRestore(); }
 });
+
+it("restores a cancelled composer dock after restart", async () => {
+  const fx = fixture();
+  const request = randomUUID();
+  let turn = "";
+  fx.service.startWorkflow("owner", request, "Review", undefined, id => {
+    turn = id;
+    return new Promise(() => {});
+  });
+  await fx.service.tool("owner", "app_pipeline_preflight", { spec: { version: 1, steps: [step("read")] } }, () => true, turn);
+  const worker = fx.waitStart("read");
+  await fx.service.workflowAction("owner", request, "approve");
+  await worker;
+  const stopped = deferred<void>();
+  fx.owner.report = () => stopped.resolve();
+  const cancel = fx.service.workflowAction("owner", request, "cancel");
+  expect(await fx.service.workflowStatus("owner", request)).toMatchObject({ kind: "run", run: { state: "cancelling" } });
+  expect(await cancel).toMatchObject({ kind: "run", run: { state: "cancelled" } });
+  await stopped.promise;
+  const restarted = await fx.restart();
+  expect(await restarted.workflowStatus("owner")).toMatchObject({
+    kind: "run", run: { state: "cancelled", plan: { id: request } },
+  });
+});
+
+it("ignores a late runner update after the owner was removed", async () => {
+  const fx = fixture();
+  const request = randomUUID();
+  let turn = "";
+  fx.service.startWorkflow("owner", request, "Review", undefined, id => {
+    turn = id;
+    return new Promise(() => {});
+  });
+  const { pipeline_id } = await fx.service.tool("owner", "app_pipeline_preflight", {
+    spec: { version: 1, steps: [step("read")] },
+  }, () => true, turn) as Result;
+  let lateRunner: PipelineRunner | undefined;
+  const cancel = vi.spyOn(PipelineRunner.prototype, "cancel").mockImplementationOnce(function (this: PipelineRunner) {
+    lateRunner = this;
+    return Promise.reject(new Error("Runner was delayed"));
+  });
+  try {
+    await fx.cancelOwner();
+  } finally {
+    cancel.mockRestore();
+  }
+  expect(lateRunner).toBeDefined();
+  // Deliver a runner transition after ledger removal, as if that runner continued after the failure.
+  await lateRunner!.cancel();
+  expect(lateRunner!.snapshot().state).toBe("cancelled");
+  expect(readFileSync(join(fx.data, "pipelines.json"), "utf8")).not.toContain(pipeline_id);
+  const restarted = await fx.restart();
+  expect(await restarted.workflowStatus("owner", request)).toMatchObject({ kind: "unavailable" });
+});

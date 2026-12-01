@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
-import { WorkflowLauncher, WorkflowRequestError, type WorkflowPlan, type StepProgress } from "../../../Web/src/workflow";
+import { WorkflowLauncher, WorkflowRequestError, type WorkflowPlan, type WorkflowRestoredPanel, type StepProgress } from "../../../Web/src/workflow";
 
 const result: WorkflowPlan = { id: "review", goal: "Check the notes", workspace: "/project",
   steps: [
@@ -216,6 +216,8 @@ it("debounces goal and revision edits and flushes the latest snapshot on blur, h
     expect(savePanel.mock.lastCall?.[0]).toMatchObject({ goal: "blur" });
 
     launcher.showPlan(result);
+    type(".wf-revise", "revision blur").dispatchEvent(new Event("blur"));
+    expect(savePanel.mock.lastCall?.[0]).toMatchObject({ draft: "revision blur" });
     type(".wf-revise", "hide");
     window.dispatchEvent(new Event("pagehide"));
     expect(savePanel.mock.lastCall?.[0]).toMatchObject({ draft: "hide" });
@@ -228,5 +230,76 @@ it("debounces goal and revision edits and flushes the latest snapshot on blur, h
   } finally {
     launcher.setController(null);
     vi.useRealTimers();
+  }
+});
+
+
+it("flushes the draft when visibility changes to hidden", () => {
+  const root = document.createElement("div");
+  const launcher = new WorkflowLauncher(root);
+  const savePanel = vi.fn();
+  const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  try {
+    launcher.setController({ ...controllerActions, savePanel });
+    launcher.openGoal();
+    savePanel.mockClear();
+    const input = root.querySelector<HTMLTextAreaElement>(".wf-goal")!;
+    input.value = "Save when hidden";
+    input.dispatchEvent(new Event("input"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(savePanel).not.toHaveBeenCalled();
+    hidden.mockReturnValue(true);
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(savePanel).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ goal: "Save when hidden" }), undefined);
+  } finally {
+    launcher.setController(null);
+    hidden.mockRestore();
+  }
+});
+
+it("keeps the planning marker when a typed goal is submitted before debounce expires", () => {
+  vi.useFakeTimers();
+  const root = document.createElement("div");
+  const launcher = new WorkflowLauncher(root);
+  const savePanel = vi.fn();
+  const plan = vi.fn(() => new Promise<WorkflowPlan>(() => {}));
+  try {
+    launcher.setController({ ...controllerActions, savePanel, plan });
+    launcher.openGoal();
+    savePanel.mockClear();
+    const input = root.querySelector<HTMLTextAreaElement>(".wf-goal")!;
+    input.value = "Draft and submit";
+    input.dispatchEvent(new Event("input"));
+    vi.advanceTimersByTime(100);
+    // A keyboard submit does not need a blur to move the editor to its next stage.
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true }));
+    expect(plan).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(300);
+    expect(savePanel).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: "planning", goal: "Draft and submit" }), undefined);
+  } finally {
+    launcher.close(false);
+    launcher.setController(null);
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a submitted seed when an older hydration reply arrives", async () => {
+  const root = document.createElement("div");
+  const launcher = new WorkflowLauncher(root, () => "Seed from composer");
+  let resolve!: (stage: WorkflowRestoredPanel) => void;
+  const pending = new Promise<WorkflowRestoredPanel>(done => { resolve = done; });
+  const plan = vi.fn(() => new Promise<WorkflowPlan>(() => {}));
+  launcher.setController({ ...controllerActions, plan, loadPanel: () => pending });
+  try {
+    launcher.openGoal();
+    root.querySelector<HTMLButtonElement>(".wf-primary")!.click();
+    expect(plan).toHaveBeenCalledTimes(1);
+    resolve({ kind: "goal", goal: "Older saved goal" });
+    await pending;
+    expect(root.querySelector(".wf-status")).not.toBeNull();
+    expect(root.querySelector(".wf-goal-line")?.textContent).toBe("Seed from composer");
+  } finally {
+    launcher.close(false);
+    launcher.setController(null);
   }
 });

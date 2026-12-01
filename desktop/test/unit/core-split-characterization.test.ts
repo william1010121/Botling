@@ -674,3 +674,12 @@ it("forwards includeExpired from the workflow status command", async () => {
   await handle(core, { type: "workflow.status", botId: PROJECT, request: PROJECT, includeExpired: true });
   expect(status).toHaveBeenCalledWith(PROJECT, PROJECT, undefined, undefined, true);
 });
+
+it("removes a bot even when clearing its workflow ledger rejects", async () => {
+  const { core, logs } = openCore({}, false);
+  const clear = vi.spyOn(core.pipelines, "cancelOwner").mockRejectedValueOnce(new Error("Ledger write failed"));
+  await expect(core.removeBot(PROJECT, { quiet: true })).resolves.toEqual({ removed: true });
+  expect(clear).toHaveBeenCalledWith(PROJECT);
+  expect(core.hasBot(PROJECT)).toBe(false);
+  expect(logs).toContain("Could not clear the removed bot's workflow ledger.");
+});
