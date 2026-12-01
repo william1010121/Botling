@@ -1,26 +1,25 @@
 // The component editor's model at startup (server.ts): settings.json's `componentEditorModel` is written into the
 // library's component-editor.md only when it is a Claude model; any other value (it would go into a YAML line) is
-// replaced by the default. The core runs from the built `out/`, so a mutation of server.ts needs a rebuild (L-017).
-import { afterEach, describe, expect, it } from "vitest";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+// replaced by the default.
+import { describe, expect, it } from "vitest";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tempDir } from "../helpers";
-import { CoreHarness, MAIN } from "../core-harness";
-
-const harnesses: CoreHarness[] = [];
-afterEach(async () => {
-  for (const harness of harnesses.splice(0)) if (harness.child.exitCode === null && harness.child.signalCode === null) await harness.kill("SIGKILL");
-});
+import { MAIN_BOT_ID } from "../../src/core/store/records";
+import { startCoreInProcess } from "../helpers/core-in-process";
 
 /** Starts a core on a data folder whose settings.json holds `settings`, and returns the editor file the library got. */
 async function editorFile(settings: Record<string, unknown>) {
   const dir = tempDir("editor-startup-model");
-  mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "settings.json"), JSON.stringify(settings));
-  const harness = new CoreHarness(dir, { BOTLING_ROUTINE_TICK_MS: "0", BOTLING_COMPONENT_SCAN_MS: "0" });
-  harnesses.push(harness);
-  await harness.call({ type: "chat.snapshot", botId: MAIN });
-  return readFileSync(join(dir, "plugins", "ccb-core", "claude", "agents", "component-editor.md"), "utf8");
+  const { client, stop } = startCoreInProcess({ dataDir: dir, engine: "fake", env: { BOTLING_COMPONENT_SCAN_MS: "0" } });
+  try {
+    await client.request({ type: "chat.snapshot", botId: MAIN_BOT_ID });
+    return readFileSync(join(dir, "plugins", "ccb-core", "claude", "agents", "component-editor.md"), "utf8");
+  } finally {
+    await stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 describe("the component editor's model at startup", () => {
