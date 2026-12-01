@@ -1,9 +1,7 @@
-// Card C25: does core's CronSchedule (core/routines.ts) agree with effect/Cron? A parity table, no swap.
+// Cron regression coverage: core and Web share Botling's parser. C25's effect/Cron comparison is kept below.
 //
-// Both sides get the same expression, zone and start instant; the answers are compared as ISO strings.
-// Rows that agree are asserted equal. Rows that differ are pinned as a pair, named `DIFF[<class>]`, so the
-// difference is on record and a change on either side (a Botling edit or an effect upgrade) fails here
-// first. Nothing here changes product code; card C26 reads this file to decide what a swap would cost.
+// Both schedulers get the same expression, zone and start instant. Their answers are compared as ISO strings.
+// Rows that differ pin both answers and are named `DIFF[<class>]`.
 //
 // Differences found (classes): parse-seconds-field, parse-names, parse-step-over-max, day-fields-star-step,
 // dst-gap, dst-overlap-default (identical with onDstOverlap "both"), horizon-366-days, impossible-date,
@@ -11,6 +9,7 @@
 import { Cron, Result } from "effect";
 import { describe, expect, it } from "vitest";
 import { CronSchedule } from "../../src/core/routines";
+import { cronFieldValues, parseCronFields } from "../../../Web/src/cron-fields";
 
 const MINUTE = 60_000;
 type Overlap = "earlier" | "later" | "both";
@@ -391,5 +390,70 @@ describe("cron parity: matches(instant) vs Cron.match", () => {
     const instant = at("2026-07-04T09:00:30.000Z");
     expect(CronSchedule.parse("0 9 * * *")!.matches(instant, "UTC")).toBe(true);
     expect(Cron.match(effectCron("0 9 * * *", "UTC"), new Date(instant))).toBe(false);
+  });
+});
+
+
+describe("core and Web cron parser compatibility", () => {
+  it.each(PARSE_ROWS)("preserves acceptance or null on %j", (expr, accepted) => {
+    expect(CronSchedule.parse(expr) !== null).toBe(accepted);
+    expect(parseCronFields(expr) !== null).toBe(accepted);
+  });
+
+  it.each([
+    ["3,1,1-2", 0, 59, [1, 2, 3]],
+    ["*/15", 0, 59, [0, 15, 30, 45]],
+    ["50/5", 0, 59, [50, 55]],
+    ["00-30/10,35", 0, 59, [0, 10, 20, 30, 35]],
+    ["5-7", 0, 7, [5, 6, 7]],
+    ["0,7", 0, 7, [0, 7]],
+    ["*/90", 1, 31, [1]],
+    ["0", 1, 31, null],
+    ["8", 0, 7, null],
+    ["1,,2", 0, 59, null],
+    ["5-2", 0, 59, null],
+    ["1-2-3", 0, 59, null],
+    ["*/0", 0, 59, null],
+    ["*/2/3", 0, 59, null],
+    ["*-5", 0, 59, null],
+    [" 5", 0, 59, null],
+    ["5\n", 0, 59, null],
+  ] as const)("expands Web field %j in %i..%i", (field, low, high, expected) => {
+    expect(cronFieldValues(field, low, high)).toEqual(expected);
+  });
+
+  it("keeps Web field spellings and iteration order, and the core's normalized schedule", () => {
+    const expr = "  30,00,15\t9-12/2  15,1 4,3 5-7\n";
+    const fields = parseCronFields(expr)!;
+    expect([fields.minute, fields.hour, fields.dom, fields.month, fields.dow]).toEqual(["30,00,15", "9-12/2", "15,1", "4,3", "5-7"]);
+    expect([...fields.minutes]).toEqual([0, 15, 30]);
+    expect([...fields.hours]).toEqual([9, 11]);
+    expect([...fields.days]).toEqual([1, 15]);
+    expect([...fields.months]).toEqual([3, 4]);
+    expect([...fields.weekdays]).toEqual([5, 6, 0]);
+    expect([fields.daysRestricted, fields.weekdaysRestricted]).toEqual([true, true]);
+    const core = CronSchedule.parse(expr)!;
+    expect(core.text).toBe("30,00,15 9-12/2 15,1 4,3 5-7");
+    expect(core.description).toBe(core.text);
+    expect(core.nextTime(at("2026-03-01T08:59:00Z"), "UTC")).toBe(at("2026-03-01T09:00:00Z"));
+    expect(core.nextTime(at("2026-03-02T09:00:00Z"), "UTC")).toBe(at("2026-03-06T09:00:00Z"));
+  });
+
+  it.each([
+    ["*", [0, 1, 2, 3, 4, 5, 6], false, "Every day 09:00", "2026-03-05T09:00:00Z"],
+    ["0", [0], true, "Sun 09:00", "2026-03-08T09:00:00Z"],
+    ["7", [0], true, "Sun 09:00", "2026-03-08T09:00:00Z"],
+    ["0,7", [0], true, "Sun 09:00", "2026-03-08T09:00:00Z"],
+    ["5-7", [5, 6, 0], true, "Sun, Fri, Sat 09:00", "2026-03-06T09:00:00Z"],
+    ["6-7", [6, 0], true, "Weekends 09:00", "2026-03-07T09:00:00Z"],
+    ["*/7", [0], true, "Sun 09:00", "2026-03-08T09:00:00Z"],
+  ] as const)("keeps weekday iteration, description and next run for %s", (dow, weekdays, restricted, description, next) => {
+    const expr = `0 9 * * ${dow}`;
+    const fields = parseCronFields(expr)!;
+    expect([...fields.weekdays]).toEqual(weekdays);
+    expect([fields.daysRestricted, fields.weekdaysRestricted]).toEqual([false, restricted]);
+    const core = CronSchedule.parse(expr)!;
+    expect(core.description).toBe(description);
+    expect(core.nextTime(at("2026-03-05T00:00:00Z"), "UTC")).toBe(at(next));
   });
 });

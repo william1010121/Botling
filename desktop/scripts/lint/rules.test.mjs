@@ -206,8 +206,9 @@ test("cron-single-parser: a second comma-then-slash splitter in Web/src", () => 
   const run = (path, text) => runRules([byId("cron-single-parser")], [{ path, text }], ctx)["cron-single-parser"].violations.map((v) => v.file);
   const split = 'for (const part of field.split(",")) {\n  const [range, step] = part.split("/");\n}\n';
   assert.deepEqual(run("Web/src/tasks.ts", split), ["Web/src/tasks.ts"]);
-  assert.deepEqual(run("Web/src/cron-fields.ts", split), []);
-  assert.deepEqual(run("desktop/src/core/routines.ts", split), []);
+  assert.deepEqual(run("Web/src/cron-fields.ts", split), ["Web/src/cron-fields.ts"]);
+  assert.deepEqual(run("desktop/src/core/routines.ts", split), ["desktop/src/core/routines.ts"]);
+  assert.deepEqual(run("desktop/src/contract/cron.ts", split), []);
   assert.deepEqual(run("Web/src/other.ts", 'const a = x.split(",");\nconst b = y.split("/");\n' + "\n".repeat(0)).length, 1);
 });
 
