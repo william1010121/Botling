@@ -25,7 +25,10 @@ function StateMark({ state, viewed }: { state: RailWorkerItem["state"]; viewed: 
 
 function WorkerItem({ item, now, lang, actions }: { item: RailWorkerItem; now: number; lang: string | null; actions: RailWorkerActions }) {
   const w = railWords(lang);
-  const name = item.row.title || "Worker";
+  const step = item.row.title || "Worker";
+  const workflow = item.subBot?.workflow && item.row.group?.title === item.subBot.name ? item.subBot : null;
+  const subBot = workflow ? null : item.subBot;
+  const name = workflow ? `${workflow.name} › ${step}` : step;
   const state = railStateWord(item, lang);
   const time = railWorkerTime(item, now, lang);
   const waiting = item.state === "running" && !!item.row.waitingOn;
@@ -33,13 +36,13 @@ function WorkerItem({ item, now, lang, actions }: { item: RailWorkerItem; now: n
   return (
     <div className={classes} data-worker={item.row.id}>
       <button type="button" className="rail-wk-open" title={[name, item.row.prompt].filter(Boolean).join("\n")} onClick={() => actions.onOpen(item.ownerId, item.row)}
-        aria-current={item.selected ? "page" : undefined} aria-label={[name, item.subBot ? w.ofSubBot(item.subBot.name) : "", state, time].filter(Boolean).join(", ")}>
+        aria-current={item.selected ? "page" : undefined} aria-label={[name, subBot ? w.ofSubBot(subBot.name) : "", state, time].filter(Boolean).join(", ")}>
         <span className="subagent-arrow" aria-hidden="true"><Icon name="turnDownRight" size={11} /></span>
         <StateMark state={item.state} viewed={item.viewed} />
         <span className="rail-wk-text">
           <span className="rail-wk-name">{name}</span>
           <span className="rail-wk-meta">
-            <SubBotTag subBot={item.subBot} />
+            <SubBotTag subBot={subBot} />
             <span className="rail-wk-state" title={waiting ? state : undefined}>{state}</span>{time && <>・{time}</>}
           </span>
         </span>
@@ -75,13 +78,14 @@ function JobItem({ job, now, lang, actions }: { job: RailJob; now: number; lang:
   const state = railJobState(job);
   const meta = railJobMeta(job, now, lang);
   const parts = railJobParts(job, now, lang);
+  const subBot = job.subBot?.workflow && job.title === job.subBot.name ? null : job.subBot;
   // Its state is not a class: the worker rows' state colours (green "Done", red "Failed") are not its second line's.
   const classes = ["rail-wk-row", "rail-wk-job", job.open ? "open" : "", job.selected ? "selected" : ""].filter(Boolean).join(" ");
   return (
     <div className="rail-wk-jobwrap" data-job={job.key}>
       <div className={classes} data-state={state}>
         <button type="button" className="rail-wk-open" aria-expanded={job.open} onClick={() => actions.onToggleJob(job.key)}
-          aria-label={[job.open ? w.closeJob(job.title) : w.openJob(job.title, job.members.length), job.subBot ? w.ofSubBot(job.subBot.name) : "", meta].filter(Boolean).join(", ")}>
+          aria-label={[job.open ? w.closeJob(job.title) : w.openJob(job.title, job.members.length), subBot ? w.ofSubBot(subBot.name) : "", meta].filter(Boolean).join(", ")}>
           <span className="subagent-arrow" aria-hidden="true"><Icon name="turnDownRight" size={11} /></span>
           <StateMark state={state} viewed={false} />
           <span className="rail-wk-text">
@@ -90,7 +94,7 @@ function JobItem({ job, now, lang, actions }: { job: RailJob; now: number; lang:
               <span className="rail-wk-name">{job.title}</span>
               <span className="rail-wk-pips" aria-hidden="true">{job.members.map((item) => <span key={item.row.id} className={`rail-wk-pip ${item.state}`} />)}</span>
             </span>
-            <span className="rail-wk-meta"><SubBotTag subBot={job.subBot} /><span className="rail-wk-state">{parts.failed && <><span className="rail-wk-failed">{parts.failed}</span>{w.sep}</>}{parts.rest}</span></span>
+            <span className="rail-wk-meta"><SubBotTag subBot={subBot} /><span className="rail-wk-state">{parts.failed && <><span className="rail-wk-failed">{parts.failed}</span>{w.sep}</>}{parts.rest}</span></span>
           </span>
           <span className={`rail-wk-chevron${job.open ? " open" : ""}`} aria-hidden="true"><Icon name="chevronLeft" size={9} /></span>
         </button>
