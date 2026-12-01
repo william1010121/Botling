@@ -10,6 +10,7 @@
       "builtin-plugins|as-any": 54,
       "builtin-plugins|as-unknown-as": 56,
       "builtin-plugins|colon-any": 116,
+      "builtin-plugins|ts-expect-error": 1,
       "desktop/src|angle-any": 5,
       "desktop/src|as-any": 8,
       "desktop/src|as-unknown-as": 35,
@@ -17,7 +18,8 @@
       "desktop/test|angle-any": 68,
       "desktop/test|as-any": 585,
       "desktop/test|as-unknown-as": 227,
-      "desktop/test|colon-any": 898
+      "desktop/test|colon-any": 898,
+      "desktop/test|ts-expect-error": 9
     },
     "app-wiring": {},
     "bot-set-accessor": {},
@@ -39,11 +41,19 @@
       "core/server|compare": 3
     },
     "file-size": {
+      "bytes|Web/src/main.ts": 39768,
+      "bytes|desktop/src/core/bot/workers.ts": 61896,
+      "bytes|desktop/src/core/plugins/index.ts": 52044,
+      "bytes|desktop/src/core/plugins/registry.ts": 47007,
+      "bytes|desktop/src/core/prompt-arch/notes.ts": 47360,
       "lines|Web/src/main.ts": 813,
       "lines|desktop/src/core/bot/workers.ts": 982,
       "lines|desktop/src/core/plugins/index.ts": 873,
       "lines|desktop/src/core/plugins/registry.ts": 842,
       "lines|desktop/src/core/prompt-arch/notes.ts": 803,
+      "long-area|Web": 114,
+      "long-area|builtin-plugins": 200,
+      "long-area|desktop/src": 1166,
       "long|Web/src/artifacts.ts": 1,
       "long|Web/src/board-summary.ts": 1,
       "long|Web/src/component-frames.ts": 4,
@@ -380,6 +390,7 @@
       "long|desktop/src/server/store/index.ts": 3
     },
     "file-url": {},
+    "gate-table": {},
     "hasown-hint": {},
     "hex-colors": {
       "colors": 175
