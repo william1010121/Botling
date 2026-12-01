@@ -201,6 +201,91 @@ describe("Core-local message codec", () => {
   });
 });
 
+// Literal payloads: the parent hash is computed here, so a change to `inverse()` cannot hide behind encode/decode symmetry.
+const parentHashOf = (view: MessageView) => createHash("sha256").update(canonicalJson([codecBotId, view.id, 7, view])).digest("hex");
+const literalPayload = (view: MessageView, rest: Record<string, unknown> = {}) =>
+  canonicalJson({ version: 1, parent: parentHashOf(view), ...rest });
+function exactRecord(view: MessageView, payload: string): ChatRecord {
+  const decoded = decodeStoredMessage(messageParent(view), payload);
+  if (decoded.fidelity !== "exact") throw new Error("Expected an exact record");
+  return decoded.record;
+}
+
+describe("literal v1 payloads", () => {
+  it("held answers: a queued view's shown pick, answer and picks are never real without a residual", () => {
+    const choices = [{ label: "甲", recommended: false }];
+    const held = chatLine({ choices, pendingAnswer: { chosen: 0, to: "目的地" } });
+    const view: MessageView = {
+      ...messageView(held), queued: true, chosen: 0, answer: "甲", picks: [{ options: [0], other: null, skipped: false }],
+    };
+    const residual = { values: [["pendingAnswer", { chosen: 0, to: "目的地" }]] };
+    expect(encodeMessagePayload(messageParent(view), held)).toBe(literalPayload(view, residual));
+    const record = exactRecord(view, literalPayload(view, residual));
+    expect(record.pendingAnswer).toStrictEqual({ chosen: 0, to: "目的地" });
+    // Same view with no residual at all must not turn the held display into a real answer either.
+    for (const decoded of [record, exactRecord(view, literalPayload(view))]) {
+      for (const name of ["chosen", "answer", "picks"]) expect(Object.hasOwn(decoded, name), name).toBe(false);
+    }
+  });
+
+  it("restores every plainly reversible field from a zero-residual payload", () => {
+    const choices = [{ label: "甲", recommended: true }, { label: "乙", detail: "細", recommended: false, action: "allowOnce" as const }];
+    // Question options carry no `action` or `detail`: savedQuestions normalizes them, which would add a residual.
+    const options = [{ label: "是", recommended: true }, { label: "否", recommended: false }];
+    const original = chatLine({
+      role: "user", date: 1_000, turnID: "turn-1", state: "done", choices, chosen: 1, answer: "乙",
+      questions: [{ question: "Q", multiple: false, options }], picks: [{ options: [1] }],
+      ignoredAt: "2026-12-01T00:00:00.000Z", notDelivered: "目的地", permissionTool: "Read",
+      steps: [{ id: "s1", kind: "message", title: "t", failed: false, done: true, from: "user", at: 5 }],
+      interrupted: true, engine: "claude", attachments: [{ url: "https://example.invalid/a.png", kind: "image" }],
+      replyTo: "reply-1", replyPreview: "引", reactions: [{ emoji: "👍", actor: "me" }], to: "codex", via: "plugin",
+      seenBy: ["claude", "codex"], decisionID: "decision-1", sourceID: codecBotId,
+    });
+    // `notDelivered` is added by BotRecords' live context, not by messageView.
+    const view: MessageView = { ...messageView(original, { expires: 1_000 }), notDelivered: original.notDelivered };
+    const payload = literalPayload(view);
+    expect(encodeMessagePayload(messageParent(view), original)).toBe(payload);
+    expect(canonicalJson(exactRecord(view, payload))).toBe(canonicalJson(JSON.parse(JSON.stringify(original))));
+  });
+
+  it("separates absent from explicit null for an open question", () => {
+    const open = chatLine({ choices: [{ label: "甲", recommended: false }] });
+    const view = messageView(open);
+    expect(encodeMessagePayload(messageParent(view), open)).toBe(literalPayload(view));
+    expect(Object.keys(exactRecord(view, literalPayload(view))).sort()).toEqual(Object.keys(open).sort());
+    const nulls = JSON.parse(JSON.stringify({ ...open, chosen: null, answer: null })) as ChatRecord;
+    const residual = { values: [["answer", null], ["chosen", null]] };
+    expect(encodeMessagePayload(messageParent(view), nulls)).toBe(literalPayload(view, residual));
+    expect(exactRecord(view, literalPayload(view, residual))).toMatchObject({ chosen: null, answer: null });
+  });
+
+  it("fails closed on an empty or non-envelope payload; only null or undefined is view-only", () => {
+    const view = messageView(chatLine());
+    const parent = messageParent(view);
+    for (const bad of ["", "null", "[]", "{}", "0", '"x"', '{"version":1}']) {
+      expect(() => decodeStoredMessage(parent, bad), bad).toThrow("Invalid message payload");
+    }
+    expect(() => decodeStoredMessage(parent, JSON.stringify({ version: 1, parent: "0".repeat(64) })))
+      .toThrow("Message payload does not match its parent");
+    for (const none of [undefined, null]) {
+      const decoded = decodeStoredMessage(parent, none);
+      expect(decoded.fidelity).toBe("view-only");
+      expect(Object.hasOwn(decoded, "record")).toBe(false);
+    }
+  });
+
+  it("invalidation: the synthesized label is absent and the audit timestamp is a value", () => {
+    const invalidated = chatLine({ choices: [{ label: "甲", recommended: false }], questionInvalidatedAt: "2026-12-01T00:00:00.000Z" });
+    const view = messageView(invalidated);
+    expect(view.answer).toBe(NO_LONGER_NEEDED);
+    const residual = { absent: ["answer"], values: [["questionInvalidatedAt", invalidated.questionInvalidatedAt]] };
+    expect(encodeMessagePayload(messageParent(view), invalidated)).toBe(literalPayload(view, residual));
+    const record = exactRecord(view, literalPayload(view, residual));
+    expect(Object.hasOwn(record, "answer")).toBe(false);
+    expect(isOpenQuestion(record)).toBe(false);
+  });
+});
+
 describe("final fitted frame", () => {
   it.each(["message.added", "message.updated"] as const)("restores the source of a size-fitted %s", (kind) => {
     const limit = MESSAGE_TEXT_LIMIT * 4;
