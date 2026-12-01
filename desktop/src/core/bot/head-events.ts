@@ -561,6 +561,7 @@ export class HeadEvents {
     // Gone because of the network (or gone while waiting for it): its session and the subagents still
     // at work are picked up again when the network is back (1.x's `lostToNetwork`).
     const lostToNetwork = !exit.expected && !this.shuttingDown && (this.outage !== null || (exit.code !== 0 && mentionsConnectionError(exit.stderr)));
+    const workflowCrash = !exit.expected && !this.shuttingDown && !lostToNetwork;
     const cutOff = lostToNetwork ? this.inHeadSubagents.map((subagent) => subagent.id) : [];
     const lostSession = this.session.started ? this.session.sessionId : null;
     this.detach();
@@ -580,7 +581,7 @@ export class HeadEvents {
     let failedTurn = false;
     if (turn?.open && turn.head === head) {
       // A resume of a session claude (or Antigravity: its conversation is not found) no longer has: start a new session and send the message again, once.
-      if (!this.restartRecovery && (this.engine !== "agy" || isAgyConversationGone(exit.stderr)) && exit.silent && this.session.started && !turn.retried && !exit.expected && (turn.origin !== "tidy" || (turn.guest && this.engine === "agy")) && turn.origin !== "background") {
+      if (!lostToNetwork && !this.restartRecovery && (this.engine !== "agy" || isAgyConversationGone(exit.stderr)) && exit.silent && this.session.started && !turn.retried && !exit.expected && (turn.origin !== "tidy" || (turn.guest && this.engine === "agy")) && turn.origin !== "background") {
         this.log(`resuming session ${this.session.sessionId} failed (${why}: ${exit.stderr.slice(0, 200)}); starting a new session`);
         this.newSession();
         this.store.saveHead(this.session);
@@ -591,11 +592,11 @@ export class HeadEvents {
         void this.deliver(turn);
         return;
       }
-      if (!exit.expected && !this.shuttingDown) this.workflowCrashed();
+      if (workflowCrash) this.workflowCrashed();
       this.finishTurn(turn, "failed", `The agent exited (${why}) without finishing. ${exit.stderr.slice(-1_000)}`.trim());
       failedTurn = true;
     }
-    if (!failedTurn && !exit.expected && !this.shuttingDown) this.workflowCrashed();
+    if (!failedTurn && workflowCrash) this.workflowCrashed();
     const deferred = this.turns.takeBack();
     if (deferred?.open) this.finishTurn(deferred, "failed", `The agent exited (${why}) before it began this message.`);
     // What it left running in the background went with its process (a Claude worker is its own: it goes on past a restart).

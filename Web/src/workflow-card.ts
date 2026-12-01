@@ -89,7 +89,7 @@ export function workflowCard(view: WorkflowCardView, handlers: WorkflowCardHandl
   return card;
 }
 
-// PipelineRunner cards remain available until their retirement.
+// W6 removes the PipelineRunner cards.
 /** Steps by the wave they start in: a step waits for every step it needs, so a wave is what can run together. */
 function waves(steps: WorkflowReviewStep[]): WorkflowReviewStep[][] {
   const depth = new Map<string, number>();

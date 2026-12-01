@@ -253,3 +253,20 @@ it("fits the largest escaped workflow start on the core wire and rejects the rem
   fixture("up").check({ botling: "workflow", id, command: statusCommand, flush: true }, false);
   fixture("down").check({ botling: "workflowReply", id, panel: null }, false);
 });
+
+it("validates coordinator effort against its engine", () => {
+  const command = { type: "workflow.start", botId, goal: "Review", requestId: request };
+  const coordinator = { model: null, effort: "max" };
+  expect(WorkflowCommand.safeParse({ ...command, coordinator: { ...coordinator, engine: "claude" } }).success).toBe(true);
+  expect(WorkflowCommand.safeParse({ ...command, coordinator: { ...coordinator, engine: "codex" } }).success).toBe(false);
+});
+
+it("rejects core workflow commands on the legacy editor workflow channel", () => {
+  for (const command of [
+    { type: "workflow.start", botId, goal: "Review", requestId: request },
+    { type: "workflow.control", botId, subBotId: "workflow-child", action: "stop" },
+  ]) {
+    expect(WorkflowCommand.safeParse(command).success).toBe(true);
+    fixture("up").check({ botling: "workflow", id, command }, false);
+  }
+});

@@ -88,13 +88,19 @@ it.each(["native", "iframe"])("%s receives a source preview only in its original
 });
 
 
-it("dispatches /workflow once with the selected coordinator and rejects a send scoped to another chat", async () => {
+it("dispatches scoped workflow starts and deduplicates an in-flight workflow card control", async () => {
   const bot: BotView = { id: "B", name: "Bot", role: "manager", avatar: "square", folder: "/w", phase: "awake",
-    working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude"], job: null, subagentRows: [] };
+    working: false, approvals: 0, unread: 0, subagents: 0, problem: null, heads: ["claude", "codex"], job: null, subagentRows: [] };
+  const messageId = "workflow-card";
+  const child = { ...bot, id: "W", parent: "B", workflow: { startedAt: 1 } };
   const store = new WorkspaceStore(async (botId = "B") => ({
-    epoch: "e", seq: 1, bots: [bot, { ...bot, id: "C" }], imported: null, components: {},
+    epoch: "e", seq: 1, bots: [bot, { ...bot, id: "C" }, child], imported: null, components: {},
     plugins: { plugins: [], broken: [], host: { running: false, problem: null }, secretsProblem: null },
-    chat: { botId, messages: [], running: null, live: [], runs: [], heads: null },
+    chat: { botId, messages: [{
+      id: messageId, role: "notice", text: "Check results", time: "2026-12-02T00:00:00Z",
+      workflow: { subBotId: child.id, name: "Check results" },
+    }], running: null, live: [], runs: [],
+    heads: { engines: bot.heads, answerWith: "codex", rounds: null, handoffs: [], handoffsOn: false } },
   }));
   await store.select("B");
   const request = vi.fn(async (_command: Command) => ({ specs: [] }));
@@ -112,15 +118,19 @@ it("dispatches /workflow once with the selected coordinator and rejects a send s
   const root = createRoot(element);
   const requestID = "00000000-0000-4000-8000-000000000001";
   const coordinator = { engine: "codex", model: "sol", effort: "high" };
-  const send = async (botID: string, text: string) => {
-    const message = { botling: "action", action: { type: "send", botID, text, requestID, coordinator } };
+  const deliver = async (action: Record<string, unknown>) => {
+    const message = { botling: "action", action };
     expect(editorMessageAllowed("up", message)).toBe(true);
     await act(async () => ipc.get(EDITOR_CHANNEL.shell)!({}, { stamp, message }));
   };
+  const send = (botID: string, text: string) => deliver({ type: "send", botID, text, requestID, coordinator });
   try {
     await act(async () => root.render(createElement(ChatFrame, { client: { request } as unknown as Client,
       store, onAsk: vi.fn(), onSent: vi.fn(), onError: vi.fn() })));
     await act(async () => ipc.get(EDITOR_CHANNEL.bound)!({}, stamp));
+    expect(down).toContainEqual(expect.objectContaining({
+      botling: "state", state: expect.objectContaining({ workflowEnabled: true, workflowDefaultEngine: "codex" }),
+    }));
     request.mockClear();
     await send("B", "/workflow");
     expect(request).not.toHaveBeenCalled();
@@ -129,6 +139,19 @@ it("dispatches /workflow once with the selected coordinator and rejects a send s
     await send("B", "/workflow Check results");
     expect(request.mock.calls).toEqual([[{ type: "workflow.start", botId: "B", goal: "Check results", requestId: requestID, coordinator }]]);
     expect(down).toContainEqual({ botling: "composerResult", requestID, ok: true });
+
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    request.mockClear();
+    request.mockImplementationOnce(async () => { await held; return { specs: [] }; });
+    const stop = { type: "workflowCard", botID: "B", messageID: messageId, action: "stop" };
+    try {
+      await deliver(stop);
+      await deliver(stop);
+      expect(request.mock.calls).toEqual([[{ type: "workflow.control", botId: "B", subBotId: child.id, action: "stop" }]]);
+    } finally { await act(async () => release()); }
+    await deliver(stop);
+    expect(request).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => root.unmount());
     element.remove();

@@ -113,8 +113,8 @@ export function ChatFrame({ client, store, onError, onSent, onAsk, onOpenChat, a
     if (!current.subagent) {
       state.workflowEnabled = !WEB && canStartWorkflow(bot);
       if (state.workflowEnabled) state.workflowEfforts = EFFORTS_BY_ENGINE;
-      state.workflowDefaultEngine = state.answerWith?.chosen === "agy" || state.answerWith?.chosen === "codex"
-        ? state.answerWith.chosen : bot.heads[0];
+      const chosen = state.answerWith?.chosen;
+      state.workflowDefaultEngine = chosen === "claude" || chosen === "codex" || chosen === "agy" ? chosen : bot.heads[0];
       state.messages = withNewSince(state.messages, newSinceMark(leaveMarks.current[bot.id], state.messages), (id, text) => ({
         id, role: "divider", text, stamp: null, avatar: null, choices: null, chosen: null, answer: null, open: false,
         attachments: null, replyTo: null, replyPreview: null, openable: false, reactionEnabled: false }));

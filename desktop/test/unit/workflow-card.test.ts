@@ -20,6 +20,23 @@ it("distinguishes busy, waiting, idle and failed coordinators and renders a remo
     .toMatchObject({ state: "done", available: false, summary: "Result", workers: snapshot.workers });
 });
 
+it("uses the live worker rows after resume and withholds controls if the coordinator is unavailable", () => {
+  const worker = workflowCardFixtures.running.workers[1]!;
+  const record = { name: "Compare", subBotId: "child", summary: "Old run", snapshot: {
+    startedAt: 1, endedAt: 2, outcome: "completed", workers: workflowCardFixtures.done.workers,
+  } } as const;
+  const coordinator: Partial<BotView> = {
+    id: "child", parent: "parent", workflow: { startedAt: 1, lastActivityAt: 3 }, problem: null,
+    approvals: 0, working: false, subagentRows: [{ ...worker, unsettledAt: null, settled: false, prompt: "" }],
+  };
+  const view = (change: Partial<BotView> = {}) => workflowCardView(record, "Compare results", 1, "parent", [{ ...coordinator, ...change } as BotView]);
+  expect(view()).toMatchObject({ state: "running", available: true, workers: [worker], summary: undefined, endedAt: undefined });
+  expect(view({ problem: "Workspace unavailable" })).toMatchObject({ state: "unavailable", available: false });
+  expect(view({ subagentRows: [] }).state).toBe("idle");
+  expect(workflowCardView({ name: "Lost", subBotId: "missing" }, "", 1, "parent", []))
+    .toMatchObject({ state: "unavailable", available: false });
+});
+
 it("renders worker engine icons and offers the appropriate actions without a panel or approval", () => {
   const handlers = { open: vi.fn(), stop: vi.fn(), remove: vi.fn(), resume: vi.fn() };
   const running = workflowCard(workflowCardFixtures.running, handlers);

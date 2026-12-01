@@ -340,7 +340,7 @@ export interface SubagentHeaderView {
 export interface SubagentWaitingOn { kind: "command" | "monitor" | "agent" | "process" | "apiRetry" | "monitorRunning"; title: string; since: number; queued: number }
 
 export interface ChatState {
-  /** Desktop chat supports the app-owned PipelineRunner. */
+  /** This chat offers the Workflow coordinator model picker and the /workflow command. */
   workflowEnabled?: boolean;
   workflowDefaultEngine?: "claude" | "codex" | "agy";
   workflowEfforts?: Record<"claude" | "codex" | "agy", readonly string[]>;
