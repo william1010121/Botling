@@ -2,12 +2,16 @@
 // runs in its own BEGIN IMMEDIATE … COMMIT, so a crash during a migration leaves the previous version intact.
 // A migration is never edited once released: add the next one.
 import { randomUUID } from "node:crypto";
+import { unreferencedTablesMigration } from "./migrations/v16-unreferenced-tables";
 import type { Db } from "./sqlite";
 
 export interface Migration {
   version: number;
   description: string;
-  up(db: Db): void;
+  /** Allows startup at the existing version if only deferrable migrations need a pre-migration backup. */
+  deferOnBackupFailure?: true;
+  /** Return false to roll back this step and retry it on the next open. */
+  up(db: Db): void | false;
 }
 
 const V1 = `
@@ -370,6 +374,7 @@ export const MIGRATIONS: readonly Migration[] = [
       db.exec(V15);
     },
   },
+  unreferencedTablesMigration,
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
@@ -399,7 +404,10 @@ export function migrate(db: Db, migrations: readonly Migration[] = MIGRATIONS): 
     if (migration.version <= from) continue;
     db.exec("BEGIN IMMEDIATE");
     try {
-      migration.up(db);
+      if (migration.up(db) === false) {
+        db.exec("ROLLBACK");
+        break;
+      }
       db.prepare("INSERT INTO meta (key, value) VALUES ('schemaVersion', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
         .run(String(migration.version));
       db.exec("COMMIT");

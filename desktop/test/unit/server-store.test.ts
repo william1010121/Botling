@@ -102,16 +102,16 @@ describe("settings (v1 §7.2)", () => {
 });
 
 describe("schema and migrations (v1 §7.3)", () => {
-  it("creates every table of §7.3 and the meta ids on a fresh data folder", async () => {
+  it("creates the current tables and meta ids on a fresh data folder without a retired table archive", async () => {
     const store = await open();
     expect(store.migrated).toEqual(MIGRATIONS.map((m) => m.version));
+    expect(readdirSync(store.dataDir).filter((name) => name.startsWith("server.db.unreferenced-tables-"))).toEqual([]);
     const reader = store.openReader();
     try {
       const tables = reader.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all().map((r) => r.name);
       expect(tables).toEqual([
-        "bots", "cancels", "cards", "chunk_cache", "content", "content_aliases", "content_meta", "content_names", "content_refs", "effects", "entries", "forwarddead", "forwardq", "fulltext", "fwdcancels", "grants", "import_ids",
-        "lists", "media_jobs", "messages", "meta", "myorigins", "peer_content", "peer_content_lines", "peer_content_refs", "peerlog_entries", "peerlogs", "prefs", "receipts", "retired", "roster", "rows", "slot_results", "slots", "streams",
-        "variants",
+        "bots", "cancels", "cards", "content", "content_aliases", "content_names", "content_refs", "effects", "entries",
+        "fulltext", "lists", "messages", "meta", "myorigins", "receipts", "retired", "rows", "slot_results", "slots", "streams",
       ]);
       expect(schemaVersion(reader)).toBe(LATEST_SCHEMA_VERSION);
     } finally {
@@ -168,6 +168,26 @@ describe("schema and migrations (v1 §7.3)", () => {
     } finally {
       db.close();
     }
+  });
+
+  it("rolls back a deferred step, starts at the previous version and leaves later steps pending", async () => {
+    const dir = tempDir();
+    const base = MIGRATIONS.slice(0, 1);
+    await (await openServerStore(dir, { migrations: base })).close();
+    const deferred: Migration = {
+      version: 2, description: "defers after beginning work", deferOnBackupFailure: true,
+      up(db) { db.exec("CREATE TABLE half (a)"); return false; },
+    };
+    const later: Migration = {
+      version: 3, description: "must wait for v2", up: (db) => db.exec("CREATE TABLE later (a)"),
+    };
+    const store = await open(dir, { migrations: [...base, deferred, later] });
+    expect(store.migrated).toEqual([]);
+    expect(store.meta("schemaVersion")).toBe("1");
+    const db = store.openReader();
+    try {
+      expect(db.prepare("SELECT name FROM sqlite_schema WHERE name IN ('half', 'later')").all()).toEqual([]);
+    } finally { db.close(); }
   });
 
   it("refuses a file from a newer schema", async () => {
