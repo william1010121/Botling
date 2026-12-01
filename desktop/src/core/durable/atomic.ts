@@ -11,6 +11,7 @@
 import { closeSync, fsyncSync, openSync, readFileSync, renameSync, unlinkSync, writeSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { dirname, basename, join } from "node:path";
 import { randomBytes } from "node:crypto";
+import { ignore } from "../error-text";
 
 export const BOOT_ID = `${process.pid}-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`;
 
@@ -36,13 +37,13 @@ export function writeFileAtomic(file: string, text: string): void {
       writeSync(fd, text);
       fsyncSync(fd);
     } catch (error) {
-      try { closeSync(fd); } catch { /* Preserve the write or fsync error. */ }
+      try { closeSync(fd); } catch (closeError) { ignore("atomic-write: close after failure", closeError); }
       throw error;
     }
     closeSync(fd);
     replaceFile(temp, file);
   } catch (error) {
-    try { rmSync(temp, { force: true }); } catch { /* Preserve the original error. */ }
+    try { rmSync(temp, { force: true }); } catch (removeError) { ignore("atomic-write: remove temp", removeError); }
     throw error;
   }
   fsyncDir(dir);
