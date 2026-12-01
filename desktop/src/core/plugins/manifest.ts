@@ -1,76 +1,20 @@
-// A plugin's package.json (npm's format with a `ccb` field, like a VS Code extension) and the check
-// 1.x runs on it (`PluginRegistry.check`, `ccb plugin check` without the browser parts), ported from
-// Plugins.swift: the same problems, worded the same, and the same npm semver ranges for `engines.ccb`.
-// `readManifest` is the 3.x reading (plugin-platform.md §3.1): the `botling` field or the older `ccb`
-// one, as one shape with its contributions (contributions.ts). Loading still goes by `ccb` alone.
+// Installation decodes `ccb` and keeps Plugins.swift's diagnostics and npm engine ranges.
+// readManifest projects either `botling` or `ccb` into one shape (plugin-platform.md §3.1).
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, relative, isAbsolute } from "node:path";
 import { z } from "zod";
 import { legacyKey } from "../../contract/shortcuts";
-import { contributionApi, insidePlugin, readContributions, type Contribution, type FolderView } from "./contributions";
+import { contributionApi, insidePlugin, isManifestObject, manifestFields, readContributions, type Contribution, type FolderView } from "./contributions";
 
 export type { FolderView } from "./contributions";
 
 export type JSONValue = null | boolean | number | string | JSONValue[] | { [key: string]: JSONValue };
 
-export interface PluginSetting {
-  /** boolean, enum, string or number. */
-  type: string;
-  default?: JSONValue;
-  title: string;
-  options?: string[];
-  /** Kept sealed (Electron safeStorage), never shown or sent to a page. */
-  secret?: boolean;
-  /** For a secret: the environment variable bots get it in (MCP servers read it). */
-  env?: string;
-  /** Set somewhere else in Botling (a built-in plugin's settings on the Settings page), not in the Plugins page. */
-  hidden?: boolean;
-}
-
-/**
- * `contributes.componentTokens`: CSS variables this plugin sets in every component frame (Web/src/component-tokens.ts), chosen by one of
- * its own settings: `sets[<the setting's value>]` is the token set in effect (names `--ccb-…`, values short CSS values); a value with
- * no set adds nothing. The core ships none of its own.
- */
-export interface PluginComponentTokens { setting: string; sets: Record<string, Record<string, string>> }
-
-export interface PluginCommand { id: string; title: string; key?: string }
-export interface PluginPanel { id: string; title: string; icon?: string }
-
-export interface PluginManifest {
-  name: string;
-  displayName?: string;
-  version: string;
-  description?: string;
-  license?: string;
-  engines?: Record<string, string>;
-  scripts?: Record<string, string>;
-  ccb?: {
-    permissions?: string[];
-    /** The web part's bundled ES module. */
-    web?: string;
-    /** The program part, run in the plugin host. */
-    host?: string;
-    styles?: string[];
-    /**
-     * The server data this plugin writes (M7-04a, v1 §23 step 4), e.g. `["note"]`: read from every package.json (a wrong entry is
-     * dropped), honoured only for a plugin shipped with Botling (`plugin-owns.ts`): a library plugin that names it owns nothing.
-     */
-    owns?: string[];
-    /** A Claude Code plugin folder handed to bots with --plugin-dir. */
-    claude?: string;
-    contributes?: {
-      commands?: PluginCommand[];
-      settings?: Record<string, PluginSetting>;
-      /** A folder of components (`<name>/template.html` and `about.md`). */
-      components?: string;
-      /** CSS variables pushed into every component frame, by one of this plugin's settings (`PluginComponentTokens`). */
-      componentTokens?: PluginComponentTokens;
-      /** Pages drawn by the web part (`ccb.panels.register`). */
-      panels?: PluginPanel[];
-    };
-  };
-}
+export type PluginSetting = z.output<typeof setting>;
+export type PluginComponentTokens = z.output<typeof componentTokens>;
+export type PluginCommand = z.output<typeof pluginCommand>;
+export type PluginPanel = z.output<typeof pluginPanel>;
+export type PluginManifest = z.output<typeof installManifest>;
 
 export const title = (manifest: PluginManifest) => manifest.displayName ?? manifest.name;
 
@@ -109,30 +53,22 @@ export const ENGINE_RANGE = `^${API_VERSION.major}.0.0`;
 
 // The install gate reports the first structural error, in field declaration order.
 class DecodeError extends Error {}
-const manifestObject = z.custom<Record<string, unknown>>((value) => !!value && typeof value === "object" && !Array.isArray(value));
-const isObject = (value: unknown): value is Record<string, unknown> => manifestObject.safeParse(value).success;
 const textValue = z.string();
 const textList = z.array(textValue);
+const booleanValue = z.boolean();
+const numberValue = z.custom<number>((value) => typeof value === "number");
 const requiredText = z.string({ error: (issue) => issue.input == null ? "missing" : undefined });
 const kernelName = textValue.regex(/^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/);
-
-function fields<S extends z.ZodRawShape>(shape: S) {
-  return z.preprocess((value) => {
-    const object = manifestObject.safeParse(value);
-    return object.success ? Object.fromEntries(Object.entries(object.data).filter(([, entry]) => entry != null)) : value;
-  }, z.object(shape));
-}
 
 /** JSON dictionaries validate in input order, including own keys Zod records skip. */
 function dictionary<T>(item: z.ZodType<T>, { required = false, omitProto = false } = {}) {
   return z.unknown().transform((raw, ctx): Record<string, T> => {
-    const parsed = manifestObject.safeParse(raw);
-    if (!parsed.success) {
+    if (!isManifestObject(raw)) {
       ctx.issues.push({ code: "custom", input: raw, message: required && raw == null ? "missing" : "wrong type" });
       return z.NEVER;
     }
     const entries: [string, T][] = [];
-    for (const [key, value] of Object.entries(parsed.data)) {
+    for (const [key, value] of Object.entries(raw)) {
       const result = item.safeParse(value);
       if (!result.success) {
         const issue = result.error.issues[0]!;
@@ -147,44 +83,54 @@ function dictionary<T>(item: z.ZodType<T>, { required = false, omitProto = false
 
 const optionalText = textValue.optional();
 const optionalTexts = textList.optional();
-const optionalFlag = z.boolean().optional();
-const setting = fields({
+const optionalFlag = booleanValue.optional();
+const setting = manifestFields({
   type: requiredText,
   title: requiredText,
   default: z.custom<JSONValue>().optional(), // Already decoded by JSON.parse. Preserve the value verbatim.
   options: optionalTexts,
+  /** Kept sealed, never shown or sent to a page. */
   secret: optionalFlag,
+  /** Environment variable made available to the bot. */
   env: optionalText,
+  /** Set elsewhere in Botling and omitted from the Plugins page. */
   hidden: optionalFlag,
 });
 const token = z.union([textValue, z.number().transform(String)]);
-const componentTokens = fields({
+/** CSS variables pushed into component frames, keyed by a value of this plugin’s setting. */
+const componentTokens = manifestFields({
   sets: dictionary(dictionary(token), { required: true, omitProto: true }),
   setting: requiredText,
 }).transform(({ setting, sets }) => ({ setting, sets }));
 const command = { id: requiredText, title: requiredText };
-const ccbManifest = fields({
+const pluginCommand = manifestFields({ ...command, key: optionalText });
+const pluginPanel = manifestFields({ ...command, icon: optionalText });
+const ccbManifest = manifestFields({
   permissions: optionalTexts,
+  /** The page's bundled ES module. */
   web: optionalText,
+  /** The program the plugin host runs. */
   host: optionalText,
+  /** Claude Code plugin folder passed to bots. */
   claude: optionalText,
   styles: optionalTexts,
+  /** Read from all manifests; honored by plugin-owns.ts only for shipped plugins. */
   owns: z.unknown().transform((input) => {
     if (!Array.isArray(input)) return undefined;
     return [...new Set(input.filter((name): name is string => kernelName.safeParse(name).success))];
   }).optional(),
-  contributes: fields({
-    commands: z.array(fields({ ...command, key: optionalText })).optional(),
+  contributes: manifestFields({
+    commands: z.array(pluginCommand).optional(),
     settings: dictionary(setting, { omitProto: true }).optional(),
     componentTokens: componentTokens.optional(),
     components: optionalText,
-    panels: z.array(fields({ ...command, icon: optionalText })).optional(),
+    panels: z.array(pluginPanel).optional(),
   }).optional(),
 }).transform((parsed) => {
   if (parsed.owns === undefined) delete parsed.owns;
   return parsed;
 });
-const installManifest = fields({
+const installManifest = manifestFields({
   name: requiredText,
   version: requiredText,
   displayName: optionalText,
@@ -392,19 +338,19 @@ export function checkPluginIssues(folder: string, origin: PluginOrigin = "incomi
     const value = setting.default;
     switch (setting.type) {
       case "boolean":
-        if (value !== undefined && typeof value !== "boolean") add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default must be true or false.`);
+        if (value !== undefined && !booleanValue.safeParse(value).success) add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default must be true or false.`);
         break;
       case "enum": {
         const options = setting.options ?? [];
         if (!options.length) add("SETTING_ENUM_NO_OPTIONS", `Setting "${key}" is an enum and needs options.`);
-        if (value !== undefined && !(typeof value === "string" && options.includes(value))) add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default is not one of the options.`);
+        if (value !== undefined && !(options.some((option) => option === value))) add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default is not one of the options.`);
         break;
       }
       case "string":
-        if (value !== undefined && typeof value !== "string") add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default must be text.`);
+        if (value !== undefined && !textValue.safeParse(value).success) add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default must be text.`);
         break;
       case "number":
-        if (value !== undefined && typeof value !== "number") add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default must be a number.`);
+        if (value !== undefined && !numberValue.safeParse(value).success) add("SETTING_DEFAULT_INVALID", `Setting "${key}": the default must be a number.`);
         break;
       default:
         add("SETTING_TYPE_INVALID", `Setting "${key}": type "${setting.type}" must be boolean, enum, string or number.`);
@@ -448,8 +394,9 @@ export function checkPlugin(folder: string, origin: PluginOrigin = "incoming"): 
   return checkPluginIssues(folder, origin).map((issue) => issue.message);
 }
 
-// ---------------------------------------------------------------------------------------------
 // Manifest v3: `botling` (or `ccb`, read as it works today) into one shape. Nothing loads by it yet.
+
+const activation = z.enum(["startup", "lazy"]);
 
 export interface ManifestRead {
   /** The field it was read from; null when it has neither. */
@@ -480,46 +427,44 @@ export interface ManifestRead {
 /** Reads a package.json (`botling` wins over `ccb` when it has both); never throws, says what is wrong instead. */
 export function readManifest(value: unknown, folder: FolderView): ManifestRead {
   const read: ManifestRead = { format: null, name: "", version: "", styles: [], activation: "lazy", capabilities: [], contributions: [], problems: [], warnings: [] };
-  if (!isObject(value)) return { ...read, problems: ["package.json is not a JSON object."] };
+  if (!isManifestObject(value)) return { ...read, problems: ["package.json is not a JSON object."] };
   const problems = read.problems;
-  const text = (object: Record<string, unknown>, key: string, label = key) => {
-    const v = object[key];
-    if (v == null) return undefined;
-    if (typeof v === "string") return v;
+  const fieldValue = <T>(object: Record<string, unknown>, key: string, schema: z.ZodType<T>, label = key): T | undefined => {
+    const value = Object.hasOwn(object, key) ? object[key] : undefined;
+    if (value == null) return undefined;
+    const result = schema.safeParse(value);
+    if (result.success) return result.data;
     problems.push(`${label} has the wrong type.`);
     return undefined;
   };
-  const texts = (object: Record<string, unknown>, key: string, label: string) => {
-    const v = object[key];
-    if (v == null) return [];
-    if (Array.isArray(v) && v.every((item) => typeof item === "string")) return v as string[];
-    problems.push(`${label} has the wrong type.`);
-    return [];
-  };
+  const text = (object: Record<string, unknown>, key: string, label = key) => fieldValue(object, key, textValue, label);
   read.name = text(value, "name") ?? "";
   read.version = text(value, "version") ?? "";
   if (!read.name) problems.push("name is missing.");
   if (!read.version) problems.push("version is missing.");
   for (const key of ["displayName", "publisher"] as const) { const v = text(value, key); if (v !== undefined) read[key] = v; }
-  const engines = isObject(value.engines) ? value.engines : {};
+  const engines = isManifestObject(value.engines) ? value.engines : {};
   const engine = text(engines, "botling", "engines.botling") ?? text(engines, "ccb", "engines.ccb");
   if (engine !== undefined) read.engine = engine;
   const format = value.botling != null ? "botling" : value.ccb != null ? "ccb" : null;
   if (!format) { problems.push("The botling field is missing."); return read; }
   read.format = format;
-  const field = value[format];
-  if (!isObject(field)) { problems.push(`${format} has the wrong type.`); return read; }
+  const field = format === "botling" ? value.botling : value.ccb;
+  if (!isManifestObject(field)) { problems.push(`${format} has the wrong type.`); return read; }
   const old = format === "ccb";
   const main = text(field, old ? "host" : "main", `${format}.${old ? "host" : "main"}`);
   const web = old ? text(field, "web", "ccb.web") : undefined;
   const chat = old ? web : text(field, "chat", "botling.chat");
   const ui = old ? web : text(field, "ui", "botling.ui");
   Object.assign(read, main !== undefined ? { main } : {}, chat !== undefined ? { chat } : {}, ui !== undefined ? { ui } : {});
-  read.styles = texts(field, "styles", `${format}.styles`);
-  read.capabilities = texts(field, old ? "permissions" : "capabilities", old ? "ccb.permissions" : "botling.capabilities");
+  read.styles = fieldValue(field, "styles", textList, `${format}.styles`) ?? [];
+  read.capabilities = fieldValue(field, old ? "permissions" : "capabilities", textList, old ? "ccb.permissions" : "botling.capabilities") ?? [];
   if (old) read.activation = "startup";
-  else if (field.activation === "startup" || field.activation === "lazy") read.activation = field.activation;
-  else if (field.activation != null) problems.push(`botling.activation must be "lazy" or "startup".`);
+  else if (field.activation != null) {
+    const parsed = activation.safeParse(field.activation);
+    if (parsed.success) read.activation = parsed.data;
+    else problems.push(`botling.activation must be "lazy" or "startup".`);
+  }
   let claude = text(field, "claude", `${format}.claude`);
   if (claude !== undefined && !insidePlugin(claude)) { problems.push(`claude "${claude}" must be a relative path inside the plugin folder.`); claude = undefined; }
   const contributes = readContributions(read.name, field.contributes, claude, !old, folder);
@@ -529,7 +474,6 @@ export function readManifest(value: unknown, folder: FolderView): ManifestRead {
   return read;
 }
 
-// ---------------------------------------------------------------------------------------------
 // The plugin kernel's fields (kernel step 1; Web/src/plugin-kernel): `kernel`, `provides`, `requires`, `uses` in the
 // `botling` field (or the older `ccb` one, as readManifest picks it). Read for built-in plugins only: a third-party
 // manifest may carry them and loads as before with them ignored (the public Plugin API stays 2.7). Nothing here adds to
@@ -545,6 +489,7 @@ export interface KernelFields {
 
 /** The highest kernel field version this Botling reads. */
 export const KERNEL_FIELDS_VERSION = 1;
+const kernelVersion = z.literal(KERNEL_FIELDS_VERSION);
 
 /**
  * The kernel fields of a package.json: null for a third-party plugin (ignored), for a built-in without `kernel`, or for
@@ -553,19 +498,19 @@ export const KERNEL_FIELDS_VERSION = 1;
  */
 export function readKernelFields(value: unknown, builtIn: boolean): { fields: KernelFields | null; problems: string[] } {
   const problems: string[] = [];
-  if (!builtIn || !isObject(value)) return { fields: null, problems };
+  if (!builtIn || !isManifestObject(value)) return { fields: null, problems };
   const format = value.botling != null ? "botling" : value.ccb != null ? "ccb" : null;
-  const field = format ? value[format] : null;
-  if (!format || !isObject(field) || field.kernel == null) return { fields: null, problems };
-  if (field.kernel !== KERNEL_FIELDS_VERSION) {
+  const field = format === "botling" ? value.botling : value.ccb;
+  if (!format || !isManifestObject(field) || field.kernel == null) return { fields: null, problems };
+  if (!kernelVersion.safeParse(field.kernel).success) {
     problems.push(`${format}.kernel must be ${KERNEL_FIELDS_VERSION}.`);
     return { fields: null, problems };
   }
   const names = (group: string, key: string): string[] => {
-    const object = field[group];
+    const object = Object.hasOwn(field, group) ? field[group] : undefined;
     if (object == null) return [];
-    if (!isObject(object)) { problems.push(`${format}.${group} has the wrong type.`); return []; }
-    const list = object[key];
+    if (!isManifestObject(object)) { problems.push(`${format}.${group} has the wrong type.`); return []; }
+    const list = Object.hasOwn(object, key) ? object[key] : undefined;
     if (list == null) return [];
     if (!Array.isArray(list)) { problems.push(`${format}.${group}.${key} has the wrong type.`); return []; }
     const out: string[] = [];
@@ -596,7 +541,6 @@ export function diskFolder(root: string): FolderView {
   };
 }
 
-// ---------------------------------------------------------------------------------------------
 // npm semver ranges, enough for `engines.ccb` (`SemverRange`): `||` alternatives of comparators that
 // must all hold; `^`, `~`, x-ranges, hyphen ranges. Pre-release tags are not supported.
 

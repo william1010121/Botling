@@ -113,3 +113,37 @@ it("keeps the image and prompt slot caps at their exact boundaries", () => {
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it("ignores unknown fields on known objects and diagnoses unknown menu slots", () => {
+  const root = mkdtempSync(join(tmpdir(), "plugin-manifest-unknown-"));
+  try {
+    const raw = {
+      name: "sample", version: "1.0.0", engines: { ccb: "^2.0.0" }, metadata: { label: "ignored" },
+      ccb: {
+        metadata: "ignored",
+        contributes: {
+          commands: [{ id: "sample.go", title: "Go", metadata: "ignored" }],
+          menus: { "bot/context": { command: "sample.go", metadata: "ignored" }, other: { command: "sample.go" } },
+        },
+      },
+    };
+    writeFileSync(join(root, "package.json"), JSON.stringify(raw));
+    expect(loadPlugin(root)).toStrictEqual({
+      ok: true,
+      manifest: {
+        name: "sample", version: "1.0.0", engines: { ccb: "^2.0.0" },
+        ccb: { contributes: { commands: [{ id: "sample.go", title: "Go" }] } },
+      },
+    });
+    const result = readManifest(raw, diskFolder(root));
+    expect(result.contributions).toStrictEqual([
+      { kind: "command", plugin: "sample", id: "sample.go", title: "Go" },
+      { kind: "menu", plugin: "sample", menu: "bot/context", command: "sample.go" },
+    ]);
+    expect(result.problems).toEqual([
+      'Menu "other" is not one of message/context, bot/context, composer/plus, commandPalette, message/preview, browser/tab, chat/link (skipped; the rest of the plugin loads).',
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
