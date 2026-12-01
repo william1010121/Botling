@@ -20,7 +20,7 @@ text match on comment-stripped source (`lib.mjs` `stripComments`), keyed by the 
   `ui-zoom-first`, `chat-iframe-allow`, `discuss-wiring`, `chat-style-wired`, `chat-regather`, `bot-settings-relay`, `column-order`,
   `browser-tab-address`, `chat-header-views`, `composer-bar-view`.
 - `main-wiring`: `hidden-app-first`, `settings-after-core-start`, `paint-chain`, `traffic-light`, `harden-owned`, `window-show-false`,
-  `main-v3-electron-free`.
+  `main-v3-electron-free`, `startup-plan-input`, `startup-before-ready`, `startup-secure-scheme`.
 - `app-wiring`: `md-link-preview`, `note-dock`, `plugin-host-status`, `report-viewer-bubble`, `workers-header`, `chat-style-row`.
 - `file-url`: `file-mention` (allowlist in the rule), `chat-csp`. `pure-files`: browser-safe files import no Node.
 

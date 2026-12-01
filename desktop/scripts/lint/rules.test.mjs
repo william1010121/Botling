@@ -127,16 +127,44 @@ test("main-wiring: the app chat navigation uses the guard and real Electron inpu
 });
 
 test("main-wiring: startup order, paint chain, hardening, windows", () => {
+  const startup = "desktop/src/main/startup.ts";
   assert.deepEqual(keysAfter("main-wiring", M, without(["configureHiddenApp(app);", ""])), ["hidden-app-first"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(["app.whenReady().then(async () => {", 'app.whenReady().then(async () => {\n  void core.call({ type: "settings.get" });'])), ["settings-after-core-start"]);
+  assert.deepEqual(keysAfter("main-wiring", startup, without(["  core.start();", "  applySavedSettings();\n  core.start();"])), ["settings-after-core-start"]);
+  assert.deepEqual(keysAfter("main-wiring", M, without(["    applySavedSettings,", '    applySavedSettings: () => core.call({ type: "settings.get" }),'])), ["settings-after-core-start"]);
   assert.deepEqual(keysAfter("main-wiring", M, without(["window.setBackgroundColor(color)", "window.noop(color)"])), ["paint-chain"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(['nativeTheme.on("updated", paintBackgrounds)', "void 0"])), ["paint-chain"]);
+  assert.deepEqual(keysAfter("main-wiring", startup, without(['nativeTheme.on("updated", paintBackgrounds)', "void 0"])), ["paint-chain"]);
   assert.deepEqual(keysAfter("main-wiring", M, without(["background:()=>windowBackground(appDark())", "background:()=>'#000'"])), ["paint-chain"]);
   assert.deepEqual(keysAfter("main-wiring", M, without(['? "hiddenInset"', '? "default"'])), ["traffic-light"]);
   assert.deepEqual(keysAfter("main-wiring", M, append("win.setWindowButtonPosition({ x: 1, y: 1 });")), ["traffic-light"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main/browser-host.ts", append("const o = { trafficLightPosition: { x: 1, y: 1 } };")), ["traffic-light"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(["owned: ownedContents(contents)", "owned: true"])), ["harden-owned"]);
-  assert.deepEqual(keysAfter("main-wiring", M, without(["backgroundColor: windowBackground(appDark()), show: false,", "backgroundColor: windowBackground(appDark()),"])), ["window-show-false"]);
+  assert.deepEqual(keysAfter("main-wiring", startup, without(["owned: ownedContents(contents)", "owned: true"])), ["harden-owned"]);
+  const planInputs = [
+    ["    session,", "    session: { defaultSession: undefined },"],
+    ["    hardenSession,", "    hardenSession: () => {},"],
+    ["    serveApp,", "    serveApp: () => {},"],
+    ["    startShot: shotMode ? startShot : undefined,", "    startShot: undefined,"],
+    ["    core,", "    core: { start() {} },"],
+    ["if (!mainWindow) createWindow();", "createWindow();"],
+    ["assign: (writer) => { traceWriter = writer; },", "assign: () => {},"],
+  ];
+  for (const edit of planInputs) {
+    assert.deepEqual(keysAfter("main-wiring", M, without(edit)), ["startup-plan-input"], edit[0]);
+  }
+  assert.deepEqual(keysAfter("main-wiring", M, without(
+    ["const hardenSession = createSessionHardener(ownedContents, permissionAllowed, note);"],
+    ["    hardenSession,", "    hardenSession: createSessionHardener(ownedContents, permissionAllowed, note),"],
+  )), []);
+  const afterReady = 'app.on("second-instance", () => {';
+  for (const registration of [
+    "if (!shotMode && !app.requestSingleInstanceLock({ dataDir })) {\n  app.quit();\n}",
+    "installShellStorageIpc(ipcMain, dataDir, fromAppFrame);",
+    'protocol.registerSchemesAsPrivileged([\n  { scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true } },\n  { scheme: "botling-card", privileges: { standard: true, secure: true } },\n  { scheme: "botling-chat", privileges: { standard: true, secure: true } },\n]);',
+  ]) {
+    assert.deepEqual(keysAfter("main-wiring", M, without([registration], [afterReady, registration + "\n" + afterReady])), ["startup-before-ready"]);
+  }
+  assert.deepEqual(keysAfter("main-wiring", M, without(['scheme: "app", privileges: { standard: true, secure: true,', 'scheme: "app", privileges: { standard: true, secure: false,'])), ["startup-secure-scheme"]);
+  assert.deepEqual(keysAfter("main-wiring", startup, without(["show: false", "show: true"])), ["window-show-false"]);
+  assert.deepEqual(keysAfter("main-wiring", M, append("new BrowserWindow({ show: true });")), ["window-show-false"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append('import "../main/main";')), ["main-v3-electron-free"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append("const w = BrowserWindow;")), ["main-v3-electron-free"]);
   assert.deepEqual(keysAfter("main-wiring", "desktop/src/main-v3/main.ts", append('const lazy = require("../main/hidden-mode");')), []);
