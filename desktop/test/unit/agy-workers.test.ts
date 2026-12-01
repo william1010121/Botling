@@ -15,10 +15,10 @@ const toolResult=(id:string,output:string,failed:boolean):StreamItem=>({kind:'to
 const settle=()=>new Promise<void>(r=>setImmediate(r));
 afterEach(async()=>{for(const m of managers.splice(0))await m.close();});
 function harness(home=mkdtempSync(join(tmpdir(),'botling-agy-workers-')),resume=false, onStart?: () => void, workerEngine?: AgyConfig["workerEngine"]){
- const events:any[]=[],reports:any[]=[],starts:{config:AgyConfig,h:HeadHandlers,sent:any[],answers:any[],stopped:boolean,cleanup?:Promise<void>,cleanupError?:boolean,offered:{id:string,text:string}[],deliver():void}[]=[];
+ const events:any[]=[],reports:any[]=[],starts:{config:AgyConfig,h:HeadHandlers,sent:any[],answers:any[],stopped:boolean,terminations:number,cleanup?:Promise<void>,cleanupError?:boolean,offered:{id:string,text:string}[],deliver():void}[]=[];
  const m=new AgyWorkers({command:'not-executed',cwd:home,acpHome:home,sessionId:'owner',resume,workerEngine,systemPrompt:'You are the coordinator',workerInstructions:'Execution fixture context'},i=>events.push(i),(id,text)=>reports.push({id,text}),(config,h)=>{
-  const state:(typeof starts)[number]={config,h,sent:[],answers:[],stopped:false,offered:[],deliver(){}};starts.push(state);
-  const head:AgyWorkerHead={start(){onStart?.();},send(...args){state.sent.push(args);},answer(...args){state.answers.push(args);},async terminate(){state.stopped=true;await state.cleanup;if(state.cleanupError)throw Error("fixture cleanup failed");return {killed:[],forced:false};}};return head;
+  const state:(typeof starts)[number]={config,h,sent:[],answers:[],stopped:false,terminations:0,offered:[],deliver(){}};starts.push(state);
+  const head:AgyWorkerHead={start(){onStart?.();},send(...args){state.sent.push(args);},answer(...args){state.answers.push(args);},async terminate(){state.stopped=true;state.terminations++;await state.cleanup;if(state.cleanupError)throw Error("fixture cleanup failed");return {killed:[],forced:false};}};return head;
  });managers.push(m);return {m,events,reports,starts,home};
 }
 it('worker tools launch only dedicated ACP sessions and forward permission/refusal/report identity',async()=>{
@@ -57,12 +57,34 @@ it('a worker\'s agy session, named after its opening items, reaches its row (and
 
 it('durably queues correlated reports until the matching run is acknowledged',async()=>{
  const h=harness(),a=await h.m.tool('app_handoff',{instructions:'task'}),w=h.starts[0]!;
+ let finishCleanup!:()=>void;w.cleanup=new Promise<void>(resolve=>{finishCleanup=resolve;});
  w.h.onItem({kind:'init',sessionId:'11111111-2222-4333-8444-555555555555'});
- w.h.onItem({kind:'result',ok:true,text:'verified report',error:'',subtype:'end_turn'});await h.m.close();
- const restored=harness(h.home,true);expect(restored.starts).toEqual([]);expect(restored.reports[0].id).toBe(a.task_id);
+ w.h.onItem({kind:'result',ok:true,text:'verified report',error:'',subtype:'end_turn'});
+ const closing=h.m.close();
+ finishCleanup();await closing;
+ expect(w.terminations).toBe(1);
+ expect(h.reports).toEqual([]);
+ const restored=harness(h.home,true);expect(restored.starts).toEqual([]);
+ expect(restored.reports).toEqual([{id:a.task_id,text:expect.stringContaining('verified report')}]);
+ expect(restored.reports[0].text).toContain('run="1" engine="agy" status="completed"');
  restored.m.finishReport(a.task_id,99,true);expect(restored.m.completionDependencies[0]?.state).toBe('reportQueued');
  expect(restored.m.beginReport(a.task_id,1)).toBe(true);await restored.m.tool('app_task_checkpoint',{task_id:a.task_id,run:1,outcome:'blocked',evidence:'fixture report reviewed; next authorized step explicit'});expect(restored.m.completionDependencies).toEqual([]);
  const again=harness(h.home,true);expect(again.reports).toEqual([]);
+});
+
+it('retains a failed terminal cleanup when shutdown overlaps it',async()=>{
+ const h=harness(),a=await h.m.tool('app_handoff',{instructions:'task'}),w=h.starts[0]!;
+ let finishCleanup!:()=>void;w.cleanup=new Promise<void>(resolve=>{finishCleanup=resolve;});
+ w.cleanupError=true;
+ w.h.onItem({kind:'result',ok:true,text:'unconfirmed result',error:'',subtype:'end_turn'});
+ const closing=h.m.close();
+ finishCleanup();
+ try{
+  await expect(closing).rejects.toThrow('Worker cleanup incomplete');
+  const {workers}=JSON.parse(readFileSync(join(h.home,'workers.json'),'utf8'));
+  expect(workers).toMatchObject([{id:a.task_id,status:'cleanup-failed',recoveryRequired:true,reportPending:true,report:expect.stringContaining(CLEANUP_FAILED_NOTE)}]);
+  expect(h.reports).toEqual([]);
+ }finally{w.cleanupError=false;}
 });
 
 it('ignores events and approvals after a worker has finished',async()=>{
