@@ -667,7 +667,7 @@ describe("retiring the PipelineRunner ledger at boot", () => {
     expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("outside the retired profiles");
   });
 
-  it.each(["malformed", "symlink", "read-only chat", "chat write"] as const)("keeps the old ledger and profiles after a %s failure", async failure => {
+  it.each(["malformed", "future version", "symlink", "read-only chat", "chat write"] as const)("keeps the old ledger and profiles after a %s failure", async failure => {
     const { core, dir, logs } = openCore();
     const file = join(dir, "pipelines.json");
     const workers = join(dir, "pipeline-workers");
@@ -678,7 +678,9 @@ describe("retiring the PipelineRunner ledger at boot", () => {
       writeFileSync(outside, valid);
       symlinkSync(outside, file);
     } else {
-      writeFileSync(file, failure === "malformed" ? '{"version":1,"entries":[{}]}' : valid);
+      const ledger = failure === "malformed" ? '{"version":1,"entries":[{}]}' :
+        failure === "future version" ? valid.replace('"version":1', '"version":2') : valid;
+      writeFileSync(file, ledger);
       if (failure === "read-only chat") vi.spyOn(core.bot(PROJECT), "readOnly", "get").mockReturnValue(true);
       if (failure === "chat write") vi.spyOn(core.bot(PROJECT), "appNotice").mockImplementationOnce(() => { throw new Error("Save failed"); });
     }
